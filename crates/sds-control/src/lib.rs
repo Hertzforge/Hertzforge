@@ -52,6 +52,7 @@ pub mod agent_client;
 pub mod agent_seat;
 pub mod approvals;
 pub mod codec;
+pub mod confirm_recipes;
 pub mod explorer;
 pub mod interface;
 pub mod laws;

@@ -2180,7 +2180,7 @@ the steps of a series on one setup, the unit a series approval covers:
           {"step":"run","module":"random","setup":{...},
            "hooks":[{"at":"schedule","after_s":30,"do":{"note":"half a minute in"}}]},
           {"step":"run","module":"random","setup_file":"setups/long.json"},
-          {"step":"confirm","name":"sweep check","criteria":{...}},
+          {"step":"confirm","name":"setup.truth_gauge","version":1,"parameters":{"gauge":3}},
           {"step":"wait_for","instrument":"chamber","condition":{...},"timeout_s":600},
           {"step":"action","instrument":"chamber","command":"set","args":{...}}]}
 ```
@@ -2190,8 +2190,19 @@ the steps of a series on one setup, the unit a series approval covers:
 - `run`: the module's setup, inline (`setup`) or a setup file (`setup_file`, relative to the
   service's data folder; an agent's must be inside the data or records folder). The series
   configures it, starts it, proceeds from its review hold, and waits for its end.
-- `confirm`: a confirmation run by `name`, against `criteria`, judged by the station's
-  confirmation provider.
+- `confirm`: a confirmation run by `name` at a pinned `version` (and, if given, `digest`), judged
+  by the station's confirmation provider. With the control service's own provider it is an
+  analysis recipe (`setup.low_level_probe`, `setup.in_axis_polarity`, `setup.teds`,
+  `setup.truth_gauge`, `setup.amplifier_projection`, or a lab's own), run by the analysis service
+  asked on its people's listener on this computer (`sds-control --analysis`, default
+  `ws://127.0.0.1:8791/`) with `recipe.run` on a run folder: `run`, the index of an earlier run
+  step or a folder path (relative to the data folder; inside the data or records folder), default
+  the last run step before it; `inputs` `{name: run}` likewise; `parameters` the recipe's,
+  given; `loosen` the names of the given parameters that loosen a limit. The step passes only
+  on a sealed `pass` of that recipe, version and digest on the recipe's own or tightened limits,
+  or on loosened limits every one of which `loosen` names (the approval digest covers the step,
+  so covers them). A `fail` or a `not_judged` (undetermined) verdict fails the step and stops
+  the series. A lab picks its confirmations in the sequence file; none is required.
 - `wait_for`: until an instrument's `condition` holds, polled every `poll_s` (0.5 s), at most
   `timeout_s`.
 - `action`: a command to an instrument.
@@ -2207,7 +2218,12 @@ the sequence is refused at validation, by name: `no_confirm_provider`, `unknown_
 `no_instrument_provider`, `unknown_instrument`, and a `wait_for` condition the instrument cannot
 judge `bad_condition` (its form, or a reading the instrument does not give), an `action` step
 or hook the instrument would refuse `bad_action` (a command it does not have, arguments of the
-wrong kind or outside the station's bounds). The other reasons a sequence is refused are
+wrong kind or outside the station's bounds). A confirm step is checked with the analysis
+service when the sequence is loaded, validated and started: `confirm_unpinned` (no `version`),
+`no_run_to_confirm`, `confirm_folder_outside`, `confirm_criteria_unused` (a recipe's criteria are
+its own), `confirm_provider_unreachable`, `unknown_confirmation`, `confirmation_unavailable` (a
+recipe that waits, such as `setup.mimo_geometry`, with what it waits on),
+`confirm_digest_mismatch` and `confirm_parameter_unknown`. The other reasons a sequence is refused are
 `bad_format`, `no_name`, `no_steps`, `bad_step`, `unknown_member`, `unknown_module`, `no_setup`,
 `setup_file_unreadable`, `bad_hook`, `after_end_of_setup` and `no_run_step`; each problem is
 `{"step","reason","message"}`, `step` null for the file as a whole.
@@ -2275,6 +2291,10 @@ never counts a `sequence` entry as an operator's action. Every entry is also app
 made and written through, to the series' own log in the data folder,
 `sequences/<UTC start>_<name>.jsonl` (docs/run-folder.md, "Sequence logs"), so entries after the
 last run, or of a series stopped before any run, are kept.
+A confirm step's entry carries `data` `confirmation`, `version`, `passed`, `folder` (the run
+folder judged) and `verdict` (the sealed verdict, whole, or null when none came); the same is
+appended to the judged folder's `log.jsonl` as an entry of kind `sequence`, `data.action`
+`confirmation`, after its `end.json`.
 
 ### Instruments
 

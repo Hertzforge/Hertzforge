@@ -119,10 +119,7 @@ pub enum Step {
         name: Option<String>,
         hooks: Vec<Hook>,
     },
-    Confirm {
-        name: String,
-        criteria: Value,
-    },
+    Confirm(ConfirmStep),
     WaitFor {
         instrument: String,
         condition: Value,
@@ -161,7 +158,10 @@ impl Step {
                 (None, Some(f)) => format!("run {module} from {f}"),
                 (None, None) => format!("run {module}"),
             },
-            Step::Confirm { name, .. } => format!("confirm {name}"),
+            Step::Confirm(c) => match c.version {
+                Some(v) => format!("confirm {} v{v}", c.name),
+                None => format!("confirm {}", c.name),
+            },
             Step::WaitFor {
                 instrument,
                 timeout_s,
@@ -219,10 +219,38 @@ impl Sequence {
 /// A future a provider answers with.
 pub type Answer<'a, T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send + 'a>>;
 
-/// A confirmation run's verdict: whether it passed, and the evidence it gives.
+/// The run folder a confirm step judges: a run step's of this series (by its
+/// index), or a folder by its path (relative to the data folder, or absolute).
+#[derive(Debug, Clone, PartialEq)]
+pub enum RunRef {
+    Step(usize),
+    Path(String),
+}
+
+/// A confirm step: the confirmation run `name` (an analysis recipe's id) at a
+/// pinned `version` (and, if given, `digest`), run on the folder `run` (by
+/// default the last run step's before it) and the other folders `inputs` names,
+/// with the recipe `parameters` the step gives. A pass criterion the parameters
+/// loosen from the recipe's counts only when `loosen` names it. `criteria` is a
+/// provider's own pass criteria (the recipes' are in the recipe).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConfirmStep {
+    pub name: String,
+    pub criteria: Value,
+    pub version: Option<u64>,
+    pub digest: Option<String>,
+    pub run: Option<RunRef>,
+    pub inputs: Vec<(String, RunRef)>,
+    pub parameters: Map<String, Value>,
+    pub loosen: Vec<String>,
+}
+
+/// A confirmation run's verdict: whether it passed, a line saying why, and the
+/// evidence it gives (for a recipe, its sealed verdict whole).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Verdict {
     pub passed: bool,
+    pub summary: String,
     pub evidence: Value,
 }
 
@@ -230,8 +258,134 @@ pub struct Verdict {
 pub trait ConfirmProvider: Send + Sync {
     /// Whether it carries out the confirmation run `name`.
     fn knows(&self, name: &str) -> bool;
-    /// Carry out `name` against `criteria`; `Err` when it could not be judged.
-    fn confirm<'a>(&'a self, name: &'a str, criteria: &'a Value) -> Answer<'a, Verdict>;
+    /// What keeps `step` from being carried out, found before a series starts
+    /// (each a reason and words); none by default.
+    fn check<'a>(&'a self, step: &'a ConfirmStep) -> Answer<'a, Vec<(&'static str, String)>> {
+        let _ = step;
+        Box::pin(async { Ok(Vec::new()) })
+    }
+    /// Carry out `step` on the run folder `run` (and the folders `inputs` names,
+    /// by input name); `Err` when it could not be judged.
+    fn confirm<'a>(
+        &'a self,
+        step: &'a ConfirmStep,
+        run: Option<&'a str>,
+        inputs: &'a Map<String, Value>,
+    ) -> Answer<'a, Verdict>;
+}
+
+/// A recipe's verdict (`recipe.run` on the analysis service) as a confirm step
+/// judges it: `Ok` with a line saying so when it passed, `Err` with the reason
+/// when it did not. It must be sealed and of the recipe, version and digest the
+/// step names; `pass` passes, `fail` and `not_judged` (undetermined) do not; and
+/// a pass on limits loosened from the recipe's counts only when the step's
+/// `loosen` names every loosened one.
+pub fn judge_recipe_verdict(step: &ConfirmStep, v: &Value) -> Result<String, String> {
+    let name = &step.name;
+    if !v["seal"].as_str().is_some_and(|s| !s.is_empty()) {
+        return Err(format!(
+            "the verdict of {name} is not sealed by the analysis service"
+        ));
+    }
+    let recipe = &v["recipe"];
+    if recipe["id"].as_str() != Some(name.as_str())
+        || step
+            .version
+            .is_some_and(|w| recipe["version"].as_u64() != Some(w))
+        || step
+            .digest
+            .as_deref()
+            .is_some_and(|d| recipe["digest"].as_str() != Some(d))
+    {
+        return Err(format!(
+            "the verdict is of {} version {} (digest {}), not the recipe the step pins",
+            recipe["id"], recipe["version"], recipe["digest"]
+        ));
+    }
+    let reasons = |v: &Value| -> String {
+        v["reasons"]
+            .as_array()
+            .map(|r| {
+                r.iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            })
+            .unwrap_or_default()
+    };
+    let counts = &v["counts"];
+    let tally = format!(
+        "{} passed, {} failed, {} not judged",
+        counts["passed"], counts["failed"], counts["not_judged"]
+    );
+    match v["verdict"].as_str() {
+        Some("pass") => {}
+        Some("fail") => {
+            let first: Vec<String> = v["checks"]
+                .as_array()
+                .map(|c| {
+                    c.iter()
+                        .filter(|c| c["result"] == "fail")
+                        .take(3)
+                        .map(|c| {
+                            format!(
+                                "{} on channel {} ({} {} {}, measured {})",
+                                c["criterion"].as_str().unwrap_or("?"),
+                                c["channel"],
+                                c["measure"].as_str().unwrap_or("?"),
+                                c["test"].as_str().unwrap_or("?"),
+                                c["limit"],
+                                c["measured"]
+                            )
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            return Err(format!("{name} failed ({tally}): {}", first.join("; ")));
+        }
+        Some("not_judged") => {
+            return Err(format!(
+                "{name} could not be judged, so it is undetermined ({tally}): {}",
+                reasons(v)
+            ))
+        }
+        other => return Err(format!("{name} gave no verdict the step knows ({other:?})")),
+    }
+    let loosened: Vec<String> = v["departures"]
+        .as_array()
+        .map(|d| {
+            d.iter()
+                .filter(|d| d["kind"] == "loosened")
+                .filter_map(|d| d["name"].as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    if v["limits"] == "loosened" || !loosened.is_empty() {
+        let unnamed: Vec<&String> = loosened
+            .iter()
+            .filter(|n| !step.loosen.contains(n))
+            .collect();
+        if loosened.is_empty() || !unnamed.is_empty() {
+            return Err(format!(
+                "{name} passed only on limits loosened from the recipe's that the step does not \
+                 name in \"loosen\" ({}), so it counts as a failure",
+                if unnamed.is_empty() {
+                    "none named in the verdict".to_owned()
+                } else {
+                    unnamed
+                        .iter()
+                        .map(|s| s.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                }
+            ));
+        }
+        return Ok(format!(
+            "{name} passed ({tally}) on limits the step loosens: {}",
+            loosened.join(", ")
+        ));
+    }
+    Ok(format!("{name} passed ({tally})"))
 }
 
 /// Where `wait_for` and `action` steps, and instrument hooks, are carried out.
@@ -413,6 +567,142 @@ fn hooks(
     }
 }
 
+/// The run folder a confirm step's `run` or input names: a run step before it,
+/// by index, or a path.
+fn run_ref(
+    v: &Value,
+    i: usize,
+    list: &[Value],
+    what: &str,
+    out: &mut Vec<Problem>,
+) -> Option<RunRef> {
+    let bad = |out: &mut Vec<Problem>| {
+        out.push(Problem::at(
+            Some(i),
+            "bad_step",
+            format!(
+                "A confirm step's {what} is a run step before it (its index, from 0) or a run \
+                 folder's path."
+            ),
+        ));
+        None
+    };
+    match v {
+        Value::Number(n) => match n.as_u64().map(|j| j as usize) {
+            Some(j) if j < i && list[j]["step"] == "run" => Some(RunRef::Step(j)),
+            _ => bad(out),
+        },
+        Value::String(p) if !p.trim().is_empty() => Some(RunRef::Path(p.trim().to_owned())),
+        _ => bad(out),
+    }
+}
+
+/// A confirm step's members but its name (the caller reads it).
+fn confirm_step(
+    s: &Map<String, Value>,
+    i: usize,
+    list: &[Value],
+    out: &mut Vec<Problem>,
+) -> Option<ConfirmStep> {
+    let at = Some(i);
+    let before = out.len();
+    let version = match s.get("version") {
+        None => None,
+        Some(v) => match v.as_u64().filter(|v| *v >= 1) {
+            Some(v) => Some(v),
+            None => {
+                out.push(Problem::at(
+                    at,
+                    "bad_step",
+                    "A confirm step's \"version\" is a whole number from 1.",
+                ));
+                None
+            }
+        },
+    };
+    let digest = match s.get("digest") {
+        None => None,
+        Some(Value::String(d)) if !d.trim().is_empty() => Some(d.trim().to_owned()),
+        Some(_) => {
+            out.push(Problem::at(
+                at,
+                "bad_step",
+                "A confirm step's \"digest\" is the recipe's digest (text).",
+            ));
+            None
+        }
+    };
+    let run = match s.get("run") {
+        Some(v) => run_ref(v, i, list, "\"run\"", out),
+        // By default, the folder of the last run step before it.
+        None => (0..i)
+            .rev()
+            .find(|j| list[*j]["step"] == "run")
+            .map(RunRef::Step),
+    };
+    let mut inputs = Vec::new();
+    match s.get("inputs") {
+        None => {}
+        Some(Value::Object(m)) => {
+            for (k, v) in m {
+                if let Some(r) = run_ref(v, i, list, &format!("input \"{k}\""), out) {
+                    inputs.push((k.clone(), r));
+                }
+            }
+        }
+        Some(_) => out.push(Problem::at(
+            at,
+            "bad_step",
+            "A confirm step's \"inputs\" maps an input's name to a run folder.",
+        )),
+    }
+    let parameters = match s.get("parameters") {
+        None => Map::new(),
+        Some(Value::Object(m)) => m.clone(),
+        Some(_) => {
+            out.push(Problem::at(
+                at,
+                "bad_step",
+                "A confirm step's \"parameters\" is an object.",
+            ));
+            Map::new()
+        }
+    };
+    let mut loosen = Vec::new();
+    match s.get("loosen") {
+        None => {}
+        Some(Value::Array(a)) => {
+            for v in a {
+                match v.as_str() {
+                    Some(n) if parameters.contains_key(n) => loosen.push(n.to_owned()),
+                    _ => out.push(Problem::at(
+                        at,
+                        "bad_step",
+                        format!(
+                            "A confirm step's \"loosen\" names parameters the step gives;                              {v} is not one of them."
+                        ),
+                    )),
+                }
+            }
+        }
+        Some(_) => out.push(Problem::at(
+            at,
+            "bad_step",
+            "A confirm step's \"loosen\" is a list of parameter names.",
+        )),
+    }
+    (out.len() == before).then(|| ConfirmStep {
+        name: String::new(),
+        criteria: s.get("criteria").cloned().unwrap_or_else(|| json!({})),
+        version,
+        digest,
+        run,
+        inputs,
+        parameters,
+        loosen,
+    })
+}
+
 /// The hook points on the sequence and on a run step.
 pub const SERIES_HOOKS: &[&str] = &["series_start", "abort"];
 pub const RUN_HOOKS: &[&str] = &["test_start", "schedule", "run_end", "abort"];
@@ -557,15 +847,24 @@ pub fn parse(
             "confirm" => {
                 unknown_members(
                     s,
-                    &["step", "name", "criteria"],
+                    &[
+                        "step",
+                        "name",
+                        "criteria",
+                        "version",
+                        "digest",
+                        "run",
+                        "inputs",
+                        "parameters",
+                        "loosen",
+                    ],
                     at,
                     "a confirm step",
                     &mut out,
                 );
-                need("name", &mut out).map(|name| Step::Confirm {
-                    name,
-                    criteria: s.get("criteria").cloned().unwrap_or_else(|| json!({})),
-                })
+                let name = need("name", &mut out);
+                confirm_step(s, i, list, &mut out)
+                    .and_then(|c| name.map(|name| Step::Confirm(ConfirmStep { name, ..c })))
             }
             "wait_for" => {
                 unknown_members(
@@ -724,7 +1023,7 @@ pub fn provider_problems(seq: &Sequence, providers: &Providers) -> Vec<Problem> 
     for (i, s) in seq.steps.iter().enumerate() {
         let at = Some(i);
         match s {
-            Step::Confirm { name, .. } => match &providers.confirm {
+            Step::Confirm(ConfirmStep { name, .. }) => match &providers.confirm {
                 None => out.push(Problem::at(
                     at,
                     "no_confirm_provider",
@@ -889,7 +1188,12 @@ mod tests {
         fn knows(&self, name: &str) -> bool {
             name == self.0
         }
-        fn confirm<'a>(&'a self, _: &'a str, _: &'a Value) -> Answer<'a, Verdict> {
+        fn confirm<'a>(
+            &'a self,
+            _: &'a ConfirmStep,
+            _: Option<&'a str>,
+            _: &'a Map<String, Value>,
+        ) -> Answer<'a, Verdict> {
             Box::pin(async { Err("not here".into()) })
         }
     }
@@ -926,5 +1230,126 @@ mod tests {
             provider_problems(&s, &with)[0].reason,
             "unknown_confirmation"
         );
+    }
+
+    fn confirm_of(v: &Value, i: usize) -> ConfirmStep {
+        match &parse(v, &no_files).unwrap().steps[i] {
+            Step::Confirm(c) => c.clone(),
+            other => panic!("not a confirm step: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_confirm_step_pins_its_recipe_and_names_its_run_folder() {
+        let run = json!({"step": "run", "module": "random", "setup": {}});
+        let v = seq(json!([
+            run.clone(),
+            run.clone(),
+            {"step": "confirm", "name": "setup.truth_gauge", "version": 1,
+             "parameters": {"gauge": 3, "level_tol_db": [-2, 2]}, "loosen": ["level_tol_db"]},
+            {"step": "confirm", "name": "setup.signature", "version": 1, "run": 1,
+             "inputs": {"reference_run": 0}},
+            {"step": "confirm", "name": "setup.teds", "version": 1, "run": "old/run",
+             "digest": "abc"}
+        ]));
+        let c = confirm_of(&v, 2);
+        assert_eq!((c.version, c.run.clone()), (Some(1), Some(RunRef::Step(1))));
+        assert_eq!(c.loosen, ["level_tol_db"]);
+        assert_eq!(c.parameters["gauge"], 3);
+        let c = confirm_of(&v, 3);
+        assert_eq!(c.inputs, [("reference_run".to_owned(), RunRef::Step(0))]);
+        let c = confirm_of(&v, 4);
+        assert_eq!(c.run, Some(RunRef::Path("old/run".into())));
+        assert_eq!(c.digest.as_deref(), Some("abc"));
+        // Every member is in the digest: loosening a limit is another sequence.
+        let one = parse(&v, &no_files).unwrap().digest;
+        let mut more = v.clone();
+        more["steps"][2]["loosen"] = json!([]);
+        assert_ne!(parse(&more, &no_files).unwrap().digest, one);
+        let mut other = v.clone();
+        other["steps"][2]["parameters"]["level_tol_db"] = json!([-3, 3]);
+        assert_ne!(parse(&other, &no_files).unwrap().digest, one);
+        // A confirm step before any run names no folder of the series.
+        let first = seq(json!([{"step": "confirm", "name": "setup.teds", "version": 1}, run]));
+        assert_eq!(confirm_of(&first, 0).run, None);
+    }
+
+    #[test]
+    fn a_confirm_steps_malformed_members_are_named() {
+        let run = json!({"step": "run", "module": "random", "setup": {}});
+        let with = |c: Value| seq(json!([run.clone(), c]));
+        for bad in [
+            json!({"step": "confirm", "name": "x.y", "version": 0}),
+            json!({"step": "confirm", "name": "x.y", "run": 1}),
+            json!({"step": "confirm", "name": "x.y", "run": 0, "inputs": {"a": 5}}),
+            json!({"step": "confirm", "name": "x.y", "loosen": ["level_tol_db"]}),
+            json!({"step": "confirm", "name": "x.y", "parameters": [1]}),
+        ] {
+            assert_eq!(reasons(&with(bad.clone())), ["bad_step"], "{bad}");
+        }
+        let after = seq(json!([
+            {"step": "person", "say": "ready"},
+            {"step": "confirm", "name": "x.y", "run": 0}, run
+        ]));
+        assert_eq!(reasons(&after), ["bad_step"], "a person step is no run");
+    }
+
+    fn verdict(v: &str, limits: &str, departures: Value) -> Value {
+        json!({"recipe": {"id": "setup.truth_gauge", "version": 1, "digest": "d1"},
+               "verdict": v, "limits": limits, "departures": departures,
+               "counts": {"passed": 2, "failed": if v == "fail" { 1 } else { 0 },
+                          "not_judged": 0},
+               "reasons": ["the gauge reads nothing"],
+               "checks": [{"criterion": "level", "channel": 3, "measure": "level_error_db",
+                           "test": "within", "limit": [-1, 1], "measured": 3.5,
+                           "result": if v == "fail" { "fail" } else { "pass" }}],
+               "seal": "s"})
+    }
+
+    #[test]
+    fn a_recipe_verdict_passes_only_sealed_of_its_recipe_and_on_its_limits() {
+        let mut step = ConfirmStep {
+            name: "setup.truth_gauge".into(),
+            criteria: json!({}),
+            version: Some(1),
+            digest: Some("d1".into()),
+            run: None,
+            inputs: Vec::new(),
+            parameters: Map::new(),
+            loosen: Vec::new(),
+        };
+        assert!(judge_recipe_verdict(&step, &verdict("pass", "as_recipe", json!([]))).is_ok());
+        assert!(judge_recipe_verdict(&step, &verdict("pass", "tightened", json!([]))).is_ok());
+        let failed = judge_recipe_verdict(&step, &verdict("fail", "as_recipe", json!([])));
+        assert!(failed.unwrap_err().contains("level on channel 3"));
+        let undetermined =
+            judge_recipe_verdict(&step, &verdict("not_judged", "as_recipe", json!([])));
+        assert!(undetermined.unwrap_err().contains("undetermined"));
+        let mut unsealed = verdict("pass", "as_recipe", json!([]));
+        unsealed.as_object_mut().unwrap().remove("seal");
+        assert!(judge_recipe_verdict(&step, &unsealed).is_err());
+        let mut other = verdict("pass", "as_recipe", json!([]));
+        other["recipe"]["version"] = json!(2);
+        assert!(judge_recipe_verdict(&step, &other).is_err());
+        other["recipe"]["version"] = json!(1);
+        other["recipe"]["digest"] = json!("d2");
+        assert!(judge_recipe_verdict(&step, &other).is_err());
+        // Loosened: a failure unless the step names each loosened limit.
+        let loose = verdict(
+            "pass",
+            "loosened",
+            json!([{"name": "level_tol_db", "kind": "loosened"},
+                   {"name": "gauge", "kind": "changed"}]),
+        );
+        let refused = judge_recipe_verdict(&step, &loose).unwrap_err();
+        assert!(refused.contains("level_tol_db"), "{refused}");
+        step.loosen = vec!["gauge".into()];
+        assert!(judge_recipe_verdict(&step, &loose).is_err());
+        step.loosen = vec!["level_tol_db".into()];
+        assert!(judge_recipe_verdict(&step, &loose)
+            .unwrap()
+            .contains("loosens: level_tol_db"));
+        // "loosened" with no departure named is no pass either.
+        assert!(judge_recipe_verdict(&step, &verdict("pass", "loosened", json!([]))).is_err());
     }
 }
