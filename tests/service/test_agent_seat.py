@@ -131,7 +131,7 @@ class Control:
         async def handler(socket):
             await socket.send(json.dumps({'type': 'hello', 'protocol': 'sds/1',
                                           'service': 'control', 'version': '0',
-                                          'interface': '1.0'}))
+                                          'interface': '1.1'}))
             async for frame in socket:
                 message = json.loads(frame)
                 await socket.send(json.dumps({'type': 'response', 'id': message['id'],

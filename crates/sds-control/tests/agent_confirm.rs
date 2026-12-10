@@ -119,7 +119,7 @@ async fn fake_analysis(calls: Calls) -> (SocketAddr, tokio::task::JoinHandle<()>
                     return;
                 };
                 let hello = json!({"type": "hello", "protocol": "sds/1", "service": "analysis",
-                                   "version": "0.0.0", "interface": "1.0"});
+                                   "version": "0.0.0", "interface": "1.1"});
                 let _ = ws.send(Message::Text(hello.to_string())).await;
                 while let Some(Ok(Message::Text(text))) = ws.next().await {
                     let m: Value = serde_json::from_str(&text).unwrap();
