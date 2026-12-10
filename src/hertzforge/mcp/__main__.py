@@ -20,6 +20,8 @@ from typing import Any
 from hertzforge.client import Client, check_agent_listener
 from hertzforge.client.core import tls_context
 
+from . import SDKTooOld
+
 #: the environment variable each connection argument falls back on
 ENVIRONMENT = {'url': 'HERTZFORGE_URL', 'cert': 'HERTZFORGE_CLIENT_CERT',
                'key': 'HERTZFORGE_CLIENT_KEY', 'server_cert': 'HERTZFORGE_SERVER_CERT'}
@@ -79,6 +81,9 @@ def run(args: argparse.Namespace, url: str | None = None, cert: str | None = Non
         return 2
     try:
         from .server import Transcript, serve
+    except SDKTooOld as error:
+        print(f'hertzforge mcp: {error}', file=sys.stderr)
+        return 2
     except ImportError as error:
         print(f'hertzforge mcp: the MCP SDK is not installed ({error}); install it with '
               '"pip install \'hertzforge[mcp]\'"', file=sys.stderr)

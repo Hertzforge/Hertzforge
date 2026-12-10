@@ -230,7 +230,8 @@ person, hold control from a connection that stays open (`claim`, or the library)
 For an agent host that speaks the Model Context Protocol, `hertzforge client mcp` serves the
 control service's methods as MCP tools over its standard input and output (the stdio transport;
 there is no network transport). It is a thin layer on the library and needs the MCP SDK, an
-optional extra: `pip install 'hertzforge[mcp]'`.
+optional extra: `pip install 'hertzforge[mcp]'`. It needs the SDK's 2.x server API and refuses
+to start (exit 2) with an SDK older than 2.3.
 
 ```
 hertzforge client --url wss://<station>:8794/ --cert agent_cert.pem --key agent_key.pem \

@@ -22,7 +22,7 @@ import pytest
 from test_client_agent_seat import SETUP, _hand_off, _held_by, _tls, needs_example
 from test_client_agent_seat import station as station  # noqa: PLC0414 - the fixture, by name
 
-from hertzforge.client import Client, SyncClient
+from hertzforge.client import Client, ServiceError, SyncClient
 from hertzforge.client.__main__ import main
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -299,6 +299,59 @@ def test_the_mcp_adapter_resumes_the_seat_at_once_after_a_drop(station):
 
 
 @needs_example
+def test_the_mcp_adapters_claim_never_takes_a_seat_taken_back(station, tmp_path):
+    """The adapter learns its lease with `session.claim` once handed the seat. Taken back
+    between the hand-off and that claim, the claim is refused (`agent_cannot_claim`): the
+    person keeps the seat, the adapter carries on as an observer, and the transcript says so."""
+    pytest.importorskip('mcp')
+    from hertzforge.mcp.server import Adapter, Transcript
+
+    path = tmp_path / 'transcript.jsonl'
+    with SyncClient(station['people']) as person:
+        person.claim('Bench person')
+
+        async def agent() -> None:
+            log = Transcript(path)
+            adapter = Adapter(Client(service='control', **_tls_args(station)), [], log)
+            claim = adapter.client.claim
+            refused: list[ServiceError] = []
+
+            async def taken_back_first(*args, **kwargs):
+                await asyncio.to_thread(person.seat_take_back, 'Bench person')
+                try:
+                    return await claim(*args, **kwargs)
+                except ServiceError as error:
+                    refused.append(error)
+                    raise
+
+            adapter.client.claim = taken_back_first
+            await adapter.connect()
+            adapter.start()
+            try:
+                handed = await asyncio.to_thread(_hand_off, person, station['agent'])
+                assert handed['holder_kind'] == 'agent', handed
+                deadline = time.monotonic() + 10
+                while not refused or adapter.role == 'controller':
+                    assert time.monotonic() < deadline, (refused, adapter.role)
+                    await asyncio.sleep(0.05)
+                assert refused[0].reason == 'agent_cannot_claim', refused
+                assert adapter.client.lease is None
+                assert adapter.client.connected
+                assert (await adapter.client.session_state())['role'] == 'observer'
+                seen = await asyncio.to_thread(_held_by, person, 'Bench person')
+                assert 'holder_kind' not in seen, seen
+            finally:
+                await adapter.close()
+                log.close()
+
+        asyncio.run(agent())
+        person.release()
+    said = path.read_text()
+    assert 'the lease could not be learned' in said and 'agent_cannot_claim' in said, said
+    assert 'held; lease learned' not in said
+
+
+@needs_example
 def test_the_command_line_exits_7_when_the_approval_is_void_before_the_start(
         station, tmp_path, capsys, monkeypatch):
     """A person takes the seat back between the approval and the start: the run is never
@@ -371,13 +424,16 @@ def test_the_reference_client_stops_a_run_past_the_hold_it_did_not_decide(
 @needs_example
 def test_the_mcp_adapter_over_stdio(station):
     mcp = pytest.importorskip('mcp')
+    from mcp.client.stdio import stdio_client
 
     async def host() -> None:
         command = mcp.StdioServerParameters(
             command=sys.executable,
             args=['-m', 'hertzforge', 'client', *_tls(station), 'mcp', '--only', 'session.*',
                   '--only', 'run.outcome'])
-        async with mcp.Client(command) as session:
+        # the SDK's default error log is the sys.stderr of its first import, which may have
+        # been another test's capture with no file descriptor: give today's
+        async with mcp.Client(stdio_client(command, errlog=sys.stderr)) as session:
             names = sorted(t.name for t in (await session.list_tools()).tools)
             assert names == ['events_read', 'run_outcome', 'session_claim', 'session_release',
                              'session_state'], names
