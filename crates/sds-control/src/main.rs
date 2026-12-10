@@ -1,5 +1,5 @@
-//! `sds-control [--host 127.0.0.1] [--port 8792] [--watch-stdin]`: serve the control
-//! protocol.
+//! `sds-control [--host 127.0.0.1] [--port 8792] [--watch-stdin] [--analysis <url>]`: serve
+//! the control protocol.
 //!
 //! The process does not end with a run live. Told to stop (Ctrl-C, SIGTERM or SIGHUP
 //! on Unix; Ctrl-C, Ctrl-Break or a closed console on Windows; and with
@@ -13,14 +13,21 @@
 //! `sds-control seat <command>` changes the station's agent seat setting instead
 //! (`sds_control::seat_admin`, docs/agent-seat.md). While the setting is on, the
 //! service also serves agent clients on the agent listener (`sds_control::agent_seat`).
+//!
+//! A sequence's confirm steps are the analysis service's recipes, asked of it on this
+//! computer at `--analysis` (default `ws://127.0.0.1:8791/`;
+//! `sds_control::confirm_recipes`).
 
+use sds_control::confirm_recipes::{AnalysisRecipes, ANALYSIS_URL};
 use sds_control::seat_setting::{SeatLive, SeatPaths};
+use sds_control::sequence::Providers;
 use sds_control::{agent_seat, protocol, server, DEFAULT_HOST, DEFAULT_PORT};
 use std::io::{Read, Write};
 use std::time::Duration;
 use tokio::sync::oneshot;
 
 const USAGE: &str = "usage: sds-control [--host <addr>] [--port <port>] [--watch-stdin]\n\
+                         [--analysis <ws://127.0.0.1:port/>]\n\
        sds-control seat <command>   (the agent seat setting; sds-control seat --help)\n\
 \n\
 Serves the sds/1 control protocol over WebSocket (default ws://127.0.0.1:8792/), on\n\
@@ -33,7 +40,10 @@ pipe closes by itself if the parent dies.\n\
 \n\
 While the station's agent seat setting is on, agent clients with an installed\n\
 certificate are also served on the agent listener (TLS 1.3), at the address the\n\
-setting names.";
+setting names.\n\
+\n\
+A sequence's confirm steps run the analysis service's recipes, asked of it on this\n\
+computer (--analysis, default ws://127.0.0.1:8791/).";
 
 /// How long the last events have to reach the screens before the process ends.
 const FLUSH: Duration = Duration::from_millis(300);
@@ -48,6 +58,7 @@ struct Args {
     host: String,
     port: u16,
     watch_stdin: bool,
+    analysis: String,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -55,6 +66,7 @@ fn parse_args() -> Result<Args, String> {
         host: DEFAULT_HOST.to_owned(),
         port: DEFAULT_PORT,
         watch_stdin: false,
+        analysis: ANALYSIS_URL.to_owned(),
     };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -77,6 +89,7 @@ fn parse_args() -> Result<Args, String> {
                     .map_err(|_| format!("--port {v} is not a port number\n\n{USAGE}"))?;
             }
             "--watch-stdin" if inline.is_none() => out.watch_stdin = true,
+            "--analysis" => out.analysis = value("--analysis")?,
             "-h" | "--help" => {
                 println!("{USAGE}");
                 std::process::exit(0);
@@ -239,6 +252,16 @@ async fn main() {
     };
     options.record.seat = Some(seat.clone());
     let service = server::Service::with_options(options);
+    match AnalysisRecipes::new(&args.analysis) {
+        Ok(p) => service.set_sequence_providers(Providers {
+            confirm: Some(std::sync::Arc::new(p)),
+            instruments: None,
+        }),
+        Err(e) => {
+            say(&format!("sds-control: --analysis {e}"));
+            std::process::exit(2);
+        }
+    }
     // The station's instruments, from the list in its data folder (none without one).
     match service.start_instruments() {
         Ok(0) => {}

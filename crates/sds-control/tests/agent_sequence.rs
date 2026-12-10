@@ -13,10 +13,12 @@ mod support;
 use hertzforge_station::StationBuildError;
 use sds_control::agent_client::{AgentClient, FixedCeiling};
 use sds_control::seat::Level;
-use sds_control::sequence::{Answer, ConfirmProvider, InstrumentProvider, Providers, Verdict};
+use sds_control::sequence::{
+    Answer, ConfirmProvider, ConfirmStep, InstrumentProvider, Providers, Verdict,
+};
 use sds_control::server::{self, Service};
 use sds_control::station::FixedScanner;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -385,11 +387,17 @@ impl ConfirmProvider for Bench {
     fn knows(&self, name: &str) -> bool {
         name == "sweep check"
     }
-    fn confirm<'a>(&'a self, name: &'a str, _: &'a Value) -> Answer<'a, Verdict> {
+    fn confirm<'a>(
+        &'a self,
+        step: &'a ConfirmStep,
+        _: Option<&'a str>,
+        _: &'a Map<String, Value>,
+    ) -> Answer<'a, Verdict> {
         Box::pin(async move {
-            self.said(format!("confirm {name}"));
+            self.said(format!("confirm {}", step.name));
             Ok(Verdict {
                 passed: true,
+                summary: "passed".into(),
                 evidence: json!({"peak_hz": 210}),
             })
         })

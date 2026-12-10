@@ -119,7 +119,7 @@ fn tail_seq(f: &mut std::fs::File) -> std::io::Result<(u64, bool)> {
 }
 
 /// Append `entry` (its `seq` the log's next) to the closed run folder's log.
-fn append_to_folder(
+pub(super) fn append_to_folder(
     folder: &std::path::Path,
     mut entry: Map<String, Value>,
 ) -> Result<u64, String> {

@@ -2176,7 +2176,13 @@
           "properties": {
             "step": {"const": "confirm"},
             "name": {"type": "string", "minLength": 1},
-            "criteria": {"type": "object"}
+            "criteria": {"type": "object"},
+            "version": {"type": "integer", "minimum": 1},
+            "digest": {"type": "string", "minLength": 1},
+            "run": {"$ref": "#/$defs/sequenceRunFolder"},
+            "inputs": {"type": "object", "additionalProperties": {"$ref": "#/$defs/sequenceRunFolder"}},
+            "parameters": {"type": "object"},
+            "loosen": {"type": "array", "items": {"type": "string", "minLength": 1}}
           }
         },
         {
@@ -2200,6 +2206,10 @@
           }
         }
       ]
+    },
+    "sequenceRunFolder": {
+      "description": "The run folder a confirm step judges: a run step before it (its index, from 0), or a folder's path (relative to the data folder) inside the data or records folder.",
+      "oneOf": [{"type": "integer", "minimum": 0}, {"type": "string", "minLength": 1}]
     },
     "sequenceHookDo": {
       "oneOf": [
@@ -2253,7 +2263,11 @@
                             "unknown_module", "no_setup", "setup_file_unreadable", "bad_hook",
                             "after_end_of_setup", "no_run_step", "no_confirm_provider",
                             "unknown_confirmation", "no_instrument_provider", "unknown_instrument",
-                            "bad_condition", "bad_action"]},
+                            "bad_condition", "bad_action",
+                            "confirm_unpinned", "no_run_to_confirm", "confirm_criteria_unused",
+                            "confirm_provider_unreachable", "confirmation_unavailable",
+                            "confirm_digest_mismatch", "confirm_parameter_unknown",
+                            "confirm_folder_outside"]},
         "message": {"type": "string", "minLength": 1}
       }
     },
