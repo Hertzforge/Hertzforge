@@ -96,8 +96,12 @@ SEQUENCE = 'sequence'
 
 #: the `action` of the service's own notes on a run's control: the controller's
 #: connection lost and control back (schema/PROTOCOL.md, "Session"). Their `by`
-#: names the client the note is about, not a sender: never an operator's action
-SERVICE_NOTES = frozenset({'controller_lost', 'controller_back'})
+#: names the client the note is about, not a sender: never an operator's action.
+#: So are the notes that a hand-off's scope ended with its run or its series and
+#: the seat returned ("Agent Seat"): the service writes them, naming the agent.
+SERVICE_NOTES = frozenset({
+    'controller_lost', 'controller_back', 'run_scope_ended', 'series_scope_ended',
+})
 
 
 @dataclass(frozen=True)
