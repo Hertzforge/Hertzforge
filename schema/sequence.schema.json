@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "hertzforge-sequence/1",
+  "title": "A Hertzforge sequence file (*.hfseq.json): the steps of a series on one setup",
+  "description": "Defined once, in protocol.schema.json (sequenceFile); this file names it for a sequence file on its own. schema/PROTOCOL.md, Sequences, describes it.",
+  "$ref": "protocol.schema.json#/$defs/sequenceFile"
+}

@@ -154,6 +154,21 @@ entry was made, and null for the entries made before the first batch; a mark's
 entry (`mark` or `overload`) has the mark's own station frame and the mark as its
 `data`.
 
+An entry of kind `agent_note` is an agent client's own note (`run.note`,
+schema/PROTOCOL.md, "Agent Notes"): its `data` has `time` (the station's clock,
+Unix seconds), `action` and `actor` (the agent as the session names it), and
+whatever else the agent kept with it. The controller never writes one, and a
+report never counts one as an operator's action or the controller's event. An
+agent may add one to a folder whose record is complete: it is appended after
+the entries the run made, with the next `seq`, and the rest of the folder is
+unchanged.
+
+A note that belongs to the run's end is the log's last entry before `end.json`
+is written: when a run-scope hand-off ends with its run, the seat's
+`run scope ended; the seat returns to ...` note, and when the run is a step of
+a sequence, the step's `sequence ...: step N of M (...) ended` note
+(`data.action` `sequence_step_end`). Both have `data.outcome`, the run's.
+
 ### `streams/<name>/`
 
 `telemetry.f32`: little-endian float32, frame-interleaved, in engineering

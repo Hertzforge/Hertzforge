@@ -162,6 +162,14 @@ impl MimoRun {
         }
     }
 
+    /// An agent client's note for the run's log (kind `agent_note`).
+    pub fn agent_note(&self, text: &str, data: &Value) {
+        match &self.handle {
+            Some(h) => h.agent_note(text, data),
+            None => self.with(|d| d.agent_note(text, data)),
+        }
+    }
+
     /// The report object, once the run has finished.
     pub fn report(&self) -> Option<Value> {
         self.with(|d| d.report())

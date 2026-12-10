@@ -4987,6 +4987,102 @@
           "$ref": "protocol.schema.json#/$defs/runOutcomeResult"
         },
         "agent_refusals": []
+      },
+      {
+        "name": "run.note",
+        "class": "note",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/runNoteParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/runNoteResult"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "sequence.load",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/sequenceLoadParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/sequenceLoadResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "sequence.validate",
+        "class": "plan",
+        "min_level": 1,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/sequenceValidateParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/sequenceValidateResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "sequence.start",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/sequenceStatus"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "sequence.status",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/sequenceStatus"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "sequence.stop",
+        "class": "stop",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/sequenceStatus"
+        },
+        "agent_refusals": [
+          "not_controller"
+        ]
       }
     ],
     "events": [
@@ -5042,6 +5138,12 @@
         "topic": "seat.declined",
         "data": {
           "$ref": "protocol.schema.json#/$defs/seatDeclined"
+        }
+      },
+      {
+        "topic": "sequence.changed",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/sequenceStatus"
         }
       },
       {

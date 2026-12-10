@@ -2073,13 +2073,110 @@ an approval and not yet ended).
 - `seat.approved`: `{"id","by","request"}`; `seat.declined`: `{"id","by","reason"}`.
 - `seat.why`: `{"id","by","question"}`; `seat.answer`: `{"id","by","text"}`.
 - `seat.setup_ready`: `{"ready","by","reason"}`; `reason` is null when a person set or cleared it,
-  else what cleared it (`the channel table changed`, `the station changed`).
+  else what cleared it (`the channel table changed`, `the station changed`, or a sequence's person
+  step, `the sequence asks a person: <what to do>`).
 - `seat.approval_used`: `{"id","run","left","module","digest","method","by"}`; `run` is the index
   of the run used, `left` how many runs of the request are left.
 - `seat.approval_void`: `{"ids","reason","by"}`, what voided them and who made the change:
   `the setup changed (<method>)`, `the channel table changed`, `the station changed`,
   `the run's inputs changed (<method>)`, `the agent's hand-off ended`, `the seat was handed off
-  again`.
+  again`, `the sequence changed (sequence.load)`.
+
+When a run-scope hand-off ends with its run, its note that the seat returns is written into that
+run's own folder as well as the live log: it is the folder log's last entry before `end.json`, even
+when the record closes before the service sees the run end.
+
+### Sequences
+
+A sequence file (`*.hfseq.json`, `schema/sequence.schema.json`, the definition `sequenceFile`) is
+the steps of a series on one setup, the unit a series approval covers:
+
+```
+{"format":"hertzforge-sequence/1","name":"two lengths","note":"...",
+ "hooks":[{"at":"series_start","do":{"instrument":"chamber","command":"open"}}],
+ "steps":[{"step":"person","say":"Check the fixture bolts"},
+          {"step":"run","module":"random","setup":{...},
+           "hooks":[{"at":"schedule","after_s":30,"do":{"note":"half a minute in"}}]},
+          {"step":"run","module":"random","setup_file":"setups/long.json"},
+          {"step":"confirm","name":"sweep check","criteria":{...}},
+          {"step":"wait_for","instrument":"chamber","condition":{...},"timeout_s":600},
+          {"step":"action","instrument":"chamber","command":"set","args":{...}}]}
+```
+
+- `person`: the series clears Gate 2 (`seat.setup_ready` false, its reason the step's `say`) and
+  waits for a person's `seat.setup_ready`. Nothing else ends the wait.
+- `run`: the module's setup, inline (`setup`) or a setup file (`setup_file`, relative to the
+  service's data folder; an agent's must be inside the data or records folder). The series
+  configures it, starts it, proceeds from its review hold, and waits for its end.
+- `confirm`: a confirmation run by `name`, against `criteria`, judged by the station's
+  confirmation provider.
+- `wait_for`: until an instrument's `condition` holds, polled every `poll_s` (0.5 s), at most
+  `timeout_s`.
+- `action`: a command to an instrument.
+
+Hooks are a note or an instrument command at a point: `series_start` and `abort` in the
+sequence's `hooks`; `test_start`, `schedule` (at `after_s` seconds from the start, or once the
+level reaches `level_db`), `run_end` and `abort` in a run step's. The sequence ends at the end of
+its setup: after a person step that follows a run, only person steps may come (another setup is
+another sequence).
+
+`confirm`, `wait_for`, `action` and instrument hooks need a provider the station has; with none
+the sequence is refused at validation, by name: `no_confirm_provider`, `unknown_confirmation`,
+`no_instrument_provider`, `unknown_instrument`. The other reasons a sequence is refused are
+`bad_format`, `no_name`, `no_steps`, `bad_step`, `unknown_member`, `unknown_module`, `no_setup`,
+`setup_file_unreadable`, `bad_hook`, `after_end_of_setup` and `no_run_step`; each problem is
+`{"step","reason","message"}`, `step` null for the file as a whole.
+
+**Methods.**
+
+- `sequence.load` (prepare) `{"sequence"}` or `{"path"}` loads it: `{"name","digest","valid",
+  "problems","steps","voided"}`. A sequence that cannot be read at all is refused `bad_sequence`
+  with its `problems`; one that can but cannot run here loads with `valid` false. While a series
+  is under way it is refused `sequence_running`.
+- `sequence.validate` (plan) `{"sequence"}`, `{"path"}` or `{}` (the loaded one) checks it and
+  loads nothing: `{"valid","digest","problems"}`.
+- `sequence.start` (run) starts the loaded sequence's series. An agent needs an approved series
+  bound to the loaded sequence (`not_approved`); a person must hold the seat. Refused
+  `no_sequence`, `sequence_invalid` or `sequence_running`.
+- `sequence.status` (read) and `sequence.stop` (stop; `not_running` when none is under way).
+  `sequence.start`, `sequence.status` and `sequence.stop` answer the status, `{"state","name",
+  "digest","step","steps","stop_reason","started_by","entries"}`: `state` one of `none`, `loaded`,
+  `running`, `waiting_for_person`, `completed`, `stopped`; each step's `state` `pending`,
+  `running`, `done` or `failed` with its `outcome`.
+- The event `sequence.changed` carries the status at each change.
+
+**Approval.** `seat.request` with `{"kind":"series","sequence":true}` (and no `runs`) asks for the
+loaded sequence's run steps as one series, bound to its digest (`sequence` `{"name","digest"}` in
+the request). The digest is over the sequence with its setup files read in, so any edit, of the
+file or a setup it names, gives another digest; loading any other sequence voids every request and
+approval bound to one (`seat.approval_void`, `the sequence changed (sequence.load)`), and loading
+the approved one back does not bring its approval back. The series' runs then use the approval as
+any series does.
+
+**Stopping.** The series stops, and leaves the station as it is, when: a run's pre-run checks warn
+when it is configured (it is not started); at a review hold the checks warn or the hand-off's stop
+conditions refuse the proceed (the run is left at its hold for a person); a run ends other than
+`completed`; a step fails; or `sequence.stop`. Its `abort` hooks are carried out.
+
+**Logging.** Every step and outcome is a `note` in the current run's log, `data`
+`{"action":"sequence","sequence","step","by"}`, `by` the client that started the series (or the
+person who said the setup is ready); entries before a run's start go into that run's log once it is
+configured. Each run step's end is the folder log's last entry before `end.json`
+(`data.action` `sequence_step_end`). Entries after the last run are in `sequence.status` and
+`sequence.changed` only.
+
+### Agent Notes
+
+`run.note` (note, an agent client's at any level, with or without the seat) `{"action","text",
+"fields","module"}` writes an entry of kind `agent_note`: the agent's own record of what it saw or
+decided. Only `action` is required; the service adds `time` (the station's clock, Unix seconds) and
+`actor` (the agent as the session names it), and keeps `fields` beside them in the entry's `data`.
+It goes to every live run's log, or the live run of `module`; with no live run, to `module`'s last
+closed run folder, appended to its `log.jsonl` with the next `seq`. Refused `agent_only` (a person),
+`no_live_run`, `no_run_folder` or `record_open` (the folder's record has not ended). Answer:
+`{"kind":"agent_note","at_unix","action","actor","to","modules","folder","seq"}`, `to` `live` or
+`folder`. The controller never writes an `agent_note`, and a report never counts one as an
+operator's action or the controller's event.
 
 ### Stations
 
@@ -2809,7 +2906,7 @@ control), "the service (shutting down)" (the stop at shutdown) and "a sender the
 of" (a stop whose sender was lost; the log never guesses one). `by` null is no sender (an end
 the schedule or a protection brought), and "schedule" a level the schedule set; every module's
 log names its senders the same way. A report counts as an operator's action only an entry a
-client sent.
+client sent, and never an `agent_note` (an agent client's own note, "Agent Notes").
 
 ### Pre-Run Checks
 

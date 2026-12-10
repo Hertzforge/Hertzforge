@@ -83,6 +83,11 @@ SERVICE_SENDERS = frozenset({'the service (nobody held control)',
                              'the service (shutting down)',
                              'a sender the run was not told of'})
 
+#: the log kind of an agent client's own note (schema/PROTOCOL.md, "Agent
+#: Notes"): the agent's record of its reasoning, never an operator's or the
+#: controller's event
+AGENT_NOTE = 'agent_note'
+
 
 @dataclass(frozen=True)
 class Event:
@@ -135,6 +140,7 @@ class RunFacts:
     trips: tuple[Event, ...] = ()
     overloads: tuple[Event, ...] = ()
     operator_actions: tuple[Event, ...] = ()
+    agent_notes: tuple[Event, ...] = ()
     counts: tuple[tuple[int, str], ...] = ()
     events: tuple[Event, ...] = ()
     missing: tuple[str, ...] = ()
@@ -354,12 +360,16 @@ def facts(record: Any) -> RunFacts:
         alarms=tuple(e for e in events if e.kind == 'alarm'), trips=tuple(trips),
         overloads=tuple(e for e in events if e.kind == 'overload'),
         operator_actions=tuple(e for e in events if _client_sent(e)),
+        agent_notes=tuple(e for e in events if e.kind == AGENT_NOTE),
         counts=tuple(counts), events=tuple(events), missing=tuple(record.missing))
 
 
 def _client_sent(event: Event) -> bool:
     """Whether a client sent the entry: one naming its sender, or of the kind
-    `operator`, unless the sender is the schedule or the service itself."""
+    `operator`, unless the sender is the schedule or the service itself. An
+    agent client's own note is no action: it records what the agent thought."""
+    if event.kind == AGENT_NOTE:
+        return False
     by = event.data.get('by')
     if by == 'schedule' or by in SERVICE_SENDERS:
         return False
