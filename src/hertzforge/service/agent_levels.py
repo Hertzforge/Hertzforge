@@ -3,8 +3,9 @@ and every operation it may call (docs/agent-seat.md, "The Analysis Service").
 
 People reach the analysis service on its loopback listener, as before, and nothing here applies
 to them. An agent client reaches it only on the agent listener (`agent_listener`), at the level
-its installed certificate allows: its own ceiling, never above the site's. Each request is
-checked against the tables below before it runs:
+its installed certificate allows (its own ceiling, never above the site's) and, above Observe,
+only while it holds the station's seat, at most at the level it holds it at (`seat_lease`).
+Each request is checked against the tables below before it runs:
 
 - `METHODS` classes each request method by the lowest level that may call it; `None` marks a
   method only a person may call (a file dialog on the station's screen, deleting a run, taking
@@ -373,17 +374,34 @@ def level_of(method: str, params: Any) -> int | None:
     need = OPERATIONS[op]
     return None if need is None or level is None else max(level, need)
 
-def admit(level: int, agent: str, method: str, params: Any) -> None:
-    """Refuse (`refused`, the reason) a request an agent at `level` may not make."""
+def admit(level: int, agent: str, method: str, params: Any, holds: bool | None = True) -> None:
+    """Refuse (`refused`, with the control service's reason names) a request an agent at
+    `level` may not make. `holds` is whether the agent holds the station's seat (None: the
+    control service could not say): an agent without it may only read, as on the control
+    service, and while nobody can say, it may do anything but write."""
     try:
         need = level_of(method, params)
     except KeyError:
         what = (f'the operation {params.get("op")!r}' if method == 'op.run'
                 and isinstance(params, Mapping) else f'{method!r}')
         raise refused(f'{what} is not open to agents: it is not classed by level, and the '
-                      'analysis service refuses an agent anything unclassed') from None
+                      'analysis service refuses an agent anything unclassed', 'unclassified',
+                      {'method': method}) from None
     if need is None:
-        raise refused(f'{method} is a person\'s alone; agent "{agent}" may not call it')
+        raise refused(f'{method} is a person\'s alone; agent "{agent}" may not call it',
+                      'person_only', {'method': method})
+    if need == OBSERVE:
+        return
+    if holds is False:
+        raise refused(f'agent "{agent}" does not hold the station\'s seat, so it may only read '
+                      f'here; {method} needs the seat at level {need} ({NAMES[need]}). A person '
+                      'hands it the seat.', 'not_controller',
+                      {'method': method, 'needs': need, 'holder': None})
+    if holds is None and need >= PREPARE:
+        raise refused(f'the control service cannot be reached to say whether agent "{agent}" '
+                      f'holds the seat, so {method}, which writes, is refused until it can',
+                      'not_controller', {'method': method, 'needs': need, 'holder': None})
     if level < need:
         raise refused(f'{method} needs level {need} ({NAMES[need]}); agent "{agent}" holds '
-                      f'level {level} ({NAMES[level]})')
+                      f'level {level} ({NAMES[level]})', 'level_too_low',
+                      {'method': method, 'needs': need, 'level': level})

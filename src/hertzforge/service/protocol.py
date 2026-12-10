@@ -26,9 +26,11 @@ ERROR_CODES = ('bad_request', 'unknown_method', 'not_found', 'refused',
 
 class ProtocolError(Exception):
     """A request answered with an error response. `message` names the cause
-    in words a user can act on."""
+    in words a user can act on; `reason` (optional) names it for a program,
+    with `detail`, as `schema/PROTOCOL.md` ("Messages") describes."""
 
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(self, code: str, message: str, reason: str | None = None,
+                 detail: dict[str, Any] | None = None) -> None:
         if code not in ERROR_CODES:
             raise ValueError(f'unknown error code {code!r}')
         if not message:
@@ -36,6 +38,8 @@ class ProtocolError(Exception):
         super().__init__(message)
         self.code: str = code
         self.message: str = message
+        self.reason: str | None = reason
+        self.detail: dict[str, Any] | None = detail
 
 
 def bad_request(message: str) -> ProtocolError:
@@ -50,10 +54,12 @@ def not_found(message: str) -> ProtocolError:
     return ProtocolError('not_found', message)
 
 
-def refused(message: str) -> ProtocolError:
+def refused(message: str, reason: str | None = None,
+            detail: dict[str, Any] | None = None) -> ProtocolError:
     """An error for a well-formed request the service will not carry out,
-    such as an operation run on the wrong kind of dataset."""
-    return ProtocolError('refused', message)
+    such as an operation run on the wrong kind of dataset; `reason` names
+    the cause for a program."""
+    return ProtocolError('refused', message, reason, detail)
 
 
 @contextmanager

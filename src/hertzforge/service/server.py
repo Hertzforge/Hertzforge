@@ -46,6 +46,7 @@ from ..drawing.viz.geometry import forget_drawings
 from ..recipes import service as recipe_service
 from . import (
     agent_levels,
+    agent_paths,
     dialogs,
     display_units,
     drive_files,
@@ -912,8 +913,10 @@ class Connection:
             forget_drawings()
         try:
             if self.agent is not None:
-                agent_levels.admit(self.agent.level, self.agent.name, method, params)
+                level, holds = await self.agent.standing(method, params)
+                agent_levels.admit(level, self.agent.name, method, params, holds)
                 self.agent.guard(params)
+                agent_paths.check(method, params)
             if method == 'catalog.list':
                 _only(params, (), 'catalog.list')
                 frame = frames.encode_text(
@@ -1005,7 +1008,7 @@ class Connection:
                     f'{", ".join(recipe_service.RECIPE_METHODS)} and '
                     f'{", ".join(reports.REPORT_METHODS)}.')
         except ProtocolError as error:
-            frame = _error(ident, error.code, error.message)
+            frame = _error(ident, error.code, error.message, error.reason, error.detail)
         except asyncio.CancelledError:
             raise
         except Exception as error:
@@ -1023,9 +1026,14 @@ class Connection:
             pass
 
 
-def _error(ident: int, code: str, message: str) -> str:
-    return frames.encode_text({'type': 'response', 'id': ident,
-                               'error': {'code': code, 'message': message}})
+def _error(ident: int, code: str, message: str, reason: str | None = None,
+           detail: dict[str, Any] | None = None) -> str:
+    error: dict[str, Any] = {'code': code, 'message': message}
+    if reason is not None:
+        error['reason'] = reason
+    if detail is not None:
+        error['detail'] = detail
+    return frames.encode_text({'type': 'response', 'id': ident, 'error': error})
 
 
 def _reason(text: str) -> str:

@@ -85,19 +85,32 @@ another name or ceiling, closes that client's connections. The people's listener
 On Windows the analysis service does not read the folder's access list, so it honours no setting
 there and never listens for agents.
 
-The analysis service holds no seat: an agent works at the lower of its own ceiling and the
-site's. Every method, and every operation `op.run` runs, has a level in the interface
-description (`min_level` on each operation; `agent_methods` and `agent_levels` in the analysis
-part). A request is answered only when the agent's level reaches it: Observe reads (`catalog.list`,
-`recipe.list`), Plan works on the connection's own scratch project (most operations,
-`recipe.run`), Prepare writes a file (`project.save`, `tables.save`, `drive.convert`,
-`recipe.save`, operations that export). `project.claim`, `report.print`, `report.issue`,
-`files.choose` and `runs.delete` are a person's alone (`min_level` null). A method or operation
-with no level is refused, as is one above the agent's level, with `refused` and the levels in
-words. A request from an agent any of whose texts reaches the seat folder (by its name, or the
-same file by another path, or a descriptor or process path) is refused `refused`, as on the
-control service, though the analysis service names no `reason`; a person's requests are not
-checked.
+The analysis service holds no seat of its own; it asks the control service. For each agent
+request above Observe it sends `session.state` to the control service's people's listener on
+the same computer (`ws://127.0.0.1:8792/`), over one connection it keeps: the agent holds the
+seat when `holder_kind` is `"agent"` and `controller.name` is the agent's installed name, and it
+then works at the lowest of its own ceiling, the site's and the `level` it holds the seat at.
+Every method, and every operation `op.run` runs, has a level in the interface description
+(`min_level` on each operation; `agent_methods` and `agent_levels` in the analysis part):
+Observe reads (`catalog.list`, `recipe.list`), Plan works on the connection's own scratch
+project (most operations, `recipe.run`), Prepare writes a file (`project.save`, `tables.save`,
+`drive.convert`, `recipe.save`, operations that export). `project.claim`, `report.print`,
+`report.issue`, `files.choose` and `runs.delete` are a person's alone (`min_level` null).
+
+Refusals are `refused` with the control service's reason names: `unclassified` (a method or
+operation with no level), `person_only`, `not_controller` (above Observe without the seat; and,
+while the control service cannot be reached, any request that writes, Prepare and above, while
+Plan goes on), `level_too_low` (`detail.needs` and `detail.level`), `seat_folder` (a text that
+reaches the seat folder: by its name, the same file by another path, or a descriptor or process
+path), and `path_outside_data_root`. That last is as on the control service: every file or
+folder an agent names, to read or to write, must be absolute, without `..`, and resolve inside
+the data folder once every link along it is followed, a dangling one included. The analysis
+service's requests name their paths in many members, so it looks at every text at any depth:
+`path`, `folder`, `pair_path`, `paths`, `out`, `target`, `search` and `runs` are paths whenever
+they hold text (one per line or separated by semicolons), and any other text is taken for a
+path when it starts with `/`, `\`, `~`, `./`, `../` or a drive letter, or names something that
+exists from the service's working folder. `detail` is `{"method","param","path","params"}`.
+A person's requests are not checked.
 
 ## Frames
 

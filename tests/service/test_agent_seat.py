@@ -17,8 +17,9 @@ import sys
 import pytest
 
 from hertzforge.client import Client, ConnectionProblem, ServiceError, certificate_sha256
-from hertzforge.service import agent_levels, agent_listener, seat_setting
+from hertzforge.service import agent_levels, agent_listener, agent_paths, seat_setting
 from hertzforge.service.agent_listener import for_service
+from hertzforge.service.seat_lease import SeatLease
 from hertzforge.service.seat_setting import SeatPaths
 from hertzforge.service.server import Service
 
@@ -80,6 +81,69 @@ def seat(tmp_path, certificates):
 
 def go(coroutine):
     return asyncio.run(asyncio.wait_for(coroutine, 60))
+
+
+@pytest.fixture(autouse=True)
+def data_root(tmp_path, monkeypatch):
+    """The service's data folder, the one place an agent may name files."""
+    root = tmp_path / 'data'
+    root.mkdir()
+    monkeypatch.setenv('HERTZFORGE_DATA_ROOT', str(root))
+    return root
+
+
+class Held:
+    """The station's seat as the control service would tell it, without one: held by every
+    agent at `level` (or by none when `level` is None)."""
+
+    def __init__(self, level=3):
+        self.level = level
+        self.asked = []
+
+    async def standing(self, name):
+        self.asked.append(name)
+        return (False, None) if self.level is None else (True, self.level)
+
+    async def close(self):
+        pass
+
+
+class Control:
+    """A control service on loopback that answers `session.state` with `state`, as the real
+    one does: who holds the seat and, for an agent, at what level."""
+
+    def __init__(self):
+        self.state = {'role': 'observer', 'controller': None}
+        self.server = None
+        self.url = None
+
+    def held_by(self, name, level):
+        self.state = {'role': 'observer', 'controller': {'name': name, 'present': True},
+                      'holder_kind': 'agent', 'level': level, 'scope': 'run',
+                      'handed_by': 'Shell'}
+
+    def person(self, name='Shell'):
+        self.state = {'role': 'observer', 'controller': {'name': name, 'present': True}}
+
+    async def __aenter__(self):
+        from websockets.asyncio.server import serve
+
+        async def handler(socket):
+            await socket.send(json.dumps({'type': 'hello', 'protocol': 'sds/1',
+                                          'service': 'control', 'version': '0',
+                                          'interface': '1.0'}))
+            async for frame in socket:
+                message = json.loads(frame)
+                await socket.send(json.dumps({'type': 'response', 'id': message['id'],
+                                              'result': self.state}))
+
+        self.server = await serve(handler, '127.0.0.1', 0)
+        self.url = f'ws://127.0.0.1:{self.server.sockets[0].getsockname()[1]}/'
+        return self
+
+    async def __aexit__(self, *exc):
+        self.server.close()
+        await self.server.wait_closed()
 
 
 # ---- the setting ---------------------------------------------------------------------------
@@ -155,8 +219,9 @@ def test_the_analysis_port_is_the_one_after_the_controls():
 
 # ---- the listener --------------------------------------------------------------------------
 
-async def _open(seat_paths, service=None):
-    agent = for_service(service or Service(workers=1), seat_paths)
+async def _open(seat_paths, service=None, lease=None):
+    agent = for_service(service or Service(workers=1), seat_paths,
+                        lease if lease is not None else Held())
     await agent.refresh()
     assert agent.address is not None, agent.last_error
     return agent, f'wss://127.0.0.1:{agent.address[1]}/'
@@ -169,8 +234,8 @@ def _client(url, certificates, who):
 
 
 def test_an_agent_over_tls_runs_a_recipe_and_gets_a_verdict_with_evidence(seat, certificates,
-                                                                          tmp_path):
-    run = table_run(str(tmp_path / 'run'))
+                                                                          data_root):
+    run = table_run(str(data_root / 'run'))
 
     async def check():
         agent, url = await _open(seat)
@@ -193,7 +258,6 @@ def test_a_plan_level_agent_is_refused_a_write(seat, certificates, tmp_path):
     recipe = json.loads((seat_setting.Path(__file__).resolve().parents[2] / 'src' / 'hertzforge'
                          / 'recipes' / 'builtin' / 'setup.in_axis_polarity.json').read_text())
     recipe['id'] = 'lab.in_axis_polarity'
-    os.environ['HERTZFORGE_DATA_ROOT'] = str(tmp_path / 'data')
 
     async def check():
         agent, url = await _open(seat)
@@ -215,10 +279,7 @@ def test_a_plan_level_agent_is_refused_a_write(seat, certificates, tmp_path):
             await agent._unbind()
         return out
 
-    try:
-        out = go(check())
-    finally:
-        os.environ.pop('HERTZFORGE_DATA_ROOT', None)
+    out = go(check())
     assert out['recipe.save'] == ('refused', ('recipe.save needs level 2 (prepare); agent '
                                               '"planner" holds level 1 (plan)'))
     assert out['tables.save'][0] == 'refused' and 'level 2' in out['tables.save'][1]
@@ -475,3 +536,178 @@ def test_an_agent_may_not_name_the_seat_folder(seat, certificates, tmp_path):
 
     said = go(check())
     assert all('seat setting folder' in one for one in said), said
+
+
+# ---- files only inside the data folder -----------------------------------------------------
+
+def _refusal(client, method, params):
+    async def call():
+        with pytest.raises(ServiceError) as refused:
+            await client.call(method, params)
+        return refused.value
+    return call()
+
+
+def test_an_agent_names_files_only_inside_the_data_folder(seat, certificates, data_root,
+                                                           tmp_path):
+    """Reads and writes alike, whatever the request calls its path, links followed."""
+    outside = tmp_path / 'outside'
+    outside.mkdir()
+    (outside / 'notes.txt').write_text('t,x\n0,1\n')
+    run = table_run(str(data_root / 'run'))
+    os.symlink(outside, data_root / 'way_out')
+    os.symlink(outside / 'not_yet.csv', data_root / 'dangling.csv')
+
+    async def check():
+        agent, url = await _open(seat)
+        said = {}
+        try:
+            async with _client(url, certificates, 'preparer') as client:
+                for name, method, params in (
+                        # reads
+                        ('recipe run', 'recipe.run', {'id': 'setup.in_axis_polarity',
+                                                      'version': 1, 'run': str(outside)}),
+                        ('recipe input', 'recipe.run', {
+                            'id': 'setup.signature', 'version': 1, 'run': run,
+                            'inputs': {'reference_run': str(outside)}}),
+                        ('text preview', 'op.run', {'op': 'project.text_preview', 'params': {
+                            'path': str(outside / 'notes.txt')}}),
+                        ('drive inspect', 'drive.inspect', {'path': str(outside / 'notes.txt')}),
+                        ('import', 'project.import', {'path': str(outside / 'notes.txt')}),
+                        ('through a link', 'tables.load', {
+                            'path': str(data_root / 'way_out' / 'notes.txt'), 'kind': 'table'}),
+                        ('dot dot', 'tables.load', {
+                            'path': str(data_root / '..' / 'outside' / 'notes.txt'),
+                            'kind': 'table'}),
+                        ('home', 'tables.load', {'path': '~/notes.txt', 'kind': 'table'}),
+                        # writes
+                        ('save as', 'op.run', {'op': 'project.save_as', 'params': {
+                            'path': str(outside / 'p.hforge')}}),
+                        ('table', 'tables.save', {'kind': 'table', 'columns': ['x'],
+                                                  'rows': [[1]], 'path': str(outside / 't.csv')}),
+                        ('dangling link', 'tables.save', {
+                            'kind': 'table', 'columns': ['x'], 'rows': [[1]],
+                            'path': str(data_root / 'dangling.csv')}),
+                        ('report export', 'report.export', {'path': str(outside / 'r.pdf')}),
+                        ('drive convert', 'drive.convert', {'path': run, 'out': str(outside)}),
+                        ('reports from runs', 'op.run', {
+                            'op': 'project.reports_from_runs',
+                            'params': {'runs': f'{run}\n{outside}'}})):
+                    said[name] = await _refusal(client, method, params)
+                inside = await client.call('recipe.run', {'id': 'setup.in_axis_polarity',
+                                                          'version': 1, 'run': run})
+        finally:
+            await agent._unbind()
+        return said, inside
+
+    said, inside = go(check())
+    assert inside['verdict'] == 'pass'
+    wrong = {n: (e.reason, e.message) for n, e in said.items()
+             if e.reason != 'path_outside_data_root'}
+    assert not wrong, wrong
+    assert said['recipe input'].detail['param'] == 'inputs.reference_run'
+    assert said['text preview'].detail['param'] == 'params.path'
+    assert said['reports from runs'].detail['path'] == str(outside)
+    assert not any(outside.glob('*.csv')) and not (outside / 'p.hforge').exists()
+    assert not (outside / 'not_yet.csv').exists()
+
+
+def test_a_path_is_found_wherever_it_is_and_whatever_it_is_called(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / 'here.csv').write_text('x')
+    found = agent_paths.named_paths({
+        'op': 'project.plot', 'params': {
+            'geometry': '/etc/hosts', 'records': ['a', 'b'], 'units': 'm/s^2',
+            'search': '/one;/two', 'title': 'Run 3/4', 'file': 'here.csv',
+            'nested': [{'pair_path': 'relative.csv'}], 'text': 'two words', 'drive': 'C:\\x'}})
+    assert sorted(found) == sorted([
+        ('params.geometry', '/etc/hosts'), ('params.search', '/one'), ('params.search', '/two'),
+        ('params.file', 'here.csv'), ('params.nested[0].pair_path', 'relative.csv'),
+        ('params.drive', 'C:\\x')])
+    root = tmp_path / 'root'
+    root.mkdir()
+    assert agent_paths.inside_roots(str(root / 'new' / 'file.csv'), [str(root)])
+    assert not agent_paths.inside_roots('root/file.csv', [str(root)])
+    assert not agent_paths.inside_roots(str(root / '..' / 'root' / 'f'), [str(root)])
+    assert not agent_paths.inside_roots(str(tmp_path / 'rootless'), [str(root)])
+    assert not agent_paths.inside_roots(str(root / 'f'), [str(tmp_path / 'missing')])
+
+
+# ---- the station's seat --------------------------------------------------------------------
+
+def test_an_agent_without_the_seat_may_only_read(seat, certificates, data_root):
+    run = table_run(str(data_root / 'run'))
+    recipe_run = {'id': 'setup.in_axis_polarity', 'version': 1, 'run': run}
+
+    async def check():
+        async with Control() as control:
+            agent, url = await _open(seat, lease=SeatLease(control.url, retry_s=0))
+            said = {}
+            try:
+                async with _client(url, certificates, 'preparer') as client:
+                    # held by another agent: reads only
+                    control.held_by('planner', 1)
+                    said['listed'] = await client.call('recipe.list')
+                    said['other'] = await _refusal(client, 'recipe.run', recipe_run)
+                    # held by a person: the same, even a person who took the agent's name
+                    control.person()
+                    said['person'] = await _refusal(client, 'recipe.run', recipe_run)
+                    control.person('preparer')
+                    said['namesake'] = await _refusal(client, 'recipe.run', recipe_run)
+                    # handed to it at Plan: it plans, and may not write above what it holds
+                    control.held_by('preparer', 1)
+                    said['held'] = (await client.call('recipe.run', recipe_run))['verdict']
+                    said['above'] = await _refusal(client, 'recipe.save', {'recipe': {}})
+                    # taken back: the next request is refused
+                    control.person()
+                    said['taken'] = await _refusal(client, 'recipe.run', recipe_run)
+            finally:
+                await agent._unbind()
+            return said
+
+    said = go(check())
+    assert said['listed']['recipes']
+    for name in ('other', 'person', 'namesake', 'taken'):
+        assert said[name].reason == 'not_controller', (name, said[name].message)
+        assert 'does not hold the station\'s seat' in said[name].message
+    assert said['held'] == 'pass'
+    assert said['above'].reason == 'level_too_low' and 'holds level 1' in said['above'].message
+
+
+def test_with_no_control_service_an_agent_plans_but_does_not_write(seat, certificates,
+                                                                   data_root):
+    import socket as sockets
+    with sockets.socket() as s:
+        s.bind(('127.0.0.1', 0))
+        port = s.getsockname()[1]
+    run = table_run(str(data_root / 'run'))
+
+    async def check():
+        agent, url = await _open(seat, lease=SeatLease(f'ws://127.0.0.1:{port}/', timeout=1))
+        try:
+            async with _client(url, certificates, 'preparer') as client:
+                planned = await client.call('recipe.run', {'id': 'setup.in_axis_polarity',
+                                                           'version': 1, 'run': run})
+                refused = await _refusal(client, 'recipe.save', {'recipe': {}})
+        finally:
+            await agent._unbind()
+        return planned, refused
+
+    planned, refused = go(check())
+    assert planned['verdict'] == 'pass'
+    assert refused.reason == 'not_controller' and 'cannot be reached' in refused.message
+
+
+def test_refusals_name_their_reason_as_the_control_service_does():
+    from hertzforge.service.protocol import ProtocolError
+    cases = (((1, 'a', 'files.choose', {}), 'person_only'),
+             ((1, 'a', 'recipe.save', {}), 'level_too_low'),
+             ((1, 'a', 'project.brand_new', {}), 'unclassified'),
+             ((3, 'a', 'recipe.run', {}, False), 'not_controller'),
+             ((3, 'a', 'recipe.save', {}, None), 'not_controller'))
+    for args, reason in cases:
+        with pytest.raises(ProtocolError) as error:
+            agent_levels.admit(*args)
+        assert error.value.reason == reason, args
+    agent_levels.admit(0, 'a', 'recipe.list', {}, False)
+    agent_levels.admit(1, 'a', 'recipe.run', {}, None)
