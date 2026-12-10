@@ -24,7 +24,7 @@
 	{#if showTitle}<h3 class="title">{view.title}</h3>{/if}
 	<dl>
 		{#each view.rows as row, i (row.label + i)}
-			<div class="row {row.status}" class:long={typeof row.value === 'string' && row.value.length > 24}>
+			<div class="row {row.status}" class:long={typeof row.value === 'string' && row.value.length > 24} data-testid="reading-row-{row.label}">
 				<dt title={row.label}>{row.label}</dt>
 				<dd>
 					<span class="value num">{valueText(row.value)}</span>{#if row.unit}<span class="unit">{row.unit}</span>{/if}
