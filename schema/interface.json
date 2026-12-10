@@ -7211,6 +7211,15 @@
         ]
       },
       {
+        "id": "project.reciprocal_pairs",
+        "workspace": "modal",
+        "params": [
+          "frf",
+          "component",
+          "records"
+        ]
+      },
+      {
         "id": "project.paired_stage",
         "workspace": "random",
         "params": [
