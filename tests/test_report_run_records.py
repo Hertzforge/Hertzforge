@@ -448,8 +448,8 @@ def test_the_controller_lost_and_back_notes_are_no_operator_actions(projects):
     # control is back, and that a hand-off's scope ended name the client they
     # are about in `by`: not a sender
     entries = [
-        ('note', 'controller lost: Operator closed its connection; the run goes on, and '
-                 'stops with its controlled stop in 30 s unless control is claimed',
+        ('note', ('controller lost: Operator closed its connection; the run goes on, and '
+                  'stops with its controlled stop in 30 s unless control is claimed'),
          {'action': 'controller_lost', 'by': 'Operator closed its connection'}),
         ('note', 'controller back: Operator holds control again',
          {'action': 'controller_back', 'by': 'Operator'}),
