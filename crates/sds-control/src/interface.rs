@@ -1089,7 +1089,8 @@ mod tests {
                 if p.is_dir() {
                     dirs.push(p);
                 } else if p.extension().is_some_and(|x| x == "rs") {
-                    let text = std::fs::read_to_string(&p).unwrap();
+                    // A Windows checkout has CRLF line ends; the test module is found by "\n".
+                    let text = std::fs::read_to_string(&p).unwrap().replace("\r\n", "\n");
                     let code = match text.find("#[cfg(test)]\nmod tests") {
                         Some(i) => text[..i].to_owned(),
                         None => text,
