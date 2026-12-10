@@ -42,6 +42,7 @@
 //! as the driver states them (`tests/forbidden_deps.rs` holds the dependency line).
 #![forbid(unsafe_code)]
 
+pub mod agent_client;
 pub mod codec;
 pub mod explorer;
 pub mod laws;
@@ -60,6 +61,8 @@ pub mod pulse;
 pub mod random;
 pub mod record;
 pub mod recorder;
+pub mod seat;
+pub mod seat_protected;
 pub mod server;
 pub mod session;
 pub mod shock;
