@@ -29,7 +29,7 @@ pub mod scpi;
 pub mod sim;
 pub mod visa;
 
-pub use bank::{Bank, Hooks, Info, LimitTrip, Sample};
+pub use bank::{Bank, Hold, Hooks, Info, LimitTrip, Sample};
 
 use serde_json::{Map, Value};
 use std::fmt;
@@ -133,6 +133,9 @@ impl ArgType {
 pub struct CommandSpec {
     pub name: String,
     pub args: Vec<(String, ArgType)>,
+    /// The bounds a number argument must keep, as the station list sets them:
+    /// (argument, min, max).
+    pub bounds: Vec<(String, Option<f64>, Option<f64>)>,
 }
 
 impl CommandSpec {
@@ -140,6 +143,7 @@ impl CommandSpec {
         CommandSpec {
             name: name.to_owned(),
             args: args.iter().map(|(n, t)| ((*n).to_owned(), *t)).collect(),
+            bounds: Vec::new(),
         }
     }
 
@@ -184,6 +188,25 @@ impl CommandSpec {
                 self.name
             )));
         }
+        for (name, min, max) in &self.bounds {
+            let Some(v) = given.get(name).and_then(Value::as_f64) else {
+                continue;
+            };
+            let low = min.is_some_and(|m| v < m);
+            let high = max.is_some_and(|m| v > m);
+            if low || high {
+                let range = match (min, max) {
+                    (Some(a), Some(b)) => format!("{a} to {b}"),
+                    (Some(a), None) => format!("at least {a}"),
+                    (None, Some(b)) => format!("at most {b}"),
+                    (None, None) => String::new(),
+                };
+                return Err(Error::BadCommand(format!(
+                    "{}: \"{name}\" is {range} at this station, not {v}",
+                    self.name
+                )));
+            }
+        }
         Ok(given)
     }
 
@@ -193,7 +216,12 @@ impl CommandSpec {
             .iter()
             .map(|(n, t)| (n.clone(), Value::from(t.name())))
             .collect();
-        serde_json::json!({"name": self.name, "args": args})
+        let bounds: Map<String, Value> = self
+            .bounds
+            .iter()
+            .map(|(n, lo, hi)| (n.clone(), serde_json::json!({"min": lo, "max": hi})))
+            .collect();
+        serde_json::json!({"name": self.name, "args": args, "bounds": bounds})
     }
 }
 

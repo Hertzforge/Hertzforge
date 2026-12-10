@@ -8,7 +8,8 @@
 //! {"format": "hertzforge-instruments/1",
 //!  "instruments": [
 //!    {"name": "chamber", "driver": "simulated_chamber", "period_s": 1, "tau_s": 60,
-//!     "limits": [{"reading": "temperature_c", "above": 80}]},
+//!     "limits": [{"reading": "temperature_c", "above": 80}],
+//!     "bounds": {"set_temperature": {"c": {"min": -40, "max": 70}}}},
 //!    {"name": "dmm", "driver": "scpi", "transport": {"tcp": "192.0.2.10:5025"},
 //!     "timeout_s": 2, "readings": [{"name": "dc_v", "unit": "V", "query": "MEAS:VOLT:DC?"}],
 //!     "commands": [{"name": "identify", "query": "*IDN?"}]}]}
@@ -16,17 +17,22 @@
 //!
 //! Every entry has `name` (letters, digits, `_` and `-`: it names the instrument's
 //! stream file), `driver`, and may have `title`, `period_s` (between samples, 1 s),
-//! `timeout_s` (each I/O, 2 s), `limits` and `on_fault` (`stop`, the default, or
-//! `warn`: what a limit does when its reading cannot be taken). The rest are the driver's own
+//! `timeout_s` (each I/O, 2 s), `limits`, `on_fault` (`stop`, the default, or
+//! `warn`: what a limit does when its reading cannot be taken) and `bounds` (each
+//! command's number arguments' `min` and `max` at this station). Names a Windows
+//! file system reserves (`CON`, `NUL`, `COM1`, ...) and names that differ only by
+//! case are refused. The rest are the driver's own
 //! ([`crate::sim`], [`crate::scpi`], [`crate::visa`]).
 //!
 //! A file that cannot be read or does not follow this form is not used at all, and
 //! the service says why. An instrument whose driver cannot be made (VISA, or a limit
-//! on a reading the driver does not give) is left out and listed with the reason.
+//! on a reading the driver does not give) is left out and listed with the reason;
+//! when it has limits, [`crate::Bank::unenforced`] names it too, and the service
+//! arms no run while any is.
 
 use crate::scpi::{Scpi, ScpiSettings};
 use crate::sim::{ChamberSettings, SimulatedChamber};
-use crate::{Error, Instrument, Limit, Side};
+use crate::{ArgType, CommandSpec, Error, Instrument, Limit, Side};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -44,7 +50,46 @@ const COMMON: &[&str] = &[
     "timeout_s",
     "limits",
     "on_fault",
+    "bounds",
 ];
+
+/// Names a Windows file system reserves, whatever their case: an instrument's name
+/// names its stream file, so none of these.
+const RESERVED: &[&str] = &[
+    "CON", "PRN", "AUX", "NUL", "COM0", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7",
+    "COM8", "COM9", "LPT0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+];
+
+/// The station's bound on a command's number argument.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Bound {
+    pub command: String,
+    pub arg: String,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+}
+
+/// Put `bounds` on `commands`: `Err` when one names a command the instrument does
+/// not take or an argument of it that is not a number.
+pub fn bound(commands: &mut [CommandSpec], bounds: &[Bound]) -> Result<(), String> {
+    for b in bounds {
+        let c = commands
+            .iter_mut()
+            .find(|c| c.name == b.command)
+            .ok_or_else(|| format!("a bound is on \"{}\", which it has no command", b.command))?;
+        match c.args.iter().find(|(n, _)| *n == b.arg) {
+            Some((_, ArgType::Number | ArgType::Integer)) => {}
+            _ => {
+                return Err(format!(
+                    "a bound is on \"{}\" of {}, which is no number argument of it",
+                    b.arg, b.command
+                ))
+            }
+        }
+        c.bounds.push((b.arg.clone(), b.min, b.max));
+    }
+    Ok(())
+}
 
 /// What a limit nobody can read does: stop a run (the default), or only warn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -74,6 +119,8 @@ pub struct Entry {
     pub limits: Vec<Limit>,
     /// What a limit nobody can read does.
     pub on_fault: OnFault,
+    /// The station's bounds on its commands' number arguments.
+    pub bounds: Vec<Bound>,
     /// The entry as given, for the driver's own members.
     pub members: Map<String, Value>,
 }
@@ -135,8 +182,16 @@ pub fn parse(v: &Value) -> Result<Vec<Entry>, String> {
                 format!("instrument {k}'s \"name\" is 1 to 64 letters, digits, \"_\" or \"-\"")
             })?
             .to_owned();
-        if out.iter().any(|x| x.name == name) {
-            return Err(format!("the instrument \"{name}\" is listed twice"));
+        if RESERVED.iter().any(|r| r.eq_ignore_ascii_case(&name)) {
+            return Err(format!(
+                "instrument {k}'s \"name\" \"{name}\" is reserved by Windows for a device"
+            ));
+        }
+        if let Some(x) = out.iter().find(|x| x.name.eq_ignore_ascii_case(&name)) {
+            return Err(format!(
+                "the instrument \"{name}\" is listed twice (\"{}\" differs only by case)",
+                x.name
+            ));
         }
         let at = |why: String| format!("instrument \"{name}\": {why}");
         let driver = e
@@ -183,6 +238,46 @@ pub fn parse(v: &Value) -> Result<Vec<Entry>, String> {
             Some(Some("warn")) => OnFault::Warn,
             Some(_) => return Err(at("\"on_fault\" is stop or warn".into())),
         };
+        let mut bounds = Vec::new();
+        if let Some(b) = e.get("bounds") {
+            let bad = || {
+                at(
+                    "\"bounds\" is {command: {argument: {\"min\", \"max\"}}}, finite numbers, \
+                    min not above max"
+                        .into(),
+                )
+            };
+            for (command, args) in b.as_object().ok_or_else(bad)? {
+                for (arg, mm) in args.as_object().ok_or_else(bad)? {
+                    let mm = mm.as_object().ok_or_else(bad)?;
+                    if mm.is_empty() || mm.keys().any(|k| k != "min" && k != "max") {
+                        return Err(bad());
+                    }
+                    let num = |k: &str| -> Result<Option<f64>, String> {
+                        match mm.get(k) {
+                            None => Ok(None),
+                            Some(v) => v
+                                .as_f64()
+                                .filter(|x| x.is_finite())
+                                .map(Some)
+                                .ok_or_else(bad),
+                        }
+                    };
+                    let (min, max) = (num("min")?, num("max")?);
+                    if let (Some(a), Some(b)) = (min, max) {
+                        if a > b {
+                            return Err(bad());
+                        }
+                    }
+                    bounds.push(Bound {
+                        command: command.clone(),
+                        arg: arg.clone(),
+                        min,
+                        max,
+                    });
+                }
+            }
+        }
         let mut limits = Vec::new();
         for (j, l) in e
             .get("limits")
@@ -243,6 +338,7 @@ pub fn parse(v: &Value) -> Result<Vec<Entry>, String> {
             timeout_s,
             limits,
             on_fault,
+            bounds,
             members: e.clone(),
         });
     }
@@ -269,6 +365,8 @@ pub fn build(e: &Entry) -> Result<Box<dyn Instrument>, Error> {
         }
         other => return Err(Error::NotAvailable(format!("no driver \"{other}\""))),
     };
+    let mut commands = inst.commands();
+    bound(&mut commands, &e.bounds).map_err(Error::BadCommand)?;
     let readings = inst.readings();
     if let Some(l) = e
         .limits
