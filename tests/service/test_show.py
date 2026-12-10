@@ -735,6 +735,8 @@ def test_the_averaging_form_draws_its_frames_on_the_history(plate, validate):
         assert span['x0'] == frames[0]['x0'] and span['x1'] == frames[-1]['x1']
         assert span['drag']['op'] == 'project.drag_averaging' and span['drag']['high'] == 'stop'
         assert f'5 frames of {2048 / rate:g} s, lines {rate / 2048:.4g} Hz apart' in out['note']
+        # what the frames give the level: three quarters overlap leaves 5.8 of the 10 DOF
+        assert '10 DOF, 5.785 with the overlap; 90 % band -3.3 / +5.8 dB' in out['note']
     # what was typed is drawn, not stored
     held = project[history].averaging
     assert held is None or (held.frame_length, held.frames) != (2048, 5)
@@ -1297,3 +1299,16 @@ def test_picked_records_offer_only_their_own_quantities(validate):
 def test_the_quantity_pref_is_a_text_or_null(records):
     with pytest.raises(ProtocolError, match='"quantity" is a quantity the view lists'):
         shown(_mixed_history(), 'Run', records=records, prefs={'quantity': 3})
+
+
+@pytest.mark.parametrize('overlap, frames, said', [
+    # the training's record, FIG 15-4: Welch's count and the band chapter 15 prints
+    (0.5, 119, '238 DOF, 225.6 with the overlap; 90 % band -0.6 / +0.7 dB'),
+    # frames that share nothing: one count, and MIL-STD-810H's 120 DOF band
+    (0.0, 60, '120 DOF; 90 % band -0.9 / +1.0 dB'),
+])
+def test_the_averaging_note_says_what_the_frames_give_the_level(overlap, frames, said):
+    from hertzforge.core.averaging import Averaging
+    from hertzforge.service.show import statistics_said
+
+    assert statistics_said(Averaging(1024, overlap, 'hann', frames, 0.0)) == said
