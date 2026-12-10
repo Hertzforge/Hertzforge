@@ -194,6 +194,20 @@ def test_fit_modes_replays_a_complex_fit():
     assert np.allclose(replayed.shape_matrix, session.shape_set().shape_matrix)
 
 
+def test_refreshing_a_complex_fit_gives_complex_modes_again():
+    frf, _truth = plant()
+    project = hertzforge.Project()
+    project.add('FRF', frf)
+    session = ModalFitSession(project['FRF'], complex_modes=True)
+    for frequency in (50.0, 51.0):
+        session.confirm(frequency, 0.01)
+    project.add('Modes', session.shape_set())
+    project.fit_replay_line('FRF', 'Modes', session)
+    project.refresh('Modes')
+    assert project['Modes'].is_complex
+    assert np.allclose(project['Modes'].shape_matrix, session.shape_set().shape_matrix)
+
+
 def test_the_kind_cannot_change_under_confirmed_modes():
     frf, _truth = plant()
     session = ModalFitSession(frf)
