@@ -193,6 +193,7 @@ export const ROW_GLYPHS: Record<string, string> = {
 	'project.reciprocal_pairs': 'reciprocal_pair',
 	'project.drive_prediction': 'drive_prediction',
 	'project.dwell': 'sine_profile',
+	'project.tracking_band': 'sine_profile',
 	'project.edit_solid': 'edit',
 	'project.edit_specification': 'edit',
 	'project.element_groups': 'groups',

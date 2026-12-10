@@ -89,8 +89,13 @@ def plot_sine_tracking(history, specification, settings, path, size=None, **kw):
                           specification='Spec'), size)
 
 
-def plot_tracking_filter(*args, **kw):
-    raise NoReading('the tracking band drawn on its record (plot_tracking_filter)')
+def plot_tracking_filter(history, specification, setting, path, cursor_hz=0.0, size=None,
+                         **kw):
+    # the onset is found by matched filter, as the app finds it; the guide gives it by hand
+    return draw(path, run({'History': history, 'Spec': specification},
+                          'project.tracking_band', history='History', specification='Spec',
+                          proportional=100.0 * (setting.proportional or 0.0),
+                          fixed=setting.fixed or 0.0, at=float(cursor_hz)), size)
 
 
 def plot_srs_tolerance(spectra, specification, path, outer=(-3.0, 6.0), size=None, **kw):

@@ -20,7 +20,7 @@ import guide_readings
 import make_guide_figures
 
 #: the figures whose reading Hertzforge does not have, each with why (`guide_readings`)
-NO_READING = {'sine_tracking_band', 'plot_composition', 'transformation_residual'}
+NO_READING = {'plot_composition', 'transformation_residual'}
 #: the figures that draw some of their pictures, and not the rest
 PARTLY = {'rms_check', 'mixed_mode'}
 
@@ -68,4 +68,4 @@ def test_the_guide_figures_draw(tmp_path):
     assert {n for n, r in results.items() if r == 'failed'} == set()
     assert {n for n, r in results.items() if r == 'no reading'} == NO_READING
     assert {n for n, r in results.items() if r == 'partly drawn'} == PARTLY
-    assert len(list(tmp_path.glob('*.png'))) == 49
+    assert len(list(tmp_path.glob('*.png'))) == 51

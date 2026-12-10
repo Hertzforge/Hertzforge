@@ -6709,6 +6709,18 @@
         ]
       },
       {
+        "id": "project.tracking_band",
+        "workspace": "sine",
+        "params": [
+          "history",
+          "specification",
+          "record",
+          "proportional",
+          "fixed",
+          "at"
+        ]
+      },
+      {
         "id": "project.dwell",
         "workspace": "sine",
         "params": [

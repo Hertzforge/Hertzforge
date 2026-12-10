@@ -114,7 +114,7 @@ VERBS = {f'project.{name}': verb for name, verb in {
     'remove_breakpoint': 'Remove Breakpoint', 'scale_specification': 'Scale Spec',
     'specification_areas': 'Areas', 'predict': 'Predict', 'sine_extraction': 'Extract Levels',
     'level_error': 'Level Error', 'sine_distortion': 'Distortion', 'sine_frequency': 'Frequency',
-    'dwell': 'Dwell', 'mixed_mode': 'Data Sheet', 'pulse_check': 'Check Pulse', 'stroke': 'Stroke',
+    'dwell': 'Dwell', 'tracking_band': 'Tracking Band', 'mixed_mode': 'Data Sheet', 'pulse_check': 'Check Pulse', 'stroke': 'Stroke',
     'replication_fit': 'Fit', 'wavelet': 'Wavelet', 'set_shock': 'Mark Shock',
     'remove_shock': 'Unmark Shock', 'shocks': 'Shocks', 'new_geometry': 'New Geometry',
     'solids': 'Show Solids', 'add_solid_block': 'Add Block', 'add_solid_cylinder': 'Add Cylinder',
