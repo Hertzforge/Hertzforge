@@ -262,6 +262,7 @@ impl Session {
                 saw_run: false,
                 run_module: None,
                 suspended: None,
+                walk_away: false,
             }),
         });
         self.deadline = None;

@@ -151,6 +151,15 @@ const fn person_seat(name: &'static str) -> Method {
     }
 }
 
+/// A read only a person may send: what it shows is for a person's screen.
+const fn person_read(name: &'static str) -> Method {
+    Method {
+        person_only: true,
+        min_level: None,
+        ..m(name, Class::Read)
+    }
+}
+
 use Class::{Note, PersonOnly, Plan, Prepare, Read, Run, Seat, Stop};
 
 /// Every method the control service serves, with its class. Kept in the order of
@@ -479,6 +488,9 @@ pub const TABLE: &[Method] = &[
     // The seat's hand-off and take-back: a person's verbs.
     person_seat("seat.hand_off"),
     person_seat("seat.take_back"),
+    // The installed agent clients, their ceilings and whether each is connected,
+    // and the agent listener's address: for the hand-off dialog and the admin page.
+    person_read("seat.clients"),
     // Approvals: an agent at level 3 asks; any person connection decides.
     m("seat.request", Run),
     m("seat.answer", Note),
@@ -944,6 +956,9 @@ pub struct AgentSeat {
     pub run_module: Option<String>,
     /// The stop condition that has been met, if one has.
     pub suspended: Option<&'static str>,
+    /// A walk-away hand-off: a series with no person present, accepted only when
+    /// the site allows it and a notification channel's last test succeeded.
+    pub walk_away: bool,
 }
 
 impl AgentSeat {
@@ -957,6 +972,7 @@ impl AgentSeat {
             "handed_by": self.handed_by.name,
             "stop_on": self.stop_on.names(),
             "suspended": self.suspended,
+            "walk_away": self.walk_away,
         })
     }
 }
@@ -1063,7 +1079,8 @@ mod tests {
     fn the_rows_agree_with_their_class() {
         for m in TABLE {
             assert_eq!(m.person_only, m.min_level.is_none(), "{}", m.name);
-            if m.class != Class::Seat {
+            // A seat verb's level is its own; a person's read has none.
+            if m.class != Class::Seat && !(m.class == Class::Read && m.person_only) {
                 assert_eq!(m.min_level, m.class.min_level(), "{}", m.name);
             }
             if m.dry_run_plan {

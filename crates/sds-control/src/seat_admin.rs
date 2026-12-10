@@ -8,7 +8,9 @@
 //!
 //! No protocol method reaches anything here.
 
+use crate::notify::{self, Channel, Kind, Security};
 use crate::seat_setting::{self as seat, InstalledClient, SeatPaths, Setting};
+use serde_json::{json, Value};
 use std::net::SocketAddr;
 
 pub const USAGE: &str = "usage: sds-control seat <command>\n\
@@ -24,7 +26,21 @@ password; set-password sets it the first time and changes it after.\n\
   set-ceiling <0-3>                       the highest seat level allowed at this site\n\
   add-client <name> <sha256 | cert.pem> [--ceiling <0-3>]\n\
                                           install an agent client's certificate\n\
-  remove-client <name>                    remove an installed agent client";
+  remove-client <name>                    remove an installed agent client\n\
+  walk-away <on|off>                      allow or refuse walk-away hand-offs (a series\n\
+                                          with no person present) at this site\n\
+  add-notify <name> webhook [--header <name>] [--events <list>]\n\
+                                          a JSON POST over HTTPS; asks for its URL, and\n\
+                                          the header's value with --header (kept secret)\n\
+  add-notify <name> email --host <host> --from <address> --to <address,...>\n\
+             [--port <n>] [--security starttls|tls|none] [--user <account>] [--events <list>]\n\
+                                          email over SMTP; asks for the account's password\n\
+                                          with --user (kept secret)\n\
+  remove-notify <name>                    remove a notification channel and its secrets\n\
+  test-notify <name>                      send a test message and record whether it went;\n\
+                                          walk-away needs a channel whose last test did\n\
+\n\
+--events lists alarm, run_end, hand_back and person (all four by default).";
 
 /// What the command needs from the person at the terminal.
 pub trait Console {
@@ -129,6 +145,14 @@ pub fn run(
             }
         }
     }
+    let change = match change {
+        Change::AddNotify(channel) => return add_notify(paths, &current, channel, console),
+        Change::RemoveNotify(name) => return remove_notify(paths, &current, &name, console),
+        Change::TestNotify(name) => {
+            return test_notify(paths, &current, &name, console, &notify::Roots::default())
+        }
+        other => other,
+    };
     if matches!(change, Change::SetPassword) {
         let new = new_password(console)?;
         let words = if hash.is_some() {
@@ -216,6 +240,10 @@ enum Change {
         ceiling: u8,
     },
     RemoveClient(String),
+    WalkAway(bool),
+    AddNotify(Channel),
+    RemoveNotify(String),
+    TestNotify(String),
 }
 
 impl Change {
@@ -264,6 +292,20 @@ impl Change {
             "remove-client" => match rest {
                 [name] => Change::RemoveClient(name.clone()),
                 _ => return Err(format!("remove-client takes one name\n\n{USAGE}")),
+            },
+            "walk-away" => match rest {
+                [w] if w == "on" => Change::WalkAway(true),
+                [w] if w == "off" => Change::WalkAway(false),
+                _ => return Err(format!("walk-away takes on or off\n\n{USAGE}")),
+            },
+            "add-notify" => Change::AddNotify(notify_channel(rest)?),
+            "remove-notify" => match rest {
+                [name] => Change::RemoveNotify(name.clone()),
+                _ => return Err(format!("remove-notify takes one name\n\n{USAGE}")),
+            },
+            "test-notify" => match rest {
+                [name] => Change::TestNotify(name.clone()),
+                _ => return Err(format!("test-notify takes one name\n\n{USAGE}")),
             },
             other => return Err(format!("unknown seat command {other}\n\n{USAGE}")),
         })
@@ -320,7 +362,307 @@ impl Change {
                 }
                 format!("client \"{name}\" removed")
             }
+            Change::WalkAway(on) => {
+                s.walk_away = on;
+                if on {
+                    "walk-away allowed".into()
+                } else {
+                    "walk-away refused".into()
+                }
+            }
+            // Made in `run`, with their secrets.
+            Change::AddNotify(_) | Change::RemoveNotify(_) | Change::TestNotify(_) => {
+                return Err("a notification change is made with its secrets".into())
+            }
         })
+    }
+}
+
+/// The channel `add-notify <name> <kind> ...` describes, its secrets still to ask.
+fn notify_channel(rest: &[String]) -> Result<Channel, String> {
+    let usage = || format!("add-notify takes <name> webhook|email and its options\n\n{USAGE}");
+    let (name, kind, flags) = match rest {
+        [name, kind, flags @ ..] => (name, kind.as_str(), flags),
+        _ => return Err(usage()),
+    };
+    seat::check_name(name)?;
+    let mut options: std::collections::BTreeMap<&str, &str> = Default::default();
+    let mut i = 0;
+    while i < flags.len() {
+        let flag = flags[i].as_str();
+        let known = match kind {
+            "webhook" => &["--header", "--events"][..],
+            "email" => &[
+                "--host",
+                "--port",
+                "--security",
+                "--from",
+                "--to",
+                "--user",
+                "--events",
+            ][..],
+            _ => return Err(usage()),
+        };
+        let (Some(value), true) = (flags.get(i + 1), known.contains(&flag)) else {
+            return Err(format!(
+                "add-notify {kind}: {flag} is not one of its options\n\n{USAGE}"
+            ));
+        };
+        if options.insert(flag, value.as_str()).is_some() {
+            return Err(format!("add-notify: {flag} is given twice"));
+        }
+        i += 2;
+    }
+    let events = match options.get("--events") {
+        Some(list) => notify::parse_events(
+            Some(&Value::from(
+                list.split(',')
+                    .map(|e| Value::from(e.trim()))
+                    .collect::<Vec<_>>(),
+            )),
+            name,
+        )?,
+        None => notify::parse_events(None, name)?,
+    };
+    let kind = if kind == "webhook" {
+        let header = options.get("--header").map(|h| (*h).to_owned());
+        if let Some(h) = &header {
+            notify::check_header_name(h)?;
+        }
+        // The host comes from the URL, asked for after the password.
+        Kind::Webhook {
+            host: String::new(),
+            header,
+        }
+    } else {
+        let need = |k: &str| {
+            options
+                .get(k)
+                .map(|v| (*v).to_owned())
+                .ok_or_else(|| format!("add-notify email needs {k}\n\n{USAGE}"))
+        };
+        let security = match options.get("--security") {
+            None => Security::StartTls,
+            Some(s) => Security::from_name(s)
+                .ok_or_else(|| format!("--security {s} is not starttls, tls or none"))?,
+        };
+        let host = need("--host")?;
+        if security == Security::None && !notify::is_loopback_host(&host) {
+            return Err(
+                "A mail server without TLS (--security none) is allowed only on this computer \
+                 (localhost); use starttls or tls."
+                    .into(),
+            );
+        }
+        let port = match options.get("--port") {
+            None => security.default_port(),
+            Some(p) => p
+                .parse::<u16>()
+                .ok()
+                .filter(|p| *p > 0)
+                .ok_or_else(|| format!("--port {p} is not a port"))?,
+        };
+        let from = need("--from")?;
+        let to: Vec<String> = need("--to")?
+            .split(',')
+            .map(|t| t.trim().to_owned())
+            .filter(|t| !t.is_empty())
+            .collect();
+        for a in std::iter::once(&from).chain(&to) {
+            notify::check_address(a)?;
+        }
+        if to.is_empty() {
+            return Err("--to names at least one address".into());
+        }
+        Kind::Email {
+            host,
+            port,
+            security,
+            from,
+            to,
+            user: options.get("--user").map(|u| (*u).to_owned()),
+        }
+    };
+    Ok(Channel {
+        name: name.clone(),
+        kind,
+        events,
+        last_test: None,
+    })
+}
+
+/// Write `next` with its audit line first (and the line saying so if it is not
+/// written); `Changed: <words>.`
+fn commit(paths: &SeatPaths, account: &str, next: &Setting, words: &str) -> Result<String, String> {
+    seat::append_audit(paths, account, words)
+        .map_err(|e| format!("The audit file could not be written, so nothing changed: {e}"))?;
+    if let Err(e) = seat::write(paths, next) {
+        let _ = seat::append_audit(paths, account, &format!("not applied ({words}): {e}"));
+        return Err(format!(
+            "The setting could not be written ({}): {e}",
+            paths.file().display()
+        ));
+    }
+    Ok(format!("Changed: {words}."))
+}
+
+fn read_secrets(paths: &SeatPaths) -> Result<notify::Secrets, String> {
+    notify::read_secrets(paths, true).map_err(|why| {
+        format!(
+            "The notification secrets file is not honoured, so nothing is changed: {why}. Fix \
+             it (mode 0600), or remove it and add the channels again."
+        )
+    })
+}
+
+/// `add-notify`: the channel, its secrets asked for at the terminal with no echo,
+/// the secrets written to their own file and the channel to the setting. Its last
+/// test is none, so walk-away waits for `test-notify`.
+fn add_notify(
+    paths: &SeatPaths,
+    current: &Setting,
+    mut channel: Channel,
+    console: &mut dyn Console,
+) -> Result<String, String> {
+    let name = channel.name.clone();
+    if current.notify.iter().any(|c| c.name == name) {
+        return Err(format!(
+            "A notification channel named \"{name}\" is there already."
+        ));
+    }
+    if current.notify.len() >= notify::MAX_CHANNELS {
+        return Err(format!(
+            "The setting holds at most {} notification channels.",
+            notify::MAX_CHANNELS
+        ));
+    }
+    let mut secrets = read_secrets(paths)?;
+    let secret = match &mut channel.kind {
+        Kind::Webhook { host, header } => {
+            let url = console.password("Webhook URL (kept secret, not shown): ")?;
+            let url = url.trim().to_owned();
+            *host = notify::check_webhook_url(&url)
+                .map_err(|why| format!("That webhook URL is not used: {why}; nothing changed."))?;
+            let mut s = json!({"url": url});
+            if let Some(h) = header {
+                let v = console.password(&format!("Value of the {h} header (kept secret): "))?;
+                if v.is_empty() || v.contains(['\r', '\n']) {
+                    return Err(format!(
+                        "The {h} header's value is empty or holds a line break; nothing changed."
+                    ));
+                }
+                s["header_value"] = Value::from(v);
+            }
+            s
+        }
+        Kind::Email { user: Some(u), .. } => {
+            let p = console.password(&format!("SMTP password for {u} (kept secret): "))?;
+            json!({"password": p})
+        }
+        Kind::Email { user: None, .. } => json!({}),
+    };
+    let words = format!(
+        "notify channel \"{name}\" added ({} to {}, events {})",
+        channel.kind_name(),
+        channel.host(),
+        channel.events.join(",")
+    );
+    let mut next = current.clone();
+    next.notify.push(channel);
+    let account = console.account();
+    seat::append_audit(paths, &account, &format!("{words}: secrets written"))
+        .map_err(|e| format!("The audit file could not be written, so nothing changed: {e}"))?;
+    secrets.insert(name, secret);
+    write_secrets(paths, &secrets)?;
+    commit(paths, &account, &next, &words)
+}
+
+/// `remove-notify`: the channel and its secrets go.
+fn remove_notify(
+    paths: &SeatPaths,
+    current: &Setting,
+    name: &str,
+    console: &mut dyn Console,
+) -> Result<String, String> {
+    if !current.notify.iter().any(|c| c.name == name) {
+        return Err(format!(
+            "No notification channel named \"{name}\" is there."
+        ));
+    }
+    let mut next = current.clone();
+    next.notify.retain(|c| c.name != name);
+    let words = format!("notify channel \"{name}\" removed");
+    let out = commit(paths, &console.account(), &next, &words)?;
+    let mut secrets = read_secrets(paths)?;
+    if secrets.remove(name).is_some() {
+        write_secrets(paths, &secrets)?;
+    }
+    Ok(out)
+}
+
+/// `test-notify`: one test message, sent now with the channel's secrets (no
+/// retries), and the outcome recorded as the channel's last test. `Err` when it
+/// was not delivered, after recording that.
+pub fn test_notify(
+    paths: &SeatPaths,
+    current: &Setting,
+    name: &str,
+    console: &mut dyn Console,
+    roots: &notify::Roots,
+) -> Result<String, String> {
+    let Some(i) = current.notify.iter().position(|c| c.name == name) else {
+        return Err(format!(
+            "No notification channel named \"{name}\" is there."
+        ));
+    };
+    let channel = current.notify[i].clone();
+    let secrets = read_secrets(paths)?;
+    let secret = secrets.get(name).cloned().unwrap_or(Value::Null);
+    let msg = notify::Message::new(
+        notify::Event::Test,
+        format!("Hertzforge: a test of notification channel {name}"),
+        "This is a test message from the Hertzforge station's admin command. Alarms, run \
+         ends, hand-backs and requests for a person will come this way.",
+        json!({"channel": name}),
+    );
+    // On a thread of its own, so the command works inside a runtime or out of one.
+    let (c, s, r) = (channel.clone(), secret.clone(), roots.clone());
+    let sent = std::thread::spawn(move || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| format!("the sender could not start: {e}"))?
+            .block_on(notify::deliver(&c, &s, &msg, &r, notify::TIMEOUT))
+    })
+    .join()
+    .unwrap_or_else(|_| Err("the sender failed".into()));
+    let sent = sent.map_err(|why| notify::scrub(&why, &secret));
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64());
+    let (ok, detail) = match &sent {
+        Ok(answer) => (true, answer.clone()),
+        Err(why) => (false, why.clone()),
+    };
+    let mut next = current.clone();
+    next.notify[i].last_test = Some(notify::LastTest {
+        at: seat::utc_iso(now),
+        ok,
+        detail: detail.clone(),
+    });
+    let words = if ok {
+        format!("notify channel \"{name}\" tested: delivered ({detail})")
+    } else {
+        format!("notify channel \"{name}\" tested: not delivered ({detail})")
+    };
+    let out = commit(paths, &console.account(), &next, &words)?;
+    if ok {
+        Ok(out)
+    } else {
+        Err(format!(
+            "The test message was not delivered: {detail}. The channel's last test is \
+             recorded as failed, so walk-away is refused until a test succeeds."
+        ))
     }
 }
 
@@ -413,6 +755,29 @@ fn status(paths: &SeatPaths) -> Result<String, String> {
                 s.listen,
                 if s.password_set { "set" } else { "not set" },
             ));
+            out.push_str(&format!(
+                "Walk-away: {}\n",
+                if s.walk_away { "allowed" } else { "refused" }
+            ));
+            if s.notify.is_empty() {
+                out.push_str("Notification channels: none\n");
+            } else {
+                out.push_str("Notification channels:\n");
+                for c in &s.notify {
+                    let test = match &c.last_test {
+                        Some(t) if t.ok => format!("last test {} delivered ({})", t.at, t.detail),
+                        Some(t) => format!("last test {} not delivered ({})", t.at, t.detail),
+                        None => "not tested".to_owned(),
+                    };
+                    out.push_str(&format!(
+                        "  {}  {} to {}  events {}  {test}\n",
+                        c.name,
+                        c.kind_name(),
+                        c.host(),
+                        c.events.join(",")
+                    ));
+                }
+            }
             if s.clients.is_empty() {
                 out.push_str("Installed clients: none\n");
             } else {
@@ -531,4 +896,25 @@ pub fn main(args: &[String]) -> i32 {
             1
         }
     }
+}
+
+/// Write the notification secrets file whole (only this command writes it): mode 0600, and on Unix owned by the account that
+/// ran `sudo` (the one that runs the service, as the station key is), so the
+/// service can read it and nobody else can.
+pub fn write_secrets(paths: &SeatPaths, secrets: &notify::Secrets) -> Result<(), String> {
+    let file = paths.notify_secrets();
+    let mut text =
+        serde_json::to_string_pretty(&Value::Object(secrets.clone())).map_err(|e| e.to_string())?;
+    text.push('\n');
+    crate::seat_setting::write_atomic(&file, text.as_bytes(), 0o600)
+        .map_err(|e| format!("{} could not be written: {e}", file.display()))?;
+    #[cfg(unix)]
+    if let Some(uid) = std::env::var("SUDO_UID")
+        .ok()
+        .and_then(|u| u.parse::<u32>().ok())
+    {
+        std::os::unix::fs::chown(&file, Some(uid), None)
+            .map_err(|e| format!("{}'s owner could not be set: {e}", file.display()))?;
+    }
+    Ok(())
 }

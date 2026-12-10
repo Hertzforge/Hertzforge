@@ -140,6 +140,16 @@ rcgen = { version = "0.13", default-features = false, features = ["crypto", "pem
 argon2 = { version = "0.5", default-features = false, features = ["alloc", "password-hash", "std"] }
 password-hash = { version = "0.5", features = ["getrandom"] }
 rpassword = "7"
+# Notifications (src/notify.rs): email over SMTP with STARTTLS or TLS on the same
+# rustls and ring as the agent listener (no OpenSSL), and the system's trusted
+# roots for it and for the HTTPS webhook. lettre and rustls-native-certs are MIT or
+# Apache-2.0; url and base64 (MIT or Apache-2.0) are already in the tree. lettre's
+# message builder is left out (its quoted-printable crate is 0BSD, not on the
+# license list); the message is written in notify.rs.
+lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "tokio1-rustls", "ring", "rustls-native-certs"] }
+base64 = "0.22"
+rustls-native-certs = "0.8"
+url = "2"
 
 [features]
 # Lets the package's own tests put the station's seat setting in a folder of their own:

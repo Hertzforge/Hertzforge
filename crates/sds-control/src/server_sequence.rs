@@ -895,6 +895,15 @@ impl Service {
                     &by,
                 )
                 .await;
+                self.tell(
+                    crate::notify::Event::Person,
+                    format!("Hertzforge: sequence {} stopped", seq.name),
+                    format!(
+                        "Sequence {} stopped: {why}. A person decides what happens next.",
+                        seq.name
+                    ),
+                    json!({"why": "series_stopped", "sequence": seq.name, "reason": why}),
+                );
                 if let Some(r) = self.seq_slot().run.as_mut() {
                     r.stop_reason.get_or_insert(why);
                 }
@@ -1199,6 +1208,17 @@ impl Service {
             inner.session.approvals.ready_count()
         };
         self.set_state("waiting_for_person");
+        self.tell(
+            crate::notify::Event::Person,
+            format!("Hertzforge: sequence {} needs a person", seq.name),
+            format!(
+                "Step {} of sequence {} asks a person: {say}. The series waits until a person \
+                 says the setup is ready.",
+                i + 1,
+                seq.name
+            ),
+            json!({"why": "person_step", "sequence": seq.name, "step": i, "say": say}),
+        );
         let who = loop {
             if Self::stopping(stop) {
                 return Err(self.stop_words());

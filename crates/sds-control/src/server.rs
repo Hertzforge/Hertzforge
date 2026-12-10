@@ -1716,12 +1716,20 @@ impl Service {
         self.notes_tick(&inner);
         let live = inner.any_live();
         let open = self.open_conns();
-        let agent_held = inner.session.agent_seat().is_some();
+        let agent_held = inner
+            .session
+            .agent_seat()
+            .map(|a| seat_methods::agent_name(&a.client));
         let e = inner
             .session
             .expire_with(Instant::now(), live, &|c| open.contains(&c));
-        if e.changed && agent_held {
+        if let Some(agent) = agent_held.as_deref().filter(|_| e.changed) {
             // An absent agent's timeout ran out: the seat went back to the person.
+            let to = inner
+                .session
+                .holder_conn()
+                .map(|c| inner.session.client_name(c, ""));
+            self.tell_returned(agent, to.as_deref(), "stayed away past its timeout");
             self.seat_returned(&inner);
         }
         if e.changed {
@@ -2599,6 +2607,7 @@ impl Service {
 
             "seat.hand_off" => self.seat_hand_off(conn, params).await,
             "seat.take_back" => self.seat_take_back(conn, params).await,
+            "seat.clients" => self.seat_clients(conn),
             "seat.request" => self.seat_request(conn, params).await,
             "seat.approve" | "seat.decline" | "seat.why" | "seat.setup_ready" => {
                 self.seat_decide(conn, method, params).await

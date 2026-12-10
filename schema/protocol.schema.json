@@ -1645,6 +1645,7 @@
         "handed_by": {"type": "string", "minLength": 1},
         "stop_on": {"type": "array", "items": {"enum": ["warning", "hold"]}},
         "suspended": {"enum": [null, "warning", "hold"]},
+        "walk_away": {"type": "boolean", "description": "A walk-away hand-off: a series with no person present."},
         "setup_ready": {"type": "boolean"},
         "requests": {"type": "array", "items": {"$ref": "#/$defs/seatRequest"}},
         "approval_in_force": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/seatApprovalInForce"}]},
@@ -1683,6 +1684,7 @@
         "handed_by": {"type": "string", "minLength": 1},
         "stop_on": {"type": "array", "items": {"enum": ["warning", "hold"]}},
         "suspended": {"enum": [null, "warning", "hold"]},
+        "walk_away": {"type": "boolean", "description": "A walk-away hand-off: a series with no person present."},
         "setup_ready": {"type": "boolean"},
         "requests": {"type": "array", "items": {"$ref": "#/$defs/seatRequest"}},
         "approval_in_force": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/seatApprovalInForce"}]},
@@ -1695,7 +1697,51 @@
         "to": {"type": "string", "minLength": 1},
         "level": {"type": "integer", "minimum": 0, "maximum": 3},
         "scope": {"enum": ["run", "series", "until_taken_back"]},
-        "stop_on": {"type": "array", "items": {"enum": ["warning", "hold"]}}
+        "stop_on": {"type": "array", "items": {"enum": ["warning", "hold"]}},
+        "walk_away": {"type": "boolean", "description": "A series with no person present; needs scope series, the site's leave and a notification channel whose last test succeeded."}
+      }
+    },
+    "seatClientsResult": {
+      "type": "object", "required": ["enabled", "site_ceiling", "listen", "clients", "walk_away", "notify"],
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "site_ceiling": {"type": "integer", "minimum": 0, "maximum": 3},
+        "listen": {"type": ["string", "null"], "description": "The agent listener's address and port while the seat is on."},
+        "clients": {
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["name", "ceiling", "connected"], "additionalProperties": false,
+            "properties": {
+              "name": {"type": "string", "minLength": 1},
+              "ceiling": {"type": "integer", "minimum": 0, "maximum": 3},
+              "connected": {"type": "boolean"}
+            }
+          }
+        },
+        "walk_away": {"type": "boolean", "description": "The site allows a walk-away hand-off."},
+        "notify": {
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["name", "kind", "host", "events", "last_test"],
+            "additionalProperties": false,
+            "properties": {
+              "name": {"type": "string", "minLength": 1},
+              "kind": {"enum": ["webhook", "email"]},
+              "host": {"type": "string"},
+              "events": {"type": "array", "items": {"enum": ["alarm", "run_end", "hand_back", "person"]}},
+              "last_test": {
+                "oneOf": [
+                  {"type": "null"},
+                  {
+                    "type": "object", "required": ["at", "ok", "detail"], "additionalProperties": false,
+                    "properties": {"at": {"type": "string"}, "ok": {"type": "boolean"}, "detail": {"type": "string"}}
+                  }
+                ]
+              }
+            }
+          }
+        }
       }
     },
     "seatTakeBackParams": {
