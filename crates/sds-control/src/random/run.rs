@@ -1042,6 +1042,7 @@ impl Actor {
             }
             Ok(_) => {
                 if self.shared.signal.load(Ordering::SeqCst) == STOP {
+                    self.take_pending_stop();
                     self.end(self.stop_outcome, "stopped", None, None);
                     return;
                 }
@@ -1098,6 +1099,7 @@ impl Actor {
                 true
             }
             STOP => {
+                self.take_pending_stop();
                 self.end(self.stop_outcome, "stopped", None, None);
                 true
             }
@@ -1628,6 +1630,11 @@ impl Actor {
             } else if outcome == "safe_stop" && self.stopped_by == SHUTDOWN_BY {
                 "the control service is shutting down; stopping the run with its shutdown ramp"
                     .to_owned()
+            } else if outcome == "safe_stop" && self.stopped_by == crate::session::LIMIT_BY {
+                format!(
+                    "{}; stopping the run with its shutdown ramp",
+                    crate::session::LIMIT_WORDS.to_lowercase()
+                )
             } else if outcome == "safe_stop" {
                 format!(
                     "nobody held control for {} s; stopping the run with its shutdown ramp",
@@ -1716,6 +1723,10 @@ impl Actor {
             "safe_stop" if self.stopped_by == SHUTDOWN_BY => format!(
                 "The control service was shut down, so it stopped the run with its shutdown ramp, \
                  {from}."
+            ),
+            "safe_stop" if self.stopped_by == crate::session::LIMIT_BY => format!(
+                "{}, so the service stopped the run with its shutdown ramp, {from}.",
+                crate::session::LIMIT_WORDS
             ),
             "safe_stop" => format!(
                 "Nobody held control for {} s, so the service stopped the run with its shutdown \

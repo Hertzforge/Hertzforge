@@ -1,10 +1,13 @@
 //! The simulated chamber in a bank: a condition holds once the temperature has
 //! settled into its band for the hold time, and times out while the chamber is
-//! stalled; a limit is reported once when crossed; every sample reaches the hook.
+//! stalled; a limit is reported once when crossed; every sample reaches the hook; a
+//! limit that cannot be read is reported too, failing closed.
 
 use sds_instruments::list;
-use sds_instruments::{Bank, Condition, Error, Hooks, LimitTrip};
-use serde_json::{json, Value};
+use sds_instruments::{
+    Bank, CommandSpec, Condition, Error, Hooks, Instrument, LimitTrip, ReadingSpec,
+};
+use serde_json::{json, Map, Value};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -103,10 +106,127 @@ fn a_limit_is_reported_once_when_crossed_and_every_sample_reaches_the_hook() {
     let got = trips.lock().unwrap().clone();
     assert_eq!(got.len(), 1, "{got:?}");
     assert!(
-        got[0].value > 30.0 && got[0].instrument == "chamber",
+        got[0].value.unwrap() > 30.0 && got[0].instrument == "chamber" && got[0].stop,
         "{got:?}"
     );
     let n = *samples.lock().unwrap();
     // one every 0.05 s asked; this Mac's timers have been measured at 0.15 s
     assert!(n >= 4, "{n} samples");
+}
+
+fn trips_into(trips: &Arc<Mutex<Vec<LimitTrip>>>) -> Hooks {
+    let t = trips.clone();
+    Hooks {
+        on_sample: None,
+        on_limit: Some(Arc::new(move |trip| t.lock().unwrap().push(trip))),
+    }
+}
+
+/// Wait until `n` trips have come, at most 5 s.
+fn until_trips(trips: &Arc<Mutex<Vec<LimitTrip>>>, n: usize) -> Vec<LimitTrip> {
+    let until = Instant::now() + Duration::from_secs(5);
+    loop {
+        let got = trips.lock().unwrap().clone();
+        if got.len() >= n || Instant::now() >= until {
+            return got;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// A limited chamber that fails: after three faulted samples in a row its limit is
+/// unreadable, reported once, asking for a stop by default; once it reads again it
+/// is armed again.
+#[test]
+fn a_limit_that_cannot_be_read_is_reported_once_and_stops_by_default() {
+    let trips: Arc<Mutex<Vec<LimitTrip>>> = Arc::default();
+    let b = bank(
+        json!({"limits": [{"reading": "temperature_c", "above": 30}]}),
+        trips_into(&trips),
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        trips.lock().unwrap().is_empty(),
+        "a good chamber trips nothing"
+    );
+    b.action("chamber", "fail", &json!({})).unwrap();
+    let got = until_trips(&trips, 1);
+    assert_eq!(got.len(), 1, "{got:?}");
+    let t = &got[0];
+    assert!(t.stop && t.value.is_none(), "{t:?}");
+    let why = t.unreadable.as_deref().unwrap();
+    assert!(why.contains("3 samples in a row failed"), "{why}");
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(trips.lock().unwrap().len(), 1, "reported once");
+    b.action("chamber", "recover", &json!({})).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    b.action("chamber", "fail", &json!({})).unwrap();
+    let got = until_trips(&trips, 2);
+    assert_eq!(got.len(), 2, "armed again after a good reading: {got:?}");
+}
+
+/// `on_fault: "warn"` reports an unreadable limit without asking for a stop.
+#[test]
+fn on_fault_warn_reports_without_a_stop() {
+    let trips: Arc<Mutex<Vec<LimitTrip>>> = Arc::default();
+    let b = bank(
+        json!({"limits": [{"reading": "temperature_c", "above": 30}], "on_fault": "warn"}),
+        trips_into(&trips),
+    );
+    b.action("chamber", "fail", &json!({})).unwrap();
+    let got = until_trips(&trips, 1);
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert!(!got[0].stop && got[0].unreadable.is_some(), "{got:?}");
+    assert!(list::parse(&json!({"format": list::FORMAT, "instruments": [
+        {"name": "c", "driver": "simulated_chamber", "on_fault": "ignore"}]}))
+    .is_err());
+}
+
+/// A driver stuck in a read for far longer than its timeout.
+struct Stuck;
+
+impl Instrument for Stuck {
+    fn driver(&self) -> &'static str {
+        "stuck"
+    }
+    fn commands(&self) -> Vec<CommandSpec> {
+        Vec::new()
+    }
+    fn readings(&self) -> Vec<ReadingSpec> {
+        vec![ReadingSpec::new("temperature_c", "degC")]
+    }
+    fn action(&mut self, _: &str, _: &Map<String, Value>) -> Result<Value, Error> {
+        Ok(Value::Null)
+    }
+    fn read(&mut self) -> Result<Vec<(String, f64)>, Error> {
+        std::thread::sleep(Duration::from_secs(30));
+        Ok(vec![("temperature_c".into(), 20.0)])
+    }
+}
+
+/// An instrument that gives no sample at all: the watch calls its limit unreadable
+/// once it has been silent for its `silent_s` (3 x 0.05 + 2 x 0.5 s here).
+#[test]
+fn a_silent_instrument_with_a_limit_is_called_unreadable() {
+    let trips: Arc<Mutex<Vec<LimitTrip>>> = Arc::default();
+    let entries = list::parse(&json!({"format": list::FORMAT, "instruments": [
+        {"name": "chamber", "driver": "simulated_chamber", "period_s": 0.05, "timeout_s": 0.5,
+         "limits": [{"reading": "temperature_c", "above": 30}]}]}))
+    .unwrap();
+    let built = entries
+        .into_iter()
+        .map(|e| (e, Ok(Box::new(Stuck) as Box<dyn Instrument>)))
+        .collect();
+    let t = Instant::now();
+    let _b = Bank::start(built, trips_into(&trips));
+    let got = until_trips(&trips, 1);
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert!(
+        t.elapsed() >= Duration::from_millis(1150),
+        "{:?}",
+        t.elapsed()
+    );
+    assert!(got[0].stop, "{got:?}");
+    let why = got[0].unreadable.as_deref().unwrap();
+    assert!(why.starts_with("no sample for"), "{why}");
 }

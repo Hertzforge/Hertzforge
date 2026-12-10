@@ -2131,7 +2131,8 @@ another sequence).
 
 `confirm`, `wait_for`, `action` and instrument hooks need a provider the station has; with none
 the sequence is refused at validation, by name: `no_confirm_provider`, `unknown_confirmation`,
-`no_instrument_provider`, `unknown_instrument`. The other reasons a sequence is refused are
+`no_instrument_provider`, `unknown_instrument`, and a `wait_for` condition the instrument cannot
+judge `bad_condition` (its form, or a reading the instrument does not give). The other reasons a sequence is refused are
 `bad_format`, `no_name`, `no_steps`, `bad_step`, `unknown_member`, `unknown_module`, `no_setup`,
 `setup_file_unreadable`, `bad_hook`, `after_end_of_setup` and `no_run_step`; each problem is
 `{"step","reason","message"}`, `step` null for the file as a whole.
@@ -2211,30 +2212,36 @@ protocol:
 {"format":"hertzforge-instruments/1",
  "instruments":[
   {"name":"chamber","driver":"simulated_chamber","title":"Chamber (simulated)","period_s":1,
-   "settings":{"start_c":20,"tau_s":60},
-   "limits":[{"reading":"temperature_c","above":85}]},
+   "start_c":20,"tau_s":60,"limits":[{"reading":"temperature_c","above":85}]},
   {"name":"supply","driver":"scpi","timeout_s":2,
-   "settings":{"transport":{"tcp":"192.168.1.20:5025"},"terminator":"\n","check_errors":true,
-               "readings":[{"name":"volts","unit":"V","query":"MEAS:VOLT?"}],
-               "commands":[{"name":"set_volts","send":"VOLT {v}","args":{"v":"number"}}]}}]}
+   "transport":{"tcp":"192.168.1.20:5025"},"terminator":"\n","check_errors":true,
+   "readings":[{"name":"volts","unit":"V","query":"MEAS:VOLT?"}],
+   "commands":[{"name":"set_volts","send":"VOLT {v}","args":{"v":"number"}}]}]}
 ```
 
 - `driver` is `simulated_chamber` (settles toward its setpoint; commands `set_temperature {c}`,
   `fail`, `stall`, `recover`), `scpi` (raw TCP `{"tcp":"host:port"}` or serial
   `{"serial":"/dev/...","baud"}`) or `visa` (not available in this build; listed as a problem).
 - Each instrument runs on a thread of its own, sampling its readings every `period_s` (1 s); every
-  exchange is bounded by its `timeout_s` (2 s). A list with a structural error is not used at all;
+  exchange is bounded by its `timeout_s` (2 s), a TCP connection's host name lookup and connect
+  together included. A list with a structural error is not used at all;
   an instrument that cannot be built is left out and named in `problems`.
 - `limits` are `{"reading","above"}` or `{"reading","below"}`. A sample beyond one asks for the
   controlled stop of every live run (outcome `safe_stop`, `by` "the service (an instrument
-  limit)"), notes it in each live run's log (`data.action` `instrument_limit`), and emits
-  `instrument.limit` `{"instrument","reading","value","side","bound","at_unix","stopping"}` once per
-  crossing; the reading must come back inside before it fires again. A reading the instrument
-  cannot take does not stop a run.
+  limit)", in every phase of the run), notes it in each live run's log (`data.action`
+  `instrument_limit`, with `stopping`), and emits `instrument.limit`
+  `{"instrument","reading","value","side","bound","at_unix","unreadable","stopping"}` once per
+  crossing; the reading must come back inside before it fires again.
+- A limit nobody can read is not a limit. When an instrument with limits gives no value for one
+  of them 3 samples in a row (a fault, or a sample without it), or no sample at all for 3
+  periods plus twice its timeout (a driver stuck), the same happens with `value` null and
+  `unreadable` saying why, once, until every limited reading is read again. The entry's
+  `on_fault` is `stop` (the default) or `warn`: a warning is the event and the log entry with
+  `stopping` false, and the run goes on.
 
 | Method | Level | Params | Result |
 |---|---|---|---|
-| `instrument.list` | read | `{}` | `{"file","instruments","problems"}`: each instrument's `name`, `driver`, `title`, `period_s`, `timeout_s`, `commands`, `readings`, `limits` and `latest` sample |
+| `instrument.list` | read | `{}` | `{"file","instruments","problems"}`: each instrument's `name`, `driver`, `title`, `period_s`, `timeout_s`, `commands`, `readings`, `limits`, `on_fault` and `latest` sample |
 | `instrument.read` | read | `{"instrument"}` | `{"instrument","at_unix","age_s","readings","fault"}`, the latest sample (never a new read) |
 | `instrument.action` | run | `{"instrument","command","args"}` | `{"instrument","command","answer","at_unix","by"}` |
 
@@ -2246,7 +2253,8 @@ or `instrument_failed` (`detail.why` one of `timeout`, `malformed_reply`, `io`, 
 `{"action":"instrument_action","instrument","command","args","answer","by"}`.
 
 A sequence's `wait_for` and `action` steps and its instrument hooks are carried out by the same
-instruments. A `wait_for` condition is `{"reading","target","band","hold_s"}` or
+instruments, each after the series' seat re-check ("Sequences"); a `wait_for` condition is checked
+whole when the sequence is validated (`bad_condition`). A `wait_for` condition is `{"reading","target","band","hold_s"}` or
 `{"reading","min","max","hold_s"}`: it holds once every sample of the last `hold_s` seconds (0
 by default) is inside, the latest no older than three sampling periods (at least `timeout_s`
 plus one); a reading not yet fresh is "not yet", and a failed instrument fails the step.
@@ -4391,7 +4399,7 @@ figures).
 | `completed` | Full level passed its pulses |
 | `operator_stop` | `mimo_shock.stop` |
 | `operator_abort` | `mimo_shock.abort` |
-| `safe_stop` | The controlled stop: nobody held control (`reason` `orphan`), the service shut down (`shutdown`), a control over its level-scaled line with scaled aborts on (`control_abort_scaled`), the divergence watch (`divergence`), a predicted response over a scaled line before a fire (`predicted_abort`), or the pulse cap (`max_pulses`) |
+| `safe_stop` | The controlled stop: nobody held control (`reason` `orphan`), the service shut down (`shutdown`), a station instrument's limit (`instrument_limit`), a control over its level-scaled line with scaled aborts on (`control_abort_scaled`), the divergence watch (`divergence`), a predicted response over a scaled line before a fire (`predicted_abort`), or the pulse cap (`max_pulses`) |
 | `aborted` | A protection tripped on what was driven or measured: `drive_abort`, `control_abort_absolute` (a control over its full-level line), `limit_abort`, `kinematics` |
 | `not_converged` | `max_pulses_per_level` pulses at one level without a joint pass (`not_converged`) |
 | `held` | Identification held the run before any pulse: `low_coherence` or `reference_out_of_band` |

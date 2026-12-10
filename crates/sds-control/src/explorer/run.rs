@@ -1013,6 +1013,10 @@ impl ExplorerRun {
                     end.outcome = "operator_stop";
                     end.message = format!("Stopped by {by}: {tail}.");
                 }
+                StopCause::SafeStop if by == crate::session::LIMIT_BY => {
+                    end.outcome = "safe_stop";
+                    end.message = format!("{}: {tail}.", crate::session::LIMIT_WORDS);
+                }
                 StopCause::SafeStop => {
                     end.outcome = "safe_stop";
                     end.message = format!("Nobody held control: {tail}.");

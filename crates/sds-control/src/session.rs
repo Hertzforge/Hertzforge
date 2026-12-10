@@ -35,6 +35,8 @@ pub const SHUTDOWN_BY: &str = "the service (shutting down)";
 /// How a run log names the service when it stops a run because an instrument's
 /// reading crossed a limit (schema/PROTOCOL.md, "Instruments").
 pub const LIMIT_BY: &str = "the service (an instrument limit)";
+/// What began a safe stop sent by [`LIMIT_BY`], for a run's end and its log.
+pub const LIMIT_WORDS: &str = "A station instrument crossed a limit or could not be read";
 /// The senders a run log names that are no client: the service's own stops and a
 /// sender the run was never told of (schema/PROTOCOL.md, "Run Log"). A report counts
 /// none of them as a client's action.

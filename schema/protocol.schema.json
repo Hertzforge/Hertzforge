@@ -1957,6 +1957,7 @@
             "title": {"type": "string"}, "period_s": {"type": "number", "exclusiveMinimum": 0},
             "timeout_s": {"type": "number", "exclusiveMinimum": 0},
             "limits": {"type": "array", "items": {"$ref": "#/$defs/instrumentLimit"}},
+            "on_fault": {"enum": ["stop", "warn"], "description": "When a limit cannot be read: stop a live run (the default) or only warn."},
             "start_c": {"type": "number"}, "setpoint_c": {"type": "number"},
             "tau_s": {"type": "number", "exclusiveMinimum": 0},
             "speed": {"type": "number", "exclusiveMinimum": 0, "description": "Simulated seconds per wall second."}
@@ -1969,6 +1970,7 @@
             "title": {"type": "string"}, "period_s": {"type": "number", "exclusiveMinimum": 0},
             "timeout_s": {"type": "number", "exclusiveMinimum": 0},
             "limits": {"type": "array", "items": {"$ref": "#/$defs/instrumentLimit"}},
+            "on_fault": {"enum": ["stop", "warn"], "description": "When a limit cannot be read: stop a live run (the default) or only warn."},
             "transport": {
               "oneOf": [
                 {"type": "object", "required": ["tcp"], "additionalProperties": false,
@@ -2011,6 +2013,7 @@
             "title": {"type": "string"}, "period_s": {"type": "number", "exclusiveMinimum": 0},
             "timeout_s": {"type": "number", "exclusiveMinimum": 0},
             "limits": {"type": "array", "items": {"$ref": "#/$defs/instrumentLimit"}},
+            "on_fault": {"enum": ["stop", "warn"], "description": "When a limit cannot be read: stop a live run (the default) or only warn."},
             "resource": {"type": "string", "minLength": 1}
           }
         }
@@ -2034,7 +2037,7 @@
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["name", "driver", "title", "commands", "readings", "limits", "period_s", "timeout_s", "latest"],
+            "required": ["name", "driver", "title", "commands", "readings", "limits", "on_fault", "period_s", "timeout_s", "latest"],
             "additionalProperties": false,
             "properties": {
               "name": {"$ref": "#/$defs/instrumentName"},
@@ -2056,6 +2059,7 @@
                           "properties": {"name": {"type": "string", "minLength": 1}, "unit": {"type": "string"}}}
               },
               "limits": {"type": "array", "items": {"$ref": "#/$defs/instrumentLimit"}},
+              "on_fault": {"enum": ["stop", "warn"], "description": "When a limit cannot be read: stop a live run (the default) or only warn."},
               "period_s": {"type": "number", "exclusiveMinimum": 0},
               "timeout_s": {"type": "number", "exclusiveMinimum": 0},
               "latest": {"oneOf": [{"$ref": "#/$defs/instrumentLatest"}, {"type": "null"}]}
@@ -2105,12 +2109,13 @@
       }
     },
     "instrumentLimitEvent": {
-      "type": "object", "required": ["instrument", "reading", "value", "side", "bound", "at_unix", "stopping"], "additionalProperties": false,
-      "description": "A reading crossed a limit (instrument.limit): with a run live (stopping), the service stops every live run with the safe stop, sent by \"the service (an instrument limit)\".",
+      "type": "object", "required": ["instrument", "reading", "value", "side", "bound", "at_unix", "unreadable", "stopping"], "additionalProperties": false,
+      "description": "A reading crossed a limit, or a limit cannot be read (instrument.limit): when stopping, the service stops every live run with the safe stop, sent by \"the service (an instrument limit)\". An unreadable limit stops unless the instrument's on_fault is warn.",
       "properties": {
         "instrument": {"type": "string", "minLength": 1},
         "reading": {"type": "string", "minLength": 1},
-        "value": {"type": "number"},
+        "value": {"type": ["number", "null"], "description": "Null when the limit could not be read."},
+        "unreadable": {"type": ["string", "null"], "description": "Why the limit could not be read: faulted samples in a row, or no sample for too long; null for a reading beyond it."},
         "side": {"enum": ["above", "below"]},
         "bound": {"type": "number"},
         "at_unix": {"type": "number"},
@@ -2227,7 +2232,8 @@
         "reason": {"enum": ["bad_format", "no_name", "no_steps", "bad_step", "unknown_member",
                             "unknown_module", "no_setup", "setup_file_unreadable", "bad_hook",
                             "after_end_of_setup", "no_run_step", "no_confirm_provider",
-                            "unknown_confirmation", "no_instrument_provider", "unknown_instrument"]},
+                            "unknown_confirmation", "no_instrument_provider", "unknown_instrument",
+                            "bad_condition"]},
         "message": {"type": "string", "minLength": 1}
       }
     },

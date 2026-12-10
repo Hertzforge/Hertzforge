@@ -2014,6 +2014,11 @@ impl Actor {
             if outcome == "safe_stop" && by == SHUTDOWN_BY {
                 "the control service is shutting down; stopping the run with its controlled stop"
                     .to_owned()
+            } else if outcome == "safe_stop" && by == crate::session::LIMIT_BY {
+                format!(
+                    "{}; stopping the run with its controlled stop",
+                    crate::session::LIMIT_WORDS.to_lowercase()
+                )
             } else if outcome == "safe_stop" {
                 format!(
                     "nobody held control for {} s; stopping the run with its controlled stop",
@@ -2213,6 +2218,10 @@ impl Actor {
             "safe_stop" if by == SHUTDOWN_BY => format!(
                 "The control service was shut down, so it stopped the run with its controlled \
                  stop, {from}."
+            ),
+            "safe_stop" if by == crate::session::LIMIT_BY => format!(
+                "{}, so the service stopped the run with its controlled stop, {from}.",
+                crate::session::LIMIT_WORDS
             ),
             "safe_stop" => format!(
                 "Nobody held control for {} s, so the service stopped the run with its \

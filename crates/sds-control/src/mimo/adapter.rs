@@ -3361,6 +3361,10 @@ impl Actor {
 fn request_words(r: &EndRequest) -> String {
     match r.outcome {
         "operator_abort" => format!("Aborted by {}.", r.by),
+        "safe_stop" if r.by == crate::session::LIMIT_BY => format!(
+            "{}, so the service stopped the run.",
+            crate::session::LIMIT_WORDS
+        ),
         "safe_stop" => {
             "Nobody held control for the timeout, so the service stopped the run.".to_owned()
         }
