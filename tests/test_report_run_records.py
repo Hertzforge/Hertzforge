@@ -443,6 +443,33 @@ def test_a_sequence_entry_is_no_operator_action(projects):
         'level -3.0 dB, from Operator']
 
 
+def test_the_controller_lost_and_back_notes_are_no_operator_actions(projects):
+    # the service's notes that the controller's connection was lost and that
+    # control is back name the client they are about in `by`: not a sender
+    entries = [
+        ('note', 'controller lost: Operator closed its connection; the run goes on, and '
+                 'stops with its controlled stop in 30 s unless control is claimed',
+         {'action': 'controller_lost', 'by': 'Operator closed its connection'}),
+        ('note', 'controller back: Operator holds control again',
+         {'action': 'controller_back', 'by': 'Operator'}),
+        ('level', 'level -3.0 dB, from Operator',
+         {'level_db': -3.0, 'by': 'Operator'}),
+    ]
+
+    def change(record):
+        for kind, text, data in entries:
+            record.log.append({'seq': record.log[-1]['seq'] + 1,
+                               'at_unix': record.log[-1]['at_unix'] + 1, 'frame': None,
+                               'kind': kind, 'text': text, 'data': data})
+    changed = rr.facts(_changed(projects['random'], change)['Run Record'])
+    added = {text for _kind, text, _data in entries}
+    assert [e.text for e in changed.operator_actions if e.text in added] == [
+        'level -3.0 dB, from Operator']
+    # still in the run's events, as before
+    assert {e.data.get('action') for e in changed.events if e.text in added} >= {
+        'controller_lost', 'controller_back'}
+
+
 def test_the_service_senders_are_the_services_own():
     # the report's list is the one the service names in its run logs
     with open(os.path.join(ROOT, 'crates', 'sds-control', 'src', 'session.rs'),
