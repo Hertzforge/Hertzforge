@@ -17,6 +17,10 @@ asked, so an agent sees a person's approval or a run's end without asking again 
 data (`*.live`, `*.data`) is kept apart from the rest, in a smaller ring, so it never pushes a
 seat or approval event out.
 
+Beside the tools, the adapter serves the agent playbook (`skills`), read-only: every file of each
+skill as a `skill://` resource, and `skills/list` and `skills/get` as the MCP skills extension
+has them, with the extension declared in the server's capabilities.
+
 Every call, answer and event can be written to a transcript (`Transcript`), one JSON object per
 line with the wall-clock time, as a record of what the agent asked and what the station
 answered. Leases and other secrets are written as `[redacted]`, live data only as counts by
@@ -45,13 +49,14 @@ try:
 except PackageNotFoundError:
     pass                            # then the import below says the SDK is missing
 
-from mcp import types
+from mcp import MCPError, types
 from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 
 from hertzforge.client import Client, ConnectionProblem, ServiceError
 from hertzforge.client.__main__ import plain
 
+from . import skills as skill_files
 from .tools import EVENTS_TOOL, MethodTool, load, method_tools
 
 #: events kept for `events_read`, other than live data; the oldest go first
@@ -318,11 +323,69 @@ def tool_list(adapter: Adapter) -> list[types.Tool]:
     return tools
 
 
+class GetSkillParams(types.RequestParams):
+    """The params of `skills/get`: the `uri` of a skill's `SKILL.md`."""
+
+    uri: str
+
+
+def _unknown(message: str) -> MCPError:
+    return MCPError(code=types.INVALID_PARAMS, message=message)
+
+
+def serve_skills(server: Server[Any], catalog: skill_files.Catalog) -> None:
+    """Serve `catalog`'s skills on `server`, read-only: each file as a resource, and
+    `skills/list` and `skills/get`, with the extension declared in its capabilities. With no
+    skills, nothing is served or declared."""
+    if not catalog.skills:
+        return
+    resources = []
+    for skill in catalog.skills.values():
+        for file in skill.files:
+            main = file.uri == skill.uri
+            resources.append(types.Resource(
+                uri=file.uri, name=skill.name if main else f'{skill.name}/{file.path}',
+                description=skill.frontmatter['description'] if main else None,
+                mime_type=file.mime_type, size=file.size))
+    cache = {'ttlMs': skill_files.TTL_MS, 'cacheScope': 'public'}
+
+    async def list_resources(ctx: Any, params: Any) -> types.ListResourcesResult:
+        return types.ListResourcesResult(resources=resources)
+
+    async def read_resource(ctx: Any,
+                            params: types.ReadResourceRequestParams) -> types.ReadResourceResult:
+        file = catalog.files.get(str(params.uri))
+        if file is None:
+            raise _unknown(f'No resource is served at {params.uri}')
+        return types.ReadResourceResult(contents=[types.TextResourceContents(
+            uri=file.uri, mime_type=file.mime_type, text=file.data.decode('utf-8'))])
+
+    async def list_skills(ctx: Any, params: types.PaginatedRequestParams) -> dict[str, Any]:
+        if params.cursor is not None:
+            raise _unknown('skills/list gives every skill on one page; there is no cursor')
+        return {'skills': [s.entry() for s in catalog.skills.values()], **cache}
+
+    async def get_skill(ctx: Any, params: GetSkillParams) -> dict[str, Any]:
+        skill = catalog.skills.get(params.uri)
+        if skill is None:
+            raise _unknown(f'No skill is served at {params.uri}')
+        return {'skill': skill.entry(), **cache}
+
+    server.add_request_handler('resources/list', types.PaginatedRequestParams, list_resources)
+    server.add_request_handler('resources/read', types.ReadResourceRequestParams, read_resource)
+    server.add_request_handler('skills/list', types.PaginatedRequestParams, list_skills)
+    server.add_request_handler('skills/get', GetSkillParams, get_skill)
+    server.extensions[skill_files.EXTENSION] = {}
+
+
 def build(client: Client, interface_path: str | Path | None = None, only: Iterable[str] = (),
-          log: Transcript | None = None) -> tuple[Server[Any], Adapter]:
-    """The MCP server on `client`, with its tools made from the description, and its
-    `Adapter`. The connection opens when the server starts (and at the first call, or as the
-    adapter tries again, if it could not then)."""
+          log: Transcript | None = None,
+          skills: skill_files.Catalog | None = None) -> tuple[Server[Any], Adapter]:
+    """The MCP server on `client`, with its tools made from the description, the skills of
+    `skills` (by default those `skills.load` finds), and its `Adapter`. The connection opens
+    when the server starts (and at the first call, or as the adapter tries again, if it could
+    not then)."""
+    catalog = skill_files.load() if skills is None else skills
     interface, schema = load(interface_path)
     adapter = Adapter(client, method_tools(interface, schema, only), log,
                       interface=interface.get('interface'))
@@ -346,12 +409,16 @@ def build(client: Client, interface_path: str | Path | None = None, only: Iterab
     async def call_tool(ctx: Any, params: types.CallToolRequestParams) -> types.CallToolResult:
         return await adapter.call(params.name, dict(params.arguments or {}))
 
+    instructions = ('Each tool sends one sds/1 method to the Hertzforge control service and '
+                    'answers its result. An agent client never claims the seat: a person hands '
+                    'it over, and a run starts only after a person approves it (seat_request).')
+    first = f'{skill_files.SCHEME}{skill_files.FIRST}/SKILL.md'
+    if first in catalog.skills:
+        instructions += f' Before any call that changes the station, read the skill {first}.'
     server: Server[Any] = Server(
-        'hertzforge', title='Hertzforge control service',
-        instructions='Each tool sends one sds/1 method to the Hertzforge control service and '
-                     'answers its result. An agent client never claims the seat: a person hands '
-                     'it over, and a run starts only after a person approves it (seat_request).',
+        'hertzforge', title='Hertzforge control service', instructions=instructions,
         lifespan=lifespan, on_list_tools=list_tools, on_call_tool=call_tool)
+    serve_skills(server, catalog)
     return server, adapter
 
 

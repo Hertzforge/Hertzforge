@@ -270,6 +270,33 @@ start (exit 2). It never falls back on the people's listener, where it would hol
 
 Its standard output is the MCP channel; it says what goes wrong on its standard error.
 
+### Skills
+
+The adapter also serves an agent playbook, the skills in the repository's `skills/` folder, over
+the MCP skills extension (`io.modelcontextprotocol/skills`), read-only. Each skill is a
+`SKILL.md` in the Agent Skills format with the reference files it points to:
+
+| Skill | For |
+|---|---|
+| `hertzforge-station-agent` | connecting, the seat levels, waiting for a hand-off, reading refusals and backing off, stop and abort |
+| `hertzforge-approved-run` | configure, ask for approval, Setup is ready, the review hold, `run.outcome` |
+| `hertzforge-series` | sequence files, person and confirm steps, instruments, the walk-away rules |
+| `hertzforge-run-analysis` | judging a finished run with a recipe and reporting the verdict |
+
+The adapter declares the extension in its capabilities and answers `skills/list` and
+`skills/get`: each skill's entry carries its frontmatter as written and every file's
+`skill://<skill>/<path>` URI, size and SHA-256 digest. Each file is a resource, read with
+`resources/read`; the files are read once when the adapter starts, so what it serves is what
+the digests describe. The server's instructions point to `hertzforge-station-agent` first. No
+skill carries `allowed-tools`, and nothing relies on it. The skills are found at
+`HERTZFORGE_SKILLS`, else in the checkout's `skills/`, else in the copy an installed package
+carries; with none, the adapter serves no skills and does not declare the extension.
+
+A host without the extension can install the skills as plain Agent Skills by copying the
+folders into its skills folder. The level table, the refusal reasons and the methods each
+level opens are written from `schema/interface.json` by `tools/make_skills.py`, and a test
+fails when they are stale.
+
 ## The Reference Client
 
 `tools/reference_client/` is a scripted agent client with no model: it waits for the seat, asks

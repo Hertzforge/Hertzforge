@@ -21,6 +21,7 @@ from hertzforge.client import Client, check_agent_listener
 from hertzforge.client.core import tls_context
 
 from . import SDKTooOld
+from .skills import SkillError
 
 #: the environment variable each connection argument falls back on
 ENVIRONMENT = {'url': 'HERTZFORGE_URL', 'cert': 'HERTZFORGE_CLIENT_CERT',
@@ -101,7 +102,7 @@ def run(args: argparse.Namespace, url: str | None = None, cert: str | None = Non
             return 2
         try:
             asyncio.run(serve(client, args.interface, args.only, log))
-        except FileNotFoundError as error:
+        except (FileNotFoundError, SkillError) as error:
             print(f'hertzforge mcp: {error}', file=sys.stderr)
             return 2
         except KeyboardInterrupt:
