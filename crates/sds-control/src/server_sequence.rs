@@ -756,6 +756,28 @@ impl Service {
         }
     }
 
+    /// At each step's start, for a series an agent runs: what its hand-off needs
+    /// still holds ([`Service::series_hold`]: a person present, or walk-away still
+    /// allowed and its channels delivering). Otherwise the series stops here, with
+    /// the reason, and a live run it made is left to finish under its own rules.
+    async fn hand_off_check(&self) -> Result<(), String> {
+        let agent_owned = self.seq_slot().run.as_ref().is_some_and(|r| r.owner.agent);
+        if !agent_owned {
+            return Ok(());
+        }
+        let held = {
+            let inner = self.inner.lock().await;
+            self.series_hold(&inner)
+        };
+        let Err((_, why)) = held else {
+            return Ok(());
+        };
+        if let Some(r) = self.seq_slot().run.as_mut() {
+            r.stop_reason.get_or_insert(why.clone());
+        }
+        Err(why)
+    }
+
     /// `fut`, unless the series is stopped first: then it is dropped (a wait or a
     /// provider's call is cancelled) and the `Err` is the stop's reason.
     async fn unless_stopped<T>(
@@ -845,6 +867,10 @@ impl Service {
             for i in 0..n {
                 if Self::stopping(&stop) {
                     result = Err(self.stop_words());
+                    break;
+                }
+                if let Err(why) = self.hand_off_check().await {
+                    result = Err(why);
                     break;
                 }
                 self.set_step(i, "running", None);

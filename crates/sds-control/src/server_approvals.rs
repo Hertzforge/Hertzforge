@@ -148,6 +148,27 @@ impl Service {
         }
         if begins_run(method) {
             if let Some(d) = digest.as_deref().filter(|d| a.can_start(module, d, runner)) {
+                // The next run of a series: its hand-off's terms still hold (a
+                // sequence's runner checks them at each step itself).
+                if !runner {
+                    if let Err((reason, why)) = self.series_hold(&inner) {
+                        drop(inner);
+                        self.tell(
+                            crate::notify::Event::Person,
+                            "Hertzforge: a series waits for a person".into(),
+                            format!("The agent's next run was refused: {why}."),
+                            json!({"why": reason, "method": method}),
+                        );
+                        return Err(bad(
+                            reason,
+                            format!(
+                                "{method} starts no run: {why}. A person takes the seat back \
+                                 or hands it off again."
+                            ),
+                            json!({"method": method, "module": module}),
+                        ));
+                    }
+                }
                 return Ok(Some(d.to_owned()));
             }
             if digest

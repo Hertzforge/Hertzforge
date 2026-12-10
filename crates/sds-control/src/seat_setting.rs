@@ -625,15 +625,36 @@ impl SeatSummary {
                     .into(),
             ));
         }
-        if !self.notify.iter().any(crate::notify::Channel::tested_ok) {
+        if !self
+            .notify
+            .iter()
+            .any(crate::notify::Channel::takes_walk_away_events)
+        {
+            return Some((
+                "walk_away_no_channel",
+                "Walk-away needs a notification channel that takes alarms and requests for \
+                 a person (--events with alarm and person); none does."
+                    .into(),
+            ));
+        }
+        if self.walk_away_channels().next().is_none() {
             return Some((
                 "walk_away_untested",
-                "Walk-away needs a notification channel whose last test succeeded; none \
-                 has (sds-control seat test-notify <name>)."
+                "Walk-away needs a notification channel that takes alarms and requests for \
+                 a person and whose last test, sent by the service, succeeded; none has \
+                 (sds-control seat test-notify <name>)."
                     .into(),
             ));
         }
         None
+    }
+
+    /// The channels walk-away relies on: each takes alarms and requests for a person,
+    /// and its last test succeeded.
+    pub fn walk_away_channels(&self) -> impl Iterator<Item = &crate::notify::Channel> {
+        self.notify
+            .iter()
+            .filter(|c| c.takes_walk_away_events() && c.tested_ok())
     }
 
     /// The run log's words for the setting.

@@ -1931,6 +1931,16 @@
         "by": {"type": "string", "minLength": 1}
       }
     },
+    "seatNotifyDropped": {
+      "description": "A notification the service's queue dropped (full: its least urgent message goes, never an alarm while a less urgent one waits) or discarded (the seat turned off, the channel removed). channel is null when it was dropped before reaching a channel's queue.",
+      "type": "object", "required": ["event", "title", "channel", "why"], "additionalProperties": false,
+      "properties": {
+        "event": {"enum": ["alarm", "run_end", "hand_back", "person", "test"]},
+        "title": {"type": "string"},
+        "channel": {"type": ["string", "null"]},
+        "why": {"type": "string", "minLength": 1}
+      }
+    },
     "runOutcomeParams": {
       "type": "object", "required": ["module"], "additionalProperties": false,
       "properties": {"module": {"type": "string", "minLength": 1}}

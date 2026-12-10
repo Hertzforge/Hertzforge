@@ -24,10 +24,11 @@
 
 use crate::seat_setting::{SeatLive, SeatPaths};
 use serde_json::{json, Map, Value};
+use std::collections::{HashMap, VecDeque};
 use std::net::IpAddr;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// The secrets file's name, beside the setting.
@@ -164,6 +165,12 @@ impl Channel {
     /// Its last test succeeded.
     pub fn tested_ok(&self) -> bool {
         self.last_test.as_ref().is_some_and(|t| t.ok)
+    }
+
+    /// It takes what a person away from the station must hear: alarms and requests
+    /// for a person.
+    pub fn takes_walk_away_events(&self) -> bool {
+        self.wants(Event::Alarm) && self.wants(Event::Person)
     }
 
     pub fn wants(&self, event: Event) -> bool {
@@ -553,6 +560,10 @@ pub struct Message {
     pub text: String,
     pub data: Value,
     pub at_unix: f64,
+    /// Sent to this channel alone, whatever its events (a test).
+    pub only: Option<String>,
+    /// The admin command's test request this answers ([`TEST_REQUESTED`]).
+    pub request: Option<String>,
 }
 
 impl Message {
@@ -570,6 +581,8 @@ impl Message {
             at_unix: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0.0, |d| d.as_secs_f64()),
+            only: None,
+            request: None,
         }
     }
 
@@ -1033,7 +1046,48 @@ pub async fn deliver_with_retries(
     Err(last)
 }
 
+fn now_unix() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64())
+}
+
 // ---- the queue -------------------------------------------------------------------
+
+/// After this many alarm or run-end messages in a row to a channel were not
+/// delivered, the channel no longer counts as delivering: a walk-away series stops
+/// at its next step when every channel that qualifies for it is so.
+pub const LAPSE_AFTER: usize = 3;
+/// The file the service writes each answered test request to, beside the setting;
+/// the admin command makes it (owned by the service's account, mode 0600) and
+/// reads the answer from it.
+pub const RESULTS: &str = "seat_notify_results.json";
+/// A channel's `last_test.detail` while the admin command waits for the service to
+/// send its test: the service sends it to that channel and writes [`RESULTS`].
+pub const TEST_REQUESTED: &str = "requested: the service sends it";
+/// How often the queue's thread looks at the setting when nothing wakes it.
+const LOOK: Duration = Duration::from_millis(250);
+
+impl SeatPaths {
+    /// The service's answers to test requests ([`RESULTS`]).
+    pub fn notify_results(&self) -> std::path::PathBuf {
+        self.file()
+            .parent()
+            .map_or_else(|| RESULTS.into(), |d| d.join(RESULTS))
+    }
+}
+
+impl Event {
+    /// The order messages are sent in, and kept in when a queue is full: an alarm
+    /// above a request for a person or a test, above everything else.
+    fn rank(self) -> u8 {
+        match self {
+            Event::Alarm => 2,
+            Event::Person | Event::Test => 1,
+            Event::RunEnd | Event::HandBack => 0,
+        }
+    }
+}
 
 /// The service's notification queue: cheap to clone, and a no-op when the service
 /// watches no setting.
@@ -1041,8 +1095,74 @@ pub async fn deliver_with_retries(
 pub struct Notifier(Option<Arc<Shared>>);
 
 struct Shared {
-    tx: tokio::sync::mpsc::Sender<Message>,
+    /// Messages not yet handed to their channels.
+    queue: Mutex<VecDeque<Message>>,
+    cap: usize,
+    wake: tokio::sync::Notify,
     dropped: AtomicU64,
+    /// Per channel, whether each of its last alarm and run-end messages was
+    /// delivered (at most [`LAPSE_AFTER`], newest last).
+    health: Mutex<HashMap<String, VecDeque<bool>>>,
+    /// What was dropped or discarded, for the service's run log and events.
+    reports: Mutex<Vec<Value>>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    match m.lock() {
+        Ok(g) => g,
+        Err(p) => p.into_inner(),
+    }
+}
+
+impl Shared {
+    /// Say that `msg` was dropped or discarded, and why: standard error now, the
+    /// run log and an event when the service next looks ([`Notifier::take_reports`]).
+    fn report(&self, msg: &Message, channel: Option<&str>, why: &str) {
+        let n = self.dropped.fetch_add(1, Ordering::Relaxed) + 1;
+        let to = channel.map_or(String::new(), |c| format!(" to channel \"{c}\""));
+        eprintln!(
+            "sds-control: notification {}{to} dropped: {why} ({n} dropped so far)",
+            msg.event.name()
+        );
+        lock(&self.reports).push(json!({
+            "event": msg.event.name(), "title": msg.title, "channel": channel, "why": why,
+        }));
+    }
+
+    /// Put `msg` on `queue`, holding at most `cap`: when full, the oldest message of
+    /// the lowest rank goes (a run end before a request for a person, before an
+    /// alarm), or `msg` itself when it ranks below every message queued.
+    fn push(&self, queue: &mut VecDeque<Message>, msg: Message, channel: Option<&str>) {
+        if queue.len() >= self.cap.max(1) {
+            let lowest = queue.iter().map(|m| m.event.rank()).min().unwrap_or(0);
+            if msg.event.rank() < lowest {
+                self.report(&msg, channel, "the queue is full of more urgent messages");
+                return;
+            }
+            if let Some(i) = queue.iter().position(|m| m.event.rank() == lowest) {
+                if let Some(old) = queue.remove(i) {
+                    self.report(
+                        &old,
+                        channel,
+                        "the queue is full; a more urgent message came",
+                    );
+                }
+            }
+        }
+        queue.push_back(msg);
+    }
+
+    fn record(&self, channel: &str, event: Event, delivered: bool) {
+        if !matches!(event, Event::Alarm | Event::RunEnd) {
+            return;
+        }
+        let mut h = lock(&self.health);
+        let last = h.entry(channel.to_owned()).or_default();
+        last.push_back(delivered);
+        while last.len() > LAPSE_AFTER {
+            last.pop_front();
+        }
+    }
 }
 
 impl std::fmt::Debug for Notifier {
@@ -1066,7 +1186,8 @@ impl PartialEq for Notifier {
 }
 
 /// How the queue's thread sends: the timeout of an attempt, the waits between
-/// attempts, the extra roots. [`Notifier::start`] uses the constants.
+/// attempts, the extra roots, the most messages held per queue. [`Notifier::start`]
+/// uses the constants.
 #[derive(Debug, Clone)]
 pub struct Sending {
     pub timeout: Duration,
@@ -1098,8 +1219,18 @@ impl Notifier {
         Notifier::start_with(paths, live, Sending::default())
     }
 
+    /// As [`Notifier::start`], sending as `sending` says. One task per channel, so a
+    /// channel that never answers holds up no other.
     pub fn start_with(paths: SeatPaths, live: SeatLive, sending: Sending) -> Notifier {
-        let (tx, mut rx) = tokio::sync::mpsc::channel::<Message>(sending.queue.max(1));
+        let shared = Arc::new(Shared {
+            queue: Mutex::new(VecDeque::new()),
+            cap: sending.queue.max(1),
+            wake: tokio::sync::Notify::new(),
+            dropped: AtomicU64::new(0),
+            health: Mutex::new(HashMap::new()),
+            reports: Mutex::new(Vec::new()),
+        });
+        let s = shared.clone();
         let started = std::thread::Builder::new()
             .name("notifications".into())
             .spawn(move || {
@@ -1113,39 +1244,26 @@ impl Notifier {
                         return;
                     }
                 };
-                rt.block_on(async move {
-                    while let Some(msg) = rx.recv().await {
-                        send_one(&paths, &live, &sending, &msg).await;
-                    }
-                });
+                rt.block_on(dispatch(s, paths, live, Arc::new(sending)));
             });
         if let Err(e) = started {
             eprintln!("sds-control: notifications cannot be sent: {e}");
             return Notifier(None);
         }
-        Notifier(Some(Arc::new(Shared {
-            tx,
-            dropped: AtomicU64::new(0),
-        })))
+        Notifier(Some(shared))
     }
 
-    /// Put `msg` on the queue; never waits. A full queue drops it, said on
-    /// standard error.
+    /// Put `msg` on the queue; never waits. A full queue drops its least urgent
+    /// message, never silently ([`Notifier::take_reports`]).
     pub fn send(&self, msg: Message) {
         let Some(s) = &self.0 else {
             return;
         };
-        if let Err(e) = s.tx.try_send(msg) {
-            let n = s.dropped.fetch_add(1, Ordering::Relaxed) + 1;
-            let what = match &e {
-                tokio::sync::mpsc::error::TrySendError::Full(m) => m.event.name(),
-                tokio::sync::mpsc::error::TrySendError::Closed(m) => m.event.name(),
-            };
-            eprintln!(
-                "sds-control: notification {what} dropped: the queue is full or closed \
-                 ({n} dropped so far)"
-            );
+        {
+            let mut q = lock(&s.queue);
+            s.push(&mut q, msg, None);
         }
+        s.wake.notify_one();
     }
 
     /// `send` of a new message.
@@ -1161,50 +1279,215 @@ impl Notifier {
         }
     }
 
-    /// How many messages the full queue dropped.
+    /// How many messages were dropped or discarded.
     pub fn dropped(&self) -> u64 {
         self.0
             .as_ref()
             .map_or(0, |s| s.dropped.load(Ordering::Relaxed))
     }
+
+    /// What was dropped or discarded since the last call: `{"event","title",
+    /// "channel","why"}` each.
+    pub fn take_reports(&self) -> Vec<Value> {
+        self.0
+            .as_ref()
+            .map_or_else(Vec::new, |s| std::mem::take(&mut *lock(&s.reports)))
+    }
+
+    /// Whether channel `name`'s last [`LAPSE_AFTER`] alarm and run-end messages were
+    /// all not delivered.
+    pub fn lapsed(&self, name: &str) -> bool {
+        let Some(s) = &self.0 else {
+            return false;
+        };
+        lock(&s.health)
+            .get(name)
+            .is_some_and(|h| h.len() >= LAPSE_AFTER && h.iter().all(|ok| !ok))
+    }
 }
 
-/// Send one message to every channel that takes its event, all at once.
-async fn send_one(paths: &SeatPaths, live: &SeatLive, sending: &Sending, msg: &Message) {
-    let summary = live.get();
-    if !summary.enabled {
-        return;
-    }
-    let channels: Vec<&Channel> = summary
-        .notify
-        .iter()
-        .filter(|c| c.wants(msg.event))
-        .collect();
-    if channels.is_empty() {
-        return;
-    }
-    let secrets = match read_secrets(paths, false) {
-        Ok(s) => s,
-        Err(why) => {
-            eprintln!("sds-control: the notification secrets are not read: {why}");
-            Map::new()
+/// One channel's own queue, drained by its own task.
+struct Lane {
+    queue: Arc<Mutex<VecDeque<Message>>>,
+    wake: Arc<tokio::sync::Notify>,
+}
+
+/// The queue's thread: hand each message to the lane of every channel that takes
+/// it, start a lane's task when it has none, send the test each new request asks
+/// for, and discard (and say so) what waits while the seat is off.
+async fn dispatch(shared: Arc<Shared>, paths: SeatPaths, live: SeatLive, sending: Arc<Sending>) {
+    let mut lanes: HashMap<String, Lane> = HashMap::new();
+    let mut answered: HashMap<String, String> = HashMap::new();
+    loop {
+        let _ = tokio::time::timeout(LOOK, shared.wake.notified()).await;
+        let summary = live.get();
+        let msgs: Vec<Message> = lock(&shared.queue).drain(..).collect();
+        if !summary.enabled {
+            for m in &msgs {
+                shared.report(m, None, "the agent seat is off; discarded");
+            }
+            for (name, lane) in &lanes {
+                for m in lock(&lane.queue).drain(..) {
+                    shared.report(&m, Some(name), "the agent seat is off; discarded");
+                }
+            }
+            continue;
         }
-    };
-    let jobs = channels.into_iter().map(|c| {
-        let secret = secrets.get(&c.name).cloned().unwrap_or(Value::Null);
-        async move {
-            let _ = deliver_with_retries(
-                c,
-                &secret,
-                msg,
-                &sending.roots,
-                sending.timeout,
-                &sending.retry_after,
-            )
-            .await;
+        let mut msgs = msgs;
+        for c in &summary.notify {
+            let Some(t) = &c.last_test else { continue };
+            if t.ok || !t.detail.starts_with(TEST_REQUESTED) {
+                continue;
+            }
+            let key = format!("{} {}", t.at, t.detail);
+            if answered.get(&c.name) == Some(&key) {
+                continue;
+            }
+            answered.insert(c.name.clone(), key.clone());
+            let mut m = Message::new(
+                Event::Test,
+                format!("Hertzforge: a test of notification channel {}", c.name),
+                "This is a test message from the Hertzforge control service, asked for by \
+                 the station's admin command. Alarms, run ends, hand-backs and requests for \
+                 a person will come this way.",
+                json!({"channel": c.name}),
+            );
+            m.only = Some(c.name.clone());
+            m.request = Some(key);
+            msgs.push(m);
         }
-    });
-    futures_util::future::join_all(jobs).await;
+        for m in msgs {
+            for c in summary.notify.iter().filter(|c| match &m.only {
+                Some(n) => &c.name == n,
+                None => c.wants(m.event),
+            }) {
+                let lane = lanes.entry(c.name.clone()).or_insert_with(|| {
+                    let lane = Lane {
+                        queue: Arc::new(Mutex::new(VecDeque::new())),
+                        wake: Arc::new(tokio::sync::Notify::new()),
+                    };
+                    tokio::spawn(drain_lane(
+                        c.name.clone(),
+                        lane.queue.clone(),
+                        lane.wake.clone(),
+                        shared.clone(),
+                        paths.clone(),
+                        live.clone(),
+                        sending.clone(),
+                    ));
+                    lane
+                });
+                {
+                    let mut q = lock(&lane.queue);
+                    shared.push(&mut q, m.clone(), Some(&c.name));
+                }
+                lane.wake.notify_one();
+            }
+        }
+    }
+}
+
+/// One channel's task: send its most urgent message (the oldest of that rank), one
+/// at a time, while the channel is in the setting and the seat is on.
+async fn drain_lane(
+    name: String,
+    queue: Arc<Mutex<VecDeque<Message>>>,
+    wake: Arc<tokio::sync::Notify>,
+    shared: Arc<Shared>,
+    paths: SeatPaths,
+    live: SeatLive,
+    sending: Arc<Sending>,
+) {
+    loop {
+        let next = {
+            let mut q = lock(&queue);
+            let top = q.iter().map(|m| m.event.rank()).max();
+            top.and_then(|r| q.iter().position(|m| m.event.rank() == r))
+                .and_then(|i| q.remove(i))
+        };
+        let Some(msg) = next else {
+            let _ = tokio::time::timeout(LOOK, wake.notified()).await;
+            continue;
+        };
+        let summary = live.get();
+        let Some(channel) = summary.notify.iter().find(|c| c.name == name) else {
+            shared.report(&msg, Some(&name), "the channel was removed; discarded");
+            continue;
+        };
+        if !summary.enabled {
+            shared.report(&msg, Some(&name), "the agent seat is off; discarded");
+            continue;
+        }
+        let secrets = match read_secrets(&paths, false) {
+            Ok(s) => s,
+            Err(why) => {
+                eprintln!("sds-control: the notification secrets are not read: {why}");
+                Map::new()
+            }
+        };
+        let secret = secrets.get(&name).cloned().unwrap_or(Value::Null);
+        let sent = deliver_with_retries(
+            channel,
+            &secret,
+            &msg,
+            &sending.roots,
+            sending.timeout,
+            &sending.retry_after,
+        )
+        .await;
+        shared.record(&name, msg.event, sent.is_ok());
+        if let Some(request) = &msg.request {
+            answer_test(&paths, &name, request, &sent);
+        }
+    }
+}
+
+/// Write the outcome of test request `request` to [`RESULTS`], which the admin
+/// command made for the service: in place (the folder is not the service's), and
+/// only into a plain file this account owns.
+fn answer_test(paths: &SeatPaths, name: &str, request: &str, sent: &Result<String, String>) {
+    let file = paths.notify_results();
+    let written = (|| -> Result<(), String> {
+        let meta = std::fs::symlink_metadata(&file).map_err(|e| e.to_string())?;
+        if !meta.file_type().is_file() {
+            return Err("not a plain file".into());
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let me = nix::unistd::geteuid().as_raw();
+            if meta.uid() != me {
+                return Err("not this account's".into());
+            }
+        }
+        let mut all: Map<String, Value> = std::fs::read(&file)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        let (ok, detail) = match sent {
+            Ok(a) => (true, a.clone()),
+            Err(why) => (false, why.clone()),
+        };
+        all.insert(
+            name.to_owned(),
+            json!({"request": request, "ok": ok, "detail": detail,
+                   "at": crate::seat_setting::utc_iso(now_unix())}),
+        );
+        let text = serde_json::to_vec_pretty(&Value::Object(all)).map_err(|e| e.to_string())?;
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .open(&file)
+            .map_err(|e| e.to_string())?;
+        f.write_all(&text).map_err(|e| e.to_string())
+    })();
+    if let Err(why) = written {
+        eprintln!(
+            "sds-control: the test of channel \"{name}\" could not be answered in {}: {why}",
+            file.display()
+        );
+    }
 }
 
 #[cfg(test)]

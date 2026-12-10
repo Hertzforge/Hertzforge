@@ -193,7 +193,9 @@ interface version, and for the control service every method it serves, each with
   prepare call that can change a protected setting, `seat_folder` and
   `path_outside_data_root` on a call that names a file or folder, `seat.request`'s and
   `seat.answer`'s own reasons (`not_configured`, `no_sequence`, `sequence_invalid`,
-  `no_such_request`, `not_your_request`), and `session.claim`'s `agent_cannot_claim`.
+  `no_such_request`, `not_your_request`), `session.claim`'s `agent_cannot_claim`, and on the
+  verbs that start a run `person_absent` and `walk_away_lapsed` (a series hand-off's terms no
+  longer holding, "Agent Seat").
 
 Every control method's params and result have a definition; the `no_definition` list is
 empty. A method that reads no params names `ignoredParams`: send `{}`, and the service ignores
@@ -2070,10 +2072,25 @@ When one is met the agent's run-class methods are refused `stop_condition`, a
 `series`) marks a series hand-off with no person at the station: the person walks away and the
 station tells them by its notification channels (below). It is refused, with the reason named,
 `walk_away_not_allowed` unless the station's setting allows walk-away, `walk_away_no_channel`
-unless the setting has a notification channel, and `walk_away_untested` unless one of them was
-last tested and the test was delivered. While an agent holds the seat, `session.state` and
-`session.changed` carry `walk_away` (true for a walk-away hand-off), and the hand-off's note
-says so.
+unless the setting has a notification channel that takes both `alarm` and `person` messages,
+`walk_away_untested` unless such a channel's last test, sent by the service, was delivered, and
+`walk_away_same_computer` when the agent's connection comes from this computer (a loopback
+address): an agent on the station itself is never handed a walk-away series. While an agent holds
+the seat, `session.state` and `session.changed` carry `walk_away` (true for a walk-away
+hand-off), and the hand-off's note says so.
+
+A series hand-off holds to its terms while it lasts. Before each step of a sequence the agent
+runs, and at the agent's start of each run of an approved series:
+
+- Without `walk_away`, a person must be present: at least one person's connection open to the
+  service. When none has been open for 30 s, the series stops there (a sequence's stop, its
+  reason in its log, and a `person` notification), or the start is refused `person_absent`.
+- With `walk_away`, the setting must still allow it and still have a channel it relies on (as at
+  the hand-off), and that channel must still be delivering: when the last 3 `alarm` and
+  `run_end` messages to every such channel all failed, it is not. Otherwise the series stops
+  there, or the start is refused `walk_away_lapsed`.
+
+A run already live is never aborted for these: it finishes, or stops, under its own rules.
 
 `seat.take_back` works from any person's connection while an agent client holds the seat, present
 or absent, and needs nothing from the agent; a live run goes on under the person. A person's
@@ -2227,10 +2244,23 @@ each channel the events it asks for:
 
 A webhook's body is `{"source":"hertzforge","event","title","text","at","data"}` (`at` UTC
 ISO 8601); an email's subject is the title and its body the text. Sending never holds up the
-service: messages go to a queue of 64 and one sender, each with a 15 s timeout and three tries (2 s
-and 10 s apart). A message the full queue cannot take is dropped and said in the service's log.
-Each try is logged by channel name, never with a secret, and nothing a channel is sent goes into a
-run's records.
+service: each channel has its own queue of 64 and its own sender, so a channel that does not answer
+holds up no other. Each try has a 15 s timeout, and a message is tried three times (2 s and 10 s
+apart). A queue sends its most urgent message first: an `alarm`, then a `person` message or a
+test, then the rest, oldest first within each. A full queue drops its oldest least urgent message
+(a `run_end` or `hand_back` before a `person` message, before an `alarm`), or the new one when it
+is less urgent than everything waiting. Every drop, and every message discarded because the seat
+turned off or its channel was removed, is said in the service's log, as a `seat.notify_dropped`
+event to every connection (`{"event","title","channel","why"}`), and as a note in every live run's
+log (`action` `notification_dropped`). Each try is logged by channel name, never with a secret,
+and nothing a channel is sent goes into a run's records.
+
+`test-notify` is sent by the running service, not by the admin command, so a passed test proves
+what walk-away relies on: the service's account, its secrets file and its network. The command
+marks the channel's last test as requested in the setting; the service, which reads the setting
+within 2 s, sends the test to that channel and writes the outcome to `seat_notify_results.json`
+beside the setting (a file the command makes for it); the command waits at most 90 s for it and
+records it as the channel's last test. The seat must be on.
 
 ### Sequences
 
