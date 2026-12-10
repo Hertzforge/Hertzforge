@@ -325,3 +325,37 @@ def test_a_profile_that_never_frees_is_left_not_raised(tmp_path, monkeypatch):
 
     monkeypatch.setattr(record.shutil, 'rmtree', busy)
     record._remove_profile(tmp_path, tries=3, pause=0)  # no exception: the figure is already drawn
+
+
+def test_a_reading_is_run_from_a_script_as_the_app_runs_it():
+    from hertzforge.figure import reading_views
+
+    views = reading_views('project.time_statistics', {'History': _history()}, history='History')
+    assert views and all(view.get('view') for view in views)
+
+
+@pytest.mark.parametrize('op_id, objects, params, words', [
+    ('project.time_statistic', {}, {}, 'did you mean project.time_statistics'),
+    ('project.time_statistics', [1], {}, 'a Project or a mapping'),
+    ('project.time_statistics', {'Spec': None}, {'history': 'Nothing'}, 'project.time_statistics'),
+])
+def test_a_reading_that_cannot_run_is_refused_in_words(op_id, objects, params, words):
+    from hertzforge.figure import reading_views
+
+    objects = {'History': _history()} if objects == {'Spec': None} else objects
+    with pytest.raises(FigureError, match=words):
+        reading_views(op_id, objects, **params)
+
+
+def test_save_reading_is_on_the_package():
+    assert hertzforge.save_reading is hertzforge.figure.save_reading
+    assert 'save_reading' in hertzforge.__all__
+
+
+def test_a_reading_draws_to_a_png(tmp_path):
+    _chrome()
+    out = Path(hertzforge.save_reading(tmp_path / 's.png', 'project.time_statistics',
+                                       {'History': _history()}, history='History', width=600,
+                                       height=300, scale=1))
+    width, _ = _png_size(out)
+    assert width == 600 and out.stat().st_size > 10_000

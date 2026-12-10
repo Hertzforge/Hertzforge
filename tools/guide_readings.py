@@ -30,22 +30,22 @@ def run(objects: Mapping[str, Any], op_id: str, links: Sequence[tuple[str, str]]
     earlier steps in the app would be (computing FRFs, extracting sine levels), and returns
     params of its own to add."""
     import hertzforge
-    from hertzforge.service import projects
-    from hertzforge.service.server import OPERATIONS
+    from hertzforge.figure import FigureError, reading_views
 
     project = hertzforge.Project('Guide')
     for name, obj in objects.items():
         project.add(name, obj)
-    for one, other in links:
-        project.link(one, other)
     if prepare is not None:
+        for one, other in links:
+            project.link(one, other)
+        links = ()
         params = {**params, **(prepare(project) or {})}
-    op = next((o for o in OPERATIONS if o.id == op_id), None)
-    if op is None:
-        raise NoReading(f'no operation {op_id}')
-    values = op.resolve(params, objects={n: projects.kind_of(o) for n, o in project.items()},
-                        verbs={n: projects.verbs_of(project, n) for n in project})
-    return op.run(project, values)
+    try:
+        return reading_views(op_id, project, links=links, **params)
+    except FigureError as error:
+        if 'there is no operation' in str(error):
+            raise NoReading(f'no operation {op_id}') from None
+        raise
 
 
 def draw(path: str, views: list[dict], size: Sequence[int] | None = None,

@@ -264,6 +264,123 @@ def save_views(path: str | os.PathLike, views: Sequence[Mapping[str, Any]], *,
                     fit))
 
 
+def reading_views(op_id: str, objects: Any, *, links: Sequence[tuple[str, str]] = (),
+                  **params: Any) -> list[dict[str, Any]]:
+    """The views an operation of the app returns, run from a script as the app runs it.
+
+        views = hertzforge.figure.reading_views(
+            'project.pulse_check', {'Shock': history}, history='Shock',
+            shape='half-sine', peak=50 * 9.80665, duration=0.011)
+
+    Parameters
+    ----------
+    op_id : str
+        The operation, as the app's action table names it (`project.signature`).
+    objects : Project or mapping of str to object
+        A project, or the objects by name, put in a new project in that order.
+    links : sequence of (str, str), optional
+        Pairs of objects linked in the project before the operation runs, as the app links a
+        measurement to its specification.
+    **params
+        The operation's parameters by name, in SI units; an object parameter takes the object's
+        name. Those not given take the operation's defaults.
+
+    Returns
+    -------
+    list of dict
+        The views, as `save_views` draws them.
+
+    Raises
+    ------
+    FigureError
+        When there is no such operation, or its parameters are refused, in the operation's
+        words.
+    """
+    import difflib
+
+    from .project import Project
+    from .service import projects
+    from .service.protocol import ProtocolError
+    from .service.server import OPERATIONS
+
+    operations = {op.id: op for op in OPERATIONS}
+    op = operations.get(op_id)
+    if op is None:
+        near = difflib.get_close_matches(op_id, list(operations), n=3)
+        raise FigureError(f'there is no operation {op_id!r}'
+                          + (f'; did you mean {", ".join(near)}?' if near else ''))
+    if isinstance(objects, Project):
+        project = objects
+    elif isinstance(objects, Mapping):
+        project = Project('Reading')
+        for name, obj in objects.items():
+            project.add(name, obj)
+    else:
+        raise FigureError(f'objects is a Project or a mapping of name to object, not '
+                          f'{type(objects).__name__}')
+    for one, other in links:
+        project.link(one, other)
+    try:
+        values = op.resolve(params, objects={n: projects.kind_of(o) for n, o in project.items()},
+                            verbs={n: projects.verbs_of(project, n) for n in project})
+        views = op.run(project, values)
+    except (ProtocolError, KeyError, ValueError, TypeError) as error:
+        raise FigureError(f'{op_id}: {error}') from None
+    return [dict(v) for v in views or ()]
+
+
+def save_reading(path: str | os.PathLike, op_id: str, objects: Any, *,
+                 links: Sequence[tuple[str, str]] = (), caption: str = '', theme: str = 'light',
+                 width: int = 1000, height: int = 600, scale: float = 2.0, fit: bool = True,
+                 **params: Any) -> str:
+    """Draw what an operation of the app shows to a PNG, from a script: `reading_views` then
+    `save_views`.
+
+        hertzforge.save_reading('stroke.png', 'project.stroke', {'Shock': history},
+                                history='Shock')
+
+    Parameters
+    ----------
+    path : str or os.PathLike
+        Where the .png goes.
+    op_id : str
+        The operation, as the app's action table names it.
+    objects : Project or mapping of str to object
+        What it runs on, as `reading_views` takes it.
+    links : sequence of (str, str), optional
+        Pairs of objects linked before it runs.
+    caption : str, optional
+        A line written under the views.
+    theme : {'light', 'dark'}, default 'light'
+        The app's light or dark look.
+    width : int, default 1000
+        The picture's width in CSS pixels.
+    height : int, default 600
+        The height its plots share, in CSS pixels.
+    scale : float, default 2
+        Device pixels to a CSS pixel, from 0.5 to 4.
+    fit : bool, default True
+        Grow the picture to hold every row of the reading.
+    **params
+        The operation's parameters by name.
+
+    Returns
+    -------
+    str
+        The path written.
+
+    Raises
+    ------
+    FigureError
+        As `reading_views` and `save_views` raise it, or when the operation returns no view.
+    """
+    views = reading_views(op_id, objects, links=links, **params)
+    if not views:
+        raise FigureError(f'{op_id} returned nothing to draw for these objects')
+    return save_views(path, views, caption=caption, theme=theme, width=width, height=height,
+                      scale=scale, fit=fit)
+
+
 def _checked_size(width: Any, height: Any, scale: Any) -> tuple[int, int]:
     """The picture's size in CSS pixels, or FigureError for one too small or too large."""
     width, height = int(width), int(height)
