@@ -472,12 +472,15 @@ async fn every_path_form(form: &str) {
             .join("..")
             .join(outside.file_name().unwrap())
             .join("key.txt"),
+        #[cfg(unix)]
         _ => {
             let link = root.join("out");
             let _ = std::fs::remove_file(&link);
             std::os::unix::fs::symlink(&outside, &link).unwrap();
             link.join("key.txt")
         }
+        #[cfg(not(unix))]
+        _ => unreachable!("the symlink forms are tested on Unix"),
     };
     let path = path.to_str().unwrap().to_owned();
     let mut missed = Vec::new();
@@ -524,6 +527,7 @@ async fn a_path_climbing_out_of_the_data_root_is_refused_in_every_form() {
     every_path_form("dotdot").await;
 }
 
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_symlink_out_of_the_data_root_is_refused_in_every_form() {
     every_path_form("symlink").await;

@@ -695,6 +695,15 @@ mod tests {
                 ("rows[0].folder".to_owned(), "/c".to_owned()),
             ]
         );
+        assert!(
+            !inside_roots(std::path::Path::new("sets/x"), &[std::env::temp_dir()]),
+            "relative"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_must_resolve_inside_a_root_with_every_symlink_followed() {
         let base = std::env::temp_dir().join(format!("sds-seat-paths-{}", std::process::id()));
         let root = base.join("root");
         let out = base.join("out");
