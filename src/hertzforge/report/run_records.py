@@ -88,6 +88,11 @@ SERVICE_SENDERS = frozenset({'the service (nobody held control)',
 #: controller's event
 AGENT_NOTE = 'agent_note'
 
+#: the log kind of a sequence runner's entry (schema/PROTOCOL.md, "Sequences"):
+#: a step, an outcome or a hook, written by the service for the series; the
+#: series' record, never an operator's action
+SEQUENCE = 'sequence'
+
 
 @dataclass(frozen=True)
 class Event:
@@ -367,8 +372,9 @@ def facts(record: Any) -> RunFacts:
 def _client_sent(event: Event) -> bool:
     """Whether a client sent the entry: one naming its sender, or of the kind
     `operator`, unless the sender is the schedule or the service itself. An
-    agent client's own note is no action: it records what the agent thought."""
-    if event.kind == AGENT_NOTE:
+    agent client's own note is no action: it records what the agent thought; nor
+    is a sequence runner's entry: it records the series' steps."""
+    if event.kind in (AGENT_NOTE, SEQUENCE):
         return False
     by = event.data.get('by')
     if by == 'schedule' or by in SERVICE_SENDERS:

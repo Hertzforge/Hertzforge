@@ -162,11 +162,12 @@ impl MimoRun {
         }
     }
 
-    /// An agent client's note for the run's log (kind `agent_note`).
-    pub fn agent_note(&self, text: &str, data: &Value) {
+    /// A note for the run's log under a kind of its own (`agent_note`,
+    /// `sequence`).
+    pub fn note_as(&self, kind: &'static str, text: &str, data: &Value) {
         match &self.handle {
-            Some(h) => h.agent_note(text, data),
-            None => self.with(|d| d.agent_note(text, data)),
+            Some(h) => h.note_as(kind, text, data),
+            None => self.with(|d| d.note_as(kind, text, data)),
         }
     }
 

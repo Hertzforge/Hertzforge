@@ -9,6 +9,7 @@
 //! naming who sent it.
 
 use super::seat_methods::{agent_name, note_live};
+use super::sequence_methods::from_runner;
 use super::{Conn, Inner, Service, DRIVE_METHODS};
 use crate::approvals::{self, Kind, Step};
 use crate::protocol::{ErrorCode, MethodError};
@@ -66,6 +67,20 @@ fn module_live(inner: &Inner, module: &str) -> bool {
     }
 }
 
+/// Refused `sequence_bound`: the approval is bound to a sequence, and only its
+/// runner (`sequence.start`) uses it.
+fn sequence_bound(method: &str, module: &str) -> MethodError {
+    bad(
+        "sequence_bound",
+        format!(
+            "{method} would use an approval bound to a sequence: its runs are made by the \
+             series (sequence.start), with its person steps, waits and stop rules, never by \
+             a direct call."
+        ),
+        json!({"method": method, "module": module}),
+    )
+}
+
 /// How the session names a connection, and the person who handed the seat to an
 /// agent by the name they held it under.
 fn who(inner: &Inner, conn: &Conn) -> String {
@@ -97,7 +112,11 @@ impl Service {
         }
         let d = approvals::digest(module_of(method), setup);
         let inner = self.inner.lock().await;
-        inner.session.approvals.approved_setup(method, &d).is_some()
+        inner
+            .session
+            .approvals
+            .approved_setup(method, &d, from_runner())
+            .is_some()
     }
 
     /// Gate 2 and an approval in force, for the seat's decision.
@@ -118,12 +137,24 @@ impl Service {
         let digest = self.current_digest(module);
         let inner = self.inner.lock().await;
         let a = &inner.session.approvals;
+        let runner = from_runner();
         if a.in_force_for(module, module_live(&inner, module)) {
+            // A sequence's run is its runner's: the agent's own drive verbs would
+            // skip the series' checks (its warnings, its holds, its stop rules).
+            if a.in_force.as_ref().is_some_and(|f| f.sequence.is_some()) && !runner {
+                return Err(sequence_bound(method, module));
+            }
             return Ok(None);
         }
         if begins_run(method) {
-            if let Some(d) = digest.as_deref().filter(|d| a.can_start(module, d)) {
+            if let Some(d) = digest.as_deref().filter(|d| a.can_start(module, d, runner)) {
                 return Ok(Some(d.to_owned()));
+            }
+            if digest
+                .as_deref()
+                .is_some_and(|d| a.sequence_bound(module, d))
+            {
+                return Err(sequence_bound(method, module));
             }
         }
         Err(bad(
@@ -237,7 +268,7 @@ impl Service {
     /// The agent's start was carried out: its approval's run is used.
     fn use_approval(&self, inner: &mut Inner, client_name: &str, method: &str, digest: &str) {
         let module = module_of(method);
-        let Some(used) = inner.session.approvals.start(module, digest) else {
+        let Some(used) = inner.session.approvals.start(module, digest, from_runner()) else {
             return;
         };
         // A start was carried out: the run began, even one so short that it is over
@@ -287,7 +318,12 @@ impl Service {
         let mut reason = None;
         if let Some(setup) = setup_changed {
             let d = approvals::digest(module_of(method), &setup);
-            if inner.session.approvals.approved_setup(method, &d).is_none() {
+            if inner
+                .session
+                .approvals
+                .approved_setup(method, &d, true)
+                .is_none()
+            {
                 reason = Some(format!("the setup changed ({method})"));
             }
         }
@@ -651,7 +687,7 @@ impl Service {
 
     /// The orphan clock's tick: the run in force has ended. True when the last run
     /// of a series ended (a series hand-off then ends).
-    pub(super) fn approvals_tick(&self, inner: &mut Inner) -> bool {
+    pub(super) fn approvals_tick(&self, inner: &mut Inner) -> Option<String> {
         // The approvals are taken out while the runs are looked at.
         let mut a = std::mem::take(&mut inner.session.approvals);
         let ended = a.tick(&|m: &str| module_live(inner, m));
@@ -659,9 +695,9 @@ impl Service {
         match ended {
             Some(f) => {
                 self.session_changed(inner);
-                f.ends_series
+                f.ends_series.then_some(f.module)
             }
-            None => false,
+            None => None,
         }
     }
 

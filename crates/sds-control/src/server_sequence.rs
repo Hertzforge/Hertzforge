@@ -20,14 +20,18 @@
 //! configured, in the next run's; a run step's end reaches its run folder's log as
 //! the record closes ([`crate::record::ClosingNotes`]).
 
-use super::seat_methods::{agent_name, note_live, note_module, record_test};
-use super::{Conn, Service};
+use super::seat_methods::{
+    agent_name, note_live, record_test, sequence_note_module, SEQUENCE_KIND,
+};
+use super::{Conn, Inner, Service};
 use crate::protocol::{ErrorCode, MethodError};
 use crate::record::ClosingNote;
 use crate::seat;
 use crate::seat_protected;
 use crate::sequence::{self, Hook, HookAt, HookDo, Problem, Providers, Sequence, Step};
 use serde_json::{json, Map, Value};
+use std::io::Write;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -39,6 +43,17 @@ type CallFuture<'a> = std::pin::Pin<
             + 'a,
     >,
 >;
+
+tokio::task_local! {
+    /// Set while the series runner's own call is carried out: an approval bound to a
+    /// sequence is used only under it.
+    static RUNNER: ();
+}
+
+/// Whether the call being carried out is the series runner's.
+pub(super) fn from_runner() -> bool {
+    RUNNER.try_with(|_| ()).is_ok()
+}
 
 /// The owner of the series' closing note.
 const SEQUENCE_NOTE: &str = "sequence";
@@ -71,6 +86,61 @@ struct Series {
     unlogged: Vec<(String, Value)>,
     /// The module of the run step being made, from its configure to its end.
     module: Option<String>,
+    /// Who started it and the seat they held: the series stops once they no
+    /// longer hold it.
+    owner: Owner,
+    /// The series' own log in the data folder (`sequences/`), each entry as it is
+    /// made, so the whole series is on disk even when no run's log takes an entry.
+    log: Option<PathBuf>,
+    /// The next entry's number in that log.
+    log_seq: u64,
+    /// The seat was lost: a run being made is left to the person who has it.
+    seat_lost: bool,
+    /// The run of the step being made has ended: it needs the seat no more.
+    run_ended: bool,
+}
+
+/// The connection that started a series and the seat it held then.
+#[derive(Clone)]
+struct Owner {
+    conn: crate::session::ConnId,
+    /// An agent client: it must keep this hand-off (`hand_off_key`) at the run level.
+    agent: bool,
+    key: Option<(String, String)>,
+}
+
+impl Owner {
+    /// `Ok` while the owner holds the seat as it did at the start: a person still
+    /// holding it, or the agent under the same hand-off, present, at the run level,
+    /// no stop condition met.
+    fn holds(&self, inner: &Inner) -> Result<(), String> {
+        let s = &inner.session;
+        if !self.agent {
+            return match s.is_controller(self.conn) && s.agent_seat().is_none() {
+                true => Ok(()),
+                false => Err("the person who started it no longer holds the seat".into()),
+            };
+        }
+        if s.hand_off_key() != self.key {
+            return Err("the agent's hand-off ended (taken back, returned or handed again)".into());
+        }
+        if !s.is_controller(self.conn) {
+            return Err("the agent's connection is gone".into());
+        }
+        match s.agent_seat() {
+            Some(a) if a.level < seat::Level::Run => Err(format!(
+                "the agent holds the seat at level {} ({}), below run",
+                a.level.number(),
+                a.level.name()
+            )),
+            Some(a) if a.suspended.is_some() => Err(format!(
+                "a stop condition of the hand-off was met ({})",
+                a.suspended.unwrap_or_default()
+            )),
+            Some(_) => Ok(()),
+            None => Err("the agent no longer holds the seat".into()),
+        }
+    }
 }
 
 fn refused(reason: &'static str, message: String, detail: Value) -> MethodError {
@@ -134,6 +204,7 @@ impl Slot {
             "stop_reason": series.and_then(|r| r.stop_reason.clone()),
             "started_by": series.map(|r| r.started_by.clone()),
             "entries": series.map_or_else(Vec::new, |r| r.entries.clone()),
+            "log": series.and_then(|r| r.log.as_ref().map(|p| p.display().to_string())),
         })
     }
 
@@ -384,9 +455,14 @@ impl Service {
                 json!({"problems": problems_json(&problems)}),
             ));
         }
-        let by = {
+        let (by, owner) = {
             let inner = self.inner.lock().await;
-            match &conn.agent {
+            let owner = Owner {
+                conn: conn.id,
+                agent: conn.agent.is_some(),
+                key: inner.session.hand_off_key(),
+            };
+            let by = match &conn.agent {
                 Some(c) => {
                     if inner
                         .session
@@ -418,8 +494,17 @@ impl Service {
                     }
                     inner.session.client_name(conn.id, &conn.peer)
                 }
+            };
+            if let Err(why) = owner.holds(&inner) {
+                return Err(refused(
+                    "not_controller",
+                    format!("sequence.start needs the seat held at the run level: {why}."),
+                    json!({}),
+                ));
             }
+            (by, owner)
         };
+        let log = self.sequence_log_path(&seq);
         let (tx, rx) = tokio::sync::watch::channel(false);
         {
             let mut slot = self.seq_slot();
@@ -433,6 +518,11 @@ impl Service {
                 entries: Vec::new(),
                 unlogged: Vec::new(),
                 module: None,
+                owner,
+                log,
+                log_seq: 0,
+                seat_lost: false,
+                run_ended: false,
             });
             slot.stop = Some(tx);
         }
@@ -484,18 +574,41 @@ impl Service {
         method: &'a str,
         params: &'a Map<String, Value>,
     ) -> CallFuture<'a> {
-        Box::pin(self.call(conn, method, params))
+        Box::pin(RUNNER.scope((), self.call(conn, method, params)))
     }
 
     /// An entry of the series: in its status, and in the log of the run being made
     /// (or the next one's).
     async fn seq_entry(&self, seq: &Sequence, step: Option<usize>, text: String, by: &str) {
-        let data = json!({"action": "sequence", "sequence": seq.name, "step": step, "by": by});
+        self.seq_entry_with(seq, step, text, by, Map::new()).await;
+    }
+
+    /// [`Service::seq_entry`] with more members for its data (a run's folder).
+    async fn seq_entry_with(
+        &self,
+        seq: &Sequence,
+        step: Option<usize>,
+        text: String,
+        by: &str,
+        more: Map<String, Value>,
+    ) {
+        let mut data = json!({"action": "sequence", "sequence": seq.name, "step": step, "by": by});
+        data.as_object_mut().expect("an object").extend(more);
+        let at_unix = now_unix();
         let module = {
             let mut slot = self.seq_slot();
             let Some(r) = slot.run.as_mut() else { return };
             r.entries
-                .push(json!({"at_unix": now_unix(), "step": step, "text": text, "by": by}));
+                .push(json!({"at_unix": at_unix, "step": step, "text": text, "by": by}));
+            if let Some(path) = &r.log {
+                let line = json!({"seq": r.log_seq, "at_unix": at_unix, "kind": SEQUENCE_KIND,
+                                  "digest": seq.digest, "text": text, "data": data});
+                r.log_seq += 1;
+                if let Err(e) = append_line(path, &line) {
+                    // The series goes on; its status and the runs' logs still say it.
+                    eprintln!("sequence log {}: {e}", path.display());
+                }
+            }
             if r.module.is_none() {
                 r.unlogged.push((text.clone(), data.clone()));
             }
@@ -503,14 +616,130 @@ impl Service {
         };
         if let Some(m) = module {
             let inner = self.inner.lock().await;
-            note_module(&inner, &m, text, data);
+            sequence_note_module(&inner, &m, text, data);
         }
         self.sequence_changed();
+    }
+
+    /// The series' own log: `sequences/<UTC start>_<name>.jsonl` in the data folder.
+    fn sequence_log_path(&self, seq: &Sequence) -> Option<PathBuf> {
+        let dir = self.opts.data_root.join("sequences");
+        std::fs::create_dir_all(&dir).ok()?;
+        let name: String = seq
+            .name
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .take(60)
+            .collect();
+        let stamp = crate::random::record::utc_stamp(now_unix());
+        let mut path = dir.join(format!("{stamp}_{name}.jsonl"));
+        let mut n = 1;
+        while path.exists() {
+            n += 1;
+            path = dir.join(format!("{stamp}_{name}_{n}.jsonl"));
+        }
+        Some(path)
+    }
+
+    /// The run of `module` ended, as the seat's scope saw it (a run scope's run, a
+    /// series approval's last run): if it is the series' current run, its step
+    /// needs the seat no more, so the scope's end is no loss of the seat.
+    pub(super) fn sequence_run_ended(&self, module: &str) {
+        if let Some(r) = self.seq_slot().run.as_mut() {
+            if r.module.as_deref() == Some(module) {
+                r.run_ended = true;
+            }
+        }
+    }
+
+    /// After any change of the seat (`session_changed`): a series whose owner no
+    /// longer holds the seat stops at once, unless only person steps are left (they
+    /// need no seat). A run it is making is left to the person who has the seat.
+    pub(super) fn sequence_seat_check(&self, inner: &Inner) {
+        let mut slot = self.seq_slot();
+        let Some(seq) = slot.loaded.clone() else {
+            return;
+        };
+        if !slot.running() {
+            return;
+        }
+        let Some(r) = slot.run.as_mut() else { return };
+        if r.stop_reason.is_some() || !needs_seat(&seq, r.current, r.run_ended) {
+            return;
+        }
+        let Err(why) = r.owner.holds(inner) else {
+            return;
+        };
+        r.stop_reason = Some(format!("the seat was lost: {why}"));
+        r.seat_lost = true;
+        if let Some(tx) = &slot.stop {
+            let _ = tx.send(true);
+        }
+    }
+
+    /// `Ok` while the series' owner holds the seat as at its start; otherwise the
+    /// series is stopped with the reason, which is the `Err`.
+    async fn owner_check(&self) -> Result<(), String> {
+        let inner = self.inner.lock().await;
+        let (owner, needed) = {
+            let slot = self.seq_slot();
+            match (slot.run.as_ref(), slot.loaded.as_ref()) {
+                (Some(r), Some(seq)) => (r.owner.clone(), needs_seat(seq, r.current, r.run_ended)),
+                _ => return Err("no series".into()),
+            }
+        };
+        if !needed {
+            return Ok(());
+        }
+        match owner.holds(&inner) {
+            Ok(()) => Ok(()),
+            Err(why) => {
+                let mut slot = self.seq_slot();
+                let words = format!("the seat was lost: {why}");
+                if let Some(r) = slot.run.as_mut() {
+                    r.stop_reason.get_or_insert(words.clone());
+                    r.seat_lost = true;
+                }
+                if let Some(tx) = &slot.stop {
+                    let _ = tx.send(true);
+                }
+                Err(words)
+            }
+        }
+    }
+
+    /// `fut`, unless the series is stopped first: then it is dropped (a wait or a
+    /// provider's call is cancelled) and the `Err` is the stop's reason.
+    async fn unless_stopped<T>(
+        &self,
+        stop: &mut tokio::sync::watch::Receiver<bool>,
+        fut: impl std::future::Future<Output = Result<T, String>>,
+    ) -> Result<T, String> {
+        if Self::stopping(stop) {
+            return Err(self.stop_words());
+        }
+        let stopped = async {
+            loop {
+                if *stop.borrow_and_update() {
+                    return;
+                }
+                if stop.changed().await.is_err() {
+                    std::future::pending::<()>().await;
+                }
+            }
+        };
+        tokio::select! {
+            r = fut => r,
+            () = stopped => Err(self.stop_words()),
+        }
     }
 
     fn set_step(&self, i: usize, state: &'static str, outcome: Option<String>) {
         let mut slot = self.seq_slot();
         if let Some(r) = slot.run.as_mut() {
+            if r.current != Some(i) {
+                r.run_ended = false;
+            }
             r.current = Some(i);
             if let Some(s) = r.steps.get_mut(i) {
                 *s = (state, outcome);
@@ -561,6 +790,7 @@ impl Service {
                 &seq.hooks,
                 |a| *a == HookAt::SeriesStart,
                 &by,
+                Some(&mut stop),
             )
             .await;
         if result.is_ok() {
@@ -598,8 +828,17 @@ impl Service {
                 self.set_state("completed");
             }
             Err(why) => {
+                // Abort hooks after a stop: each still needs the owner's seat.
                 let _ = self
-                    .fire(&conn, &seq, None, &seq.hooks, |a| *a == HookAt::Abort, &by)
+                    .fire(
+                        &conn,
+                        &seq,
+                        None,
+                        &seq.hooks,
+                        |a| *a == HookAt::Abort,
+                        &by,
+                        None,
+                    )
                     .await;
                 self.seq_entry(
                     &seq,
@@ -642,10 +881,14 @@ impl Service {
                 let p = providers
                     .confirm
                     .ok_or("no provider of confirmation runs")?;
-                let v = p
-                    .confirm(name, criteria)
-                    .await
-                    .map_err(|e| format!("confirmation {name} could not be judged: {e}"))?;
+                self.owner_check().await?;
+                let v = self
+                    .unless_stopped(stop, async {
+                        p.confirm(name, criteria)
+                            .await
+                            .map_err(|e| format!("confirmation {name} could not be judged: {e}"))
+                    })
+                    .await?;
                 let verdict = if v.passed { "passed" } else { "did not pass" };
                 self.seq_entry(
                     seq,
@@ -671,10 +914,15 @@ impl Service {
                     if Self::stopping(stop) {
                         return Err(self.stop_words());
                     }
-                    if p.condition(instrument, condition)
-                        .await
-                        .map_err(|e| format!("{instrument} could not be read: {e}"))?
-                    {
+                    self.owner_check().await?;
+                    let holds = self
+                        .unless_stopped(stop, async {
+                            p.condition(instrument, condition)
+                                .await
+                                .map_err(|e| format!("{instrument} could not be read: {e}"))
+                        })
+                        .await?;
+                    if holds {
                         self.seq_entry(
                             seq,
                             Some(i),
@@ -700,10 +948,14 @@ impl Service {
                 args,
             } => {
                 let p = providers.instruments.ok_or("no instrument provider")?;
-                let answer = p
-                    .action(instrument, command, args)
-                    .await
-                    .map_err(|e| format!("{instrument}: {command} failed: {e}"))?;
+                self.owner_check().await?;
+                let answer = self
+                    .unless_stopped(stop, async {
+                        p.action(instrument, command, args)
+                            .await
+                            .map_err(|e| format!("{instrument}: {command} failed: {e}"))
+                    })
+                    .await?;
                 self.seq_entry(
                     seq,
                     Some(i),
@@ -795,6 +1047,7 @@ impl Service {
             match slot.run.as_mut() {
                 Some(r) => {
                     r.module = Some(module.clone());
+                    r.run_ended = false;
                     std::mem::take(&mut r.unlogged)
                 }
                 None => Vec::new(),
@@ -803,7 +1056,7 @@ impl Service {
         {
             let inner = self.inner.lock().await;
             for (text, data) in unlogged {
-                note_module(&inner, module, text, data);
+                sequence_note_module(&inner, module, text, data);
             }
         }
         let result = self
@@ -816,7 +1069,15 @@ impl Service {
             Ok(o) => format!("step {} of {n} ended: the run {o}", i + 1),
             Err(why) => format!("step {} of {n} stopped the series: {why}", i + 1),
         };
-        self.seq_entry(seq, Some(i), ended, by).await;
+        // The run's folder, so the series' log leads to each run's record.
+        let mut more = Map::new();
+        let state_method = state_method_of(module);
+        if let Ok((st, _)) = self.call_erased(conn, &state_method, &Map::new()).await {
+            if let Some(f) = st["record"]["folder"].as_str() {
+                more.insert("folder".into(), json!(f));
+            }
+        }
+        self.seq_entry_with(seq, Some(i), ended, by, more).await;
         // The run's approval is seen ended before the next run starts.
         let until = Instant::now() + SETTLE;
         while Instant::now() < until {
@@ -852,6 +1113,7 @@ impl Service {
             SEQUENCE_NOTE,
             Some(ClosingNote {
                 owner: SEQUENCE_NOTE,
+                kind: SEQUENCE_KIND,
                 test: record_test(module).to_owned(),
                 text: format!(
                     "sequence {}: step {} of {n} ({}) ended{}",
@@ -878,19 +1140,32 @@ impl Service {
         let started = Instant::now();
         self.seq_entry(seq, Some(i), format!("{module} started"), by)
             .await;
-        self.fire(conn, seq, Some(i), hooks, |a| *a == HookAt::TestStart, by)
-            .await?;
-        let state_method = match module {
-            "mimo_random" => "mimo_random.status".to_owned(),
-            m => format!("{m}.state"),
-        };
+        self.fire(
+            conn,
+            seq,
+            Some(i),
+            hooks,
+            |a| *a == HookAt::TestStart,
+            by,
+            Some(&mut *stop),
+        )
+        .await?;
+        let state_method = state_method_of(module);
         let mut fired = vec![false; hooks.len()];
         let mut proceeded = false;
         let st = loop {
+            if !Self::stopping(stop) {
+                let _ = self.owner_check().await;
+            }
             if Self::stopping(stop) {
-                let m = format!("{module}.stop");
-                if let Err(e) = svc.call_erased(conn, &m, &Map::new()).await {
-                    self.seq_entry(seq, Some(i), words(&m, &e), by).await;
+                // A run the series was making when its seat was lost is the seat
+                // holder's now; otherwise it is stopped with its controlled stop.
+                let lost = self.seq_slot().run.as_ref().is_some_and(|r| r.seat_lost);
+                if !lost {
+                    let m = format!("{module}.stop");
+                    if let Err(e) = svc.call_erased(conn, &m, &Map::new()).await {
+                        self.seq_entry(seq, Some(i), words(&m, &e), by).await;
+                    }
                 }
                 return Err(self.stop_words());
             }
@@ -900,13 +1175,22 @@ impl Service {
                 .map_err(|e| words(&state_method, &e))?
                 .0;
             if st["state"] == "finished" || st["end"].is_object() {
+                if let Some(r) = self.seq_slot().run.as_mut() {
+                    r.run_ended = true;
+                }
                 break st;
             }
             if st["state"] == "review" && !proceeded {
-                if seat::has_warnings(answer, &st) {
+                let held = seat::hold_warnings(module, &st);
+                if seat::has_warnings(answer, &st) || !held.is_empty() {
                     return Err(format!(
-                        "warning at the review hold: {module}'s pre-run checks warn; the run \
-                         is left at its hold for a person"
+                        "warning at the review hold: {module}'s checks warn ({}); the run \
+                         is left at its hold for a person",
+                        if held.is_empty() {
+                            "its pre-run checks".to_owned()
+                        } else {
+                            held.join("; ")
+                        }
                     ));
                 }
                 let m = format!("{module}.proceed");
@@ -936,18 +1220,27 @@ impl Service {
                         });
                     if due {
                         fired[k] = true;
-                        self.act(conn, seq, Some(i), h, by).await?;
+                        self.act(conn, seq, Some(i), h, by, Some(&mut *stop))
+                            .await?;
                     }
                 }
             }
             Self::look(stop).await;
         };
         let outcome = st["end"]["outcome"].as_str().unwrap_or("ended").to_owned();
-        self.fire(conn, seq, Some(i), hooks, |a| *a == HookAt::RunEnd, by)
-            .await?;
+        self.fire(
+            conn,
+            seq,
+            Some(i),
+            hooks,
+            |a| *a == HookAt::RunEnd,
+            by,
+            Some(&mut *stop),
+        )
+        .await?;
         if outcome != "completed" {
             let _ = self
-                .fire(conn, seq, Some(i), hooks, |a| *a == HookAt::Abort, by)
+                .fire(conn, seq, Some(i), hooks, |a| *a == HookAt::Abort, by, None)
                 .await;
             return Err(format!("the run ended {outcome}"));
         }
@@ -955,6 +1248,9 @@ impl Service {
     }
 
     /// Carry out every hook at the point `at` picks, in order.
+    /// `stop`: the series' stop, which cancels an instrument's answer awaited;
+    /// `None` for the abort hooks, carried out after a stop.
+    #[allow(clippy::too_many_arguments)]
     async fn fire(
         &self,
         conn: &Conn,
@@ -963,13 +1259,17 @@ impl Service {
         hooks: &[Hook],
         at: impl Fn(&HookAt) -> bool,
         by: &str,
+        mut stop: Option<&mut tokio::sync::watch::Receiver<bool>>,
     ) -> Result<(), String> {
         for h in hooks.iter().filter(|h| at(&h.at)) {
-            self.act(conn, seq, step, h, by).await?;
+            self.act(conn, seq, step, h, by, stop.as_deref_mut())
+                .await?;
         }
         Ok(())
     }
 
+    /// One hook. An instrument's command is sent only while the series' owner
+    /// holds the seat as at the start, checked just before it is sent.
     async fn act(
         &self,
         _conn: &Conn,
@@ -977,6 +1277,7 @@ impl Service {
         step: Option<usize>,
         h: &Hook,
         by: &str,
+        stop: Option<&mut tokio::sync::watch::Receiver<bool>>,
     ) -> Result<(), String> {
         let at = h.at.name();
         match &h.act {
@@ -994,7 +1295,25 @@ impl Service {
                     .providers()
                     .instruments
                     .ok_or("no instrument provider")?;
-                let r = p.action(instrument, command, args).await;
+                if let Err(why) = self.owner_check().await {
+                    let text = format!("hook {at}: {instrument}: {command} not sent: {why}");
+                    self.seq_entry(seq, step, text, by).await;
+                    return Err(why);
+                }
+                let call = async {
+                    p.action(instrument, command, args)
+                        .await
+                        .map_err(|e| e.to_string())
+                };
+                let r = match stop {
+                    Some(stop) => {
+                        if Self::stopping(stop) {
+                            return Err(self.stop_words());
+                        }
+                        self.unless_stopped(stop, call).await
+                    }
+                    None => call.await,
+                };
                 let text = match &r {
                     Ok(a) => format!("hook {at}: {instrument}: {command} answered {a}"),
                     Err(e) => format!("hook {at}: {instrument}: {command} failed: {e}"),
@@ -1004,6 +1323,37 @@ impl Service {
             }
         }
     }
+}
+
+/// The method that reads `module`'s run state.
+fn state_method_of(module: &str) -> String {
+    match module {
+        "mimo_random" => "mimo_random.status".to_owned(),
+        m => format!("{m}.state"),
+    }
+}
+
+/// Whether the series still needs its owner's seat: a step other than a person's
+/// is left (the current one counts until its run has ended).
+fn needs_seat(seq: &Sequence, current: Option<usize>, run_ended: bool) -> bool {
+    let from = current.unwrap_or(0);
+    seq.steps
+        .iter()
+        .enumerate()
+        .skip(from)
+        .any(|(i, s)| !matches!(s, Step::Person { .. }) && !(Some(i) == current && run_ended))
+}
+
+/// Append one JSON line to `path`, written through.
+fn append_line(path: &std::path::Path, line: &Value) -> std::io::Result<()> {
+    let mut bytes = serde_json::to_vec(line)?;
+    bytes.push(b'\n');
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    f.write_all(&bytes)?;
+    f.sync_data()
 }
 
 fn no_sequence() -> MethodError {

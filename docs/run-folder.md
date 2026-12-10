@@ -163,11 +163,41 @@ agent may add one to a folder whose record is complete: it is appended after
 the entries the run made, with the next `seq`, and the rest of the folder is
 unchanged.
 
+An agent adds a note only to a run it took part in (it held the seat at some
+time during the run), at most 200 to a run, each at most 8192 bytes.
+
+An entry of kind `sequence` is a sequence runner's (schema/PROTOCOL.md,
+"Sequences"): a step, an outcome or a hook of the series the run is a step of,
+`data` `{"action","sequence","step","by"}`. A report never counts one as an
+operator's action. The analysis side reads it with the rest of the log.
+
 A note that belongs to the run's end is the log's last entry before `end.json`
 is written: when a run-scope hand-off ends with its run, the seat's
-`run scope ended; the seat returns to ...` note, and when the run is a step of
-a sequence, the step's `sequence ...: step N of M (...) ended` note
-(`data.action` `sequence_step_end`). Both have `data.outcome`, the run's.
+`run scope ended; the seat returns to ...` note; when a series-scope hand-off
+ends with its series' last run, the seat's `series scope ended; the seat
+returns to ...` note, in that last run's folder; and when the run is a step of
+a sequence, the step's `sequence ...: step N of M (...) ended` entry (kind
+`sequence`, `data.action` `sequence_step_end`). Each has `data.outcome`, the
+run's.
+
+### Sequence logs
+
+A series (schema/PROTOCOL.md, "Sequences") keeps its own log beside the run
+folders, in the data folder: `sequences/<UTC start>_<name>.jsonl`, the name's
+characters other than ASCII letters and digits as `_` (a second series in the
+same second gets `_2`). One JSON object a line, appended and written through
+as each entry is made: `seq` (from 0), `at_unix`, `kind` (`sequence`), `digest`
+(the sequence's), `text`, and `data` as in the run logs. A run step's end entry
+has `data.folder`, the run's folder. It is the series' whole record, kept
+whether or not a run follows: a series stopped before its first run, or
+entries after its last, are here and nowhere else on disk. `sequence.status`
+names it (`log`).
+
+Rule 15: the analysis side does not convert this file into a project. It is
+the index from a series to its runs: each run's own entries of the series are
+in its folder's `log.jsonl` (kind `sequence`), which the analysis side reads
+with the run record, and the file's `data.folder` entries lead to those
+folders. A reader of the series as a whole reads the JSON lines as they are.
 
 ### `streams/<name>/`
 

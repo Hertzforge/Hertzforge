@@ -988,9 +988,9 @@ impl MimoRunHandle for Handle {
             .log_line_data("note", text.to_owned(), Some(data.clone()));
     }
 
-    fn agent_note(&self, text: &str, data: &Value) {
+    fn note_as(&self, kind: &'static str, text: &str, data: &Value) {
         self.shared
-            .log_line_data("agent_note", text.to_owned(), Some(data.clone()));
+            .log_line_data(kind, text.to_owned(), Some(data.clone()));
     }
 }
 
@@ -1353,8 +1353,8 @@ impl MimoRunDriver for ServiceDriver {
         self.handle.note(text, data);
     }
 
-    fn agent_note(&mut self, text: &str, data: &Value) {
-        self.handle.agent_note(text, data);
+    fn note_as(&mut self, kind: &'static str, text: &str, data: &Value) {
+        self.handle.note_as(kind, text, data);
     }
 
     fn load_identification(

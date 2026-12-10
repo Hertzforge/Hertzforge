@@ -1129,6 +1129,8 @@ pub struct Service {
     baselines: std::sync::Mutex<HashMap<&'static str, Value>>,
     /// The loaded sequence and its series (`sequence.*`).
     sequence: std::sync::Mutex<sequence_methods::Slot>,
+    /// Which agent clients took part in each run, and its notes (`run.note`).
+    notes: std::sync::Mutex<note_methods::NoteLedger>,
     /// What a sequence's confirm, wait_for and action steps are carried out by.
     sequence_providers: std::sync::RwLock<crate::sequence::Providers>,
 }
@@ -1354,6 +1356,7 @@ impl Service {
             baselines: std::sync::Mutex::new(HashMap::new()),
             checks: std::sync::Mutex::new(HashMap::new()),
             sequence: std::sync::Mutex::new(sequence_methods::Slot::default()),
+            notes: std::sync::Mutex::new(note_methods::NoteLedger::default()),
             sequence_providers: std::sync::RwLock::new(Default::default()),
         })
     }
@@ -1488,6 +1491,8 @@ impl Service {
 
     fn session_changed(&self, inner: &Inner) {
         self.sync_seat_closing(inner);
+        self.notes_tick(inner);
+        self.sequence_seat_check(inner);
         let live = inner.any_live();
         let seq = self.seq.fetch_add(1, Ordering::Relaxed);
         let _ = self.events.send(Arc::new(Out::Session {
@@ -1699,6 +1704,7 @@ impl Service {
     /// Run the orphan clock: give up an absent seat, and safe-stop an unattended run.
     async fn orphan_clock(&self) {
         let mut inner = self.inner.lock().await;
+        self.notes_tick(&inner);
         let live = inner.any_live();
         let open = self.open_conns();
         let agent_held = inner.session.agent_seat().is_some();

@@ -6,6 +6,8 @@
 //!
 //! Every run here is SIMULATED; nothing in this file is evidence about hardware.
 
+#[path = "support/mimo_runs.rs"]
+mod mimo_runs;
 mod support;
 
 use hertzforge_station::StationBuildError;
@@ -549,7 +551,15 @@ async fn an_agents_note_reaches_the_live_run_and_the_closed_folder() {
 
     p.ok("random.start", json!({})).await;
     p.wait_state("running", LONG).await;
-    // No hand-off: a note needs no seat.
+    // No hand-off: the agent has no part in the person's run.
+    let e = a.refused("run.note", json!({"action": "observe"})).await;
+    assert_eq!(e["reason"], "not_participant", "{e}");
+    hand_off(&mut p, "until_taken_back", json!([])).await;
+    let big = "x".repeat(9000);
+    let e = a
+        .refused("run.note", json!({"action": "observe", "text": big}))
+        .await;
+    assert_eq!(e["reason"], "note_too_large", "{e}");
     let n = a
         .ok(
             "run.note",
@@ -574,6 +584,7 @@ async fn an_agents_note_reaches_the_live_run_and_the_closed_folder() {
         "{live}"
     );
 
+    p.ok("seat.take_back", json!({})).await;
     p.ok("random.abort", json!({})).await;
     let folder = last_folder(&mut a).await;
     let n = a
@@ -600,4 +611,301 @@ async fn an_agents_note_reaches_the_live_run_and_the_closed_folder() {
     assert_eq!(kept["confidence"], 0.7, "{kept}");
     assert!(kept["time"].is_number(), "the station's clock: {kept}");
     assert_eq!(kept["actor"], AGENT_AS, "{kept}");
+
+    // A run takes at most 200 notes, live and in its folder together.
+    for k in 2..200 {
+        a.ok(
+            "run.note",
+            json!({"action": "count", "module": "random", "fields": {"k": k}}),
+        )
+        .await;
+    }
+    let e = a
+        .refused("run.note", json!({"action": "count", "module": "random"}))
+        .await;
+    assert_eq!(e["reason"], "note_limit", "{e}");
+    assert_eq!(
+        folder_log(&folder)
+            .iter()
+            .filter(|e| e["kind"] == "agent_note")
+            .count(),
+        200
+    );
+
+    // The person's next run, with no hand-off: the agent took no part in it.
+    p.ok("random.configure", json!({ "config": manual(600.0) }))
+        .await;
+    p.ok("random.start", json!({})).await;
+    p.wait_state("running", LONG).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    p.ok("random.abort", json!({})).await;
+    let until = Instant::now() + LONG;
+    while last_folder(&mut a).await == folder {
+        assert!(Instant::now() < until, "the next run's record never closed");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let e = a
+        .refused("run.note", json!({"action": "late", "module": "random"}))
+        .await;
+    assert_eq!(e["reason"], "not_participant", "{e}");
+}
+
+/// A series approval bound to a sequence is the runner's alone: the agent's own
+/// start under it is refused by name, and the series still runs under it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_sequence_bound_approval_starts_no_run_but_the_series() {
+    let (_svc, people, agents) = service().await;
+    let mut p = Client::connect(people).await;
+    let mut a = Client::connect(agents).await;
+    configured(&mut p, &short(1.0)).await;
+    connected(&mut p).await;
+    hand_off(&mut p, "until_taken_back", json!([])).await;
+    let seq = sequence("bound", json!([run_step(&short(1.0))]));
+    approved_sequence(&mut p, &mut a, &seq).await;
+    let e = a.refused("random.start", json!({})).await;
+    assert_eq!(e["reason"], "sequence_bound", "{e}");
+    let rs = p.ok("random.state", json!({})).await;
+    assert_ne!(rs["state"], "running", "{rs}");
+    a.ok("sequence.start", json!({})).await;
+    let done = status_until(&mut a, ended).await;
+    assert_eq!(
+        done["state"], "completed",
+        "the approval was not used up: {done}"
+    );
+    p.ok("seat.take_back", json!({})).await;
+}
+
+/// An instrument whose condition never comes true (its answer never comes), and
+/// whose actions are recorded.
+#[derive(Default)]
+struct Stuck(Mutex<Vec<String>>);
+
+impl Stuck {
+    fn calls(&self) -> Vec<String> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+impl InstrumentProvider for Stuck {
+    fn knows(&self, name: &str) -> bool {
+        name == "chamber"
+    }
+    fn action<'a>(&'a self, i: &'a str, command: &'a str, _: &'a Value) -> Answer<'a, Value> {
+        Box::pin(async move {
+            self.0.lock().unwrap().push(format!("{i} {command}"));
+            Ok(json!("ok"))
+        })
+    }
+    fn condition<'a>(&'a self, i: &'a str, _: &'a Value) -> Answer<'a, bool> {
+        Box::pin(async move {
+            self.0.lock().unwrap().push(format!("{i} condition"));
+            std::future::pending::<()>().await;
+            Ok(true)
+        })
+    }
+}
+
+/// A series waiting on the chamber, with an action after the wait.
+async fn stuck_series(svc: &Arc<Service>, p: &mut Client, a: &mut Client) -> (Arc<Stuck>, Value) {
+    let stuck = Arc::new(Stuck::default());
+    svc.set_sequence_providers(Providers {
+        confirm: None,
+        instruments: Some(stuck.clone()),
+    });
+    let seq = sequence(
+        "seat lost",
+        json!([
+            {"step": "wait_for", "instrument": "chamber", "condition": {"at_c": 40},
+             "timeout_s": 30},
+            {"step": "action", "instrument": "chamber", "command": "set", "args": {"c": 20}},
+            run_step(&short(1.0))
+        ]),
+    );
+    approved_sequence(p, a, &seq).await;
+    a.ok("sequence.start", json!({})).await;
+    let until = Instant::now() + LONG;
+    while stuck.calls().is_empty() {
+        assert!(Instant::now() < until, "the wait never began");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    (stuck, seq)
+}
+
+/// After the seat is lost: the series stopped at once (long before the wait's
+/// 30 s), no action was sent, its log file has the reason, and a sequence loads.
+async fn stopped_for_the_seat(p: &mut Client, stuck: &Stuck, seq: &Value, lost: Instant) {
+    let done = status_until(p, ended).await;
+    assert!(
+        lost.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        lost.elapsed()
+    );
+    assert_eq!(done["state"], "stopped", "{done}");
+    let why = done["stop_reason"].as_str().unwrap_or_default().to_owned();
+    assert!(why.contains("seat was lost"), "{done}");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        stuck.calls(),
+        ["chamber condition"],
+        "no action after the loss"
+    );
+    let log = std::fs::read_to_string(done["log"].as_str().expect("a log file")).unwrap();
+    let lines: Vec<Value> = log
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert!(
+        lines.iter().any(|l| l["text"]
+            .as_str()
+            .is_some_and(|t| t.contains("seat was lost"))),
+        "{log}"
+    );
+    assert!(lines.iter().all(|l| l["kind"] == "sequence"), "{log}");
+    let loaded = p.ok("sequence.load", json!({ "sequence": seq })).await;
+    assert_eq!(
+        loaded["valid"], true,
+        "a stopped series frees the load: {loaded}"
+    );
+}
+
+/// A take-back mid-series cancels the pending wait and stops the series before
+/// its next action.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_take_back_stops_the_series_before_its_next_action() {
+    let (svc, people, agents) = service().await;
+    let mut p = Client::connect(people).await;
+    let mut a = Client::connect(agents).await;
+    configured(&mut p, &short(1.0)).await;
+    connected(&mut p).await;
+    hand_off(&mut p, "until_taken_back", json!([])).await;
+    let (stuck, seq) = stuck_series(&svc, &mut p, &mut a).await;
+    let lost = Instant::now();
+    p.ok("seat.take_back", json!({})).await;
+    stopped_for_the_seat(&mut p, &stuck, &seq, lost).await;
+}
+
+/// The agent's connection closing mid-series stops it the same way.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_agent_disconnecting_stops_the_series() {
+    let (svc, people, agents) = service().await;
+    let mut p = Client::connect(people).await;
+    let mut a = Client::connect(agents).await;
+    configured(&mut p, &short(1.0)).await;
+    connected(&mut p).await;
+    hand_off(&mut p, "until_taken_back", json!([])).await;
+    let (stuck, seq) = stuck_series(&svc, &mut p, &mut a).await;
+    let lost = Instant::now();
+    drop(a);
+    stopped_for_the_seat(&mut p, &stuck, &seq, lost).await;
+}
+
+/// A warning at a Random review hold (the checks of the identification, not of
+/// the setup) stops the series and leaves the run at its hold.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_warning_at_a_random_review_hold_stops_the_series() {
+    let (_svc, people, agents) = service().await;
+    let mut p = Client::connect(people).await;
+    let mut a = Client::connect(agents).await;
+    configured(&mut p, &short(1.0)).await;
+    connected(&mut p).await;
+    hand_off(&mut p, "until_taken_back", json!([])).await;
+    let mut held = short(1.0);
+    held["control"]["review_after_sysid"] = json!(true);
+    // Under the full-level drive the identification predicts (6.3 V rms on the
+    // simulator): a warning only at the hold.
+    held["control"]["drive_ceiling_vrms"] = json!(5);
+    let seq = sequence(
+        "warned at the hold",
+        json!([run_step(&held), run_step(&short(1.0))]),
+    );
+    approved_sequence(&mut p, &mut a, &seq).await;
+    a.ok("sequence.start", json!({})).await;
+    let done = status_until(&mut a, ended).await;
+    assert_eq!(done["state"], "stopped", "{done}");
+    let why = done["stop_reason"].as_str().unwrap_or_default();
+    assert!(why.contains("warning at the review hold"), "{done}");
+    assert!(why.contains("drive_headroom"), "{done}");
+    let rs = p.ok("random.state", json!({})).await;
+    assert_eq!(rs["state"], "review", "the run is left at its hold: {rs}");
+    p.ok("seat.take_back", json!({})).await;
+    p.ok("random.abort", json!({})).await;
+}
+
+/// A MIMO Random review hold whose prediction is over the drive ceilings stops
+/// the series: its hold is read in its own shape.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_warning_at_a_mimo_random_review_hold_stops_the_series() {
+    let (_svc, people, agents) = service().await;
+    let mut p = Client::connect(people).await;
+    let mut a = Client::connect(agents).await;
+    mimo_runs::controller(&mut p).await;
+    connected(&mut p).await;
+    hand_off(&mut p, "until_taken_back", json!([])).await;
+    let mut held = mimo_runs::setup(1.0);
+    held["identification"]["review"] = json!(true);
+    for d in held["channels"]["drives"].as_array_mut().unwrap() {
+        d["ceiling_vrms"] = json!(0.001);
+    }
+    let seq = sequence(
+        "mimo held",
+        json!([{"step": "run", "module": "mimo_random", "setup": held}]),
+    );
+    approved_sequence(&mut p, &mut a, &seq).await;
+    a.ok("sequence.start", json!({})).await;
+    let done = status_until(&mut a, ended).await;
+    assert_eq!(done["state"], "stopped", "{done}");
+    let why = done["stop_reason"].as_str().unwrap_or_default();
+    assert!(why.contains("warning at the review hold"), "{done}");
+    let st = p.ok("mimo_random.status", json!({})).await;
+    assert_eq!(st["state"], "review", "the run is left at its hold: {st}");
+    p.ok("seat.take_back", json!({})).await;
+    p.ok("mimo_random.abort", json!({})).await;
+}
+
+/// A series scope's "the seat returns" note reaches the last run's folder.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_series_scopes_seat_returns_note_is_in_the_last_run_folder() {
+    let (_svc, people, agents) = service().await;
+    let mut p = Client::connect(people).await;
+    let mut a = Client::connect(agents).await;
+    configured(&mut p, &short(1.0)).await;
+    connected(&mut p).await;
+    hand_off(&mut p, "series", json!([])).await;
+    let seq = sequence(
+        "series scope",
+        json!([run_step(&short(1.0)), run_step(&short(1.5))]),
+    );
+    approved_sequence(&mut p, &mut a, &seq).await;
+    a.ok("sequence.start", json!({})).await;
+    let done = status_until(&mut p, ended).await;
+    assert_eq!(done["state"], "completed", "{done}");
+    let folder = last_folder(&mut p).await;
+    let logs = sequence_folders(&folder, "series scope");
+    assert_eq!(logs.len(), 2, "{done}");
+    let note = |log: &[Value]| {
+        log.iter()
+            .find(|e| e["data"]["action"] == "series_scope_ended")
+            .cloned()
+    };
+    assert!(note(&logs[0]).is_none(), "not in the first run's folder");
+    let n = note(&logs[1]).unwrap_or_else(|| panic!("the last folder has it: {:?}", logs[1]));
+    assert_eq!(n["kind"], "note", "{n}");
+    assert!(
+        n["text"]
+            .as_str()
+            .unwrap()
+            .contains("the seat returns to Operator"),
+        "{n}"
+    );
+    let steps = logs[1].iter().filter(|e| e["kind"] == "sequence").count();
+    assert!(steps > 0, "the runner's entries are of kind sequence");
+    let until = Instant::now() + LONG;
+    loop {
+        let s = p.ok("session.state", json!({})).await;
+        if s["role"] == "controller" {
+            break;
+        }
+        assert!(Instant::now() < until, "the seat never returned: {s}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }

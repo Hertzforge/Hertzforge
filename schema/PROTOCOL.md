@@ -144,7 +144,9 @@ interface version, and for the control service every method it serves, each with
   it stood when the description was introduced, and a test fails when a method is added without its
   definitions or when a defined entry is left in the list.
 - `agent_refusals`: the reasons the seat refuses it to an agent client at some level or
-  standing.
+  standing, with the method's own refusals of an agent's call (`run.note`'s and the
+  `sequence.*` methods', each as its section names them), and on every drive verb the
+  approval's refusals, `not_approved` and `sequence_bound`.
 
 Every control method's params and result have a definition; the `no_definition` list is
 empty. A method that reads no params names `ignoredParams`: send `{}`, and the service ignores
@@ -2147,9 +2149,10 @@ the sequence is refused at validation, by name: `no_confirm_provider`, `unknown_
   `no_sequence`, `sequence_invalid` or `sequence_running`.
 - `sequence.status` (read) and `sequence.stop` (stop; `not_running` when none is under way).
   `sequence.start`, `sequence.status` and `sequence.stop` answer the status, `{"state","name",
-  "digest","step","steps","stop_reason","started_by","entries"}`: `state` one of `none`, `loaded`,
-  `running`, `waiting_for_person`, `completed`, `stopped`; each step's `state` `pending`,
-  `running`, `done` or `failed` with its `outcome`.
+  "digest","step","steps","stop_reason","started_by","entries","log"}`: `state` one of `none`,
+  `loaded`, `running`, `waiting_for_person`, `completed`, `stopped`; each step's `state`
+  `pending`, `running`, `done` or `failed` with its `outcome`; `log` the series' own log file
+  (below), null before a series starts.
 - The event `sequence.changed` carries the status at each change.
 
 **Approval.** `seat.request` with `{"kind":"series","sequence":true}` (and no `runs`) asks for the
@@ -2158,29 +2161,59 @@ the request). The digest is over the sequence with its setup files read in, so a
 file or a setup it names, gives another digest; loading any other sequence voids every request and
 approval bound to one (`seat.approval_void`, `the sequence changed (sequence.load)`), and loading
 the approved one back does not bring its approval back. The series' runs then use the approval as
-any series does.
+any series does, through the series alone: an agent's own drive verb under it (a `*.start`, or
+any drive verb while its run is in force) is refused `sequence_bound`, and the approval is left
+for the series.
+
+**The seat.** The series is its starter's: an agent's runs under the hand-off it held at
+`sequence.start` (the same hand-off, at the run level, not suspended), a person's while they hold
+the seat. A take-back, a return of the seat, the end of the hand-off's scope, the agent's
+connection closing, or a stop condition that suspends it, stops the series at once: a pending
+`wait_for` or provider call is cancelled, no further step, action or hook is carried out, and the
+reason (`the seat was lost: ...`) is the stop reason and the log's. A run the series was making is
+left as it is, to the seat's holder. Every confirm, wait_for, action and instrument hook checks
+the seat again just before it acts. Person steps need no seat: a series whose steps left are all
+person steps goes on, and the end of a scope with the series' last run is no loss. A stopped
+series frees `sequence.load`.
 
 **Stopping.** The series stops, and leaves the station as it is, when: a run's pre-run checks warn
 when it is configured (it is not started); at a review hold the checks warn or the hand-off's stop
 conditions refuse the proceed (the run is left at its hold for a person); a run ends other than
-`completed`; a step fails; or `sequence.stop`. Its `abort` hooks are carried out.
+`completed`; a step fails; the seat is lost (above); or `sequence.stop`. Its `abort` hooks are
+carried out, each only while the series' starter still holds the seat. At a review hold each
+module's hold is read in its own shape, and anything that cannot be read counts as a warning: the
+feasibility verdict and pre-run checks of Random, Sine, Shock, SRS, Mixed and TWR (and an
+identification that did not pass); MIMO Random's prediction (`drives_pass`, each
+`feasibility` verdict); MIMO Shock's review (each control's `reachable_ok`, its `hold`); MIMO
+Sine's flagged resonances and feasibility; MIMO TWR's prediction (`held`, each control's
+`held`) and `unseen_hold`; MIMO Mixed's prediction (`within`, each drive's, the forecast's
+`cannot_fit` and `refused`). A setup's `drive_channel_present` (a table row is a drive output) is
+no pre-run check.
 
-**Logging.** Every step and outcome is a `note` in the current run's log, `data`
-`{"action":"sequence","sequence","step","by"}`, `by` the client that started the series (or the
-person who said the setup is ready); entries before a run's start go into that run's log once it is
-configured. Each run step's end is the folder log's last entry before `end.json`
-(`data.action` `sequence_step_end`). Entries after the last run are in `sequence.status` and
-`sequence.changed` only.
+**Logging.** Every step and outcome is an entry of kind `sequence` in the current run's log,
+`data` `{"action":"sequence","sequence","step","by"}`, `by` the client that started the series
+(or the person who said the setup is ready); entries before a run's start go into that run's log
+once it is configured. Each run step's end is the folder log's last entry before `end.json`
+(`data.action` `sequence_step_end`), and the step's end entry names the run's `folder`. A report
+never counts a `sequence` entry as an operator's action. Every entry is also appended, as it is
+made and written through, to the series' own log in the data folder,
+`sequences/<UTC start>_<name>.jsonl` (docs/run-folder.md, "Sequence logs"), so entries after the
+last run, or of a series stopped before any run, are kept.
 
 ### Agent Notes
 
-`run.note` (note, an agent client's at any level, with or without the seat) `{"action","text",
-"fields","module"}` writes an entry of kind `agent_note`: the agent's own record of what it saw or
-decided. Only `action` is required; the service adds `time` (the station's clock, Unix seconds) and
+`run.note` (note, an agent client's at any level, with or without the seat now) `{"action",
+"text","fields","module"}` writes an entry of kind `agent_note`: the agent's own record of what it
+saw or decided, of a run it took part in: one during which it held the seat at some time (a run
+under its hand-off is one). The service keeps which agents took part in each module's live run
+and last ended run, in memory; a run before the service started takes no agent's note. Only `action` is required; the service adds `time` (the station's clock, Unix seconds) and
 `actor` (the agent as the session names it), and keeps `fields` beside them in the entry's `data`.
 It goes to every live run's log, or the live run of `module`; with no live run, to `module`'s last
-closed run folder, appended to its `log.jsonl` with the next `seq`. Refused `agent_only` (a person),
-`no_live_run`, `no_run_folder` or `record_open` (the folder's record has not ended). Answer:
+closed run folder, appended to its `log.jsonl` with the next `seq` (read from the log's end).
+Refused `agent_only` (a person), `no_live_run`, `no_run_folder`, `record_open` (the folder's
+record has not ended), `not_participant` (the agent took no part in the run, or the folder is not
+of the run it took part in), `note_too_large` (the note's data over 8192 bytes) or `note_limit`
+(a run takes at most 200 notes, live and in its folder together). Answer:
 `{"kind":"agent_note","at_unix","action","actor","to","modules","folder","seq"}`, `to` `live` or
 `folder`. The controller never writes an `agent_note`, and a report never counts one as an
 operator's action or the controller's event.

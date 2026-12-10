@@ -2086,7 +2086,7 @@
     },
     "sequenceStatus": {
       "type": "object",
-      "required": ["state", "name", "digest", "step", "steps", "stop_reason", "started_by", "entries"],
+      "required": ["state", "name", "digest", "step", "steps", "stop_reason", "started_by", "entries", "log"],
       "additionalProperties": false,
       "properties": {
         "state": {"enum": ["none", "loaded", "running", "waiting_for_person", "completed", "stopped"]},
@@ -2120,6 +2120,10 @@
               "by": {"type": "string", "minLength": 1}
             }
           }
+        },
+        "log": {
+          "description": "The series' own log file, its entries written through as they are made (docs/run-folder.md, Sequence logs); null before a series starts.",
+          "type": ["string", "null"]
         }
       }
     },
@@ -2868,7 +2872,7 @@
         "at_unix": {"type": "number"},
         "kind": {"enum": ["state", "feasibility", "override", "station", "gate", "level", "alarm",
                           "overload", "trip", "note", "pulse", "law", "recording", "mark", "record", "seat",
-                          "agent_note"]},
+                          "agent_note", "sequence"]},
         "text": {"type": "string"}
       }
     },
@@ -12282,7 +12286,7 @@
     "playbackInvalidDetail": {"type": "object", "additionalProperties": false, "properties": {"errors": {"type": "array", "items": {"$ref": "#/$defs/reportItem"}}, "warnings": {"type": "array", "items": {"$ref": "#/$defs/reportItem"}}, "check": {"$ref": "#/$defs/playbackCheck"}}, "required": ["errors", "warnings"]},
     "playbackEmptyParams": {"type": "object", "additionalProperties": false, "properties": {}, "required": []},
     "playbackLogParams": {"type": "object", "additionalProperties": false, "properties": {"since": {"type": "integer", "minimum": 0}}, "required": []},
-    "playbackLogEntry": {"type": "object", "additionalProperties": false, "properties": {"seq": {"type": "integer", "minimum": 0}, "at_unix": {"type": "number"}, "kind": {"enum": ["state", "check", "note", "record", "operator", "overload", "trip", "underrun", "abort", "outcome", "agent_note"]}, "text": {"type": "string"}}, "required": ["seq", "at_unix", "kind", "text"]},
+    "playbackLogEntry": {"type": "object", "additionalProperties": false, "properties": {"seq": {"type": "integer", "minimum": 0}, "at_unix": {"type": "number"}, "kind": {"enum": ["state", "check", "note", "record", "operator", "overload", "trip", "underrun", "abort", "outcome", "agent_note", "sequence"]}, "text": {"type": "string"}}, "required": ["seq", "at_unix", "kind", "text"]},
     "playbackLogResult": {"type": "object", "additionalProperties": false, "properties": {"entries": {"type": "array", "items": {"$ref": "#/$defs/playbackLogEntry"}}, "next": {"type": "integer", "minimum": 0}}, "required": ["entries", "next"]},
     "playbackLogEvent": {"type": "object", "additionalProperties": false, "properties": {"run_id": {"type": "string", "minLength": 1}, "entries": {"type": "array", "items": {"$ref": "#/$defs/playbackLogEntry"}}}, "required": ["run_id", "entries"]},
     "playbackLiveChannel": {"type": "object", "additionalProperties": false, "properties": {"index": {"type": "integer", "minimum": 0}, "role": {"enum": ["input", "drive"]}, "unit": {"type": "string", "minLength": 1}, "values": {"$ref": "#/$defs/arrayRef"}}, "required": ["index", "role", "unit", "values"]},

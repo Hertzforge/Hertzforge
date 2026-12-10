@@ -514,13 +514,29 @@ pub const HOLD_CHANGES: &[(&str, &str)] = &[
     ("mimo_random.iterate_prediction", "law"),
 ];
 
+/// Warnings of a setup's answer that are no pre-run check: `drive_channel_present`
+/// says a channel table row is a drive output, which every MIMO Random setup has
+/// (its validation lists it for each drive); the recorder drops it the same way.
+pub const NOT_A_CHECK: &[&str] = &["drive_channel_present"];
+
 /// The module's pre-run checks have warnings: the last setup's answer
 /// (`warnings`, `validation.warnings`), or the module's state now (its top-level
 /// `warnings`, the feasibility verdict `advisory` or `exceeded`, a feasibility check
-/// of severity `warning`, as at arm and at a review hold).
+/// of severity `warning`, as at arm and at a review hold; a MIMO Random
+/// prediction's feasibility verdict `advisory` or `exceeded`; a MIMO Shock review's
+/// control not `reachable_ok`, or its `hold`).
 pub fn has_warnings(answer: &Value, state: &Value) -> bool {
-    let listed = |v: &Value| v.as_array().is_some_and(|a| !a.is_empty());
+    let listed = |v: &Value| {
+        v.as_array().is_some_and(|a| {
+            a.iter().any(|w| {
+                !w["reason"]
+                    .as_str()
+                    .is_some_and(|r| NOT_A_CHECK.contains(&r))
+            })
+        })
+    };
     let f = &state["feasibility"];
+    let review = &state["review"];
     listed(&answer["warnings"])
         || listed(&answer["validation"]["warnings"])
         || listed(&state["warnings"])
@@ -528,6 +544,164 @@ pub fn has_warnings(answer: &Value, state: &Value) -> bool {
         || f["checks"]
             .as_array()
             .is_some_and(|c| c.iter().any(|c| c["severity"] == "warning"))
+        || state["prediction"]["feasibility"]
+            .as_array()
+            .is_some_and(|v| {
+                v.iter()
+                    .any(|v| matches!(v["verdict"].as_str(), Some("advisory" | "exceeded")))
+            })
+        || review["controls"]
+            .as_array()
+            .is_some_and(|c| c.iter().any(|c| c["reachable_ok"] == false))
+        || review["hold"].is_object()
+}
+
+/// What warns at `module`'s review hold, read from its state there, one line per
+/// finding; empty when nothing does. Each family's hold is read in its own shape
+/// (schema/protocol.schema.json), and fails closed: a member missing or of another
+/// shape than the schema's is a finding, as is a module without a reading.
+pub fn hold_warnings(module: &str, state: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    if state["warnings"].as_array().is_some_and(|a| !a.is_empty()) {
+        out.push("its state lists warnings".to_owned());
+    }
+    // A verdict object (`pass`, `advisory`, `exceeded`, `not_evaluated`), or null
+    // where the schema allows one.
+    let verdict = |out: &mut Vec<String>, what: &str, v: &Value, null_ok: bool| match v {
+        Value::Null if null_ok => {}
+        Value::Object(_) => match v["verdict"].as_str() {
+            Some("pass" | "not_evaluated") => {}
+            Some(w @ ("advisory" | "exceeded")) => {
+                let m = v["message"].as_str().unwrap_or("");
+                out.push(format!("{what} {w}: {m}"));
+            }
+            _ => out.push(format!("{what} has no verdict that can be read")),
+        },
+        _ => out.push(format!("{what} cannot be read")),
+    };
+    let flags =
+        |out: &mut Vec<String>, what: &str, list: &Value, member: &str, bad: bool| match list
+            .as_array()
+        {
+            Some(items) => {
+                for (k, item) in items.iter().enumerate() {
+                    match item[member].as_bool() {
+                        Some(b) if b == bad => out.push(format!("{what} {k}: {member} is {b}")),
+                        Some(_) => {}
+                        None => out.push(format!("{what} {k}: {member} cannot be read")),
+                    }
+                }
+            }
+            None => out.push(format!("{what} cannot be read")),
+        };
+    match module {
+        "random" | "sine" | "shock" | "srs" | "mixed" | "twr" => {
+            let f = &state["feasibility"];
+            verdict(&mut out, "feasibility", f, true);
+            match &f["checks"] {
+                Value::Null => {}
+                Value::Array(c) => {
+                    for c in c {
+                        match c["severity"].as_str() {
+                            Some("warning") => out.push(format!(
+                                "pre-run check {} warns: {}",
+                                c["code"].as_str().unwrap_or("?"),
+                                c["message"].as_str().unwrap_or("")
+                            )),
+                            Some(_) => {}
+                            None => out.push("a pre-run check cannot be read".to_owned()),
+                        }
+                    }
+                }
+                _ => out.push("the pre-run checks cannot be read".to_owned()),
+            }
+            if state["identification"]["passed"] == false {
+                out.push("identification did not pass".to_owned());
+            }
+        }
+        "mimo_random" => {
+            let p = &state["prediction"];
+            if !p.is_object() {
+                out.push("the prediction cannot be read".to_owned());
+            } else {
+                if p["drives_pass"] != true {
+                    out.push("the predicted drives do not pass".to_owned());
+                }
+                match p["feasibility"].as_array() {
+                    Some(v) => {
+                        for (k, v) in v.iter().enumerate() {
+                            verdict(&mut out, &format!("feasibility {k}"), v, false);
+                        }
+                    }
+                    None => out.push("the prediction's feasibility cannot be read".to_owned()),
+                }
+            }
+        }
+        "mimo_shock" => {
+            let r = &state["review"];
+            if !r.is_object() {
+                out.push("the review cannot be read".to_owned());
+            } else {
+                flags(&mut out, "control", &r["controls"], "reachable_ok", false);
+                match &r["hold"] {
+                    Value::Null => {}
+                    h => out.push(format!(
+                        "hold: {}",
+                        h["message"].as_str().unwrap_or("cannot be read")
+                    )),
+                }
+            }
+            if state["identification"]["passed"] == false {
+                out.push("identification did not pass".to_owned());
+            }
+        }
+        "mimo_sine" => {
+            let r = &state["review"];
+            if !r.is_object() {
+                out.push("the review cannot be read".to_owned());
+            } else {
+                flags(&mut out, "resonance", &r["resonances"], "flagged", true);
+            }
+            verdict(&mut out, "feasibility", &state["feasibility"], true);
+        }
+        "mimo_twr" => {
+            let p = &state["prediction"];
+            if !p.is_object() {
+                out.push("the prediction cannot be read".to_owned());
+            } else {
+                if p["held"] != false {
+                    out.push("the prediction is held".to_owned());
+                }
+                flags(&mut out, "control", &p["controls"], "held", true);
+            }
+            if !state["unseen_hold"].is_null() {
+                out.push("a hold for an unseen part of the reference".to_owned());
+            }
+        }
+        "mimo_mixed" => {
+            let p = &state["prediction"];
+            if !p.is_object() {
+                out.push("the prediction cannot be read".to_owned());
+            } else {
+                if p["within"] != true {
+                    out.push("the prediction is not within its ceilings".to_owned());
+                }
+                flags(&mut out, "drive", &p["drives"], "within", false);
+                let f = &p["forecast"];
+                if !f.is_object() {
+                    out.push("the forecast cannot be read".to_owned());
+                } else {
+                    for k in ["cannot_fit", "refused"] {
+                        if !f[k].is_null() {
+                            out.push(format!("the forecast's {k} is set"));
+                        }
+                    }
+                }
+            }
+        }
+        m => out.push(format!("{m} has no reading of its review hold")),
+    }
+    out
 }
 
 /// The row for `method`, if the table has one.
@@ -1086,5 +1260,95 @@ mod tests {
             &none,
             &json!({"feasibility": {"verdict": "pass", "checks": [{"severity": "info"}]}})
         ));
+    }
+
+    #[test]
+    fn every_family_hold_is_read_and_fails_closed() {
+        let quiet = json!({"feasibility": {"verdict": "pass", "message": "ok",
+            "checks": [{"code": "none_apply", "severity": "info", "message": "m", "values": {}}]}});
+        assert!(hold_warnings("random", &quiet).is_empty());
+        let warned = json!({"feasibility": {"verdict": "pass", "message": "ok",
+            "checks": [{"code": "drive_headroom", "severity": "warning", "message": "m", "values": {}}]}});
+        assert_eq!(hold_warnings("random", &warned).len(), 1);
+        assert_eq!(
+            hold_warnings("random", &json!({})).len(),
+            0,
+            "null is not evaluated"
+        );
+        assert_eq!(hold_warnings("random", &json!({"feasibility": 3})).len(), 1);
+        assert_eq!(
+            hold_warnings("random", &json!({"feasibility": {"verdict": "odd"}})).len(),
+            1
+        );
+
+        let pred = |verdict: &str, pass: bool| {
+            json!({"prediction": {"drives_pass": pass,
+            "feasibility": [{"verdict": "pass", "message": ""}, {"verdict": verdict, "message": "m"}]}})
+        };
+        assert!(hold_warnings("mimo_random", &pred("pass", true)).is_empty());
+        assert_eq!(
+            hold_warnings("mimo_random", &pred("advisory", true)).len(),
+            1
+        );
+        assert_eq!(hold_warnings("mimo_random", &pred("pass", false)).len(), 1);
+        assert_eq!(
+            hold_warnings("mimo_random", &json!({"prediction": null})).len(),
+            1
+        );
+        assert!(has_warnings(&json!({}), &pred("exceeded", true)));
+        assert!(!has_warnings(&json!({}), &pred("pass", true)));
+
+        let shock = |ok: bool, hold: Value| {
+            json!({"identification": {"passed": true},
+            "review": {"controls": [{"reachable_ok": true}, {"reachable_ok": ok}], "hold": hold}})
+        };
+        assert!(hold_warnings("mimo_shock", &shock(true, Value::Null)).is_empty());
+        assert_eq!(
+            hold_warnings("mimo_shock", &shock(false, Value::Null)).len(),
+            1
+        );
+        let held = json!({"reason": "unreachable_target", "message": "m"});
+        assert_eq!(
+            hold_warnings("mimo_shock", &shock(true, held.clone())).len(),
+            1
+        );
+        assert!(has_warnings(&json!({}), &shock(false, Value::Null)));
+        assert!(has_warnings(&json!({}), &shock(true, held)));
+        assert!(!has_warnings(&json!({}), &shock(true, Value::Null)));
+        assert_eq!(
+            hold_warnings(
+                "mimo_shock",
+                &json!({"review": {"controls": [{}], "hold": null}})
+            )
+            .len(),
+            1
+        );
+
+        let sine = |flag: bool| {
+            json!({"feasibility": null,
+            "review": {"resonances": [{"flagged": flag}], "acknowledged": null}})
+        };
+        assert!(hold_warnings("mimo_sine", &sine(false)).is_empty());
+        assert_eq!(hold_warnings("mimo_sine", &sine(true)).len(), 1);
+
+        let twr = |held: bool| {
+            json!({"unseen_hold": null,
+            "prediction": {"held": held, "controls": [{"held": held}]}})
+        };
+        assert!(hold_warnings("mimo_twr", &twr(false)).is_empty());
+        assert_eq!(hold_warnings("mimo_twr", &twr(true)).len(), 2);
+
+        let mixed = |within: bool| {
+            json!({"prediction": {"within": within,
+            "drives": [{"within": within}], "forecast": {"cannot_fit": null, "refused": null}}})
+        };
+        assert!(hold_warnings("mimo_mixed", &mixed(true)).is_empty());
+        assert_eq!(hold_warnings("mimo_mixed", &mixed(false)).len(), 2);
+
+        assert_eq!(
+            hold_warnings("modal", &json!({})).len(),
+            1,
+            "no reading: a finding"
+        );
     }
 }
