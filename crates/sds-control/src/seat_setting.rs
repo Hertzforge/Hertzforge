@@ -80,6 +80,7 @@ impl SeatPaths {
     #[cfg(feature = "seat-test-folder")]
     pub fn for_tests(dir: impl Into<PathBuf>) -> SeatPaths {
         let dir = dir.into();
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut owners = vec![0];
         #[cfg(unix)]
         {
