@@ -161,6 +161,16 @@ def test_overload_draws_the_clipped_channel_and_judges_each(ranged, validate):
     assert rows(numbers)['On the rail']['value'] == 287
 
 
+def test_a_clipped_channel_is_not_judged_at_the_next_level(ranged):
+    """2Z+ is on the rail already: its scaled peak predicts nothing, so the next-level rows are
+    information, never a pass; 1Z+, under its range, is judged there."""
+    *_, clipped = overload(ranged, record=2)
+    assert rows(clipped)['Peak at next level']['status'] == 'info'
+    assert rows(clipped)['Headroom there']['status'] == 'info'
+    *_, under = overload(ranged, record=3)
+    assert rows(under)['Peak at next level']['status'] in ('pass', 'warn')
+
+
 def test_overload_draws_a_chosen_channel_with_its_next_level(ranged):
     trace, _headroom, numbers = overload(ranged, record=3, step_db=12.0)
     assert [s['role'] for s in trace['series']] == ['measured', 'abort', 'abort',
