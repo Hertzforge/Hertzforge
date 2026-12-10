@@ -83,9 +83,10 @@ def test_the_reading_draws_both_scores_and_changes_nothing(project, layout, vali
     assert (strac['under'], strac['over'], strac['baseline']) == (0.9, 1.1, 1.0)
     assert trac['states'] == strac['states'] == [None] * 24 and 'notes' not in trac
     assert overlay['title'].startswith('10X+: TRAC 1.000, sTRAC 1.00')
-    # the measured trace and the rigid-body one in the comparison's two solid colors
+    # the rigid-body trace follows the measured one, so the shell draws the two in the
+    # comparison pair of colors
     assert [(line.get('color'), line.get('follows')) for line in overlay['series']] == [
-        ('#2a788e', None), ('#7ad151', None)]
+        (None, None), (None, 0)]
     (window,) = overlay['regions']
     assert (window['x0'], window['x1']) == pytest.approx((1.0, 23.0), abs=2e-3)
     assert table['columns'] == ['Channel', 'DOF', 'TRAC', 'sTRAC', 'Not given [%]', 'Level [%]',
