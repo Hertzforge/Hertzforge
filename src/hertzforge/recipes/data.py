@@ -86,6 +86,13 @@ def file_sha256(path: str) -> str:
 
 
 def _extra(row: dict[str, Any], key: str) -> str | None:
+    """An analysis column of a table row: a member of the row itself, as the control service
+    writes `direction` and `node`, else the same name under the row's `extra`."""
+    value = row.get(key)
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return f'{value:g}'
+    if isinstance(value, str) and value.strip():
+        return value
     extra = row.get('extra')
     value = extra.get(key) if isinstance(extra, dict) else None
     return str(value) if isinstance(value, str) and value.strip() else None

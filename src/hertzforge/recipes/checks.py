@@ -314,3 +314,8 @@ OPERATIONS: dict[str, Callable[[RunData, Mapping[str, Any], Mapping[str, RunData
     'level_against_prediction': level_against_prediction,
     'signature_against': signature_against,
 }
+
+# the confirmation runs' operations, kept in a module of their own (`probes`)
+from .probes import OPERATIONS as _PROBES
+
+OPERATIONS.update(_PROBES)
