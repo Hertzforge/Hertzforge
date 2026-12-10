@@ -13,12 +13,16 @@ It runs one Random test from start to end on one connection:
    "Setup is ready" and approve it.
 4. Configures and starts the run. At the review hold after system identification it reads the
    identification's coherence and proceeds only when its mean over the band reaches the
-   threshold; otherwise it stops the run there, before anything drives at test level.
+   threshold; otherwise, or when no coherence comes within 30 s, it stops the run there, before
+   anything drives at test level. Should a run go on past the hold without its decision, it
+   stops the run.
 5. Reads the run's outcome and writes a summary.
 
 ## Running It
 
-It needs the `hertzforge` Python package (its client library) and nothing else.
+It needs the `hertzforge` Python package (its client library) and nothing else. It runs Random
+setups only, and only with the review hold after identification on (`control.review_after_sysid`,
+on unless the setup turns it off): any other setup is refused before anything is asked.
 
 ```
 python reference_client.py --setup random.json --coherence 0.9 \
@@ -27,7 +31,9 @@ python reference_client.py --setup random.json --coherence 0.9 \
 ```
 
 The address and the certificates may come from the environment instead: `HERTZFORGE_URL`,
-`HERTZFORGE_CLIENT_CERT`, `HERTZFORGE_CLIENT_KEY` and `HERTZFORGE_SERVER_CERT`. The station's
+`HERTZFORGE_CLIENT_CERT`, `HERTZFORGE_CLIENT_KEY` and `HERTZFORGE_SERVER_CERT`. It connects only
+to the agent listener: without a `wss://` address and its certificate and key it refuses to
+start, and it never falls back on the people's listener. The station's
 administrator installs this client's certificate and turns the agent seat on first
 (`docs/agent-seat.md`, "The Agent Box").
 
@@ -39,11 +45,11 @@ standard error.
 |---|---|
 | 0 | The run completed |
 | 1 | The service answered with an error |
-| 2 | The command line was wrong |
+| 2 | The command line was wrong, or the setup is not one it runs |
 | 3 | The station could not be reached, or the connection was lost |
-| 4 | The run ended other than completed |
+| 4 | The run ended other than completed, or went on past the review hold without the client's decision and was stopped |
 | 5 | The coherence was under the threshold: the run was stopped at the review hold |
-| 6 | No answer in time (the seat, the approval or the run) |
+| 6 | No answer in time (the seat, the approval or the run), or no coherence at the review hold: the run was stopped there |
 | 7 | The request was declined, or voided before the run started |
 
 ## Where It Ships

@@ -200,7 +200,8 @@ and exits 5.
 to approve a run of the module on the setup (`seat.request`, with `--note`), waits up to
 `--approval-wait` seconds for the approval, and then runs it, all on its one connection. JSON
 output adds the approved `request`. A request declined, or voided before the run starts (the
-setup, the table or the station changed, or the hand-off ended), exits 7.
+setup, the table or the station changed, or the hand-off ended, a take-back included, even
+between the approval and the start), exits 7.
 
 A `run` that ends with its run still live (held at review, exit 5; `--run-timeout` passed, exit
 6; interrupted, 130) does not stop the run, but it closes its connection, and a clean close
@@ -238,24 +239,33 @@ hertzforge client --url wss://<station>:8794/ --cert agent_cert.pem --key agent_
 
 The address and certificates may come from the environment instead (`HERTZFORGE_URL`,
 `HERTZFORGE_CLIENT_CERT`, `HERTZFORGE_CLIENT_KEY`, `HERTZFORGE_SERVER_CERT`); `python -m
-hertzforge.mcp` takes the same options.
+hertzforge.mcp` takes the same options. The adapter acts for an agent, so it connects only to the
+agent listener: without a `wss://` address and this client's certificate and key it refuses to
+start (exit 2). It never falls back on the people's listener, where it would hold a person's seat.
 
 - **Tools.** One per method of the protocol description (`schema/interface.json`), made when the
   adapter starts, so they follow the service with no list kept by hand. A tool's name is the
   method's with `_` for `.` (`random.state` is `random_state`); its input schema is the method's
-  params definition from `schema/protocol.schema.json`; its description gives the method's class,
-  the lowest seat level it needs and whether it is a person's alone. `--only PATTERN` (repeatable,
-  such as `random.*`) lists fewer. The description is found in the checkout's `schema/`, or at
-  `--interface` or `HERTZFORGE_INTERFACE`.
+  params definition from `schema/protocol.schema.json`, always an object at the top: a definition
+  with alternative forms (`oneOf` at its top, such as `random.level`'s `delta_db` or `to_db`) has
+  the forms' members merged and the forms named in the description, and the service still checks
+  the call against the whole definition. Its description gives the method's class, the lowest
+  seat level it needs and whether it is a person's alone. `--only PATTERN` (repeatable, such as
+  `random.*`) lists fewer. The description is found at `--interface` or `HERTZFORGE_INTERFACE`,
+  else in the checkout's `schema/`, else in the copy an installed package carries.
 - **Calls.** A tool call sends its method with the arguments as params and answers the result as
   JSON; an error answer is the service's error, the call marked as an error. The adapter holds one
-  connection while it runs, so a person can hand the seat to it and its approvals stay its own; a
-  lost connection is opened again at the next call, resuming a seat it held.
+  connection while it runs, so a person can hand the seat to it and its approvals stay its own.
+  Handed the seat, it learns the seat's lease (`session.claim` while holding it); when the
+  connection drops it opens it again at once and resumes the seat with that lease, within the
+  service's timeout, with no tool call needed.
 - **Events.** One tool of the adapter's own, `events_read` (`since`, `topics`, `wait_s` up to
   60 s), answers the events the connection has received, numbered by the adapter, so an agent
-  sees a person's approval or a run's end.
+  sees a person's approval or a run's end. Live data (`*.live`, `*.data`) is kept apart, the last
+  100, so it never pushes out the last 1000 of the other events.
 - **Transcript.** `--log FILE` appends every call, answer and event, one JSON object per line
-  with the time.
+  with the time. Leases and other secrets are written as `[redacted]`, live data only as counts by
+  topic, and the file moves to `FILE.1` once it reaches 16 MB.
 
 Its standard output is the MCP channel; it says what goes wrong on its standard error.
 
@@ -263,5 +273,7 @@ Its standard output is the MCP channel; it says what goes wrong on its standard 
 
 `tools/reference_client/` is a scripted agent client with no model: it waits for the seat, asks
 for a Random run and waits for a person's approval, proceeds at the review hold only when the
-identification's coherence reaches a threshold, and reads the outcome. It ships as a separate
+identification's coherence reaches a threshold (otherwise it stops the run there), and reads the
+outcome. It connects only to the agent listener, and runs only a Random setup with the review hold
+on. It ships as a separate
 optional download, not in the station installer; its `README.md` says how to run it.
