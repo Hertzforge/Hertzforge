@@ -173,9 +173,11 @@ export interface SeriesGroup {
 export interface Region {
 	x0: number;
 	x1: number;
-	/** `frame`: a frame the spectra are averaged from; `cut`: a span left out; `span`: edges alone; `over`, `under`: lines outside an abort limit. */
-	kind: 'frame' | 'cut' | 'span' | 'over' | 'under';
+	/** `frame`: a frame the spectra are averaged from; `cut`: a span left out; `span`: edges alone; `over`, `under`: lines outside an abort limit; `segment`: a stretch of a record judged on its own, shaded and named in place. */
+	kind: 'frame' | 'cut' | 'span' | 'over' | 'under' | 'segment';
 	label?: string;
+	/** A segment's verdict: a failed one is hatched as well as shaded, so it shows without its color. */
+	status?: 'pass' | 'warn' | 'fail' | 'info';
 	/** A frame's window: its weights from 0 to 1, evenly spaced from x0 to x1, drawn on a rail above the curves and followed by the frame's shading. */
 	window?: number[];
 	/** The frame's row on the rail, of `rows`: frames that overlap cannot share one. */
