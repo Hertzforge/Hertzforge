@@ -4,6 +4,7 @@ and the figures Hertzforge has no reading for are the ones listed, and no others
 
 from __future__ import annotations
 
+import importlib.util
 import pathlib
 import sys
 
@@ -16,8 +17,18 @@ from hertzforge.record import RecordError, find_chrome
 TOOLS = pathlib.Path(__file__).resolve().parents[1] / 'tools'
 sys.path.insert(0, str(TOOLS))
 
-import guide_readings
-import make_guide_figures
+
+def _tool(name):
+    """A script in tools/, loaded from its file: it is this repository's own code, not an installed package."""
+    spec = importlib.util.spec_from_file_location(name, TOOLS / f'{name}.py')
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+guide_readings = _tool('guide_readings')
+make_guide_figures = _tool('make_guide_figures')
 
 #: the figures whose reading Hertzforge does not have, each with why (`guide_readings`)
 NO_READING = {'plot_composition', 'transformation_residual'}
