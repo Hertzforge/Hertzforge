@@ -20,7 +20,6 @@
 
 use sds_control::confirm_recipes::{AnalysisRecipes, ANALYSIS_URL};
 use sds_control::seat_setting::{SeatLive, SeatPaths};
-use sds_control::sequence::Providers;
 use sds_control::{agent_seat, protocol, server, DEFAULT_HOST, DEFAULT_PORT};
 use std::io::{Read, Write};
 use std::time::Duration;
@@ -253,10 +252,7 @@ async fn main() {
     options.record.seat = Some(seat.clone());
     let service = server::Service::with_options(options);
     match AnalysisRecipes::new(&args.analysis) {
-        Ok(p) => service.set_sequence_providers(Providers {
-            confirm: Some(std::sync::Arc::new(p)),
-            instruments: None,
-        }),
+        Ok(p) => service.set_confirm_provider(std::sync::Arc::new(p)),
         Err(e) => {
             say(&format!("sds-control: --analysis {e}"));
             std::process::exit(2);

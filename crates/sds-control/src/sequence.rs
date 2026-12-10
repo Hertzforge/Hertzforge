@@ -355,7 +355,9 @@ pub fn judge_recipe_verdict(step: &ConfirmStep, v: &Value) -> Result<String, Str
         .as_array()
         .map(|d| {
             d.iter()
-                .filter(|d| d["kind"] == "loosened")
+                // `changed` is a parameter the recipe calls neutral, `tightened` a stricter
+                // one; any other departure weakens the check
+                .filter(|d| d["kind"] != "tightened" && d["kind"] != "changed")
                 .filter_map(|d| d["name"].as_str().map(str::to_owned))
                 .collect()
         })
@@ -1351,5 +1353,17 @@ mod tests {
             .contains("loosens: level_tol_db"));
         // "loosened" with no departure named is no pass either.
         assert!(judge_recipe_verdict(&step, &verdict("pass", "loosened", json!([]))).is_err());
+        // A departure neither tightened nor neutral (`changed`) weakens the check, whatever
+        // `limits` says and whatever the kind is called.
+        let odd = verdict(
+            "pass",
+            "as_recipe",
+            json!([{"name": "stuck_frames", "kind": "widened"}]),
+        );
+        assert!(judge_recipe_verdict(&step, &odd)
+            .unwrap_err()
+            .contains("stuck_frames"));
+        step.loosen = vec!["stuck_frames".into()];
+        assert!(judge_recipe_verdict(&step, &odd).is_ok());
     }
 }

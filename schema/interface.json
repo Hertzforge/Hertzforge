@@ -8967,6 +8967,10 @@
         "min_level": 0
       },
       {
+        "name": "recipe.verify",
+        "min_level": 0
+      },
+      {
         "name": "report.editor",
         "min_level": 0
       },

@@ -243,6 +243,16 @@ impl Service {
         }
     }
 
+    /// Give the service its provider of confirmation runs only, leaving the
+    /// instrument provider as it is (so the order with the instruments' start
+    /// does not matter).
+    pub fn set_confirm_provider(&self, confirm: std::sync::Arc<dyn sequence::ConfirmProvider>) {
+        match self.sequence_providers.write() {
+            Ok(mut p) => p.confirm = Some(confirm),
+            Err(p) => p.into_inner().confirm = Some(confirm),
+        }
+    }
+
     fn providers(&self) -> Providers {
         match self.sequence_providers.read() {
             Ok(p) => p.clone(),
@@ -1000,6 +1010,34 @@ impl Service {
         }
     }
 
+    /// The run folder a confirm step judges: a run this series made. A step's index
+    /// names one; a path must be the folder of one of this series' runs, so a step
+    /// cannot judge an old run in place of the one the series just made.
+    fn judged_folder(&self, name: &str, r: &RunRef) -> Result<PathBuf, String> {
+        let path = self.confirm_folder(r)?;
+        if let RunRef::Path(_) = r {
+            let ours: Vec<PathBuf> = self
+                .seq_slot()
+                .run
+                .as_ref()
+                .map(|s| s.folders.values().map(PathBuf::from).collect())
+                .unwrap_or_default();
+            let same = |a: &PathBuf| {
+                a == &path
+                    || matches!((a.canonicalize(), path.canonicalize()),
+                                (Ok(x), Ok(y)) if x == y)
+            };
+            if !ours.iter().any(same) {
+                return Err(format!(
+                    "confirmation {name}: {} is not a run this series made; a confirm step \
+                     judges a run of its own series",
+                    path.display()
+                ));
+            }
+        }
+        Ok(path)
+    }
+
     /// What the confirm steps of `seq` cannot do here: a folder named by path that is
     /// not in the data or records folder, and what the confirmation provider finds
     /// (its recipe, version, digest and parameters).
@@ -1053,7 +1091,7 @@ impl Service {
     ) -> Result<String, String> {
         let name = &c.name;
         let run = match &c.run {
-            Some(r) => Some(self.confirm_folder(r)?),
+            Some(r) => Some(self.judged_folder(name, r)?),
             None => None,
         };
         let mut inputs = Map::new();
