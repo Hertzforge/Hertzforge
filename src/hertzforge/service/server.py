@@ -43,7 +43,9 @@ from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request, Response
 
 from ..drawing.viz.geometry import forget_drawings
+from ..recipes import service as recipe_service
 from . import (
+    agent_levels,
     dialogs,
     display_units,
     drive_files,
@@ -369,9 +371,12 @@ class Connection:
     """One client: its project, its requests in flight, and the lock that
     keeps its frames whole."""
 
-    def __init__(self, service: Service, socket: ServerConnection) -> None:
+    def __init__(self, service: Service, socket: ServerConnection, agent: Any = None) -> None:
         self.service: Service = service
         self.socket: ServerConnection = socket
+        #: the installed agent client on the agent listener (`agent_listener.AgentClient`), its
+        #: requests checked against its level (`agent_levels`); None for a person's connection
+        self.agent: Any = agent
         #: an empty project to start, as the old app's window opened with one:
         #: an import adds to it, an open or `project.new` replaces it
         self.project: projects.OpenProject = projects.new({})
@@ -906,6 +911,9 @@ class Connection:
         if not keeps:
             forget_drawings()
         try:
+            if self.agent is not None:
+                agent_levels.admit(self.agent.level, self.agent.name, method, params)
+                self.agent.guard(params)
             if method == 'catalog.list':
                 _only(params, (), 'catalog.list')
                 frame = frames.encode_text(
@@ -979,6 +987,10 @@ class Connection:
                 frame = await self.service.in_worker(
                     frames.pack, {'type': 'response', 'id': ident,
                                   'result': result})
+            elif method in recipe_service.RECIPE_METHODS:
+                result = await self.service.in_worker(recipe_service.request, method, params)
+                frame = frames.encode_text({'type': 'response', 'id': ident,
+                                            'result': result})
             else:
                 raise ProtocolError(
                     'unknown_method',
@@ -989,7 +1001,8 @@ class Connection:
                     f'{", ".join(run_logs.RUN_LOG_METHODS)}, '
                     f'{", ".join(table_files.TABLE_METHODS)}, '
                     f'{", ".join(drive_files.DRIVE_METHODS)}, '
-                    f'{", ".join(run_files.RUN_METHODS)} and '
+                    f'{", ".join(run_files.RUN_METHODS)}, '
+                    f'{", ".join(recipe_service.RECIPE_METHODS)} and '
                     f'{", ".join(reports.REPORT_METHODS)}.')
         except ProtocolError as error:
             frame = _error(ident, error.code, error.message)

@@ -5823,7 +5823,8 @@
           "component",
           "page",
           "quantity"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.plot",
@@ -5833,7 +5834,8 @@
           "records",
           "component",
           "limits"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.compute_psds",
@@ -5841,7 +5843,8 @@
         "params": [
           "history",
           "records"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.compute_frfs",
@@ -5850,7 +5853,8 @@
           "history",
           "method",
           "records"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.fit_modes",
@@ -5861,7 +5865,8 @@
           "high_hz",
           "count",
           "records"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.mac",
@@ -5871,7 +5876,8 @@
           "second",
           "first_modes",
           "second_modes"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.mode_shapes",
@@ -5879,7 +5885,8 @@
         "params": [
           "shapes",
           "geometry"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.integrate",
@@ -5888,7 +5895,8 @@
           "source",
           "drift_corner",
           "records"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.differentiate",
@@ -5896,7 +5904,8 @@
         "params": [
           "source",
           "records"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.filter_data",
@@ -5904,7 +5913,8 @@
         "params": [
           "source",
           "records"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.truncate_data",
@@ -5912,7 +5922,8 @@
         "params": [
           "source",
           "records"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.resample",
@@ -5922,7 +5933,8 @@
           "rate",
           "anti_alias",
           "records"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.rescale",
@@ -5937,7 +5949,8 @@
           "more",
           "more_records",
           "keep"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.compute_spectra",
@@ -5945,7 +5958,8 @@
         "params": [
           "source",
           "records"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.compute_cpsds",
@@ -5953,7 +5967,8 @@
         "params": [
           "source",
           "records"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.compute_srs",
@@ -5966,7 +5981,8 @@
           "low",
           "high",
           "records"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.compute_multiple_coherence",
@@ -5974,7 +5990,8 @@
         "params": [
           "source",
           "records"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.compute_octave",
@@ -5983,7 +6000,8 @@
           "source",
           "per_octave",
           "records"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.make_realizable",
@@ -5992,14 +6010,16 @@
           "source",
           "keep_diagonal",
           "records"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.convert_to_specification",
         "workspace": "random",
         "params": [
           "source"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.convert_to_psd",
@@ -6007,7 +6027,8 @@
         "params": [
           "source",
           "spacing"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.detect_shocks",
@@ -6015,7 +6036,8 @@
         "params": [
           "source",
           "records"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.extract_sine",
@@ -6024,7 +6046,8 @@
           "source",
           "specification",
           "records"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.transform",
@@ -6034,7 +6057,8 @@
           "shapes",
           "records",
           "modes"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.expand",
@@ -6043,7 +6067,8 @@
           "source",
           "shapes",
           "distance"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.generate_rigid_body_modes",
@@ -6062,7 +6087,8 @@
           "ixz",
           "iyz",
           "keep"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.solve_modes",
@@ -6073,7 +6099,8 @@
           "num_modes",
           "maximum_frequency",
           "damping"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.set_projection",
@@ -6083,7 +6110,8 @@
           "second",
           "direction",
           "distance"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.project_onto_basis",
@@ -6094,7 +6122,8 @@
           "direction",
           "distance",
           "modes"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.expand_modes",
@@ -6106,7 +6135,8 @@
           "basis",
           "distance",
           "keep"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.set_averaging",
@@ -6120,7 +6150,8 @@
           "start",
           "detrend",
           "record"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.drag_averaging",
@@ -6134,7 +6165,8 @@
           "start",
           "stop",
           "was_stop"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.detect_averaging",
@@ -6142,7 +6174,8 @@
         "params": [
           "source",
           "record"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.set_filter",
@@ -6156,7 +6189,8 @@
           "record",
           "more",
           "keep"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.filter_response",
@@ -6168,7 +6202,8 @@
           "high",
           "order",
           "record"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.set_truncation",
@@ -6180,14 +6215,16 @@
           "record",
           "dragged",
           "keep"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.view_geometry",
         "workspace": "geometry",
         "params": [
           "geometry"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.group_properties",
@@ -6201,7 +6238,8 @@
           "poisson",
           "density",
           "thickness"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.merge_coincident_nodes",
@@ -6213,14 +6251,16 @@
           "left_out",
           "toggle",
           "keep"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.element_groups",
         "workspace": "geometry",
         "params": [
           "geometry"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.merge_element_groups",
@@ -6228,7 +6268,8 @@
         "params": [
           "geometry",
           "groups"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.delete_element_groups",
@@ -6236,7 +6277,8 @@
         "params": [
           "geometry",
           "groups"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.tie_elements",
@@ -6250,7 +6292,8 @@
           "add",
           "drop",
           "keep"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.align_meshes",
@@ -6262,7 +6305,8 @@
           "left_out",
           "toggle",
           "keep"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.derive_specification",
@@ -6280,7 +6324,8 @@
           "margin_db",
           "max_breakpoints",
           "dof"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.rms_check",
@@ -6288,7 +6333,8 @@
         "params": [
           "spectrum",
           "record"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.time_statistics",
@@ -6296,7 +6342,8 @@
         "params": [
           "history",
           "record"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.overload",
@@ -6306,7 +6353,8 @@
           "step_db",
           "margin",
           "record"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.spec_spectra",
@@ -6315,7 +6363,8 @@
           "spectrum",
           "specification",
           "record"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.spec_rms_error",
@@ -6327,7 +6376,8 @@
           "high",
           "spectrum_records",
           "specification_records"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.spec_lines_out",
@@ -6338,7 +6388,8 @@
           "ceiling",
           "spectrum_records",
           "specification_records"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.spec_chance",
@@ -6349,7 +6400,8 @@
           "record",
           "combine",
           "dof"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.spec_composite",
@@ -6367,7 +6419,8 @@
           "individual_band",
           "individual_low",
           "individual_high"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.comparison_scale",
@@ -6376,7 +6429,8 @@
           "spectrum",
           "specification",
           "level"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.spec_rms",
@@ -6384,7 +6438,8 @@
         "params": [
           "specification",
           "specification_records"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.psd_overlay",
@@ -6394,7 +6449,8 @@
           "second",
           "first_records",
           "second_records"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.signal_to_noise",
@@ -6404,7 +6460,8 @@
           "second",
           "first_records",
           "second_records"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.rms_signal_to_noise",
@@ -6415,7 +6472,8 @@
           "floor",
           "first_records",
           "second_records"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.signature",
@@ -6428,7 +6486,8 @@
           "find",
           "frequency_limit",
           "amplitude_limit"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.matrix_comparison",
@@ -6441,7 +6500,8 @@
           "coherence_floor",
           "specification_records",
           "cpsd_records"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.srs_spectra",
@@ -6450,7 +6510,8 @@
           "srs",
           "requirement",
           "record"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.srs_error",
@@ -6462,7 +6523,8 @@
           "high",
           "srs_records",
           "requirement_records"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.srs_points",
@@ -6479,7 +6541,8 @@
           "outer",
           "outer_low",
           "outer_high"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.replication_waveforms",
@@ -6489,7 +6552,8 @@
           "reference",
           "record",
           "playing"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.waveform_error",
@@ -6500,7 +6564,8 @@
           "ceiling",
           "history_records",
           "reference_records"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.replication_segments",
@@ -6521,7 +6586,8 @@
           "srs_low",
           "srs_high",
           "peak_percent"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.element_shapes",
@@ -6532,7 +6598,8 @@
           "modes",
           "quantity",
           "component"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.color_element_shapes",
@@ -6544,7 +6611,8 @@
           "modes",
           "color_groups",
           "color_max"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.play_element_shapes",
@@ -6557,7 +6625,8 @@
           "component",
           "color_groups",
           "color_max"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.save_as",
@@ -6569,7 +6638,8 @@
           "units",
           "creator",
           "object_records"
-        ]
+        ],
+        "min_level": 2
       },
       {
         "id": "project.rattlesnake_preview",
@@ -6582,7 +6652,8 @@
           "stop",
           "last",
           "channels"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.import_rattlesnake_part",
@@ -6593,7 +6664,8 @@
           "stop",
           "last",
           "channels"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.truncate_rattlesnake_file",
@@ -6604,7 +6676,8 @@
           "stop",
           "last",
           "target"
-        ]
+        ],
+        "min_level": 2
       },
       {
         "id": "project.text_preview",
@@ -6618,7 +6691,8 @@
           "columns",
           "names",
           "units"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.import_text",
@@ -6632,7 +6706,8 @@
           "columns",
           "names",
           "units"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.generate_signal",
@@ -6662,7 +6737,8 @@
           "edge",
           "tone",
           "dofs"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.srs_synthesis",
@@ -6678,7 +6754,8 @@
           "body_mass",
           "dofs",
           "record"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.compute_modal_responses",
@@ -6689,7 +6766,8 @@
           "response",
           "modes",
           "records"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.synthesize_modal_frfs",
@@ -6701,7 +6779,8 @@
           "response",
           "modes",
           "residual"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.sweep_rate",
@@ -6712,7 +6791,8 @@
           "modes",
           "margin",
           "levels"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.fatigue",
@@ -6727,7 +6807,8 @@
           "test",
           "test_record",
           "test_duration"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.drive_prediction",
@@ -6748,7 +6829,8 @@
           "moving_mass",
           "body_mass",
           "response"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.notch_prediction",
@@ -6761,7 +6843,8 @@
           "frf_records",
           "specification_records",
           "profiles_records"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.conditioning",
@@ -6770,7 +6853,8 @@
           "data",
           "frequency",
           "records"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.realizability",
@@ -6779,7 +6863,8 @@
           "data",
           "frequency",
           "records"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.view_entities",
@@ -6792,7 +6877,8 @@
           "cs",
           "together",
           "whole"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.add_node",
@@ -6805,7 +6891,8 @@
           "id",
           "placement_cs",
           "displacement_cs"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.add_coordinate_system",
@@ -6821,7 +6908,8 @@
           "name",
           "type",
           "id"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.add_element",
@@ -6833,7 +6921,8 @@
           "type",
           "group",
           "groups"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.move_elements",
@@ -6842,7 +6931,8 @@
           "geometry",
           "elements",
           "group"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.add_element_group",
@@ -6852,7 +6942,8 @@
           "name",
           "id",
           "family"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.set_entity",
@@ -6863,7 +6954,8 @@
           "entity",
           "field",
           "value"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.delete_entities",
@@ -6874,7 +6966,8 @@
           "ids",
           "family",
           "groups"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.rotate_coordinate_system",
@@ -6886,7 +6979,8 @@
           "angle",
           "together",
           "whole"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.slide_coordinate_system",
@@ -6898,7 +6992,8 @@
           "distance",
           "together",
           "whole"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.reset_rotation",
@@ -6906,7 +7001,8 @@
         "params": [
           "geometry",
           "cs"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.dof_arrows",
@@ -6915,7 +7011,8 @@
           "source",
           "measured",
           "role"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.sensors",
@@ -6923,7 +7020,8 @@
         "params": [
           "table",
           "size"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.set_channel_role",
@@ -6933,7 +7031,8 @@
           "record",
           "role",
           "picked"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.rename_dof",
@@ -6944,7 +7043,8 @@
           "measured",
           "new",
           "source_records"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.rename_dofs",
@@ -6955,7 +7055,8 @@
           "more",
           "more_records",
           "dofs"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.channel_table_view",
@@ -6964,7 +7065,8 @@
           "table",
           "environment",
           "form"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.set_control",
@@ -6975,7 +7077,8 @@
           "record",
           "control",
           "picked"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.link",
@@ -6985,21 +7088,24 @@
           "second",
           "more",
           "name"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.unlink",
         "workspace": "signals",
         "params": [
           "object"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.set_basis",
         "workspace": "signals",
         "params": [
           "object"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.place",
@@ -7007,7 +7113,8 @@
         "params": [
           "object",
           "side"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.set_role",
@@ -7015,7 +7122,8 @@
         "params": [
           "object",
           "role"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.name_object_group",
@@ -7023,7 +7131,8 @@
         "params": [
           "object",
           "name"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.set_entity_cell",
@@ -7036,37 +7145,44 @@
           "value",
           "family",
           "groups"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.work_up_sysid",
         "workspace": "sysid",
-        "params": []
+        "params": [],
+        "min_level": 1
       },
       {
         "id": "project.work_up_random",
         "workspace": "random",
-        "params": []
+        "params": [],
+        "min_level": 1
       },
       {
         "id": "project.work_up_shock",
         "workspace": "shock",
-        "params": []
+        "params": [],
+        "min_level": 1
       },
       {
         "id": "project.work_up_transient",
         "workspace": "transient",
-        "params": []
+        "params": [],
+        "min_level": 1
       },
       {
         "id": "project.work_up_sine",
         "workspace": "sine",
-        "params": []
+        "params": [],
+        "min_level": 1
       },
       {
         "id": "project.work_up_modal",
         "workspace": "modal",
-        "params": []
+        "params": [],
+        "min_level": 1
       },
       {
         "id": "project.kurtosis",
@@ -7076,7 +7192,8 @@
           "low",
           "high",
           "history_records"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.amplitude_spectrum",
@@ -7085,7 +7202,8 @@
           "history",
           "window",
           "record"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.resample_reading",
@@ -7095,7 +7213,8 @@
           "factor",
           "record",
           "frequencies"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.plan_instrumentation",
@@ -7113,7 +7232,8 @@
           "edge_distance",
           "name",
           "keep"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.export_state_space",
@@ -7125,7 +7245,8 @@
           "rigid",
           "path",
           "modes"
-        ]
+        ],
+        "min_level": 2
       },
       {
         "id": "project.project_onto_channels",
@@ -7136,7 +7257,8 @@
           "rows",
           "distance",
           "modes"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.projection_overlay",
@@ -7146,7 +7268,8 @@
           "second",
           "first_modes",
           "second_modes"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.reprocess_modal_test",
@@ -7159,7 +7282,8 @@
           "block",
           "captures",
           "shaker_window"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.geometry_from_motion",
@@ -7183,7 +7307,8 @@
           "handle",
           "slide_by",
           "keep"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.merge",
@@ -7193,7 +7318,8 @@
           "second",
           "more",
           "name"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.report_features",
@@ -7216,7 +7342,8 @@
           "record_captions",
           "plot_conventions",
           "shared_decades"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.report_requirement",
@@ -7239,7 +7366,8 @@
           "rule",
           "combine",
           "duration_run"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.report_finding",
@@ -7258,7 +7386,8 @@
           "effect",
           "approval",
           "remove"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.draft_finding_fact",
@@ -7272,7 +7401,8 @@
           "specification",
           "dof",
           "limits"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.draft_finding_from_requirement",
@@ -7283,7 +7413,8 @@
           "measured",
           "specification",
           "criterion"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.draft_findings_from_run_log",
@@ -7291,7 +7422,8 @@
         "params": [
           "report",
           "run_log"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.accept_finding",
@@ -7302,7 +7434,8 @@
           "offered",
           "decision",
           "fact"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.report_check_block",
@@ -7315,14 +7448,16 @@
           "specification",
           "shapes",
           "settings"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.report_check",
         "workspace": "report",
         "params": [
           "report"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.report_test_date",
@@ -7331,7 +7466,8 @@
           "report",
           "start",
           "end"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.report_calibration",
@@ -7339,7 +7475,8 @@
         "params": [
           "report",
           "insert"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.report_prediction",
@@ -7350,7 +7487,8 @@
           "predictions",
           "level",
           "caption"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.report_run_identity",
@@ -7360,14 +7498,16 @@
           "history",
           "field",
           "value"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.report_runs",
         "workspace": "report",
         "params": [
           "report"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.report_chronology",
@@ -7377,7 +7517,8 @@
           "window",
           "drop",
           "shortest"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.accept_chronology",
@@ -7385,7 +7526,8 @@
         "params": [
           "report",
           "text"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.report_flash",
@@ -7397,7 +7539,8 @@
           "report_date",
           "opinions",
           "opinions_none"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.index_file",
@@ -7406,21 +7549,24 @@
           "path",
           "holds",
           "role"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.unindex_file",
         "workspace": "report",
         "params": [
           "file"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.verify_data_index",
         "workspace": "report",
         "params": [
           "search"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.export_report_template",
@@ -7428,7 +7574,8 @@
         "params": [
           "report",
           "path"
-        ]
+        ],
+        "min_level": 2
       },
       {
         "id": "project.generate_from_template",
@@ -7436,7 +7583,8 @@
         "params": [
           "template",
           "name"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.reports_from_runs",
@@ -7448,7 +7596,8 @@
           "last",
           "geometry",
           "marking"
-        ]
+        ],
+        "min_level": 2
       },
       {
         "id": "project.attach_run_log",
@@ -7458,7 +7607,8 @@
           "test",
           "upto",
           "name"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.refresh_run_log",
@@ -7466,14 +7616,16 @@
         "params": [
           "run_log",
           "upto"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.detach_run_log",
         "workspace": "report",
         "params": [
           "run_log"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.index_run_log_files",
@@ -7481,7 +7633,8 @@
         "params": [
           "run_log",
           "search"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.report_identity",
@@ -7500,7 +7653,8 @@
           "issued",
           "authorized",
           "distribution"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.amend_report",
@@ -7513,7 +7667,8 @@
           "reason",
           "revision",
           "number"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.rigid_body_check",
@@ -7525,7 +7680,8 @@
           "high",
           "records",
           "station"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.create_sensors",
@@ -7533,7 +7689,8 @@
         "params": [
           "geometry",
           "keep"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.set_sensor",
@@ -7543,7 +7700,8 @@
           "row",
           "column",
           "value"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.set_scan_set",
@@ -7553,14 +7711,16 @@
           "row",
           "column",
           "value"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.new_channel_table",
         "workspace": "geometry",
         "params": [
           "name"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.add_channels",
@@ -7568,7 +7728,8 @@
         "params": [
           "table",
           "count"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.delete_channels",
@@ -7576,7 +7737,8 @@
         "params": [
           "table",
           "ids"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.set_channel_cell",
@@ -7586,21 +7748,24 @@
           "row",
           "column",
           "value"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.add_controller_settings",
         "workspace": "geometry",
         "params": [
           "table"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.remove_controller_settings",
         "workspace": "geometry",
         "params": [
           "table"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.set_sensor_model",
@@ -7610,7 +7775,8 @@
           "row",
           "model",
           "picked"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.calibration_check",
@@ -7620,7 +7786,8 @@
           "start",
           "end",
           "rows"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.create_specification",
@@ -7640,7 +7807,8 @@
           "form",
           "spacing",
           "drawn"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.edit_specification",
@@ -7659,7 +7827,8 @@
           "form",
           "spacing",
           "drawn"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.set_breakpoint",
@@ -7671,7 +7840,8 @@
           "value",
           "entry",
           "channels"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.specification_areas",
@@ -7680,7 +7850,8 @@
           "specification",
           "channels",
           "drawn"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.add_breakpoint",
@@ -7690,7 +7861,8 @@
           "frequency",
           "channels",
           "drawn"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.remove_breakpoint",
@@ -7700,7 +7872,8 @@
           "frequency",
           "channels",
           "drawn"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.scale_specification",
@@ -7710,7 +7883,8 @@
           "decibels",
           "channels",
           "drawn"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.set_band_edge",
@@ -7723,7 +7897,8 @@
           "decibels",
           "channels",
           "drawn"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.predict",
@@ -7740,7 +7915,8 @@
           "customer",
           "frequency_uncertainty",
           "level_uncertainty"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.sine_extraction",
@@ -7752,7 +7928,8 @@
           "cycles",
           "target",
           "refine"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.level_error",
@@ -7764,7 +7941,8 @@
           "threshold",
           "specification_records",
           "levels_records"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.sine_distortion",
@@ -7775,7 +7953,8 @@
           "tone",
           "record",
           "excess"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.sine_frequency",
@@ -7787,7 +7966,8 @@
           "record",
           "tolerance",
           "floor"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.dwell",
@@ -7797,7 +7977,8 @@
           "specification",
           "record",
           "share"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.mixed_mode",
@@ -7810,7 +7991,8 @@
           "exclusion",
           "band",
           "tone_tolerance"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.pulse_check",
@@ -7827,7 +8009,8 @@
           "edge_limit",
           "velocity_tolerance",
           "quiet"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.stroke",
@@ -7840,7 +8023,8 @@
           "force",
           "moving_mass",
           "body_mass"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.replication_fit",
@@ -7856,7 +8040,8 @@
           "cutoffs",
           "cutoff",
           "logged"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.wavelet",
@@ -7868,7 +8053,8 @@
           "high",
           "per_octave",
           "omega0"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.set_shock",
@@ -7879,7 +8065,8 @@
           "start",
           "stop",
           "record"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.remove_shock",
@@ -7888,7 +8075,8 @@
           "history",
           "shock",
           "record"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.shocks",
@@ -7896,7 +8084,8 @@
         "params": [
           "history",
           "record"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.new_geometry",
@@ -7904,14 +8093,16 @@
         "params": [
           "name",
           "unit"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.solids",
         "workspace": "geometry",
         "params": [
           "geometry"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.add_solid_block",
@@ -7930,7 +8121,8 @@
           "angle_z",
           "corner",
           "name"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.add_solid_cylinder",
@@ -7947,7 +8139,8 @@
           "angle_y",
           "angle_z",
           "name"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.add_solid_cone",
@@ -7965,7 +8158,8 @@
           "angle_y",
           "angle_z",
           "name"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.add_solid_sphere",
@@ -7978,7 +8172,8 @@
           "z",
           "radius",
           "name"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.add_solid_section",
@@ -7996,7 +8191,8 @@
           "angle_y",
           "angle_z",
           "name"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.add_solid_plate",
@@ -8013,7 +8209,8 @@
           "angle_y",
           "angle_z",
           "name"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.add_solid_disk",
@@ -8029,7 +8226,8 @@
           "angle_y",
           "angle_z",
           "name"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.add_solid_hole",
@@ -8047,7 +8245,8 @@
           "angle_y",
           "angle_z",
           "name"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.edit_solid",
@@ -8066,7 +8265,8 @@
           "counts",
           "spacing",
           "name"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.move_solids",
@@ -8080,7 +8280,8 @@
           "turn_x",
           "turn_y",
           "turn_z"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.copy_solids",
@@ -8089,7 +8290,8 @@
           "geometry",
           "solids",
           "into"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.reorder_solids",
@@ -8098,7 +8300,8 @@
           "geometry",
           "solids",
           "within"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.combine_solids",
@@ -8108,7 +8311,8 @@
           "operation",
           "solids",
           "name"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.separate_solids",
@@ -8116,7 +8320,8 @@
         "params": [
           "geometry",
           "solids"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.delete_solids",
@@ -8124,7 +8329,8 @@
         "params": [
           "geometry",
           "solids"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.pattern_solids",
@@ -8138,7 +8344,8 @@
           "spacing_x",
           "spacing_y",
           "spacing_z"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.mesh_solids",
@@ -8153,7 +8360,8 @@
           "apart",
           "parts_apart",
           "anyway"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.mate_surfaces",
@@ -8175,7 +8383,8 @@
           "nodes_for",
           "toggle",
           "keep"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.delete_mated_surfaces",
@@ -8183,7 +8392,8 @@
         "params": [
           "geometry",
           "mates"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.set_view",
@@ -8196,7 +8406,8 @@
           "up_x",
           "up_y",
           "up_z"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.tone_readout",
@@ -8207,7 +8418,8 @@
           "frequency",
           "window",
           "parameter"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.transmissibility",
@@ -8216,7 +8428,8 @@
           "frf",
           "record",
           "frequency"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.confidence_band",
@@ -8226,7 +8439,8 @@
           "record",
           "level",
           "dof"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.partial_coherence",
@@ -8234,14 +8448,16 @@
         "params": [
           "coherence",
           "record"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.rigid_body_residual",
         "workspace": "modal",
         "params": [
           "density"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.field_limit",
@@ -8258,7 +8474,8 @@
           "max_breakpoints",
           "rms",
           "margin_db"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.octave_bands",
@@ -8267,7 +8484,8 @@
           "spectrum",
           "record",
           "per_octave"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.sine_profile",
@@ -8279,7 +8497,8 @@
           "slope_tolerance",
           "interpolated",
           "specification_records"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.cmif",
@@ -8291,7 +8510,8 @@
           "modes",
           "indicator",
           "resynthesis"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.drive_points",
@@ -8300,7 +8520,8 @@
           "data",
           "component",
           "records"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.reciprocal_pairs",
@@ -8321,7 +8542,8 @@
           "page",
           "first_records",
           "second_records"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.spec_stage",
@@ -8331,14 +8553,16 @@
           "spectrum",
           "specification_records",
           "spectrum_records"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.table",
         "workspace": "signals",
         "params": [
           "object"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.describe_mode",
@@ -8348,7 +8572,8 @@
           "row",
           "column",
           "value"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.match_modes",
@@ -8360,7 +8585,8 @@
           "first_modes",
           "second_modes",
           "name"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.add_matches",
@@ -8369,7 +8595,8 @@
           "first",
           "second",
           "pairs"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.delete_matches",
@@ -8377,7 +8604,8 @@
         "params": [
           "matched",
           "rows"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.shape_values",
@@ -8386,7 +8614,8 @@
           "shapes",
           "form",
           "dofs"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.compare_time_histories",
@@ -8405,7 +8634,8 @@
           "stop",
           "station",
           "keep"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.time_comparison",
@@ -8417,7 +8647,8 @@
           "node",
           "correlation",
           "fem"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.set_time_comparison_window",
@@ -8431,14 +8662,16 @@
           "station",
           "records",
           "node"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.edit_time_comparison_pairs",
         "workspace": "transient",
         "params": [
           "source"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.set_time_comparison_pair",
@@ -8448,7 +8681,8 @@
           "row",
           "column",
           "value"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.remove_time_comparison_pairs",
@@ -8456,7 +8690,8 @@
         "params": [
           "source",
           "ids"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.time_comparison_map",
@@ -8467,7 +8702,360 @@
           "score",
           "draw",
           "fem"
-        ]
+        ],
+        "min_level": 1
+      }
+    ],
+    "agent_levels": [
+      {
+        "level": 0,
+        "name": "observe"
+      },
+      {
+        "level": 1,
+        "name": "plan"
+      },
+      {
+        "level": 2,
+        "name": "prepare"
+      },
+      {
+        "level": 3,
+        "name": "run"
+      }
+    ],
+    "agent_methods": [
+      {
+        "name": "catalog.list",
+        "min_level": 0
+      },
+      {
+        "name": "drive.convert",
+        "min_level": 2
+      },
+      {
+        "name": "drive.fix_ends",
+        "min_level": 2
+      },
+      {
+        "name": "drive.inspect",
+        "min_level": 0
+      },
+      {
+        "name": "files.choose",
+        "min_level": null
+      },
+      {
+        "name": "fit.complex",
+        "min_level": 1
+      },
+      {
+        "name": "fit.confirm",
+        "min_level": 1
+      },
+      {
+        "name": "fit.damping",
+        "min_level": 1
+      },
+      {
+        "name": "fit.delete",
+        "min_level": 1
+      },
+      {
+        "name": "fit.edit",
+        "min_level": 1
+      },
+      {
+        "name": "fit.end",
+        "min_level": 1
+      },
+      {
+        "name": "fit.find",
+        "min_level": 1
+      },
+      {
+        "name": "fit.fit",
+        "min_level": 1
+      },
+      {
+        "name": "fit.indicator",
+        "min_level": 1
+      },
+      {
+        "name": "fit.move",
+        "min_level": 1
+      },
+      {
+        "name": "fit.publish",
+        "min_level": 1
+      },
+      {
+        "name": "fit.refine",
+        "min_level": 1
+      },
+      {
+        "name": "fit.residual",
+        "min_level": 1
+      },
+      {
+        "name": "fit.start",
+        "min_level": 1
+      },
+      {
+        "name": "op.cancel",
+        "min_level": 0
+      },
+      {
+        "name": "op.run",
+        "min_level": 1
+      },
+      {
+        "name": "project.actions",
+        "min_level": 0
+      },
+      {
+        "name": "project.activate",
+        "min_level": 1
+      },
+      {
+        "name": "project.averaging",
+        "min_level": 1
+      },
+      {
+        "name": "project.channel_table",
+        "min_level": 0
+      },
+      {
+        "name": "project.children",
+        "min_level": 0
+      },
+      {
+        "name": "project.claim",
+        "min_level": null
+      },
+      {
+        "name": "project.define_units",
+        "min_level": 1
+      },
+      {
+        "name": "project.delete_parts",
+        "min_level": 1
+      },
+      {
+        "name": "project.drag_out",
+        "min_level": 2
+      },
+      {
+        "name": "project.duplicate",
+        "min_level": 1
+      },
+      {
+        "name": "project.entity_rows",
+        "min_level": 0
+      },
+      {
+        "name": "project.import",
+        "min_level": 1
+      },
+      {
+        "name": "project.journal",
+        "min_level": 0
+      },
+      {
+        "name": "project.mesh_size",
+        "min_level": 0
+      },
+      {
+        "name": "project.new",
+        "min_level": 1
+      },
+      {
+        "name": "project.open",
+        "min_level": 1
+      },
+      {
+        "name": "project.open_setup",
+        "min_level": 0
+      },
+      {
+        "name": "project.put_channel_table",
+        "min_level": 2
+      },
+      {
+        "name": "project.refresh",
+        "min_level": 1
+      },
+      {
+        "name": "project.remove",
+        "min_level": 1
+      },
+      {
+        "name": "project.rename",
+        "min_level": 1
+      },
+      {
+        "name": "project.retitle",
+        "min_level": 1
+      },
+      {
+        "name": "project.save",
+        "min_level": 2
+      },
+      {
+        "name": "project.save_setup",
+        "min_level": 2
+      },
+      {
+        "name": "project.seed",
+        "min_level": 1
+      },
+      {
+        "name": "project.seeds",
+        "min_level": 0
+      },
+      {
+        "name": "project.setups",
+        "min_level": 0
+      },
+      {
+        "name": "project.show",
+        "min_level": 0
+      },
+      {
+        "name": "project.truncation",
+        "min_level": 1
+      },
+      {
+        "name": "project.units",
+        "min_level": 0
+      },
+      {
+        "name": "project.upload",
+        "min_level": 1
+      },
+      {
+        "name": "recipe.get",
+        "min_level": 0
+      },
+      {
+        "name": "recipe.list",
+        "min_level": 0
+      },
+      {
+        "name": "recipe.report",
+        "min_level": 0
+      },
+      {
+        "name": "recipe.run",
+        "min_level": 1
+      },
+      {
+        "name": "recipe.save",
+        "min_level": 2
+      },
+      {
+        "name": "recipe.templates",
+        "min_level": 0
+      },
+      {
+        "name": "report.editor",
+        "min_level": 0
+      },
+      {
+        "name": "report.export",
+        "min_level": 2
+      },
+      {
+        "name": "report.generate",
+        "min_level": 1
+      },
+      {
+        "name": "report.issue",
+        "min_level": null
+      },
+      {
+        "name": "report.operate",
+        "min_level": 1
+      },
+      {
+        "name": "report.print",
+        "min_level": null
+      },
+      {
+        "name": "report.render",
+        "min_level": 0
+      },
+      {
+        "name": "report.templates",
+        "min_level": 0
+      },
+      {
+        "name": "report.views",
+        "min_level": 0
+      },
+      {
+        "name": "runlog.accept_event",
+        "min_level": 2
+      },
+      {
+        "name": "runlog.close",
+        "min_level": 2
+      },
+      {
+        "name": "runlog.export",
+        "min_level": 2
+      },
+      {
+        "name": "runlog.form",
+        "min_level": 0
+      },
+      {
+        "name": "runlog.new",
+        "min_level": 2
+      },
+      {
+        "name": "runlog.open",
+        "min_level": 2
+      },
+      {
+        "name": "runlog.preview",
+        "min_level": 0
+      },
+      {
+        "name": "runlog.reload",
+        "min_level": 0
+      },
+      {
+        "name": "runlog.run_events",
+        "min_level": 0
+      },
+      {
+        "name": "runlog.state",
+        "min_level": 0
+      },
+      {
+        "name": "runlog.write",
+        "min_level": 2
+      },
+      {
+        "name": "runs.data_folder",
+        "min_level": 0
+      },
+      {
+        "name": "runs.delete",
+        "min_level": null
+      },
+      {
+        "name": "tables.load",
+        "min_level": 0
+      },
+      {
+        "name": "tables.save",
+        "min_level": 2
+      },
+      {
+        "name": "units.system",
+        "min_level": 0
       }
     ]
   }

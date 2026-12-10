@@ -49,7 +49,7 @@ BLOCKED = ('GPL', 'AGPL', 'SSPL')
 
 #: licenses a Python dependency may carry
 ALLOWED_PYTHON = frozenset({
-    'MIT', 'MIT-CMU', 'BSD', 'BSD-2-Clause', 'BSD-3-Clause', '0BSD', 'ISC',
+    'MIT', 'MIT-0', 'MIT-CMU', 'BSD', 'BSD-2-Clause', 'BSD-3-Clause', '0BSD', 'ISC',
     'Apache-2.0', 'PSF-2.0', 'Python-2.0', 'Zlib', 'CC0-1.0', 'Unlicense',
     'BlueOak-1.0.0', 'HPND', 'LGPL-2.0', 'LGPL-2.1', 'LGPL-3.0', 'LGPL',
     'MPL-2.0',

@@ -72,6 +72,33 @@ reads while the run's record is open is an entry of the same `kind` and `data`, 
 event carries the same `data` with its `text`, to every connection, each time the service reads a
 changed setting.
 
+### Analysis Agent Listener
+
+The analysis service has an agent listener of its own, read from the same seat setting file with
+the same rules: off while the file is missing, not honoured when the file or its folder breaks
+the ownership and access rules (or is enabled with no password file), read every 2 s, and never
+written. It listens on the setting's `listen` host at the next port (`127.0.0.1:8795` by
+default), with TLS 1.3 alone, the station's certificate, and a client certificate accepted only
+when its SHA-256 fingerprint is installed; the same limits on handshakes apply. Turning the seat
+off closes the listener and every agent connection; removing a client, or reinstalling it under
+another name or ceiling, closes that client's connections. The people's listener is unchanged.
+On Windows the analysis service does not read the folder's access list, so it honours no setting
+there and never listens for agents.
+
+The analysis service holds no seat: an agent works at the lower of its own ceiling and the
+site's. Every method, and every operation `op.run` runs, has a level in the interface
+description (`min_level` on each operation; `agent_methods` and `agent_levels` in the analysis
+part). A request is answered only when the agent's level reaches it: Observe reads (`catalog.list`,
+`recipe.list`), Plan works on the connection's own scratch project (most operations,
+`recipe.run`), Prepare writes a file (`project.save`, `tables.save`, `drive.convert`,
+`recipe.save`, operations that export). `project.claim`, `report.print`, `report.issue`,
+`files.choose` and `runs.delete` are a person's alone (`min_level` null). A method or operation
+with no level is refused, as is one above the agent's level, with `refused` and the levels in
+words. A request from an agent any of whose texts reaches the seat folder (by its name, or the
+same file by another path, or a descriptor or process path) is refused `refused`, as on the
+control service, though the analysis service names no `reason`; a person's requests are not
+checked.
+
 ## Frames
 
 - **Text frame:** one UTF-8 JSON message that carries no arrays.
@@ -876,6 +903,7 @@ projects downloaded from hertzforge.com and opened like any other file.
 | `drive.fix_ends` | `{"folder","taper_s"?,"out"?}` | `{"folder","drive","from","taper_s","taper_samples","channels"}` |
 | `runs.delete` | `{"folder","dry_run"?,"not_live"?}` | `{"folder","project_file","project_file_exists","complete","deleted"}` |
 | `fit.*` | see Fitting modes below | |
+| `recipe.*` | see Recipes below | |
 
 **Gizmos.** A `shape3d` with `gizmo` draws arrows and rings at `origin`, along the three `axes`.
 Letting go of one runs `slide` or `turn`: its `op` with its `params`, the amount in meters or degrees
@@ -883,6 +911,36 @@ in the param `values` names for that axis, and what `adds` (optional) gives for 
 `values` does not name has no arrow or ring, and a gizmo with no `turn` is arrows alone: a sensor of
 one axis is slid by one arrow along it. `origin` is
 in the view's `unit`; `to_si` (optional) is what a length dragged is multiplied by to send it in meters. A `slide` with `"in_display":true` takes the length as dragged, in the view's unit, since its `op` takes it as a length typed in the display system; the view then has no `to_si`.
+
+**Recipes.** A recipe is a saved, versioned check: the operations it runs on a run folder, the
+inputs it takes (other run folders, such as the run before), its parameters and their defaults,
+and its pass criteria. Its digest is the SHA-256 of its canonical JSON (keys sorted, no spaces),
+so a recipe is named by `id` and `version` and pinned by `digest`. Built-in recipes ship with the
+package; saved ones are kept in `<data root>/recipes/<id>/v<version>.json` and a version, once
+kept, is never changed.
+
+| Method | Params | Result |
+|---|---|---|
+| `recipe.list` | `{}` | `{"recipes":[{"id","version","title","status","digest","builtin","inputs","waits_on"?}...],"problems"}` |
+| `recipe.get` | `{"id","version"?}` | `{"recipe"}`, the highest version when none is named |
+| `recipe.run` | `{"id","version","run","inputs"?,"parameters"?,"digest"?,"max_checks"?}` | the verdict |
+| `recipe.save` | `{"recipe"}` | `{"id","version","digest"}` |
+| `recipe.templates` | `{}` | `{"templates":[{"id","version","title","institution"}...]}` |
+| `recipe.report` | `{"verdict","template"?,"narrative"?}` | `{"template","format":"markdown","text"}` |
+
+`recipe.run` opens the run folders read-only. The verdict is judged by the service's code, never
+by the caller: `verdict` is `pass`, `fail` or `not_judged`, with `counts`, `reasons`, the
+`criteria` in words, `data` (each run folder, its run id, stream, frames, rate and the stream's
+SHA-256), the `parameters` used, and `checks`, each one channel against one criterion with its
+`measured` value (or `why` it could not be judged), `test`, `limit` and `result`, failures first,
+at most `max_checks` (64 by default; `more_checks` counts the rest). A recipe whose `status` is
+`waits` is listed and answered `not_judged` with what it waits on. `recipe.report` lays a verdict
+out with a report template; it takes only a verdict this service gave, unchanged (the verdict's
+`seal`), and marks the narrative as its author's words, not part of the verdict.
+
+Report templates (`hertzforge-report-template/1`) name an institution (name, lines, logo) and the
+sections a report has: `heading`, `fields`, `checks`, `narrative`, `text` and `signatures`. One
+default template ships, with no institution; others are kept in `<data root>/report_templates`.
 
 **File Dialogs.** A browser never gives a page the path of a file it picks, and the service reads a
 file where it is. `files.choose` shows the system's own dialog on the service's machine (AppleScript on
