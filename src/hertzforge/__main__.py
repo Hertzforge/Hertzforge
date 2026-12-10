@@ -10,6 +10,7 @@ draws it with DOFs as arrows to a PNG (`hertzforge.still`), or with ``--data``, 
 ``--strain-stress`` one frame of its animation (`hertzforge.record.picture`)."""
 
 import argparse
+import json
 from collections.abc import Callable
 
 from hertzforge import __version__
@@ -168,7 +169,21 @@ def main(argv: list[str] | None = None) -> int:
     still.add_argument("--scale", type=float, default=1.0,
                        help="times the app's own amplitude (default 1)")
     _coloring_arguments(still)
+    screens = commands.add_parser(
+        "screens", help="picture the app's own window at each step of a script, with no "
+        "window open (needs Chrome, Chromium or Edge)")
+    screens.add_argument("steps", help="the steps, a JSON list (hertzforge.screens.run_steps)")
+    screens.add_argument("-o", "--output", required=True, help="the folder the pictures go in")
+    screens.add_argument("--size", default="1440x900",
+                         help="the window, WIDTHxHEIGHT in CSS pixels (default 1440x900)")
+    screens.add_argument("--scale", type=float, default=2.0,
+                         help="pixels drawn to each CSS pixel, from 0.5 to 4 (default 2)")
+    screens.add_argument("--theme", default="light", choices=("light", "dark"))
     args, rest = parser.parse_known_args(argv)
+    if args.command == "screens":
+        if rest:
+            parser.error(f"unrecognized arguments: {' '.join(rest)}")
+        return _screens(args)
     if args.command == "convert-run":
         if rest:
             parser.error(f"unrecognized arguments: {' '.join(rest)}")
@@ -414,6 +429,37 @@ def _record(args: argparse.Namespace) -> int:
         print(f"\nhertzforge record: {error}")
         return 1
     print(f"\nwrote {out}")
+    return 0
+
+
+def _screens(args: argparse.Namespace) -> int:
+    """`hertzforge screens`: the steps file run against the app in headless Chrome."""
+    from pathlib import Path
+
+    from hertzforge.screens import ScreensError, run_steps
+
+    try:
+        width, height = (int(part) for part in args.size.lower().split("x"))
+    except ValueError:
+        print(f"hertzforge screens: the size is WIDTHxHEIGHT, as 1440x900, not {args.size!r}")
+        return 1
+    steps_file = Path(args.steps)
+    try:
+        steps = json.loads(steps_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        print(f"hertzforge screens: {steps_file} could not be read as JSON: {error}")
+        return 1
+    if not isinstance(steps, list) or not all(isinstance(s, dict) for s in steps):
+        print("hertzforge screens: the steps file holds a JSON list of steps, each an object")
+        return 1
+    try:
+        written = run_steps(steps, args.output, base=steps_file.resolve().parent, width=width,
+                            height=height, scale=args.scale, theme=args.theme)
+    except ScreensError as error:
+        print(f"hertzforge screens: {error}")
+        return 1
+    for path in written:
+        print(f"wrote {path}")
     return 0
 
 
