@@ -1,6 +1,7 @@
 /** Session messages, a request and a fake control client for the agent screens' tests. */
 import type { SeatRequest, SessionState } from '$lib/protocol/types';
 import type { SeatControl, SeatHost } from '../feed.svelte';
+import { checksOf, mimoSetupExceeded } from './golden';
 
 export const ON = { enabled: true, ceiling: 3 } as const;
 
@@ -22,6 +23,7 @@ export const AGENT_HOLDS: SessionState = {
 	agent_seat: { ...ON }
 };
 
+/** A request for a MIMO Random run; its checks are the service's from the golden setup answer, one drive channel over its ceiling. */
 export const REQUEST: SeatRequest = {
 	id: 'r1',
 	kind: 'run',
@@ -29,20 +31,7 @@ export const REQUEST: SeatRequest = {
 	note: 'Run 4 of 9, X axis',
 	state: 'pending',
 	approved_by: null,
-	runs: [
-		{
-			module: 'random',
-			digest: 'ab12cd34ef56'.padEnd(64, '0'),
-			checks: {
-				checks: [
-					{ code: 'abort_margin', severity: 'warning', message: '20 to 25 Hz within 1.5 dB of the abort band.', values: {} },
-					{ code: 'drive', severity: 'info', message: 'Predicted drive 0.46 V rms against a 1.0 V ceiling.', values: {} }
-				],
-				protected_changes: ['control.abort_db']
-			},
-			used: false
-		}
-	],
+	runs: [{ module: 'mimo_random', digest: 'ab12cd34ef56'.padEnd(64, '0'), checks: checksOf(mimoSetupExceeded()), used: false }],
 	questions: []
 };
 

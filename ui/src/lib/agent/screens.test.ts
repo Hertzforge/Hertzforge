@@ -90,6 +90,18 @@ describe('the seat controls in a run screen header', () => {
 		expect(html).not.toContain('data-agent="hand-off-open"');
 	});
 
+	it('keep Take Back usable while another seat verb is in flight, and hold it only while it is itself sent', () => {
+		const feed = feedOf();
+		feed.busy = 'Approve';
+		expect(body(SeatControls as never, { connected: true }, ctx(feed))).toMatch(/<button[^>]*data-agent="take-back"(?![^>]*disabled)/);
+		feed.takingBack = true;
+		expect(body(SeatControls as never, { connected: true }, ctx(feed))).toMatch(/<button[^>]*data-agent="take-back"[^>]*disabled/);
+	});
+
+	it('sit in one slot of fixed width, whoever holds the seat, so Abort beside them never moves', () => {
+		for (const s of [AGENT_HOLDS, PERSON_HOLDS]) expect(body(SeatControls as never, { connected: true, live: true }, ctx(feedOf(s)))).toMatch(/<span class="seatctl[^"]*" data-agent="seat-controls">/);
+	});
+
 	it('offer Hand Off to the person who holds the seat', () => {
 		const html = body(SeatControls as never, { connected: true }, ctx(feedOf(PERSON_HOLDS)));
 		expect(html).toContain('data-agent="hand-off-open"');
@@ -145,6 +157,14 @@ describe('the hand-off dialog', () => {
 		expect(text(html)).toContain('Bench agent (up to level 1)');
 	});
 
+	it('lays a scrim over the screen only with no run live, so Abort takes the first click during a run', () => {
+		expect(body(HandOffDialog as never, { ...props, seat: ON })).toContain('data-agent="hand-off-scrim"');
+		const live = body(HandOffDialog as never, { ...props, seat: ON, modal: false });
+		expect(live).toContain('data-agent="hand-off"');
+		expect(live).not.toContain('hand-off-scrim');
+		expect(live).toContain('aria-modal="false"');
+	});
+
 	it('renders nothing closed, or with the seat off', () => {
 		expect(body(HandOffDialog as never, { ...props, open: false, seat: ON })).not.toContain('data-agent');
 		for (const seat of OFF_STATES) expect(body(HandOffDialog as never, { ...props, seat })).not.toContain('data-agent');
@@ -157,13 +177,12 @@ describe('the approval prompt', () => {
 	it('shows the request, its setup digest and its pre-run checks with their verdicts in words', () => {
 		const html = body(ApprovalPrompt as never, { ...props, setupReady: true });
 		const t = text(html);
-		expect(t).toContain('Bench agent asks to start a random run');
+		expect(t).toContain('Bench agent asks to start a MIMO Random run');
 		expect(t).toContain('“Run 4 of 9, X axis”');
 		expect(html).toContain(`Setup digest (SHA-256): ${REQUEST.runs[0].digest}`);
 		expect(t).toContain('Setup ab12cd34ef56');
-		expect(t).toContain('Warning Changes protected settings: control.abort_db.');
-		expect(t).toContain('Warning 20 to 25 Hz within 1.5 dB of the abort band.');
-		expect(t).toContain('Info Predicted drive 0.46 V rms against a 1.0 V ceiling.');
+		expect(t).toContain('Warning Drive channel 3: over its ceiling (2.6 V rms predicted, 2 V rms ceiling).');
+		expect(t).toContain('Warning Drive channel 4: not evaluated yet.');
 		expect(t).toContain('Setup is ready.');
 		expect(html).toMatch(/<button[^>]*data-agent="approve"(?![^>]*disabled)/);
 		expect(t).toContain('Decline');
@@ -217,7 +236,7 @@ describe('the technician view', () => {
 	const row = (index: number, over: Partial<ChannelRow>): ChannelRow => ({ index, enabled: true, description: '', role: 'control', physical: { device: 'Sim1', channel: `ai${index}` }, interface: 'iepe', iepe_bias_v: null, units: 'g', sensitivity_mv_per_eu: 10, range_max: 50, polarity: 'positive', control_group: null, abort: { accel_g: null, velocity_ips: null, displacement_mil: null }, ...over }) as ChannelRow;
 	const rows = [row(0, { description: 'Fixture centre', direction: 'X+' }), row(1, { role: 'monitor', polarity: 'negative', sensitivity_mv_per_eu: 9.87 }), row(2, { enabled: false })];
 	const items = checklistOf(rows);
-	const props = { seat: ON, holder: agent, items, requests: [], connected: true, busy: false, refusal: null, abortEnabled: true, runWords: 'A Random run is live.', onsetupready: noop, onabort: noop, onapprove: noop, ondecline: noop, onwhy: noop };
+	const props = { seat: ON, holder: agent, items, requests: [], connected: true, busy: false, refusal: null, abortEnabled: true, runWords: 'A Random run is live.', onsetupready: noop, onabort: noop };
 
 	it('builds the checklist from the channel table\'s enabled rows', () => {
 		expect(items.map((i) => i.title)).toEqual(['Fixture mounted and fastened for this setup', 'Fixture centre on Sim1/ai0', 'Channel 2 on Sim1/ai1', 'Cables strain-relieved, area clear', 'Amplifier ready']);
@@ -243,8 +262,17 @@ describe('the technician view', () => {
 		expect(html).toMatch(/<button[^>]*data-agent="tech-abort"[^>]*disabled/);
 	});
 
-	it('shows an agent\'s request for a person', () => {
-		expect(body(TechnicianView as never, { ...props, setupReady: false, requests: [REQUEST] })).toContain('data-agent="approval"');
+	it('shows an agent\'s request for information only: no answer, and Setup Is Ready still held until every item is ticked', () => {
+		const html = body(TechnicianView as never, { ...props, setupReady: false, requests: [REQUEST] });
+		expect(text(html)).toContain('Bench agent asks to start a MIMO Random run. The operator answers it.');
+		expect(html).toContain('data-agent="tech-requests"');
+		for (const a of ['approval', 'approve', 'decline', 'why']) expect(html).not.toContain(`data-agent="${a}"`);
+		expect(text(html)).not.toMatch(/Approve|Decline|Ask Why/);
+		// Setup Is Ready appears once on the route, and is held.
+		expect(html.match(/Setup Is Ready/g)).toHaveLength(1);
+		expect(html).toMatch(/<button[^>]*data-agent="setup-ready"[^>]*disabled/);
+		// The only buttons: Setup Is Ready and Abort.
+		expect([...html.matchAll(/<button[^>]*data-agent="([^"]+)"/g)].map((m) => m[1])).toEqual(['setup-ready', 'tech-abort']);
 	});
 
 	it('renders nothing with the seat off', () => {

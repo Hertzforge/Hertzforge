@@ -1,0 +1,7 @@
+<script lang="ts">
+	import { AgentSeatFeedContext } from '$lib/agent/Context';
+	import { agentSeatFeed as feedOf } from '$lib/agent/CONTEXT';
+	const f = feedOf();
+</script>
+
+<button onclick={() => f?.takeBack()}>Take back the seat</button>

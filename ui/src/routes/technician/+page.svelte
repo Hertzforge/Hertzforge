@@ -1,5 +1,5 @@
 <script lang="ts">
-	import TechnicianScreen from '$lib/agent/TechnicianScreen.svelte';
+	import TechnicianPage from '$lib/shell/TechnicianPage.svelte';
 </script>
 
-<TechnicianScreen />
+<TechnicianPage />

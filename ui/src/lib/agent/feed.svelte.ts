@@ -6,6 +6,7 @@
  * seat verbs (hand off, take back, approve, decline, ask why, Setup is ready). Every screen that
  * shows any of it goes through `AgentGate.svelte`.
  */
+import { TEST_TYPES } from '$lib/acquire/testTypes.svelte';
 import type {
 	AgentSeatState,
 	ControllerSeat,
@@ -126,8 +127,13 @@ export const SEAT_TOPICS = [
 
 /** A request's runs in words: "random", "a series of 3 runs (random, sine, random)". */
 export function runsWords(r: Pick<SeatRequest, 'kind' | 'runs'>): string {
-	if (r.kind === 'run') return `a ${r.runs[0]?.module ?? 'run'} run`;
-	return `a series of ${r.runs.length} run${r.runs.length === 1 ? '' : 's'} (${r.runs.map((x) => x.module).join(', ')})`;
+	if (r.kind === 'run') return r.runs[0] ? `a ${moduleTitle(r.runs[0].module)} run` : 'a run';
+	return `a series of ${r.runs.length} run${r.runs.length === 1 ? '' : 's'} (${r.runs.map((x) => moduleTitle(x.module)).join(', ')})`;
+}
+
+/** A module by the name its screen goes by ("MIMO Random" for `mimo_random`). */
+export function moduleTitle(module: string): string {
+	return TEST_TYPES.find((t) => t.id === module)?.title ?? module;
 }
 
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
@@ -161,7 +167,7 @@ export function activityOf(topic: string, d: Record<string, unknown>): Omit<Acti
 			return { kind: 'setup', by, text: d.ready === true ? 'Setup is ready.' : `Setup is not ready${str(d.reason) ? `: ${d.reason}` : '.'}` };
 		case 'seat.approval_used': {
 			const left = typeof d.left === 'number' ? d.left : 0;
-			return { kind: 'started', by, text: `${str(d.module) ?? 'A run'} started under request ${str(d.id) ?? ''}; ${left} run${left === 1 ? '' : 's'} left.` };
+			return { kind: 'started', by, text: `${typeof d.module === 'string' ? `A ${moduleTitle(d.module)} run` : 'A run'} started under request ${str(d.id) ?? ''}; ${left} run${left === 1 ? '' : 's'} left.` };
 		}
 		case 'seat.approval_void': {
 			const ids = Array.isArray(d.ids) ? d.ids.join(', ') : '';
@@ -220,32 +226,110 @@ export interface CheckLine {
 	text: string;
 }
 
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** Up to 160 characters of a value the prompt cannot read, so it is shown, never dropped. */
+function raw(v: unknown): string {
+	let t: string;
+	try {
+		t = JSON.stringify(v) ?? String(v);
+	} catch {
+		t = String(v);
+	}
+	return t.length > 160 ? `${t.slice(0, 157)}...` : t;
+}
+
+/** A report or config item (`{reason, message, ...}`), a bare string, or an unreadable item as a warning. */
+function itemLine(v: unknown, prefix = ''): CheckLine {
+	if (typeof v === 'string' && v) return { tone: 'warn', text: prefix + v };
+	if (isObj(v) && typeof v.message === 'string' && v.message) return { tone: 'warn', text: prefix + v.message };
+	return { tone: 'warn', text: `${prefix}A check the screen cannot read: ${raw(v)}` };
+}
+
+const listOf = (v: unknown): unknown[] | null => (Array.isArray(v) ? v : null);
+
+/** MIMO Random's `validation`: errors, warnings, the drive feasibility per channel, the law. */
+function validationLines(v: unknown): CheckLine[] {
+	if (!isObj(v)) return [{ tone: 'warn', text: `Validation the screen cannot read: ${raw(v)}` }];
+	const out: CheckLine[] = [];
+	const known = new Set(['ok', 'errors', 'warnings', 'feasibility', 'law', 'shape', 'transforms', 'reference']);
+	if (v.ok === false) out.push({ tone: 'warn', text: 'The setup did not validate.' });
+	for (const [key, prefix] of [['errors', 'Error: '], ['warnings', '']] as const) {
+		if (v[key] === undefined) continue;
+		const list = listOf(v[key]);
+		if (!list) out.push({ tone: 'warn', text: `Validation ${key} the screen cannot read: ${raw(v[key])}` });
+		else for (const e of list) out.push(itemLine(e, prefix));
+	}
+	if (v.feasibility !== undefined) {
+		const list = listOf(v.feasibility);
+		if (!list) out.push({ tone: 'warn', text: `Drive feasibility the screen cannot read: ${raw(v.feasibility)}` });
+		else
+			for (const f of list) {
+				if (!isObj(f) || typeof f.verdict !== 'string') {
+					out.push(itemLine(f, 'Drive feasibility: '));
+					continue;
+				}
+				const ch = typeof f.channel === 'number' ? `Drive channel ${f.channel}` : 'A drive channel';
+				const msg = typeof f.message === 'string' ? ` ${f.message}` : '';
+				if (f.verdict === 'pass') {
+					out.push({ tone: 'info', text: `${ch}: within its ceiling.${msg}` });
+					continue;
+				}
+				const said =
+					f.verdict === 'exceeded'
+						? `over its ceiling${typeof f.predicted_vrms === 'number' && typeof f.ceiling_vrms === 'number' ? ` (${f.predicted_vrms} V rms predicted, ${f.ceiling_vrms} V rms ceiling)` : ''}`
+						: f.verdict === 'advisory'
+							? 'close to its ceiling'
+							: f.verdict === 'not_evaluated'
+								? 'not evaluated yet'
+								: `verdict "${f.verdict}"`;
+				out.push({ tone: 'warn', text: `${ch}: ${said}.${msg}` });
+			}
+	}
+	if (v.law !== undefined && v.law !== null) {
+		if (!isObj(v.law)) out.push({ tone: 'warn', text: `Control law the screen cannot read: ${raw(v.law)}` });
+		else if (v.law.admitted !== true) out.push({ tone: 'warn', text: `Control law ${typeof v.law.name === 'string' && v.law.name ? v.law.name : String(v.law.id ?? '')} is not admitted.` });
+	}
+	for (const k of Object.keys(v)) if (!known.has(k)) out.push({ tone: 'warn', text: `A validation member the screen does not know (${k}): ${raw(v[k])}` });
+	return out;
+}
+
 /**
- * A request run's `checks` (null, or `{warnings, validation, checks, protected_changes}` as the
- * setup answered them) as lines for the person approving it.
+ * A request run's `checks` as lines for the person approving it. The service builds it from the
+ * run's last setup answer (`warnings`, `validation`, `checks`, as `seat_protected::checks_of`
+ * picks them) or, for a setup the request carries, `protected_changes`. Anything the screen
+ * cannot read is shown as a warning with its raw value; nothing is dropped.
  */
 export function checkLines(checks: unknown): CheckLine[] {
-	if (typeof checks !== 'object' || checks === null) return [];
-	const c = checks as Record<string, unknown>;
+	if (checks === null || checks === undefined) return [];
+	if (!isObj(checks)) return [{ tone: 'warn', text: `Checks the screen cannot read: ${raw(checks)}` }];
 	const out: CheckLine[] = [];
-	const said = (v: unknown): string | null => (typeof v === 'string' ? v : typeof v === 'object' && v !== null ? (str((v as Record<string, unknown>).message) ?? null) : null);
-	if (Array.isArray(c.protected_changes) && c.protected_changes.length) {
-		out.push({ tone: 'warn', text: `Changes protected settings: ${c.protected_changes.join(', ')}.` });
-	}
-	const v = c.validation as Record<string, unknown> | undefined;
-	for (const e of Array.isArray(v?.errors) ? v.errors : []) {
-		const t = said(e);
-		if (t) out.push({ tone: 'warn', text: t });
-	}
-	for (const w of [...(Array.isArray(v?.warnings) ? v.warnings : []), ...(Array.isArray(c.warnings) ? c.warnings : [])]) {
-		const t = said(w);
-		if (t) out.push({ tone: 'warn', text: t });
-	}
-	const pre = Array.isArray(c.checks) ? c.checks : Array.isArray((c.checks as Record<string, unknown> | undefined)?.checks) ? ((c.checks as Record<string, unknown>).checks as unknown[]) : [];
-	for (const k of pre) {
-		const t = said(k);
-		if (!t) continue;
-		out.push({ tone: (k as Record<string, unknown>).severity === 'warning' ? 'warn' : 'info', text: t });
+	for (const [k, v] of Object.entries(checks)) {
+		if (k === 'protected_changes') {
+			const list = listOf(v);
+			if (list && list.every((x) => typeof x === 'string')) {
+				if (list.length) out.push({ tone: 'warn', text: `Changes protected settings: ${list.join(', ')}.` });
+			} else out.push({ tone: 'warn', text: `Protected changes the screen cannot read: ${raw(v)}` });
+		} else if (k === 'warnings') {
+			const list = listOf(v);
+			if (!list) out.push({ tone: 'warn', text: `Warnings the screen cannot read: ${raw(v)}` });
+			else for (const w of list) out.push(itemLine(w));
+		} else if (k === 'validation') {
+			out.push(...validationLines(v));
+		} else if (k === 'checks') {
+			// Pre-run checks (`preRunCheck`): a warning or information, each with its message.
+			const list = listOf(v) ?? (isObj(v) ? listOf(v.checks) : null);
+			if (!list) {
+				out.push({ tone: 'warn', text: `Pre-run checks the screen cannot read: ${raw(v)}` });
+				continue;
+			}
+			for (const c of list) {
+				if (isObj(c) && c.severity === 'info' && typeof c.message === 'string') out.push({ tone: 'info', text: c.message });
+				else out.push(itemLine(c));
+			}
+		} else {
+			out.push({ tone: 'warn', text: `A check the screen does not know (${k}): ${raw(v)}` });
+		}
 	}
 	return out;
 }
@@ -288,6 +372,8 @@ export class AgentSeatFeed {
 	 */
 	clients = $state.raw<AgentClient[]>([]);
 	busy = $state<string | null>(null);
+	/** Take Back in flight: its own, so no other verb in flight ever holds it up. */
+	takingBack = $state(false);
 	refusal = $state.raw<Refusal | null>(null);
 
 	constructor(control: SeatControl, host: SeatHost, now: () => number = Date.now) {
@@ -340,6 +426,9 @@ export class AgentSeatFeed {
 			this.requests = this.requests.filter((x) => !ids.includes(x.id));
 		} else if (topic === 'seat.setup_ready' && typeof d.ready === 'boolean') {
 			this.setupReady = d.ready;
+		} else if (topic === 'seat.approval_used') {
+			this.requests = usedUp(this.requests, d);
+			if (typeof d.id === 'string' && typeof d.module === 'string') this.approvalInForce = { id: d.id, module: d.module };
 		} else if (topic === 'seat.why' || topic === 'seat.answer') {
 			this.requests = this.requests.map((x) => (x.id === d.id ? withQuestion(x, topic, d) : x));
 		}
@@ -362,8 +451,8 @@ export class AgentSeatFeed {
 		this.activity = [...this.activity, { ...a, seq: this.seq++, at: at ?? this.now() }].slice(-ACTIVITY_LIMIT);
 	}
 
-	private async act<R>(verb: string, method: string, params: Record<string, unknown>): Promise<R | null> {
-		this.busy = verb;
+	private async act<R>(verb: string, method: string, params: Record<string, unknown>, exclusive = true): Promise<R | null> {
+		if (exclusive) this.busy = verb;
 		this.refusal = null;
 		try {
 			return await this.control.request<R>(method, params);
@@ -371,7 +460,7 @@ export class AgentSeatFeed {
 			this.refusal = toRefusal(verb, err);
 			return null;
 		} finally {
-			if (this.busy === verb) this.busy = null;
+			if (exclusive && this.busy === verb) this.busy = null;
 		}
 	}
 
@@ -385,7 +474,9 @@ export class AgentSeatFeed {
 
 	/** Take the seat back from the agent; a live run goes on under this screen. */
 	async takeBack(): Promise<boolean> {
-		const res = await this.act<SessionClaimResult>('Take Back', 'seat.take_back', { name: this.host.name });
+		if (this.takingBack) return false;
+		this.takingBack = true;
+		const res = await this.act<SessionClaimResult>('Take Back', 'seat.take_back', { name: this.host.name }, false).finally(() => (this.takingBack = false));
 		if (!res) return false;
 		this.host.adoptClaim(res);
 		return true;
@@ -407,6 +498,15 @@ export class AgentSeatFeed {
 	async markSetupReady(ready: boolean): Promise<boolean> {
 		return (await this.act('Setup Is Ready', 'seat.setup_ready', { ready })) !== null;
 	}
+}
+
+/** After `seat.approval_used`: the run marked used, and a request with no runs left gone. */
+function usedUp(requests: SeatRequest[], d: Record<string, unknown>): SeatRequest[] {
+	return requests.flatMap((r) => {
+		if (r.id !== d.id) return [r];
+		if (d.left === 0) return [];
+		return [{ ...r, runs: r.runs.map((x, i) => (i === d.run ? { ...x, used: true } : x)) }];
+	});
 }
 
 function withQuestion(r: SeatRequest, topic: string, d: Record<string, unknown>): SeatRequest {

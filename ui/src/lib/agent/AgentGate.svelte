@@ -7,7 +7,8 @@
 	import type { AgentSeatState } from '$lib/protocol/types';
 	import { agentControlsShown } from './seat';
 
-	let { seat, children }: { seat: AgentSeatState | null | undefined; children: Snippet } = $props();
+	/** `off`: what a page that is only for the seat shows instead while it is off (no agent control). */
+	let { seat, children, off }: { seat: AgentSeatState | null | undefined; children: Snippet; off?: Snippet } = $props();
 </script>
 
-{#if agentControlsShown(seat)}{@render children()}{/if}
+{#if agentControlsShown(seat)}{@render children()}{:else if off}{@render off()}{/if}

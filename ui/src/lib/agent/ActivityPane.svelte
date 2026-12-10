@@ -21,7 +21,7 @@
 </script>
 
 <AgentGate seat={feed.seat}>
-	<aside class="pane" class:folded={!shown} aria-label="Agent activity" data-agent="activity">
+	<aside class="pane agent-pane" class:folded={!shown} aria-label="Agent activity" data-agent="activity">
 		<div class="head">
 			<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M6 0.8L11.2 6 6 11.2 0.8 6z" fill="currentColor" /></svg>
 			{#if shown}<h2>Agent Activity</h2>{/if}
@@ -63,12 +63,23 @@
 </AgentGate>
 
 <style>
+	/*
+	 * The pane is the run screen's sibling, never its wrapper: their parent becomes two columns
+	 * only while the pane is there, so the screen is not remounted when the seat turns on or off.
+	 */
+	:global(:has(> aside.agent-pane)) {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		grid-template-rows: minmax(0, 1fr);
+	}
+
 	.pane {
 		display: flex;
 		flex-direction: column;
 		gap: var(--sp-2);
 		width: 320px;
 		min-height: 0;
+		height: 100%;
 		padding: var(--sp-3);
 		overflow-y: auto;
 		background: var(--bg-1);

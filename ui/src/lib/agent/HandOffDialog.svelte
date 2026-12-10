@@ -12,6 +12,11 @@
 	interface Props {
 		seat: AgentSeatState | null | undefined;
 		open: boolean;
+		/**
+		 * Modal, with a scrim, only while no run is live. During a run the dialog is not modal and
+		 * has no scrim, so the first click on Abort is never taken by it.
+		 */
+		modal?: boolean;
 		/** The connected agent clients, when the service lists them; otherwise the name is typed. */
 		clients: AgentClient[];
 		busy: boolean;
@@ -19,7 +24,7 @@
 		refusal: string | null;
 		onsend: (p: SeatHandOffParams) => Promise<boolean>;
 	}
-	let { seat, open = $bindable(), clients, busy, refusal, onsend }: Props = $props();
+	let { seat, open = $bindable(), modal = true, clients, busy, refusal, onsend }: Props = $props();
 
 	const SCOPES: SeatScope[] = ['run', 'series', 'until_taken_back'];
 	const STOPS: SeatStopOn[] = ['warning', 'hold'];
@@ -71,9 +76,11 @@
 
 <AgentGate {seat}>
 	{#if open}
-		<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-		<div class="scrim" onclick={close}></div>
-		<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="handoff-title" data-agent="hand-off" tabindex="-1" onkeydown={onKey}>
+		{#if modal}
+			<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+			<div class="scrim" data-agent="hand-off-scrim" onclick={close}></div>
+		{/if}
+		<div class="dialog" class:free={!modal} role="dialog" aria-modal={modal ? 'true' : 'false'} aria-labelledby="handoff-title" data-agent="hand-off" tabindex="-1" onkeydown={onKey}>
 			<h2 id="handoff-title">Hand the Seat to an Agent</h2>
 			<p class="lead">The agent drives within the level and scope you choose. You can take the seat back at any time, in one click.</p>
 
@@ -151,6 +158,12 @@
 		border: 1.5px dashed var(--line-3);
 		border-radius: var(--radius-lg);
 		box-shadow: var(--shadow-pop);
+	}
+
+	/* Not modal (a run is live): below the run screen's header, so Abort there stays in view. */
+	.dialog.free {
+		top: 96px;
+		max-height: calc(100vh - 120px);
 	}
 
 	h2 {
