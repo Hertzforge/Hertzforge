@@ -821,6 +821,7 @@ class Connection:
             keys = {'fit.find': ('low', 'high'), 'fit.move': ('frequency',),
                     'fit.damping': ('damping',), 'fit.confirm': ('description',),
                     'fit.delete': ('modes',), 'fit.edit': ('mode', 'damping', 'description'),
+                    'fit.scale': ('modes', 'reference'),
                     'fit.residual': ('show',), 'fit.indicator': ('indicator',),
                     'fit.complex': ('complex',)}
             _only(params, keys.get(method, ()), method)

@@ -1388,6 +1388,7 @@ project, and opening or starting another project ends it.
 | `fit.refine` | `{}` | `{"fit","project"?}` |
 | `fit.delete` | `{"modes"}` | `{"fit","project"?}` |
 | `fit.edit` | `{"mode","damping"?,"description"?}` | `{"fit","project"?}` |
+| `fit.scale` | `{"modes","reference"}` | `{"fit","project"?}` |
 | `fit.residual` | `{"show"}` | `{"fit"}` |
 | `fit.indicator` | `{"indicator"}` | `{"fit"}` |
 | `fit.complex` | `{"complex"}` | `{"fit"}` |
@@ -1408,7 +1409,7 @@ range, and searches the damping there; `fit.damping` holds the damping at a frac
 `fit.fit` fits the pending mode without adding it (the preview), so its synthesis can be judged,
 and `fit.confirm` adds it. `fit.refine` fits every confirmed mode's residues again, together.
 `fit.delete` takes back the confirmed modes at `modes` (indices into `modes`, from 0) and drops
-the preview. `fit.edit` types a confirmed mode's `damping` or `description` into its row; a damping changes the synthesis and the residual. `fit.residual` draws the residual's own CMIF in the view, or stops. `fit.indicator` draws the
+the preview. `fit.edit` types a confirmed mode's `damping` or `description` into its row; a damping changes the synthesis and the residual. `fit.scale` takes the published scale of the confirmed modes at `modes` from the reference `reference`, one of the state's `scale_references`, or from every record again with `""`: each mode's shape is still the one every record gives, and its size is the one that reference's FRFs give. A reference that gives a mode no scale (its drive point at the mode's node, or a real mode's drive-point residue of the wrong sign) is refused, and so is every mode of that request. `fit.residual` draws the residual's own CMIF in the view, or stops. `fit.indicator` draws the
 view on the CMIF (`"cmif"`, the default) or the QMIF (`"qmif"`), the singular values of the
 quadrature part of the FRF matrix: the imaginary part of receptance and accelerance, the real part
 of mobility. The measured, synthesized and residual curves, the pending mode's curve, `fit.find`'s
@@ -1425,15 +1426,19 @@ and `fit.find` reads the residual CMIF with each response at its median weight (
 `fit.publish` adds the confirmed modes to the project as a shape set named `name` (default
 "<frf> Modes"), or replaces the set the fit was started from; later publishes replace the set
 published. The fit is kept in the project as it goes: after each `fit.confirm`, `fit.refine`,
-`fit.delete` and `fit.edit` it is published so, and the answer carries the `project` summary; a set
+`fit.delete`, `fit.edit` and `fit.scale` it is published so, and the answer carries the `project` summary; a set
 the fit added is removed again when its last mode is taken back. Nothing waits on `fit.publish`,
 and `fit.end` loses nothing. The journal holds the `Project.fit_modes(at=...)` line that replays it. A step the core refuses is refused in its words; a fit whose FRF has left the project
 ends.
 
 `fit` is `{"frf","shapes","pending":{"frequency","damping","held"},"preview","modes":[...],"view"}`.
 `shapes` is the set the fit edits or last published, or null. `preview` is null or the previewed
-mode's `{"frequency","damping","mpc"}`; each of `modes` is `{"frequency","damping","description","mpc"}` in
-frequency order, damping a fraction of critical. `mpc` is the modal phase collinearity of the complex
+mode's `{"frequency","damping","mpc"}`; each of `modes` is `{"frequency","damping","description","mpc","scale","scale_note"}` in
+frequency order, damping a fraction of critical. `scale` is the reference the mode's published
+scale is taken from, or `""` where every record sets it; `scale_note` says why a mode given a
+reference was scaled by every record after all (that reference no longer gives it a scale, after
+`fit.refine`), or is `""`. `scale_references` lists the references a scale can come from, those
+also measured as responses, and is empty when fewer than two are. `mpc` is the modal phase collinearity of the complex
 shape the mode was fitted from, the residual's at its line (`phase_collinearity`): 1 for a real
 normal mode, lower as its DOFs' phases spread, where a real-mode fit leaves part of the mode in the
 residual. It is null for a mode adopted from a set. `view` is a `spectrum` view, frames carrying its

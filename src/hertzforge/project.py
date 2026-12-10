@@ -7771,7 +7771,8 @@ class Project(dict):
                   = None, limit: int = 30, name: str | None = None,
                   at: Sequence[tuple[float, float]] | None = None,
                   refine: int = 0, records: Sequence[int] | None = None,
-                  coherence: Any = None, complex_modes: bool = False) -> str:
+                  coherence: Any = None, complex_modes: bool = False,
+                  scale_from: Sequence[str] | None = None) -> str:
         """Fit a modal model to an FRF set, as the fitting screen does.
 
         This runs the screen's loop: confirm the suggested mode, then
@@ -7836,6 +7837,11 @@ class Project(dict):
             A, in place of real normal modes
             (`ModalFitSession.set_complex`). The screen's Real/Complex
             toggle.
+        scale_from : sequence of str, optional
+            Per mode, in frequency order, the reference to take the mode's
+            scale from, or '' to let every record set it
+            (`ModalFitSession.set_scale_from`). The screen's Scale column.
+            Every record sets every mode's scale when omitted.
 
         Returns
         -------
@@ -7883,6 +7889,7 @@ class Project(dict):
                     break
         for _ in range(int(refine)):
             session.refine_residues()
+        _scale_modes(session, scale_from)
         # an FRF estimated with an exponential window: each mode notes the
         # damping it added, and the mode less it (`core.modal_test`)
         shapes = note_window_damping(session.shape_set(), self[source])
@@ -7915,7 +7922,8 @@ class Project(dict):
         args = '' if replay is None else f'at={replay["at"]!r}' + ''.join(
             f', {key}={value!r}' for key, value in (
                 ('refine', replay['refine'] or None), ('records', replay['records']),
-                ('coherence', coherence), ('complex_modes', replay['complex_modes'] or None))
+                ('coherence', coherence), ('complex_modes', replay['complex_modes'] or None),
+                ('scale_from', replay['scale_from']))
             if value is not None)
         if replay is None:
             self.provenance.pop(name, None)
@@ -12484,6 +12492,17 @@ for _verb in _JOURNALED_VERBS:
     setattr(Project, _verb, _journaled(getattr(Project, _verb)))
 
 
+def _scale_modes(session, scale_from):
+    """Each mode's scale from the reference `scale_from` gives it, '' for every record."""
+    if scale_from is None:
+        return
+    if len(scale_from) != len(session.modes):
+        raise ValueError(f'scale_from names {len(scale_from)} references for '
+                         f'{len(session.modes)} modes')
+    for k, reference in enumerate(scale_from):
+        session.set_scale_from(k, reference)
+
+
 def _confirm_picks(session, picks):
     """Confirm these (frequency, damping[, description]) in the order given."""
     for frequency, damping, *described in picks:
@@ -12502,6 +12521,7 @@ def _fitted_again(project, source, params):
     _confirm_picks(session, params['at'])
     for _ in range(int(params.get('refine') or 0)):
         session.refine_residues()
+    _scale_modes(session, params.get('scale_from'))
     return session.shape_set()
 
 

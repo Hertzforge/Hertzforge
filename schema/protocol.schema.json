@@ -939,8 +939,10 @@
         "modes": {"type": "array", "items": {
           "type": "object", "required": ["frequency", "damping", "description"],
           "properties": {"frequency": {"type": "number"}, "damping": {"type": "number"}, "description": {"type": "string"},
-                         "mpc": {"type": ["number", "null"], "minimum": 0, "maximum": 1}}
+                         "mpc": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+                         "scale": {"type": "string"}, "scale_note": {"type": "string"}}
         }},
+        "scale_references": {"type": "array", "items": {"type": "string"}},
         "view": {"$ref": "#/$defs/spectrumView"},
         "mac": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/matrixView"}]},
         "coherence": {"type": ["string", "null"]},
