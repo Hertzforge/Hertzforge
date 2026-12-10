@@ -1,10 +1,10 @@
 """A mode's published scale taken from one reference (`ModalFitSession.set_scale_from`).
 
 The plant is the close-modes one: seven modes, three references that are also responses.
-One force gauge reading 25 % high makes the FRFs non-reciprocal. Every record then splits
-the difference, a mode scaled from a good reference has its true modal mass, and one scaled
-from the bad reference is off by the root of the gauge's error, as the drive-point formula
-says it must be.
+One force gauge reading 20 % low makes the FRFs against it 25 % large, so the set is not
+reciprocal. Every record then splits the difference, a mode scaled from a good reference has
+its true size, and one scaled from the bad reference is large by the root of the FRFs' error,
+as the drive-point formula says it must be.
 """
 
 from __future__ import annotations
@@ -20,13 +20,13 @@ from hertzforge.core.modal_fit import ModalFitSession
 from hertzforge.core.shapes import ShapeSet
 from hertzforge.io.native import load_shapes, save_shapes
 
-#: the gauge at 202Z+ reads 25 % high, so every FRF against it is 25 % large
+#: the gauge at 202Z+ reads 20 % low, so every FRF against it is 25 % large
 GAIN = 1.25
 #: the modes the plant has inside BOUNDS
 INSIDE = (418.1, 1125.4, 1190.7, 1216.0, 1950.5)
 
 
-def _gauge_high():
+def _gauge_low():
     truth, frf = _plant()
     gain = np.array([GAIN if ref == '202Z+' else 1.0 for ref in frf.reference_dof])
     return truth, Frf(frf.abscissa, np.asarray(frf.ordinate) * gain[:, None],
@@ -43,7 +43,7 @@ def _size(fit, truth, frequency):
 
 
 def _fits(complex_modes):
-    truth, frf = _gauge_high()
+    truth, frf = _gauge_low()
     project = hertzforge.Project('gauge')
     project.add('FRF', frf)
     every = project[project.fit_modes('FRF', bounds=BOUNDS, limit=10, refine=3,
@@ -59,9 +59,9 @@ def _fits(complex_modes):
 
 
 @pytest.mark.parametrize('complex_modes', [False, True])
-def test_a_mode_scaled_from_a_trusted_gauge_has_its_true_modal_mass(complex_modes):
-    """Every record leaves some modes 5 % large or more; from 201Z+ each mode comes within
-    1 % of the plant, and from the gauge reading high each is 1/sqrt(1.25) of it, 0.894."""
+def test_a_mode_scaled_from_a_trusted_gauge_has_its_true_size(complex_modes):
+    """Every record leaves some modes more than 5 % large; from 201Z+ each mode comes within
+    1.5 % of the plant, and from the gauge reading low each is sqrt(1.25) of it, 12 % large."""
     truth, every, good, bad = _fits(complex_modes)
     assert max(abs(_size(every, truth, f) - 1.0) for f in INSIDE) > 0.05, \
         'every record splits the difference visibly, or this checks nothing'
@@ -83,7 +83,7 @@ def test_the_shape_is_every_records_and_only_its_size_moves():
 
 
 def _session(gain=GAIN, records=None):
-    _truth, frf = _gauge_high() if gain == GAIN else _plant()
+    _truth, frf = _gauge_low() if gain == GAIN else _plant()
     session = ModalFitSession(frf, records)
     for _ in range(5):
         session.suggest(BOUNDS)
@@ -165,7 +165,7 @@ def test_the_choice_is_saved_with_the_set_and_edit_fit_takes_it_back(tmp_path):
     assert read.scale_reference == published.scale_reference
     assert read.scale_reference[2] == '202Z+' and read.scale_reference.count('') == 4
 
-    _truth, frf = _gauge_high()
+    _truth, frf = _gauge_low()
     again = ModalFitSession(frf)
     again.adopt(read)
     assert [mode.get('scale_from', '') for mode in again.modes] == read.scale_reference
@@ -207,7 +207,7 @@ def test_the_choice_follows_its_mode_through_sorting_deleting_and_merging():
 def test_the_journal_replays_the_choice():
     """The line a hand fit journals carries each mode's reference, and running it gives the
     same set."""
-    _truth, frf = _gauge_high()
+    _truth, frf = _gauge_low()
     project = hertzforge.Project('replay')
     project.add('FRF', frf)
     session = ModalFitSession(project['FRF'])

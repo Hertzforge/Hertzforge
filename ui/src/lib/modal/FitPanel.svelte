@@ -25,7 +25,7 @@
 	];
 	/** What the Scale column sets. */
 	const SCALE_TITLE =
-		"Where the mode's published scale, its modal mass, comes from. All: every record, the steadier answer when the FRFs are reciprocal. A reference: its drive point alone, for when another reference's gauge or shaker is not to be trusted (Reciprocal Pairs shows where the FRFs disagree). The shape is the one every record gives either way. Modes scaled from different references carry their gauges' calibrations";
+		"Where the published shape's size comes from; its modal mass stays as it is. All: every record, the steadier answer when the FRFs are reciprocal. A reference: its drive point alone, for when another reference's gauge or shaker is not to be trusted (Reciprocal Pairs shows where the FRFs disagree). The shape is the one every record gives either way. Modes scaled from different references carry their gauges' calibrations";
 	/** What the MPC column reads, and where it cannot be trusted. */
 	const MPC_TITLE =
 		"Modal phase collinearity of the complex shape the residual gave at the mode's line when it was fitted: 1 when every point moves in phase or in antiphase, lower as the phases spread. The fit holds real normal modes, so where it is low part of the mode stays in the residual. An unfitted close neighbor, or noise on a weak mode, lowers it too";

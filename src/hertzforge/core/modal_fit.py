@@ -2519,13 +2519,13 @@ class ModalFitSession:
         again when `reference` is None or ''.
 
         Every record sets a mode's scale by default, which is the steadier answer when the
-        FRFs are reciprocal. Where they are not (one force gauge reading high, a shaker
+        FRFs are reciprocal. Where they are not (a force gauge out of calibration, a shaker
         loading the structure near some modes), least squares splits the difference, and
-        every modal mass carries part of the error. Scaled from the reference trusted, the
+        every mode's size carries part of the error. Scaled from the reference trusted, the
         mode's shape is still the one every record gives, and only its size comes from that
-        reference's drive point (`_source_scale`, `_scaled_from`). A mode's modal mass then carries that
-        reference's calibration, and modes scaled from different references differ by
-        their gauges' errors.
+        reference's drive point (`_source_scale`, `_scaled_from`); the modal mass stored with
+        it does not move. The size then carries that reference's calibration, and modes scaled
+        from different references differ by their gauges' errors.
 
         `reference` is a DOF of `scale_references`, either sign. ValueError names the cause
         for any other, and for a reference that gives this mode no scale: its drive point at
@@ -2585,7 +2585,7 @@ class ModalFitSession:
 
         The size comes from the fit's own shape, scaled at the reference's drive point
         (`_source_scale`): the fit keeps each reference's participation apart, so a gauge
-        reading high changes that reference's participation and not the shape, while the
+        error changes that reference's participation and not the shape, while the
         reciprocal shape takes part of the error into its values at the drive points. The
         published shape is then the reciprocal one at the size that matches the fit's so
         scaled, by least squares over the responses. A mode whose reference no longer gives
