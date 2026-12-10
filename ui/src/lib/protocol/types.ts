@@ -204,7 +204,8 @@ export type Status = 'pass' | 'warn' | 'fail' | 'info';
 
 export interface ReadingRow {
 	label: string;
-	value: number | string;
+	/** null when the reading has no value yet. */
+	value: number | string | null;
 	unit?: string | null;
 	status: Status;
 }

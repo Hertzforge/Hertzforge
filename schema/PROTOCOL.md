@@ -158,13 +158,16 @@ grow, so a reader shows `text` and does not rely on the set of kinds.
 The control part also lists `events`: every topic the service emits, each with `data`, a `$ref`
 (or `oneOf` such references) to its data's definition, or `no_definition` with the reason when
 its data has none. A test reads the service's code for every topic it emits and
-fails when one is not listed, or when a listed topic is never emitted.
+fails when one is not listed, or when a listed topic is never emitted. Every topic's data is
+defined today; a topic without a definition must be marked so explicitly, and that list may only
+shrink (`schema/no_event_definition_baseline.txt`, empty). A binary event's definition describes
+its message as sent, each array a `{"$array": ...}` reference.
 
 The description is checked against real traffic: the control service's wire tests run on the
 simulator, and every successful response a test reads is checked, with its request, against the
 definitions the file names for the method (the dry-run result's for a call with
-`"dry_run": true`); every event's topic must be listed, and a text event's data must match its
-topic's definitions. A response that does not match fails
+`"dry_run": true`); every event's topic must be listed, and its data, text or binary, must match its topic's
+definitions. A response that does not match fails
 the test that read it. Every golden request is also checked against its params definition and
 replayed on the simulator.
 

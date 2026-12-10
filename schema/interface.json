@@ -5076,8 +5076,8 @@
       },
       {
         "topic": "seat.setting",
-        "no_definition": {
-          "data": "protocol.schema.json has no definition for its data; PROTOCOL.md describes it"
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/seatSettingEvent"
         }
       },
       {
@@ -5118,8 +5118,8 @@
       },
       {
         "topic": "mimo_random.validate",
-        "no_definition": {
-          "data": "protocol.schema.json has no definition for its data; PROTOCOL.md describes it"
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/mimoRandomValidateEvent"
         }
       },
       {
@@ -5256,20 +5256,20 @@
       },
       {
         "topic": "mimo_sine.live",
-        "no_definition": {
-          "data": "protocol.schema.json has no definition for its data; PROTOCOL.md describes it"
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/mimoSineLive"
         }
       },
       {
         "topic": "mimo_sine.data",
-        "no_definition": {
-          "data": "protocol.schema.json has no definition for its data; PROTOCOL.md describes it"
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/mimoSineData"
         }
       },
       {
         "topic": "mimo_sine.sweep",
-        "no_definition": {
-          "data": "protocol.schema.json has no definition for its data; PROTOCOL.md describes it"
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/mimoSineSweepEvent"
         }
       },
       {
