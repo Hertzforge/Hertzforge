@@ -124,8 +124,10 @@ pub fn check_with(
     };
     let mut checked = Vec::new();
     // A result that reports errors in the params (a configure or setup answering
-    // with its report) refused them: params off the description may come back so.
-    let refused = result["errors"].as_array().is_some_and(|e| !e.is_empty());
+    // with its report, or its validation) refused them: params off the description
+    // may come back so.
+    let refused = result["errors"].as_array().is_some_and(|e| !e.is_empty())
+        || result["validation"]["ok"] == Value::Bool(false);
     if with_params && !refused && check_params(method, params)? {
         checked.push("params");
     }
@@ -138,6 +140,7 @@ pub fn check_with(
     };
     if !defs.is_empty() {
         matches(&d.schema, &defs, result).map_err(|e| {
+            keep_mismatch(method, result);
             let mut shown = result.to_string();
             shown.truncate(4000);
             format!("{method} {member} does not match {defs:?}: {e}\n{shown}")
@@ -161,6 +164,19 @@ pub fn assert_described_with(method: &str, params: &Value, response: &Value, wit
     }
 }
 
+/// With `SDS_TRAFFIC_LOG` set, a mismatching instance is written there whole, for
+/// reading (the panic message shows only its start).
+fn keep_mismatch(what: &str, instance: &Value) {
+    let Some(dir) = std::env::var_os("SDS_TRAFFIC_LOG") else {
+        return;
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let n = N.fetch_add(1, Ordering::Relaxed);
+    let path = PathBuf::from(dir).join(format!("mismatch-{what}-{}-{n}.json", std::process::id()));
+    let _ = std::fs::write(path, instance.to_string());
+}
+
 fn log(method: &str, checked: &[&str]) {
     let Some(dir) = std::env::var_os("SDS_TRAFFIC_LOG") else {
         return;
@@ -174,9 +190,10 @@ fn log(method: &str, checked: &[&str]) {
         .append(true)
         .open(path)
         .unwrap();
-    for member in checked {
-        writeln!(f, "{method}\t{member}").unwrap();
-    }
+    // One write for all the lines: tests in one process append at once, and an
+    // append of one buffer is not interleaved with another's.
+    let lines: String = checked.iter().map(|m| format!("{method}\t{m}\n")).collect();
+    f.write_all(lines.as_bytes()).unwrap();
 }
 
 /// An event against the description: its topic is listed, and the data of a text
@@ -193,6 +210,7 @@ pub fn check_event(topic: &str, data: &Value, binary: bool) -> Result<bool, Stri
         return Ok(false);
     }
     matches(&d.schema, &defs, data).map_err(|e| {
+        keep_mismatch(topic, data);
         let mut shown = data.to_string();
         shown.truncate(4000);
         format!("{topic} data does not match {defs:?}: {e}\n{shown}")
