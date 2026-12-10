@@ -294,6 +294,7 @@ export const ROW_GLYPHS: Record<string, string> = {
 	'project.shocks': 'shocks',
 	'project.signal_to_noise': 'ratio',
 	'project.signature': 'curves',
+	'project.half_power': 'curves',
 	'project.sine_distortion': 'sine',
 	'project.sine_extraction': 'sine_levels',
 	'project.sine_frequency': 'sweep_rate',
