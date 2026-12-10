@@ -860,7 +860,7 @@ export interface ActionRow {
 	omit?: string[];
 	/** Runs at once with what it is filled with (a shape added, then edited). */
 	instant?: true;
-	/** Picks these records in the tree, by object, and runs nothing (Drive Points). */
+	/** Picks these records in the tree, by object, and runs nothing (Drive Points), or with `shows` goes on to draw its reading of them (Reciprocal Pairs). */
 	picks?: Record<string, number[]>;
 	/** Its form applies each change as it is made: a field when it is left, a gimbal when it is let go. */
 	live?: true;

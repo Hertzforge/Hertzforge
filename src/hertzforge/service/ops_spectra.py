@@ -692,6 +692,66 @@ def drive_points(project: Any, params: dict[str, Any]) -> list[dict]:
                        lines, link='frequency')]
 
 
+def reciprocal_pairs(project: Any, params: dict[str, Any]) -> list[dict]:
+    """`project.reciprocal_pairs`: the records of an FRF set measured both
+    ways round, H_jk and H_kj (`core.data.reciprocal_pairs`), drawn together
+    with the reverse following the first: one pair in the comparison's two
+    colors, several each in a color with its reverse dashed. Where the test is
+    not reciprocal shows as the two curves parting. The reverse is drawn in the
+    first record's directions: a pair written with one direction flipped is
+    turned to match, and the first record's label, the one the legend names,
+    says so. Records "1-8"; blank for every record."""
+    import hertzforge as hz
+    from hertzforge.core.data import reciprocal_pairs as pairs_of
+    from hertzforge.drawing.viz.waterfall import waterfall_arrays
+
+    from .waterfalls import axes
+
+    name = params['frf']
+    frf = project[name]
+    picked = picked_records(project, name, params.get('records', ''))
+    with core_refusals():
+        pairs = pairs_of(frf, picked)
+    if not pairs:
+        among = ' among the records picked' if picked is not None else ''
+        raise refused(f'{name} has no reciprocal pairs{among}: no record has its response and '
+                      'reference swapped in another record of the same quantity')
+    # a copy of the pairs' records alone (in the object's order), each reverse turned into
+    # its first record's directions before any component is read
+    turned = frf.kept([record for a, b, _sign in pairs for record in (a, b)])
+    at = {record: k for k, record in enumerate(sorted({r for a, b, _s in pairs for r in (a, b)}))}
+    rows = np.array(turned.ordinate)
+    for _a, b, sign in pairs:
+        rows[at[b]] *= sign
+    turned.ordinate = rows
+    arrays = waterfall_arrays(turned, unit_system=hz.SI, exponents=False,
+                              component=params['component'])
+    curves = dict(zip(arrays['drawn'], arrays['curves'], strict=True))
+    lines: list[dict] = []
+    for a, b, sign in pairs:
+        if at[a] not in curves or at[b] not in curves:
+            continue
+        # where several pairs are drawn the legend names the first of each alone (its
+        # reverse is dashed in its color), so a reverse turned to match says so there
+        for record, follows in ((a, None), (b, len(lines))):
+            x, y = curves[at[record]]
+            kept = np.isfinite(x) & np.isfinite(y)
+            label = frf.record_label(record)
+            if follows is None and sign < 0:
+                label += ', reverse sign turned'
+            lines.append(v.series(label, 'measured', x[kept], y[kept], follows=follows))
+    count = len(lines) // 2
+    # one pair is two lines alone, which the shell draws in the comparison's two colors;
+    # several, each a color with its reverse dashed in it, which the title says
+    title = f'Reciprocal pairs of {name}: {count} pair{"s" * (count != 1)}'
+    if count > 1:
+        title += ', each reverse dashed in its color'
+    if count < len(pairs):
+        title += f' ({len(pairs) - count} of another quantity left out)'
+    return [v.spectrum(title, *axes(turned, arrays['drawn'][0], params['component'], arrays),
+                       lines, link='frequency')]
+
+
 RESYNTHESIZED = Param('shapes', 'Resynthesized from', 'enum', options_from='objects:shape_set',
                       default='')
 RESYNTHESIZED_MODES = Param('modes', 'Modes, blank for all', 'string', default='')
@@ -769,4 +829,10 @@ OPERATIONS = (
                 'axis, either sign, or the autospectra of a cross-spectral matrix. In the '
                 'project tree it picks them.',
         params=(DIAGONAL, COMPONENT, RECORDS), outputs=('spectrum',), run=drive_points),
+    Operation(
+        id='project.reciprocal_pairs', title='Reciprocal Pairs', workspace='modal',
+        summary='The FRFs measured both ways round, H_jk beside H_kj on one plot, so '
+                'where the test is not reciprocal the two part. In the project tree it '
+                'picks them.',
+        params=(FRF, COMPONENT, RECORDS), outputs=('spectrum',), run=reciprocal_pairs),
 )
