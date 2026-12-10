@@ -8530,7 +8530,8 @@
           "frf",
           "component",
           "records"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.paired_stage",
