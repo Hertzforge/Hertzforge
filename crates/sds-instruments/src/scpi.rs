@@ -239,7 +239,11 @@ impl ScpiSettings {
                 }
             }
             commands.push(ScpiCommand {
-                spec: CommandSpec { name, args },
+                spec: CommandSpec {
+                    name,
+                    args,
+                    bounds: Vec::new(),
+                },
                 text: line,
                 reply,
             });

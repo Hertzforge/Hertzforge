@@ -5,7 +5,7 @@
 
 use sds_instruments::list;
 use sds_instruments::{
-    Bank, CommandSpec, Condition, Error, Hooks, Instrument, LimitTrip, ReadingSpec,
+    ArgType, Bank, CommandSpec, Condition, Error, Hold, Hooks, Instrument, LimitTrip, ReadingSpec,
 };
 use serde_json::{json, Map, Value};
 use std::sync::{Arc, Mutex};
@@ -155,11 +155,22 @@ fn a_limit_that_cannot_be_read_is_reported_once_and_stops_by_default() {
     let t = &got[0];
     assert!(t.stop && t.value.is_none(), "{t:?}");
     let why = t.unreadable.as_deref().unwrap();
-    assert!(why.contains("3 samples in a row failed"), "{why}");
+    assert!(why.starts_with("3 of the last 5 samples failed"), "{why}");
+    assert!(
+        matches!(&b.holds_runs()[..], [sds_instruments::Hold::Tripped(t)] if t.unreadable.is_some()),
+        "an unreadable limit holds runs: {:?}",
+        b.holds_runs()
+    );
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(trips.lock().unwrap().len(), 1, "reported once");
     b.action("chamber", "recover", &json!({})).unwrap();
-    std::thread::sleep(Duration::from_millis(300));
+    // Armed again once a whole window of samples reads it (5; this Mac's timers
+    // have been measured at about 6 a second).
+    let until = Instant::now() + Duration::from_secs(5);
+    while !b.holds_runs().is_empty() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(b.holds_runs().is_empty(), "{:?}", b.holds_runs());
     b.action("chamber", "fail", &json!({})).unwrap();
     let got = until_trips(&trips, 2);
     assert_eq!(got.len(), 2, "armed again after a good reading: {got:?}");
@@ -229,4 +240,218 @@ fn a_silent_instrument_with_a_limit_is_called_unreadable() {
     assert!(got[0].stop, "{got:?}");
     let why = got[0].unreadable.as_deref().unwrap();
     assert!(why.starts_with("no sample for"), "{why}");
+}
+
+/// A limited reading that stays beyond its limit holds runs for as long as it is
+/// beyond, not only at the edge.
+#[test]
+fn a_tripped_limit_holds_runs_while_it_stands() {
+    let b = bank(
+        json!({"start_c": 40, "limits": [{"reading": "temperature_c", "above": 30}]}),
+        Hooks::default(),
+    );
+    let until = Instant::now() + Duration::from_secs(2);
+    let mut seen_beyond = false;
+    while Instant::now() < until {
+        if let [Hold::Tripped(t)] = &b.holds_runs()[..] {
+            assert_eq!(t.value, Some(40.0), "{t:?}");
+            seen_beyond = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(seen_beyond, "{:?}", b.holds_runs());
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(b.holds_runs().len(), 1, "still beyond, still held");
+    b.action("chamber", "set_temperature", &json!({"c": 20}))
+        .unwrap();
+    let until = Instant::now() + Duration::from_secs(5);
+    while !b.holds_runs().is_empty() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(b.holds_runs().is_empty(), "{:?}", b.holds_runs());
+}
+
+/// An instrument that answers by a script: each read a fault or a value, in turn.
+struct Scripted {
+    faults: Vec<bool>,
+    k: usize,
+    actions: Arc<Mutex<Vec<String>>>,
+    read_ms: u64,
+}
+
+impl Instrument for Scripted {
+    fn driver(&self) -> &'static str {
+        "scripted"
+    }
+    fn commands(&self) -> Vec<CommandSpec> {
+        vec![CommandSpec::new("set", &[("c", ArgType::Number)])]
+    }
+    fn readings(&self) -> Vec<ReadingSpec> {
+        vec![ReadingSpec::new("temperature_c", "degC")]
+    }
+    fn action(&mut self, command: &str, _: &Map<String, Value>) -> Result<Value, Error> {
+        self.actions.lock().unwrap().push(command.to_owned());
+        Ok(Value::Null)
+    }
+    fn read(&mut self) -> Result<Vec<(String, f64)>, Error> {
+        std::thread::sleep(Duration::from_millis(self.read_ms));
+        let f = self.faults[self.k % self.faults.len()];
+        self.k += 1;
+        if f {
+            Err(Error::Failed("no answer".into()))
+        } else {
+            Ok(vec![("temperature_c".into(), 20.0)])
+        }
+    }
+}
+
+fn scripted_bank(s: Scripted, timeout_s: f64, hooks: Hooks) -> Bank {
+    let entries = list::parse(&json!({"format": list::FORMAT, "instruments": [
+        {"name": "chamber", "driver": "simulated_chamber", "period_s": 0.05,
+         "timeout_s": timeout_s, "limits": [{"reading": "temperature_c", "above": 30}]}]}))
+    .unwrap();
+    let e = entries.into_iter().next().unwrap();
+    Bank::start(vec![(e, Ok(Box::new(s) as Box<dyn Instrument>))], hooks)
+}
+
+/// A limited instrument that has not given its first sample holds runs: its limits
+/// are not live yet.
+#[test]
+fn a_limited_instrument_not_yet_read_holds_runs() {
+    let b = scripted_bank(
+        Scripted {
+            faults: vec![false],
+            k: 0,
+            actions: Arc::default(),
+            read_ms: 400,
+        },
+        2.0,
+        Hooks::default(),
+    );
+    assert!(
+        matches!(&b.holds_runs()[..], [Hold::NotYetRead(n)] if n == "chamber"),
+        "{:?}",
+        b.holds_runs()
+    );
+    let until = Instant::now() + Duration::from_secs(5);
+    while !b.holds_runs().is_empty() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(b.holds_runs().is_empty(), "{:?}", b.holds_runs());
+}
+
+/// A reading that fails 2 samples in 3, never 3 in a row, is still unreadable.
+#[test]
+fn faults_are_counted_over_a_window_not_only_in_a_row() {
+    let trips: Arc<Mutex<Vec<LimitTrip>>> = Arc::default();
+    let _b = scripted_bank(
+        Scripted {
+            faults: vec![true, true, false],
+            k: 0,
+            actions: Arc::default(),
+            read_ms: 0,
+        },
+        0.5,
+        trips_into(&trips),
+    );
+    let got = until_trips(&trips, 1);
+    assert_eq!(got.len(), 1, "{got:?}");
+    let why = got[0].unreadable.as_deref().unwrap();
+    assert!(why.contains("of the last"), "{why}");
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(
+        trips.lock().unwrap().len(),
+        1,
+        "once, while it stays unreadable"
+    );
+}
+
+/// An action whose caller has given up never runs: here it waits behind a read
+/// far longer than its timeout, its caller is told it timed out, and the
+/// instrument never sees it.
+#[test]
+fn an_action_is_never_run_after_its_caller_gave_up() {
+    let actions: Arc<Mutex<Vec<String>>> = Arc::default();
+    let b = scripted_bank(
+        Scripted {
+            faults: vec![false],
+            k: 0,
+            actions: actions.clone(),
+            read_ms: 1500,
+        },
+        0.2,
+        Hooks::default(),
+    );
+    std::thread::sleep(Duration::from_millis(100));
+    let r = b.action("chamber", "set", &json!({"c": 1}));
+    assert!(matches!(r, Err(Error::Timeout(_))), "{r:?}");
+    std::thread::sleep(Duration::from_millis(2500));
+    assert!(
+        actions.lock().unwrap().is_empty(),
+        "{:?}",
+        actions.lock().unwrap()
+    );
+}
+
+/// The station's bounds on a number argument: a value outside them is refused
+/// before it reaches the instrument; a bound on what the instrument does not take
+/// leaves it out, said why.
+#[test]
+fn bounds_refuse_a_value_outside_them() {
+    let b = bank(
+        json!({"bounds": {"set_temperature": {"c": {"min": -40, "max": 70}}}}),
+        Hooks::default(),
+    );
+    let e = b
+        .action("chamber", "set_temperature", &json!({"c": 200}))
+        .unwrap_err();
+    assert!(matches!(e, Error::BadCommand(_)), "{e:?}");
+    assert!(e.to_string().contains("-40 to 70"), "{e}");
+    assert!(b
+        .action("chamber", "set_temperature", &json!({"c": -41}))
+        .is_err());
+    b.action("chamber", "set_temperature", &json!({"c": 70}))
+        .unwrap();
+    let listed = b.info("chamber").unwrap().to_json();
+    assert_eq!(
+        listed["commands"][0]["bounds"]["c"],
+        json!({"min": -40.0, "max": 70.0}),
+        "{listed}"
+    );
+    for wrong in [
+        json!({"bounds": {"heat": {"c": {"max": 1}}}}),
+        json!({"bounds": {"set_temperature": {"x": {"max": 1}}}}),
+    ] {
+        let b = bank(wrong, Hooks::default());
+        assert!(!b.has("chamber"));
+        assert_eq!(b.problems().len(), 1, "{:?}", b.problems());
+    }
+    let parse = |e: Value| list::parse(&json!({"format": list::FORMAT, "instruments": e}));
+    assert!(parse(json!([{"name": "c", "driver": "simulated_chamber",
+                          "bounds": {"set_temperature": {"c": {"min": 5, "max": 1}}}}]))
+    .is_err());
+    assert!(parse(json!([{"name": "c", "driver": "simulated_chamber",
+                          "bounds": {"set_temperature": {"c": {"low": 5}}}}]))
+    .is_err());
+}
+
+/// Names a Windows file system reserves, and names that differ only by case, are
+/// refused.
+#[test]
+fn reserved_and_case_twin_names_are_refused() {
+    let parse = |e: Value| list::parse(&json!({"format": list::FORMAT, "instruments": e}));
+    for name in ["CON", "nul", "Com1", "LPT9", "aux"] {
+        let e = parse(json!([{"name": name, "driver": "simulated_chamber"}])).unwrap_err();
+        assert!(e.contains("reserved"), "{name}: {e}");
+    }
+    let e = parse(json!([{"name": "chamber", "driver": "simulated_chamber"},
+                         {"name": "Chamber", "driver": "simulated_chamber"}]))
+    .unwrap_err();
+    assert!(e.contains("only by case"), "{e}");
+    assert!(
+        parse(json!([{"name": "console", "driver": "simulated_chamber"},
+                         {"name": "com10", "driver": "simulated_chamber"}]))
+        .is_ok()
+    );
 }
