@@ -34,9 +34,9 @@ class SeatLease:
     def __init__(self, url: str = CONTROL_URL, *, timeout: float = 2.0,
                  retry_s: float = 2.0) -> None:
         """Describe the question; nothing is opened until it is first asked."""
-        self.url = url
-        self.timeout = timeout
-        self.retry_s = retry_s
+        self.url: str = url
+        self.timeout: float = timeout
+        self.retry_s: float = retry_s
         self._client: Any = None
         self._next_try = 0.0
         self._lock = asyncio.Lock()
