@@ -30,7 +30,8 @@
         "type": {"const": "hello"},
         "protocol": {"const": "sds/1"},
         "service": {"enum": ["analysis", "control"]},
-        "version": {"type": "string"}
+        "version": {"type": "string"},
+        "interface": {"type": "string", "description": "The interface version, major.minor (PROTOCOL.md, \"Interface Version\"); optional"}
       }
     },
     "request": {
@@ -1846,6 +1847,10 @@
         "ready": {"type": "boolean"}, "by": {"type": "string", "minLength": 1},
         "reason": {"type": ["string", "null"]}
       }
+    },
+    "seatSetupReadyUnchanged": {
+      "type": "object", "required": ["ready", "changed"], "additionalProperties": false,
+      "properties": {"ready": {"type": "boolean"}, "changed": {"const": false}}
     },
     "seatApprovalUsed": {
       "type": "object", "required": ["id", "run", "left", "module", "digest", "method", "by"],

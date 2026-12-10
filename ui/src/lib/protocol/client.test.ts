@@ -168,6 +168,22 @@ describe('ServiceClient over the mock transport', () => {
 		c.close();
 	});
 
+	it('opens on a hello with an interface version, and on one without', async () => {
+		for (const hello of [
+			{ type: 'hello', protocol: 'sds/1', service: 'analysis', version: 'x', interface: '1.0' },
+			{ type: 'hello', protocol: 'sds/1', service: 'analysis', version: 'x', interface: '2.7', later: true },
+			{ type: 'hello', protocol: 'sds/1', service: 'analysis', version: 'x' }
+		] as const) {
+			const server = { hello, methods: {} } as unknown as MockServer;
+			const c = new ServiceClient({ service: 'analysis', url: 'ws://t/', socketFactory: mockSocketFactory(server, 1) });
+			c.connect();
+			await c.whenOpen();
+			expect(c.status).toBe('open');
+			expect(c.hello?.interface).toBe('interface' in hello ? hello.interface : undefined);
+			c.close();
+		}
+	});
+
 	it('reconnects with backoff after the connection drops', async () => {
 		const sockets: SocketLike[] = [];
 		const server = createAnalysisServer();
