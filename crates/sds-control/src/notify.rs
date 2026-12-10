@@ -680,7 +680,13 @@ pub async fn deliver(
                         secret
                             .get("header_value")
                             .and_then(Value::as_str)
-                            .ok_or("its header's value is not in the secrets file".to_owned())?,
+                            .ok_or("its header's value is not in the secrets file".to_owned())
+                            .and_then(|v| match v.chars().any(char::is_control) {
+                                true => {
+                                    Err("its header's value holds a control character".to_owned())
+                                }
+                                false => Ok(v),
+                            })?,
                     )),
                     None => None,
                 };
@@ -902,7 +908,7 @@ pub fn mail_text(from: &str, to: &[String], msg: &Message) -> String {
     let subject = if title.is_ascii() {
         title
     } else {
-        format!("=?utf-8?b?{}?=", b64(&title))
+        encoded_words(&title).join("\r\n ")
     };
     let s = crate::random::record::utc_stamp(msg.at_unix);
     let days = (msg.at_unix / 86_400.0).floor() as i64;
@@ -920,8 +926,16 @@ pub fn mail_text(from: &str, to: &[String], msg: &Message) -> String {
         &s[11..13],
         &s[13..15]
     );
-    let text = msg.text.replace("\r\n", "\n").replace('\n', "\r\n");
-    let (encoding, body) = if text.is_ascii() {
+    // Every line break CRLF, a lone CR included.
+    let text = msg
+        .text
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .replace('\n', "\r\n");
+    // 7bit only when every line is ASCII and short enough (RFC 5322 allows 998
+    // characters; 78 is what a reader expects); otherwise base64 in lines of 76.
+    let plain = text.is_ascii() && text.split("\r\n").all(|l| l.len() <= 78);
+    let (encoding, body) = if plain {
         ("7bit", text)
     } else {
         let b = b64(&text);
@@ -948,6 +962,32 @@ pub fn mail_text(from: &str, to: &[String], msg: &Message) -> String {
          Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: {encoding}\r\n\
          \r\n{body}\r\n"
     )
+}
+
+/// `text` as RFC 2047 encoded words of at most 75 characters each, never splitting
+/// a character: each holds at most 45 bytes of UTF-8 (60 of base64).
+fn encoded_words(text: &str) -> Vec<String> {
+    use base64::Engine;
+    let mut words = Vec::new();
+    let mut part = String::new();
+    for c in text.chars() {
+        if part.len() + c.len_utf8() > 45 {
+            words.push(std::mem::take(&mut part));
+        }
+        part.push(c);
+    }
+    if !part.is_empty() {
+        words.push(part);
+    }
+    words
+        .iter()
+        .map(|w| {
+            format!(
+                "=?utf-8?b?{}?=",
+                base64::engine::general_purpose::STANDARD.encode(w.as_bytes())
+            )
+        })
+        .collect()
 }
 
 /// Send `msg` to `channel` up to [`ATTEMPTS`] times; each outcome is said on
@@ -1278,5 +1318,38 @@ mod tests {
         assert!(t.contains("Subject: =?utf-8?b?"), "{t}");
         assert!(t.contains("Content-Transfer-Encoding: base64\r\n"), "{t}");
         assert!(t.is_ascii());
+        // A long subject folds into encoded words of at most 75 characters; a
+        // long line or a lone CR goes as base64 with CRLF line ends.
+        m.title = "Prüfung beendet ".repeat(12);
+        m.text = format!("{}\rsecond", "x".repeat(2000));
+        let t = mail_text("a@b.org", &["c@d.org".into()], &m);
+        let head = t.split("\r\n\r\n").next().unwrap();
+        let subject: Vec<&str> = head
+            .split("\r\n")
+            .skip_while(|l| !l.starts_with("Subject:"))
+            .take_while(|l| l.starts_with("Subject:") || l.starts_with(' '))
+            .collect();
+        assert!(subject.len() > 2, "{head}");
+        let mut decoded = String::new();
+        for l in &subject {
+            let w = l.trim_start_matches("Subject:").trim();
+            assert!(w.len() <= 75, "{w}");
+            let b = w.trim_start_matches("=?utf-8?b?").trim_end_matches("?=");
+            use base64::Engine;
+            let bytes = base64::engine::general_purpose::STANDARD.decode(b).unwrap();
+            decoded.push_str(std::str::from_utf8(&bytes).unwrap());
+        }
+        assert_eq!(decoded, m.title);
+        assert!(t.lines().all(|l| l.len() <= 998), "a line is too long");
+        assert!(!t.replace("\r\n", "").contains('\r'), "a lone CR");
+        let body = t.split("\r\n\r\n").nth(1).unwrap().replace("\r\n", "");
+        use base64::Engine;
+        let text = base64::engine::general_purpose::STANDARD
+            .decode(body)
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(text).unwrap(),
+            format!("{}\r\nsecond", "x".repeat(2000))
+        );
     }
 }

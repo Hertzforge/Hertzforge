@@ -546,9 +546,10 @@ fn add_notify(
             let mut s = json!({"url": url});
             if let Some(h) = header {
                 let v = console.password(&format!("Value of the {h} header (kept secret): "))?;
-                if v.is_empty() || v.contains(['\r', '\n']) {
+                if v.is_empty() || v.chars().any(char::is_control) {
                     return Err(format!(
-                        "The {h} header's value is empty or holds a line break; nothing changed."
+                        "The {h} header's value is empty or holds a control character (a \
+                         line break, a tab); nothing changed."
                     ));
                 }
                 s["header_value"] = Value::from(v);

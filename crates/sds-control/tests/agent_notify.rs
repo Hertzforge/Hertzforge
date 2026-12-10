@@ -229,8 +229,19 @@ async fn walk_away_is_refused_without_a_tested_channel_and_accepted_with_one() {
     let e = p.refused("seat.hand_off", walk_away()).await;
     assert_eq!(e["reason"], "walk_away_no_channel", "{e}");
 
-    // A channel, not yet tested.
+    // A header value with a control character is refused.
     let url = format!("http://{hook}/hook/{TOKEN}");
+    for bad in ["a\tb", "a\u{7f}b", "a\rb"] {
+        let e = admin(
+            &paths,
+            &["add-notify", "tabbed", "webhook", "--header", "X-Hook-Key"],
+            &[PASSWORD, &url, bad],
+        )
+        .unwrap_err();
+        assert!(e.contains("control character"), "{e}");
+    }
+
+    // A channel, not yet tested.
     let out = admin(
         &paths,
         &["add-notify", "lab", "webhook", "--header", "X-Hook-Key"],
