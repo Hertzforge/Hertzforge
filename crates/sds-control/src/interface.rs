@@ -642,7 +642,7 @@ pub const EVENT_TOPICS: &[(&str, &[&str])] = &[
     ("session.changed", &["sessionChanged"]),
     ("station.changed", &["stationList"]),
     ("channels.changed", &["channelTable"]),
-    ("laws.check", &["lawsCheckEvent"]),
+    ("laws.check", &["lawsCheckProgressEvent"]),
     ("seat.refused", &["seatRefused"]),
     ("seat.attention", &["seatAttention"]),
     ("seat.request", &["seatRequestEvent"]),
