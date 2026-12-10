@@ -470,13 +470,38 @@ pub fn inside_roots(path: &std::path::Path, roots: &[std::path::PathBuf]) -> boo
     if !path.is_absolute() || path.components().any(|c| matches!(c, Component::ParentDir)) {
         return false;
     }
-    let Some(real) = resolved(path) else {
+    let Some(real) = resolved(path).map(|p| canonical(&p)) else {
         return false;
     };
     roots
         .iter()
         .filter_map(|r| r.canonicalize().ok())
         .any(|r| real.starts_with(r))
+}
+
+/// `path` (its symlinks already followed) in the form the roots are compared in:
+/// its longest existing part canonicalized, the parts not yet written appended as
+/// they are. So a path and a root that name one folder in different spellings (a
+/// Windows 8.3 short name or `\\?\` prefix, another case where the file system
+/// ignores case) compare equal, part by part.
+fn canonical(path: &std::path::Path) -> std::path::PathBuf {
+    let mut head = path;
+    let mut tail = Vec::new();
+    loop {
+        if let Ok(mut c) = head.canonicalize() {
+            for part in tail.iter().rev() {
+                c.push(part);
+            }
+            return c;
+        }
+        match (head.parent(), head.file_name()) {
+            (Some(parent), Some(name)) => {
+                tail.push(name);
+                head = parent;
+            }
+            _ => return path.to_path_buf(),
+        }
+    }
 }
 
 /// Where an absolute `path` lands: every symlink part followed, existing or not;
@@ -748,6 +773,46 @@ mod tests {
             !inside_roots(std::path::Path::new("sets/x"), &[std::env::temp_dir()]),
             "relative"
         );
+    }
+
+    /// A root and a path that name the same folder in different spellings (on
+    /// Windows the temp folder's 8.3 short name against the `\\?\` long form that
+    /// canonicalizing gives; on macOS the folder's name in another case) are
+    /// compared as the same folder.
+    #[test]
+    fn a_root_named_in_another_spelling_still_holds_its_paths() {
+        let base = std::env::temp_dir().join(format!("sds-seat-spelling-{}", std::process::id()));
+        let root = base.join("Root");
+        std::fs::create_dir_all(root.join("sets")).unwrap();
+        std::fs::write(root.join("sets").join("old.json"), "{}").unwrap();
+        let canonical = root.canonicalize().unwrap();
+        let mut spellings = vec![root.clone(), canonical.clone()];
+        // The same folder in upper case, where the file system ignores case.
+        let upper = base.join("ROOT");
+        if upper.join("sets").join("old.json").exists() {
+            spellings.push(upper);
+        }
+        for r in &spellings {
+            for p in &spellings {
+                let roots = [r.clone()];
+                for inside in [
+                    p.clone(),
+                    p.join("sets"),
+                    p.join("sets").join("old.json"),
+                    p.join("sets").join("new.json"),
+                    p.join("new").join("deeper").join("file.json"),
+                ] {
+                    assert!(
+                        inside_roots(&inside, &roots),
+                        "{} is inside {}",
+                        inside.display(),
+                        r.display()
+                    );
+                }
+                assert!(!inside_roots(&base.join("other.json"), &roots));
+            }
+        }
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[cfg(unix)]
