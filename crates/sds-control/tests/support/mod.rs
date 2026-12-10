@@ -235,13 +235,18 @@ impl Client {
                 .and_then(|c| c.remove("simulator"));
             if let Some(sim) = sim {
                 let name = sim.get(key).cloned().unwrap_or(Value::Null);
+                // The hidden station.select is on the description: an off-description
+                // mark is the caller's call's, kept for it.
+                let off = std::mem::take(&mut self.off_description);
                 let r = self
                     .call_raw(
                         "station.select",
                         json!({"kind": "sim", "simulator": {station_key: name}}),
                     )
                     .await;
+                self.off_description = off;
                 if r.get("error").is_some() {
+                    self.off_description = false;
                     return r;
                 }
             }
