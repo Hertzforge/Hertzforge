@@ -76,8 +76,12 @@ mod agent_methods;
 mod approval_methods;
 #[path = "server_explorer.rs"]
 mod explorer_methods;
+#[path = "server_notes.rs"]
+mod note_methods;
 #[path = "server_seat.rs"]
 mod seat_methods;
+#[path = "server_sequence.rs"]
+mod sequence_methods;
 pub use seat_methods::CallFlags;
 #[path = "server_modal_test.rs"]
 mod modal_test_methods;
@@ -303,7 +307,9 @@ pub(crate) const METHODS: &str = "session.state, session.claim, session.release,
     modal_test.drive_stop, modal_test.sim_hit, modal_test.end, modal_test.abort, \
     modal_test.reset, modal_test.clear, modal_test.state, modal_test.log, laws.list, laws.import, laws.check, sim.profiles, \
     sim.start, sim.stop, sim.state, seat.hand_off, seat.take_back, seat.request, \
-    seat.approve, seat.decline, seat.why, seat.answer, seat.setup_ready and run.outcome";
+    seat.approve, seat.decline, seat.why, seat.answer, seat.setup_ready, run.outcome, \
+    run.note, sequence.load, sequence.validate, sequence.start, sequence.status and \
+    sequence.stop";
 
 /// Refuse to serve anywhere but loopback. `localhost` and any loopback address pass.
 pub fn check_loopback(host: &str) -> Result<(), String> {
@@ -1121,6 +1127,10 @@ pub struct Service {
     /// Each module's configuration as last configured, by configure method: what
     /// an agent's configure is held to (`crate::seat_protected`).
     baselines: std::sync::Mutex<HashMap<&'static str, Value>>,
+    /// The loaded sequence and its series (`sequence.*`).
+    sequence: std::sync::Mutex<sequence_methods::Slot>,
+    /// What a sequence's confirm, wait_for and action steps are carried out by.
+    sequence_providers: std::sync::RwLock<crate::sequence::Providers>,
 }
 
 fn unix_s() -> u64 {
@@ -1343,6 +1353,8 @@ impl Service {
             site_ceiling: std::sync::RwLock::new(site_ceiling),
             baselines: std::sync::Mutex::new(HashMap::new()),
             checks: std::sync::Mutex::new(HashMap::new()),
+            sequence: std::sync::Mutex::new(sequence_methods::Slot::default()),
+            sequence_providers: std::sync::RwLock::new(Default::default()),
         })
     }
 
@@ -1475,6 +1487,7 @@ impl Service {
     }
 
     fn session_changed(&self, inner: &Inner) {
+        self.sync_seat_closing(inner);
         let live = inner.any_live();
         let seq = self.seq.fetch_add(1, Ordering::Relaxed);
         let _ = self.events.send(Arc::new(Out::Session {
@@ -2574,6 +2587,12 @@ impl Service {
             }
             "seat.answer" => self.seat_answer(conn, params).await,
             "run.outcome" => self.run_outcome(conn, params).await,
+            "run.note" => self.run_note(conn, params).await,
+            "sequence.load" => self.sequence_load(conn, params).await,
+            "sequence.validate" => self.sequence_validate(conn, params).await,
+            "sequence.start" => self.sequence_start(conn).await,
+            "sequence.status" => Ok(self.sequence_status()),
+            "sequence.stop" => self.sequence_stop(conn).await,
 
             "station.list" => self.station_list(params).await,
             "station.select" => self.station_select(conn, params).await,

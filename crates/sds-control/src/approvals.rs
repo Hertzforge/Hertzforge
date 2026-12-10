@@ -86,6 +86,10 @@ pub struct Request {
     pub state: State,
     pub approved_by: Option<String>,
     pub questions: Vec<Question>,
+    /// The sequence a series request covers, by its name and digest
+    /// ([`crate::sequence::Sequence::digest`]): its runs are the sequence's run
+    /// steps, and loading any other sequence voids it.
+    pub sequence: Option<(String, String)>,
 }
 
 impl Request {
@@ -95,7 +99,7 @@ impl Request {
     }
 
     pub fn to_json(&self) -> Value {
-        json!({
+        let mut v = json!({
             "id": self.id,
             "kind": self.kind.name(),
             "agent": self.agent,
@@ -108,7 +112,11 @@ impl Request {
             "questions": self.questions.iter().map(|q| json!({
                 "by": q.by, "question": q.question, "answer": q.answer,
             })).collect::<Vec<_>>(),
-        })
+        });
+        if let (Some((name, digest)), Value::Object(m)) = (&self.sequence, &mut v) {
+            m.insert("sequence".into(), json!({"name": name, "digest": digest}));
+        }
+        v
     }
 }
 
@@ -122,6 +130,8 @@ pub struct InForce {
     pub seen_live: bool,
     /// The run is the last of a series: a hand-off for the series ends with it.
     pub ends_series: bool,
+    /// The digest of the sequence its request is bound to, if any.
+    pub sequence: Option<String>,
 }
 
 /// What a start used up.
@@ -148,6 +158,8 @@ pub struct Approvals {
     /// was checked against. Anything that voids the approvals clears it, and the
     /// start is then stopped (schema/PROTOCOL.md, "Approvals").
     pub pending: Option<Pending>,
+    /// How many times Gate 2 has been set ([`Approvals::ready_count`]).
+    ready_count: u64,
 }
 
 /// An agent's start between its check and the drive.
@@ -184,8 +196,55 @@ impl Approvals {
             state: State::Pending,
             approved_by: None,
             questions: Vec::new(),
+            sequence: None,
         });
         self.requests.last().expect("just pushed")
+    }
+
+    /// A series request bound to the sequence `name` with `digest`.
+    pub fn bind_sequence(&mut self, id: &str, name: &str, digest: &str) {
+        if let Some(r) = self.requests.iter_mut().find(|r| r.id == id) {
+            r.sequence = Some((name.to_owned(), digest.to_owned()));
+        }
+    }
+
+    /// A sequence other than `digest` was loaded: every request bound to another
+    /// sequence is void, and the run in force under one; their ids.
+    pub fn void_other_sequences(&mut self, digest: &str) -> Vec<String> {
+        let other = |r: &Request| r.sequence.as_ref().is_some_and(|(_, d)| d != digest);
+        let mut ids: Vec<String> = self
+            .requests
+            .iter()
+            .filter(|r| other(r))
+            .map(|r| r.id.clone())
+            .collect();
+        self.requests.retain(|r| !other(r));
+        if let Some(f) = self
+            .in_force
+            .as_ref()
+            .filter(|f| f.sequence.as_deref().is_some_and(|d| d != digest))
+        {
+            if !ids.contains(&f.id) {
+                ids.push(f.id.clone());
+            }
+            self.in_force = None;
+        }
+        ids
+    }
+
+    /// The approved request bound to the sequence with `digest`, none of its runs
+    /// used yet: what an agent's `sequence.start` needs.
+    pub fn sequence_approved(&self, digest: &str) -> Option<&Request> {
+        self.requests.iter().find(|r| {
+            r.state == State::Approved
+                && r.sequence.as_ref().is_some_and(|(_, d)| d == digest)
+                && r.steps.iter().all(|s| !s.used)
+        })
+    }
+
+    /// Gate 2 has been set this many times: a person step waits for the next.
+    pub fn ready_count(&self) -> u64 {
+        self.ready_count
     }
 
     pub fn get(&self, id: &str) -> Result<&Request, MethodError> {
@@ -285,6 +344,9 @@ impl Approvals {
     /// Gate 2 set by a person. False when it already stood.
     pub fn set_ready(&mut self, by: &str) -> bool {
         let was = self.setup_ready.replace(by.to_owned());
+        if was.is_none() {
+            self.ready_count += 1;
+        }
         was.is_none()
     }
 
@@ -339,6 +401,7 @@ impl Approvals {
         r.steps[run].used = true;
         let left = r.steps.iter().filter(|s| !s.used).count();
         let id = r.id.clone();
+        let sequence = r.sequence.as_ref().map(|(_, d)| d.clone());
         let ends_series = left == 0 && r.kind == Kind::Series;
         if left == 0 {
             self.requests.remove(at);
@@ -348,6 +411,7 @@ impl Approvals {
             module: module.to_owned(),
             seen_live: false,
             ends_series,
+            sequence,
         });
         Some(Used { id, run, left })
     }
@@ -565,6 +629,41 @@ mod tests {
         a.approve(&id, "Operator").unwrap();
         assert_eq!(a.void_all(), vec![id]);
         assert!(!a.can_start("random", &d1));
+    }
+
+    #[test]
+    fn a_sequence_bound_series_is_voided_by_another_sequence_only() {
+        let mut a = Approvals::default();
+        a.set_ready("Operator");
+        let one = json!({"level": 1});
+        let id = a
+            .request(
+                Kind::Series,
+                "Bench",
+                None,
+                vec![step("random", one.clone(), true)],
+            )
+            .id
+            .clone();
+        a.bind_sequence(&id, "Z axis", "d1");
+        let plain = a
+            .request(Kind::Run, "Bench", None, vec![step("random", one, false)])
+            .id
+            .clone();
+        assert!(a.sequence_approved("d1").is_none(), "pending");
+        a.approve(&id, "Operator").unwrap();
+        assert_eq!(a.sequence_approved("d1").unwrap().id, id);
+        assert!(a.sequence_approved("d2").is_none());
+        assert!(a.void_other_sequences("d1").is_empty(), "the same sequence");
+        assert_eq!(a.void_other_sequences("d2"), vec![id]);
+        assert_eq!(a.requests.len(), 1, "an unbound request stands");
+        assert_eq!(a.requests[0].id, plain);
+        let n = a.ready_count();
+        a.clear_ready();
+        a.set_ready("Operator");
+        assert_eq!(a.ready_count(), n + 1);
+        assert!(!a.set_ready("Operator"), "already set");
+        assert_eq!(a.ready_count(), n + 1);
     }
 
     #[test]

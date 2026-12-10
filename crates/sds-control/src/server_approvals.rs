@@ -177,6 +177,7 @@ impl Service {
             digest: uses.clone(),
             under,
         });
+        self.seat_closing_for(&inner, module_of(method));
         Ok(())
     }
 
@@ -195,6 +196,8 @@ impl Service {
         let key = inner.session.hand_off_key();
         let pending = inner.session.approvals.pending.take();
         if !done {
+            // Nothing began: the run scope's note waits for a run it has seen.
+            self.sync_seat_closing(&inner);
             return Ok(());
         }
         let standing = pending.as_ref().is_some_and(|p| {
@@ -219,9 +222,15 @@ impl Service {
                 json!({"method": method, "module": module}),
             ));
         }
+        // The run began: it is the one a run scope lasts for, from now.
+        if let Some(a) = inner.session.agent_seat_mut() {
+            a.saw_run = true;
+            a.run_module = Some(module.to_owned());
+        }
         if let Some(digest) = pending.and_then(|p| p.digest) {
             self.use_approval(&mut inner, client_name, method, &digest);
         }
+        self.sync_seat_closing(&inner);
         Ok(())
     }
 
@@ -436,13 +445,35 @@ impl Service {
                 used: false,
             })
         };
-        let steps = match kind {
-            Kind::Run => vec![step(
+        // A series bound to the loaded sequence: its run steps, its digest.
+        let bound = match params.get("sequence") {
+            None => None,
+            Some(Value::Bool(true)) if kind == Kind::Series && !params.contains_key("runs") => {
+                Some(self.sequence_to_request()?)
+            }
+            Some(_) => {
+                return Err(MethodError::bad_params(
+                    "sequence",
+                    "true, with kind \"series\" and no runs (the loaded sequence's runs)",
+                ))
+            }
+        };
+        let steps = match (kind, &bound) {
+            (Kind::Series, Some(seq)) => {
+                let mut steps = Vec::new();
+                let mut last: std::collections::HashMap<&str, &Value> = Default::default();
+                for (module, config) in seq.runs() {
+                    steps.push(step(module, Some(config), last.get(module).copied())?);
+                    last.insert(module, config);
+                }
+                steps
+            }
+            (Kind::Run, _) => vec![step(
                 str_param(params, "module")?,
                 params.get("config"),
                 None,
             )?],
-            Kind::Series => {
+            (Kind::Series, None) => {
                 let runs = params
                     .get("runs")
                     .and_then(Value::as_array)
@@ -477,7 +508,20 @@ impl Service {
             .session
             .approvals
             .request(kind, &client.name, note, steps)
-            .to_json();
+            .id
+            .clone();
+        if let Some(seq) = &bound {
+            inner
+                .session
+                .approvals
+                .bind_sequence(&r, &seq.name, &seq.digest);
+        }
+        let r = inner
+            .session
+            .approvals
+            .get(&r)
+            .map(|q| q.to_json())
+            .unwrap_or(Value::Null);
         self.emit("seat.request", json!({"request": r, "by": by}));
         note_live(
             &inner,

@@ -987,6 +987,11 @@ impl MimoRunHandle for Handle {
         self.shared
             .log_line_data("note", text.to_owned(), Some(data.clone()));
     }
+
+    fn agent_note(&self, text: &str, data: &Value) {
+        self.shared
+            .log_line_data("agent_note", text.to_owned(), Some(data.clone()));
+    }
 }
 
 /// Wait up to `wait` for the run thread's answer to the start. When it does not
@@ -1346,6 +1351,10 @@ impl MimoRunDriver for ServiceDriver {
 
     fn note(&mut self, text: &str, data: &Value) {
         self.handle.note(text, data);
+    }
+
+    fn agent_note(&mut self, text: &str, data: &Value) {
+        self.handle.agent_note(text, data);
     }
 
     fn load_identification(

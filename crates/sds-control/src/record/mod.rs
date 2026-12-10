@@ -79,6 +79,84 @@ pub struct RecordOptions {
     /// ([`RecordOptions::seat_entry`]). `None` (the default, and every test that
     /// sets none): the service watches no setting and the log does not name one.
     pub seat: Option<crate::seat_setting::SeatLive>,
+    /// The entries the service asks a run's log to close with
+    /// ([`ClosingNotes`]): shared by every record made with these options.
+    pub closing: ClosingNotes,
+}
+
+/// An entry the service wants in a run's own log when the run ends, made before the
+/// end is known: the run thread closes the record without waiting for the service,
+/// so a note the service would write once it saw the end would find the record
+/// closed. The writer appends it, as a `note`, just before `end.json`, with the
+/// run's `outcome` added to its data.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClosingNote {
+    /// Who keeps the note (one note each): `seat`, `sequence`.
+    pub owner: &'static str,
+    /// The record it is for, by the manifest's `test` (`random`, `classical_shock`).
+    pub test: String,
+    pub text: String,
+    /// The entry's data (an object; `outcome` is added).
+    pub data: Value,
+    /// The run it was made for has ended as the service sees it: the note waits for
+    /// that run's record to close, and a record opened after it drops it.
+    pub ended: bool,
+}
+
+/// The closing notes the service keeps for the records being written.
+#[derive(Debug, Clone, Default)]
+pub struct ClosingNotes(Arc<Mutex<Vec<ClosingNote>>>);
+
+impl PartialEq for ClosingNotes {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl ClosingNotes {
+    fn notes(&self) -> std::sync::MutexGuard<'_, Vec<ClosingNote>> {
+        match self.0.lock() {
+            Ok(n) => n,
+            Err(p) => p.into_inner(),
+        }
+    }
+
+    /// `owner`'s note now (replacing the one it had), or none.
+    pub fn set(&self, owner: &'static str, note: Option<ClosingNote>) {
+        let mut n = self.notes();
+        n.retain(|c| c.owner != owner);
+        n.extend(note);
+    }
+
+    /// `owner`'s note, if it has one.
+    pub fn get(&self, owner: &'static str) -> Option<ClosingNote> {
+        self.notes().iter().find(|c| c.owner == owner).cloned()
+    }
+
+    /// `owner`'s run has ended: its note stays for that run's record.
+    pub fn mark_ended(&self, owner: &'static str) {
+        for c in self.notes().iter_mut().filter(|c| c.owner == owner) {
+            c.ended = true;
+        }
+    }
+
+    /// Clear `owner`'s note unless its run has ended.
+    pub fn clear_standing(&self, owner: &'static str) {
+        self.notes().retain(|c| c.owner != owner || c.ended);
+    }
+
+    /// The notes for a record of `test` that closes now; they are used up.
+    fn take_for(&self, test: &str) -> Vec<ClosingNote> {
+        let mut n = self.notes();
+        let (mine, rest): (Vec<_>, Vec<_>) = n.drain(..).partition(|c| c.test == test);
+        *n = rest;
+        mine
+    }
+
+    /// A record of `test` opens: a note whose run ended before it is not its.
+    fn drop_ended(&self, test: &str) {
+        self.notes().retain(|c| !(c.ended && c.test == test));
+    }
 }
 
 impl RecordOptions {
@@ -107,6 +185,7 @@ impl Default for RecordOptions {
             write_delay: Duration::ZERO,
             stream_buffer_s: STREAM_BUFFER_S,
             seat: None,
+            closing: ClosingNotes::default(),
         }
     }
 }
@@ -572,6 +651,8 @@ struct Writer {
     results: Vec<(String, ResultState)>,
     finished: bool,
     last_flush: Instant,
+    /// The `seq` after the last log entry written: a closing note's.
+    next_seq: u64,
 }
 
 fn reason(e: &io::Error) -> String {
@@ -580,6 +661,11 @@ fn reason(e: &io::Error) -> String {
         io::ErrorKind::NotFound => format!("it does not exist ({e})"),
         _ => e.to_string(),
     }
+}
+
+/// A log entry's `seq`.
+fn entry_seq(entry: &Value) -> Option<u64> {
+    entry.get("seq").and_then(Value::as_u64)
 }
 
 fn pretty(v: &Value) -> Vec<u8> {
@@ -656,6 +742,19 @@ impl Writer {
                 path: log_path.clone(),
                 reason: reason(&e),
             })?;
+        let test = manifest
+            .get("test")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        if let Some(t) = &test {
+            options.closing.drop_ended(t);
+        }
+        let next_seq = begin
+            .log
+            .iter()
+            .filter_map(entry_seq)
+            .max()
+            .map_or(0, |s| s + 1);
         let mut lines = Vec::new();
         for entry in &begin.log {
             lines.extend(serde_json::to_vec(entry).unwrap_or_default());
@@ -684,6 +783,7 @@ impl Writer {
             results: Vec::new(),
             finished: false,
             last_flush: Instant::now(),
+            next_seq,
         };
         for mut spec in begin.streams {
             let width = spec
@@ -823,6 +923,9 @@ impl Writer {
     }
 
     fn append_log(&mut self, entry: &Value) {
+        if let Some(seq) = entry_seq(entry) {
+            self.next_seq = self.next_seq.max(seq + 1);
+        }
         let Some(f) = self.log.as_mut() else { return };
         let mut line = serde_json::to_vec(entry).unwrap_or_default();
         line.push(b'\n');
@@ -1085,7 +1188,33 @@ impl Writer {
         }
     }
 
+    /// The closing notes for this record, each a `note` after the last entry.
+    fn closing_notes(&mut self, end: &Map<String, Value>) {
+        let Some(test) = self.manifest.get("test").and_then(Value::as_str) else {
+            return;
+        };
+        let outcome = end
+            .get("end")
+            .and_then(|e| e.get("outcome"))
+            .cloned()
+            .unwrap_or(Value::Null);
+        for note in self.options.closing.take_for(test) {
+            let mut data = match note.data {
+                Value::Object(m) => m,
+                _ => Map::new(),
+            };
+            data.entry("outcome").or_insert(outcome.clone());
+            let at_unix = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0.0, |d| d.as_secs_f64());
+            let entry = json!({"seq": self.next_seq, "at_unix": at_unix, "frame": Value::Null,
+                               "kind": "note", "text": note.text, "data": data});
+            self.append_log(&entry);
+        }
+    }
+
     fn finish(&mut self, mut end: Map<String, Value>) {
+        self.closing_notes(&end);
         self.take_unsent();
         self.flush(true);
         let streams: Map<String, Value> = self
@@ -1256,6 +1385,59 @@ mod tests {
         assert_eq!(
             read(&folder.join("streams/inputs/stream.json"))["complete"],
             true
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A closing note reaches the log before `end.json`, after the last entry and
+    /// with the run's outcome; one for another test waits, and one whose run ended
+    /// before a record opened is dropped by it. Red before: no closing notes.
+    #[test]
+    fn a_closing_note_is_the_logs_last_entry_before_the_end() {
+        let root = scratch("closing");
+        let options = RecordOptions::default();
+        let note = |test: &str, ended: bool| ClosingNote {
+            owner: "seat",
+            test: test.into(),
+            text: "the seat returns to Operator".into(),
+            data: json!({"action": "run_scope_ended", "by": "Bench (agent)"}),
+            ended,
+        };
+        // Ended before this record opened: dropped at open.
+        options.closing.set("seat", Some(note("random", true)));
+        let (record, stream, _p) = opened(&root, options.clone());
+        assert!(
+            options.closing.get("seat").is_none(),
+            "an ended note is dropped at open"
+        );
+        options.closing.set("seat", Some(note("random", false)));
+        options.closing.set(
+            "sequence",
+            Some(ClosingNote {
+                owner: "sequence",
+                ..note("sine", false)
+            }),
+        );
+        let status = record.status();
+        drop(stream);
+        record
+            .log()
+            .append(json!({"seq": 1, "kind": "note", "text": "the end"}));
+        let mut end = Map::new();
+        end.insert("end".into(), json!({"outcome": "operator_abort"}));
+        record.finish(end);
+        wait_finished(&status);
+        let log = std::fs::read_to_string(status.folder.join("log.jsonl")).unwrap();
+        let last: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
+        assert_eq!(last["seq"], 2, "{log}");
+        assert_eq!(last["kind"], "note");
+        assert_eq!(last["text"], "the seat returns to Operator");
+        assert_eq!(last["data"]["outcome"], "operator_abort");
+        assert_eq!(last["data"]["by"], "Bench (agent)");
+        assert!(options.closing.get("seat").is_none(), "used up");
+        assert!(
+            options.closing.get("sequence").is_some(),
+            "another test's waits"
         );
         let _ = std::fs::remove_dir_all(&root);
     }

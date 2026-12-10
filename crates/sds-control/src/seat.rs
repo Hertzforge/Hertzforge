@@ -50,7 +50,7 @@ impl Level {
 pub enum Class {
     /// Only reads: state, configuration, logs, records, subscriptions.
     Read,
-    /// Adds a note to the record. No method is in this class yet.
+    /// Adds a note to the record (`run.note`, an agent's note).
     Note,
     /// A check that changes nothing: a dry run, a preview, an import that only parses.
     Plan,
@@ -488,6 +488,15 @@ pub const TABLE: &[Method] = &[
     person_seat("seat.setup_ready"),
     // A run's end and folder, for an agent on another computer.
     m("run.outcome", Read),
+    // An agent's note in a run's log or its folder's: at any level.
+    m("run.note", Note),
+    // Sequences: loading one queues a series for approval; checking one changes
+    // nothing; its series runs under an approval; reading and stopping as any run.
+    m("sequence.load", Prepare),
+    m("sequence.validate", Plan),
+    m("sequence.start", Run),
+    m("sequence.status", Read),
+    m("sequence.stop", Stop),
 ];
 
 /// Calls a person alone may make in one form: the method with this member set
