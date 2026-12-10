@@ -444,14 +444,19 @@ def test_a_sequence_entry_is_no_operator_action(projects):
 
 
 def test_the_controller_lost_and_back_notes_are_no_operator_actions(projects):
-    # the service's notes that the controller's connection was lost and that
-    # control is back name the client they are about in `by`: not a sender
+    # the service's notes that the controller's connection was lost, that
+    # control is back, and that a hand-off's scope ended name the client they
+    # are about in `by`: not a sender
     entries = [
         ('note', 'controller lost: Operator closed its connection; the run goes on, and '
                  'stops with its controlled stop in 30 s unless control is claimed',
          {'action': 'controller_lost', 'by': 'Operator closed its connection'}),
         ('note', 'controller back: Operator holds control again',
          {'action': 'controller_back', 'by': 'Operator'}),
+        ('note', 'the run scope ended with its run: the seat returns to Operator',
+         {'action': 'run_scope_ended', 'by': 'Bench (agent)', 'to': 'Operator'}),
+        ('note', 'the series scope ended with its last run: the seat returns to Operator',
+         {'action': 'series_scope_ended', 'by': 'Bench (agent)', 'to': 'Operator'}),
         ('level', 'level -3.0 dB, from Operator',
          {'level_db': -3.0, 'by': 'Operator'}),
     ]
@@ -467,7 +472,7 @@ def test_the_controller_lost_and_back_notes_are_no_operator_actions(projects):
         'level -3.0 dB, from Operator']
     # still in the run's events, as before
     assert {e.data.get('action') for e in changed.events if e.text in added} >= {
-        'controller_lost', 'controller_back'}
+        'controller_lost', 'controller_back', 'run_scope_ended', 'series_scope_ended'}
 
 
 def test_the_service_senders_are_the_services_own():
