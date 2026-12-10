@@ -102,12 +102,10 @@ def _hex(rgb: tuple[int, int, int]) -> str:
     return '#{:02x}{:02x}{:02x}'.format(*rgb)
 
 
-def _trace(name: str, x: np.ndarray, y: np.ndarray, follows: int | None = None,
-           color: str | None = None) -> dict:
+def _trace(name: str, x: np.ndarray, y: np.ndarray, follows: int | None = None) -> dict:
     from hertzforge.decimate import peak_decimate
 
-    return v.series(name, 'measured', *peak_decimate(x, y, TRACE_POINTS), follows=follows,
-                    color=color)
+    return v.series(name, 'measured', *peak_decimate(x, y, TRACE_POINTS), follows=follows)
 
 
 def side_label(project: Any, names: list[str]) -> str:
@@ -182,19 +180,16 @@ def comparison_views(title: str, data: Any, stations: list[int], labels: tuple[s
     stations = [k for k in stations if 0 <= k < count] or [0]
     first, second = labels
     lines: list[dict] = []
-    # one station: the test's trace and the model's in two solid colors far apart on the
-    # viridis scale, so they differ in lightness as well as hue and read apart with any color
-    # vision; several: each station a color of its own, its model dashed in it. The fourth stop,
-    # not the third: the third's dark blue was lost on the dark theme's background
+    # each station's model follows its test trace: the shell draws one station's two traces
+    # solid in the comparison pair of colors, and several stations each a color of its own,
+    # its model dashed in it, which the title then says
     alone = len(stations) == 1
-    test_color, model_color = (_hex(VIRIDIS[4]), _hex(VIRIDIS[8])) if alone else (None, None)
     for k in stations[:DRAWN]:
         a, _i, b, _j = data.pairs[k]
         lines.append(_trace(f'{data.response_dof[2 * k]} {a}', data.abscissa,
-                            data.ordinate[2 * k], color=test_color))
+                            data.ordinate[2 * k]))
         lines.append(_trace(f'{data.response_dof[2 * k + 1]} {b}', data.abscissa,
-                            data.ordinate[2 * k + 1], color=model_color,
-                            follows=None if alone else len(lines) - 1))
+                            data.ordinate[2 * k + 1], follows=len(lines) - 1))
     unit = unit_text(str(data.ordinate_dim[2 * stations[0]]))
     if len(stations) == 1:
         row = rows[stations[0]]
