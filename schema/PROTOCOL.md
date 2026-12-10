@@ -2125,7 +2125,9 @@ another sequence).
 `confirm`, `wait_for`, `action` and instrument hooks need a provider the station has; with none
 the sequence is refused at validation, by name: `no_confirm_provider`, `unknown_confirmation`,
 `no_instrument_provider`, `unknown_instrument`, and a `wait_for` condition the instrument cannot
-judge `bad_condition` (its form, or a reading the instrument does not give). The other reasons a sequence is refused are
+judge `bad_condition` (its form, or a reading the instrument does not give), an `action` step
+or hook the instrument would refuse `bad_action` (a command it does not have, arguments of the
+wrong kind or outside the station's bounds). The other reasons a sequence is refused are
 `bad_format`, `no_name`, `no_steps`, `bad_step`, `unknown_member`, `unknown_module`, `no_setup`,
 `setup_file_unreadable`, `bad_hook`, `after_end_of_setup` and `no_run_step`; each problem is
 `{"step","reason","message"}`, `step` null for the file as a whole.
@@ -2205,7 +2207,8 @@ protocol:
 {"format":"hertzforge-instruments/1",
  "instruments":[
   {"name":"chamber","driver":"simulated_chamber","title":"Chamber (simulated)","period_s":1,
-   "start_c":20,"tau_s":60,"limits":[{"reading":"temperature_c","above":85}]},
+   "start_c":20,"tau_s":60,"limits":[{"reading":"temperature_c","above":85}],
+   "bounds":{"set_temperature":{"c":{"min":-40,"max":70}}}},
   {"name":"supply","driver":"scpi","timeout_s":2,
    "transport":{"tcp":"192.168.1.20:5025"},"terminator":"\n","check_errors":true,
    "readings":[{"name":"volts","unit":"V","query":"MEAS:VOLT?"}],
@@ -2219,18 +2222,35 @@ protocol:
   exchange is bounded by its `timeout_s` (2 s), a TCP connection's host name lookup and connect
   together included. A list with a structural error is not used at all;
   an instrument that cannot be built is left out and named in `problems`.
+- Names are letters, digits, `_` and `-`, at most 64; no two may differ only by case, and none
+  may be a name Windows reserves (`CON`, `PRN`, `AUX`, `NUL`, `COM0`-`COM9`, `LPT0`-`LPT9`, in
+  any case), since each names a file.
+- `bounds` `{command: {arg: {"min","max"}}}` (either one or both) bound a command's `number` or
+  `integer` argument: a value outside is refused `bad_command`, from `instrument.action` and
+  from a sequence (checked when it is validated, and again when sent). A bound on a command or
+  argument the instrument does not have, or a min above its max, is a structural error.
 - `limits` are `{"reading","above"}` or `{"reading","below"}`. A sample beyond one asks for the
   controlled stop of every live run (outcome `safe_stop`, `by` "the service (an instrument
   limit)", in every phase of the run), notes it in each live run's log (`data.action`
   `instrument_limit`, with `stopping`), and emits `instrument.limit`
   `{"instrument","reading","value","side","bound","at_unix","unreadable","stopping"}` once per
   crossing; the reading must come back inside before it fires again.
-- A limit nobody can read is not a limit. When an instrument with limits gives no value for one
-  of them 3 samples in a row (a fault, or a sample without it), or no sample at all for 3
-  periods plus twice its timeout (a driver stuck), the same happens with `value` null and
-  `unreadable` saying why, once, until every limited reading is read again. The entry's
+- A limit nobody can read is not a limit. When an instrument with limits fails to give a value
+  for one of them in 3 of its last 5 samples (a fault, or a sample without it; not only in a
+  row), or gives no sample at all for 3 periods plus twice its timeout (a driver stuck), the
+  same happens with `value` null and `unreadable` saying why, once, until its last 5 samples
+  all give every limited reading. The entry's
   `on_fault` is `stop` (the default) or `warn`: a warning is the event and the log entry with
   `stopping` false, and the run goes on.
+- Every method that arms or starts a run (each `*.arm`, `*.start` and `*.drive_start`, and so a
+  sequence's run steps) is refused, fail closed, while a limit stands: `instrument_limit`
+  (a reading still beyond its limit, or a limit unreadable with `on_fault` `stop`;
+  `detail.limits` the `instrument.limit` events that stand) or `instrument_limits_not_live`
+  (`detail.problems` `[{"instrument","message"}]`, `instrument` null for the list as a whole):
+  the list cannot be used, an instrument with limits could not start (a `visa` one, a bad
+  entry), or one has not been read yet since the service started. An instrument without
+  limits that cannot start is only a problem. A run that is live while a limit stands (one
+  armed before the list was read) is stopped the same way, checked every 0.2 s.
 
 | Method | Level | Params | Result |
 |---|---|---|---|
@@ -2247,7 +2267,8 @@ or `instrument_failed` (`detail.why` one of `timeout`, `malformed_reply`, `io`, 
 
 A sequence's `wait_for` and `action` steps and its instrument hooks are carried out by the same
 instruments, each after the series' seat re-check ("Sequences"); a `wait_for` condition is checked
-whole when the sequence is validated (`bad_condition`). A `wait_for` condition is `{"reading","target","band","hold_s"}` or
+whole when the sequence is validated (`bad_condition`), and an `action` step or hook's command
+and arguments as the instrument checks them, bounds included (`bad_action`). A `wait_for` condition is `{"reading","target","band","hold_s"}` or
 `{"reading","min","max","hold_s"}`: it holds once every sample of the last `hold_s` seconds (0
 by default) is inside, the latest no older than three sampling periods (at least `timeout_s`
 plus one); a reading not yet fresh is "not yet", and a failed instrument fails the step.

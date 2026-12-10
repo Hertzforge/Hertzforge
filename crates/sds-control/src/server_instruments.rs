@@ -14,6 +14,12 @@
 //!   limit that cannot be read (its instrument faulting or silent), unless the
 //!   station list says `on_fault: "warn"`: a limit nobody can read is not a limit.
 //!
+//! - No run is armed or started while a limit stands tripped or unreadable, a
+//!   limited instrument has not been read yet, or a limit the station list declares
+//!   is not live (its instrument could not start, or the list itself cannot be
+//!   used): `instrument_limit` and `instrument_limits_not_live`. Should a run be
+//!   live while a trip stands all the same, the same safe stop ends it.
+//!
 //! Instruments are never in the control loop: each runs on a thread of its own, its
 //! I/O bounded by its timeout; a call here waits for one on a blocking thread, never
 //! on the service's lock, and a limit's stop is a task of its own.
@@ -22,10 +28,20 @@ use super::seat_methods::{agent_name, note_live};
 use super::{Conn, Service};
 use crate::protocol::{ErrorCode, MethodError};
 use crate::sequence::{Answer, InstrumentProvider};
-use sds_instruments::{list, Bank, Condition, Hooks, LimitTrip};
+use sds_instruments::{list, Bank, Condition, Hold, Hooks, LimitTrip};
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
+use std::time::Duration;
+
+/// How often a standing trip is checked against the live runs.
+const ENFORCE_EVERY: Duration = Duration::from_millis(200);
+
+/// Whether `method` arms or starts a run, which the instruments' gate holds.
+pub(crate) fn arms_a_run(method: &str) -> bool {
+    method.ends_with(".arm") || method.ends_with(".start") || method.ends_with(".drive_start")
+}
 
 fn refused(reason: &'static str, message: String, detail: Value) -> MethodError {
     MethodError::named(ErrorCode::Refused, reason, message).with_detail(detail)
@@ -37,6 +53,12 @@ pub(crate) struct Station {
     bank: Option<Arc<Bank>>,
     /// Why the list, or an instrument on it, is not in use: `{"instrument", "message"}`.
     problems: Vec<Value>,
+    /// Of those, the ones that leave a limit not live, so no run is armed:
+    /// `{"instrument", "message"}` (`instrument` null for the list as a whole).
+    unenforced: Vec<Value>,
+    /// Set once the limit's safe stop has been asked of the live runs; cleared when
+    /// none is live.
+    stop_sent: AtomicBool,
 }
 
 /// A sequence's instrument steps, carried out by the station's instruments.
@@ -100,6 +122,29 @@ impl InstrumentProvider for BankProvider {
         }
         Ok(())
     }
+
+    /// The command, and its arguments as the instrument would check them when sent.
+    fn check_action(&self, instrument: &str, command: &str, args: &Value) -> Result<(), String> {
+        let info = self
+            .0
+            .info(instrument)
+            .ok_or("the station has no such instrument")?;
+        let spec = info
+            .commands
+            .iter()
+            .find(|c| c.name == command)
+            .ok_or_else(|| {
+                format!(
+                    "{instrument} has no command \"{command}\" (it has {})",
+                    info.commands
+                        .iter()
+                        .map(|c| c.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            })?;
+        spec.check(args).map(|_| ()).map_err(|e| e.to_string())
+    }
 }
 
 impl Service {
@@ -115,6 +160,8 @@ impl Service {
             file: file.clone(),
             bank: None,
             problems: Vec::new(),
+            unenforced: Vec::new(),
+            stop_sent: AtomicBool::new(false),
         };
         let r = self.make_bank(&mut station);
         if self.instruments.set(station).is_err() {
@@ -128,9 +175,10 @@ impl Service {
             Ok(None) => return Ok(0),
             Ok(Some(e)) => e,
             Err(why) => {
-                station
-                    .problems
-                    .push(json!({"instrument": Value::Null, "message": why}));
+                // Whatever limits it declares cannot be known: fail closed.
+                let p = json!({"instrument": Value::Null, "message": why});
+                station.problems.push(p.clone());
+                station.unenforced.push(p);
                 return Err(why);
             }
         };
@@ -140,13 +188,14 @@ impl Service {
             let why = "the instruments have limits and the service has no runtime to stop a \
                        run with; none is started"
                 .to_owned();
-            station
-                .problems
-                .push(json!({"instrument": Value::Null, "message": why}));
+            let p = json!({"instrument": Value::Null, "message": why});
+            station.problems.push(p.clone());
+            station.unenforced.push(p);
             return Err(why);
         }
         let streams = self.opts.record.instruments.clone();
         let weak: Weak<Service> = Arc::downgrade(self);
+        let enforcer = (weak.clone(), runtime.clone());
         let hooks = Hooks {
             on_sample: Some(Arc::new(move |info, sample| {
                 if streams.open_records() > 0 {
@@ -179,6 +228,22 @@ impl Service {
                 .problems
                 .push(json!({"instrument": name, "message": why}));
         }
+        for (name, why) in bank.unenforced() {
+            let name = Some(name).filter(|n| !n.is_empty());
+            station
+                .unenforced
+                .push(json!({"instrument": name, "message": why}));
+        }
+        // A trip that stands stops a run that becomes live after its edge.
+        if let (true, (weak, Some(rt))) = (limited, enforcer) {
+            rt.spawn(async move {
+                loop {
+                    tokio::time::sleep(ENFORCE_EVERY).await;
+                    let Some(svc) = weak.upgrade() else { return };
+                    svc.enforce_standing_trip().await;
+                }
+            });
+        }
         let n = bank.list().len();
         {
             let mut p = match self.sequence_providers.write() {
@@ -189,6 +254,87 @@ impl Service {
         }
         station.bank = Some(bank);
         Ok(n)
+    }
+
+    /// Refuse to arm or start a run while the instruments' limits do not allow it.
+    pub(super) fn instrument_gate(&self) -> Result<(), MethodError> {
+        let Some(station) = self.instruments.get() else {
+            return Ok(());
+        };
+        if self.instrument_gate_off.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        let mut not_live = station.unenforced.clone();
+        let mut tripped = Vec::new();
+        for h in station
+            .bank
+            .as_ref()
+            .map(|b| b.holds_runs())
+            .unwrap_or_default()
+        {
+            match h {
+                Hold::Tripped(t) => tripped.push(t),
+                Hold::NotYetRead(n) => not_live.push(json!({"instrument": n,
+                    "message": "it has not been read yet, so its limits are not live"})),
+            }
+        }
+        if let Some(t) = tripped.first() {
+            return Err(refused(
+                "instrument_limit",
+                format!(
+                    "No run is armed or started while an instrument limit stands: {}.",
+                    t.words()
+                ),
+                json!({"limits": tripped.iter().map(LimitTrip::to_json).collect::<Vec<_>>()}),
+            ));
+        }
+        if let Some(p) = not_live.first() {
+            let who = p["instrument"]
+                .as_str()
+                .map_or("the station's instrument list".to_owned(), str::to_owned);
+            return Err(refused(
+                "instrument_limits_not_live",
+                format!(
+                    "No run is armed or started while a limit the station lists is not live: \
+                     {who}: {}",
+                    p["message"].as_str().unwrap_or("")
+                ),
+                json!({"problems": not_live}),
+            ));
+        }
+        Ok(())
+    }
+
+    /// A test of what stands behind the arm gate turns it off.
+    #[doc(hidden)]
+    pub fn set_instrument_gate_for_tests(&self, on: bool) {
+        self.instrument_gate_off.store(!on, Ordering::SeqCst);
+    }
+
+    /// A trip that stands while a run is live, and whose stop has not been asked of
+    /// it, stops it.
+    async fn enforce_standing_trip(&self) {
+        let Some(station) = self.instruments.get() else {
+            return;
+        };
+        let Some(bank) = station.bank.as_ref() else {
+            return;
+        };
+        let live = self.inner.lock().await.any_live();
+        if !live {
+            station.stop_sent.store(false, Ordering::SeqCst);
+            return;
+        }
+        if station.stop_sent.load(Ordering::SeqCst) {
+            return;
+        }
+        let standing = bank.holds_runs().into_iter().find_map(|h| match h {
+            Hold::Tripped(t) if t.stop => Some(t),
+            _ => None,
+        });
+        if let Some(t) = standing {
+            self.instrument_limit(t).await;
+        }
     }
 
     fn bank(&self) -> Option<Arc<Bank>> {
@@ -224,6 +370,9 @@ impl Service {
             data,
         );
         if stopping {
+            if let Some(s) = self.instruments.get() {
+                s.stop_sent.store(true, Ordering::SeqCst);
+            }
             self.safe_stop_all(inner, by).await;
         }
     }

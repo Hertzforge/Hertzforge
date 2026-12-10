@@ -1138,6 +1138,8 @@ pub struct Service {
     sequence_providers: std::sync::RwLock<crate::sequence::Providers>,
     /// The station's instruments, once started (`Service::start_instruments`).
     instruments: std::sync::OnceLock<instrument_methods::Station>,
+    /// Off only in a test of what stands behind the instruments' arm gate.
+    instrument_gate_off: std::sync::atomic::AtomicBool,
 }
 
 fn unix_s() -> u64 {
@@ -1364,6 +1366,7 @@ impl Service {
             notes: std::sync::Mutex::new(note_methods::NoteLedger::default()),
             sequence_providers: std::sync::RwLock::new(Default::default()),
             instruments: std::sync::OnceLock::new(),
+            instrument_gate_off: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -2475,6 +2478,9 @@ impl Service {
             let gate = self.drive_gate.read().await;
             if self.closing.load(Ordering::SeqCst) {
                 return Err(shutting_down());
+            }
+            if instrument_methods::arms_a_run(method) {
+                self.instrument_gate()?;
             }
             Some(gate)
         } else {
