@@ -111,8 +111,8 @@ class Transcript:
 
     def __init__(self, path: str | Path, max_bytes: int = TRANSCRIPT_MAX_BYTES) -> None:
         """Append to `path`."""
-        self.path = Path(path)
-        self.max_bytes = max_bytes
+        self.path: Path = Path(path)
+        self.max_bytes: int = max_bytes
         self._file: IO[str] = open(self.path, 'a', encoding='utf-8')  # noqa: SIM115 - kept
 
     def write(self, record: Mapping[str, Any]) -> None:
@@ -137,17 +137,17 @@ class Adapter:
                  log: Transcript | None = None, interface: str | None = None) -> None:
         """Tools on `client`; `log`, when given, takes the transcript; `interface` is the
         interface version of the description the tools were made from."""
-        self.client = client
+        self.client: Client = client
         self.tools: dict[str, MethodTool] = {t.name: t for t in tools}
-        self.log = log
-        self.interface = interface
+        self.log: Transcript | None = log
+        self.interface: str | None = interface
         self.events: deque[dict[str, Any]] = deque(maxlen=EVENT_RING)
         self.live: deque[dict[str, Any]] = deque(maxlen=LIVE_RING)
         self.live_counts: Counter[str] = Counter()
-        self.seq = 0
+        self.seq: int = 0
         #: the role the service last gave this connection (`session.changed`)
         self.role: str | None = None
-        self.closing = False
+        self.closing: bool = False
         self._arrived = asyncio.Condition()
         self._lock = asyncio.Lock()
         self._subscription: Any = None
