@@ -200,6 +200,79 @@ def overload(project: Any, params: dict[str, Any]) -> list[dict]:
             v.reading(f'{shown.label} against its range', _channel_rows(shown, unit))]
 
 
+CURVE = Param('source', 'Curve', 'enum', options_from='objects:frf|spectrum')
+CURVE_RECORD = Param('record', 'Record', 'integer', default=1, min=1, step=1)
+NEAR = Param('near', 'Near, 0 for the tallest peak', 'number', default=0.0, min=0.0, step=1.0,
+             unit='Hz')
+BAND_LOW = Param('low', 'Band from, 0 for none', 'number', default=0.0, min=0.0, step=1.0,
+                 unit='Hz')
+BAND_HIGH = Param('high', 'Band to, 0 for none', 'number', default=0.0, min=0.0, step=1.0,
+                  unit='Hz')
+
+
+def half_power(project: Any, params: dict[str, Any]) -> list[dict]:
+    """`project.half_power`: Q read off one peak of a magnitude curve by its half-power width
+    (`core.half_power.read_half_power`), the reading a test engineer makes off a plot: the
+    curve with its 0.707 line, the two crossings and the top marked, and the numbers beside
+    it. The peak is the one `near` sits on, the tallest line inside the band `low` to `high`
+    when a band is given, or the tallest of the curve."""
+    import warnings
+
+    from hertzforge.core.half_power import read_half_power
+
+    name = params['source']
+    data = project[name]
+    row = _record(data, params['record'], name)
+    f = np.asarray(data.abscissa, dtype=float)
+    m = np.abs(np.asarray(data.ordinate[row]))
+    low, high = float(params['low']), float(params['high'])
+    within = None
+    if low > 0.0 or high > 0.0:
+        if not 0.0 <= low < (high if high > 0.0 else np.inf):
+            raise refused(f'the band runs from {low:g} Hz to {high:g} Hz: its top is above its '
+                          'bottom')
+        within = (low, high if high > 0.0 else float(f[-1]))
+    near = float(params['near']) or float(f[int(np.nanargmax(m))])
+    with core_refusals(), warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        reading = read_half_power(f, m, near, within=within)
+    dof = str(data.response_dof[row]) if hasattr(data, 'response_dof') else f'record {row + 1}'
+    dims = getattr(data, 'ordinate_dim', None)
+    unit = unit_text(str(dims[row])) if dims is not None else None
+    level = reading.level
+    lines = [v.series(dof, 'measured', f, m),
+             v.series(f'{reading.fraction:.3g} of the peak', 'tolerance',
+                      [float(f[0]), float(f[-1])], [level, level]),
+             # the top, a drop from the peak to the half-power line, since a view draws curves
+             # and not points; the crossings are the edges of the width's span
+             v.series('peak', 'reference', [reading.frequency, reading.frequency],
+                      [level, reading.height])]
+    regions = ([v.region(reading.low, reading.high, 'span', 'half-power width')]
+               if reading.low is not None and reading.high is not None else [])
+    view = v.spectrum(f'Half power of {name}, {dof}', v.axis('Frequency', 'Hz', 'log'),
+                      v.axis('Magnitude', unit, 'log'), lines, regions=regions)
+
+    def hz(x: float | None) -> float | str:
+        return 'not inside the curve' if x is None else float(x)
+
+    rows = [v.row('Channel', dof, None, 'info'),
+            v.row('Peak', reading.frequency, 'Hz', 'info'),
+            v.row('Height', reading.height, unit, 'info'),
+            v.row('Lower crossing', hz(reading.low), None if reading.low is None else 'Hz',
+                  'info' if reading.low is not None else 'warn'),
+            v.row('Upper crossing', hz(reading.high), None if reading.high is None else 'Hz',
+                  'info' if reading.high is not None else 'warn')]
+    if reading.q is not None:
+        rows += [v.row('Width', reading.width, 'Hz', 'info'),
+                 v.row('Q', reading.q, None, 'info'),
+                 v.row('Damping ratio', reading.damping, None, 'info')]
+    rows.append(v.row('Lines across the width', f'{reading.lines:.1f}' if reading.lines
+                      is not None else 'not read', None,
+                      'pass' if reading.resolved else 'warn'))
+    rows += [v.row('Note', note, None, 'warn') for note in reading.notes]
+    return [view, v.reading(f'Half power of {name}', rows)]
+
+
 OPERATIONS = (
     Operation(
         id='project.rms_check', title='RMS Check', workspace='signals',
@@ -221,4 +294,11 @@ OPERATIONS = (
                 'draws the worst.',
         params=(RANGED, STEP, MARGIN, SHOWN), outputs=('spectrum', 'reading'),
         run=overload),
+    Operation(
+        id='project.half_power', title='Half Power', workspace='modal',
+        summary='Q off one peak of an FRF or a spectrum by its half-power width: the peak, '
+                'the two crossings of 0.707 of its height, the width, Q and the damping ratio, '
+                'with the curve marked where they are read.',
+        params=(CURVE, CURVE_RECORD, NEAR, BAND_LOW, BAND_HIGH),
+        outputs=('spectrum', 'reading'), run=half_power),
 )

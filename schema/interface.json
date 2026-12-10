@@ -5217,6 +5217,17 @@
         ]
       },
       {
+        "id": "project.half_power",
+        "workspace": "modal",
+        "params": [
+          "source",
+          "record",
+          "near",
+          "low",
+          "high"
+        ]
+      },
+      {
         "id": "project.spec_spectra",
         "workspace": "random",
         "params": [
@@ -6695,6 +6706,18 @@
           "record",
           "tolerance",
           "floor"
+        ]
+      },
+      {
+        "id": "project.tracking_band",
+        "workspace": "sine",
+        "params": [
+          "history",
+          "specification",
+          "record",
+          "proportional",
+          "fixed",
+          "at"
         ]
       },
       {

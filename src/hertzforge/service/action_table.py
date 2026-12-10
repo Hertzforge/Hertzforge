@@ -150,6 +150,8 @@ PICKED = {'project.synthesize_modal_frfs': {'modes': 'source'},
           'project.sine_distortion': {'record': 'history'},
           'project.sine_frequency': {'record': 'history'},
           'project.dwell': {'record': 'history'},
+          'project.half_power': {'record': 'source'},
+          'project.tracking_band': {'record': 'history'},
           'project.mixed_mode': {'record': 'history'},
           'project.match_modes': _TWO_SETS,
           'project.projection_overlay': _TWO_SETS,
@@ -211,6 +213,7 @@ WHOLE_OBJECTS = {
     'project.sine_distortion': {'specification': _AT_ITS_CHANNEL},
     'project.sine_frequency': {'specification': _AT_ITS_CHANNEL},
     'project.dwell': {'specification': _AT_ITS_CHANNEL},
+    'project.tracking_band': {'specification': _AT_ITS_CHANNEL},
     'project.mixed_mode': {'floor': _AT_ITS_CHANNEL, 'specification': _AT_ITS_CHANNEL},
 }
 

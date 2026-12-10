@@ -1121,6 +1121,88 @@ def remove_shock(project: Any, params: dict[str, Any]) -> list[dict]:
     return _shock_views(name, history, params)
 
 
+PROPORTIONAL = Param('proportional', 'Proportional band, 0 for a fixed one', 'number',
+                     default=50.0, min=0.0, max=199.0, step=5.0, unit='%')
+FIXED = Param('fixed', 'Fixed band', 'number', default=0.0, min=0.0, step=0.5, unit='Hz')
+AT = Param('at', 'Shown as the drive passes, 0 for the middle', 'number', default=0.0,
+           min=0.0, step=1.0, unit='Hz')
+
+
+def tracking_band(project: Any, params: dict[str, Any]) -> list[dict]:
+    """`project.tracking_band`: a tracking filter's band drawn where it is applied
+    (`core.sine_tracking.track_waveform`): the record with the waveform the band passes over
+    it, the band's corridor following the drive with the record's own ridge (its wavelet's
+    largest magnitude, `core.wavelet.ridge`) inside it, and the band's shape as the drive
+    passes `at`. A level read through a band depends on that band, so this is what a level
+    read 'through a 50 % band' means on this record."""
+    from hertzforge.core import wavelet as cwt
+    from hertzforge.core.sine_tracking import SineTracking, track_waveform
+
+    name, spec_name = params['history'], params['specification']
+    history, spec = project[name], project[spec_name]
+    proportional, fixed = float(params['proportional']), float(params['fixed'])
+    if (proportional > 0.0) == (fixed > 0.0):
+        raise refused('a band is proportional or fixed: set one of the two widths and leave '
+                      'the other at 0')
+    setting = (SineTracking(proportional=proportional / 100.0) if proportional > 0.0
+               else SineTracking(fixed=fixed))
+    row = _chosen(history, params['record'], name)
+    with core_refusals():
+        tracked = track_waveform(history, spec, setting,
+                                 channel=None if row is None else str(history.response_dof[row]))
+    t, drive = np.asarray(tracked.time, float), np.asarray(tracked.drive, float)
+    width = setting.bandwidth(drive)
+    low_edge, high_edge = np.maximum(drive - width / 2.0, 1e-9), drive + width / 2.0
+    at = float(params['at']) or float(np.sqrt(drive.min() * drive.max()))
+    with core_refusals():
+        instant = tracked.instant(at)
+    k = int(np.clip(np.searchsorted(t, instant), 0, t.size - 1))
+    unit = unit_text(tracked.dimension)
+    # the record over the band's span, gray, and what the band passes over it
+    full = np.real(np.asarray(history.ordinate[history.response_dof.index(tracked.dof)]))
+    clock = np.asarray(history.abscissa, dtype=float)
+    inside = (clock >= t[0]) & (clock <= t[-1])
+    record = v.spectrum(
+        f'{name}, {tracked.dof}: the record and what {setting.describe()} passes',
+        v.axis('Time', 's', 'linear'), v.axis(str(tracked.dimension).capitalize(), unit,
+                                              'linear'),
+        # gray, lighter than the passed waveform, so the two differ in more than hue
+        [v.series('record', 'other', *_trace(clock[inside], full[inside]), color='#B4BBC4'),
+         v.series('passed', 'measured', *_trace(t, tracked.passed)),
+         v.series('level', 'reference', *_trace(t, tracked.level))],
+        link='time', regions=[v.region(instant, instant, 'span', f'{drive[k]:.4g} Hz')])
+    # the record's own ridge, from its scalogram, so the tone is seen inside the corridor
+    rate = 1.0 / float(np.median(np.diff(clock)))
+    lines = np.geomspace(max(drive.min() / 2.0, 4.0 * 6.0 / (t[-1] - t[0])),
+                         min(drive.max() * 2.0, rate / 2.5), 96)
+    ridge_t, magnitude = cwt.scalogram_peaks(full[inside], rate, lines, 12.0, columns=400)
+    ridge_t = ridge_t + float(clock[inside][0])
+    corridor = v.spectrum(
+        f'The band following the drive, {setting.describe()}', v.axis('Time', 's', 'linear'),
+        v.axis('Frequency', 'Hz', 'log'),
+        [_positive("the record's ridge", 'measured', ridge_t, cwt.ridge(magnitude, lines)),
+         _positive('drive', 'drive', *_trace(t, drive)),
+         _positive('band, -3 dB', 'tolerance', *_trace(t, low_edge)),
+         _positive('band, -3 dB, upper', 'tolerance', *_trace(t, high_edge))],
+        link='time', regions=[v.region(instant, instant, 'span', f'{drive[k]:.4g} Hz')])
+    around = np.geomspace(max(drive[k] - 4.0 * width[k], drive[k] / 8.0, 1e-3),
+                          drive[k] + 4.0 * width[k], 400)
+    shape = v.spectrum(
+        f'The band as the drive passes {drive[k]:.4g} Hz', v.axis('Frequency', 'Hz', 'log'),
+        v.axis('Band', 'dB', 'linear'),
+        [v.series('band', 'measured', around, setting.response(float(drive[k]), around)),
+         _flat('-3 dB', 'tolerance', float(around[0]), float(around[-1]), -3.0)],
+        regions=[v.region(low_edge[k], high_edge[k], 'span', 'the band')])
+    rows = [v.row('Channel', tracked.dof, None, 'info'),
+            v.row('Tone', tracked.tone, None, 'info'),
+            v.row('Band', setting.describe(), None, 'info'),
+            v.row('Drive', f'{drive.min():.4g} to {drive.max():.4g} Hz', None, 'info'),
+            v.row('Shown at', float(drive[k]), 'Hz', 'info'),
+            v.row('Width there', float(width[k]), 'Hz', 'info'),
+            v.row('Level there', float(tracked.level[k]), unit, 'info')]
+    return [record, corridor, shape, v.reading(f'Tracking band on {name}', rows)]
+
+
 OPERATIONS = (
     Operation(
         id='project.sine_extraction', title='Sine Levels', workspace='sine',
@@ -1150,6 +1232,13 @@ OPERATIONS = (
                 'from the levels last extracted from it, at every line of the sweep.',
         params=(HISTORY, SWEEP, TONE, CONTROL, TOLERANCE, AT_LEAST),
         outputs=('spectrum', 'reading'), run=frequency_check),
+    Operation(
+        id='project.tracking_band', title='Tracking Band', workspace='sine',
+        summary='A tracking filter\'s band drawn on the record it reads: the waveform it '
+                'passes, the band following the drive with the record\'s own ridge inside '
+                'it, and the band\'s shape as the drive passes one frequency.',
+        params=(HISTORY, SWEEP, CHOSEN, PROPORTIONAL, FIXED, AT),
+        outputs=('spectrum', 'reading'), run=tracking_band),
     Operation(
         id='project.dwell', title='Dwell', workspace='sine',
         summary='A held tone read against time: the steady level it reached, the cycles '
