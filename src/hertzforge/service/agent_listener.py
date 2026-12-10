@@ -31,8 +31,9 @@ from typing import Any
 from websockets.asyncio.server import ServerConnection, serve
 from websockets.server import ServerProtocol
 
-from . import seat_setting
+from . import agent_levels, seat_setting
 from .protocol import refused
+from .seat_lease import SeatLease
 from .seat_setting import InstalledClient, SeatPaths, SeatSummary
 
 log = logging.getLogger('hertzforge.service.agent')
@@ -50,16 +51,36 @@ DROPPED = 1008
 
 class AgentClient:
     """An installed client on a connection: its name, fingerprint, own ceiling and the level it
-    works at here (its ceiling, never above the site's)."""
+    may work at here (its ceiling, never above the site's). What it may do at a request also
+    depends on the station's seat (`standing`)."""
 
     def __init__(self, client: InstalledClient, site_ceiling: int,
-                 folder: Path | None = None) -> None:
+                 folder: Path | None = None, lease: SeatLease | None = None) -> None:
         self.name: str = client.name
         self.sha256: str = client.sha256
         self.ceiling: int = client.ceiling
         self.level: int = min(client.ceiling, site_ceiling)
         #: the seat setting's folder, which no request of this client may name
         self.folder: Path | None = folder
+        #: who to ask whether this client holds the station's seat
+        self.lease: SeatLease = lease if lease is not None else SeatLease()
+
+    async def standing(self, method: str, params: Any) -> tuple[int, bool | None]:
+        """(level, holds) for a request: the level this client works at for it and whether it
+        holds the seat (None when the control service cannot say). A request that only reads,
+        or that `agent_levels.admit` refuses whatever the seat, asks nothing of the control
+        service. Holding the seat, the client works at the lower of its level here and the
+        level it holds the seat at."""
+        try:
+            need = agent_levels.level_of(method, params)
+        except KeyError:
+            return self.level, None
+        if need is None or need == agent_levels.OBSERVE:
+            return self.level, None
+        holds, seat_level = await self.lease.standing(self.name)
+        if holds and seat_level is not None:
+            return min(self.level, seat_level), True
+        return self.level, holds
 
     def guard(self, params: Any) -> None:
         """Refuse (`refused`) a request any of whose texts names the seat setting's folder or a
@@ -70,7 +91,7 @@ class AgentClient:
         for text in _texts(params):
             if reaches(self.folder, text):
                 raise refused('a request from an agent may not name the station\'s seat '
-                              'setting folder or anything in it')
+                              'setting folder or anything in it', 'seat_folder')
 
     def admitted(self, summary: SeatSummary) -> bool:
         """Whether the setting still installs this client as it was, at the same level."""
@@ -344,7 +365,8 @@ class _TlsBridge(asyncio.Protocol):
         if installed is None:
             self._refuse('not installed')
             return False
-        self.agent = AgentClient(installed, summary.site_ceiling, self.listener.seat.paths.folder)
+        self.agent = AgentClient(installed, summary.site_ceiling, self.listener.seat.paths.folder,
+                                 self.listener.seat.lease)
         self.inner = self.listener.connection()
         self.inner.connection_made(_Shim(self))
         log.info('agent "%s" connected from %s at level %d', self.agent.name, self.peer,
@@ -468,8 +490,10 @@ class AgentSeat:
 
     def __init__(self, paths: SeatPaths, handler: Callable[[ServerConnection], Any], *,
                  max_size: int, ping_interval: float, ping_timeout: float,
-                 close_timeout: float) -> None:
+                 close_timeout: float, lease: SeatLease | None = None) -> None:
         self.paths = paths
+        #: who to ask whether an agent holds the station's seat
+        self.lease: SeatLease = lease if lease is not None else SeatLease()
         self.handler = handler
         self.max_size = max_size
         self.ping_interval = ping_interval
@@ -546,6 +570,8 @@ class AgentSeat:
             await listener.close()
             log.info('the analysis agent listener on %s:%d closed', *self.address)
         self.wanted = self.address = None
+        # no agent is connected: the question to the control service waits for the next one
+        await self.lease.close()
 
     async def drop(self, socket: ServerConnection, code: int, reason: str) -> None:
         """Close an agent connection with `code` and `reason`; abort it if that does not finish."""
@@ -566,7 +592,8 @@ class AgentSeat:
                                 'the station seat setting no longer installs this client')
 
 
-def for_service(service: Any, paths: SeatPaths | None = None) -> AgentSeat:
+def for_service(service: Any, paths: SeatPaths | None = None,
+                lease: SeatLease | None = None) -> AgentSeat:
     """The agent seat of an analysis service (`server.Service`): each agent connection runs as a
     person's does (`server.Connection`), with its agent client, so every request is checked
     against the client's level first. Agent connections do not count as the people's
@@ -580,4 +607,4 @@ def for_service(service: Any, paths: SeatPaths | None = None) -> AgentSeat:
 
     return AgentSeat(paths if paths is not None else SeatPaths.system(), handler,
                      max_size=MAX_INCOMING, ping_interval=PING_INTERVAL_S,
-                     ping_timeout=PING_TIMEOUT_S, close_timeout=CLOSE_TIMEOUT_S)
+                     ping_timeout=PING_TIMEOUT_S, close_timeout=CLOSE_TIMEOUT_S, lease=lease)

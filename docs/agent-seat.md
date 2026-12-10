@@ -113,11 +113,14 @@ The analysis service reads the same setting file, by the same rules, and never w
 the seat is on it listens for agents on the setting's `listen` host at the next port (`8795`
 when `listen` is `127.0.0.1:8794`), with TLS 1.3, the station's certificate and the same
 installed clients. The agent box connects there for analysis, such as a recipe's verdict on a
-run folder (`schema/PROTOCOL.md`, "Recipes"). An agent works there at the lower of its own
-ceiling and the site's: Observe reads, Plan works on its own scratch project, Prepare may write
-files. A few requests (printing or issuing a report, deleting a run, the system's file dialog)
-are a person's alone. Turning the seat off closes this listener too; removing a client closes
-its connections here as well.
+run folder (`schema/PROTOCOL.md`, "Recipes"). As on the control service, an agent that does
+not hold the seat may only read: the analysis service asks the control service on this computer
+who holds it, and an agent holding it works at the lowest of its own ceiling, the site's and the
+level it was handed. Observe reads, Plan works on its own scratch project, Prepare may write
+files. While the control service cannot be reached, an agent may read and plan but not write. A
+few requests (printing or issuing a report, deleting a run, the system's file dialog) are a
+person's alone. An agent names files only inside the data folder, to read or to write. Turning
+the seat off closes this listener too; removing a client closes its connections here as well.
 
 It verifies the client certificate with pyOpenSSL, since Python's own TLS cannot accept a
 certificate by its fingerprint alone. On Windows the analysis service does not yet read the
