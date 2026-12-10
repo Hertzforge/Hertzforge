@@ -86,7 +86,10 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/sessionClaimResult"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "agent_cannot_claim",
+          "seat_folder"
+        ]
       },
       {
         "name": "session.release",
@@ -114,7 +117,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/stationList"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "seat_folder"
+        ]
       },
       {
         "name": "station.select",
@@ -161,7 +166,10 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "protected_setting",
+          "seat_folder",
+          "start_pending"
         ]
       },
       {
@@ -198,7 +206,10 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "protected_setting",
+          "seat_folder",
+          "start_pending"
         ]
       },
       {
@@ -214,10 +225,13 @@
           "$ref": "protocol.schema.json#/$defs/randomState"
         },
         "agent_refusals": [
+          "approval_void",
           "level_too_low",
           "not_approved",
           "not_controller",
+          "seat_folder",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -234,10 +248,12 @@
           "$ref": "protocol.schema.json#/$defs/randomState"
         },
         "agent_refusals": [
+          "approval_void",
           "level_too_low",
           "not_approved",
           "not_controller",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -258,6 +274,7 @@
           "not_approved",
           "not_controller",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -277,7 +294,9 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "seat_folder",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -297,7 +316,9 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "seat_folder",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -364,7 +385,8 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "start_pending"
         ]
       },
       {
@@ -407,7 +429,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/randomLogResult"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "seat_folder"
+        ]
       },
       {
         "name": "random.subscribe",
@@ -421,7 +445,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/randomSubscribeResult"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "seat_folder"
+        ]
       },
       {
         "name": "mimo_random.setup",
@@ -438,7 +464,11 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "path_outside_data_root",
+          "protected_setting",
+          "seat_folder",
+          "start_pending"
         ]
       },
       {
@@ -455,7 +485,9 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "path_outside_data_root",
+          "seat_folder"
         ]
       },
       {
@@ -471,10 +503,12 @@
           "$ref": "protocol.schema.json#/$defs/mimoStatus"
         },
         "agent_refusals": [
+          "approval_void",
           "level_too_low",
           "not_approved",
           "not_controller",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -495,6 +529,7 @@
           "not_approved",
           "not_controller",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -550,6 +585,8 @@
           "hold_change",
           "level_too_low",
           "not_controller",
+          "seat_folder",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -625,7 +662,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/mimoSubscribeResult"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "seat_folder"
+        ]
       },
       {
         "name": "mimo_random.identification.save",
@@ -641,7 +680,10 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "path_outside_data_root",
+          "seat_folder",
+          "start_pending"
         ]
       },
       {
@@ -658,7 +700,10 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "path_outside_data_root",
+          "seat_folder",
+          "start_pending"
         ]
       },
       {
@@ -675,7 +720,8 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "seat_folder"
         ]
       },
       {
@@ -692,7 +738,8 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "seat_folder"
         ]
       },
       {
@@ -709,7 +756,8 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "seat_folder"
         ]
       },
       {
@@ -726,7 +774,9 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "path_outside_data_root",
+          "seat_folder"
         ]
       },
       {
@@ -747,7 +797,10 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "protected_setting",
+          "seat_folder",
+          "start_pending"
         ]
       },
       {
@@ -778,7 +831,8 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "seat_folder"
         ]
       },
       {
@@ -794,10 +848,13 @@
           "$ref": "protocol.schema.json#/$defs/shockState"
         },
         "agent_refusals": [
+          "approval_void",
           "level_too_low",
           "not_approved",
           "not_controller",
+          "seat_folder",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -814,10 +871,12 @@
           "$ref": "protocol.schema.json#/$defs/shockState"
         },
         "agent_refusals": [
+          "approval_void",
           "level_too_low",
           "not_approved",
           "not_controller",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -838,6 +897,7 @@
           "not_approved",
           "not_controller",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -858,6 +918,7 @@
           "not_approved",
           "not_controller",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -877,7 +938,9 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "seat_folder",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -897,7 +960,9 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "seat_folder",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -918,6 +983,7 @@
           "not_approved",
           "not_controller",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -984,7 +1050,8 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "start_pending"
         ]
       },
       {
@@ -1013,7 +1080,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/runLogResult"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "seat_folder"
+        ]
       },
       {
         "name": "shock.subscribe",
@@ -1027,7 +1096,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/shockSubscribeResult"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "seat_folder"
+        ]
       },
       {
         "name": "shock.pulses",
@@ -1041,7 +1112,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/shockPulsesResult"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "seat_folder"
+        ]
       },
       {
         "name": "shock.pulse",
@@ -1055,7 +1128,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/shockPulseResult"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "seat_folder"
+        ]
       },
       {
         "name": "srs.configure",
@@ -1075,7 +1150,10 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "protected_setting",
+          "seat_folder",
+          "start_pending"
         ]
       },
       {
@@ -1106,7 +1184,8 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "seat_folder"
         ]
       },
       {
@@ -1123,7 +1202,9 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "path_outside_data_root",
+          "seat_folder"
         ]
       },
       {
@@ -1140,7 +1221,9 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "path_outside_data_root",
+          "seat_folder"
         ]
       },
       {
@@ -1156,10 +1239,13 @@
           "$ref": "protocol.schema.json#/$defs/srsState"
         },
         "agent_refusals": [
+          "approval_void",
           "level_too_low",
           "not_approved",
           "not_controller",
+          "seat_folder",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -1176,10 +1262,12 @@
           "$ref": "protocol.schema.json#/$defs/srsState"
         },
         "agent_refusals": [
+          "approval_void",
           "level_too_low",
           "not_approved",
           "not_controller",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -1200,6 +1288,7 @@
           "not_approved",
           "not_controller",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -1220,6 +1309,7 @@
           "not_approved",
           "not_controller",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -1239,7 +1329,9 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "seat_folder",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -1306,7 +1398,8 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "start_pending"
         ]
       },
       {
@@ -1335,7 +1428,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/runLogResult"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "seat_folder"
+        ]
       },
       {
         "name": "srs.subscribe",
@@ -1349,7 +1444,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/srsSubscribeResult"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "seat_folder"
+        ]
       },
       {
         "name": "srs.pulses",
@@ -1363,7 +1460,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/srsPulsesResult"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "seat_folder"
+        ]
       },
       {
         "name": "srs.pulse",
@@ -1377,7 +1476,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/srsPulseResult"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "seat_folder"
+        ]
       },
       {
         "name": "mimo_shock.configure",
@@ -1394,7 +1495,10 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "protected_setting",
+          "seat_folder",
+          "start_pending"
         ]
       },
       {
@@ -1424,10 +1528,12 @@
           "$ref": "protocol.schema.json#/$defs/mimoShockState"
         },
         "agent_refusals": [
+          "approval_void",
           "level_too_low",
           "not_approved",
           "not_controller",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -1444,10 +1550,12 @@
           "$ref": "protocol.schema.json#/$defs/mimoShockState"
         },
         "agent_refusals": [
+          "approval_void",
           "level_too_low",
           "not_approved",
           "not_controller",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -1468,7 +1576,9 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "seat_folder",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -1489,6 +1599,7 @@
           "not_approved",
           "not_controller",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -1555,7 +1666,8 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "start_pending"
         ]
       },
       {
@@ -1584,7 +1696,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/runLogResult"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "seat_folder"
+        ]
       },
       {
         "name": "mimo_shock.subscribe",
@@ -1598,7 +1712,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/mimoShockSubscribeResult"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "seat_folder"
+        ]
       },
       {
         "name": "mimo_shock.pulses",
@@ -1612,7 +1728,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/mimoShockPulsesResult"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "seat_folder"
+        ]
       },
       {
         "name": "mimo_shock.pulse",
@@ -1626,7 +1744,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/mimoShockPulseResult"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "seat_folder"
+        ]
       },
       {
         "name": "mimo_sine.configure",
@@ -1646,7 +1766,10 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "protected_setting",
+          "seat_folder",
+          "start_pending"
         ]
       },
       {
@@ -1676,10 +1799,13 @@
           "$ref": "protocol.schema.json#/$defs/mimoSineState"
         },
         "agent_refusals": [
+          "approval_void",
           "level_too_low",
           "not_approved",
           "not_controller",
+          "seat_folder",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -1696,10 +1822,12 @@
           "$ref": "protocol.schema.json#/$defs/mimoSineState"
         },
         "agent_refusals": [
+          "approval_void",
           "level_too_low",
           "not_approved",
           "not_controller",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -1720,7 +1848,9 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "seat_folder",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -1740,7 +1870,9 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "seat_folder",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -1760,7 +1892,9 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "seat_folder",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -1779,6 +1913,7 @@
         "agent_refusals": [
           "level_too_low",
           "not_controller",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -1799,6 +1934,7 @@
           "not_approved",
           "not_controller",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -1817,6 +1953,7 @@
         "agent_refusals": [
           "level_too_low",
           "not_controller",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -1836,7 +1973,9 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "seat_folder",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -1856,7 +1995,9 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "seat_folder",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -1923,7 +2064,8 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "start_pending"
         ]
       },
       {
@@ -1952,7 +2094,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/runLogResult"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "seat_folder"
+        ]
       },
       {
         "name": "mimo_sine.report",
@@ -1980,7 +2124,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/mimoSineSubscribeResult"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "seat_folder"
+        ]
       },
       {
         "name": "mimo_twr.configure",
@@ -2000,7 +2146,10 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "protected_setting",
+          "seat_folder",
+          "start_pending"
         ]
       },
       {
@@ -2032,7 +2181,10 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "path_outside_data_root",
+          "seat_folder",
+          "start_pending"
         ]
       },
       {
@@ -2048,10 +2200,12 @@
           "$ref": "protocol.schema.json#/$defs/mimoTwrState"
         },
         "agent_refusals": [
+          "approval_void",
           "level_too_low",
           "not_approved",
           "not_controller",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -2068,10 +2222,12 @@
           "$ref": "protocol.schema.json#/$defs/mimoTwrState"
         },
         "agent_refusals": [
+          "approval_void",
           "level_too_low",
           "not_approved",
           "not_controller",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -2110,6 +2266,7 @@
           "not_approved",
           "not_controller",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -2130,6 +2287,7 @@
           "not_approved",
           "not_controller",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -2150,6 +2308,7 @@
           "not_approved",
           "not_controller",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -2169,7 +2328,9 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "seat_folder",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -2236,7 +2397,8 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "start_pending"
         ]
       },
       {
@@ -2265,7 +2427,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/runLogResult"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "seat_folder"
+        ]
       },
       {
         "name": "mimo_twr.plays",
@@ -2279,7 +2443,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/mimoTwrPlaysResult"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "seat_folder"
+        ]
       },
       {
         "name": "mimo_twr.record",
@@ -2293,7 +2459,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/mimoTwrRecordResult"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "seat_folder"
+        ]
       },
       {
         "name": "mimo_twr.report",
@@ -2321,7 +2489,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/mimoTwrSubscribeResult"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "seat_folder"
+        ]
       },
       {
         "name": "mimo_mixed.configure",
@@ -2338,7 +2508,10 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "protected_setting",
+          "seat_folder",
+          "start_pending"
         ]
       },
       {
@@ -2368,10 +2541,12 @@
           "$ref": "protocol.schema.json#/$defs/mimoMixedState"
         },
         "agent_refusals": [
+          "approval_void",
           "level_too_low",
           "not_approved",
           "not_controller",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -2388,10 +2563,12 @@
           "$ref": "protocol.schema.json#/$defs/mimoMixedState"
         },
         "agent_refusals": [
+          "approval_void",
           "level_too_low",
           "not_approved",
           "not_controller",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -2412,6 +2589,7 @@
           "not_approved",
           "not_controller",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -2449,7 +2627,9 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "seat_folder",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -2469,7 +2649,9 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "seat_folder",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -2488,6 +2670,7 @@
         "agent_refusals": [
           "level_too_low",
           "not_controller",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -2508,6 +2691,7 @@
           "not_approved",
           "not_controller",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -2527,7 +2711,9 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "seat_folder",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -2594,7 +2780,8 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "start_pending"
         ]
       },
       {
@@ -2623,7 +2810,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/runLogResult"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "seat_folder"
+        ]
       },
       {
         "name": "mimo_mixed.subscribe",
@@ -2637,7 +2826,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/mimoMixedSubscribeResult"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "seat_folder"
+        ]
       },
       {
         "name": "mimo_mixed.reference.build_breakpoints",
@@ -2653,7 +2844,8 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "seat_folder"
         ]
       },
       {
@@ -2670,7 +2862,8 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "seat_folder"
         ]
       },
       {
@@ -2687,7 +2880,8 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "seat_folder"
         ]
       },
       {
@@ -2704,7 +2898,9 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "path_outside_data_root",
+          "seat_folder"
         ]
       },
       {
@@ -2725,7 +2921,10 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "protected_setting",
+          "seat_folder",
+          "start_pending"
         ]
       },
       {
@@ -2756,7 +2955,9 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "path_outside_data_root",
+          "seat_folder"
         ]
       },
       {
@@ -2773,7 +2974,8 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "seat_folder"
         ]
       },
       {
@@ -2789,10 +2991,13 @@
           "$ref": "protocol.schema.json#/$defs/sineState"
         },
         "agent_refusals": [
+          "approval_void",
           "level_too_low",
           "not_approved",
           "not_controller",
+          "seat_folder",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -2809,10 +3014,12 @@
           "$ref": "protocol.schema.json#/$defs/sineState"
         },
         "agent_refusals": [
+          "approval_void",
           "level_too_low",
           "not_approved",
           "not_controller",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -2833,6 +3040,7 @@
           "not_approved",
           "not_controller",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -2852,7 +3060,9 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "seat_folder",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -2872,7 +3082,9 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "seat_folder",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -2891,6 +3103,7 @@
         "agent_refusals": [
           "level_too_low",
           "not_controller",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -2911,6 +3124,7 @@
           "not_approved",
           "not_controller",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -2931,6 +3145,7 @@
           "not_approved",
           "not_controller",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -2950,7 +3165,9 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "seat_folder",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -2970,7 +3187,9 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "seat_folder",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -2990,7 +3209,9 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "seat_folder",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -3057,7 +3278,8 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "start_pending"
         ]
       },
       {
@@ -3086,7 +3308,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/runLogResult"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "seat_folder"
+        ]
       },
       {
         "name": "sine.subscribe",
@@ -3100,7 +3324,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/sineSubscribeResult"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "seat_folder"
+        ]
       },
       {
         "name": "mixed.configure",
@@ -3117,7 +3343,10 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "protected_setting",
+          "seat_folder",
+          "start_pending"
         ]
       },
       {
@@ -3147,10 +3376,13 @@
           "$ref": "protocol.schema.json#/$defs/mixedState"
         },
         "agent_refusals": [
+          "approval_void",
           "level_too_low",
           "not_approved",
           "not_controller",
+          "seat_folder",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -3167,10 +3399,12 @@
           "$ref": "protocol.schema.json#/$defs/mixedState"
         },
         "agent_refusals": [
+          "approval_void",
           "level_too_low",
           "not_approved",
           "not_controller",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -3191,6 +3425,7 @@
           "not_approved",
           "not_controller",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -3210,7 +3445,9 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "seat_folder",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -3231,6 +3468,7 @@
           "not_approved",
           "not_controller",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -3249,6 +3487,7 @@
         "agent_refusals": [
           "level_too_low",
           "not_controller",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -3269,6 +3508,7 @@
           "not_approved",
           "not_controller",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -3288,7 +3528,9 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "seat_folder",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -3308,7 +3550,9 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "seat_folder",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -3375,7 +3619,8 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "start_pending"
         ]
       },
       {
@@ -3404,7 +3649,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/runLogResult"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "seat_folder"
+        ]
       },
       {
         "name": "mixed.subscribe",
@@ -3418,7 +3665,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/mixedSubscribeResult"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "seat_folder"
+        ]
       },
       {
         "name": "twr.configure",
@@ -3438,7 +3687,11 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "path_outside_data_root",
+          "protected_setting",
+          "seat_folder",
+          "start_pending"
         ]
       },
       {
@@ -3470,7 +3723,10 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "path_outside_data_root",
+          "seat_folder",
+          "start_pending"
         ]
       },
       {
@@ -3487,7 +3743,8 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "seat_folder"
         ]
       },
       {
@@ -3503,10 +3760,13 @@
           "$ref": "protocol.schema.json#/$defs/twrState"
         },
         "agent_refusals": [
+          "approval_void",
           "level_too_low",
           "not_approved",
           "not_controller",
+          "seat_folder",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -3523,10 +3783,12 @@
           "$ref": "protocol.schema.json#/$defs/twrState"
         },
         "agent_refusals": [
+          "approval_void",
           "level_too_low",
           "not_approved",
           "not_controller",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -3547,6 +3809,7 @@
           "not_approved",
           "not_controller",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -3567,6 +3830,7 @@
           "not_approved",
           "not_controller",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -3587,6 +3851,7 @@
           "not_approved",
           "not_controller",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -3606,7 +3871,9 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "seat_folder",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -3625,6 +3892,8 @@
         "agent_refusals": [
           "level_too_low",
           "not_controller",
+          "seat_folder",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -3691,7 +3960,8 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "start_pending"
         ]
       },
       {
@@ -3720,7 +3990,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/runLogResult"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "seat_folder"
+        ]
       },
       {
         "name": "twr.subscribe",
@@ -3734,7 +4006,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/twrSubscribeResult"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "seat_folder"
+        ]
       },
       {
         "name": "twr.plays",
@@ -3748,7 +4022,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/twrPlaysResult"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "seat_folder"
+        ]
       },
       {
         "name": "twr.record",
@@ -3762,7 +4038,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/twrRecordResult"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "seat_folder"
+        ]
       },
       {
         "name": "explorer.configure",
@@ -3782,7 +4060,10 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "protected_setting",
+          "seat_folder",
+          "start_pending"
         ]
       },
       {
@@ -3812,10 +4093,13 @@
           "$ref": "protocol.schema.json#/$defs/explorerState"
         },
         "agent_refusals": [
+          "approval_void",
           "level_too_low",
           "not_approved",
           "not_controller",
+          "seat_folder",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -3835,7 +4119,9 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "seat_folder",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -3855,7 +4141,9 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "seat_folder",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -3874,6 +4162,7 @@
         "agent_refusals": [
           "level_too_low",
           "not_controller",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -3921,7 +4210,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/explorerSurveyResult"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "seat_folder"
+        ]
       },
       {
         "name": "explorer.survey.clear",
@@ -3937,7 +4228,8 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "start_pending"
         ]
       },
       {
@@ -3971,7 +4263,8 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "start_pending"
         ]
       },
       {
@@ -4000,7 +4293,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/runLogResult"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "seat_folder"
+        ]
       },
       {
         "name": "explorer.subscribe",
@@ -4014,7 +4309,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/explorerSubscribeResult"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "seat_folder"
+        ]
       },
       {
         "name": "recorder.configure",
@@ -4034,7 +4331,10 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "protected_setting",
+          "seat_folder",
+          "start_pending"
         ]
       },
       {
@@ -4064,10 +4364,13 @@
           "$ref": "protocol.schema.json#/$defs/recorderState"
         },
         "agent_refusals": [
+          "approval_void",
           "level_too_low",
           "not_approved",
           "not_controller",
+          "seat_folder",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -4084,10 +4387,13 @@
           "$ref": "protocol.schema.json#/$defs/recorderArmResult"
         },
         "agent_refusals": [
+          "approval_void",
           "level_too_low",
           "not_approved",
           "not_controller",
+          "seat_folder",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -4104,7 +4410,8 @@
           "$ref": "protocol.schema.json#/$defs/recorderState"
         },
         "agent_refusals": [
-          "not_controller"
+          "not_controller",
+          "seat_folder"
         ]
       },
       {
@@ -4123,7 +4430,9 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "seat_folder",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -4142,6 +4451,8 @@
         "agent_refusals": [
           "level_too_low",
           "not_controller",
+          "seat_folder",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -4189,7 +4500,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/recorderRecordingsResult"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "seat_folder"
+        ]
       },
       {
         "name": "recorder.marks",
@@ -4203,7 +4516,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/recorderMarksResult"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "seat_folder"
+        ]
       },
       {
         "name": "recorder.reset",
@@ -4236,7 +4551,8 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "start_pending"
         ]
       },
       {
@@ -4265,7 +4581,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/runLogResult"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "seat_folder"
+        ]
       },
       {
         "name": "recorder.subscribe",
@@ -4279,7 +4597,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/recorderSubscribeResult"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "seat_folder"
+        ]
       },
       {
         "name": "playback.configure",
@@ -4299,7 +4619,11 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "path_outside_data_root",
+          "protected_setting",
+          "seat_folder",
+          "start_pending"
         ]
       },
       {
@@ -4329,10 +4653,13 @@
           "$ref": "protocol.schema.json#/$defs/playbackState"
         },
         "agent_refusals": [
+          "approval_void",
           "level_too_low",
           "not_approved",
           "not_controller",
+          "seat_folder",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -4399,7 +4726,8 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "start_pending"
         ]
       },
       {
@@ -4428,7 +4756,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/playbackLogResult"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "seat_folder"
+        ]
       },
       {
         "name": "modal_test.configure",
@@ -4448,7 +4778,10 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "protected_setting",
+          "seat_folder",
+          "start_pending"
         ]
       },
       {
@@ -4478,10 +4811,13 @@
           "$ref": "protocol.schema.json#/$defs/modalTestState"
         },
         "agent_refusals": [
+          "approval_void",
           "level_too_low",
           "not_approved",
           "not_controller",
+          "seat_folder",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -4500,6 +4836,8 @@
         "agent_refusals": [
           "level_too_low",
           "not_controller",
+          "seat_folder",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -4518,6 +4856,8 @@
         "agent_refusals": [
           "level_too_low",
           "not_controller",
+          "seat_folder",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -4536,6 +4876,8 @@
         "agent_refusals": [
           "level_too_low",
           "not_controller",
+          "seat_folder",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -4552,10 +4894,13 @@
           "$ref": "protocol.schema.json#/$defs/modalTestCallResult"
         },
         "agent_refusals": [
+          "approval_void",
           "level_too_low",
           "not_approved",
           "not_controller",
+          "seat_folder",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -4572,7 +4917,8 @@
           "$ref": "protocol.schema.json#/$defs/modalTestCallResult"
         },
         "agent_refusals": [
-          "not_controller"
+          "not_controller",
+          "seat_folder"
         ]
       },
       {
@@ -4590,6 +4936,8 @@
         "agent_refusals": [
           "level_too_low",
           "not_controller",
+          "seat_folder",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -4608,6 +4956,8 @@
         "agent_refusals": [
           "level_too_low",
           "not_controller",
+          "seat_folder",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -4626,6 +4976,8 @@
         "agent_refusals": [
           "level_too_low",
           "not_controller",
+          "seat_folder",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -4644,6 +4996,8 @@
         "agent_refusals": [
           "level_too_low",
           "not_controller",
+          "seat_folder",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -4662,6 +5016,8 @@
         "agent_refusals": [
           "level_too_low",
           "not_controller",
+          "seat_folder",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -4681,7 +5037,9 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "seat_folder",
           "sequence_bound",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -4716,6 +5074,8 @@
         "agent_refusals": [
           "level_too_low",
           "not_controller",
+          "seat_folder",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -4782,7 +5142,8 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "start_pending"
         ]
       },
       {
@@ -4811,7 +5172,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/modalTestLogResult"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "seat_folder"
+        ]
       },
       {
         "name": "laws.list",
@@ -4825,7 +5188,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/lawsListResult"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "seat_folder"
+        ]
       },
       {
         "name": "laws.import",
@@ -4872,7 +5237,11 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "path_outside_data_root",
+          "person_only",
+          "seat_folder",
+          "start_pending"
         ]
       },
       {
@@ -4902,6 +5271,7 @@
           "$ref": "protocol.schema.json#/$defs/simStartResult"
         },
         "agent_refusals": [
+          "approval_void",
           "not_approved",
           "person_only",
           "sequence_bound"
@@ -4952,6 +5322,7 @@
         "agent_refusals": [
           "level_too_low",
           "not_controller",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -4985,7 +5356,8 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "start_pending"
         ]
       },
       {
@@ -5002,7 +5374,8 @@
         },
         "agent_refusals": [
           "level_too_low",
-          "not_controller"
+          "not_controller",
+          "start_pending"
         ]
       },
       {
@@ -5038,6 +5411,22 @@
         ]
       },
       {
+        "name": "seat.clients",
+        "class": "read",
+        "min_level": null,
+        "person_only": true,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/seatClientsResult"
+        },
+        "agent_refusals": [
+          "person_only"
+        ]
+      },
+      {
         "name": "seat.request",
         "class": "run",
         "min_level": 3,
@@ -5051,7 +5440,12 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "no_sequence",
+          "not_configured",
           "not_controller",
+          "seat_folder",
+          "sequence_invalid",
+          "start_pending",
           "stop_condition"
         ]
       },
@@ -5067,7 +5461,11 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/seatAnswer"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "no_such_request",
+          "not_your_request",
+          "seat_folder"
+        ]
       },
       {
         "name": "seat.approve",
@@ -5152,7 +5550,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/runOutcomeResult"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "seat_folder"
+        ]
       },
       {
         "name": "run.note",
@@ -5172,7 +5572,8 @@
           "not_participant",
           "note_limit",
           "note_too_large",
-          "record_open"
+          "record_open",
+          "seat_folder"
         ]
       },
       {
@@ -5191,8 +5592,11 @@
           "bad_sequence",
           "level_too_low",
           "not_controller",
+          "path_outside_data_root",
+          "seat_folder",
           "sequence_running",
-          "sequence_unreadable"
+          "sequence_unreadable",
+          "start_pending"
         ]
       },
       {
@@ -5211,6 +5615,8 @@
           "level_too_low",
           "no_sequence",
           "not_controller",
+          "path_outside_data_root",
+          "seat_folder",
           "sequence_unreadable"
         ]
       },
@@ -5233,6 +5639,7 @@
           "not_controller",
           "sequence_invalid",
           "sequence_running",
+          "start_pending",
           "stop_condition"
         ]
       },

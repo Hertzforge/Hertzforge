@@ -250,6 +250,8 @@ async fn main() {
         ..server::ServiceOptions::default()
     };
     options.record.seat = Some(seat.clone());
+    // Notifications go to the channels the setting names, from a queue of their own.
+    options.record.notify = sds_control::notify::Notifier::start(SeatPaths::system(), seat.clone());
     let service = server::Service::with_options(options);
     let confirm = match AnalysisRecipes::new(&args.analysis) {
         Ok(p) => std::sync::Arc::new(p),

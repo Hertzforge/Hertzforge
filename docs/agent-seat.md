@@ -19,6 +19,7 @@ the agent box reaches the station. The protocol side is in `schema/PROTOCOL.md`,
 | `seat_admin_password` | the Argon2id hash of the Hertzforge admin password, readable by root alone (mode 0600); the service only sees that it is there |
 | `seat_audit.log` | one line per change, never rewritten: the UTC time, the OS account and the change, separated by tabs; a wrong admin password is a line too |
 | `seat_cert.pem`, `seat_key.pem` | the station's self-signed certificate for the agent listener and its key, made at the first `enable` |
+| `seat_notify_secrets.json` | each notification channel's secrets: a webhook's URL and its header's value, an email account's password; made by `add-notify`, owned by the account that ran `sudo` (as the station key is) and readable by it alone (mode 0600) |
 
 No file is off. The control service reads the setting when it starts and every 2 seconds after,
 and honours it only when all of these hold; otherwise the seat is off and the service says why:
@@ -74,6 +75,15 @@ prompt, and nothing is made or changed.
 | `set-ceiling <0-3>` | the highest seat level allowed at this site |
 | `add-client <name> <sha256 \| cert.pem> [--ceiling <0-3>]` | installs an agent client by its certificate's SHA-256 fingerprint, or by its certificate file; its own ceiling defaults to 0 |
 | `remove-client <name>` | removes a client; its connections are dropped at once, and a seat it held goes back to the person who handed it off, if still connected |
+| `walk-away <on\|off>` | allows or refuses walk-away hand-offs at this site (off at first) |
+| `add-notify <name> webhook [--header <name>] [--events <list>]` | adds a webhook channel: it asks for the URL (HTTPS; plain HTTP only to this computer) and, with `--header`, that header's value |
+| `add-notify <name> email --host <host> --from <address> --to <address,...> [--port <n>] [--security starttls\|tls\|none] [--user <account>] [--events <list>]` | adds an email channel over SMTP: STARTTLS (the default, port 587) or TLS (port 465); `none` (port 25) only to this computer. With `--user` it asks for the account's password |
+| `remove-notify <name>` | removes a channel and its secrets |
+| `test-notify <name>` | sends the channel a test message and records whether it was delivered, and when |
+
+`--events` names what a channel is sent, from `alarm`, `run_end`, `hand_back` and `person`, all
+four by default (`schema/PROTOCOL.md`, "Notifications", says when each is sent). A setting holds at
+most 8 channels.
 
 Nothing is changed before the admin password is set, and nothing is changed with a wrong one.
 Each change writes the whole file anew (a temporary file renamed over it) and adds its line to the
@@ -84,6 +94,20 @@ is dropped and reconnects under its new entry.
 The station key is readable only by the account that ran `sudo`, which should be the account that
 runs Hertzforge; if it is not, give that account the key (`chown`), or the agent listener does not
 open and the service says why.
+
+## Notifications and Walk-Away
+
+A walk-away hand-off is a series handed to an agent with no person at the station. The service
+refuses it, with the reason named, unless `walk-away on` is set, the setting has a notification
+channel, and one channel's last `test-notify` was delivered. Test a channel again after changing
+anything at its far end; a failed test counts as none.
+
+The channel's name, kind, host, events and last test are in `seat.json`, readable by every
+account; its URL, header value and password are in `seat_notify_secrets.json` only. The service
+sends while the seat is on, from a queue that never holds it up (64 messages, 15 s timeout, three
+tries), and its log names each try by the channel's name, never a secret. Nothing sent to a
+channel goes into the run records. A person sees the channels (never their secrets) on the admin
+page, through `seat.clients`.
 
 ## The Agent Box
 

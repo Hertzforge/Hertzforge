@@ -90,6 +90,8 @@ async fn main() {
                 ceiling: 3,
             }],
             password_set: true,
+            walk_away: false,
+            notify: Vec::new(),
         },
     )
     .expect("the setting is writable");

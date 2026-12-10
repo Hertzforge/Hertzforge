@@ -186,7 +186,14 @@ interface version, and for the control service every method it serves, each with
 - `agent_refusals`: the reasons the seat refuses it to an agent client at some level or
   standing, with the method's own refusals of an agent's call (`run.note`'s and the
   `sequence.*` methods', each as its section names them), and on every drive verb the
-  approval's refusals, `not_approved` and `sequence_bound`.
+  approval's refusals, `not_approved` and `sequence_bound`. The list is every reason the
+  service can give an agent's call of the method: `person_only` on a person's method or a
+  person's form of it (`laws.check` with a `path`), `approval_void` on the drive verbs that
+  start a run, `start_pending` on every call taken one at a time, `protected_setting` on a
+  prepare call that can change a protected setting, `seat_folder` and
+  `path_outside_data_root` on a call that names a file or folder, `seat.request`'s and
+  `seat.answer`'s own reasons (`not_configured`, `no_sequence`, `sequence_invalid`,
+  `no_such_request`, `not_your_request`), and `session.claim`'s `agent_cannot_claim`.
 
 Every control method's params and result have a definition; the `no_definition` list is
 empty. A method that reads no params names `ignoredParams`: send `{}`, and the service ignores
@@ -2044,7 +2051,7 @@ needs); without the seat, `not_controller`.
 
 | Method | Params | Result |
 |---|---|---|
-| `seat.hand_off` | `{"to","level","scope","stop_on"}` (`stop_on` optional) | the sender's `session.state` |
+| `seat.hand_off` | `{"to","level","scope","stop_on","walk_away"}` (`stop_on` and `walk_away` optional) | the sender's `session.state` |
 | `seat.take_back` | `{"name"}` (optional) | as `session.claim` |
 
 `seat.hand_off` is sent by the person holding the seat. `to` names a connected agent client;
@@ -2058,6 +2065,15 @@ answer, whoever sent it, and the state's feasibility verdict and checks) and `ho
 review hold, checked when the agent sends a run-class method as well as on the service's clock).
 When one is met the agent's run-class methods are refused `stop_condition`, a
 `seat.attention` event goes to every connection, and the run stays as it is.
+
+`walk_away` (true or false, default false; `bad_params` unless a boolean, and unless `scope` is
+`series`) marks a series hand-off with no person at the station: the person walks away and the
+station tells them by its notification channels (below). It is refused, with the reason named,
+`walk_away_not_allowed` unless the station's setting allows walk-away, `walk_away_no_channel`
+unless the setting has a notification channel, and `walk_away_untested` unless one of them was
+last tested and the test was delivered. While an agent holds the seat, `session.state` and
+`session.changed` carry `walk_away` (true for a walk-away hand-off), and the hand-off's note
+says so.
 
 `seat.take_back` works from any person's connection while an agent client holds the seat, present
 or absent, and needs nothing from the agent; a live run goes on under the person. A person's
@@ -2185,6 +2201,36 @@ an approval and not yet ended).
 When a run-scope hand-off ends with its run, its note that the seat returns is written into that
 run's own folder as well as the live log: it is the folder log's last entry before `end.json`, even
 when the record closes before the service sees the run end.
+
+**Installed clients.** `seat.clients` (`{}`, read, a person's only: an agent's is refused
+`person_only`) answers `{"enabled","site_ceiling","listen","clients","walk_away","notify"}`:
+whether the seat is on, the site's ceiling, the agent listener's address (null while it is off),
+each installed client as `{"name","ceiling","connected"}`, whether the setting allows walk-away,
+and each notification channel as `{"name","kind","host","events","last_test"}` (`last_test`
+null, or `{"at","ok","detail"}`). It carries no client fingerprint and no secret: a webhook's
+address (beyond its host), its header's value and an email password are in the station's
+secrets file only. It is the hand-off dialog's list and the
+admin page's view; nothing in the protocol changes the setting.
+
+**Notifications.** The station's administrator adds channels to the seat setting with the admin
+command (`sds-control seat add-notify`, `remove-notify`, `test-notify`; see
+`docs/agent-seat.md`): a webhook (an HTTPS POST of JSON, with an optional secret header) or email
+(SMTP over STARTTLS or TLS; plain only to this computer). While the seat is on, the service sends
+each channel the events it asks for:
+
+| Event | When |
+|---|---|
+| `alarm` | a run ends by an abort, a protection, a fault or a safe stop |
+| `run_end` | any other run end |
+| `hand_back` | the seat comes back from an agent: a take-back, its release, a scope's end, its lease running out |
+| `person` | a person is asked for: an approval request, a sequence's person step, a stop condition met, a series stopped |
+
+A webhook's body is `{"source":"hertzforge","event","title","text","at","data"}` (`at` UTC
+ISO 8601); an email's subject is the title and its body the text. Sending never holds up the
+service: messages go to a queue of 64 and one sender, each with a 15 s timeout and three tries (2 s
+and 10 s apart). A message the full queue cannot take is dropped and said in the service's log.
+Each try is logged by channel name, never with a secret, and nothing a channel is sent goes into a
+run's records.
 
 ### Sequences
 

@@ -559,6 +559,17 @@ impl Service {
             .map(|q| q.to_json())
             .unwrap_or(Value::Null);
         self.emit("seat.request", json!({"request": r, "by": by}));
+        self.tell(
+            crate::notify::Event::Person,
+            format!("Hertzforge: {by} asks a person to approve"),
+            format!(
+                "{by} requested approval ({}); a person at the station reviews it, says the \
+                 setup is ready and approves or declines.",
+                r.get("id").and_then(Value::as_str).unwrap_or("a request")
+            ),
+            json!({"why": "approval_request", "by": by, "id": r.get("id"),
+                   "kind": r.get("kind")}),
+        );
         note_live(
             &inner,
             format!(
