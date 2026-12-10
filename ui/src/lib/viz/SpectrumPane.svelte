@@ -479,6 +479,10 @@
 				draw: [placePlayLine, placeMarker, placeGuides, placeRegions, placeHandles, drawSeriesMarkers, drawMarks],
 				setScale: [
 					(u, key) => {
+						// the range shown, on the area, for scripts that picture a plot zoomed to a range
+						if ((key === 'x' || key === 'y') && u.scales[key].min != null && u.scales[key].max != null) {
+							u.over.dataset[key] = `${u.scales[key].min} ${u.scales[key].max} ${key === 'x' ? logX : logY}`;
+						}
 						if (key === 'x' && !keepingX && onRange && u.scales.x.min != null && u.scales.x.max != null) onRange(u.scales.x.min, u.scales.x.max);
 						if (key === 'x' && !keepingX) askSpan();
 					}

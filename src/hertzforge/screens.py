@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import os
 import subprocess
 import sys
@@ -327,6 +328,73 @@ class Screens:
             'deltaX': 0, 'deltaY': -100.0 * float(notches)})
         self._settled()
 
+    def zoom(self, testid: str = 'spectrum-area', *, x: tuple[float, float] | None = None,
+             y: tuple[float, float] | None = None) -> None:
+        """Zoom the plot whose area is `testid` to show `x` and `y`, (low, high) in the plot's own
+        units, as a person does: the wheel beside an axis to set its span, then a drag along it to
+        place it. Either may be left out. The plot's area says what range it shows, so the zoom is
+        made, read back and made again until it is within a part in a thousand of the axis."""
+        for axis, want in (('x', x), ('y', y)):
+            if want is None:
+                continue
+            for _ in range(4):
+                (low, high), log = self._shown(testid, axis)
+                at = (lambda v: math.log10(v)) if log else (lambda v: v)
+                if log and min(want) <= 0:
+                    raise ScreensError(f'{axis} is on a log scale here, so it shows {want} only '
+                                       'from above zero')
+                lo, hi, to_lo, to_hi = at(low), at(high), at(min(want)), at(max(want))
+                if max(abs(to_lo - lo), abs(to_hi - hi)) <= 1e-3 * (hi - lo):
+                    break
+                # one notch takes a span to 1.02 ** -15 of itself (`wheelScale`)
+                notches = -math.log((to_hi - to_lo) / (hi - lo)) / (15 * math.log(1.02))
+                beside = (0.5, 1.06) if axis == 'x' else (-0.04, 0.5)
+                while abs(notches) > 1e-6:
+                    step = max(-4.0, min(4.0, notches))
+                    self.wheel(testid, beside, step)
+                    notches -= step
+                # a drag along the axis carries the range with it, the pointer holding its value;
+                # a long way is several drags, each kept beside the area
+                for _ in range(12):
+                    (low, high), _ = self._shown(testid, axis)
+                    lo, hi = at(low), at(high)
+                    shift = ((to_lo + to_hi) - (lo + hi)) / 2 / (hi - lo)
+                    if abs(shift) <= 1e-4:
+                        break
+                    step = max(-0.8, min(0.8, shift)) / 2
+                    if axis == 'x':
+                        self._drag(testid, (0.5 + step, 1.06), (0.5 - step, 1.06))
+                    else:
+                        self._drag(testid, (-0.04, 0.5 - step), (-0.04, 0.5 + step))
+
+    def _shown(self, testid: str, axis: str) -> tuple[tuple[float, float], bool]:
+        self._present(testid)
+        said = self._js(f'document.querySelector({json.dumps(_testid(testid))})'
+                        f'.dataset.{axis} || ""')
+        if not said:
+            raise ScreensError(f'{testid!r} does not say what range its {axis} shows')
+        low, high, log = said.split()
+        return (float(low), float(high)), log == 'true'
+
+    def _drag(self, testid: str, start: tuple[float, float], end: tuple[float, float]) -> None:
+        """Press at `start` on the control `testid`, move to `end` in steps, and let go; both
+        are fractions of its width and height from its top left corner."""
+        left, top, width, height = self._js(
+            f'(() => {{ const r = document.querySelector({json.dumps(_testid(testid))})'
+            '.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; })()')
+        points = [(left + (start[0] + (end[0] - start[0]) * k / 8) * width,
+                   top + (start[1] + (end[1] - start[1]) * k / 8) * height) for k in range(9)]
+        self._browser.call('Input.dispatchMouseEvent', {
+            'type': 'mousePressed', 'x': points[0][0], 'y': points[0][1], 'button': 'left',
+            'buttons': 1, 'clickCount': 1})
+        for px, py in points[1:]:
+            self._browser.call('Input.dispatchMouseEvent', {
+                'type': 'mouseMoved', 'x': px, 'y': py, 'button': 'left', 'buttons': 1})
+        self._browser.call('Input.dispatchMouseEvent', {
+            'type': 'mouseReleased', 'x': points[-1][0], 'y': points[-1][1], 'button': 'left',
+            'buttons': 0, 'clickCount': 1})
+        self._settled()
+
     def wait(self, seconds: float) -> None:
         """A pause, for a view that animates into place."""
         time.sleep(max(0.0, float(seconds)))
@@ -415,7 +483,7 @@ def _drain(stream: Any) -> None:
 
 
 #: the step kinds of a steps file, each the `Screens` method of that name
-STEPS = ('workspace', 'open', 'select', 'action', 'click', 'type', 'scroll', 'wheel', 'wait', 'shot')
+STEPS = ('workspace', 'open', 'select', 'action', 'click', 'type', 'scroll', 'wheel', 'zoom', 'wait', 'shot')
 
 
 def run_steps(steps: Sequence[Mapping[str, Any]], out: str | os.PathLike[str], *,
@@ -455,6 +523,8 @@ def run_steps(steps: Sequence[Mapping[str, Any]], out: str | os.PathLike[str], *
                     screens.type(argument, step['text'], enter=bool(step.get('enter', False)))
                 elif kind == 'scroll':
                     screens.scroll(argument, step.get('where', 'start'))
+                elif kind == 'zoom':
+                    screens.zoom(argument, x=step.get('x'), y=step.get('y'))
                 elif kind == 'wheel':
                     screens.wheel(argument, tuple(step.get('at', (0.5, 0.5))), step.get('notches', 1))
                 elif kind == 'shot':

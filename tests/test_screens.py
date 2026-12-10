@@ -170,17 +170,27 @@ def test_a_form_is_filled_as_a_person_fills_it(tmp_path):
 
 
 @pytest.mark.slow
-def test_the_wheel_zooms_a_plot_and_a_long_reading_scrolls(tmp_path):
+def test_a_plot_is_zoomed_to_a_range_and_a_long_reading_scrolls(tmp_path):
     _ready()
     with Screens(width=1024, height=700, scale=1) as screens:
         screens.open(_project())
         screens.select('History')
-        screens.action('project.time_statistics')
-        if not screens.testids('spectrum-area'):
-            pytest.skip('this reading draws no x-y plot')
+        screens.click('read-flat')                         # the trace, on two axes
+        (start, end), log = screens._shown('spectrum-area', 'x')
+        assert not log and start <= 0.01 and end >= 3.9
         before = screens.shot(tmp_path / 'before.png')
-        screens.wheel('spectrum-area', (0.3, 1.05), 3)
+        screens.wheel('spectrum-area', (0.3, 1.05), 1)
+        (low, high), _ = screens._shown('spectrum-area', 'x')
+        # one notch takes the span to 1.02 ** -15 of itself, about the pointer
+        assert high - low == pytest.approx((end - start) * 1.02 ** -15, rel=1e-3)
+        screens.zoom(x=(1.0, 2.0), y=(-0.5, 0.5))
+        (low, high), _ = screens._shown('spectrum-area', 'x')
+        assert (low, high) == pytest.approx((1.0, 2.0), abs=2e-3)
+        (low, high), _ = screens._shown('spectrum-area', 'y')
+        assert (low, high) == pytest.approx((-0.5, 0.5), abs=2e-3)
         after = screens.shot(tmp_path / 'after.png')
+        screens.select('History')
+        screens.action('project.time_statistics')
         screens.scroll('view-reading', 'end')
         with pytest.raises(ScreensError, match='start, center, end or nearest'):
             screens.scroll('view-reading', 'bottom')
