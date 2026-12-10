@@ -7,7 +7,11 @@
 //! A failing or undetermined verdict stops the series and is logged in the series'
 //! log, the next run's log and the judged run's folder; a pass on loosened limits
 //! counts only when the step names them; a recipe that is missing, unpinned, waiting
-//! or out of reach is refused before the series starts. The real analysis service
+//! or out of reach is refused before the series starts. A verdict whose seal the
+//! analysis service does not know, or that answers another folder or other
+//! parameters, fails closed; so do a malformed answer (at once), an answer too slow,
+//! the analysis service going out of reach in the series, and the seat lost during a
+//! confirmation. A confirm step judges only a run of its own series. The real analysis service
 //! and its recipes, end to end, are `tests/test_confirm_sim.py`.
 //!
 //! Every run here is SIMULATED; nothing in this file is evidence about hardware.
@@ -41,7 +45,10 @@ type Calls = Arc<Mutex<Vec<Value>>>;
 fn recipe(id: &str) -> Option<Value> {
     let ready = |params: Value| json!({"id": id, "version": 1, "status": "ready", "digest": "d1", "parameters": params});
     match id {
-        "setup.good" | "setup.bad" | "setup.unsure" => Some(ready(json!({"max_seconds": 120}))),
+        "setup.good" | "setup.bad" | "setup.unsure" | "setup.forged" | "setup.elsewhere"
+        | "setup.other_params" | "setup.malformed" | "setup.slow" => {
+            Some(ready(json!({"max_seconds": 120})))
+        }
         "setup.loose" => Some(ready(json!({"gauge": 0, "level_tol_db": [-1, 1]}))),
         "setup.waits" => Some(json!({"id": id, "version": 1, "status": "waits",
                                      "waits_on": "a geometry seed", "digest": "d1",
@@ -50,8 +57,29 @@ fn recipe(id: &str) -> Option<Value> {
     }
 }
 
-/// The verdict the fake judges each recipe to: sealed, of version 1, digest d1.
+/// The verdict the fake judges each recipe to: sealed, of version 1, digest d1, on
+/// the folder and with the parameters asked, but for the recipes that forge one.
 fn verdict(id: &str, params: &Value) -> Value {
+    let mut parameters = recipe(id).unwrap()["parameters"].clone();
+    for (k, v) in params["parameters"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default()
+    {
+        parameters[k] = v;
+    }
+    let mut v = judged(id, params);
+    v["parameters"] = parameters;
+    match id {
+        "setup.forged" => v["seal"] = json!("f0rged"),
+        "setup.elsewhere" => v["data"]["run_folder"] = json!("/an/older/run"),
+        "setup.other_params" => v["parameters"]["max_seconds"] = json!(1),
+        _ => {}
+    }
+    v
+}
+
+fn judged(id: &str, params: &Value) -> Value {
     let (v, limits, departures) = match id {
         "setup.good" => ("pass", "as_recipe", json!([])),
         "setup.bad" => ("fail", "as_recipe", json!([])),
@@ -76,11 +104,14 @@ fn verdict(id: &str, params: &Value) -> Value {
            "data": {"run_folder": params["run"]}, "seal": "5eal"})
 }
 
-/// A fake analysis service on loopback: `hello`, then an answer to each request.
-async fn fake_analysis(calls: Calls) -> SocketAddr {
+/// A fake analysis service on loopback: `hello`, then an answer to each request
+/// (`recipe.verify` knows only the seal "5eal"); `setup.malformed` answers its run
+/// with text that is not JSON, `setup.slow` its run after 4 s. Aborting the task it
+/// gives closes its listener.
+async fn fake_analysis(calls: Calls) -> (SocketAddr, tokio::task::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move {
+    let task = tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
             let calls = calls.clone();
             tokio::spawn(async move {
@@ -95,7 +126,18 @@ async fn fake_analysis(calls: Calls) -> SocketAddr {
                     calls.lock().unwrap().push(m.clone());
                     let p = &m["params"];
                     let id = p["id"].as_str().unwrap_or_default();
-                    let answer = match (m["method"].as_str(), recipe(id)) {
+                    let method = m["method"].as_str();
+                    if method == Some("recipe.run") && id == "setup.malformed" {
+                        let _ = ws.send(Message::Text("this is not JSON".into())).await;
+                        continue;
+                    }
+                    if method == Some("recipe.run") && id == "setup.slow" {
+                        tokio::time::sleep(Duration::from_secs(4)).await;
+                    }
+                    let answer = match (method, recipe(id)) {
+                        (Some("recipe.verify"), _) => {
+                            json!({"result": {"genuine": p["verdict"]["seal"] == "5eal"}})
+                        }
                         (Some("recipe.get"), Some(r)) => json!({"result": {"recipe": r}}),
                         (Some("recipe.run"), Some(_)) => json!({"result": verdict(id, p)}),
                         _ => json!({"error": {"code": "not_found",
@@ -111,7 +153,7 @@ async fn fake_analysis(calls: Calls) -> SocketAddr {
             });
         }
     });
-    addr
+    (addr, task)
 }
 
 fn no_driver() -> FixedScanner {
@@ -123,6 +165,21 @@ fn no_driver() -> FixedScanner {
 /// The control service, its two listeners, the analysis service it asks and what
 /// that was asked.
 async fn service() -> (Arc<Service>, SocketAddr, SocketAddr, Calls, PathBuf) {
+    let (svc, people, agents, calls, data, _fake) = service_with(|r| r).await;
+    (svc, people, agents, calls, data)
+}
+
+/// The same, the provider as `provider` makes it, and the fake's task.
+async fn service_with(
+    provider: impl FnOnce(AnalysisRecipes) -> AnalysisRecipes,
+) -> (
+    Arc<Service>,
+    SocketAddr,
+    SocketAddr,
+    Calls,
+    PathBuf,
+    tokio::task::JoinHandle<()>,
+) {
     let opts = options(
         no_driver(),
         4.0,
@@ -134,13 +191,10 @@ async fn service() -> (Arc<Service>, SocketAddr, SocketAddr, Calls, PathBuf) {
     let svc = Service::with_options(opts);
     svc.set_site_ceiling(Arc::new(FixedCeiling(Level::Run)));
     let calls = Calls::default();
-    let analysis = fake_analysis(calls.clone()).await;
-    svc.set_sequence_providers(Providers {
-        confirm: Some(Arc::new(
-            AnalysisRecipes::new(&format!("ws://{analysis}/")).unwrap(),
-        )),
-        instruments: None,
-    });
+    let (analysis, fake) = fake_analysis(calls.clone()).await;
+    svc.set_confirm_provider(Arc::new(provider(
+        AnalysisRecipes::new(&format!("ws://{analysis}/")).unwrap(),
+    )));
     let people = serve(svc.clone()).await;
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let agents = listener.local_addr().unwrap();
@@ -149,7 +203,7 @@ async fn service() -> (Arc<Service>, SocketAddr, SocketAddr, Calls, PathBuf) {
         svc.clone(),
         AgentClient::for_tests(AGENT, Level::Run),
     ));
-    (svc, people, agents, calls, data)
+    (svc, people, agents, calls, data, fake)
 }
 
 fn short() -> Value {
@@ -458,6 +512,162 @@ async fn a_confirm_step_that_cannot_run_is_refused_before_the_series() {
         reasons(&v),
         [(1, "confirm_provider_unreachable".to_owned())],
         "{v}"
+    );
+    p.ok("seat.take_back", json!({})).await;
+}
+
+/// A series of a run and one confirm step, approved and started; its end.
+async fn one_confirm(p: &mut Client, a: &mut Client, name: &str, step: Value) -> Value {
+    let seq = sequence(name, json!([run_step(), step]));
+    approved(p, a, &seq).await;
+    a.ok("sequence.start", json!({})).await;
+    ended(a).await
+}
+
+fn stopped_for(done: &Value, words: &[&str]) {
+    assert_eq!(done["state"], "stopped", "{done}");
+    let why = done["stop_reason"].as_str().unwrap();
+    for w in words {
+        assert!(why.contains(w), "{w:?} in {why}");
+    }
+}
+
+/// A verdict the analysis service did not judge (its seal unknown), or one of
+/// another folder or other parameters than asked, fails closed; the seal is asked
+/// of the analysis service (`recipe.verify`), the verdict whole.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_verdict_not_genuine_or_not_of_the_request_fails_closed() {
+    let (_svc, people, agents, calls, _data) = service().await;
+    let mut p = Client::connect(people).await;
+    let mut a = Client::connect(agents).await;
+    ready_agent(&mut p).await;
+    let done = one_confirm(&mut p, &mut a, "forged", confirm("setup.forged")).await;
+    stopped_for(&done, &["setup.forged", "does not know the verdict's seal"]);
+    let asked = ran(&calls, "recipe.verify");
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0]["verdict"]["seal"], "f0rged");
+    let done = one_confirm(&mut p, &mut a, "elsewhere", confirm("setup.elsewhere")).await;
+    stopped_for(&done, &["does not answer what was asked", "/an/older/run"]);
+    let done = one_confirm(
+        &mut p,
+        &mut a,
+        "other params",
+        confirm("setup.other_params"),
+    )
+    .await;
+    stopped_for(
+        &done,
+        &["does not answer what was asked", "max_seconds is 1"],
+    );
+    // the run was asked at the digest the recipe had, so the verdict's is checked
+    assert!(ran(&calls, "recipe.run")
+        .iter()
+        .all(|r| r["digest"] == "d1"));
+    p.ok("seat.take_back", json!({})).await;
+}
+
+/// An answer that is not the protocol's ends the step at once, not at the timeout.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_malformed_answer_fails_the_step_at_once() {
+    let (_svc, people, agents, _calls, _data) = service().await;
+    let mut p = Client::connect(people).await;
+    let mut a = Client::connect(agents).await;
+    ready_agent(&mut p).await;
+    let seq = sequence("malformed", json!([run_step(), confirm("setup.malformed")]));
+    approved(&mut p, &mut a, &seq).await;
+    a.ok("sequence.start", json!({})).await;
+    // the run's own time, then the step: far inside the 300 s a recipe is given
+    let started = Instant::now();
+    let done = ended(&mut a).await;
+    assert!(started.elapsed() < Duration::from_secs(30));
+    stopped_for(&done, &["could not be judged", "text that is not JSON"]);
+    p.ok("seat.take_back", json!({})).await;
+}
+
+/// A recipe that does not answer within the run timeout stops the series.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_confirmation_with_no_answer_in_time_stops_the_series() {
+    let (_svc, people, agents, _calls, _data, _fake) =
+        service_with(|r| r.with_timeouts(Duration::from_secs(10), Duration::from_secs(1))).await;
+    let mut p = Client::connect(people).await;
+    let mut a = Client::connect(agents).await;
+    ready_agent(&mut p).await;
+    let done = one_confirm(&mut p, &mut a, "slow", confirm("setup.slow")).await;
+    stopped_for(&done, &["recipe.run had no answer within 1 s"]);
+    p.ok("seat.take_back", json!({})).await;
+}
+
+/// The analysis service going out of reach after the series started (it answered
+/// the checks at the start) stops the series at its confirm step.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_analysis_service_out_of_reach_in_the_series_stops_it() {
+    let (_svc, people, agents, calls, _data, fake) = service_with(|r| r).await;
+    let mut p = Client::connect(people).await;
+    let mut a = Client::connect(agents).await;
+    ready_agent(&mut p).await;
+    let seq = sequence("vanishes", json!([run_step(), confirm("setup.good")]));
+    approved(&mut p, &mut a, &seq).await;
+    a.ok("sequence.start", json!({})).await;
+    fake.abort();
+    let _ = fake.await;
+    let done = ended(&mut a).await;
+    stopped_for(&done, &["could not be judged", "cannot be reached"]);
+    assert!(ran(&calls, "recipe.run").is_empty());
+    p.ok("seat.take_back", json!({})).await;
+}
+
+/// The seat taken back while a confirmation is under way stops the series at once:
+/// the provider's call is cancelled and nothing passes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_seat_lost_during_a_confirmation_stops_the_series() {
+    let (_svc, people, agents, _calls, _data) = service().await;
+    let mut p = Client::connect(people).await;
+    let mut a = Client::connect(agents).await;
+    ready_agent(&mut p).await;
+    let seq = sequence("seat lost", json!([run_step(), confirm("setup.slow")]));
+    approved(&mut p, &mut a, &seq).await;
+    a.ok("sequence.start", json!({})).await;
+    let until = Instant::now() + LONG;
+    loop {
+        let s = a.ok("sequence.status", json!({})).await;
+        if s["steps"][1]["state"] == "running" {
+            break;
+        }
+        assert!(
+            Instant::now() < until,
+            "the confirm step never started: {s}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let taken = Instant::now();
+    p.ok("seat.take_back", json!({})).await;
+    let done = ended(&mut a).await;
+    assert!(taken.elapsed() < Duration::from_secs(4), "not cancelled");
+    stopped_for(&done, &["the seat was lost"]);
+    let log = lines(Path::new(done["log"].as_str().unwrap()));
+    assert!(!log.iter().any(|e| e["data"]["passed"] == true), "{log:?}");
+}
+
+/// A confirm step judges a run of its own series: a path to an older run, made by
+/// another series, is refused in the series.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_confirm_step_judges_only_a_run_of_its_own_series() {
+    let (_svc, people, agents, calls, data) = service().await;
+    let mut p = Client::connect(people).await;
+    let mut a = Client::connect(agents).await;
+    ready_agent(&mut p).await;
+    let done = one_confirm(&mut p, &mut a, "first", confirm("setup.good")).await;
+    assert_eq!(done["state"], "completed", "{done}");
+    let old = run_folders(&data);
+    assert_eq!(old.len(), 1);
+    let step = json!({"step": "confirm", "name": "setup.good", "version": 1,
+                      "run": old[0].display().to_string()});
+    let done = one_confirm(&mut p, &mut a, "an old run", step).await;
+    stopped_for(&done, &["is not a run this series made"]);
+    assert_eq!(
+        ran(&calls, "recipe.run").len(),
+        1,
+        "the old run was not judged again"
     );
     p.ok("seat.take_back", json!({})).await;
 }

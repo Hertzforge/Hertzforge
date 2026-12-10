@@ -942,6 +942,7 @@ one.
 | `recipe.save` | `{"recipe"}` | `{"id","version","digest"}` |
 | `recipe.templates` | `{}` | `{"templates":[{"id","version","title","institution"}...]}` |
 | `recipe.report` | `{"verdict","template"?,"narrative"?}` | `{"template","format":"markdown","text"}` |
+| `recipe.verify` | `{"verdict"}` | `{"genuine"}`: whether this service judged the verdict, unchanged (its `seal`) |
 
 `recipe.run` opens the run folders read-only. The verdict is judged by the service's code, never
 by the caller: `verdict` is `pass`, `fail` or `not_judged`, with `counts`, `reasons`, the
@@ -950,12 +951,17 @@ SHA-256), the `parameters` used, and `checks`, each one channel against one crit
 `measured` value (or `why` it could not be judged), `test`, `limit` and `result`, failures first,
 at most `max_checks` (64 by default; `more_checks` counts the rest). A run may tighten a pass
 criterion's limit; it may loosen one only within the range the recipe declares for it
-(`ranges`), and is refused `refused` otherwise. `departures` names each parameter given other
-than the recipe's default (`{"name","default","given","kind"}`, `kind` `tightened`, `loosened`
-or `changed`), and `limits` is `as_recipe`, `tightened` or `loosened`; a loosened limit is also
+(`ranges`), and is refused `refused` otherwise. A parameter that is not a limit weakens the check
+in the direction the recipe's `weakens` gives it (`up`, `down` or `either`; `either` when it
+names none) unless the recipe lists it as `neutral` (such as the channel a lab names as its
+gauge). `departures` names each parameter given other than the recipe's default
+(`{"name","default","given","kind"}`, `kind` `tightened`, `loosened`, or `changed` for a neutral
+parameter only), and `limits` is `as_recipe`, `tightened` or `loosened`; a loosened limit is also
 the first of the `reasons`, and every report made from the verdict says so at its top, whatever
 its template. A sign that cannot be read (coherence below the recipe's minimum) fails the
-polarity checks rather than passing them. A recipe whose `status` is
+polarity checks rather than passing them. An optional measure a row says it lacks, and why, is a
+check `not_checked` (counted in `counts.not_checked`), which neither passes nor holds the verdict
+back. A recipe whose `status` is
 `waits` is listed and answered `not_judged` with what it waits on. `recipe.report` lays a verdict
 out with a report template; it takes only a verdict this service gave, unchanged (the verdict's
 `seal`), and marks the narrative as its author's words, not part of the verdict.
@@ -2199,10 +2205,16 @@ the steps of a series on one setup, the unit a series approval covers:
   step or a folder path (relative to the data folder; inside the data or records folder), default
   the last run step before it; `inputs` `{name: run}` likewise; `parameters` the recipe's,
   given; `loosen` the names of the given parameters that loosen a limit. The step passes only
-  on a sealed `pass` of that recipe, version and digest on the recipe's own or tightened limits,
-  or on loosened limits every one of which `loosen` names (the approval digest covers the step,
-  so covers them). A `fail` or a `not_judged` (undetermined) verdict fails the step and stops
-  the series. A lab picks its confirmations in the sequence file; none is required.
+  on a `pass` that answers what was asked (that recipe, version and digest, pinned from
+  `recipe.get` as the step runs; the folder judged; the parameters, the recipe's defaults with
+  the step's) and that the analysis service says it judged (`recipe.verify`), on the recipe's
+  own or tightened limits and parameters, or on loosened ones every one of which `loosen`
+  names (the approval digest covers the step, so covers them). A `fail` or a `not_judged`
+  (undetermined) verdict, a verdict that answers something else or is not genuine, an answer
+  that is not the protocol's (it fails at once), no answer in time, or the analysis service out
+  of reach fails the step and stops the series. `run` judges a run of the series itself: a path
+  that is not the folder of one of the series' runs is refused in the series. A lab picks its
+  confirmations in the sequence file; none is required.
 - `wait_for`: until an instrument's `condition` holds, polled every `poll_s` (0.5 s), at most
   `timeout_s`.
 - `action`: a command to an instrument.
