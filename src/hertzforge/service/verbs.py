@@ -127,7 +127,8 @@ VERBS = {f'project.{name}': verb for name, verb in {
     'transmissibility': 'Transmissibility', 'confidence_band': 'Confidence',
     'partial_coherence': 'Partial Coherence', 'rigid_body_residual': 'Rigid Residual',
     'field_limit': 'Field Limit', 'octave_bands': 'Octaves', 'sine_profile': 'Profile',
-    'cmif': 'Mode Indicators', 'drive_points': 'Drive Points', 'paired_stage': 'Paired Stage',
+    'cmif': 'Mode Indicators', 'drive_points': 'Drive Points',
+    'reciprocal_pairs': 'Reciprocal Pairs', 'paired_stage': 'Paired Stage',
     'spec_stage': 'Spec Stage', 'match_modes': 'Match Modes', 'add_matches': 'Add Matches',
     'delete_matches': 'Delete Matches',
 }.items()}

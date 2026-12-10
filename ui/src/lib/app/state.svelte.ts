@@ -548,9 +548,10 @@ class AnalyzeState {
 	async perform(row: ActionRow, column: ActionColumn): Promise<void> {
 		if (!row.ready) return;
 		if (row.picks) {
-			// an act that only picks (Drive Points): what it picks is shown, and stays picked
+			// an act that picks (Drive Points): what it picks is shown, and stays picked; one that
+			// also draws a reading of them (Reciprocal Pairs) goes on to open it
 			this.app.project.pickRecords(row.picks);
-			return;
+			if (!row.shows) return;
 		}
 		if (row.instant && row.part) {
 			await this.addThenEdit(row);
