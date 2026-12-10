@@ -79,6 +79,7 @@ pub const NAMED: &[(&str, &str, &[&str])] = &[
     ("sequence.status", "result", &["sequenceStatus"]),
     ("sequence.stop", "params", &["ignoredParams"]),
     ("sequence.stop", "result", &["sequenceStatus"]),
+    ("instrument.list", "params", &["ignoredParams"]),
     (
         "seat.setup_ready",
         "result",
@@ -656,6 +657,7 @@ pub const EVENT_TOPICS: &[(&str, &[&str])] = &[
     ("seat.approved", &["seatApproved"]),
     ("seat.declined", &["seatDeclined"]),
     ("sequence.changed", &["sequenceStatus"]),
+    ("instrument.limit", &["instrumentLimitEvent"]),
     ("seat.why", &["seatWhy"]),
     ("seat.answer", &["seatAnswer"]),
     ("seat.setup_ready", &["seatSetupReady"]),

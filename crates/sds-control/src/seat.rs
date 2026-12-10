@@ -497,6 +497,11 @@ pub const TABLE: &[Method] = &[
     m("sequence.start", Run),
     m("sequence.status", Read),
     m("sequence.stop", Stop),
+    // The station's instruments: reading them is observing; a command to one acts
+    // on the test, so it is run level (and a person's needs the seat).
+    m("instrument.list", Read),
+    m("instrument.read", Read),
+    m("instrument.action", Run),
 ];
 
 /// Calls a person alone may make in one form: the method with this member set

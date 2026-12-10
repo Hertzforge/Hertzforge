@@ -2193,6 +2193,60 @@ made and written through, to the series' own log in the data folder,
 `sequences/<UTC start>_<name>.jsonl` (docs/run-folder.md, "Sequence logs"), so entries after the
 last run, or of a series stopped before any run, are kept.
 
+### Instruments
+
+The station's external instruments (a climatic chamber, a supply, anything spoken to in SCPI) are
+listed in `instruments.json` in the service's data folder (`schema/instruments.schema.json`, the
+definition `instrumentList`), read once when the service starts and never set through the
+protocol:
+
+```
+{"format":"hertzforge-instruments/1",
+ "instruments":[
+  {"name":"chamber","driver":"simulated_chamber","title":"Chamber (simulated)","period_s":1,
+   "settings":{"start_c":20,"tau_s":60},
+   "limits":[{"reading":"temperature_c","above":85}]},
+  {"name":"supply","driver":"scpi","timeout_s":2,
+   "settings":{"transport":{"tcp":"192.168.1.20:5025"},"terminator":"\n","check_errors":true,
+               "readings":[{"name":"volts","unit":"V","query":"MEAS:VOLT?"}],
+               "commands":[{"name":"set_volts","send":"VOLT {v}","args":{"v":"number"}}]}}]}
+```
+
+- `driver` is `simulated_chamber` (settles toward its setpoint; commands `set_temperature {c}`,
+  `fail`, `stall`, `recover`), `scpi` (raw TCP `{"tcp":"host:port"}` or serial
+  `{"serial":"/dev/...","baud"}`) or `visa` (not available in this build; listed as a problem).
+- Each instrument runs on a thread of its own, sampling its readings every `period_s` (1 s); every
+  exchange is bounded by its `timeout_s` (2 s). A list with a structural error is not used at all;
+  an instrument that cannot be built is left out and named in `problems`.
+- `limits` are `{"reading","above"}` or `{"reading","below"}`. A sample beyond one asks for the
+  controlled stop of every live run (outcome `safe_stop`, `by` "the service (an instrument
+  limit)"), notes it in each live run's log (`data.action` `instrument_limit`), and emits
+  `instrument.limit` `{"instrument","reading","value","side","bound","at_unix","stopping"}` once per
+  crossing; the reading must come back inside before it fires again. A reading the instrument
+  cannot take does not stop a run.
+
+| Method | Level | Params | Result |
+|---|---|---|---|
+| `instrument.list` | read | `{}` | `{"file","instruments","problems"}`: each instrument's `name`, `driver`, `title`, `period_s`, `timeout_s`, `commands`, `readings`, `limits` and `latest` sample |
+| `instrument.read` | read | `{"instrument"}` | `{"instrument","at_unix","age_s","readings","fault"}`, the latest sample (never a new read) |
+| `instrument.action` | run | `{"instrument","command","args"}` | `{"instrument","command","answer","at_unix","by"}` |
+
+`instrument.action` outside a sequence needs, for an agent, the seat at Run level (the gate's
+`not_controller`, `level_too_low`); a person must hold the seat (`not_controller`). Refused
+`unknown_instrument`, `bad_command` (a command it does not have, or arguments of the wrong kind)
+or `instrument_failed` (`detail.why` one of `timeout`, `malformed_reply`, `io`, `failed`,
+`not_available`, `busy`). Each action is a note in every live run's log, `data`
+`{"action":"instrument_action","instrument","command","args","answer","by"}`.
+
+A sequence's `wait_for` and `action` steps and its instrument hooks are carried out by the same
+instruments. A `wait_for` condition is `{"reading","target","band","hold_s"}` or
+`{"reading","min","max","hold_s"}`: it holds once every sample of the last `hold_s` seconds (0
+by default) is inside, the latest no older than three sampling periods (at least `timeout_s`
+plus one); a reading not yet fresh is "not yet", and a failed instrument fails the step.
+
+Every sample goes into each open run record's folder, `instruments/<name>.jsonl`, on the station's
+clock (docs/run-folder.md).
+
 ### Agent Notes
 
 `run.note` (note, an agent client's at any level, with or without the seat now) `{"action",
@@ -2763,7 +2817,7 @@ could not write (a stream stopped, a file not written). A problem never stops th
 | `completed` | The schedule finished |
 | `operator_stop` | `random.stop` |
 | `operator_abort` | `random.abort` |
-| `safe_stop` | The service stopped the run with the controlled stop: nobody held control for `timeout_s` (see Controller and Observers), or the service was shut down (see Shutting Down); `message` says which |
+| `safe_stop` | The service stopped the run with the controlled stop: nobody held control for `timeout_s` (see Controller and Observers), the service was shut down (see Shutting Down), or a station instrument crossed a limit (see Instruments); `message` says which |
 | `aborted` | A protection abort tripped; `trip` says which |
 | `held` | The coherence gate held: the band coherence stayed below `coherence_floor`, so the run never drove at test level |
 | `sysid_level_unreachable` | System identification could not bring the control response to `pretest.level_db` within its drive ceiling, or the response did not settle on it; the run never drove at test level |
@@ -2935,8 +2989,9 @@ and is the run's level history and alarm record. `shock.log` and its event take 
 An entry a command made names its sender in `data.by`: a client as the session names it (its
 name and its role, "Bench agent (controller)"), or the service itself, in one of three fixed
 names that are no client's: "the service (nobody held control)" (the safe stop when nobody held
-control), "the service (shutting down)" (the stop at shutdown) and "a sender the run was not told
-of" (a stop whose sender was lost; the log never guesses one). `by` null is no sender (an end
+control), "the service (shutting down)" (the stop at shutdown), "the service (an instrument
+limit)" (the safe stop when a station instrument's reading crossed a limit, "Instruments") and "a
+sender the run was not told of" (a stop whose sender was lost; the log never guesses one). `by` null is no sender (an end
 the schedule or a protection brought), and "schedule" a level the schedule set; every module's
 log names its senders the same way. A report counts as an operator's action only an entry a
 client sent, and never an `agent_note` (an agent client's own note, "Agent Notes").

@@ -76,8 +76,11 @@ mod agent_methods;
 mod approval_methods;
 #[path = "server_explorer.rs"]
 mod explorer_methods;
+#[path = "server_instruments.rs"]
+mod instrument_methods;
 #[path = "server_notes.rs"]
 mod note_methods;
+pub use instrument_methods::BankProvider;
 #[path = "server_seat.rs"]
 mod seat_methods;
 #[path = "server_sequence.rs"]
@@ -308,8 +311,8 @@ pub(crate) const METHODS: &str = "session.state, session.claim, session.release,
     modal_test.reset, modal_test.clear, modal_test.state, modal_test.log, laws.list, laws.import, laws.check, sim.profiles, \
     sim.start, sim.stop, sim.state, seat.hand_off, seat.take_back, seat.request, \
     seat.approve, seat.decline, seat.why, seat.answer, seat.setup_ready, run.outcome, \
-    run.note, sequence.load, sequence.validate, sequence.start, sequence.status and \
-    sequence.stop";
+    run.note, sequence.load, sequence.validate, sequence.start, sequence.status, \
+    sequence.stop, instrument.list, instrument.read and instrument.action";
 
 /// Refuse to serve anywhere but loopback. `localhost` and any loopback address pass.
 pub fn check_loopback(host: &str) -> Result<(), String> {
@@ -1133,6 +1136,8 @@ pub struct Service {
     notes: std::sync::Mutex<note_methods::NoteLedger>,
     /// What a sequence's confirm, wait_for and action steps are carried out by.
     sequence_providers: std::sync::RwLock<crate::sequence::Providers>,
+    /// The station's instruments, once started (`Service::start_instruments`).
+    instruments: std::sync::OnceLock<instrument_methods::Station>,
 }
 
 fn unix_s() -> u64 {
@@ -1358,6 +1363,7 @@ impl Service {
             sequence: std::sync::Mutex::new(sequence_methods::Slot::default()),
             notes: std::sync::Mutex::new(note_methods::NoteLedger::default()),
             sequence_providers: std::sync::RwLock::new(Default::default()),
+            instruments: std::sync::OnceLock::new(),
         })
     }
 
@@ -2599,6 +2605,9 @@ impl Service {
             "sequence.start" => self.sequence_start(conn).await,
             "sequence.status" => Ok(self.sequence_status()),
             "sequence.stop" => self.sequence_stop(conn).await,
+            "instrument.list" => Ok(self.instrument_list()),
+            "instrument.read" => self.instrument_read(params),
+            "instrument.action" => self.instrument_action(conn, params).await,
 
             "station.list" => self.station_list(params).await,
             "station.select" => self.station_select(conn, params).await,

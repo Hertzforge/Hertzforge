@@ -1920,6 +1920,200 @@
         "seq": {"type": ["integer", "null"], "minimum": 0}
       }
     },
+    "instrumentName": {"type": "string", "minLength": 1, "maxLength": 64, "description": "An instrument's name on the station: letters, digits, _ and -; it names its stream file in a run folder (instruments/<name>.jsonl)."},
+    "instrumentLimit": {
+      "type": "object", "required": ["reading"], "additionalProperties": false,
+      "description": "A reading beyond a bound asks for the service's safe stop of every live run: above or below, one of them.",
+      "properties": {
+        "reading": {"type": "string", "minLength": 1},
+        "above": {"type": "number"},
+        "below": {"type": "number"}
+      },
+      "oneOf": [{"required": ["above"]}, {"required": ["below"]}]
+    },
+    "instrumentReadings": {
+      "type": "object", "additionalProperties": {"type": "number"},
+      "description": "Each reading by name, in its unit (instrument.list gives the units)."
+    },
+    "instrumentList": {
+      "type": "object", "required": ["format", "instruments"], "additionalProperties": false,
+      "description": "The station's instrument list: instruments.json in the control service's data folder, read when the service starts; never sent on the wire. schema/PROTOCOL.md, \"Instruments\", describes it.",
+      "properties": {
+        "format": {"const": "hertzforge-instruments/1"},
+        "note": {"type": "string"},
+        "instruments": {"type": "array", "items": {"$ref": "#/$defs/instrumentEntry"}}
+      }
+    },
+    "instrumentEntry": {
+      "description": "One instrument of the station's list, by its driver. Every entry may give title, period_s (between samples, 1), timeout_s (each I/O, 2) and limits.",
+      "oneOf": [
+        {
+          "type": "object", "required": ["name", "driver"], "additionalProperties": false,
+          "properties": {
+            "name": {"$ref": "#/$defs/instrumentName"}, "driver": {"const": "simulated_chamber"},
+            "title": {"type": "string"}, "period_s": {"type": "number", "exclusiveMinimum": 0},
+            "timeout_s": {"type": "number", "exclusiveMinimum": 0},
+            "limits": {"type": "array", "items": {"$ref": "#/$defs/instrumentLimit"}},
+            "start_c": {"type": "number"}, "setpoint_c": {"type": "number"},
+            "tau_s": {"type": "number", "exclusiveMinimum": 0},
+            "speed": {"type": "number", "exclusiveMinimum": 0, "description": "Simulated seconds per wall second."}
+          }
+        },
+        {
+          "type": "object", "required": ["name", "driver", "transport"], "additionalProperties": false,
+          "properties": {
+            "name": {"$ref": "#/$defs/instrumentName"}, "driver": {"const": "scpi"},
+            "title": {"type": "string"}, "period_s": {"type": "number", "exclusiveMinimum": 0},
+            "timeout_s": {"type": "number", "exclusiveMinimum": 0},
+            "limits": {"type": "array", "items": {"$ref": "#/$defs/instrumentLimit"}},
+            "transport": {
+              "oneOf": [
+                {"type": "object", "required": ["tcp"], "additionalProperties": false,
+                 "properties": {"tcp": {"type": "string", "minLength": 1, "description": "host:port, raw SCPI (port 5025 style)."}}},
+                {"type": "object", "required": ["serial"], "additionalProperties": false,
+                 "properties": {"serial": {"type": "string", "minLength": 1}, "baud": {"type": "integer", "minimum": 1}}}
+              ]
+            },
+            "terminator": {"enum": ["\n", "\r\n"]},
+            "check_errors": {"type": "boolean", "description": "Ask SYST:ERR? after each command and fail on any error the instrument reports."},
+            "readings": {
+              "type": "array",
+              "items": {
+                "type": "object", "required": ["name", "unit", "query"], "additionalProperties": false,
+                "properties": {"name": {"type": "string", "minLength": 1}, "unit": {"type": "string", "minLength": 1}, "query": {"type": "string", "minLength": 1}}
+              }
+            },
+            "commands": {
+              "type": "array",
+              "items": {
+                "type": "object", "required": ["name"], "additionalProperties": false,
+                "description": "A command: send (no answer) or query (one line back, reply text or number); {arg} in its text stands for an argument of args.",
+                "properties": {
+                  "name": {"type": "string", "minLength": 1},
+                  "send": {"type": "string", "minLength": 1},
+                  "query": {"type": "string", "minLength": 1},
+                  "reply": {"enum": ["text", "number"]},
+                  "args": {"type": "object", "additionalProperties": {"enum": ["number", "integer", "boolean", "string"]}}
+                },
+                "oneOf": [{"required": ["send"]}, {"required": ["query"]}]
+              }
+            }
+          }
+        },
+        {
+          "type": "object", "required": ["name", "driver", "resource"], "additionalProperties": false,
+          "description": "VISA is not in this build: such an instrument is left out at start, and instrument.list says why.",
+          "properties": {
+            "name": {"$ref": "#/$defs/instrumentName"}, "driver": {"const": "visa"},
+            "title": {"type": "string"}, "period_s": {"type": "number", "exclusiveMinimum": 0},
+            "timeout_s": {"type": "number", "exclusiveMinimum": 0},
+            "limits": {"type": "array", "items": {"$ref": "#/$defs/instrumentLimit"}},
+            "resource": {"type": "string", "minLength": 1}
+          }
+        }
+      ]
+    },
+    "instrumentLatest": {
+      "type": "object", "required": ["at_unix", "age_s", "readings", "fault"], "additionalProperties": false,
+      "description": "An instrument's latest sample: when it was taken on the station's clock, how old it is, and its readings, or why it could not be read.",
+      "properties": {
+        "at_unix": {"type": ["number", "null"]},
+        "age_s": {"type": ["number", "null"], "minimum": 0},
+        "readings": {"oneOf": [{"$ref": "#/$defs/instrumentReadings"}, {"type": "null"}]},
+        "fault": {"type": ["string", "null"]}
+      }
+    },
+    "instrumentListResult": {
+      "type": "object", "required": ["file", "instruments", "problems"], "additionalProperties": false,
+      "properties": {
+        "file": {"type": "string", "description": "The station's instrument list, read at the service's start."},
+        "instruments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "driver", "title", "commands", "readings", "limits", "period_s", "timeout_s", "latest"],
+            "additionalProperties": false,
+            "properties": {
+              "name": {"$ref": "#/$defs/instrumentName"},
+              "driver": {"enum": ["simulated_chamber", "scpi"]},
+              "title": {"type": ["string", "null"]},
+              "commands": {
+                "type": "array",
+                "items": {
+                  "type": "object", "required": ["name", "args"], "additionalProperties": false,
+                  "properties": {
+                    "name": {"type": "string", "minLength": 1},
+                    "args": {"type": "object", "additionalProperties": {"enum": ["number", "integer", "boolean", "string"]}}
+                  }
+                }
+              },
+              "readings": {
+                "type": "array",
+                "items": {"type": "object", "required": ["name", "unit"], "additionalProperties": false,
+                          "properties": {"name": {"type": "string", "minLength": 1}, "unit": {"type": "string"}}}
+              },
+              "limits": {"type": "array", "items": {"$ref": "#/$defs/instrumentLimit"}},
+              "period_s": {"type": "number", "exclusiveMinimum": 0},
+              "timeout_s": {"type": "number", "exclusiveMinimum": 0},
+              "latest": {"oneOf": [{"$ref": "#/$defs/instrumentLatest"}, {"type": "null"}]}
+            }
+          }
+        },
+        "problems": {
+          "type": "array",
+          "description": "Why the list, or an instrument on it, is not in use (instrument null for the list as a whole).",
+          "items": {"type": "object", "required": ["instrument", "message"], "additionalProperties": false,
+                    "properties": {"instrument": {"type": ["string", "null"]}, "message": {"type": "string"}}}
+        }
+      }
+    },
+    "instrumentReadParams": {
+      "type": "object", "required": ["instrument"], "additionalProperties": false,
+      "properties": {"instrument": {"type": "string", "minLength": 1}}
+    },
+    "instrumentReadResult": {
+      "type": "object", "required": ["instrument", "at_unix", "age_s", "readings", "fault"], "additionalProperties": false,
+      "description": "The instrument's latest sample, taken on its own thread (never a new read); at_unix null before its first.",
+      "properties": {
+        "instrument": {"type": "string", "minLength": 1},
+        "at_unix": {"type": ["number", "null"]},
+        "age_s": {"type": ["number", "null"], "minimum": 0},
+        "readings": {"oneOf": [{"$ref": "#/$defs/instrumentReadings"}, {"type": "null"}]},
+        "fault": {"type": ["string", "null"]}
+      }
+    },
+    "instrumentActionParams": {
+      "type": "object", "required": ["instrument", "command"], "additionalProperties": false,
+      "description": "A command to an instrument: run level for an agent client, and a person must hold the seat.",
+      "properties": {
+        "instrument": {"type": "string", "minLength": 1},
+        "command": {"type": "string", "minLength": 1},
+        "args": {"type": ["object", "null"], "description": "Each of the command's arguments, of its type (instrument.list)."}
+      }
+    },
+    "instrumentActionResult": {
+      "type": "object", "required": ["instrument", "command", "answer", "at_unix", "by"], "additionalProperties": false,
+      "properties": {
+        "instrument": {"type": "string", "minLength": 1},
+        "command": {"type": "string", "minLength": 1},
+        "answer": {"description": "The instrument's answer: null for a command with none, text or a number for a query."},
+        "at_unix": {"type": "number"},
+        "by": {"type": "string", "minLength": 1}
+      }
+    },
+    "instrumentLimitEvent": {
+      "type": "object", "required": ["instrument", "reading", "value", "side", "bound", "at_unix", "stopping"], "additionalProperties": false,
+      "description": "A reading crossed a limit (instrument.limit): with a run live (stopping), the service stops every live run with the safe stop, sent by \"the service (an instrument limit)\".",
+      "properties": {
+        "instrument": {"type": "string", "minLength": 1},
+        "reading": {"type": "string", "minLength": 1},
+        "value": {"type": "number"},
+        "side": {"enum": ["above", "below"]},
+        "bound": {"type": "number"},
+        "at_unix": {"type": "number"},
+        "stopping": {"type": "boolean"}
+      }
+    },
     "sequenceFile": {
       "type": "object", "required": ["format", "name", "steps"], "additionalProperties": false,
       "description": "A sequence file (*.hfseq.json): the steps of a series on one setup, the unit a series approval covers. After the person step that follows a run, only person steps may come.",

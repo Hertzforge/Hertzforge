@@ -81,7 +81,8 @@ RESUME_KINDS = frozenset({'resume', 'resumed'})
 #: service's `session::SERVICE_SENDERS`)
 SERVICE_SENDERS = frozenset({'the service (nobody held control)',
                              'the service (shutting down)',
-                             'a sender the run was not told of'})
+                             'a sender the run was not told of',
+                             'the service (an instrument limit)'})
 
 #: the log kind of an agent client's own note (schema/PROTOCOL.md, "Agent
 #: Notes"): the agent's record of its reasoning, never an operator's or the
