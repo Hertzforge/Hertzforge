@@ -67,8 +67,9 @@ classifiers = [
 # The MCP adapter (`hertzforge.mcp`), for an agent host that speaks the
 # Model Context Protocol; the station needs none of it.
 mcp = [
-    # MIT: the official MCP Python SDK
-    "mcp",
+    # MIT: the official MCP Python SDK; the adapter is written to its 2.x
+    # server API (handlers given to the low-level Server), which 1.x lacks
+    "mcp>=2.3,<3",
 ]
 
 [project.urls]
@@ -81,7 +82,7 @@ hertzforge = "hertzforge.__main__:main"
 [tool.setuptools.package-data]
 hertzforge = ["py.typed", "io/escdf_specifications/*.txt", "io/escdf_specifications/LICENSE",
               "report/viewer.html", "shell/**/*", "demo/*.json",
-              "recipes/builtin/*.json", "recipes/templates/*.json"]
+              "recipes/builtin/*.json", "recipes/templates/*.json", "mcp/schema/*.json"]
 
 [tool.ruff]
 # Ruff's own rule set, 100 columns.
