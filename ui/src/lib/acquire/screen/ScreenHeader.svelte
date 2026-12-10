@@ -8,6 +8,7 @@
 	import type { Snippet } from 'svelte';
 	import type { RunBarHost } from '../actions';
 	import ConfigureButton from '../ConfigureButton.svelte';
+	import SeatControls from '$lib/agent/SeatControls.svelte';
 	import StateChip from '../StateChip.svelte';
 	import { clock, db, phaseWord } from '../words';
 
@@ -145,7 +146,7 @@
 			{#if !compact}<button class="btn sm primary" data-testid="claim" onclick={() => acq.claim()} disabled={!canClaim || acq.busy === 'Take Control'} title={canClaim ? 'Take control of the station and the run.' : seat?.present ? `${seat.name} has control. Control passes when it is released.` : 'The control service is not connected.'}>
 				Take Control
 			</button>{/if}
-		{/if}
+		{/if}{#if !compact}<SeatControls connected={acq.connected} />{/if}
 		{#if ends}
 			<span class="ends" role="group" aria-label="Stop the run">
 				{#if a.stop.visible}

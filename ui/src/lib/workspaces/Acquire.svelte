@@ -33,6 +33,9 @@
 	import TestTypeChooser from '$lib/acquire/TestTypeChooser.svelte';
 	import ConfigureScreen from '$lib/acquire/ConfigureScreen.svelte';
 	import { STATE_WORDS } from '$lib/acquire/words';
+	import ActivityPane from '$lib/agent/ActivityPane.svelte';
+	import { provideAgentSeatFeed } from '$lib/agent/context';
+	import { agentControlsShown } from '$lib/agent/seat';
 
 	interface Props {
 		app: AppState;
@@ -40,6 +43,11 @@
 	let { app }: Props = $props();
 
 	const tests = $derived(app.tests);
+	// The run screens' headers read the agent seat from here; the activity pane sits beside a
+	// test type's screen only while the station's agent seat is on.
+	// svelte-ignore state_referenced_locally (the shell's one state, never replaced)
+	provideAgentSeatFeed(app.acquire.agent);
+	const paneShown = $derived(agentControlsShown(app.acquire.agentSeat) && tests.screen !== null && tests.screen !== 'chooser' && tests.screen !== 'configure');
 	const liveWord = $derived(
 		app.acquire.isLive && app.acquire.run
 			? STATE_WORDS[app.acquire.run.state]
@@ -73,6 +81,7 @@
 	);
 </script>
 
+{#snippet screens()}
 {#if tests.deciding}
 	<p class="waiting" role="status" data-testid="acquire-waiting">Waiting for the control service</p>
 {:else if tests.screen === 'configure'}
@@ -110,8 +119,31 @@
 {:else}
 	<TestTypeChooser {tests} {liveWord} />
 {/if}
+{/snippet}
+
+{#if paneShown}
+	<div class="agent-split">
+		<div class="agent-main">{@render screens()}</div>
+		<ActivityPane feed={app.acquire.agent} connected={app.acquire.connected} />
+	</div>
+{:else}
+	{@render screens()}
+{/if}
 
 <style>
+	.agent-split {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		height: 100%;
+		min-height: 0;
+	}
+
+	.agent-main {
+		min-width: 0;
+		min-height: 0;
+		height: 100%;
+	}
+
 	/* Shown only if the answer is slow; a quick one never draws it. */
 	.waiting {
 		padding: var(--sp-5);

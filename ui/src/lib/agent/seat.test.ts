@@ -60,10 +60,10 @@ function code(text: string): string {
 		.replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
 }
 
-// A screen that names the agent seat (its store value, its session member or one of its
-// verbs) shows its agent controls only through the gate: the component as a tag, or the
-// function called.
-const NAMES_THE_SEAT = /agentSeat|agent_seat|seat\.(hand_off|take_back|request|approve|decline|why|answer|setup_ready)/;
+// A screen that names the agent seat (its store value, its session member, one of its
+// verbs, or the feed the agent screens read and act through) shows its agent controls only
+// through the gate: the component as a tag, or the function called.
+const NAMES_THE_SEAT = /agentSeat|agent_seat|seat\.(hand_off|take_back|request|approve|decline|why|answer|setup_ready)|AgentSeatFeed|\.agent\.(seat|holder|requests|pending|activity|setting|setupReady|handOff|takeBack|approve|decline|why|markSetupReady)\b/;
 const GATED = /<AgentGate[\s>/]|\bagentControlsShown\s*\(/;
 
 /** Whether a screen file names the agent seat without going through the gate. */
@@ -78,7 +78,7 @@ describe('the screens and the agent seat', () => {
 	const fixture = (name: string) => readFileSync(join(fixtures, name), 'utf8');
 
 	it('flags a screen that names the seat and mentions the gate only in a comment or an import', () => {
-		for (const name of ['ungated_comment.svelte.txt', 'ungated_import.svelte.txt']) {
+		for (const name of ['ungated_comment.svelte.txt', 'ungated_import.svelte.txt', 'ungated_feed.svelte.txt']) {
 			expect(ungated(fixture(name)), name).toBe(true);
 		}
 	});
