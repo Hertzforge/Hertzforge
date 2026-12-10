@@ -49,6 +49,13 @@ fn description() -> &'static Description {
     })
 }
 
+/// Load the description now. A test client does this before it connects, so the
+/// first answer it checks does not stall the test while other connections sit
+/// silent past their heartbeat (the service drops them).
+pub fn prime() {
+    let _ = description();
+}
+
 /// The definitions a row's member names: one `$ref`, or a `oneOf` of them.
 fn refs(member: &Value) -> Vec<String> {
     let one = |r: &Value| {
