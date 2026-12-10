@@ -14,6 +14,7 @@ import numpy as np
 
 from hertzforge.units import signed
 
+from . import display_units
 from . import views as v
 from .descriptors import Operation, Option, Param
 from .ops_project import picks_param
@@ -574,7 +575,7 @@ SHAPE = Param('shape', 'Shape', 'enum', default='half-sine', options=(
     Option('half-sine', 'Half-sine'), Option('sawtooth', 'Sawtooth'),
     Option('trapezoid', 'Trapezoid')))
 PEAK = Param('peak', 'Peak, 0 for the record\'s own', 'number', default=0.0, unit='m/s²',
-             step=1.0)
+             step=1.0, quantity='acceleration')
 DURATION = Param('duration', 'Duration, 0 for the record\'s own', 'number', default=0.0,
                  min=0.0, unit='s', step=0.0005)
 EDGE_WORDS = 'Edge, 0 for a twentieth of the duration'
@@ -608,7 +609,6 @@ def pulse_check(project: Any, params: dict[str, Any]) -> list[dict]:
     (`core.classical_pulse.check_pulse`). A peak or duration left at zero
     is the pulse of the shape asked for that the record most resembles,
     rounded to three figures (`core.classical_pulse.suggest_pulse`)."""
-    import hertzforge as hz
     from hertzforge.core import classical_pulse as pulses
     from hertzforge.drawing.plot.classical_pulse import readout
 
@@ -637,10 +637,11 @@ def pulse_check(project: Any, params: dict[str, Any]) -> list[dict]:
             duration_tolerance=params['duration_tolerance'] / 100.0,
             edge_limit=params['edge_limit'] / 100.0,
             velocity_tolerance=params['velocity_tolerance'] / 100.0, quiet=params['quiet'])
-    words = readout(check, hz.SI)
+    # the sentences in the display units, as the plots and the form are
+    words = readout(check, display_units.words_system())
     names = {'peak': 'Peak', 'duration': 'Duration', 'rise': 'Rise', 'fall': 'Fall',
              'velocity': 'Velocity change', 'outside': 'Outside'}
-    rows = [v.row('Pulse', pulse.describe('m/s²', 1.0), None, 'info')]
+    rows = [v.row('Pulse', pulse.describe(*display_units.words_in('acceleration')), None, 'info')]
     for key, text in words.items():
         status = ('pass' if check.envelope_ok else 'fail') if key == 'outside' else (
             'fail' if text.endswith(', out') else 'pass')
@@ -664,7 +665,8 @@ def pulse_check(project: Any, params: dict[str, Any]) -> list[dict]:
     if out.size:
         lines.append(v.series(f'outside the envelope: {check.outside_count} of {check.points} '
                               'points', 'abort', check.time[out], check.acceleration[out]))
-    record_view = v.spectrum(f'{dof}: {pulse.describe(unit, 1.0)}; {check.describe()}',
+    record_view = v.spectrum(f'{dof}: {pulse.describe(*display_units.words_in("acceleration"))}; '
+                             f'{check.describe()}',
                              v.axis('Time', 's', 'linear'), v.axis('Acceleration', unit, 'linear'),
                              lines, link='time',
                              regions=[v.region(*check.window, 'frame', 'velocity window')])
@@ -683,13 +685,17 @@ def pulse_check(project: Any, params: dict[str, Any]) -> list[dict]:
     return [record_view, velocity_view, v.reading(f'Pulse Check of {name}, {dof}', rows)]
 
 
-def _rating(name: str, label: str, unit: str) -> Param:
-    return Param(name, f'{label}, 0 for none', 'number', default=0.0, min=0.0, unit=unit)
+def _rating(name: str, label: str, unit: str, quantity: str) -> Param:
+    # typed in the display units, as the plots beside the form are drawn in them
+    return Param(name, f'{label}, 0 for none', 'number', default=0.0, min=0.0, unit=unit,
+                 quantity=quantity)
 
 
-STROKE_RATINGS = (_rating('stroke', 'Stroke', 'm'), _rating('velocity', 'Velocity', 'm/s'),
-                  _rating('force', 'Force', 'N'), _rating('moving_mass', 'Moving mass', 'kg'),
-                  _rating('body_mass', 'Body mass', 'kg'))
+STROKE_RATINGS = (_rating('stroke', 'Stroke', 'm', 'length'),
+                  _rating('velocity', 'Velocity', 'm/s', 'velocity'),
+                  _rating('force', 'Force', 'N', 'force'),
+                  _rating('moving_mass', 'Moving mass', 'kg', 'mass'),
+                  _rating('body_mass', 'Body mass', 'kg', 'mass'))
 
 
 def stroke(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -698,7 +704,6 @@ def stroke(project: Any, params: dict[str, Any]) -> list[dict]:
     raw to velocity and displacement, and its peak velocity, its travel
     each way and the force it asks for, each against the shaker's shock
     rating where one is given."""
-    import hertzforge as hz
     from hertzforge.core.stroke import amount, read_stroke
 
     name = params['history']
@@ -707,7 +712,7 @@ def stroke(project: Any, params: dict[str, Any]) -> list[dict]:
     ratings = {param.name: params[param.name] or None for param in STROKE_RATINGS}
     with core_refusals():
         reading = read_stroke(history, row, **ratings)
-    us = hz.SI
+    us = display_units.words_system()
     rows = [v.row('Peak', reading.peak_acceleration, unit_text('acceleration'), 'info'),
             v.row('Peak velocity', reading.peak_velocity, unit_text('velocity'), 'info'),
             v.row('Peak to peak', reading.peak_to_peak, 'm', 'info'),
