@@ -1,6 +1,6 @@
 {
   "about": "The sds/1 protocol's methods, generated from the services' code; do not edit. The control part: cargo run -p sds-control --example interface. The analysis part: python schema/make_interface.py. Shapes are in protocol.schema.json.",
-  "interface": "1.0",
+  "interface": "1.1",
   "protocol": "sds/1",
   "control": {
     "levels": [
@@ -5756,7 +5756,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/instrumentReadResult"
         },
-        "agent_refusals": []
+        "agent_refusals": [
+          "seat_folder"
+        ]
       },
       {
         "name": "instrument.action",
@@ -5773,6 +5775,8 @@
         "agent_refusals": [
           "level_too_low",
           "not_controller",
+          "seat_folder",
+          "start_pending",
           "stop_condition"
         ]
       }

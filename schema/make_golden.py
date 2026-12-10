@@ -7122,7 +7122,7 @@ def main() -> None:
     # text frames: a hello and an error response, no arrays
     (HERE / 'hello.json').write_text(json.dumps(
         {'type': 'hello', 'protocol': 'sds/1', 'service': 'analysis', 'version': '0.1.0',
-         'interface': '1.0'}) + '\n')
+         'interface': '1.1'}) + '\n')
     (HERE / 'response_error.json').write_text(json.dumps(
         {'type': 'response', 'id': 8,
          'error': {'code': 'not_found', 'message': "No operation named 'random.nope'; catalog.list names the ones that exist."}}) + '\n')

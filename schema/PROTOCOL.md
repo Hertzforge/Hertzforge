@@ -140,7 +140,7 @@ plus shape) and drops the `arrays` list. Every listed array is referenced exactl
 
 ```
 hello     {"type":"hello","protocol":"sds/1","service":"analysis"|"control","version":"0.1.0",
-           "interface":"1.0"}
+           "interface":"1.1"}
 request   {"type":"request","id":<int>,"method":"<name>","params":{...}}
 response  {"type":"response","id":<int>,"result":{...}}
           {"type":"response","id":<int>,"error":{"code":"<code>","message":"<text>",
@@ -160,7 +160,9 @@ error from the hardware and Random methods carries a `reason` (see "Refusals" be
 `major.minor`. The minor number goes up for an additive change: a new method, a new optional
 member, a new event topic. The major number goes up for a breaking one: a method removed or
 renamed, a member removed, renamed or made required, a value's meaning changed. Both services
-send `1.0` today.
+send `1.1` today. `1.1` added sequences, instruments, agent notes, notifications and
+`seat.clients` to the control service, and recipes and the agent listener to the analysis
+service, each beside what `1.0` had.
 
 `protocol` is unchanged by this and keeps its rule: the client compares it for an exact match
 and closes the connection on any difference. The shell checks `protocol` only. A client built on
