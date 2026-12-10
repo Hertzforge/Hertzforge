@@ -79,7 +79,7 @@ pub const NAMED: &[(&str, &str, &[&str])] = &[
         &["seatSetupReady", "seatSetupReadyUnchanged"],
     ),
     ("station.list", "result", &["stationList"]),
-    ("station.select", "result", &["stationSelected"]),
+    ("station.select", "result", &["stationSelectResult"]),
     ("channels.get", "result", &["channelTable"]),
     (
         "random.configure",
@@ -295,13 +295,447 @@ pub const NAMED: &[(&str, &str, &[&str])] = &[
     ("modal_test.drive_start", "result", &["modalTestCallResult"]),
     ("modal_test.drive_stop", "result", &["modalTestCallResult"]),
     ("modal_test.sim_hit", "result", &["modalTestCallResult"]),
+    // A check may name the law's world, or its role in a Mixed or MIMO Mixed test.
+    (
+        "laws.check",
+        "params",
+        &["lawsCheckParams", "lawsCheckRoleParams"],
+    ),
     // A mixed check answers with its two roles.
     (
         "laws.check",
         "result",
         &["lawsCheckResult", "mixedLawsCheckResult"],
     ),
+    // The schema backfill: verbs whose params the service ignores, the family's state
+    // as the result of its run verbs, and the shapes shared between families.
+    ("channels.get", "params", &["ignoredParams"]),
+    ("explorer.abort", "params", &["ignoredParams"]),
+    ("explorer.abort", "result", &["explorerState"]),
+    ("explorer.clear", "params", &["ignoredParams"]),
+    ("explorer.clear", "result", &["explorerState"]),
+    ("explorer.config", "params", &["ignoredParams"]),
+    ("explorer.hold", "params", &["ignoredParams"]),
+    ("explorer.log", "params", &["runLogParams"]),
+    ("explorer.log", "result", &["runLogResult"]),
+    ("explorer.reset", "params", &["ignoredParams"]),
+    ("explorer.reset", "result", &["explorerState"]),
+    ("explorer.state", "params", &["ignoredParams"]),
+    ("explorer.stop", "params", &["ignoredParams"]),
+    ("explorer.stop", "result", &["explorerState"]),
+    ("explorer.survey.clear", "params", &["ignoredParams"]),
+    ("mimo_mixed.abort", "params", &["ignoredParams"]),
+    ("mimo_mixed.abort", "result", &["mimoMixedState"]),
+    ("mimo_mixed.adjust", "params", &["ignoredParams"]),
+    ("mimo_mixed.adjust", "result", &["mimoMixedNotBuiltResult"]),
+    ("mimo_mixed.arm", "params", &["ignoredParams"]),
+    ("mimo_mixed.arm", "result", &["mimoMixedState"]),
+    ("mimo_mixed.clear", "params", &["ignoredParams"]),
+    ("mimo_mixed.clear", "result", &["mimoMixedState"]),
+    ("mimo_mixed.config", "params", &["ignoredParams"]),
+    ("mimo_mixed.exclude", "params", &["ignoredParams"]),
+    ("mimo_mixed.exclude", "result", &["mimoMixedNotBuiltResult"]),
+    ("mimo_mixed.hold", "params", &["ignoredParams"]),
+    ("mimo_mixed.hold", "result", &["mimoMixedState"]),
+    (
+        "mimo_mixed.identification.load",
+        "params",
+        &["ignoredParams"],
+    ),
+    (
+        "mimo_mixed.identification.load",
+        "result",
+        &["mimoMixedNotBuiltResult"],
+    ),
+    (
+        "mimo_mixed.identification.save",
+        "params",
+        &["ignoredParams"],
+    ),
+    (
+        "mimo_mixed.identification.save",
+        "result",
+        &["mimoMixedNotBuiltResult"],
+    ),
+    ("mimo_mixed.level", "result", &["randomLevelResult"]),
+    ("mimo_mixed.log", "params", &["runLogParams"]),
+    ("mimo_mixed.log", "result", &["runLogResult"]),
+    ("mimo_mixed.override", "result", &["mimoMixedState"]),
+    ("mimo_mixed.part", "result", &["mixedPartResult"]),
+    ("mimo_mixed.proceed", "params", &["ignoredParams"]),
+    ("mimo_mixed.proceed", "result", &["mimoMixedState"]),
+    ("mimo_mixed.reset", "params", &["ignoredParams"]),
+    ("mimo_mixed.reset", "result", &["mimoMixedState"]),
+    ("mimo_mixed.resume", "params", &["ignoredParams"]),
+    ("mimo_mixed.resume", "result", &["mimoMixedState"]),
+    ("mimo_mixed.start", "params", &["ignoredParams"]),
+    ("mimo_mixed.start", "result", &["mimoMixedState"]),
+    ("mimo_mixed.state", "params", &["ignoredParams"]),
+    ("mimo_mixed.stop", "params", &["ignoredParams"]),
+    ("mimo_mixed.stop", "result", &["mimoMixedState"]),
+    ("mimo_random.abort", "params", &["ignoredParams"]),
+    ("mimo_random.abort", "result", &["mimoStatus"]),
+    ("mimo_random.exclude", "result", &["mimoStatus"]),
+    ("mimo_random.override", "result", &["mimoStatus"]),
+    ("mimo_random.proceed", "params", &["ignoredParams"]),
+    ("mimo_random.proceed", "result", &["mimoStatus"]),
+    ("mimo_random.report", "params", &["ignoredParams"]),
+    ("mimo_random.start", "params", &["ignoredParams"]),
+    ("mimo_random.status", "params", &["ignoredParams"]),
+    ("mimo_random.stop", "params", &["ignoredParams"]),
+    ("mimo_random.stop", "result", &["mimoStatus"]),
+    ("mimo_shock.abort", "params", &["ignoredParams"]),
+    ("mimo_shock.abort", "result", &["mimoShockState"]),
+    ("mimo_shock.arm", "params", &["ignoredParams"]),
+    ("mimo_shock.arm", "result", &["mimoShockState"]),
+    ("mimo_shock.clear", "params", &["ignoredParams"]),
+    ("mimo_shock.clear", "result", &["mimoShockState"]),
+    ("mimo_shock.config", "params", &["ignoredParams"]),
+    ("mimo_shock.fire", "params", &["ignoredParams"]),
+    ("mimo_shock.fire", "result", &["mimoShockState"]),
+    ("mimo_shock.log", "params", &["runLogParams"]),
+    ("mimo_shock.log", "result", &["runLogResult"]),
+    ("mimo_shock.proceed", "result", &["mimoShockState"]),
+    ("mimo_shock.pulse", "params", &["shockPulseParams"]),
+    ("mimo_shock.pulses", "params", &["shockPulsesParams"]),
+    ("mimo_shock.reset", "params", &["ignoredParams"]),
+    ("mimo_shock.reset", "result", &["mimoShockState"]),
+    ("mimo_shock.start", "params", &["ignoredParams"]),
+    ("mimo_shock.start", "result", &["mimoShockState"]),
+    ("mimo_shock.state", "params", &["ignoredParams"]),
+    ("mimo_shock.stop", "params", &["ignoredParams"]),
+    ("mimo_shock.stop", "result", &["mimoShockState"]),
+    ("mimo_sine.abort", "params", &["ignoredParams"]),
+    ("mimo_sine.abort", "result", &["mimoSineState"]),
+    ("mimo_sine.arm", "params", &["sineArmParams"]),
+    ("mimo_sine.arm", "result", &["mimoSineState"]),
+    ("mimo_sine.clear", "params", &["ignoredParams"]),
+    ("mimo_sine.clear", "result", &["mimoSineState"]),
+    ("mimo_sine.config", "params", &["ignoredParams"]),
+    ("mimo_sine.goto", "params", &["sineGotoParams"]),
+    ("mimo_sine.goto", "result", &["sineFrequencyResult"]),
+    ("mimo_sine.hold", "params", &["ignoredParams"]),
+    ("mimo_sine.hold", "result", &["mimoSineState"]),
+    ("mimo_sine.jog", "params", &["sineJogParams"]),
+    ("mimo_sine.jog", "result", &["sineFrequencyResult"]),
+    ("mimo_sine.level", "params", &["sineLevelParams"]),
+    ("mimo_sine.level", "result", &["randomLevelResult"]),
+    ("mimo_sine.log", "params", &["runLogParams"]),
+    ("mimo_sine.log", "result", &["runLogResult"]),
+    ("mimo_sine.mode", "params", &["sineModeParams"]),
+    ("mimo_sine.mode", "result", &["mimoMixedModeResult"]),
+    ("mimo_sine.proceed", "result", &["mimoSineState"]),
+    ("mimo_sine.report", "params", &["ignoredParams"]),
+    ("mimo_sine.reset", "params", &["ignoredParams"]),
+    ("mimo_sine.reset", "result", &["mimoSineState"]),
+    ("mimo_sine.resume", "params", &["ignoredParams"]),
+    ("mimo_sine.resume", "result", &["mimoSineState"]),
+    ("mimo_sine.reverse", "params", &["ignoredParams"]),
+    ("mimo_sine.start", "params", &["ignoredParams"]),
+    ("mimo_sine.start", "result", &["mimoSineState"]),
+    ("mimo_sine.state", "params", &["ignoredParams"]),
+    ("mimo_sine.state", "result", &["mimoSineState"]),
+    ("mimo_sine.stop", "params", &["ignoredParams"]),
+    ("mimo_sine.stop", "result", &["mimoSineState"]),
+    ("mimo_twr.abort", "params", &["ignoredParams"]),
+    ("mimo_twr.abort", "result", &["mimoTwrState"]),
+    ("mimo_twr.arm", "params", &["ignoredParams"]),
+    ("mimo_twr.arm", "result", &["mimoTwrState"]),
+    ("mimo_twr.clear", "params", &["ignoredParams"]),
+    ("mimo_twr.clear", "result", &["mimoTwrState"]),
+    ("mimo_twr.config", "params", &["ignoredParams"]),
+    ("mimo_twr.iterate", "params", &["ignoredParams"]),
+    ("mimo_twr.iterate", "result", &["mimoTwrState"]),
+    ("mimo_twr.log", "params", &["runLogParams"]),
+    ("mimo_twr.log", "result", &["runLogResult"]),
+    ("mimo_twr.play", "params", &["ignoredParams"]),
+    ("mimo_twr.play", "result", &["mimoTwrState"]),
+    ("mimo_twr.plays", "params", &["twrPlaysParams"]),
+    ("mimo_twr.proceed", "params", &["ignoredParams"]),
+    ("mimo_twr.proceed", "result", &["mimoTwrState"]),
+    ("mimo_twr.report", "params", &["ignoredParams"]),
+    ("mimo_twr.reset", "params", &["ignoredParams"]),
+    ("mimo_twr.reset", "result", &["mimoTwrState"]),
+    ("mimo_twr.resolve_hold", "result", &["mimoTwrState"]),
+    ("mimo_twr.start", "params", &["ignoredParams"]),
+    ("mimo_twr.start", "result", &["mimoTwrState"]),
+    ("mimo_twr.state", "params", &["ignoredParams"]),
+    ("mimo_twr.stop", "params", &["ignoredParams"]),
+    ("mimo_twr.stop", "result", &["mimoTwrState"]),
+    ("mixed.abort", "params", &["ignoredParams"]),
+    ("mixed.abort", "result", &["mixedState"]),
+    ("mixed.adjust", "result", &["sineAdjustResult"]),
+    ("mixed.arm", "params", &["randomArmParams"]),
+    ("mixed.arm", "result", &["mixedState"]),
+    ("mixed.clear", "params", &["ignoredParams"]),
+    ("mixed.config", "params", &["ignoredParams"]),
+    ("mixed.hold", "params", &["ignoredParams"]),
+    ("mixed.hold", "result", &["mixedState"]),
+    ("mixed.level", "result", &["randomLevelResult"]),
+    ("mixed.log", "params", &["runLogParams"]),
+    ("mixed.log", "result", &["runLogResult"]),
+    ("mixed.mode", "params", &["ignoredParams"]),
+    ("mixed.mode", "result", &["mimoMixedModeResult"]),
+    ("mixed.proceed", "params", &["ignoredParams"]),
+    ("mixed.proceed", "result", &["mixedState"]),
+    ("mixed.reset", "params", &["ignoredParams"]),
+    ("mixed.reset", "result", &["mixedState"]),
+    ("mixed.resume", "params", &["ignoredParams"]),
+    ("mixed.resume", "result", &["mixedState"]),
+    ("mixed.start", "params", &["ignoredParams"]),
+    ("mixed.start", "result", &["mixedState"]),
+    ("mixed.state", "params", &["ignoredParams"]),
+    ("mixed.stop", "params", &["ignoredParams"]),
+    ("mixed.stop", "result", &["mixedState"]),
+    ("modal_test.abort", "params", &["ignoredParams"]),
+    ("modal_test.clear", "params", &["ignoredParams"]),
+    ("modal_test.clear", "result", &["modalTestState"]),
+    ("modal_test.config", "params", &["ignoredParams"]),
+    ("modal_test.end", "params", &["ignoredParams"]),
+    ("modal_test.reset", "params", &["ignoredParams"]),
+    ("modal_test.reset", "result", &["modalTestState"]),
+    ("modal_test.start", "result", &["modalTestState"]),
+    ("modal_test.state", "params", &["ignoredParams"]),
+    ("playback.abort", "params", &["ignoredParams"]),
+    ("playback.abort", "result", &["playbackState"]),
+    ("playback.clear", "params", &["ignoredParams"]),
+    ("playback.clear", "result", &["playbackState"]),
+    ("playback.config", "params", &["ignoredParams"]),
+    ("playback.reset", "params", &["ignoredParams"]),
+    ("playback.reset", "result", &["playbackState"]),
+    ("playback.start", "result", &["playbackState"]),
+    ("playback.state", "params", &["ignoredParams"]),
+    ("playback.stop", "params", &["ignoredParams"]),
+    ("playback.stop", "result", &["playbackState"]),
+    ("random.abort", "params", &["ignoredParams"]),
+    ("random.abort", "result", &["randomState"]),
+    ("random.arm", "result", &["randomState"]),
+    ("random.clear", "params", &["ignoredParams"]),
+    ("random.config", "params", &["ignoredParams"]),
+    ("random.mode", "result", &["mimoMixedModeResult"]),
+    ("random.proceed", "params", &["ignoredParams"]),
+    ("random.proceed", "result", &["randomState"]),
+    ("random.reset", "params", &["ignoredParams"]),
+    ("random.reset", "result", &["randomState"]),
+    ("random.start", "params", &["ignoredParams"]),
+    ("random.state", "params", &["ignoredParams"]),
+    ("random.stop", "params", &["ignoredParams"]),
+    ("recorder.abort", "params", &["ignoredParams"]),
+    ("recorder.abort", "result", &["recorderState"]),
+    ("recorder.clear", "params", &["ignoredParams"]),
+    ("recorder.clear", "result", &["recorderState"]),
+    ("recorder.config", "params", &["ignoredParams"]),
+    ("recorder.disarm", "result", &["recorderState"]),
+    ("recorder.log", "result", &["runLogResult"]),
+    ("recorder.reset", "params", &["ignoredParams"]),
+    ("recorder.reset", "result", &["recorderState"]),
+    ("recorder.state", "params", &["ignoredParams"]),
+    ("recorder.stop", "params", &["ignoredParams"]),
+    ("recorder.stop", "result", &["recorderState"]),
+    ("session.release", "params", &["ignoredParams"]),
+    ("session.state", "params", &["ignoredParams"]),
+    ("shock.abort", "params", &["ignoredParams"]),
+    ("shock.abort", "result", &["shockState"]),
+    ("shock.arm", "result", &["shockState"]),
+    ("shock.burst", "params", &["ignoredParams"]),
+    ("shock.burst", "result", &["shockState"]),
+    ("shock.clear", "params", &["ignoredParams"]),
+    ("shock.clear", "result", &["shockState"]),
+    ("shock.config", "params", &["ignoredParams"]),
+    ("shock.fire", "params", &["ignoredParams"]),
+    ("shock.fire", "result", &["shockState"]),
+    ("shock.log", "params", &["runLogParams"]),
+    ("shock.log", "result", &["runLogResult"]),
+    ("shock.proceed", "params", &["ignoredParams"]),
+    ("shock.proceed", "result", &["shockState"]),
+    ("shock.reset", "params", &["ignoredParams"]),
+    ("shock.reset", "result", &["shockState"]),
+    ("shock.start", "params", &["ignoredParams"]),
+    ("shock.state", "params", &["ignoredParams"]),
+    ("shock.stop", "params", &["ignoredParams"]),
+    ("shock.stop", "result", &["shockState"]),
+    ("shock.train", "result", &["shockState"]),
+    ("sim.profiles", "params", &["ignoredParams"]),
+    ("sim.state", "params", &["ignoredParams"]),
+    ("sim.stop", "params", &["ignoredParams"]),
+    ("sine.abort", "params", &["ignoredParams"]),
+    ("sine.abort", "result", &["sineState"]),
+    ("sine.arm", "result", &["sineState"]),
+    ("sine.clear", "params", &["ignoredParams"]),
+    ("sine.config", "params", &["ignoredParams"]),
+    ("sine.hold", "params", &["ignoredParams"]),
+    ("sine.hold", "result", &["sineState"]),
+    ("sine.level", "result", &["randomLevelResult"]),
+    ("sine.log", "params", &["runLogParams"]),
+    ("sine.log", "result", &["runLogResult"]),
+    ("sine.mode", "result", &["mimoMixedModeResult"]),
+    ("sine.proceed", "params", &["ignoredParams"]),
+    ("sine.proceed", "result", &["sineState"]),
+    ("sine.reset", "params", &["ignoredParams"]),
+    ("sine.reset", "result", &["sineState"]),
+    ("sine.resume", "params", &["ignoredParams"]),
+    ("sine.resume", "result", &["sineState"]),
+    ("sine.reverse", "params", &["ignoredParams"]),
+    ("sine.reverse", "result", &["sineState"]),
+    ("sine.start", "params", &["ignoredParams"]),
+    ("sine.start", "result", &["sineState"]),
+    ("sine.state", "params", &["ignoredParams"]),
+    ("sine.stop", "params", &["ignoredParams"]),
+    ("sine.stop", "result", &["sineState"]),
+    ("srs.abort", "params", &["ignoredParams"]),
+    ("srs.abort", "result", &["srsState"]),
+    ("srs.arm", "result", &["srsState"]),
+    ("srs.clear", "params", &["ignoredParams"]),
+    ("srs.clear", "result", &["srsState"]),
+    ("srs.config", "params", &["ignoredParams"]),
+    ("srs.fire", "params", &["ignoredParams"]),
+    ("srs.fire", "result", &["srsState"]),
+    ("srs.level", "result", &["shockLevelResult"]),
+    ("srs.log", "params", &["runLogParams"]),
+    ("srs.log", "result", &["runLogResult"]),
+    ("srs.proceed", "params", &["ignoredParams"]),
+    ("srs.proceed", "result", &["srsState"]),
+    ("srs.pulse", "params", &["shockPulseParams"]),
+    ("srs.pulses", "params", &["shockPulsesParams"]),
+    ("srs.reset", "params", &["ignoredParams"]),
+    ("srs.reset", "result", &["srsState"]),
+    ("srs.start", "params", &["ignoredParams"]),
+    ("srs.state", "params", &["ignoredParams"]),
+    ("srs.stop", "params", &["ignoredParams"]),
+    ("srs.stop", "result", &["srsState"]),
+    ("twr.abort", "params", &["ignoredParams"]),
+    ("twr.abort", "result", &["twrState"]),
+    ("twr.arm", "result", &["twrState"]),
+    ("twr.clear", "params", &["ignoredParams"]),
+    ("twr.clear", "result", &["twrState"]),
+    ("twr.config", "params", &["ignoredParams"]),
+    ("twr.iterate", "params", &["ignoredParams"]),
+    ("twr.iterate", "result", &["twrState"]),
+    ("twr.log", "params", &["runLogParams"]),
+    ("twr.log", "result", &["runLogResult"]),
+    ("twr.play", "params", &["ignoredParams"]),
+    ("twr.play", "result", &["twrState"]),
+    ("twr.proceed", "params", &["ignoredParams"]),
+    ("twr.proceed", "result", &["twrState"]),
+    ("twr.reset", "params", &["ignoredParams"]),
+    ("twr.reset", "result", &["twrState"]),
+    ("twr.start", "params", &["ignoredParams"]),
+    ("twr.state", "params", &["ignoredParams"]),
+    ("twr.stop", "params", &["ignoredParams"]),
+    ("twr.stop", "result", &["twrState"]),
+    (
+        "mimo_twr.configure",
+        "dry_run_result",
+        &["mimoTwrDryRunResult"],
+    ),
+    (
+        "mimo_sine.configure",
+        "dry_run_result",
+        &["mimoSineDryRunResult"],
+    ),
 ];
+
+/// Every event topic the control service emits, with the schema definitions of its
+/// `data` (none where the schema has no definition for it). A test fails when the
+/// code emits a topic that is not here, or this lists one it never emits.
+pub const EVENT_TOPICS: &[(&str, &[&str])] = &[
+    ("session.changed", &["sessionChanged"]),
+    ("station.changed", &["stationList"]),
+    ("channels.changed", &["channelTable"]),
+    ("laws.check", &["lawsCheckEvent"]),
+    ("seat.refused", &["seatRefused"]),
+    ("seat.attention", &["seatAttention"]),
+    ("seat.request", &["seatRequestEvent"]),
+    ("seat.approved", &["seatApproved"]),
+    ("seat.declined", &["seatDeclined"]),
+    ("seat.why", &["seatWhy"]),
+    ("seat.answer", &["seatAnswer"]),
+    ("seat.setup_ready", &["seatSetupReady"]),
+    ("seat.approval_used", &["seatApprovalUsed"]),
+    ("seat.approval_void", &["seatApprovalVoid"]),
+    ("seat.setting", &[]),
+    ("random.state", &["randomState"]),
+    ("random.live", &["randomLive"]),
+    ("random.data", &["randomData"]),
+    ("random.log", &["randomLogEvent"]),
+    ("random.display", &["displayEvent"]),
+    ("mimo_random.status", &["mimoStatus"]),
+    ("mimo_random.validate", &[]),
+    ("mimo_random.data", &["mimoData"]),
+    ("mimo_random.report", &["mimoReportResult"]),
+    ("shock.state", &["shockState"]),
+    ("shock.live", &["shockLive"]),
+    ("shock.data", &["shockData"]),
+    ("shock.log", &["runLogEvent"]),
+    ("shock.pulse", &["shockPulseEvent"]),
+    ("srs.state", &["srsState"]),
+    ("srs.live", &["srsLive"]),
+    ("srs.data", &["srsData"]),
+    ("srs.log", &["runLogEvent"]),
+    ("srs.pulse", &["srsPulseEvent"]),
+    ("mimo_shock.state", &["mimoShockState"]),
+    ("mimo_shock.live", &["mimoShockLive"]),
+    ("mimo_shock.data", &["mimoShockData"]),
+    ("mimo_shock.log", &["runLogEvent"]),
+    ("mimo_shock.pulse", &["mimoShockPulseEvent"]),
+    ("sine.state", &["sineState"]),
+    ("sine.live", &["sineLive"]),
+    ("sine.data", &["sineData"]),
+    ("sine.log", &["runLogEvent"]),
+    ("mimo_sine.state", &["mimoSineState"]),
+    ("mimo_sine.live", &[]),
+    ("mimo_sine.data", &[]),
+    ("mimo_sine.sweep", &[]),
+    ("mimo_sine.log", &["runLogEvent"]),
+    ("mimo_sine.report", &["mimoSineReportResult"]),
+    ("mixed.state", &["mixedState"]),
+    ("mixed.live", &["mixedLive"]),
+    ("mixed.data", &["mixedData"]),
+    ("mixed.log", &["runLogEvent"]),
+    ("mimo_mixed.state", &["mimoMixedState"]),
+    ("mimo_mixed.live", &["mimoMixedLive"]),
+    ("mimo_mixed.data", &["mimoMixedData"]),
+    ("mimo_mixed.log", &["runLogEvent"]),
+    ("twr.state", &["twrState"]),
+    ("twr.live", &["twrLive"]),
+    ("twr.data", &["twrData"]),
+    ("twr.log", &["runLogEvent"]),
+    ("mimo_twr.state", &["mimoTwrState"]),
+    ("mimo_twr.live", &["mimoTwrLive"]),
+    ("mimo_twr.data", &["mimoTwrData"]),
+    ("mimo_twr.log", &["runLogEvent"]),
+    ("mimo_twr.play", &["mimoTwrPlayEvent"]),
+    ("explorer.state", &["explorerState"]),
+    ("explorer.live", &["explorerLive"]),
+    ("explorer.data", &["explorerData"]),
+    ("explorer.log", &["runLogEvent"]),
+    ("recorder.state", &["recorderState"]),
+    ("recorder.live", &["recorderLive"]),
+    ("recorder.data", &["recorderData"]),
+    ("recorder.log", &["runLogEvent"]),
+    ("playback.state", &["playbackState"]),
+    ("playback.live", &["playbackLive"]),
+    ("playback.log", &["playbackLogEvent"]),
+    ("modal_test.state", &["modalTestState"]),
+    ("modal_test.live", &["modalTestLive"]),
+    ("modal_test.log", &["modalTestLogEvent"]),
+];
+
+/// Why an event topic's data has no definition.
+pub const NO_EVENT_DEFINITION: &str =
+    "protocol.schema.json has no definition for its data; PROTOCOL.md describes it";
+
+/// One event topic's row: its topic, and its data's definitions or why it has none.
+fn event_json(topic: &str, defs: &[&str]) -> Value {
+    match defs {
+        [] => json!({"topic": topic, "no_definition": {"data": NO_EVENT_DEFINITION}}),
+        [one] => json!({"topic": topic, "data": def_ref(one)}),
+        many => {
+            let refs: Vec<Value> = many.iter().map(|d| def_ref(d)).collect();
+            json!({"topic": topic, "data": {"oneOf": refs}})
+        }
+    }
+}
 
 /// The methods that write files although their class only reads or plans: their
 /// row says `"writes_files": true` and `"mutates": true`.
@@ -313,344 +747,10 @@ pub const WRITES_FILES: &[&str] = &[
     "laws.check",
 ];
 
-/// Why a member has no definition: the schema does not define its shape.
-const NO_SHAPE: &str = "protocol.schema.json has no definition for it";
-/// Why a MIMO Sine member has no definition.
-const MIMO_SINE: &str =
-    "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes";
-
 /// The params and results with no definition in the schema: (method, member,
 /// reason). A served method's params and result are each on [`NAMED`], found by
 /// the naming rule, or here; a test fails on any other.
-pub const NO_DEFINITION: &[(&str, &str, &str)] = &[
-    ("session.state", "params", NO_SHAPE),
-    ("session.release", "params", NO_SHAPE),
-    ("station.list", "params", NO_SHAPE),
-    ("channels.get", "params", NO_SHAPE),
-    ("random.arm", "result", NO_SHAPE),
-    ("random.start", "params", NO_SHAPE),
-    ("random.proceed", "params", NO_SHAPE),
-    ("random.proceed", "result", NO_SHAPE),
-    ("random.mode", "result", NO_SHAPE),
-    ("random.stop", "params", NO_SHAPE),
-    ("random.abort", "params", NO_SHAPE),
-    ("random.abort", "result", NO_SHAPE),
-    ("random.reset", "params", NO_SHAPE),
-    ("random.reset", "result", NO_SHAPE),
-    ("random.clear", "params", NO_SHAPE),
-    ("random.state", "params", NO_SHAPE),
-    ("random.config", "params", NO_SHAPE),
-    ("mimo_random.start", "params", NO_SHAPE),
-    ("mimo_random.proceed", "params", NO_SHAPE),
-    ("mimo_random.proceed", "result", NO_SHAPE),
-    ("mimo_random.override", "result", NO_SHAPE),
-    ("mimo_random.exclude", "result", NO_SHAPE),
-    ("mimo_random.stop", "params", NO_SHAPE),
-    ("mimo_random.stop", "result", NO_SHAPE),
-    ("mimo_random.abort", "params", NO_SHAPE),
-    ("mimo_random.abort", "result", NO_SHAPE),
-    ("mimo_random.status", "params", NO_SHAPE),
-    ("mimo_random.report", "params", NO_SHAPE),
-    ("shock.config", "params", NO_SHAPE),
-    ("shock.arm", "result", NO_SHAPE),
-    ("shock.start", "params", NO_SHAPE),
-    ("shock.proceed", "params", NO_SHAPE),
-    ("shock.proceed", "result", NO_SHAPE),
-    ("shock.fire", "params", NO_SHAPE),
-    ("shock.fire", "result", NO_SHAPE),
-    ("shock.train", "result", NO_SHAPE),
-    ("shock.burst", "params", NO_SHAPE),
-    ("shock.burst", "result", NO_SHAPE),
-    ("shock.stop", "params", NO_SHAPE),
-    ("shock.stop", "result", NO_SHAPE),
-    ("shock.abort", "params", NO_SHAPE),
-    ("shock.abort", "result", NO_SHAPE),
-    ("shock.reset", "params", NO_SHAPE),
-    ("shock.reset", "result", NO_SHAPE),
-    ("shock.clear", "params", NO_SHAPE),
-    ("shock.clear", "result", NO_SHAPE),
-    ("shock.state", "params", NO_SHAPE),
-    ("shock.log", "params", NO_SHAPE),
-    ("shock.log", "result", NO_SHAPE),
-    ("srs.config", "params", NO_SHAPE),
-    ("srs.arm", "result", NO_SHAPE),
-    ("srs.start", "params", NO_SHAPE),
-    ("srs.proceed", "params", NO_SHAPE),
-    ("srs.proceed", "result", NO_SHAPE),
-    ("srs.fire", "params", NO_SHAPE),
-    ("srs.fire", "result", NO_SHAPE),
-    ("srs.level", "result", NO_SHAPE),
-    ("srs.stop", "params", NO_SHAPE),
-    ("srs.stop", "result", NO_SHAPE),
-    ("srs.abort", "params", NO_SHAPE),
-    ("srs.abort", "result", NO_SHAPE),
-    ("srs.reset", "params", NO_SHAPE),
-    ("srs.reset", "result", NO_SHAPE),
-    ("srs.clear", "params", NO_SHAPE),
-    ("srs.clear", "result", NO_SHAPE),
-    ("srs.state", "params", NO_SHAPE),
-    ("srs.log", "params", NO_SHAPE),
-    ("srs.log", "result", NO_SHAPE),
-    ("srs.pulses", "params", NO_SHAPE),
-    ("srs.pulse", "params", NO_SHAPE),
-    ("mimo_shock.config", "params", NO_SHAPE),
-    ("mimo_shock.config", "result", NO_SHAPE),
-    ("mimo_shock.arm", "params", NO_SHAPE),
-    ("mimo_shock.arm", "result", NO_SHAPE),
-    ("mimo_shock.start", "params", NO_SHAPE),
-    ("mimo_shock.start", "result", NO_SHAPE),
-    ("mimo_shock.proceed", "result", NO_SHAPE),
-    ("mimo_shock.fire", "params", NO_SHAPE),
-    ("mimo_shock.fire", "result", NO_SHAPE),
-    ("mimo_shock.stop", "params", NO_SHAPE),
-    ("mimo_shock.stop", "result", NO_SHAPE),
-    ("mimo_shock.abort", "params", NO_SHAPE),
-    ("mimo_shock.abort", "result", NO_SHAPE),
-    ("mimo_shock.reset", "params", NO_SHAPE),
-    ("mimo_shock.reset", "result", NO_SHAPE),
-    ("mimo_shock.clear", "params", NO_SHAPE),
-    ("mimo_shock.clear", "result", NO_SHAPE),
-    ("mimo_shock.state", "params", NO_SHAPE),
-    ("mimo_shock.log", "params", NO_SHAPE),
-    ("mimo_shock.log", "result", NO_SHAPE),
-    ("mimo_shock.pulses", "params", NO_SHAPE),
-    ("mimo_shock.pulses", "result", NO_SHAPE),
-    ("mimo_shock.pulse", "params", NO_SHAPE),
-    ("mimo_shock.pulse", "result", NO_SHAPE),
-    ("mimo_sine.configure", "params", MIMO_SINE),
-    ("mimo_sine.configure", "result", MIMO_SINE),
-    ("mimo_sine.config", "params", MIMO_SINE),
-    ("mimo_sine.config", "result", MIMO_SINE),
-    ("mimo_sine.arm", "params", MIMO_SINE),
-    ("mimo_sine.arm", "result", MIMO_SINE),
-    ("mimo_sine.start", "params", MIMO_SINE),
-    ("mimo_sine.start", "result", MIMO_SINE),
-    ("mimo_sine.proceed", "params", MIMO_SINE),
-    ("mimo_sine.proceed", "result", MIMO_SINE),
-    ("mimo_sine.level", "params", MIMO_SINE),
-    ("mimo_sine.level", "result", MIMO_SINE),
-    ("mimo_sine.mode", "params", MIMO_SINE),
-    ("mimo_sine.mode", "result", MIMO_SINE),
-    ("mimo_sine.hold", "params", MIMO_SINE),
-    ("mimo_sine.hold", "result", MIMO_SINE),
-    ("mimo_sine.resume", "params", MIMO_SINE),
-    ("mimo_sine.resume", "result", MIMO_SINE),
-    ("mimo_sine.reverse", "params", MIMO_SINE),
-    ("mimo_sine.reverse", "result", MIMO_SINE),
-    ("mimo_sine.jog", "params", MIMO_SINE),
-    ("mimo_sine.jog", "result", MIMO_SINE),
-    ("mimo_sine.goto", "params", MIMO_SINE),
-    ("mimo_sine.goto", "result", MIMO_SINE),
-    ("mimo_sine.stop", "params", MIMO_SINE),
-    ("mimo_sine.stop", "result", MIMO_SINE),
-    ("mimo_sine.abort", "params", MIMO_SINE),
-    ("mimo_sine.abort", "result", MIMO_SINE),
-    ("mimo_sine.reset", "params", MIMO_SINE),
-    ("mimo_sine.reset", "result", MIMO_SINE),
-    ("mimo_sine.clear", "params", MIMO_SINE),
-    ("mimo_sine.clear", "result", MIMO_SINE),
-    ("mimo_sine.state", "params", MIMO_SINE),
-    ("mimo_sine.state", "result", MIMO_SINE),
-    ("mimo_sine.log", "params", MIMO_SINE),
-    ("mimo_sine.log", "result", MIMO_SINE),
-    ("mimo_sine.report", "params", MIMO_SINE),
-    ("mimo_sine.report", "result", MIMO_SINE),
-    ("mimo_sine.subscribe", "params", MIMO_SINE),
-    ("mimo_sine.subscribe", "result", MIMO_SINE),
-    ("mimo_twr.configure", "result", NO_SHAPE),
-    ("mimo_twr.config", "params", NO_SHAPE),
-    ("mimo_twr.config", "result", NO_SHAPE),
-    ("mimo_twr.reference.import", "params", NO_SHAPE),
-    ("mimo_twr.reference.import", "result", NO_SHAPE),
-    ("mimo_twr.arm", "params", NO_SHAPE),
-    ("mimo_twr.arm", "result", NO_SHAPE),
-    ("mimo_twr.start", "params", NO_SHAPE),
-    ("mimo_twr.start", "result", NO_SHAPE),
-    ("mimo_twr.resolve_hold", "params", NO_SHAPE),
-    ("mimo_twr.resolve_hold", "result", NO_SHAPE),
-    ("mimo_twr.proceed", "params", NO_SHAPE),
-    ("mimo_twr.proceed", "result", NO_SHAPE),
-    ("mimo_twr.iterate", "params", NO_SHAPE),
-    ("mimo_twr.iterate", "result", NO_SHAPE),
-    ("mimo_twr.play", "params", NO_SHAPE),
-    ("mimo_twr.play", "result", NO_SHAPE),
-    ("mimo_twr.stop", "params", NO_SHAPE),
-    ("mimo_twr.stop", "result", NO_SHAPE),
-    ("mimo_twr.abort", "params", NO_SHAPE),
-    ("mimo_twr.abort", "result", NO_SHAPE),
-    ("mimo_twr.reset", "params", NO_SHAPE),
-    ("mimo_twr.reset", "result", NO_SHAPE),
-    ("mimo_twr.clear", "params", NO_SHAPE),
-    ("mimo_twr.clear", "result", NO_SHAPE),
-    ("mimo_twr.state", "params", NO_SHAPE),
-    ("mimo_twr.log", "params", NO_SHAPE),
-    ("mimo_twr.log", "result", NO_SHAPE),
-    ("mimo_twr.plays", "params", NO_SHAPE),
-    ("mimo_twr.plays", "result", NO_SHAPE),
-    ("mimo_twr.record", "params", NO_SHAPE),
-    ("mimo_twr.record", "result", NO_SHAPE),
-    ("mimo_twr.report", "params", NO_SHAPE),
-    ("mimo_twr.report", "result", NO_SHAPE),
-    ("mimo_mixed.config", "params", NO_SHAPE),
-    ("mimo_mixed.config", "result", NO_SHAPE),
-    ("mimo_mixed.arm", "params", NO_SHAPE),
-    ("mimo_mixed.arm", "result", NO_SHAPE),
-    ("mimo_mixed.start", "params", NO_SHAPE),
-    ("mimo_mixed.start", "result", NO_SHAPE),
-    ("mimo_mixed.proceed", "params", NO_SHAPE),
-    ("mimo_mixed.proceed", "result", NO_SHAPE),
-    ("mimo_mixed.override", "result", NO_SHAPE),
-    ("mimo_mixed.level", "result", NO_SHAPE),
-    ("mimo_mixed.hold", "params", NO_SHAPE),
-    ("mimo_mixed.hold", "result", NO_SHAPE),
-    ("mimo_mixed.resume", "params", NO_SHAPE),
-    ("mimo_mixed.resume", "result", NO_SHAPE),
-    ("mimo_mixed.part", "result", NO_SHAPE),
-    ("mimo_mixed.stop", "params", NO_SHAPE),
-    ("mimo_mixed.stop", "result", NO_SHAPE),
-    ("mimo_mixed.abort", "params", NO_SHAPE),
-    ("mimo_mixed.abort", "result", NO_SHAPE),
-    ("mimo_mixed.reset", "params", NO_SHAPE),
-    ("mimo_mixed.reset", "result", NO_SHAPE),
-    ("mimo_mixed.clear", "params", NO_SHAPE),
-    ("mimo_mixed.clear", "result", NO_SHAPE),
-    ("mimo_mixed.state", "params", NO_SHAPE),
-    ("mimo_mixed.log", "params", NO_SHAPE),
-    ("mimo_mixed.log", "result", NO_SHAPE),
-    ("sine.config", "params", NO_SHAPE),
-    ("sine.arm", "result", NO_SHAPE),
-    ("sine.start", "params", NO_SHAPE),
-    ("sine.start", "result", NO_SHAPE),
-    ("sine.proceed", "params", NO_SHAPE),
-    ("sine.proceed", "result", NO_SHAPE),
-    ("sine.level", "result", NO_SHAPE),
-    ("sine.mode", "result", NO_SHAPE),
-    ("sine.hold", "params", NO_SHAPE),
-    ("sine.hold", "result", NO_SHAPE),
-    ("sine.resume", "params", NO_SHAPE),
-    ("sine.resume", "result", NO_SHAPE),
-    ("sine.reverse", "params", NO_SHAPE),
-    ("sine.reverse", "result", NO_SHAPE),
-    ("sine.stop", "params", NO_SHAPE),
-    ("sine.stop", "result", NO_SHAPE),
-    ("sine.abort", "params", NO_SHAPE),
-    ("sine.abort", "result", NO_SHAPE),
-    ("sine.reset", "params", NO_SHAPE),
-    ("sine.reset", "result", NO_SHAPE),
-    ("sine.clear", "params", NO_SHAPE),
-    ("sine.state", "params", NO_SHAPE),
-    ("sine.log", "params", NO_SHAPE),
-    ("sine.log", "result", NO_SHAPE),
-    ("mixed.config", "params", NO_SHAPE),
-    ("mixed.config", "result", NO_SHAPE),
-    ("mixed.arm", "params", NO_SHAPE),
-    ("mixed.arm", "result", NO_SHAPE),
-    ("mixed.start", "params", NO_SHAPE),
-    ("mixed.start", "result", NO_SHAPE),
-    ("mixed.proceed", "params", NO_SHAPE),
-    ("mixed.proceed", "result", NO_SHAPE),
-    ("mixed.level", "result", NO_SHAPE),
-    ("mixed.mode", "params", NO_SHAPE),
-    ("mixed.mode", "result", NO_SHAPE),
-    ("mixed.hold", "params", NO_SHAPE),
-    ("mixed.hold", "result", NO_SHAPE),
-    ("mixed.resume", "params", NO_SHAPE),
-    ("mixed.resume", "result", NO_SHAPE),
-    ("mixed.part", "result", NO_SHAPE),
-    ("mixed.adjust", "result", NO_SHAPE),
-    ("mixed.stop", "params", NO_SHAPE),
-    ("mixed.stop", "result", NO_SHAPE),
-    ("mixed.abort", "params", NO_SHAPE),
-    ("mixed.abort", "result", NO_SHAPE),
-    ("mixed.reset", "params", NO_SHAPE),
-    ("mixed.reset", "result", NO_SHAPE),
-    ("mixed.clear", "params", NO_SHAPE),
-    ("mixed.state", "params", NO_SHAPE),
-    ("mixed.log", "params", NO_SHAPE),
-    ("mixed.log", "result", NO_SHAPE),
-    ("twr.config", "params", NO_SHAPE),
-    ("twr.arm", "result", NO_SHAPE),
-    ("twr.start", "params", NO_SHAPE),
-    ("twr.proceed", "params", NO_SHAPE),
-    ("twr.proceed", "result", NO_SHAPE),
-    ("twr.iterate", "params", NO_SHAPE),
-    ("twr.iterate", "result", NO_SHAPE),
-    ("twr.play", "params", NO_SHAPE),
-    ("twr.play", "result", NO_SHAPE),
-    ("twr.stop", "params", NO_SHAPE),
-    ("twr.stop", "result", NO_SHAPE),
-    ("twr.abort", "params", NO_SHAPE),
-    ("twr.abort", "result", NO_SHAPE),
-    ("twr.reset", "params", NO_SHAPE),
-    ("twr.reset", "result", NO_SHAPE),
-    ("twr.clear", "params", NO_SHAPE),
-    ("twr.clear", "result", NO_SHAPE),
-    ("twr.state", "params", NO_SHAPE),
-    ("twr.log", "params", NO_SHAPE),
-    ("twr.log", "result", NO_SHAPE),
-    ("explorer.config", "params", NO_SHAPE),
-    ("explorer.hold", "params", NO_SHAPE),
-    ("explorer.stop", "params", NO_SHAPE),
-    ("explorer.stop", "result", NO_SHAPE),
-    ("explorer.abort", "params", NO_SHAPE),
-    ("explorer.abort", "result", NO_SHAPE),
-    ("explorer.survey.clear", "params", NO_SHAPE),
-    ("explorer.reset", "params", NO_SHAPE),
-    ("explorer.reset", "result", NO_SHAPE),
-    ("explorer.clear", "params", NO_SHAPE),
-    ("explorer.clear", "result", NO_SHAPE),
-    ("explorer.state", "params", NO_SHAPE),
-    ("explorer.log", "params", NO_SHAPE),
-    ("explorer.log", "result", NO_SHAPE),
-    ("recorder.config", "params", NO_SHAPE),
-    ("recorder.disarm", "result", NO_SHAPE),
-    ("recorder.stop", "params", NO_SHAPE),
-    ("recorder.stop", "result", NO_SHAPE),
-    ("recorder.abort", "params", NO_SHAPE),
-    ("recorder.abort", "result", NO_SHAPE),
-    ("recorder.reset", "params", NO_SHAPE),
-    ("recorder.reset", "result", NO_SHAPE),
-    ("recorder.clear", "params", NO_SHAPE),
-    ("recorder.clear", "result", NO_SHAPE),
-    ("recorder.state", "params", NO_SHAPE),
-    ("recorder.log", "result", NO_SHAPE),
-    ("playback.config", "params", NO_SHAPE),
-    ("playback.start", "result", NO_SHAPE),
-    ("playback.stop", "params", NO_SHAPE),
-    ("playback.stop", "result", NO_SHAPE),
-    ("playback.abort", "params", NO_SHAPE),
-    ("playback.abort", "result", NO_SHAPE),
-    ("playback.reset", "params", NO_SHAPE),
-    ("playback.reset", "result", NO_SHAPE),
-    ("playback.clear", "params", NO_SHAPE),
-    ("playback.clear", "result", NO_SHAPE),
-    ("playback.state", "params", NO_SHAPE),
-    ("modal_test.config", "params", NO_SHAPE),
-    ("modal_test.start", "result", NO_SHAPE),
-    ("modal_test.end", "params", NO_SHAPE),
-    ("modal_test.abort", "params", NO_SHAPE),
-    ("modal_test.reset", "params", NO_SHAPE),
-    ("modal_test.reset", "result", NO_SHAPE),
-    ("modal_test.clear", "params", NO_SHAPE),
-    ("modal_test.clear", "result", NO_SHAPE),
-    ("modal_test.state", "params", NO_SHAPE),
-    ("sim.profiles", "params", NO_SHAPE),
-    ("sim.profiles", "result", NO_SHAPE),
-    ("sim.start", "params", NO_SHAPE),
-    ("sim.start", "result", NO_SHAPE),
-    ("sim.stop", "params", NO_SHAPE),
-    ("sim.stop", "result", NO_SHAPE),
-    ("sim.state", "params", NO_SHAPE),
-    ("sim.state", "result", NO_SHAPE),
-    ("mimo_mixed.adjust", "params", NO_SHAPE),
-    ("mimo_mixed.adjust", "result", NO_SHAPE),
-    ("mimo_mixed.exclude", "params", NO_SHAPE),
-    ("mimo_mixed.exclude", "result", NO_SHAPE),
-    ("mimo_mixed.identification.save", "params", NO_SHAPE),
-    ("mimo_mixed.identification.save", "result", NO_SHAPE),
-    ("mimo_mixed.identification.load", "params", NO_SHAPE),
-    ("mimo_mixed.identification.load", "result", NO_SHAPE),
-];
+pub const NO_DEFINITION: &[(&str, &str, &str)] = &[];
 
 /// How a method's params or result is described.
 #[derive(Debug, Clone, PartialEq)]
@@ -815,6 +915,7 @@ pub fn control_part(schema: &Value) -> Map<String, Value> {
             "levels": levels,
             "classes": classes,
             "methods": TABLE.iter().map(|m| method_json(m, defs)).collect::<Vec<_>>(),
+            "events": EVENT_TOPICS.iter().map(|(t, d)| event_json(t, d)).collect::<Vec<_>>(),
         }),
     );
     out
@@ -962,6 +1063,139 @@ mod tests {
         }
         for m in WRITES_FILES {
             assert!(served(m), "WRITES_FILES: {m} is not served");
+        }
+    }
+
+    /// The topics the service's code emits: the first argument of every `emit`,
+    /// `emit_binary` and `event` call that is a string literal or a `&str` constant,
+    /// and, where a call takes its topic from a variable (`topic`, in the files that
+    /// choose one), each string literal handed on with a `json!` payload. Test code
+    /// is not read. A call whose topic cannot be told this way is returned apart.
+    fn emitted_topics() -> (BTreeSet<String>, Vec<String>) {
+        let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        let mut dirs = vec![src];
+        while let Some(d) = dirs.pop() {
+            for e in std::fs::read_dir(d).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    dirs.push(p);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    let text = std::fs::read_to_string(&p).unwrap();
+                    let code = match text.find("#[cfg(test)]\nmod tests") {
+                        Some(i) => text[..i].to_owned(),
+                        None => text,
+                    };
+                    files.push((p, code));
+                }
+            }
+        }
+        let literal = |s: &str| -> Option<String> {
+            let s = s.strip_prefix('"')?;
+            let end = s.find('"')?;
+            Some(s[..end].to_owned())
+        };
+        let constant = |name: &str| -> Option<String> {
+            let decl = format!("const {name}: &str = ");
+            files.iter().find_map(|(_, code)| {
+                let i = code.find(&decl)?;
+                literal(&code[i + decl.len()..])
+            })
+        };
+        let mut topics = BTreeSet::new();
+        let mut unknown = Vec::new();
+        for (path, code) in &files {
+            let file = path.file_name().unwrap().to_string_lossy().into_owned();
+            let mut forwards = false;
+            for call in ["emit(", "emit_binary(", "event("] {
+                for (i, _) in code.match_indices(call) {
+                    let before = code[..i].chars().next_back().unwrap_or(' ');
+                    if before.is_alphanumeric() || before == '_' || code[..i].ends_with("fn ") {
+                        continue;
+                    }
+                    let arg = code[i + call.len()..].trim_start();
+                    if let Some(t) = literal(arg) {
+                        topics.insert(t);
+                        continue;
+                    }
+                    let name: String = arg
+                        .chars()
+                        .take_while(|c| c.is_alphanumeric() || *c == '_')
+                        .collect();
+                    if name.chars().all(|c| c.is_ascii_uppercase() || c == '_') && !name.is_empty()
+                    {
+                        match constant(&name) {
+                            Some(t) => {
+                                topics.insert(t);
+                            }
+                            None => unknown.push(format!("{file}: {name}")),
+                        }
+                    } else if name == "topic" {
+                        forwards = true;
+                    } else {
+                        unknown.push(format!("{file}: {name}"));
+                    }
+                }
+            }
+            if forwards && file != "server.rs" {
+                // The topic is chosen beside its payload: `"family.event", json!(...)`.
+                for (i, _) in code.match_indices("json!(") {
+                    let head = code[..i].trim_end();
+                    let Some(head) = head.strip_suffix(',') else {
+                        continue;
+                    };
+                    let head = head.trim_end();
+                    if let Some(open) = head.strip_suffix('"').and_then(|h| h.rfind('"')) {
+                        let t = &head[open + 1..head.len() - 1];
+                        if t.contains('.')
+                            && t.chars()
+                                .all(|c| c.is_ascii_lowercase() || c == '.' || c == '_')
+                        {
+                            topics.insert(t.to_owned());
+                        }
+                    }
+                }
+            } else if forwards && file == "server.rs" {
+                // `emit` and `emit_binary` hand their own `topic` on.
+            }
+        }
+        (topics, unknown)
+    }
+
+    #[test]
+    fn every_emitted_event_topic_is_listed() {
+        let (emitted, unknown) = emitted_topics();
+        assert!(
+            unknown.is_empty(),
+            "events whose topic the test cannot read; name it with a literal or a constant: \
+             {unknown:?}"
+        );
+        assert!(emitted.len() > 40, "only {} topics found", emitted.len());
+        let listed: BTreeSet<&str> = EVENT_TOPICS.iter().map(|(t, _)| *t).collect();
+        let missing: Vec<&String> = emitted
+            .iter()
+            .filter(|t| !listed.contains(t.as_str()))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "emitted but not on EVENT_TOPICS (add them, with their data's definitions): \
+             {missing:?}"
+        );
+        let stale: Vec<&&str> = listed.iter().filter(|t| !emitted.contains(**t)).collect();
+        assert!(
+            stale.is_empty(),
+            "on EVENT_TOPICS but never emitted: {stale:?}"
+        );
+        assert_eq!(listed.len(), EVENT_TOPICS.len(), "a topic is listed twice");
+    }
+
+    #[test]
+    fn event_data_definitions_exist() {
+        let defs = defs();
+        for (topic, names) in EVENT_TOPICS {
+            for name in *names {
+                assert!(defs.contains_key(*name), "{topic}: no definition {name}");
+            }
         }
     }
 

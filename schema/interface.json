@@ -66,11 +66,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/sessionState"
-        },
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": []
       },
@@ -94,11 +94,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/sessionReleaseResult"
-        },
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": []
       },
@@ -108,11 +108,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/stationListParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/stationList"
-        },
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": []
       },
@@ -126,7 +126,7 @@
           "$ref": "protocol.schema.json#/$defs/stationSelectParams"
         },
         "result": {
-          "$ref": "protocol.schema.json#/$defs/stationSelected"
+          "$ref": "protocol.schema.json#/$defs/stationSelectResult"
         },
         "agent_refusals": [
           "person_only"
@@ -138,11 +138,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/channelTable"
-        },
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": []
       },
@@ -210,8 +210,8 @@
         "params": {
           "$ref": "protocol.schema.json#/$defs/randomArmParams"
         },
-        "no_definition": {
-          "result": "protocol.schema.json has no definition for it"
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/randomState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -225,11 +225,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/randomState"
-        },
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": [
           "level_too_low",
@@ -243,9 +243,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/randomState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -280,8 +282,8 @@
         "params": {
           "$ref": "protocol.schema.json#/$defs/randomModeParams"
         },
-        "no_definition": {
-          "result": "protocol.schema.json has no definition for it"
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoMixedModeResult"
         },
         "agent_refusals": [
           "level_too_low",
@@ -295,11 +297,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/randomState"
-        },
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": [
           "not_controller"
@@ -311,9 +313,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/randomState"
         },
         "agent_refusals": [
           "not_controller"
@@ -325,9 +329,11 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/randomState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -340,11 +346,11 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/randomState"
-        },
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": [
           "level_too_low",
@@ -357,11 +363,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/randomState"
-        },
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": []
       },
@@ -371,11 +377,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/randomConfigResult"
-        },
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": []
       },
@@ -448,11 +454,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/mimoStatus"
-        },
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": [
           "level_too_low",
@@ -466,9 +472,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoStatus"
         },
         "agent_refusals": [
           "level_too_low",
@@ -485,8 +493,8 @@
         "params": {
           "$ref": "protocol.schema.json#/$defs/mimoOverrideParams"
         },
-        "no_definition": {
-          "result": "protocol.schema.json has no definition for it"
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoStatus"
         },
         "agent_refusals": [
           "person_only"
@@ -501,8 +509,8 @@
         "params": {
           "$ref": "protocol.schema.json#/$defs/mimoExcludeParams"
         },
-        "no_definition": {
-          "result": "protocol.schema.json has no definition for it"
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoStatus"
         },
         "agent_refusals": [
           "person_only"
@@ -533,9 +541,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoStatus"
         },
         "agent_refusals": [
           "not_controller"
@@ -547,9 +557,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoStatus"
         },
         "agent_refusals": [
           "not_controller"
@@ -561,11 +573,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/mimoStatus"
-        },
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": []
       },
@@ -575,11 +587,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/mimoReportResult"
-        },
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": []
       },
@@ -726,11 +738,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/shockConfigResult"
-        },
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": []
       },
@@ -760,8 +772,8 @@
         "params": {
           "$ref": "protocol.schema.json#/$defs/shockArmParams"
         },
-        "no_definition": {
-          "result": "protocol.schema.json has no definition for it"
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/shockState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -775,11 +787,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/shockState"
-        },
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": [
           "level_too_low",
@@ -793,9 +805,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/shockState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -809,9 +823,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/shockState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -846,8 +862,8 @@
         "params": {
           "$ref": "protocol.schema.json#/$defs/shockTrainParams"
         },
-        "no_definition": {
-          "result": "protocol.schema.json has no definition for it"
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/shockState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -861,9 +877,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/shockState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -877,9 +895,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/shockState"
         },
         "agent_refusals": [
           "not_controller"
@@ -891,9 +911,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/shockState"
         },
         "agent_refusals": [
           "not_controller"
@@ -905,9 +927,11 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/shockState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -920,9 +944,11 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/shockState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -935,11 +961,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/shockState"
-        },
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": []
       },
@@ -949,9 +975,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/runLogParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/runLogResult"
         },
         "agent_refusals": []
       },
@@ -1024,11 +1052,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/srsConfigResult"
-        },
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": []
       },
@@ -1092,8 +1120,8 @@
         "params": {
           "$ref": "protocol.schema.json#/$defs/srsArmParams"
         },
-        "no_definition": {
-          "result": "protocol.schema.json has no definition for it"
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/srsState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -1107,11 +1135,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/srsState"
-        },
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": [
           "level_too_low",
@@ -1125,9 +1153,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/srsState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -1141,9 +1171,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/srsState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -1160,8 +1192,8 @@
         "params": {
           "$ref": "protocol.schema.json#/$defs/srsLevelParams"
         },
-        "no_definition": {
-          "result": "protocol.schema.json has no definition for it"
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/shockLevelResult"
         },
         "agent_refusals": [
           "level_too_low",
@@ -1175,9 +1207,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/srsState"
         },
         "agent_refusals": [
           "not_controller"
@@ -1189,9 +1223,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/srsState"
         },
         "agent_refusals": [
           "not_controller"
@@ -1203,9 +1239,11 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/srsState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -1218,9 +1256,11 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/srsState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -1233,11 +1273,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/srsState"
-        },
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": []
       },
@@ -1247,9 +1287,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/runLogParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/runLogResult"
         },
         "agent_refusals": []
       },
@@ -1273,11 +1315,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/shockPulsesParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/srsPulsesResult"
-        },
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": []
       },
@@ -1287,11 +1329,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/shockPulseParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/srsPulseResult"
-        },
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": []
       },
@@ -1319,9 +1361,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoShockConfigResult"
         },
         "agent_refusals": []
       },
@@ -1331,9 +1375,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoShockState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -1347,9 +1393,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoShockState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -1366,8 +1414,8 @@
         "params": {
           "$ref": "protocol.schema.json#/$defs/mimoShockProceedParams"
         },
-        "no_definition": {
-          "result": "protocol.schema.json has no definition for it"
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoShockState"
         },
         "agent_refusals": [
           "hold_change",
@@ -1382,9 +1430,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoShockState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -1398,9 +1448,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoShockState"
         },
         "agent_refusals": [
           "not_controller"
@@ -1412,9 +1464,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoShockState"
         },
         "agent_refusals": [
           "not_controller"
@@ -1426,9 +1480,11 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoShockState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -1441,9 +1497,11 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoShockState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -1456,11 +1514,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/mimoShockState"
-        },
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": []
       },
@@ -1470,9 +1528,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/runLogParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/runLogResult"
         },
         "agent_refusals": []
       },
@@ -1496,9 +1556,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/shockPulsesParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoShockPulsesResult"
         },
         "agent_refusals": []
       },
@@ -1508,9 +1570,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/shockPulseParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoShockPulseResult"
         },
         "agent_refusals": []
       },
@@ -1521,9 +1585,14 @@
         "person_only": false,
         "mutates": true,
         "dry_run_class": "plan",
-        "no_definition": {
-          "params": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes",
-          "result": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoSineConfigureParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoSineConfigureResult"
+        },
+        "dry_run_result": {
+          "$ref": "protocol.schema.json#/$defs/mimoSineDryRunResult"
         },
         "agent_refusals": [
           "level_too_low",
@@ -1536,9 +1605,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
-        "no_definition": {
-          "params": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes",
-          "result": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoSineConfigResult"
         },
         "agent_refusals": []
       },
@@ -1548,9 +1619,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes",
-          "result": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/sineArmParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoSineState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -1564,9 +1637,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes",
-          "result": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoSineState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -1580,9 +1655,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes",
-          "result": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoSineProceedParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoSineState"
         },
         "agent_refusals": [
           "hold_change",
@@ -1597,9 +1674,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes",
-          "result": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/sineLevelParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/randomLevelResult"
         },
         "agent_refusals": [
           "level_too_low",
@@ -1613,9 +1692,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes",
-          "result": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/sineModeParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoMixedModeResult"
         },
         "agent_refusals": [
           "level_too_low",
@@ -1629,9 +1710,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes",
-          "result": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoSineState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -1645,9 +1728,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes",
-          "result": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoSineState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -1661,9 +1746,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes",
-          "result": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoSineReverseResult"
         },
         "agent_refusals": [
           "level_too_low",
@@ -1677,9 +1764,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes",
-          "result": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/sineJogParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/sineFrequencyResult"
         },
         "agent_refusals": [
           "level_too_low",
@@ -1693,9 +1782,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes",
-          "result": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/sineGotoParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/sineFrequencyResult"
         },
         "agent_refusals": [
           "level_too_low",
@@ -1709,9 +1800,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes",
-          "result": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoSineState"
         },
         "agent_refusals": [
           "not_controller"
@@ -1723,9 +1816,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes",
-          "result": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoSineState"
         },
         "agent_refusals": [
           "not_controller"
@@ -1737,9 +1832,11 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes",
-          "result": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoSineState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -1752,9 +1849,11 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes",
-          "result": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoSineState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -1767,9 +1866,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
-        "no_definition": {
-          "params": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes",
-          "result": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoSineState"
         },
         "agent_refusals": []
       },
@@ -1779,9 +1880,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
-        "no_definition": {
-          "params": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes",
-          "result": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/runLogParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/runLogResult"
         },
         "agent_refusals": []
       },
@@ -1791,9 +1894,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
-        "no_definition": {
-          "params": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes",
-          "result": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoSineReportResult"
         },
         "agent_refusals": []
       },
@@ -1803,9 +1908,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
-        "no_definition": {
-          "params": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes",
-          "result": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoSineSubscribeParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoSineSubscribeResult"
         },
         "agent_refusals": []
       },
@@ -1819,8 +1926,11 @@
         "params": {
           "$ref": "protocol.schema.json#/$defs/mimoTwrConfigureParams"
         },
-        "no_definition": {
-          "result": "protocol.schema.json has no definition for it"
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoTwrConfigureResult"
+        },
+        "dry_run_result": {
+          "$ref": "protocol.schema.json#/$defs/mimoTwrDryRunResult"
         },
         "agent_refusals": [
           "level_too_low",
@@ -1833,9 +1943,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoTwrConfigResult"
         },
         "agent_refusals": []
       },
@@ -1846,9 +1958,11 @@
         "person_only": false,
         "mutates": true,
         "writes_files": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoTwrReferenceImportParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoTwrReferenceImportResult"
         },
         "agent_refusals": [
           "level_too_low",
@@ -1861,9 +1975,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoTwrState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -1877,9 +1993,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoTwrState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -1893,9 +2011,11 @@
         "min_level": null,
         "person_only": true,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoTwrResolveHoldParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoTwrState"
         },
         "agent_refusals": [
           "person_only"
@@ -1907,9 +2027,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoTwrState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -1923,9 +2045,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoTwrState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -1939,9 +2063,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoTwrState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -1973,9 +2099,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoTwrState"
         },
         "agent_refusals": [
           "not_controller"
@@ -1987,9 +2115,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoTwrState"
         },
         "agent_refusals": [
           "not_controller"
@@ -2001,9 +2131,11 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoTwrState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -2016,9 +2148,11 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoTwrState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -2031,11 +2165,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/mimoTwrState"
-        },
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": []
       },
@@ -2045,9 +2179,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/runLogParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/runLogResult"
         },
         "agent_refusals": []
       },
@@ -2057,9 +2193,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/twrPlaysParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoTwrPlaysResult"
         },
         "agent_refusals": []
       },
@@ -2069,9 +2207,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoTwrRecordParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoTwrRecordResult"
         },
         "agent_refusals": []
       },
@@ -2081,9 +2221,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoTwrReportResult"
         },
         "agent_refusals": []
       },
@@ -2125,9 +2267,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoMixedConfigResult"
         },
         "agent_refusals": []
       },
@@ -2137,9 +2281,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoMixedState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -2153,9 +2299,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoMixedState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -2169,9 +2317,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoMixedState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -2188,8 +2338,8 @@
         "params": {
           "$ref": "protocol.schema.json#/$defs/mimoOverrideParams"
         },
-        "no_definition": {
-          "result": "protocol.schema.json has no definition for it"
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoMixedState"
         },
         "agent_refusals": [
           "person_only"
@@ -2204,8 +2354,8 @@
         "params": {
           "$ref": "protocol.schema.json#/$defs/mimoMixedLevelParams"
         },
-        "no_definition": {
-          "result": "protocol.schema.json has no definition for it"
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/randomLevelResult"
         },
         "agent_refusals": [
           "level_too_low",
@@ -2237,9 +2387,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoMixedState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -2253,9 +2405,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoMixedState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -2272,8 +2426,8 @@
         "params": {
           "$ref": "protocol.schema.json#/$defs/mimoMixedPartParams"
         },
-        "no_definition": {
-          "result": "protocol.schema.json has no definition for it"
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mixedPartResult"
         },
         "agent_refusals": [
           "level_too_low",
@@ -2287,9 +2441,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoMixedState"
         },
         "agent_refusals": [
           "not_controller"
@@ -2301,9 +2457,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoMixedState"
         },
         "agent_refusals": [
           "not_controller"
@@ -2315,9 +2473,11 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoMixedState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -2330,9 +2490,11 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoMixedState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -2345,11 +2507,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/mimoMixedState"
-        },
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": []
       },
@@ -2359,9 +2521,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/runLogParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/runLogResult"
         },
         "agent_refusals": []
       },
@@ -2474,11 +2638,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/sineConfigResult"
-        },
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": []
       },
@@ -2525,8 +2689,8 @@
         "params": {
           "$ref": "protocol.schema.json#/$defs/sineArmParams"
         },
-        "no_definition": {
-          "result": "protocol.schema.json has no definition for it"
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/sineState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -2540,9 +2704,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/sineState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -2556,9 +2722,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/sineState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -2575,8 +2743,8 @@
         "params": {
           "$ref": "protocol.schema.json#/$defs/sineLevelParams"
         },
-        "no_definition": {
-          "result": "protocol.schema.json has no definition for it"
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/randomLevelResult"
         },
         "agent_refusals": [
           "level_too_low",
@@ -2593,8 +2761,8 @@
         "params": {
           "$ref": "protocol.schema.json#/$defs/sineModeParams"
         },
-        "no_definition": {
-          "result": "protocol.schema.json has no definition for it"
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoMixedModeResult"
         },
         "agent_refusals": [
           "level_too_low",
@@ -2608,9 +2776,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/sineState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -2624,9 +2794,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/sineState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -2640,9 +2812,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/sineState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -2710,9 +2884,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/sineState"
         },
         "agent_refusals": [
           "not_controller"
@@ -2724,9 +2900,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/sineState"
         },
         "agent_refusals": [
           "not_controller"
@@ -2738,9 +2916,11 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/sineState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -2753,11 +2933,11 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/sineState"
-        },
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": [
           "level_too_low",
@@ -2770,11 +2950,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/sineState"
-        },
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": []
       },
@@ -2784,9 +2964,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/runLogParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/runLogResult"
         },
         "agent_refusals": []
       },
@@ -2828,9 +3010,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mixedConfigResult"
         },
         "agent_refusals": []
       },
@@ -2840,9 +3024,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/randomArmParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mixedState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -2856,9 +3042,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mixedState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -2872,9 +3060,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mixedState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -2891,8 +3081,8 @@
         "params": {
           "$ref": "protocol.schema.json#/$defs/mixedLevelParams"
         },
-        "no_definition": {
-          "result": "protocol.schema.json has no definition for it"
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/randomLevelResult"
         },
         "agent_refusals": [
           "level_too_low",
@@ -2906,9 +3096,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoMixedModeResult"
         },
         "agent_refusals": [
           "level_too_low",
@@ -2922,9 +3114,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mixedState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -2938,9 +3132,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mixedState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -2957,8 +3153,8 @@
         "params": {
           "$ref": "protocol.schema.json#/$defs/mixedPartParams"
         },
-        "no_definition": {
-          "result": "protocol.schema.json has no definition for it"
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mixedPartResult"
         },
         "agent_refusals": [
           "level_too_low",
@@ -2975,8 +3171,8 @@
         "params": {
           "$ref": "protocol.schema.json#/$defs/mixedAdjustParams"
         },
-        "no_definition": {
-          "result": "protocol.schema.json has no definition for it"
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/sineAdjustResult"
         },
         "agent_refusals": [
           "level_too_low",
@@ -2990,9 +3186,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mixedState"
         },
         "agent_refusals": [
           "not_controller"
@@ -3004,9 +3202,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mixedState"
         },
         "agent_refusals": [
           "not_controller"
@@ -3018,9 +3218,11 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mixedState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -3033,11 +3235,11 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/mixedState"
-        },
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": [
           "level_too_low",
@@ -3050,11 +3252,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/mixedState"
-        },
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": []
       },
@@ -3064,9 +3266,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/runLogParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/runLogResult"
         },
         "agent_refusals": []
       },
@@ -3111,11 +3315,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/twrConfigResult"
-        },
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": []
       },
@@ -3163,8 +3367,8 @@
         "params": {
           "$ref": "protocol.schema.json#/$defs/twrArmParams"
         },
-        "no_definition": {
-          "result": "protocol.schema.json has no definition for it"
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/twrState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -3178,11 +3382,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/twrState"
-        },
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": [
           "level_too_low",
@@ -3196,9 +3400,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/twrState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -3212,9 +3418,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/twrState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -3228,9 +3436,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/twrState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -3280,9 +3490,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/twrState"
         },
         "agent_refusals": [
           "not_controller"
@@ -3294,9 +3506,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/twrState"
         },
         "agent_refusals": [
           "not_controller"
@@ -3308,9 +3522,11 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/twrState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -3323,9 +3539,11 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/twrState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -3338,11 +3556,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/twrState"
-        },
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": []
       },
@@ -3352,9 +3570,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/runLogParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/runLogResult"
         },
         "agent_refusals": []
       },
@@ -3427,11 +3647,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/explorerConfigResult"
-        },
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": []
       },
@@ -3495,11 +3715,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/explorerHoldResult"
-        },
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": [
           "level_too_low",
@@ -3513,9 +3733,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/explorerState"
         },
         "agent_refusals": [
           "not_controller"
@@ -3527,9 +3749,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/explorerState"
         },
         "agent_refusals": [
           "not_controller"
@@ -3555,11 +3779,11 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/explorerSurveyClearResult"
-        },
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": [
           "level_too_low",
@@ -3572,9 +3796,11 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/explorerState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -3587,9 +3813,11 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/explorerState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -3602,11 +3830,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/explorerState"
-        },
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": []
       },
@@ -3616,9 +3844,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/runLogParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/runLogResult"
         },
         "agent_refusals": []
       },
@@ -3663,11 +3893,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/recorderConfigResult"
-        },
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": []
       },
@@ -3716,8 +3946,8 @@
         "params": {
           "$ref": "protocol.schema.json#/$defs/recorderEmptyParams"
         },
-        "no_definition": {
-          "result": "protocol.schema.json has no definition for it"
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/recorderState"
         },
         "agent_refusals": [
           "not_controller"
@@ -3765,9 +3995,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/recorderState"
         },
         "agent_refusals": [
           "not_controller"
@@ -3779,9 +4011,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/recorderState"
         },
         "agent_refusals": [
           "not_controller"
@@ -3821,9 +4055,11 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/recorderState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -3836,9 +4072,11 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/recorderState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -3851,11 +4089,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/recorderState"
-        },
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": []
       },
@@ -3868,8 +4106,8 @@
         "params": {
           "$ref": "protocol.schema.json#/$defs/recorderListParams"
         },
-        "no_definition": {
-          "result": "protocol.schema.json has no definition for it"
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/runLogResult"
         },
         "agent_refusals": []
       },
@@ -3914,11 +4152,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/playbackConfigResult"
-        },
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": []
       },
@@ -3931,8 +4169,8 @@
         "params": {
           "$ref": "protocol.schema.json#/$defs/playbackEmptyParams"
         },
-        "no_definition": {
-          "result": "protocol.schema.json has no definition for it"
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/playbackState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -3946,9 +4184,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/playbackState"
         },
         "agent_refusals": [
           "not_controller"
@@ -3960,9 +4200,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/playbackState"
         },
         "agent_refusals": [
           "not_controller"
@@ -3974,9 +4216,11 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/playbackState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -3989,9 +4233,11 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/playbackState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -4004,11 +4250,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/playbackState"
-        },
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": []
       },
@@ -4053,11 +4299,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/modalTestConfigResult"
-        },
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": []
       },
@@ -4070,8 +4316,8 @@
         "params": {
           "$ref": "protocol.schema.json#/$defs/modalTestEmptyParams"
         },
-        "no_definition": {
-          "result": "protocol.schema.json has no definition for it"
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/modalTestState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -4315,11 +4561,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/modalTestState"
-        },
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": [
           "not_controller"
@@ -4331,11 +4577,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/modalTestState"
-        },
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": [
           "not_controller"
@@ -4347,9 +4593,11 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/modalTestState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -4362,9 +4610,11 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/modalTestState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -4377,11 +4627,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/modalTestState"
-        },
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": []
       },
@@ -4437,7 +4687,14 @@
         "mutates": true,
         "writes_files": true,
         "params": {
-          "$ref": "protocol.schema.json#/$defs/lawsCheckParams"
+          "oneOf": [
+            {
+              "$ref": "protocol.schema.json#/$defs/lawsCheckParams"
+            },
+            {
+              "$ref": "protocol.schema.json#/$defs/lawsCheckRoleParams"
+            }
+          ]
         },
         "result": {
           "oneOf": [
@@ -4460,9 +4717,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/simProfilesResult"
         },
         "agent_refusals": []
       },
@@ -4472,9 +4731,11 @@
         "min_level": null,
         "person_only": true,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/simStartParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/simStartResult"
         },
         "agent_refusals": [
           "person_only"
@@ -4486,9 +4747,11 @@
         "min_level": null,
         "person_only": true,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/simStopResult"
         },
         "agent_refusals": [
           "person_only"
@@ -4500,9 +4763,11 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/simStateResult"
         },
         "agent_refusals": []
       },
@@ -4512,9 +4777,11 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoMixedNotBuiltResult"
         },
         "agent_refusals": [
           "level_too_low",
@@ -4528,9 +4795,11 @@
         "min_level": null,
         "person_only": true,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoMixedNotBuiltResult"
         },
         "agent_refusals": [
           "person_only"
@@ -4542,9 +4811,11 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoMixedNotBuiltResult"
         },
         "agent_refusals": [
           "level_too_low",
@@ -4557,9 +4828,11 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
-        "no_definition": {
-          "params": "protocol.schema.json has no definition for it",
-          "result": "protocol.schema.json has no definition for it"
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoMixedNotBuiltResult"
         },
         "agent_refusals": [
           "level_too_low",
@@ -4714,6 +4987,488 @@
           "$ref": "protocol.schema.json#/$defs/runOutcomeResult"
         },
         "agent_refusals": []
+      }
+    ],
+    "events": [
+      {
+        "topic": "session.changed",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/sessionChanged"
+        }
+      },
+      {
+        "topic": "station.changed",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/stationList"
+        }
+      },
+      {
+        "topic": "channels.changed",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/channelTable"
+        }
+      },
+      {
+        "topic": "laws.check",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/lawsCheckEvent"
+        }
+      },
+      {
+        "topic": "seat.refused",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/seatRefused"
+        }
+      },
+      {
+        "topic": "seat.attention",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/seatAttention"
+        }
+      },
+      {
+        "topic": "seat.request",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/seatRequestEvent"
+        }
+      },
+      {
+        "topic": "seat.approved",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/seatApproved"
+        }
+      },
+      {
+        "topic": "seat.declined",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/seatDeclined"
+        }
+      },
+      {
+        "topic": "seat.why",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/seatWhy"
+        }
+      },
+      {
+        "topic": "seat.answer",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/seatAnswer"
+        }
+      },
+      {
+        "topic": "seat.setup_ready",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/seatSetupReady"
+        }
+      },
+      {
+        "topic": "seat.approval_used",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/seatApprovalUsed"
+        }
+      },
+      {
+        "topic": "seat.approval_void",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/seatApprovalVoid"
+        }
+      },
+      {
+        "topic": "seat.setting",
+        "no_definition": {
+          "data": "protocol.schema.json has no definition for its data; PROTOCOL.md describes it"
+        }
+      },
+      {
+        "topic": "random.state",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/randomState"
+        }
+      },
+      {
+        "topic": "random.live",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/randomLive"
+        }
+      },
+      {
+        "topic": "random.data",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/randomData"
+        }
+      },
+      {
+        "topic": "random.log",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/randomLogEvent"
+        }
+      },
+      {
+        "topic": "random.display",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/displayEvent"
+        }
+      },
+      {
+        "topic": "mimo_random.status",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/mimoStatus"
+        }
+      },
+      {
+        "topic": "mimo_random.validate",
+        "no_definition": {
+          "data": "protocol.schema.json has no definition for its data; PROTOCOL.md describes it"
+        }
+      },
+      {
+        "topic": "mimo_random.data",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/mimoData"
+        }
+      },
+      {
+        "topic": "mimo_random.report",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/mimoReportResult"
+        }
+      },
+      {
+        "topic": "shock.state",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/shockState"
+        }
+      },
+      {
+        "topic": "shock.live",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/shockLive"
+        }
+      },
+      {
+        "topic": "shock.data",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/shockData"
+        }
+      },
+      {
+        "topic": "shock.log",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/runLogEvent"
+        }
+      },
+      {
+        "topic": "shock.pulse",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/shockPulseEvent"
+        }
+      },
+      {
+        "topic": "srs.state",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/srsState"
+        }
+      },
+      {
+        "topic": "srs.live",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/srsLive"
+        }
+      },
+      {
+        "topic": "srs.data",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/srsData"
+        }
+      },
+      {
+        "topic": "srs.log",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/runLogEvent"
+        }
+      },
+      {
+        "topic": "srs.pulse",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/srsPulseEvent"
+        }
+      },
+      {
+        "topic": "mimo_shock.state",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/mimoShockState"
+        }
+      },
+      {
+        "topic": "mimo_shock.live",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/mimoShockLive"
+        }
+      },
+      {
+        "topic": "mimo_shock.data",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/mimoShockData"
+        }
+      },
+      {
+        "topic": "mimo_shock.log",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/runLogEvent"
+        }
+      },
+      {
+        "topic": "mimo_shock.pulse",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/mimoShockPulseEvent"
+        }
+      },
+      {
+        "topic": "sine.state",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/sineState"
+        }
+      },
+      {
+        "topic": "sine.live",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/sineLive"
+        }
+      },
+      {
+        "topic": "sine.data",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/sineData"
+        }
+      },
+      {
+        "topic": "sine.log",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/runLogEvent"
+        }
+      },
+      {
+        "topic": "mimo_sine.state",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/mimoSineState"
+        }
+      },
+      {
+        "topic": "mimo_sine.live",
+        "no_definition": {
+          "data": "protocol.schema.json has no definition for its data; PROTOCOL.md describes it"
+        }
+      },
+      {
+        "topic": "mimo_sine.data",
+        "no_definition": {
+          "data": "protocol.schema.json has no definition for its data; PROTOCOL.md describes it"
+        }
+      },
+      {
+        "topic": "mimo_sine.sweep",
+        "no_definition": {
+          "data": "protocol.schema.json has no definition for its data; PROTOCOL.md describes it"
+        }
+      },
+      {
+        "topic": "mimo_sine.log",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/runLogEvent"
+        }
+      },
+      {
+        "topic": "mimo_sine.report",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/mimoSineReportResult"
+        }
+      },
+      {
+        "topic": "mixed.state",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/mixedState"
+        }
+      },
+      {
+        "topic": "mixed.live",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/mixedLive"
+        }
+      },
+      {
+        "topic": "mixed.data",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/mixedData"
+        }
+      },
+      {
+        "topic": "mixed.log",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/runLogEvent"
+        }
+      },
+      {
+        "topic": "mimo_mixed.state",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/mimoMixedState"
+        }
+      },
+      {
+        "topic": "mimo_mixed.live",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/mimoMixedLive"
+        }
+      },
+      {
+        "topic": "mimo_mixed.data",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/mimoMixedData"
+        }
+      },
+      {
+        "topic": "mimo_mixed.log",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/runLogEvent"
+        }
+      },
+      {
+        "topic": "twr.state",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/twrState"
+        }
+      },
+      {
+        "topic": "twr.live",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/twrLive"
+        }
+      },
+      {
+        "topic": "twr.data",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/twrData"
+        }
+      },
+      {
+        "topic": "twr.log",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/runLogEvent"
+        }
+      },
+      {
+        "topic": "mimo_twr.state",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/mimoTwrState"
+        }
+      },
+      {
+        "topic": "mimo_twr.live",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/mimoTwrLive"
+        }
+      },
+      {
+        "topic": "mimo_twr.data",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/mimoTwrData"
+        }
+      },
+      {
+        "topic": "mimo_twr.log",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/runLogEvent"
+        }
+      },
+      {
+        "topic": "mimo_twr.play",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/mimoTwrPlayEvent"
+        }
+      },
+      {
+        "topic": "explorer.state",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/explorerState"
+        }
+      },
+      {
+        "topic": "explorer.live",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/explorerLive"
+        }
+      },
+      {
+        "topic": "explorer.data",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/explorerData"
+        }
+      },
+      {
+        "topic": "explorer.log",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/runLogEvent"
+        }
+      },
+      {
+        "topic": "recorder.state",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/recorderState"
+        }
+      },
+      {
+        "topic": "recorder.live",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/recorderLive"
+        }
+      },
+      {
+        "topic": "recorder.data",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/recorderData"
+        }
+      },
+      {
+        "topic": "recorder.log",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/runLogEvent"
+        }
+      },
+      {
+        "topic": "playback.state",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/playbackState"
+        }
+      },
+      {
+        "topic": "playback.live",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/playbackLive"
+        }
+      },
+      {
+        "topic": "playback.log",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/playbackLogEvent"
+        }
+      },
+      {
+        "topic": "modal_test.state",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/modalTestState"
+        }
+      },
+      {
+        "topic": "modal_test.live",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/modalTestLive"
+        }
+      },
+      {
+        "topic": "modal_test.log",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/modalTestLogEvent"
+        }
       }
     ]
   },
