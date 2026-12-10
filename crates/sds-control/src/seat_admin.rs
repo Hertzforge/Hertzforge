@@ -902,7 +902,7 @@ pub fn main(args: &[String]) -> i32 {
 /// Write the notification secrets file whole (only this command writes it): mode 0600, and on Unix owned by the account that
 /// ran `sudo` (the one that runs the service, as the station key is), so the
 /// service can read it and nobody else can.
-pub fn write_secrets(paths: &SeatPaths, secrets: &notify::Secrets) -> Result<(), String> {
+pub(crate) fn write_secrets(paths: &SeatPaths, secrets: &notify::Secrets) -> Result<(), String> {
     let file = paths.notify_secrets();
     let mut text =
         serde_json::to_string_pretty(&Value::Object(secrets.clone())).map_err(|e| e.to_string())?;
