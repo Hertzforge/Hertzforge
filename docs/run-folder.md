@@ -46,6 +46,7 @@ gives (`capture.run_name`). The run's state names the folder from arm on
   log.jsonl           the run's log, one entry per line
   streams/<name>/     telemetry.f32 and stream.json
   results/<name>.json, <name>.bin, <name>.jsonl
+  instruments/<name>.jsonl  a station instrument's samples, one per line
   end.json            written once, at the end
 ```
 
@@ -120,8 +121,8 @@ In every module's log, the entry that ends the run has the `outcome` and `by`
 in its `data`. `by` names who sent the end: for a stop or an abort, the client
 that sent it as the session names it (the controller by the name it claimed
 with, such as `Shell (controller)`, or an observer by its address); for a safe
-stop, the service (`the service (nobody held control)` or
-`the service (shutting down)`). An end nobody sent (the schedule completing, a
+stop, the service (`the service (nobody held control)`,
+`the service (shutting down)` or `the service (an instrument limit)`). An end nobody sent (the schedule completing, a
 protection, the control law's own end or a fault) has `by` null.
 
 These commands name the client that sent them the same way, in the entry's
@@ -249,6 +250,20 @@ converted once by the control service. Values are in the channels' own units;
 the analysis side converts them to SI. A result kept in fixed-length records (a
 Sine run's `channel_levels` and `control_trace`) fills its last record out with
 NaN, and each record's line says how many it holds (`points`, `calls`).
+
+### `instruments/<name>.jsonl`
+
+The samples of the station's external instruments (schema/PROTOCOL.md,
+"Instruments"), one file per instrument, written by the record's own writer
+while the record is open: from the run's arm (a Recorder run's start) to its
+end. Each line is `{"at_unix","readings"}` (each reading by name, a number) or
+`{"at_unix","fault"}` (why the instrument gave none); `at_unix` is the station's
+clock, the clock of the log's `at_unix`. An instrument is declared in
+`run.json` `instruments` on its first sample (`name`, `file`, `driver`,
+`title`, `readings` each `name` and `unit`, `period_s`), and `end.json`
+`instruments` gives each file's `lines` and `fault`. A folder with no
+instruments has neither. The last line of a folder whose run did not end may
+be cut short; a reader skips it. The converter does not carry these files yet.
 
 ### `end.json`
 

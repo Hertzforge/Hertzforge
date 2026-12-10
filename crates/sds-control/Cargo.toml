@@ -119,6 +119,10 @@ hertzforge-mimo-twr = { path = "../hertzforge-mimo-twr" }
 hertzforge-mimo-twr-laws = { path = "../hertzforge-mimo-twr-laws" }
 hertzforge-mimo-twr-law-math = { path = "../hertzforge-mimo-twr-law-math" }
 serde_json.workspace = true
+# The station's external instruments (src/server_instruments.rs): the plug-in
+# interface, the instrument list, the simulated chamber and the SCPI driver. This
+# repository's own; it names no backend and is never in the control loop.
+sds-instruments = { path = "../sds-instruments" }
 # A TWR reference is kept in the data folder under the SHA-256 of its record (MIT
 # or Apache-2.0, as the reference reader already has it).
 sha2 = "0.10"

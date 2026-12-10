@@ -5266,6 +5266,52 @@
           "not_controller",
           "not_running"
         ]
+      },
+      {
+        "name": "instrument.list",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/instrumentListResult"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "instrument.read",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/instrumentReadParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/instrumentReadResult"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "instrument.action",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/instrumentActionParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/instrumentActionResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
       }
     ],
     "events": [
@@ -5327,6 +5373,12 @@
         "topic": "sequence.changed",
         "data": {
           "$ref": "protocol.schema.json#/$defs/sequenceStatus"
+        }
+      },
+      {
+        "topic": "instrument.limit",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/instrumentLimitEvent"
         }
       },
       {

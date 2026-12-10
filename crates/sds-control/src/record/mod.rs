@@ -41,7 +41,7 @@ use serde_json::{json, Map, Value};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -82,6 +82,72 @@ pub struct RecordOptions {
     /// The entries the service asks a run's log to close with
     /// ([`ClosingNotes`]): shared by every record made with these options.
     pub closing: ClosingNotes,
+    /// Where the station's instruments hand their samples to every open record
+    /// ([`InstrumentStreams`]): shared by every record made with these options.
+    pub instruments: InstrumentStreams,
+}
+
+type OpenRecord = (u64, Sender<Msg>);
+
+/// The station's instrument streams (`sds-instruments`) on their way into the run
+/// folders: every record registers its writer here while it is open, and each sample
+/// an instrument's thread takes is handed to every one, with a send that never
+/// waits. Each record's writer appends it to `instruments/<name>.jsonl` in its own
+/// folder and declares the instrument in `run.json` on its first sample; no other
+/// thread touches the folder, and nothing here reaches a control loop.
+#[derive(Clone, Default)]
+pub struct InstrumentStreams {
+    /// Each open record's writer, by the number it registered with.
+    open: Arc<Mutex<Vec<OpenRecord>>>,
+    next: Arc<AtomicU64>,
+}
+
+impl std::fmt::Debug for InstrumentStreams {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "InstrumentStreams({} open)", self.writers().len())
+    }
+}
+
+impl PartialEq for InstrumentStreams {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.open, &other.open)
+    }
+}
+
+impl InstrumentStreams {
+    fn writers(&self) -> std::sync::MutexGuard<'_, Vec<(u64, Sender<Msg>)>> {
+        match self.open.lock() {
+            Ok(w) => w,
+            Err(p) => p.into_inner(),
+        }
+    }
+
+    /// Hand one sample of the instrument `name` to every open record: `line` is the
+    /// stream file's line, `description` what `run.json` declares of the instrument.
+    pub fn sample(&self, name: &str, description: &Arc<Value>, line: &Value) {
+        for (_, tx) in self.writers().iter() {
+            let _ = tx.send(Msg::Instrument {
+                name: name.to_owned(),
+                description: description.clone(),
+                line: line.clone(),
+            });
+        }
+    }
+
+    /// How many records are open to take samples.
+    pub fn open_records(&self) -> usize {
+        self.writers().len()
+    }
+
+    fn register(&self, tx: Sender<Msg>) -> u64 {
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        self.writers().push((id, tx));
+        id
+    }
+
+    fn unregister(&self, id: u64) {
+        self.writers().retain(|(k, _)| *k != id);
+    }
 }
 
 /// An entry the service wants in a run's own log when the run ends, made before the
@@ -188,6 +254,7 @@ impl Default for RecordOptions {
             stream_buffer_s: STREAM_BUFFER_S,
             seat: None,
             closing: ClosingNotes::default(),
+            instruments: InstrumentStreams::default(),
         }
     }
 }
@@ -351,6 +418,13 @@ enum Msg {
         begin: Option<Map<String, Value>>,
         dropped_before: u64,
     },
+    /// A sample of an instrument's stream (its file's line), and what `run.json`
+    /// declares of the instrument.
+    Instrument {
+        name: String,
+        description: Arc<Value>,
+        line: Value,
+    },
     /// What the shot `ordinal` (from 0, in the order the shots began) was.
     ShotLabel {
         stream: usize,
@@ -369,6 +443,15 @@ pub struct RunRecord {
     /// ([`RunRecord::on_seat_change`]).
     seat: Option<crate::seat_setting::SeatLive>,
     seat_watch: Mutex<Option<crate::seat_setting::SeatWatch>>,
+    /// The record's place among the open records the instruments feed.
+    instruments: (InstrumentStreams, u64),
+}
+
+impl Drop for RunRecord {
+    /// Finished or dropped, the record takes no more instrument samples.
+    fn drop(&mut self) {
+        self.instruments.0.unregister(self.instruments.1);
+    }
 }
 
 /// A handle that appends log entries; it never blocks.
@@ -397,6 +480,7 @@ impl RunRecord {
         problem: ProblemFn,
     ) -> Result<RunRecord, OpenError> {
         let seat = options.seat.clone();
+        let instruments = options.instruments.clone();
         let (tx, rx) = mpsc::channel::<Msg>();
         let (answer_tx, answer_rx) = mpsc::channel::<Result<Answer, OpenError>>();
         let options = options.clone();
@@ -430,11 +514,13 @@ impl RunRecord {
                 link.attach(tx.clone(), id);
             }
         }
+        let place = instruments.register(tx.clone());
         Ok(RunRecord {
             tx,
             status,
             seat,
             seat_watch: Mutex::new(None),
+            instruments: (instruments, place),
         })
     }
 
@@ -655,6 +741,16 @@ struct Writer {
     last_flush: Instant,
     /// The `seq` after the last log entry written: a closing note's.
     next_seq: u64,
+    /// The instruments' stream files, in the order their first samples came.
+    instruments: Vec<InstrumentFile>,
+}
+
+/// One instrument's stream file in the folder.
+struct InstrumentFile {
+    name: String,
+    file: Option<File>,
+    lines: u64,
+    fault: Option<String>,
 }
 
 fn reason(e: &io::Error) -> String {
@@ -786,6 +882,7 @@ impl Writer {
             finished: false,
             last_flush: Instant::now(),
             next_seq,
+            instruments: Vec::new(),
         };
         for mut spec in begin.streams {
             let width = spec
@@ -920,7 +1017,78 @@ impl Writer {
                     self.write_sidecar(stream, false);
                 }
             }
+            Msg::Instrument {
+                name,
+                description,
+                line,
+            } => self.instrument(name, &description, &line),
             Msg::Finish(end) => self.finish(end),
+        }
+    }
+
+    /// Append an instrument's sample to its stream file, making the file and
+    /// declaring it in `run.json` on its first.
+    fn instrument(&mut self, name: String, description: &Value, line: &Value) {
+        let k = match self.instruments.iter().position(|i| i.name == name) {
+            Some(k) => k,
+            None => {
+                let rel = format!("instruments/{name}.jsonl");
+                let path = self.status.folder.join(&rel);
+                let made = std::fs::create_dir_all(self.status.folder.join("instruments"))
+                    .and_then(|_| OpenOptions::new().create_new(true).append(true).open(&path));
+                let (file, fault) = match made {
+                    Ok(f) => (Some(f), None),
+                    Err(e) => (
+                        None,
+                        Some(format!("its file could not be made: {}", reason(&e))),
+                    ),
+                };
+                let mut d = match description {
+                    Value::Object(m) => m.clone(),
+                    _ => Map::new(),
+                };
+                d.insert("name".into(), json!(name));
+                d.insert("file".into(), json!(rel));
+                match self.manifest.get_mut("instruments") {
+                    Some(Value::Array(a)) => a.push(Value::Object(d)),
+                    _ => {
+                        self.manifest
+                            .insert("instruments".into(), json!([Value::Object(d)]));
+                    }
+                }
+                self.write_manifest();
+                if let Some(why) = &fault {
+                    let words = format!(
+                        "The {name} instrument's stream is not recorded: {why}. The run goes on."
+                    );
+                    self.report(words, Some(&name), why);
+                }
+                self.instruments.push(InstrumentFile {
+                    name,
+                    file,
+                    lines: 0,
+                    fault,
+                });
+                self.instruments.len() - 1
+            }
+        };
+        let i = &mut self.instruments[k];
+        let Some(f) = i.file.as_mut() else { return };
+        let mut bytes = serde_json::to_vec(line).unwrap_or_default();
+        bytes.push(b'\n');
+        match f.write_all(&bytes) {
+            Ok(()) => i.lines += 1,
+            Err(e) => {
+                i.file = None;
+                let why = format!("a write failed: {}", reason(&e));
+                i.fault = Some(why.clone());
+                let words = format!(
+                    "The {} instrument's stream stopped being recorded: {why}. The run goes on.",
+                    i.name
+                );
+                let name = i.name.clone();
+                self.report(words, Some(&name), &why);
+            }
         }
     }
 
@@ -1136,6 +1304,11 @@ impl Writer {
         if let Some(f) = self.log.as_mut() {
             let _ = f.sync_data();
         }
+        for i in self.instruments.iter_mut() {
+            if let Some(f) = i.file.as_mut() {
+                let _ = f.sync_data();
+            }
+        }
         let mut written = 0u64;
         let mut syncs = Vec::new();
         for (k, s) in self.streams.iter_mut().enumerate() {
@@ -1230,6 +1403,14 @@ impl Writer {
                 )
             })
             .collect();
+        if !self.instruments.is_empty() {
+            let i: Map<String, Value> = self
+                .instruments
+                .iter()
+                .map(|i| (i.name.clone(), json!({"lines": i.lines, "fault": i.fault})))
+                .collect();
+            end.insert("instruments".into(), Value::Object(i));
+        }
         // A run whose streams are written elsewhere (the Recorder's recordings) states
         // them itself; the writer's own join them.
         match end.get_mut("streams") {
@@ -1388,6 +1569,53 @@ mod tests {
             read(&folder.join("streams/inputs/stream.json"))["complete"],
             true
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// An instrument's samples reach every open record's folder, one file per
+    /// instrument declared in `run.json`, counted in `end.json`; a finished record
+    /// takes no more. Red before: no instrument streams.
+    #[test]
+    fn instrument_samples_land_in_the_open_records_folder() {
+        let root = scratch("instruments");
+        let options = RecordOptions::default();
+        let (record, stream, _p) = opened(&root, options.clone());
+        drop(stream);
+        let status = record.status();
+        assert_eq!(options.instruments.open_records(), 1);
+        let d = Arc::new(json!({"driver": "simulated_chamber",
+                                "readings": [{"name": "temperature_c", "unit": "degC"}]}));
+        for (t, v) in [(1.5, 20.0), (2.5, 21.0)] {
+            let line = json!({"at_unix": t, "readings": {"temperature_c": v}});
+            options.instruments.sample("chamber", &d, &line);
+        }
+        options
+            .instruments
+            .sample("chamber", &d, &json!({"at_unix": 3.5, "fault": "gone"}));
+        let mut end = Map::new();
+        end.insert("end".into(), json!({"outcome": "completed"}));
+        record.finish(end);
+        assert_eq!(
+            options.instruments.open_records(),
+            0,
+            "finished: no more samples"
+        );
+        wait_finished(&status);
+        let folder = &status.folder;
+        let text = std::fs::read_to_string(folder.join("instruments/chamber.jsonl")).unwrap();
+        let lines: Vec<Value> = text
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines[1]["readings"]["temperature_c"], 21.0);
+        assert_eq!(lines[2]["fault"], "gone");
+        let m = read(&folder.join("run.json"));
+        assert_eq!(m["instruments"][0]["name"], "chamber", "{m}");
+        assert_eq!(m["instruments"][0]["file"], "instruments/chamber.jsonl");
+        assert_eq!(m["instruments"][0]["driver"], "simulated_chamber");
+        let e = read(&folder.join("end.json"));
+        assert_eq!(e["instruments"]["chamber"]["lines"], 3, "{e}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

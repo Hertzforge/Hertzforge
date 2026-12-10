@@ -24,12 +24,15 @@ file. Its members:
 - `results/<name>.json` describing named arrays held in `<name>.bin`
   (little-endian; complex as real and imaginary pairs), with
   `<name>.jsonl` holding a line per record of a result that repeats;
+- `instruments/<name>.jsonl`, a station instrument's samples, one JSON
+  object per line (`at_unix` on the station's clock, and `readings` or
+  `fault`), declared in the manifest's `instruments`;
 - `end.json`, written once at a clean end.
 
 `read` takes a folder whole, including one whose run did not end: a run
 with `complete` false or no `end.json`, a stream whose length is what
 its file holds (a frame cut short is left out), a log whose last line
-was torn. What it lacked is listed (`RunFolder.missing`), never filled
+was torn, an instrument file whose last line was torn. What it lacked is listed (`RunFolder.missing`), never filled
 in. A folder with no source label is refused, since whether a run was
 simulated is never guessed, and so is a schema newer than this reader.
 Members a reader does not know are ignored and kept.
@@ -130,6 +133,31 @@ class Result:
 
 
 @dataclass
+class Instrument:
+    """A station instrument's samples (`instruments/<name>.jsonl`): its
+    declaration in the manifest (`driver`, `title`, `readings` each `name`
+    and `unit`, `period_s`; empty for a file the manifest does not
+    declare) and its samples in order, each `at_unix` (the station's
+    clock) with `readings` (by name) or `fault`."""
+
+    name: str
+    description: dict[str, Any]
+    samples: list[dict[str, Any]]
+
+    def series(self, reading: str) -> tuple[np.ndarray, np.ndarray]:
+        """The times (`at_unix`) and values of one reading, the samples
+        that carry it."""
+        pairs = [(s['at_unix'], s['readings'][reading]) for s in self.samples
+                 if isinstance(s.get('readings'), Mapping)
+                 and isinstance(s['readings'].get(reading), (int, float))
+                 and isinstance(s.get('at_unix'), (int, float))]
+        if not pairs:
+            return np.zeros(0), np.zeros(0)
+        t, v = zip(*pairs)
+        return np.asarray(t, dtype=float), np.asarray(v, dtype=float)
+
+
+@dataclass
 class RunFolder:
     """A run folder as read: every member parsed, the streams sized from
     their files, the results' arrays read, and what the folder lacked."""
@@ -145,6 +173,7 @@ class RunFolder:
     streams: dict[str, Stream] = field(default_factory=dict)
     results: dict[str, Result] = field(default_factory=dict)
     missing: list[str] = field(default_factory=list)
+    instruments: dict[str, Instrument] = field(default_factory=dict)
 
     @property
     def name(self) -> str:
@@ -257,6 +286,34 @@ def _log(path: str, missing: list[str]) -> list[dict[str, Any]]:
             raise RunFolderError(f'{path}: line {k + 1} is not a JSON object')
         entries.append(entry)
     return entries
+
+
+def _instrument(folder: str, name: str, description: Mapping[str, Any],
+                missing: list[str]) -> Instrument | None:
+    path = os.path.join(folder, 'instruments', f'{name}.jsonl')
+    if not os.path.isfile(path):
+        missing.append(f'the instrument {name!r} is declared but its samples '
+                       f'(instruments/{name}.jsonl) are missing')
+        return None
+    with open(path, 'rb') as f:
+        lines = f.read().split(b'\n')
+    samples = []
+    for k, line in enumerate(lines):
+        if not line.strip():
+            continue
+        try:
+            sample = json.loads(line)
+        except ValueError:
+            # the last line, written when the run stopped, may be cut short
+            if k == len(lines) - 1:
+                missing.append(f'the last line of instruments/{name}.jsonl was cut '
+                               f'short ({len(line)} bytes), so it is left out')
+                continue
+            raise RunFolderError(f'{path}: line {k + 1} is not JSON') from None
+        if not isinstance(sample, dict):
+            raise RunFolderError(f'{path}: line {k + 1} is not a JSON object')
+        samples.append(sample)
+    return Instrument(name, dict(description), samples)
 
 
 def _law(folder: str) -> tuple[dict[str, Any] | None, tuple[str, bytes] | None]:
@@ -458,6 +515,16 @@ def read(path: str | os.PathLike) -> RunFolder:
         result = _result(folder, name, missing)
         if result is not None:
             results[name] = result
+    declared = _declared(manifest, 'instruments')
+    instruments_folder = os.path.join(folder, 'instruments')
+    on_disk = (sorted(name[:-6] for name in os.listdir(instruments_folder)
+                      if name.endswith('.jsonl'))
+               if os.path.isdir(instruments_folder) else [])
+    instruments: dict[str, Instrument] = {}
+    for name in [*declared, *(n for n in on_disk if n not in declared)]:
+        instrument = _instrument(folder, name, declared.get(name, {}), missing)
+        if instrument is not None:
+            instruments[name] = instrument
     return RunFolder(folder, manifest, table, setup, log=log, end=end, law=law,
                      law_file=law_file, streams=streams, results=results,
-                     missing=missing)
+                     missing=missing, instruments=instruments)
