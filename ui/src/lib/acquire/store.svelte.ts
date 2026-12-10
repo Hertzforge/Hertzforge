@@ -15,6 +15,7 @@ import { regresses } from './runOrder';
 import { untrack } from 'svelte';
 import type { ServiceClient } from '$lib/protocol/client.svelte';
 import { SEAT_OFF, agentSeatOf } from '$lib/agent/seat';
+import { AgentSeatFeed } from '$lib/agent/feed.svelte';
 import type {
 	AgentSeatState,
 	ChannelRole,
@@ -219,6 +220,8 @@ export class AcquireState {
 	session = $state.raw<SessionState | null>(null);
 	/** The station's agent seat; every agent control is shown through `$lib/agent/seat`'s gate. */
 	agentSeat = $state.raw<AgentSeatState>(SEAT_OFF);
+	/** Who holds the agent seat, the agent's requests and Gate 2, and the seat's events. */
+	readonly agent: AgentSeatFeed;
 	/** When the unattended run will be stopped (ms since the epoch), or null. */
 	orphanDeadline = $state<number | null>(null);
 	lease = $state<string | null>(null);
@@ -330,6 +333,20 @@ export class AcquireState {
 		this.setup = loadSetup(this.localStore);
 		this.baseKey = read(this.localStore, BASE_KEY) ?? configKey(toConfig(defaultSetup()));
 
+		this.agent = new AgentSeatFeed(control, {
+			name: this.name,
+			adoptClaim: (res) => {
+				this.setLease(res.lease);
+				this.holdSeat(res);
+				this.note = { tone: 'pass', text: 'Seat taken back. A live run goes on under this screen.' };
+			},
+			// The seat is the agent's now. With no lease kept, a reconnect never presents one,
+			// which would take the seat back.
+			adoptSession: (s) => {
+				this.setLease(null);
+				this.setSession(s);
+			}
+		});
 		control.on(T.session, (d) => this.onSession(d as unknown as SessionChanged));
 		control.on(T.station, (d) => this.onStations(d as unknown as StationList));
 		control.on(T.channels, (d) => this.onTable(d as unknown as ChannelTable));
@@ -575,6 +592,7 @@ export class AcquireState {
 	private setSession(s: SessionState) {
 		this.session = s;
 		this.agentSeat = agentSeatOf(s.agent_seat);
+		this.agent.onSession(s);
 		this.orphanDeadline = s.orphan_s === null ? null : Date.now() + s.orphan_s * 1000;
 	}
 
@@ -584,9 +602,11 @@ export class AcquireState {
 		if (this.session) this.session = { ...this.session, role: d.role, controller: d.controller, orphan_s: d.orphan_s };
 		// Absent: no setting file (or a service from before the seat), so the seat is off.
 		this.agentSeat = agentSeatOf(d.agent_seat);
+		this.agent.onSession(d);
 		this.orphanDeadline = d.orphan_s === null ? null : Date.now() + d.orphan_s * 1000;
-		// A screen that let go on purpose dropped its lease first; any other loss is news.
-		if (was === 'controller' && d.role !== 'controller' && this.lease !== null) {
+		// A screen that let go on purpose dropped its lease first; any other loss is news. A
+		// hand-off to an agent is on purpose too (its answer can come after this event).
+		if (was === 'controller' && d.role !== 'controller' && this.lease !== null && d.holder_kind !== 'agent') {
 			this.setLease(null);
 			this.note = { tone: 'warn', text: 'This screen no longer holds control.' };
 		}
@@ -1185,6 +1205,7 @@ export class AcquireState {
 			this.logNext = 0;
 		}
 		if (!fresh.length) return;
+		this.agent.onLog(fresh);
 		this.log = [...this.log, ...fresh].slice(-LOG_LIMIT);
 		this.logNext = fresh[fresh.length - 1].seq + 1;
 	}
