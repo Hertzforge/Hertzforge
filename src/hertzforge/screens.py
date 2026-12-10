@@ -45,8 +45,10 @@ class ScreensError(RecordError):
 
 
 def _testid(name: str) -> str:
-    """The CSS selector of the element with `data-testid` `name`."""
-    return f'[data-testid={json.dumps(name)}]'
+    """The CSS selector of the element with `data-testid` `name`. The name is quoted as it is,
+    not escaped to ASCII: a CSS string reads `\\u00b1` as `u00b1`, so a test id holding a
+    character such as ± would never match."""
+    return f'[data-testid={json.dumps(name, ensure_ascii=False)}]'
 
 
 class Screens:

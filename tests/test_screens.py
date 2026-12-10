@@ -14,7 +14,7 @@ import pytest
 import hertzforge
 from hertzforge.__main__ import main
 from hertzforge.core.data import TimeHistory
-from hertzforge.screens import Screens, ScreensError, _project_path, run_steps
+from hertzforge.screens import Screens, ScreensError, _project_path, _testid, run_steps
 
 
 def _project() -> hertzforge.Project:
@@ -49,6 +49,13 @@ def test_a_window_that_cannot_be_pictured_is_refused_in_words(kwargs, words):
 def test_a_step_that_is_not_one_kind_is_refused_before_anything_starts(tmp_path, step, words):
     with pytest.raises(ScreensError, match=f'step 1 {words}'):
         run_steps([step], tmp_path)
+
+
+def test_a_test_id_is_quoted_as_it_is_written():
+    # a CSS string reads an ASCII escape such as \\u00b1 as the letters u00b1, so a tile named
+    # with a plus-or-minus sign would never be found
+    assert _testid('reading-row-RMS error (±3 dB)') == '[data-testid="reading-row-RMS error (±3 dB)"]'
+    assert _testid('a "quoted" name') == '[data-testid="a \\"quoted\\" name"]'
 
 
 def test_a_missing_project_is_refused(tmp_path):
