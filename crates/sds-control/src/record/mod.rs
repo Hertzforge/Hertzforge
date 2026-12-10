@@ -87,12 +87,14 @@ pub struct RecordOptions {
 /// An entry the service wants in a run's own log when the run ends, made before the
 /// end is known: the run thread closes the record without waiting for the service,
 /// so a note the service would write once it saw the end would find the record
-/// closed. The writer appends it, as a `note`, just before `end.json`, with the
-/// run's `outcome` added to its data.
+/// closed. The writer appends it, under its `kind`, just before `end.json`, with
+/// the run's `outcome` added to its data.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ClosingNote {
     /// Who keeps the note (one note each): `seat`, `sequence`.
     pub owner: &'static str,
+    /// The log kind it is written as: `note` (the seat's), `sequence` (a series').
+    pub kind: &'static str,
     /// The record it is for, by the manifest's `test` (`random`, `classical_shock`).
     pub test: String,
     pub text: String,
@@ -1208,7 +1210,7 @@ impl Writer {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0.0, |d| d.as_secs_f64());
             let entry = json!({"seq": self.next_seq, "at_unix": at_unix, "frame": Value::Null,
-                               "kind": "note", "text": note.text, "data": data});
+                               "kind": note.kind, "text": note.text, "data": data});
             self.append_log(&entry);
         }
     }
@@ -1397,6 +1399,7 @@ mod tests {
         let root = scratch("closing");
         let options = RecordOptions::default();
         let note = |test: &str, ended: bool| ClosingNote {
+            kind: "note",
             owner: "seat",
             test: test.into(),
             text: "the seat returns to Operator".into(),
@@ -1414,6 +1417,7 @@ mod tests {
         options.closing.set(
             "sequence",
             Some(ClosingNote {
+                kind: "note",
                 owner: "sequence",
                 ..note("sine", false)
             }),

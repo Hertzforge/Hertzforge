@@ -421,6 +421,28 @@ def test_an_agent_note_is_no_operator_or_controller_event(projects):
     assert [e.data['action'] for e in changed.agent_notes] == ['observe']
 
 
+def test_a_sequence_entry_is_no_operator_action(projects):
+    # the sequence runner's entries name the series' starter as their sender, but
+    # they are the series' record: never counted as an operator's action
+    entries = [
+        ('sequence', 'step 1 of 2: run random',
+         {'action': 'sequence', 'sequence': 'two lengths', 'step': 0,
+          'by': 'Bench agent (agent)'}),
+        ('level', 'level -3.0 dB, from Operator',
+         {'level_db': -3.0, 'by': 'Operator'}),
+    ]
+
+    def change(record):
+        for kind, text, data in entries:
+            record.log.append({'seq': record.log[-1]['seq'] + 1,
+                               'at_unix': record.log[-1]['at_unix'] + 1, 'frame': None,
+                               'kind': kind, 'text': text, 'data': data})
+    changed = rr.facts(_changed(projects['random'], change)['Run Record'])
+    added = {text for _kind, text, _data in entries}
+    assert [e.text for e in changed.operator_actions if e.text in added] == [
+        'level -3.0 dB, from Operator']
+
+
 def test_the_service_senders_are_the_services_own():
     # the report's list is the one the service names in its run logs
     with open(os.path.join(ROOT, 'crates', 'sds-control', 'src', 'session.rs'),
