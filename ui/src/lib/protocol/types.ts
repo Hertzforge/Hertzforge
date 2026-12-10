@@ -1310,7 +1310,55 @@ export interface AgentSeatState {
 	ceiling: number;
 }
 
-export interface SessionState {
+/** A hand-off's scope: this run, an approved series, or until a person takes the seat back. */
+export type SeatScope = 'run' | 'series' | 'until_taken_back';
+/** Where an agent holding the seat must stop and wait for a person. */
+export type SeatStopOn = 'warning' | 'hold';
+
+/** One run of an agent's request: the module, the setup's digest and the pre-run checks it carries. */
+export interface SeatRequestRun {
+	module: string;
+	digest: string;
+	/** Null, or `{warnings, validation, checks, protected_changes}` as the setup answered them. */
+	checks: unknown;
+	used: boolean;
+}
+
+/** An agent's request to start a run or a series. */
+export interface SeatRequest {
+	id: string;
+	kind: 'run' | 'series';
+	agent: string;
+	note: string | null;
+	state: 'pending' | 'approved';
+	approved_by: string | null;
+	runs: SeatRequestRun[];
+	questions: { by: string; question: string; answer: string | null }[];
+}
+
+/** The members `session.state` and `session.changed` carry while an agent holds the seat, and once there is a request or Gate 2 has been set. */
+export interface SeatHoldMembers {
+	holder_kind?: 'agent';
+	level?: number;
+	handed_level?: number;
+	scope?: SeatScope;
+	handed_by?: string;
+	stop_on?: SeatStopOn[];
+	suspended?: SeatStopOn | null;
+	setup_ready?: boolean;
+	requests?: SeatRequest[];
+	approval_in_force?: { id: string; module: string } | null;
+}
+
+/** `seat.hand_off`'s params. */
+export interface SeatHandOffParams {
+	to: string;
+	level: number;
+	scope: SeatScope;
+	stop_on?: SeatStopOn[];
+}
+
+export interface SessionState extends SeatHoldMembers {
 	role: SessionRole;
 	controller: ControllerSeat | null;
 	/** Seconds before an unattended live run is stopped, or null. */
@@ -1335,7 +1383,7 @@ export interface SessionReleaseResult {
 }
 
 /** Each connection receives its own copy: `role` is the receiving connection's. */
-export interface SessionChanged {
+export interface SessionChanged extends SeatHoldMembers {
 	role: SessionRole;
 	controller: ControllerSeat | null;
 	orphan_s: number | null;
