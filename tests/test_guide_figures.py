@@ -1,4 +1,4 @@
-"""Visual Dynamics' guide figures drawn by Hertzforge from a script (`tools/make_guide_figures.py`
+"""The workflow guide's concept figures drawn by Hertzforge from a script (`tools/make_guide_figures.py`
 and `tools/guide_readings.py`): each concept figure's reading comes from the analysis service,
 and the figures Hertzforge has no reading for are the ones listed, and no others."""
 

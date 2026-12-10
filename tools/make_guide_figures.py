@@ -1,6 +1,6 @@
-"""The concept figures of Visual Dynamics' guide, drawn by Hertzforge from a script.
+"""The concept figures of the workflow guide, drawn by Hertzforge from a script.
 
-Ported from Visual Dynamics' `tools/make_concept_figures.py` (Brandon Zwink, MIT), the check that
+Ported from `tools/make_concept_figures.py` in Brandon Zwink's earlier toolset (MIT; see ACKNOWLEDGMENTS.md), the check that
 closes phase 4 of the migration: every figure the guide shows can be made from a script. Each
 figure builds the same constructed objects as before; the `plot_*` call that drew it in the Qt
 window is now the reading's operation in the analysis service, drawn by the shell's own viewers
@@ -1226,8 +1226,8 @@ def matrix_comparison():
 
 
 def plot_composition():
-    """A figure no single view draws, composed by hand from pyqtgraph items in Visual Dynamics'
-    window. A script composing views is not in Hertzforge."""
+    """A figure no single view draws, composed by hand from pyqtgraph items in the earlier
+    toolset's window. A script composing views is not in Hertzforge."""
     raise NoReading('a figure composed by hand from plot items (compose)')
 
 
@@ -1981,7 +1981,7 @@ def parse(argv=None):
     import argparse
 
     parser = argparse.ArgumentParser(
-        description="Draw Visual Dynamics' guide figures with Hertzforge.")
+        description="Draw the workflow guide's concept figures with Hertzforge.")
     parser.add_argument('--out', required=True,
                         help='the directory the figures and INDEX.md are written into')
     parser.add_argument('--only', nargs='+', metavar='NAME',

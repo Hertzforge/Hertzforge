@@ -1,6 +1,6 @@
 """The readings behind the guide's concept figures, drawn by Hertzforge (`make_guide_figures.py`).
 
-Visual Dynamics drew each concept figure with a `plot_*` call of its own, through its Qt window.
+The earlier toolset drew each concept figure with a `plot_*` call of its own, through its Qt window.
 Hertzforge draws the same reading through the analysis service, as the app does: the objects go
 into a project, the reading's operation runs on them, and the views it returns are drawn to a
 PNG by `hertzforge.figure.save_views`. Each function here takes the arguments the guide script
