@@ -636,8 +636,9 @@ pub const NAMED: &[(&str, &str, &[&str])] = &[
 ];
 
 /// Every event topic the control service emits, with the schema definitions of its
-/// `data` (none where the schema has no definition for it). A test fails when the
-/// code emits a topic that is not here, or this lists one it never emits.
+/// `data`, or [`NO_EVENT_DATA`] for a topic whose data has no definition (only a
+/// topic on `schema/no_event_definition_baseline.txt` may say so). A test fails when
+/// the code emits a topic that is not here, or this lists one it never emits.
 pub const EVENT_TOPICS: &[(&str, &[&str])] = &[
     ("session.changed", &["sessionChanged"]),
     ("station.changed", &["stationList"]),
@@ -653,14 +654,14 @@ pub const EVENT_TOPICS: &[(&str, &[&str])] = &[
     ("seat.setup_ready", &["seatSetupReady"]),
     ("seat.approval_used", &["seatApprovalUsed"]),
     ("seat.approval_void", &["seatApprovalVoid"]),
-    ("seat.setting", &[]),
+    ("seat.setting", &["seatSettingEvent"]),
     ("random.state", &["randomState"]),
     ("random.live", &["randomLive"]),
     ("random.data", &["randomData"]),
     ("random.log", &["randomLogEvent"]),
     ("random.display", &["displayEvent"]),
     ("mimo_random.status", &["mimoStatus"]),
-    ("mimo_random.validate", &[]),
+    ("mimo_random.validate", &["mimoRandomValidateEvent"]),
     ("mimo_random.data", &["mimoData"]),
     ("mimo_random.report", &["mimoReportResult"]),
     ("shock.state", &["shockState"]),
@@ -683,9 +684,9 @@ pub const EVENT_TOPICS: &[(&str, &[&str])] = &[
     ("sine.data", &["sineData"]),
     ("sine.log", &["runLogEvent"]),
     ("mimo_sine.state", &["mimoSineState"]),
-    ("mimo_sine.live", &[]),
-    ("mimo_sine.data", &[]),
-    ("mimo_sine.sweep", &[]),
+    ("mimo_sine.live", &["mimoSineLive"]),
+    ("mimo_sine.data", &["mimoSineData"]),
+    ("mimo_sine.sweep", &["mimoSineSweepEvent"]),
     ("mimo_sine.log", &["runLogEvent"]),
     ("mimo_sine.report", &["mimoSineReportResult"]),
     ("mixed.state", &["mixedState"]),
@@ -721,6 +722,10 @@ pub const EVENT_TOPICS: &[(&str, &[&str])] = &[
     ("modal_test.log", &["modalTestLogEvent"]),
 ];
 
+/// The marker an [`EVENT_TOPICS`] row names in place of definitions when its data
+/// has none; never a definition's name.
+pub const NO_EVENT_DATA: &str = "(no definition)";
+
 /// Why an event topic's data has no definition.
 pub const NO_EVENT_DEFINITION: &str =
     "protocol.schema.json has no definition for its data; PROTOCOL.md describes it";
@@ -728,7 +733,10 @@ pub const NO_EVENT_DEFINITION: &str =
 /// One event topic's row: its topic, and its data's definitions or why it has none.
 fn event_json(topic: &str, defs: &[&str]) -> Value {
     match defs {
-        [] => json!({"topic": topic, "no_definition": {"data": NO_EVENT_DEFINITION}}),
+        [NO_EVENT_DATA] => {
+            json!({"topic": topic, "no_definition": {"data": NO_EVENT_DEFINITION}})
+        }
+        [] => panic!("{topic}: name its data's definitions, or NO_EVENT_DATA"),
         [one] => json!({"topic": topic, "data": def_ref(one)}),
         many => {
             let refs: Vec<Value> = many.iter().map(|d| def_ref(d)).collect();
@@ -1193,10 +1201,47 @@ mod tests {
     fn event_data_definitions_exist() {
         let defs = defs();
         for (topic, names) in EVENT_TOPICS {
-            for name in *names {
+            for name in names.iter().filter(|n| **n != NO_EVENT_DATA) {
                 assert!(defs.contains_key(*name), "{topic}: no definition {name}");
             }
         }
+    }
+
+    /// The topics without a data definition may only shrink: a new topic needs its
+    /// data's definition, or the explicit [`NO_EVENT_DATA`] marker and a line in
+    /// `schema/no_event_definition_baseline.txt`, the list as it stood when the
+    /// events were described.
+    #[test]
+    fn no_new_event_lands_without_its_definition() {
+        let baseline = include_str!("../../../schema/no_event_definition_baseline.txt");
+        let baseline: BTreeSet<&str> = baseline
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .collect();
+        let mut now = BTreeSet::new();
+        for (topic, names) in EVENT_TOPICS {
+            assert!(
+                !names.is_empty(),
+                "{topic}: name its data's definitions, or the NO_EVENT_DATA marker"
+            );
+            if names.contains(&NO_EVENT_DATA) {
+                assert_eq!(names.len(), 1, "{topic}: NO_EVENT_DATA beside definitions");
+                now.insert(*topic);
+            }
+        }
+        let added: Vec<&&str> = now.iter().filter(|t| !baseline.contains(**t)).collect();
+        assert!(
+            added.is_empty(),
+            "define these topics' data in schema/protocol.schema.json instead of marking \
+             them NO_EVENT_DATA (the list may only shrink): {added:?}"
+        );
+        let stale: Vec<&&str> = baseline.iter().filter(|t| !now.contains(**t)).collect();
+        assert!(
+            stale.is_empty(),
+            "defined now; remove these lines from schema/no_event_definition_baseline.txt: \
+             {stale:?}"
+        );
     }
 
     #[test]

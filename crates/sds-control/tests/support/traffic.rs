@@ -196,17 +196,17 @@ fn log(method: &str, checked: &[&str]) {
     f.write_all(lines.as_bytes()).unwrap();
 }
 
-/// An event against the description: its topic is listed, and the data of a text
-/// frame matches its topic's definitions. (A binary frame's data holds references
-/// to its arrays in place of them, so only its topic is checked.)
-pub fn check_event(topic: &str, data: &Value, binary: bool) -> Result<bool, String> {
+/// An event against the description: its topic is listed, and its data matches its
+/// topic's definitions. A binary frame's data is its message as sent, each array a
+/// `{"$array": ...}` reference, as the definitions describe it.
+pub fn check_event(topic: &str, data: &Value, _binary: bool) -> Result<bool, String> {
     let d = description();
     let row = d
         .events
         .get(topic)
         .ok_or_else(|| format!("the event topic {topic} is not in the description"))?;
     let defs = refs(&row["data"]);
-    if binary || defs.is_empty() {
+    if defs.is_empty() {
         return Ok(false);
     }
     matches(&d.schema, &defs, data).map_err(|e| {
