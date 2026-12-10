@@ -192,7 +192,7 @@ class _Gate:
 
     def __init__(self, total: int, per_peer: int) -> None:
         self.total, self.per_peer = total, per_peer
-        self.all = 0
+        self.all: int = 0
         self.by: dict[str, int] = {}
 
     def admit(self, peer: str) -> bool:
@@ -224,8 +224,8 @@ class _Shim(asyncio.Transport):
 
     def __init__(self, bridge: _TlsBridge) -> None:
         super().__init__({'agent': bridge.agent})
-        self.bridge = bridge
-        self.closing = False
+        self.bridge: _TlsBridge = bridge
+        self.closing: bool = False
 
     def get_extra_info(self, name: str, default: Any = None) -> Any:
         if name == 'agent':
@@ -290,12 +290,12 @@ class _TlsBridge(asyncio.Protocol):
     fingerprint looked up, then the decrypted bytes handed to a WebSocket connection."""
 
     def __init__(self, listener: _Listener) -> None:
-        self.listener = listener
-        self.SSL = _ssl_module()
+        self.listener: _Listener = listener
+        self.SSL: Any = _ssl_module()
         self.raw: asyncio.Transport = None  # type: ignore[assignment]
         self.tls: Any = None
-        self.peer = ''
-        self.held = False
+        self.peer: str = ''
+        self.held: bool = False
         self.timer: asyncio.TimerHandle | None = None
         self.agent: AgentClient | None = None
         self.inner: ServerConnection | None = None
@@ -447,14 +447,14 @@ class _Listener:
     """One bound agent listener."""
 
     def __init__(self, seat: AgentSeat, context: Any) -> None:
-        self.seat = seat
-        self.context = context
-        self.gate = _Gate(MAX_HANDSHAKES, MAX_HANDSHAKES_PER_PEER)
+        self.seat: AgentSeat = seat
+        self.context: Any = context
+        self.gate: _Gate = _Gate(MAX_HANDSHAKES, MAX_HANDSHAKES_PER_PEER)
         self.bridges: set[_TlsBridge] = set()
         self.server: asyncio.Server | None = None
         # the WebSocket server whose connection handler runs each agent connection, as the
         # people's listener runs its own (`server.start`); it never listens itself
-        self.ws = serve(seat.handler, compression=None, max_size=seat.max_size,
+        self.ws: serve = serve(seat.handler, compression=None, max_size=seat.max_size,
                         ping_interval=seat.ping_interval, ping_timeout=seat.ping_timeout,
                         close_timeout=seat.close_timeout)
 
@@ -491,14 +491,14 @@ class AgentSeat:
     def __init__(self, paths: SeatPaths, handler: Callable[[ServerConnection], Any], *,
                  max_size: int, ping_interval: float, ping_timeout: float,
                  close_timeout: float, lease: SeatLease | None = None) -> None:
-        self.paths = paths
+        self.paths: SeatPaths = paths
         #: who to ask whether an agent holds the station's seat
         self.lease: SeatLease = lease if lease is not None else SeatLease()
-        self.handler = handler
-        self.max_size = max_size
-        self.ping_interval = ping_interval
-        self.ping_timeout = ping_timeout
-        self.close_timeout = close_timeout
+        self.handler: Callable[[ServerConnection], Any] = handler
+        self.max_size: int = max_size
+        self.ping_interval: float = ping_interval
+        self.ping_timeout: float = ping_timeout
+        self.close_timeout: float = close_timeout
         self.summary: SeatSummary = SeatSummary()
         self.listener: _Listener | None = None
         #: where the listener is bound, as asked and as bound
