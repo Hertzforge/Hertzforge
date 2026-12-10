@@ -188,3 +188,33 @@ fn every_reference_resolves() {
         }
     }
 }
+
+/// Every event topic is listed once, and its data's references name definitions
+/// the schema has.
+#[test]
+fn every_event_reference_resolves() {
+    let (_, file) = committed();
+    let schema = schema();
+    let events = file["control"]["events"].as_array().unwrap();
+    assert_eq!(events.len(), interface::EVENT_TOPICS.len());
+    let mut seen = BTreeSet::new();
+    for e in events {
+        let topic = e["topic"].as_str().unwrap();
+        assert!(seen.insert(topic), "{topic} is listed twice");
+        let data = &e["data"];
+        let refs: Vec<&str> = match data["oneOf"].as_array() {
+            Some(any) => any.iter().filter_map(|r| r["$ref"].as_str()).collect(),
+            None => data["$ref"].as_str().into_iter().collect(),
+        };
+        assert!(
+            !refs.is_empty() || e["no_definition"]["data"].is_string(),
+            "{topic}: its data is neither described nor said to have no definition"
+        );
+        for r in refs {
+            let def = r
+                .strip_prefix("protocol.schema.json#/$defs/")
+                .unwrap_or_else(|| panic!("{r} is not a protocol schema reference"));
+            assert!(schema["$defs"][def].is_object(), "{topic}: no {def}");
+        }
+    }
+}
