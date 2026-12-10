@@ -344,6 +344,7 @@ OPERATIONS: dict[str, int | None] = {
     'project.sine_profile': PLAN,
     'project.cmif': PLAN,
     'project.drive_points': PLAN,
+    'project.reciprocal_pairs': PLAN,
     'project.paired_stage': PLAN,
     'project.spec_stage': PLAN,
     'project.table': PLAN,
