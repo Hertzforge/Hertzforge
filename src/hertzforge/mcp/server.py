@@ -4,15 +4,23 @@ The adapter keeps one connection to the control service for as long as it runs, 
 hand the seat to it and the approvals it asks for stay its own. A tool call sends its method with
 the tool's arguments as params and answers the result as JSON text; an error answer is the
 service's error (`{"code","reason","message","detail","method"}`) with the tool call marked as an
-error. A connection that has gone is opened again at the next call, and a seat this adapter held
-is resumed with its lease (`Client.reconnect`).
+error.
+
+When a person hands the seat to the adapter's connection, the adapter learns the seat's lease
+(`session.claim` while it holds the seat, as the protocol has an agent do). When the connection
+drops, it opens it again at once and resumes the seat with that lease, within the service's
+timeout, without waiting for a tool call.
 
 Beside the generated tools there is one of the adapter's own, `events_read`: the events the
 connection has received, from a sequence number of the adapter's own, waiting for one when
-asked, so an agent sees a person's approval or a run's end without asking again and again.
+asked, so an agent sees a person's approval or a run's end without asking again and again. Live
+data (`*.live`, `*.data`) is kept apart from the rest, in a smaller ring, so it never pushes a
+seat or approval event out.
 
-Every call, answer and event can be written to a transcript, one JSON object per line with the
-wall-clock time (`log`), as a record of what the agent asked and what the station answered.
+Every call, answer and event can be written to a transcript (`Transcript`), one JSON object per
+line with the wall-clock time, as a record of what the agent asked and what the station
+answered. Leases and other secrets are written as `[redacted]`, live data only as counts by
+topic, and the file is rotated at a size.
 """
 
 from __future__ import annotations
@@ -21,10 +29,11 @@ import asyncio
 import contextlib
 import fnmatch
 import json
+import os
 import sys
 import time
-from collections import deque
-from collections.abc import AsyncIterator, Iterable
+from collections import Counter, deque
+from collections.abc import AsyncIterator, Iterable, Mapping
 from pathlib import Path
 from typing import IO, Any
 
@@ -37,10 +46,22 @@ from hertzforge.client.__main__ import plain
 
 from .tools import EVENTS_TOOL, MethodTool, load, method_tools
 
-#: events kept for `events_read`; the oldest go first
+#: events kept for `events_read`, other than live data; the oldest go first
 EVENT_RING = 1000
+#: live data events kept for `events_read`, apart from the others
+LIVE_RING = 100
+#: the topics of live data, sent many times a second
+LIVE_TOPICS = ('*.live', '*.data')
 #: the longest `events_read` waits, in seconds
 EVENTS_WAIT_MAX_S = 60.0
+#: how often a dropped connection is tried again, in seconds
+RECONNECT_S = 0.25
+#: the transcript's size at which it is rotated to `<file>.1`, in bytes
+TRANSCRIPT_MAX_BYTES = 16 * 1024 * 1024
+#: members written as `[redacted]` in the transcript, and the endings that mark one
+SECRET_MEMBERS = frozenset({'lease', 'token', 'password', 'secret', 'api_key', 'authorization'})
+SECRET_ENDINGS = ('_lease', '_token', '_password', '_secret')
+REDACTED = '[redacted]'
 
 EVENTS_SCHEMA: dict[str, Any] = {
     'type': 'object', 'additionalProperties': False,
@@ -55,11 +76,57 @@ EVENTS_SCHEMA: dict[str, Any] = {
     }}
 
 
+def is_live(topic: str) -> bool:
+    """Whether `topic` is live data (`LIVE_TOPICS`)."""
+    return any(fnmatch.fnmatchcase(topic, p) for p in LIVE_TOPICS)
+
+
+def redact(value: Any) -> Any:
+    """`value` with every secret member's value (`SECRET_MEMBERS`, `SECRET_ENDINGS`) replaced by
+    `[redacted]`, at any depth."""
+    if isinstance(value, Mapping):
+        return {k: (REDACTED if v is not None and _secret(str(k)) else redact(v))
+                for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [redact(v) for v in value]
+    return value
+
+
+def _secret(name: str) -> bool:
+    name = name.lower()
+    return name in SECRET_MEMBERS or name.endswith(SECRET_ENDINGS)
+
+
+class Transcript:
+    """The transcript file: one JSON object per line, secrets redacted, rotated to
+    `<file>.1` once it passes `max_bytes`."""
+
+    def __init__(self, path: str | Path, max_bytes: int = TRANSCRIPT_MAX_BYTES) -> None:
+        """Append to `path`."""
+        self.path = Path(path)
+        self.max_bytes = max_bytes
+        self._file: IO[str] = open(self.path, 'a', encoding='utf-8')  # noqa: SIM115 - kept
+
+    def write(self, record: Mapping[str, Any]) -> None:
+        """Write one record, with the time."""
+        self._file.write(json.dumps(redact(plain({'at': time.time(), **record})),
+                                    ensure_ascii=False) + '\n')
+        self._file.flush()
+        if self._file.tell() >= self.max_bytes:
+            self._file.close()
+            os.replace(self.path, self.path.with_name(self.path.name + '.1'))
+            self._file = open(self.path, 'a', encoding='utf-8')  # noqa: SIM115 - kept
+
+    def close(self) -> None:
+        """Close the file."""
+        self._file.close()
+
+
 class Adapter:
     """The connection, its events and the transcript, behind the tools."""
 
     def __init__(self, client: Client, tools: Iterable[MethodTool],
-                 log: IO[str] | None = None, interface: str | None = None) -> None:
+                 log: Transcript | None = None, interface: str | None = None) -> None:
         """Tools on `client`; `log`, when given, takes the transcript; `interface` is the
         interface version of the description the tools were made from."""
         self.client = client
@@ -67,41 +134,107 @@ class Adapter:
         self.log = log
         self.interface = interface
         self.events: deque[dict[str, Any]] = deque(maxlen=EVENT_RING)
+        self.live: deque[dict[str, Any]] = deque(maxlen=LIVE_RING)
+        self.live_counts: Counter[str] = Counter()
         self.seq = 0
+        #: the role the service last gave this connection (`session.changed`)
+        self.role: str | None = None
+        self.closing = False
         self._arrived = asyncio.Condition()
+        self._lock = asyncio.Lock()
         self._subscription: Any = None
+        self._keeper: asyncio.Task[None] | None = None
 
     def _write(self, record: dict[str, Any]) -> None:
-        if self.log is not None:
-            self.log.write(json.dumps(plain({'at': time.time(), **record}),
-                                      ensure_ascii=False) + '\n')
-            self.log.flush()
+        if self.log is None:
+            return
+        if self.live_counts:
+            self.log.write({'live_events': dict(self.live_counts)})
+            self.live_counts.clear()
+        self.log.write(record)
 
     async def _event(self, event: Any) -> None:
         self.seq += 1
         record = {'n': self.seq, 'topic': event.topic, 'seq': event.seq,
                   'data': plain(event.data)}
-        self.events.append(record)
-        self._write({'event': record})
+        if is_live(event.topic):
+            self.live.append(record)
+            self.live_counts[event.topic] += 1
+        else:
+            self.events.append(record)
+            self._write({'event': record})
         async with self._arrived:
             self._arrived.notify_all()
+        if event.topic == 'session.changed' and isinstance(event.data, dict):
+            await self._seat(event.data.get('role'))
+
+    async def _seat(self, role: Any) -> None:
+        """Follow this connection's role: on being handed the seat, learn its lease; on losing
+        it, forget the lease."""
+        was, self.role = self.role, role
+        if role != 'controller':
+            self.client.lease = None
+        elif was != 'controller' and self.client.lease is None:
+            try:
+                await self.client.claim(resume=False)
+                self._write({'seat': 'held; lease learned'})
+            except (ServiceError, ConnectionProblem, OSError) as error:
+                self._write({'seat': f'the lease could not be learned: {error}'})
 
     async def connect(self) -> None:
         """Open the connection (again, after a loss), resuming a seat it held; say on the
         standard error when the station's interface differs from the description's."""
-        if self.client.connected:
-            return
-        if self.client.hello is None:
-            hello = await self.client.open()
-        else:
-            hello = await self.client.reconnect(resume=True)
-        if self._subscription is None:
-            self._subscription = self.client.on((), self._event)
-        self._write({'connected': hello.raw})
-        if (self.interface and hello.interface
-                and hello.interface.split('.')[0] != self.interface.split('.')[0]):
-            print(f'hertzforge mcp: the station speaks interface {hello.interface}; the tools '
-                  f'were made from {self.interface}', file=sys.stderr)
+        async with self._lock:
+            if self.client.connected or self.closing:
+                return
+            if self._subscription is None:
+                self._subscription = self.client.on((), self._event)
+            if self.client.hello is None:
+                hello = await self.client.open()
+            else:
+                try:
+                    hello = await self.client.reconnect(resume=True)
+                    self._write({'seat': 'resumed' if self.client.lease else 'reconnected'})
+                except ServiceError as error:       # the lease is no longer good
+                    self.client.lease = None
+                    self._write({'seat': f'not resumed: {error}'})
+                    assert self.client.hello is not None
+                    hello = self.client.hello
+            self._write({'connected': hello.raw})
+            if (self.interface and hello.interface
+                    and hello.interface.split('.')[0] != self.interface.split('.')[0]):
+                print(f'hertzforge mcp: the station speaks interface {hello.interface}; the '
+                      f'tools were made from {self.interface}', file=sys.stderr)
+        state = await self.client.session_state()
+        await self._seat(state.get('role'))
+
+    async def keep(self) -> None:
+        """Open a dropped connection again at once, resuming the seat, until closed."""
+        while not self.closing:
+            await asyncio.sleep(RECONNECT_S)
+            if self.closing or self.client.connected or self.client.hello is None:
+                continue
+            try:
+                await self.connect()
+            except (ConnectionProblem, OSError) as error:
+                self._write({'reconnect': str(error)})
+
+    def start(self) -> None:
+        """Start keeping the connection (`keep`)."""
+        self._keeper = asyncio.create_task(self.keep(), name='hertzforge mcp: keep connected')
+
+    async def close(self) -> None:
+        """Stop keeping the connection and close it (a clean close, which gives the seat
+        back)."""
+        self.closing = True
+        if self._keeper is not None:
+            self._keeper.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._keeper
+        await self.client.close()
+        if self.log is not None and self.live_counts:
+            self.log.write({'live_events': dict(self.live_counts)})
+            self.live_counts.clear()
 
     async def call(self, name: str, arguments: dict[str, Any]) -> types.CallToolResult:
         """Run the tool `name` with `arguments`."""
@@ -137,7 +270,8 @@ class Adapter:
         wait_s = max(0.0, min(float(wait_s), EVENTS_WAIT_MAX_S))
 
         def found() -> list[dict[str, Any]]:
-            return [e for e in self.events if e['n'] > since and (
+            kept = sorted([*self.events, *self.live], key=lambda e: e['n'])
+            return [e for e in kept if e['n'] > since and (
                 not patterns or any(fnmatch.fnmatchcase(e['topic'], p) for p in patterns))]
 
         with contextlib.suppress(ConnectionProblem, OSError):
@@ -174,10 +308,10 @@ def tool_list(adapter: Adapter) -> list[types.Tool]:
 
 
 def build(client: Client, interface_path: str | Path | None = None, only: Iterable[str] = (),
-          log: IO[str] | None = None) -> tuple[Server[Any], Adapter]:
+          log: Transcript | None = None) -> tuple[Server[Any], Adapter]:
     """The MCP server on `client`, with its tools made from the description, and its
-    `Adapter`. The connection opens when the server starts (and at the first call if it could
-    not then)."""
+    `Adapter`. The connection opens when the server starts (and at the first call, or as the
+    adapter tries again, if it could not then)."""
     interface, schema = load(interface_path)
     adapter = Adapter(client, method_tools(interface, schema, only), log,
                       interface=interface.get('interface'))
@@ -189,10 +323,11 @@ def build(client: Client, interface_path: str | Path | None = None, only: Iterab
             await adapter.connect()
         except (ConnectionProblem, OSError) as error:
             print(f'hertzforge mcp: {error}; trying again at the first call', file=sys.stderr)
+        adapter.start()
         try:
             yield {}
         finally:
-            await client.close()
+            await adapter.close()
 
     async def list_tools(ctx: Any, params: Any) -> types.ListToolsResult:
         return types.ListToolsResult(tools=listed)
@@ -210,7 +345,7 @@ def build(client: Client, interface_path: str | Path | None = None, only: Iterab
 
 
 async def serve(client: Client, interface_path: str | Path | None = None,
-                only: Iterable[str] = (), log: IO[str] | None = None) -> None:
+                only: Iterable[str] = (), log: Transcript | None = None) -> None:
     """Serve the tools over this process's standard input and output until the input ends."""
     server, _ = build(client, interface_path, only, log)
     async with stdio_server() as (read, write):

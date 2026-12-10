@@ -9,7 +9,13 @@ The command line is ``hertzforge client ...`` (`hertzforge.client.__main__`). Se
 `docs/client.md`.
 """
 
-from .approvals import NotApproved, request_approval, run_approved, wait_for_seat
+from .approvals import (
+    NotApproved,
+    check_agent_listener,
+    request_approval,
+    run_approved,
+    wait_for_seat,
+)
 from .core import (
     ANALYSIS_URL,
     CONTROL_URL,
@@ -30,5 +36,5 @@ from .sync import SyncClient, SyncEvents, SyncSubscription
 __all__ = ['ANALYSIS_URL', 'CONTROL_URL', 'MODULES', 'URLS', 'Client', 'ConnectionProblem',
            'Event', 'EventStream', 'Hello', 'Module', 'NotApproved', 'ServiceError',
            'Subscription', 'SyncClient', 'SyncEvents', 'SyncSubscription', 'certificate_sha256',
-           'module', 'read_outcome', 'request_approval', 'run_approved', 'run_module',
-           'tls_context', 'wait_for_seat']
+           'check_agent_listener', 'module', 'read_outcome', 'request_approval', 'run_approved',
+           'run_module', 'tls_context', 'wait_for_seat']

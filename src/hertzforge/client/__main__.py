@@ -38,7 +38,7 @@ from typing import Any
 
 import numpy as np
 
-from .approvals import NotApproved, request_approval, wait_for_seat
+from .approvals import NotApproved, request_approval, void_before_start, wait_for_seat
 from .core import URLS, Client, ConnectionProblem, ServiceError, certificate_sha256, tls_context
 from .runs import MODULES, run_module
 
@@ -161,8 +161,9 @@ def parser() -> argparse.ArgumentParser:
         'mcp', help='serve the control service\'s methods as MCP tools over stdio, one per '
                     'method of the protocol description, on one connection for as long as it '
                     'runs (needs the optional MCP extra: pip install \'hertzforge[mcp]\'). '
-                    'The address and certificates fall back on HERTZFORGE_URL, '
-                    'HERTZFORGE_CLIENT_CERT, HERTZFORGE_CLIENT_KEY and HERTZFORGE_SERVER_CERT')
+                    'It connects only to the agent listener: --url wss://..., --cert and --key '
+                    'are required (or HERTZFORGE_URL, HERTZFORGE_CLIENT_CERT, '
+                    'HERTZFORGE_CLIENT_KEY; HERTZFORGE_SERVER_CERT for --server-cert)')
     from hertzforge.mcp.__main__ import add_arguments as mcp_arguments
 
     mcp_arguments(mcp, connection=False)
@@ -451,6 +452,10 @@ async def _run(client: Client, args: argparse.Namespace, out: _Out, *,
                                   timeout_s=args.run_timeout, on_state=progress)
     except TimeoutError as error:
         raise TimeoutError(f'{error}. {left_running(args.orphan_timeout_s)}') from None
+    except ServiceError as error:
+        # an approval voided, or the seat taken back, before the run started: exit 7
+        raise (void_before_start(error, request) if request is not None else None) or error \
+            from None
     if out.text:
         _say_outcome(out, result)
         if result['held']:

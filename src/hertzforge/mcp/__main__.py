@@ -2,7 +2,9 @@
 
 The station's address and this client's certificate come from the arguments, or else from the
 environment: ``HERTZFORGE_URL``, ``HERTZFORGE_CLIENT_CERT``, ``HERTZFORGE_CLIENT_KEY`` and
-``HERTZFORGE_SERVER_CERT``. The standard output is the MCP channel; the adapter writes nothing
+``HERTZFORGE_SERVER_CERT``. The adapter acts for an agent, so it connects only to the agent
+listener: it refuses to start without a ``wss://`` address and this client's certificate and key,
+and never falls back on the people's listener. The standard output is the MCP channel; the adapter writes nothing
 else there, and says what goes wrong on the standard error.
 """
 
@@ -13,9 +15,9 @@ import asyncio
 import contextlib
 import os
 import sys
-from typing import IO, Any
+from typing import Any
 
-from hertzforge.client import CONTROL_URL, Client
+from hertzforge.client import Client, check_agent_listener
 from hertzforge.client.core import tls_context
 
 #: the environment variable each connection argument falls back on
@@ -27,13 +29,12 @@ def add_arguments(parser: argparse.ArgumentParser, connection: bool = True) -> N
     """The adapter's own arguments; with `connection`, the station's address and the
     certificates as well (the client command line has those already)."""
     if connection:
-        parser.add_argument('--url', help='the control service\'s address (wss://... for the '
-                                          'agent listener); default $HERTZFORGE_URL, else '
-                                          f'{CONTROL_URL}')
+        parser.add_argument('--url', help='the agent listener\'s address (wss://...); default '
+                                          '$HERTZFORGE_URL. Required: there is no default')
         parser.add_argument('--cert', help='this client\'s certificate (PEM); default '
-                                           '$HERTZFORGE_CLIENT_CERT')
-        parser.add_argument('--key', help='its private key (PEM), when not in --cert; default '
-                                          '$HERTZFORGE_CLIENT_KEY')
+                                           '$HERTZFORGE_CLIENT_CERT. Required')
+        parser.add_argument('--key', help='its private key (PEM); default '
+                                          '$HERTZFORGE_CLIENT_KEY. Required')
         parser.add_argument('--server-cert', help='the listener\'s certificate (PEM), the only '
                                                   'one trusted; default $HERTZFORGE_SERVER_CERT')
         parser.add_argument('--timeout', type=float, default=120.0,
@@ -45,7 +46,8 @@ def add_arguments(parser: argparse.ArgumentParser, connection: bool = True) -> N
                         help='list only the methods that match, such as "random.*" or '
                              '"seat.*" (repeatable; default every method)')
     parser.add_argument('--log', help='append a transcript here: every call, answer and event, '
-                                      'one JSON object per line')
+                                      'one JSON object per line, leases redacted and live '
+                                      'data counted; rotated to <file>.1 at 16 MB')
 
 
 def parser() -> argparse.ArgumentParser:
@@ -62,32 +64,33 @@ def connection(args: argparse.Namespace) -> dict[str, Any]:
     """The address and certificates, from the arguments or else the environment."""
     found = {key: getattr(args, key, None) or os.environ.get(env) or None
              for key, env in ENVIRONMENT.items()}
-    found['url'] = found['url'] or CONTROL_URL
     return found
 
 
-def run(args: argparse.Namespace, url: str = CONTROL_URL, cert: str | None = None,
+def run(args: argparse.Namespace, url: str | None = None, cert: str | None = None,
         key: str | None = None, server_cert: str | None = None,
         timeout: float | None = None) -> int:
     """Serve until the standard input ends; answers the exit status (2 when it cannot
-    start)."""
+    start: no agent listener's address, certificate and key, or no MCP SDK)."""
     try:
-        from .server import serve
+        url = check_agent_listener(url, cert, key)
+    except ValueError as error:
+        print(f'hertzforge mcp: {error}', file=sys.stderr)
+        return 2
+    try:
+        from .server import Transcript, serve
     except ImportError as error:
         print(f'hertzforge mcp: the MCP SDK is not installed ({error}); install it with '
               '"pip install \'hertzforge[mcp]\'"', file=sys.stderr)
         return 2
     with contextlib.ExitStack() as stack:
         try:
-            if cert or key or server_cert:
-                if not url.startswith('wss://'):
-                    raise ValueError('a certificate is for a TLS listener: give a wss:// '
-                                     'address')
-                tls_context(cert, key, server_cert)
+            tls_context(cert, key, server_cert)
             client = Client(url, cert=cert, key=key, server_cert=server_cert,
                             service='control', timeout=timeout)
-            log: IO[str] | None = (stack.enter_context(open(args.log, 'a', encoding='utf-8'))
-                                   if args.log else None)
+            log = Transcript(args.log) if args.log else None
+            if log is not None:
+                stack.callback(log.close)
         except (OSError, ValueError) as error:
             print(f'hertzforge mcp: {error}', file=sys.stderr)
             return 2

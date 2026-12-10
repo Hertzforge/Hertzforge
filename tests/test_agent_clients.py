@@ -181,15 +181,18 @@ def _interface() -> dict:
 
 
 @needs_example
-def test_the_mcp_adapter_runs_an_approved_test_in_process(station):
+def test_the_mcp_adapter_runs_an_approved_test_in_process(station, tmp_path):
     mcp = pytest.importorskip('mcp')
-    from hertzforge.mcp.server import build
+    from hertzforge.mcp.server import Transcript, build
+
+    leases: list[str] = []
 
     def text(result) -> dict:
         return json.loads(result.content[0].text)
 
     async def agent() -> None:
-        server, _ = build(Client(service='control', **_tls_args(station)))
+        server, adapter = build(Client(service='control', **_tls_args(station)),
+                                log=Transcript(tmp_path / 'transcript.jsonl'))
         async with mcp.Client(server) as session:
             tools = (await session.list_tools()).tools
             names = {t.name for t in tools}
@@ -208,6 +211,14 @@ def test_the_mcp_adapter_runs_an_approved_test_in_process(station):
             while text(await session.call_tool('session_state', {})).get('role') != 'controller':
                 assert time.monotonic() < deadline, 'the seat was not handed over'
                 await asyncio.sleep(0.1)
+            # handed the seat, the adapter learned its lease with no call of the agent's
+            deadline = time.monotonic() + 10
+            while adapter.client.lease is None:
+                assert time.monotonic() < deadline, 'no lease learned'
+                await asyncio.sleep(0.05)
+            leases.append(adapter.client.lease)
+            claimed = text(await session.call_tool('session_claim', {}))
+            leases.append(claimed['lease'])
             asked = await session.call_tool('seat_request', {'kind': 'run', 'module': 'random',
                                                              'config': SETUP})
             assert not asked.is_error, text(asked)
@@ -236,6 +247,125 @@ def test_the_mcp_adapter_runs_an_approved_test_in_process(station):
     with Person(station) as person:
         asyncio.run(agent())
     assert person.answered[0]['request']['state'] == 'approved'
+    # the transcript has the calls and the events, never a lease
+    written = (tmp_path / 'transcript.jsonl').read_text(encoding='utf-8')
+    assert '"session.claim"' in written and '"seat.approved"' in written
+    assert leases and all(lease and lease not in written for lease in leases)
+    assert '"lease": "[redacted]"' in written
+    assert '"topic": "random.live"' not in written and '"live_events"' in written
+
+
+@needs_example
+def test_the_mcp_adapter_resumes_the_seat_at_once_after_a_drop(station):
+    """Handed the seat, the adapter learns its lease; when its connection drops with no
+    goodbye it opens it again and resumes the seat, with no tool call to prompt it."""
+    pytest.importorskip('mcp')
+    from hertzforge.mcp.server import Adapter
+
+    with SyncClient(station['people']) as person:
+        person.claim('Bench person')
+
+        async def agent() -> None:
+            adapter = Adapter(Client(service='control', **_tls_args(station)), [])
+            await adapter.connect()
+            adapter.start()
+            try:
+                handed = await asyncio.to_thread(_hand_off, person, station['agent'])
+                assert handed['holder_kind'] == 'agent', handed
+                deadline = time.monotonic() + 10
+                while adapter.client.lease is None:
+                    assert time.monotonic() < deadline, 'no lease learned'
+                    await asyncio.sleep(0.05)
+                lease = adapter.client.lease
+                first = adapter.client._socket
+                first.transport.abort()                 # a drop, with no goodbye
+                deadline = time.monotonic() + 10
+                while True:
+                    seen = await asyncio.to_thread(person.session_state)
+                    holder = seen.get('controller') or {}
+                    if (adapter.client._socket not in (None, first) and adapter.client.connected
+                            and seen.get('holder_kind') == 'agent' and holder.get('present')):
+                        break
+                    assert time.monotonic() < deadline, f'the seat was not resumed: {seen}'
+                    await asyncio.sleep(0.1)
+                assert adapter.client.lease == lease
+                assert (await adapter.client.session_state())['role'] == 'controller'
+            finally:
+                await adapter.close()
+
+        asyncio.run(agent())
+        _held_by(person, 'Bench person')
+        person.release()
+
+
+@needs_example
+def test_the_command_line_exits_7_when_the_approval_is_void_before_the_start(
+        station, tmp_path, capsys, monkeypatch):
+    """A person takes the seat back between the approval and the start: the run is never
+    started, and the command says the request no longer stood (exit 7), not a service
+    error."""
+    import hertzforge.client.__main__ as cli
+
+    (tmp_path / 'setup.json').write_text(json.dumps(SETUP))
+    real = cli.request_approval
+    with Person(station) as person:
+        async def then_take_back(*args, **kwargs):
+            approved = await real(*args, **kwargs)
+            await asyncio.to_thread(person.client.seat_take_back, 'Bench person')
+            return approved
+
+        monkeypatch.setattr(cli, 'request_approval', then_take_back)
+        before = person.client.call('random.state').get('run_id')
+        code = main([*_tls(station), 'run', 'random', '--setup', str(tmp_path / 'setup.json'),
+                     '--request', '--seat-wait', '60', '--approval-wait', '120'])
+        assert person.client.call('random.state').get('run_id') == before
+    found = json.loads(capsys.readouterr().out)
+    assert code == 7, found
+    assert found['error']['code'] == 'not_approved' and found['error']['reason'] == 'void'
+
+
+@needs_example
+def test_the_reference_client_stops_the_run_when_no_coherence_comes(station, tmp_path, capsys,
+                                                                   monkeypatch):
+    reference = _reference_client()
+
+    async def none_comes(client, wait_s=0):
+        raise TimeoutError('no coherence came within 0 s at the review hold')
+
+    monkeypatch.setattr(reference, 'coherence_at_hold', none_comes)
+    (tmp_path / 'setup.json').write_text(json.dumps(HELD_SETUP))
+    with Person(station):
+        code = reference.main(['--setup', str(tmp_path / 'setup.json'), *_tls(station),
+                               '--seat-wait', '60', '--approval-wait', '120',
+                               '--run-timeout', '240'])
+    found = json.loads(capsys.readouterr().out)
+    assert code == reference.TIMED_OUT, found
+    assert found['proceeded'] is False and found['coherence'] is None
+    assert 'no coherence' in found['coherence_error']
+    assert found['end']['outcome'] == 'operator_stop', found
+
+
+@needs_example
+def test_the_reference_client_stops_a_run_past_the_hold_it_did_not_decide(
+        station, tmp_path, capsys, monkeypatch):
+    """Were the run to go on past the hold without this client's decision, the client stops
+    it once it reaches test level."""
+    reference = _reference_client()
+    real = reference.run_approved
+
+    async def proceeds_unasked(*args, **kwargs):
+        return await real(*args, **{**kwargs, 'proceed': True})
+
+    monkeypatch.setattr(reference, 'run_approved', proceeds_unasked)
+    (tmp_path / 'setup.json').write_text(json.dumps(HELD_SETUP))
+    with Person(station):
+        code = reference.main(['--setup', str(tmp_path / 'setup.json'), *_tls(station),
+                               '--seat-wait', '60', '--approval-wait', '120',
+                               '--run-timeout', '240'])
+    found = json.loads(capsys.readouterr().out)
+    assert code == reference.NOT_COMPLETED, found
+    assert 'before it was decided' in found['stopped']
+    assert found['end']['outcome'] == 'operator_stop', found
 
 
 @needs_example
@@ -256,3 +386,46 @@ def test_the_mcp_adapter_over_stdio(station):
             assert json.loads(result.content[0].text)['agent_seat']['enabled'] is True
 
     asyncio.run(host())
+
+
+# -- the reference client's refusals, with no station --------------------------------------------
+
+@pytest.mark.parametrize(('setup', 'said'), [
+    ({**HELD_SETUP, 'control': {**HELD_SETUP['control'], 'review_after_sysid': False}},
+     'review hold off'),
+    ({'profile': {'segments': []}, 'test': {}, 'limits': []}, 'not a Random setup'),
+    ({**HELD_SETUP, 'pulse': {}}, 'not a Random setup'),
+    ([HELD_SETUP], 'not a JSON object'),
+])
+def test_the_reference_client_refuses_a_setup_it_must_not_run(setup, said, tmp_path, capsys):
+    reference = _reference_client()
+    (tmp_path / 'setup.json').write_text(json.dumps(setup))
+    with pytest.raises(SystemExit) as refused:
+        reference.main(['--setup', str(tmp_path / 'setup.json'), '--url',
+                        'wss://127.0.0.1:1/', '--cert', 'c.pem', '--key', 'k.pem'])
+    assert refused.value.code == 2
+    assert said in capsys.readouterr().err
+
+
+def test_the_reference_client_accepts_a_held_random_setup():
+    reference = _reference_client()
+    reference.check_setup(HELD_SETUP)
+    reference.check_setup({k: v for k, v in HELD_SETUP.items() if k != 'control'})  # default on
+
+
+@pytest.mark.parametrize('argv', [
+    [],
+    ['--url', 'ws://127.0.0.1:8792/', '--cert', 'c.pem', '--key', 'k.pem'],
+    ['--url', 'wss://127.0.0.1:8794/', '--cert', 'c.pem'],
+])
+def test_the_reference_client_connects_only_to_the_agent_listener(argv, tmp_path, capsys,
+                                                                  monkeypatch):
+    for name in ('HERTZFORGE_URL', 'HERTZFORGE_CLIENT_CERT', 'HERTZFORGE_CLIENT_KEY'):
+        monkeypatch.delenv(name, raising=False)
+    reference = _reference_client()
+    (tmp_path / 'setup.json').write_text(json.dumps(HELD_SETUP))
+    with pytest.raises(SystemExit) as refused:
+        reference.main(['--setup', str(tmp_path / 'setup.json'), *argv])
+    assert refused.value.code == 2
+    said = capsys.readouterr().err
+    assert 'wss://' in said or 'certificate' in said, said

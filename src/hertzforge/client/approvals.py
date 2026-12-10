@@ -14,7 +14,7 @@ import time
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from .core import Client, ConnectionProblem, Event
+from .core import Client, ConnectionProblem, Event, ServiceError
 from .runs import Proceed, module, run_module
 
 
@@ -36,6 +36,44 @@ class NotApproved(Exception):
         """The refusal as `ServiceError.to_dict` spells an error."""
         return {'code': 'not_approved', 'reason': self.reason, 'message': self.message,
                 'detail': {**self.detail, 'request': self.request.get('id')}, 'method': None}
+
+
+#: refusals of a configure or start after the approval that mean it no longer stands: voided
+#: (`not_approved`, `approval_void`), the seat taken back (`not_controller`), or the approved
+#: setup's protected settings no longer passed as the person approved them
+#: (`protected_setting`, which a configure of exactly the approved setup meets only then)
+VOID_REASONS = frozenset({'not_approved', 'approval_void', 'not_controller',
+                          'protected_setting'})
+#: the verbs a run is made ready and started with, before anything drives
+BEFORE_START_VERBS = ('configure', 'setup', 'arm', 'start')
+
+
+def void_before_start(error: ServiceError, request: Mapping[str, Any]) -> NotApproved | None:
+    """The refusal of the configure or the start of an approved run, as `NotApproved` (`void`)
+    when it says the approval no longer stands (voided, or the seat taken back between the
+    approval and the start); None for any other error."""
+    verb = (error.method or '').rsplit('.', 1)[-1]
+    if error.reason not in VOID_REASONS or verb not in BEFORE_START_VERBS:
+        return None
+    return NotApproved('void', f'request {request.get("id")} no longer stood when the run was '
+                       f'started: {error}', request,
+                       {'why': error.reason, 'method': error.method})
+
+
+def check_agent_listener(url: str | None, cert: object, key: object) -> str:
+    """`url`, when it is the agent listener an agent client may use: a `wss://` address with
+    this client's own certificate and key. A program that acts for an agent never falls back on
+    the people's listener, where it would take a person's seat; `ValueError` says what is
+    missing."""
+    if not url:
+        raise ValueError('no station address: give the agent listener\'s wss:// address')
+    if not url.startswith('wss://'):
+        raise ValueError(f'{url} is not the agent listener: an agent client connects only to a '
+                         'wss:// address, never to the people\'s listener')
+    if not cert or not key:
+        raise ValueError('an agent client connects with its own certificate and its key; give '
+                         'both')
+    return url
 
 
 async def wait_for_seat(client: Client, seconds: float) -> dict[str, Any]:
@@ -125,9 +163,13 @@ async def run_approved(client: Client, name: str, setup: Mapping[str, Any], *,
     """A whole approved run on one connection: wait for the seat (`seat_wait_s`), ask for a
     run of the module `name` on `setup` and wait for a person's approval (`approval_wait_s`),
     then configure, start and follow it (`runs.run_module`, with `proceed` and `run_options`).
-    Answers `run_module`'s result with `request`, the approved request, added."""
+    Answers `run_module`'s result with `request`, the approved request, added. An approval
+    voided, or a seat taken back, before the run starts is `NotApproved` (`void`)."""
     await wait_for_seat(client, seat_wait_s)
     approved = await request_approval(client, name, setup, note=note,
                                       seconds=approval_wait_s, on_request=on_request)
-    result = await run_module(client, name, setup, proceed=proceed, **run_options)
+    try:
+        result = await run_module(client, name, setup, proceed=proceed, **run_options)
+    except ServiceError as error:
+        raise void_before_start(error, approved) or error from None
     return {**result, 'request': approved}
