@@ -172,6 +172,12 @@ An entry of kind `sequence` is a sequence runner's (schema/PROTOCOL.md,
 `data` `{"action","sequence","step","by"}`. A report never counts one as an
 operator's action. The analysis side reads it with the rest of the log.
 
+A sequence's confirm step (schema/PROTOCOL.md, "Sequences") appends its verdict
+to the log of the run folder it judged, after `end.json`: kind `sequence`,
+`data` `{"action":"confirmation","sequence","step","by","confirmation",
+"version","passed","verdict"}`, `verdict` the analysis service's sealed verdict
+whole (null when none came).
+
 A note that belongs to the run's end is the log's last entry before `end.json`
 is written: when a run-scope hand-off ends with its run, the seat's
 `run scope ended; the seat returns to ...` note; when a series-scope hand-off
@@ -266,6 +272,13 @@ instruments has neither. The last line of a folder whose run did not end may
 be cut short; a reader skips it. The converter carries each into the run
 record as `instruments/<name>` (kind `instrument_stream`): `at_unix` and each
 reading as arrays, NaN where a sample gave none, its faults in the description.
+
+### `teds.json`
+
+Optional, and nothing writes it yet: the TEDS each input's sensor gave,
+`{"format":"hertzforge-teds/1","channels":[{"index","sensitivity_mv_per_eu",
+"units","serial_number","make","model"}]}`. The `setup.teds` recipe checks it
+against `table.json`; without it that check is undetermined, and says so.
 
 ### `end.json`
 
