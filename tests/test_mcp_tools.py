@@ -207,6 +207,34 @@ def test_the_adapter_takes_the_agent_listener_from_the_environment(monkeypatch, 
     assert 'not the agent listener' in capsys.readouterr().err
 
 
+@pytest.mark.parametrize('old', ['1.26.0', '2.2.9'])
+def test_the_adapter_refuses_an_mcp_sdk_older_than_2_3(old, monkeypatch, capsys):
+    """The extra names the SDK with no version (principle 12); the adapter says it needs 2.3 or
+    later, and exits 2, rather than failing on a missing API."""
+    pytest.importorskip('mcp')
+    import importlib.metadata
+    import sys
+
+    from hertzforge.mcp.__main__ import main
+
+    real = importlib.metadata.version
+    monkeypatch.setattr(importlib.metadata, 'version',
+                        lambda name: old if name == 'mcp' else real(name))
+    monkeypatch.delitem(sys.modules, 'hertzforge.mcp.server', raising=False)
+    assert main(['--url', 'wss://127.0.0.1:8794/', '--cert', 'c.pem', '--key', 'k.pem']) == 2
+    said = capsys.readouterr().err
+    assert f'needs mcp 2.3 or later; mcp {old} is installed' in said, said
+    assert 'hertzforge mcp:' in said
+    assert 'not installed' not in said, said
+
+
+def test_the_adapter_takes_mcp_2_3_and_later():
+    from hertzforge.mcp import check_sdk
+
+    for good in ('2.3.0', '2.10', '3.0.0'):
+        check_sdk(good)
+
+
 def test_the_transcript_redacts_secrets_counts_live_data_and_rotates(server_module, tmp_path):
     server = server_module
     path = tmp_path / 'transcript.jsonl'

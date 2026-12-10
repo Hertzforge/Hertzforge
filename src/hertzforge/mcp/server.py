@@ -34,8 +34,16 @@ import sys
 import time
 from collections import Counter, deque
 from collections.abc import AsyncIterator, Iterable, Mapping
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import IO, Any
+
+from . import check_sdk
+
+try:
+    check_sdk(version('mcp'))
+except PackageNotFoundError:
+    pass                            # then the import below says the SDK is missing
 
 from mcp import types
 from mcp.server.lowlevel import Server
@@ -177,7 +185,10 @@ class Adapter:
         elif was != 'controller' and self.client.lease is None:
             try:
                 await self.client.claim(resume=False)
-                self._write({'seat': 'held; lease learned'})
+                if self.role != 'controller':   # taken back while the claim was answered
+                    self.client.lease = None
+                else:
+                    self._write({'seat': 'held; lease learned'})
             except (ServiceError, ConnectionProblem, OSError) as error:
                 self._write({'seat': f'the lease could not be learned: {error}'})
 

@@ -67,9 +67,10 @@ classifiers = [
 # The MCP adapter (`hertzforge.mcp`), for an agent host that speaks the
 # Model Context Protocol; the station needs none of it.
 mcp = [
-    # MIT: the official MCP Python SDK; the adapter is written to its 2.x
-    # server API (handlers given to the low-level Server), which 1.x lacks
-    "mcp>=2.3,<3",
+    # MIT: the official MCP Python SDK. The adapter is written to its 2.x
+    # server API (handlers given to the low-level Server), which 1.x lacks;
+    # declared by name (principle 12), it refuses an older SDK when it starts
+    "mcp",
 ]
 
 [project.urls]
