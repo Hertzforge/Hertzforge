@@ -140,6 +140,9 @@ interface version, and for the control service every method it serves, each with
   or `oneOf` such references when the result takes one of several shapes. A params or result
   that has no definition is named in `no_definition` with the reason instead; every method has
   one or the other for both.
+  The `no_definition` entries may only shrink: `schema/no_definition_baseline.txt` holds the list as
+  it stood when the description was introduced, and a test fails when a method is added without its
+  definitions or when a defined entry is left in the list.
 - `agent_refusals`: the reasons the seat refuses it to an agent client at some level or
   standing.
 

@@ -901,6 +901,37 @@ mod tests {
         );
     }
 
+    /// The no-definition list may only shrink: a new method needs its schema definitions, and an
+    /// entry here must also be in `schema/no_definition_baseline.txt`, the list as it stood when
+    /// the description was introduced.
+    #[test]
+    fn no_new_method_lands_without_its_definition() {
+        let baseline = include_str!("../../../schema/no_definition_baseline.txt");
+        let baseline: BTreeSet<&str> = baseline
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .collect();
+        let now: BTreeSet<String> = NO_DEFINITION
+            .iter()
+            .map(|(m, k, _)| format!("{m} {k}"))
+            .collect();
+        let added: Vec<&String> = now
+            .iter()
+            .filter(|e| !baseline.contains(e.as_str()))
+            .collect();
+        assert!(
+            added.is_empty(),
+            "define these in schema/protocol.schema.json instead of listing them under \
+             NO_DEFINITION (the list may only shrink): {added:?}"
+        );
+        let stale: Vec<&&str> = baseline.iter().filter(|e| !now.contains(**e)).collect();
+        assert!(
+            stale.is_empty(),
+            "defined now; remove these lines from schema/no_definition_baseline.txt: {stale:?}"
+        );
+    }
+
     #[test]
     fn the_lists_name_served_methods_and_real_definitions() {
         let defs = defs();
