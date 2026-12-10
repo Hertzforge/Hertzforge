@@ -12516,7 +12516,8 @@ def _fitted_again(project, source, params):
 
     coherence = params.get('coherence')
     session = ModalFitSession(project[source], params.get('records'),
-                              None if coherence is None else project[coherence])
+                              None if coherence is None else project[coherence],
+                              complex_modes=bool(params.get('complex_modes')))
     _confirm_picks(session, params['at'])
     for _ in range(int(params.get('refine') or 0)):
         session.refine_residues()
