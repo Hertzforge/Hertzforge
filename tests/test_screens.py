@@ -22,6 +22,7 @@ def _project() -> hertzforge.Project:
     x = np.clip(1.4 * np.sin(2 * np.pi * 40 * t), -1, 1)[None]
     project = hertzforge.Project('Screens')
     project.add('History', TimeHistory(t, x, ['1Z+'], ordinate_dim=['acceleration']))
+    project.add('Again', TimeHistory(t, 0.5 * x, ['1Z+'], ordinate_dim=['acceleration']))
     return project
 
 
@@ -84,6 +85,10 @@ def test_the_command_refuses_a_size_and_a_file_that_is_not_steps(tmp_path, capsy
     assert 'could not be read as JSON' in capsys.readouterr().out
 
 
+_PICKED = ('Array.from(document.querySelectorAll(\'[role="treeitem"][aria-selected="true"]\'))'
+           '.map((e) => e.dataset.testid).sort()')
+
+
 def _ready():
     from hertzforge.record import RecordError, find_chrome
     from hertzforge.service.server import shell_folder
@@ -108,6 +113,12 @@ def test_a_reading_is_pictured_in_the_window_with_its_control_marked(tmp_path):
         unmarked = screens.shot(tmp_path / 'unmarked.png')
         left, top, right, bottom = screens.box('object-History')
         assert 'object-History' in screens.testids('object-')
+        # the second is added to the first, with Command on a Mac (a Ctrl click there is a right
+        # click), with Ctrl elsewhere
+        screens.select('Again', 'History')
+        assert screens._js(_PICKED) == ['object-Again', 'object-History']
+        screens.select('History')
+        assert screens._js(_PICKED) == ['object-History']
         screens.action('project.time_statistics')
         reading = screens.shot(tmp_path / 'reading.png')
     assert _png_size(plain) == _png_size(reading) == (1024, 700)

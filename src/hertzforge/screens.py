@@ -76,6 +76,7 @@ class Screens:
             raise ScreensError('this install carries no built interface to picture; in a source '
                                'checkout build it once with `npm ci --prefix ui` and '
                                '`npm --prefix ui run build`')
+        self._mac: bool | None = None
         self._service = _start_service(python or sys.executable)
         try:
             self.url: str = self._service_url()
@@ -185,13 +186,20 @@ class Screens:
         x, y, w, h = box
         if w == 0 or h == 0:
             raise ScreensError(f'{testid!r} is on the page but not shown, so it cannot be clicked')
-        # Ctrl and Meta both: the shell takes either as "add to the selection"
-        modifiers = (2 | 4) if add else 0
+        # Command on a Mac, Ctrl elsewhere, as the shell reads it; on a Mac a Ctrl click is a
+        # right click, which opens a menu and picks nothing
+        modifiers = (4 if self._on_mac() else 2) if add else 0
         for kind in ('mousePressed', 'mouseReleased'):
             self._browser.call('Input.dispatchMouseEvent', {
                 'type': kind, 'x': x, 'y': y, 'button': 'left', 'clickCount': 1,
                 'modifiers': modifiers})
         self._settled()
+
+    def _on_mac(self) -> bool:
+        """Whether the page runs on a Mac, where Command, not Ctrl, adds to a selection."""
+        if self._mac is None:
+            self._mac = bool(self._js('/Mac/i.test(navigator.platform || navigator.userAgent)'))
+        return self._mac
 
     def type(self, testid: str, text: str, *, enter: bool = False) -> None:
         """Replace what the field `testid` holds with `text`; with `enter`, press Enter after."""
