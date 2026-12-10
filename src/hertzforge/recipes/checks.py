@@ -109,8 +109,11 @@ def transfer_to_reference(data: RunData, params: Mapping[str, Any],
     reference's axis reads the same motion: `gain` (|H|, averaged over the band) near 1,
     `coherence` near 1, and `polarity_as_table` 1 when the sign of H (its real part, averaged)
     is the sign the two directions in the table say (Z+ against Z+ is +, Z- against Z+ is -),
-    else 0. A channel in another axis reads little: its `gain` is the cross-axis fraction."""
+    else 0. The sign is read only where the channel's coherence reaches `coherence_min`: below
+    it H is noise, and its sign says nothing (a dead channel has no polarity to pass). A
+    channel in another axis reads little: its `gain` is the cross-axis fraction."""
     low, high = _number(params, 'low_hz'), _number(params, 'high_hz')
+    least = _number(params, 'coherence_min')
     ref = _reference(data, int(params.get('reference') or 0))
     ref_axis = _axis(ref.direction)
     if ref_axis is None:
@@ -136,6 +139,10 @@ def transfer_to_reference(data: RunData, params: Mapping[str, Any],
         row.measures['phase_deg'] = float(np.degrees(np.angle(mean_h)))
         if axis is None:
             row.why['polarity_as_table'] = 'the table gives this channel no direction'
+        elif row.measures['coherence'] < least:
+            row.why['polarity_as_table'] = (
+                f'its coherence with the reference, {row.measures["coherence"]:.3g}, is below '
+                f'{least:g}, so its sign cannot be read')
         elif axis[0] == ref_axis[0]:
             expected = axis[1] * ref_axis[1]
             row.data['expected_sign'] = '+' if expected > 0 else '-'
@@ -277,8 +284,13 @@ def signature_against(data: RunData, params: Mapping[str, Any],
         change = 20.0 * np.log10(np.maximum(np.abs(h[good]), 1e-12) / np.abs(h0[good]))
         row.measures['change_db'] = float(np.max(np.abs(change)))
         row.data['change_db_at_hz'] = float(f[keep][good][int(np.argmax(np.abs(change)))])
-        row.measures['polarity_same'] = 1.0 if float(
-            np.sum((h[good] * np.conj(h0[good])).real)) > 0 else 0.0
+        if row.measures['coherence_after'] >= least:
+            row.measures['polarity_same'] = 1.0 if float(
+                np.sum((h[good] * np.conj(h0[good])).real)) > 0 else 0.0
+        else:
+            row.why['polarity_same'] = (
+                f'its coherence on the signature\'s lines is {row.measures["coherence_after"]:.3g}'
+                f' now, below {least:g}, so its sign cannot be read')
         mag0, mag = np.abs(h0), np.abs(h)
         peak0 = int(np.argmax(mag0))
         if mag0[peak0] >= ratio * float(np.median(mag0)):

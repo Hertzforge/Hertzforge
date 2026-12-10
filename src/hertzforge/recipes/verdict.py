@@ -14,6 +14,12 @@ data it judged, then each check as one small object (failures and unjudged check
 numbers rounded to `DIGITS` significant digits, at most `max_checks` of them with the count of
 the rest. No arrays, no samples.
 
+The parameters it was judged with are in it whole, and `departures` names each that departs
+from the recipe's default (`recipes.judged_parameters`). `limits` says how the pass criteria
+stand against the recipe's: `as_recipe`, `tightened`, or `loosened` (a run may loosen a limit
+only within the range the recipe declares for it), and a loosened limit is named in `reasons`
+as well, so a pass on looser limits says so in the verdict itself.
+
 A verdict carries a seal: an HMAC the service that judged it makes with a key of its own, so a
 report (`templates.render`) is made only from a verdict as the service gave it, not one an
 agent wrote or changed.
@@ -103,7 +109,8 @@ def run_recipe(recipe_id: Any, version: Any, run: Any, parameters: Any = None,
     if digest is not None and digest != recipe.digest:
         raise recipes.RecipeError(f'{recipe.id} version {recipe.version} has the digest '
                                   f'{recipe.digest}, not {digest}')
-    merged = recipes.merged_parameters(recipe, parameters)
+    merged, departures = recipes.judged_parameters(recipe, parameters)
+    kinds = {d['kind'] for d in departures}
     inputs = dict(inputs or {})
     declared = {i['name']: i for i in recipe.body['inputs']}
     unknown = sorted(set(inputs) - set(declared) - {'run'})
@@ -118,7 +125,12 @@ def run_recipe(recipe_id: Any, version: Any, run: Any, parameters: Any = None,
                    'title': recipe.body['title']},
         'judged_by': JUDGED_BY,
         'parameters': _round(merged),
+        'departures': _round(departures),
+        'limits': ('loosened' if 'loosened' in kinds else 'tightened' if 'tightened' in kinds
+                   else 'as_recipe'),
     }
+    loosened = [f'{d["name"]} {d["default"]} -> {d["given"]}' for d in departures
+                if d['kind'] == 'loosened']
     if not recipe.ready:
         out.update({'verdict': 'not_judged', 'counts': {'passed': 0, 'failed': 0,
                                                        'not_judged': 0},
@@ -157,7 +169,7 @@ def run_recipe(recipe_id: Any, version: Any, run: Any, parameters: Any = None,
             if value is None:
                 if criterion.get('optional'):
                     continue
-                check['result'] = 'not_judged'
+                check['result'] = criterion.get('undetermined', 'not_judged')
                 check['why'] = row.why.get(criterion['measure'],
                                            f'{criterion["measure"]} was not measured')
             else:
@@ -177,6 +189,9 @@ def run_recipe(recipe_id: Any, version: Any, run: Any, parameters: Any = None,
             reasons.append('no criterion applied to any channel of this run')
     else:
         verdict = 'pass'
+    if loosened:
+        reasons.insert(0, 'judged against pass criteria loosened from the recipe\'s, within '
+                          f'the ranges it allows: {"; ".join(loosened)}')
     order = {'fail': 0, 'not_judged': 1, 'pass': 2}
     found.sort(key=lambda c: order[c['result']])
     out.update({'verdict': verdict,

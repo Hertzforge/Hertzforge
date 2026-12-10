@@ -60,7 +60,8 @@
    "applies_to": [
     "response"
    ],
-   "text": "Every channel's response keeps its sign."
+   "text": "Every channel's response keeps its sign; a channel whose sign cannot be read now (its coherence on the signature's lines below the minimum) fails.",
+   "undetermined": "fail"
   },
   {
    "id": "peak_shift",

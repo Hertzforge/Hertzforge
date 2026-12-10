@@ -32,7 +32,8 @@
     "low_hz": "$low_hz",
     "high_hz": "$high_hz",
     "reference": "$reference",
-    "segment_s": "$segment_s"
+    "segment_s": "$segment_s",
+    "coherence_min": "$coherence_min"
    }
   }
  ],
@@ -66,7 +67,8 @@
     "in_axis",
     "no_direction"
    ],
-   "text": "A channel's sign against the reference is the one the directions in the table say."
+   "text": "A channel's sign against the reference is the one the directions in the table say; a channel whose sign cannot be read (its coherence below the minimum, or no direction in the table) fails.",
+   "undetermined": "fail"
   },
   {
    "id": "cross_axis",

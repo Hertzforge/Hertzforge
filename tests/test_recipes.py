@@ -57,7 +57,8 @@ def test_a_setup_check_passes_on_a_simulator_run(runs, recipe_id, run):
 
 @pytest.mark.parametrize('recipe_id, run, fails', [
     ('setup.in_axis_polarity', 'flipped', [('polarity', 2)]),
-    ('setup.in_axis_polarity', 'dead', [('in_axis_coherence', 2), ('in_axis_gain', 2)]),
+    ('setup.in_axis_polarity', 'dead', [('in_axis_coherence', 2), ('in_axis_gain', 2),
+                                        ('polarity', 2)]),
     ('setup.low_level_read', 'dead', [('live', 2)]),
     ('setup.low_level_read', 'scaled', [('control_level', 1)]),
     ('setup.low_level_read', 'mislabelled', [('control_level', 1)]),
@@ -66,6 +67,19 @@ def test_a_setup_check_fails_on_a_falsified_run(runs, recipe_id, run, fails):
     v = judge(recipe_id, runs[run])
     assert v['verdict'] == 'fail'
     assert failed(v) == fails
+
+
+def test_a_sign_is_not_read_where_the_coherence_is_too_low(runs, tmp_path):
+    """A dead channel's H is noise: its sign is not read, and the polarity check fails with
+    the reason rather than passing on the noise's sign."""
+    v = judge('setup.in_axis_polarity', runs['dead'])
+    check = next(c for c in v['checks'] if c['criterion'] == 'polarity' and c['channel'] == 2)
+    assert check['result'] == 'fail' and 'measured' not in check
+    assert 'cannot be read' in check['why'] and 'below 0.9' in check['why']
+    after = table_run(str(tmp_path / 'dead_after'), seed=4, dead=True)
+    s = judge('setup.signature', after, inputs={'reference_run': runs['good']})
+    check = next(c for c in s['checks'] if c['criterion'] == 'polarity' and c['channel'] == 2)
+    assert check['result'] == 'fail' and 'cannot be read' in check['why']
 
 
 def test_the_low_level_read_says_how_far_off_the_scaled_prediction_is(runs):
@@ -224,6 +238,64 @@ def test_a_run_may_give_only_the_recipes_parameters(runs):
     with pytest.raises(ProtocolError, match='needs the run folder'):
         service.request('recipe.run', {'id': 'setup.signature', 'version': 1,
                                        'run': runs['good']})
+
+
+def test_a_limit_may_be_tightened_and_the_verdict_says_so(runs):
+    v = judge('setup.in_axis_polarity', runs['good'], parameters={'gain_range': [0.9, 1.1]})
+    assert v['verdict'] == 'pass' and v['limits'] == 'tightened'
+    assert v['departures'] == [{'name': 'gain_range', 'default': [0.8, 1.25],
+                                'given': [0.9, 1.1], 'kind': 'tightened'}]
+    plain = judge('setup.in_axis_polarity', runs['good'])
+    assert plain['limits'] == 'as_recipe' and plain['departures'] == []
+
+
+@pytest.mark.parametrize('parameters', [
+    {'gain_range': [0.5, 1.25]},       # the low end lowered
+    {'gain_range': [0.8, 2.0]},        # the high end raised
+    {'coherence_min': 0.5},            # an at-least limit lowered
+    {'cross_axis_max': 0.9},           # an at-most limit raised
+])
+def test_a_limit_is_not_loosened_where_the_recipe_gives_it_no_range(runs, parameters):
+    with pytest.raises(ProtocolError, match='loosens a pass criterion') as error:
+        service.request('recipe.run', {'id': 'setup.in_axis_polarity', 'version': 1,
+                                       'run': runs['good'], 'parameters': parameters})
+    assert error.value.code == 'refused'
+
+
+def test_a_limit_loosened_within_its_range_is_said_in_the_verdict_and_the_report(
+        runs, data_root):
+    body = _lab_recipe()
+    body['parameters']['gain_range'] = [0.8, 1.25]
+    body['ranges'] = {'gain_range': [0.5, 2.0]}
+    recipes.save(body)
+    v = verdict.run_recipe('lab.in_axis', 1, runs['good'], {'gain_range': [0.6, 1.6]})
+    assert v['verdict'] == 'pass' and v['limits'] == 'loosened'
+    assert v['departures'][0]['kind'] == 'loosened'
+    assert v['reasons'][0].startswith('judged against pass criteria loosened')
+    assert verdict.sealed(v)
+    # the seal covers what was loosened: the verdict cannot be passed off as the recipe's
+    with pytest.raises(ProtocolError, match='not, or was changed'):
+        service.request('recipe.report', {'verdict': {**v, 'limits': 'as_recipe',
+                                                      'departures': [], 'reasons': []}})
+    text = service.request('recipe.report', {'verdict': v})['text']
+    assert 'loosened from the recipe\'s' in text
+    assert '| gain_range | [0.8, 1.25] | [0.6, 1.6] | loosened |' in text
+    with pytest.raises(recipes.RecipeError, match='outside that'):
+        verdict.run_recipe('lab.in_axis', 1, runs['good'], {'gain_range': [0.4, 1.6]})
+
+
+def test_a_shipped_recipe_id_is_the_packages(runs, data_root):
+    body = copy.deepcopy(recipes.find('setup.in_axis_polarity', 1).body)
+    body.update({'version': 2, 'criteria': body['criteria'][:1]})
+    with pytest.raises(ProtocolError, match='Hertzforge ships') as error:
+        service.request('recipe.save', {'recipe': body})
+    assert error.value.code == 'refused'
+    # and a file put there by hand is left out, not taken as the latest
+    folder = data_root / 'recipes' / 'setup.in_axis_polarity'
+    folder.mkdir(parents=True)
+    (folder / 'v2.json').write_text(json.dumps(body))
+    assert recipes.find('setup.in_axis_polarity').version == 1
+    assert any('Hertzforge ships' in p for p in service.request('recipe.list', {})['problems'])
 
 
 def test_a_folder_that_is_not_a_run_is_refused(tmp_path):
