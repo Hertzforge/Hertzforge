@@ -809,6 +809,10 @@ const DRIVING: RandomPhase[] = ['engaged', 'full_level'];
 export interface ControlMock extends MockServer {
 	/** The setting changes (`undefined`: the setting file is removed): every connection is sent `session.changed`. */
 	setAgentSeat(seat: AgentSeatState | undefined): void;
+	/** An agent client holding the seat gives it back, as at the end of a `run` scope: to the person who handed it off if connected, else to nobody. */
+	returnSeat(): void;
+	/** How many `session.claim`s came in while an agent held the seat (each one a take-back). */
+	claimsWhileAgent(): number;
 }
 
 export function createControlServer(options: ControlServerOptions = {}): ControlMock {
@@ -952,12 +956,32 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 	const orphanS = () => (seatDeadline !== null && anyLive() ? round(Math.max(0, (seatDeadline - Date.now()) / 1000), 1) : null);
 	const seatView = () => (seat ? { name: seat.name, present: seat.conn !== null } : null);
 
+	// ---- the agent seat: an agent client holding the seat, as the protocol's "Agent Seat" ---------
+	// The mock has no agent clients of its own: a hand-off names one, and the seat is held by a
+	// stand-in connection no screen is. A person's claim while it holds is a take-back.
+	const AGENT = { agent: true } as unknown as MockConnection;
+	let agentHold: { level: number; scope: string; stop_on: string[]; handedBy: { conn: MockConnection | null; name: string; lease: string } } | null = null;
+	let claimsWhileAgent = 0;
+	const holderMembers = () =>
+		agentHold ? { holder_kind: 'agent', level: agentHold.level, handed_level: agentHold.level, scope: agentHold.scope, handed_by: agentHold.handedBy.name, stop_on: agentHold.stop_on, suspended: null } : {};
+
+	/** A person takes the seat from the agent: the one who handed it off gets their own lease back. */
+	function takeBack(conn: MockConnection, name: string | undefined) {
+		const by = agentHold?.handedBy;
+		const lease = by && (by.conn === conn || by.conn === null) && conn ? by.lease : `L-${++leases}`;
+		seat = { conn, name: name ?? (by?.conn === conn ? by.name : (names.get(conn) ?? 'client')), lease };
+		agentHold = null;
+		disarmSeatClock();
+		sessionChanged();
+		return { role: 'controller', lease, resumed: false, heartbeat_s: HEARTBEAT_S, timeout_s: timeoutS };
+	}
+
 	/** Every connection gets its own copy, with its own role. */
 	function sessionChanged() {
 		const controller = seatView();
 		const orphan_s = orphanS();
 		const agent = options.agentSeat ? { agent_seat: options.agentSeat } : {};
-		for (const c of connections) c.emit('session.changed', { role: seat?.conn === c ? 'controller' : 'observer', controller, orphan_s, ...agent });
+		for (const c of connections) c.emit('session.changed', { role: seat?.conn === c ? 'controller' : 'observer', controller, orphan_s, ...holderMembers(), ...agent });
 	}
 
 	function armSeatClock() {
@@ -2085,6 +2109,14 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 			options.agentSeat = seat;
 			sessionChanged();
 		},
+		returnSeat: () => {
+			if (!agentHold) return;
+			const by = agentHold.handedBy;
+			agentHold = null;
+			seat = by.conn ? { conn: by.conn, name: by.name, lease: by.lease } : null;
+			sessionChanged();
+		},
+		claimsWhileAgent: () => claimsWhileAgent,
 		attach: (c) => {
 			connections.add(c);
 			names.set(c, `client ${++clients}`);
@@ -2104,6 +2136,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 			mimoTwr.detach(c);
 			mimoMixed.detach(c);
 			modalTest.detach(c);
+			if (agentHold?.handedBy.conn === c) agentHold.handedBy.conn = null;
 			if (seat?.conn === c) {
 				// The mock cannot tell a clean close from a drop, so every close is treated as a
 				// drop: the run goes on, and the seat is kept (absent) for the timeout. A claim
@@ -2185,10 +2218,15 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 				orphan_s: orphanS(),
 				heartbeat_s: HEARTBEAT_S,
 				timeout_s: timeoutS,
+				...(holderMembers() as Partial<SessionState>),
 				...(options.agentSeat ? { agent_seat: options.agentSeat } : {})
 			}),
 			'session.claim': (params, conn) => {
 				if (params.name !== undefined && (typeof params.name !== 'string' || !params.name)) refuse('bad_request', 'bad_params', '"name" must be a non-empty string.', { param: 'name' });
+				if (agentHold) {
+					claimsWhileAgent++;
+					return takeBack(conn, params.name as string | undefined);
+				}
 				if (seat?.conn && seat.conn !== conn) {
 					refuse('refused', 'controller_held', `Another client controls this service (${seat.name}). Close that client, or wait for it to release control.`, { holder: seat.name });
 				}
@@ -2199,6 +2237,21 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 				disarmSeatClock();
 				sessionChanged();
 				return { role: 'controller', lease, resumed, heartbeat_s: HEARTBEAT_S, timeout_s: timeoutS };
+			},
+			'seat.hand_off': (params, conn): SessionState => {
+				own(conn);
+				if (typeof params.to !== 'string' || !params.to) refuse('bad_request', 'bad_params', '"to" must name a connected agent client.', { param: 'to' });
+				const level = typeof params.level === 'number' ? params.level : -1;
+				if (level > (options.agentSeat?.ceiling ?? 0)) refuse('refused', 'above_site_ceiling' as RefusalReason, `Level ${level} is above the site's ceiling (${options.agentSeat?.ceiling ?? 0}).`);
+				const by = seat as { conn: MockConnection | null; name: string; lease: string };
+				agentHold = { level, scope: String(params.scope), stop_on: Array.isArray(params.stop_on) ? (params.stop_on as string[]) : [], handedBy: { ...by } };
+				seat = { conn: AGENT, name: params.to as string, lease: `L-${++leases}` };
+				sessionChanged();
+				return { role: 'observer', controller: seatView(), orphan_s: orphanS(), heartbeat_s: HEARTBEAT_S, timeout_s: timeoutS, ...(holderMembers() as Partial<SessionState>), ...(options.agentSeat ? { agent_seat: options.agentSeat } : {}) };
+			},
+			'seat.take_back': (params, conn) => {
+				if (!agentHold) refuse('refused', 'not_controller', 'No agent client holds the seat.');
+				return takeBack(conn, params.name as string | undefined);
 			},
 			'session.release': (_params, conn) => {
 				if (seat?.conn === conn) {
