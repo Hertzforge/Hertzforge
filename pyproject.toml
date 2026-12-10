@@ -68,7 +68,8 @@ hertzforge = "hertzforge.__main__:main"
 
 [tool.setuptools.package-data]
 hertzforge = ["py.typed", "io/escdf_specifications/*.txt", "io/escdf_specifications/LICENSE",
-              "report/viewer.html", "shell/**/*", "demo/*.json"]
+              "report/viewer.html", "shell/**/*", "demo/*.json",
+              "recipes/builtin/*.json", "recipes/templates/*.json"]
 
 [tool.ruff]
 # Ruff's own rule set, 100 columns.
