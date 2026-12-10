@@ -7,6 +7,7 @@
 //! passed in, so every rule here is tested without waiting.
 
 use crate::agent_client::AgentClient;
+use crate::approvals::Approvals;
 use crate::protocol::{ErrorCode, MethodError};
 use crate::seat::{AgentSeat, Hander, Level, Scope, StopOn};
 use serde_json::{json, Value};
@@ -78,6 +79,8 @@ pub struct Session {
     deadline: Option<Instant>,
     heartbeat: Duration,
     timeout: Duration,
+    /// The agent's requests, the people's approvals and Gate 2.
+    pub approvals: Approvals,
     /// Connections the service has seen close: no seat is handed to one.
     gone: std::collections::HashSet<ConnId>,
 }
@@ -90,6 +93,7 @@ impl Session {
             deadline: None,
             heartbeat,
             timeout,
+            approvals: Approvals::default(),
             gone: std::collections::HashSet::new(),
         }
     }
@@ -161,7 +165,21 @@ impl Session {
             "timeout_s": self.timeout.as_secs_f64(),
         });
         add_members(&mut state, &self.seat_members());
+        add_members(&mut state, &self.approvals.members());
         state
+    }
+
+    /// What `session.changed` adds to today's members: the agent holder's and the
+    /// approvals' members, or null when neither has anything to say.
+    pub fn changed_members(&self) -> Value {
+        let mut m = json!({});
+        add_members(&mut m, &self.seat_members());
+        add_members(&mut m, &self.approvals.members());
+        if m.as_object().is_some_and(|o| o.is_empty()) {
+            Value::Null
+        } else {
+            m
+        }
     }
 
     /// The members an agent holder adds to `session.state` and `session.changed`
@@ -170,6 +188,14 @@ impl Session {
     /// as they always were.
     pub fn seat_members(&self) -> Value {
         self.agent_seat().map_or(Value::Null, AgentSeat::members)
+    }
+
+    /// The hand-off an agent client holds the seat under now: its name and the
+    /// seat's lease, new at every hand-off.
+    pub fn hand_off_key(&self) -> Option<(String, String)> {
+        let s = self.seat.as_ref()?;
+        s.agent.as_ref()?;
+        Some((s.name.clone(), s.lease.clone()))
     }
 
     /// The agent's seat, present or absent, while an agent client holds it.

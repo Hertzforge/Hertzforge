@@ -1642,7 +1642,11 @@
         "scope": {"enum": ["run", "series", "until_taken_back"]},
         "handed_by": {"type": "string", "minLength": 1},
         "stop_on": {"type": "array", "items": {"enum": ["warning", "hold"]}},
-        "suspended": {"enum": [null, "warning", "hold"]}
+        "suspended": {"enum": [null, "warning", "hold"]},
+        "setup_ready": {"type": "boolean"},
+        "requests": {"type": "array", "items": {"$ref": "#/$defs/seatRequest"}},
+        "approval_in_force": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/seatApprovalInForce"}]},
+        "agent_seat": {"$ref": "#/$defs/agentSeat"}
       }
     },
     "sessionClaimParams": {
@@ -1676,7 +1680,11 @@
         "scope": {"enum": ["run", "series", "until_taken_back"]},
         "handed_by": {"type": "string", "minLength": 1},
         "stop_on": {"type": "array", "items": {"enum": ["warning", "hold"]}},
-        "suspended": {"enum": [null, "warning", "hold"]}
+        "suspended": {"enum": [null, "warning", "hold"]},
+        "setup_ready": {"type": "boolean"},
+        "requests": {"type": "array", "items": {"$ref": "#/$defs/seatRequest"}},
+        "approval_in_force": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/seatApprovalInForce"}]},
+        "agent_seat": {"$ref": "#/$defs/agentSeat"}
       }
     },
     "seatHandOffParams": {
@@ -1711,6 +1719,166 @@
         "holder": {"type": "string", "minLength": 1},
         "handed_by": {"type": "string", "minLength": 1},
         "detail": {"type": "object"}
+      }
+    },
+    "seatRequestParams": {
+      "type": "object", "required": ["kind"], "additionalProperties": false,
+      "properties": {
+        "kind": {"enum": ["run", "series"]},
+        "module": {"type": "string", "minLength": 1},
+        "config": {"type": "object"},
+        "runs": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "type": "object", "required": ["module", "config"], "additionalProperties": false,
+            "properties": {"module": {"type": "string", "minLength": 1}, "config": {"type": "object"}}
+          }
+        },
+        "note": {"type": "string"}
+      }
+    },
+    "seatRequest": {
+      "type": "object",
+      "required": ["id", "kind", "agent", "note", "state", "approved_by", "runs", "questions"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "kind": {"enum": ["run", "series"]},
+        "agent": {"type": "string", "minLength": 1},
+        "note": {"type": ["string", "null"]},
+        "state": {"enum": ["pending", "approved"]},
+        "approved_by": {"type": ["string", "null"]},
+        "runs": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "type": "object", "required": ["module", "digest", "checks", "used"],
+            "additionalProperties": false,
+            "properties": {
+              "module": {"type": "string", "minLength": 1},
+              "digest": {"type": "string", "minLength": 64, "maxLength": 64},
+              "checks": {},
+              "used": {"type": "boolean"}
+            }
+          }
+        },
+        "questions": {
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["by", "question", "answer"], "additionalProperties": false,
+            "properties": {
+              "by": {"type": "string", "minLength": 1},
+              "question": {"type": "string"},
+              "answer": {"type": ["string", "null"]}
+            }
+          }
+        }
+      }
+    },
+    "agentSeat": {
+      "type": "object", "required": ["enabled", "ceiling"], "additionalProperties": false,
+      "properties": {"enabled": {"type": "boolean"}, "ceiling": {"type": "integer", "minimum": 0, "maximum": 3}}
+    },
+    "seatApprovalInForce": {
+      "type": "object", "required": ["id", "module"], "additionalProperties": false,
+      "properties": {"id": {"type": "string", "minLength": 1}, "module": {"type": "string", "minLength": 1}}
+    },
+    "seatRequestEvent": {
+      "type": "object", "required": ["request", "by"], "additionalProperties": false,
+      "properties": {"request": {"$ref": "#/$defs/seatRequest"}, "by": {"type": "string", "minLength": 1}}
+    },
+    "seatApproveParams": {
+      "type": "object", "required": ["id"], "additionalProperties": false,
+      "properties": {"id": {"type": "string", "minLength": 1}}
+    },
+    "seatDeclineParams": {
+      "type": "object", "required": ["id"], "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "minLength": 1}, "reason": {"type": "string"}
+      }
+    },
+    "seatWhyParams": {
+      "type": "object", "required": ["id", "question"], "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "minLength": 1}, "question": {"type": "string"}
+      }
+    },
+    "seatAnswerParams": {
+      "type": "object", "required": ["id", "text"], "additionalProperties": false,
+      "properties": {"id": {"type": "string", "minLength": 1}, "text": {"type": "string"}}
+    },
+    "seatSetupReadyParams": {
+      "type": "object", "additionalProperties": false,
+      "properties": {"ready": {"type": "boolean"}}
+    },
+    "seatApproved": {
+      "type": "object", "required": ["id", "by", "request"], "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "minLength": 1}, "by": {"type": "string", "minLength": 1},
+        "request": {"$ref": "#/$defs/seatRequest"}
+      }
+    },
+    "seatDeclined": {
+      "type": "object", "required": ["id", "by", "reason"], "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "minLength": 1}, "by": {"type": "string", "minLength": 1},
+        "reason": {"type": "string"}
+      }
+    },
+    "seatWhy": {
+      "type": "object", "required": ["id", "by", "question"], "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "minLength": 1}, "by": {"type": "string", "minLength": 1},
+        "question": {"type": "string"}
+      }
+    },
+    "seatAnswer": {
+      "type": "object", "required": ["id", "by", "text"], "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "minLength": 1}, "by": {"type": "string", "minLength": 1},
+        "text": {"type": "string"}
+      }
+    },
+    "seatSetupReady": {
+      "type": "object", "required": ["ready", "by", "reason"], "additionalProperties": false,
+      "properties": {
+        "ready": {"type": "boolean"}, "by": {"type": "string", "minLength": 1},
+        "reason": {"type": ["string", "null"]}
+      }
+    },
+    "seatApprovalUsed": {
+      "type": "object", "required": ["id", "run", "left", "module", "digest", "method", "by"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "run": {"type": "integer", "minimum": 0},
+        "left": {"type": "integer", "minimum": 0},
+        "module": {"type": "string", "minLength": 1},
+        "digest": {"type": "string", "minLength": 64, "maxLength": 64},
+        "method": {"type": "string", "minLength": 1},
+        "by": {"type": "string", "minLength": 1}
+      }
+    },
+    "seatApprovalVoid": {
+      "type": "object", "required": ["ids", "reason", "by"], "additionalProperties": false,
+      "properties": {
+        "ids": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+        "reason": {"type": "string", "minLength": 1},
+        "by": {"type": "string", "minLength": 1}
+      }
+    },
+    "runOutcomeParams": {
+      "type": "object", "required": ["module"], "additionalProperties": false,
+      "properties": {"module": {"type": "string", "minLength": 1}}
+    },
+    "runOutcomeResult": {
+      "type": "object", "required": ["module", "state", "folder", "complete", "end"],
+      "additionalProperties": false,
+      "properties": {
+        "module": {"type": "string", "minLength": 1},
+        "state": {"type": ["string", "null"]},
+        "folder": {"type": ["string", "null"]},
+        "complete": {"type": "boolean"},
+        "end": {"type": ["object", "null"]}
       }
     },
     "discoveredChannel": {
