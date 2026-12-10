@@ -372,6 +372,10 @@ async fn no_protocol_method_changes_the_seat_setting() {
     let mut agent_answered = 0usize;
     let mut reconnects = 0usize;
     for method in &methods {
+        // The person's connection is otherwise silent through the agent's walk, and
+        // the service drops a connection after three heartbeats with nothing inbound
+        // (15 s here); a slow runner takes longer than that over the walk.
+        c.ok("session.state", json!({})).await;
         for (set, params) in &sets {
             // The seat-folder answer is the holder's: a call the walk made earlier
             // (session.release, a reconnect) may have given the seat back, and a
