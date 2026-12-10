@@ -32,8 +32,7 @@ def _with_instrument(folder: str, *, declare: bool = True, torn: bool = False) -
     rf.random_run(folder)
     os.makedirs(os.path.join(folder, 'instruments'))
     with open(os.path.join(folder, 'instruments', 'chamber.jsonl'), 'w') as f:
-        for s in SAMPLES:
-            f.write(json.dumps(s) + '\n')
+        f.writelines(json.dumps(s) + '\n' for s in SAMPLES)
         if torn:
             f.write('{"at_unix": 17942')
     if declare:
