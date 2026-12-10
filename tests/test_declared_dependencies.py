@@ -42,7 +42,9 @@ DISTRIBUTION = {'PySide6': 'pyside6', 'netCDF4': 'netcdf4',
                 # the STEP kernel's bindings ride the cadquery-ocp-novtk wheel
                 'OCP': 'cadquery-ocp-novtk',
                 # the Objective-C bridge the macOS updater speaks through
-                'objc': 'pyobjc-core'}
+                'objc': 'pyobjc-core',
+                # the analysis agent listener's TLS, which pins a client certificate
+                'OpenSSL': 'pyopenssl'}
 
 
 def third_party_imports():

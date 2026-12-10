@@ -46,6 +46,10 @@ dependencies = [
     "cadquery-ocp-novtk",
     # BSD-3-Clause: the analysis service's WebSocket server
     "websockets",
+    # Apache-2.0: the TLS of the analysis service's agent listener, which accepts a client
+    # certificate by its fingerprint alone, as the station's seat setting pins it (Python's own
+    # TLS accepts only a certificate an authority it holds signed)
+    "pyopenssl",
     # MIT: smoothed-aggregation algebraic multigrid, the preconditioner of
     # the iterative modal solve for a model whose factor will not fit in
     # memory (`core.iterative_modes`)
