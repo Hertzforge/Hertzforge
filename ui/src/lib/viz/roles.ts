@@ -59,11 +59,25 @@ export function viridisColor(n: number, count: number): string {
 /** A follower's dash: the reference role's, so it reads as dashed beside its solid measurement. */
 const FOLLOWER_DASH = ROLE_STYLES.reference.dash;
 
+function stopColor(t: number): string {
+	const [r, g, b] = colormap(t, [0, 0, 0], 0);
+	return `#${[r, g, b].map((c) => Math.round(c * 255).toString(16).padStart(2, '0')).join('')}`;
+}
+
+/**
+ * The two colors a plot of two lines compares them in: viridis' fifth and ninth of its eleven
+ * stops, far apart in lightness as well as hue, so they read apart with any color vision and in
+ * grayscale. The fourth stop, not the third: the third's dark blue was lost on the dark theme's
+ * background. The same on either theme, so a comparison looks the same wherever it is read.
+ */
+export const PAIR_COLORS: readonly [string, string] = [stopColor(0.4), stopColor(0.8)];
+
 /**
  * The look of each of a view's series. Series step through their role's colors in order; a
  * follower (`follows`, an earlier series that is not itself a follower) takes its measurement's
- * color dashed and draws just above it. A `follows`
- * that names no such series is ignored. A `color` the service sends replaces the role's.
+ * color dashed and draws just above it. A plot of two lines alone, one following the other, is
+ * a comparison of the two: both are drawn solid, in `PAIR_COLORS`, and both are listed. A
+ * `follows` that names no such series is ignored. A `color` the service sends replaces the role's.
  */
 export function seriesLooks(series: Pick<Series, 'role' | 'follows' | 'color'>[]): SeriesLook[] {
 	const counts: Partial<Record<Role, number>> = {};
@@ -71,6 +85,13 @@ export function seriesLooks(series: Pick<Series, 'role' | 'follows' | 'color'>[]
 	// more measured curves than the blue family has colors: each its own, along viridis, since
 	// ordinary curves never share a color
 	const isFollower = (s: Pick<Series, 'follows'>, i: number) => s.follows !== undefined && s.follows < i;
+	if (series.length === 2 && series[1].follows === 0 && !series[0].color && !series[1].color) {
+		const style = ROLE_STYLES[series[0].role] ?? ROLE_STYLES.other;
+		return [
+			{ style, colorVar: roleColorVar(series[0].role, 0), color: PAIR_COLORS[0], follows: false },
+			{ style: { ...style, z: style.z + 0.5 }, colorVar: roleColorVar(series[0].role, 1), color: PAIR_COLORS[1], follows: false }
+		];
+	}
 	const measured = series.filter((s, i) => s.role === 'measured' && !isFollower(s, i)).length;
 	const spread = measured > MEASURED_VARIANTS.length;
 	series.forEach((s, i) => {
