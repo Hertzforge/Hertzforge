@@ -63,12 +63,17 @@ def time_statistics(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.time_statistics`: one channel's statistics in the time
     domain, each judged against its band (`TimeHistory.time_statistics`):
     the moments, the crest factor, the tails and the kurtosis frame by
-    frame."""
+    frame, drawn as the trace, the histogram against the Gaussian and the
+    kurtosis of each frame against its band. When a linked channel table
+    gives the channel its range, the samples on the rail are counted and
+    the range is drawn on the trace (`TimeHistory.overload_check`)."""
     name = params['history']
     data = project[name]
     record = _record(data, params['record'], name)
-    with core_refusals():
-        stats = data.time_statistics(record)
+    stats, table_name = _ranged_statistics(project, name, data, record)
+    if stats is None:
+        with core_refusals():
+            stats = data.time_statistics(record)
     unit = unit_text(data.ordinate_dim[record])
 
     def read(label: str, value: float, row_unit: str | None, status: str) -> dict:
@@ -87,9 +92,84 @@ def time_statistics(project: Any, params: dict[str, Any]) -> list[dict]:
         read('Kurtosis', stats.kurtosis, '', _band(stats.kurtosis, stats.kurtosis_band)),
         read('Frames with kurtosis outside its band', stats.frames_outside, '',
              'pass' if not stats.frames_outside else 'warn'),
-        read('Expected largest peak, in sigmas', stats.expected_peak, '', 'info'),
-        v.row('Reading', stats.describe(), None, 'warn' if stats.flagged else 'pass')]
-    return [v.reading(f'Time statistics of {name}, {data.record_label(record)}', rows)]
+        read('Expected largest peak, in sigmas', stats.expected_peak, '', 'info')]
+    for tail in stats.tails:
+        # the record's share beyond each multiple of sigma beside the Gaussian's
+        rows.append(v.row(f'Beyond {tail.sigmas:g} σ',
+                          f'{tail.share:.3%} against {tail.expected:.3%}', None,
+                          'warn' if tail.flagged else 'pass' if tail.judged else 'info'))
+    if stats.rail is not None:
+        share = stats.rail_share or 0.0
+        rows.append(v.row(f'On the rail, range from {table_name}',
+                          f'{stats.rail} ({share:.1%})', None,
+                          'fail' if stats.rail >= stats.rail_samples else 'pass'))
+    rows.append(v.row('Reading', stats.describe(), None, 'warn' if stats.flagged else 'pass'))
+    label = data.record_label(record)
+    return [*_statistics_plots(data, record, stats, unit, label),
+            v.reading(f'Time statistics of {name}, {label}', rows)]
+
+
+#: the points a statistics trace is drawn with
+STATISTICS_POINTS = 8000
+
+
+def _ranged_statistics(project: Any, name: str, data: Any, record: int
+                       ) -> tuple[Any, str | None]:
+    """The record's statistics read against the range its linked channel
+    table gives it, and the table's name; (None, None) when no table is
+    linked or the table gives this channel no range."""
+    found = project.channel_table_for(name) if hasattr(project, 'channel_table_for') else None
+    if found is None:
+        return None, None
+    table_name, table = found
+    with core_refusals():
+        check = data.overload_check(table)
+    channel = next((c for c in check.channels if c.record == record), None)
+    if channel is None or not channel.has_range or channel.statistics is None:
+        return None, None
+    return channel.statistics, table_name
+
+
+def _statistics_plots(data: Any, record: int, stats: Any, unit: str | None,
+                      label: str) -> list[dict]:
+    """The trace, between its range either way when it has one; the
+    histogram in standard deviations against the Gaussian, where a clipped
+    record's samples on the rail stand as a spike at each edge; and the
+    kurtosis of each frame against its band."""
+    from hertzforge.decimate import peak_decimate
+    from hertzforge.drawing.plot.time_statistics import histogram
+
+    time = np.asarray(data.abscissa, dtype=float)
+    values = np.asarray(data.ordinate[record], dtype=float).real
+    lines = [v.series(label, 'measured', *peak_decimate(time, values, STATISTICS_POINTS))]
+    if stats.full_scale:
+        ends = np.array([time[0], time[-1]])
+        lines += [v.series('range', 'limit', ends, np.full(2, stats.full_scale)),
+                  v.series('range, below', 'limit', ends, np.full(2, -stats.full_scale))]
+    trace = v.spectrum(f'{label}: crest factor {stats.crest:.3g}, kurtosis {stats.kurtosis:.3g}',
+                       v.axis('Time', 's', 'linear'), v.axis('Amplitude', unit, 'linear'),
+                       lines, link='time')
+    sigma = stats.std if stats.std > 0 else 1.0
+    edges, density = histogram((values - stats.mean) / sigma)
+    centers = (edges[:-1] + edges[1:]) / 2
+    bell = np.linspace(edges[0], edges[-1], 241)
+    shape = v.spectrum('Histogram against the Gaussian',
+                       v.axis('Amplitude, in standard deviations', None, 'linear'),
+                       v.axis('Density', None, 'linear'),
+                       [v.series('record', 'measured', centers, density, 'steps', edges),
+                        v.series('Gaussian', 'reference', bell,
+                                 np.exp(-bell ** 2 / 2) / np.sqrt(2 * np.pi))])
+    frames = np.asarray(stats.frame_times, dtype=float)
+    kurtosis = np.asarray(stats.frame_kurtosis, dtype=float)
+    low, high = stats.frame_band
+    ends = np.array([frames[0], frames[-1]]) if frames.size else np.array([0.0, 1.0])
+    by_frame = v.spectrum(f'Kurtosis by frame, {stats.frames_outside} outside its band',
+                          v.axis('Time', 's', 'linear'), v.axis('Kurtosis', None, 'linear'),
+                          [v.series('kurtosis', 'measured', *v.drawable_points(frames, kurtosis)),
+                           v.series('band', 'tolerance', ends, np.full(2, low)),
+                           v.series('band, above', 'tolerance', ends, np.full(2, high))],
+                          link='time')
+    return [trace, shape, by_frame]
 
 
 def _overload_trace(history: Any, channel: Any, title: str) -> dict:
@@ -212,7 +292,7 @@ OPERATIONS = (
         summary='One channel\'s statistics in the time domain, each judged against '
                 'its band: the moments, the crest factor and the kurtosis frame by '
                 'frame.',
-        params=(HISTORY, RECORD), outputs=('reading',), run=time_statistics),
+        params=(HISTORY, RECORD), outputs=('spectrum', 'reading'), run=time_statistics),
     Operation(
         id='project.overload', title='Overload', workspace='signals',
         summary='Each channel of a time history against the range its linked channel '
