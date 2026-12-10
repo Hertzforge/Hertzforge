@@ -170,10 +170,10 @@ async fn no_protocol_method_changes_the_seat_setting() {
             .as_nanos()
     ));
     std::fs::create_dir_all(&dir).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    if let Err(why) = seat::secure_test_folder(&dir) {
+        eprintln!("skipped: {why}");
+        let _ = std::fs::remove_dir_all(&dir);
+        return;
     }
     let dir = std::fs::canonicalize(&dir).unwrap();
     let elsewhere = dir.with_extension("elsewhere");
@@ -202,8 +202,10 @@ async fn no_protocol_method_changes_the_seat_setting() {
 
     // The same files by other names.
     let mut others = Vec::new();
-    let firm = Path::new("/System/Volumes/Data").join(dir.strip_prefix("/").unwrap());
+    // The macOS data volume's name for the folder (on Windows the folder is a
+    // `\\?\C:\...` path that has no "/" to strip).
     if cfg!(target_os = "macos") {
+        let firm = Path::new("/System/Volumes/Data").join(dir.strip_prefix("/").unwrap());
         assert!(firm.exists(), "the data volume: {}", firm.display());
         for name in [
             "seat.json",
@@ -214,7 +216,6 @@ async fn no_protocol_method_changes_the_seat_setting() {
             others.push(firm.join(name).display().to_string());
         }
     }
-    let _ = &firm;
     #[cfg(unix)]
     let _open = {
         use std::os::fd::AsRawFd;

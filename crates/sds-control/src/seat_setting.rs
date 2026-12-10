@@ -367,6 +367,32 @@ fn check_rules(paths: &SeatPaths, path: &Path, what: &str, private: bool) -> Res
     Ok(())
 }
 
+/// Give a test's own seat folder the rules a station's folder has, as the admin
+/// command does: mode 0755 on Unix; on Windows the owner and protected access list
+/// [`crate::seat_acl::FOLDER_SDDL`], which only an elevated process may set (an
+/// ordinary account cannot make Administrators the owner). `Err` says why it could
+/// not, for the test to say it is skipped. Only with the `seat-test-folder` feature.
+#[cfg(feature = "seat-test-folder")]
+pub fn secure_test_folder(dir: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755))
+            .map_err(|e| format!("the test folder {} cannot be made 0755: {e}", dir.display()))?;
+    }
+    #[cfg(windows)]
+    hertzforge_capture::winsec::set(dir, crate::seat_acl::FOLDER_SDDL).map_err(|e| {
+        format!(
+            "the test folder {} cannot be given the station folder's owner and access list \
+             ({e}); run the tests from an administrator prompt to include this test",
+            dir.display()
+        )
+    })?;
+    #[cfg(not(any(unix, windows)))]
+    let _ = dir;
+    Ok(())
+}
+
 /// Why the folder is not one the service would honour, if it is not (the admin
 /// command checks it before it writes anything there, a first setting included).
 pub fn check_folder(paths: &SeatPaths) -> Result<(), String> {
@@ -1062,6 +1088,10 @@ mod tests {
     #[test]
     fn a_good_file_is_on_and_round_trips() {
         let dir = scratch("good");
+        if let Err(why) = secure_test_folder(&dir) {
+            eprintln!("skipped: {why}");
+            return;
+        }
         let paths = SeatPaths::for_tests(&dir);
         let s = on(&paths);
         assert_eq!(read(&paths).unwrap(), Some(s.clone()));
@@ -1104,6 +1134,10 @@ mod tests {
     #[test]
     fn enabled_without_a_password_hash_is_refused() {
         let dir = scratch("nohash");
+        if let Err(why) = secure_test_folder(&dir) {
+            eprintln!("skipped: {why}");
+            return;
+        }
         let paths = SeatPaths::for_tests(&dir);
         let s = Setting {
             enabled: true,

@@ -50,7 +50,9 @@ fn free_port() -> u16 {
 }
 
 impl Station {
-    async fn new(tag: &str) -> Station {
+    /// The station, or `None` (the test skipped, and why said) where its seat folder
+    /// cannot be given a station folder's rules (Windows, not elevated).
+    async fn new(tag: &str) -> Option<Station> {
         let dir = std::env::temp_dir().join(format!(
             "sds-agent-seat-{tag}-{}-{}",
             std::process::id(),
@@ -60,10 +62,10 @@ impl Station {
                 .as_nanos()
         ));
         std::fs::create_dir_all(&dir).unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        if let Err(why) = seat::secure_test_folder(&dir) {
+            eprintln!("skipped: {why}");
+            let _ = std::fs::remove_dir_all(&dir);
+            return None;
         }
         let paths = SeatPaths::for_tests(&dir);
         let made = rcgen::generate_simple_self_signed(vec!["hertzforge-station".into()]).unwrap();
@@ -88,14 +90,14 @@ impl Station {
         let service = Service::with_options(o);
         let person = serve(service.clone()).await;
         agent_seat::spawn(paths.clone(), live, service.clone(), POLL);
-        Station {
+        Some(Station {
             dir,
             paths,
             station,
             password_hash: seat::hash_password("a long admin password").unwrap(),
             service,
             person,
-        }
+        })
     }
 
     /// Write the setting (and the admin password file, or none) and wait for the
@@ -184,7 +186,9 @@ async fn person_hello(addr: SocketAddr) -> Value {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_installed_client_connects_and_gets_the_same_hello_as_a_person() {
-    let st = Station::new("hello").await;
+    let Some(st) = Station::new("hello").await else {
+        return;
+    };
     let bench = identity("bench box");
     let port = free_port();
     st.set(st.on(port, &[("bench box", &bench, 1)])).await;
@@ -214,7 +218,9 @@ async fn an_installed_client_connects_and_gets_the_same_hello_as_a_person() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_certificate_not_installed_no_certificate_and_plain_websocket_are_refused() {
-    let st = Station::new("refused").await;
+    let Some(st) = Station::new("refused").await else {
+        return;
+    };
     let bench = identity("bench box");
     let stranger = identity("bench box");
     let port = free_port();
@@ -242,7 +248,9 @@ async fn a_certificate_not_installed_no_certificate_and_plain_websocket_are_refu
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn turning_the_seat_off_drops_the_connection_and_closes_the_port() {
-    let st = Station::new("disable").await;
+    let Some(st) = Station::new("disable").await else {
+        return;
+    };
     let bench = identity("bench box");
     let port = free_port();
     let on = st.on(port, &[("bench box", &bench, 1)]);
@@ -277,7 +285,9 @@ async fn turning_the_seat_off_drops_the_connection_and_closes_the_port() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn removing_a_client_drops_only_its_connection() {
-    let st = Station::new("remove").await;
+    let Some(st) = Station::new("remove").await else {
+        return;
+    };
     let a = identity("a");
     let b = identity("b");
     let port = free_port();
@@ -304,7 +314,9 @@ async fn removing_a_client_drops_only_its_connection() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn while_the_setting_is_off_the_agent_port_is_not_listening() {
-    let st = Station::new("off").await;
+    let Some(st) = Station::new("off").await else {
+        return;
+    };
     let bench = identity("bench box");
     let port = free_port();
     // No file.
@@ -342,7 +354,9 @@ async fn while_the_setting_is_off_the_agent_port_is_not_listening() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_new_listen_address_rebinds() {
-    let st = Station::new("rebind").await;
+    let Some(st) = Station::new("rebind").await else {
+        return;
+    };
     let bench = identity("bench box");
     let (p1, p2) = (free_port(), free_port());
     st.set(st.on(p1, &[("bench box", &bench, 1)])).await;
@@ -382,7 +396,9 @@ fn record_log(end: &Value) -> Vec<Value> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn every_run_log_names_the_seat_setting_at_the_start() {
-    let st = Station::new("runlog").await;
+    let Some(st) = Station::new("runlog").await else {
+        return;
+    };
     let bench = identity("bench box");
     let port = free_port();
     st.set(st.on(port, &[("bench box", &bench, 1)])).await;
@@ -428,7 +444,9 @@ async fn every_run_log_names_the_seat_setting_at_the_start() {
 /// reads it, and not in a run that has ended.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_change_during_a_run_is_in_its_log() {
-    let st = Station::new("midrun").await;
+    let Some(st) = Station::new("midrun").await else {
+        return;
+    };
     let bench = identity("bench box");
     let port = free_port();
     st.set(st.on(port, &[("bench box", &bench, 1)])).await;
@@ -493,7 +511,9 @@ async fn a_change_during_a_run_is_in_its_log() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn idle_sockets_from_one_address_cannot_hold_more_than_its_cap() {
     use tokio::io::AsyncReadExt;
-    let st = Station::new("cap").await;
+    let Some(st) = Station::new("cap").await else {
+        return;
+    };
     let bench = identity("bench box");
     let port = free_port();
     st.set(st.on(port, &[("bench box", &bench, 1)])).await;
@@ -540,7 +560,9 @@ fn the_setting_is_read_while_the_blocking_pool_is_full() {
             let _ = held.recv();
         });
         (&mut took).await.unwrap();
-        let st = Station::new("full-pool").await;
+        let Some(st) = Station::new("full-pool").await else {
+            return;
+        };
         let bench = identity("bench box");
         st.set(st.on(free_port(), &[("bench box", &bench, 1)]))
             .await;

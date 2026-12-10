@@ -54,7 +54,9 @@ fn seat_cmd(dir: &Path, args: &[&str], passwords: &[&str]) -> Out {
 
 /// A folder of the test's own: `tag` keeps two tests apart, as the clock alone may
 /// not (macOS reads it to the microsecond).
-fn scratch(tag: &str) -> PathBuf {
+/// `None` (the test skipped, and why said) where it cannot be given a station
+/// folder's rules (Windows, not elevated).
+fn scratch(tag: &str) -> Option<PathBuf> {
     let dir = std::env::temp_dir().join(format!(
         "sds-seat-cli-{tag}-{}-{}",
         std::process::id(),
@@ -64,12 +66,12 @@ fn scratch(tag: &str) -> PathBuf {
             .as_nanos()
     ));
     std::fs::create_dir_all(&dir).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    if let Err(why) = seat::secure_test_folder(&dir) {
+        eprintln!("skipped: {why}");
+        let _ = std::fs::remove_dir_all(&dir);
+        return None;
     }
-    dir
+    Some(dir)
 }
 
 fn audit_lines(paths: &SeatPaths) -> Vec<String> {
@@ -82,7 +84,9 @@ fn audit_lines(paths: &SeatPaths) -> Vec<String> {
 
 #[test]
 fn the_admin_command_changes_the_setting_only_with_the_password() {
-    let dir = scratch("password");
+    let Some(dir) = scratch("password") else {
+        return;
+    };
     let paths = SeatPaths::for_tests(&dir);
 
     let o = seat_cmd(&dir, &["status"], &[]);
@@ -261,7 +265,9 @@ fn the_admin_command_changes_the_setting_only_with_the_password() {
 #[test]
 fn the_admin_command_will_not_change_a_setting_it_would_not_honour() {
     use std::os::unix::fs::PermissionsExt;
-    let dir = scratch("honour");
+    let Some(dir) = scratch("honour") else {
+        return;
+    };
     let paths = SeatPaths::for_tests(&dir);
     let o = seat_cmd(&dir, &["set-password"], &[PASSWORD, PASSWORD]);
     assert_eq!(o.code, 0, "{}", o.stderr);
@@ -278,7 +284,9 @@ fn the_admin_command_will_not_change_a_setting_it_would_not_honour() {
 #[test]
 fn the_admin_command_writes_nothing_into_a_folder_others_can_write() {
     use std::os::unix::fs::PermissionsExt;
-    let dir = scratch("folder");
+    let Some(dir) = scratch("folder") else {
+        return;
+    };
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).unwrap();
     let paths = SeatPaths::for_tests(&dir);
     let o = seat_cmd(&dir, &["set-password"], &[PASSWORD, PASSWORD]);
@@ -292,7 +300,9 @@ fn the_admin_command_writes_nothing_into_a_folder_others_can_write() {
 /// system folder alone: a folder named in its environment is not read.
 #[test]
 fn the_built_command_reads_only_the_system_folder() {
-    let dir = scratch("binary");
+    let Some(dir) = scratch("binary") else {
+        return;
+    };
     let o = seat_cmd(&dir, &["set-password"], &[PASSWORD, PASSWORD]);
     assert_eq!(o.code, 0, "{}", o.stderr);
     let o = seat_cmd(&dir, &["enable"], &[PASSWORD]);

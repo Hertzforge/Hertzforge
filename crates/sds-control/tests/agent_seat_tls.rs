@@ -52,7 +52,9 @@ fn free_port() -> u16 {
 }
 
 impl Station {
-    async fn new(tag: &str) -> Station {
+    /// The station, or `None` (the test skipped, and why said) where its seat folder
+    /// cannot be given a station folder's rules (Windows, not elevated).
+    async fn new(tag: &str) -> Option<Station> {
         let dir = std::env::temp_dir().join(format!(
             "sds-agent-seat-tls-{tag}-{}-{}",
             std::process::id(),
@@ -62,10 +64,10 @@ impl Station {
                 .as_nanos()
         ));
         std::fs::create_dir_all(&dir).unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        if let Err(why) = seat::secure_test_folder(&dir) {
+            eprintln!("skipped: {why}");
+            let _ = std::fs::remove_dir_all(&dir);
+            return None;
         }
         let paths = SeatPaths::for_tests(&dir);
         let made = rcgen::generate_simple_self_signed(vec!["hertzforge-station".into()]).unwrap();
@@ -85,14 +87,14 @@ impl Station {
         let service = Service::with_options(o);
         let person = serve(service.clone()).await;
         agent_seat::spawn(paths.clone(), live, service.clone(), POLL);
-        Station {
+        Some(Station {
             dir,
             paths,
             fingerprint: seat::fingerprint(made.cert.der()),
             password_hash: seat::hash_password("a long admin password").unwrap(),
             service,
             person,
-        }
+        })
     }
 
     /// Write the setting and wait for the service, and its listener, to follow it.
@@ -209,7 +211,9 @@ async fn held_by(c: &mut Client, name: &str) -> Value {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_agent_over_tls_runs_an_approved_test_and_the_person_takes_the_seat_back() {
     let schema = Schema::load();
-    let st = Station::new("run").await;
+    let Some(st) = Station::new("run").await else {
+        return;
+    };
     let bench = identity(AGENT);
     let stranger = identity("not installed");
     let port = free_port();
@@ -318,7 +322,9 @@ async fn an_agent_over_tls_runs_an_approved_test_and_the_person_takes_the_seat_b
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn turning_the_seat_off_or_removing_the_client_gives_the_seat_back_to_the_person() {
     let schema = Schema::load();
-    let st = Station::new("off").await;
+    let Some(st) = Station::new("off").await else {
+        return;
+    };
     let bench = identity(AGENT);
     let other = identity("other box");
     let port = free_port();
@@ -444,7 +450,9 @@ async fn resumed_and_completed(p: &mut Client, run: &Value) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_live_run_held_when_the_setting_drops_the_agent_resumes_under_the_person() {
-    let st = Station::new("held").await;
+    let Some(st) = Station::new("held").await else {
+        return;
+    };
     let bench = identity(AGENT);
     let port = free_port();
     let mut p = Client::connect(st.person).await;
@@ -476,7 +484,9 @@ async fn a_live_run_held_when_the_setting_drops_the_agent_resumes_under_the_pers
 /// whatever the classified method. A read sent without the seat is still refused.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_gates_cheap_refusals_come_before_the_seat_folder_check() {
-    let st = Station::new("order").await;
+    let Some(st) = Station::new("order").await else {
+        return;
+    };
     let bench = identity(AGENT);
     let port = free_port();
     st.set(st.setting(true, port, &[(AGENT, &bench, 3)])).await;
@@ -512,7 +522,9 @@ async fn the_gates_cheap_refusals_come_before_the_seat_folder_check() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn removing_the_setting_file_leaves_the_session_as_before_the_seat() {
-    let st = Station::new("removed").await;
+    let Some(st) = Station::new("removed").await else {
+        return;
+    };
     let bench = identity(AGENT);
     let port = free_port();
     st.set(st.setting(true, port, &[(AGENT, &bench, 3)])).await;
