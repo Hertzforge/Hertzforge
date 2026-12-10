@@ -435,3 +435,52 @@ fn the_built_command_checks_its_arguments_and_refuses_a_change_without_root() {
         "nothing was made in the system folder"
     );
 }
+
+/// A folder already there that the service would not honour is refused before
+/// any change, as it stands: the admin command does not put its owner or list
+/// right on its own (others who could write it may have changed what is in it),
+/// so even a change that changes nothing is refused rather than "Nothing to
+/// change". A folder just made gets the rules.
+#[test]
+fn the_admin_command_refuses_a_folder_already_there_that_breaks_the_rules() {
+    let dir = std::env::temp_dir().join(format!(
+        "sds-seat-cli-loose-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    // Others may write it: on Unix mode 0777; on Windows a folder in %TEMP% is
+    // the user's own, which the rules refuse as it is.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).unwrap();
+    }
+    let paths = SeatPaths::for_tests(&dir);
+    let before = seat::check_folder(&paths);
+    assert!(before.is_err(), "the test folder breaks the rules");
+    let e = seat_admin::prepare_folder(&paths, true).expect_err("refused as it stands");
+    assert!(e.contains("not one the service would honour"), "{e}");
+    assert_eq!(seat::check_folder(&paths), before, "left as it was");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o777, "not put right silently");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // Just made: given the rules (on Windows that needs an elevated process).
+    let made = dir.with_extension("made");
+    std::fs::create_dir_all(&made).unwrap();
+    let paths = SeatPaths::for_tests(&made);
+    match seat_admin::prepare_folder(&paths, false) {
+        Ok(()) => assert_eq!(seat::check_folder(&paths), Ok(())),
+        Err(e) if cfg!(windows) => eprintln!("skipped the made folder: {e}"),
+        Err(e) => panic!("{e}"),
+    }
+    let _ = std::fs::remove_dir_all(&made);
+}

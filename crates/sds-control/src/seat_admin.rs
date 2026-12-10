@@ -433,6 +433,37 @@ fn status(paths: &SeatPaths) -> Result<String, String> {
     Ok(out.trim_end().to_owned())
 }
 
+/// The folder before a change: one just made gets the rules (mode 0755; on Windows
+/// Administrators own it and nobody else may write it, as `C:\\ProgramData` lets
+/// Users add files); one already there is checked, as it stands, and refused when
+/// the service would not honour it. It is never put right silently: a folder others
+/// could write may hold files they changed.
+pub fn prepare_folder(paths: &SeatPaths, existed: bool) -> Result<(), String> {
+    if existed {
+        return seat::check_folder(paths).map_err(|why| {
+            format!(
+                "The folder is not one the service would honour, so nothing is changed: {why}. \
+                 Fix it (owner root or Administrators, writable by nobody else), or remove it \
+                 and its files to start again."
+            )
+        });
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(paths.dir(), std::fs::Permissions::from_mode(0o755));
+    }
+    #[cfg(windows)]
+    hertzforge_capture::winsec::set(paths.dir(), crate::seat_acl::FOLDER_SDDL).map_err(|e| {
+        format!(
+            "the folder {}'s owner and access list cannot be set ({e}); run this from an \
+             administrator prompt",
+            paths.dir().display()
+        )
+    })?;
+    Ok(())
+}
+
 /// `sds-control seat ...` from `main`: print, and the exit code. It works on the
 /// system folder alone, in every build.
 pub fn main(args: &[String]) -> i32 {
@@ -484,26 +515,12 @@ pub fn main(args: &[String]) -> i32 {
             return 1;
         }
     }
-    #[cfg(unix)]
-    if !existed && paths.dir().exists() {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(paths.dir(), std::fs::Permissions::from_mode(0o755));
-    }
-    // On Windows the folder gets its own owner and list, every time: Administrators
-    // own it, nobody else may write it (`C:\ProgramData` lets Users add files).
-    #[cfg(windows)]
     if args.first().map(String::as_str) != Some("status") {
-        if let Err(e) = hertzforge_capture::winsec::set(paths.dir(), crate::seat_acl::FOLDER_SDDL) {
-            eprintln!(
-                "sds-control seat: the folder {}'s owner and access list cannot be set ({e}); \
-                 run this from an administrator prompt",
-                paths.dir().display()
-            );
+        if let Err(e) = prepare_folder(&paths, existed) {
+            eprintln!("sds-control seat: {e}");
             return 1;
         }
     }
-    #[cfg(not(unix))]
-    let _ = existed;
     match run(&paths, args, &mut Terminal) {
         Ok(words) => {
             println!("{words}");

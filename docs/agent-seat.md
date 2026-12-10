@@ -37,9 +37,11 @@ On Windows the folder and `seat.json` must be owned by Administrators or SYSTEM,
 their access lists may let anyone else (Users, Authenticated Users, Everyone, INTERACTIVE or any
 single account) write, append, delete, or change the list or the owner; an access list that
 cannot be read, or that has an entry of a kind the service does not read, is refused too.
-`sds-control seat` gives the folder that owner and list each time it changes anything:
-Administrators and SYSTEM in full, Users to read, nothing inherited from `C:\ProgramData` (which
-lets Users add files to its folders). `seat_admin_password` has a list of its own, Administrators
+`sds-control seat` gives the folder that owner and list when it makes it: Administrators and
+SYSTEM in full, Users to read, nothing inherited from `C:\ProgramData` (which lets Users add files
+to its folders). A folder already there that breaks the rule is refused before anything is asked
+or changed, and never put right on its own: fix its list, or remove the folder and its files and
+start again. `seat_admin_password` has a list of its own, Administrators
 and SYSTEM alone: owned by one of them, and no entry may let anyone else read it either.
 `sds-control seat` checks that list before every change and refuses to change anything while it
 is wrong or cannot be read. The service checks it too when it can read it; when that very list
