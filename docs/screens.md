@@ -25,6 +25,8 @@ with Screens(width=1440, height=900, scale=2, theme='light') as screens:
   It then runs the operation, unless `run=False`.
 - `click` and `type` reach any other control by its `data-testid`. One use is to turn a view from 3D
   to 2D.
+- `box` gives where a control is in the picture, and `testids` lists the controls on the page, for
+  a script that draws its own markers or crops.
 - `shot` writes the window to a PNG. Each control named in `marks` gets an orange outline inside its
   edge, the way a guide marks what to click, and the outline is drawn for that picture only. With
   `element`, only that element is pictured.

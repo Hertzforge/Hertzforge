@@ -257,6 +257,24 @@ class Screens:
         """A pause, for a view that animates into place."""
         time.sleep(max(0.0, float(seconds)))
 
+    def box(self, testid: str) -> tuple[float, float, float, float]:
+        """Where the control `testid` is in a picture `shot` takes: (left, top, right, bottom) in
+        the picture's own pixels, the window's CSS pixels times `scale`, for a script that draws
+        its own markers or crops a picture to part of the window."""
+        self._present(testid)
+        x, y, w, h = self._js(
+            f'(() => {{ const r = document.querySelector({json.dumps(_testid(testid))})'
+            '.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; })()')
+        s = self.scale
+        return (x * s, y * s, (x + w) * s, (y + h) * s)
+
+    def testids(self, prefix: str = '') -> list[str]:
+        """The `data-testid`s on the page now that start with `prefix`, in page order: what a
+        script can click, mark or box at this step."""
+        return list(self._js(
+            f'[...document.querySelectorAll("[data-testid]")].map((e) => e.dataset.testid)'
+            f'.filter((t) => t.startsWith({json.dumps(prefix)}))'))
+
     def shot(self, path: str | os.PathLike[str], *, marks: Iterable[str] = (),
              element: str | None = None) -> Path:
         """The window pictured to the PNG at `path`, with an outline round each control in

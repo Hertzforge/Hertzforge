@@ -99,12 +99,16 @@ def test_a_reading_is_pictured_in_the_window_with_its_control_marked(tmp_path):
         marked = screens.shot(tmp_path / 'marked.png', marks=['action-project.time_statistics'])
         # the mark is drawn only for its picture
         unmarked = screens.shot(tmp_path / 'unmarked.png')
+        left, top, right, bottom = screens.box('object-History')
+        assert 'object-History' in screens.testids('object-')
         screens.action('project.time_statistics')
         reading = screens.shot(tmp_path / 'reading.png')
     assert _png_size(plain) == _png_size(reading) == (1024, 700)
     assert marked.read_bytes() != plain.read_bytes()
     assert unmarked.read_bytes() == plain.read_bytes()
     assert reading.stat().st_size > 20_000
+    # the tree row sits at the window's left, inside it
+    assert 0 <= left < right < 1024 / 2 and 0 < top < bottom < 700
 
 
 @pytest.mark.slow
