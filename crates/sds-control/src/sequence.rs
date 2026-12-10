@@ -254,6 +254,13 @@ pub trait InstrumentProvider: Send + Sync {
         let _ = (instrument, condition);
         Ok(())
     }
+    /// Whether `command` with `args` is one the instrument `instrument` takes,
+    /// checked when the sequence is validated: `Err` with why not. A provider that
+    /// cannot tell before it is asked accepts every action.
+    fn check_action(&self, instrument: &str, command: &str, args: &Value) -> Result<(), String> {
+        let _ = (instrument, command, args);
+        Ok(())
+    }
 }
 
 /// The providers a service has (none by default).
@@ -688,12 +695,31 @@ pub fn provider_problems(seq: &Sequence, providers: &Providers) -> Vec<Problem> 
             )),
             Some(_) => {}
         };
-    let hook_needs = |h: &Hook| match &h.act {
-        HookDo::Action { instrument, .. } => Some(instrument.clone()),
-        HookDo::Note(_) => None,
+    let action =
+        |step: Option<usize>, n: &str, command: &str, args: &Value, out: &mut Vec<Problem>| {
+            instrument(step, n, out);
+            if let Some(p) = providers.instruments.as_ref().filter(|p| p.knows(n)) {
+                if let Err(why) = p.check_action(n, command, args) {
+                    out.push(Problem::at(
+                        step,
+                        "bad_action",
+                        format!("The action \"{command}\" on \"{n}\" cannot be sent: {why}"),
+                    ));
+                }
+            }
+        };
+    let hook_action = |step: Option<usize>, h: &Hook, out: &mut Vec<Problem>| {
+        if let HookDo::Action {
+            instrument: n,
+            command,
+            args,
+        } = &h.act
+        {
+            action(step, n, command, args, out);
+        }
     };
-    for name in seq.hooks.iter().filter_map(hook_needs) {
-        instrument(None, &name, &mut out);
+    for h in &seq.hooks {
+        hook_action(None, h, &mut out);
     }
     for (i, s) in seq.steps.iter().enumerate() {
         let at = Some(i);
@@ -730,10 +756,14 @@ pub fn provider_problems(seq: &Sequence, providers: &Providers) -> Vec<Problem> 
                     }
                 }
             }
-            Step::Action { instrument: n, .. } => instrument(at, n, &mut out),
+            Step::Action {
+                instrument: n,
+                command,
+                args,
+            } => action(at, n, command, args, &mut out),
             Step::Run { hooks, .. } => {
-                for name in hooks.iter().filter_map(hook_needs) {
-                    instrument(at, &name, &mut out);
+                for h in hooks {
+                    hook_action(at, h, &mut out);
                 }
             }
             Step::Person { .. } => {}

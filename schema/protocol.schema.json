@@ -1923,7 +1923,7 @@
         "seq": {"type": ["integer", "null"], "minimum": 0}
       }
     },
-    "instrumentName": {"type": "string", "minLength": 1, "maxLength": 64, "description": "An instrument's name on the station: letters, digits, _ and -; it names its stream file in a run folder (instruments/<name>.jsonl)."},
+    "instrumentName": {"type": "string", "minLength": 1, "maxLength": 64, "description": "An instrument's name on the station: letters, digits, _ and -; it names its stream file in a run folder (instruments/<name>.jsonl), so no two differ only by case and none is a name Windows reserves (CON, PRN, AUX, NUL, COM0-9, LPT0-9)."},
     "instrumentLimit": {
       "type": "object", "required": ["reading"], "additionalProperties": false,
       "description": "A reading beyond a bound asks for the service's safe stop of every live run: above or below, one of them.",
@@ -1958,6 +1958,7 @@
             "timeout_s": {"type": "number", "exclusiveMinimum": 0},
             "limits": {"type": "array", "items": {"$ref": "#/$defs/instrumentLimit"}},
             "on_fault": {"enum": ["stop", "warn"], "description": "When a limit cannot be read: stop a live run (the default) or only warn."},
+            "bounds": {"$ref": "#/$defs/instrumentBounds"},
             "start_c": {"type": "number"}, "setpoint_c": {"type": "number"},
             "tau_s": {"type": "number", "exclusiveMinimum": 0},
             "speed": {"type": "number", "exclusiveMinimum": 0, "description": "Simulated seconds per wall second."}
@@ -1971,6 +1972,7 @@
             "timeout_s": {"type": "number", "exclusiveMinimum": 0},
             "limits": {"type": "array", "items": {"$ref": "#/$defs/instrumentLimit"}},
             "on_fault": {"enum": ["stop", "warn"], "description": "When a limit cannot be read: stop a live run (the default) or only warn."},
+            "bounds": {"$ref": "#/$defs/instrumentBounds"},
             "transport": {
               "oneOf": [
                 {"type": "object", "required": ["tcp"], "additionalProperties": false,
@@ -2014,10 +2016,22 @@
             "timeout_s": {"type": "number", "exclusiveMinimum": 0},
             "limits": {"type": "array", "items": {"$ref": "#/$defs/instrumentLimit"}},
             "on_fault": {"enum": ["stop", "warn"], "description": "When a limit cannot be read: stop a live run (the default) or only warn."},
+            "bounds": {"$ref": "#/$defs/instrumentBounds"},
             "resource": {"type": "string", "minLength": 1}
           }
         }
       ]
+    },
+    "instrumentBounds": {
+      "type": "object",
+      "description": "The station's bounds on a command's number arguments, by command then argument: a value outside them is refused (bad_command), from instrument.action or a sequence.",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "object", "additionalProperties": false, "minProperties": 1,
+          "properties": {"min": {"type": "number"}, "max": {"type": "number"}}
+        }
+      }
     },
     "instrumentLatest": {
       "type": "object", "required": ["at_unix", "age_s", "readings", "fault"], "additionalProperties": false,
@@ -2046,10 +2060,15 @@
               "commands": {
                 "type": "array",
                 "items": {
-                  "type": "object", "required": ["name", "args"], "additionalProperties": false,
+                  "type": "object", "required": ["name", "args", "bounds"], "additionalProperties": false,
                   "properties": {
                     "name": {"type": "string", "minLength": 1},
-                    "args": {"type": "object", "additionalProperties": {"enum": ["number", "integer", "boolean", "string"]}}
+                    "args": {"type": "object", "additionalProperties": {"enum": ["number", "integer", "boolean", "string"]}},
+                    "bounds": {
+                      "type": "object", "description": "The station's bounds on a number argument; null where it sets none.",
+                      "additionalProperties": {"type": "object", "required": ["min", "max"], "additionalProperties": false,
+                                               "properties": {"min": {"type": ["number", "null"]}, "max": {"type": ["number", "null"]}}}
+                    }
                   }
                 }
               },
@@ -2233,7 +2252,7 @@
                             "unknown_module", "no_setup", "setup_file_unreadable", "bad_hook",
                             "after_end_of_setup", "no_run_step", "no_confirm_provider",
                             "unknown_confirmation", "no_instrument_provider", "unknown_instrument",
-                            "bad_condition"]},
+                            "bad_condition", "bad_action"]},
         "message": {"type": "string", "minLength": 1}
       }
     },

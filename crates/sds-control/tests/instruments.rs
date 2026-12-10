@@ -65,6 +65,7 @@ async fn service(instruments: Value) -> (Arc<Service>, SocketAddr, SocketAddr) {
     let n = svc.start_instruments().unwrap();
     assert!(n >= 1, "{n}");
     let people = serve(svc.clone()).await;
+    sampled(people).await;
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let agents = listener.local_addr().unwrap();
     tokio::spawn(server::serve_as_agent(
@@ -73,6 +74,53 @@ async fn service(instruments: Value) -> (Arc<Service>, SocketAddr, SocketAddr) {
         AgentClient::for_tests(AGENT, Level::Run),
     ));
     (svc, people, agents)
+}
+
+/// Wait until every listed instrument has given a sample: no run is armed before
+/// a limited one has (`instrument_limits_not_live`).
+async fn sampled(people: SocketAddr) {
+    let mut c = Client::connect(people).await;
+    let until = Instant::now() + LONG;
+    loop {
+        let l = c.ok("instrument.list", json!({})).await;
+        if l["instruments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|i| !i["latest"].is_null())
+        {
+            return;
+        }
+        assert!(Instant::now() < until, "never sampled: {l}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// Configure a long manual Random run on the simulator; `random.start` then starts it.
+async fn random_configured(p: &mut Client) {
+    let long = sim_config(
+        "manual",
+        json!([{"db": -6, "dwell_s": 1}, {"db": 0}]),
+        600.0,
+    );
+    p.ok("random.configure", json!({ "config": long })).await;
+}
+
+/// Ask `random.start` until it is no longer refused for an instrument, then stop
+/// the run it started.
+async fn starts_again(p: &mut Client) {
+    let until = Instant::now() + LONG;
+    loop {
+        let r = p.call("random.start", json!({})).await;
+        if r.get("error").is_none() {
+            break;
+        }
+        let reason = r["error"]["reason"].as_str().unwrap_or("").to_owned();
+        assert!(reason.starts_with("instrument_limit"), "{r}");
+        assert!(Instant::now() < until, "never allowed again: {r}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    p.ok("random.stop", json!({})).await;
 }
 
 fn short(full_level_s: f64) -> Value {
@@ -266,12 +314,7 @@ async fn a_stalled_chamber_times_the_wait_for_out() {
 /// Start a long manual Random run on the simulator and wait until it is `running`
 /// in one of `phases`, which it returns; the events seen so far are cleared.
 async fn random_in(p: &mut Client, phases: &[&str]) -> String {
-    let long = sim_config(
-        "manual",
-        json!([{"db": -6, "dwell_s": 1}, {"db": 0}]),
-        600.0,
-    );
-    p.ok("random.configure", json!({ "config": long })).await;
+    random_configured(p).await;
     p.ok("random.start", json!({})).await;
     let phases: Vec<String> = phases.iter().map(|s| s.to_string()).collect();
     let i = p
@@ -427,7 +470,7 @@ async fn a_limit_that_cannot_be_read_stops_the_run() {
         trip["unreadable"]
             .as_str()
             .unwrap_or("")
-            .contains("in a row failed"),
+            .contains("of the last 5 samples failed"),
         "{trip}"
     );
     let (end, _) = random_end(&mut p, &phase).await;
@@ -562,11 +605,12 @@ async fn an_agent_below_run_level_is_refused_an_action() {
 }
 
 /// An instrument whose driver this build does not have (VISA) is left out and
-/// listed with why; a list that cannot be used is not used at all, and says why.
+/// listed with why; without limits it does not hold runs, with limits it does,
+/// by name. A list that cannot be used is not used at all, says why, and arms no run.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn visa_is_left_out_and_a_bad_list_is_not_used() {
+async fn a_limit_that_is_not_live_or_a_bad_list_refuses_arming() {
     let visa = json!({"name": "gpib_dmm", "driver": "visa", "resource": "GPIB0::5::INSTR"});
-    let (_svc, people, _) = service(json!([chamber(json!({})), visa])).await;
+    let (_svc, people, _) = service(json!([chamber(json!({})), visa.clone()])).await;
     let mut p = Client::connect(people).await;
     let listed = p.ok("instrument.list", json!({})).await;
     assert_eq!(
@@ -582,6 +626,28 @@ async fn visa_is_left_out_and_a_bad_list_is_not_used() {
             .contains("not available"),
         "{listed}"
     );
+    claimed(&mut p).await;
+    random_configured(&mut p).await;
+    p.ok("random.start", json!({})).await;
+    p.ok("random.stop", json!({})).await;
+
+    // The same instrument with a limit: its limit is not live, so no run is armed.
+    let mut limited = visa;
+    limited["limits"] = json!([{"reading": "volts", "above": 5}]);
+    let (_svc, people, _) = service(json!([chamber(json!({})), limited])).await;
+    let mut p = Client::connect(people).await;
+    claimed(&mut p).await;
+    random_configured(&mut p).await;
+    for method in ["random.start", "random.arm"] {
+        let e = p.refused(method, json!({})).await;
+        assert_eq!(e["reason"], "instrument_limits_not_live", "{method}: {e}");
+        assert!(
+            e["message"].as_str().unwrap_or("").contains("gpib_dmm"),
+            "{e}"
+        );
+    }
+    let st = p.ok("random.state", json!({})).await;
+    assert_ne!(st["state"], "running", "{st}");
 
     let opts = options(
         no_driver(),
@@ -609,6 +675,203 @@ async fn visa_is_left_out_and_a_bad_list_is_not_used() {
     );
     let v = q.ok("sequence.validate", json!({ "sequence": seq })).await;
     assert_eq!(v["valid"], false, "{v}");
+    // And no run is armed: whatever limits the list declares cannot be known.
+    claimed(&mut q).await;
+    random_configured(&mut q).await;
+    let e = q.refused("random.start", json!({})).await;
+    assert_eq!(e["reason"], "instrument_limits_not_live", "{e}");
+    assert!(
+        e["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("instrument list"),
+        "{e}"
+    );
+}
+
+/// A chamber already over its limit before a run: no run is armed or started,
+/// by name, until it is back inside.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn no_run_starts_while_the_chamber_is_over_its_limit() {
+    let limited = chamber(json!({"tau_s": 0.05, "period_s": 0.05,
+                                 "limits": [{"reading": "temperature_c", "above": 30}]}));
+    let (_svc, people, _) = service(json!([limited])).await;
+    let mut p = Client::connect(people).await;
+    claimed(&mut p).await;
+    random_configured(&mut p).await;
+    p.ok(
+        "instrument.action",
+        json!({"instrument": "chamber", "command": "set_temperature", "args": {"c": 40}}),
+    )
+    .await;
+    let i = p
+        .wait_for("the limit", LONG, |e| e.topic() == "instrument.limit")
+        .await;
+    assert_eq!(p.events[i].data()["stopping"], false, "nothing was live");
+    // Well after the edge, the trip still stands.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    for method in ["random.start", "random.arm"] {
+        let e = p.refused(method, json!({})).await;
+        assert_eq!(e["reason"], "instrument_limit", "{method}: {e}");
+        assert!(
+            e["message"].as_str().unwrap_or("").contains("chamber"),
+            "{e}"
+        );
+        assert_eq!(e["detail"]["limits"][0]["instrument"], "chamber", "{e}");
+    }
+    let st = p.ok("random.state", json!({})).await;
+    assert_ne!(st["state"], "running", "{st}");
+    p.ok(
+        "instrument.action",
+        json!({"instrument": "chamber", "command": "set_temperature", "args": {"c": 20}}),
+    )
+    .await;
+    starts_again(&mut p).await;
+}
+
+/// A chamber that cannot be read before a run: no run is armed or started, by
+/// name, until it is read again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn no_run_starts_while_the_chamber_cannot_be_read() {
+    let limited = chamber(json!({"period_s": 0.05,
+                                 "limits": [{"reading": "temperature_c", "above": 30}]}));
+    let (_svc, people, _) = service(json!([limited])).await;
+    let mut p = Client::connect(people).await;
+    claimed(&mut p).await;
+    random_configured(&mut p).await;
+    p.ok(
+        "instrument.action",
+        json!({"instrument": "chamber", "command": "fail"}),
+    )
+    .await;
+    p.wait_for("the limit", LONG, |e| e.topic() == "instrument.limit")
+        .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let e = p.refused("random.start", json!({})).await;
+    assert_eq!(e["reason"], "instrument_limit", "{e}");
+    assert!(
+        e["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("cannot be read"),
+        "{e}"
+    );
+    assert!(e["detail"]["limits"][0]["unreadable"].is_string(), "{e}");
+    p.ok(
+        "instrument.action",
+        json!({"instrument": "chamber", "command": "recover"}),
+    )
+    .await;
+    starts_again(&mut p).await;
+}
+
+/// A trip that stands stops a run that becomes live after its edge: with the arm
+/// gate set aside, a run started over the limit is stopped by the service's limit.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_standing_trip_stops_a_run_that_becomes_live() {
+    let limited = chamber(json!({"tau_s": 0.05, "period_s": 0.05,
+                                 "limits": [{"reading": "temperature_c", "above": 30}]}));
+    let (svc, people, _) = service(json!([limited])).await;
+    let mut p = Client::connect(people).await;
+    claimed(&mut p).await;
+    random_configured(&mut p).await;
+    p.ok(
+        "instrument.action",
+        json!({"instrument": "chamber", "command": "set_temperature", "args": {"c": 40}}),
+    )
+    .await;
+    p.wait_for("the limit", LONG, |e| e.topic() == "instrument.limit")
+        .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    svc.set_instrument_gate_for_tests(false);
+    p.events.clear();
+    p.ok("random.start", json!({})).await;
+    let i = p
+        .wait_for("the standing limit", LONG, |e| {
+            e.topic() == "instrument.limit" && e.data()["stopping"] == true
+        })
+        .await;
+    assert!(p.events[i].data()["value"].as_f64().unwrap() > 30.0);
+    let (end, _) = random_end(&mut p, "").await;
+    assert_eq!(end["outcome"], "safe_stop", "{end}");
+    let folder = last_folder(&mut p).await;
+    limit_stop_logged(&folder);
+}
+
+/// The station's bounds on a command's argument: listed, refused outside over the
+/// wire, and an action step or hook the instrument would refuse is refused when the
+/// sequence is validated, by name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn bounds_and_bad_actions_are_refused_by_name() {
+    let bounded = chamber(json!({"bounds": {"set_temperature": {"c": {"min": -40, "max": 70}}}}));
+    let (_svc, people, _) = service(json!([bounded])).await;
+    let mut p = Client::connect(people).await;
+    claimed(&mut p).await;
+    let listed = p.ok("instrument.list", json!({})).await;
+    let cmd = listed["instruments"][0]["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "set_temperature")
+        .unwrap()
+        .clone();
+    assert_eq!(
+        cmd["bounds"]["c"],
+        json!({"min": -40.0, "max": 70.0}),
+        "{cmd}"
+    );
+    let e = p
+        .refused(
+            "instrument.action",
+            json!({"instrument": "chamber", "command": "set_temperature", "args": {"c": 150}}),
+        )
+        .await;
+    assert_eq!(e["reason"], "bad_command", "{e}");
+    let st = p
+        .ok("instrument.read", json!({"instrument": "chamber"}))
+        .await;
+    assert_eq!(st["readings"]["setpoint_c"], 20.0, "nothing was sent: {st}");
+    p.ok(
+        "instrument.action",
+        json!({"instrument": "chamber", "command": "set_temperature", "args": {"c": 70}}),
+    )
+    .await;
+
+    let run = json!({"step": "run", "module": "random", "setup": short(1.0)});
+    let good = sequence("good", json!([set(25.0), run.clone()]));
+    let v = p.ok("sequence.validate", json!({ "sequence": good })).await;
+    assert_eq!(v["valid"], true, "{v}");
+    let action = |command: &str, args: Value| json!({"step": "action", "instrument": "chamber", "command": command, "args": args});
+    for (bad, why) in [
+        (action("set_temperature", json!({"c": 150})), "70"),
+        (
+            action("set_temperature", json!({"c": "hot"})),
+            "set_temperature",
+        ),
+        (action("set_temperature", json!({})), "set_temperature"),
+        (action("explode", json!({})), "explode"),
+    ] {
+        let seq = sequence("bad", json!([bad, run.clone()]));
+        let v = p.ok("sequence.validate", json!({ "sequence": seq })).await;
+        assert_eq!(v["valid"], false, "{v}");
+        let pr = &v["problems"][0];
+        assert_eq!(pr["reason"], "bad_action", "{v}");
+        assert_eq!(pr["step"], 0, "{v}");
+        assert!(pr["message"].as_str().unwrap().contains(why), "{why}: {v}");
+    }
+    let hook = json!({"at": "run_end", "do": {"instrument": "chamber",
+                      "command": "set_temperature", "args": {"c": -60}}});
+    let mut hooked = run.clone();
+    hooked["hooks"] = json!([hook.clone()]);
+    let seq = sequence("bad hook", json!([hooked]));
+    let v = p.ok("sequence.validate", json!({ "sequence": seq })).await;
+    assert_eq!(v["problems"][0]["reason"], "bad_action", "{v}");
+    assert_eq!(v["problems"][0]["step"], 0, "{v}");
+    let mut seq = sequence("bad series hook", json!([run]));
+    seq["hooks"] = json!([{"at": "series_start", "do": hook["do"].clone()}]);
+    let v = p.ok("sequence.validate", json!({ "sequence": seq })).await;
+    assert_eq!(v["problems"][0]["reason"], "bad_action", "{v}");
+    assert!(v["problems"][0]["step"].is_null(), "{v}");
 }
 
 /// A wait_for is checked whole when the sequence is validated: its condition's
