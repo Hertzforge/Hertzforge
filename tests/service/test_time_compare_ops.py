@@ -57,9 +57,10 @@ def test_the_preview_scores_every_station_draws_the_first_and_adds_nothing(proje
     assert [view['view'] for view in views] == ['spectrum', 'waterfall', 'table', 'reading']
     plot, _stage, table, reading = views
     assert [s['name'] for s in plot['series']] == ['101X+ Test', '101X+ Model']
-    # the test's trace and the model's in two solid colors far apart on viridis, both listed
-    assert [(s.get('color'), s.get('follows')) for s in plot['series']] == [('#2a788e', None),
-                                                                             ('#7ad151', None)]
+    # the model's trace follows the test's, and nothing else: the shell draws a plot of two
+    # lines alone in the comparison pair of colors (roles.ts, PAIR_COLORS)
+    assert [(s.get('color'), s.get('follows')) for s in plot['series']] == [(None, None),
+                                                                             (None, 0)]
     assert 'dashed' not in plot['title']
     assert plot['title'].startswith('101X+: TRAC 1.000, sTRAC -0.500')
     assert plot['y']['unit'] == 'm/s²'

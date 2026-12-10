@@ -1091,7 +1091,7 @@ together, those rows move to the first column. A row that acts on one part (Edit
 with several picked. A shape's Add on the Solids row has `"instant": true`: the shell runs it at once
 with its defaults and picks the new solid. New Geometry on the project row is instant too: it adds a
 geometry named Geometry (then Geometry (2) and on) in the display system's length unit, unless its
-`unit` names another, and the shell picks it; so is New Channel Table, named Channel Table. A row with `picks`, records by object, runs nothing: the shell picks those records in the tree and shows the selection. Drive Points on an FRF or a density has it, the records measured at their own reference among those picked (every record when the object is picked whole), and is not ready, with its reason, when there are none. One solid picked offers its shape's Add as `Edit`, with
+`unit` names another, and the shell picks it; so is New Channel Table, named Channel Table. A row with `picks`, records by object, runs nothing: the shell picks those records in the tree and shows the selection. Drive Points on an FRF or a density has it, the records measured at their own reference among those picked (every record when the object is picked whole), and is not ready, with its reason, when there are none. Reciprocal Pairs on an FRF has `picks` too, the records measured both ways round (H_jk and H_kj) among those picked, and also `shows`: the shell picks them and goes on to draw its reading of them, each reverse following its first record. One solid picked offers its shape's Add as `Edit`, with
 `"live": true` and `fill` holding the solid's own values (lengths in the display units) and its id in
 `solid`; run with `solid` set, an Add changes that solid instead of adding one, only what differs from
 it, and a live form is run each time a changed field is left, with no Apply button. Averaging's row is live too: each change to its form is stored on the time history as it is made. So is Truncation's, whose operation also `commits`: a changed field left, or its span let go on the plot, stores the span (run with `keep` false), and its form keeps an Apply button, which runs it with `keep` true and adds the truncated history. A row with `"opens": true` is opened by the shell as soon as its object is picked alone, with no click, so its settings sit beside the views the selection draws (a time comparison's Scores); closed with Back, it stays closed until another selection is picked. A live row with `"shows": true` is a reading that changes nothing (Wavelet): the shell runs it as its form opens, again each time a changed field is left, and again when a change of picks fills it differently. Edit Solid stays for
@@ -1791,6 +1791,92 @@ for it. After three heartbeats with nothing inbound, the connection is treated a
 `{"role","controller","orphan_s"}`. `role` is the receiving connection's own (`controller` or
 `observer`), so each connection learns from the event whether it holds control; every connection
 receives its own copy.
+
+### Agent Seat
+
+A connection is a person's or an agent client's. Which one comes from where the connection
+arrived, never from anything the client sends: an agent client reaches the station only through
+the station's agent listener, as a client the station's administrator installed. Every other
+connection is a person's, and nothing in this section changes what a person's connection may do.
+
+**Levels.** An agent client holds the seat only when a person hands it off, at a level:
+
+| Level | Name | An agent holding the seat may also |
+|---|---|---|
+| 0 | `observe` | read state, events and run records (as any observer), and stop or abort |
+| 1 | `plan` | run the checks that change nothing: a `dry_run` configure or table edit, previews, the reference and profile checks, `laws.check` |
+| 2 | `prepare` | configure, set the channel table, save and load sets, import a TWR or MIMO TWR reference (it writes the reference store), reset and clear |
+| 3 | `run` | arm, start, proceed, change the level or mode, and the other verbs that drive |
+
+The service classes every method it serves this way (read, plan, prepare, run, stop, seat,
+person-only), and refuses an agent client any method outside that table. Each level includes
+those below it. An agent that does not hold the seat may only read. An agent holding the seat may
+always stop or abort, at any level. The level an agent holds is at most the site's ceiling, set by
+the station's administrator, and the client's own.
+
+**Refused at every level**, with the reason named:
+
+| Reason | What |
+|---|---|
+| `protected_setting` | A configure, setup or table edit that changes an abort limit, a drive ceiling, clipping, or a protection that stops a run (divergence aborts, law budgets and misses, drive-change caps, monitors, the review holds) from what was last configured, or from the defaults when nothing was. In the channel table: a row's `enabled`, `interface`, `units`, `sensitivity_mv_per_eu`, `range_max`, `polarity`, `role`, `control_group`, `abort` or `physical`, and adding or removing a row; a row's description and analysis columns are not protected. `detail.fields` names each changed member by its path (`channels[0].role`, `channels[2]` for a whole row). |
+| `person_only` | An override or exclusion at a review hold (`mimo_random.override`, `mimo_random.exclude`, `mimo_mixed.override`), answering a MIMO TWR hold, applying a restored table, importing a law (`laws.import`, and `laws.check` with a `path`, which imports the file first, in every module's form), selecting the station (moving between the simulator and hardware), and the seat verbs below. |
+| `path_outside_data_root` | Naming a file or folder, to read or to write, anywhere but inside the service's data or records folder: every `path`, `folder` and `pair_path` member at any depth of an agent's params (imports, loads, saves, laws, references, tables, identification sets, a recording to play back, a setup's file reference). The path must be absolute, without `..`, and resolve inside the folder once its symlinks are followed. A person's calls are not checked. `detail.param` names the member. |
+| `hold_change` | Going on at a hold with changed terms: `mimo_shock.proceed` or `mimo_sine.proceed` with an `acknowledge`, `mimo_random.iterate_prediction` with a `law`. |
+| `amplifier_before_gate_2` | Switching amplifier power before a person has cleared the station's "Setup is ready" gate. No method switches amplifier power yet; the class is kept for one. |
+| `agent_cannot_claim` | `session.claim` by an agent client, other than resuming its own seat with its lease. |
+| `unclassified` | A method the service's table does not class. |
+
+Below its level an agent is refused `level_too_low` (`detail.needs` is the level the method
+needs); without the seat, `not_controller`.
+
+**Hand-off and take-back.**
+
+| Method | Params | Result |
+|---|---|---|
+| `seat.hand_off` | `{"to","level","scope","stop_on"}` (`stop_on` optional) | the sender's `session.state` |
+| `seat.take_back` | `{"name"}` (optional) | as `session.claim` |
+
+`seat.hand_off` is sent by the person holding the seat. `to` names a connected agent client;
+`level` is 0 to 3 and at most both ceilings (refused `above_site_ceiling`,
+`above_client_ceiling`; `agent_not_connected` when no such client is connected). `scope` is `run`
+(until the live run, or the next one the agent starts, ends; the seat then returns to the person
+who handed it off, and that run's log says so), `series` (until taken back, for now), or `until_taken_back`. `stop_on` lists `warning` (any
+warning in what the agent's configure, setup, arm or start returned, and, when the agent sends a
+run-class method, any warning in the module's pre-run checks as they stand: the last setup's
+answer, whoever sent it, and the state's feasibility verdict and checks) and `hold` (the run at a
+review hold, checked when the agent sends a run-class method as well as on the service's clock).
+When one is met the agent's run-class methods are refused `stop_condition`, a
+`seat.attention` event goes to every connection, and the run stays as it is.
+
+`seat.take_back` works from any person's connection while an agent client holds the seat, present
+or absent, and needs nothing from the agent; a live run goes on under the person. A person's
+`session.claim` while an agent holds the seat is a take-back, so taking control takes the seat
+back. The person who handed the seat off gets their own lease back. The agent learns its lease
+from `session.claim` while it holds the seat, and resumes with it after a drop as a person does.
+If it does not come back in `timeout_s`, the seat returns to the person who handed it off when
+that person is still connected; otherwise the run is stopped as when nobody holds control.
+`session.release` by the agent, or its clean close, returns the seat the same way.
+
+**While an agent holds the seat**, `session.state` and `session.changed` carry, beside their
+usual members: `holder_kind` (`"agent"`), `level`, `handed_level`, `scope`, `handed_by` (the
+person's name), `stop_on` and `suspended` (null, or the stop condition met). `level` is the level
+the agent's calls are held to now: the level handed off (`handed_level`), at most the site's and
+the client's ceilings, which may have been lowered since the hand-off. While a person holds the seat, or
+nobody does, those members are absent and the messages are as above. A run log names an agent
+client by its name and `(agent)`, "Bench agent (agent)".
+
+**Events.**
+
+- `seat.refused` (text, to every connection): `{"method","reason","message","by","detail"}` for
+  each refusal of an agent client's command; with a run live, the run's log has a `note` saying
+  the same.
+- `seat.attention` (text, to every connection): `{"condition","holder","handed_by","detail"}`
+  when a stop condition is met.
+
+Hand-offs, take-backs and an agent's release of the seat are written to a live run's log as notes
+naming who acted. MIMO Random's run log is the controller's own and has no way in for a note from
+the service, so a MIMO Random run has no such entries; the events go out all the same. Adding one
+is a change to the MIMO controller's log, filed as a follow-up.
 
 ### Stations
 

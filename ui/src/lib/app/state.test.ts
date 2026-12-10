@@ -1777,6 +1777,37 @@ describe('an act that only picks', () => {
 		expect(runs).toEqual([]);
 		expect(a.op).toBeNull();
 	});
+
+	it('that also shows a reading of them picks them and draws it at once', async () => {
+		const { app, a, runs } = make();
+		const pairs = {
+			id: 'project.reciprocal_pairs',
+			title: 'Reciprocal Pairs',
+			workspace: 'modal',
+			modules: ['modal'],
+			outputs: ['spectrum'],
+			params: [
+				{ name: 'frf', label: 'FRF', type: 'enum', options_from: 'objects:frf' },
+				{ name: 'component', label: 'Component', type: 'enum', default: 'magnitude', options: [{ value: 'magnitude', label: 'Magnitude' }] },
+				{ name: 'records', label: 'Records', type: 'string', default: '' }
+			]
+		} as unknown as OperationDescriptor;
+		app.catalog = { operations: [addBlock, editSolid, pairs] } as never;
+		app.project.summary = { ...summary, objects: [...summary.objects, { name: 'F', kind: 'frf', records: 6, groups: [], verbs: [] }] } as unknown as ProjectSummary;
+		app.project.clickObject('F', ['G', 'H', 'F']);
+		// a reading changes nothing in the project, so its answer carries views alone
+		const request = (app.analysis as unknown as { request: (method: string, params: Sent) => Promise<unknown> }).request;
+		(app.analysis as unknown as { request: unknown }).request = vi.fn(async (method: string, params: Sent) => {
+			const answer = (await request(method, params)) as { project?: unknown };
+			if (method === 'op.run') delete answer.project;
+			return answer;
+		});
+		const reciprocal = { id: pairs.id, verb: 'Reciprocal Pairs', kind: 'run', ready: true, live: true, shows: true, fill: { frf: 'F', records: '' }, picks: { F: [1, 4] } } as unknown as ActionRow;
+		await a.perform(reciprocal, column);
+		expect(app.project.selection.records).toEqual({ F: [1, 4] });
+		expect(runs.map((sent) => sent.op)).toEqual([pairs.id]);
+		expect(said(a)).toBe('REAL');
+	});
 });
 
 describe('the report editor', () => {
