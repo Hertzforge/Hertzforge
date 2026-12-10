@@ -991,11 +991,18 @@ fn write_atomic_as(
     result
 }
 
-/// Write the setting file (mode 0644: the service reads it as any user).
+/// Write the setting file (mode 0644: the service reads it as any user; on Windows
+/// [`crate::seat_acl::FILE_SDDL`]).
 pub fn write(paths: &SeatPaths, setting: &Setting) -> std::io::Result<()> {
     let mut text = serde_json::to_string_pretty(&setting.to_json())?;
     text.push('\n');
-    write_atomic(&paths.file(), text.as_bytes(), 0o644)
+    write_public(&paths.file(), text.as_bytes())
+}
+
+/// [`write_atomic`] for a file the service reads as any user: mode 0644, and on
+/// Windows owned by Administrators with [`crate::seat_acl::FILE_SDDL`].
+pub fn write_public(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_atomic_as(path, bytes, 0o644, Some(crate::seat_acl::FILE_SDDL))
 }
 
 /// `unix` seconds as `YYYY-MM-DDTHH:MM:SSZ`.

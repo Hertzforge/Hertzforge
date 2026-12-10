@@ -25,6 +25,12 @@ const CREATOR_GROUP: &str = "S-1-3-1";
 /// (the service reads the setting as an ordinary account). Protected: nothing is
 /// inherited from `C:\ProgramData`, which lets Users make files in its folders.
 pub const FOLDER_SDDL: &str = "O:BAD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)";
+/// A file in the folder that the service reads (the setting, the station certificate):
+/// the folder's owner and list, set on the file itself. Set explicitly because an
+/// elevated account's files are not owned by Administrators everywhere (the
+/// "default owner for objects created by members of the Administrators group" policy,
+/// and the built-in Administrator account on a CI runner, make the creator the owner).
+pub const FILE_SDDL: &str = "O:BAD:PAI(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;BU)";
 /// The admin password file's: SYSTEM and Administrators alone.
 pub const PASSWORD_SDDL: &str = "O:BAD:PAI(A;;FA;;;SY)(A;;FA;;;BA)";
 
@@ -236,6 +242,7 @@ mod tests {
     fn what_the_admin_command_sets_passes() {
         assert_eq!(verdict(&parse_sddl(FOLDER_SDDL)), Ok(()));
         assert_eq!(verdict(&parse_sddl(PASSWORD_SDDL)), Ok(()));
+        assert_eq!(verdict(&parse_sddl(FILE_SDDL)), Ok(()));
         // SYSTEM may own it too, and a deny entry takes nothing away from the rule.
         assert_eq!(
             verdict(&parse_sddl("O:SYD:PAI(A;;FA;;;SY)(D;;FA;;;WD)(A;;FR;;;BU)")),

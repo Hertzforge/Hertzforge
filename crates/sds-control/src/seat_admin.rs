@@ -372,7 +372,7 @@ fn make_certificate(paths: &SeatPaths) -> Result<String, String> {
         std::os::unix::fs::chown(paths.key(), Some(uid), None)
             .map_err(|e| format!("The station key's owner could not be set: {e}"))?;
     }
-    seat::write_atomic(&paths.cert(), made.cert.pem().as_bytes(), 0o644)
+    seat::write_public(&paths.cert(), made.cert.pem().as_bytes())
         .map_err(|e| format!("The station certificate could not be written: {e}"))?;
     Ok(fp)
 }
