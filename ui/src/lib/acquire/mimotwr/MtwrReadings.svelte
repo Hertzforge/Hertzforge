@@ -71,7 +71,7 @@
 						<tr>
 							<td class="num">{r.play}{r.kind === 'repeat' ? ' (repeat)' : ''}</td>
 							<td class="num">{db(r.rung_db)}</td>
-							<td class="num">{formatNumber(r.global_rms_error_pct, 3)} %</td>
+							<td class="num">{r.global_rms_error_pct === null ? '-' : `${formatNumber(r.global_rms_error_pct, 3)} %`}</td>
 							<td class="num">{formatNumber(r.opposition_ratio, 3)}</td>
 							<td class="num">{formatNumber(r.max_drive_share_pct, 3)} %</td>
 							<td class="num">{formatNumber(r.condition_max, 3)}</td>
