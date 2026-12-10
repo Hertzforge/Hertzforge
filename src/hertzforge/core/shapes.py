@@ -442,6 +442,10 @@ class ShapeSet:
             scale of their own. The values are kept, since the synthesis
             and Edit Fit need them, and `cross_mac` leaves these DOFs out
             of an unscaled set.
+        scale_reference: Per mode, the reference a fit took the mode's
+            scale from (its drive point and that reference's FRFs), or ''
+            where every record set it, as a fit does unless told otherwise
+            (`ModalFitSession.set_scale_from`). Edit Fit reads it back.
     """
 
     def __init__(self, frequency: ArrayLike, damping: ArrayLike,
@@ -452,7 +456,8 @@ class ShapeSet:
                  description: Sequence[str] | None = None,
                  unscaled: bool = False,
                  modal_damping: ArrayLike | None = None,
-                 reference_only: Sequence[str] | None = None) -> None:
+                 reference_only: Sequence[str] | None = None,
+                 scale_reference: Sequence[str] | None = None) -> None:
         # True when the fit had no drive point to pin the
         # mass-normalized scale: shapes and MACs are fine, modal
         # masses are a convention, not physics
@@ -515,6 +520,11 @@ class ShapeSet:
             raise ValueError(f'reference_only names {min(outside)}, which is not in '
                              'coordinate')
         self.reference_only: list[str] = [dof for dof in self.coordinate if dof in held]
+        self.scale_reference: list[str] = (
+            [''] * n if scale_reference is None else [str(r) for r in scale_reference])
+        if len(self.scale_reference) != n:
+            raise ValueError(f'scale_reference has {len(self.scale_reference)} entries, '
+                             f'expected {n}')
         self._sort_by_frequency()
 
 
@@ -588,6 +598,7 @@ class ShapeSet:
             self.modal_damping = self.modal_damping[order]
         self.comment = [self.comment[i] for i in order]
         self.description = [self.description[i] for i in order]
+        self.scale_reference = [self.scale_reference[i] for i in order]
 
     def _dof_lookup(self):
         """{base DOF: (column, sign)} — '101X-' is minus the '101X+' column.
@@ -617,6 +628,12 @@ class ShapeSet:
         parsed = parse_dofs(held)
         self._parsed_kept = (held, len(held), parsed)
         return parsed
+
+    @property
+    def dof_nodes(self) -> np.ndarray:
+        """Each DOF's node number, -1 where the DOF names none, parsed once
+        while the DOF list is the same one (`_parsed_dofs`)."""
+        return self._parsed_dofs()[0]
 
     def auto_mac(self) -> np.ndarray:
         """The MAC of every mode against every other mode; the diagonal is 1."""
@@ -852,6 +869,7 @@ class ShapeSet:
             self.modal_damping = self.modal_damping[keep]
         self.comment = [self.comment[i] for i in keep]
         self.description = [self.description[i] for i in keep]
+        self.scale_reference = [self.scale_reference[i] for i in keep]
 
     def kept(self, modes: Sequence[int] | None) -> ShapeSet:
         """A copy holding only `modes`, in the set's order and once each;
@@ -1026,6 +1044,7 @@ class ShapeSet:
                 and np.allclose(self.modal_mass, other.modal_mass)
                 and self.comment == other.comment
                 and self.description == other.description
+                and self.scale_reference == other.scale_reference
                 and self.mass_unit == other.mass_unit)
 
     def __repr__(self) -> str:

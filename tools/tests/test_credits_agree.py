@@ -1,7 +1,9 @@
-"""The repository's acknowledgments and the site's credits page name the same
-work in their "Standing on" lists, in the same order. The two are written by
-hand; this keeps them in step. Each check also runs on a planted difference
-that must trip it, since a check that cannot fail proves nothing."""
+"""The repository's credit files and the site's credits page name the same
+people and work in the same order: the authors in CONTRIBUTORS.md and the
+page's Authors list, and the "With Thanks To" and "Standing On" lists of
+ACKNOWLEDGMENTS.md and the page. They are written by hand; this keeps them in
+step. Each check also runs on a planted difference that must trip it, since a
+check that cannot fail proves nothing."""
 
 from __future__ import annotations
 
@@ -12,19 +14,29 @@ from html.parser import HTMLParser
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 ACKNOWLEDGMENTS = ROOT / 'ACKNOWLEDGMENTS.md'
 CREDITS = ROOT / 'site' / 'public' / 'credits.html'
+CONTRIBUTORS = ROOT / 'CONTRIBUTORS.md'
 
 
 def _normalized(name: str) -> str:
     return ' '.join(name.split())
 
 
-def markdown_standing_on(text: str) -> list[str]:
-    """The name of each entry under the "Standing On" heading: the first
-    bold run of each top-level bullet, in order."""
-    section = re.split(r'^## Standing On\s*$', text, flags=re.MULTILINE | re.IGNORECASE)
+def markdown_section(text: str, heading: str) -> list[str]:
+    """The name of each entry under the `## heading`: the first bold run of
+    each top-level bullet, in order."""
+    section = re.split(rf'^## {re.escape(heading)}\s*$', text, flags=re.MULTILINE | re.IGNORECASE)
     if len(section) != 2:
-        raise ValueError('no single "Standing On" section')
-    body = re.split(r'^## ', section[1], flags=re.MULTILINE)[0]
+        raise ValueError(f'no single "{heading}" section')
+    return markdown_names(re.split(r'^## ', section[1], flags=re.MULTILINE)[0])
+
+
+def markdown_standing_on(text: str) -> list[str]:
+    """The name of each entry under the "Standing On" heading."""
+    return markdown_section(text, 'Standing On')
+
+
+def markdown_names(body: str) -> list[str]:
+    """The first bold run of each top-level bullet of `body`, in order."""
     names = []
     for item in re.split(r'^- ', body, flags=re.MULTILINE)[1:]:
         match = re.search(r'\*\*(.+?)\*\*', item, flags=re.DOTALL)
@@ -34,11 +46,12 @@ def markdown_standing_on(text: str) -> list[str]:
     return names
 
 
-class _StandingOn(HTMLParser):
-    """Collects the first <strong> of each <li> in <ul class="standing">."""
+class _Listed(HTMLParser):
+    """Collects the first <strong> of each <li> in the <ul> of one class."""
 
-    def __init__(self) -> None:
+    def __init__(self, list_class: str) -> None:
         super().__init__()
+        self.list_class = list_class
         self.names: list[str] = []
         self._lists = 0
         self._depth = 0
@@ -48,7 +61,7 @@ class _StandingOn(HTMLParser):
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag == 'ul':
             classes = (dict(attrs).get('class') or '').split()
-            if self._lists or 'standing' in classes:
+            if self._lists or self.list_class in classes:
                 self._lists += 1
         elif self._lists == 1 and tag == 'li':
             self._item_named = False
@@ -70,12 +83,17 @@ class _StandingOn(HTMLParser):
             self._strong.append(data)
 
 
-def html_standing_on(text: str) -> list[str]:
-    """The name of each entry in the credits page's "Standing On" list."""
-    parser = _StandingOn()
+def html_list(text: str, list_class: str) -> list[str]:
+    """The name of each entry in the credits page's list of that class."""
+    parser = _Listed(list_class)
     parser.feed(text)
     parser.close()
     return parser.names
+
+
+def html_standing_on(text: str) -> list[str]:
+    """The name of each entry in the credits page's "Standing On" list."""
+    return html_list(text, 'standing')
 
 
 def test_the_two_lists_name_the_same_work_in_the_same_order():
@@ -110,3 +128,28 @@ def test_the_parsers_read_a_small_case():
             '<li>The <strong>Two\n Words</strong> convention.</li></ul>')
     assert markdown_standing_on(md) == ['One', 'Two Words']
     assert html_standing_on(page) == ['One', 'Two Words']
+
+
+def test_the_authors_are_the_contributors_file_in_its_order():
+    md = markdown_names(CONTRIBUTORS.read_text(encoding='utf-8'))
+    html = html_list(CREDITS.read_text(encoding='utf-8'), 'authors')
+    assert len(md) >= 2, 'CONTRIBUTORS.md lists fewer than its two authors'
+    assert md == html
+
+
+def test_the_thanks_are_the_same_people_in_the_same_order():
+    md = markdown_section(ACKNOWLEDGMENTS.read_text(encoding='utf-8'), 'With Thanks To')
+    html = html_list(CREDITS.read_text(encoding='utf-8'), 'thanks')
+    assert md, 'ACKNOWLEDGMENTS.md thanks nobody'
+    assert md == html
+
+
+def test_a_person_missing_from_the_page_is_caught():
+    page = CREDITS.read_text(encoding='utf-8')
+    contributors = markdown_names(CONTRIBUTORS.read_text(encoding='utf-8'))
+    thanks = markdown_section(ACKNOWLEDGMENTS.read_text(encoding='utf-8'), 'With Thanks To')
+    for list_class, md in (('authors', contributors), ('thanks', thanks)):
+        last = re.findall(r'<li>.*?</li>\s*', page.split(f'class="{list_class}"', 1)[1].split('</ul>')[0],
+                          re.DOTALL)[-1]
+        planted = page.replace(last, '', 1)
+        assert html_list(planted, list_class) != md, list_class

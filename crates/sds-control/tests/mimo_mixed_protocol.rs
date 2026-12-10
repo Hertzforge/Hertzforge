@@ -700,18 +700,21 @@ async fn mimo_mixed_an_abort_ends_operator_abort_without_the_ramp() {
 async fn mimo_mixed_a_dropped_controller_ends_in_the_safe_stop() {
     let svc = Service::with_options(opts(Duration::from_secs(2)));
     let addr = serve(svc).await;
+    // The screen that watches the end connects once the run is engaged: a screen
+    // that reads nothing answers no heartbeat, and the service lets it go after
+    // three (15 s), which a slow host can spend reaching the engaged run.
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    run_to_engaged(&mut c, &config()).await;
     let mut obs = Client::connect(addr).await;
-    {
-        let mut c = Client::connect(addr).await;
-        controller(&mut c).await;
-        run_to_engaged(&mut c, &config()).await;
-    }
+    drop(c);
     let i = obs
         .wait_for("the safe stop", mmix::LONG, |e| {
             e.topic() == "mimo_mixed.state" && e.data()["state"] == "finished"
         })
         .await;
-    assert_eq!(obs.events[i].data()["end"]["outcome"], "safe_stop");
+    let end = &obs.events[i].data()["end"];
+    assert_eq!(end["outcome"], "safe_stop", "{end}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

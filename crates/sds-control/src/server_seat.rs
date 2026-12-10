@@ -1,0 +1,845 @@
+//! The agent seat in the service (schema/PROTOCOL.md, "Agent Seat"): the gate every
+//! agent connection's call passes, the refusals it logs, `seat.hand_off` and
+//! `seat.take_back`, and the hand-off's run scope and stop conditions, run on the
+//! orphan clock's tick.
+//!
+//! A person's call never passes through here: [`Service::call_with`] dispatches it
+//! as it always has.
+
+use super::{Conn, Inner, Service};
+use crate::agent_client::{AgentClient, SiteCeiling};
+use crate::codec::Arrays;
+use crate::protocol::{self, ErrorCode, MethodError};
+use crate::seat::{self, Class, Level, Scope, Standing, StopOn};
+use crate::seat_protected;
+use crate::session::ConnId;
+use crate::table;
+use serde_json::{json, Map, Value};
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::time::Instant;
+
+/// How a call is to be taken beyond its method and params.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CallFlags {
+    /// The call carries a change a person approved: an agent's configure may then
+    /// change protected settings.
+    pub person_approved: bool,
+}
+
+/// How the run log and the seat's events name an agent client.
+pub fn agent_name(client: &AgentClient) -> String {
+    format!("{} (agent)", client.name)
+}
+
+impl Service {
+    pub(super) fn peers(&self) -> std::sync::MutexGuard<'_, HashMap<ConnId, Option<AgentClient>>> {
+        match self.peers.lock() {
+            Ok(p) => p,
+            Err(p) => p.into_inner(),
+        }
+    }
+
+    /// The connections open now.
+    pub(super) fn open_conns(&self) -> HashSet<ConnId> {
+        self.peers().keys().copied().collect()
+    }
+
+    /// Set where the site's ceiling on agent levels comes from (the station
+    /// setting); [`crate::agent_client::SeatOff`] until it is set.
+    pub fn set_site_ceiling(&self, ceiling: Arc<dyn SiteCeiling>) {
+        match self.site_ceiling.write() {
+            Ok(mut c) => *c = ceiling,
+            Err(p) => *p.into_inner() = ceiling,
+        }
+    }
+
+    /// The site's ceiling now.
+    pub fn site_level(&self) -> Level {
+        self.site_ceiling_source().level()
+    }
+
+    /// Where the site's ceiling comes from now ([`Service::set_site_ceiling`]).
+    pub(super) fn site_ceiling_source(&self) -> Arc<dyn SiteCeiling> {
+        match self.site_ceiling.read() {
+            Ok(c) => c.clone(),
+            Err(p) => p.into_inner().clone(),
+        }
+    }
+
+    /// While an agent holds the seat, the `level` that `session.state` and
+    /// `session.changed` carry is the one its calls are held to now: the hand-off's,
+    /// at most the site's and the client's ceilings. `handed_level` is the level
+    /// handed off.
+    pub(super) fn usable_level(&self, inner: &Inner, mut members: Value) -> Value {
+        let Some(a) = inner.session.agent_seat() else {
+            return members;
+        };
+        if let Some(m) = members.as_object_mut().filter(|m| m.contains_key("level")) {
+            let usable = a.level.min(self.site_level()).min(a.client.ceiling);
+            m.insert("level".into(), usable.number().into());
+            m.insert("handed_level".into(), a.level.number().into());
+        }
+        members
+    }
+
+    fn baselines(&self) -> std::sync::MutexGuard<'_, HashMap<&'static str, Value>> {
+        match self.baselines.lock() {
+            Ok(b) => b,
+            Err(p) => p.into_inner(),
+        }
+    }
+
+    /// After a configure that was carried out (not a dry run), keep what it set: the
+    /// protected settings an agent is held to are the ones last configured, even
+    /// after the configuration is cleared.
+    pub(super) fn keep_baseline(
+        &self,
+        method: &str,
+        params: &Map<String, Value>,
+        answer: &Value,
+    ) -> Option<Value> {
+        let p = seat_protected::of(method)?;
+        if params.get("dry_run") == Some(&Value::Bool(true)) {
+            return None;
+        }
+        let config = params.get(p.param).filter(|c| c.is_object())?;
+        self.checks()
+            .insert(p.method, seat_protected::checks_of(answer));
+        let old = self.baselines().insert(p.method, config.clone());
+        (old.as_ref() != Some(config)).then(|| config.clone())
+    }
+
+    /// The pre-run checks the last accepted setup of each setup method answered.
+    pub(super) fn checks(&self) -> std::sync::MutexGuard<'_, HashMap<&'static str, Value>> {
+        match self.checks.lock() {
+            Ok(c) => c,
+            Err(p) => p.into_inner(),
+        }
+    }
+
+    /// The setup method's last accepted setup.
+    pub(super) fn baseline_of(&self, method: &str) -> Option<Value> {
+        self.baselines().get(method).cloned()
+    }
+
+    /// An agent connection's call: the gate, then the method, then what its answer
+    /// means for the hand-off's stop conditions. Every refusal is told to every
+    /// connection (`seat.refused`) and written to a live run's log.
+    pub(super) async fn agent_call(
+        self: &Arc<Self>,
+        conn: &Conn,
+        client: &AgentClient,
+        method: &str,
+        params: &Map<String, Value>,
+        flags: CallFlags,
+        serial: &mut Option<tokio::sync::MutexGuard<'_, ()>>,
+    ) -> Result<(Value, Arrays), MethodError> {
+        // A configure applying the next approved run's own setup carries the
+        // person's approval, for that request only.
+        let flags = CallFlags {
+            person_approved: flags.person_approved || self.approved_change(method, params).await,
+        };
+        let uses = match self.agent_gate(conn, client, method, params, flags).await {
+            Ok(class) => match self.warning_check(conn, method, class).await {
+                Ok(()) => self.approval_check(method).await,
+                Err(e) => Err(e),
+            },
+            Err(e) => Err(e),
+        };
+        let uses = match uses {
+            Ok(u) => u,
+            Err(e) => {
+                self.agent_refused(client, method, &e).await;
+                return Err(e);
+            }
+        };
+        // A start is pending while the station is made ready, without the seat's
+        // lock, so a take-back or a stop never waits behind it; it is checked again
+        // before its approval is used.
+        let starting =
+            super::approval_methods::begins_run(method) && super::DRIVE_METHODS.contains(&method);
+        if starting {
+            if let Err(e) = self.begin_start(method, &uses).await {
+                self.agent_refused(client, method, &e).await;
+                return Err(e);
+            }
+            serial.take();
+        }
+        let answer = self.dispatch(conn, method, params).await;
+        if starting {
+            if let Err(e) = self
+                .finish_start(&agent_name(client), method, answer.is_ok())
+                .await
+            {
+                self.agent_refused(client, method, &e).await;
+                return Err(e);
+            }
+        }
+        match &answer {
+            Err(e) if e.code == ErrorCode::Refused => self.agent_refused(client, method, e).await,
+            Ok((result, _)) => {
+                self.agent_started(conn, method).await;
+                self.agent_answered(conn, method, params, result).await
+            }
+            Err(_) => {}
+        }
+        answer
+    }
+
+    async fn agent_gate(
+        &self,
+        conn: &Conn,
+        client: &AgentClient,
+        method: &str,
+        params: &Map<String, Value>,
+        flags: CallFlags,
+    ) -> Result<Class, MethodError> {
+        let Some(entry) = seat::classify(method) else {
+            return Err(seat::refuse(
+                "unclassified",
+                format!(
+                    "{method} is not in the seat's method table, so an agent client may not \
+                     send it."
+                ),
+                json!({"method": method}),
+            ));
+        };
+        if entry.person_only {
+            return Err(seat::refuse(
+                "person_only",
+                format!("{method} is a person's decision; an agent client cannot send it."),
+                json!({"method": method, "class": entry.class.name()}),
+            ));
+        }
+        let class = seat::call_class(entry, params);
+        if class == Class::Prepare && !flags.person_approved {
+            let fields = self.protected_changes(method, params).await;
+            if !fields.is_empty() {
+                return Err(seat::refuse(
+                    "protected_setting",
+                    format!(
+                        "An agent client may not change {} (abort limits, drive ceilings, \
+                         clipping and the protections that stop a run stay as a person set \
+                         them).",
+                        fields.join(", ")
+                    ),
+                    json!({"method": method, "fields": fields}),
+                ));
+            }
+        }
+        let standing = {
+            let mut inner = self.inner.lock().await;
+            // At call time, not only on the clock's tick: a run scope whose run has
+            // ended is over, and a review hold meets the stop condition `hold`.
+            let live = inner.any_live();
+            let open = self.open_conns();
+            self.end_run_scope(&mut inner, live, &open);
+            let due = inner.session.is_controller(conn.id)
+                && inner
+                    .session
+                    .agent_seat()
+                    .is_some_and(|a| a.stop_on.hold && a.suspended.is_none())
+                && at_review(&inner);
+            if due {
+                self.suspend(&mut inner, StopOn::HOLD, json!({"method": method}));
+            }
+            let holds = inner.session.is_controller(conn.id);
+            let held = inner.session.agent_seat().filter(|_| holds);
+            let (setup_ready, approved) = Service::approval_standing(&inner);
+            Standing {
+                level: held.map(|a| a.level.min(self.site_level()).min(client.ceiling)),
+                suspended: held.and_then(|a| a.suspended),
+                setup_ready,
+                approved,
+            }
+        };
+        seat::decide(method, class, params, standing)?;
+        self.path_check(method, params)?;
+        Ok(class)
+    }
+
+    /// The stop condition `warning`, at call time: an agent's run-class call while
+    /// the module's pre-run checks have warnings (whoever configured it) meets it.
+    async fn warning_check(
+        self: &Arc<Self>,
+        conn: &Conn,
+        method: &str,
+        class: Class,
+    ) -> Result<(), MethodError> {
+        if class != Class::Run {
+            return Ok(());
+        }
+        let watching = {
+            let inner = self.inner.lock().await;
+            inner.session.is_controller(conn.id)
+                && inner
+                    .session
+                    .agent_seat()
+                    .is_some_and(|a| a.stop_on.warning && a.suspended.is_none())
+        };
+        if !watching {
+            return Ok(());
+        }
+        let module = method.split('.').next().unwrap_or(method);
+        let answer = seat_protected::of_module(module)
+            .and_then(|p| self.checks().get(p.method).cloned())
+            .unwrap_or(Value::Null);
+        let state_method = if module == "mimo_random" {
+            "mimo_random.status".to_owned()
+        } else {
+            format!("{module}.state")
+        };
+        let state = if seat::classify(&state_method).is_some() {
+            Box::pin(self.dispatch(conn, &state_method, &Map::new()))
+                .await
+                .map(|(v, _)| v)
+                .unwrap_or(Value::Null)
+        } else {
+            Value::Null
+        };
+        if !seat::has_warnings(&answer, &state) {
+            return Ok(());
+        }
+        let mut inner = self.inner.lock().await;
+        self.suspend(
+            &mut inner,
+            StopOn::WARNING,
+            json!({"method": method, "module": module}),
+        );
+        let condition = StopOn::WARNING;
+        Err(seat::refuse(
+            "stop_condition",
+            format!(
+                "A stop condition of the hand-off was met ({condition}: {module}'s pre-run \
+                 checks have warnings); a person decides what happens next."
+            ),
+            json!({"method": method, "condition": condition}),
+        ))
+    }
+
+    /// An agent's start was carried out: its run is the one a run scope lasts for.
+    async fn agent_started(&self, conn: &Conn, method: &str) {
+        let begins = super::DRIVE_METHODS.contains(&method)
+            && (method.ends_with(".arm") || method.ends_with(".start"));
+        if !begins {
+            return;
+        }
+        let mut inner = self.inner.lock().await;
+        if !inner.session.is_controller(conn.id) {
+            return;
+        }
+        if let Some(a) = inner.session.agent_seat_mut() {
+            a.saw_run = true;
+            a.run_module = method.split('.').next().map(str::to_owned);
+        }
+    }
+
+    /// Every file or folder an agent's call names, read or written, must resolve
+    /// inside the service's data root or records root ([`seat_protected::PATH_KEYS`]).
+    fn path_check(&self, method: &str, params: &Map<String, Value>) -> Result<(), MethodError> {
+        let roots = [self.opts.data_root.clone(), self.opts.records_root()];
+        let outside: Vec<(String, String)> =
+            seat_protected::path_values(&Value::Object(params.clone()))
+                .into_iter()
+                .filter(|(_, p)| !seat_protected::inside_roots(std::path::Path::new(p), &roots))
+                .collect();
+        let Some((member, path)) = outside.first() else {
+            return Ok(());
+        };
+        Err(seat::refuse(
+            "path_outside_data_root",
+            format!(
+                "An agent client may name files only inside the service's data folder ({}); \
+                 {member} ({path}) is not.",
+                roots[0].display()
+            ),
+            json!({"method": method, "param": member, "path": path,
+                   "params": outside.iter().map(|(m, _)| m.clone()).collect::<Vec<_>>()}),
+        ))
+    }
+
+    /// The protected settings `params` would change, by path.
+    async fn protected_changes(&self, method: &str, params: &Map<String, Value>) -> Vec<String> {
+        if method == "channels.set" {
+            let Some(Ok(new)) = params.get("channels").map(table::parse_rows) else {
+                return Vec::new();
+            };
+            let inner = self.inner.lock().await;
+            let rows = |t: &[hertzforge_channel_table::Channel]| -> Vec<Value> {
+                t.iter()
+                    .map(|c| serde_json::to_value(c).unwrap_or(Value::Null))
+                    .collect()
+            };
+            let fields = seat_protected::table_changes(
+                &rows(&inner.table.table.channels),
+                &rows(&new.channels),
+            );
+            return fields;
+        }
+        let Some(p) = seat_protected::of(method) else {
+            return Vec::new();
+        };
+        let Some(new) = params.get(p.param).filter(|c| c.is_object()) else {
+            return Vec::new();
+        };
+        let old = self.baselines().get(p.method).cloned();
+        seat_protected::changes(p, old.as_ref(), new)
+    }
+
+    /// Tell every connection an agent's call was refused, and write it to a live
+    /// run's log.
+    pub(super) async fn agent_refused(&self, client: &AgentClient, method: &str, e: &MethodError) {
+        let by = agent_name(client);
+        let reason = e.reason.unwrap_or("refused");
+        let inner = self.inner.lock().await;
+        self.emit(
+            "seat.refused",
+            json!({
+                "method": method, "reason": reason, "message": e.message, "by": by,
+                "detail": e.detail.as_deref().cloned().unwrap_or(Value::Null),
+            }),
+        );
+        if inner.any_live() {
+            note_live(
+                &inner,
+                format!("{by} was refused {method} ({reason})"),
+                json!({"action": "seat_refused", "by": by, "method": method, "reason": reason}),
+            );
+        }
+    }
+
+    /// The stop condition `warning`: an agent's carried-out setup, configure, arm or
+    /// start whose answer has warnings.
+    async fn agent_answered(
+        &self,
+        conn: &Conn,
+        method: &str,
+        params: &Map<String, Value>,
+        result: &Value,
+    ) {
+        let class = seat::classify(method).map(|e| seat::call_class(e, params));
+        if !matches!(class, Some(Class::Prepare | Class::Run)) {
+            return;
+        }
+        let warned = [&result["warnings"], &result["validation"]["warnings"]]
+            .iter()
+            .any(|w| w.as_array().is_some_and(|a| !a.is_empty()));
+        if !warned {
+            return;
+        }
+        let mut inner = self.inner.lock().await;
+        let due = inner.session.is_controller(conn.id)
+            && inner
+                .session
+                .agent_seat()
+                .is_some_and(|a| a.stop_on.warning && a.suspended.is_none());
+        if due {
+            self.suspend(&mut inner, StopOn::WARNING, json!({"method": method}));
+        }
+    }
+
+    /// A stop condition was met: the agent's run-class verbs are suspended and the
+    /// person is called. The run stays as it is.
+    fn suspend(&self, inner: &mut Inner, condition: &'static str, detail: Value) {
+        let Some(a) = inner.session.agent_seat_mut() else {
+            return;
+        };
+        a.suspended = Some(condition);
+        let (by, handed_by) = (agent_name(&a.client), a.handed_by.name.clone());
+        self.emit(
+            "seat.attention",
+            json!({"condition": condition, "holder": by, "handed_by": handed_by,
+                   "detail": detail}),
+        );
+        if inner.any_live() {
+            note_live(
+                inner,
+                format!(
+                    "stop condition met ({condition}); {by} may not drive until a person decides"
+                ),
+                json!({"action": "seat_attention", "by": by, "condition": condition}),
+            );
+        }
+        self.session_changed(inner);
+    }
+
+    /// The agent holding the seat released it (or closed its connection): the seat
+    /// returns to the person who handed it off, if they are connected.
+    pub(super) fn agent_released(
+        &self,
+        inner: &mut Inner,
+        conn: &Conn,
+        now: Instant,
+        live: bool,
+    ) -> bool {
+        let by = inner.session.client_name(conn.id, &conn.peer);
+        let open = self.open_conns();
+        let changed = inner.session.return_seat(&|c| open.contains(&c), now, live);
+        if changed && live {
+            if inner.session.holder_conn().is_some() {
+                note_live(
+                    inner,
+                    format!("{by} released the seat; it returns to the person who handed it off"),
+                    json!({"action": "seat_released", "by": by}),
+                );
+            } else {
+                let secs = crate::protocol::num(inner.session.timeout().as_secs_f64());
+                note_live(
+                    inner,
+                    format!(
+                        "{by} released the seat and the person who handed it off is gone; \
+                         nobody holds control, and the run stops with its controlled stop \
+                         in {secs} s unless control is claimed"
+                    ),
+                    json!({"action": "seat_released", "by": by, "to": Value::Null}),
+                );
+            }
+        }
+        if changed {
+            self.seat_returned(inner);
+        }
+        changed
+    }
+
+    /// The seat just went back from an agent client: to the person who handed it off,
+    /// when still connected, whose control is as after a claim (held runs resume, and
+    /// the logs say who holds control again); otherwise to nobody, and the orphan
+    /// clock (set by [`crate::session::Session::return_seat`] while a run is live) stops the run.
+    pub(super) fn seat_returned(&self, inner: &Inner) {
+        let Some(holder) = inner.session.holder_conn() else {
+            return;
+        };
+        if inner.session.agent_seat().is_some() {
+            return;
+        }
+        let who = inner.session.client_name(holder, "");
+        self.control_back(inner, &who, true);
+    }
+
+    /// A person took the seat back from `agent` (a take-back or a claim).
+    pub(super) fn taken_back(&self, inner: &Inner, conn: &Conn, agent: &str) {
+        if inner.any_live() {
+            let by = inner.session.client_name(conn.id, &conn.peer);
+            note_live(
+                inner,
+                format!("{by} took the seat back from {agent} (agent); the run goes on"),
+                json!({"action": "take_back", "by": by, "from": format!("{agent} (agent)")}),
+            );
+        }
+    }
+
+    /// `seat.hand_off`: the person holding the seat hands it to a connected agent
+    /// client.
+    pub(super) async fn seat_hand_off(
+        &self,
+        conn: &Conn,
+        params: &Map<String, Value>,
+    ) -> Result<Value, MethodError> {
+        if conn.agent.is_some() {
+            return Err(seat::refuse(
+                "person_only",
+                "seat.hand_off is a person's verb.",
+                json!({"method": "seat.hand_off"}),
+            ));
+        }
+        let to = protocol::named_str(params, "to")?
+            .filter(|t| !t.is_empty())
+            .ok_or_else(|| {
+                MethodError::bad_params("to", "A hand-off names the agent client (\"to\").")
+            })?;
+        let level = params
+            .get("level")
+            .and_then(Value::as_u64)
+            .and_then(Level::from_number)
+            .ok_or_else(|| MethodError::bad_params("level", "\"level\" is 0, 1, 2 or 3."))?;
+        let scope = protocol::named_str(params, "scope")?
+            .and_then(Scope::from_name)
+            .ok_or_else(|| {
+                MethodError::bad_params(
+                    "scope",
+                    "\"scope\" is \"run\", \"series\" or \"until_taken_back\".",
+                )
+            })?;
+        let mut stop_on = StopOn::default();
+        match params.get("stop_on") {
+            None | Some(Value::Null) => {}
+            Some(Value::Array(list)) => {
+                for c in list {
+                    match c.as_str() {
+                        Some(StopOn::WARNING) => stop_on.warning = true,
+                        Some(StopOn::HOLD) => stop_on.hold = true,
+                        _ => {
+                            return Err(MethodError::bad_params(
+                                "stop_on",
+                                "\"stop_on\" lists \"warning\" and \"hold\".",
+                            ))
+                        }
+                    }
+                }
+            }
+            Some(_) => {
+                return Err(MethodError::bad_params(
+                    "stop_on",
+                    "\"stop_on\" is a list of \"warning\" and \"hold\".",
+                ))
+            }
+        }
+        let site = self.site_level();
+        if level > site {
+            return Err(seat::refuse(
+                "above_site_ceiling",
+                format!(
+                    "The site allows agent clients up to level {}; level {} is above it.",
+                    site.number(),
+                    level.number()
+                ),
+                json!({"level": level.number(), "site_ceiling": site.number()}),
+            ));
+        }
+        // The agent's connection is looked up under the service's lock: a connection
+        // that closes is taken out of the peers before its goodbye takes this lock,
+        // so the seat is never handed to a closed connection (and the session refuses
+        // one it has seen close).
+        let mut inner = self.inner.lock().await;
+        let found = self
+            .peers()
+            .iter()
+            .filter_map(|(id, a)| {
+                a.as_ref()
+                    .filter(|a| a.name == to)
+                    .map(|a| (*id, a.clone()))
+            })
+            .max_by_key(|(id, _)| *id);
+        let Some((to_conn, client)) = found else {
+            return Err(seat::refuse(
+                "agent_not_connected",
+                format!("No agent client named \"{to}\" is connected."),
+                json!({"to": to}),
+            ));
+        };
+        if level > client.ceiling {
+            return Err(seat::refuse(
+                "above_client_ceiling",
+                format!(
+                    "{to} is allowed up to level {}; level {} is above it.",
+                    client.ceiling.number(),
+                    level.number()
+                ),
+                json!({"level": level.number(), "client_ceiling": client.ceiling.number()}),
+            ));
+        }
+        let by = inner.session.client_name(conn.id, &conn.peer);
+        let name = agent_name(&client);
+        inner
+            .session
+            .hand_off(conn.id, to_conn, client, level, scope, stop_on)?;
+        let running = live_module(&inner);
+        if let Some(a) = inner.session.agent_seat_mut() {
+            // A run live at the hand-off is the run a run scope lasts for.
+            a.saw_run = running.is_some();
+            a.run_module = running.map(str::to_owned);
+        }
+        if inner.any_live() {
+            note_live(
+                &inner,
+                format!(
+                    "{by} handed the seat to {name} at level {} ({})",
+                    level.number(),
+                    scope.name()
+                ),
+                json!({"action": "hand_off", "by": by, "to": name, "level": level.number(),
+                       "scope": scope.name(), "stop_on": stop_on.names()}),
+            );
+        }
+        self.session_changed(&inner);
+        let state = self.usable_level(
+            &inner,
+            inner
+                .session
+                .state(conn.id, Instant::now(), inner.any_live()),
+        );
+        Ok(self.with_agent_seat(state))
+    }
+
+    /// `seat.take_back`: any person's connection takes the seat from the agent
+    /// client holding it, with no consent from the agent. The run goes on under
+    /// the person. A person's `session.claim` does the same.
+    pub(super) async fn seat_take_back(
+        &self,
+        conn: &Conn,
+        params: &Map<String, Value>,
+    ) -> Result<Value, MethodError> {
+        if conn.agent.is_some() {
+            return Err(seat::refuse(
+                "person_only",
+                "seat.take_back is a person's verb.",
+                json!({"method": "seat.take_back"}),
+            ));
+        }
+        if self.inner.lock().await.session.agent_seat().is_none() {
+            return Err(MethodError::named(
+                ErrorCode::Refused,
+                "no_agent_holds",
+                "No agent client holds the seat; there is nothing to take back.",
+            ));
+        }
+        let mut claim = Map::new();
+        if let Some(name) = params.get("name") {
+            claim.insert("name".into(), name.clone());
+        }
+        self.session_claim(conn, &claim).await
+    }
+
+    /// A run scope whose run has ended ends now: the seat returns to the person who
+    /// handed it off, and the run's log says so. True when it ended.
+    pub(super) fn end_run_scope(
+        &self,
+        inner: &mut Inner,
+        live: bool,
+        open: &HashSet<ConnId>,
+    ) -> bool {
+        let Some(a) = inner.session.agent_seat() else {
+            return false;
+        };
+        if a.scope != Scope::Run || !a.saw_run || live {
+            return false;
+        }
+        let (agent, handed_by, module) = (
+            agent_name(&a.client),
+            a.handed_by.name.clone(),
+            a.run_module.clone(),
+        );
+        if !inner
+            .session
+            .return_seat(&|c| open.contains(&c), Instant::now(), false)
+        {
+            return false;
+        }
+        if let Some(m) = module {
+            note_module(
+                inner,
+                &m,
+                format!(
+                    "the run ended, so {agent}'s run scope ended; the seat returns to {handed_by}"
+                ),
+                json!({"action": "run_scope_ended", "by": agent, "to": handed_by}),
+            );
+        }
+        self.session_changed(inner);
+        true
+    }
+
+    /// On each orphan-clock tick: a run scope ends with its run, and the stop
+    /// condition `hold` is met when a run reaches a review hold.
+    pub(super) fn seat_tick(&self, inner: &mut Inner, live: bool, open: &HashSet<ConnId>) {
+        let series_ended = self.approvals_tick(inner);
+        let Some(a) = inner.session.agent_seat() else {
+            return;
+        };
+        if a.scope == Scope::Series && series_ended {
+            if inner
+                .session
+                .return_seat(&|c| open.contains(&c), Instant::now(), live)
+            {
+                self.session_changed(inner);
+            }
+            return;
+        }
+        if a.scope == Scope::Run && live && !a.saw_run {
+            let running = live_module(inner);
+            if let Some(a) = inner.session.agent_seat_mut() {
+                a.saw_run = true;
+                a.run_module = running.map(str::to_owned);
+            }
+        }
+        if self.end_run_scope(inner, live, open) {
+            return;
+        }
+        let Some(a) = inner.session.agent_seat() else {
+            return;
+        };
+        if a.stop_on.hold && a.suspended.is_none() && at_review(inner) {
+            self.suspend(inner, StopOn::HOLD, json!({}));
+        }
+    }
+}
+
+/// A run is at a review hold.
+fn at_review(inner: &Inner) -> bool {
+    macro_rules! review {
+        ($($run:ident),*) => {
+            false $(|| inner.$run.as_ref().is_some_and(|s| s.view().state.name() == "review"))*
+        };
+    }
+    inner
+        .mimo
+        .as_ref()
+        .is_some_and(|m| m.state().name() == "review")
+        || review!(
+            random, shock, srs, mimo_shock, mimo_sine, mimo_twr, sine, mixed, mimo_mixed, twr
+        )
+}
+
+/// Write a note to the log of every live run that keeps one through its shared
+/// log (MIMO Random's log is the controller's own and takes no note).
+pub(super) fn note_live(inner: &Inner, text: String, data: Value) {
+    note_runs(inner, &text, &data, &|_, live| live);
+}
+
+/// Write a note to module `module`'s run log, live or just ended (an ended run's
+/// log keeps it in the service; its record may have closed).
+fn note_module(inner: &Inner, module: &str, text: String, data: Value) {
+    note_runs(inner, &text, &data, &|m, _| m == module);
+}
+
+fn note_runs(inner: &Inner, text: &str, data: &Value, which: &dyn Fn(&str, bool) -> bool) {
+    macro_rules! note {
+        ($($run:ident),*) => {$(
+            if let Some(s) = &inner.$run {
+                if which(stringify!($run), s.view().state.is_live()) {
+                    s.shared.add_log_data("note", text.to_owned(), Some(data.clone()));
+                }
+            }
+        )*};
+    }
+    note!(
+        random, shock, srs, mimo_shock, mimo_sine, mimo_twr, sine, mixed, mimo_mixed, twr,
+        explorer, recorder, playback
+    );
+    // MIMO Random's log is the controller's own; the note goes in through its run.
+    if let Some(m) = &inner.mimo {
+        if which("mimo_random", m.is_live()) {
+            m.note(text, data);
+        }
+    }
+    if let Some(s) = &inner.modal_test {
+        if which("modal_test", s.view().is_live()) {
+            s.shared
+                .add_log_data("note", text.to_owned(), Some(data.clone()));
+        }
+    }
+}
+
+/// The module whose run is live, if one is.
+fn live_module(inner: &Inner) -> Option<&'static str> {
+    macro_rules! live {
+        ($($run:ident),*) => {$(
+            if inner.$run.as_ref().is_some_and(|s| s.view().state.is_live()) {
+                return Some(stringify!($run));
+            }
+        )*};
+    }
+    live!(
+        random, shock, srs, mimo_shock, mimo_sine, mimo_twr, sine, mixed, mimo_mixed, twr,
+        explorer, recorder, playback
+    );
+    if inner
+        .modal_test
+        .as_ref()
+        .is_some_and(|s| s.view().is_live())
+    {
+        return Some("modal_test");
+    }
+    inner.mimo_live().then_some("mimo_random")
+}

@@ -295,9 +295,12 @@ def entity_table(geometry: Any, kind: str, title: str, name: str | None = None,
         table['marks'] = {'link': part_link(kind, name), 'column': 0}
     if name is not None and kind == 'coordinate_systems':
         # the row picked is the system the arrows and rings in the view are on
+        # and the rows added to it with Cmd or Shift move with it, or the whole geometry
         table['select'] = {'op': 'project.view_entities',
                            'params': {'geometry': name, 'kind': kind}, 'param': 'cs',
-                           'column': 0}
+                           'column': 0, 'with': 'together', 'legend': list(PIVOT_LEGEND),
+                           'toggle': {'param': 'whole', 'label': 'Whole geometry',
+                                      'on': False}}
     if name is not None and count > sent:
         table['total'] = count
         table['more'] = {'method': 'project.entity_rows',
@@ -499,9 +502,12 @@ def view_entities(project: Any, params: dict[str, Any]) -> list[dict]:
     views = _shown(name, geometry, params['kind'], adds=False)
     if params['kind'] == 'coordinate_systems':
         ids = [int(c) for c in geometry.cs_id]
-        cs = params['cs'] or (ids[0] if len(ids) == 1 else 0)
-        if cs:
-            views = _with_gizmo(views, name, geometry, cs)
+        # -1 is none: a system may be numbered 0, and its row puts the arrows and rings on it
+        cs = params['cs'] if params['cs'] >= 0 else (ids[0] if len(ids) == 1 else None)
+        if cs is not None:
+            cs = _system(geometry, cs)
+            views = _with_gizmo(views, name, geometry, cs, _riders(geometry, cs, params),
+                                bool(params.get('whole')))
     return views
 
 
@@ -709,7 +715,7 @@ def move_elements(project: Any, params: dict[str, Any]) -> list[dict]:
         moved = geometry.move_elements(ids, params['group'])
     project.record_call(name, 'move_elements', ids, int(params['group']))
     views = view_entities(project, {'geometry': name, 'kind': 'elements', 'family': '',
-                                    'groups': str(params['group']), 'cs': 0})
+                                    'groups': str(params['group']), 'cs': -1})
     views[-1]['title'] += f' ({moved} element{"s" * (moved != 1)} moved in)'
     return views
 
@@ -1022,36 +1028,100 @@ def _frame(geometry: Any, cs: int) -> tuple[int, np.ndarray]:
     return cs, np.asarray(geometry.cs_matrix[row], dtype=float)
 
 
-def _with_gizmo(views: list[dict], name: str, geometry: Any, cs: int) -> list[dict]:
+TOGETHER = Param('together', 'Systems that move with it, as 1-3, 7', 'string', default='')
+WHOLE = Param('whole', 'The whole geometry moves with it', 'boolean', default=False)
+
+#: what the two highlights of the coordinate-system table mean, pivot first
+PIVOT_LEGEND = ('Pivot: dragged about its own axes', 'Moves with the pivot')
+
+
+def _riders(geometry: Any, cs: int, params: dict[str, Any]) -> list[int]:
+    """The systems named in `together` to ride with system `cs`, without `cs`; the table
+    keeps them under Whole geometry, so turning it off leaves them riding."""
+    named = parse_id_runs(params.get('together', ''), 'a coordinate system id')
+    unknown = sorted(set(named) - {int(c) for c in geometry.cs_id})
+    if unknown:
+        raise refused(f'{params["geometry"]} has no coordinate system {id_runs_text(unknown)}')
+    return [c for c in dict.fromkeys(named) if c != cs]
+
+
+def _moving(geometry: Any, cs: int, params: dict[str, Any]) -> tuple[list[int], bool]:
+    """The systems a drag on system `cs` moves, `cs` first, and whether the nodes placed in
+    no system move too: every system and those nodes for the whole geometry, else `cs` and
+    the systems named in `together`."""
+    riders = _riders(geometry, cs, params)
+    if params.get('whole'):
+        return [cs, *(int(c) for c in geometry.cs_id if int(c) != cs)], True
+    return [cs, *riders], False
+
+
+def _moved_words(cs: int, ids: list[int], loose: bool) -> str:
+    """Which systems a drag moved, for the status line."""
+    if loose:
+        return 'the whole geometry'
+    return str(cs) if len(ids) == 1 else ', '.join(map(str, ids))
+
+
+def _whose(cs: int, ids: list[int], loose: bool) -> str:
+    """Whose axis a drag was along, for the status line: its own, or the pivot's."""
+    return 'its' if len(ids) == 1 and not loose else f"{cs}'s"
+
+
+def _with_gizmo(views: list[dict], name: str, geometry: Any, cs: int,
+                together: list[int] | None = None, whole: bool = False) -> list[dict]:
     """The drawn geometry with the arrows and rings on coordinate system `cs`, along its
-    own axes: dragging them runs Slide or Rotate."""
+    own axes: dragging them runs Slide or Rotate, moving the systems in `together` (or the
+    whole geometry) with it. The table's pivot row is `cs` and the rows moving with it are
+    `together`'s; with `together` None (a row typed into, which does not know them) the table
+    names the pivot alone, and the shell sends the rows riding with it again."""
     _cs, matrix = _frame(geometry, cs)
-    held = {'geometry': name, 'cs': cs}
+    riders = [c for c in (together or []) if c != cs]
+    held = {'geometry': name, 'cs': cs, 'together': id_runs_text(riders), 'whole': whole}
     views[0]['gizmo'] = v.gizmo(
         matrix[3], matrix[:3],
         {'op': 'project.slide_coordinate_system', 'params': held, 'in_display': True,
          'values': dict.fromkeys('xyz', 'distance'), 'adds': {a: {'axis': a} for a in 'xyz'}},
         {'op': 'project.rotate_coordinate_system', 'params': held,
          'values': dict.fromkeys('xyz', 'angle'), 'adds': {a: {'axis': a} for a in 'xyz'}})
+    for view in views[1:]:
+        if view.get('view') == 'table' and 'select' in view:
+            view['select'] = {**view['select'], 'current': str(cs)}
+            if together is not None:
+                view['select']['current_with'] = [str(c) for c in riders]
+                view['select']['toggle'] = {**view['select']['toggle'], 'on': bool(whole)}
     return views
 
 
 def rotate_coordinate_system(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.rotate_coordinate_system`: a coordinate system turned by
     a typed angle about one of its own axes (`rotate.rotate_frame`) and
-    placed there (`Geometry.place_coordinate_system`)."""
-    from hertzforge.rotate import angles_of, rotate_frame
+    placed there (`Geometry.place_coordinate_system`). The systems named in
+    `together`, or with `whole` every system and the nodes placed in none,
+    turn with it as one rigid body about its origin
+    (`Geometry.move_coordinate_systems`)."""
+    from hertzforge.rotate import angles_of, rotate_frame, rotation_about
 
     name = params['geometry']
     geometry = project[name]
     cs, matrix = _frame(geometry, params['cs'])
-    turned = rotate_frame(matrix, 'xyz'.index(params['axis']), np.radians(params['angle']))
-    geometry.place_coordinate_system(cs, angles=angles_of(turned))
-    project.record_call(name, 'place_coordinate_system', cs,
-                        angles=[float(a) for a in angles_of(turned)])
-    return _with_gizmo(_shown(name, geometry, 'coordinate_systems',
-                              f'turned {cs} {params["angle"]:+g}° about its '
-                              f'{params["axis"].upper()}', adds=False), name, geometry, cs)
+    ids, loose = _moving(geometry, cs, params)
+    axis = 'xyz'.index(params['axis'])
+    if len(ids) == 1 and not loose:
+        turned = rotate_frame(matrix, axis, np.radians(params['angle']))
+        geometry.place_coordinate_system(cs, angles=angles_of(turned))
+        project.record_call(name, 'place_coordinate_system', cs,
+                            angles=[float(a) for a in angles_of(turned)])
+    else:
+        turn = rotation_about(matrix[axis], np.radians(params['angle']))
+        with core_refusals():
+            geometry.move_coordinate_systems(ids, rotation=turn, about=matrix[3], loose=loose)
+        project.record_call(name, 'move_coordinate_systems', ids,
+                            rotation=[[float(x) for x in row] for row in turn],
+                            about=[float(x) for x in matrix[3]], loose=loose)
+    said = (f'turned {_moved_words(cs, ids, loose)} {params["angle"]:+g}° about '
+            f'{_whose(cs, ids, loose)} {params["axis"].upper()}')
+    return _with_gizmo(_shown(name, geometry, 'coordinate_systems', said, adds=False),
+                       name, geometry, cs, _riders(geometry, cs, params), bool(params.get('whole')))
 
 
 def slide_coordinate_system(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -1059,21 +1129,32 @@ def slide_coordinate_system(project: Any, params: dict[str, Any]) -> list[dict]:
     moved a typed distance along one of its own axes
     (`rotate.translate_frame`, `Geometry.place_coordinate_system`). The distance is typed
     in the display system's length unit and arrives here in meters; a geometry whose units are
-    not defined takes it in its file's own numbers."""
+    not defined takes it in its file's own numbers. The systems named in `together`, or with
+    `whole` every system and the nodes placed in none, move with it
+    (`Geometry.move_coordinate_systems`)."""
     from hertzforge.rotate import translate_frame
 
     name = params['geometry']
     geometry = project[name]
     cs, matrix = _frame(geometry, params['cs'])
+    ids, loose = _moving(geometry, cs, params)
     moved = translate_frame(matrix, 'xyz'.index(params['axis']), params['distance'])
-    geometry.place_coordinate_system(cs, origin=moved[3])
-    project.record_call(name, 'place_coordinate_system', cs,
-                        origin=[float(x) for x in moved[3]])
+    if len(ids) == 1 and not loose:
+        geometry.place_coordinate_system(cs, origin=moved[3])
+        project.record_call(name, 'place_coordinate_system', cs,
+                            origin=[float(x) for x in moved[3]])
+    else:
+        offset = moved[3] - matrix[3]
+        with core_refusals():
+            geometry.move_coordinate_systems(ids, offset=offset, loose=loose)
+        project.record_call(name, 'move_coordinate_systems', ids,
+                            offset=[float(x) for x in offset], loose=loose)
     unit, scale = display_units.words_in('length') if geometry.units_defined else ('', 1.0)
     moved_by = f'{params["distance"] * scale:+.6g}{" " + unit if unit else ""}'
-    return _with_gizmo(_shown(name, geometry, 'coordinate_systems',
-                              f'moved {cs} {moved_by} along its {params["axis"].upper()}',
-                              adds=False), name, geometry, cs)
+    said = (f'moved {_moved_words(cs, ids, loose)} {moved_by} along '
+            f'{_whose(cs, ids, loose)} {params["axis"].upper()}')
+    return _with_gizmo(_shown(name, geometry, 'coordinate_systems', said, adds=False),
+                       name, geometry, cs, _riders(geometry, cs, params), bool(params.get('whole')))
 
 
 def reset_rotation(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -1758,8 +1839,8 @@ OPERATIONS = (
            (GEOMETRY, KIND, Param('family', 'Family whose elements the table shows', 'string',
                                   default=''),
             Param('groups', 'Element groups the table shows', 'string', default=''),
-            Param('cs', 'Coordinate system with the arrows and rings (0: none)', 'integer',
-                  default=0, min=0, step=1)),
+            Param('cs', 'Coordinate system with the arrows and rings (-1: none)', 'integer',
+                  default=-1, min=-1, step=1), TOGETHER, WHOLE),
            DRAWN, view_entities, edits=False),
     _model('project.add_node', 'Add Node',
            'A node at typed coordinates, or where the view is clicked.',
@@ -1799,11 +1880,12 @@ OPERATIONS = (
            (*DRAWN, 'reading'), delete_entities),
     _model('project.rotate_coordinate_system', 'Rotate Coordinate System',
            'A coordinate system turned by a typed angle about one of its own axes.',
-           (GEOMETRY, CS, AXIS, ANGLE), DRAWN, rotate_coordinate_system),
+           (GEOMETRY, CS, AXIS, ANGLE, TOGETHER, WHOLE), DRAWN, rotate_coordinate_system),
     _model('project.slide_coordinate_system', 'Slide Coordinate System',
            'A coordinate system\'s origin moved a typed distance along one of its own '
            'axes.',
-           (GEOMETRY, CS, SLIDE_AXIS, DISTANCE), DRAWN, slide_coordinate_system),
+           (GEOMETRY, CS, SLIDE_AXIS, DISTANCE, TOGETHER, WHOLE), DRAWN,
+           slide_coordinate_system),
     _model('project.reset_rotation', 'Reset Rotation',
            'A coordinate system set back to no rotation, keeping its origin.',
            (GEOMETRY, CS), DRAWN, reset_rotation),

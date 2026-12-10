@@ -284,7 +284,7 @@ def check_object(name: str, obj: Any, geometry: Geometry | None,
         return None
 
     if isinstance(obj, ShapeSet):
-        missing = geometry.missing_dofs(obj.coordinate)
+        missing = geometry.missing_dofs(obj.coordinate, nodes=obj.dof_nodes)
         if not missing:
             return None
         return Issue(

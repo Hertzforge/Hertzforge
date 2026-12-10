@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CursorHub, playheadGroup, type CursorState } from './cursor';
+import { CursorHub, playheadGroup, type CursorState, withinData } from './cursor';
 
 describe('CursorHub', () => {
 	it('shares a cursor across panes in one link group', () => {
@@ -57,5 +57,19 @@ describe('playheadGroup', () => {
 	it('keeps one result\'s playhead apart from another\'s on the same link', () => {
 		expect(playheadGroup('time', 'r1')).not.toBe(playheadGroup('time', 'r2'));
 		expect(playheadGroup('time')).toBe('time');
+	});
+});
+
+describe('a line held within the data', () => {
+	const series = [{ x: [2, 3, 4] }, { x: [1, 2, Number.NaN] }];
+
+	it('stops at the first and last point any curve has', () => {
+		expect(withinData(-5, series)).toBe(1);
+		expect(withinData(9, series)).toBe(4);
+		expect(withinData(2.5, series)).toBe(2.5);
+	});
+
+	it('is left where it is with no data to hold it to', () => {
+		expect(withinData(7, [])).toBe(7);
 	});
 });

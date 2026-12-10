@@ -580,6 +580,13 @@ def _iterative_reading(name: str, shapes: Any) -> list[dict]:
     return [v.reading(f'{name}: solved iteratively', rows)]
 
 
+def _expanded_quantity(quantity: str | None) -> str:
+    """What the expanded FRFs at a channel table are: the modal FRFs' own
+    quantity at every motion channel, whatever the channel measures."""
+    word = {'length': 'displacement'}.get(quantity or '', quantity or 'the modal FRFs\' quantity')
+    return f'{word} per force, as the modal FRFs are'
+
+
 def expand(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.expand`: modal responses back to physical ones through a
     shape set, or modal FRFs to the FRFs between a channel table's channels
@@ -608,6 +615,7 @@ def expand(project: Any, params: dict[str, Any]) -> list[dict]:
             v.row('References', float(len(references)), '', 'info'),
             v.row('Responses', float(len(responses)), '', 'info'),
             v.row('FRFs', float(made.num_records), '', 'info'),
+            v.row('Quantity', _expanded_quantity(next(iter(report.shared), None)), None, 'info'),
             v.row('Through', str(report.basis), None, 'info')]
     projection = report.projection
     gauges = {str(d) for d, dim in zip(made.response_dof, made.ordinate_dim)
@@ -617,6 +625,15 @@ def expand(project: Any, params: dict[str, Any]) -> list[dict]:
         rows.append(v.row('Gauges', f'{len(gauges)} strain channel'
                           f'{"" if len(gauges) == 1 else "s"} read on {report.basis}\'s model',
                           None, 'info'))
+    if report.flexibility_of:
+        held = project[report.flexibility_of]
+        rows.append(v.row('Residual', f'added: the modes {report.flexibility_of} does not hold '
+                          f'(above {float(np.max(held.frequency)):.4g} Hz), from its model', None,
+                          'info'))
+    elif project.has_residual(str(report.basis)):
+        rows.append(v.row('Residual', f'not added: {source} was synthesized without it; pick '
+                          'the Residual under the set when synthesizing to carry it', None,
+                          'info'))
     if projection:
         rows.append(v.row('Shapes', f'projected: {projection.get("matched")} of '
                           f'{projection.get("total")} channels matched a node', None, 'info'))
@@ -923,7 +940,8 @@ MODAL_VERB_OPERATIONS = (
         id='project.expand', title='Expand to Physical Responses', workspace='modal',
         summary='Modal responses back through the shape set they were transformed through, '
                 'at every DOF it covers; modal FRFs with a channel table, the FRFs between '
-                'its channels, each response and monitor against each reference.',
+                'its channels, each response and monitor against each reference, in the '
+                'modal FRFs\' own quantity (a strain channel in strain per force).',
         params=(_source('expand'), PARTNER_OR_TABLE, EXPAND_MATCH),
         outputs=('waterfall', 'reading'), run=expand),
     Operation(

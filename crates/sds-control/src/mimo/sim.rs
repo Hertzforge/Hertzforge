@@ -1067,4 +1067,8 @@ impl MimoRunDriver for SimulatedMimoDriver {
     fn controller_back(&mut self, name: &str) {
         self.log.push(format!("{name} is back in control"));
     }
+
+    fn note(&mut self, text: &str, _data: &Value) {
+        self.log.push(text.to_owned());
+    }
 }

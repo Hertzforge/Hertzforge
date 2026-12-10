@@ -50,6 +50,8 @@
 //! supplies. This crate never names a mode payload; it only requires that it
 //! serializes.
 
+pub mod winsec;
+
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
 use serde::{Deserialize, Serialize};
 use std::io::{self, Write};

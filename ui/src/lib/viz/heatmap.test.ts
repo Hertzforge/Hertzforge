@@ -47,6 +47,17 @@ describe('the heatmap raster', () => {
 		]);
 	});
 
+	it('counts and hatches nothing in a row the service sent no band for, and leaves its cells transparent', () => {
+		const d: HeatData = { rows: 2, cols: 3, values: Float32Array.from([9, -9, 1, 9, -9, 1]), bands: [band] };
+		const s = rowSummary(d, 1, 'error');
+		expect([s.alarm, s.abort, s.worst]).toEqual([0, 0, 9]);
+		expect(abortRuns(d, 1)).toEqual([]);
+		expect(abortRuns(d, 0)).toEqual([[0, 2]]);
+		const out = new Uint8ClampedArray(2 * 3 * 4);
+		rasterize(d, 'error', 'light', [0, 1], out);
+		expect([out[3], out[4 * 3 + 3]]).toEqual([255, 0]);
+	});
+
 	it('orders rows worst first on request, ties in the setup order', () => {
 		const d: HeatData = { rows: 4, cols: 1, values: Float32Array.from([1, 5, 5, 2]), bands: [] };
 		expect([...rowOrder(4, 'worst', summaries(d, 'error'))]).toEqual([1, 2, 3, 0]);

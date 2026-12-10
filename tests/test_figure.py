@@ -296,3 +296,32 @@ def test_a_reading_grows_to_hold_its_rows(tmp_path):
     assert _png_size(fixed) == (600, 300)
     width, height = _png_size(grown)
     assert width == 600 and height > 600
+
+def test_a_profile_chrome_still_writes_to_is_removed_once_it_stops(tmp_path, monkeypatch):
+    import shutil
+
+    from hertzforge import record
+
+    folder = tmp_path / 'profile'
+    folder.mkdir()
+    real, calls = shutil.rmtree, []
+
+    def busy_twice(path):
+        calls.append(path)
+        if len(calls) < 3:
+            raise OSError(39, 'Directory not empty')
+        real(path)
+
+    monkeypatch.setattr(record.shutil, 'rmtree', busy_twice)
+    record._remove_profile(folder, pause=0)
+    assert len(calls) == 3 and not folder.exists()
+
+
+def test_a_profile_that_never_frees_is_left_not_raised(tmp_path, monkeypatch):
+    from hertzforge import record
+
+    def busy(path):
+        raise OSError(39, 'Directory not empty')
+
+    monkeypatch.setattr(record.shutil, 'rmtree', busy)
+    record._remove_profile(tmp_path, tries=3, pause=0)  # no exception: the figure is already drawn

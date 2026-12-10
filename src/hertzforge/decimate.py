@@ -67,6 +67,13 @@ def drawing_window(low: float, high: float, points: int) -> Iterator[None]:
         _WINDOW.reset(token)
 
 
+def drawing_span() -> tuple[float, float, int] | None:
+    """The `drawing_window` this thread is in, as (low, high, points), or None when a
+    view is drawn whole. A view that is asked for again only for a plot's span reads
+    this to leave out what the plot does not draw."""
+    return _WINDOW.get()
+
+
 @contextmanager
 def watching() -> Iterator[list[int]]:
     """A list that gains an entry each time a thinning in the block

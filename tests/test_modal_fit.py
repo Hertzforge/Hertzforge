@@ -117,9 +117,11 @@ def test_suggestions_stay_inside_the_view(survey):
 
 
 def test_adopting_a_shape_set_reconstructs_the_fit(survey):
-    """A ShapeSet carries the whole fit state — frequency, damping, shape,
-    description — so a session seeded from one behaves as if those modes
-    had just been confirmed: they subtract from the residual."""
+    """A ShapeSet carries frequency, damping, shape and description, and a
+    session seeded from one fits each mode's shape and participation to the
+    FRFs again with the poles held, so it behaves as if those modes had just
+    been confirmed: they subtract from the residual, and leave no more of it
+    than the fit the set was published from."""
     _truth, frfs = survey
     fresh = ModalFitSession(frfs)
     for _ in range(3):
@@ -130,9 +132,8 @@ def test_adopting_a_shape_set_reconstructs_the_fit(survey):
     resumed = ModalFitSession(frfs)
     resumed.adopt(published)
     assert len(resumed.modes) == 3
-    assert np.allclose(
-        np.linalg.norm(resumed.residual_matrix()),
-        np.linalg.norm(fresh.residual_matrix())), 'the same fit, resumed'
+    left, had = (float(np.linalg.norm(s.residual_matrix())) for s in (resumed, fresh))
+    assert 0.999 * had <= left <= had * (1 + 1e-6), 'the same fit, resumed'
 
 
 def test_a_foreign_set_maps_by_dof_on_the_records_it_holds(survey):
@@ -1121,11 +1122,13 @@ def test_refine_leaves_distant_modes_alone():
     low_after = next(np.linalg.norm(m['shape'])
                      for m in session.modes if m['frequency'] < 100.0)
     # untouched, exactly: a cluster of one has nobody to borrow from,
-    # and every refit estimator tried on it — global, locally judged —
+    # and every least-squares refit tried on it — global, locally judged —
     # absorbed the loud cluster's tails or the noise into the quiet
-    # mode. The sequential answer stands for solo modes.
+    # mode. Its pole is searched and its shape fitted again as Confirm
+    # fits one, and kept only where its own band's CMIF comes closer,
+    # which here it does not.
     assert low_after == low_before, (
-        'a lone mode is not refit — there is nothing to un-borrow')
+        'a lone mode keeps its fit unless its own band says otherwise')
     # the sequential answer itself is imperfect on so extreme a
     # disparity — the guarantee is that refine does not make it *worse*,
     # which every refit estimator tried here did

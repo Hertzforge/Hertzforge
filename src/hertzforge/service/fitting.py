@@ -29,7 +29,7 @@ from .protocol import bad_request, core_refusals, not_found, refused
 from .waterfalls import unit_text
 
 FIT_METHODS = ('fit.start', 'fit.find', 'fit.move', 'fit.damping', 'fit.fit',
-               'fit.confirm', 'fit.refine', 'fit.delete', 'fit.edit', 'fit.residual',
+               'fit.confirm', 'fit.refine', 'fit.delete', 'fit.edit', 'fit.scale', 'fit.residual',
                'fit.indicator', 'fit.complex', 'fit.publish', 'fit.end')
 
 #: the most measured singular values drawn: the rest are noise floor
@@ -150,6 +150,8 @@ def act(fit: Fit, method: str, params: Mapping[str, Any]) -> None:
             delete(session, _indices(params, method, len(session.modes)))
         elif method == 'fit.edit':
             edit(session, params)
+        elif method == 'fit.scale':
+            scale(session, params)
         elif method == 'fit.residual':
             show = params.get('show')
             if not isinstance(show, bool):
@@ -229,6 +231,26 @@ def edit(session: Any, params: Mapping[str, Any]) -> None:
         session.modes[k]['description'] = description.strip()
 
 
+def scale(session: Any, params: Mapping[str, Any]) -> None:
+    """`fit.scale`: the reference the `modes` take their published scale from, or every
+    record with `reference` empty (`ModalFitSession.set_scale_from`). Every mode is checked
+    before any changes, so a refusal leaves them all as they were."""
+    indices = _indices(params, 'fit.scale', len(session.modes))
+    reference = params.get('reference')
+    if not isinstance(reference, str):
+        raise bad_request('fit.scale needs "reference", a reference DOF or "" for every record')
+    before = [session.modes[k].get('scale_from') for k in indices]
+    try:
+        for k in indices:
+            session.set_scale_from(k, reference)
+    except ValueError:
+        for k, was in zip(indices, before):
+            session.modes[k].pop('scale_from', None)
+            if was:
+                session.modes[k]['scale_from'] = was
+        raise
+
+
 def publish(project: Any, fit: Fit, params: Mapping[str, Any]) -> str:
     """`fit.publish`: the confirmed modes added to the project as a shape
     set, or put in place of the set the fit was started from; its name."""
@@ -265,7 +287,7 @@ def publish(project: Any, fit: Fit, params: Mapping[str, Any]) -> str:
 
 
 #: the steps that change the confirmed modes, after each of which the fit is saved
-SAVES = ('fit.confirm', 'fit.refine', 'fit.delete', 'fit.edit')
+SAVES = ('fit.confirm', 'fit.refine', 'fit.delete', 'fit.edit', 'fit.scale')
 
 
 def save(project: Any, fit: Fit) -> bool:
@@ -316,8 +338,11 @@ def state(fit: Fit) -> dict[str, Any]:
         'modes': [{'frequency': float(mode['frequency']),
                    'damping': float(mode['damping']),
                    'description': str(mode.get('description') or ''),
-                   'mpc': _mpc(mode)}
+                   'mpc': _mpc(mode),
+                   'scale': mode.get('scale_from', ''),
+                   'scale_note': mode.get('scale_note', '')}
                   for mode in session.modes],
+        'scale_references': session.scale_references(),
         'view': _view(fit),
         'mac': _mac(fit),
         'coherence': fit.coherence,
@@ -381,14 +406,8 @@ def _view(fit: Fit) -> dict[str, Any]:
     f = session.frequencies
     unit = unit_text(frf.known_dim(session.rows[0])) if frf.num_records else None
     label = session.indicator.upper()
-    measured = fit.measured[session.indicator]
-    lines = [v.series(f'{label} {k + 1}', 'measured', *_finite(f, measured[k]))
-             for k in range(len(measured))]
-    synthesized = session.synthesis_singular_values()
-    if synthesized is not None:
-        for k in range(min(len(synthesized), len(measured))):
-            lines.append(v.series(f'{label} {k + 1}, synthesized', 'measured',
-                                  *_finite(f, synthesized[k]), follows=k))
+    lines = _indicator_lines(label, f, fit.measured[session.indicator],
+                             session.synthesis_singular_values())
     if fit.residual and session.modes:
         residual = session.residual_singular_values()
         floor = residual.max() * 1e-10
@@ -400,6 +419,64 @@ def _view(fit: Fit) -> dict[str, Any]:
     if curve is not None and len(curve[0]):
         lines.append(v.series('Pending mode', 'reference', *_finite(*curve)))
     return v.spectrum(f'{fit.frf}: {label}', v.axis('Frequency', 'Hz', 'linear'),
+                      v.axis(label, unit, 'log'), lines, link='frequency')
+
+
+def _indicator_lines(label: str, f: np.ndarray, measured: np.ndarray,
+                     synthesized: np.ndarray | None) -> list[dict]:
+    """Each measured singular value of the indicator solid, and the synthesis's following
+    it dashed in its color: the fit's view and Mode Indicators on an FRF and a shape set
+    draw the comparison alike."""
+    lines = [v.series(f'{label} {k + 1}', 'measured', *_finite(f, measured[k]))
+             for k in range(len(measured))]
+    if synthesized is not None:
+        for k in range(min(len(synthesized), len(measured))):
+            lines.append(v.series(f'{label} {k + 1}, synthesized', 'measured',
+                                  *_finite(f, synthesized[k]), follows=k))
+    return lines
+
+
+def resynthesized_indicators(project: Any, frf_name: str, records: list[int] | None,
+                             shapes_name: str, modes: list[int] | None,
+                             indicator: str, resynthesis: str = 'set') -> dict[str, Any]:
+    """Mode Indicators on an FRF with a shape set: the FRF's CMIF or QMIF and the set's
+    resynthesis of it, with no fit open.
+
+    The set is read on the records it says something about (`adoptable_records`). With
+    `resynthesis` "set" each mode participates as its shape says, residues phi phi^T / m:
+    the set alone, as it resynthesizes wherever it is exported to, and the check of what
+    was published. With "fitted" the set is read as Edit Fit opens it
+    (`ModalFitSession.adopt`): each mode's shape and participation fitted to the FRFs with
+    its pole held, weighted by the coherence the project would weight a fit by
+    (`Project.fit_coherence`), so the curves are the ones Edit Fit opens on, for a set
+    fitted here or imported. The two differ by however far the FRFs are from reciprocal (a
+    force gauge's calibration, a shaker's interaction with the structure). `modes` (picked
+    under the set) limit the synthesis to them; `records` (picked under the FRF) limit the
+    matrix."""
+    from hertzforge.core.modal_fit import ModalFitSession, adoptable_records, fit_refusal
+
+    frf = project[frf_name]
+    with core_refusals():
+        shapes = project[shapes_name].kept(modes)
+        why = fit_refusal(frf, records, shapes)
+    if why:
+        raise refused(why)
+    with core_refusals():
+        records = adoptable_records(frf, shapes, records)
+        coherence = project.fit_coherence(frf_name, records)
+        session = ModalFitSession(frf, records=records, coherence=(
+            None if coherence is None else project[coherence]))
+        session.set_indicator(indicator)
+        session.adopt(shapes, fit_participation=resynthesis == 'fitted')
+    label = indicator.upper()
+    lines = _indicator_lines(label, session.frequencies,
+                             session.measured_singular_values()[:CMIF_LINES],
+                             session.synthesis_singular_values(include_preview=False))
+    count = shapes.num_shapes
+    unit = unit_text(frf.known_dim(session.rows[0]))
+    reading = 'fitted to the FRFs' if resynthesis == 'fitted' else 'from the set alone'
+    return v.spectrum(f'{label} of {frf_name} with {shapes_name} resynthesized from {count} '
+                      f'mode{"s" * (count != 1)}, {reading}', v.axis('Frequency', 'Hz', 'linear'),
                       v.axis(label, unit, 'log'), lines, link='frequency')
 
 

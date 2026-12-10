@@ -343,6 +343,75 @@ def drive_point_records(data: Any, records: Sequence[int] | None = None) -> list
     return [int(i) for i in among if same_axis(data.response_dof[i], data.reference_dof[i])]
 
 
+def _dof_sign(dof: str) -> int:
+    """+1 or -1, the sign a DOF's direction is written with; +1 for a DOF
+    that does not parse, which `same_axis` matches only to itself."""
+    try:
+        return 1 if direction_code(parse_dof(dof)[1]) > 0 else -1
+    except ValueError:
+        return 1
+
+
+def reciprocal_pairs(frf: Any, records: Sequence[int] | None = None
+                     ) -> list[tuple[int, int, int]]:
+    """The records of an FRF set measured both ways round: H_jk, the
+    response at j to a force at k, beside H_kj, the response at k to a
+    force at j. A linear structure gives the two alike (Maxwell-Betti), so
+    how far they differ is how far the test is from reciprocal: a force
+    gauge's calibration, a shaker's interaction with the structure, a
+    misaligned accelerometer.
+
+    The two are matched by node and axis, either sign (`same_axis`), and by
+    what they measure (dimension and hint), so an acceleration record is not
+    paired with a force record at the same DOFs. A drive point is its own
+    reverse and is left out. Where a pair has more than one record each way
+    round, they are paired in the order they come.
+
+    Parameters
+    ----------
+    frf : Frf
+        The FRF set.
+    records : sequence of int, optional
+        The records to look among, every record when None.
+
+    Returns
+    -------
+    list of (int, int, int)
+        Each pair as (record, its reverse, sign), in the order of the first
+        record. The sign is +1 or -1: the reverse times the sign is measured
+        in the first record's directions, so the two compare directly when
+        one was written with a direction the other flips ('2Z-' against
+        '2Z+').
+
+    Raises
+    ------
+    TypeError
+        When the data is not an FRF set: a cross-spectral density is
+        Hermitian, so its two halves agree whatever the test.
+    """
+    if not isinstance(frf, Frf):
+        raise TypeError('reciprocal pairs are read from an FRF set: a cross-spectral density '
+                        'is the conjugate of itself turned round, whatever the test')
+    among = [int(i) for i in (range(int(frf.num_records)) if records is None else records)]
+    response, reference = frf.response_dof, frf.reference_dof
+    used: set[int] = set()
+    pairs = []
+    for at, a in enumerate(among):
+        if a in used or same_axis(response[a], reference[a]):
+            continue
+        for b in among[at + 1:]:
+            if (b not in used and same_axis(response[a], reference[b])
+                    and same_axis(reference[a], response[b])
+                    and frf.ordinate_dim[a] == frf.ordinate_dim[b]
+                    and frf.dimension_hint[a] == frf.dimension_hint[b]):
+                sign = (_dof_sign(response[a]) * _dof_sign(reference[a])
+                        * _dof_sign(response[b]) * _dof_sign(reference[b]))
+                pairs.append((a, b, sign))
+                used.update((a, b))
+                break
+    return pairs
+
+
 def autospectrum(data: Any, record: int) -> bool:
     """Whether one record of a spectrum is an autospectrum: a channel
     against itself, one DOF and one quantity on both sides.

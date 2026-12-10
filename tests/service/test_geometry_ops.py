@@ -189,11 +189,14 @@ def test_a_systems_row_puts_the_arrows_and_rings_on_it(project, validate):
     select = table['select']
     assert select == {'op': 'project.view_entities',
                       'params': {'geometry': 'Geometry', 'kind': 'coordinate_systems'},
-                      'param': 'cs', 'column': 0}
+                      'param': 'cs', 'column': 0, 'with': 'together',
+                      'legend': ['Pivot: dragged about its own axes', 'Moves with the pivot'],
+                      'toggle': {'param': 'whole', 'label': 'Whole geometry', 'on': False}}
     view, table = run(project, select['op'], **select['params'], cs=2)
     wire_views([view, table], validate)
     assert view['gizmo']['origin'] == pytest.approx([0.1, 0.0, 0.0])
-    assert view['gizmo']['slide']['params'] == {'geometry': 'Geometry', 'cs': 2}
+    assert view['gizmo']['slide']['params'] == {'geometry': 'Geometry', 'cs': 2,
+                                                'together': '', 'whole': False}
     # typed in its row: the system moves, and the arrows and rings with it
     edit = table['edit']
     view, table = run(project, edit['op'], **edit['params'], row=2, column='origin_y',
@@ -203,11 +206,14 @@ def test_a_systems_row_puts_the_arrows_and_rings_on_it(project, validate):
     view, table = run(project, edit['op'], **edit['params'], row=2, column='rotation_z',
                       value='90')
     assert np.asarray(view['gizmo']['axes'])[0] == pytest.approx([0.0, 1.0, 0.0], abs=1e-9)
+    # a row typed into names the pivot, not the rows riding with it, which the shell holds
+    assert table['select'] == {**select, 'current': '2'}
     # dragged: the same system, and the table says where it is now
     slide = view['gizmo']['slide']
     view, table = run(project, slide['op'], **slide['params'], axis='x', distance=0.05)
     assert float(cells(table)[1]['Origin Y [m]']) == pytest.approx(0.30)
-    assert 'pick' not in view and table['select'] == select
+    assert 'pick' not in view
+    assert table['select'] == {**select, 'current': '2', 'current_with': []}
     with pytest.raises(ProtocolError, match='no coordinate system 9'):
         run(project, select['op'], **select['params'], cs=9)
 
@@ -332,6 +338,101 @@ def test_a_coordinate_system_turns_slides_and_resets(project, validate):
     assert float(row['Origin Y [m]']) == pytest.approx(0.01)
     with pytest.raises(ProtocolError, match='no coordinate system 3'):
         run(project, 'project.reset_rotation', cs=3)
+
+
+def _frames(geometry):
+    return {int(c): np.array(m, dtype=float) for c, m in zip(geometry.cs_id, geometry.cs_matrix,
+                                                              strict=True)}
+
+
+def test_systems_riding_with_the_pivot_turn_with_it_as_one_body(project, validate):
+    from hertzforge.rotate import rotation_about
+
+    run(project, 'project.add_coordinate_system', x=0.1, name='gauge')
+    run(project, 'project.add_coordinate_system', y=0.2, name='other')
+    geometry = project['Geometry']
+    before, xyz = _frames(geometry), geometry.node_xyz.copy()
+    view, table = run(project, 'project.rotate_coordinate_system', cs=2, axis='z',
+                      angle=30.0, together='1')
+    wire_views([view, table], validate)
+    turn = rotation_about(before[2][2], np.radians(30))
+    pivot = before[2][3]
+    after = _frames(geometry)
+    for cs in (1, 2):
+        assert np.allclose(after[cs][:3], before[cs][:3] @ turn.T)
+        assert np.allclose(after[cs][3], pivot + turn @ (before[cs][3] - pivot))
+    assert np.allclose(after[3], before[3])
+    # the plate's nodes are placed in system 1, which rode along
+    assert np.allclose(geometry.node_xyz, pivot + (xyz - pivot) @ turn.T)
+    assert table['title'].endswith("turned 2, 1 +30° about 2's Z")
+    assert view['gizmo']['turn']['params'] == {'geometry': 'Geometry', 'cs': 2,
+                                               'together': '1', 'whole': False}
+    assert table['select']['current'] == '2' and table['select']['current_with'] == ['1']
+    assert table['select']['with'] == 'together'
+    assert table['select']['legend'][0].startswith('Pivot')
+    assert table['select']['toggle'] == {'param': 'whole', 'label': 'Whole geometry', 'on': False}
+
+
+def test_one_system_alone_still_turns_about_its_own_origin(project):
+    run(project, 'project.add_coordinate_system', x=0.1, name='gauge')
+    geometry = project['Geometry']
+    xyz = geometry.node_xyz.copy()
+    _view, table = run(project, 'project.rotate_coordinate_system', cs=2, axis='z', angle=30.0)
+    assert np.allclose(geometry.node_xyz, xyz)
+    assert table['title'].endswith('turned 2 +30° about its Z')
+    assert table['select']['current_with'] == []
+
+
+def test_the_whole_geometry_slides_with_the_pivot(project, validate):
+    run(project, 'project.add_coordinate_system', x=0.1, name='gauge')
+    geometry = project['Geometry']
+    # two nodes held in global: placed in a system the geometry does not have
+    geometry.node_def_cs[:2] = 9
+    before, xyz = _frames(geometry), geometry.node_xyz.copy()
+    view, table = run(project, 'project.slide_coordinate_system', cs=2, axis='y',
+                      distance=0.05, whole=True)
+    wire_views([view, table], validate)
+    step = 0.05 * before[2][1]
+    assert np.allclose(geometry.node_xyz, xyz + step)
+    assert all(np.allclose(_frames(geometry)[cs][3], before[cs][3] + step) for cs in (1, 2))
+    assert table['title'].endswith("moved the whole geometry +0.05 m along 2's Y")
+    assert table['select']['toggle']['on'] is True
+    # Whole geometry moves every system, but only the rows picked ride when it is turned off
+    assert table['select']['current_with'] == []
+    _view, table = run(project, 'project.view_entities', kind='coordinate_systems', cs=2,
+                       together='1', whole=True)
+    assert table['select']['current_with'] == ['1'] and table['select']['toggle']['on']
+
+
+def test_picking_rows_puts_the_riders_on_the_gizmo(project, validate):
+    run(project, 'project.add_coordinate_system', x=0.1, name='gauge')
+    run(project, 'project.add_coordinate_system', y=0.2, name='other')
+    view, table = run(project, 'project.view_entities', kind='coordinate_systems', cs=3,
+                      together='1-2')
+    wire_views([view, table], validate)
+    assert view['gizmo']['slide']['params']['cs'] == 3
+    assert view['gizmo']['slide']['params']['together'] == '1-2'
+    assert table['select']['current'] == '3'
+    assert table['select']['current_with'] == ['1', '2']
+
+
+def test_the_row_of_a_system_numbered_0_puts_the_gizmo_on_it(project):
+    run(project, 'project.add_coordinate_system', x=0.1, name='gauge')
+    geometry = project['Geometry']
+    geometry.renumber_coordinate_system(0, 0)
+    assert [int(c) for c in geometry.cs_id] == [0, 2]
+    view, table = run(project, 'project.view_entities', kind='coordinate_systems', cs=0)
+    assert view['gizmo']['slide']['params']['cs'] == 0
+    assert table['select']['current'] == '0'
+    view, _table = run(project, 'project.view_entities', kind='coordinate_systems')
+    assert 'gizmo' not in view, 'two systems and no row picked: on neither'
+
+
+def test_a_rider_the_geometry_does_not_have_is_refused(project):
+    run(project, 'project.add_coordinate_system', x=0.1, name='gauge')
+    with pytest.raises(ProtocolError, match='Geometry has no coordinate system 4'):
+        run(project, 'project.rotate_coordinate_system', cs=2, axis='z', angle=30.0,
+            together='1, 4')
 
 
 def test_dof_arrows_mark_a_tables_references_pointing_in(project, validate):

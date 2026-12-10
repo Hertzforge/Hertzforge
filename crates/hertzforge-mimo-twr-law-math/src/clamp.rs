@@ -40,8 +40,9 @@ impl Default for GrowthLimits {
 impl GrowthLimits {
     /// Refuse a value outside its range.
     pub fn check(&self) -> Result<(), Refusal> {
-        // Up to 120 dB, where the clamp no longer binds: `matrix` defaults
-        // there, the values its tuning study and screen ran with.
+        // Up to 120 dB, where the clamp no longer binds: the shipped `matrix`
+        // declares that (the law SDK's `MATRIX_GROWTH_LIMITS`, the values its
+        // tuning study and screen ran with); this type's own default is 6 dB.
         in_range("max_db_per_play", self.max_db_per_play, 1.0, 120.0)?;
         in_range(
             "max_peak_db_per_play",

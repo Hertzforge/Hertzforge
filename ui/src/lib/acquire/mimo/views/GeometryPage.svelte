@@ -12,7 +12,7 @@
 	import { cssVar, theme } from '$lib/theme/theme.svelte';
 	import { formatDb, formatFixed, formatNumber } from '$lib/viz/format';
 	import { arrowKey, buildGeometry, dofVector, nodeColors, type MimoGeometry } from '$lib/viz/geometry';
-	import { BAND_WORDS, bandClass, DEFAULT_BAND, errorCss, errorGradient, type RowBand } from '$lib/viz/scales';
+	import { bandWords, errorCss, errorGradient, type RowBand } from '$lib/viz/scales';
 	import type { MimoViewsState } from './mimoViews.svelte';
 	import { geometrySettings, plotId } from './pages';
 
@@ -22,7 +22,7 @@
 		/** Where the sensors and drives are, from the channel table; null when not entered. */
 		geometry?: MimoGeometry | null;
 		/** Each control's alarm and abort bands, in the setup's order. */
-		bands?: RowBand[];
+		bands?: (RowBand | undefined)[];
 	}
 	let { views, page, geometry = null, bands = [] }: Props = $props();
 
@@ -59,7 +59,7 @@
 	}
 
 	const labels = $derived(views.labels);
-	const band0 = $derived(bands[0] ?? DEFAULT_BAND);
+	const band0 = $derived(bands[0]);
 </script>
 
 <div class="geo" data-testid="mimo-geometry-page">
@@ -72,7 +72,7 @@
 					<Shape3DPane view={mesh.view} {colors}>
 						{#snippet legend()}
 							<div class="ltitle">{virtual ? 'Sensors and drives' : 'Sensor color: control error'}</div>
-							{#if !virtual}
+							{#if !virtual && band0}
 								<div class="bar" style:background={errorGradient(band0, tk)}></div>
 								<div class="ticks num"><span>{formatDb(-2 * band0.abort_db[0], 0)}</span><span>0 dB</span><span>{formatDb(2 * band0.abort_db[1], 0)}</span></div>
 							{/if}
@@ -99,11 +99,11 @@
 			<tbody>
 				{#each labels as l, i (i)}
 					{@const e = errors[i]}
-					{@const b = bands[i] ?? DEFAULT_BAND}
+					{@const b = bands[i]}
 					<tr>
 						<td><span class="sw" style:background={e === undefined ? 'transparent' : errorCss(e, b, tk)}></span>{l}</td>
 						<td class="r num">{e === undefined ? '-' : formatDb(e, 2)}</td>
-						<td class="band">{e === undefined ? '' : BAND_WORDS[bandClass(e, b)]}</td>
+						<td class="band">{e === undefined ? '' : bandWords(e, b)}</td>
 						{#if dofReading}
 							{@const row = dofReading.rows.find((r) => r.label === l)}
 							<td class="r num">{row ? (typeof row.value === 'number' ? formatNumber(row.value, 4) : row.value) : '-'}{row?.unit ? ` ${row.unit}` : ''}</td>

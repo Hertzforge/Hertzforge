@@ -302,6 +302,9 @@ class TransformReport:
         For modal FRFs expanded at a channel table on another geometry,
         the projection's report (`core.correlate.project_shapes`); empty
         when the set's own DOFs were read.
+    flexibility_of : str or None
+        For modal FRFs expanded at a channel table with their set's
+        residual flexibility added, the set it is the residual of.
     """
 
     shared: dict[str, list[str]] = field(default_factory=dict)
@@ -312,6 +315,7 @@ class TransformReport:
     notes: list[str] = field(default_factory=list)
     basis: str | None = None
     projection: dict = field(default_factory=dict)
+    flexibility_of: str | None = None
 
     @property
     def worst_residual(self) -> float:

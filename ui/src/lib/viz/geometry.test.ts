@@ -65,11 +65,16 @@ describe('the geometry view', () => {
 
 	it('colors each sensor by its error on the lightness-ordered scale, everything else neutral', () => {
 		const m = buildGeometry(cube, [1, 1]);
-		const c = nodeColors(m, [0, 4, 9], [], 'light', [0.5, 0.5, 0.5]);
+		const band = { alarm_db: [3, 3] as [number, number], abort_db: [6, 6] as [number, number] };
+		const c = nodeColors(m, [0, 4, 9], [band, band, band], 'light', [0.5, 0.5, 0.5]);
 		const L = (node: number) => lightness([c[3 * node] * 255, c[3 * node + 1] * 255, c[3 * node + 2] * 255]);
 		const [s0, s1, s2] = m.sensorNodes.map(([first]) => L(first));
 		expect(s0).toBeGreaterThan(s1);
 		expect(s1).toBeGreaterThan(s2);
 		expect(L(0)).toBeCloseTo(L(m.driveNodes[0][0]), 6);
+		// a sensor whose control the service sent no band for is not judged: neutral, like a drive
+		const unbanded = nodeColors(m, [0, 4, 9], [band, band], 'light', [0.5, 0.5, 0.5]);
+		const at = m.sensorNodes[2][0];
+		expect([...unbanded.subarray(3 * at, 3 * at + 3)]).toEqual([0.5, 0.5, 0.5]);
 	});
 });

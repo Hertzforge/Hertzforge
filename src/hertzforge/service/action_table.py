@@ -20,6 +20,7 @@ from . import projects, verbs
 from .actions import _fill, _object_params, _placed
 from .descriptors import Operation, Param
 from .parsing import ALL_PICKED, picks_text
+from .tree import residual_index
 
 #: what two objects draw together, the table of `show._pair`'s branches
 #: (tests/service/test_action_table.py holds the two to each other)
@@ -105,7 +106,14 @@ LIVE = frozenset({'project.set_averaging', 'project.set_projection',
 #: readings whose form has no Apply either: drawn as the form opens and again after each change,
 #: since running them changes nothing. Live rows that carry `shows`
 SHOWN_LIVE = frozenset({'project.wavelet', 'project.color_element_shapes',
-                        'project.play_element_shapes', 'project.shocks', 'project.cmif'})
+                        'project.play_element_shapes', 'project.shocks', 'project.cmif',
+                        'project.reciprocal_pairs',
+                        # a comparison's Scores: it keeps a window only when it is changed
+                        'project.set_time_comparison_window'})
+#: forms that open as their object is picked alone, beside the views it draws, so the settings
+#: behind those views are at hand without a click: the views come first with the defaults, and
+#: the form is where they are changed (Brandon, 2026-12-06)
+OPENS = frozenset({'project.set_time_comparison_window'})
 #: readings of one record that ask which, by name, when more than one is in play: the records
 #: picked under the object, or all of them when it is picked whole
 CHOOSES_RECORD = frozenset({'project.wavelet'})
@@ -132,6 +140,7 @@ PICKED = {'project.synthesize_modal_frfs': {'modes': 'source'},
           'project.compute_modal_responses': {'modes': 'shapes', 'records': 'source'},
           'project.plan_instrumentation': {'modes': 'source'},
           'project.extract_sine': {'records': 'source'},
+          'project.cmif': {'records': 'frf', 'modes': 'shapes'},
           # one channel read against a reference: the measured object's record
           'project.spec_chance': {'record': 'spectrum'},
           'project.signature': {'record': 'before'},
@@ -145,6 +154,11 @@ PICKED = {'project.synthesize_modal_frfs': {'modes': 'source'},
           'project.match_modes': _TWO_SETS,
           'project.projection_overlay': _TWO_SETS,
                 'project.mac': _TWO_SETS}
+
+#: the actions that read an object's Residual item, by the param naming the object: its
+#: `residual` param is filled from the tree, true when the Residual is picked or the object is
+#: selected whole and has one (`tree.residual_index`), and left off the form
+RESIDUAL = {'project.synthesize_modal_frfs': 'source'}
 
 #: the actions that take an object whole whatever is picked under it, and why: every other
 #: action reads what is picked (`PICKED`, `PICKED_LISTS`)
@@ -390,7 +404,9 @@ def defaults(project: Any, kinds: list[str], names: list[str],
         if kind in ('channel_table', 'matched_modes'):
             return ['Table']
         if kind == 'time_comparison':
-            return ['Scores']
+            # its Scores row is its form (`project.set_time_comparison_window`), which draws
+            # the same reading
+            return []
         return [] if kind in NO_VIEW else ['Plot']
     if len(kinds) == 2:
         joint = JOINT.get(tuple(sorted(kinds)))  # type: ignore[arg-type]
@@ -710,7 +726,8 @@ def _merge_row(project: Any, op: Operation, names: list[str],
 
 
 def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
-             part: dict[str, Any] | None) -> dict[str, Any]:
+             part: dict[str, Any] | None, residual: frozenset[str] = frozenset()
+             ) -> dict[str, Any]:
     from .ops_files import export_formats
     from .server import OPERATIONS
 
@@ -820,6 +837,19 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
                 # breakpoint's row is a breakpoint.
                 fill['picked'] = picks_text(picked) if picked else ALL_PICKED
                 unasked += ['picked', getattr(op.run, 'picked_key', 'record')]
+        holder = fill.get(RESIDUAL.get(op.id, ''))
+        if holder is not None:
+            # the Residual is read with the modes: picked under the object, or the object
+            # selected whole when it has one; picked alone it has no modes to go with
+            if holder in residual and not records.get(holder):
+                rows.append(_op_row(op, 'Pick the modes to go with the Residual, or the '
+                                        'object whole', fill=fill))
+                continue
+            carried = holder in residual or (
+                not records.get(holder) and residual_index(project, holder) is not None)
+            # a row's fill is text, a boolean's 'true' or 'false' (`Param.coerce`)
+            fill['residual'] = 'true' if carried else 'false'
+            unasked.append('residual')
         if where in ('mate', 'solid', 'group') and part:
             # what is picked in the tree is what the row acts on
             picked = verbs.picked_ids(part)
@@ -856,9 +886,11 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
             # every field filled, so the row opens the table at once rather than a form
             fill.setdefault('family', '')
             fill.setdefault('groups', '')
-            fill.setdefault('cs', 0)
+            fill.setdefault('cs', -1)
+            fill.setdefault('together', '')
+            fill.setdefault('whole', False)
             more['omit'] = list(dict.fromkeys([*more.get('omit', []), 'kind', 'family',
-                                               'groups', 'cs']))
+                                               'groups', 'cs', 'together', 'whole']))
         if op.id == 'project.mesh_solids' and where == 'solid':
             # the solids picked, all at one size: the size they are likely to hold at,
             # as shells when every one is flat
@@ -945,6 +977,16 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
             fill.update(_averaging_fill(project, fill.get('source')))
         if op.id == 'project.set_truncation':
             fill.update(_truncation_fill(project, fill.get('source')))
+        if op.id == 'project.set_time_comparison_window':
+            from .ops_time_compare import linked_geometry
+
+            # the form opens on the window the comparison holds and is drawn at once with it,
+            # before the settings it would otherwise read could reach it
+            held = project[fill['source']]
+            fill.update({'start': repr(held.start), 'stop': repr(held.stop)})
+            if linked_geometry(project, fill['source']) is None:
+                # no geometry to draw the scores on: the reading says to link one
+                more['omit'] = [*more.get('omit', []), 'correlation', 'fem']
         if op.id == 'project.set_filter':
             fill.update(_filter_fill(project, fill.get('source')))
         if op.id == 'project.set_shock':
@@ -966,10 +1008,24 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
                 rows.append(_op_row(op, f'It has no {what}{among}', fill=fill))
                 continue
             more['picks'] = {fill['data']: found}
+        if op.id == 'project.reciprocal_pairs':
+            # it picks the pairs in the tree, as Drive Points does, and draws them a pair to a
+            # color, so a shape set picked next resynthesizes those records alone
+            from hertzforge.core.data import reciprocal_pairs
+
+            picked = records.get(fill['frf']) or None
+            found = reciprocal_pairs(project[fill['frf']], picked)
+            if not found:
+                among = ' among the records picked' if picked else ''
+                rows.append(_op_row(op, f'It has no reciprocal pairs{among}', fill=fill))
+                continue
+            more['picks'] = {fill['frf']: sorted(r for a, b, _sign in found for r in (a, b))}
         if op.id in LIVE or op.id in SHOWN_LIVE:
             more['live'] = True
         if op.id in SHOWN_LIVE:
             more['shows'] = True
+        if op.id in OPENS and len(names) == 1 and not where:
+            more['opens'] = True
         said = more.pop('verb', None)
         rows.append({**_op_row(op, fill=fill, **more), **({'verb': said} if said else {})})
     if where == 'solid' and part and len(verbs.picked_ids(part)) == 1:
@@ -1353,9 +1409,12 @@ def _together_column(project: Any, geometry: str, part: dict[str, Any], where: s
 
 
 def action_table(project: Any, objects: list[str], records: dict[str, list[int]],
-                 part: dict[str, Any] | None = None) -> dict[str, Any]:
+                 part: dict[str, Any] | None = None,
+                 residual: Iterable[str] = ()) -> dict[str, Any]:
     """`{'columns': [...]}`: the selection's column first, then one for each
-    object that could be added, then one for any object at all."""
+    object that could be added, then one for any object at all. `residual`
+    names the objects whose Residual item is picked (`tree.residual_picks`),
+    taken out of `records`."""
     verbs_of = {name: projects.verbs_of(project, name) for name, _obj in project.items()}
     every: list[Chosen] = [(name, projects.kind_of(obj), verbs_of[name]) for name, obj in project.items()]
     by_name = {c[0]: c for c in every}
@@ -1363,7 +1422,7 @@ def action_table(project: Any, objects: list[str], records: dict[str, list[int]]
     by_kind: dict[str, list[Chosen]] = {}
     for item in every:
         by_kind.setdefault(item[1], []).append(item)
-    current = _current(project, chosen, records, part)
+    current = _current(project, chosen, records, part, frozenset(residual))
     columns = [current]
     where = verbs.part_key(part)
     if chosen and where:

@@ -121,9 +121,6 @@ desktop/src                         starts and ends the control service; on quit
 
 # Reads, writes and analyses data; opens no output and cannot stop a run
 crates/hertzforge-recorder          records inputs only: drive rows stripped, no output channel, capture-only arm gate
-crates/hertzforge-formats           file readers and writers for recorded data
-crates/hertzforge-data              data containers for recorded and analysed data
-crates/hertzforge-insight           offline analysis of recorded runs
 crates/hertzforge-buildinfo         the build stamp a run's provenance carries
 crates/hertzforge-demo              a demonstration bound to the simulator; nothing in the product depends on it
 # The suite's protocol: one contract for both services. Its control part is
@@ -136,5 +133,8 @@ schema/PROTOCOL.md                  the suite's protocol, for both services; its
 schema/golden                       test frames every codec is checked against
 schema/make_golden.py               writes the test frames
 schema/make_golden_drive.py         writes the golden drive folder; the control service checks every drive file again before it arms
+schema/interface.json               the protocol description, generated from the services' code; tests and clients read it, the services never do
+schema/no_definition_baseline.txt   the methods the protocol description may still list without a schema definition; a test reads it, the services never do
+schema/make_interface.py            writes the description's analysis part from the analysis service's operations
 src/hertzforge                      the analysis service and the Python package; it has no route to a drive
 ui                                  the shell: a client of the control service, never the only protection (invariant 4)

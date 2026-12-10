@@ -91,3 +91,25 @@ export function moreIn(table: ActionTable, module: Workspace): { module: Workspa
 export function kindWords(kind: string): string {
 	return kind === '*' ? 'object' : kind.replace(/_/g, ' ');
 }
+
+/**
+ * A combination column's heading in words, drawn beside its icons now that the columns stack and
+ * the heading has the pane's width: "with time history", "with any object", "with another element group".
+ */
+export function columnWords(column: ActionColumn): string {
+	if (column.parts?.length) {
+		const kind = column.parts[column.parts.length - 1];
+		return `with another ${kind === 'group' ? 'element group' : kind.replace(/^part:/, '').replace(/_/g, ' ')}`;
+	}
+	const last = column.kinds[column.kinds.length - 1];
+	return last === '*' ? 'with any object' : `with ${kindWords(last)}`;
+}
+
+/**
+ * How many of the stacked columns start below the visible part of the pane: the cue a Mac's hidden
+ * scrollbar leaves to us. `bottom` is the pane's lower edge and `tops` the top of each column's
+ * heading, in the same coordinates; a heading that shows less than 8 px of itself counts as hidden.
+ */
+export function hiddenBelow(bottom: number, tops: number[]): number {
+	return tops.filter((top) => top + 8 >= bottom).length;
+}

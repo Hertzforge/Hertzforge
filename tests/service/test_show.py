@@ -82,11 +82,16 @@ def test_an_frf_on_a_geometry_is_its_operating_shape_at_the_loudest_line(plate, 
     assert mode['label'].startswith('ODS at') and 'shape_imag' in mode
     assert mode['frequency_hz'] > 0 and np.abs(mode['shape']).max() > 0
     assert curves['view'] == 'spectrum'
-    # a line is drawn at full scale with its fullest deflection at phase zero: the real
-    # part is the larger one, and the two together reach 1 at the DOF that moves most
+    # the fullest deflection is at phase zero: the real part is the larger one
     real, imag = np.asarray(mode['shape']), np.asarray(mode['shape_imag'])
     assert np.abs(real).max() > np.abs(imag).max()
-    assert np.hypot(real, imag).max() == pytest.approx(1.0, abs=1e-5)
+    # sent at the FRFs' own values at that line, which the view scales to draw: the DOF that
+    # moves most reaches the largest FRF there
+    data = plate.project[frf]
+    line = int(np.argmin(np.abs(np.asarray(data.abscissa) - mode['frequency_hz'])))
+    loudest = np.abs(np.asarray(data.ordinate)[:, line]).max()
+    assert np.hypot(real, imag).max() == pytest.approx(loudest, rel=1e-4)
+    assert stage['true_shape'] == {'unit': '(m/s²)/N', 'label': 'Acceleration'}
 
 
 def test_a_shape_set_shows_on_its_geometry_or_as_its_table_and_mac(plate, validate):
@@ -375,6 +380,7 @@ def test_a_psd_envelope_leaves_out_a_cross_record_listed_first(plate, validate):
         assert mode['label'].startswith('Envelope')
         moved = np.abs(np.asarray(mode['shape'])).max(axis=1)
         assert np.allclose(moved[moved > 0], 1.0), 'three equal autospectra, equal motion'
+        assert 'true_shape' not in out['views'][0], 'an envelope has no one true scale'
         assert '1 cross records are not part of an envelope' in out['note']
     finally:
         project.remove('Partial')

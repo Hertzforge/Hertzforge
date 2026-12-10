@@ -24,6 +24,7 @@
  */
 
 import type {
+	AgentSeatState,
 	Alarm,
 	BandDb,
 	ChannelRow,
@@ -130,6 +131,8 @@ export interface ControlServerOptions {
 	/** The simulator's inputs and outputs (default 8 and 1), so a larger channel table can be seen. */
 	simInputs?: number;
 	simOutputs?: number;
+	/** The station's agent seat, carried in `session.state` and `session.changed` when given; absent, as with no setting file (or a service from before the seat), they carry none. */
+	agentSeat?: AgentSeatState;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -802,7 +805,13 @@ export function runFolderName(at: Date, runId: string, test = 'random'): string 
 const LIVE_STATES: RandomRunState[] = ['armed', 'running', 'review', 'stopping'];
 const DRIVING: RandomPhase[] = ['engaged', 'full_level'];
 
-export function createControlServer(options: ControlServerOptions = {}): MockServer {
+/** The mock control service, and a way to change the station's seat setting while it serves. */
+export interface ControlMock extends MockServer {
+	/** The setting changes (`undefined`: the setting file is removed): every connection is sent `session.changed`. */
+	setAgentSeat(seat: AgentSeatState | undefined): void;
+}
+
+export function createControlServer(options: ControlServerOptions = {}): ControlMock {
 	const speed = options.speed ?? 1;
 	const timeoutS = options.timeoutS ?? TIMEOUT_S;
 	const niReal = options.niReal ?? false;
@@ -947,7 +956,8 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 	function sessionChanged() {
 		const controller = seatView();
 		const orphan_s = orphanS();
-		for (const c of connections) c.emit('session.changed', { role: seat?.conn === c ? 'controller' : 'observer', controller, orphan_s });
+		const agent = options.agentSeat ? { agent_seat: options.agentSeat } : {};
+		for (const c of connections) c.emit('session.changed', { role: seat?.conn === c ? 'controller' : 'observer', controller, orphan_s, ...agent });
 	}
 
 	function armSeatClock() {
@@ -2071,6 +2081,10 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 	return {
 		hello: { type: 'hello', protocol: 'sds/1', service: 'control', version: '0.1.0-mock' },
 		latencyMs: () => 25,
+		setAgentSeat: (seat) => {
+			options.agentSeat = seat;
+			sessionChanged();
+		},
 		attach: (c) => {
 			connections.add(c);
 			names.set(c, `client ${++clients}`);
@@ -2170,7 +2184,8 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 				controller: seatView(),
 				orphan_s: orphanS(),
 				heartbeat_s: HEARTBEAT_S,
-				timeout_s: timeoutS
+				timeout_s: timeoutS,
+				...(options.agentSeat ? { agent_seat: options.agentSeat } : {})
 			}),
 			'session.claim': (params, conn) => {
 				if (params.name !== undefined && (typeof params.name !== 'string' || !params.name)) refuse('bad_request', 'bad_params', '"name" must be a non-empty string.', { param: 'name' });

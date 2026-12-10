@@ -373,6 +373,8 @@ pub trait MimoRunHandle: Send + Sync {
     fn controller_lost(&self, name: &str);
     /// As [`MimoRunDriver::controller_back`].
     fn controller_back(&self, name: &str);
+    /// As [`MimoRunDriver::note`].
+    fn note(&self, text: &str, data: &serde_json::Value);
 }
 
 /// What the service needs from a MIMO Random run.
@@ -451,6 +453,9 @@ pub trait MimoRunDriver: Send {
     fn controller_lost(&mut self, _name: &str) {}
     /// The controlling client came back within the timeout.
     fn controller_back(&mut self, _name: &str) {}
+    /// A note from the service for the run's log (the agent seat's hand-offs,
+    /// refusals and approvals), with its data.
+    fn note(&mut self, _text: &str, _data: &serde_json::Value) {}
     /// Use the identification set in the folder `path` for this run, before it
     /// starts: the run then skips the noise floor and identification. Refused
     /// (`identification_mismatch`) when it was measured on another setup, checked

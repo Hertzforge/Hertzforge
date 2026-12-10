@@ -7,9 +7,11 @@ test files. The refit's test asked for both shapes back to a MAC of
 side of the least squares and not the other, still lands there. On
 data synthesized exactly from the poles the user confirmed, the joint
 solve is exact — so it is held to exact here, with weights and
-without. A mode far from the rest is a cluster of one and keeps its
-sequential fit, and a cluster beside it is solved on what that mode
-leaves (fixed 2026-10-11: it was solved on the measurement whole).
+without. A mode far from the rest is a cluster of one: its pole is
+searched and its shape fitted again as Confirm fits it, so one placed
+off its peak comes back onto it, and a cluster beside it is solved on
+what that mode leaves (fixed 2026-10-11: it was solved on the
+measurement whole).
 
 The ridge rungs of the refit's ladder are not pinned: on exact data
 the unregularized rung wins, and on noisy data which rung wins is the
@@ -29,9 +31,10 @@ from hertzforge.core.modal_fit import ModalFitSession
 RESPONSES = ['1Z+', '2Z+', '3Z+']
 
 
-def _frf(truth):
-    """Accelerances synthesized from `truth`, driven at 1Z+."""
-    frequencies = np.linspace(20.0, 80.0, 1201)
+def _frf(truth, lines=1201):
+    """Accelerances synthesized from `truth`, driven at 1Z+, on `lines`
+    lines from 20 to 80 Hz."""
+    frequencies = np.linspace(20.0, 80.0, lines)
     omega = 2.0 * np.pi * frequencies
     rows = np.zeros((3, len(frequencies)), dtype=complex)
     for f_r, zeta, phi in truth:
@@ -47,6 +50,10 @@ PAIR = [(50.0, 0.02, np.array([1.0, 0.5, -0.5])),
         (53.0, 0.02, np.array([0.2, 1.0, 0.6]))]
 
 FAR = (75.0, 0.02, np.array([0.7, -0.4, 1.0]))
+
+#: a lightly damped mode between two lines 0.5 Hz apart, where a cursor
+#: placed by hand misses its pole by a large part of its half-power width
+LIGHT = (50.2, 0.005, np.array([1.0, -0.6, 0.8]))
 
 
 def _coherence(frf):
@@ -85,13 +92,43 @@ def test_a_cluster_is_refit_on_what_the_other_modes_leave(weighted):
     back 1.2 % and 4.0 % off (2026-10-11). Solved on the measurement
     less that mode at its sequential residues, the pair comes back to
     what the third mode's own fit allows — it is off by 1e-4 itself —
-    and the third, a cluster of one, keeps its sequential fit."""
+    and the third, a cluster of one, comes no further from its own
+    shape."""
     session = _fitted(PAIR + [FAR], weighted)
     alone = session.modes[2]['shape'].copy()
     assert session.refine_residues() == 3
     for mode, (_f, _z, phi) in zip(session.modes, PAIR):
         assert np.allclose(mode['shape'][:3], phi, atol=1e-3)
-    assert np.array_equal(session.modes[2]['shape'], alone)
+    assert (np.linalg.norm(session.modes[2]['shape'][:3] - FAR[2])
+            <= np.linalg.norm(alone[:3] - FAR[2]))
+
+
+@pytest.mark.parametrize('complex_modes', [False, True])
+@pytest.mark.parametrize('off', [0.3, -0.15])
+def test_refine_moves_a_lone_mode_placed_off_its_peak_onto_it(complex_modes, off):
+    """A frequency placed by hand is fitted where it was placed, with the
+    damping searched there, so a cursor 0.15 or 0.3 Hz off a 0.5 % mode
+    gives a damping and an amplitude fitted to the wrong frequency.
+    Refine searches the pole of a mode alone as it searches a cluster's
+    and fits its shape again there, and the mode comes back onto its
+    pole. The pick stays where it was placed, so taking the mode back or
+    replaying the fit still finds it."""
+    f_r, zeta, phi = LIGHT
+    session = ModalFitSession(_frf([LIGHT], lines=121))
+    session.set_complex(complex_modes)
+    session.move_to(f_r + off)
+    session.confirm()
+    placed = session.pick(0)
+    assert abs(placed[0] - f_r) > 0.1 and abs(placed[1] - zeta) > 5e-4, (
+        'the placed mode is visibly off, or this checks nothing')
+    assert session.refine_residues() == 1
+    mode = session.modes[0]
+    assert mode['frequency'] == pytest.approx(f_r, abs=1e-6)
+    assert mode['damping'] == pytest.approx(zeta, abs=1e-7)
+    assert np.allclose(np.abs(mode['shape']), np.abs(phi), atol=1e-5)
+    # the participation moved with the shape: the mode takes out all there is
+    assert np.linalg.norm(session.residual_matrix()) < 1e-6 * np.linalg.norm(session.matrix)
+    assert session.pick(0) == placed and session.confirmed == [placed]
 
 
 def test_coherence_weighs_each_channel_by_its_inverse_variance():

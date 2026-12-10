@@ -362,6 +362,10 @@ this same attribute, and it is read as a time comparison.
             modal_damping        only where a source carried one
             reference_only       only where a fit measured some DOFs
                                  as references alone
+            scale_reference      only where a fit scaled a mode from
+                                 one reference: per mode, that
+                                 reference's DOF, '' where every
+                                 record set the scale
 
 ## `element_shapes/`
 

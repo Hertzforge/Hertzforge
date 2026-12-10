@@ -311,3 +311,27 @@ def test_a_project_file_imported_into_an_open_project_adds_to_it(tmp_path):
     assert set(state.project) == {'mine', 'th', 'th PSDs'}
     assert set(added) == {'th', 'th PSDs'}
     assert state.project.provenance['th PSDs']['source'] == 'th'
+
+
+def test_a_channel_table_saved_as_excel_says_the_geometry_its_directions_come_from(
+        project, tmp_path):
+    from openpyxl import load_workbook
+
+    from hertzforge.core.channel_table import ChannelTable
+    from hertzforge.project import Project
+
+    node = int(project['Geometry'].node_id[0])
+    table = ChannelTable({'channel': [1], 'node': [node], 'direction': ['Z+'],
+                          'channel_type': ['acceleration'], 'unit': ['g']})
+    project.add('Channels', table)
+    (reading,) = run(project, 'project.save_as', object='Channels', format='excel',
+                     path=str(tmp_path / 'channels'))
+    assert rows(reading)['Directions from']['value'] == 'Geometry'
+    header = next(load_workbook(tmp_path / 'channels.xlsx').active.iter_rows(values_only=True))
+    assert header[-2:] == ('Nearest Axis', 'Angle to Axis (deg)')
+    alone = Project()
+    alone.add('Channels', table)
+    (reading,) = run(alone, 'project.save_as', object='Channels', format='excel',
+                     path=str(tmp_path / 'alone'))
+    row = rows(reading)['Directions from']
+    assert row['status'] == 'warn' and 'left out' in row['value']

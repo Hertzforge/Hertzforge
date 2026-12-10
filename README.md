@@ -148,6 +148,7 @@ node tools/e2e-sim/random_sim.mjs --shots <folder for screenshots>
 | [`docs/hforge-format.md`](docs/hforge-format.md) | The layout inside a `.hforge` file (projects, measurements, tables), for reading one without Hertzforge |
 | [`docs/run-folder.md`](docs/run-folder.md) | The run folder a control run leaves on disk, and what a Random run saves |
 | [`docs/desktop-app.md`](docs/desktop-app.md) | The desktop app |
+| [`docs/agent-seat.md`](docs/agent-seat.md) | The agent seat setting: turning it on at the station, installing agent clients, the agent listener |
 | [`docs/documentation.md`](docs/documentation.md) | Documentation and typing conventions for contributors |
 | [`docs/drive-path.md`](docs/drive-path.md) | The drive path: its invariants, its safety tests, and what a pull request that touches it carries |
 | [`docs/run-data.md`](docs/run-data.md) | Run data: what a run's record holds, the rules a change to it follows, and the Run data section |

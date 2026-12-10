@@ -6,7 +6,10 @@
 //! run itself; [`Session::expire`] says when the service must stop one. Time is
 //! passed in, so every rule here is tested without waiting.
 
+use crate::agent_client::AgentClient;
+use crate::approvals::Approvals;
 use crate::protocol::{ErrorCode, MethodError};
+use crate::seat::{AgentSeat, Hander, Level, Scope, StopOn};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
@@ -48,6 +51,8 @@ struct Seat {
     conn: Option<ConnId>,
     name: String,
     lease: String,
+    /// Set while an agent client holds the seat (a person handed it off).
+    agent: Option<AgentSeat>,
 }
 
 /// The result of a successful `session.claim`.
@@ -74,6 +79,10 @@ pub struct Session {
     deadline: Option<Instant>,
     heartbeat: Duration,
     timeout: Duration,
+    /// The agent's requests, the people's approvals and Gate 2.
+    pub approvals: Approvals,
+    /// Connections the service has seen close: no seat is handed to one.
+    gone: std::collections::HashSet<ConnId>,
 }
 
 impl Session {
@@ -84,7 +93,14 @@ impl Session {
             deadline: None,
             heartbeat,
             timeout,
+            approvals: Approvals::default(),
+            gone: std::collections::HashSet::new(),
         }
+    }
+
+    /// The service saw connection `conn` close.
+    pub fn mark_gone(&mut self, conn: ConnId) {
+        self.gone.insert(conn);
     }
 
     pub fn heartbeat(&self) -> Duration {
@@ -141,13 +157,221 @@ impl Session {
 
     /// The `session.state` result for `conn`.
     pub fn state(&self, conn: ConnId, now: Instant, live: bool) -> Value {
-        json!({
+        let mut state = json!({
             "role": if self.is_controller(conn) { "controller" } else { "observer" },
             "controller": self.controller_view(),
             "orphan_s": self.orphan_s(now, live),
             "heartbeat_s": self.heartbeat.as_secs_f64(),
             "timeout_s": self.timeout.as_secs_f64(),
+        });
+        add_members(&mut state, &self.seat_members());
+        add_members(&mut state, &self.approvals.members());
+        state
+    }
+
+    /// What `session.changed` adds to today's members: the agent holder's and the
+    /// approvals' members, or null when neither has anything to say.
+    pub fn changed_members(&self) -> Value {
+        let mut m = json!({});
+        add_members(&mut m, &self.seat_members());
+        add_members(&mut m, &self.approvals.members());
+        if m.as_object().is_some_and(|o| o.is_empty()) {
+            Value::Null
+        } else {
+            m
+        }
+    }
+
+    /// The members an agent holder adds to `session.state` and `session.changed`
+    /// (`holder_kind`, `level`, `scope`, `handed_by`, `stop_on`, `suspended`), or
+    /// null while a person holds the seat or nobody does: those messages are then
+    /// as they always were.
+    pub fn seat_members(&self) -> Value {
+        self.agent_seat().map_or(Value::Null, AgentSeat::members)
+    }
+
+    /// The hand-off an agent client holds the seat under now: its name and the
+    /// seat's lease, new at every hand-off.
+    pub fn hand_off_key(&self) -> Option<(String, String)> {
+        let s = self.seat.as_ref()?;
+        s.agent.as_ref()?;
+        Some((s.name.clone(), s.lease.clone()))
+    }
+
+    /// The agent's seat, present or absent, while an agent client holds it.
+    pub fn agent_seat(&self) -> Option<&AgentSeat> {
+        self.seat.as_ref().and_then(|s| s.agent.as_ref())
+    }
+
+    pub fn agent_seat_mut(&mut self) -> Option<&mut AgentSeat> {
+        self.seat.as_mut().and_then(|s| s.agent.as_mut())
+    }
+
+    /// `seat.hand_off`: the person holding the seat hands it to the agent client on
+    /// connection `to`, at `level`. The caller has checked the level against the
+    /// site's and the client's ceilings. The person's lease is kept, so the seat
+    /// returns to them under it.
+    pub fn hand_off(
+        &mut self,
+        from: ConnId,
+        to: ConnId,
+        client: AgentClient,
+        level: Level,
+        scope: Scope,
+        stop_on: StopOn,
+    ) -> Result<(), MethodError> {
+        self.require_controller(from)?;
+        if self.gone.contains(&to) {
+            return Err(MethodError::named(
+                ErrorCode::Refused,
+                "agent_not_connected",
+                "That agent client's connection has closed.",
+            ));
+        }
+        let Some(seat) = self.seat.as_ref() else {
+            return Err(MethodError::internal("the holder has no seat"));
+        };
+        if seat.agent.is_some() {
+            return Err(MethodError::named(
+                ErrorCode::Refused,
+                "agent_holds",
+                "An agent client holds the seat; take it back first.",
+            ));
+        }
+        let handed_by = Hander {
+            conn: from,
+            name: seat.name.clone(),
+            lease: seat.lease.clone(),
+        };
+        self.leases += 1;
+        self.seat = Some(Seat {
+            conn: Some(to),
+            name: client.name.clone(),
+            lease: new_lease(self.leases),
+            agent: Some(AgentSeat {
+                client,
+                level,
+                scope,
+                stop_on,
+                handed_by,
+                saw_run: false,
+                run_module: None,
+                suspended: None,
+            }),
+        });
+        self.deadline = None;
+        Ok(())
+    }
+
+    /// `seat.take_back`, and a person's `session.claim` while an agent client holds
+    /// the seat: the person on `conn` takes it, present agent or absent, with no
+    /// consent from the agent. The run, if any, goes on. The person who handed it
+    /// off gets their own lease back; anyone else a new one.
+    pub fn take_back(
+        &mut self,
+        conn: ConnId,
+        name: Option<&str>,
+        default_name: &str,
+    ) -> Result<Claimed, MethodError> {
+        let Some(agent) = self.agent_seat() else {
+            return Err(MethodError::named(
+                ErrorCode::Refused,
+                "no_agent_holds",
+                "No agent client holds the seat; there is nothing to take back.",
+            ));
+        };
+        let hander = agent.handed_by.clone();
+        let lease = if hander.conn == conn {
+            hander.lease.clone()
+        } else {
+            self.leases += 1;
+            new_lease(self.leases)
+        };
+        let name = name.map(str::to_owned).unwrap_or_else(|| {
+            if hander.conn == conn {
+                hander.name.clone()
+            } else {
+                default_name.to_owned()
+            }
+        });
+        self.seat = Some(Seat {
+            conn: Some(conn),
+            name,
+            lease: lease.clone(),
+            agent: None,
+        });
+        self.deadline = None;
+        Ok(Claimed {
+            lease,
+            resumed: false,
         })
+    }
+
+    /// An agent client's `session.claim`. It never takes a free seat or a person's;
+    /// it learns its lease while it holds the seat, and resumes its own seat with
+    /// that lease within the timeout after a drop.
+    pub fn claim_agent(
+        &mut self,
+        conn: ConnId,
+        client: &AgentClient,
+        lease: Option<&str>,
+        now: Instant,
+    ) -> Result<Claimed, MethodError> {
+        let in_time = self.deadline.is_none_or(|d| now < d);
+        if let Some(seat) = self.seat.as_mut() {
+            if seat.conn == Some(conn) {
+                return Ok(Claimed {
+                    lease: seat.lease.clone(),
+                    resumed: false,
+                });
+            }
+            let own = seat.agent.as_ref().is_some_and(|a| {
+                a.client.name == client.name && a.client.fingerprint == client.fingerprint
+            });
+            if seat.conn.is_none() && own && lease == Some(seat.lease.as_str()) && in_time {
+                seat.conn = Some(conn);
+                self.deadline = None;
+                return Ok(Claimed {
+                    lease: seat.lease.clone(),
+                    resumed: true,
+                });
+            }
+        }
+        Err(MethodError::named(
+            ErrorCode::Refused,
+            "agent_cannot_claim",
+            "An agent client receives the seat only from a person's hand-off; it cannot \
+             claim it.",
+        )
+        .with_detail(json!({"holder": self.holder()})))
+    }
+
+    /// The agent's hold ends (it released the seat, its run scope ended, or its
+    /// absent seat ran out of time): the seat returns to the person who handed it
+    /// off if that person is still connected; otherwise it is free, as after a
+    /// release (a live run is kept for the timeout). True if anything changed.
+    pub fn return_seat(
+        &mut self,
+        connected: &dyn Fn(ConnId) -> bool,
+        now: Instant,
+        live: bool,
+    ) -> bool {
+        let Some(hander) = self.agent_seat().map(|a| a.handed_by.clone()) else {
+            return false;
+        };
+        if connected(hander.conn) {
+            self.seat = Some(Seat {
+                conn: Some(hander.conn),
+                name: hander.name,
+                lease: hander.lease,
+                agent: None,
+            });
+            self.deadline = None;
+        } else {
+            self.seat = None;
+            self.deadline = live.then(|| now + self.timeout);
+        }
+        true
     }
 
     /// The connection holding control, while it is present.
@@ -182,6 +406,9 @@ impl Session {
         default_name: &str,
         now: Instant,
     ) -> Result<Claimed, MethodError> {
+        if self.agent_seat().is_some() {
+            return self.take_back(conn, name, default_name);
+        }
         if let Some(seat) = &self.seat {
             if let Some(holder) = seat.conn {
                 if holder == conn {
@@ -230,6 +457,7 @@ impl Session {
             conn: Some(conn),
             name,
             lease: lease.clone(),
+            agent: None,
         });
         self.deadline = None;
         Ok(Claimed { lease, resumed })
@@ -262,11 +490,37 @@ impl Session {
     /// Run the orphan clock. At the deadline an absent seat is given up, and a live
     /// run with nobody present in control is due its safe stop.
     pub fn expire(&mut self, now: Instant, live: bool) -> Expiry {
+        self.expire_with(now, live, &|_| false)
+    }
+
+    /// [`Session::expire`], where an absent agent's seat goes back at the deadline
+    /// to the person who handed it off, if `connected` says they are still here.
+    pub fn expire_with(
+        &mut self,
+        now: Instant,
+        live: bool,
+        connected: &dyn Fn(ConnId) -> bool,
+    ) -> Expiry {
         let Some(deadline) = self.deadline else {
             return Expiry::default();
         };
         if now < deadline {
             return Expiry::default();
+        }
+        let absent_agent = self
+            .seat
+            .as_ref()
+            .is_some_and(|s| s.conn.is_none() && s.agent.is_some());
+        if absent_agent
+            && self
+                .agent_seat()
+                .is_some_and(|a| connected(a.handed_by.conn))
+        {
+            self.return_seat(connected, now, live);
+            return Expiry {
+                changed: true,
+                safe_stop: false,
+            };
         }
         self.deadline = None;
         if self.seat.as_ref().is_some_and(|s| s.conn.is_none()) {
@@ -288,8 +542,18 @@ impl Session {
     /// observer at their peer address.
     pub fn client_name(&self, conn: ConnId, peer: &str) -> String {
         match &self.seat {
+            Some(s) if s.conn == Some(conn) && s.agent.is_some() => format!("{} (agent)", s.name),
             Some(s) if s.conn == Some(conn) => format!("{} (controller)", s.name),
             _ => format!("an observer at {peer}"),
+        }
+    }
+}
+
+/// Add the members of `extra` (an object, or null for none) to `obj`.
+pub fn add_members(obj: &mut Value, extra: &Value) {
+    if let (Some(o), Some(e)) = (obj.as_object_mut(), extra.as_object()) {
+        for (k, v) in e {
+            o.insert(k.clone(), v.clone());
         }
     }
 }
@@ -445,5 +709,152 @@ mod tests {
         s.claim(1, None, None, "peer", t).unwrap();
         assert!(!s.release(2, t, true));
         assert!(s.is_controller(1));
+    }
+
+    fn agent() -> AgentClient {
+        AgentClient::for_tests("Bench agent", Level::Run)
+    }
+
+    /// The person on 1 holds the seat and hands it to the agent on 9 at Run.
+    fn handed(s: &mut Session, t: Instant, scope: Scope) -> String {
+        let lease = s.claim(1, Some("Shell"), None, "peer", t).unwrap().lease;
+        s.hand_off(1, 9, agent(), Level::Run, scope, StopOn::default())
+            .unwrap();
+        lease
+    }
+
+    #[test]
+    fn a_hand_off_seats_the_agent_and_the_messages_say_so() {
+        let mut s = session();
+        let t = Instant::now();
+        handed(&mut s, t, Scope::Run);
+        assert!(s.is_controller(9) && !s.is_controller(1));
+        assert_eq!(s.client_name(9, "peer9"), "Bench agent (agent)");
+        let st = s.state(1, t, false);
+        assert_eq!(st["role"], "observer");
+        assert_eq!(st["holder_kind"], "agent");
+        assert_eq!(st["level"], 3);
+        assert_eq!(st["scope"], "run");
+        assert_eq!(st["handed_by"], "Shell");
+        // Only the holder hands off, and only a person's seat.
+        let e = s
+            .hand_off(1, 8, agent(), Level::Plan, Scope::Run, StopOn::default())
+            .unwrap_err();
+        assert_eq!(e.reason, Some("not_controller"));
+        let e = s
+            .hand_off(9, 8, agent(), Level::Plan, Scope::Run, StopOn::default())
+            .unwrap_err();
+        assert_eq!(e.reason, Some("agent_holds"));
+    }
+
+    #[test]
+    fn a_person_seat_has_none_of_the_agent_members() {
+        let mut s = session();
+        let t = Instant::now();
+        s.claim(1, Some("Shell"), None, "peer", t).unwrap();
+        assert_eq!(s.seat_members(), Value::Null);
+        let st = s.state(1, t, false);
+        assert_eq!(st.as_object().unwrap().len(), 5, "{st}");
+    }
+
+    #[test]
+    fn any_person_takes_the_seat_back_and_a_claim_is_a_take_back() {
+        let mut s = session();
+        let t = Instant::now();
+        let lease = handed(&mut s, t, Scope::UntilTakenBack);
+        // The one who handed off gets their own lease back.
+        let c = s.claim(1, None, None, "peer", t).unwrap();
+        assert_eq!(c.lease, lease);
+        assert_eq!(s.holder(), Some("Shell"));
+        assert!(s.agent_seat().is_none());
+        // Anyone else takes it too, with a new lease.
+        s.hand_off(1, 9, agent(), Level::Run, Scope::Run, StopOn::default())
+            .unwrap();
+        let c = s.take_back(2, None, "peer2").unwrap();
+        assert_ne!(c.lease, lease);
+        assert_eq!(s.holder(), Some("peer2"));
+        let e = s.take_back(3, None, "peer3").unwrap_err();
+        assert_eq!(e.reason, Some("no_agent_holds"));
+    }
+
+    #[test]
+    fn an_agent_never_claims_but_resumes_its_own_lease() {
+        let mut s = session();
+        let t = Instant::now();
+        let e = s.claim_agent(9, &agent(), None, t).unwrap_err();
+        assert_eq!(e.reason, Some("agent_cannot_claim"), "a free seat");
+        let person = s.claim(1, None, None, "peer", t).unwrap().lease;
+        let e = s.claim_agent(9, &agent(), None, t).unwrap_err();
+        assert_eq!(e.reason, Some("agent_cannot_claim"), "a person's seat");
+        s.dropped(1, t);
+        let e = s.claim_agent(9, &agent(), Some(&person), t).unwrap_err();
+        assert_eq!(e.reason, Some("agent_cannot_claim"), "a person's lease");
+        s.claim(1, None, Some(&person), "peer", t).unwrap();
+        s.hand_off(1, 9, agent(), Level::Run, Scope::Run, StopOn::default())
+            .unwrap();
+        let own = s.claim_agent(9, &agent(), None, t).unwrap().lease;
+        s.dropped(9, t);
+        let other = AgentClient::for_tests("Other agent", Level::Run);
+        let e = s.claim_agent(10, &other, Some(&own), t).unwrap_err();
+        assert_eq!(e.reason, Some("agent_cannot_claim"), "another client");
+        let late = t + TIMEOUT + Duration::from_millis(1);
+        assert!(s.claim_agent(10, &agent(), Some(&own), late).is_err());
+        let c = s
+            .claim_agent(10, &agent(), Some(&own), t + Duration::from_secs(1))
+            .unwrap();
+        assert!(c.resumed);
+        assert!(s.is_controller(10));
+    }
+
+    #[test]
+    fn an_orphaned_agent_seat_goes_back_to_a_connected_person_else_the_safe_stop() {
+        let mut s = session();
+        let t = Instant::now();
+        handed(&mut s, t, Scope::UntilTakenBack);
+        s.dropped(9, t);
+        let e = s.expire_with(t + TIMEOUT, true, &|c| c == 1);
+        assert!(e.changed && !e.safe_stop);
+        assert!(s.is_controller(1), "back with the person who handed off");
+        s.hand_off(1, 9, agent(), Level::Run, Scope::Run, StopOn::default())
+            .unwrap();
+        s.dropped(9, t);
+        let e = s.expire_with(t + TIMEOUT, true, &|_| false);
+        assert!(e.changed && e.safe_stop, "nobody to return it to");
+        assert_eq!(s.controller_view(), Value::Null);
+    }
+
+    #[test]
+    fn a_returned_seat_goes_to_the_person_or_is_free() {
+        let mut s = session();
+        let t = Instant::now();
+        handed(&mut s, t, Scope::Run);
+        assert!(s.return_seat(&|c| c == 1, t, true));
+        assert!(s.is_controller(1));
+        assert!(
+            !s.return_seat(&|_| true, t, true),
+            "a person's seat is not returned"
+        );
+        s.hand_off(1, 9, agent(), Level::Run, Scope::Run, StopOn::default())
+            .unwrap();
+        assert!(s.return_seat(&|_| false, t, true));
+        assert_eq!(s.controller_view(), Value::Null);
+        assert_eq!(
+            s.orphan_s(t, true),
+            Some(30.0),
+            "a live run is kept for the timeout"
+        );
+    }
+
+    #[test]
+    fn no_seat_is_handed_to_a_connection_that_closed() {
+        let mut s = session();
+        s.claim(1, Some("Operator"), None, "x", Instant::now())
+            .unwrap();
+        s.mark_gone(9);
+        let e = s
+            .hand_off(1, 9, agent(), Level::Run, Scope::Run, StopOn::default())
+            .unwrap_err();
+        assert_eq!(e.reason, Some("agent_not_connected"));
+        assert_eq!(s.holder_conn(), Some(1), "the person keeps the seat");
     }
 }

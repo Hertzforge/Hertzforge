@@ -117,8 +117,9 @@ pub const MAX_ENVELOPE_ABORT_FRAC: f64 = 1.0;
 pub const DEFAULT_FIRST_DRIVE_RATIO: f64 = 2.0;
 
 /// The largest rise a setup may allow the drive's peak or a line of it
-/// from one call to the next, dB. The matrix law's own growth limits are
-/// 120 dB a play (A-19), so a controller limit above that adds nothing a
+/// from one call to the next, dB. The shipped `matrix` declares growth
+/// limits of 120 dB a play (A-19; the law SDK's `MATRIX_GROWTH_LIMITS`, not
+/// the law math's default of 6 dB), so a controller limit above that adds nothing a
 /// law can use, and with no bound a setup at 1,000 dB left the ceiling as
 /// the only bound on growth between plays.
 pub const MAX_RISE_DB: f64 = 120.0;

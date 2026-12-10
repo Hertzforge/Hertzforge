@@ -1,0 +1,9 @@
+<script lang="ts">
+	import { agentControlsShown } from '$lib/agent/seat';
+	import { acquire } from '$lib/acquire/store.svelte';
+	const acq = acquire();
+</script>
+
+{#if agentControlsShown(acq.agentSeat)}
+	<button onclick={() => acq.call('seat.take_back', {})}>Take back the seat</button>
+{/if}

@@ -9,7 +9,7 @@
  */
 
 import type { Shape3DView } from '$lib/protocol/types';
-import { errorRgb, type RowBand, type ThemeKind, DEFAULT_BAND } from './scales';
+import { errorRgb, type RowBand, type ThemeKind } from './scales';
 
 export type Vec3 = [number, number, number];
 
@@ -185,14 +185,13 @@ export function dofVector(rows: { label: string; value: number | string }[]): nu
  * its band), drives and everything else in a neutral gray. `errors[i]` is sensor i's error in
  * dB, or null for none.
  */
-export function nodeColors(mesh: GeometryMesh, errors: (number | null)[], bands: RowBand[], theme: ThemeKind, neutral: [number, number, number]): Float32Array {
+export function nodeColors(mesh: GeometryMesh, errors: (number | null)[], bands: (RowBand | undefined)[], theme: ThemeKind, neutral: [number, number, number]): Float32Array {
 	const out = new Float32Array(mesh.view.nodes.length);
 	for (let i = 0; i < out.length; i += 3) out.set(neutral, i);
 	const rgb = [0, 0, 0];
 	mesh.sensorNodes.forEach(([first, count], i) => {
 		const e = errors[i];
-		if (e === null || e === undefined || !Number.isFinite(e)) return;
-		errorRgb(e, bands[i] ?? DEFAULT_BAND, theme, rgb);
+		if (e === null || e === undefined || !errorRgb(e, bands[i], theme, rgb)) return;
 		for (let k = 0; k < count; k++) out.set([rgb[0] / 255, rgb[1] / 255, rgb[2] / 255], 3 * (first + k));
 	});
 	return out;

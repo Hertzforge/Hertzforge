@@ -387,8 +387,8 @@ def test_edit_fit_refuses_a_complex_set_with_no_modal_a_and_says_so_before_it_is
                            modal_mass=[2j, 0.0, 2j], mass_unit='kg')
     project = _project_of(H=_frf(), C=complex_set)
     row = _row_of(project, ['H', 'C'], 'self.edit_fit')
-    assert not row['ready'] and 'modal A' in row['reason']
-    with pytest.raises(ProtocolError, match='modal A'):
+    assert not row['ready'] and row['reason'].endswith(': 50 Hz (modal A 0)'), row['reason']
+    with pytest.raises(ProtocolError, match=r': 50 Hz \(modal A 0\)$'):
         fitting.start(project, {'frf': 'H', 'shapes': 'C'})
 
 
@@ -434,7 +434,9 @@ def test_a_kept_dof_follows_its_mode_when_the_fit_flips_it():
     fit = fitting.start(project, {'frf': 'H', 'shapes': 'Big'})
     fit.session.modes[0]['shape'] = -2.0 * fit.session.modes[0]['shape']
     published = fit.session.shape_set()
-    assert np.allclose(published.shape_matrix, [[*(-2.0 * PHI[0]), -1.4]])
+    # the published shape is solved from the FRFs, so its size is theirs and not the
+    # doubled one; the sign is the fit's, and the DOF the fit does not cover follows it
+    assert np.allclose(published.shape_matrix, [[*(-PHI[0]), -0.7]], atol=1e-3)
 
 
 def test_edit_fit_honors_a_modal_mass():
@@ -488,7 +490,9 @@ def test_a_drive_point_written_with_opposite_signs_is_a_drive_point():
     overlay = synthesize_overlay(published, negated)
     scale = np.abs(negated.ordinate).max()
     assert np.abs(overlay.ordinate - negated.ordinate).max() < 1e-3 * scale
-    assert np.allclose(fit.session.synthesis_records(), overlay.ordinate)
+    # the fit draws its own shapes and the set holds the reciprocal ones solved from the
+    # same FRFs: one curve to the tolerance either meets the measurement with
+    assert np.abs(fit.session.synthesis_records() - overlay.ordinate).max() < 1e-3 * scale
 
 
 def test_fit_modes_stops_when_no_mode_is_left():
@@ -730,3 +734,46 @@ def test_each_mode_carries_the_phase_collinearity_it_was_fitted_from(project, va
     edit = fitting.state(fitting.start(project, {'frf': 'FRF', 'shapes': name}))
     validate(frames.to_wire(edit)[0], 'fitState')
     assert edit['modes'][0]['mpc'] is None
+
+
+def test_a_modes_scale_is_taken_from_the_reference_picked_in_its_row(project, validate):
+    """`fit.scale` sets the reference the picked modes take their published scale from; the
+    state lists the choices and each mode's, and the set saved carries them."""
+    fit = _two_confirmed(project)
+    first = fitting.state(fit)
+    validate(frames.to_wire(first)[0], 'fitState')
+    assert first['scale_references'] == ['101Z+', '110Z+', '1304Z+', '1310Z+']
+    assert [m['scale'] for m in first['modes']] == ['', '']
+    every = fit.session.shape_set()
+    fitting.act(fit, 'fit.scale', {'modes': [0, 1], 'reference': '110Z+'})
+    after = fitting.state(fit)
+    validate(frames.to_wire(after)[0], 'fitState')
+    assert [(m['scale'], m['scale_note']) for m in after['modes']] == [('110Z+', '')] * 2
+    published = fit.session.shape_set()
+    assert published.scale_reference == ['110Z+', '110Z+']
+    assert not np.allclose(published.shape_matrix, every.shape_matrix), \
+        'the plate is not exactly reciprocal, so one reference scales it differently'
+    fitting.act(fit, 'fit.scale', {'modes': [1], 'reference': ''})
+    assert [m['scale'] for m in fitting.state(fit)['modes']] == ['110Z+', '']
+
+
+def test_a_scale_refused_for_one_mode_changes_none(project):
+    fit = _two_confirmed(project)
+    fitting.act(fit, 'fit.scale', {'modes': [1], 'reference': '101Z+'})
+    mode = fit.session.modes[0]
+    mode['participation'] = mode['participation'].copy()
+    mode['participation'][fit.session.references.index('1304Z+')] *= -1.0
+    with pytest.raises(ProtocolError, match='cannot take its scale from 1304Z\\+'):
+        fitting.act(fit, 'fit.scale', {'modes': [1, 0], 'reference': '1304Z+'})
+    assert [m.get('scale_from', '') for m in fit.session.modes] == ['', '101Z+']
+    with pytest.raises(ProtocolError, match='"reference", a reference DOF'):
+        fitting.act(fit, 'fit.scale', {'modes': [0]})
+    with pytest.raises(ProtocolError, match='there is no mode 3'):
+        fitting.act(fit, 'fit.scale', {'modes': [2], 'reference': ''})
+
+
+def test_a_scale_set_through_the_server_is_saved_in_the_project():
+    _fit, answer = _through_the_server(('fit.start', {'frf': 'FRF'}), ('fit.confirm', {}),
+                                      ('fit.scale', {'modes': [0], 'reference': '1310Z+'}))
+    assert answer['fit']['modes'][0]['scale'] == '1310Z+'
+    assert 'project' in answer, 'a scale changes the set, which is saved as the fit goes'

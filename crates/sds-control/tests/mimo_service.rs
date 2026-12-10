@@ -1128,3 +1128,148 @@ async fn mimo_random_no_connection_is_dropped_while_the_station_is_built() {
     c.ok("mimo_random.abort", json!({})).await;
     wait_mimo(&mut c, "the end", |d| d["state"] == "finished").await;
 }
+
+/// The agent seat's notes reach MIMO Random's run log through its run: a hand-off
+/// and a take-back during a live run are in the record's log, naming who acted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_random_a_hand_off_and_a_take_back_are_noted_in_the_runs_log() {
+    use sds_control::agent_client::{AgentClient, FixedCeiling};
+    use sds_control::seat::Level;
+    const AGENT: &str = "Bench agent";
+    let svc = Service::with_options(real_options(
+        0.0,
+        Duration::from_secs(600),
+        Duration::from_secs(5),
+    ));
+    svc.set_site_ceiling(Arc::new(FixedCeiling(Level::Run)));
+    let addr = serve(svc.clone()).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let agents = listener.local_addr().unwrap();
+    tokio::spawn(sds_control::server::serve_as_agent(
+        listener,
+        svc.clone(),
+        AgentClient::for_tests(AGENT, Level::Run),
+    ));
+    let _a = Client::connect(agents).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let levels = json!([{"db": -12, "dwell_s": 600}, {"db": 0}]);
+    c.ok(
+        "mimo_random.setup",
+        json!({"setup": setup(levels, 600.0, false)}),
+    )
+    .await;
+    c.ok("mimo_random.start", json!({})).await;
+    wait_mimo(&mut c, "the first rung", |d| d["phase"] == "engaged").await;
+    let mut handed = false;
+    for _ in 0..100 {
+        let r = c
+            .call_raw(
+                "seat.hand_off",
+                json!({"to": AGENT, "level": 0, "scope": "until_taken_back"}),
+            )
+            .await;
+        if r.get("error").is_none() {
+            handed = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(handed, "the agent connected");
+    c.ok("seat.take_back", json!({})).await;
+    c.ok("mimo_random.abort", json!({})).await;
+    let done = wait_mimo(&mut c, "the abort", |d| d["state"] == "finished").await;
+    let log = record_log(&done).await;
+    let hand = logged(&log, "action", "hand_off");
+    assert_eq!(hand["kind"], "note", "{hand}");
+    assert_eq!(hand["data"]["to"], format!("{AGENT} (agent)"), "{hand}");
+    let back = logged(&log, "action", "take_back");
+    assert!(
+        back["data"]["by"]
+            .as_str()
+            .is_some_and(|b| b.starts_with("Shell")),
+        "{back}"
+    );
+}
+
+/// A take-back while an agent's approved start waits for the station: it is
+/// answered at once (nothing holds it up), it voids the approval, and the run is
+/// stopped before anything drives; the start is refused `approval_void`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_random_a_take_back_during_an_agents_start_is_quick_and_nothing_drives() {
+    use sds_control::agent_client::{AgentClient, FixedCeiling};
+    use sds_control::seat::Level;
+    const AGENT: &str = "Bench agent";
+    let (o, built) = slow_station(
+        Duration::from_secs(6),
+        1,
+        adapter::ANSWER_WAIT,
+        Duration::from_secs(5),
+    );
+    let svc = Service::with_options(o);
+    svc.set_site_ceiling(Arc::new(FixedCeiling(Level::Run)));
+    let addr = serve(svc.clone()).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let agents = listener.local_addr().unwrap();
+    tokio::spawn(sds_control::server::serve_as_agent(
+        listener,
+        svc.clone(),
+        AgentClient::for_tests(AGENT, Level::Run),
+    ));
+    let mut a = Client::connect(agents).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let levels = json!([{"db": -6, "dwell_s": 600}, {"db": 0}]);
+    c.ok(
+        "mimo_random.setup",
+        json!({"setup": setup(levels, 600.0, false)}),
+    )
+    .await;
+    let mut handed = false;
+    for _ in 0..100 {
+        let r = c
+            .call_raw(
+                "seat.hand_off",
+                json!({"to": AGENT, "level": 3, "scope": "until_taken_back"}),
+            )
+            .await;
+        if r.get("error").is_none() {
+            handed = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(handed, "the agent connected");
+    let r = a
+        .ok(
+            "seat.request",
+            json!({"kind": "run", "module": "mimo_random"}),
+        )
+        .await;
+    c.ok("seat.setup_ready", json!({})).await;
+    c.ok("seat.approve", json!({"id": r["id"]})).await;
+    let mut obs = Client::connect(addr).await;
+    let start = a.send("mimo_random.start", json!({})).await;
+    building(&built, 1).await;
+    let t0 = Instant::now();
+    let back = tokio::time::timeout(
+        Duration::from_secs(2),
+        c.call_raw("seat.take_back", json!({})),
+    )
+    .await
+    .expect("the take-back is answered while the station is built");
+    assert!(back.get("error").is_none(), "{back}");
+    let took = t0.elapsed();
+    assert!(took < Duration::from_secs(1), "the take-back took {took:?}");
+    let r = a.answer(start, LONG).await.expect("the start is answered");
+    assert_eq!(r["error"]["reason"], "approval_void", "{r}");
+    let done = wait_mimo(&mut obs, "the end", |d| d["state"] == "finished").await;
+    let seen = phases(&obs);
+    assert!(
+        !seen.iter().any(|p| ARMED_OR_DRIVING.contains(&p.as_str())),
+        "drove on a voided approval: {seen:?} {done}"
+    );
+    let rep = obs.ok("mimo_random.report", json!({})).await["report"].clone();
+    assert_eq!(rep["loops"], 0, "{rep}");
+    eprintln!("take-back answered in {took:?}");
+}

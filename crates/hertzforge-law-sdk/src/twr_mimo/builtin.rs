@@ -6,14 +6,19 @@
 //! parameter means the same mathematics on either side. A law of your own
 //! does not need this module.
 //!
-//! Every default here is the law math's own: the gain, the Tikhonov floor,
-//! the start scale and the growth clamps are [`MatrixParams::default`],
-//! [`GradientParams::default`] and [`PairedParams::with_pairing`]. Two knobs
+//! The defaults here are not all the law math's own. `gradient` and `paired`
+//! declare the law math's [`GradientParams::default`] and
+//! [`PairedParams::with_pairing`]. `matrix`, `followed` and `tempered` declare
+//! the owner's defaults instead (2026-11-29 and 2026-11-30), the values the
+//! tuning study and screen ran with: gain 0.25 (the law math's
+//! [`MatrixParams::default`] has 0.5), Tikhonov floor 0.01 (0.05 in the law
+//! math) and growth limits 120, 120 and 40 dB ([`MATRIX_GROWTH_LIMITS`]; the
+//! law math's [`GrowthLimits`] default is 6, 6 and 40). Two knobs
 //! have no default in the law math and are set here: the condition limit
 //! used when truncation is chosen (1000) and the pairing of `paired`
 //! (`spread`, the pairing the law math's own parity vectors use; on a square
-//! setup it is drive j with control j). `followed` declares
-//! [`FollowedParams::default`] and `tempered` [`TemperedParams::default`].
+//! setup it is drive j with control j). The other parameters of `followed`
+//! and `tempered` are [`FollowedParams::default`] and [`TemperedParams::default`].
 
 use super::{
     math, Context, GrowthLimits, Inputs, ManifestBuilder, MimoTwrManifest, Model, Outputs,

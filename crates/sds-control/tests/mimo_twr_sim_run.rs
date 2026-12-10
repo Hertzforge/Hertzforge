@@ -750,7 +750,6 @@ async fn mimo_twr_a_stop_and_an_abort_end_the_run_under_their_own_outcomes() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn mimo_twr_a_dropped_controller_ends_in_the_safe_stop() {
     let addr = serve(Service::with_options(opts(Duration::from_secs(2)))).await;
-    let mut watcher = Client::connect(addr).await;
     let mut c = Client::connect(addr).await;
     let s = TwrStructure::Linear4x4;
     let sha = controller(&mut c, s, 11).await;
@@ -762,6 +761,10 @@ async fn mimo_twr_a_dropped_controller_ends_in_the_safe_stop() {
     c.ok("mimo_twr.proceed", json!({})).await;
     c.wait_for("the first play", LONG, |e| e.topic() == "mimo_twr.play")
         .await;
+    // The watcher connects only now: a screen that reads nothing answers no
+    // heartbeat, and the service lets it go after three (15 s), which a slow
+    // host can spend reaching the first play.
+    let mut watcher = Client::connect(addr).await;
     drop(c);
     let end = wait_state(&mut watcher, &id, "finished").await;
     assert_eq!(end["end"]["outcome"], "safe_stop", "{end}");

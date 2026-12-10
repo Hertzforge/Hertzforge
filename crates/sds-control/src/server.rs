@@ -8,7 +8,12 @@
 //!
 //! The service listens on loopback only ([`check_loopback`]): every client is on the
 //! computer that runs the test.
+//! Agent clients are the one exception: while the station's seat setting is on, they
+//! reach the same service on a listener of their own ([`crate::agent_seat`]), over
+//! TLS with an installed certificate, and their connections carry the client
+//! ([`Conn::agent`]).
 
+use crate::agent_client::{AgentClient, SeatOff, SiteCeiling};
 use crate::codec::{self, Arrays, Frame};
 use crate::mimo::driver::DriverFactory;
 use crate::mimo::MimoRun;
@@ -20,6 +25,8 @@ use crate::random::run::{self as rrun, ArmContext, Cmd, LevelTarget, RunPlan, Ru
 use crate::random::subscribe::{self, Subscription};
 use crate::random::view::{self, RunView, State, StationRef};
 use crate::random::RandomRun;
+use crate::seat_protected;
+use crate::seat_setting::SeatSummary;
 use crate::session::{self, ConnId, Session, Signed};
 use crate::sim::{self, RunRequest, SimRun};
 use crate::station::{self, NiScanner, Selection, StationPlan, Stations};
@@ -34,8 +41,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{broadcast, mpsc, Mutex};
+use tokio::net::TcpListener;
+use tokio::sync::{broadcast, mpsc, watch, Mutex};
 use tokio_tungstenite::tungstenite::Message;
 
 #[path = "server_mimo.rs"]
@@ -63,8 +70,15 @@ mod mixed_methods;
 #[path = "server_sine.rs"]
 mod sine_methods;
 
+#[path = "server_agent.rs"]
+mod agent_methods;
+#[path = "server_approvals.rs"]
+mod approval_methods;
 #[path = "server_explorer.rs"]
 mod explorer_methods;
+#[path = "server_seat.rs"]
+mod seat_methods;
+pub use seat_methods::CallFlags;
 #[path = "server_modal_test.rs"]
 mod modal_test_methods;
 #[path = "server_playback.rs"]
@@ -73,6 +87,7 @@ mod playback_methods;
 mod recorder_methods;
 #[path = "server_twr.rs"]
 mod twr_methods;
+pub use agent_methods::agent_connection;
 
 /// Display event topic of the `sim.*` runs.
 pub const DISPLAY_TOPIC: &str = "random.display";
@@ -93,9 +108,47 @@ const ARM_WAIT: Duration = Duration::from_secs(120);
 /// How often the shutdown looks whether the run it stopped has ended.
 const SHUTDOWN_POLL: Duration = Duration::from_millis(50);
 
+/// The calls that end or stop a run. None takes a path, and none waits on the
+/// seat-folder guard ([`Service::refuse_seat_paths`]): stopping is never delayed
+/// by a look at the file system.
+pub const PATHLESS_METHODS: [&str; 32] = [
+    "sim.stop",
+    "random.stop",
+    "random.abort",
+    "mimo_random.stop",
+    "mimo_random.abort",
+    "shock.stop",
+    "shock.abort",
+    "srs.stop",
+    "srs.abort",
+    "mimo_shock.stop",
+    "mimo_shock.abort",
+    "mimo_sine.stop",
+    "mimo_sine.abort",
+    "mimo_twr.stop",
+    "mimo_twr.abort",
+    "sine.stop",
+    "sine.abort",
+    "mixed.stop",
+    "mixed.abort",
+    "mimo_mixed.stop",
+    "mimo_mixed.abort",
+    "explorer.stop",
+    "explorer.abort",
+    "playback.stop",
+    "playback.abort",
+    "modal_test.drive_stop",
+    "modal_test.end",
+    "modal_test.abort",
+    "recorder.stop",
+    "recorder.abort",
+    "twr.stop",
+    "twr.abort",
+];
+
 /// The methods that could start a drive or raise one. Once shutdown has begun
 /// ([`Service::shutdown`]) they are refused; one already under way finishes first.
-const DRIVE_METHODS: [&str; 83] = [
+pub(crate) const DRIVE_METHODS: [&str; 83] = [
     "random.arm",
     "random.start",
     "random.proceed",
@@ -181,8 +234,17 @@ const DRIVE_METHODS: [&str; 83] = [
     "mimo_mixed.part",
 ];
 
+/// The methods this service serves, each by name, as the unknown-method message
+/// lists them.
+pub fn served_methods() -> Vec<&'static str> {
+    METHODS
+        .split([',', ' '])
+        .filter(|w| !w.is_empty() && *w != "and")
+        .collect()
+}
+
 /// The methods this service serves, for the unknown-method message.
-const METHODS: &str = "session.state, session.claim, session.release, station.list, \
+pub(crate) const METHODS: &str = "session.state, session.claim, session.release, station.list, \
     station.select, channels.get, channels.set, channels.apply, random.configure, random.arm, random.start, \
     random.proceed, random.level, random.mode, random.stop, random.abort, random.reset, \
     random.clear, random.state, random.config, random.log, random.subscribe, mimo_random.setup, \
@@ -240,7 +302,8 @@ const METHODS: &str = "session.state, session.claim, session.release, station.li
     modal_test.undo, modal_test.clear_point, modal_test.target_from_hit, modal_test.drive_start, \
     modal_test.drive_stop, modal_test.sim_hit, modal_test.end, modal_test.abort, \
     modal_test.reset, modal_test.clear, modal_test.state, modal_test.log, laws.list, laws.import, laws.check, sim.profiles, \
-    sim.start, sim.stop and sim.state";
+    sim.start, sim.stop, sim.state, seat.hand_off, seat.take_back, seat.request, \
+    seat.approve, seat.decline, seat.why, seat.answer, seat.setup_ready and run.outcome";
 
 /// Refuse to serve anywhere but loopback. `localhost` and any loopback address pass.
 pub fn check_loopback(host: &str) -> Result<(), String> {
@@ -421,6 +484,9 @@ pub enum Out {
         holder: Option<ConnId>,
         controller: Value,
         orphan_s: Value,
+        /// The members an agent holder adds (`Session::seat_members`), or null; boxed
+        /// to keep the frame small.
+        seat: Box<Value>,
     },
 }
 
@@ -444,14 +510,12 @@ impl Out {
                 holder,
                 controller,
                 orphan_s,
-            } => Message::Text(
-                protocol::event(
-                    "session.changed",
-                    *seq,
-                    Session::changed_for(conn, *holder, controller, orphan_s),
-                )
-                .to_string(),
-            ),
+                seat,
+            } => {
+                let mut data = Session::changed_for(conn, *holder, controller, orphan_s);
+                session::add_members(&mut data, seat);
+                Message::Text(protocol::event("session.changed", *seq, data).to_string())
+            }
         })
     }
 }
@@ -461,6 +525,9 @@ impl Out {
 pub struct Conn {
     pub id: ConnId,
     pub peer: String,
+    /// The agent client this connection arrived as, on the agent listener
+    /// (`crate::agent_seat`); `None`: a person's connection.
+    pub agent: Option<AgentClient>,
 }
 
 /// One connection's own subscription (schema/PROTOCOL.md, "Live Data
@@ -1037,6 +1104,23 @@ pub struct Service {
     /// shutdown, so a method that passed the check before shutdown began has finished
     /// before the shutdown looks for a live run.
     drive_gate: tokio::sync::RwLock<()>,
+    /// Held across a call that changes the setup, drives, or decides for the seat,
+    /// from the seat's check through the call to its effect on the approvals: an
+    /// agent's start is checked against the setup the module runs, never one a
+    /// configure in flight is about to replace.
+    seat_serial: tokio::sync::Mutex<()>,
+    /// The connections now open, each with the agent client it arrived as (`None`:
+    /// a person's).
+    peers: std::sync::Mutex<HashMap<ConnId, Option<AgentClient>>>,
+    /// The highest level the site allows an agent client: the station's seat
+    /// setting the service watches, else [`SeatOff`].
+    site_ceiling: std::sync::RwLock<Arc<dyn SiteCeiling>>,
+    /// The pre-run checks the last accepted setup of each setup method answered
+    /// (the warning stop condition, `seat.request`).
+    checks: std::sync::Mutex<HashMap<&'static str, Value>>,
+    /// Each module's configuration as last configured, by configure method: what
+    /// an agent's configure is held to (`crate::seat_protected`).
+    baselines: std::sync::Mutex<HashMap<&'static str, Value>>,
 }
 
 fn unix_s() -> u64 {
@@ -1103,6 +1187,12 @@ impl Service {
     }
 
     pub fn with_options(opts: ServiceOptions) -> Arc<Service> {
+        // The site's ceiling is the station's seat setting, read live, when the
+        // service watches one (`RecordOptions::seat`); otherwise the seat is off.
+        let site_ceiling: Arc<dyn SiteCeiling> = match &opts.record.seat {
+            Some(live) => Arc::new(live.clone()),
+            None => Arc::new(SeatOff),
+        };
         let (events, _) = broadcast::channel(EVENT_BUFFER);
         let (notify, notices) = mpsc::unbounded_channel();
         let (shock_notify, shock_notices) = mpsc::unbounded_channel();
@@ -1248,6 +1338,11 @@ impl Service {
             catalog: Arc::new(std::sync::Mutex::new(None)),
             closing: AtomicBool::new(false),
             drive_gate: tokio::sync::RwLock::new(()),
+            seat_serial: tokio::sync::Mutex::new(()),
+            peers: std::sync::Mutex::new(HashMap::new()),
+            site_ceiling: std::sync::RwLock::new(site_ceiling),
+            baselines: std::sync::Mutex::new(HashMap::new()),
+            checks: std::sync::Mutex::new(HashMap::new()),
         })
     }
 
@@ -1258,10 +1353,19 @@ impl Service {
 
     /// A new connection's identity.
     pub fn connect(&self, peer: String) -> Conn {
-        Conn {
+        self.connect_as(peer, None)
+    }
+
+    /// A new connection's identity, as the agent client `agent` (`None`: a person).
+    /// Only the listener a connection arrived on says which it is.
+    pub fn connect_as(&self, peer: String, agent: Option<AgentClient>) -> Conn {
+        let conn = Conn {
             id: self.conns.fetch_add(1, Ordering::Relaxed) + 1,
             peer,
-        }
+            agent,
+        };
+        self.peers().insert(conn.id, conn.agent.clone());
+        conn
     }
 
     fn emit(&self, topic: &str, data: Value) {
@@ -1378,6 +1482,7 @@ impl Service {
             holder: inner.session.holder_conn(),
             controller: inner.session.controller_view(),
             orphan_s: protocol::opt_num(inner.session.orphan_s(Instant::now(), live)),
+            seat: Box::new(self.seat_members(inner)),
         }));
     }
 
@@ -1582,145 +1687,100 @@ impl Service {
     async fn orphan_clock(&self) {
         let mut inner = self.inner.lock().await;
         let live = inner.any_live();
-        let e = inner.session.expire(Instant::now(), live);
+        let open = self.open_conns();
+        let agent_held = inner.session.agent_seat().is_some();
+        let e = inner
+            .session
+            .expire_with(Instant::now(), live, &|c| open.contains(&c));
+        if e.changed && agent_held {
+            // An absent agent's timeout ran out: the seat went back to the person.
+            self.seat_returned(&inner);
+        }
         if e.changed {
             self.session_changed(&inner);
         }
-        if e.safe_stop {
-            if let Some(m) = inner.mimo.clone() {
-                if m.is_live() {
-                    m.stop(
-                        crate::mimo::driver::StopOutcome::SafeStop,
-                        crate::session::ORPHAN_BY,
-                    );
-                }
+        self.seat_tick(&mut inner, live, &open);
+        let starting = self.hand_off_void(&mut inner, "the service");
+        if e.safe_stop || starting {
+            self.safe_stop_all(inner, crate::session::ORPHAN_BY).await;
+        }
+    }
+
+    /// The safe stop of every live run, as when nobody holds control: `by` names
+    /// who stopped them in the runs' logs. Takes the lock on the service's state and
+    /// lets it go before it waits on the runs.
+    async fn safe_stop_all(&self, inner: tokio::sync::MutexGuard<'_, Inner>, by: &str) {
+        if let Some(m) = inner.mimo.clone() {
+            if m.is_live() {
+                m.stop(crate::mimo::driver::StopOutcome::SafeStop, by);
             }
-            let shock = inner.shock.clone().filter(|s| s.view().state.is_live());
-            let srs = inner.srs.clone().filter(|s| s.view().state.is_live());
-            let mshock = inner
-                .mimo_shock
-                .clone()
-                .filter(|s| s.view().state.is_live());
-            let sine = inner.sine.clone().filter(|s| s.view().state.is_live());
-            let msine = inner.mimo_sine.clone().filter(|s| s.view().state.is_live());
-            let mtwr = inner.mimo_twr.clone().filter(|s| s.view().state.is_live());
-            let mixed = inner.mixed.clone().filter(|s| s.view().state.is_live());
-            let mmixed = inner
-                .mimo_mixed
-                .clone()
-                .filter(|s| s.view().state.is_live());
-            let twr = inner.twr.clone().filter(|s| s.view().state.is_live());
-            let explorer = inner.explorer.clone().filter(|s| s.view().state.is_live());
-            let recorder = inner.recorder.clone().filter(|s| s.view().state.is_live());
-            let playback = inner.playback.clone().filter(|s| s.view().state.is_live());
-            let modal = inner.modal_test.clone().filter(|s| s.view().is_live());
-            let random = inner.random.clone();
-            drop(inner);
-            if let Some(s) = msine {
-                mimo_sine_methods::stop_mimo_sine(
-                    &s,
-                    Some("safe_stop"),
-                    crate::session::ORPHAN_BY.into(),
-                    false,
-                )
-                .await;
-            }
-            if let Some(s) = mtwr {
-                mimo_twr_methods::stop_mimo_twr(
-                    &s,
-                    Some("safe_stop"),
-                    crate::session::ORPHAN_BY.into(),
-                    false,
-                )
-                .await;
-            }
-            if let Some(s) = playback {
-                playback_methods::stop_playback(&s, crate::session::ORPHAN_BY.into());
-            }
-            if let Some(s) = modal {
-                modal_test_methods::end_modal_test(&s, crate::session::ORPHAN_BY.into());
-            }
-            if let Some(s) = recorder {
-                recorder_methods::stop_recorder(
-                    &s,
-                    false,
-                    "safe_stop",
-                    crate::session::ORPHAN_BY.into(),
-                );
-            }
-            if let Some(s) = explorer {
-                explorer_methods::stop_explorer(
-                    &s,
-                    hertzforge_explorer_host::StopCause::SafeStop,
-                    crate::session::ORPHAN_BY.into(),
-                );
-            }
-            if let Some(s) = twr {
-                twr_methods::stop_twr(
-                    &s,
-                    Some("safe_stop"),
-                    crate::session::ORPHAN_BY.into(),
-                    false,
-                )
-                .await;
-            }
-            if let Some(s) = mmixed {
-                mimo_mixed_methods::stop_mimo_mixed(
-                    &s,
-                    Some("safe_stop"),
-                    crate::session::ORPHAN_BY.into(),
-                    false,
-                )
-                .await;
-            }
-            if let Some(s) = mixed {
-                mixed_methods::stop_mixed(
-                    &s,
-                    Some("safe_stop"),
-                    crate::session::ORPHAN_BY.into(),
-                    false,
-                )
-                .await;
-            }
-            if let Some(s) = sine {
-                sine_methods::stop_sine(
-                    &s,
-                    Some("safe_stop"),
-                    crate::session::ORPHAN_BY.into(),
-                    false,
-                )
-                .await;
-            }
-            if let Some(s) = shock {
-                shock_methods::stop_shock(
-                    &s,
-                    Some("safe_stop"),
-                    crate::session::ORPHAN_BY.into(),
-                    false,
-                )
-                .await;
-            }
-            if let Some(s) = srs {
-                srs_methods::stop_srs(
-                    &s,
-                    Some("safe_stop"),
-                    crate::session::ORPHAN_BY.into(),
-                    false,
-                )
-                .await;
-            }
-            if let Some(s) = mshock {
-                mimo_shock_methods::stop_mimo_shock(
-                    &s,
-                    Some("safe_stop"),
-                    crate::session::ORPHAN_BY.into(),
-                    false,
-                )
-                .await;
-            }
-            if let Some(run) = random {
-                stop_run(&run, "safe_stop", crate::session::ORPHAN_BY.into(), false).await;
-            }
+        }
+        let shock = inner.shock.clone().filter(|s| s.view().state.is_live());
+        let srs = inner.srs.clone().filter(|s| s.view().state.is_live());
+        let mshock = inner
+            .mimo_shock
+            .clone()
+            .filter(|s| s.view().state.is_live());
+        let sine = inner.sine.clone().filter(|s| s.view().state.is_live());
+        let msine = inner.mimo_sine.clone().filter(|s| s.view().state.is_live());
+        let mtwr = inner.mimo_twr.clone().filter(|s| s.view().state.is_live());
+        let mixed = inner.mixed.clone().filter(|s| s.view().state.is_live());
+        let mmixed = inner
+            .mimo_mixed
+            .clone()
+            .filter(|s| s.view().state.is_live());
+        let twr = inner.twr.clone().filter(|s| s.view().state.is_live());
+        let explorer = inner.explorer.clone().filter(|s| s.view().state.is_live());
+        let recorder = inner.recorder.clone().filter(|s| s.view().state.is_live());
+        let playback = inner.playback.clone().filter(|s| s.view().state.is_live());
+        let modal = inner.modal_test.clone().filter(|s| s.view().is_live());
+        let random = inner.random.clone();
+        drop(inner);
+        if let Some(s) = msine {
+            mimo_sine_methods::stop_mimo_sine(&s, Some("safe_stop"), by.into(), false).await;
+        }
+        if let Some(s) = mtwr {
+            mimo_twr_methods::stop_mimo_twr(&s, Some("safe_stop"), by.into(), false).await;
+        }
+        if let Some(s) = playback {
+            playback_methods::stop_playback(&s, by.into());
+        }
+        if let Some(s) = modal {
+            modal_test_methods::end_modal_test(&s, by.into());
+        }
+        if let Some(s) = recorder {
+            recorder_methods::stop_recorder(&s, false, "safe_stop", by.into());
+        }
+        if let Some(s) = explorer {
+            explorer_methods::stop_explorer(
+                &s,
+                hertzforge_explorer_host::StopCause::SafeStop,
+                by.into(),
+            );
+        }
+        if let Some(s) = twr {
+            twr_methods::stop_twr(&s, Some("safe_stop"), by.into(), false).await;
+        }
+        if let Some(s) = mmixed {
+            mimo_mixed_methods::stop_mimo_mixed(&s, Some("safe_stop"), by.into(), false).await;
+        }
+        if let Some(s) = mixed {
+            mixed_methods::stop_mixed(&s, Some("safe_stop"), by.into(), false).await;
+        }
+        if let Some(s) = sine {
+            sine_methods::stop_sine(&s, Some("safe_stop"), by.into(), false).await;
+        }
+        if let Some(s) = shock {
+            shock_methods::stop_shock(&s, Some("safe_stop"), by.into(), false).await;
+        }
+        if let Some(s) = srs {
+            srs_methods::stop_srs(&s, Some("safe_stop"), by.into(), false).await;
+        }
+        if let Some(s) = mshock {
+            mimo_shock_methods::stop_mimo_shock(&s, Some("safe_stop"), by.into(), false).await;
+        }
+        if let Some(run) = random {
+            stop_run(&run, "safe_stop", by.into(), false).await;
         }
     }
 
@@ -2172,6 +2232,7 @@ impl Service {
     /// The connection went: with a goodbye (a clean close) control is free at once;
     /// without one, the seat is kept for the timeout.
     pub async fn disconnected(&self, conn: &Conn, goodbye: bool) {
+        self.peers().remove(&conn.id);
         self.displays().remove(&conn.id);
         self.mimo_displays().remove(&conn.id);
         self.shock_displays().remove(&conn.id);
@@ -2186,6 +2247,7 @@ impl Service {
         self.explorer_displays().remove(&conn.id);
         self.recorder_displays().remove(&conn.id);
         let mut inner = self.inner.lock().await;
+        inner.session.mark_gone(conn.id);
         if inner.session.holder_conn() == Some(conn.id) {
             // Nobody holds control now: a TWR run starts no new play until control
             // is claimed again (or the orphan clock stops it).
@@ -2280,7 +2342,10 @@ impl Service {
         }
         let now = Instant::now();
         let live = inner.any_live();
-        let changed = if goodbye {
+        let agent_holds = inner.session.holder_conn() == Some(conn.id) && conn.agent.is_some();
+        let changed = if goodbye && agent_holds {
+            self.agent_released(&mut inner, conn, now, live)
+        } else if goodbye {
             inner.session.release(conn.id, now, live)
         } else {
             inner.session.dropped(conn.id, now)
@@ -2305,6 +2370,82 @@ impl Service {
         method: &str,
         params: &Map<String, Value>,
     ) -> Result<(Value, Arrays), MethodError> {
+        self.call_with(conn, method, params, CallFlags::default())
+            .await
+    }
+
+    /// [`Service::call`] with the call's flags. An agent connection's call passes
+    /// the seat's gate first (`seat_methods`); a person's goes straight through.
+    pub async fn call_with(
+        self: &Arc<Self>,
+        conn: &Conn,
+        method: &str,
+        params: &Map<String, Value>,
+        flags: CallFlags,
+    ) -> Result<(Value, Arrays), MethodError> {
+        // The agent holding the seat is refused a path into the seat folder
+        // `seat_folder` before its level is looked at, so the answer is the same
+        // whatever the classified method. The gate's cheap refusals (an agent not
+        // holding the seat, a method the table does not class) come first, so the
+        // file system is looked at only for the holder; `dispatch` guards every
+        // call it carries out the same way.
+        if let Some(client) = &conn.agent {
+            let holds = self.inner.lock().await.session.holder_conn() == Some(conn.id);
+            let checked = holds && crate::seat::classify(method).is_some();
+            if let Err(e) = match checked {
+                true => self.refuse_seat_paths(method, params).await,
+                false => Ok(()),
+            } {
+                self.agent_refused(client, method, &e).await;
+                return Err(e);
+            }
+        }
+        // The seat's verbs, reads, plans, notes and whatever stops or resets a run
+        // never wait behind another call (seat_protected::serialized).
+        let mut serial = if seat_protected::serialized(method, params) {
+            Some(self.seat_serial.lock().await)
+        } else {
+            None
+        };
+        if serial.is_some() {
+            // While an agent's start waits for the station, nothing that changes
+            // what it starts from or drives is taken.
+            if let Err(e) = self.no_start_pending(method).await {
+                if let Some(client) = &conn.agent {
+                    self.agent_refused(client, method, &e).await;
+                }
+                return Err(e);
+            }
+        }
+        let before = self.marks().await;
+        let answer = match &conn.agent {
+            Some(client) => {
+                self.agent_call(conn, client, method, params, flags, &mut serial)
+                    .await
+            }
+            None => {
+                // A start waits for the station without the lock.
+                if approval_methods::begins_run(method) {
+                    serial.take();
+                }
+                self.dispatch(conn, method, params).await
+            }
+        };
+        if let Ok((result, _)) = &answer {
+            let setup = self.keep_baseline(method, params, result);
+            self.after_change(conn, method, params, setup, before).await;
+            self.after_seat(conn).await;
+        }
+        answer
+    }
+
+    async fn dispatch(
+        self: &Arc<Self>,
+        conn: &Conn,
+        method: &str,
+        params: &Map<String, Value>,
+    ) -> Result<(Value, Arrays), MethodError> {
+        self.refuse_seat_paths(method, params).await?;
         let _gate = if DRIVE_METHODS.contains(&method) {
             let gate = self.drive_gate.read().await;
             if self.closing.load(Ordering::SeqCst) {
@@ -2375,9 +2516,13 @@ impl Service {
 
             "session.state" => {
                 let inner = self.inner.lock().await;
-                Ok(inner
-                    .session
-                    .state(conn.id, Instant::now(), inner.any_live()))
+                let state = self.usable_level(
+                    &inner,
+                    inner
+                        .session
+                        .state(conn.id, Instant::now(), inner.any_live()),
+                );
+                Ok(self.with_agent_seat(state))
             }
             "session.claim" => self.session_claim(conn, params).await,
             "session.release" => {
@@ -2385,7 +2530,12 @@ impl Service {
                 let now = Instant::now();
                 let live = inner.any_live();
                 let held = inner.session.holder_conn() == Some(conn.id);
-                if inner.session.release(conn.id, now, live) {
+                let released = if held && conn.agent.is_some() {
+                    self.agent_released(&mut inner, conn, now, live)
+                } else {
+                    inner.session.release(conn.id, now, live)
+                };
+                if released {
                     self.session_changed(&inner);
                 }
                 if let Some(s) = inner.shock.as_ref().filter(|_| held) {
@@ -2415,6 +2565,15 @@ impl Service {
                 }
                 Ok(json!({"role": "observer", "orphan_s": inner.session.orphan_s(now, live)}))
             }
+
+            "seat.hand_off" => self.seat_hand_off(conn, params).await,
+            "seat.take_back" => self.seat_take_back(conn, params).await,
+            "seat.request" => self.seat_request(conn, params).await,
+            "seat.approve" | "seat.decline" | "seat.why" | "seat.setup_ready" => {
+                self.seat_decide(conn, method, params).await
+            }
+            "seat.answer" => self.seat_answer(conn, params).await,
+            "run.outcome" => self.run_outcome(conn, params).await,
 
             "station.list" => self.station_list(params).await,
             "station.select" => self.station_select(conn, params).await,
@@ -2631,7 +2790,7 @@ impl Service {
                 self.modal_test_call(conn, "target_from_hit", params).await
             }
             "modal_test.drive_start" => self.modal_test_call(conn, "drive_start", params).await,
-            "modal_test.drive_stop" => self.modal_test_call(conn, "drive_stop", params).await,
+            "modal_test.drive_stop" => self.modal_test_call(conn, "drive_stop", &Map::new()).await,
             "modal_test.sim_hit" => self.modal_test_call(conn, "sim_hit", params).await,
             "modal_test.end" => self.modal_test_end(conn, false).await,
             "modal_test.abort" => self.modal_test_end(conn, true).await,
@@ -2757,15 +2916,41 @@ impl Service {
         }
         let lease = protocol::named_str(params, "lease")?;
         let mut inner = self.inner.lock().await;
-        let c = inner
-            .session
-            .claim(conn.id, name, lease, &conn.peer, Instant::now())?;
-        if c.resumed {
+        let taken_from = match &conn.agent {
+            Some(_) => None,
+            None => inner.session.agent_seat().map(|a| a.client.name.clone()),
+        };
+        let c = match &conn.agent {
+            Some(client) => inner
+                .session
+                .claim_agent(conn.id, client, lease, Instant::now())?,
+            None => inner
+                .session
+                .claim(conn.id, name, lease, &conn.peer, Instant::now())?,
+        };
+        if let Some(agent) = taken_from {
+            self.taken_back(&inner, conn, &agent);
+        }
+        let who = inner.session.client_name(conn.id, &conn.peer);
+        self.control_back(&inner, &who, c.resumed);
+        self.session_changed(&inner);
+        Ok(json!({
+            "role": "controller", "lease": c.lease, "resumed": c.resumed,
+            "heartbeat_s": inner.session.heartbeat().as_secs_f64(),
+            "timeout_s": inner.session.timeout().as_secs_f64(),
+        }))
+    }
+
+    /// Control is held again, by `who` (a claim, a take-back, or the seat returned
+    /// to the person who handed it off): runs held when their controller left
+    /// resume, and the logs say who holds control. With `resumed` (control was
+    /// lost, not handed over), MIMO Random and the continuous modules are told the
+    /// controller is back, so the controlled stop their logs announced is off.
+    fn control_back(&self, inner: &Inner, who: &str, resumed: bool) {
+        if resumed {
             if let Some(m) = &inner.mimo {
-                let who = inner.session.client_name(conn.id, &conn.peer);
-                m.controller_back(&who);
+                m.controller_back(who);
             }
-            let who = inner.session.client_name(conn.id, &conn.peer);
             let data = json!({"action": "controller_back", "by": who});
             macro_rules! back {
                 ($($run:ident),*) => {$(
@@ -2785,7 +2970,6 @@ impl Service {
         if let Some(s) = &inner.shock {
             if s.shared.signals.held() {
                 s.hold(false);
-                let who = inner.session.client_name(conn.id, &conn.peer);
                 s.shared.add_log_data(
                     "note",
                     format!("{who} holds control; firing resumes"),
@@ -2796,7 +2980,6 @@ impl Service {
         if let Some(s) = &inner.srs {
             if s.shared.signals.held() {
                 s.hold(false);
-                let who = inner.session.client_name(conn.id, &conn.peer);
                 s.shared.add_log_data(
                     "note",
                     format!("{who} holds control; firing resumes"),
@@ -2807,7 +2990,6 @@ impl Service {
         if let Some(s) = &inner.mimo_shock {
             if s.shared.signals.held() {
                 s.hold(false);
-                let who = inner.session.client_name(conn.id, &conn.peer);
                 s.shared
                     .add_log("note", format!("{who} holds control; firing resumes"));
             }
@@ -2815,7 +2997,6 @@ impl Service {
         if let Some(s) = &inner.mimo_twr {
             if s.shared.signals.held() {
                 s.hold(false);
-                let who = inner.session.client_name(conn.id, &conn.peer);
                 s.shared
                     .add_log("note", format!("{who} holds control; the plays resume"));
             }
@@ -2823,7 +3004,6 @@ impl Service {
         if let Some(s) = &inner.twr {
             if s.shared.signals.held() {
                 s.hold(false);
-                let who = inner.session.client_name(conn.id, &conn.peer);
                 s.shared.add_log_data(
                     "note",
                     format!("{who} holds control; plays resume"),
@@ -2831,12 +3011,6 @@ impl Service {
                 );
             }
         }
-        self.session_changed(&inner);
-        Ok(json!({
-            "role": "controller", "lease": c.lease, "resumed": c.resumed,
-            "heartbeat_s": inner.session.heartbeat().as_secs_f64(),
-            "timeout_s": inner.session.timeout().as_secs_f64(),
-        }))
     }
 
     // ---- stations and the table ---------------------------------------------------
@@ -3830,23 +4004,54 @@ pub async fn serve(listener: TcpListener, service: Arc<Service>) -> std::io::Res
         let (stream, peer) = listener.accept().await?;
         let service = service.clone();
         tokio::spawn(async move {
-            if let Err(e) = connection(stream, peer.to_string(), service).await {
+            if let Err(e) = connection(stream, peer.to_string(), service, None, None).await {
                 eprintln!("sds-control: connection ended: {e}");
             }
         });
     }
 }
 
-async fn connection(
-    stream: TcpStream,
+/// Accept connections on `listener` as the agent client `client`, until the
+/// listener fails. The loopback seam the wire tests drive an agent connection
+/// through; the station's own agent listener is the only one that serves agents.
+#[doc(hidden)]
+pub async fn serve_as_agent(
+    listener: TcpListener,
+    service: Arc<Service>,
+    client: AgentClient,
+) -> std::io::Result<()> {
+    service.start_background();
+    loop {
+        let (stream, peer) = listener.accept().await?;
+        let service = service.clone();
+        let client = client.clone();
+        tokio::spawn(async move {
+            if let Err(e) = connection(stream, peer.to_string(), service, Some(client), None).await
+            {
+                eprintln!("sds-control: connection ended: {e}");
+            }
+        });
+    }
+}
+
+/// One connection, on either listener: a person's (`agent` `None`) or an agent
+/// client's, with the seat setting it is dropped by once the setting no longer
+/// admits it (`seat`; [`agent_methods::dropped_by_seat`]).
+async fn connection<S>(
+    stream: S,
     peer: String,
     service: Arc<Service>,
-) -> Result<(), Box<tokio_tungstenite::tungstenite::Error>> {
+    agent: Option<AgentClient>,
+    mut seat: Option<watch::Receiver<Arc<SeatSummary>>>,
+) -> Result<(), Box<tokio_tungstenite::tungstenite::Error>>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
     let ws = tokio_tungstenite::accept_async(stream).await?;
     let (mut sink, mut source) = ws.split();
     sink.send(Message::Text(protocol::hello().to_string()))
         .await?;
-    let conn = service.connect(peer);
+    let conn = service.connect_as(peer, agent);
 
     // The writer owns the sink: responses and pings arrive on `out`, events on
     // `events`.
@@ -3887,6 +4092,13 @@ async fn connection(
     loop {
         let msg = tokio::select! {
             m = source.next() => m,
+            _ = agent_methods::dropped_by_seat(conn.agent.as_ref(), &mut seat) => {
+                // The seat setting no longer admits this client: a goodbye, so a
+                // seat it held goes back at once to the person who handed it off
+                // (`Service::agent_released`).
+                goodbye = true;
+                break;
+            }
             _ = ping.tick() => {
                 if last_inbound.elapsed() > heartbeat * session::MISSED_HEARTBEATS {
                     break;

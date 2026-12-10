@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Color, Vector3 } from 'three';
 import { Matrix4 } from 'three';
-import { arrowGeometry, arrowMatrices, arrowMesh, labelPlaces, labelPoints, moveArrows, riddenOffsets } from './arrows';
+import { arrowGeometry, arrowMatrices, arrowMesh, labelPlaces, labelPoints, moveArrows, nodeNow, riddenOffsets } from './arrows';
 import { AXIS_COLORS } from './pick';
 
 describe('solid arrows', () => {
@@ -68,6 +68,15 @@ describe('solid arrows', () => {
 		const imag = [0, 0, 0, 10, 20, 30];
 		const out = riddenOffsets(new Uint32Array([1, 0xffffffff, 7]), shape, imag, 0.5, -0.1, new Float32Array(9));
 		expect(Array.from(out).map((v) => +v.toFixed(6))).toEqual([-0.5, -1, -1.5, 0, 0, 0, 0, 0, 0]);
+	});
+
+	it('puts a node where the shape has moved it now, and at rest where the shape has no row for it', () => {
+		const nodes = [0, 0, 0, 1, 1, 1];
+		const shape = [0, 0, 0, 1, 2, 3];
+		const imag = [0, 0, 0, 10, 20, 30];
+		expect(nodeNow(nodes, shape, imag, 0.5, -0.1, 1).map((v) => +v.toFixed(6))).toEqual([0.5, 0, -0.5]);
+		expect(nodeNow(nodes, shape, imag, 0, 0, 1)).toEqual([1, 1, 1]);
+		expect(nodeNow(nodes, [], [], 0.5, -0.1, 1)).toEqual([1, 1, 1]);
 	});
 
 	it('moves each arrow from where it rests, and back when its node is back', () => {
