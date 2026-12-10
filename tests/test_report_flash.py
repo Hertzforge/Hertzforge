@@ -20,7 +20,8 @@ import os
 
 import numpy as np
 import pytest
-from test_requirement import reference, run
+from test_requirement import reference
+from test_requirement import run as psd_run
 from test_run_log_extract import HEADER, writer
 
 import hertzforge
@@ -72,7 +73,7 @@ def _project(hot=(), requirement=True):
     raises a band of the run, so a criterion is not met."""
     project = hertzforge.Project()
     project.add('Specification', reference())
-    project.add('Run PSDs', run(1.0, hot=hot))
+    project.add('Run PSDs', psd_run(1.0, hot=hot))
     name = project.add('Flash', Report('Flash Report', [
         {'kind': 'text', 'text': '## Results'},
         {'kind': 'plot', 'source': 'Run PSDs', 'caption': 'The ASD'}]))
@@ -188,7 +189,7 @@ def test_with_runs_on_each_line_is_labeled_by_its_run_in_run_order():
             t, np.random.default_rng(1).standard_normal((1, t.size)),
             response_dof=['1Z+'], ordinate_dim='acceleration'))
         project.set_run_identity(history, axis=axis, run=number, level_db=0)
-    project.add('X PSDs', run(1.0, hot=[(0, 100.0, 200.0, 10.0)]))
+    project.add('X PSDs', psd_run(1.0, hot=[(0, 100.0, 200.0, 10.0)]))
     project.provenance['Run PSDs'] = {'verb': 'compute_psds',
                                       'source': 'Y run'}
     project.provenance['X PSDs'] = {'verb': 'compute_psds',
