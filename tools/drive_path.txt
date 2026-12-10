@@ -116,6 +116,7 @@ crates/sds-control                  the control service: run commands, arm gates
 crates/hertzforge-backendd          the station daemon: leases, controller timeout, module stops
 crates/hertzforge-protocol          the daemon's wire contract: who may drive and what a run command carries
 desktop/src                         starts and ends the control service; on quit it decides whether a live run gets its controlled stop
+crates/sds-instruments              station instruments: a limit beyond or unreadable asks for the safe stop of every live run and holds arming
 
 [not drive path]
 
@@ -138,5 +139,6 @@ schema/no_definition_baseline.txt   the methods the protocol description may sti
 schema/no_event_definition_baseline.txt   the event topics the protocol description may still list without a data definition; a test reads it, the services never do
 schema/make_interface.py            writes the description's analysis part from the analysis service's operations
 schema/sequence.schema.json         the sequence file's schema; a sequence's runs reach the drive path through crates/sds-control
+schema/instruments.schema.json      the station instrument list's schema; its limits reach the drive path through crates/sds-instruments and crates/sds-control
 src/hertzforge                      the analysis service and the Python package; it has no route to a drive
 ui                                  the shell: a client of the control service, never the only protection (invariant 4)
