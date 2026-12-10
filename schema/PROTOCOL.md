@@ -146,6 +146,28 @@ interface version, and for the control service every method it serves, each with
 - `agent_refusals`: the reasons the seat refuses it to an agent client at some level or
   standing.
 
+Every control method's params and result have a definition; the `no_definition` list is
+empty. A method that reads no params names `ignoredParams`: send `{}`, and the service ignores
+any member sent. A member whose shape the service does not fix (a MIMO Sine configuration as
+given, some derived values) is an object with a description of what it holds. A verb that is
+served but always refused (MIMO Mixed's verbs not yet built, `mimo_sine.reverse`) has a result
+definition that nothing matches, and its description says why. A run log's entries name their
+`kind` freely in every family but Random (`runLogEntry`): the kinds differ between families and
+grow, so a reader shows `text` and does not rely on the set of kinds.
+
+The control part also lists `events`: every topic the service emits, each with `data`, a `$ref`
+(or `oneOf` such references) to its data's definition, or `no_definition` with the reason when
+its data has none. A test reads the service's code for every topic it emits and
+fails when one is not listed, or when a listed topic is never emitted.
+
+The description is checked against real traffic: the control service's wire tests run on the
+simulator, and every successful response a test reads is checked, with its request, against the
+definitions the file names for the method (the dry-run result's for a call with
+`"dry_run": true`); every event's topic must be listed, and a text event's data must match its
+topic's definitions. A response that does not match fails
+the test that read it. Every golden request is also checked against its params definition and
+replayed on the simulator.
+
 For the analysis service it lists the
 operations `op.run` runs, with their workspace and params; `catalog.list` describes them in
 full. The file is generated from the services' code and never edited by hand:
