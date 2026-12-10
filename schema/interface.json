@@ -5011,7 +5011,7 @@
       {
         "topic": "laws.check",
         "data": {
-          "$ref": "protocol.schema.json#/$defs/lawsCheckEvent"
+          "$ref": "protocol.schema.json#/$defs/lawsCheckProgressEvent"
         }
       },
       {
