@@ -739,3 +739,20 @@ def test_stroke_ratings_are_typed_and_said_in_the_display_units():
     assert ' in' in said['Down / up']['value'] and ' m' not in said['Down / up']['value']
     titles = [view.get('title', '') for view in views]
     assert titles[0].endswith(' g, force 5,000 lbf') and 'in against 1.25 in to the stop' in titles[2]
+
+
+def test_replication_fit_is_typed_and_said_in_the_display_units():
+    # the starting shaker typed in inches and lbf: 4,000 lbf, 2 in of stroke, 70 in/s, 150 lb
+    project = _half_sine_project()
+    slinch = 1 / 386.0886
+    typed = {'force': 4000.0, 'stroke': 2.0, 'velocity': 70.0, 'moving_mass': 150 * slinch}
+    views = _in_display_units(project, 'project.replication_fit', 'in-slinch-lbf-s (g)',
+                              history='R', **typed)
+    in_si = run(project, 'project.replication_fit', history='R')
+    said, si = rows_of(reading(views)), rows_of(reading(in_si))
+    assert [row['status'] for row in said.values()] == [row['status'] for row in si.values()]
+    assert said['Largest peak']['value'].startswith('50 g at')
+    assert said['Force needed']['value'].split(',')[0].endswith(' lbf')
+    assert ' in, up ' in said['2 Hz']['value'] and ' in/s, ' in said['2 Hz']['value']
+    # the defaults typed in other units are still the defaults: the reading says to change them
+    assert 'starting point' in said['Reading']['value']

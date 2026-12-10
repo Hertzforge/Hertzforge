@@ -775,11 +775,15 @@ def stroke(project: Any, params: dict[str, Any]) -> list[dict]:
 #: the starting shaker: 4000 lbf, 2 in of stroke and 70 in/s
 #: carrying 150 lb, in SI; a starting point to be overwritten
 FIT_RATINGS = (
-    Param('force', 'Force', 'number', default=17792.89, min=0.0, unit='N'),
-    Param('stroke', 'Stroke p-p', 'number', default=0.0508, min=0.0, unit='m', step=0.001),
-    Param('velocity', 'Velocity', 'number', default=1.778, min=0.0, unit='m/s', step=0.01),
-    Param('moving_mass', 'Moving mass', 'number', default=68.04, min=0.0, unit='kg'),
-    Param('body_mass', 'Body mass, 0 not counted', 'number', default=0.0, min=0.0, unit='kg'))
+    Param('force', 'Force', 'number', default=17792.89, min=0.0, unit='N', quantity='force'),
+    Param('stroke', 'Stroke p-p', 'number', default=0.0508, min=0.0, unit='m', step=0.001,
+          quantity='length'),
+    Param('velocity', 'Velocity', 'number', default=1.778, min=0.0, unit='m/s', step=0.01,
+          quantity='velocity'),
+    Param('moving_mass', 'Moving mass', 'number', default=68.04, min=0.0, unit='kg',
+          quantity='mass'),
+    Param('body_mass', 'Body mass, 0 not counted', 'number', default=0.0, min=0.0, unit='kg',
+          quantity='mass'))
 CUTOFFS = Param('cutoffs', 'Cutoffs', 'string', default='2, 3, 5, 8', unit='Hz')
 DRAWN = Param('cutoff', 'Drawn at, 0 for the lowest that fits', 'number', default=0.0, min=0.0,
               unit='Hz')
@@ -804,6 +808,9 @@ def replication_fit(project: Any, params: dict[str, Any]) -> list[dict]:
     from hertzforge.core.replication_fit import replication_fit as fit_record
     from hertzforge.core.shaker import ShakerRating
 
+    def said(value: float, dimension: str, figures: int = 4) -> str:
+        return f'{float(us.from_si(value, dimension)):.{figures}g} {us.label_text(dimension)}'
+
     name = params['history']
     history = project[name]
     row = _chosen(history, params['record'], name)
@@ -821,30 +828,35 @@ def replication_fit(project: Any, params: dict[str, Any]) -> list[dict]:
             case = fit.case(params['cutoff'])
         else:
             case = fit.lowest_fitting or fit.cases[0]
-    rows = [v.row('Largest peak', f'{fit.peak_acceleration:.4g} m/s² at {fit.peak_time:.4g} s',
-                  None, 'info'),
-            v.row('Force needed', f'{fit.force:.4g} N, {100.0 * fit.force_share:.0f} %', None,
+    # the sentences in the display units, as the form and the plots are
+    us = display_units.words_system()
+    rows = [v.row('Largest peak', f'{said(fit.peak_acceleration, "acceleration")} at '
+                  f'{fit.peak_time:.4g} s', None, 'info'),
+            v.row('Force needed', f'{said(fit.force, "force")}, '
+                  f'{100.0 * fit.force_share:.0f} %', None,
                   'pass' if fit.fits_force else 'fail'),
             v.row('Crest factor', float(fit.crest_factor), '', 'info')]
     for each in (fit.as_logged, *fit.cases):
         rows.append(v.row('Logged' if each.cutoff is None else f'{each.cutoff:g} Hz',
-                          f'down {each.travel_down:.3g} m, up {each.travel_up:.3g} m, velocity '
-                          f'{each.relative_velocity:.3g} m/s, mean square out '
+                          f'down {said(each.travel_down, "length", 3)}, up '
+                          f'{said(each.travel_up, "length", 3)}, velocity '
+                          f'{said(each.relative_velocity, "velocity", 3)}, mean square out '
                           f'{100.0 * each.mean_square_removed:.2f} %, peak change '
                           f'{100.0 * each.peak_change:+.2f} %'.replace('-', '−'), None,
                           'pass' if each.fits else 'fail'))
     words = fit.describe()
-    if all(params[param.name] == param.default for param in FIT_RATINGS):
+    # typed in other units and taken back to SI, a default comes back a rounding away
+    if all(np.isclose(params[param.name], param.default, rtol=1e-4) for param in FIT_RATINGS):
         words += ' The ratings are a starting point: set them to the shaker\'s own.'
     rows.append(v.row('Reading', words, None, 'info'))
     title = case.describe()
     if case.cutoff is not None:
         past = fit.as_logged.first_past_stroke()
-        title += (f' As logged the travel spans {fit.as_logged.peak_to_peak:.4g} m'
+        title += (f' As logged the travel spans {said(fit.as_logged.peak_to_peak, "length")}'
                   + (f' and leaves the room {past:.3g} s in' if past is not None
                      else ', inside the room')
-                  + f'; the record\'s mean of {fit.offset:.3g} m/s² alone integrates to '
-                  f'{fit.offset_displacement:.4g} m by its end.')
+                  + f'; the record\'s mean of {said(fit.offset, "acceleration", 3)} alone '
+                  f'integrates to {said(fit.offset_displacement, "length")} by its end.')
     t = case.time
     room = rating.room
     counted = 'travel, body counted' if rating.body_share > 0.0 else 'travel'
