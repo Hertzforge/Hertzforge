@@ -7,6 +7,7 @@
 	import type { Snippet } from 'svelte';
 	import type { RunBarHost } from './actions';
 	import StateChip from './StateChip.svelte';
+	import SeatControls from '$lib/agent/SeatControls.svelte';
 	import { clock, db, phaseWord } from './words';
 
 	interface Props {
@@ -95,7 +96,7 @@
 			{#if !compact}<button class="btn sm primary" data-testid="claim" onclick={() => acq.claim()} disabled={!canClaim || busy('Take Control')} title={canClaim ? 'Take control of the station and the run.' : seat?.present ? `${seat.name} has control. Control passes when it is released.` : 'The control service is not connected.'}>
 				Take Control
 			</button>{/if}
-		{/if}
+		{/if}{#if !compact}<SeatControls connected={acq.connected} />{/if}
 		{#if orphanLeft !== null}
 			<span class="orphan" role="alert" data-testid="orphan">
 				<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><path d="M7 1.6l5.6 10H1.4z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /><path d="M7 5.4v3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
