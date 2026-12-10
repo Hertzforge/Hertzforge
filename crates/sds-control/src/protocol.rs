@@ -11,6 +11,9 @@ pub const PROTOCOL: &str = "sds/1";
 pub const SERVICE: &str = "control";
 /// This service's version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The interface version in `hello` (schema/PROTOCOL.md, "Interface Version"):
+/// major.minor, the minor raised for an additive change, the major for a breaking one.
+pub const INTERFACE: &str = "1.0";
 
 /// The request id used when a request is too malformed to carry a readable one.
 /// The contract gives no rule for this case; `-1` cannot collide with a client id
@@ -103,7 +106,8 @@ impl MethodError {
 
 /// The greeting the server sends first on every connection.
 pub fn hello() -> Value {
-    json!({"type": "hello", "protocol": PROTOCOL, "service": SERVICE, "version": VERSION})
+    json!({"type": "hello", "protocol": PROTOCOL, "service": SERVICE, "version": VERSION,
+           "interface": INTERFACE})
 }
 
 /// A success response.
@@ -272,7 +276,7 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&hello()).unwrap(),
             format!(
-                r#"{{"type":"hello","protocol":"sds/1","service":"control","version":"{VERSION}"}}"#
+                r#"{{"type":"hello","protocol":"sds/1","service":"control","version":"{VERSION}","interface":"1.0"}}"#
             )
         );
     }

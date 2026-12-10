@@ -101,9 +101,11 @@ def test_expand_at_a_table_draws_the_frfs_and_says_what_it_used(project, validat
     rows = {row['label']: row['value'] for row in views[1]['rows']}
     assert rows['Modes'] == 2.0 and rows['References'] == 1.0 and rows['Responses'] == 2.0
     assert rows['FRFs'] == 2.0 and rows['Through'] == 'Modes'
+    assert rows['Quantity'] == 'acceleration per force, as the modal FRFs are'
     assert rows['Shapes'] == "read at the set's own DOFs"
     assert rows['Skipped'] == '1 temperature'
-    expected = _shapes().synthesize_frf(made.abscissa[1:], ['1X+'], ['1X+'], power=1)[0]
+    assert made.ordinate_dim == ['acceleration/force'] * 2
+    expected = _shapes().synthesize_frf(made.abscissa[1:], ['1X+'], ['1X+'], power=2)[0]
     assert np.allclose(made.ordinate[1, 1:], expected, rtol=1e-12, atol=0)
 
 

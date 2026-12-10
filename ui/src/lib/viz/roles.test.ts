@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { theme } from '$lib/theme/theme.svelte';
-import { ROLE_STYLES, seriesLooks } from './roles';
+import { PAIR_COLORS, ROLE_STYLES, seriesLooks } from './roles';
 
 describe('series looks', () => {
 	it('steps measured series through the blue family', () => {
@@ -16,6 +16,32 @@ describe('series looks', () => {
 		expect(looks[2].style.dash).toEqual(ROLE_STYLES.reference.dash);
 		expect(looks[2].style.z).toBeGreaterThan(looks[0].style.z);
 		expect(looks[2].follows && looks[3].follows).toBe(true);
+	});
+
+	it('draws two lines alone, one following the other, solid in the comparison pair and lists both', () => {
+		// viridis' fifth and ninth stops, far apart in lightness as well as hue, on either theme
+		expect(PAIR_COLORS).toEqual(['#2a788e', '#7ad151']);
+		for (const resolved of ['dark', 'light'] as const) {
+			theme.resolved = resolved;
+			const looks = seriesLooks([{ role: 'measured' }, { role: 'measured', follows: 0 }]);
+			expect(looks.map((l) => l.color)).toEqual(['#2a788e', '#7ad151']);
+			expect(looks.map((l) => l.style.dash)).toEqual([[], []]);
+			expect(looks.some((l) => l.follows)).toBe(false);
+			expect(looks[1].style.z).toBeGreaterThan(looks[0].style.z);
+		}
+		theme.resolved = 'dark';
+	});
+
+	it('keeps solid and dashed in one color where several lines are compared, or two are not', () => {
+		const two = seriesLooks([{ role: 'measured' }, { role: 'measured' }]);
+		expect(two.every((l) => l.color === undefined && !l.follows)).toBe(true);
+		const pairs = seriesLooks([{ role: 'measured' }, { role: 'measured', follows: 0 }, { role: 'measured' }, { role: 'measured', follows: 2 }]);
+		expect(pairs[1].follows && pairs[3].follows).toBe(true);
+		expect(pairs[1].style.dash).toEqual(ROLE_STYLES.reference.dash);
+		// a color the service sends for either line is kept, and the pair rule stands aside
+		const given = seriesLooks([{ role: 'measured', color: '#e69f00' }, { role: 'measured', follows: 0 }]);
+		expect(given[0].color).toBe('#e69f00');
+		expect(given[1].follows).toBe(true);
 	});
 
 	it('does not count a follower among the colors, so the next measurement keeps its own', () => {
@@ -57,5 +83,12 @@ describe('many measured curves', () => {
 		expect(looks[4].follows).toBe(true);
 		expect(looks[4].color).toBe(looks[1].color);
 		expect(new Set(looks.slice(0, 4).map((l) => l.color)).size).toBe(4);
+	});
+
+	it('draws a curve in the color the service sends, solid as its role is, and listed', () => {
+		const looks = seriesLooks([{ role: 'measured', color: '#2a788e' }, { role: 'measured', color: '#7ad151' }]);
+		expect(looks.map((l) => l.color)).toEqual(['#2a788e', '#7ad151']);
+		expect(looks.map((l) => l.style.dash)).toEqual([[], []]);
+		expect(looks.some((l) => l.follows)).toBe(false);
 	});
 });

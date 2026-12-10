@@ -1,0 +1,12 @@
+<script lang="ts">
+	import AgentGate from '$lib/agent/AgentGate.svelte';
+	import { agentControlsShown } from '$lib/agent/seat';
+	import { acquire } from '$lib/acquire/store.svelte';
+	const acq = acquire();
+	void AgentGate;
+	void agentControlsShown;
+</script>
+
+{#if acq.agentSeat.enabled}
+	<button>Take back the seat</button>
+{/if}

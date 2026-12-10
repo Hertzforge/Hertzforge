@@ -374,6 +374,8 @@ MODAL_RATE = Param('sample_rate', 'Sample rate', 'number', default=8192.0, unit=
                    step=1024.0)
 MODAL_FRAME = Param('frame_length', 'Frame', 'integer', default=8192, unit='samples', min=2,
                     step=1024)
+#: filled from the tree: the set's Residual item picked, or the set selected whole with one
+MODAL_RESIDUAL = Param('residual', 'Residual', 'boolean', default=False)
 
 
 def synthesize_modal_frfs(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -396,6 +398,8 @@ def synthesize_modal_frfs(project: Any, params: dict[str, Any]) -> list[dict]:
                              'quantity': params['response']}
     if modes is not None:
         extra['modes'] = modes
+    if params.get('residual'):
+        extra['residual'] = True
     added = refusing(lambda: project.synthesize_modal_frfs(name, **extra))
     view = waterfall_view(added, project[added])
     view.pop('quantities', None)
@@ -414,6 +418,13 @@ def synthesize_modal_frfs(project: Any, params: dict[str, Any]) -> list[dict]:
         rows.append(v.row('Note', f'{above} mode{"s" * (above != 1)} above the Nyquist '
                           'frequency, kept: each still adds its stiffness below it', None,
                           'info'))
+    if project.modal_residual(added):
+        rows.append(v.row('Residual', f'carried: the modes above M{shapes.num_shapes} '
+                          f'({float(np.max(shapes.frequency)):.4g} Hz), from the model, added '
+                          'where Expand knows the forces', None, 'info'))
+    elif project.has_residual(name):
+        rows.append(v.row('Residual', 'not carried: pick it under the set, or the set whole',
+                          None, 'info'))
     return [view, v.reading(f'{name}: modal {params["response"]} FRFs', rows)]
 
 
@@ -1041,7 +1052,7 @@ OPERATIONS = (
                 'force, on the lines of a test frame, added beside the set, one record per '
                 'mode. Expand to Physical Responses with a channel table gives the FRFs '
                 'between its channels.',
-        params=(MODAL_SET, MODAL_RATE, MODAL_FRAME, QUANTITY, MODES),
+        params=(MODAL_SET, MODAL_RATE, MODAL_FRAME, QUANTITY, MODES, MODAL_RESIDUAL),
         outputs=('waterfall', 'reading'), run=synthesize_modal_frfs, previews=True),
     Operation(
         id='project.sweep_rate', title='Sweep Rate', workspace='sine',

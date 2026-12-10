@@ -9,13 +9,19 @@
 //! so a parent that starts this service (the desktop app) stops it by closing the pipe
 //! on its standard input, never by killing it, and the operating system closes that
 //! pipe for the parent if the parent dies.
+//!
+//! `sds-control seat <command>` changes the station's agent seat setting instead
+//! (`sds_control::seat_admin`, docs/agent-seat.md). While the setting is on, the
+//! service also serves agent clients on the agent listener (`sds_control::agent_seat`).
 
-use sds_control::{protocol, server, DEFAULT_HOST, DEFAULT_PORT};
+use sds_control::seat_setting::{SeatLive, SeatPaths};
+use sds_control::{agent_seat, protocol, server, DEFAULT_HOST, DEFAULT_PORT};
 use std::io::{Read, Write};
 use std::time::Duration;
 use tokio::sync::oneshot;
 
 const USAGE: &str = "usage: sds-control [--host <addr>] [--port <port>] [--watch-stdin]\n\
+       sds-control seat <command>   (the agent seat setting; sds-control seat --help)\n\
 \n\
 Serves the sds/1 control protocol over WebSocket (default ws://127.0.0.1:8792/), on\n\
 loopback only. Runs closed-loop Random on the simulator or on NI-DAQmx hardware.\n\
@@ -23,7 +29,11 @@ loopback only. Runs closed-loop Random on the simulator or on NI-DAQmx hardware.
 Interrupted or terminated, it stops any live run with its controlled stop and exits\n\
 once the run has ended. --watch-stdin does the same when standard input closes, for\n\
 a parent process that starts the service: it closes the pipe to stop it, and the\n\
-pipe closes by itself if the parent dies.";
+pipe closes by itself if the parent dies.\n\
+\n\
+While the station's agent seat setting is on, agent clients with an installed\n\
+certificate are also served on the agent listener (TLS 1.3), at the address the\n\
+setting names.";
 
 /// How long the last events have to reach the screens before the process ends.
 const FLUSH: Duration = Duration::from_millis(300);
@@ -157,6 +167,10 @@ impl Signals {
 
 #[tokio::main]
 async fn main() {
+    let argv: Vec<String> = std::env::args().collect();
+    if argv.get(1).map(String::as_str) == Some("seat") {
+        std::process::exit(sds_control::seat_admin::main(&argv[2..]));
+    }
     let args = match parse_args() {
         Ok(v) => v,
         Err(e) => {
@@ -214,13 +228,19 @@ async fn main() {
         protocol::VERSION,
         protocol::PROTOCOL
     ));
-    let options = server::ServiceOptions {
+    // The station's agent seat setting, read now and every two seconds; every run's
+    // log names it at the start.
+    let seat = SeatLive::new();
+    let mut options = server::ServiceOptions {
         bind: format!("ws://{local}/"),
         // The service keeps its last channel table across restarts.
         keep_table: true,
         ..server::ServiceOptions::default()
     };
+    options.record.seat = Some(seat.clone());
     let service = server::Service::with_options(options);
+    let _seat_watch =
+        agent_seat::spawn(SeatPaths::system(), seat, service.clone(), agent_seat::POLL);
     // The service goes on serving through the shutdown below, so every screen sees
     // the run end and keeps Stop and Abort.
     let mut serving = tokio::spawn(server::serve(listener, service.clone()));

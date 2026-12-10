@@ -534,12 +534,19 @@ export function packedElement(re: ArrayLike<number>, im: ArrayLike<number>, n: n
 	return [re[k], r <= c ? im[k] : -im[k]];
 }
 
-/** Coherence of channels r and c on one line of a packed block, `|G_rc|² / (G_rr G_cc)`. */
+/**
+ * Coherence of channels r and c on one line of a packed block, `|G_rc|² / (G_rr G_cc)`, by the
+ * core's rule (`data.ordinary_coherence`): held to 1 where arithmetic carries it over, and not a
+ * number where it is undefined (an autospectrum not above zero, or any of the three not finite),
+ * since a line no one drove is not a coherence of zero. The control service sends the block, not
+ * the coherence, so the matrix grid works it out here.
+ */
 export function packedCoherence(re: ArrayLike<number>, im: ArrayLike<number>, n: number, line: number, r: number, c: number): number {
 	const [a, b] = packedElement(re, im, n, line, r, c);
 	const grr = packedElement(re, im, n, line, r, r)[0];
 	const gcc = packedElement(re, im, n, line, c, c)[0];
-	return grr > 0 && gcc > 0 ? (a * a + b * b) / (grr * gcc) : 0;
+	if (!(grr > 0 && gcc > 0 && Number.isFinite(grr) && Number.isFinite(gcc) && Number.isFinite(a) && Number.isFinite(b))) return NaN;
+	return Math.min(1, Math.max(0, (a * a + b * b) / (grr * gcc)));
 }
 
 // --- the reference sub-family (PROTOCOL.md, "MIMO Random Reference") ------------------------

@@ -564,6 +564,17 @@ impl RecorderRun {
         *lock(&self.record_status) = Some(record.status());
         self.shared
             .add_log("note", format!("records in {}", folder.display()));
+        // The station's agent seat setting at the start, and each change while the
+        // record is open (docs/agent-seat.md).
+        if let Some((words, facts)) = ctx.record.seat_entry() {
+            self.command_entry("seat", words, facts, None);
+        }
+        let me = Arc::downgrade(self);
+        record.on_seat_change(move |words, facts| {
+            if let Some(run) = me.upgrade() {
+                run.command_entry("seat", words, facts, None);
+            }
+        });
 
         let mut v = (*self.view()).clone();
         v.state = State::Running;

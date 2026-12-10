@@ -21,6 +21,57 @@ loopback only (see "Controller and Observers").
 On connect the **server** sends a `hello` first. The client compares `protocol` for an exact
 match and closes the connection on any difference (no graceful degradation across versions).
 
+### Agent Listener
+
+Agent clients (an AI agent on a computer of its own) reach the control service through a second
+listener, never the people's. The people's listener is unchanged and still serves loopback only.
+The agent listener exists only while the station's agent seat setting is on
+(`docs/agent-seat.md`); in a fresh install it is off and nothing listens.
+
+| | People's listener | Agent listener |
+|---|---|---|
+| Address | loopback only (`ws://127.0.0.1:8792/`) | the setting's `listen` (default `127.0.0.1:8794`); may be a network address |
+| Transport | WebSocket | WebSocket over TLS 1.3 (`wss://`); no TLS 1.2, no plain WebSocket |
+| Client certificate | none | required; accepted only if its SHA-256 fingerprint (of the DER certificate) is installed |
+| Server certificate | none | the station's self-signed certificate; the agent box pins its SHA-256 fingerprint |
+| Protocol | `sds/1` | `sds/1`, the same `hello` and the same methods and events |
+
+At most 16 connections may be in their TLS handshake at once (10 s each), and at most 4 from one
+address; one more is closed at once. The service writes at most one line per 5 s for connections
+closed this way, with the number closed since the line before.
+
+A connection's kind comes from the listener it arrived on, never from anything the client sends.
+An agent connection carries the installed client its certificate matched (its name and its own
+ceiling level). The setting is read every 2 s: turning the seat off, removing a client, or
+reinstalling it under another name or ceiling closes that client's connections at once (as a
+goodbye: a seat it held goes back at once to the person who handed it off, or, with that person
+gone, is free and a live run is kept for the timeout, as Agent Seat says); a new `listen` address
+rebinds. The site's ceiling (Agent Seat) is the setting's, read the same way: Observe while it is
+off.
+
+No method changes the setting or reads its password hash; it is changed only on the station by
+`sds-control seat`. A request any of whose string parameters reaches the setting's folder is
+refused `refused` with `reason` `seat_folder`, from any connection: by the folder's name (links and
+`..` followed), by what it is (the same folder or one of its files by another path, such as a
+firmlink, a junction or a hard link; by device and inode on Unix, by volume serial number and file
+index on Windows), or as a descriptor or process path (`/dev/fd/...`, `/dev/stdin`, `/proc/...`).
+On Windows a share or device path (`\\host\share\...`, `\\localhost\C$\...`, `\\?\...`,
+`\\.\...`, `\??\...`) is refused outright. A path that exists but cannot be examined (no
+permission), and every path while the folder cannot be listed, is refused too. Only strings that
+could name a file are looked at (one with `/`, `\`, `:` or `.` in it, or starting with `~`), and
+not at all for the stops and aborts, which take no path (`sim.stop`, every `<kind>.stop` and
+`<kind>.abort`, `modal_test.drive_stop`, `modal_test.end`). The look runs off the service's
+event threads; a request whose paths are not checked within 5 s is refused `seat_folder` as well.
+
+Every run's log names the setting at the start: an entry of `kind` `seat`, text "agent seat: on,
+site ceiling <n>, <k> installed clients" or "agent seat: off" (with the reason a setting file is not
+honoured, in brackets), and `data` `{"action":"seat_setting","enabled","site_ceiling","clients",
+"problem","by":null}` (`clients` a count; never a fingerprint or the hash). Each change the service
+reads while the run's record is open is an entry of the same `kind` and `data`, its text beginning
+"agent seat changed:". The `seat.setting` text
+event carries the same `data` with its `text`, to every connection, each time the service reads a
+changed setting.
+
 ## Frames
 
 - **Text frame:** one UTF-8 JSON message that carries no arrays.
@@ -48,7 +99,8 @@ plus shape) and drops the `arrays` list. Every listed array is referenced exactl
 ## Messages
 
 ```
-hello     {"type":"hello","protocol":"sds/1","service":"analysis"|"control","version":"0.1.0"}
+hello     {"type":"hello","protocol":"sds/1","service":"analysis"|"control","version":"0.1.0",
+           "interface":"1.0"}
 request   {"type":"request","id":<int>,"method":"<name>","params":{...}}
 response  {"type":"response","id":<int>,"result":{...}}
           {"type":"response","id":<int>,"error":{"code":"<code>","message":"<text>",
@@ -62,10 +114,55 @@ names the cause in words a user can act on; an error never comes back as an empt
 on, so no client ever parses `message`. `detail` (optional) carries the facts behind it. Every
 error from the hardware and Random methods carries a `reason` (see "Refusals" below).
 
+### Interface Version
+
+`hello` carries `interface` (optional), the version of the methods a service serves, as
+`major.minor`. The minor number goes up for an additive change: a new method, a new optional
+member, a new event topic. The major number goes up for a breaking one: a method removed or
+renamed, a member removed, renamed or made required, a value's meaning changed. Both services
+send `1.0` today.
+
+`protocol` is unchanged by this and keeps its rule: the client compares it for an exact match
+and closes the connection on any difference. The shell checks `protocol` only. A client built on
+the method description reads a missing `interface` as a service older than the member, accepts
+any minor number at or above the one it was written for, and may refuse a different major number
+with a message that names both. Every client ignores members of `hello` it does not know.
+
+`interface.json` beside this file is the machine-readable description of the methods: the
+interface version, and for the control service every method it serves, each with:
+
+- `class`, `min_level` and `person_only`: its seat class, the lowest agent level that may send
+  it (`null`: no agent), and whether only a person may send it.
+- `mutates`: `false` for the read and plan classes, `true` for every other class, and `true` for
+  a method that writes files whatever its class, which also carries `"writes_files": true`.
+  `dry_run_class` (`plan`) marks a method that changes nothing when sent with `"dry_run": true`.
+- `params`, `result` and `dry_run_result`: a `$ref` to the definition in `protocol.schema.json`,
+  or `oneOf` such references when the result takes one of several shapes. A params or result
+  that has no definition is named in `no_definition` with the reason instead; every method has
+  one or the other for both.
+  The `no_definition` entries may only shrink: `schema/no_definition_baseline.txt` holds the list as
+  it stood when the description was introduced, and a test fails when a method is added without its
+  definitions or when a defined entry is left in the list.
+- `agent_refusals`: the reasons the seat refuses it to an agent client at some level or
+  standing.
+
+For the analysis service it lists the
+operations `op.run` runs, with their workspace and params; `catalog.list` describes them in
+full. The file is generated from the services' code and never edited by hand:
+`cargo run -p sds-control --example interface` writes the control part and
+`python schema/make_interface.py` the analysis part. Tests fail when the committed file differs
+from the generated one, and when a method it describes is not served.
+
 ## Views: The Viz Kit's Input
 
 Every result and every live event carries `views`, a list the shell renders with its shared viz
 kit. Services never send pixels and the shell never computes the numbers.
+
+When a selection shows several views, or a reading holds a 3-D view with a `place`, each view is a
+pane with a Hide button that folds it to its title so the others take the frame. The shell
+remembers a fold by the view's `pane` (optional, a string), or else by its title up to " of ". A
+view whose title follows what is picked sends a `pane`, so a pick does not open a pane that was
+hidden: a time comparison's traces are titled with the station drawn.
 
 **`spectrum`** (also used for any x-y line data)
 
@@ -75,7 +172,7 @@ kit. Services never send pixels and the shell never computes the numbers.
  "y":{"label":"PSD","unit":"g²/Hz","scale":"log"|"linear"},
  "series":[{"name":"...","role":"measured"|"reference"|"tolerance"|"abort"|"limit"|"drive"|"other",
             "x":{"$array":..},"y":{"$array":..},
-            "shape":"line"|"steps"|"law", "edges":{"$array":..}, "follows":0}],
+            "shape":"line"|"steps"|"law", "edges":{"$array":..}, "follows":0, "color":"#2a788e"}],
  "link":"frequency",
  "regions":[{"x0":0.5,"x1":0.9,"kind":"frame"|"cut","label":"..."}],
  "handles":[{"series":0,"x":100.0,"decibels":3.0,"label":"...","op":"...","params":{...}}]}
@@ -128,6 +225,11 @@ specification's band edges are dragged (`project.set_band_edge`).
 `follows` (optional) is the index, in this view's `series`, of the measurement a curve follows:
 a model's prediction of it, such as an FRF synthesized from fitted modes. A follower is drawn
 dashed in its measurement's color, above it, and left out of the legend. It names an earlier series that is not itself a follower.
+
+`color` (optional, `#rrggbb`) draws a curve in that color instead of its role's, keeping the role's
+line style; a color the user gives the line in the legend still wins. A time comparison sends the
+test's trace and the model's of one station in two colors far apart on the viridis scale, both
+solid, so the two differ in lightness as well as hue and read apart with any color vision.
 
 `shape` (optional, default `line`) says how the points mean to be drawn, and the service that
 computed the data decides it. Spectral content is plotted the way it is calculated:
@@ -261,6 +363,12 @@ pick's `to_si` (`[scale, offset]`, absent where the view's unit is already meter
 A `shape3d` with `opacity` (below 1) opens with its surface that see-through, so places marked on
 surfaces inside the model show; the view's own slider changes it after.
 
+A `shape3d` colored by a value carries `legend` (`{"title","low","high","colors"}`): the shell draws
+a color bar titled `title`, running through `colors` (`#rrggbb`, evenly spaced) from `low` to
+`high`, the scale the service colored the view with. A time comparison's scores on its geometry
+send one. With `"place":"top"` the 3-D view is drawn across the top of the plots that come with
+it, the tables and readings in a column beside them, in place of the 3-D view down the left.
+
 A `point` click sends `x`, `y` and `z` in the view's unit: where it lands on the model's surface,
 on the model's plane when the model is flat, or else at the depth of the node nearest it. A
 `faces` click names a surface in `kept` in the `out` param and any other in the `back` param,
@@ -281,6 +389,12 @@ how each measured DOF moves, sample by sample.
 With `modes` (f32 [M,D,3]), `values` is instead [M,S], modal coordinates: `node` lists the D nodes
 that move, `direction` is empty, and sample k's offset at node d is the sum over modes of
 `modes[m, d] * values[m, k]`, so the physical response never has to be formed or sent.
+
+A record too long to send whole is sent as one sample in every few, evenly, and `step` is the time
+between the samples sent, so `start + k step` is still sample k's own time; `peak` is the whole
+record's. The plot under the animation is thinned like any long trace and carries `span`. In the
+answer to a request with `span`, the `shape3d` has no `motion`: the shell takes the plot from that
+answer and keeps the stage it has.
 
 At sample k each node is offset by the sum over its DOFs of `direction * values[d, k]`, scaled
 so that `peak` is the amplitude the person chose. Sending each DOF's samples rather than a frame
@@ -582,7 +696,19 @@ that are not tables take the places of the ones beside the table. The coordinate
 it: `project.view_entities` with `cs`, which puts the arrows and rings (`gizmo`) on the system of
 the row picked. A time comparison's score table has it too, with no `edit`: its rows are picked
 though nothing in them is typed, and `station` draws that station's two traces over each other
-(`project.compare_time_histories` for the preview, `project.time_comparison` for a saved one). Typing in the row's origin or rotation cells and dragging the arrows and rings do
+(`project.compare_time_histories` for the preview, `project.time_comparison` for a saved one).
+`current` (optional) is the cell in `column` of the row the views answered are drawn for: the shell
+selects that row without running `op` again, so a station clicked on the geometry is the row
+highlighted. With `with` (optional), the row picked first is the pivot and the rows added to it
+with Cmd (Ctrl) or Shift ride along: the shell runs `op` with the pivot's cell as `param` and the
+others' cells, as runs ('3 5-7'), as `with`, and draws the pivot's row and the riding rows in two
+highlights, with `legend` (the pivot's words, then the riders') above the table. `current_with` is
+the riding rows' cells the views answered are drawn for, beside `current`. `toggle`
+(`{"param","label","on"}`, optional) is a check box above the table: changing it runs `op` again
+with `param` set to it. The coordinate systems' table has both: the systems riding with the pivot
+(`together`), or with Whole geometry (`whole`) every system and the nodes placed in none, move with
+it as one rigid body when its arrows and rings are dragged (`Geometry.move_coordinate_systems`).
+Typing in the row's origin or rotation cells and dragging the arrows and rings do
 the same thing, and each answers with the table and the gizmo where the system now is. A click in
 the view places a node or a coordinate system only in the views of `project.add_node` and
 `project.add_coordinate_system`, which preview; the table's views carry no `pick` for them. A
@@ -838,7 +964,13 @@ its `solids` (a boolean's operands as its `children`) and its `mates`; a data ob
 `rows` of a DOF and a quantity (a time history's with a `role`), `columns` of what tells one record
 from another (reference DOFs, capture labels, or one blank), `cells` of record indices (-1 for a
 hole), one icon key per record in `icons` (a quantity, two as `response/reference`, or empty for
-the object's own icon) and the records whose units are `undefined`; a shape set lists its `modes`;
+the object's own icon) and the records whose units are `undefined`; a shape set lists its `modes`.
+A shape set with a model behind it, and modal FRFs that carry such a set's residual, add
+`residual: true`: the tree ends their list with a Residual row, the flexibility of the modes the
+solve did not reach, picked as the index one past the last mode or record. The service takes that
+index out of the picks before anything else reads them, and an action that reads the residual
+(Synthesize Modal FRFs) has its `residual` param filled from it: true when the Residual is picked or
+the object is selected whole;
 a channel table its `channels`, and a sine specification or level set its control DOFs the same
 way; photographs their names; matched modes their `matches`; any other object that holds a
 structure lists it as `items`, each a `label` and a `detail` (a prediction's channel and what is
@@ -881,7 +1013,12 @@ figure is); `offers` says which of them the selection can take (`flat` for a
 data object, `complex` for complex frequency data, `coherence_map` for a coherence alone). A
 frequency axis is made linear or log on the plot itself, as the stage's is. A
 `shape3d` that reads at a line carries `cursor: "frequency"`, and its plot carries `link: "frequency"`,
-so the plot's cursor moves the line. A `waterfall` may say its opening `facing` (a coherence opens on
+so the plot's cursor moves the line. Such a shape is a picture, scaled on the view, unless the
+view carries `true_shape`: then each mode's shape is the true response at that line, in
+`true_shape.unit` in the connection's units and named by `true_shape.label` (an ODS of one quantity in units, and the response to a
+force, per unit force), and `length` says the values are lengths, so a magnification of 1 draws them
+as they are over the nodes. A swept shape paused stops at its fullest deflection, the shape's real
+part. A `waterfall` may say its opening `facing` (a coherence opens on
 the map, `top`). Data objects on one abscissa quantity (frequency, time) show together, on one stage or
 one flat plot, each curve named `object: record`: the records picked in each when any are picked,
 in place of any reading of the whole objects, and every record of an object picked whole. An object
@@ -938,7 +1075,8 @@ from each model's catalog shape and size, `nodes` f32 [P, 3] in the geometry's c
 `project.sensors` draws its view's sensors the same way. A geometry's nodes that no line, face or solid element
 uses are drawn as `points`: a list of layers, each `xyz` f32 [P, 3] in the view's coordinates,
 `colors` u8 [P, 3] (sRGB) and `size`, a point's width on screen in pixels. The points stay put and
-are framed with the model. Free line segments over the model are `segments`, a list of layers, each `xyz`
+are framed with the model. A layer with `"shape": "sphere"` draws each point as a shaded ball of
+that width instead of a square; a time comparison's scores are drawn so. Free line segments over the model are `segments`, a list of layers, each `xyz`
 f32 [2K, 3] in the view's coordinates (segment k from row 2k to row 2k + 1) and one `color` [r, g, b]
 (sRGB); they stay put, are drawn over the surface and are framed with the model. Project onto Basis
 DOFs draws the node pairs its projection matched this way. A node in a one-node element takes the element's color, so the points
@@ -1022,7 +1160,7 @@ operation that reads an object whole whatever is picked under it says why in the
 
 The first column has `"current": true` and is the selection; each other column is the selection with one
 more object of the last type in its `kinds`, `"*"` meaning any object. A row is
-`{"id","verb","kind","ready","reason"?,"modules"?,"fill"?,"candidates"?,"part"?,"omit"?,"instant"?,"picks"?,"live"?,"shows"?,"labels"?,"formats"?,"under"?,"open"?}`. `kind` is `group`
+`{"id","verb","kind","ready","reason"?,"modules"?,"fill"?,"candidates"?,"part"?,"omit"?,"instant"?,"picks"?,"live"?,"shows"?,"opens"?,"labels"?,"formats"?,"under"?,"open"?}`. `kind` is `group`
 for a row that is not an action and holds the ones `under` it, `default`
 for what the selection draws by itself (`id` starting `show.`), `run` for an operation (`id` is the
 operation's) or another of a lone shape set's views (`id` starting `show.`), and `self` for an act on the selection that is not an operation (`id` starting
@@ -1044,10 +1182,10 @@ together, those rows move to the first column. A row that acts on one part (Edit
 with several picked. A shape's Add on the Solids row has `"instant": true`: the shell runs it at once
 with its defaults and picks the new solid. New Geometry on the project row is instant too: it adds a
 geometry named Geometry (then Geometry (2) and on) in the display system's length unit, unless its
-`unit` names another, and the shell picks it; so is New Channel Table, named Channel Table. A row with `picks`, records by object, runs nothing: the shell picks those records in the tree and shows the selection. Drive Points on an FRF or a density has it, the records measured at their own reference among those picked (every record when the object is picked whole), and is not ready, with its reason, when there are none. One solid picked offers its shape's Add as `Edit`, with
+`unit` names another, and the shell picks it; so is New Channel Table, named Channel Table. A row with `picks`, records by object, runs nothing: the shell picks those records in the tree and shows the selection. Drive Points on an FRF or a density has it, the records measured at their own reference among those picked (every record when the object is picked whole), and is not ready, with its reason, when there are none. Reciprocal Pairs on an FRF has `picks` too, the records measured both ways round (H_jk and H_kj) among those picked, and also `shows`: the shell picks them and goes on to draw its reading of them, each reverse following its first record. One solid picked offers its shape's Add as `Edit`, with
 `"live": true` and `fill` holding the solid's own values (lengths in the display units) and its id in
 `solid`; run with `solid` set, an Add changes that solid instead of adding one, only what differs from
-it, and a live form is run each time a changed field is left, with no Apply button. Averaging's row is live too: each change to its form is stored on the time history as it is made. So is Truncation's, whose operation also `commits`: a changed field left, or its span let go on the plot, stores the span (run with `keep` false), and its form keeps an Apply button, which runs it with `keep` true and adds the truncated history. A live row with `"shows": true` is a reading that changes nothing (Wavelet): the shell runs it as its form opens, again each time a changed field is left, and again when a change of picks fills it differently. Edit Solid stays for
+it, and a live form is run each time a changed field is left, with no Apply button. Averaging's row is live too: each change to its form is stored on the time history as it is made. So is Truncation's, whose operation also `commits`: a changed field left, or its span let go on the plot, stores the span (run with `keep` false), and its form keeps an Apply button, which runs it with `keep` true and adds the truncated history. A row with `"opens": true` is opened by the shell as soon as its object is picked alone, with no click, so its settings sit beside the views the selection draws (a time comparison's Scores); closed with Back, it stays closed until another selection is picked. A live row with `"shows": true` is a reading that changes nothing (Wavelet): the shell runs it as its form opens, again each time a changed field is left, and again when a change of picks fills it differently. Edit Solid stays for
 booleans and patterns. A solid added, edited or picked is drawn in the view's `bodies`, in its own
 color, with the gimbal (`gizmo`) on it. A row's `omit` names params its form leaves out, because the tree's picks fill them (above) or because they
 do not apply to what is picked: Set Properties on element groups with no shells is not asked for a
@@ -1290,6 +1428,7 @@ project, and opening or starting another project ends it.
 | `fit.refine` | `{}` | `{"fit","project"?}` |
 | `fit.delete` | `{"modes"}` | `{"fit","project"?}` |
 | `fit.edit` | `{"mode","damping"?,"description"?}` | `{"fit","project"?}` |
+| `fit.scale` | `{"modes","reference"}` | `{"fit","project"?}` |
 | `fit.residual` | `{"show"}` | `{"fit"}` |
 | `fit.indicator` | `{"indicator"}` | `{"fit"}` |
 | `fit.complex` | `{"complex"}` | `{"fit"}` |
@@ -1310,7 +1449,7 @@ range, and searches the damping there; `fit.damping` holds the damping at a frac
 `fit.fit` fits the pending mode without adding it (the preview), so its synthesis can be judged,
 and `fit.confirm` adds it. `fit.refine` fits every confirmed mode's residues again, together.
 `fit.delete` takes back the confirmed modes at `modes` (indices into `modes`, from 0) and drops
-the preview. `fit.edit` types a confirmed mode's `damping` or `description` into its row; a damping changes the synthesis and the residual. `fit.residual` draws the residual's own CMIF in the view, or stops. `fit.indicator` draws the
+the preview. `fit.edit` types a confirmed mode's `damping` or `description` into its row; a damping changes the synthesis and the residual. `fit.scale` takes the published scale of the confirmed modes at `modes` from the reference `reference`, one of the state's `scale_references`, or from every record again with `""`: each mode's shape is still the one every record gives, and its size is the one that reference's FRFs give. A reference that gives a mode no scale (its drive point at the mode's node, or a real mode's drive-point residue of the wrong sign) is refused, and so is every mode of that request. `fit.residual` draws the residual's own CMIF in the view, or stops. `fit.indicator` draws the
 view on the CMIF (`"cmif"`, the default) or the QMIF (`"qmif"`), the singular values of the
 quadrature part of the FRF matrix: the imaginary part of receptance and accelerance, the real part
 of mobility. The measured, synthesized and residual curves, the pending mode's curve, `fit.find`'s
@@ -1327,15 +1466,19 @@ and `fit.find` reads the residual CMIF with each response at its median weight (
 `fit.publish` adds the confirmed modes to the project as a shape set named `name` (default
 "<frf> Modes"), or replaces the set the fit was started from; later publishes replace the set
 published. The fit is kept in the project as it goes: after each `fit.confirm`, `fit.refine`,
-`fit.delete` and `fit.edit` it is published so, and the answer carries the `project` summary; a set
+`fit.delete`, `fit.edit` and `fit.scale` it is published so, and the answer carries the `project` summary; a set
 the fit added is removed again when its last mode is taken back. Nothing waits on `fit.publish`,
 and `fit.end` loses nothing. The journal holds the `Project.fit_modes(at=...)` line that replays it. A step the core refuses is refused in its words; a fit whose FRF has left the project
 ends.
 
 `fit` is `{"frf","shapes","pending":{"frequency","damping","held"},"preview","modes":[...],"view"}`.
 `shapes` is the set the fit edits or last published, or null. `preview` is null or the previewed
-mode's `{"frequency","damping","mpc"}`; each of `modes` is `{"frequency","damping","description","mpc"}` in
-frequency order, damping a fraction of critical. `mpc` is the modal phase collinearity of the complex
+mode's `{"frequency","damping","mpc"}`; each of `modes` is `{"frequency","damping","description","mpc","scale","scale_note"}` in
+frequency order, damping a fraction of critical. `scale` is the reference the mode's published
+scale is taken from, or `""` where every record sets it; `scale_note` says why a mode given a
+reference was scaled by every record after all (that reference no longer gives it a scale, after
+`fit.refine`), or is `""`. `scale_references` lists the references a scale can come from, those
+also measured as responses, and is empty when fewer than two are. `mpc` is the modal phase collinearity of the complex
 shape the mode was fitted from, the residual's at its line (`phase_collinearity`): 1 for a real
 normal mode, lower as its DOFs' phases spread, where a real-mode fit leaves part of the mode in the
 residual. It is null for a mode adopted from a set. `view` is a `spectrum` view, frames carrying its
@@ -1739,6 +1882,184 @@ for it. After three heartbeats with nothing inbound, the connection is treated a
 `{"role","controller","orphan_s"}`. `role` is the receiving connection's own (`controller` or
 `observer`), so each connection learns from the event whether it holds control; every connection
 receives its own copy.
+
+### Agent Seat
+
+A connection is a person's or an agent client's. Which one comes from where the connection
+arrived, never from anything the client sends: an agent client reaches the station only through
+the station's agent listener, as a client the station's administrator installed. Every other
+connection is a person's, and nothing in this section changes what a person's connection may do.
+
+**Levels.** An agent client holds the seat only when a person hands it off, at a level:
+
+| Level | Name | An agent holding the seat may also |
+|---|---|---|
+| 0 | `observe` | read state, events and run records (as any observer), and stop or abort |
+| 1 | `plan` | run the checks that change nothing: a `dry_run` configure or table edit, previews, the reference and profile checks, `laws.check` |
+| 2 | `prepare` | configure, set the channel table, save and load sets, import a TWR or MIMO TWR reference (it writes the reference store), reset and clear |
+| 3 | `run` | arm, start, proceed, change the level or mode, and the other verbs that drive; ask for a run (`seat.request`). A start needs a person's approval (Approvals, below). |
+
+The service classes every method it serves this way (read, plan, prepare, run, stop, seat,
+person-only), and refuses an agent client any method outside that table. Each level includes
+those below it. An agent that does not hold the seat may only read. An agent holding the seat may
+always stop or abort, at any level. The level an agent holds is at most the site's ceiling, set by
+the station's administrator, and the client's own.
+
+**Refused at every level**, with the reason named:
+
+| Reason | What |
+|---|---|
+| `protected_setting` | A configure, setup or table edit that changes an abort limit, a drive ceiling, clipping, or a protection that stops a run (divergence aborts, law budgets and misses, drive-change caps, monitors, the review holds) from what was last configured, or from the defaults when nothing was. In the channel table: a row's `enabled`, `interface`, `units`, `sensitivity_mv_per_eu`, `range_max`, `polarity`, `role`, `control_group`, `abort` or `physical`, and adding or removing a row; a row's description and analysis columns are not protected. `detail.fields` names each changed member by its path (`channels[0].role`, `channels[2]` for a whole row). |
+| `person_only` | An override or exclusion at a review hold (`mimo_random.override`, `mimo_random.exclude`, `mimo_mixed.override`), answering a MIMO TWR hold, applying a restored table, importing a law (`laws.import`, and `laws.check` with a `path`, which imports the file first, in every module's form), selecting the station (moving between the simulator and hardware), starting or stopping the simulator's source (`sim.start`, `sim.stop`), and the seat verbs below that are a person's (all but `seat.request` and `seat.answer`). |
+| `path_outside_data_root` | Naming a file or folder, to read or to write, anywhere but inside the service's data or records folder: every `path`, `folder` and `pair_path` member at any depth of an agent's params (imports, loads, saves, laws, references, tables, identification sets, a recording to play back, a setup's file reference). The path must be absolute, without `..`, and resolve inside the folder once every symlink along it is followed, a dangling one included (a link to a file not yet written outside the folder is outside). A person's calls are not checked. `detail.param` names the member. |
+| `hold_change` | Going on at a hold with changed terms: `mimo_shock.proceed` or `mimo_sine.proceed` with an `acknowledge`, `mimo_random.iterate_prediction` with a `law`. |
+| `amplifier_before_gate_2` | Switching amplifier power before a person has cleared the station's "Setup is ready" gate (Gate 2, `seat.setup_ready`). After it, amplifier power needs level 3 and an approval in force (`not_approved` without one). No method switches amplifier power yet; the class is kept for one. |
+| `agent_cannot_claim` | `session.claim` by an agent client, other than resuming its own seat with its lease. |
+| `unclassified` | A method the service's table does not class. |
+
+Below its level an agent is refused `level_too_low` (`detail.needs` is the level the method
+needs); without the seat, `not_controller`.
+
+**Hand-off and take-back.**
+
+| Method | Params | Result |
+|---|---|---|
+| `seat.hand_off` | `{"to","level","scope","stop_on"}` (`stop_on` optional) | the sender's `session.state` |
+| `seat.take_back` | `{"name"}` (optional) | as `session.claim` |
+
+`seat.hand_off` is sent by the person holding the seat. `to` names a connected agent client;
+`level` is 0 to 3 and at most both ceilings (refused `above_site_ceiling`,
+`above_client_ceiling`; `agent_not_connected` when no such client is connected). `scope` is `run`
+(until the live run, or the next one the agent starts, ends; the seat then returns to the person
+who handed it off, and that run's log says so), `series` (until the last run of an approved series ends, or until taken back), or `until_taken_back`. `stop_on` lists `warning` (any
+warning in what the agent's configure, setup, arm or start returned, and, when the agent sends a
+run-class method, any warning in the module's pre-run checks as they stand: the last setup's
+answer, whoever sent it, and the state's feasibility verdict and checks) and `hold` (the run at a
+review hold, checked when the agent sends a run-class method as well as on the service's clock).
+When one is met the agent's run-class methods are refused `stop_condition`, a
+`seat.attention` event goes to every connection, and the run stays as it is.
+
+`seat.take_back` works from any person's connection while an agent client holds the seat, present
+or absent, and needs nothing from the agent; a live run goes on under the person. A person's
+`session.claim` while an agent holds the seat is a take-back, so taking control takes the seat
+back. The person who handed the seat off gets their own lease back. The agent learns its lease
+from `session.claim` while it holds the seat, and resumes with it after a drop as a person does.
+If it does not come back in `timeout_s`, the seat returns to the person who handed it off when
+that person is still connected; otherwise the run is stopped as when nobody holds control.
+`session.release` by the agent, or its clean close, returns the seat the same way.
+
+**While an agent holds the seat**, `session.state` and `session.changed` carry, beside their
+usual members: `holder_kind` (`"agent"`), `level`, `handed_level`, `scope`, `handed_by` (the
+person's name), `stop_on` and `suspended` (null, or the stop condition met). `level` is the level
+the agent's calls are held to now: the level handed off (`handed_level`), at most the site's and
+the client's ceilings, which may have been lowered since the hand-off. While a person holds the seat, or
+nobody does, those members are absent and the messages are as above. A run log names an agent
+client by its name and `(agent)`, "Bench agent (agent)".
+
+**The seat's setting.** `session.state` and `session.changed` (and the `session.state` that
+`seat.hand_off` answers) also carry `agent_seat`: `{"enabled","ceiling"}`, whether the station's
+agent seat is on and the site's ceiling level (0 while it is off), whenever the station has a seat
+setting file, honoured or not. With no setting file the member is absent, and the messages are as
+before the seat, byte for byte. A `session.changed` goes to every connection when the setting
+changes. A screen shows controls that act on the agent seat only while `enabled` is true, and none
+when the member is absent (no setting file, or a service from before the seat).
+
+**Events.**
+
+- `seat.refused` (text, to every connection): `{"method","reason","message","by","detail"}` for
+  each refusal of an agent client's command; with a run live, the run's log has a `note` saying
+  the same.
+- `seat.attention` (text, to every connection): `{"condition","holder","handed_by","detail"}`
+  when a stop condition is met.
+
+Hand-offs, take-backs and an agent's release of the seat are written to a live run's log as notes
+naming who acted. MIMO Random's run log is the controller's own; the service's notes go in
+through its run, as its own entries of kind `note`.
+
+**Approvals.** An agent client at level 3 starts a run only under a person's approval of that run,
+on the setup the person saw.
+
+| Method | Params | Result |
+|---|---|---|
+| `seat.request` | `{"kind":"run","module","config","note"}` or `{"kind":"series","runs":[{"module","config"}],"note"}` (`config` and `note` optional) | the request |
+| `seat.approve` | `{"id"}` | the `seat.approved` event's data |
+| `seat.decline` | `{"id","reason"}` (`reason` optional) | the `seat.declined` event's data |
+| `seat.why` | `{"id","question"}` | the `seat.why` event's data |
+| `seat.answer` | `{"id","text"}` | the `seat.answer` event's data |
+| `seat.setup_ready` | `{"ready"}` (optional; defaults to true) | the `seat.setup_ready` event's data, or `{"ready","changed":false}` when it already stood so |
+| `run.outcome` | `{"module"}` | `{"module","state","folder","complete","end"}` |
+
+`seat.request` and `seat.answer` are the agent client's (a person's is refused `agent_only`);
+`seat.request` needs the seat at level 3. The others are a person's, from any person's
+connection, holding the seat or observing (an agent's is refused `person_only`). The events and
+the log name the person as the session does (the person who handed the seat off by the name they
+held it under, an observer by their address), never by a name the call carries. A request is
+`{"id","kind","agent","note","state","approved_by","runs","questions"}`: `state` is `pending` or
+`approved`, each run is `{"module","digest","checks","used"}` and each question
+`{"by","question","answer"}`. A run request binds the setup the module is configured with now, or
+the `config` it carries; a series binds each run's `config`, in order. `digest` is the SHA-256, in
+hex, of `{"module","setup"}` as canonical JSON (object members sorted by name at every depth);
+`checks` are the run's pre-run checks as its last setup answered them, with `protected_changes`
+naming the protected settings the run's setup changes from the run before it in the series (of the
+same module), or from the setup configured now for the first.
+
+**Gate 2.** `seat.setup_ready` is a person's word that the station is set up for the run: the
+fixture, the cables, the amplifier. `seat.approve` is refused `setup_not_ready` until it is set,
+and `not_pending` for a request already approved; a request that is gone is `no_such_request`.
+Any change of the channel table or the station clears Gate 2.
+
+**Starts.** An agent's start (`*.arm`, `*.start`) is refused `not_approved` unless an approved
+request has an unused run for that module whose `digest` is the setup configured now. The start
+uses that run; a run request is then gone, and a series' runs are used in order. Until the run
+that started ends, the module's other drive verbs are the agent's under it. For a series the agent
+configures each run's setup in turn: a configure carrying exactly the next run's setup is passed as
+the person approved it, protected settings and all; any other setup is checked as usual. A `series`
+hand-off ends when the last run of an approved series ends.
+
+**Voiding.** Every request, pending and approved, and the approval of the run in force are void
+when: a setup is configured other than the next approved one; the channel table or the station
+changes; a run's inputs change without a configure (`mimo_random.identification.load`,
+`mimo_mixed.identification.load`, `twr.reference.import`, `mimo_twr.reference.import`,
+`laws.import`, `laws.check` with a `path`, `channels.apply`); or the hand-off they were asked for
+under ends (a take-back, the seat's return, another hand-off). The run in force goes on, but its
+drive verbs are no longer the agent's (`not_approved`). Declined requests are gone.
+
+The service takes calls that change the setup or drive (every class but read, plan, note, stop and
+the seat's own verbs, and also a plan that changes a run's inputs or is a person's in its form,
+`laws.check` with a `path`) one at a time, from the seat's check through the call to its effect on
+the approvals, so an agent's start is checked against the setup the module will run and never one a
+configure in flight is about to replace. The seat's verbs (`seat.*`, `session.claim`), reads, plans,
+stops and what resets a run (`*.reset`, `sim.stop`) never wait behind them.
+
+A start does not hold them up while its station is made ready. An agent's start is checked, marked
+pending, and the station waited for; meanwhile every other such call is refused `start_pending`
+(a take-back or a stop is taken at once). Anything that voids the approvals while the start is
+pending (a take-back, say) stops the run at once, before it drives, and the start is refused
+`approval_void`; so is a start whose approval or hand-off no longer stands when the station is
+ready. Only then is the approval used.
+
+**`run.outcome`** (read, at any level) answers the module's last run: its `state`, its record's
+`folder`, and `end` as the record's `end.json` says (null, with `complete` false, until the record
+has ended), so an agent client on another computer needs no access to the station's disk.
+
+`session.state` and `session.changed` carry, beside their usual members, once there is a request
+or Gate 2 has been set: `setup_ready` (true or false), `requests` (the requests not yet used up,
+declined or voided) and `approval_in_force` (null, or `{"id","module"}` of the run started under
+an approval and not yet ended).
+
+**Events**, each to every connection, and each a `note` in a live run's log naming who sent it:
+
+- `seat.request`: `{"request","by"}`.
+- `seat.approved`: `{"id","by","request"}`; `seat.declined`: `{"id","by","reason"}`.
+- `seat.why`: `{"id","by","question"}`; `seat.answer`: `{"id","by","text"}`.
+- `seat.setup_ready`: `{"ready","by","reason"}`; `reason` is null when a person set or cleared it,
+  else what cleared it (`the channel table changed`, `the station changed`).
+- `seat.approval_used`: `{"id","run","left","module","digest","method","by"}`; `run` is the index
+  of the run used, `left` how many runs of the request are left.
+- `seat.approval_void`: `{"ids","reason","by"}`, what voided them and who made the change:
+  `the setup changed (<method>)`, `the channel table changed`, `the station changed`,
+  `the run's inputs changed (<method>)`, `the agent's hand-off ended`, `the seat was handed off
+  again`.
 
 ### Stations
 

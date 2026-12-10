@@ -62,7 +62,7 @@ from .units import (
     si_factor,
 )
 
-__version__ = "0.1.43"
+__version__ = "0.1.47"
 
 __all__ = [
     'ASK',

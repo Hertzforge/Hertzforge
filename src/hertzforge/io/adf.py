@@ -21,7 +21,9 @@ Function records are parsed into the same entries the universal file's
 dataset 58 parser produces and are grouped by the same function
 (`unv._build_data_objects`, with SI factors), so an `.afu` and the
 equivalent `.unv` import through one code path and give the same
-objects.
+objects. One difference: an auto spectrum (function type 2) is read
+as a PSD, since I-DEAS writes it per hertz, while a universal file's
+type 2, which other programs write too, is named and not read.
 """
 
 from __future__ import annotations
@@ -31,7 +33,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from .unv import _58_DATA_TYPES, _build_data_objects, _ratio_dim
+from .unv import _58_DATA_TYPES, _build_data_objects, _ratio_dim, _unread_said, _unread_types
 
 if TYPE_CHECKING:                                    # pragma: no cover
     from ..core.data import DataArray
@@ -75,7 +77,9 @@ def load(path: str | os.PathLike) -> Any:
     there is one and in a dict keyed by function name, as `unv.load`
     keys them ('time', 'frf', 'psd' and so on), when there are several. A record whose data type is
     Unknown or General is read unit-less, with its ordinate units label
-    kept as a hint, because the label is free text and is often wrong.
+    kept as a hint, because the label is free text and is often wrong. A
+    coherence is the exception: it is dimensionless by definition, and is
+    read so whatever its data type.
 
     Raises ValueError when the file is not an ADF or its directory has
     no records.
@@ -222,6 +226,14 @@ def _load_functions(raw, entries, path):
             # silently discard the imaginary half.
             function_type = (1 if int(i[14]) == 17 and not is_complex
                              else 12)
+        elif function_type == 2:
+            # I-DEAS writes an auto spectrum (type 2) as a density, per hertz,
+            # and keeps an undivided spectrum as its own kind (12); another
+            # reader of these files plots them per Hz. Nothing in the record
+            # says so (its denominator code is 0 and its labels blank), so this
+            # rests on the format's one producer. A universal file's type 2,
+            # which other programs write too, is not read this way.
+            function_type = 9
         functions.append({
             'function_type': function_type,
             'response': f'{node}{direction}',
@@ -253,6 +265,10 @@ def _load_functions(raw, entries, path):
         })
     # factors (1, 1): the file is SI by construction, which is exactly
     # what a universal file's dataset 164 written in SI would declare
+    unread = _unread_types(functions)
+    if functions and len(unread) == len(functions):
+        raise ValueError(f'{path}: nothing in the file is read: it holds '
+                         f'{_unread_said(unread)}')
     out = _build_data_objects(functions, (1.0, 1.0), None)
     _apply_unit_labels(out, functions)
     return next(iter(out.values())) if len(out) == 1 else out
@@ -281,7 +297,9 @@ def _apply_unit_labels(objects, functions):
 
     for code, name in _58_NAMES.items():
         obj = objects.get(name)
-        if obj is None:
+        # a coherence is a ratio of like quantities, dimensionless whatever its
+        # data type says, so there is nothing for a person to confirm
+        if obj is None or name in ('coherence', 'multiple_coherence'):
             continue
         entries = [f for f in functions if f['function_type'] == code]
         for k, entry in enumerate(entries):
@@ -409,7 +427,7 @@ FILE_KIND = {'.afu': 1, '.ati': 4, '.ash': 9}
 
 #: hertzforge class name -> UFF 58 function type for the writer
 _WRITE_TYPES = {'TimeHistory': 1, 'Frf': 4, 'Coherence': 6, 'Psd': 9,
-                'Spectrum': 12}
+                'Spectrum': 12, 'MultipleCoherence': 26}
 
 
 def _pack_direction_code(text):
@@ -609,8 +627,8 @@ def _write_data_code(dim):
 
 
 def handles_functions(obj: object) -> bool:
-    """Whether `obj` writes to an `.afu`: an FRF, coherence, PSD or
-    spectrum; a time history goes to `.ati` instead."""
+    """Whether `obj` writes to an `.afu`: an FRF, coherence, multiple
+    coherence, PSD or spectrum; a time history goes to `.ati` instead."""
     from ..core.data import TimeHistory
     return (type(obj).__name__ in _WRITE_TYPES
             and not isinstance(obj, TimeHistory))

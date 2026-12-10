@@ -8,3 +8,6 @@ schema/golden/runs/**/*.bin binary
 # the TWR recorded traces are compared byte for byte on the platform that recorded them: never
 # converted to CRLF on checkout
 crates/hertzforge-twr/tests/data/twr_trace*.txt -text
+# the protocol description is generated and compared byte for byte against the generator's output
+# (crates/sds-control/tests/interface.rs): never converted to CRLF on checkout
+schema/interface.json -text

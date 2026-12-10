@@ -175,6 +175,9 @@ class Param:
                                   f'{self.max:g}{_unit(self.unit)}')
             return value
         if self.type == 'boolean':
+            # a row of the action table fills its params as text: a boolean as 'true' or 'false'
+            if value in ('true', 'false'):
+                value = value == 'true'
             if not isinstance(value, bool):
                 raise bad_request(f'{what} must be true or false, not '
                                   f'{json_type(value)}')

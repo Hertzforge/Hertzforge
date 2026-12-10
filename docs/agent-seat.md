@@ -1,0 +1,109 @@
+# The Agent Seat Setting
+
+An AI agent can work the control service as a client of its own, from a separate computer (the
+agent box), only if the station's administrator turns the agent seat on. It is off in a fresh
+install. This page is for that administrator: where the setting lives, how to change it, and how
+the agent box reaches the station. The protocol side is in `schema/PROTOCOL.md`, "Agent Listener".
+
+## Where the Setting Lives
+
+| System | Folder |
+|---|---|
+| macOS | `/Library/Application Support/Hertzforge/` |
+| Windows | `C:\ProgramData\Hertzforge\` |
+| Linux | `/etc/hertzforge/` |
+
+| File | What it holds |
+|---|---|
+| `seat.json` | on or off, the site's ceiling level (0 to 3), the agent listener's address and port, and the installed agent clients (name, certificate fingerprint, own ceiling); readable by every account (mode 0644) |
+| `seat_admin_password` | the Argon2id hash of the Hertzforge admin password, readable by root alone (mode 0600); the service only sees that it is there |
+| `seat_audit.log` | one line per change, never rewritten: the UTC time, the OS account and the change, separated by tabs; a wrong admin password is a line too |
+| `seat_cert.pem`, `seat_key.pem` | the station's self-signed certificate for the agent listener and its key, made at the first `enable` |
+
+No file is off. The control service reads the setting when it starts and every 2 seconds after,
+and honours it only when all of these hold; otherwise the seat is off and the service says why:
+
+- On macOS and Linux, `seat.json` and its folder are owned by root and cannot be written by their
+  group or by others, and `seat.json` is a plain file, not a link.
+- The admin command writes nothing into a folder that fails these rules, a first password
+  included.
+- `seat_admin_password`, if there, is owned by root, a plain file, and can be neither read nor
+  written by its group or by others.
+- The file is complete and has nothing this version does not read (a hash in `seat.json` is
+  refused: it belongs in its own file).
+- A setting that is on has an admin password file.
+
+On Windows the folder and `seat.json` must be owned by Administrators or SYSTEM, and no entry of
+their access lists may let anyone else (Users, Authenticated Users, Everyone, INTERACTIVE or any
+single account) write, append, delete, or change the list or the owner; an access list that
+cannot be read, or that has an entry of a kind the service does not read, is refused too.
+`sds-control seat` gives the folder that owner and list when it makes it: Administrators and
+SYSTEM in full, Users to read, nothing inherited from `C:\ProgramData` (which lets Users add files
+to its folders). A folder already there that breaks the rule is refused before anything is asked
+or changed, and never put right on its own: fix its list, or remove the folder and its files and
+start again. `seat_admin_password` has a list of its own, Administrators
+and SYSTEM alone: owned by one of them, and no entry may let anyone else read it either.
+`sds-control seat` checks that list before every change and refuses to change anything while it
+is wrong or cannot be read. The service checks it too when it can read it; when that very list
+keeps the service out, the service relies on the admin command's check at each change. The station key there is readable by
+Users; on Windows give it a list of its own if other people log in to the station.
+
+No protocol method changes the setting or reads the password hash, and no method reads or writes
+anything in the folder, whatever path it is given: the service knows the folder and its files by
+what they are, not only by their names, so another path to them (a firmlink such as
+`/System/Volumes/Data/Library/...` on macOS, a hard link, a junction, `/dev/fd/...`) is refused as
+well; on Windows so is any share or device path (`\\localhost\C$\...`, `\\?\GLOBALROOT\...`).
+A plain word with no `/`, `\`, `:` or `.` in it is not looked at; it would reach the folder only
+through a link in the service's working folder, which only an administrator can make. Anyone with administrator rights on the station can change the setting,
+so the agent box must have no login on the station.
+
+## Changing It
+
+Run `sds-control seat` on the station as an administrator: through `sudo` on macOS and Linux
+(`sudo sds-control seat status`), from an administrator prompt on Windows. Every command but
+`status` asks for the Hertzforge admin password at the terminal, with no echo. Its arguments are
+checked first; on macOS and Linux a change run without `sudo` is refused at once, before any
+prompt, and nothing is made or changed.
+
+| Command | What it does |
+|---|---|
+| `status` | the setting, the installed clients and the station certificate's fingerprint; never the hash |
+| `set-password` | the first time, sets the Hertzforge admin password (at least 12 characters, typed twice); after, asks the old one and sets a new one |
+| `enable [--listen <address:port>]` | turns the seat on, listening at the address given (or the one set before; at first `127.0.0.1:8794`). The first `enable` makes the station certificate and prints its fingerprint |
+| `disable` | turns the seat off: the agent listener closes and every agent connection is dropped at once; a seat an agent held goes back to the person who handed it off, if still connected |
+| `set-ceiling <0-3>` | the highest seat level allowed at this site |
+| `add-client <name> <sha256 \| cert.pem> [--ceiling <0-3>]` | installs an agent client by its certificate's SHA-256 fingerprint, or by its certificate file; its own ceiling defaults to 0 |
+| `remove-client <name>` | removes a client; its connections are dropped at once, and a seat it held goes back to the person who handed it off, if still connected |
+
+Nothing is changed before the admin password is set, and nothing is changed with a wrong one.
+Each change writes the whole file anew (a temporary file renamed over it) and adds its line to the
+audit file. The service takes up a change within 2 seconds, without a restart: a new address
+rebinds the listener; a client that is removed, or installed again under another name or ceiling,
+is dropped and reconnects under its new entry.
+
+The station key is readable only by the account that ran `sudo`, which should be the account that
+runs Hertzforge; if it is not, give that account the key (`chown`), or the agent listener does not
+open and the service says why.
+
+## The Agent Box
+
+The agent box needs a certificate of its own and the station certificate's fingerprint:
+
+1. On the agent box, make a key and a self-signed certificate for it, by any tool, and keep the
+   key there. Give the administrator the certificate file (or its SHA-256 fingerprint).
+2. On the station, `sudo sds-control seat add-client "<name>" <its cert.pem> --ceiling <n>`.
+3. Give the agent box the station's fingerprint from `sds-control seat status`. The agent box
+   checks the station by that fingerprint, not by a name or an authority.
+4. The agent box connects to `wss://<listen address>/` with TLS 1.3 and its certificate. The
+   service answers with the same `hello` as on the people's listener.
+
+The listener speaks TLS 1.3 alone, with a client certificate required. A certificate is accepted
+by its fingerprint alone; its names and dates are not read. The key exchange is the classical
+one (X25519 and the NIST curves), with no post-quantum exchange.
+
+## In the Run Records
+
+Every run's log names the setting in force when it started, and each change made while it runs:
+on or off, the site's ceiling and how many clients are installed (never a fingerprint or the hash). A screen connected to the service is
+told of each change it reads (`seat.setting`, and `session.changed` with the seat's on or off and
+its ceiling). The audit file is the record of who changed what.

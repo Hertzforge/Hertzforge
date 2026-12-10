@@ -55,7 +55,7 @@
 		/** A table that sent its first rows: the rest, asked for as they scroll into view. */
 		onrows?: (start: number, count: number) => Promise<string[][]>;
 		/** A table with `select`: one row picked, by its id. */
-		onrowpick?: (id: string) => void;
+		onrowpick?: (id: string, more?: Record<string, unknown>) => void;
 		/** A click in a 3-D view with `pick`: what it chose, to run the pick's operation with. */
 		onpick?: (patch: Record<string, unknown>) => void;
 		/** A spectrum's handle let go at `decibels`. */

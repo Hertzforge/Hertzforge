@@ -982,6 +982,11 @@ impl MimoRunHandle for Handle {
         self.shared
             .log_line("operator", format!("controller back: {name}"));
     }
+
+    fn note(&self, text: &str, data: &Value) {
+        self.shared
+            .log_line_data("note", text.to_owned(), Some(data.clone()));
+    }
 }
 
 /// Wait up to `wait` for the run thread's answer to the start. When it does not
@@ -1337,6 +1342,10 @@ impl MimoRunDriver for ServiceDriver {
 
     fn controller_back(&mut self, name: &str) {
         self.handle.controller_back(name);
+    }
+
+    fn note(&mut self, text: &str, data: &Value) {
+        self.handle.note(text, data);
     }
 
     fn load_identification(
@@ -2472,6 +2481,15 @@ impl Actor {
             .with_detail(json!({"path": e.path.display().to_string(), "reason": e.reason}))
         })?;
         *lock(&self.shared.record_log) = Some(record.log());
+        // The station's agent seat setting at the start, and each change while the
+        // record is open (docs/agent-seat.md).
+        if let Some((words, facts)) = self.opts.record.seat_entry() {
+            self.shared.record_entry("seat", words, Some(facts));
+        }
+        let seat_log = self.shared.clone();
+        record.on_seat_change(move |words, facts| {
+            seat_log.record_entry("seat", words, Some(facts));
+        });
         if let Some(why) = &streams_off {
             self.shared.record_entry(
                 "record",

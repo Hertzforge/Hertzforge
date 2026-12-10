@@ -191,3 +191,45 @@ export function removedIds(known: readonly (readonly string[] | undefined)[], co
 export function pickable(view: Pick<TableView, 'edit' | 'select'>, canEdit: boolean, canPickRows: boolean): boolean {
 	return (canEdit && !!view.edit) || (canPickRows && !!view.select);
 }
+
+/**
+ * The row to select for a table's `select.current`, the row the views beside it are drawn for:
+ * null when no row is current, when the one row selected is it already, or when no row holds it.
+ */
+export function currentRow(view: Pick<TableView, 'select'>, rows: (string[] | undefined)[], selected: { r0: number; r1: number } | null): number | null {
+	const pick = view.select;
+	if (pick?.current === undefined) return null;
+	if (selected && selected.r0 === selected.r1 && rows[selected.r0]?.[pick.column] === pick.current) return null;
+	const row = rows.findIndex((cells) => cells?.[pick.column] === pick.current);
+	return row < 0 ? null : row;
+}
+
+/**
+ * The rows riding with a table's pivot (`select.with`) after a click on `row`: Cmd (Ctrl) adds the
+ * row's id or takes it out, Shift takes the rows from the pivot's to it. The pivot never rides, and
+ * a row with no id is passed over.
+ */
+export function riding(riders: string[], pivot: string | null, ids: (string | undefined)[], row: number, how: 'toggle' | 'range'): string[] {
+	const id = ids[row];
+	if (pivot === null || id === undefined) return riders;
+	if (how === 'toggle') {
+		if (id === pivot) return riders;
+		return riders.includes(id) ? riders.filter((r) => r !== id) : [...riders, id];
+	}
+	const from = ids.indexOf(pivot);
+	if (from < 0) return riders;
+	const [a, b] = from < row ? [from, row] : [row, from];
+	const out: string[] = [];
+	for (let r = a; r <= b; r++) {
+		const cell = ids[r];
+		if (cell !== undefined && cell !== pivot) out.push(cell);
+	}
+	return out;
+}
+
+/** How a row of a table with a pivot (`select.with`) is highlighted: the pivot's, a rider's, or neither. */
+export function rideMark(id: string | undefined, pivot: string | null, riders: string[], whole: boolean): 'pivot' | 'rider' | null {
+	if (id === undefined || pivot === null) return null;
+	if (id === pivot) return 'pivot';
+	return whole || riders.includes(id) ? 'rider' : null;
+}

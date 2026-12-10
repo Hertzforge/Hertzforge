@@ -31,6 +31,7 @@ from .ops_specify import (
     K,
     limit_settings,
 )
+from .parsing import parse_optional_picks
 from .protocol import core_refusals, refused
 from .waterfalls import unit_text
 
@@ -615,7 +616,13 @@ def cmif(project: Any, params: dict[str, Any]) -> list[dict]:
     (`drawing.plot.cmif_curves`, the matrix of
     `core.matrix_checks.frf_matrix`), one curve per singular value; or with `indicator` "qmif"
     those of its quadrature part, the QMIF, whose peaks stand sharper where modes are nearly
-    real. Values numerically zero are left out. Records "1-8"; blank for every record."""
+    real. Values numerically zero are left out. Records "1-8"; blank for every record. With a
+    shape set (`shapes`, picked with the FRF), the set's resynthesis of each singular value
+    follows it dashed (`fitting.resynthesized_indicators`): with `resynthesis` "set" the
+    set alone, as it resynthesizes wherever it is exported to, and with "fitted" each
+    mode's shape and participation fitted to the FRFs, as Edit Fit opens it. The modes
+    picked under the set limit the synthesis. "fitted" without a shape set is refused:
+    there is nothing to fit."""
     import hertzforge as hz
     from hertzforge.drawing.plot import cmif_curves
 
@@ -626,6 +633,16 @@ def cmif(project: Any, params: dict[str, Any]) -> list[dict]:
     records = (chosen_records(params['records'], frf.num_records)
                if params['records'].strip() else None)
     indicator = params.get('indicator', 'cmif')
+    resynthesis = params.get('resynthesis', 'set')
+    if resynthesis == 'fitted' and not params.get('shapes'):
+        raise refused('a resynthesis fitted to the FRFs needs a shape set picked with the FRF')
+    if params.get('shapes'):
+        from .fitting import resynthesized_indicators
+
+        modes = parse_optional_picks(params.get('modes', ''),
+                                     project[params['shapes']].num_shapes, 'mode')
+        return [resynthesized_indicators(project, name, records, params['shapes'], modes,
+                                         indicator, resynthesis)]
     label = indicator.upper()
     with core_refusals():
         singular, x = cmif_curves(frf, records, hz.SI, indicator)
@@ -675,8 +692,74 @@ def drive_points(project: Any, params: dict[str, Any]) -> list[dict]:
                        lines, link='frequency')]
 
 
+def reciprocal_pairs(project: Any, params: dict[str, Any]) -> list[dict]:
+    """`project.reciprocal_pairs`: the records of an FRF set measured both
+    ways round, H_jk and H_kj (`core.data.reciprocal_pairs`), drawn together
+    with the reverse following the first: one pair in the comparison's two
+    colors, several each in a color with its reverse dashed. Where the test is
+    not reciprocal shows as the two curves parting. The reverse is drawn in the
+    first record's directions: a pair written with one direction flipped is
+    turned to match, and the first record's label, the one the legend names,
+    says so. Records "1-8"; blank for every record."""
+    import hertzforge as hz
+    from hertzforge.core.data import reciprocal_pairs as pairs_of
+    from hertzforge.drawing.viz.waterfall import waterfall_arrays
+
+    from .waterfalls import axes
+
+    name = params['frf']
+    frf = project[name]
+    picked = picked_records(project, name, params.get('records', ''))
+    with core_refusals():
+        pairs = pairs_of(frf, picked)
+    if not pairs:
+        among = ' among the records picked' if picked is not None else ''
+        raise refused(f'{name} has no reciprocal pairs{among}: no record has its response and '
+                      'reference swapped in another record of the same quantity')
+    # a copy of the pairs' records alone (in the object's order), each reverse turned into
+    # its first record's directions before any component is read
+    turned = frf.kept([record for a, b, _sign in pairs for record in (a, b)])
+    at = {record: k for k, record in enumerate(sorted({r for a, b, _s in pairs for r in (a, b)}))}
+    rows = np.array(turned.ordinate)
+    for _a, b, sign in pairs:
+        rows[at[b]] *= sign
+    turned.ordinate = rows
+    arrays = waterfall_arrays(turned, unit_system=hz.SI, exponents=False,
+                              component=params['component'])
+    curves = dict(zip(arrays['drawn'], arrays['curves'], strict=True))
+    lines: list[dict] = []
+    for a, b, sign in pairs:
+        if at[a] not in curves or at[b] not in curves:
+            continue
+        # where several pairs are drawn the legend names the first of each alone (its
+        # reverse is dashed in its color), so a reverse turned to match says so there
+        for record, follows in ((a, None), (b, len(lines))):
+            x, y = curves[at[record]]
+            kept = np.isfinite(x) & np.isfinite(y)
+            label = frf.record_label(record)
+            if follows is None and sign < 0:
+                label += ', reverse sign turned'
+            lines.append(v.series(label, 'measured', x[kept], y[kept], follows=follows))
+    count = len(lines) // 2
+    # one pair is two lines alone, which the shell draws in the comparison's two colors;
+    # several, each a color with its reverse dashed in it, which the title says
+    title = f'Reciprocal pairs of {name}: {count} pair{"s" * (count != 1)}'
+    if count > 1:
+        title += ', each reverse dashed in its color'
+    if count < len(pairs):
+        title += f' ({len(pairs) - count} of another quantity left out)'
+    return [v.spectrum(title, *axes(turned, arrays['drawn'][0], params['component'], arrays),
+                       lines, link='frequency')]
+
+
+RESYNTHESIZED = Param('shapes', 'Resynthesized from', 'enum', options_from='objects:shape_set',
+                      default='')
+RESYNTHESIZED_MODES = Param('modes', 'Modes, blank for all', 'string', default='')
 INDICATOR = Param('indicator', 'Indicator', 'enum', default='cmif',
                   options=(Option('cmif', 'CMIF'), Option('qmif', 'QMIF')))
+RESYNTHESIS = Param('resynthesis', 'Resynthesis', 'enum', default='set',
+                    options=(Option('set', 'From the set alone'),
+                             Option('fitted', 'Fitted to the FRFs')))
 
 
 OPERATIONS = (
@@ -734,12 +817,22 @@ OPERATIONS = (
         id='project.cmif', title='Mode Indicators', workspace='modal',
         summary='The singular values of an FRF matrix at every line; peaks mark the '
                 'modes. QMIF takes the quadrature part alone, whose peaks stand sharper '
-                'where modes are nearly real. Records "1-8"; blank for every record.',
-        params=(FRF, RECORDS, INDICATOR), outputs=('spectrum',), run=cmif),
+                'where modes are nearly real. Records "1-8"; blank for every record. '
+                'Picked with a shape set, the set\'s resynthesis follows each curve: '
+                'from the set alone, as it resynthesizes wherever it is exported to, or '
+                'fitted to the FRFs, as Edit Fit opens it.',
+        params=(FRF, RECORDS, RESYNTHESIZED, RESYNTHESIZED_MODES, INDICATOR, RESYNTHESIS),
+        outputs=('spectrum',), run=cmif),
     Operation(
         id='project.drive_points', title='Drive Points', workspace='modal',
         summary='Only the drive-point FRFs, response and reference at one node and '
                 'axis, either sign, or the autospectra of a cross-spectral matrix. In the '
                 'project tree it picks them.',
         params=(DIAGONAL, COMPONENT, RECORDS), outputs=('spectrum',), run=drive_points),
+    Operation(
+        id='project.reciprocal_pairs', title='Reciprocal Pairs', workspace='modal',
+        summary='The FRFs measured both ways round, H_jk beside H_kj on one plot, so '
+                'where the test is not reciprocal the two part. In the project tree it '
+                'picks them.',
+        params=(FRF, COMPONENT, RECORDS), outputs=('spectrum',), run=reciprocal_pairs),
 )

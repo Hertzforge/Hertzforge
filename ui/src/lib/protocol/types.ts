@@ -34,6 +34,9 @@ export interface Hello {
 	protocol: string;
 	service: ServiceName;
 	version: string;
+	/** The interface version, major.minor (PROTOCOL.md, "Interface Version"); absent from a
+	 * service older than it. The shell matches `protocol` only. */
+	interface?: string;
 }
 
 export interface Request<P = Record<string, unknown>> {
@@ -112,6 +115,8 @@ export interface Series {
 	y_min?: NumericArray;
 	/** Index of the series this one follows: a model's prediction of that measurement. */
 	follows?: number;
+	/** A color the service gives the curve (#rrggbb), in place of its role's; its line style stays the role's. */
+	color?: string;
 }
 
 export type SeriesShape = 'line' | 'steps' | 'law';
@@ -119,6 +124,8 @@ export type SeriesShape = 'line' | 'steps' | 'law';
 export interface SpectrumView {
 	view: 'spectrum';
 	title: string;
+	/** The name the shell remembers this pane's fold by, where its title follows what is picked; else the title up to " of ". */
+	pane?: string;
 	x: Axis;
 	y: Axis;
 	series: Series[];
@@ -205,6 +212,8 @@ export interface ReadingRow {
 export interface ReadingView {
 	view: 'reading';
 	title: string;
+	/** The name the shell remembers this pane's fold by, where its title follows what is picked; else the title up to " of ". */
+	pane?: string;
 	rows: ReadingRow[];
 }
 
@@ -274,6 +283,12 @@ export interface ElementValues {
 export interface Shape3DView {
 	view: 'shape3d';
 	title: string;
+	/** The name the shell remembers this pane's fold by, where its title follows what is picked; else the title up to " of ". */
+	pane?: string;
+	/** 'top': drawn across the top of the plots that come with it, the tables and readings in a column beside them. */
+	place?: 'top';
+	/** A color bar: `title`, and `colors` evenly spaced from `low` to `high`, the scale the view was colored on. */
+	legend?: { title: string; low: number; high: number; colors: string[] };
 	unit: string;
 	/** f32 [N, 3]. */
 	nodes: Float32Array;
@@ -293,6 +308,12 @@ export interface Shape3DView {
 	/** The shape is read at a line of the plot it is shown with; that plot's cursor moves it. */
 	cursor?: 'frequency';
 	/**
+	 * The modes' shapes are the true response, in `unit`, not a picture (an ODS in units, the
+	 * response to a force per unit force), `label` what they are ('Displacement'); `length` when
+	 * they are lengths, drawn as they are at a magnification of 1.
+	 */
+	true_shape?: { unit: string; label: string; length?: true };
+	/**
 	 * DOF arrows over the model in its own coordinates, solids that stay put: `tails` [A, 3] where
 	 * each starts, `directions` [A, 3] the unit vector it points along, `axes` [A] the DOF's own
 	 * axis (0 X, 1 Y, 2 Z), which picks its color, and the one `length`. `labels` names each
@@ -309,9 +330,10 @@ export interface Shape3DView {
 	 * Free points over the model in its own coordinates, in layers: the nodes of a geometry that no
 	 * line or face is drawn through (measured points, a cloud from a laser scan, nodes alone).
 	 * `xyz` f32 [P, 3], `colors` u8 [P, 3] each point's sRGB, `size` the point's width on screen
-	 * in pixels. They stay put and are framed with the model.
+	 * in pixels. They stay put and are framed with the model. A layer of `shape: 'sphere'` draws each
+	 * point as a shaded ball of that width instead of a square (a time comparison's scores).
 	 */
-	points?: { xyz: Float32Array; colors: Uint8Array; size: number }[];
+	points?: { xyz: Float32Array; colors: Uint8Array; size: number; shape?: 'sphere' }[];
 	/**
 	 * Free line segments over the model in its own coordinates, in layers: `xyz` f32 [2K, 3], segment k
 	 * from row 2k to row 2k + 1, and one sRGB `color` per layer. They stay put, are drawn over the
@@ -443,6 +465,8 @@ export interface WaterfallView {
 	/** The view it opens in; a coherence opens on the map, seen from above. */
 	facing?: 'perspective' | 'top' | 'front';
 	view: 'waterfall';
+	/** The name the shell remembers this pane's fold by, where its title follows what is picked; else the title up to " of ". */
+	pane?: string;
 	title: string;
 	x: Axis;
 	z: Axis;
@@ -569,6 +593,8 @@ export interface SdmView {
 export interface TableView {
 	view: 'table';
 	title: string;
+	/** The name the shell remembers this pane's fold by, where its title follows what is picked; else the title up to " of ". */
+	pane?: string;
 	columns: string[];
 	/** One cell per column, as text. */
 	rows: string[][];
@@ -587,7 +613,26 @@ export interface TableView {
 	 * and the views it answers with that are not tables take the others' places (a coordinate
 	 * system's row puts the arrows and rings on it).
 	 */
-	select?: { op: string; params: Record<string, unknown>; param: string; column: number };
+	select?: {
+		op: string;
+		params: Record<string, unknown>;
+		param: string;
+		column: number;
+		/** The cell in `column` of the row the views answered are drawn for: selected without running `op` again. */
+		current?: string;
+		/**
+		 * The rows added to the one picked with Cmd (Ctrl) or Shift ride along: the row picked first is the
+		 * pivot, and `op` runs with the riders' cells, as runs, in this param (a coordinate system's
+		 * table: the systems that move with the one the arrows and rings are on).
+		 */
+		with?: string;
+		/** The riders' cells the views answered are drawn for, beside `current`. */
+		current_with?: string[];
+		/** What the pivot's highlight and the riders' mean, in that order, said above the table. */
+		legend?: [string, string];
+		/** A check box above the table: changing it runs `op` again with `param` set to it (Whole geometry). */
+		toggle?: { param: string; label: string; on: boolean };
+	};
 	/** The rows selected are marked, each by its cell in `column`, with every view of the same `link` (a 3-D view's nodes). */
 	marks?: { link: string; column: number };
 }
@@ -818,12 +863,14 @@ export interface ActionRow {
 	omit?: string[];
 	/** Runs at once with what it is filled with (a shape added, then edited). */
 	instant?: true;
-	/** Picks these records in the tree, by object, and runs nothing (Drive Points). */
+	/** Picks these records in the tree, by object, and runs nothing (Drive Points), or with `shows` goes on to draw its reading of them (Reciprocal Pairs). */
 	picks?: Record<string, number[]>;
 	/** Its form applies each change as it is made: a field when it is left, a gimbal when it is let go. */
 	live?: true;
 	/** A live form that only reads: it runs as it opens, and again after each change and each new pick, with no Apply (Wavelet). */
 	shows?: true;
+	/** Opens as its object is picked alone, with no click, beside the views the selection draws (a comparison's Scores). */
+	opens?: true;
 	/** Export: the formats this object can be written in. */
 	formats?: ExportFormat[];
 	/** The words a param's options read in this row, by param and option value (Project's directions, named after the two sets); for a param with no options of its own, the options it offers (Wavelet's records). */
@@ -930,8 +977,15 @@ export type ProjectChildren =
 			icons: string[];
 			/** The records whose units are not declared. */
 			undefined: number[];
+			/** Modal FRFs that carry their set's residual: a Residual row after the records, picked as the index after the last record. */
+			residual?: boolean;
 	  }
-	| { kind: 'modes'; modes: { index: number; frequency: number; damping: number; description: string }[] }
+	| {
+			kind: 'modes';
+			modes: { index: number; frequency: number; damping: number; description: string }[];
+			/** A set with a model behind it: a Residual row after the modes, picked as the index after the last mode. */
+			residual?: boolean;
+	  }
 	| { kind: 'channels'; channels: { dof: string; quantity: string }[] }
 	| { kind: 'photos'; photos: string[] }
 	| { kind: 'matches'; matches: { first: number; second: number; mac: number }[] }
@@ -972,6 +1026,10 @@ export interface FitMode {
 	 * normal mode, lower as its DOFs' phases spread. Null for a mode adopted from a set.
 	 */
 	mpc?: number | null;
+	/** The reference the mode's published scale is taken from (`fit.scale`), '' for every record. */
+	scale?: string;
+	/** Why a mode given a reference was scaled by every record after all, or ''. */
+	scale_note?: string;
 }
 
 /** `fit.*`: the mode fit under way on the project. */
@@ -998,6 +1056,8 @@ export interface FitStateView {
 	indicator?: 'cmif' | 'qmif';
 	/** The half-power reading of the residual CMIF or QMIF peak under the cursor. */
 	half_power?: HalfPowerReading;
+	/** The references a mode's scale can be taken from; empty when fewer than two have a drive point. */
+	scale_references?: string[];
 }
 
 /** Q read off the half-power width of the residual CMIF peak; null where it could not be read. */
@@ -1249,6 +1309,12 @@ export interface ControllerSeat {
 	present: boolean;
 }
 
+/** The station's agent seat: on or off, and the site's ceiling level (0 while off). */
+export interface AgentSeatState {
+	enabled: boolean;
+	ceiling: number;
+}
+
 export interface SessionState {
 	role: SessionRole;
 	controller: ControllerSeat | null;
@@ -1256,6 +1322,8 @@ export interface SessionState {
 	orphan_s: number | null;
 	heartbeat_s: number;
 	timeout_s: number;
+	/** Absent from a service from before the agent seat. */
+	agent_seat?: AgentSeatState;
 }
 
 export interface SessionClaimResult {
@@ -1276,6 +1344,8 @@ export interface SessionChanged {
 	role: SessionRole;
 	controller: ControllerSeat | null;
 	orphan_s: number | null;
+	/** Absent from a service from before the agent seat. */
+	agent_seat?: AgentSeatState;
 }
 
 // --- stations ------------------------------------------------------------------------------

@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AppState } from '$lib/app/state.svelte';
+import { AppState, paneKey } from '$lib/app/state.svelte';
 import { readConfig } from '$lib/app/config';
 import { RequestError } from '$lib/protocol/client.svelte';
-import type { ActionColumn, ActionRow, OperationDescriptor, ProjectSummary } from '$lib/protocol/types';
+import type { ActionColumn, ActionRow, OperationDescriptor, ProjectSummary, View } from '$lib/protocol/types';
 
 // The real state class with the service stubbed. `followPreview()` is called by hand where the
 // `$effect` in Analyze.svelte would run it again: what it does given the state is proved here,
@@ -781,6 +781,83 @@ describe('a reading drawn as its form opens', () => {
 	});
 });
 
+describe('a form that opens with its object', () => {
+	// Brandon, 2026-12-06: the views open straight away with the results, and the settings behind
+	// them sit in the action pane to be changed, with no click to reach them (a comparison's Scores)
+	const scores = {
+		id: 'project.set_time_comparison_window',
+		title: 'Scores',
+		workspace: 'transient',
+		modules: ['transient'],
+		outputs: ['shape3d', 'reading'],
+		params: [
+			{ name: 'source', label: 'Comparison', type: 'enum', options_from: 'objects:time_comparison' },
+			{ name: 'start', label: 'Start', type: 'number', default: 0 },
+			{ name: 'stop', label: 'Stop', type: 'number', default: 1 }
+		]
+	} as unknown as OperationDescriptor;
+
+	function picked(opens: boolean) {
+		const app = new AppState(readConfig('?analysis=ws://127.0.0.1:1&control=ws://127.0.0.1:1'));
+		app.workspace = 'transient';
+		const runs: Sent[] = [];
+		const row = { id: scores.id, verb: 'Scores', kind: 'run', ready: true, modules: ['transient'], live: true, shows: true, ...(opens ? { opens: true } : {}), fill: { source: 'C', start: '0', stop: '0.5' } } as unknown as ActionRow;
+		const held = { ...summary, objects: [...summary.objects, { name: 'C', kind: 'time_comparison', records: 3, groups: [], verbs: [] }] } as unknown as ProjectSummary;
+		const request = vi.fn(async (method: string, params: Sent) => {
+			if (method === 'op.run') {
+				runs.push(params);
+				return { views: [{ view: 'reading', title: 'scores', rows: [] }], project: held };
+			}
+			if (method === 'project.actions') return { table: { columns: [{ kinds: ['time_comparison'], current: true, rows: [row] }] } };
+			if (method === 'project.show') return { title: 'shown', views: [], note: '' };
+			return {};
+		});
+		(app.analysis as unknown as { request: unknown }).request = request;
+		Object.defineProperty(app.analysis, 'isOpen', { get: () => true });
+		app.catalog = { operations: [scores] } as never;
+		app.project.summary = held;
+		app.project.selection = { objects: ['C'], records: {}, part: null, anchor: 'C' };
+		return { app, a: app.analyze, runs };
+	}
+
+	it('opens its form as its object is picked, and draws with what it holds', async () => {
+		const { a, runs } = picked(true);
+		await a.loadActions();
+		await vi.waitFor(() => expect(a.formOpen).toBe(true));
+		expect(a.opId).toBe(scores.id);
+		await vi.waitFor(() => expect(runs.map((r) => r.params?.stop)).toEqual([0.5]));
+	});
+
+	it('opens nothing for a row that does not say so', async () => {
+		const { a, runs } = picked(false);
+		await a.loadActions();
+		expect(a.formOpen).toBe(false);
+		expect(runs).toEqual([]);
+	});
+
+	it('stays closed after Back until another selection is picked', async () => {
+		const { app, a } = picked(true);
+		await a.loadActions();
+		await vi.waitFor(() => expect(a.formOpen).toBe(true));
+		a.closeForm();
+		app.project.selection = { objects: ['C'], records: { C: [1] }, part: null, anchor: 'C' };
+		await a.loadActions();
+		expect(a.formOpen, 'a station picked under it does not undo Back').toBe(false);
+		app.project.selection = { objects: [], records: {}, part: null, anchor: null } as never;
+		await a.loadActions();
+		app.project.selection = { objects: ['C'], records: {}, part: null, anchor: 'C' };
+		await a.loadActions();
+		await vi.waitFor(() => expect(a.formOpen).toBe(true));
+	});
+
+	it('opens nothing in a module that does not offer it', async () => {
+		const { app, a } = picked(true);
+		app.workspace = 'report';
+		await a.loadActions();
+		expect(a.formOpen).toBe(false);
+	});
+});
+
 describe('a finished run opened in Analysis', () => {
 	const runObjects = ['Channel Table', 'inputs', 'drives', 'Specification', 'Run Record'].map((name) => ({ name, kind: 'time_history', records: 1, groups: ['run'], verbs: [] }));
 	function runApp(start: ProjectSummary | null) {
@@ -1271,6 +1348,31 @@ describe('a row picked in a table the selection shows', () => {
 	});
 });
 
+// A station clicked on a time comparison's geometry in what the selection shows drew nothing: the
+// shell ran a 3-D view's click only on a form's reading.
+describe('a click in the 3-D view the selection shows', () => {
+	it("runs the view's pick with what was clicked and draws every view answered", async () => {
+		const made = make();
+		const sent: unknown[] = [];
+		(made.app.analysis as unknown as { request: unknown }).request = vi.fn(async (method: string, params: unknown) => {
+			sent.push([method, params]);
+			return { views: [{ view: 'shape3d', title: 'map 2' }, { view: 'table', title: 'scores 2', columns: [], rows: [] }] };
+		});
+		made.a.shown = { title: 'C', note: '', views: [{ view: 'shape3d', title: 'map 1' }, { view: 'table', title: 'scores 1', columns: [], rows: [] }] } as never;
+		await made.a.pickInShown({ op: 'project.time_comparison', params: { comparison: 'C', node: '' } }, { node: '7' });
+		expect(sent).toEqual([['op.run', { op: 'project.time_comparison', params: { comparison: 'C', node: '7' } }]]);
+		const views = (made.a.shown as unknown as { views: { title: string }[] }).views;
+		expect(views.map((v) => v.title)).toEqual(['map 2', 'scores 2']);
+	});
+});
+
+describe('the key a pane is folded by', () => {
+	it("is the service's name for the pane, or else what its title lists", () => {
+		expect(paneKey({ view: 'spectrum', title: '2641Z-: TRAC 0.878', pane: 'comparison.traces' } as unknown as View)).toBe('comparison.traces');
+		expect(paneKey({ view: 'table', title: 'Nodes of Plate' } as unknown as View)).toBe('Nodes');
+	});
+});
+
 // A view a click asks for while a long operation runs is queued behind it in the service. RED-MUTATION:
 // leave `busyOn` off the analysis client and the view times out after 10 s while the solve goes on.
 describe('the analysis client', () => {
@@ -1675,6 +1777,37 @@ describe('an act that only picks', () => {
 		expect(runs).toEqual([]);
 		expect(a.op).toBeNull();
 	});
+
+	it('that also shows a reading of them picks them and draws it at once', async () => {
+		const { app, a, runs } = make();
+		const pairs = {
+			id: 'project.reciprocal_pairs',
+			title: 'Reciprocal Pairs',
+			workspace: 'modal',
+			modules: ['modal'],
+			outputs: ['spectrum'],
+			params: [
+				{ name: 'frf', label: 'FRF', type: 'enum', options_from: 'objects:frf' },
+				{ name: 'component', label: 'Component', type: 'enum', default: 'magnitude', options: [{ value: 'magnitude', label: 'Magnitude' }] },
+				{ name: 'records', label: 'Records', type: 'string', default: '' }
+			]
+		} as unknown as OperationDescriptor;
+		app.catalog = { operations: [addBlock, editSolid, pairs] } as never;
+		app.project.summary = { ...summary, objects: [...summary.objects, { name: 'F', kind: 'frf', records: 6, groups: [], verbs: [] }] } as unknown as ProjectSummary;
+		app.project.clickObject('F', ['G', 'H', 'F']);
+		// a reading changes nothing in the project, so its answer carries views alone
+		const request = (app.analysis as unknown as { request: (method: string, params: Sent) => Promise<unknown> }).request;
+		(app.analysis as unknown as { request: unknown }).request = vi.fn(async (method: string, params: Sent) => {
+			const answer = (await request(method, params)) as { project?: unknown };
+			if (method === 'op.run') delete answer.project;
+			return answer;
+		});
+		const reciprocal = { id: pairs.id, verb: 'Reciprocal Pairs', kind: 'run', ready: true, live: true, shows: true, fill: { frf: 'F', records: '' }, picks: { F: [1, 4] } } as unknown as ActionRow;
+		await a.perform(reciprocal, column);
+		expect(app.project.selection.records).toEqual({ F: [1, 4] });
+		expect(runs.map((sent) => sent.op)).toEqual([pairs.id]);
+		expect(said(a)).toBe('REAL');
+	});
 });
 
 describe('the report editor', () => {
@@ -1712,5 +1845,24 @@ describe('the report editor', () => {
 		sent.length = 0;
 		await r.operate('title', { value: 'S' });
 		expect(sent.map((s) => s.method)).toEqual(['report.operate', 'report.views']);
+	});
+});
+
+describe('a row filling a boolean', () => {
+	it("reads the text 'true' or 'false' as on or off, as the numbers are read from their digits", () => {
+		const { app, a } = make();
+		const synthesize = {
+			id: 'project.synthesize_modal_frfs',
+			title: 'Synthesize Modal FRFs',
+			workspace: 'modal',
+			modules: ['modal'],
+			outputs: ['reading'],
+			params: [{ name: 'residual', label: 'Residual', type: 'boolean', default: false }, { name: 'frame_length', label: 'Frame', type: 'integer', default: 8 }]
+		} as unknown as OperationDescriptor;
+		app.catalog = { operations: [addBlock, editSolid, synthesize] } as never;
+		a.pickAction({ id: synthesize.id, fill: { residual: 'true', frame_length: '16' } });
+		expect(a.currentValues).toMatchObject({ residual: true, frame_length: 16 });
+		a.pickAction({ id: synthesize.id, fill: { residual: 'false' } });
+		expect(a.currentValues.residual).toBe(false);
 	});
 });

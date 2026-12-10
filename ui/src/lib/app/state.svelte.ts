@@ -75,7 +75,7 @@ import { defaultValues, hasObjectsFor, objectKinds, objectVerb, reconcile, resca
 import { baseName, confirmFirst, desktopRunFiles, printsInBrowser } from '$lib/project/files';
 import { RunLogState } from '$lib/runlog/store.svelte';
 import { readConfig, type ShellConfig } from './config';
-import { ANALYSIS, canOpen, isWorkspace, moduleOf, shownWorkspaces, STUDIES, type WorkspaceInfo } from './workspaces';
+import { ANALYSIS, canOpen, isWorkspace, moduleOf, offeredIn, shownWorkspaces, STUDIES, type WorkspaceInfo } from './workspaces';
 
 /** The options a row offers by name for a param that has none of its own, valued as the param is typed. */
 export function offered(param: ParamDescriptor, words: Record<string, string>): ParamOption[] {
@@ -144,6 +144,8 @@ class AnalyzeState {
 	private joined: string | null = null;
 	private showSeq = 0;
 	private actionSeq = 0;
+	/** The selection a row that `opens` was last opened for: closed with Back, it stays closed until the selection changes. */
+	private openedFor: string | null = null;
 
 	constructor(private readonly app: AppState) {
 		app.analysis.on('op.progress', (data) => {
@@ -520,6 +522,14 @@ class AnalyzeState {
 				if (row) this.followRow(row);
 				else this.closeForm();
 			}
+			// a form that opens with its object (a comparison's Scores) is opened once per selection,
+			// so the views come with their settings beside them and Back is not undone by a pick
+			const picked = JSON.stringify(selection.objects);
+			if (picked !== this.openedFor) {
+				this.openedFor = picked;
+				const opens = current?.rows.find((r) => r.opens && r.ready && offeredIn(r, this.app.workspace));
+				if (opens && current && !this.formOpen) void this.perform(opens, current);
+			}
 		} catch (err) {
 			if (seq === this.actionSeq) this.actions = null;
 			void err;
@@ -538,9 +548,10 @@ class AnalyzeState {
 	async perform(row: ActionRow, column: ActionColumn): Promise<void> {
 		if (!row.ready) return;
 		if (row.picks) {
-			// an act that only picks (Drive Points): what it picks is shown, and stays picked
+			// an act that picks (Drive Points): what it picks is shown, and stays picked; one that
+			// also draws a reading of them (Reciprocal Pairs) goes on to open it
 			this.app.project.pickRecords(row.picks);
-			return;
+			if (!row.shows) return;
 		}
 		if (row.instant && row.part) {
 			await this.addThenEdit(row);
@@ -736,7 +747,8 @@ class AnalyzeState {
 		let changed = false;
 		for (const [key, text] of Object.entries(entry.fill)) {
 			const type = op.params.find((p) => p.name === key)?.type;
-			const value = type === 'integer' || type === 'number' ? Number(text) : text;
+			// a row fills its params as text: a number's digits, a boolean's 'true' or 'false'
+			const value = type === 'integer' || type === 'number' ? Number(text) : type === 'boolean' ? text === 'true' : text;
 			if (values[key] !== value) {
 				values[key] = value;
 				changed = true;
@@ -987,6 +999,19 @@ class AnalyzeState {
 		}
 	}
 
+	/** A click in the 3-D view of what the selection shows (a station on a time comparison's geometry): its operation runs with what was clicked, and the views answered take the selection's. */
+	async pickInShown(pick: { op: string; params: Record<string, unknown> }, patch: Record<string, unknown>): Promise<void> {
+		const was = this.shown;
+		if (!was) return;
+		try {
+			const res = await this.app.analysis.request<OpResult>('op.run', { op: pick.op, params: { ...pick.params, ...patch } }, { timeoutMs: RUN_TIMEOUT_MS });
+			if (this.shown !== was) return;
+			this.shown = { ...was, views: res.views };
+		} catch (err) {
+			this.runError = message(err);
+		}
+	}
+
 	/**
 	 * The gimbal on what the selection shows (a solid picked in the tree) let go: its operation
 	 * runs, and the selection is shown again, the gimbal where the solid now is.
@@ -1217,15 +1242,15 @@ class AnalyzeState {
 
 	/**
 	 * One row picked in an action's table that says what a row picked does (`select`): its operation
-	 * runs with the row's id, and the views answered that are not tables take the places of the ones
+	 * runs with the row's id and the params the table adds (`more`: the rows riding with it), and the views answered that are not tables take the places of the ones
 	 * beside the table, which stays as it is with its selection.
 	 */
-	async pickReadingRow(select: NonNullable<TableView['select']>, id: string): Promise<void> {
+	async pickReadingRow(select: NonNullable<TableView['select']>, id: string, more: Record<string, unknown> = {}): Promise<void> {
 		const was = this.reading;
 		if (!was) return;
 		const number = Number(id);
 		try {
-			const res = await this.app.analysis.request<OpResult>('op.run', { op: select.op, params: { ...select.params, [select.param]: Number.isFinite(number) ? number : id } }, { timeoutMs: RUN_TIMEOUT_MS });
+			const res = await this.app.analysis.request<OpResult>('op.run', { op: select.op, params: { ...select.params, ...more, [select.param]: Number.isFinite(number) ? number : id } }, { timeoutMs: RUN_TIMEOUT_MS });
 			if (this.reading !== was) return;
 			const others = res.views.filter((v) => v.view !== 'table');
 			let k = 0;
@@ -1236,12 +1261,12 @@ class AnalyzeState {
 	}
 
 	/** A row picked in a table the selection shows (a time comparison's scores): its `select` runs, and the views answered that are not tables take the places of the ones beside the table. */
-	async pickShownRow(select: NonNullable<TableView['select']>, id: string): Promise<void> {
+	async pickShownRow(select: NonNullable<TableView['select']>, id: string, more: Record<string, unknown> = {}): Promise<void> {
 		const was = this.shown;
 		if (!was) return;
 		const number = Number(id);
 		try {
-			const res = await this.app.analysis.request<OpResult>('op.run', { op: select.op, params: { ...select.params, [select.param]: Number.isFinite(number) ? number : id } }, { timeoutMs: RUN_TIMEOUT_MS });
+			const res = await this.app.analysis.request<OpResult>('op.run', { op: select.op, params: { ...select.params, ...more, [select.param]: Number.isFinite(number) ? number : id } }, { timeoutMs: RUN_TIMEOUT_MS });
 			if (this.shown !== was) return;
 			const others = res.views.filter((v) => v.view !== 'table');
 			let k = 0;
@@ -1285,6 +1310,11 @@ function readFolded(): string[] {
 /** What a table lists, the part of its title before " of ": the key it is folded by. */
 export function foldKey(title: string): string {
 	return title.split(' of ')[0];
+}
+
+/** The key a pane is folded by: the name the service gives it (`pane`), or what its title lists. */
+export function paneKey(view: View): string {
+	return 'pane' in view && view.pane ? view.pane : foldKey(view.title);
 }
 
 /** A value typed into a column shown in the display units, taken back to SI as the column's `to_si` says. */
@@ -1513,6 +1543,12 @@ export class FitState {
 	/** Type a confirmed mode's damping (a fraction of critical) or description into its row. */
 	edit(mode: number, change: { damping?: number; description?: string }): Promise<boolean> {
 		return this.step(`Editing mode ${mode + 1}`, 'fit.edit', { mode, ...change });
+	}
+
+	/** Take these modes' published scale from one reference, or from every record with ''. */
+	scale(modes: number[], reference: string): Promise<boolean> {
+		const which = modes.map((k) => k + 1).join(', ');
+		return this.step(`Scaling mode ${which} ${reference ? `from ${reference}` : 'by every record'}`, 'fit.scale', { modes, reference });
 	}
 
 	showResidual(show: boolean): Promise<boolean> {

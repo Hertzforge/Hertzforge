@@ -1,7 +1,9 @@
 <script lang="ts">
 	/**
 	 * The action table beside the project tree (Brandon, 2026-11-06). Its first column is the
-	 * selection and stays put; each other column is the selection with one more object, and scrolls.
+	 * selection; each other column is the selection with one more object. The columns stack downward
+	 * in the pane's width, each under its own heading, and the pane scrolls when they do not all fit
+	 * (columns running off to the right fit the pane worse than a stack).
 	 * Rows are short verbs: a default is what the selection draws by itself, so it is not clicked
 	 * (until a reading has taken its place, when it is the way back); a verb runs or opens its form,
 	 * and one that cannot run now is not shown. A combination's verb adds the object it needs, asking in the
@@ -12,7 +14,7 @@
 	import { workspaceInfo } from '$lib/app/workspaces';
 	import ParamForm from '$lib/forms/ParamForm.svelte';
 	import type { ActionColumn, ActionRow, SolidRow, Workspace } from '$lib/protocol/types';
-	import { columnsFor, kindWords, moreIn, nestedRows, type ShownRow } from '$lib/project/actionTable';
+	import { columnsFor, columnWords, hiddenBelow, kindWords, moreIn, nestedRows, type ShownRow } from '$lib/project/actionTable';
 	import Glyph from '$lib/project/Glyph.svelte';
 	import { solidIcon } from '$lib/project/icons';
 	import UnitsEditor from '$lib/project/UnitsEditor.svelte';
@@ -53,8 +55,6 @@
 		(table ? columnsFor(table, only) : []).map((column) => ({ ...column, rows: nestedRows(column.rows, (id, atFirst) => openChoice[id] ?? atFirst) }))
 	);
 	const current = $derived(columns.find((c) => c.current) ?? null);
-	const others = $derived(columns.filter((c) => !c.current));
-	const rowCount = $derived(Math.max(0, ...columns.map((c) => c.rows.length)));
 	const more = $derived(table ? moreIn(table, only) : []);
 	const picked = $derived(p.selection.objects);
 	const one = $derived(picked.length === 1 ? picked[0] : null);
@@ -136,14 +136,15 @@
 		}
 	}
 
-	// the columns that can run off the right edge, counted for the cue a Mac's hidden scrollbar leaves to us
+	// the columns that start below the pane's edge, counted for the cue a Mac's hidden scrollbar leaves to us
 	let scroller = $state<HTMLDivElement | null>(null);
 	let hidden = $state(0);
+	let below = $state(false);
 	function measure() {
 		if (!scroller) return;
-		const edge = scroller.getBoundingClientRect().right;
-		const heads = [...scroller.querySelectorAll('th.other')];
-		hidden = heads.filter((th) => th.getBoundingClientRect().left + 8 >= edge).length;
+		const heads = [...scroller.querySelectorAll('.head.other')];
+		hidden = hiddenBelow(scroller.getBoundingClientRect().bottom, heads.map((h) => h.getBoundingClientRect().top));
+		below = scroller.scrollTop + scroller.clientHeight < scroller.scrollHeight - 1;
 	}
 	$effect(() => {
 		if (!scroller) return;
@@ -228,73 +229,61 @@
 		{#if a.runError}<p class="error" role="alert">{a.runError}</p>{/if}
 		<div class="wrap">
 			<div class="scroll" bind:this={scroller} onscroll={measure} data-testid="action-table">
-				<table>
-					<thead>
-						<tr>
-							<th class="sel" scope="col" title={picked.length ? picked.join(', ') : 'The project'}>
-								{#if current.parts && part}
-									<span class="heads" data-testid="action-head-parts">{#each partIds.slice(0, 3) as id, i (i)}<Glyph name={partIcon(current.parts[0], id)} of="child" parent="geometry" size={16} />{/each}{#if partIds.length > 3}<span class="count">+{partIds.length - 3}</span>{/if}</span>
-								{:else if current.kinds.length}
-									<span class="heads">{#each current.kinds.slice(0, 3) as kind, i (i)}<Glyph name={kind} size={16} />{/each}{#if current.kinds.length > 3}<span class="count">+{current.kinds.length - 3}</span>{/if}</span>
+				{#each columns as column (columnKey(column))}
+					<section class="stack" class:sel={column.current} data-testid="action-stack">
+						{#if column.current}
+							<h3 class="head" title={picked.length ? picked.join(', ') : 'The project'}>
+								{#if column.parts && part}
+									<span class="heads" data-testid="action-head-parts">{#each partIds.slice(0, 3) as id, i (i)}<Glyph name={partIcon(column.parts[0], id)} of="child" parent="geometry" size={16} />{/each}{#if partIds.length > 3}<span class="count">+{partIds.length - 3}</span>{/if}</span>
+								{:else if column.kinds.length}
+									<span class="heads">{#each column.kinds.slice(0, 3) as kind, i (i)}<Glyph name={kind} size={16} />{/each}{#if column.kinds.length > 3}<span class="count">+{column.kinds.length - 3}</span>{/if}</span>
+									<span class="word">{picked.join(', ')}</span>
 								{:else}
 									<span class="word">Project</span>
 								{/if}
-							</th>
-							{#each others as column (columnKey(column))}
-								{@const last = column.kinds[column.kinds.length - 1]}
-								{#if column.parts}
-									{@const kind = column.parts[column.parts.length - 1]}
-									<th class="other" scope="col" title="With another {partWords(kind)}" data-testid="action-head-{kind}">
-										<span class="heads"><Glyph name={partIcon(kind, partIds[0])} of="child" parent="geometry" size={16} /><Glyph name={partIcon(kind)} of="child" parent="geometry" size={16} /></span>
-									</th>
-								{:else}
-								<th class="other" scope="col" title="With a {kindWords(last)}" data-testid="action-head-{last}">
-									<span class="heads">
-										{#each column.kinds.slice(0, -1).slice(0, 2) as kind, i (i)}<Glyph name={kind} size={16} />{/each}
-										{#if last === '*'}<span class="any" aria-label="any object">*</span>{:else}<Glyph name={last} size={16} />{/if}
-									</span>
-								</th>
-								{/if}
-							{/each}
-						</tr>
-					</thead>
-					<tbody>
-						{#each { length: rowCount } as _, i (i)}
-							<tr>
-								{#each columns as column (columnKey(column))}
-									{@const row = column.rows[i]}
-									<td class:sel={column.current}>
-										{#if row}
-											{@const clickable = live(row, column)}
-											{#if clickable}
-												<div class="line" class:nested={row.depth > 0}>
-													{#if row.holds}
-														<button class="twist" class:open={row.opened} aria-expanded={row.opened} aria-label="{row.opened ? 'Close' : 'Open'} the actions under {row.verb}" data-testid="action-twist-{row.id}" onclick={() => toggleOpen(row)}>
-															<svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M3 1.5l4 3.5-4 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
-														</button>
-													{:else}
-														<span class="twist blank"></span>
-													{/if}
-													{#if row.kind === 'group'}
-														<button class="verb grouphead" aria-expanded={row.opened} data-testid="action-{row.id}" onclick={() => toggleOpen(row)}>{row.label}</button>
-													{:else}
-														<button class="verb" class:default={row.kind === 'default'} class:on={a.readingId === row.id || (column.current && row.id === `show.${a.shapeView}`)} data-testid="action-{row.id}" title={column.current ? undefined : column.parts ? `Adds another ${partWords(column.parts[column.parts.length - 1])}` : `Adds a ${kindWords(column.kinds[column.kinds.length - 1])}`} onclick={() => a.perform(row, column)}>{@render glyph(row)}{row.label}</button>
-													{/if}
-												</div>
-											{:else}
-												<div class="line" class:nested={row.depth > 0}><span class="twist blank"></span><span class="verb default still" data-testid="action-{row.id}" title="Drawn by itself when this is selected">{@render glyph(row)}{row.verb}</span></div>
-											{/if}
-										{/if}
-									</td>
-								{/each}
-							</tr>
+							</h3>
+						{:else if column.parts}
+							{@const kind = column.parts[column.parts.length - 1]}
+							<h3 class="head other" title="With another {partWords(kind)}" data-testid="action-head-{kind}">
+								<span class="heads"><Glyph name={partIcon(kind, partIds[0])} of="child" parent="geometry" size={16} /><Glyph name={partIcon(kind)} of="child" parent="geometry" size={16} /></span>
+								<span class="word">{columnWords(column)}</span>
+							</h3>
+						{:else}
+							{@const last = column.kinds[column.kinds.length - 1]}
+							<h3 class="head other" title="With a {kindWords(last)}" data-testid="action-head-{last}">
+								<span class="heads">
+									{#each column.kinds.slice(0, -1).slice(0, 2) as kind, i (i)}<Glyph name={kind} size={16} />{/each}
+									{#if last === '*'}<span class="any" aria-label="any object">*</span>{:else}<Glyph name={last} size={16} />{/if}
+								</span>
+								<span class="word">{columnWords(column)}</span>
+							</h3>
+						{/if}
+						{#each column.rows as row, i (i)}
+							{#if live(row, column)}
+								<div class="line" class:nested={row.depth > 0}>
+									{#if row.holds}
+										<button class="twist" class:open={row.opened} aria-expanded={row.opened} aria-label="{row.opened ? 'Close' : 'Open'} the actions under {row.verb}" data-testid="action-twist-{row.id}" onclick={() => toggleOpen(row)}>
+											<svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M3 1.5l4 3.5-4 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
+										</button>
+									{:else}
+										<span class="twist blank"></span>
+									{/if}
+									{#if row.kind === 'group'}
+										<button class="verb grouphead" aria-expanded={row.opened} data-testid="action-{row.id}" onclick={() => toggleOpen(row)}>{row.label}</button>
+									{:else}
+										<button class="verb" class:default={row.kind === 'default'} class:on={a.readingId === row.id || (column.current && row.id === `show.${a.shapeView}`)} data-testid="action-{row.id}" title={column.current ? undefined : column.parts ? `Adds another ${partWords(column.parts[column.parts.length - 1])}` : `Adds a ${kindWords(column.kinds[column.kinds.length - 1])}`} onclick={() => a.perform(row, column)}>{@render glyph(row)}{row.label}</button>
+									{/if}
+								</div>
+							{:else}
+								<div class="line" class:nested={row.depth > 0}><span class="twist blank"></span><span class="verb default still" data-testid="action-{row.id}" title="Drawn by itself when this is selected">{@render glyph(row)}{row.verb}</span></div>
+							{/if}
 						{/each}
-					</tbody>
-				</table>
+					</section>
+				{/each}
 			</div>
+			{#if below}<div class="fade" aria-hidden="true"></div>{/if}
 			{#if hidden > 0}
-				<div class="fade" aria-hidden="true"></div>
-				<span class="hiddencount" data-testid="action-hidden" title="{hidden} more to the right">+{hidden}</span>
+				<span class="hiddencount" data-testid="action-hidden" title="{hidden} more below">+{hidden}</span>
 			{/if}
 		</div>
 		{#if more.length}
@@ -432,24 +421,40 @@
 	}
 	.scroll {
 		height: 100%;
-		overflow: auto;
+		overflow-x: hidden;
+		overflow-y: auto;
 	}
-	table {
-		border-collapse: separate;
-		border-spacing: 0;
+	.stack {
+		padding: 0 2px 4px;
 	}
-	th {
+	.stack + .stack {
+		border-top: 1px solid var(--line-2);
+	}
+	.stack.sel {
+		background: var(--bg-2);
+	}
+	/* each column's heading stays in view while its rows scroll under it */
+	.head {
 		position: sticky;
 		top: 0;
 		z-index: 1;
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		margin: 0 -2px 2px;
 		padding: 6px 8px;
 		background: var(--bg-1);
-		border-bottom: 1px solid var(--line-2);
+		border-bottom: 1px solid var(--line-1);
+		font-size: inherit;
 		font-weight: normal;
 		white-space: nowrap;
 	}
+	.stack.sel .head {
+		background: var(--bg-2);
+	}
 	.heads {
 		display: inline-flex;
+		flex: none;
 		align-items: center;
 		gap: 2px;
 	}
@@ -465,21 +470,10 @@
 		color: var(--text-3);
 		font-size: var(--text-xs);
 	}
-	td {
-		padding: 0 2px;
-		vertical-align: middle;
-		text-align: center;
-		white-space: nowrap;
-	}
-	th.sel,
-	td.sel {
-		position: sticky;
-		left: 0;
-		background: var(--bg-2);
-		border-right: 1px solid var(--line-2);
-	}
-	th.sel {
-		z-index: 2;
+	.head .word {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 	.verb {
 		display: flex;
@@ -560,17 +554,17 @@
 	}
 	.fade {
 		position: absolute;
-		top: 0;
 		right: 0;
 		bottom: 0;
-		width: 36px;
-		background: linear-gradient(to right, transparent, var(--bg-1));
+		left: 0;
+		height: 28px;
+		background: linear-gradient(to bottom, transparent, var(--bg-1));
 		pointer-events: none;
 	}
 	.hiddencount {
 		position: absolute;
-		top: 6px;
 		right: 6px;
+		bottom: 6px;
 		padding: 0 5px;
 		border-radius: var(--radius-sm);
 		background: var(--bg-4);

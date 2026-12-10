@@ -20,7 +20,8 @@ typed into (`edit`) too when each of its cells is one number, its `to_si`
 taking a value typed back to SI, and otherwise it stays in SI. A `shape3d`'s coordinates are put in the system's
 length unit, and a
 measured motion's values in their own; its shapes are a picture and stay as
-they are, and a click that places a point (`pick`) says how to take its
+they are, unless they are sent at their true values (`true_shape`), which are put in
+the system's unit, and a click that places a point (`pick`) says how to take its
 coordinates back to SI. A geometry whose units are undefined is drawn in
 its file's own numbers. A `matrix` whose `value_label` ends in "[<SI unit>]" (a scalogram's
 level) has its values, its color range and that unit converted; any other carries its own words.
@@ -307,6 +308,18 @@ def _shape(view: dict, system: Any) -> None:
         if pick is not None and pick.get('target') == 'point' and not pick.get('in_display'):
             pick['to_si'] = [change[0], change[1]]
     _element_values(view, system)
+    true = view.get('true_shape')
+    if true is not None:
+        # shapes at their true values, in the system's unit: a length per force in its length
+        # per its force, so a magnification of 1 still draws them as they are over the nodes
+        change = _change(true.get('unit'), system)
+        if change is not None:
+            for mode in view.get('modes', ()):
+                mode['shape'] = np.asarray(_values(mode['shape'], change), dtype=np.float32)
+                if 'shape_imag' in mode:
+                    mode['shape_imag'] = np.asarray(_values(mode['shape_imag'], change),
+                                                    dtype=np.float32)
+            true['unit'] = change[2]
     motion = view.get('motion')
     if motion is not None:
         values = _change(motion.get('value_unit'), system)

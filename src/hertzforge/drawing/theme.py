@@ -133,9 +133,9 @@ def overlay_alphas(first_role: str | None,
 #: viridis, as the eleven stops everything interpolates between:
 #: matplotlib's viridis at eleven even steps, the same numbers the
 #: shell paints with (ui/src/lib/viz/colormap.ts; a test compares the
-#: two). The service colors scans and time comparisons on it, and the
-#: report is handed these very stops rather than carrying a second copy
-#: in JavaScript, so a color means one thing wherever it appears.
+#: two). The service colors scans and a time comparison's map on it, and
+#: the report is handed these very stops rather than carrying a second
+#: copy in JavaScript, so a color means one thing wherever it appears.
 VIRIDIS = ((68, 1, 84), (72, 36, 117), (65, 68, 135), (53, 95, 141),
            (42, 120, 142), (33, 145, 140), (34, 168, 132), (68, 191, 112),
            (122, 209, 81), (189, 223, 38), (253, 231, 37))

@@ -1001,13 +1001,19 @@ class Geometry:
         """
         return np.isin(np.asarray(node_ids), self.node_id)
 
-    def missing_dofs(self, dofs: Sequence[str]) -> list[str]:
+    def missing_dofs(self, dofs: Sequence[str],
+                     nodes: ArrayLike | None = None) -> list[str]:
         """The DOF strings whose node this geometry does not define.
 
         Parameters
         ----------
         dofs : sequence of str
             The degrees of freedom to check, such as '101Z+'.
+        nodes : array-like of int, optional
+            Each DOF's node, -1 where it names none, when the caller keeps
+            them parsed: a shape set keeps its own (`ShapeSet.dof_nodes`),
+            and a model's millions of DOFs parsed one at a time here took
+            longer than the shell waits for an answer.
 
         Returns
         -------
@@ -1016,11 +1022,12 @@ class Geometry:
             any DOF that names no node. A data object with such DOFs
             is not compatible with this geometry.
         """
-        from .data import parse_dof
+        if nodes is None:
+            from .data import parse_dof
 
-        nodes = [parse_dof(dof)[0] for dof in dofs]
-        known = self.contains_nodes([-1 if n is None else n for n in nodes])
-        return [dof for dof, present in zip(dofs, known) if not present]
+            nodes = [-1 if n is None else n for n in (parse_dof(dof)[0] for dof in dofs)]
+        known = self.contains_nodes(nodes)
+        return [dofs[i] for i in np.flatnonzero(~known)]
 
     @property
     def units_defined(self) -> bool:
@@ -1365,6 +1372,72 @@ class Geometry:
         if origin is not None:
             self.cs_matrix[row, 3] = np.asarray(origin, dtype=np.float64)
         self._carry_nodes(row, before)
+
+    def move_coordinate_systems(self, cs_ids: Ids, *,
+                                rotation: ArrayLike | None = None,
+                                about: ArrayLike | None = None,
+                                offset: ArrayLike | None = None,
+                                loose: bool = False) -> None:
+        """Turn and move several coordinate systems together, as one
+        rigid body: each point goes to `about + rotation @ (point - about)
+        + offset`. Each system's axes turn and its origin moves that way,
+        and the nodes placed in it move with it. With `loose`, the nodes
+        placed in no system of the geometry (held in global) move too, so
+        every system with `loose` moves the whole geometry.
+
+        `place_coordinate_system` turns one system about its own origin;
+        this keeps several where they are relative to each other, such as
+        all of a test article's sensor systems turned about one axis.
+
+        Raises KeyError for a system the geometry does not have, and
+        ValueError when `rotation` is not a rotation or nothing is moved.
+
+        Parameters
+        ----------
+        cs_ids : int or sequence of int
+            The coordinate systems to move.
+        rotation : array_like, optional
+            The 3x3 rotation in global coordinates (`rotate.rotation_about`
+            builds one from an axis and an angle). None turns nothing.
+        about : array_like, optional
+            The point the rotation turns about, in the geometry's stored
+            length unit; the global origin when omitted.
+        offset : array_like, optional
+            The move after the turn, in the geometry's stored length unit.
+            None moves nothing.
+        loose : bool
+            Also move the nodes placed in no coordinate system.
+
+        Returns
+        -------
+        None
+        """
+        ids = list(dict.fromkeys(int(c) for c in np.atleast_1d(cs_ids)))
+        known = {int(c) for c in self.cs_id}
+        unknown = [c for c in ids if c not in known]
+        if unknown:
+            raise NotFound(f'no coordinate system {", ".join(map(str, unknown))}')
+        if not ids and not loose:
+            raise ValueError('name the coordinate systems to move, or move the '
+                             'nodes placed in none')
+        turn = np.eye(3) if rotation is None else np.asarray(rotation, dtype=np.float64)
+        if (turn.shape != (3, 3) or not np.allclose(turn @ turn.T, np.eye(3), atol=1e-9)
+                or np.linalg.det(turn) < 0):
+            raise ValueError('rotation must be a 3x3 rotation matrix: orthonormal, '
+                             'with determinant +1')
+        pivot = np.zeros(3) if about is None else np.asarray(about, dtype=np.float64)
+        shift = np.zeros(3) if offset is None else np.asarray(offset, dtype=np.float64)
+
+        def moved(points: np.ndarray) -> np.ndarray:
+            return pivot + (points - pivot) @ turn.T + shift
+
+        placed_in_none = ~np.isin(self.node_def_cs, self.cs_id)
+        for cs in ids:
+            frame = self.cs_matrix[int(np.flatnonzero(self.cs_id == cs)[0])].copy()
+            self.place_coordinate_system(cs, rotation=frame[:3] @ turn.T,
+                                         origin=moved(frame[3]))
+        if loose and placed_in_none.any():
+            self.node_xyz[placed_in_none] = moved(self.node_xyz[placed_in_none])
 
     def _carry_nodes(self, row: int, before: np.ndarray) -> None:
         """Move the nodes placed in the system at `row` with it, from

@@ -57,9 +57,11 @@ def _fill(op: Operation, chosen: list[tuple[str, str, list[str]]]) -> dict[str, 
 
 
 def actions(project: Any, objects: list[str], records: dict[str, list[int]],
-            part: dict[str, Any] | None = None) -> dict[str, Any]:
+            part: dict[str, Any] | None = None,
+            residual: Any = ()) -> dict[str, Any]:
     """What `objects` can take, as the action table beside the tree
-    (`action_table`): `{'table': {'columns': [...]}}`."""
+    (`action_table`): `{'table': {'columns': [...]}}`. `residual` names the
+    objects whose Residual item is picked."""
     from .action_table import action_table
 
-    return {'table': action_table(project, objects, records, part)}
+    return {'table': action_table(project, objects, records, part, residual)}

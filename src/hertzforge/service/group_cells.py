@@ -166,6 +166,14 @@ def cells(geometry: Any, group: int) -> list[str]:
     return [cell(geometry, group, key) for key in KEYS]
 
 
+def poissons_ratio(value: float) -> float:
+    """A Poisson's ratio an isotropic material can have, between -1 and 0.5, or a
+    ValueError saying so; the table and Set Properties both read it here."""
+    if not -1.0 < value < 0.5:
+        raise ValueError(f'ν is between -1 and 0.5: not {value:g}')
+    return value
+
+
 def _number(text: str, title: str) -> float:
     value = float(text)
     if not math.isfinite(value) or value < 0.0:
@@ -333,9 +341,7 @@ def set_cell(geometry: Any, group: int, key: str, text: str) -> None:
     elif not text:
         value = None if not holder else 0.0
     elif key == 'poisson':
-        value = float(text)
-        if not -1.0 < value < 0.5:
-            raise ValueError(f'ν is between -1 and 0.5: not {text}')
+        value = poissons_ratio(float(text))
     else:
         value = _number(text, title)
     if holder == 'material':

@@ -39,6 +39,7 @@ use hertzforge_hal::{
     AcquisitionConfig, Backend, BackendStatus, Caps, ConfiguredActual, HalError, InputRead,
 };
 use hertzforge_hal_sim::{PlantModel, SimBackend, SimConfig};
+use hertzforge_mimo_twr::limits::MIN_TRUSTED_SHARE;
 use hertzforge_mimo_twr::{
     HoldAnswer, HoldChoice, LawDescriptor, LawFault, LawKind, LawManifest, MimoTwrEngine,
     MimoTwrLaw, MimoTwrLawFactory, Model, Outcome, OutputRule, Phase, PlayInputs, PlayOutputs,
@@ -1709,6 +1710,56 @@ struct Opts {
     ideal_frf: bool,
 }
 
+/// The end of a run the engine holds for coherence after its identification, and the
+/// outcome's `coherence_hold`: the controls under the engine's trusted-share floor and
+/// their shares. `err` is the identification's error where the engine set the hold and
+/// then refused the prediction.
+fn coherence_end(
+    e: &MimoTwrEngine,
+    r: &Resolved,
+    err: Option<&hertzforge_mimo_twr::EngineError>,
+) -> (Ended, Value) {
+    let floor_pct = 100.0 * MIN_TRUSTED_SHARE;
+    let under: Vec<(String, f64)> = e
+        .record()
+        .identification
+        .as_ref()
+        .map(|i| {
+            r.controls
+                .iter()
+                .zip(&i.trusted_pct)
+                .filter(|(_, s)| **s < floor_pct)
+                .map(|(name, s)| (name.clone(), *s))
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut message = format!(
+        "the identification did not reach its coherence: {} under the trusted share of \
+         {floor_pct} %; nothing drives until a reset",
+        under
+            .iter()
+            .map(|(name, s)| format!("{name} {s:.1} %"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    if let Some(err) = err {
+        message.push_str(&format!("; then {err}"));
+    }
+    let hold = json!({
+        "floor_pct": n9(floor_pct),
+        "controls": under.iter().map(|(name, _)| name.clone()).collect::<Vec<_>>(),
+        "trusted_pct": n9s(under.iter().map(|(_, s)| *s)),
+    });
+    (
+        Ended {
+            class: "coherence_hold",
+            end: None,
+            message: Some(message),
+        },
+        hold,
+    )
+}
+
 /// Run the case `case_path` with the root `root` into `out`. `Err` is a refusal (nothing
 /// written); `Ok` carries the exit status of a run whose folder is written.
 fn run(case_path: &Path, root: &Path, out: &Path, opts: Opts) -> Result<Done, Refused> {
@@ -1797,6 +1848,7 @@ fn run(case_path: &Path, root: &Path, out: &Path, opts: Opts) -> Result<Done, Re
     let mut last_arrays: Option<(PlayRecord, Option<Vec<f64>>)> = None;
     let t_identify = Instant::now();
     let mut identify_s = 0.0;
+    let mut coherence_hold: Option<Value> = None;
     if let Err(err) = e.arm(Box::new(station), tbl, StationClass::HertzforgeSim) {
         ended = Some(Ended {
             class: "refused_by_engine",
@@ -1806,6 +1858,15 @@ fn run(case_path: &Path, root: &Path, out: &Path, opts: Opts) -> Result<Done, Re
     }
     if ended.is_none() {
         match e.identify().cloned() {
+            // The identification did not reach its coherence: the engine holds the run
+            // and drives nothing more until a reset, so no play is tried. The engine may
+            // set the hold and then refuse the prediction it forms; the run is held either
+            // way, so both end here.
+            Err(err) if e.state() == (RunState::Held, Phase::CoherenceHold) => {
+                let (end, hold) = coherence_end(&e, &r, Some(&err));
+                ended = Some(end);
+                coherence_hold = Some(hold);
+            }
             Err(err) => {
                 ended = Some(Ended {
                     class: if e.state().0 == RunState::Finished {
@@ -1816,6 +1877,11 @@ fn run(case_path: &Path, root: &Path, out: &Path, opts: Opts) -> Result<Done, Re
                     end: e.end().cloned(),
                     message: Some(format!("the identification ended the run: {err}")),
                 })
+            }
+            Ok(_) if e.state() == (RunState::Held, Phase::CoherenceHold) => {
+                let (end, hold) = coherence_end(&e, &r, None);
+                ended = Some(end);
+                coherence_hold = Some(hold);
             }
             Ok(p)
                 if p.held && e.state().1 == Phase::PredictionHold && c.guard == Guard::Widened =>
@@ -2023,6 +2089,7 @@ fn run(case_path: &Path, root: &Path, out: &Path, opts: Opts) -> Result<Done, Re
         "best_worst_rms_error_pct": best_top,
         "ends_in_gate": ends_in_gate,
         "exposure_worst_db": exposure_worst,
+        "coherence_hold": coherence_hold,
     });
 
     // The record's identification and prediction, as the engine took them.

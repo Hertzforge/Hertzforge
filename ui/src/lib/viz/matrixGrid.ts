@@ -14,7 +14,7 @@
  * opened full size).
  */
 
-import { packedElement } from '$lib/protocol/mimo';
+import { packedCoherence, packedElement } from '$lib/protocol/mimo';
 import type { NumericArray, Role, SdmView, SpectrumView } from '$lib/protocol/types';
 import { binValueAt } from './steps';
 
@@ -150,11 +150,7 @@ function elementCurve(b: Blockish, n: number, lines: number, r: number, c: numbe
 		if (kind === 'psd') out[l] = re;
 		else if (kind === 'csd') out[l] = Math.hypot(re, im);
 		else if (kind === 'phase') out[l] = (Math.atan2(im, re) * 180) / Math.PI;
-		else {
-			const grr = packedElement(b.re, b.im, n, l, r, r)[0];
-			const gcc = packedElement(b.re, b.im, n, l, c, c)[0];
-			out[l] = grr > 0 && gcc > 0 ? (re * re + im * im) / (grr * gcc) : NaN;
-		}
+		else out[l] = packedCoherence(b.re, b.im, n, l, r, c);
 	}
 	return out;
 }

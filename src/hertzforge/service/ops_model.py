@@ -22,13 +22,26 @@ GEOMETRY = Param('geometry', 'Geometry', 'enum', options_from='objects:geometry'
 GROUPS = Param('groups', 'Element groups', 'string', default='')
 
 
+#: the Material list's entry whose modulus, ratio and density are typed in the form
+CUSTOM = 'custom'
+
+
 def _materials() -> tuple[Option, ...]:
     from hertzforge.core.fem import MATERIALS, RIGID
 
-    return tuple(Option(name, name) for name in MATERIALS if name != RIGID.name)
+    return (*(Option(name, name) for name in MATERIALS if name != RIGID.name),
+            Option(CUSTOM, 'Custom'))
 
 
 MATERIAL = Param('material', 'Material', 'enum', default='6061-T6', options=_materials())
+MATERIAL_NAME = Param('material_name', 'Name', 'string', default='',
+                      shown_with=('material', CUSTOM))
+MODULUS = Param('modulus', "Young's modulus", 'number', default=200e9, unit='Pa', min=0.0,
+                quantity='pressure', shown_with=('material', CUSTOM))
+POISSON = Param('poisson', "Poisson's ratio", 'number', default=0.3, min=-1.0, max=0.5,
+                step=0.01, shown_with=('material', CUSTOM))
+DENSITY = Param('density', 'Density', 'number', default=7850.0, unit='kg/m³', min=0.0,
+                quantity='density', shown_with=('material', CUSTOM))
 THICKNESS = Param('thickness', 'Plate thickness', 'number', default=3.0, unit='mm',
                   min=0.0, step=0.5)
 GROUPS_TO_MERGE = Param('groups', 'Element groups', 'string', default='')
@@ -114,13 +127,34 @@ def _properties_reading(name: str, geometry: Any) -> dict:
     return v.reading(f'Element groups of {name}', rows)
 
 
+def _material(params: dict[str, Any]) -> Any:
+    """The library material picked, or a custom one from the numbers typed beside it, in
+    SI. A custom material cannot take a library material's name: the Element Groups table
+    reads that name as the library's numbers."""
+    from hertzforge.core.fem import MATERIALS, Material, material
+
+    if params['material'] != CUSTOM:
+        return material(params['material'])
+    name = params['material_name'].strip() or CUSTOM
+    if name in MATERIALS:
+        raise refused(f'{name} is a library material: pick it in Material, or give the '
+                      'custom material another name')
+    for key, said in (('modulus', "Young's modulus"), ('density', 'the density')):
+        if not params[key] > 0:
+            raise refused(f'{said} of a custom material is above 0, not {params[key]:g}')
+    with core_refusals():
+        poisson = group_cells.poissons_ratio(params['poisson'])
+    return Material(name, youngs_modulus=float(params['modulus']),
+                    density=float(params['density']), poissons_ratio=poisson)
+
+
 def group_properties(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.group_properties`: what the chosen element groups are made
-    of (`fem.GroupProperties`), many at once: a library material, and for
-    plates a thickness. Beams and points take more than that, a section, a
+    of (`fem.GroupProperties`), many at once: a library material or a custom
+    one typed number by number, and for plates a thickness. Beams and points take more than that, a section, a
     mass, a stiffness or a ground, in the Element Groups table; with no group
     named they are left alone, and one named is refused with where to go."""
-    from hertzforge.core.fem import GroupProperties, material
+    from hertzforge.core.fem import GroupProperties
 
     name = params['geometry']
     geometry = project[name]
@@ -131,7 +165,7 @@ def group_properties(project: Any, params: dict[str, Any]) -> list[dict]:
         taking = [g for g in chosen if _family(geometry, g) in ('face', 'volume')]
         if taking:
             chosen = taking
-    made = material(params['material'])
+    made = _material(params)
     thickness = params['thickness'] / 1000.0
     set_now = {}
     for group in chosen:
@@ -398,9 +432,10 @@ OPERATIONS = (
         id='project.group_properties', title='Element Group Properties',
         workspace='geometry',
         summary='What element groups are made of, for Solve Modes: a library '
-                'material, and for plates a thickness. Every group when none '
-                'are named, or "1, 3".',
-        params=(GEOMETRY, GROUPS, MATERIAL, THICKNESS), outputs=('reading',),
+                'material or a custom one, and for plates a thickness. Every group '
+                'when none are named, or "1, 3".',
+        params=(GEOMETRY, GROUPS, MATERIAL, MATERIAL_NAME, MODULUS, POISSON, DENSITY,
+                THICKNESS), outputs=('reading',),
         run=group_properties, edits=True),
     Operation(
         id='project.merge_coincident_nodes', title='Merge Coincident Nodes',
