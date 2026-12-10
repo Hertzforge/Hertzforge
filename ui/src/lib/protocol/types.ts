@@ -1023,6 +1023,10 @@ export interface FitMode {
 	 * normal mode, lower as its DOFs' phases spread. Null for a mode adopted from a set.
 	 */
 	mpc?: number | null;
+	/** The reference the mode's published scale is taken from (`fit.scale`), '' for every record. */
+	scale?: string;
+	/** Why a mode given a reference was scaled by every record after all, or ''. */
+	scale_note?: string;
 }
 
 /** `fit.*`: the mode fit under way on the project. */
@@ -1049,6 +1053,8 @@ export interface FitStateView {
 	indicator?: 'cmif' | 'qmif';
 	/** The half-power reading of the residual CMIF or QMIF peak under the cursor. */
 	half_power?: HalfPowerReading;
+	/** The references a mode's scale can be taken from; empty when fewer than two have a drive point. */
+	scale_references?: string[];
 }
 
 /** Q read off the half-power width of the residual CMIF peak; null where it could not be read. */

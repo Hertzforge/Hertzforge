@@ -1545,6 +1545,12 @@ export class FitState {
 		return this.step(`Editing mode ${mode + 1}`, 'fit.edit', { mode, ...change });
 	}
 
+	/** Take these modes' published scale from one reference, or from every record with ''. */
+	scale(modes: number[], reference: string): Promise<boolean> {
+		const which = modes.map((k) => k + 1).join(', ');
+		return this.step(`Scaling mode ${which} ${reference ? `from ${reference}` : 'by every record'}`, 'fit.scale', { modes, reference });
+	}
+
 	showResidual(show: boolean): Promise<boolean> {
 		return this.step(show ? 'Drawing the residual' : 'Hiding the residual', 'fit.residual', { show });
 	}

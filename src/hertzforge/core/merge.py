@@ -229,6 +229,7 @@ def _merge_shapes(objects):
         modal_mass=np.concatenate([obj.modal_mass for obj in objects]),
         comment=[c for obj in objects for c in obj.comment],
         description=[d for obj in objects for d in obj.description],
+        scale_reference=[r for obj in objects for r in obj.scale_reference],
         mass_unit=objects[0].mass_unit,
         unscaled=any(getattr(obj, 'unscaled', False)
                      for obj in objects),
@@ -242,6 +243,7 @@ def _merge_shapes(objects):
     merged.shape_matrix = merged.shape_matrix[sorted_order]
     merged.comment = [merged.comment[i] for i in sorted_order]
     merged.description = [merged.description[i] for i in sorted_order]
+    merged.scale_reference = [merged.scale_reference[i] for i in sorted_order]
     return merged
 
 

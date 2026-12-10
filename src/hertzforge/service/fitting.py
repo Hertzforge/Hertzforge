@@ -29,7 +29,7 @@ from .protocol import bad_request, core_refusals, not_found, refused
 from .waterfalls import unit_text
 
 FIT_METHODS = ('fit.start', 'fit.find', 'fit.move', 'fit.damping', 'fit.fit',
-               'fit.confirm', 'fit.refine', 'fit.delete', 'fit.edit', 'fit.residual',
+               'fit.confirm', 'fit.refine', 'fit.delete', 'fit.edit', 'fit.scale', 'fit.residual',
                'fit.indicator', 'fit.complex', 'fit.publish', 'fit.end')
 
 #: the most measured singular values drawn: the rest are noise floor
@@ -150,6 +150,8 @@ def act(fit: Fit, method: str, params: Mapping[str, Any]) -> None:
             delete(session, _indices(params, method, len(session.modes)))
         elif method == 'fit.edit':
             edit(session, params)
+        elif method == 'fit.scale':
+            scale(session, params)
         elif method == 'fit.residual':
             show = params.get('show')
             if not isinstance(show, bool):
@@ -229,6 +231,26 @@ def edit(session: Any, params: Mapping[str, Any]) -> None:
         session.modes[k]['description'] = description.strip()
 
 
+def scale(session: Any, params: Mapping[str, Any]) -> None:
+    """`fit.scale`: the reference the `modes` take their published scale from, or every
+    record with `reference` empty (`ModalFitSession.set_scale_from`). Every mode is checked
+    before any changes, so a refusal leaves them all as they were."""
+    indices = _indices(params, 'fit.scale', len(session.modes))
+    reference = params.get('reference')
+    if not isinstance(reference, str):
+        raise bad_request('fit.scale needs "reference", a reference DOF or "" for every record')
+    before = [session.modes[k].get('scale_from') for k in indices]
+    try:
+        for k in indices:
+            session.set_scale_from(k, reference)
+    except ValueError:
+        for k, was in zip(indices, before):
+            session.modes[k].pop('scale_from', None)
+            if was:
+                session.modes[k]['scale_from'] = was
+        raise
+
+
 def publish(project: Any, fit: Fit, params: Mapping[str, Any]) -> str:
     """`fit.publish`: the confirmed modes added to the project as a shape
     set, or put in place of the set the fit was started from; its name."""
@@ -265,7 +287,7 @@ def publish(project: Any, fit: Fit, params: Mapping[str, Any]) -> str:
 
 
 #: the steps that change the confirmed modes, after each of which the fit is saved
-SAVES = ('fit.confirm', 'fit.refine', 'fit.delete', 'fit.edit')
+SAVES = ('fit.confirm', 'fit.refine', 'fit.delete', 'fit.edit', 'fit.scale')
 
 
 def save(project: Any, fit: Fit) -> bool:
@@ -316,8 +338,11 @@ def state(fit: Fit) -> dict[str, Any]:
         'modes': [{'frequency': float(mode['frequency']),
                    'damping': float(mode['damping']),
                    'description': str(mode.get('description') or ''),
-                   'mpc': _mpc(mode)}
+                   'mpc': _mpc(mode),
+                   'scale': mode.get('scale_from', ''),
+                   'scale_note': mode.get('scale_note', '')}
                   for mode in session.modes],
+        'scale_references': session.scale_references(),
         'view': _view(fit),
         'mac': _mac(fit),
         'coherence': fit.coherence,
