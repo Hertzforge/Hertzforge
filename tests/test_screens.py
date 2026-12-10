@@ -133,3 +133,48 @@ def test_a_step_that_fails_says_which_and_why(tmp_path):
     with pytest.raises(ScreensError, match=r"step 2 \(select 'Nothing'\).*object-Nothing"):
         run_steps([{'open': str(tmp_path / 'p.hforge')}, {'select': 'Nothing'}], tmp_path,
                   width=800, height=600, scale=1)
+
+
+@pytest.mark.slow
+def test_a_form_is_filled_as_a_person_fills_it(tmp_path):
+    """A choice of a few is clicked, a form that applies as its fields are left has its last field
+    left, an action inside a closed group is reached, and a form open already is backed out of."""
+    _ready()
+    js = 'document.querySelector(\'[data-testid="param-detrend-mean"]\').getAttribute("aria-checked")'
+    with Screens(width=1024, height=700, scale=1) as screens:
+        screens.open(_project())
+        screens.select('History')
+        screens.action('project.set_averaging', {'frame_length': 512, 'start': 0, 'frames': 3,
+                                                 'detrend': 'mean'})
+        assert screens._js(js) == 'true'
+        # the last field typed was left, so its change applied: nothing has focus
+        assert screens._js('document.activeElement === document.body')
+        # another action straight from this form: the form is backed out of first
+        screens.select('History')
+        screens.action('project.time_statistics', run=False)
+        assert 'run-op' in screens.testids('run-op')
+        screens.click('form-back')
+        # Detect Shocks sits in the closed Shocks group: it is opened to reach it (an action with
+        # nothing to set runs when it is clicked)
+        assert not screens.testids('action-project.detect_shocks')
+        screens.action('project.detect_shocks', run=False)
+        with pytest.raises(ScreensError, match="none of the action table's groups"):
+            screens.action('project.no_such_action')
+
+
+@pytest.mark.slow
+def test_the_wheel_zooms_a_plot_and_a_long_reading_scrolls(tmp_path):
+    _ready()
+    with Screens(width=1024, height=700, scale=1) as screens:
+        screens.open(_project())
+        screens.select('History')
+        screens.action('project.time_statistics')
+        if not screens.testids('spectrum-area'):
+            pytest.skip('this reading draws no x-y plot')
+        before = screens.shot(tmp_path / 'before.png')
+        screens.wheel('spectrum-area', (0.3, 1.05), 3)
+        after = screens.shot(tmp_path / 'after.png')
+        screens.scroll('view-reading', 'end')
+        with pytest.raises(ScreensError, match='start, center, end or nearest'):
+            screens.scroll('view-reading', 'bottom')
+    assert after.read_bytes() != before.read_bytes()

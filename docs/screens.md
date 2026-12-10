@@ -22,9 +22,19 @@ with Screens(width=1440, height=900, scale=2, theme='light') as screens:
 - `select` picks objects in the project tree. The first one is picked alone, and each one after it
   is added as Ctrl or Command would add it.
 - `action` chooses an operation in the action table and sets its form's fields by parameter name.
-  It then runs the operation, unless `run=False`.
+  It then runs the operation, unless `run=False`. An operation inside a group (Detect Shocks under
+  Shocks) has its group opened first, and a form left open by the step before is backed out of. A
+  choice of a few, drawn as a row of buttons, is set by clicking the button for the value. On a
+  form that applies each change as its field is left (Averaging), each field is left in turn and
+  the service's answer waited for.
 - `click` and `type` reach any other control by its `data-testid`. One use is to turn a view from 3D
   to 2D.
+- `scroll` brings a control into its pane's view, at the top, middle or bottom: the lower part
+  of a long reading.
+- `wheel` turns the mouse wheel over a control, at a point given as fractions of its width and
+  height. Over a plot's area (`spectrum-area`) it zooms both axes about that point; just below
+  the area, at a height of 1.05, it zooms frequency or time alone. One notch takes the range to
+  about 0.74 of what it was.
 - `box` gives where a control is in the picture, and `testids` lists the controls on the page, for
   a script that draws its own markers or crops.
 - `shot` writes the window to a PNG. Each control named in `marks` gets an orange outline inside its
@@ -38,7 +48,7 @@ replaces the action table, so the "click here" picture is taken before the `acti
 
 The same steps can be data. `hertzforge screens STEPS -o FOLDER` runs a JSON list with one step
 per object. Each step names one of `workspace`, `open`, `select`, `action`, `click`, `type`,
-`wait` or `shot`:
+`scroll`, `wheel`, `wait` or `shot`:
 
 ```json
 [
@@ -50,10 +60,10 @@ per object. Each step names one of `workspace`, `open`, `select`, `action`, `cli
 ]
 ```
 
-Project paths are read against the steps file's folder. A shot's name is a file in the output
-folder, and `.png` is added to it. `--size 1440x900`, `--scale 2` and `--theme light|dark` set the
-window. A step that cannot be done stops the run, with an error that names the step and what it
-waited for.
+A `scroll` step takes `where`, and a `wheel` step `at` and `notches`. Project paths are read against
+the steps file's folder. A shot's name is a file in the output folder, and `.png` is added to it.
+`--size 1440x900`, `--scale 2` and `--theme light|dark` set the window. A step that cannot be done
+stops the run, with an error that names the step and what it waited for.
 
 ## What it needs
 

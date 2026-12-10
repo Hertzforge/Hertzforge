@@ -232,10 +232,20 @@ class Screens:
     def action(self, op_id: str, values: Mapping[str, Any] | None = None, *,
                run: bool = True) -> None:
         """The action `op_id` (as `project.signature`) chosen in the action table, its form's
-        fields set to `values` (by parameter name, as typed), and with `run` run."""
+        fields set to `values` (by parameter name, as typed), and with `run` run. An action inside
+        a group (Detect Shocks under Shocks) has its group opened first, as a person opens it."""
+        self._reveal(f'action-{op_id}')
         self.click(f'action-{op_id}')
+        # a form that applies each change as its field is left (Averaging) is answered by the
+        # service after each one, so each field is left, and the answer waited for, in turn
+        live = self._js(f'!!document.querySelector({json.dumps(_testid("form-live"))})')
         for name, value in (values or {}).items():
             field = f'param-{name}'
+            # a choice of a few shows as a row of buttons, one a value
+            choice = f'{field}-{value}'
+            if self._js(f'!!document.querySelector({json.dumps(_testid(choice))})'):
+                self.click(choice)
+                continue
             self._present(field)
             kind = self._js(f'document.querySelector({json.dumps(_testid(field))}).type')
             if kind == 'checkbox':
@@ -250,8 +260,70 @@ class Screens:
                 self._settled()
             else:
                 self.type(field, str(value))
+                if live:
+                    self._leave()
         if run and self._js(f'!!document.querySelector({json.dumps(_testid("run-op"))})'):
             self.click('run-op')
+        elif values:
+            self._leave()
+
+    def _leave(self) -> None:
+        """Leave the field that has focus, as a click elsewhere would, and let what it applies
+        come back from the service."""
+        self._js('document.activeElement && document.activeElement.blur()')
+        self._settled()
+        time.sleep(0.4)
+        self._settled()
+
+    def _reveal(self, testid: str) -> None:
+        """Open the action table's groups one at a time until `testid` shows, closing each that
+        does not hold it; nothing when it already shows."""
+        exists = f'!!document.querySelector({json.dumps(_testid(testid))})'
+        # an action's form still open from the last step stands in for the table: back out of it
+        if not self._js(exists) and self._js(
+                f'!!document.querySelector({json.dumps(_testid("form-back"))})'):
+            self.click('form-back')
+        try:
+            self._until(f'{testid!r} on the page', exists, 2.0)
+            return
+        except ScreensError:
+            pass
+        for twist in self.testids('action-twist-'):
+            if self._js(f'document.querySelector({json.dumps(_testid(twist))})'
+                        '.getAttribute("aria-expanded") === "true"'):
+                continue
+            self.click(twist)
+            if self._js(exists):
+                return
+            self.click(twist)
+        raise ScreensError(f'{testid!r} is in none of the action table\'s groups for what is '
+                           'picked; pick the object it applies to first')
+
+    def scroll(self, testid: str, where: str = 'start') -> None:
+        """Scroll the pane holding the control `testid` until it shows, at the pane's top
+        (`start`), middle (`center`) or bottom (`end`): the lower half of a long reading."""
+        if where not in ('start', 'center', 'end', 'nearest'):
+            raise ScreensError(f'where is start, center, end or nearest, not {where!r}')
+        self._present(testid)
+        self._js(f'document.querySelector({json.dumps(_testid(testid))})'
+                 f'.scrollIntoView({{block: {json.dumps(where)}}})')
+        self._settled()
+
+    def wheel(self, testid: str, at: tuple[float, float] = (0.5, 0.5), notches: float = 1.0) -> None:
+        """Turn the mouse wheel over the control `testid`, at `at`, fractions of its width and
+        height from its top left corner, by `notches` (one notch is 100 pixels of wheel, a positive
+        turn zooming a plot in). Over a plot's area (`spectrum-area`) the wheel zooms both axes
+        about the pointer; just below the area, `at` = (fx, 1.05), it zooms x alone."""
+        self._present(testid)
+        box = self._js(f'(() => {{ const r = document.querySelector({json.dumps(_testid(testid))})'
+                       '.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; })()')
+        x, y, w, h = box
+        if w == 0 or h == 0:
+            raise ScreensError(f'{testid!r} is on the page but not shown, so the wheel cannot reach it')
+        self._browser.call('Input.dispatchMouseEvent', {
+            'type': 'mouseWheel', 'x': x + at[0] * w, 'y': y + at[1] * h,
+            'deltaX': 0, 'deltaY': -100.0 * float(notches)})
+        self._settled()
 
     def wait(self, seconds: float) -> None:
         """A pause, for a view that animates into place."""
@@ -341,7 +413,7 @@ def _drain(stream: Any) -> None:
 
 
 #: the step kinds of a steps file, each the `Screens` method of that name
-STEPS = ('workspace', 'open', 'select', 'action', 'click', 'type', 'wait', 'shot')
+STEPS = ('workspace', 'open', 'select', 'action', 'click', 'type', 'scroll', 'wheel', 'wait', 'shot')
 
 
 def run_steps(steps: Sequence[Mapping[str, Any]], out: str | os.PathLike[str], *,
@@ -379,6 +451,10 @@ def run_steps(steps: Sequence[Mapping[str, Any]], out: str | os.PathLike[str], *
                     screens.click(argument, add=bool(step.get('add', False)))
                 elif kind == 'type':
                     screens.type(argument, step['text'], enter=bool(step.get('enter', False)))
+                elif kind == 'scroll':
+                    screens.scroll(argument, step.get('where', 'start'))
+                elif kind == 'wheel':
+                    screens.wheel(argument, tuple(step.get('at', (0.5, 0.5))), step.get('notches', 1))
                 elif kind == 'shot':
                     name = argument if str(argument).endswith('.png') else f'{argument}.png'
                     written.append(screens.shot(folder / name, marks=step.get('marks', ()),

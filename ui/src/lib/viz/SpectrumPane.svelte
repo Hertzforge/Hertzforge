@@ -503,6 +503,8 @@
 		};
 
 		plot = new uPlot(opts, plotData, plotEl);
+		// the area the mouse zooms and pans, for scripts that picture a zoomed plot
+		plot.over.dataset.testid = 'spectrum-area';
 		structureKey = keyOf(baseView);
 		playLine = document.createElement('div');
 		playLine.className = 'playline';
