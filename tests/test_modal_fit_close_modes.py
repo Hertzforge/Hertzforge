@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 
 import hertzforge
-from hertzforge.core.data import Frf
+from hertzforge.core.data import Frf, MultipleCoherence
 from hertzforge.core.modal_fit import ModalFitSession, adoptable_records
 from hertzforge.core.shapes import ShapeSet, cross_mac, shared_columns
 
@@ -301,7 +301,7 @@ def _in_band(session):
 def test_a_refined_fit_saved_and_edited_again_draws_the_residual_it_had(tmp_path):
     """A refined fit is published, the project saved and opened, and the set
     edited again: the residual is no larger than the fit had, and its curve
-    stays within a tenth of its peak. The set holds only frequency, damping,
+    stays within a fiftieth of its peak. The set holds only frequency, damping,
     shape and modal mass, and read as phi phi^T alone on FRFs that are not
     reciprocal, the residual came back larger than before Refine (2124
     against 1811 refined) and its CMIF peaked nearly ten times higher than
@@ -320,7 +320,7 @@ def test_a_refined_fit_saved_and_edited_again_draws_the_residual_it_had(tmp_path
     refined, reopened = (float(np.linalg.norm(s.residual_matrix())) for s in (fit, edited))
     assert 0.99 * refined <= reopened <= refined * 1.001
     before, after = _in_band(fit), _in_band(edited)
-    assert np.max(np.abs(after - before)) < 0.12 * np.max(before)
+    assert np.max(np.abs(after - before)) < 0.02 * np.max(before)
     again = edited.shape_set()
     np.testing.assert_allclose(again.shape_matrix, back['Modes'].shape_matrix, rtol=0,
                                atol=1e-6 * np.abs(back['Modes'].shape_matrix).max(),
@@ -329,8 +329,8 @@ def test_a_refined_fit_saved_and_edited_again_draws_the_residual_it_had(tmp_path
 
 def test_a_complex_fit_edited_again_has_no_larger_a_residual():
     """A complex mode's participation is fitted in its real and imaginary
-    parts. The least squares is not Refine's choice, which is made on the
-    CMIF, so the curve may move a little; the residual is no larger."""
+    parts and its shape with it, as Refine fits them, so the residual is no
+    larger and its curve hardly moves."""
     _truth, frf = _miscalibrated(noise=0.02)
     fit = _refined(frf, complex_modes=True)
     edited = ModalFitSession(frf)
@@ -339,8 +339,7 @@ def test_a_complex_fit_edited_again_has_no_larger_a_residual():
     refined, reopened = (float(np.linalg.norm(s.residual_matrix())) for s in (fit, edited))
     assert reopened <= refined * 1.001
     before, after = _in_band(fit), _in_band(edited)
-    assert np.max(after - before) < 0.15 * np.max(before), 'the curve rises nowhere by much'
-    assert np.max(np.abs(after - before)) < 0.3 * np.max(before)
+    assert np.max(np.abs(after - before)) < 0.02 * np.max(before)
 
 
 def test_an_imported_set_takes_each_shakers_calibration_into_its_participation():
@@ -389,3 +388,108 @@ def test_a_mode_with_no_motion_at_the_responses_keeps_its_shapes_participation()
     assert np.any(at_drives)
     np.testing.assert_allclose(mode['participation'], at_drives)
     assert all(np.all(np.isfinite(m['participation'])) for m in session.modes)
+
+
+def _weak_neighbor(seed):
+    """A mode a third of its neighbor's size, 0.3 of a half-power bandwidth above it, with
+    modes outside the band and 1 % noise: on the CMIF it peaks on the second curve alone."""
+    rng = np.random.default_rng(seed)
+    responses = [f'{100 + n}Z+' for n in range(1, 13)] + ['201Z+', '202Z+', '203Z+']
+    references = responses[-3:]
+    shapes = rng.standard_normal((6, len(responses)))
+    shapes[3] *= 0.35
+    truth = ShapeSet(np.array([500.0, 900.0, 1100.0, 1106.6, 1350.0, 2000.0]),
+                     np.full(6, 0.01), responses, shapes)
+    lines = np.arange(800.0, 1500.0, 1.0)
+    rows = [dof for dof in responses for _ in references]
+    columns = [dof for _ in responses for dof in references]
+    h = truth.synthesize_frf(lines, rows, columns, power=2)
+    h = h + 0.01 * np.abs(h).max() / np.sqrt(2.0) * (rng.standard_normal(h.shape)
+                                                    + 1j * rng.standard_normal(h.shape))
+    return truth, Frf(lines, h, response_dof=rows, reference_dof=columns,
+                      ordinate_dim='acceleration/force')
+
+
+def _worst_mac(session, shapes, coordinate, left_out=()):
+    """The worst MAC of the session's modes, by frequency, against `shapes`."""
+    keep = [k for k, dof in enumerate(session.responses) if dof not in left_out]
+    at = [list(coordinate).index(session.responses[k]) for k in keep]
+    out = []
+    for mode, row in zip(sorted(session.modes, key=lambda mode: mode['frequency']), shapes):
+        a, b = np.asarray(mode['shape'])[keep], np.asarray(row)[at]
+        out.append(abs(np.vdot(a, b)) ** 2 / (np.vdot(a, a).real * (b @ b)))
+    return min(out)
+
+
+@pytest.mark.parametrize('seed, complex_modes, least', [
+    (2, False, 0.98), (13, False, 0.95), (27, False, 0.985),
+    (14, True, 0.97), (19, True, 0.95), (52, True, 0.98)])
+def test_refine_picks_on_the_shapes_of_the_curves(seed, complex_modes, least):
+    """Two fits can draw the same CMIF with different shapes, and the better one can leave a
+    gap that modes outside the band explain. The worst mode's MAC is above 0.97 in each of
+    these. Picked on the curves' heights it was 0.88, 0.84 and 0.81 on real seeds 2 and 13
+    and complex seed 19; on the first curve alone, 0.97 on real seed 27; and with what the
+    outside modes leave held against a fit, 0.58 and 0.70 on complex seeds 14 and 52. Refine
+    picks among candidates, so on some other draws another score's pick is the nearer one;
+    these are draws where the score is what tells them apart."""
+    truth, frf = _weak_neighbor(seed)
+    session = ModalFitSession(frf, complex_modes=complex_modes)
+    for _ in range(4):
+        session.suggest((850.0, 1450.0))
+        session.confirm()
+    for _ in range(3):
+        session.refine_residues()
+    assert _worst_mac(session, truth.shape_matrix[1:5], truth.coordinate) > least
+
+
+@pytest.mark.parametrize('complex_modes', [False, True])
+def test_refine_fits_the_shapes_beside_modes_outside_the_band(complex_modes):
+    """The plant's modes at 150 and 2800 Hz are never fitted, and their tails bent the
+    shapes of the ones that were, a complex mode's most: refined, its worst MAC stayed at
+    0.994. Fitted to every record at once with the tails allowed for, the modes come out
+    on the plant's, sizes too."""
+    truth, frf = _plant()
+    session = ModalFitSession(frf, complex_modes=complex_modes)
+    for frequency in CLOSE + ALONE:
+        session.move_to(frequency)
+        session.confirm()
+    shapes = truth.shape_matrix[1:6]
+    assert _worst_mac(session, shapes, truth.coordinate) < 0.999, \
+        'bent before Refine, or this checks nothing'
+    for _ in range(2):
+        session.refine_residues()
+    assert _worst_mac(session, shapes, truth.coordinate) > 0.99999
+    at = [list(truth.coordinate).index(dof) for dof in session.coordinate]
+    for mode, row in zip(session.modes, shapes):
+        assert np.linalg.norm(mode['shape']) == pytest.approx(np.linalg.norm(row[at]), rel=0.002)
+
+
+def test_refine_fits_the_shapes_with_the_channels_the_coherence_trusts():
+    """One channel is noise far larger than the FRFs and its coherence says so. Weighted by the
+    coherence, the shapes at the other channels are nearer the plant's than with every
+    channel counted alike."""
+    truth, frf = _plant()
+    rng = np.random.default_rng(11)
+    bad = np.array([dof == RESPONSE_ONLY[2] for dof in frf.response_dof])
+    rows = np.array(frf.ordinate)
+    level = 40.0 * np.abs(rows).mean()
+    rows[bad] += level * (rng.standard_normal(rows[bad].shape)
+                          + 1j * rng.standard_normal(rows[bad].shape))
+    noisy = Frf(frf.abscissa, rows, response_dof=list(frf.response_dof),
+                reference_dof=list(frf.reference_dof))
+    dofs = RESPONSE_ONLY + DRIVES
+    gamma = np.full((len(dofs), len(frf.abscissa)), 0.99)
+    gamma[2] = 0.02
+    miss = {}
+    for name, coherence in (('weighted', MultipleCoherence(frf.abscissa, gamma,
+                                                           response_dof=dofs)), ('alike', None)):
+        session = ModalFitSession(noisy, coherence=coherence)
+        for frequency in CLOSE + ALONE:
+            session.move_to(frequency)
+            session.confirm()
+        for _ in range(2):
+            session.refine_residues()
+        miss[name] = 1.0 - _worst_mac(session, truth.shape_matrix[1:6], truth.coordinate,
+                                      left_out=(RESPONSE_ONLY[2],))
+    assert miss['weighted'] < 1e-5
+    assert miss['weighted'] < 0.1 * miss['alike']
