@@ -109,6 +109,7 @@ METHODS: dict[str, int | None] = {
     'fit.edit': PLAN,
     'fit.scale': PLAN,
     'fit.residual': PLAN,
+    'fit.saved_set': PLAN,
     'fit.indicator': PLAN,
     'fit.complex': PLAN,
     'fit.publish': PLAN,
