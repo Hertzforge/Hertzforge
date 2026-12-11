@@ -1740,7 +1740,8 @@
             "properties": {"module": {"type": "string", "minLength": 1}, "config": {"type": "object"}}
           }
         },
-        "note": {"type": "string"}
+        "note": {"type": "string"},
+        "sequence": {"const": true, "description": "A series request for the loaded sequence's run steps, bound to its digest (sequence.load): no runs are sent."}
       }
     },
     "seatRequest": {
@@ -1776,6 +1777,14 @@
               "question": {"type": "string"},
               "answer": {"type": ["string", "null"]}
             }
+          }
+        },
+        "sequence": {
+          "type": "object", "required": ["name", "digest"], "additionalProperties": false,
+          "description": "The sequence a series request is bound to: loading any other voids it.",
+          "properties": {
+            "name": {"type": "string", "minLength": 1},
+            "digest": {"type": "string", "minLength": 64, "maxLength": 64}
           }
         }
       }
@@ -1889,6 +1898,453 @@
         "folder": {"type": ["string", "null"]},
         "complete": {"type": "boolean"},
         "end": {"type": ["object", "null"]}
+      }
+    },
+    "runNoteParams": {
+      "type": "object", "required": ["action"], "additionalProperties": false,
+      "description": "An agent client's note: the service adds the time (the station's) and the actor; everything but the action is optional.",
+      "properties": {
+        "action": {"type": "string", "minLength": 1},
+        "text": {"type": "string"},
+        "fields": {"type": "object", "description": "Whatever else the agent keeps with the note (its journal's members)."},
+        "module": {"type": "string", "minLength": 1, "description": "The module whose live run, or else whose last closed run folder, takes the note; absent: every live run."}
+      }
+    },
+    "runNoteResult": {
+      "type": "object", "required": ["kind", "at_unix", "action", "actor", "to", "modules", "folder", "seq"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {"const": "agent_note"},
+        "at_unix": {"type": "number"},
+        "action": {"type": "string", "minLength": 1},
+        "actor": {"type": "string", "minLength": 1},
+        "to": {"enum": ["live", "folder"]},
+        "modules": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+        "folder": {"type": ["string", "null"]},
+        "seq": {"type": ["integer", "null"], "minimum": 0}
+      }
+    },
+    "instrumentName": {"type": "string", "minLength": 1, "maxLength": 64, "description": "An instrument's name on the station: letters, digits, _ and -; it names its stream file in a run folder (instruments/<name>.jsonl), so no two differ only by case and none is a name Windows reserves (CON, PRN, AUX, NUL, COM0-9, LPT0-9)."},
+    "instrumentLimit": {
+      "type": "object", "required": ["reading"], "additionalProperties": false,
+      "description": "A reading beyond a bound asks for the service's safe stop of every live run: above or below, one of them.",
+      "properties": {
+        "reading": {"type": "string", "minLength": 1},
+        "above": {"type": "number"},
+        "below": {"type": "number"}
+      },
+      "oneOf": [{"required": ["above"]}, {"required": ["below"]}]
+    },
+    "instrumentReadings": {
+      "type": "object", "additionalProperties": {"type": "number"},
+      "description": "Each reading by name, in its unit (instrument.list gives the units)."
+    },
+    "instrumentList": {
+      "type": "object", "required": ["format", "instruments"], "additionalProperties": false,
+      "description": "The station's instrument list: instruments.json in the control service's data folder, read when the service starts; never sent on the wire. schema/PROTOCOL.md, \"Instruments\", describes it.",
+      "properties": {
+        "format": {"const": "hertzforge-instruments/1"},
+        "note": {"type": "string"},
+        "instruments": {"type": "array", "items": {"$ref": "#/$defs/instrumentEntry"}}
+      }
+    },
+    "instrumentEntry": {
+      "description": "One instrument of the station's list, by its driver. Every entry may give title, period_s (between samples, 1), timeout_s (each I/O, 2) and limits.",
+      "oneOf": [
+        {
+          "type": "object", "required": ["name", "driver"], "additionalProperties": false,
+          "properties": {
+            "name": {"$ref": "#/$defs/instrumentName"}, "driver": {"const": "simulated_chamber"},
+            "title": {"type": "string"}, "period_s": {"type": "number", "exclusiveMinimum": 0},
+            "timeout_s": {"type": "number", "exclusiveMinimum": 0},
+            "limits": {"type": "array", "items": {"$ref": "#/$defs/instrumentLimit"}},
+            "on_fault": {"enum": ["stop", "warn"], "description": "When a limit cannot be read: stop a live run (the default) or only warn."},
+            "bounds": {"$ref": "#/$defs/instrumentBounds"},
+            "start_c": {"type": "number"}, "setpoint_c": {"type": "number"},
+            "tau_s": {"type": "number", "exclusiveMinimum": 0},
+            "speed": {"type": "number", "exclusiveMinimum": 0, "description": "Simulated seconds per wall second."}
+          }
+        },
+        {
+          "type": "object", "required": ["name", "driver", "transport"], "additionalProperties": false,
+          "properties": {
+            "name": {"$ref": "#/$defs/instrumentName"}, "driver": {"const": "scpi"},
+            "title": {"type": "string"}, "period_s": {"type": "number", "exclusiveMinimum": 0},
+            "timeout_s": {"type": "number", "exclusiveMinimum": 0},
+            "limits": {"type": "array", "items": {"$ref": "#/$defs/instrumentLimit"}},
+            "on_fault": {"enum": ["stop", "warn"], "description": "When a limit cannot be read: stop a live run (the default) or only warn."},
+            "bounds": {"$ref": "#/$defs/instrumentBounds"},
+            "transport": {
+              "oneOf": [
+                {"type": "object", "required": ["tcp"], "additionalProperties": false,
+                 "properties": {"tcp": {"type": "string", "minLength": 1, "description": "host:port, raw SCPI (port 5025 style)."}}},
+                {"type": "object", "required": ["serial"], "additionalProperties": false,
+                 "properties": {"serial": {"type": "string", "minLength": 1}, "baud": {"type": "integer", "minimum": 1}}}
+              ]
+            },
+            "terminator": {"enum": ["\n", "\r\n"]},
+            "check_errors": {"type": "boolean", "description": "Ask SYST:ERR? after each command and fail on any error the instrument reports."},
+            "readings": {
+              "type": "array",
+              "items": {
+                "type": "object", "required": ["name", "unit", "query"], "additionalProperties": false,
+                "properties": {"name": {"type": "string", "minLength": 1}, "unit": {"type": "string", "minLength": 1}, "query": {"type": "string", "minLength": 1}}
+              }
+            },
+            "commands": {
+              "type": "array",
+              "items": {
+                "type": "object", "required": ["name"], "additionalProperties": false,
+                "description": "A command: send (no answer) or query (one line back, reply text or number); {arg} in its text stands for an argument of args.",
+                "properties": {
+                  "name": {"type": "string", "minLength": 1},
+                  "send": {"type": "string", "minLength": 1},
+                  "query": {"type": "string", "minLength": 1},
+                  "reply": {"enum": ["text", "number"]},
+                  "args": {"type": "object", "additionalProperties": {"enum": ["number", "integer", "boolean", "string"]}}
+                },
+                "oneOf": [{"required": ["send"]}, {"required": ["query"]}]
+              }
+            }
+          }
+        },
+        {
+          "type": "object", "required": ["name", "driver", "resource"], "additionalProperties": false,
+          "description": "VISA is not in this build: such an instrument is left out at start, and instrument.list says why.",
+          "properties": {
+            "name": {"$ref": "#/$defs/instrumentName"}, "driver": {"const": "visa"},
+            "title": {"type": "string"}, "period_s": {"type": "number", "exclusiveMinimum": 0},
+            "timeout_s": {"type": "number", "exclusiveMinimum": 0},
+            "limits": {"type": "array", "items": {"$ref": "#/$defs/instrumentLimit"}},
+            "on_fault": {"enum": ["stop", "warn"], "description": "When a limit cannot be read: stop a live run (the default) or only warn."},
+            "bounds": {"$ref": "#/$defs/instrumentBounds"},
+            "resource": {"type": "string", "minLength": 1}
+          }
+        }
+      ]
+    },
+    "instrumentBounds": {
+      "type": "object",
+      "description": "The station's bounds on a command's number arguments, by command then argument: a value outside them is refused (bad_command), from instrument.action or a sequence.",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "object", "additionalProperties": false, "minProperties": 1,
+          "properties": {"min": {"type": "number"}, "max": {"type": "number"}}
+        }
+      }
+    },
+    "instrumentLatest": {
+      "type": "object", "required": ["at_unix", "age_s", "readings", "fault"], "additionalProperties": false,
+      "description": "An instrument's latest sample: when it was taken on the station's clock, how old it is, and its readings, or why it could not be read.",
+      "properties": {
+        "at_unix": {"type": ["number", "null"]},
+        "age_s": {"type": ["number", "null"], "minimum": 0},
+        "readings": {"oneOf": [{"$ref": "#/$defs/instrumentReadings"}, {"type": "null"}]},
+        "fault": {"type": ["string", "null"]}
+      }
+    },
+    "instrumentListResult": {
+      "type": "object", "required": ["file", "instruments", "problems"], "additionalProperties": false,
+      "properties": {
+        "file": {"type": "string", "description": "The station's instrument list, read at the service's start."},
+        "instruments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "driver", "title", "commands", "readings", "limits", "on_fault", "period_s", "timeout_s", "latest"],
+            "additionalProperties": false,
+            "properties": {
+              "name": {"$ref": "#/$defs/instrumentName"},
+              "driver": {"enum": ["simulated_chamber", "scpi"]},
+              "title": {"type": ["string", "null"]},
+              "commands": {
+                "type": "array",
+                "items": {
+                  "type": "object", "required": ["name", "args", "bounds"], "additionalProperties": false,
+                  "properties": {
+                    "name": {"type": "string", "minLength": 1},
+                    "args": {"type": "object", "additionalProperties": {"enum": ["number", "integer", "boolean", "string"]}},
+                    "bounds": {
+                      "type": "object", "description": "The station's bounds on a number argument; null where it sets none.",
+                      "additionalProperties": {"type": "object", "required": ["min", "max"], "additionalProperties": false,
+                                               "properties": {"min": {"type": ["number", "null"]}, "max": {"type": ["number", "null"]}}}
+                    }
+                  }
+                }
+              },
+              "readings": {
+                "type": "array",
+                "items": {"type": "object", "required": ["name", "unit"], "additionalProperties": false,
+                          "properties": {"name": {"type": "string", "minLength": 1}, "unit": {"type": "string"}}}
+              },
+              "limits": {"type": "array", "items": {"$ref": "#/$defs/instrumentLimit"}},
+              "on_fault": {"enum": ["stop", "warn"], "description": "When a limit cannot be read: stop a live run (the default) or only warn."},
+              "period_s": {"type": "number", "exclusiveMinimum": 0},
+              "timeout_s": {"type": "number", "exclusiveMinimum": 0},
+              "latest": {"oneOf": [{"$ref": "#/$defs/instrumentLatest"}, {"type": "null"}]}
+            }
+          }
+        },
+        "problems": {
+          "type": "array",
+          "description": "Why the list, or an instrument on it, is not in use (instrument null for the list as a whole).",
+          "items": {"type": "object", "required": ["instrument", "message"], "additionalProperties": false,
+                    "properties": {"instrument": {"type": ["string", "null"]}, "message": {"type": "string"}}}
+        }
+      }
+    },
+    "instrumentReadParams": {
+      "type": "object", "required": ["instrument"], "additionalProperties": false,
+      "properties": {"instrument": {"type": "string", "minLength": 1}}
+    },
+    "instrumentReadResult": {
+      "type": "object", "required": ["instrument", "at_unix", "age_s", "readings", "fault"], "additionalProperties": false,
+      "description": "The instrument's latest sample, taken on its own thread (never a new read); at_unix null before its first.",
+      "properties": {
+        "instrument": {"type": "string", "minLength": 1},
+        "at_unix": {"type": ["number", "null"]},
+        "age_s": {"type": ["number", "null"], "minimum": 0},
+        "readings": {"oneOf": [{"$ref": "#/$defs/instrumentReadings"}, {"type": "null"}]},
+        "fault": {"type": ["string", "null"]}
+      }
+    },
+    "instrumentActionParams": {
+      "type": "object", "required": ["instrument", "command"], "additionalProperties": false,
+      "description": "A command to an instrument: run level for an agent client, and a person must hold the seat.",
+      "properties": {
+        "instrument": {"type": "string", "minLength": 1},
+        "command": {"type": "string", "minLength": 1},
+        "args": {"type": ["object", "null"], "description": "Each of the command's arguments, of its type (instrument.list)."}
+      }
+    },
+    "instrumentActionResult": {
+      "type": "object", "required": ["instrument", "command", "answer", "at_unix", "by"], "additionalProperties": false,
+      "properties": {
+        "instrument": {"type": "string", "minLength": 1},
+        "command": {"type": "string", "minLength": 1},
+        "answer": {"description": "The instrument's answer: null for a command with none, text or a number for a query."},
+        "at_unix": {"type": "number"},
+        "by": {"type": "string", "minLength": 1}
+      }
+    },
+    "instrumentLimitEvent": {
+      "type": "object", "required": ["instrument", "reading", "value", "side", "bound", "at_unix", "unreadable", "stopping"], "additionalProperties": false,
+      "description": "A reading crossed a limit, or a limit cannot be read (instrument.limit): when stopping, the service stops every live run with the safe stop, sent by \"the service (an instrument limit)\". An unreadable limit stops unless the instrument's on_fault is warn.",
+      "properties": {
+        "instrument": {"type": "string", "minLength": 1},
+        "reading": {"type": "string", "minLength": 1},
+        "value": {"type": ["number", "null"], "description": "Null when the limit could not be read."},
+        "unreadable": {"type": ["string", "null"], "description": "Why the limit could not be read: faulted samples in a row, or no sample for too long; null for a reading beyond it."},
+        "side": {"enum": ["above", "below"]},
+        "bound": {"type": "number"},
+        "at_unix": {"type": "number"},
+        "stopping": {"type": "boolean"}
+      }
+    },
+    "sequenceFile": {
+      "type": "object", "required": ["format", "name", "steps"], "additionalProperties": false,
+      "description": "A sequence file (*.hfseq.json): the steps of a series on one setup, the unit a series approval covers. After the person step that follows a run, only person steps may come.",
+      "properties": {
+        "format": {"const": "hertzforge-sequence/1"},
+        "name": {"type": "string", "minLength": 1},
+        "note": {"type": "string"},
+        "hooks": {"type": "array", "items": {"$ref": "#/$defs/sequenceSeriesHook"}},
+        "steps": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/sequenceStep"}}
+      }
+    },
+    "sequenceStep": {
+      "oneOf": [
+        {
+          "type": "object", "required": ["step", "say"], "additionalProperties": false,
+          "properties": {"step": {"const": "person"}, "say": {"type": "string", "minLength": 1}}
+        },
+        {
+          "type": "object", "required": ["step", "module"], "additionalProperties": false,
+          "properties": {
+            "step": {"const": "run"},
+            "module": {"type": "string", "minLength": 1},
+            "name": {"type": "string"},
+            "setup": {"type": "object"},
+            "setup_file": {"type": "string", "minLength": 1},
+            "hooks": {"type": "array", "items": {"$ref": "#/$defs/sequenceRunHook"}}
+          },
+          "oneOf": [{"required": ["setup"]}, {"required": ["setup_file"]}]
+        },
+        {
+          "type": "object", "required": ["step", "name"], "additionalProperties": false,
+          "properties": {
+            "step": {"const": "confirm"},
+            "name": {"type": "string", "minLength": 1},
+            "criteria": {"type": "object"}
+          }
+        },
+        {
+          "type": "object", "required": ["step", "instrument", "condition", "timeout_s"],
+          "additionalProperties": false,
+          "properties": {
+            "step": {"const": "wait_for"},
+            "instrument": {"type": "string", "minLength": 1},
+            "condition": {"type": "object"},
+            "timeout_s": {"type": "number", "exclusiveMinimum": 0},
+            "poll_s": {"type": "number", "exclusiveMinimum": 0}
+          }
+        },
+        {
+          "type": "object", "required": ["step", "instrument", "command"], "additionalProperties": false,
+          "properties": {
+            "step": {"const": "action"},
+            "instrument": {"type": "string", "minLength": 1},
+            "command": {"type": "string", "minLength": 1},
+            "args": {"type": "object"}
+          }
+        }
+      ]
+    },
+    "sequenceHookDo": {
+      "oneOf": [
+        {
+          "type": "object", "required": ["note"], "additionalProperties": false,
+          "properties": {"note": {"type": "string", "minLength": 1}}
+        },
+        {
+          "type": "object", "required": ["instrument", "command"], "additionalProperties": false,
+          "properties": {
+            "instrument": {"type": "string", "minLength": 1},
+            "command": {"type": "string", "minLength": 1},
+            "args": {"type": "object"}
+          }
+        }
+      ]
+    },
+    "sequenceSeriesHook": {
+      "type": "object", "required": ["at", "do"], "additionalProperties": false,
+      "properties": {"at": {"enum": ["series_start", "abort"]}, "do": {"$ref": "#/$defs/sequenceHookDo"}}
+    },
+    "sequenceRunHook": {
+      "oneOf": [
+        {
+          "type": "object", "required": ["at", "do"], "additionalProperties": false,
+          "properties": {"at": {"enum": ["test_start", "run_end", "abort"]}, "do": {"$ref": "#/$defs/sequenceHookDo"}}
+        },
+        {
+          "type": "object", "required": ["at", "after_s", "do"], "additionalProperties": false,
+          "properties": {
+            "at": {"const": "schedule"},
+            "after_s": {"type": "number", "minimum": 0},
+            "do": {"$ref": "#/$defs/sequenceHookDo"}
+          }
+        },
+        {
+          "type": "object", "required": ["at", "level_db", "do"], "additionalProperties": false,
+          "properties": {
+            "at": {"const": "schedule"},
+            "level_db": {"type": "number"},
+            "do": {"$ref": "#/$defs/sequenceHookDo"}
+          }
+        }
+      ]
+    },
+    "sequenceProblem": {
+      "type": "object", "required": ["step", "reason", "message"], "additionalProperties": false,
+      "properties": {
+        "step": {"type": ["integer", "null"], "minimum": 0},
+        "reason": {"enum": ["bad_format", "no_name", "no_steps", "bad_step", "unknown_member",
+                            "unknown_module", "no_setup", "setup_file_unreadable", "bad_hook",
+                            "after_end_of_setup", "no_run_step", "no_confirm_provider",
+                            "unknown_confirmation", "no_instrument_provider", "unknown_instrument",
+                            "bad_condition", "bad_action"]},
+        "message": {"type": "string", "minLength": 1}
+      }
+    },
+    "sequenceStepSummary": {
+      "type": "object", "required": ["index", "step", "summary"], "additionalProperties": false,
+      "properties": {
+        "index": {"type": "integer", "minimum": 0},
+        "step": {"enum": ["person", "run", "confirm", "wait_for", "action"]},
+        "summary": {"type": "string", "minLength": 1}
+      }
+    },
+    "sequenceSource": {
+      "type": "object", "additionalProperties": false,
+      "description": "A sequence: inline (sequence) or its file (path, a *.hfseq.json, relative to the service's data folder), one of them.",
+      "properties": {
+        "sequence": {"$ref": "#/$defs/sequenceFile"},
+        "path": {"type": "string", "minLength": 1}
+      },
+      "oneOf": [{"required": ["sequence"]}, {"required": ["path"]}]
+    },
+    "sequenceLoadParams": {"$ref": "#/$defs/sequenceSource"},
+    "sequenceLoadResult": {
+      "type": "object", "required": ["name", "digest", "valid", "problems", "steps", "voided"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"type": "string", "minLength": 1},
+        "digest": {"type": "string", "minLength": 64, "maxLength": 64},
+        "valid": {"type": "boolean"},
+        "problems": {"type": "array", "items": {"$ref": "#/$defs/sequenceProblem"}},
+        "steps": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/sequenceStepSummary"}},
+        "voided": {"type": "array", "items": {"type": "string", "minLength": 1}}
+      }
+    },
+    "sequenceValidateParams": {
+      "type": "object", "additionalProperties": false,
+      "description": "A sequence to check without loading it (sequence or path), or none: the one loaded.",
+      "properties": {
+        "sequence": {"type": "object"},
+        "path": {"type": "string", "minLength": 1}
+      },
+      "not": {"required": ["sequence", "path"]}
+    },
+    "sequenceValidateResult": {
+      "type": "object", "required": ["valid", "digest", "problems"], "additionalProperties": false,
+      "properties": {
+        "valid": {"type": "boolean"},
+        "digest": {"type": ["string", "null"], "minLength": 64, "maxLength": 64},
+        "problems": {"type": "array", "items": {"$ref": "#/$defs/sequenceProblem"}}
+      }
+    },
+    "sequenceStatus": {
+      "type": "object",
+      "required": ["state", "name", "digest", "step", "steps", "stop_reason", "started_by", "entries", "log"],
+      "additionalProperties": false,
+      "properties": {
+        "state": {"enum": ["none", "loaded", "running", "waiting_for_person", "completed", "stopped"]},
+        "name": {"type": ["string", "null"]},
+        "digest": {"type": ["string", "null"], "minLength": 64, "maxLength": 64},
+        "step": {"type": ["integer", "null"], "minimum": 0},
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["index", "step", "summary", "state", "outcome"],
+            "additionalProperties": false,
+            "properties": {
+              "index": {"type": "integer", "minimum": 0},
+              "step": {"enum": ["person", "run", "confirm", "wait_for", "action"]},
+              "summary": {"type": "string", "minLength": 1},
+              "state": {"enum": ["pending", "running", "done", "failed"]},
+              "outcome": {"type": ["string", "null"]}
+            }
+          }
+        },
+        "stop_reason": {"type": ["string", "null"]},
+        "started_by": {"type": ["string", "null"]},
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["at_unix", "step", "text", "by"], "additionalProperties": false,
+            "properties": {
+              "at_unix": {"type": "number"},
+              "step": {"type": ["integer", "null"], "minimum": 0},
+              "text": {"type": "string", "minLength": 1},
+              "by": {"type": "string", "minLength": 1}
+            }
+          }
+        },
+        "log": {
+          "description": "The series' own log file, its entries written through as they are made (docs/run-folder.md, Sequence logs); null before a series starts.",
+          "type": ["string", "null"]
+        }
       }
     },
     "discoveredChannel": {
@@ -2635,7 +3091,8 @@
         "seq": {"type": "integer", "minimum": 0},
         "at_unix": {"type": "number"},
         "kind": {"enum": ["state", "feasibility", "override", "station", "gate", "level", "alarm",
-                          "overload", "trip", "note", "pulse", "law", "recording", "mark", "record", "seat"]},
+                          "overload", "trip", "note", "pulse", "law", "recording", "mark", "record", "seat",
+                          "agent_note", "sequence"]},
         "text": {"type": "string"}
       }
     },
@@ -12049,7 +12506,7 @@
     "playbackInvalidDetail": {"type": "object", "additionalProperties": false, "properties": {"errors": {"type": "array", "items": {"$ref": "#/$defs/reportItem"}}, "warnings": {"type": "array", "items": {"$ref": "#/$defs/reportItem"}}, "check": {"$ref": "#/$defs/playbackCheck"}}, "required": ["errors", "warnings"]},
     "playbackEmptyParams": {"type": "object", "additionalProperties": false, "properties": {}, "required": []},
     "playbackLogParams": {"type": "object", "additionalProperties": false, "properties": {"since": {"type": "integer", "minimum": 0}}, "required": []},
-    "playbackLogEntry": {"type": "object", "additionalProperties": false, "properties": {"seq": {"type": "integer", "minimum": 0}, "at_unix": {"type": "number"}, "kind": {"enum": ["state", "check", "note", "record", "operator", "overload", "trip", "underrun", "abort", "outcome"]}, "text": {"type": "string"}}, "required": ["seq", "at_unix", "kind", "text"]},
+    "playbackLogEntry": {"type": "object", "additionalProperties": false, "properties": {"seq": {"type": "integer", "minimum": 0}, "at_unix": {"type": "number"}, "kind": {"enum": ["state", "check", "note", "record", "operator", "overload", "trip", "underrun", "abort", "outcome", "agent_note", "sequence"]}, "text": {"type": "string"}}, "required": ["seq", "at_unix", "kind", "text"]},
     "playbackLogResult": {"type": "object", "additionalProperties": false, "properties": {"entries": {"type": "array", "items": {"$ref": "#/$defs/playbackLogEntry"}}, "next": {"type": "integer", "minimum": 0}}, "required": ["entries", "next"]},
     "playbackLogEvent": {"type": "object", "additionalProperties": false, "properties": {"run_id": {"type": "string", "minLength": 1}, "entries": {"type": "array", "items": {"$ref": "#/$defs/playbackLogEntry"}}}, "required": ["run_id", "entries"]},
     "playbackLiveChannel": {"type": "object", "additionalProperties": false, "properties": {"index": {"type": "integer", "minimum": 0}, "role": {"enum": ["input", "drive"]}, "unit": {"type": "string", "minLength": 1}, "values": {"$ref": "#/$defs/arrayRef"}}, "required": ["index", "role", "unit", "values"]},

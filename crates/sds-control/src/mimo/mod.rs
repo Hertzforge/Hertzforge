@@ -162,6 +162,15 @@ impl MimoRun {
         }
     }
 
+    /// A note for the run's log under a kind of its own (`agent_note`,
+    /// `sequence`).
+    pub fn note_as(&self, kind: &'static str, text: &str, data: &Value) {
+        match &self.handle {
+            Some(h) => h.note_as(kind, text, data),
+            None => self.with(|d| d.note_as(kind, text, data)),
+        }
+    }
+
     /// The report object, once the run has finished.
     pub fn report(&self) -> Option<Value> {
         self.with(|d| d.report())

@@ -32,10 +32,15 @@ pub const ORPHAN_BY: &str = "the service (nobody held control)";
 /// (`Service::shutdown`). Its safe stop says so; a safe stop by anyone else is the
 /// orphan clock's.
 pub const SHUTDOWN_BY: &str = "the service (shutting down)";
+/// How a run log names the service when it stops a run because an instrument's
+/// reading crossed a limit (schema/PROTOCOL.md, "Instruments").
+pub const LIMIT_BY: &str = "the service (an instrument limit)";
+/// What began a safe stop sent by [`LIMIT_BY`], for a run's end and its log.
+pub const LIMIT_WORDS: &str = "A station instrument crossed a limit or could not be read";
 /// The senders a run log names that are no client: the service's own stops and a
 /// sender the run was never told of (schema/PROTOCOL.md, "Run Log"). A report counts
 /// none of them as a client's action.
-pub const SERVICE_SENDERS: [&str; 3] = [ORPHAN_BY, SHUTDOWN_BY, UNNAMED_SENDER];
+pub const SERVICE_SENDERS: [&str; 4] = [ORPHAN_BY, SHUTDOWN_BY, UNNAMED_SENDER, LIMIT_BY];
 
 /// Words a client sent with a command (an override's acknowledgement), with how the
 /// run log names the client that sent them ([`Session::client_name`]).

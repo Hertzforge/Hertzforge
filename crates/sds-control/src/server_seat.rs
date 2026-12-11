@@ -333,6 +333,70 @@ impl Service {
             a.saw_run = true;
             a.run_module = method.split('.').next().map(str::to_owned);
         }
+        self.sync_seat_closing(&inner);
+    }
+
+    /// A run scope's "seat returns" note, kept for the record of the run it lasts
+    /// for, so the run folder's own log has it (the record closes on the run's
+    /// thread before the service sees the end). Kept while an agent holds the seat
+    /// for a run scope whose run has been seen; cleared when the hand-off ends any
+    /// other way. Called wherever the seat changes (`session_changed`).
+    pub(super) fn sync_seat_closing(&self, inner: &Inner) {
+        let closing = &self.opts.record.closing;
+        // The run it lasts for: the one seen, or the agent's start under way.
+        let pending = inner.session.approvals.pending.as_ref().map(|p| &p.module);
+        let module = inner
+            .session
+            .agent_seat()
+            .and_then(|a| match a.scope {
+                Scope::Run => match a.saw_run {
+                    true => a.run_module.as_ref(),
+                    false => pending,
+                },
+                // The series' last run: the one in force that ends it, or the start
+                // under way that will.
+                Scope::Series => {
+                    let ap = &inner.session.approvals;
+                    match &ap.in_force {
+                        Some(f) if f.ends_series => Some(&f.module),
+                        _ => ap.pending.as_ref().and_then(|p| {
+                            let d = p.digest.as_deref()?;
+                            ap.ends_series_if_started(&p.module, d).then_some(&p.module)
+                        }),
+                    }
+                }
+                _ => None,
+            })
+            .cloned();
+        match module {
+            Some(module) => self.seat_closing_for(inner, &module),
+            None => closing.clear_standing(SEAT_NOTE),
+        }
+    }
+
+    /// Keep the run scope's closing note for `module`'s run, while an agent holds
+    /// the seat for a run scope: set before an agent's start is carried out, so a
+    /// run that ends at once still has it.
+    pub(super) fn seat_closing_for(&self, inner: &Inner, module: &str) {
+        let Some(a) = inner
+            .session
+            .agent_seat()
+            .filter(|a| matches!(a.scope, Scope::Run | Scope::Series))
+        else {
+            return;
+        };
+        let (text, data) = scope_end_note(a.scope, &agent_name(&a.client), &a.handed_by.name);
+        self.opts.record.closing.set(
+            SEAT_NOTE,
+            Some(crate::record::ClosingNote {
+                owner: SEAT_NOTE,
+                kind: "note",
+                test: record_test(module).to_owned(),
+                text,
+                data,
+                ended: false,
+            }),
+        );
     }
 
     /// Every file or folder an agent's call names, read or written, must resolve
@@ -710,6 +774,13 @@ impl Service {
             a.handed_by.name.clone(),
             a.run_module.clone(),
         );
+        // The run's record may close before this is seen: its note was kept for the
+        // record to close with ([`Service::sync_seat_closing`]), and stays for it.
+        self.sync_seat_closing(inner);
+        self.opts.record.closing.mark_ended(SEAT_NOTE);
+        if let Some(m) = &module {
+            self.sequence_run_ended(m);
+        }
         if !inner
             .session
             .return_seat(&|c| open.contains(&c), Instant::now(), false)
@@ -717,14 +788,8 @@ impl Service {
             return false;
         }
         if let Some(m) = module {
-            note_module(
-                inner,
-                &m,
-                format!(
-                    "the run ended, so {agent}'s run scope ended; the seat returns to {handed_by}"
-                ),
-                json!({"action": "run_scope_ended", "by": agent, "to": handed_by}),
-            );
+            let (text, data) = scope_end_note(Scope::Run, &agent, &handed_by);
+            note_module(inner, &m, text, data);
         }
         self.session_changed(inner);
         true
@@ -733,15 +798,29 @@ impl Service {
     /// On each orphan-clock tick: a run scope ends with its run, and the stop
     /// condition `hold` is met when a run reaches a review hold.
     pub(super) fn seat_tick(&self, inner: &mut Inner, live: bool, open: &HashSet<ConnId>) {
-        let series_ended = self.approvals_tick(inner);
+        let series_ended_module = self.approvals_tick(inner);
+        let series_ended = series_ended_module.is_some();
+        if let Some(m) = &series_ended_module {
+            self.sequence_run_ended(m);
+        }
         let Some(a) = inner.session.agent_seat() else {
             return;
         };
         if a.scope == Scope::Series && series_ended {
+            let (agent, handed_by) = (agent_name(&a.client), a.handed_by.name.clone());
+            let module = series_ended_module.clone();
+            // The last run's record may close before this is seen: its note was kept
+            // for the record to close with, and stays for it.
+            self.sync_seat_closing(inner);
+            self.opts.record.closing.mark_ended(SEAT_NOTE);
             if inner
                 .session
                 .return_seat(&|c| open.contains(&c), Instant::now(), live)
             {
+                if let Some(m) = module {
+                    let (text, data) = scope_end_note(Scope::Series, &agent, &handed_by);
+                    note_module(inner, &m, text, data);
+                }
                 self.session_changed(inner);
             }
             return;
@@ -752,6 +831,7 @@ impl Service {
                 a.saw_run = true;
                 a.run_module = running.map(str::to_owned);
             }
+            self.sync_seat_closing(inner);
         }
         if self.end_run_scope(inner, live, open) {
             return;
@@ -762,6 +842,36 @@ impl Service {
         if a.stop_on.hold && a.suspended.is_none() && at_review(inner) {
             self.suspend(inner, StopOn::HOLD, json!({}));
         }
+    }
+}
+
+/// The owner of the seat's closing note ([`crate::record::ClosingNotes`]).
+const SEAT_NOTE: &str = "seat";
+
+/// The run log's words and data when a run scope ends with its run, or a series
+/// scope with its series' last run.
+fn scope_end_note(scope: Scope, agent: &str, handed_by: &str) -> (String, Value) {
+    match scope {
+        Scope::Series => (
+            format!(
+                "the series' last run ended, so {agent}'s series scope ended; the seat \
+                 returns to {handed_by}"
+            ),
+            json!({"action": "series_scope_ended", "by": agent, "to": handed_by}),
+        ),
+        _ => (
+            format!("the run ended, so {agent}'s run scope ended; the seat returns to {handed_by}"),
+            json!({"action": "run_scope_ended", "by": agent, "to": handed_by}),
+        ),
+    }
+}
+
+/// The run folder's `test` for a module's run (`run.json`): the module's name, but
+/// `classical_shock` for `shock`.
+pub(super) fn record_test(module: &str) -> &str {
+    match module {
+        "shock" => "classical_shock",
+        m => m,
     }
 }
 
@@ -784,21 +894,66 @@ fn at_review(inner: &Inner) -> bool {
 /// Write a note to the log of every live run that keeps one through its shared
 /// log (MIMO Random's log is the controller's own and takes no note).
 pub(super) fn note_live(inner: &Inner, text: String, data: Value) {
-    note_runs(inner, &text, &data, &|_, live| live);
+    note_runs(inner, "note", &text, &data, &mut |_, live| live);
 }
 
 /// Write a note to module `module`'s run log, live or just ended (an ended run's
 /// log keeps it in the service; its record may have closed).
-fn note_module(inner: &Inner, module: &str, text: String, data: Value) {
-    note_runs(inner, &text, &data, &|m, _| m == module);
+pub(super) fn note_module(inner: &Inner, module: &str, text: String, data: Value) {
+    note_runs(inner, "note", &text, &data, &mut |m, _| m == module);
 }
 
-fn note_runs(inner: &Inner, text: &str, data: &Value, which: &dyn Fn(&str, bool) -> bool) {
+/// Write an agent's note (kind `agent_note`) to the log of every live run, or of
+/// `module`'s run when it is live: the modules written to.
+pub(super) fn agent_note_live(
+    inner: &Inner,
+    module: Option<&str>,
+    allowed: &dyn Fn(&str) -> bool,
+    text: &str,
+    data: &Value,
+) -> Vec<&'static str> {
+    let mut wrote = Vec::new();
+    note_runs(
+        inner,
+        AGENT_NOTE,
+        text,
+        data,
+        &mut |m: &'static str, live| {
+            let yes = live && module.is_none_or(|x| x == m) && allowed(m);
+            if yes {
+                wrote.push(m);
+            }
+            yes
+        },
+    );
+    wrote
+}
+
+/// The run log's kind of an agent client's note: never written by the controller,
+/// never counted as an operator's or the controller's event.
+pub const AGENT_NOTE: &str = "agent_note";
+
+/// The run log's kind of a sequence's entry (a step, an outcome, a hook): the
+/// series' record, never counted as an operator's action.
+pub const SEQUENCE_KIND: &str = "sequence";
+
+/// Write a sequence's entry (kind `sequence`) to module `module`'s run log.
+pub(super) fn sequence_note_module(inner: &Inner, module: &str, text: String, data: Value) {
+    note_runs(inner, SEQUENCE_KIND, &text, &data, &mut |m, _| m == module);
+}
+
+fn note_runs(
+    inner: &Inner,
+    kind: &'static str,
+    text: &str,
+    data: &Value,
+    which: &mut dyn FnMut(&'static str, bool) -> bool,
+) {
     macro_rules! note {
         ($($run:ident),*) => {$(
             if let Some(s) = &inner.$run {
                 if which(stringify!($run), s.view().state.is_live()) {
-                    s.shared.add_log_data("note", text.to_owned(), Some(data.clone()));
+                    s.shared.add_log_data(kind, text.to_owned(), Some(data.clone()));
                 }
             }
         )*};
@@ -810,15 +965,45 @@ fn note_runs(inner: &Inner, text: &str, data: &Value, which: &dyn Fn(&str, bool)
     // MIMO Random's log is the controller's own; the note goes in through its run.
     if let Some(m) = &inner.mimo {
         if which("mimo_random", m.is_live()) {
-            m.note(text, data);
+            match kind {
+                "note" => m.note(text, data),
+                k => m.note_as(k, text, data),
+            }
         }
     }
     if let Some(s) = &inner.modal_test {
         if which("modal_test", s.view().is_live()) {
             s.shared
-                .add_log_data("note", text.to_owned(), Some(data.clone()));
+                .add_log_data(kind, text.to_owned(), Some(data.clone()));
         }
     }
+}
+
+/// Every module whose run is live now.
+pub(super) fn live_modules(inner: &Inner) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    macro_rules! live {
+        ($($run:ident),*) => {$(
+            if inner.$run.as_ref().is_some_and(|s| s.view().state.is_live()) {
+                out.push(stringify!($run));
+            }
+        )*};
+    }
+    live!(
+        random, shock, srs, mimo_shock, mimo_sine, mimo_twr, sine, mixed, mimo_mixed, twr,
+        explorer, recorder, playback
+    );
+    if inner
+        .modal_test
+        .as_ref()
+        .is_some_and(|s| s.view().is_live())
+    {
+        out.push("modal_test");
+    }
+    if inner.mimo_live() {
+        out.push("mimo_random");
+    }
+    out
 }
 
 /// The module whose run is live, if one is.

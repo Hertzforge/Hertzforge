@@ -144,7 +144,9 @@ interface version, and for the control service every method it serves, each with
   it stood when the description was introduced, and a test fails when a method is added without its
   definitions or when a defined entry is left in the list.
 - `agent_refusals`: the reasons the seat refuses it to an agent client at some level or
-  standing.
+  standing, with the method's own refusals of an agent's call (`run.note`'s and the
+  `sequence.*` methods', each as its section names them), and on every drive verb the
+  approval's refusals, `not_approved` and `sequence_bound`.
 
 Every control method's params and result have a definition; the `no_definition` list is
 empty. A method that reads no params names `ignoredParams`: send `{}`, and the service ignores
@@ -2085,13 +2087,224 @@ an approval and not yet ended).
 - `seat.approved`: `{"id","by","request"}`; `seat.declined`: `{"id","by","reason"}`.
 - `seat.why`: `{"id","by","question"}`; `seat.answer`: `{"id","by","text"}`.
 - `seat.setup_ready`: `{"ready","by","reason"}`; `reason` is null when a person set or cleared it,
-  else what cleared it (`the channel table changed`, `the station changed`).
+  else what cleared it (`the channel table changed`, `the station changed`, or a sequence's person
+  step, `the sequence asks a person: <what to do>`).
 - `seat.approval_used`: `{"id","run","left","module","digest","method","by"}`; `run` is the index
   of the run used, `left` how many runs of the request are left.
 - `seat.approval_void`: `{"ids","reason","by"}`, what voided them and who made the change:
   `the setup changed (<method>)`, `the channel table changed`, `the station changed`,
   `the run's inputs changed (<method>)`, `the agent's hand-off ended`, `the seat was handed off
-  again`.
+  again`, `the sequence changed (sequence.load)`.
+
+When a run-scope hand-off ends with its run, its note that the seat returns is written into that
+run's own folder as well as the live log: it is the folder log's last entry before `end.json`, even
+when the record closes before the service sees the run end.
+
+### Sequences
+
+A sequence file (`*.hfseq.json`, `schema/sequence.schema.json`, the definition `sequenceFile`) is
+the steps of a series on one setup, the unit a series approval covers:
+
+```
+{"format":"hertzforge-sequence/1","name":"two lengths","note":"...",
+ "hooks":[{"at":"series_start","do":{"instrument":"chamber","command":"open"}}],
+ "steps":[{"step":"person","say":"Check the fixture bolts"},
+          {"step":"run","module":"random","setup":{...},
+           "hooks":[{"at":"schedule","after_s":30,"do":{"note":"half a minute in"}}]},
+          {"step":"run","module":"random","setup_file":"setups/long.json"},
+          {"step":"confirm","name":"sweep check","criteria":{...}},
+          {"step":"wait_for","instrument":"chamber","condition":{...},"timeout_s":600},
+          {"step":"action","instrument":"chamber","command":"set","args":{...}}]}
+```
+
+- `person`: the series clears Gate 2 (`seat.setup_ready` false, its reason the step's `say`) and
+  waits for a person's `seat.setup_ready`. Nothing else ends the wait.
+- `run`: the module's setup, inline (`setup`) or a setup file (`setup_file`, relative to the
+  service's data folder; an agent's must be inside the data or records folder). The series
+  configures it, starts it, proceeds from its review hold, and waits for its end.
+- `confirm`: a confirmation run by `name`, against `criteria`, judged by the station's
+  confirmation provider.
+- `wait_for`: until an instrument's `condition` holds, polled every `poll_s` (0.5 s), at most
+  `timeout_s`.
+- `action`: a command to an instrument.
+
+Hooks are a note or an instrument command at a point: `series_start` and `abort` in the
+sequence's `hooks`; `test_start`, `schedule` (at `after_s` seconds from the start, or once the
+level reaches `level_db`), `run_end` and `abort` in a run step's. The sequence ends at the end of
+its setup: after a person step that follows a run, only person steps may come (another setup is
+another sequence).
+
+`confirm`, `wait_for`, `action` and instrument hooks need a provider the station has; with none
+the sequence is refused at validation, by name: `no_confirm_provider`, `unknown_confirmation`,
+`no_instrument_provider`, `unknown_instrument`, and a `wait_for` condition the instrument cannot
+judge `bad_condition` (its form, or a reading the instrument does not give), an `action` step
+or hook the instrument would refuse `bad_action` (a command it does not have, arguments of the
+wrong kind or outside the station's bounds). The other reasons a sequence is refused are
+`bad_format`, `no_name`, `no_steps`, `bad_step`, `unknown_member`, `unknown_module`, `no_setup`,
+`setup_file_unreadable`, `bad_hook`, `after_end_of_setup` and `no_run_step`; each problem is
+`{"step","reason","message"}`, `step` null for the file as a whole.
+
+**Methods.**
+
+- `sequence.load` (prepare) `{"sequence"}` or `{"path"}` loads it: `{"name","digest","valid",
+  "problems","steps","voided"}`. A sequence that cannot be read at all is refused `bad_sequence`
+  with its `problems`; one that can but cannot run here loads with `valid` false. While a series
+  is under way it is refused `sequence_running`.
+- `sequence.validate` (plan) `{"sequence"}`, `{"path"}` or `{}` (the loaded one) checks it and
+  loads nothing: `{"valid","digest","problems"}`.
+- `sequence.start` (run) starts the loaded sequence's series. An agent needs an approved series
+  bound to the loaded sequence (`not_approved`); a person must hold the seat. Refused
+  `no_sequence`, `sequence_invalid` or `sequence_running`.
+- `sequence.status` (read) and `sequence.stop` (stop; `not_running` when none is under way).
+  `sequence.start`, `sequence.status` and `sequence.stop` answer the status, `{"state","name",
+  "digest","step","steps","stop_reason","started_by","entries","log"}`: `state` one of `none`,
+  `loaded`, `running`, `waiting_for_person`, `completed`, `stopped`; each step's `state`
+  `pending`, `running`, `done` or `failed` with its `outcome`; `log` the series' own log file
+  (below), null before a series starts.
+- The event `sequence.changed` carries the status at each change.
+
+**Approval.** `seat.request` with `{"kind":"series","sequence":true}` (and no `runs`) asks for the
+loaded sequence's run steps as one series, bound to its digest (`sequence` `{"name","digest"}` in
+the request). The digest is over the sequence with its setup files read in, so any edit, of the
+file or a setup it names, gives another digest; loading any other sequence voids every request and
+approval bound to one (`seat.approval_void`, `the sequence changed (sequence.load)`), and loading
+the approved one back does not bring its approval back. The series' runs then use the approval as
+any series does, through the series alone: an agent's own drive verb under it (a `*.start`, or
+any drive verb while its run is in force) is refused `sequence_bound`, and the approval is left
+for the series.
+
+**The seat.** The series is its starter's: an agent's runs under the hand-off it held at
+`sequence.start` (the same hand-off, at the run level, not suspended), a person's while they hold
+the seat. A take-back, a return of the seat, the end of the hand-off's scope, the agent's
+connection closing, or a stop condition that suspends it, stops the series at once: a pending
+`wait_for` or provider call is cancelled, no further step, action or hook is carried out, and the
+reason (`the seat was lost: ...`) is the stop reason and the log's. A run the series was making is
+left as it is, to the seat's holder. Every confirm, wait_for, action and instrument hook checks
+the seat again just before it acts. Person steps need no seat: a series whose steps left are all
+person steps goes on, and the end of a scope with the series' last run is no loss. A stopped
+series frees `sequence.load`.
+
+**Stopping.** The series stops, and leaves the station as it is, when: a run's pre-run checks warn
+when it is configured (it is not started); at a review hold the checks warn or the hand-off's stop
+conditions refuse the proceed (the run is left at its hold for a person); a run ends other than
+`completed`; a step fails; the seat is lost (above); or `sequence.stop`. Its `abort` hooks are
+carried out, each only while the series' starter still holds the seat. At a review hold each
+module's hold is read in its own shape, and anything that cannot be read counts as a warning: the
+feasibility verdict and pre-run checks of Random, Sine, Shock, SRS, Mixed and TWR (and an
+identification that did not pass); MIMO Random's prediction (`drives_pass`, each
+`feasibility` verdict); MIMO Shock's review (each control's `reachable_ok`, its `hold`); MIMO
+Sine's flagged resonances and feasibility; MIMO TWR's prediction (`held`, each control's
+`held`) and `unseen_hold`; MIMO Mixed's prediction (`within`, each drive's, the forecast's
+`cannot_fit` and `refused`). A setup's `drive_channel_present` (a table row is a drive output) is
+no pre-run check.
+
+**Logging.** Every step and outcome is an entry of kind `sequence` in the current run's log,
+`data` `{"action":"sequence","sequence","step","by"}`, `by` the client that started the series
+(or the person who said the setup is ready); entries before a run's start go into that run's log
+once it is configured. Each run step's end is the folder log's last entry before `end.json`
+(`data.action` `sequence_step_end`), and the step's end entry names the run's `folder`. A report
+never counts a `sequence` entry as an operator's action. Every entry is also appended, as it is
+made and written through, to the series' own log in the data folder,
+`sequences/<UTC start>_<name>.jsonl` (docs/run-folder.md, "Sequence logs"), so entries after the
+last run, or of a series stopped before any run, are kept.
+
+### Instruments
+
+The station's external instruments (a climatic chamber, a supply, anything spoken to in SCPI) are
+listed in `instruments.json` in the service's data folder (`schema/instruments.schema.json`, the
+definition `instrumentList`), read once when the service starts and never set through the
+protocol:
+
+```
+{"format":"hertzforge-instruments/1",
+ "instruments":[
+  {"name":"chamber","driver":"simulated_chamber","title":"Chamber (simulated)","period_s":1,
+   "start_c":20,"tau_s":60,"limits":[{"reading":"temperature_c","above":85}],
+   "bounds":{"set_temperature":{"c":{"min":-40,"max":70}}}},
+  {"name":"supply","driver":"scpi","timeout_s":2,
+   "transport":{"tcp":"192.168.1.20:5025"},"terminator":"\n","check_errors":true,
+   "readings":[{"name":"volts","unit":"V","query":"MEAS:VOLT?"}],
+   "commands":[{"name":"set_volts","send":"VOLT {v}","args":{"v":"number"}}]}]}
+```
+
+- `driver` is `simulated_chamber` (settles toward its setpoint; commands `set_temperature {c}`,
+  `fail`, `stall`, `recover`), `scpi` (raw TCP `{"tcp":"host:port"}` or serial
+  `{"serial":"/dev/...","baud"}`) or `visa` (not available in this build; listed as a problem).
+- Each instrument runs on a thread of its own, sampling its readings every `period_s` (1 s); every
+  exchange is bounded by its `timeout_s` (2 s), a TCP connection's host name lookup and connect
+  together included. A list with a structural error is not used at all;
+  an instrument that cannot be built is left out and named in `problems`.
+- Names are letters, digits, `_` and `-`, at most 64; no two may differ only by case, and none
+  may be a name Windows reserves (`CON`, `PRN`, `AUX`, `NUL`, `COM0`-`COM9`, `LPT0`-`LPT9`, in
+  any case), since each names a file.
+- `bounds` `{command: {arg: {"min","max"}}}` (either one or both) bound a command's `number` or
+  `integer` argument: a value outside is refused `bad_command`, from `instrument.action` and
+  from a sequence (checked when it is validated, and again when sent). A bound on a command or
+  argument the instrument does not have, or a min above its max, is a structural error.
+- `limits` are `{"reading","above"}` or `{"reading","below"}`. A sample beyond one asks for the
+  controlled stop of every live run (outcome `safe_stop`, `by` "the service (an instrument
+  limit)", in every phase of the run), notes it in each live run's log (`data.action`
+  `instrument_limit`, with `stopping`), and emits `instrument.limit`
+  `{"instrument","reading","value","side","bound","at_unix","unreadable","stopping"}` once per
+  crossing; the reading must come back inside before it fires again.
+- A limit nobody can read is not a limit. When an instrument with limits fails to give a value
+  for one of them in 3 of its last 5 samples (a fault, or a sample without it; not only in a
+  row), or gives no sample at all for 3 periods plus twice its timeout (a driver stuck), the
+  same happens with `value` null and `unreadable` saying why, once, until its last 5 samples
+  all give every limited reading. The entry's
+  `on_fault` is `stop` (the default) or `warn`: a warning is the event and the log entry with
+  `stopping` false, and the run goes on.
+- Every method that arms or starts a run (each `*.arm`, `*.start` and `*.drive_start`, and so a
+  sequence's run steps) is refused, fail closed, while a limit stands: `instrument_limit`
+  (a reading still beyond its limit, or a limit unreadable with `on_fault` `stop`;
+  `detail.limits` the `instrument.limit` events that stand) or `instrument_limits_not_live`
+  (`detail.problems` `[{"instrument","message"}]`, `instrument` null for the list as a whole):
+  the list cannot be used, an instrument with limits could not start (a `visa` one, a bad
+  entry), or one has not been read yet since the service started. An instrument without
+  limits that cannot start is only a problem. A run that is live while a limit stands (one
+  armed before the list was read) is stopped the same way, checked every 0.2 s.
+
+| Method | Level | Params | Result |
+|---|---|---|---|
+| `instrument.list` | read | `{}` | `{"file","instruments","problems"}`: each instrument's `name`, `driver`, `title`, `period_s`, `timeout_s`, `commands`, `readings`, `limits`, `on_fault` and `latest` sample |
+| `instrument.read` | read | `{"instrument"}` | `{"instrument","at_unix","age_s","readings","fault"}`, the latest sample (never a new read) |
+| `instrument.action` | run | `{"instrument","command","args"}` | `{"instrument","command","answer","at_unix","by"}` |
+
+`instrument.action` outside a sequence needs, for an agent, the seat at Run level (the gate's
+`not_controller`, `level_too_low`); a person must hold the seat (`not_controller`). Refused
+`unknown_instrument`, `bad_command` (a command it does not have, or arguments of the wrong kind)
+or `instrument_failed` (`detail.why` one of `timeout`, `malformed_reply`, `io`, `failed`,
+`not_available`, `busy`). Each action is a note in every live run's log, `data`
+`{"action":"instrument_action","instrument","command","args","answer","by"}`.
+
+A sequence's `wait_for` and `action` steps and its instrument hooks are carried out by the same
+instruments, each after the series' seat re-check ("Sequences"); a `wait_for` condition is checked
+whole when the sequence is validated (`bad_condition`), and an `action` step or hook's command
+and arguments as the instrument checks them, bounds included (`bad_action`). A `wait_for` condition is `{"reading","target","band","hold_s"}` or
+`{"reading","min","max","hold_s"}`: it holds once every sample of the last `hold_s` seconds (0
+by default) is inside, the latest no older than three sampling periods (at least `timeout_s`
+plus one); a reading not yet fresh is "not yet", and a failed instrument fails the step.
+
+Every sample goes into each open run record's folder, `instruments/<name>.jsonl`, on the station's
+clock (docs/run-folder.md).
+
+### Agent Notes
+
+`run.note` (note, an agent client's at any level, with or without the seat now) `{"action",
+"text","fields","module"}` writes an entry of kind `agent_note`: the agent's own record of what it
+saw or decided, of a run it took part in: one during which it held the seat at some time (a run
+under its hand-off is one). The service keeps which agents took part in each module's live run
+and last ended run, in memory; a run before the service started takes no agent's note. Only `action` is required; the service adds `time` (the station's clock, Unix seconds) and
+`actor` (the agent as the session names it), and keeps `fields` beside them in the entry's `data`.
+It goes to every live run's log, or the live run of `module`; with no live run, to `module`'s last
+closed run folder, appended to its `log.jsonl` with the next `seq` (read from the log's end).
+Refused `agent_only` (a person), `no_live_run`, `no_run_folder`, `record_open` (the folder's
+record has not ended), `not_participant` (the agent took no part in the run, or the folder is not
+of the run it took part in), `note_too_large` (the note's data over 8192 bytes) or `note_limit`
+(a run takes at most 200 notes, live and in its folder together). Answer:
+`{"kind":"agent_note","at_unix","action","actor","to","modules","folder","seq"}`, `to` `live` or
+`folder`. The controller never writes an `agent_note`, and a report never counts one as an
+operator's action or the controller's event.
 
 ### Stations
 
@@ -2645,7 +2858,7 @@ could not write (a stream stopped, a file not written). A problem never stops th
 | `completed` | The schedule finished |
 | `operator_stop` | `random.stop` |
 | `operator_abort` | `random.abort` |
-| `safe_stop` | The service stopped the run with the controlled stop: nobody held control for `timeout_s` (see Controller and Observers), or the service was shut down (see Shutting Down); `message` says which |
+| `safe_stop` | The service stopped the run with the controlled stop: nobody held control for `timeout_s` (see Controller and Observers), the service was shut down (see Shutting Down), or a station instrument crossed a limit (see Instruments); `message` says which |
 | `aborted` | A protection abort tripped; `trip` says which |
 | `held` | The coherence gate held: the band coherence stayed below `coherence_floor`, so the run never drove at test level |
 | `sysid_level_unreachable` | System identification could not bring the control response to `pretest.level_db` within its drive ceiling, or the response did not settle on it; the run never drove at test level |
@@ -2817,11 +3030,12 @@ and is the run's level history and alarm record. `shock.log` and its event take 
 An entry a command made names its sender in `data.by`: a client as the session names it (its
 name and its role, "Bench agent (controller)"), or the service itself, in one of three fixed
 names that are no client's: "the service (nobody held control)" (the safe stop when nobody held
-control), "the service (shutting down)" (the stop at shutdown) and "a sender the run was not told
-of" (a stop whose sender was lost; the log never guesses one). `by` null is no sender (an end
+control), "the service (shutting down)" (the stop at shutdown), "the service (an instrument
+limit)" (the safe stop when a station instrument's reading crossed a limit, "Instruments") and "a
+sender the run was not told of" (a stop whose sender was lost; the log never guesses one). `by` null is no sender (an end
 the schedule or a protection brought), and "schedule" a level the schedule set; every module's
 log names its senders the same way. A report counts as an operator's action only an entry a
-client sent.
+client sent, and never an `agent_note` (an agent client's own note, "Agent Notes").
 
 ### Pre-Run Checks
 
@@ -4211,7 +4425,7 @@ figures).
 | `completed` | Full level passed its pulses |
 | `operator_stop` | `mimo_shock.stop` |
 | `operator_abort` | `mimo_shock.abort` |
-| `safe_stop` | The controlled stop: nobody held control (`reason` `orphan`), the service shut down (`shutdown`), a control over its level-scaled line with scaled aborts on (`control_abort_scaled`), the divergence watch (`divergence`), a predicted response over a scaled line before a fire (`predicted_abort`), or the pulse cap (`max_pulses`) |
+| `safe_stop` | The controlled stop: nobody held control (`reason` `orphan`), the service shut down (`shutdown`), a station instrument's limit (`instrument_limit`), a control over its level-scaled line with scaled aborts on (`control_abort_scaled`), the divergence watch (`divergence`), a predicted response over a scaled line before a fire (`predicted_abort`), or the pulse cap (`max_pulses`) |
 | `aborted` | A protection tripped on what was driven or measured: `drive_abort`, `control_abort_absolute` (a control over its full-level line), `limit_abort`, `kinematics` |
 | `not_converged` | `max_pulses_per_level` pulses at one level without a joint pass (`not_converged`) |
 | `held` | Identification held the run before any pulse: `low_coherence` or `reference_out_of_band` |

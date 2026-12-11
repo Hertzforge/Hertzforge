@@ -395,6 +395,54 @@ def test_the_services_own_stops_are_not_operator_actions(projects):
         'stop began: a stop command from Bench agent (controller)']
 
 
+def test_an_agent_note_is_no_operator_or_controller_event(projects):
+    # an agent client's own note names its sender as a level change does, but it
+    # is the agent's record of its reasoning: kept, listed apart, never an action
+    entries = [
+        ('agent_note', 'Bench agent: the third resonance moved; holding at -6 dB',
+         {'time': '2026-12-09T10:00:00Z', 'action': 'observe', 'actor': 'Bench agent',
+          'by': 'Bench agent (controller)', 'text': 'the third resonance moved'}),
+        ('level', 'level -3.0 dB, from Bench agent (controller)',
+         {'level_db': -3.0, 'by': 'Bench agent (controller)'}),
+    ]
+
+    def change(record):
+        for kind, text, data in entries:
+            record.log.append({'seq': record.log[-1]['seq'] + 1,
+                               'at_unix': record.log[-1]['at_unix'] + 1, 'frame': None,
+                               'kind': kind, 'text': text, 'data': data})
+    changed = rr.facts(_changed(projects['random'], change)['Run Record'])
+    added = {text for _kind, text, _data in entries}
+    assert [e.text for e in changed.operator_actions if e.text in added] == [
+        'level -3.0 dB, from Bench agent (controller)']
+    listed = (*changed.holds, *changed.resumes, *changed.trips, *changed.alarms,
+              *changed.overloads)
+    assert not [e for e in listed if e.kind == 'agent_note']
+    assert [e.data['action'] for e in changed.agent_notes] == ['observe']
+
+
+def test_a_sequence_entry_is_no_operator_action(projects):
+    # the sequence runner's entries name the series' starter as their sender, but
+    # they are the series' record: never counted as an operator's action
+    entries = [
+        ('sequence', 'step 1 of 2: run random',
+         {'action': 'sequence', 'sequence': 'two lengths', 'step': 0,
+          'by': 'Bench agent (agent)'}),
+        ('level', 'level -3.0 dB, from Operator',
+         {'level_db': -3.0, 'by': 'Operator'}),
+    ]
+
+    def change(record):
+        for kind, text, data in entries:
+            record.log.append({'seq': record.log[-1]['seq'] + 1,
+                               'at_unix': record.log[-1]['at_unix'] + 1, 'frame': None,
+                               'kind': kind, 'text': text, 'data': data})
+    changed = rr.facts(_changed(projects['random'], change)['Run Record'])
+    added = {text for _kind, text, _data in entries}
+    assert [e.text for e in changed.operator_actions if e.text in added] == [
+        'level -3.0 dB, from Operator']
+
+
 def test_the_service_senders_are_the_services_own():
     # the report's list is the one the service names in its run logs
     with open(os.path.join(ROOT, 'crates', 'sds-control', 'src', 'session.rs'),

@@ -73,6 +73,13 @@ pub const NAMED: &[(&str, &str, &[&str])] = &[
     ("seat.decline", "result", &["seatDeclined"]),
     ("seat.why", "result", &["seatWhy"]),
     ("seat.answer", "result", &["seatAnswer"]),
+    ("sequence.start", "params", &["ignoredParams"]),
+    ("sequence.start", "result", &["sequenceStatus"]),
+    ("sequence.status", "params", &["ignoredParams"]),
+    ("sequence.status", "result", &["sequenceStatus"]),
+    ("sequence.stop", "params", &["ignoredParams"]),
+    ("sequence.stop", "result", &["sequenceStatus"]),
+    ("instrument.list", "params", &["ignoredParams"]),
     (
         "seat.setup_ready",
         "result",
@@ -649,6 +656,8 @@ pub const EVENT_TOPICS: &[(&str, &[&str])] = &[
     ("seat.request", &["seatRequestEvent"]),
     ("seat.approved", &["seatApproved"]),
     ("seat.declined", &["seatDeclined"]),
+    ("sequence.changed", &["sequenceStatus"]),
+    ("instrument.limit", &["instrumentLimitEvent"]),
     ("seat.why", &["seatWhy"]),
     ("seat.answer", &["seatAnswer"]),
     ("seat.setup_ready", &["seatSetupReady"]),
@@ -809,12 +818,49 @@ fn mutates(entry: &Method) -> bool {
     !matches!(entry.class, Class::Read | Class::Plan) || WRITES_FILES.contains(&entry.name)
 }
 
+/// The refusals a method gives an agent client of its own, past the seat's: each
+/// method's own reasons, as its code names them.
+pub const OWN_REFUSALS: &[(&str, &[&str])] = &[
+    (
+        "run.note",
+        &[
+            "no_live_run",
+            "no_run_folder",
+            "record_open",
+            "note_too_large",
+            "note_limit",
+            "not_participant",
+        ],
+    ),
+    (
+        "sequence.load",
+        &["sequence_running", "bad_sequence", "sequence_unreadable"],
+    ),
+    ("sequence.validate", &["no_sequence", "sequence_unreadable"]),
+    (
+        "sequence.start",
+        &[
+            "sequence_running",
+            "no_sequence",
+            "sequence_invalid",
+            "not_approved",
+            "not_controller",
+        ],
+    ),
+    ("sequence.stop", &["not_running"]),
+];
+
 /// The reasons the seat refuses `entry` to an agent client, found by asking
 /// [`seat::decide`] at every standing (no seat, each level, a stop condition met,
-/// Gate 2 cleared or not, an approval in force or not)
-/// with the params that change its class or the test at a hold.
+/// Gate 2 cleared or not, an approval in force or not) with the params that change
+/// its class or the test at a hold; with the method's own ([`OWN_REFUSALS`]), and
+/// on each drive verb the approval's (`not_approved`, and `sequence_bound`: an
+/// approval bound to a sequence is its runner's alone).
 pub fn agent_refusals(entry: &Method) -> Vec<&'static str> {
     let mut found = BTreeSet::new();
+    for (_, reasons) in OWN_REFUSALS.iter().filter(|(m, _)| *m == entry.name) {
+        found.extend(reasons.iter().copied());
+    }
     if entry.person_only {
         found.insert("person_only");
     }
@@ -849,6 +895,10 @@ pub fn agent_refusals(entry: &Method) -> Vec<&'static str> {
                 }
             }
         }
+    }
+    if crate::server::DRIVE_METHODS.contains(&entry.name) {
+        found.insert("not_approved");
+        found.insert("sequence_bound");
     }
     found.into_iter().collect()
 }
@@ -949,6 +999,26 @@ pub fn text(file: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each of a method's own refusals is named in its code, and a sequence-bound
+    /// approval's refusal is listed where an approval is needed.
+    #[test]
+    fn own_refusals_are_the_codes() {
+        let notes = include_str!("server_notes.rs");
+        let seq = include_str!("server_sequence.rs");
+        for (method, reasons) in OWN_REFUSALS {
+            assert!(seat::classify(method).is_some(), "{method}");
+            let code = if *method == "run.note" { notes } else { seq };
+            for r in *reasons {
+                assert!(code.contains(&format!("\"{r}\"")), "{method}: {r}");
+            }
+            let listed = agent_refusals(seat::classify(method).unwrap());
+            assert!(reasons.iter().all(|r| listed.contains(r)), "{method}");
+        }
+        let start = agent_refusals(seat::classify("random.start").unwrap());
+        assert!(start.contains(&"sequence_bound"), "{start:?}");
+        assert!(include_str!("server_approvals.rs").contains("\"sequence_bound\""));
+    }
 
     #[test]
     fn definition_names_follow_the_schema() {
@@ -1270,7 +1340,13 @@ mod tests {
         );
         assert_eq!(
             refusals("random.start"),
-            vec!["level_too_low", "not_controller", "stop_condition"]
+            vec![
+                "level_too_low",
+                "not_approved",
+                "not_controller",
+                "sequence_bound",
+                "stop_condition"
+            ]
         );
         assert!(refusals("mimo_random.iterate_prediction").contains(&"hold_change"));
         assert_eq!(refusals("laws.import"), vec!["person_only"]);

@@ -987,6 +987,11 @@ impl MimoRunHandle for Handle {
         self.shared
             .log_line_data("note", text.to_owned(), Some(data.clone()));
     }
+
+    fn note_as(&self, kind: &'static str, text: &str, data: &Value) {
+        self.shared
+            .log_line_data(kind, text.to_owned(), Some(data.clone()));
+    }
 }
 
 /// Wait up to `wait` for the run thread's answer to the start. When it does not
@@ -1346,6 +1351,10 @@ impl MimoRunDriver for ServiceDriver {
 
     fn note(&mut self, text: &str, data: &Value) {
         self.handle.note(text, data);
+    }
+
+    fn note_as(&mut self, kind: &'static str, text: &str, data: &Value) {
+        self.handle.note_as(kind, text, data);
     }
 
     fn load_identification(
@@ -3352,6 +3361,10 @@ impl Actor {
 fn request_words(r: &EndRequest) -> String {
     match r.outcome {
         "operator_abort" => format!("Aborted by {}.", r.by),
+        "safe_stop" if r.by == crate::session::LIMIT_BY => format!(
+            "{}, so the service stopped the run.",
+            crate::session::LIMIT_WORDS
+        ),
         "safe_stop" => {
             "Nobody held control for the timeout, so the service stopped the run.".to_owned()
         }

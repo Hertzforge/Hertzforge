@@ -911,6 +911,10 @@ impl Actor {
             "safe_stop" if by == SHUTDOWN_BY => {
                 "The service was shut down; the run took its controlled stop.".to_owned()
             }
+            "safe_stop" if by == crate::session::LIMIT_BY => format!(
+                "{}; the run took its controlled stop.",
+                crate::session::LIMIT_WORDS
+            ),
             "safe_stop" => format!(
                 "Nobody held control for {} s; the run took its controlled stop.",
                 num(self.plan.timeout_s.round())

@@ -239,6 +239,12 @@ async fn main() {
     };
     options.record.seat = Some(seat.clone());
     let service = server::Service::with_options(options);
+    // The station's instruments, from the list in its data folder (none without one).
+    match service.start_instruments() {
+        Ok(0) => {}
+        Ok(n) => say(&format!("sds-control: {n} instrument(s) started")),
+        Err(e) => say(&format!("sds-control: instruments: {e}")),
+    }
     let _seat_watch =
         agent_seat::spawn(SeatPaths::system(), seat, service.clone(), agent_seat::POLL);
     // The service goes on serving through the shutdown below, so every screen sees

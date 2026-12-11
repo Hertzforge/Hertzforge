@@ -41,7 +41,7 @@ use serde_json::{json, Map, Value};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -79,6 +79,152 @@ pub struct RecordOptions {
     /// ([`RecordOptions::seat_entry`]). `None` (the default, and every test that
     /// sets none): the service watches no setting and the log does not name one.
     pub seat: Option<crate::seat_setting::SeatLive>,
+    /// The entries the service asks a run's log to close with
+    /// ([`ClosingNotes`]): shared by every record made with these options.
+    pub closing: ClosingNotes,
+    /// Where the station's instruments hand their samples to every open record
+    /// ([`InstrumentStreams`]): shared by every record made with these options.
+    pub instruments: InstrumentStreams,
+}
+
+type OpenRecord = (u64, Sender<Msg>);
+
+/// The station's instrument streams (`sds-instruments`) on their way into the run
+/// folders: every record registers its writer here while it is open, and each sample
+/// an instrument's thread takes is handed to every one, with a send that never
+/// waits. Each record's writer appends it to `instruments/<name>.jsonl` in its own
+/// folder and declares the instrument in `run.json` on its first sample; no other
+/// thread touches the folder, and nothing here reaches a control loop.
+#[derive(Clone, Default)]
+pub struct InstrumentStreams {
+    /// Each open record's writer, by the number it registered with.
+    open: Arc<Mutex<Vec<OpenRecord>>>,
+    next: Arc<AtomicU64>,
+}
+
+impl std::fmt::Debug for InstrumentStreams {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "InstrumentStreams({} open)", self.writers().len())
+    }
+}
+
+impl PartialEq for InstrumentStreams {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.open, &other.open)
+    }
+}
+
+impl InstrumentStreams {
+    fn writers(&self) -> std::sync::MutexGuard<'_, Vec<(u64, Sender<Msg>)>> {
+        match self.open.lock() {
+            Ok(w) => w,
+            Err(p) => p.into_inner(),
+        }
+    }
+
+    /// Hand one sample of the instrument `name` to every open record: `line` is the
+    /// stream file's line, `description` what `run.json` declares of the instrument.
+    pub fn sample(&self, name: &str, description: &Arc<Value>, line: &Value) {
+        for (_, tx) in self.writers().iter() {
+            let _ = tx.send(Msg::Instrument {
+                name: name.to_owned(),
+                description: description.clone(),
+                line: line.clone(),
+            });
+        }
+    }
+
+    /// How many records are open to take samples.
+    pub fn open_records(&self) -> usize {
+        self.writers().len()
+    }
+
+    fn register(&self, tx: Sender<Msg>) -> u64 {
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        self.writers().push((id, tx));
+        id
+    }
+
+    fn unregister(&self, id: u64) {
+        self.writers().retain(|(k, _)| *k != id);
+    }
+}
+
+/// An entry the service wants in a run's own log when the run ends, made before the
+/// end is known: the run thread closes the record without waiting for the service,
+/// so a note the service would write once it saw the end would find the record
+/// closed. The writer appends it, under its `kind`, just before `end.json`, with
+/// the run's `outcome` added to its data.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClosingNote {
+    /// Who keeps the note (one note each): `seat`, `sequence`.
+    pub owner: &'static str,
+    /// The log kind it is written as: `note` (the seat's), `sequence` (a series').
+    pub kind: &'static str,
+    /// The record it is for, by the manifest's `test` (`random`, `classical_shock`).
+    pub test: String,
+    pub text: String,
+    /// The entry's data (an object; `outcome` is added).
+    pub data: Value,
+    /// The run it was made for has ended as the service sees it: the note waits for
+    /// that run's record to close, and a record opened after it drops it.
+    pub ended: bool,
+}
+
+/// The closing notes the service keeps for the records being written.
+#[derive(Debug, Clone, Default)]
+pub struct ClosingNotes(Arc<Mutex<Vec<ClosingNote>>>);
+
+impl PartialEq for ClosingNotes {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl ClosingNotes {
+    fn notes(&self) -> std::sync::MutexGuard<'_, Vec<ClosingNote>> {
+        match self.0.lock() {
+            Ok(n) => n,
+            Err(p) => p.into_inner(),
+        }
+    }
+
+    /// `owner`'s note now (replacing the one it had), or none.
+    pub fn set(&self, owner: &'static str, note: Option<ClosingNote>) {
+        let mut n = self.notes();
+        n.retain(|c| c.owner != owner);
+        n.extend(note);
+    }
+
+    /// `owner`'s note, if it has one.
+    pub fn get(&self, owner: &'static str) -> Option<ClosingNote> {
+        self.notes().iter().find(|c| c.owner == owner).cloned()
+    }
+
+    /// `owner`'s run has ended: its note stays for that run's record.
+    pub fn mark_ended(&self, owner: &'static str) {
+        for c in self.notes().iter_mut().filter(|c| c.owner == owner) {
+            c.ended = true;
+        }
+    }
+
+    /// Clear `owner`'s note unless its run has ended.
+    pub fn clear_standing(&self, owner: &'static str) {
+        self.notes().retain(|c| c.owner != owner || c.ended);
+    }
+
+    /// The notes for a record of `test` that closes now; they are used up.
+    fn take_for(&self, test: &str) -> Vec<ClosingNote> {
+        let mut n = self.notes();
+        let (mine, rest): (Vec<_>, Vec<_>) = n.drain(..).partition(|c| c.test == test);
+        *n = rest;
+        mine
+    }
+
+    /// A record of `test` opens: a note whose run ended before it is not its.
+    fn drop_ended(&self, test: &str) {
+        self.notes().retain(|c| !(c.ended && c.test == test));
+    }
 }
 
 impl RecordOptions {
@@ -107,6 +253,8 @@ impl Default for RecordOptions {
             write_delay: Duration::ZERO,
             stream_buffer_s: STREAM_BUFFER_S,
             seat: None,
+            closing: ClosingNotes::default(),
+            instruments: InstrumentStreams::default(),
         }
     }
 }
@@ -270,6 +418,13 @@ enum Msg {
         begin: Option<Map<String, Value>>,
         dropped_before: u64,
     },
+    /// A sample of an instrument's stream (its file's line), and what `run.json`
+    /// declares of the instrument.
+    Instrument {
+        name: String,
+        description: Arc<Value>,
+        line: Value,
+    },
     /// What the shot `ordinal` (from 0, in the order the shots began) was.
     ShotLabel {
         stream: usize,
@@ -288,6 +443,15 @@ pub struct RunRecord {
     /// ([`RunRecord::on_seat_change`]).
     seat: Option<crate::seat_setting::SeatLive>,
     seat_watch: Mutex<Option<crate::seat_setting::SeatWatch>>,
+    /// The record's place among the open records the instruments feed.
+    instruments: (InstrumentStreams, u64),
+}
+
+impl Drop for RunRecord {
+    /// Finished or dropped, the record takes no more instrument samples.
+    fn drop(&mut self) {
+        self.instruments.0.unregister(self.instruments.1);
+    }
 }
 
 /// A handle that appends log entries; it never blocks.
@@ -316,6 +480,7 @@ impl RunRecord {
         problem: ProblemFn,
     ) -> Result<RunRecord, OpenError> {
         let seat = options.seat.clone();
+        let instruments = options.instruments.clone();
         let (tx, rx) = mpsc::channel::<Msg>();
         let (answer_tx, answer_rx) = mpsc::channel::<Result<Answer, OpenError>>();
         let options = options.clone();
@@ -349,11 +514,13 @@ impl RunRecord {
                 link.attach(tx.clone(), id);
             }
         }
+        let place = instruments.register(tx.clone());
         Ok(RunRecord {
             tx,
             status,
             seat,
             seat_watch: Mutex::new(None),
+            instruments: (instruments, place),
         })
     }
 
@@ -572,6 +739,18 @@ struct Writer {
     results: Vec<(String, ResultState)>,
     finished: bool,
     last_flush: Instant,
+    /// The `seq` after the last log entry written: a closing note's.
+    next_seq: u64,
+    /// The instruments' stream files, in the order their first samples came.
+    instruments: Vec<InstrumentFile>,
+}
+
+/// One instrument's stream file in the folder.
+struct InstrumentFile {
+    name: String,
+    file: Option<File>,
+    lines: u64,
+    fault: Option<String>,
 }
 
 fn reason(e: &io::Error) -> String {
@@ -580,6 +759,11 @@ fn reason(e: &io::Error) -> String {
         io::ErrorKind::NotFound => format!("it does not exist ({e})"),
         _ => e.to_string(),
     }
+}
+
+/// A log entry's `seq`.
+fn entry_seq(entry: &Value) -> Option<u64> {
+    entry.get("seq").and_then(Value::as_u64)
 }
 
 fn pretty(v: &Value) -> Vec<u8> {
@@ -656,6 +840,19 @@ impl Writer {
                 path: log_path.clone(),
                 reason: reason(&e),
             })?;
+        let test = manifest
+            .get("test")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        if let Some(t) = &test {
+            options.closing.drop_ended(t);
+        }
+        let next_seq = begin
+            .log
+            .iter()
+            .filter_map(entry_seq)
+            .max()
+            .map_or(0, |s| s + 1);
         let mut lines = Vec::new();
         for entry in &begin.log {
             lines.extend(serde_json::to_vec(entry).unwrap_or_default());
@@ -684,6 +881,8 @@ impl Writer {
             results: Vec::new(),
             finished: false,
             last_flush: Instant::now(),
+            next_seq,
+            instruments: Vec::new(),
         };
         for mut spec in begin.streams {
             let width = spec
@@ -818,11 +1017,85 @@ impl Writer {
                     self.write_sidecar(stream, false);
                 }
             }
+            Msg::Instrument {
+                name,
+                description,
+                line,
+            } => self.instrument(name, &description, &line),
             Msg::Finish(end) => self.finish(end),
         }
     }
 
+    /// Append an instrument's sample to its stream file, making the file and
+    /// declaring it in `run.json` on its first.
+    fn instrument(&mut self, name: String, description: &Value, line: &Value) {
+        let k = match self.instruments.iter().position(|i| i.name == name) {
+            Some(k) => k,
+            None => {
+                let rel = format!("instruments/{name}.jsonl");
+                let path = self.status.folder.join(&rel);
+                let made = std::fs::create_dir_all(self.status.folder.join("instruments"))
+                    .and_then(|_| OpenOptions::new().create_new(true).append(true).open(&path));
+                let (file, fault) = match made {
+                    Ok(f) => (Some(f), None),
+                    Err(e) => (
+                        None,
+                        Some(format!("its file could not be made: {}", reason(&e))),
+                    ),
+                };
+                let mut d = match description {
+                    Value::Object(m) => m.clone(),
+                    _ => Map::new(),
+                };
+                d.insert("name".into(), json!(name));
+                d.insert("file".into(), json!(rel));
+                match self.manifest.get_mut("instruments") {
+                    Some(Value::Array(a)) => a.push(Value::Object(d)),
+                    _ => {
+                        self.manifest
+                            .insert("instruments".into(), json!([Value::Object(d)]));
+                    }
+                }
+                self.write_manifest();
+                if let Some(why) = &fault {
+                    let words = format!(
+                        "The {name} instrument's stream is not recorded: {why}. The run goes on."
+                    );
+                    self.report(words, Some(&name), why);
+                }
+                self.instruments.push(InstrumentFile {
+                    name,
+                    file,
+                    lines: 0,
+                    fault,
+                });
+                self.instruments.len() - 1
+            }
+        };
+        let i = &mut self.instruments[k];
+        let Some(f) = i.file.as_mut() else { return };
+        let mut bytes = serde_json::to_vec(line).unwrap_or_default();
+        bytes.push(b'\n');
+        match f.write_all(&bytes) {
+            Ok(()) => i.lines += 1,
+            Err(e) => {
+                i.file = None;
+                let why = format!("a write failed: {}", reason(&e));
+                i.fault = Some(why.clone());
+                let words = format!(
+                    "The {} instrument's stream stopped being recorded: {why}. The run goes on.",
+                    i.name
+                );
+                let name = i.name.clone();
+                self.report(words, Some(&name), &why);
+            }
+        }
+    }
+
     fn append_log(&mut self, entry: &Value) {
+        if let Some(seq) = entry_seq(entry) {
+            self.next_seq = self.next_seq.max(seq + 1);
+        }
         let Some(f) = self.log.as_mut() else { return };
         let mut line = serde_json::to_vec(entry).unwrap_or_default();
         line.push(b'\n');
@@ -1031,6 +1304,11 @@ impl Writer {
         if let Some(f) = self.log.as_mut() {
             let _ = f.sync_data();
         }
+        for i in self.instruments.iter_mut() {
+            if let Some(f) = i.file.as_mut() {
+                let _ = f.sync_data();
+            }
+        }
         let mut written = 0u64;
         let mut syncs = Vec::new();
         for (k, s) in self.streams.iter_mut().enumerate() {
@@ -1085,7 +1363,33 @@ impl Writer {
         }
     }
 
+    /// The closing notes for this record, each a `note` after the last entry.
+    fn closing_notes(&mut self, end: &Map<String, Value>) {
+        let Some(test) = self.manifest.get("test").and_then(Value::as_str) else {
+            return;
+        };
+        let outcome = end
+            .get("end")
+            .and_then(|e| e.get("outcome"))
+            .cloned()
+            .unwrap_or(Value::Null);
+        for note in self.options.closing.take_for(test) {
+            let mut data = match note.data {
+                Value::Object(m) => m,
+                _ => Map::new(),
+            };
+            data.entry("outcome").or_insert(outcome.clone());
+            let at_unix = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0.0, |d| d.as_secs_f64());
+            let entry = json!({"seq": self.next_seq, "at_unix": at_unix, "frame": Value::Null,
+                               "kind": note.kind, "text": note.text, "data": data});
+            self.append_log(&entry);
+        }
+    }
+
     fn finish(&mut self, mut end: Map<String, Value>) {
+        self.closing_notes(&end);
         self.take_unsent();
         self.flush(true);
         let streams: Map<String, Value> = self
@@ -1099,6 +1403,14 @@ impl Writer {
                 )
             })
             .collect();
+        if !self.instruments.is_empty() {
+            let i: Map<String, Value> = self
+                .instruments
+                .iter()
+                .map(|i| (i.name.clone(), json!({"lines": i.lines, "fault": i.fault})))
+                .collect();
+            end.insert("instruments".into(), Value::Object(i));
+        }
         // A run whose streams are written elsewhere (the Recorder's recordings) states
         // them itself; the writer's own join them.
         match end.get_mut("streams") {
@@ -1256,6 +1568,108 @@ mod tests {
         assert_eq!(
             read(&folder.join("streams/inputs/stream.json"))["complete"],
             true
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// An instrument's samples reach every open record's folder, one file per
+    /// instrument declared in `run.json`, counted in `end.json`; a finished record
+    /// takes no more. Red before: no instrument streams.
+    #[test]
+    fn instrument_samples_land_in_the_open_records_folder() {
+        let root = scratch("instruments");
+        let options = RecordOptions::default();
+        let (record, stream, _p) = opened(&root, options.clone());
+        drop(stream);
+        let status = record.status();
+        assert_eq!(options.instruments.open_records(), 1);
+        let d = Arc::new(json!({"driver": "simulated_chamber",
+                                "readings": [{"name": "temperature_c", "unit": "degC"}]}));
+        for (t, v) in [(1.5, 20.0), (2.5, 21.0)] {
+            let line = json!({"at_unix": t, "readings": {"temperature_c": v}});
+            options.instruments.sample("chamber", &d, &line);
+        }
+        options
+            .instruments
+            .sample("chamber", &d, &json!({"at_unix": 3.5, "fault": "gone"}));
+        let mut end = Map::new();
+        end.insert("end".into(), json!({"outcome": "completed"}));
+        record.finish(end);
+        assert_eq!(
+            options.instruments.open_records(),
+            0,
+            "finished: no more samples"
+        );
+        wait_finished(&status);
+        let folder = &status.folder;
+        let text = std::fs::read_to_string(folder.join("instruments/chamber.jsonl")).unwrap();
+        let lines: Vec<Value> = text
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines[1]["readings"]["temperature_c"], 21.0);
+        assert_eq!(lines[2]["fault"], "gone");
+        let m = read(&folder.join("run.json"));
+        assert_eq!(m["instruments"][0]["name"], "chamber", "{m}");
+        assert_eq!(m["instruments"][0]["file"], "instruments/chamber.jsonl");
+        assert_eq!(m["instruments"][0]["driver"], "simulated_chamber");
+        let e = read(&folder.join("end.json"));
+        assert_eq!(e["instruments"]["chamber"]["lines"], 3, "{e}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A closing note reaches the log before `end.json`, after the last entry and
+    /// with the run's outcome; one for another test waits, and one whose run ended
+    /// before a record opened is dropped by it. Red before: no closing notes.
+    #[test]
+    fn a_closing_note_is_the_logs_last_entry_before_the_end() {
+        let root = scratch("closing");
+        let options = RecordOptions::default();
+        let note = |test: &str, ended: bool| ClosingNote {
+            kind: "note",
+            owner: "seat",
+            test: test.into(),
+            text: "the seat returns to Operator".into(),
+            data: json!({"action": "run_scope_ended", "by": "Bench (agent)"}),
+            ended,
+        };
+        // Ended before this record opened: dropped at open.
+        options.closing.set("seat", Some(note("random", true)));
+        let (record, stream, _p) = opened(&root, options.clone());
+        assert!(
+            options.closing.get("seat").is_none(),
+            "an ended note is dropped at open"
+        );
+        options.closing.set("seat", Some(note("random", false)));
+        options.closing.set(
+            "sequence",
+            Some(ClosingNote {
+                kind: "note",
+                owner: "sequence",
+                ..note("sine", false)
+            }),
+        );
+        let status = record.status();
+        drop(stream);
+        record
+            .log()
+            .append(json!({"seq": 1, "kind": "note", "text": "the end"}));
+        let mut end = Map::new();
+        end.insert("end".into(), json!({"outcome": "operator_abort"}));
+        record.finish(end);
+        wait_finished(&status);
+        let log = std::fs::read_to_string(status.folder.join("log.jsonl")).unwrap();
+        let last: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
+        assert_eq!(last["seq"], 2, "{log}");
+        assert_eq!(last["kind"], "note");
+        assert_eq!(last["text"], "the seat returns to Operator");
+        assert_eq!(last["data"]["outcome"], "operator_abort");
+        assert_eq!(last["data"]["by"], "Bench (agent)");
+        assert!(options.closing.get("seat").is_none(), "used up");
+        assert!(
+            options.closing.get("sequence").is_some(),
+            "another test's waits"
         );
         let _ = std::fs::remove_dir_all(&root);
     }

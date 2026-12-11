@@ -304,7 +304,7 @@ const IMPORTED_CONTROLLER_CRATES: &[&str] = &[
 const IMPORTED_MODULES: &[&str] = &["mimo_compile_probe", "random_sim_slice", "smart"];
 
 /// The repository's own packages that are not controller code.
-const OWN_PACKAGES: &[&str] = &["sds-control"];
+const OWN_PACKAGES: &[&str] = &["sds-control", "sds-instruments"];
 
 /// The control-law host and its guest SDK, the shared ratio-law math, and the
 /// Random law catalog that joins the host to the Random core, written in this

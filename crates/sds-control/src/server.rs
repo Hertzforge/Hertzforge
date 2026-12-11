@@ -76,8 +76,15 @@ mod agent_methods;
 mod approval_methods;
 #[path = "server_explorer.rs"]
 mod explorer_methods;
+#[path = "server_instruments.rs"]
+mod instrument_methods;
+#[path = "server_notes.rs"]
+mod note_methods;
+pub use instrument_methods::BankProvider;
 #[path = "server_seat.rs"]
 mod seat_methods;
+#[path = "server_sequence.rs"]
+mod sequence_methods;
 pub use seat_methods::CallFlags;
 #[path = "server_modal_test.rs"]
 mod modal_test_methods;
@@ -303,7 +310,9 @@ pub(crate) const METHODS: &str = "session.state, session.claim, session.release,
     modal_test.drive_stop, modal_test.sim_hit, modal_test.end, modal_test.abort, \
     modal_test.reset, modal_test.clear, modal_test.state, modal_test.log, laws.list, laws.import, laws.check, sim.profiles, \
     sim.start, sim.stop, sim.state, seat.hand_off, seat.take_back, seat.request, \
-    seat.approve, seat.decline, seat.why, seat.answer, seat.setup_ready and run.outcome";
+    seat.approve, seat.decline, seat.why, seat.answer, seat.setup_ready, run.outcome, \
+    run.note, sequence.load, sequence.validate, sequence.start, sequence.status, \
+    sequence.stop, instrument.list, instrument.read and instrument.action";
 
 /// Refuse to serve anywhere but loopback. `localhost` and any loopback address pass.
 pub fn check_loopback(host: &str) -> Result<(), String> {
@@ -1121,6 +1130,16 @@ pub struct Service {
     /// Each module's configuration as last configured, by configure method: what
     /// an agent's configure is held to (`crate::seat_protected`).
     baselines: std::sync::Mutex<HashMap<&'static str, Value>>,
+    /// The loaded sequence and its series (`sequence.*`).
+    sequence: std::sync::Mutex<sequence_methods::Slot>,
+    /// Which agent clients took part in each run, and its notes (`run.note`).
+    notes: std::sync::Mutex<note_methods::NoteLedger>,
+    /// What a sequence's confirm, wait_for and action steps are carried out by.
+    sequence_providers: std::sync::RwLock<crate::sequence::Providers>,
+    /// The station's instruments, once started (`Service::start_instruments`).
+    instruments: std::sync::OnceLock<instrument_methods::Station>,
+    /// Off only in a test of what stands behind the instruments' arm gate.
+    instrument_gate_off: std::sync::atomic::AtomicBool,
 }
 
 fn unix_s() -> u64 {
@@ -1343,6 +1362,11 @@ impl Service {
             site_ceiling: std::sync::RwLock::new(site_ceiling),
             baselines: std::sync::Mutex::new(HashMap::new()),
             checks: std::sync::Mutex::new(HashMap::new()),
+            sequence: std::sync::Mutex::new(sequence_methods::Slot::default()),
+            notes: std::sync::Mutex::new(note_methods::NoteLedger::default()),
+            sequence_providers: std::sync::RwLock::new(Default::default()),
+            instruments: std::sync::OnceLock::new(),
+            instrument_gate_off: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -1475,6 +1499,9 @@ impl Service {
     }
 
     fn session_changed(&self, inner: &Inner) {
+        self.sync_seat_closing(inner);
+        self.notes_tick(inner);
+        self.sequence_seat_check(inner);
         let live = inner.any_live();
         let seq = self.seq.fetch_add(1, Ordering::Relaxed);
         let _ = self.events.send(Arc::new(Out::Session {
@@ -1686,6 +1713,7 @@ impl Service {
     /// Run the orphan clock: give up an absent seat, and safe-stop an unattended run.
     async fn orphan_clock(&self) {
         let mut inner = self.inner.lock().await;
+        self.notes_tick(&inner);
         let live = inner.any_live();
         let open = self.open_conns();
         let agent_held = inner.session.agent_seat().is_some();
@@ -2451,6 +2479,9 @@ impl Service {
             if self.closing.load(Ordering::SeqCst) {
                 return Err(shutting_down());
             }
+            if instrument_methods::arms_a_run(method) {
+                self.instrument_gate()?;
+            }
             Some(gate)
         } else {
             None
@@ -2574,6 +2605,15 @@ impl Service {
             }
             "seat.answer" => self.seat_answer(conn, params).await,
             "run.outcome" => self.run_outcome(conn, params).await,
+            "run.note" => self.run_note(conn, params).await,
+            "sequence.load" => self.sequence_load(conn, params).await,
+            "sequence.validate" => self.sequence_validate(conn, params).await,
+            "sequence.start" => self.sequence_start(conn).await,
+            "sequence.status" => Ok(self.sequence_status()),
+            "sequence.stop" => self.sequence_stop(conn).await,
+            "instrument.list" => Ok(self.instrument_list()),
+            "instrument.read" => self.instrument_read(params),
+            "instrument.action" => self.instrument_action(conn, params).await,
 
             "station.list" => self.station_list(params).await,
             "station.select" => self.station_select(conn, params).await,
@@ -3915,6 +3955,9 @@ async fn stop_run(run: &RandomRun, outcome: &'static str, by: String, wait: bool
     }
     run.note_request_level();
     if v.state == State::Running && matches!(v.phase, "sysid" | "coherence_gate") {
+        // Who sent it goes first: the signal alone ends the phase, as a stop whose
+        // sender the run was not told of.
+        run.note_stop(outcome, &by);
         run.signal(STOP);
     }
     // While the loop drives, the drive starts down at the next output block, not

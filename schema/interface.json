@@ -215,7 +215,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -233,7 +235,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -251,7 +255,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -269,7 +275,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -287,7 +295,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -462,7 +472,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -480,7 +492,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -497,7 +511,9 @@
           "$ref": "protocol.schema.json#/$defs/mimoStatus"
         },
         "agent_refusals": [
-          "person_only"
+          "not_approved",
+          "person_only",
+          "sequence_bound"
         ]
       },
       {
@@ -513,7 +529,9 @@
           "$ref": "protocol.schema.json#/$defs/mimoStatus"
         },
         "agent_refusals": [
-          "person_only"
+          "not_approved",
+          "person_only",
+          "sequence_bound"
         ]
       },
       {
@@ -777,7 +795,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -795,7 +815,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -813,7 +835,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -831,7 +855,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -849,7 +875,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -867,7 +895,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -885,7 +915,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -1125,7 +1157,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -1143,7 +1177,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -1161,7 +1197,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -1179,7 +1217,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -1197,7 +1237,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -1383,7 +1425,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -1401,7 +1445,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -1420,7 +1466,9 @@
         "agent_refusals": [
           "hold_change",
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -1438,7 +1486,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -1627,7 +1677,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -1645,7 +1697,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -1664,7 +1718,9 @@
         "agent_refusals": [
           "hold_change",
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -1682,7 +1738,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -1700,7 +1758,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -1736,7 +1796,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -1772,7 +1834,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -1790,7 +1854,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -1983,7 +2049,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -2001,7 +2069,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -2018,7 +2088,9 @@
           "$ref": "protocol.schema.json#/$defs/mimoTwrState"
         },
         "agent_refusals": [
-          "person_only"
+          "not_approved",
+          "person_only",
+          "sequence_bound"
         ]
       },
       {
@@ -2035,7 +2107,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -2053,7 +2127,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -2071,7 +2147,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -2089,7 +2167,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -2289,7 +2369,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -2307,7 +2389,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -2325,7 +2409,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -2342,7 +2428,9 @@
           "$ref": "protocol.schema.json#/$defs/mimoMixedState"
         },
         "agent_refusals": [
-          "person_only"
+          "not_approved",
+          "person_only",
+          "sequence_bound"
         ]
       },
       {
@@ -2359,7 +2447,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -2377,7 +2467,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -2413,7 +2505,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -2431,7 +2525,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -2694,7 +2790,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -2712,7 +2810,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -2730,7 +2830,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -2748,7 +2850,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -2766,7 +2870,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -2802,7 +2908,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -2820,7 +2928,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -2838,7 +2948,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -2856,7 +2968,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -2874,7 +2988,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -3032,7 +3148,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -3050,7 +3168,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -3068,7 +3188,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -3086,7 +3208,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -3104,7 +3228,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -3140,7 +3266,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -3158,7 +3286,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -3176,7 +3306,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -3372,7 +3504,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -3390,7 +3524,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -3408,7 +3544,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -3426,7 +3564,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -3444,7 +3584,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -3462,7 +3604,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -3669,7 +3813,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -3687,7 +3833,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -3705,7 +3853,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -3915,7 +4065,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -3933,7 +4085,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -3967,7 +4121,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -4174,7 +4330,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -4321,7 +4479,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -4393,7 +4553,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -4517,7 +4679,9 @@
         },
         "agent_refusals": [
           "level_too_low",
+          "not_approved",
           "not_controller",
+          "sequence_bound",
           "stop_condition"
         ]
       },
@@ -4738,7 +4902,9 @@
           "$ref": "protocol.schema.json#/$defs/simStartResult"
         },
         "agent_refusals": [
-          "person_only"
+          "not_approved",
+          "person_only",
+          "sequence_bound"
         ]
       },
       {
@@ -4987,6 +5153,165 @@
           "$ref": "protocol.schema.json#/$defs/runOutcomeResult"
         },
         "agent_refusals": []
+      },
+      {
+        "name": "run.note",
+        "class": "note",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/runNoteParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/runNoteResult"
+        },
+        "agent_refusals": [
+          "no_live_run",
+          "no_run_folder",
+          "not_participant",
+          "note_limit",
+          "note_too_large",
+          "record_open"
+        ]
+      },
+      {
+        "name": "sequence.load",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/sequenceLoadParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/sequenceLoadResult"
+        },
+        "agent_refusals": [
+          "bad_sequence",
+          "level_too_low",
+          "not_controller",
+          "sequence_running",
+          "sequence_unreadable"
+        ]
+      },
+      {
+        "name": "sequence.validate",
+        "class": "plan",
+        "min_level": 1,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/sequenceValidateParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/sequenceValidateResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "no_sequence",
+          "not_controller",
+          "sequence_unreadable"
+        ]
+      },
+      {
+        "name": "sequence.start",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/sequenceStatus"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "no_sequence",
+          "not_approved",
+          "not_controller",
+          "sequence_invalid",
+          "sequence_running",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "sequence.status",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/sequenceStatus"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "sequence.stop",
+        "class": "stop",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/sequenceStatus"
+        },
+        "agent_refusals": [
+          "not_controller",
+          "not_running"
+        ]
+      },
+      {
+        "name": "instrument.list",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/instrumentListResult"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "instrument.read",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/instrumentReadParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/instrumentReadResult"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "instrument.action",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/instrumentActionParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/instrumentActionResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
       }
     ],
     "events": [
@@ -5042,6 +5367,18 @@
         "topic": "seat.declined",
         "data": {
           "$ref": "protocol.schema.json#/$defs/seatDeclined"
+        }
+      },
+      {
+        "topic": "sequence.changed",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/sequenceStatus"
+        }
+      },
+      {
+        "topic": "instrument.limit",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/instrumentLimitEvent"
         }
       },
       {

@@ -46,6 +46,7 @@ gives (`capture.run_name`). The run's state names the folder from arm on
   log.jsonl           the run's log, one entry per line
   streams/<name>/     telemetry.f32 and stream.json
   results/<name>.json, <name>.bin, <name>.jsonl
+  instruments/<name>.jsonl  a station instrument's samples, one per line
   end.json            written once, at the end
 ```
 
@@ -120,8 +121,8 @@ In every module's log, the entry that ends the run has the `outcome` and `by`
 in its `data`. `by` names who sent the end: for a stop or an abort, the client
 that sent it as the session names it (the controller by the name it claimed
 with, such as `Shell (controller)`, or an observer by its address); for a safe
-stop, the service (`the service (nobody held control)` or
-`the service (shutting down)`). An end nobody sent (the schedule completing, a
+stop, the service (`the service (nobody held control)`,
+`the service (shutting down)` or `the service (an instrument limit)`). An end nobody sent (the schedule completing, a
 protection, the control law's own end or a fault) has `by` null.
 
 These commands name the client that sent them the same way, in the entry's
@@ -153,6 +154,51 @@ passed the entry to the record (it does so ten times a second), not when the
 entry was made, and null for the entries made before the first batch; a mark's
 entry (`mark` or `overload`) has the mark's own station frame and the mark as its
 `data`.
+
+An entry of kind `agent_note` is an agent client's own note (`run.note`,
+schema/PROTOCOL.md, "Agent Notes"): its `data` has `time` (the station's clock,
+Unix seconds), `action` and `actor` (the agent as the session names it), and
+whatever else the agent kept with it. The controller never writes one, and a
+report never counts one as an operator's action or the controller's event. An
+agent may add one to a folder whose record is complete: it is appended after
+the entries the run made, with the next `seq`, and the rest of the folder is
+unchanged.
+
+An agent adds a note only to a run it took part in (it held the seat at some
+time during the run), at most 200 to a run, each at most 8192 bytes.
+
+An entry of kind `sequence` is a sequence runner's (schema/PROTOCOL.md,
+"Sequences"): a step, an outcome or a hook of the series the run is a step of,
+`data` `{"action","sequence","step","by"}`. A report never counts one as an
+operator's action. The analysis side reads it with the rest of the log.
+
+A note that belongs to the run's end is the log's last entry before `end.json`
+is written: when a run-scope hand-off ends with its run, the seat's
+`run scope ended; the seat returns to ...` note; when a series-scope hand-off
+ends with its series' last run, the seat's `series scope ended; the seat
+returns to ...` note, in that last run's folder; and when the run is a step of
+a sequence, the step's `sequence ...: step N of M (...) ended` entry (kind
+`sequence`, `data.action` `sequence_step_end`). Each has `data.outcome`, the
+run's.
+
+### Sequence logs
+
+A series (schema/PROTOCOL.md, "Sequences") keeps its own log beside the run
+folders, in the data folder: `sequences/<UTC start>_<name>.jsonl`, the name's
+characters other than ASCII letters and digits as `_` (a second series in the
+same second gets `_2`). One JSON object a line, appended and written through
+as each entry is made: `seq` (from 0), `at_unix`, `kind` (`sequence`), `digest`
+(the sequence's), `text`, and `data` as in the run logs. A run step's end entry
+has `data.folder`, the run's folder. It is the series' whole record, kept
+whether or not a run follows: a series stopped before its first run, or
+entries after its last, are here and nowhere else on disk. `sequence.status`
+names it (`log`).
+
+Rule 15: the analysis side does not convert this file into a project. It is
+the index from a series to its runs: each run's own entries of the series are
+in its folder's `log.jsonl` (kind `sequence`), which the analysis side reads
+with the run record, and the file's `data.folder` entries lead to those
+folders. A reader of the series as a whole reads the JSON lines as they are.
 
 ### `streams/<name>/`
 
@@ -204,6 +250,22 @@ converted once by the control service. Values are in the channels' own units;
 the analysis side converts them to SI. A result kept in fixed-length records (a
 Sine run's `channel_levels` and `control_trace`) fills its last record out with
 NaN, and each record's line says how many it holds (`points`, `calls`).
+
+### `instruments/<name>.jsonl`
+
+The samples of the station's external instruments (schema/PROTOCOL.md,
+"Instruments"), one file per instrument, written by the record's own writer
+while the record is open: from the run's arm (a Recorder run's start) to its
+end. Each line is `{"at_unix","readings"}` (each reading by name, a number) or
+`{"at_unix","fault"}` (why the instrument gave none); `at_unix` is the station's
+clock, the clock of the log's `at_unix`. An instrument is declared in
+`run.json` `instruments` on its first sample (`name`, `file`, `driver`,
+`title`, `readings` each `name` and `unit`, `period_s`), and `end.json`
+`instruments` gives each file's `lines` and `fault`. A folder with no
+instruments has neither. The last line of a folder whose run did not end may
+be cut short; a reader skips it. The converter carries each into the run
+record as `instruments/<name>` (kind `instrument_stream`): `at_unix` and each
+reading as arrays, NaN where a sample gave none, its faults in the description.
 
 ### `end.json`
 
