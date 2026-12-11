@@ -103,7 +103,8 @@ of three, which is the mark of a drive point whose residue is noise.
 
 Mode Indicators, on an FRF picked with the set, draws the check. "From the set alone" is the
 set's own resynthesis, what anyone who receives the set will get; "fitted to the FRFs" adds
-the participation back. Where the two differ, the FRFs are not reciprocal by that much (a
+the participation back. While fitting, the Saved Set toggle draws the first beside the fit, dotted,
+so the check needs no leaving the fit. Where the two differ, the FRFs are not reciprocal by that much (a
 force gauge's calibration, a shaker loading the structure, a structure that changed between
 runs), and no shape set can close the difference. Edit Fit, opening a set, fits each mode's
 shape and participation to the FRFs again with the poles held, so it opens on a residual no

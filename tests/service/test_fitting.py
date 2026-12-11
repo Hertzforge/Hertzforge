@@ -790,3 +790,91 @@ def test_a_scale_set_through_the_server_is_saved_in_the_project():
                                       ('fit.scale', {'modes': [0], 'reference': '1310Z+'}))
     assert answer['fit']['modes'][0]['scale'] == '1310Z+'
     assert 'project' in answer, 'a scale changes the set, which is saved as the fit goes'
+
+
+def _curves(fit, ending):
+    return {s['name']: s for s in fitting.state(fit)['view']['series']
+            if s['name'].endswith(ending)}
+
+
+@pytest.mark.parametrize('indicator', ['cmif', 'qmif'])
+def test_the_saved_sets_own_curve_is_drawn_on_request(project, validate, indicator):
+    """What the set in the project gives on its own, the curve Mode Indicators draws from the
+    set alone, and not the fit's, which also has each reference's participation. One
+    reference's records are turned, which the fit absorbs and the set cannot."""
+    frf = project['FRF']
+    for i in range(frf.num_records):
+        if frf.reference_dof[i] == '110Z+':
+            frf.ordinate[i] = -frf.ordinate[i]
+    fit = _two_confirmed(project)
+    fitting.save(project, fit)
+    fitting.act(fit, 'fit.indicator', {'indicator': indicator})
+    assert not _curves(fit, 'saved set') and fitting.state(fit)['saved_set'] is False
+    fitting.act(fit, 'fit.saved_set', {'show': True})
+    state = fitting.state(fit)
+    validate(frames.to_wire(state)[0], 'fitState')
+    drawn, label = _curves(fit, 'saved set'), indicator.upper()
+    assert state['saved_set'] and list(drawn) == [f'{label} {k}, saved set' for k in (1, 2, 3, 4)]
+    assert {s['role'] for s in drawn.values()} == {'tolerance'}
+    alone = fitting.resynthesized_indicators(project, 'FRF', None, fit.shapes, None, indicator)
+    theirs = {s['name']: s for s in alone['series']}
+    for k in (1, 2):
+        ours, reading = drawn[f'{label} {k}, saved set'], theirs[f'{label} {k}, synthesized']
+        np.testing.assert_allclose(ours['x'], reading['x'])
+        np.testing.assert_allclose(ours['y'], reading['y'], rtol=1e-9)
+    fitted = _curves(fit, f'{label} 1, synthesized')[f'{label} 1, synthesized']
+    assert not np.allclose(fitted['y'], drawn[f'{label} 1, saved set']['y'], rtol=0.01), \
+        'the reference turned parts the set alone from the fit'
+    fitting.act(fit, 'fit.saved_set', {'show': False})
+    assert not _curves(fit, 'saved set')
+    with pytest.raises(ProtocolError, match='"show", true or false'):
+        fitting.act(fit, 'fit.saved_set', {})
+
+
+def test_the_saved_sets_curve_is_of_the_set_as_last_saved(project):
+    """A mode confirmed, a scale and a mode taken back each change the set, and so the curve;
+    a preview, which is not in the set, does not."""
+    fit = _two_confirmed(project)
+    fitting.act(fit, 'fit.saved_set', {'show': True})
+    assert not _curves(fit, 'saved set'), 'nothing is saved yet'
+    seen = []
+    for method, params in (('fit.refine', {}),
+                           ('fit.scale', {'modes': [0, 1], 'reference': '110Z+'}),
+                           ('fit.delete', {'modes': [1]})):
+        fitting.act(fit, method, params)
+        fitting.save(project, fit)
+        seen.append(np.array(_curves(fit, 'saved set')['CMIF 1, saved set']['y']))
+    assert not np.allclose(seen[0], seen[1]) and not np.allclose(seen[1], seen[2])
+    fitting.act(fit, 'fit.find', {})
+    fitting.act(fit, 'fit.fit', {})
+    assert fitting.state(fit)['preview'] is not None
+    np.testing.assert_array_equal(_curves(fit, 'saved set')['CMIF 1, saved set']['y'], seen[2])
+    fitting.act(fit, 'fit.delete', {'modes': [0]})
+    fitting.save(project, fit)
+    assert fit.shapes is None and fit.saved is None and not _curves(fit, 'saved set')
+
+
+@pytest.mark.parametrize('complex_modes', [False, True])
+def test_edit_fit_draws_the_set_it_was_started_from(complex_modes):
+    """Before any change the saved set is the one picked, real or complex, and drawing it
+    leaves the fit's own modes alone."""
+    truth = _modes()
+    project = _project_of(FRF=_frf(truth=truth))
+    made = project.fit_modes('FRF', limit=3, complex_modes=complex_modes)
+    fit = fitting.start(project, {'frf': 'FRF', 'shapes': made})
+    before = [mode['participation'].copy() for mode in fit.session.modes]
+    fitting.act(fit, 'fit.saved_set', {'show': True})
+    drawn = _curves(fit, 'saved set')['CMIF 1, saved set']
+    alone = fitting.resynthesized_indicators(project, 'FRF', None, made, None, 'cmif')
+    reading = next(s for s in alone['series'] if s['name'] == 'CMIF 1, synthesized')
+    np.testing.assert_allclose(drawn['y'], reading['y'], rtol=1e-9)
+    for mode, was in zip(fit.session.modes, before):
+        np.testing.assert_array_equal(mode['participation'], was)
+
+
+def test_the_saved_set_is_asked_for_through_the_server():
+    _fit, answer = _through_the_server(('fit.start', {'frf': 'FRF'}), ('fit.confirm', {}),
+                                      ('fit.saved_set', {'show': True}))
+    assert answer['fit']['saved_set'] is True
+    assert 'CMIF 1, saved set' in [s['name'] for s in answer['fit']['view']['series']]
+    assert 'project' not in answer, 'drawing it changes nothing in the project'

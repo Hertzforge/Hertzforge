@@ -26,6 +26,9 @@
 	/** What the Scale column sets. */
 	const SCALE_TITLE =
 		"Where the published shape's size comes from; its modal mass stays as it is. All: every record, the steadier answer when the FRFs are reciprocal. A reference: its drive point alone, for when another reference's gauge or shaker is not to be trusted (Reciprocal Pairs shows where the FRFs disagree). The shape is the one every record gives either way. Modes scaled from different references carry their gauges' calibrations";
+	/** What the Saved Set toggle draws, and what a difference from the fit's dashed curve says. */
+	const SAVED_TITLE =
+		"Draw what the saved shapes give on their own, dotted: the curve anyone who opens the set gets. The fit's dashed curve also has a factor for each reference, which a shape set does not hold, so it can match the FRFs where the saved shapes do not. Where the two part, the references disagree: check Drive Points and Reciprocal Pairs";
 	/** What the MPC column reads, and where it cannot be trusted. */
 	const MPC_TITLE =
 		"Modal phase collinearity of the complex shape the residual gave at the mode's line when it was fitted: 1 when every point moves in phase or in antiphase, lower as the phases spread. The fit holds real normal modes, so where it is low part of the mode stays in the residual. An unfitted close neighbor, or noise on a weak mode, lowers it too";
@@ -216,6 +219,12 @@
 				<label class="toggle" title="Draw the residual's own {(s.indicator ?? 'cmif').toUpperCase()}: what is left after the confirmed modes, the curve Find Mode hunts">
 					<input type="checkbox" data-testid="fit-residual" checked={s.residual ?? false} onchange={(e) => fit.showResidual(e.currentTarget.checked)} disabled={fit.busy !== null} />
 					Residual
+				</label>
+			{/if}
+			{#if s.shapes && s.modes.length}
+				<label class="toggle" title={SAVED_TITLE}>
+					<input type="checkbox" data-testid="fit-saved-set" checked={s.saved_set ?? false} onchange={(e) => fit.showSavedSet(e.currentTarget.checked)} disabled={fit.busy !== null} />
+					Saved Set
 				</label>
 			{/if}
 			{#if s.shapes}

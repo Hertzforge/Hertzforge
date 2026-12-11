@@ -1555,6 +1555,11 @@ export class FitState {
 		return this.step(show ? 'Drawing the residual' : 'Hiding the residual', 'fit.residual', { show });
 	}
 
+	/** Draw what the saved set gives on its own, beside the fit (`fit.saved_set`). */
+	showSavedSet(show: boolean): Promise<boolean> {
+		return this.step(show ? 'Drawing the saved set' : 'Hiding the saved set', 'fit.saved_set', { show });
+	}
+
 	/** Draw, search and read Q on the CMIF or the QMIF (`fit.indicator`). */
 	showIndicator(indicator: 'cmif' | 'qmif'): Promise<boolean> {
 		return this.step(`Drawing the ${indicator.toUpperCase()}`, 'fit.indicator', { indicator });

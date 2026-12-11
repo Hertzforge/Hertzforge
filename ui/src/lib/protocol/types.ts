@@ -1048,6 +1048,8 @@ export interface FitStateView {
 	coherence?: string | null;
 	/** Whether the view draws the residual's own CMIF. */
 	residual?: boolean;
+	/** Whether the view draws the saved set's own CMIF (`fit.saved_set`). */
+	saved_set?: boolean;
 	/** Whether the fit's modes are complex (`fit.complex`); real normal modes when false. */
 	complex?: boolean;
 	/**
