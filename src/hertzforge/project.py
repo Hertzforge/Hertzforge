@@ -6138,6 +6138,118 @@ class Project(dict):
         self._refuse_linked(name, moving, 'aligning would move — align')
         return geometry.align_meshes(reach, groups, exclude)
 
+    def surface_of(self, source: Any) -> tuple[Geometry, dict[str, ShapeSet], dict]:
+        """What `keep_surface` would add, without adding it: the
+        geometry's surface (`core.surface.surface`), each shape set linked
+        with it at the surface's nodes, and a report.
+
+        The nodes kept for data are those any object in the project names
+        (a record's responses and references, a shape set's DOFs, a
+        channel table's nodes), apart from the shape sets linked with the
+        geometry, whose DOFs are what is being dropped.
+
+        Parameters
+        ----------
+        source : str or object
+            The geometry, by name or as the object itself.
+
+        Returns
+        -------
+        (Geometry, dict of str to ShapeSet, dict)
+            The surface; the shape sets, by the name of the set each came
+            from; and the report: `core.surface.surface`'s counts, 'sets'
+            (the DOFs each set had and keeps), 'left' (the other objects
+            linked with the geometry, which stay with it) and 'bytes' and
+            'surface_bytes', about how much the geometry and its sets take
+            in a `.hforge` file and how much the surface and its sets
+            would.
+
+        Raises
+        ------
+        TypeError
+            If the object is not a geometry.
+        ValueError
+            If the geometry has no solid elements: every node of it is on
+            the outside already.
+        """
+        from .core.surface import stored_bytes, surface
+
+        name = self.name_of(source)
+        geometry = self[name]
+        if not isinstance(geometry, Geometry):
+            raise TypeError(f'{name!r} is not a geometry')
+        linked = [member for member in self.object_group_of(name) or () if member != name]
+        sets = [member for member in linked if isinstance(self[member], ShapeSet)]
+        data: set[int] = set()
+        for other, obj in self.items():
+            if other == name or other in sets:
+                continue
+            data |= _dof_nodes(obj)
+            frame = getattr(obj, 'frame', None)
+            if frame is not None and 'node' in getattr(frame, 'columns', ()):
+                data.update(int(n) for n in frame['node'].dropna())
+        made, report = surface(geometry, keep=data)
+        if not report['solids']:
+            raise ValueError(f'{name} has no solid elements: every node of it is on the '
+                             'outside already')
+        kept = made.node_id.tolist()
+        shapes = {member: self[member].at_nodes(kept) for member in sets}
+        report['sets'] = {member: (self[member].num_dofs, shapes[member].num_dofs)
+                          for member in sets}
+        report['left'] = [member for member in linked if member not in sets]
+        report['bytes'] = (stored_bytes(geometry)
+                           + sum(stored_bytes(self[member]) for member in sets))
+        report['surface_bytes'] = (stored_bytes(made)
+                                   + sum(stored_bytes(s) for s in shapes.values()))
+        return made, shapes, report
+
+    def keep_surface(self, source: Any, name: str | None = None) -> dict:
+        """Add a geometry's surface, its nodes inside each element group
+        dropped and its solids replaced by their outer faces, and each
+        shape set linked with it at the surface's nodes (Keep Surface).
+
+        A large finite element model of solids holds most of its nodes,
+        and most of its shapes' values, inside its parts, where no test
+        measures. The surface keeps every node on the outside of an
+        element group it belongs to, the nodes no element uses, and the
+        nodes data in the project names (`surface_of`), so it draws as
+        the model did and its sets compare with a test's as the model's
+        did. The surface and its sets are new objects linked in a group
+        of their own; the geometry and its sets are left as they were, to
+        be deleted once the surface is checked, which is what makes the
+        file smaller. Other objects linked with the geometry (strain and
+        stress sets, records) stay with it.
+
+        Parameters
+        ----------
+        source : str or object
+            The geometry, by name or as the object itself.
+        name : str, optional
+            What to call the surface. Defaults to the geometry's name
+            followed by ' surface'; each set is its own name followed by
+            ' surface'.
+
+        Returns
+        -------
+        dict
+            `surface_of`'s report, with 'geometry', the surface's name,
+            and 'shapes', the names its sets were added under.
+
+        Raises
+        ------
+        TypeError
+            If the object is not a geometry.
+        ValueError
+            If the geometry has no solid elements.
+        """
+        source = self.name_of(source)
+        made, shapes, report = self.surface_of(source)
+        added = self.add(name or f'{source} surface', made)
+        names = [self.add(f'{member} surface', shapes[member]) for member in shapes]
+        if names:
+            self.link(added, *names)
+        return {**report, 'geometry': added, 'shapes': names}
+
     def new_geometry(self, name: str = 'Geometry', *,
                      unit: str = 'm') -> str:
         """Add an empty geometry to build a model in (the project's +
@@ -12102,6 +12214,8 @@ _VERB_APPLIES: tuple = (
     # a sensor layout of bare nodes has none to tie
     ('merge_coincident_nodes', lambda p, o: (isinstance(o, Geometry)
                                              and len(o.elem_conn) > 0)),
+    # a model of solids, its inside dropped to make the file smaller
+    ('keep_surface', lambda p, o: (isinstance(o, Geometry) and _has_solids(o))),
     # where parts meshed apart meet, the step before the merge
     ('align_meshes', lambda p, o: (isinstance(o, Geometry)
                                    and len(o.elem_conn) > 0)),
@@ -12133,6 +12247,13 @@ _VERB_APPLIES: tuple = (
     ('merge', lambda p, o: any(type(other) is type(o) and other is not o
                                for other in p.values())),
 )
+
+
+def _has_solids(geometry) -> bool:
+    """Whether a geometry holds a solid element."""
+    from .core.geometry import ELEMENT_TYPES
+
+    return any(ELEMENT_TYPES[int(code)][2] == 'volume' for code in np.unique(geometry.elem_type))
 
 
 def _dof_nodes(obj) -> set[int]:
@@ -12458,7 +12579,7 @@ _JOURNALED_VERBS = (
     'generate_signal', 'compute_modal_responses', 'synthesize_modal_frfs',
     'element_shapes', 'plan_instrumentation', 'create_sensors', 'set_sensor', 'set_scan_set',
     'geometry_from_motion',
-    'merge_coincident_nodes', 'align_meshes', 'new_geometry',
+    'merge_coincident_nodes', 'align_meshes', 'keep_surface', 'new_geometry',
     'new_channel_table', 'add_channels', 'delete_channels',
     'add_solid_block', 'add_solid_cylinder', 'add_solid_cone',
     'add_solid_sphere', 'add_solid_section', 'add_solid_plate', 'add_solid_disk',

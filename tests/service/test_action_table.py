@@ -978,3 +978,16 @@ def test_drive_points_of_a_density_with_no_references_says_why(plate):
         assert 'picks' not in drive
     finally:
         plate.project.remove('Autos')
+
+
+def test_keep_surface_is_offered_on_a_geometry_of_solids_alone(plate):
+    from hertzforge.core.mesh import block
+
+    state = copy.copy(plate)
+    state.project = copy.copy(plate.project)
+    state.project.add('Cube', block([0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], 0.5, 'cube'))
+    first = table(state, 'Cube')[0]
+    keep = row(first, 'Keep Surface')
+    assert keep['ready'] and keep['fill'] == {'geometry': 'Cube'}
+    plates = row(table(state, named(plate, 'geometry'))[0], 'Keep Surface')
+    assert not plates['ready'] and plates['reason'] == 'It has no solid elements'

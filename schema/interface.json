@@ -6728,6 +6728,15 @@
         "min_level": 1
       },
       {
+        "id": "project.keep_surface",
+        "workspace": "geometry",
+        "params": [
+          "geometry",
+          "keep"
+        ],
+        "min_level": 1
+      },
+      {
         "id": "project.element_groups",
         "workspace": "geometry",
         "params": [

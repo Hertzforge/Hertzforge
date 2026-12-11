@@ -14,7 +14,7 @@ Operations through `op.run` at this level: 0.
 
 `fit.complex`, `fit.confirm`, `fit.damping`, `fit.delete`, `fit.edit`, `fit.end`, `fit.find`, `fit.fit`, `fit.indicator`, `fit.move`, `fit.publish`, `fit.refine`, `fit.residual`, `fit.saved_set`, `fit.scale`, `fit.start`, `op.run`, `project.activate`, `project.averaging`, `project.define_units`, `project.delete_parts`, `project.duplicate`, `project.import`, `project.new`, `project.open`, `project.refresh`, `project.remove`, `project.rename`, `project.retitle`, `project.seed`, `project.truncation`, `project.upload`, `recipe.run`, `report.generate`, `report.operate`
 
-Operations through `op.run` at this level: 232.
+Operations through `op.run` at this level: 233.
 
 ## Level 2, prepare
 

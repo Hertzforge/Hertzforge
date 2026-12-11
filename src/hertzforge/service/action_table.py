@@ -85,6 +85,7 @@ VERB_WHEN: dict[str, tuple[tuple[str, ...], str]] = {
     'solve_modes': (('geometry',), 'Its element groups have no properties yet'),
     'plan_instrumentation': (('shape_set',), 'It needs a mode above 0 Hz on a geometry with elements'),
     'create_sensors': (('geometry',), 'It holds no points measured on accelerometers'),
+    'keep_surface': (('geometry',), 'It has no solid elements'),
     'geometry_from_motion': (
         _HISTORY, 'It needs seven channels of translation with their units declared'),
     'rigid_body_check': (

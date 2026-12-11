@@ -55,7 +55,7 @@ VERBS = {f'project.{name}': verb for name, verb in {
     'set_truncation': 'Truncation', 'group_properties': 'Set Properties',
     'merge_coincident_nodes': 'Merge Nodes', 'element_groups': 'Show Groups',
     'merge_element_groups': 'Merge Groups', 'delete_element_groups': 'Delete Groups',
-    'tie_elements': 'Tie', 'align_meshes': 'Align', 'derive_specification': 'Derive Spec',
+    'tie_elements': 'Tie', 'align_meshes': 'Align', 'keep_surface': 'Keep Surface', 'derive_specification': 'Derive Spec',
     'rms_check': 'Check RMS', 'time_statistics': 'Statistics', 'overload': 'Check Overload',
     'spec_rms_error': 'RMS Error', 'spec_lines_out': 'Lines Out', 'spec_chance': 'Chance',
     'spec_composite': 'Composite', 'comparison_scale': 'Scale', 'spec_rms': 'RMS',

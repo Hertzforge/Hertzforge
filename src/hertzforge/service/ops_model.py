@@ -76,6 +76,11 @@ def view_geometry(project: Any, params: dict[str, Any]) -> list[dict]:
     geometry = project[name]
     if solids.top_level(geometry):
         return [_drawn(name, geometry)[0]]
+    return [_geometry_view(name, geometry)]
+
+
+def _geometry_view(name: str, geometry: Any) -> dict:
+    """A geometry drawn on its own: its elements, and the nodes no element uses as points."""
     from . import scans
 
     rows, triangles, lines = shown_mesh(geometry)
@@ -91,7 +96,7 @@ def view_geometry(project: Any, params: dict[str, Any]) -> list[dict]:
         view['points'] = points
     if note:
         view['note'] = note
-    return [view]
+    return view
 
 
 _family = group_cells.family
@@ -420,6 +425,51 @@ def align_meshes(project: Any, params: dict[str, Any]) -> list[dict]:
                          places, out, 'Click a move to leave it out or put it back')]
 
 
+SOLIDS = Param('geometry', 'Geometry', 'enum', options_from='verb:keep_surface')
+SURFACE_KEEP = Param('keep', 'Keep (else show what would be kept)', 'boolean', default=False)
+
+
+def _size(count: int) -> str:
+    """A byte count in words, three figures."""
+    for unit, scale in (('GB', 1e9), ('MB', 1e6), ('kB', 1e3)):
+        if count >= scale:
+            return f'{count / scale:.3g} {unit}'
+    return f'{count} bytes'
+
+
+def keep_surface(project: Any, params: dict[str, Any]) -> list[dict]:
+    """`project.keep_surface`: the nodes inside a geometry's element groups dropped, its
+    solids replaced by their outer faces, and its shape sets cut to the nodes kept. Shown
+    first: how many nodes go and stay, each set's DOFs, the file size saved, and the surface
+    drawn; with `keep`, the surface and its sets added (`Project.keep_surface`)."""
+    name = params['geometry']
+    if params['keep']:
+        with core_refusals():
+            done = project.keep_surface(name)
+        return [_geometry_view(done['geometry'], project[done['geometry']])]
+    with core_refusals():
+        made, _shapes, report = project.surface_of(name)
+    rows = [v.row('Nodes', float(report['nodes']), '', 'info'),
+            v.row('Kept', float(report['kept']), '', 'info'),
+            v.row('Removed', float(report['removed']), '', 'info')]
+    if report['held']:
+        rows.append(v.row('Kept inside, where data is measured', float(report['held']), '',
+                          'info'))
+    rows += [v.row('Solid elements replaced', float(report['solids']), '', 'info'),
+             v.row('Faces made', float(report['faces']), '', 'info')]
+    rows += [v.row(f'{member} DOFs', f'{before:,} to {after:,}', None, 'info')
+             for member, (before, after) in report['sets'].items()]
+    saved = report['bytes'] - report['surface_bytes']
+    rows += [v.row('File size, geometry and sets', _size(report['bytes']), None, 'info'),
+             v.row('File size, surface and sets', _size(report['surface_bytes']), None, 'info'),
+             v.row('Saved once the full model is deleted', _size(max(saved, 0)), None, 'info')]
+    if report['left']:
+        rows.append(v.row('Left with the full model', ', '.join(report['left']), None,
+                          'info'))
+    return [v.reading(f'Keep Surface of {name}', rows),
+            _geometry_view(f'Surface of {name}', made)]
+
+
 def _kept(params: dict[str, Any]) -> bool:
     return params['keep']
 
@@ -445,6 +495,13 @@ OPERATIONS = (
         params=(GEOMETRY, GROUPS, TOLERANCE, LEFT_OUT, TOGGLE, MERGE_KEEP),
         outputs=('reading', 'shape3d'),
         run=merge_coincident_nodes, edits=True, edits_when=_kept, commits='keep'),
+    Operation(
+        id='project.keep_surface', title='Keep Surface', workspace='geometry',
+        summary='The nodes inside each element group dropped, solids replaced by their '
+                'outer faces and shape sets cut to the nodes kept, as a new geometry and '
+                'sets, to make a large model\'s file smaller.',
+        params=(SOLIDS, SURFACE_KEEP), outputs=('reading', 'shape3d'), run=keep_surface,
+        edits=True, edits_when=_kept, commits='keep', opens_previewed=True),
     Operation(
         id='project.element_groups', title='Element Groups', workspace='geometry',
         summary='A geometry\'s element groups: each one\'s name, what its elements are, '
