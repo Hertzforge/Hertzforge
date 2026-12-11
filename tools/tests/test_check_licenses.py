@@ -138,6 +138,34 @@ __import__("sdynpy")
     ]
 
 
+def test_an_extras_import_is_left_out_only_where_no_extra_is_installed(tmp_path):
+    _write(tmp_path / 'pyproject.toml', """\
+[project]
+dependencies = ["numpy"]
+[project.optional-dependencies]
+agent = ["mcp>=2", "An_Other.Package[cli]; python_version > '3'"]
+""")
+    reader = _write(tmp_path / 'src' / 'pkg' / 'reader.py', """\
+import mcp
+import numpy
+import sdynpy
+""")
+    extras = cl.declared_extras(tmp_path)
+    assert extras == {'mcp', 'an-other-package'}
+    own = cl.first_party([reader], tmp_path)
+
+    def found(**kwargs):
+        return [finding.split(', ')[0] for finding in
+                cl.check_imports([reader], own, provided={}, root=tmp_path, **kwargs)]
+
+    assert found() == ['src/pkg/reader.py:1: imports mcp', 'src/pkg/reader.py:2: imports numpy',
+                       'src/pkg/reader.py:3: imports sdynpy']
+    # a dependency the app ships is still found when it is missing
+    assert found(left_out=extras) == ['src/pkg/reader.py:2: imports numpy',
+                                      'src/pkg/reader.py:3: imports sdynpy']
+    assert cl.declared_extras(tmp_path / 'src') == frozenset()
+
+
 def test_a_module_inside_a_package_is_not_a_top_level_name(tmp_path):
     reader = _write(tmp_path / 'src' / 'pkg' / 'io' / 'rattlesnake.py', 'x = 1\n')
     init = _write(tmp_path / 'src' / 'pkg' / '__init__.py', '')
