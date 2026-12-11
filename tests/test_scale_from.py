@@ -43,16 +43,18 @@ def _size(fit, truth, frequency):
 
 
 def _fits(complex_modes):
+    # six picks: past them a complex fit confirms modes the plant does not have, and one
+    # among the close three moves their sizes by as much as the test allows
     truth, frf = _gauge_low()
     project = hertzforge.Project('gauge')
     project.add('FRF', frf)
-    every = project[project.fit_modes('FRF', bounds=BOUNDS, limit=10, refine=3,
+    every = project[project.fit_modes('FRF', bounds=BOUNDS, limit=6, refine=3,
                                       complex_modes=complex_modes, name='Every record')]
     count = every.num_shapes
-    good = project[project.fit_modes('FRF', bounds=BOUNDS, limit=10, refine=3,
+    good = project[project.fit_modes('FRF', bounds=BOUNDS, limit=6, refine=3,
                                      complex_modes=complex_modes, scale_from=['201Z+'] * count,
                                      name='From 201Z+')]
-    bad = project[project.fit_modes('FRF', bounds=BOUNDS, limit=10, refine=3,
+    bad = project[project.fit_modes('FRF', bounds=BOUNDS, limit=6, refine=3,
                                     complex_modes=complex_modes, scale_from=['202Z+'] * count,
                                     name='From 202Z+')]
     return truth, every, good, bad

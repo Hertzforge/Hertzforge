@@ -7823,7 +7823,8 @@ class Project(dict):
             their poles searched together and their residues fitted
             together, and a mode alone gets its pole searched and its
             shape fitted again there, kept where the CMIF over its band
-            comes closer (`ModalFitSession.refine_residues`).
+            comes closer in height and shape
+            (`ModalFitSession.refine_residues`).
         records : sequence of int, optional
             Fit these records only; the screen fits the records picked
             in the tree. Every record when omitted.
