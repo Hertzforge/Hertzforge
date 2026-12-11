@@ -10853,6 +10853,42 @@ class Project(dict):
             out.write(html)
         return path
 
+    def export_report_pdf(self, name: str, path: str | os.PathLike,
+                          unit_system: Any = None) -> str:
+        """Print a report to a PDF with no window open, as the app prints it.
+
+        The page `export_report` writes, drawn in headless Chrome and printed with its own
+        margins and running heads. Printing a PDF this way records no issue of the report;
+        the app's Issue does that.
+
+        Parameters
+        ----------
+        name : str
+            The report object to print.
+        path : str or os.PathLike
+            Where to write the PDF.
+        unit_system : UnitSystem, optional
+            Units to print in. Defaults to `units.DEFAULT_SYSTEM`.
+
+        Returns
+        -------
+        str
+            The path written.
+
+        Raises
+        ------
+        ValueError
+            As `export_report` raises it: an issued report that has changed since.
+        hertzforge.figure.FigureError
+            When Chrome cannot be found, or the page does not draw.
+        """
+        from .figure import print_pdf
+
+        name = self.name_of(name)
+        self._verify_index_for(name)
+        page = self._viewer_export(name, unit_system)
+        return str(print_pdf(page, os.path.expanduser(str(path))))
+
     def table(self, name: Any, *, values: bool = False, dofs: Any = None,
               form: str = 'shapes', environment: str | None = None
               ) -> tuple[list[str], list[list[str]]]:

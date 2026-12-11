@@ -25,6 +25,7 @@ from .core import (
     mesh,
 )
 from .core.data import frequency_axis
+from .figure import save_figure
 from .io import (
     export_file,
     from_sep005,
@@ -109,6 +110,7 @@ __all__ = [
     'report_kind',
     'run_report',
     'save',
+    'save_figure',
     'si_factor',
     'sine_report',
     'sine_run',
