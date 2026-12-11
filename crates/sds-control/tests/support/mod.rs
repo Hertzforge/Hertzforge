@@ -9,12 +9,14 @@ pub mod modal;
 pub mod msine;
 pub mod msine_golden;
 pub mod schema;
+pub mod traffic;
 
 use futures_util::{SinkExt, StreamExt};
 use sds_control::codec::{self, Decoded};
 use sds_control::server::{self, Service, ServiceOptions};
 use sds_control::station::FixedScanner;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -131,10 +133,17 @@ pub struct Client {
     /// The id of the last request sent.
     pub last_id: i64,
     pub events: Vec<Event>,
+    /// The requests sent and not yet answered, by id: their method and params, for
+    /// checking the response against the description ([`traffic`]).
+    pending: HashMap<i64, (String, Value, bool)>,
+    /// The next request's params are sent off the description on purpose
+    /// ([`Client::ok_off_description`]): only its answer is checked.
+    off_description: bool,
 }
 
 impl Client {
     pub async fn connect(addr: SocketAddr) -> Client {
+        traffic::prime();
         let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/"))
             .await
             .expect("connects");
@@ -150,6 +159,8 @@ impl Client {
             next_id: 1,
             last_id: 0,
             events: Vec::new(),
+            pending: HashMap::new(),
+            off_description: false,
         }
     }
 
@@ -159,7 +170,9 @@ impl Client {
         match msg.expect("frame ok") {
             Message::Text(t) => {
                 let v: Value = serde_json::from_str(&t).unwrap();
+                self.answered(&v);
                 if v["type"] == "event" {
+                    traffic::assert_event(v["topic"].as_str().unwrap_or(""), &v["data"], false);
                     self.events.push(Event {
                         msg: v.clone(),
                         decoded: None,
@@ -173,6 +186,10 @@ impl Client {
                 // Binary responses are kept too, for their arrays.
                 let decoded = codec::decode(&b).expect("binary frames decode");
                 let v = decoded.message.clone();
+                self.answered(&v);
+                if v["type"] == "event" {
+                    traffic::assert_event(v["topic"].as_str().unwrap_or(""), &v["data"], true);
+                }
                 self.events.push(Event {
                     msg: v.clone(),
                     decoded: Some(decoded),
@@ -182,6 +199,19 @@ impl Client {
                 Some(v)
             }
             _ => Some(Value::Null),
+        }
+    }
+
+    /// A response to a request this client sent is checked against the protocol
+    /// description.
+    fn answered(&mut self, v: &Value) {
+        if v["type"] != "response" {
+            return;
+        }
+        if let Some((method, params, with_params)) =
+            v["id"].as_i64().and_then(|id| self.pending.remove(&id))
+        {
+            traffic::assert_described_with(&method, &params, v, with_params);
         }
     }
 
@@ -206,13 +236,18 @@ impl Client {
                 .and_then(|c| c.remove("simulator"));
             if let Some(sim) = sim {
                 let name = sim.get(key).cloned().unwrap_or(Value::Null);
+                // The hidden station.select is on the description: an off-description
+                // mark is the caller's call's, kept for it.
+                let off = std::mem::take(&mut self.off_description);
                 let r = self
                     .call_raw(
                         "station.select",
                         json!({"kind": "sim", "simulator": {station_key: name}}),
                     )
                     .await;
+                self.off_description = off;
                 if r.get("error").is_some() {
+                    self.off_description = false;
                     return r;
                 }
             }
@@ -225,6 +260,9 @@ impl Client {
         let id = self.next_id;
         self.last_id = id;
         self.next_id += 1;
+        let with_params = !std::mem::take(&mut self.off_description);
+        self.pending
+            .insert(id, (method.to_owned(), params.clone(), with_params));
         let req = json!({"type": "request", "id": id, "method": method, "params": params});
         self.ws.send(Message::Text(req.to_string())).await.unwrap();
         let deadline = Instant::now() + Duration::from_secs(60);
@@ -246,9 +284,19 @@ impl Client {
         let id = self.next_id;
         self.last_id = id;
         self.next_id += 1;
+        let with_params = !std::mem::take(&mut self.off_description);
+        self.pending
+            .insert(id, (method.to_owned(), params.clone(), with_params));
         let req = json!({"type": "request", "id": id, "method": method, "params": params});
         self.ws.send(Message::Text(req.to_string())).await.unwrap();
         id
+    }
+
+    /// [`Client::send`] with params the description may not allow, sent on purpose:
+    /// the answer is checked against the description, the params are not.
+    pub async fn send_off_description(&mut self, method: &str, params: Value) -> i64 {
+        self.off_description = true;
+        self.send(method, params).await
     }
 
     /// Read until the response to request `id`. `None` when it has not come within
@@ -267,6 +315,14 @@ impl Client {
                 None => {}
             }
         }
+    }
+
+    /// [`Client::ok`] with params the description does not allow, sent to show the
+    /// service ignores them: the answer is checked against the description, the
+    /// params are not.
+    pub async fn ok_off_description(&mut self, method: &str, params: Value) -> Value {
+        self.off_description = true;
+        self.ok(method, params).await
     }
 
     /// The result, or a panic naming the error.

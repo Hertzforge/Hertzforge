@@ -68,7 +68,7 @@ export interface ReadingRow {
 	play: number;
 	kind: MimoTwrPlayRow['kind'];
 	rung_db: number;
-	global_rms_error_pct: number;
+	global_rms_error_pct: number | null;
 	opposition_ratio: number;
 	max_drive_share_pct: number;
 	condition_max: number;

@@ -111,7 +111,13 @@ describe('the MIMO TWR store', () => {
 		await mt.loadPlays(mt.status!.run_id);
 		const plays = mt.plays.filter((p) => p.kind === 'play');
 		expect(plays.length).toBeGreaterThan(1);
-		const first = plays.filter((p) => p.rung === 0).map((p) => p.verdict.global_rms_error_pct);
+		const first = plays
+			.filter((p) => p.rung === 0)
+			.map((p) => {
+				// A whole play always has its global error; only one cut short has none.
+				expect(p.verdict.global_rms_error_pct).not.toBeNull();
+				return p.verdict.global_rms_error_pct as number;
+			});
 		expect(first[first.length - 1]).toBeLessThan(first[0]);
 		expect(mt.plays.filter((p) => p.kind === 'repeat').length).toBe(2);
 	});

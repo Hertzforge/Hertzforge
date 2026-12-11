@@ -1,0 +1,3 @@
+# Event topics the protocol description lists with no data definition today (NO_EVENT_DATA).
+# This list may only shrink: a topic added to the control service must have its data defined in
+# protocol.schema.json. When a definition is added, remove its line here.
