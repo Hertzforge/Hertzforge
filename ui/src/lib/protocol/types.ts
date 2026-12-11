@@ -117,6 +117,8 @@ export interface Series {
 	follows?: number;
 	/** A color the service gives the curve (#rrggbb), in place of its role's; its line style stays the role's. */
 	color?: string;
+	/** False: the curve takes no part in the y range the plot sets itself (a model's prediction), and is clipped to it. */
+	autoscale?: false;
 }
 
 export type SeriesShape = 'line' | 'steps' | 'law';
@@ -509,6 +511,8 @@ export interface WaterfallView {
 	walls?: Float32Array[];
 	/** The records are one surface, each on the same abscissa. */
 	surface?: boolean;
+	/** One a record: a false record takes no part in the level range the stage sets itself. */
+	autoscale?: boolean[];
 	/** Spans of the abscissa across the whole stage, dragged as a spectrum's regions are. */
 	regions?: Region[];
 }
