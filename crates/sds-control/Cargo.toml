@@ -139,7 +139,8 @@ rpassword = "7"
 
 [features]
 # Lets the package's own tests put the station's seat setting in a folder of their own:
-# the library call `SeatPaths::for_tests`, which the binary never makes. Off by default
+# the library call `SeatPaths::for_tests`, which the binary never makes (its tests and
+# the test-only example `seat_test_service`, never installed or shipped, do). Off by default
 # and turned on only by the dev-dependency on this package below. No environment
 # variable or argument chooses the folder, so every build of the service and of
 # `sds-control seat` (those `cargo test` builds included) reads the setting only from
