@@ -963,7 +963,7 @@ fn entry_id(path: &Path) -> std::io::Result<FileId> {
 /// The identities of `dir` and of each entry in it. Empty when the folder is not
 /// there; `None` when it is but it or an entry could not be examined (an entry
 /// gone between the listing and the look, a file just renamed into place, is
-/// passed over).
+/// passed over, and so is one this process is not allowed to open).
 fn identities_in(dir: &Path) -> Option<Vec<FileId>> {
     if cfg!(not(any(unix, windows))) {
         return Some(Vec::new());
@@ -993,6 +993,13 @@ where
         match entry_of(&entry.ok()?) {
             Ok(id) => out.push(id),
             Err(e) if e.kind() == NotFound => {}
+            // An entry this process may not even open to read its attributes (on
+            // Windows, the admin password file to a service not run as an
+            // administrator) is one no method of this process can read or write by
+            // any name: every other name of it carries the same access list, and
+            // `reaches_by_identity` refuses a path it cannot examine. Passed over,
+            // so that one locked file does not refuse every path.
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {}
             Err(_) => return None,
         }
     }
@@ -1540,9 +1547,10 @@ mod tests {
         assert!(!reaches_by_identity(&root.join("junction"), &[], lookup));
     }
 
-    /// The folder's listing: it and each entry, entries gone meanwhile passed
-    /// over; nothing when there is no folder; and `None` (refuse every path) when
-    /// the folder or an entry cannot be examined or the listing fails.
+    /// The folder's listing: it and each entry, entries gone meanwhile or not open
+    /// to this process passed over; nothing when there is no folder; and `None`
+    /// (refuse every path) when the folder cannot be examined, an entry fails any
+    /// other way, or the listing fails.
     #[test]
     fn the_folder_listing_fails_closed() {
         use std::io::{Error, ErrorKind};
@@ -1578,9 +1586,11 @@ mod tests {
             identities_from(&dir, list(&[]), fail(ErrorKind::PermissionDenied), entry),
             None
         );
+        // An entry this process may not open is passed over: no name of it is
+        // open to this process either (the guard refuses a path it cannot examine).
         assert_eq!(
             identities_from(&dir, list(&["seat.json", "locked"]), ok((1, 1)), entry),
-            None
+            Some(vec![(1, 1), (1, 2)])
         );
         let broken: std::io::Result<std::vec::IntoIter<std::io::Result<PathBuf>>> =
             Err(ErrorKind::PermissionDenied.into());
