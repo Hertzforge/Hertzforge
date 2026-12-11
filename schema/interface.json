@@ -6728,10 +6728,11 @@
         "min_level": 1
       },
       {
-        "id": "project.keep_surface",
+        "id": "project.remove_internal_nodes",
         "workspace": "geometry",
         "params": [
           "geometry",
+          "groups",
           "shapes",
           "modes",
           "keep"

@@ -425,7 +425,7 @@ def align_meshes(project: Any, params: dict[str, Any]) -> list[dict]:
                          places, out, 'Click a move to leave it out or put it back')]
 
 
-SOLIDS = Param('geometry', 'Geometry', 'enum', options_from='verb:keep_surface')
+SOLIDS = Param('geometry', 'Geometry', 'enum', options_from='verb:remove_internal_nodes')
 SURFACE_SHAPES = Param('shapes', 'Shape set (none: the geometry alone)', 'enum',
                        options_from='objects:shape_set', default='')
 SURFACE_MODES = Param('modes', 'Modes (blank: all)', 'string', default='')
@@ -440,23 +440,26 @@ def _size(count: int) -> str:
     return f'{count} bytes'
 
 
-def keep_surface(project: Any, params: dict[str, Any]) -> list[dict]:
-    """`project.keep_surface`: the nodes inside a picked geometry's element groups dropped
-    and its solids replaced by their outer faces, and a shape set picked with it cut to the
-    nodes kept. Only what is picked is reduced. Shown first: how many nodes go and stay, the
-    set's DOFs, the file size saved, and the surface drawn; with `keep`, the surface and the
-    set added (`Project.keep_surface`)."""
+def remove_internal_nodes(project: Any, params: dict[str, Any]) -> list[dict]:
+    """`project.remove_internal_nodes`: the nodes inside a picked geometry's element groups,
+    or inside the element groups picked, dropped and their solids replaced by their outer
+    faces, and a shape set picked with them cut to the nodes kept. Only what is picked is
+    reduced. Shown first: how many nodes go and stay, the set's DOFs, the file size saved,
+    and the surface drawn; with `keep`, the surface and the set added
+    (`Project.remove_internal_nodes`)."""
     name = params['geometry']
     shapes = params['shapes'] or None
+    # the groups picked in the tree, every group when the geometry is picked whole
+    groups = _groups(project[name], params['groups']) if params['groups'].strip() else None
     # the modes picked under the set, every one when it is picked whole
     modes = (None if shapes is None
              else parse_optional_picks(params['modes'], project[shapes].num_shapes, 'mode'))
     if params['keep']:
         with core_refusals():
-            done = project.keep_surface(name, shapes, modes)
+            done = project.remove_internal_nodes(name, shapes, modes, groups)
         return [_geometry_view(done['geometry'], project[done['geometry']])]
     with core_refusals():
-        made, cut, report = project.surface_of(name, shapes, modes)
+        made, cut, report = project.surface_of(name, shapes, modes, groups)
     rows = [v.row('Nodes', float(report['nodes']), '', 'info'),
             v.row('Kept', float(report['kept']), '', 'info'),
             v.row('Removed', float(report['removed']), '', 'info')]
@@ -477,7 +480,7 @@ def keep_surface(project: Any, params: dict[str, Any]) -> list[dict]:
     rows += [v.row(f'File size, {what}', _size(report['bytes']), None, 'info'),
              v.row(f'File size, {surface}', _size(report['surface_bytes']), None, 'info'),
              v.row('Saved once the full model is deleted', _size(max(saved, 0)), None, 'info')]
-    return [v.reading(f'Keep Surface of {name}', rows),
+    return [v.reading(f'Remove Internal Nodes of {name}', rows),
             _geometry_view(f'Surface of {name}', made)]
 
 
@@ -507,11 +510,13 @@ OPERATIONS = (
         outputs=('reading', 'shape3d'),
         run=merge_coincident_nodes, edits=True, edits_when=_kept, commits='keep'),
     Operation(
-        id='project.keep_surface', title='Keep Surface', workspace='geometry',
-        summary='The nodes inside each element group of the picked geometry dropped and its '
-                'solids replaced by their outer faces, and a shape set picked with it cut to '
-                'the nodes kept, as new objects, to make a large model\'s file smaller.',
-        params=(SOLIDS, SURFACE_SHAPES, SURFACE_MODES, SURFACE_KEEP), outputs=('reading', 'shape3d'), run=keep_surface,
+        id='project.remove_internal_nodes', title='Remove Internal Nodes', workspace='geometry',
+        summary='The nodes inside each element group of the picked geometry, or of the '
+                'element groups picked, dropped and their solids replaced by their outer '
+                'faces, and a shape set picked with them cut to the nodes kept, as new '
+                'objects, to make a large model\'s file smaller.',
+        params=(SOLIDS, GROUPS, SURFACE_SHAPES, SURFACE_MODES, SURFACE_KEEP),
+        outputs=('reading', 'shape3d'), run=remove_internal_nodes,
         edits=True, edits_when=_kept, commits='keep', opens_previewed=True),
     Operation(
         id='project.element_groups', title='Element Groups', workspace='geometry',

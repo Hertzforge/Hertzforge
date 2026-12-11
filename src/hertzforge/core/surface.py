@@ -1,4 +1,4 @@
-"""A model's surface: the nodes inside its element groups dropped (Keep Surface).
+"""A model's surface: the nodes inside its element groups dropped (Remove Internal Nodes).
 
 A finite element model of solids holds most of its nodes inside its
 parts, where no sensor goes and no test reads a shape. `surface` makes a
@@ -72,7 +72,8 @@ def _edge_nodes(geometry: Geometry, conn: np.ndarray, count: int
     return out, matched
 
 
-def surface(geometry: Geometry, keep: Iterable[int] = ()) -> tuple[Geometry, dict[str, Any]]:
+def surface(geometry: Geometry, keep: Iterable[int] = (),
+            groups: Iterable[int] | None = None) -> tuple[Geometry, dict[str, Any]]:
     """The geometry with the nodes inside its element groups dropped, and its
     solids replaced by their outer faces.
 
@@ -86,8 +87,10 @@ def surface(geometry: Geometry, keep: Iterable[int] = ()) -> tuple[Geometry, dic
     numbered after the highest element id. A group that held solids loses
     its properties, since a skin of plates is not the model those
     properties describe, and the mated surfaces go with the solids they
-    joined. Coordinate systems, the parts' solids and the view are kept.
-    The geometry given is not changed.
+    joined. With `groups`, only the solids of those groups are replaced:
+    every other element stays as it is, with all of its nodes. Coordinate
+    systems, the parts' solids and the view are kept. The geometry given
+    is not changed.
 
     Parameters
     ----------
@@ -96,6 +99,9 @@ def surface(geometry: Geometry, keep: Iterable[int] = ()) -> tuple[Geometry, dic
     keep : iterable of int, optional
         Nodes kept wherever they are, such as the nodes data is measured
         at. Ids the geometry does not have are ignored.
+    groups : iterable of int, optional
+        The element groups whose solids are replaced. Every group when
+        omitted.
 
     Returns
     -------
@@ -108,6 +114,9 @@ def surface(geometry: Geometry, keep: Iterable[int] = ()) -> tuple[Geometry, dic
     codes = np.asarray(geometry.elem_type, dtype=np.int64)
     solid_codes = [c for c in np.unique(codes) if ELEMENT_TYPES[int(c)][2] == 'volume']
     volume = np.isin(codes, solid_codes)
+    if groups is not None:
+        volume &= np.isin(np.asarray(geometry.elem_group, dtype=np.int64),
+                          np.asarray(list(groups), dtype=np.int64))
     solid_rows = np.flatnonzero(volume)
     other_rows = np.flatnonzero(~volume)
     used = (np.unique(np.concatenate([geometry.elem_conn[r] for r in range(len(codes))]))
@@ -180,6 +189,10 @@ def surface(geometry: Geometry, keep: Iterable[int] = ()) -> tuple[Geometry, dic
     for name in ('mass_properties', 'view', 'solids', 'sensor_choices', 'group_solids',
                  'group_family'):
         setattr(out, name, deepcopy(getattr(geometry, name)))
+    # a mate joins faces of solids: it goes with them, and stays where none of its groups
+    # was replaced
+    out.mates = [deepcopy(m) for m in geometry.mates
+                 if not {int(g) for g in m.groups} & replaced]
     kept = int(mask.sum())
     return out, {'nodes': int(geometry.num_nodes), 'kept': kept,
                  'removed': int(geometry.num_nodes) - kept, 'held': len(held),

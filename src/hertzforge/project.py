@@ -6139,9 +6139,10 @@ class Project(dict):
         return geometry.align_meshes(reach, groups, exclude)
 
     def surface_of(self, source: Any, shapes: Any = None,
-                   modes: Iterable[int] | None = None
+                   modes: Iterable[int] | None = None,
+                   groups: Iterable[int] | None = None
                    ) -> tuple[Geometry, ShapeSet | None, dict]:
-        """What `keep_surface` would add, without adding it: the
+        """What `remove_internal_nodes` would add, without adding it: the
         geometry's surface (`core.surface.surface`), the shape set given
         at the surface's nodes, and a report.
 
@@ -6161,6 +6162,9 @@ class Project(dict):
         modes : iterable of int, optional
             The set's modes to keep, by index from zero, such as the ones
             picked in the tree. Every mode when omitted.
+        groups : iterable of int, optional
+            The element groups whose internal nodes go, by id, such as the
+            ones picked in the tree. Every group when omitted.
 
         Returns
         -------
@@ -6177,9 +6181,10 @@ class Project(dict):
         TypeError
             If `source` is not a geometry or `shapes` not a shape set.
         ValueError
-            If the geometry has no solid elements (every node of it is on
-            the outside already), or the set names a node the geometry
-            does not have.
+            If the geometry, or the groups given, have no solid elements
+            (every node of them is on the outside already), a group is not
+            the geometry's, or the set names a node the geometry does not
+            have.
         """
         from .core.surface import stored_bytes, surface
 
@@ -6205,8 +6210,18 @@ class Project(dict):
             frame = getattr(obj, 'frame', None)
             if frame is not None and 'node' in getattr(frame, 'columns', ()):
                 data.update(int(n) for n in frame['node'].dropna())
-        made, report = surface(geometry, keep=data)
+        if groups is not None:
+            groups = [int(g) for g in groups]
+            missing = sorted(set(groups) - {int(g) for g in geometry.group_id})
+            if missing:
+                raise ValueError(f'{name} has no element group {missing[0]}')
+        made, report = surface(geometry, keep=data, groups=groups)
         if not report['solids']:
+            if groups is not None:
+                listed = ', '.join(str(g) for g in groups)
+                raise ValueError(f'element group{"s" if len(groups) > 1 else ""} {listed} of '
+                                 f'{name} hold{"" if len(groups) > 1 else "s"} no solid '
+                                 'elements: every node of them is on the outside already')
             raise ValueError(f'{name} has no solid elements: every node of it is on the '
                              'outside already')
         cut = (None if set_name is None
@@ -6220,13 +6235,14 @@ class Project(dict):
             report['surface_bytes'] += stored_bytes(cut)
         return made, cut, report
 
-    def keep_surface(self, source: Any, shapes: Any = None,
-                     modes: Iterable[int] | None = None,
-                     name: str | None = None) -> dict:
+    def remove_internal_nodes(self, source: Any, shapes: Any = None,
+                              modes: Iterable[int] | None = None,
+                              groups: Iterable[int] | None = None,
+                              name: str | None = None) -> dict:
         """Add a geometry's surface, its nodes inside each element group
         dropped and its solids replaced by their outer faces, and, when a
-        shape set is given, that set at the surface's nodes (Keep
-        Surface).
+        shape set is given, that set at the surface's nodes (Remove
+        Internal Nodes).
 
         A large finite element model of solids holds most of its nodes,
         and most of its shapes' values, inside its parts, where no test
@@ -6234,8 +6250,8 @@ class Project(dict):
         element group it belongs to, the nodes no element uses, and the
         nodes data in the project names (`surface_of`), so it draws as
         the model did and a set cut to it compares with a test's as the
-        model's did. Only what is given is reduced: the geometry, and
-        the one set named. The results are new objects, linked together
+        model's did. Only what is given is reduced: the geometry, or the
+        element groups of it named, and the one set named. The results are new objects, linked together
         when there are two; the geometry and the set are left as they
         were, to be deleted once the surface is checked, which is what
         makes the file smaller.
@@ -6249,6 +6265,9 @@ class Project(dict):
         modes : iterable of int, optional
             The set's modes to keep, by index from zero, such as the ones
             picked in the tree. Every mode when omitted.
+        groups : iterable of int, optional
+            The element groups whose internal nodes go, by id, such as the
+            ones picked in the tree. Every group when omitted.
         name : str, optional
             What to call the surface. Defaults to the geometry's name
             followed by ' surface'; the set is its own name followed by
@@ -6268,7 +6287,7 @@ class Project(dict):
             As `surface_of` raises it.
         """
         source = self.name_of(source)
-        made, cut, report = self.surface_of(source, shapes, modes)
+        made, cut, report = self.surface_of(source, shapes, modes, groups)
         added = self.add(name or f'{source} surface', made)
         added_set = None
         if cut is not None:
@@ -12241,7 +12260,7 @@ _VERB_APPLIES: tuple = (
     ('merge_coincident_nodes', lambda p, o: (isinstance(o, Geometry)
                                              and len(o.elem_conn) > 0)),
     # a model of solids, its inside dropped to make the file smaller
-    ('keep_surface', lambda p, o: (isinstance(o, Geometry) and _has_solids(o))),
+    ('remove_internal_nodes', lambda p, o: (isinstance(o, Geometry) and _has_solids(o))),
     # where parts meshed apart meet, the step before the merge
     ('align_meshes', lambda p, o: (isinstance(o, Geometry)
                                    and len(o.elem_conn) > 0)),
@@ -12605,7 +12624,7 @@ _JOURNALED_VERBS = (
     'generate_signal', 'compute_modal_responses', 'synthesize_modal_frfs',
     'element_shapes', 'plan_instrumentation', 'create_sensors', 'set_sensor', 'set_scan_set',
     'geometry_from_motion',
-    'merge_coincident_nodes', 'align_meshes', 'keep_surface', 'new_geometry',
+    'merge_coincident_nodes', 'align_meshes', 'remove_internal_nodes', 'new_geometry',
     'new_channel_table', 'add_channels', 'delete_channels',
     'add_solid_block', 'add_solid_cylinder', 'add_solid_cone',
     'add_solid_sphere', 'add_solid_section', 'add_solid_plate', 'add_solid_disk',

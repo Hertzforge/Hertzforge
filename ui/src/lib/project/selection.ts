@@ -34,6 +34,14 @@ function without(selection: Selection, name: string): Selection {
 	return { ...selection, objects: selection.objects.filter((o) => o !== name), records };
 }
 
+/**
+ * The part that stays picked when Cmd (Ctrl) adds or removes `name`: a geometry's element groups
+ * stay picked with a shape set added beside them, and go when their geometry is taken out.
+ */
+function heldPart(selection: Selection, name: string): Selection['part'] {
+	return selection.part && selection.part.name !== name ? selection.part : null;
+}
+
 /** An object's row clicked. `order` is every object's name as the tree lists them, for Shift. */
 export function clickObject(selection: Selection, name: string, order: string[], mods: Modifiers = {}): Selection {
 	if (mods.extend && selection.anchor && order.includes(selection.anchor)) {
@@ -43,8 +51,8 @@ export function clickObject(selection: Selection, name: string, order: string[],
 		return { ...selection, objects: order.slice(Math.min(a, b), Math.max(a, b) + 1), part: null };
 	}
 	if (mods.toggle) {
-		if (selection.objects.includes(name)) return { ...without(selection, name), part: null, anchor: name };
-		return { ...selection, objects: [...selection.objects, name], part: null, anchor: name };
+		if (selection.objects.includes(name)) return { ...without(selection, name), part: heldPart(selection, name), anchor: name };
+		return { ...selection, objects: [...selection.objects, name], part: heldPart(selection, name), anchor: name };
 	}
 	// the owner row means the whole object: its record picks go
 	return { objects: [name], records: {}, part: null, anchor: name };
@@ -92,7 +100,7 @@ export function clickRecord(
 	const objects = mods.toggle || mods.extend ? (selection.objects.includes(name) ? selection.objects : [...selection.objects, name]) : [name];
 	const records = mods.toggle || mods.extend ? { ...selection.records, [name]: next } : { [name]: next };
 	if (next.length === 0) delete records[name];
-	return { objects, records, part: null, anchor: name };
+	return { objects, records, part: mods.toggle || mods.extend ? heldPart(selection, name) : null, anchor: name };
 }
 
 /**
@@ -112,7 +120,7 @@ export function clickRecords(selection: Selection, name: string, indices: number
 	const objects = together ? (selection.objects.includes(name) ? selection.objects : [...selection.objects, name]) : [name];
 	const records = together ? { ...selection.records, [name]: next } : { [name]: next };
 	if (next.length === 0) delete records[name];
-	return { objects, records, part: null, anchor: name };
+	return { objects, records, part: together ? heldPart(selection, name) : null, anchor: name };
 }
 
 /** The records in row `r` of a grid, holes left out. */
@@ -147,6 +155,8 @@ export function rectangle(grid: number[][], from: number, to: number): number[] 
  * A part of a geometry clicked: the geometry is selected, with the part named. Element groups take
  * the modifiers as objects do, within one geometry: Cmd (Ctrl) adds or takes one away, Shift picks
  * the run from the last one picked plainly. `order` is the geometry's groups as the tree lists them.
+ * With Cmd or Shift the other objects selected stay, with their picks: element groups go with a
+ * shape set picked beside them.
  */
 /** The parts of a geometry picked together with Cmd (Ctrl) or Shift: element groups, and solids. */
 const TOGETHER = new Set(['group', 'solid']);
@@ -160,6 +170,11 @@ export function clickPart(
 	order: (string | number)[] = []
 ): Selection {
 	const was = selection.part;
+	const together = mods.toggle || mods.extend;
+	const others = together ? selection.objects.filter((o) => o !== name) : [];
+	const objects = [name, ...others];
+	const records: Record<string, number[]> = {};
+	for (const other of others) if (selection.records[other]) records[other] = selection.records[other];
 	if (TOGETHER.has(kind) && was?.kind === kind && was.name === name && (mods.toggle || mods.extend)) {
 		const held = was.ids ?? [was.id];
 		let ids: (string | number)[];
@@ -168,11 +183,11 @@ export function clickPart(
 			const b = order.indexOf(id);
 			ids = a < 0 || b < 0 ? [...held, id] : order.slice(Math.min(a, b), Math.max(a, b) + 1);
 		} else ids = held.includes(id) ? held.filter((g) => g !== id) : [...held, id];
-		if (!ids.length) return { objects: [name], records: {}, part: null, anchor: name };
+		if (!ids.length) return { objects, records, part: null, anchor: name };
 		const anchor = ids.includes(was.id) ? was.id : ids[0];
-		return { objects: [name], records: {}, part: { name, kind, id: anchor, ...(ids.length > 1 ? { ids } : {}) }, anchor: name };
+		return { objects, records, part: { name, kind, id: anchor, ...(ids.length > 1 ? { ids } : {}) }, anchor: name };
 	}
-	return { objects: [name], records: {}, part: { name, kind, id }, anchor: name };
+	return { objects, records, part: { name, kind, id }, anchor: name };
 }
 
 /** Whether a part is picked: the one part, or one of the element groups or solids picked together. */

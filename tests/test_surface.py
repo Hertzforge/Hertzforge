@@ -1,4 +1,4 @@
-"""Keep Surface (`core.surface`, `Project.keep_surface`): the nodes inside each element group
+"""Remove Internal Nodes (`core.surface`, `Project.remove_internal_nodes`): the nodes inside each element group
 dropped, its solids replaced by their outer faces, and its shape sets cut to the nodes kept.
 
 Every expected node set is worked out from coordinates, not from faces: a node of a block
@@ -254,7 +254,7 @@ def test_a_geometry_picked_alone_gives_its_surface_alone():
     and nothing is made from it."""
     geometry = _model()
     project = _project(geometry, _shapes(geometry))
-    done = project.keep_surface('Model')
+    done = project.remove_internal_nodes('Model')
     assert done['geometry'] == 'Model surface' and done['shapes'] is None
     assert set(project) == {'Model', 'Modes', 'Model surface'}
     assert project.object_group_of('Model surface') in (None, [], ['Model surface'])
@@ -270,7 +270,7 @@ def test_a_geometry_and_a_set_picked_give_both_linked():
     project.link('Model', 'Other')
     inside = _inside(geometry)
     _measured(project, inside)
-    done = project.keep_surface('Model', 'Modes')
+    done = project.remove_internal_nodes('Model', 'Modes')
     assert done['geometry'] == 'Model surface' and done['shapes'] == 'Modes surface'
     assert set(project.object_group_of('Model surface')) == {'Model surface', 'Modes surface'}
     assert 'Other surface' not in project, 'a set not picked is not reduced'
@@ -284,7 +284,7 @@ def test_a_geometry_and_a_set_picked_give_both_linked():
 def test_the_modes_given_are_the_ones_kept():
     geometry = _model()
     project = _project(geometry, _shapes(geometry))
-    done = project.keep_surface('Model', 'Modes', modes=[0, 2])
+    done = project.remove_internal_nodes('Model', 'Modes', modes=[0, 2])
     cut = project['Modes surface']
     assert list(cut.frequency) == [10.0, 30.0]
     kept = [k for k, dof in enumerate(project['Modes'].coordinate)
@@ -310,9 +310,9 @@ def test_a_set_on_another_geometry_is_refused():
     other = block([0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], 0.5, 'small')
     project.add('Small', other)
     with pytest.raises(ValueError, match='Modes names node .*, which Small does not have'):
-        project.keep_surface('Small', 'Modes')
+        project.remove_internal_nodes('Small', 'Modes')
     with pytest.raises(TypeError, match="'Model' is not a shape set"):
-        project.keep_surface('Small', 'Model')
+        project.remove_internal_nodes('Small', 'Model')
     assert 'Small surface' not in project
 
 
@@ -320,13 +320,13 @@ def test_a_geometry_of_no_solids_is_refused():
     project = Project()
     project.add('Plate', plane([0, 0, 0], [1, 0, 0], [0, 1, 0], 0.25, 'p'))
     with pytest.raises(ValueError, match='Plate has no solid elements'):
-        project.keep_surface('Plate')
+        project.remove_internal_nodes('Plate')
     project.add('Modes', _shapes(project['Plate']))
     with pytest.raises(TypeError, match='not a geometry'):
-        project.keep_surface('Modes')
-    assert 'keep_surface' not in [verb for verb, _words in project.verbs('Plate')]
+        project.remove_internal_nodes('Modes')
+    assert 'remove_internal_nodes' not in [verb for verb, _words in project.verbs('Plate')]
     project.add('Model', _model())
-    assert 'keep_surface' in [verb for verb, _words in project.verbs('Model')]
+    assert 'remove_internal_nodes' in [verb for verb, _words in project.verbs('Model')]
 
 
 def test_the_size_saved_is_what_the_file_saves(tmp_path):
@@ -336,7 +336,7 @@ def test_the_size_saved_is_what_the_file_saves(tmp_path):
     project = _project(big, _shapes(big, modes=20))
     full = tmp_path / 'full.hforge'
     project.save(full)
-    done = project.keep_surface('Model', 'Modes')
+    done = project.remove_internal_nodes('Model', 'Modes')
     del project['Model'], project['Modes']
     small = tmp_path / 'small.hforge'
     project.save(small)
@@ -344,3 +344,57 @@ def test_the_size_saved_is_what_the_file_saves(tmp_path):
     estimate = done['bytes'] - done['surface_bytes']
     assert abs(estimate - saved) < 0.05 * saved, (estimate, saved)
     assert done['bytes'] == stored_bytes(big) + stored_bytes(_shapes(big, modes=20))
+
+
+def test_only_the_groups_given_lose_their_inside():
+    """Block B alone: its eight inside nodes go and its bricks become faces; block A keeps
+    every brick and every node, the face the two share included."""
+    geometry = _model()
+    a, b = (int(geometry.group_id[list(geometry.group_name).index(n)]) for n in 'AB')
+    made, report = surface(geometry, groups=[b])
+    gone = set(geometry.node_id.tolist()) - set(made.node_id.tolist())
+    xyz = dict(zip(geometry.node_id.tolist(), geometry.node_xyz.tolist(), strict=True))
+    assert len(gone) == report['removed'] == 8
+    assert all(3 < xyz[n][0] < 6 and 0 < xyz[n][1] < 3 and 0 < xyz[n][2] < 3 for n in gone)
+    bricks = np.asarray(geometry.elem_type) == 115
+    assert report['solids'] == int((bricks & (geometry.elem_group == b)).sum())
+    kept_bricks = (np.asarray(made.elem_type) == 115) & (made.elem_group == a)
+    assert int(kept_bricks.sum()) == int((bricks & (geometry.elem_group == a)).sum())
+    assert not ((np.asarray(made.elem_type) == 115) & (made.elem_group == b)).any()
+    assert surface(geometry, groups=[a])[1]['removed'] == 4
+
+
+def test_a_mate_stays_unless_a_group_it_joins_is_reduced():
+    project = Project('p')
+    name = project.new_geometry('Part', unit='in')
+    for k, (center, widths, label) in enumerate((((0, 0, 0), (4, 2, 1), 'base'),
+                                                 ((1.5, 0, 1), (1, 2, 1), 'post'),
+                                                 ((0, 5, 0), (1, 1, 1), 'side'))):
+        solid = project.add_solid_block(name, center, widths, name=label, unit='in')
+        project.mesh_solids(name, [solid], 0.5, unit='in', apart=k > 0)
+    project.mate_surfaces(name, ['post', 'base'])
+    geometry = project[name]
+    group = {n: int(geometry.group_id[list(geometry.group_name).index(n)])
+             for n in ('base', 'post', 'side')}
+    assert len(surface(geometry, groups=[group['side']])[0].mates) == 1
+    assert surface(geometry, groups=[group['post']])[0].mates == []
+    assert surface(geometry)[0].mates == []
+
+
+def test_groups_picked_are_checked():
+    geometry = _model()
+    project = _project(geometry, _shapes(geometry))
+    plates = int(geometry.group_id[list(geometry.group_name).index('mid')])
+    with pytest.raises(ValueError, match='Model has no element group 99'):
+        project.surface_of('Model', groups=[99])
+    with pytest.raises(ValueError, match=f'element group {plates} of Model holds no solid'):
+        project.surface_of('Model', groups=[plates])
+
+
+def test_groups_and_a_set_picked_give_both_cut_to_those_groups():
+    geometry = _model()
+    project = _project(geometry, _shapes(geometry))
+    b = int(geometry.group_id[list(geometry.group_name).index('B')])
+    done = project.remove_internal_nodes('Model', 'Modes', groups=[b])
+    assert done['removed'] == 8 and done['dofs'] == (3 * 112, 3 * 104)
+    assert project.object_group_of('Model surface') == project.object_group_of('Modes surface')

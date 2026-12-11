@@ -212,7 +212,7 @@ export const ROW_GLYPHS: Record<string, string> = {
 	'project.index_file': 'add',
 	'project.index_run_log_files': 'add',
 	'project.integrate': 'integrate',
-	'project.keep_surface': 'geometry',
+	'project.remove_internal_nodes': 'geometry',
 	'project.kurtosis': 'kurtosis',
 	'project.level_error': 'residual',
 	'project.make_realizable': 'realizability',
