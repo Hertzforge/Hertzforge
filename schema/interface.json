@@ -8799,6 +8799,10 @@
         "min_level": 1
       },
       {
+        "name": "fit.scale",
+        "min_level": 1
+      },
+      {
         "name": "fit.start",
         "min_level": 1
       },
