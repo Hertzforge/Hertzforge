@@ -138,6 +138,11 @@ pub struct Setting {
     pub site_ceiling: u8,
     pub listen: SocketAddr,
     pub clients: Vec<InstalledClient>,
+    /// The site allows a walk-away hand-off (a series with no person present).
+    pub walk_away: bool,
+    /// The notification channels ([`crate::notify`]); their secrets are in a file
+    /// of their own.
+    pub notify: Vec<crate::notify::Channel>,
     /// Whether the admin password file is there and passes the file rules ([`read`]
     /// says; not in the setting file, and never the hash itself).
     pub password_set: bool,
@@ -150,6 +155,8 @@ impl Default for Setting {
             site_ceiling: 0,
             listen: DEFAULT_LISTEN.parse().expect("the default address parses"),
             clients: Vec::new(),
+            walk_away: false,
+            notify: Vec::new(),
             password_set: false,
         }
     }
@@ -157,8 +164,10 @@ impl Default for Setting {
 
 impl Setting {
     /// The file's text.
+    /// `walk_away` and `notify` are written only when set, so a setting without
+    /// them is the file it was before they were.
     pub fn to_json(&self) -> Value {
-        json!({
+        let mut v = json!({
             "version": VERSION,
             "enabled": self.enabled,
             "site_ceiling": self.site_ceiling,
@@ -166,7 +175,14 @@ impl Setting {
             "clients": self.clients.iter().map(|c| json!({
                 "name": c.name, "sha256": c.sha256, "ceiling": c.ceiling,
             })).collect::<Vec<_>>(),
-        })
+        });
+        if self.walk_away {
+            v["walk_away"] = Value::Bool(true);
+        }
+        if !self.notify.is_empty() {
+            v["notify"] = self.notify.iter().map(|c| c.to_json()).collect();
+        }
+        v
     }
 
     /// The setting a file's text holds, every member checked; unknown members are
@@ -175,7 +191,15 @@ impl Setting {
         let v: Value =
             serde_json::from_str(text).map_err(|e| format!("it is not readable JSON: {e}"))?;
         let o = v.as_object().ok_or("it is not a JSON object")?;
-        const KNOWN: [&str; 5] = ["version", "enabled", "site_ceiling", "listen", "clients"];
+        const KNOWN: [&str; 7] = [
+            "version",
+            "enabled",
+            "site_ceiling",
+            "listen",
+            "clients",
+            "walk_away",
+            "notify",
+        ];
         if let Some(k) = o.keys().find(|k| !KNOWN.contains(&k.as_str())) {
             return Err(format!(
                 "it has a member this version does not read: \"{k}\""
@@ -244,11 +268,36 @@ impl Setting {
                 ceiling,
             });
         }
+        let walk_away = match o.get("walk_away") {
+            None => false,
+            Some(v) => v.as_bool().ok_or("\"walk_away\" is not true or false")?,
+        };
+        let mut notify: Vec<crate::notify::Channel> = Vec::new();
+        if let Some(list) = o.get("notify") {
+            for c in list.as_array().ok_or("\"notify\" is not a list")? {
+                let c = crate::notify::Channel::parse(c)?;
+                if notify.iter().any(|x| x.name == c.name) {
+                    return Err(format!(
+                        "notification channel \"{}\" is there twice",
+                        c.name
+                    ));
+                }
+                notify.push(c);
+            }
+            if notify.len() > crate::notify::MAX_CHANNELS {
+                return Err(format!(
+                    "it has more than {} notification channels",
+                    crate::notify::MAX_CHANNELS
+                ));
+            }
+        }
         Ok(Setting {
             enabled,
             site_ceiling,
             listen,
             clients,
+            walk_away,
+            notify,
             password_set: false,
         })
     }
@@ -488,6 +537,10 @@ pub struct SeatSummary {
     pub listen: Option<SocketAddr>,
     /// The installed clients while on (none while off).
     pub clients: Vec<InstalledClient>,
+    /// The site allows a walk-away hand-off, while on.
+    pub walk_away: bool,
+    /// The notification channels while on (none while off); no secret.
+    pub notify: Vec<crate::notify::Channel>,
     /// Why a setting file there is not honoured, in words.
     pub problem: Option<String>,
     /// A setting file is there (honoured or not). With none, `session.state` and
@@ -508,6 +561,8 @@ impl SeatSummary {
             site_ceiling: 0,
             listen: None,
             clients: Vec::new(),
+            walk_away: false,
+            notify: Vec::new(),
             present: problem.is_some(),
             problem,
         }
@@ -534,6 +589,8 @@ impl SeatSummary {
                 site_ceiling: s.site_ceiling,
                 listen: Some(s.listen),
                 clients: s.clients,
+                walk_away: s.walk_away,
+                notify: s.notify,
                 problem: None,
                 present: true,
             },
@@ -546,6 +603,58 @@ impl SeatSummary {
             return None;
         }
         self.clients.iter().find(|c| c.sha256 == sha256)
+    }
+
+    /// Why a walk-away hand-off (a series with no person present) is refused now,
+    /// by its reason and in words: the site must allow it, and at least one
+    /// notification channel must be configured whose last test succeeded.
+    pub fn walk_away_refusal(&self) -> Option<(&'static str, String)> {
+        if !self.enabled || !self.walk_away {
+            return Some((
+                "walk_away_not_allowed",
+                "This station's seat setting does not allow walk-away; an administrator \
+                 allows it on the station (sds-control seat walk-away on)."
+                    .into(),
+            ));
+        }
+        if self.notify.is_empty() {
+            return Some((
+                "walk_away_no_channel",
+                "Walk-away needs a notification channel, so a person is told of alarms, \
+                 ends and requests; none is configured (sds-control seat add-notify)."
+                    .into(),
+            ));
+        }
+        if !self
+            .notify
+            .iter()
+            .any(crate::notify::Channel::takes_walk_away_events)
+        {
+            return Some((
+                "walk_away_no_channel",
+                "Walk-away needs a notification channel that takes alarms and requests for \
+                 a person (--events with alarm and person); none does."
+                    .into(),
+            ));
+        }
+        if self.walk_away_channels().next().is_none() {
+            return Some((
+                "walk_away_untested",
+                "Walk-away needs a notification channel that takes alarms and requests for \
+                 a person and whose last test, sent by the service, succeeded; none has \
+                 (sds-control seat test-notify <name>)."
+                    .into(),
+            ));
+        }
+        None
+    }
+
+    /// The channels walk-away relies on: each takes alarms and requests for a person,
+    /// and its last test succeeded.
+    pub fn walk_away_channels(&self) -> impl Iterator<Item = &crate::notify::Channel> {
+        self.notify
+            .iter()
+            .filter(|c| c.takes_walk_away_events() && c.tested_ok())
     }
 
     /// The run log's words for the setting.

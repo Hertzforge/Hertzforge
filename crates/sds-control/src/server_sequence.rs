@@ -28,7 +28,9 @@ use crate::protocol::{ErrorCode, MethodError};
 use crate::record::ClosingNote;
 use crate::seat;
 use crate::seat_protected;
-use crate::sequence::{self, Hook, HookAt, HookDo, Problem, Providers, Sequence, Step};
+use crate::sequence::{
+    self, ConfirmStep, Hook, HookAt, HookDo, Problem, Providers, RunRef, Sequence, Step,
+};
 use serde_json::{json, Map, Value};
 use std::io::Write;
 use std::path::PathBuf;
@@ -64,10 +66,16 @@ const LOOK: Duration = Duration::from_millis(100);
 /// How long the runner waits for a run's approval to be seen ended.
 const SETTLE: Duration = Duration::from_secs(5);
 
+/// How long a confirm step waits for the record of the run it judges to end.
+const RECORD_END: Duration = Duration::from_secs(30);
+
 /// The loaded sequence and its series.
 #[derive(Default)]
 pub(super) struct Slot {
     loaded: Option<Sequence>,
+    /// What the providers found against the loaded sequence when it was loaded
+    /// (each confirm step's recipe asked of the analysis service).
+    checked: Vec<Problem>,
     run: Option<Series>,
     stop: Option<tokio::sync::watch::Sender<bool>>,
 }
@@ -98,6 +106,8 @@ struct Series {
     seat_lost: bool,
     /// The run of the step being made has ended: it needs the seat no more.
     run_ended: bool,
+    /// Each run step's run folder, by step, once the run has ended.
+    folders: std::collections::HashMap<usize, String>,
 }
 
 /// The connection that started a series and the seat it held then.
@@ -233,6 +243,28 @@ impl Service {
         }
     }
 
+    /// Give the service its provider of confirmation runs only, leaving the
+    /// instrument provider as it is (so the order with the instruments' start
+    /// does not matter).
+    pub fn set_confirm_provider(&self, confirm: std::sync::Arc<dyn sequence::ConfirmProvider>) {
+        match self.sequence_providers.write() {
+            Ok(mut p) => p.confirm = Some(confirm),
+            Err(p) => p.into_inner().confirm = Some(confirm),
+        }
+    }
+
+    /// What the service's binary does as it starts: `confirm` becomes the provider
+    /// of confirmation runs, then the station's instruments start from the list in
+    /// its data folder ([`Service::start_instruments`], whose answer this is) and
+    /// become the instrument provider. Both stay set, whichever is set first.
+    pub fn start_sequence_providers(
+        self: &std::sync::Arc<Self>,
+        confirm: std::sync::Arc<dyn sequence::ConfirmProvider>,
+    ) -> Result<usize, String> {
+        self.set_confirm_provider(confirm);
+        self.start_instruments()
+    }
+
     fn providers(&self) -> Providers {
         match self.sequence_providers.read() {
             Ok(p) => p.clone(),
@@ -336,12 +368,15 @@ impl Service {
                 json!({"problems": problems_json(&p)}),
             )
         })?;
-        let problems = sequence::provider_problems(&seq, &self.providers());
+        let mut problems = sequence::provider_problems(&seq, &self.providers());
+        let checked = self.confirm_checks(&seq).await;
+        problems.extend(checked.iter().cloned());
         let answer_steps = seq.steps_json();
         let (name, digest) = (seq.name.clone(), seq.digest.clone());
         {
             let mut slot = self.seq_slot();
             slot.loaded = Some(seq);
+            slot.checked = checked;
             slot.run = None;
         }
         let mut inner = self.inner.lock().await;
@@ -388,7 +423,8 @@ impl Service {
         };
         Ok(match read {
             Ok(seq) => {
-                let p = sequence::provider_problems(&seq, &self.providers());
+                let mut p = sequence::provider_problems(&seq, &self.providers());
+                p.extend(self.confirm_checks(&seq).await);
                 json!({"valid": p.is_empty(), "digest": seq.digest, "problems": problems_json(&p)})
             }
             Err(p) => json!({"valid": false, "digest": Value::Null, "problems": problems_json(&p)}),
@@ -406,8 +442,15 @@ impl Service {
     /// The loaded sequence, for a series request bound to it (seat.request with
     /// `"sequence": true`): refused when none is loaded or it cannot run here.
     pub(super) fn sequence_to_request(&self) -> Result<Sequence, MethodError> {
-        let seq = self.seq_slot().loaded.clone().ok_or_else(no_sequence)?;
-        let problems = sequence::provider_problems(&seq, &self.providers());
+        let (seq, checked) = {
+            let slot = self.seq_slot();
+            (
+                slot.loaded.clone().ok_or_else(no_sequence)?,
+                slot.checked.clone(),
+            )
+        };
+        let mut problems = sequence::provider_problems(&seq, &self.providers());
+        problems.extend(checked);
         if !problems.is_empty() {
             return Err(refused(
                 "sequence_invalid",
@@ -429,7 +472,7 @@ impl Service {
         self: &Arc<Self>,
         conn: &Conn,
     ) -> Result<Value, MethodError> {
-        let seq = {
+        let (seq, checked) = {
             let slot = self.seq_slot();
             if slot.running() {
                 return Err(refused(
@@ -438,9 +481,13 @@ impl Service {
                     json!({}),
                 ));
             }
-            slot.loaded.clone().ok_or_else(no_sequence)?
+            (
+                slot.loaded.clone().ok_or_else(no_sequence)?,
+                slot.checked.clone(),
+            )
         };
-        let problems = sequence::provider_problems(&seq, &self.providers());
+        let mut problems = sequence::provider_problems(&seq, &self.providers());
+        problems.extend(checked);
         if !problems.is_empty() {
             return Err(refused(
                 "sequence_invalid",
@@ -523,6 +570,7 @@ impl Service {
                 log_seq: 0,
                 seat_lost: false,
                 run_ended: false,
+                folders: std::collections::HashMap::new(),
             });
             slot.stop = Some(tx);
         }
@@ -708,6 +756,28 @@ impl Service {
         }
     }
 
+    /// At each step's start, for a series an agent runs: what its hand-off needs
+    /// still holds ([`Service::series_hold`]: a person present, or walk-away still
+    /// allowed and its channels delivering). Otherwise the series stops here, with
+    /// the reason, and a live run it made is left to finish under its own rules.
+    async fn hand_off_check(&self) -> Result<(), String> {
+        let agent_owned = self.seq_slot().run.as_ref().is_some_and(|r| r.owner.agent);
+        if !agent_owned {
+            return Ok(());
+        }
+        let held = {
+            let inner = self.inner.lock().await;
+            self.series_hold(&inner)
+        };
+        let Err((_, why)) = held else {
+            return Ok(());
+        };
+        if let Some(r) = self.seq_slot().run.as_mut() {
+            r.stop_reason.get_or_insert(why.clone());
+        }
+        Err(why)
+    }
+
     /// `fut`, unless the series is stopped first: then it is dropped (a wait or a
     /// provider's call is cancelled) and the `Err` is the stop's reason.
     async fn unless_stopped<T>(
@@ -799,6 +869,10 @@ impl Service {
                     result = Err(self.stop_words());
                     break;
                 }
+                if let Err(why) = self.hand_off_check().await {
+                    result = Err(why);
+                    break;
+                }
                 self.set_step(i, "running", None);
                 self.seq_entry(
                     &seq,
@@ -847,6 +921,15 @@ impl Service {
                     &by,
                 )
                 .await;
+                self.tell(
+                    crate::notify::Event::Person,
+                    format!("Hertzforge: sequence {} stopped", seq.name),
+                    format!(
+                        "Sequence {} stopped: {why}. A person decides what happens next.",
+                        seq.name
+                    ),
+                    json!({"why": "series_stopped", "sequence": seq.name, "reason": why}),
+                );
                 if let Some(r) = self.seq_slot().run.as_mut() {
                     r.stop_reason.get_or_insert(why);
                 }
@@ -877,30 +960,11 @@ impl Service {
         match &seq.steps[i] {
             Step::Person { say } => self.person_step(seq, i, say, by, stop).await.map(|_| None),
             Step::Run { .. } => self.run_run_step(conn, seq, i, by, stop).await.map(Some),
-            Step::Confirm { name, criteria } => {
+            Step::Confirm(c) => {
                 let p = providers
                     .confirm
                     .ok_or("no provider of confirmation runs")?;
-                self.owner_check().await?;
-                let v = self
-                    .unless_stopped(stop, async {
-                        p.confirm(name, criteria)
-                            .await
-                            .map_err(|e| format!("confirmation {name} could not be judged: {e}"))
-                    })
-                    .await?;
-                let verdict = if v.passed { "passed" } else { "did not pass" };
-                self.seq_entry(
-                    seq,
-                    Some(i),
-                    format!("confirmation {name} {verdict}: {}", v.evidence),
-                    by,
-                )
-                .await;
-                match v.passed {
-                    true => Ok(Some("passed".into())),
-                    false => Err(format!("confirmation {name} did not pass")),
-                }
+                self.confirm_step(seq, i, c, p, by, stop).await.map(Some)
             }
             Step::WaitFor {
                 instrument,
@@ -968,6 +1032,185 @@ impl Service {
         }
     }
 
+    /// The folder a confirm step's reference names: a run step's of this series
+    /// (once its record has ended), or a path in the data folder.
+    fn confirm_folder(&self, r: &RunRef) -> Result<PathBuf, String> {
+        match r {
+            RunRef::Step(j) => self
+                .seq_slot()
+                .run
+                .as_ref()
+                .and_then(|s| s.folders.get(j).cloned())
+                .map(PathBuf::from)
+                .ok_or_else(|| format!("step {} made no run folder", j + 1)),
+            RunRef::Path(p) => {
+                let path = self.opts.data_root.join(p);
+                let roots = [self.opts.data_root.clone(), self.opts.records_root()];
+                if !seat_protected::inside_roots(&path, &roots) {
+                    return Err(format!(
+                        "{} is not a folder inside the service's data or records folder",
+                        path.display()
+                    ));
+                }
+                Ok(path)
+            }
+        }
+    }
+
+    /// The run folder a confirm step judges: a run this series made. A step's index
+    /// names one; a path must be the folder of one of this series' runs, so a step
+    /// cannot judge an old run in place of the one the series just made.
+    fn judged_folder(&self, name: &str, r: &RunRef) -> Result<PathBuf, String> {
+        let path = self.confirm_folder(r)?;
+        if let RunRef::Path(_) = r {
+            let ours: Vec<PathBuf> = self
+                .seq_slot()
+                .run
+                .as_ref()
+                .map(|s| s.folders.values().map(PathBuf::from).collect())
+                .unwrap_or_default();
+            let same = |a: &PathBuf| {
+                a == &path
+                    || matches!((a.canonicalize(), path.canonicalize()),
+                                (Ok(x), Ok(y)) if x == y)
+            };
+            if !ours.iter().any(same) {
+                return Err(format!(
+                    "confirmation {name}: {} is not a run this series made; a confirm step \
+                     judges a run of its own series",
+                    path.display()
+                ));
+            }
+        }
+        Ok(path)
+    }
+
+    /// What the confirm steps of `seq` cannot do here: a folder named by path that is
+    /// not in the data or records folder, and what the confirmation provider finds
+    /// (its recipe, version, digest and parameters).
+    async fn confirm_checks(&self, seq: &Sequence) -> Vec<Problem> {
+        let provider = self.providers().confirm;
+        let mut out = Vec::new();
+        for (i, s) in seq.steps.iter().enumerate() {
+            let Step::Confirm(c) = s else { continue };
+            for r in c.run.iter().chain(c.inputs.iter().map(|(_, r)| r)) {
+                if let RunRef::Path(_) = r {
+                    if let Err(e) = self.confirm_folder(r) {
+                        out.push(Problem {
+                            step: Some(i),
+                            reason: "confirm_folder_outside",
+                            message: format!("{e}."),
+                        });
+                    }
+                }
+            }
+            let Some(p) = provider.as_ref().filter(|p| p.knows(&c.name)) else {
+                continue;
+            };
+            match p.check(c).await {
+                Ok(found) => out.extend(found.into_iter().map(|(reason, message)| Problem {
+                    step: Some(i),
+                    reason,
+                    message,
+                })),
+                Err(e) => out.push(Problem {
+                    step: Some(i),
+                    reason: "confirm_provider_unreachable",
+                    message: e,
+                }),
+            }
+        }
+        out
+    }
+
+    /// A confirm step: the confirmation run on the folder it names, once that
+    /// run's record has ended. Its verdict and evidence go into the series' log,
+    /// the run log (the next run's) and the judged folder's own log; anything but
+    /// a pass stops the series.
+    async fn confirm_step(
+        &self,
+        seq: &Sequence,
+        i: usize,
+        c: &ConfirmStep,
+        p: Arc<dyn sequence::ConfirmProvider>,
+        by: &str,
+        stop: &mut tokio::sync::watch::Receiver<bool>,
+    ) -> Result<String, String> {
+        let name = &c.name;
+        let run = match &c.run {
+            Some(r) => Some(self.judged_folder(name, r)?),
+            None => None,
+        };
+        let mut inputs = Map::new();
+        for (k, r) in &c.inputs {
+            let f = self.confirm_folder(r)?;
+            inputs.insert(k.clone(), json!(f.display().to_string()));
+        }
+        // A run's record ends (end.json) a moment after the run does.
+        if let Some(f) = &run {
+            let until = Instant::now() + RECORD_END;
+            while !f.join("end.json").is_file() {
+                if Self::stopping(stop) {
+                    return Err(self.stop_words());
+                }
+                if Instant::now() >= until {
+                    return Err(format!(
+                        "confirmation {name}: the record of {} did not end within {} s",
+                        f.display(),
+                        RECORD_END.as_secs()
+                    ));
+                }
+                Self::look(stop).await;
+            }
+        }
+        self.owner_check().await?;
+        let folder = run.as_ref().map(|f| f.display().to_string());
+        let v = self
+            .unless_stopped(stop, async {
+                p.confirm(c, folder.as_deref(), &inputs)
+                    .await
+                    .map_err(|e| format!("confirmation {name} could not be judged: {e}"))
+            })
+            .await;
+        let (passed, text, evidence) = match &v {
+            Ok(v) => (
+                v.passed,
+                format!("confirmation {}", v.summary),
+                v.evidence.clone(),
+            ),
+            Err(e) => (false, e.clone(), Value::Null),
+        };
+        let mut more = Map::new();
+        more.insert("confirmation".into(), json!(name));
+        more.insert("version".into(), json!(c.version));
+        more.insert("passed".into(), json!(passed));
+        more.insert("folder".into(), json!(folder));
+        more.insert("verdict".into(), evidence.clone());
+        self.seq_entry_with(seq, Some(i), text.clone(), by, more)
+            .await;
+        if let Some(f) = &run {
+            let mut entry = Map::new();
+            entry.insert("at_unix".into(), json!(now_unix()));
+            entry.insert("frame".into(), Value::Null);
+            entry.insert("kind".into(), json!(SEQUENCE_KIND));
+            entry.insert("text".into(), json!(text));
+            entry.insert(
+                "data".into(),
+                json!({"action": "confirmation", "sequence": seq.name, "step": i, "by": by,
+                       "confirmation": name, "version": c.version, "passed": passed,
+                       "verdict": evidence}),
+            );
+            if let Err(e) = super::note_methods::append_to_folder(f, entry) {
+                eprintln!("confirmation {name}: the run folder's log: {e}");
+            }
+        }
+        match v {
+            Ok(v) if v.passed => Ok("passed".into()),
+            Ok(v) => Err(format!("confirmation {}", v.summary)),
+            Err(e) => Err(e),
+        }
+    }
+
     /// A person step: Gate 2 is cleared, and the series waits for a person to say
     /// the setup is ready.
     async fn person_step(
@@ -991,6 +1234,17 @@ impl Service {
             inner.session.approvals.ready_count()
         };
         self.set_state("waiting_for_person");
+        self.tell(
+            crate::notify::Event::Person,
+            format!("Hertzforge: sequence {} needs a person", seq.name),
+            format!(
+                "Step {} of sequence {} asks a person: {say}. The series waits until a person \
+                 says the setup is ready.",
+                i + 1,
+                seq.name
+            ),
+            json!({"why": "person_step", "sequence": seq.name, "step": i, "say": say}),
+        );
         let who = loop {
             if Self::stopping(stop) {
                 return Err(self.stop_words());
@@ -1075,6 +1329,9 @@ impl Service {
         if let Ok((st, _)) = self.call_erased(conn, &state_method, &Map::new()).await {
             if let Some(f) = st["record"]["folder"].as_str() {
                 more.insert("folder".into(), json!(f));
+                if let Some(r) = self.seq_slot().run.as_mut() {
+                    r.folders.insert(i, f.to_owned());
+                }
             }
         }
         self.seq_entry_with(seq, Some(i), ended, by, more).await;

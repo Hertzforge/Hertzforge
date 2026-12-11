@@ -1649,6 +1649,7 @@
         "handed_by": {"type": "string", "minLength": 1},
         "stop_on": {"type": "array", "items": {"enum": ["warning", "hold"]}},
         "suspended": {"enum": [null, "warning", "hold"]},
+        "walk_away": {"type": "boolean", "description": "A walk-away hand-off: a series with no person present."},
         "setup_ready": {"type": "boolean"},
         "requests": {"type": "array", "items": {"$ref": "#/$defs/seatRequest"}},
         "approval_in_force": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/seatApprovalInForce"}]},
@@ -1687,6 +1688,7 @@
         "handed_by": {"type": "string", "minLength": 1},
         "stop_on": {"type": "array", "items": {"enum": ["warning", "hold"]}},
         "suspended": {"enum": [null, "warning", "hold"]},
+        "walk_away": {"type": "boolean", "description": "A walk-away hand-off: a series with no person present."},
         "setup_ready": {"type": "boolean"},
         "requests": {"type": "array", "items": {"$ref": "#/$defs/seatRequest"}},
         "approval_in_force": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/seatApprovalInForce"}]},
@@ -1699,7 +1701,51 @@
         "to": {"type": "string", "minLength": 1},
         "level": {"type": "integer", "minimum": 0, "maximum": 3},
         "scope": {"enum": ["run", "series", "until_taken_back"]},
-        "stop_on": {"type": "array", "items": {"enum": ["warning", "hold"]}}
+        "stop_on": {"type": "array", "items": {"enum": ["warning", "hold"]}},
+        "walk_away": {"type": "boolean", "description": "A series with no person present; needs scope series, the site's leave and a notification channel whose last test succeeded."}
+      }
+    },
+    "seatClientsResult": {
+      "type": "object", "required": ["enabled", "site_ceiling", "listen", "clients", "walk_away", "notify"],
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "site_ceiling": {"type": "integer", "minimum": 0, "maximum": 3},
+        "listen": {"type": ["string", "null"], "description": "The agent listener's address and port while the seat is on."},
+        "clients": {
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["name", "ceiling", "connected"], "additionalProperties": false,
+            "properties": {
+              "name": {"type": "string", "minLength": 1},
+              "ceiling": {"type": "integer", "minimum": 0, "maximum": 3},
+              "connected": {"type": "boolean"}
+            }
+          }
+        },
+        "walk_away": {"type": "boolean", "description": "The site allows a walk-away hand-off."},
+        "notify": {
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["name", "kind", "host", "events", "last_test"],
+            "additionalProperties": false,
+            "properties": {
+              "name": {"type": "string", "minLength": 1},
+              "kind": {"enum": ["webhook", "email"]},
+              "host": {"type": "string"},
+              "events": {"type": "array", "items": {"enum": ["alarm", "run_end", "hand_back", "person"]}},
+              "last_test": {
+                "oneOf": [
+                  {"type": "null"},
+                  {
+                    "type": "object", "required": ["at", "ok", "detail"], "additionalProperties": false,
+                    "properties": {"at": {"type": "string"}, "ok": {"type": "boolean"}, "detail": {"type": "string"}}
+                  }
+                ]
+              }
+            }
+          }
+        }
       }
     },
     "seatTakeBackParams": {
@@ -1883,6 +1929,16 @@
         "ids": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
         "reason": {"type": "string", "minLength": 1},
         "by": {"type": "string", "minLength": 1}
+      }
+    },
+    "seatNotifyDropped": {
+      "description": "A notification the service's queue dropped (full: its least urgent message goes, never an alarm while a less urgent one waits) or discarded (the seat turned off, the channel removed). channel is null when it was dropped before reaching a channel's queue.",
+      "type": "object", "required": ["event", "title", "channel", "why"], "additionalProperties": false,
+      "properties": {
+        "event": {"enum": ["alarm", "run_end", "hand_back", "person", "test"]},
+        "title": {"type": "string"},
+        "channel": {"type": ["string", "null"]},
+        "why": {"type": "string", "minLength": 1}
       }
     },
     "runOutcomeParams": {
@@ -2176,7 +2232,13 @@
           "properties": {
             "step": {"const": "confirm"},
             "name": {"type": "string", "minLength": 1},
-            "criteria": {"type": "object"}
+            "criteria": {"type": "object"},
+            "version": {"type": "integer", "minimum": 1},
+            "digest": {"type": "string", "minLength": 1},
+            "run": {"$ref": "#/$defs/sequenceRunFolder"},
+            "inputs": {"type": "object", "additionalProperties": {"$ref": "#/$defs/sequenceRunFolder"}},
+            "parameters": {"type": "object"},
+            "loosen": {"type": "array", "items": {"type": "string", "minLength": 1}}
           }
         },
         {
@@ -2200,6 +2262,10 @@
           }
         }
       ]
+    },
+    "sequenceRunFolder": {
+      "description": "The run folder a confirm step judges: a run step before it (its index, from 0), or a folder's path (relative to the data folder) inside the data or records folder.",
+      "oneOf": [{"type": "integer", "minimum": 0}, {"type": "string", "minLength": 1}]
     },
     "sequenceHookDo": {
       "oneOf": [
@@ -2253,7 +2319,11 @@
                             "unknown_module", "no_setup", "setup_file_unreadable", "bad_hook",
                             "after_end_of_setup", "no_run_step", "no_confirm_provider",
                             "unknown_confirmation", "no_instrument_provider", "unknown_instrument",
-                            "bad_condition", "bad_action"]},
+                            "bad_condition", "bad_action",
+                            "confirm_unpinned", "no_run_to_confirm", "confirm_criteria_unused",
+                            "confirm_provider_unreachable", "confirmation_unavailable",
+                            "confirm_digest_mismatch", "confirm_parameter_unknown",
+                            "confirm_folder_outside"]},
         "message": {"type": "string", "minLength": 1}
       }
     },

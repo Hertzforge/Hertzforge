@@ -9,6 +9,7 @@
 use super::{Conn, Inner, Service};
 use crate::agent_client::{AgentClient, SiteCeiling};
 use crate::codec::Arrays;
+use crate::notify::Event;
 use crate::protocol::{self, ErrorCode, MethodError};
 use crate::seat::{self, Class, Level, Scope, Standing, StopOn};
 use crate::seat_protected;
@@ -33,8 +34,94 @@ pub fn agent_name(client: &AgentClient) -> String {
 }
 
 impl Service {
-    pub(super) fn peers(&self) -> std::sync::MutexGuard<'_, HashMap<ConnId, Option<AgentClient>>> {
+    /// Put a notification on the queue (`crate::notify`); never waits.
+    pub(super) fn tell(&self, event: Event, title: String, text: String, data: Value) {
+        self.opts.record.notify.notify(event, title, text, data);
+    }
+
+    /// Whether a series an agent holds the seat for may take its next step (or an
+    /// agent start the next run of an approved series). `Ok` unless the agent holds
+    /// a series scope and: handed off without walk-away, no person's connection has
+    /// been open for [`super::ServiceOptions::person_grace`] (`person_absent`); or
+    /// handed off for walk-away, the setting no longer allows it or has no channel
+    /// it relies on, or the last [`crate::notify::LAPSE_AFTER`] alarm and run-end
+    /// messages to every such channel were not delivered (`walk_away_lapsed`).
+    pub(super) fn series_hold(&self, inner: &Inner) -> Result<(), (&'static str, String)> {
+        let Some(a) = inner.session.agent_seat() else {
+            return Ok(());
+        };
+        if a.scope != Scope::Series {
+            return Ok(());
+        }
+        if a.walk_away {
+            let summary = self.seat_summary();
+            if let Some((_, words)) = summary.walk_away_refusal() {
+                return Err((
+                    "walk_away_lapsed",
+                    format!("walk-away no longer holds: {words}"),
+                ));
+            }
+            let notify = &self.opts.record.notify;
+            if summary.walk_away_channels().all(|c| notify.lapsed(&c.name)) {
+                return Err((
+                    "walk_away_lapsed",
+                    format!(
+                        "walk-away no longer holds: the last {} alarm and run-end messages \
+                         to every channel it relies on were not delivered",
+                        crate::notify::LAPSE_AFTER
+                    ),
+                ));
+            }
+            return Ok(());
+        }
+        let gone = *self.people_gone();
+        match gone {
+            Some(t) if t.elapsed() >= self.opts.person_grace => Err((
+                "person_absent",
+                format!(
+                    "no person has been connected to the service for {} s, and the series \
+                     was not handed off for walk-away",
+                    t.elapsed().as_secs()
+                ),
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    /// What the notification queue dropped or discarded since the last look: an
+    /// event to every connection and a note in every live run's log, each.
+    pub(super) async fn notify_reports(&self) {
+        let reports = self.opts.record.notify.take_reports();
+        if reports.is_empty() {
+            return;
+        }
+        let inner = self.inner.lock().await;
+        for r in reports {
+            let to = r["channel"]
+                .as_str()
+                .map_or(String::new(), |c| format!(" to channel {c}"));
+            let text = format!(
+                "notification {}{to} not sent: {} ({})",
+                r["event"].as_str().unwrap_or_default(),
+                r["why"].as_str().unwrap_or_default(),
+                r["title"].as_str().unwrap_or_default()
+            );
+            let mut data = r.clone();
+            data["action"] = json!("notification_dropped");
+            note_live(&inner, text, data);
+            self.emit("seat.notify_dropped", r);
+        }
+    }
+
+    pub(super) fn peers(&self) -> std::sync::MutexGuard<'_, HashMap<ConnId, super::Peer>> {
         match self.peers.lock() {
+            Ok(p) => p,
+            Err(p) => p.into_inner(),
+        }
+    }
+
+    pub(super) fn people_gone(&self) -> std::sync::MutexGuard<'_, Option<Instant>> {
+        match self.people_gone.lock() {
             Ok(p) => p,
             Err(p) => p.into_inner(),
         }
@@ -516,6 +603,16 @@ impl Service {
             json!({"condition": condition, "holder": by, "handed_by": handed_by,
                    "detail": detail}),
         );
+        self.tell(
+            Event::Person,
+            format!("Hertzforge: a person is needed (stop condition {condition})"),
+            format!(
+                "A stop condition of the hand-off to {by} was met ({condition}); the agent \
+                 may not drive until a person decides what happens next."
+            ),
+            json!({"why": "stop_condition", "condition": condition, "holder": by,
+                   "handed_by": handed_by}),
+        );
         if inner.any_live() {
             note_live(
                 inner,
@@ -561,9 +658,33 @@ impl Service {
             }
         }
         if changed {
+            let to = inner
+                .session
+                .holder_conn()
+                .map(|c| inner.session.client_name(c, ""));
+            self.tell_returned(&by, to.as_deref(), "released the seat");
             self.seat_returned(inner);
         }
         changed
+    }
+
+    /// A hand-back notification: the seat went back from `agent` to `to` (a person
+    /// connected), or to nobody.
+    pub(super) fn tell_returned(&self, agent: &str, to: Option<&str>, how: &str) {
+        let text = match to {
+            Some(to) => format!("{agent} {how}; the seat returns to {to}."),
+            None => format!(
+                "{agent} {how}; the person who handed it off is gone, so nobody holds \
+                 control, and a live run stops with its controlled stop unless control \
+                 is claimed."
+            ),
+        };
+        self.tell(
+            Event::HandBack,
+            format!("Hertzforge: the seat came back from {agent}"),
+            text,
+            json!({"from": agent, "to": to, "how": how}),
+        );
     }
 
     /// The seat just went back from an agent client: to the person who handed it off,
@@ -583,8 +704,14 @@ impl Service {
 
     /// A person took the seat back from `agent` (a take-back or a claim).
     pub(super) fn taken_back(&self, inner: &Inner, conn: &Conn, agent: &str) {
+        let by = inner.session.client_name(conn.id, &conn.peer);
+        self.tell(
+            Event::HandBack,
+            format!("Hertzforge: {by} took the seat back from {agent} (agent)"),
+            format!("{by} took the seat back from {agent} (agent); any run goes on under them."),
+            json!({"from": format!("{agent} (agent)"), "to": by, "how": "take_back"}),
+        );
         if inner.any_live() {
-            let by = inner.session.client_name(conn.id, &conn.peer);
             note_live(
                 inner,
                 format!("{by} took the seat back from {agent} (agent); the run goes on"),
@@ -649,6 +776,34 @@ impl Service {
                 ))
             }
         }
+        let walk_away = match params.get("walk_away") {
+            None | Some(Value::Null) => false,
+            Some(Value::Bool(b)) => *b,
+            Some(_) => {
+                return Err(MethodError::bad_params(
+                    "walk_away",
+                    "\"walk_away\" is true or false.",
+                ))
+            }
+        };
+        if walk_away && scope != Scope::Series {
+            return Err(MethodError::bad_params(
+                "walk_away",
+                "A walk-away hand-off is a series: \"scope\" is \"series\".",
+            ));
+        }
+        if walk_away {
+            let summary = self.seat_summary();
+            if let Some((reason, words)) = summary.walk_away_refusal() {
+                return Err(seat::refuse(
+                    reason,
+                    words,
+                    json!({"walk_away": true, "allowed": summary.enabled && summary.walk_away,
+                           "channels": summary.notify.len(),
+                           "tested": summary.notify.iter().filter(|c| c.tested_ok()).count()}),
+                ));
+            }
+        }
         let site = self.site_level();
         if level > site {
             return Err(seat::refuse(
@@ -669,19 +824,31 @@ impl Service {
         let found = self
             .peers()
             .iter()
-            .filter_map(|(id, a)| {
-                a.as_ref()
+            .filter_map(|(id, p)| {
+                p.agent
+                    .as_ref()
                     .filter(|a| a.name == to)
-                    .map(|a| (*id, a.clone()))
+                    .map(|a| (*id, a.clone(), p.addr.clone()))
             })
-            .max_by_key(|(id, _)| *id);
-        let Some((to_conn, client)) = found else {
+            .max_by_key(|(id, _, _)| *id);
+        let Some((to_conn, client, addr)) = found else {
             return Err(seat::refuse(
                 "agent_not_connected",
                 format!("No agent client named \"{to}\" is connected."),
                 json!({"to": to}),
             ));
         };
+        if walk_away && same_computer(&addr) {
+            return Err(seat::refuse(
+                "walk_away_same_computer",
+                format!(
+                    "{to} is connected from this computer; an agent on the station itself is \
+                     never handed a walk-away series (design section 4). Hand it a series \
+                     with a person present."
+                ),
+                json!({"walk_away": true, "to": to}),
+            ));
+        }
         if level > client.ceiling {
             return Err(seat::refuse(
                 "above_client_ceiling",
@@ -703,17 +870,20 @@ impl Service {
             // A run live at the hand-off is the run a run scope lasts for.
             a.saw_run = running.is_some();
             a.run_module = running.map(str::to_owned);
+            a.walk_away = walk_away;
         }
         if inner.any_live() {
             note_live(
                 &inner,
                 format!(
-                    "{by} handed the seat to {name} at level {} ({})",
+                    "{by} handed the seat to {name} at level {} ({}{})",
                     level.number(),
-                    scope.name()
+                    scope.name(),
+                    if walk_away { ", walk-away" } else { "" }
                 ),
                 json!({"action": "hand_off", "by": by, "to": name, "level": level.number(),
-                       "scope": scope.name(), "stop_on": stop_on.names()}),
+                       "scope": scope.name(), "stop_on": stop_on.names(),
+                       "walk_away": walk_away}),
             );
         }
         self.session_changed(&inner);
@@ -724,6 +894,44 @@ impl Service {
                 .state(conn.id, Instant::now(), inner.any_live()),
         );
         Ok(self.with_agent_seat(state))
+    }
+
+    /// `seat.clients`, a person's read: the installed agent clients by name, each
+    /// with its ceiling and whether it is connected now, the agent listener's
+    /// address, the site's ceiling, whether walk-away is allowed and the
+    /// notification channels (name, kind, server, events, last test). Never a
+    /// fingerprint or a secret.
+    pub(super) fn seat_clients(&self, conn: &Conn) -> Result<Value, MethodError> {
+        if conn.agent.is_some() {
+            return Err(seat::refuse(
+                "person_only",
+                "seat.clients is a person's read; an agent client cannot send it.",
+                json!({"method": "seat.clients"}),
+            ));
+        }
+        let s = self.seat_summary();
+        let connected: HashSet<String> = self
+            .peers()
+            .values()
+            .filter_map(|p| p.agent.as_ref().map(|a| a.name.clone()))
+            .collect();
+        let clients: Vec<Value> = s
+            .clients
+            .iter()
+            .map(|c| {
+                json!({"name": c.name, "ceiling": c.ceiling,
+                       "connected": connected.contains(&c.name)})
+            })
+            .collect();
+        Ok(json!({
+            "enabled": s.enabled,
+            "site_ceiling": s.site_ceiling,
+            "listen": s.listen.map(|a| a.to_string()),
+            "clients": clients,
+            "walk_away": s.walk_away,
+            "notify": s.notify.iter().map(crate::notify::Channel::public_json)
+                .collect::<Vec<_>>(),
+        }))
     }
 
     /// `seat.take_back`: any person's connection takes the seat from the agent
@@ -791,6 +999,7 @@ impl Service {
             let (text, data) = scope_end_note(Scope::Run, &agent, &handed_by);
             note_module(inner, &m, text, data);
         }
+        self.tell_returned(&agent, Some(&handed_by), "reached the end of its run scope");
         self.session_changed(inner);
         true
     }
@@ -821,6 +1030,7 @@ impl Service {
                     let (text, data) = scope_end_note(Scope::Series, &agent, &handed_by);
                     note_module(inner, &m, text, data);
                 }
+                self.tell_returned(&agent, Some(&handed_by), "reached the end of its series");
                 self.session_changed(inner);
             }
             return;
@@ -843,6 +1053,14 @@ impl Service {
             self.suspend(inner, StopOn::HOLD, json!({}));
         }
     }
+}
+
+/// Whether a connection from `addr` (`ip:port`) is from this computer: a loopback
+/// address, an IPv4 one mapped into IPv6 included. An address that cannot be read
+/// counts as this computer's.
+fn same_computer(addr: &str) -> bool {
+    addr.parse::<std::net::SocketAddr>()
+        .map_or(true, |a| a.ip().to_canonical().is_loopback())
 }
 
 /// The owner of the seat's closing note ([`crate::record::ClosingNotes`]).

@@ -1,0 +1,94 @@
+{
+ "format": "hertzforge-recipe/1",
+ "id": "setup.truth_gauge",
+ "version": 1,
+ "title": "Truth gauge against the control channel",
+ "summary": "A level-check accelerometer, mounted in the control's axis beside it, reads the level the control channel reads over the test band, coherently. The sequence step names the gauge's channel.",
+ "status": "ready",
+ "inputs": [
+  {
+   "name": "run",
+   "kind": "run_folder",
+   "required": true
+  }
+ ],
+ "parameters": {
+  "gauge": 0,
+  "reference": 0,
+  "low_hz": 0.0,
+  "high_hz": 0.0,
+  "segment_s": 0.5,
+  "level_tol_db": [
+   -1.0,
+   1.0
+  ],
+  "coherence_min": 0.9,
+  "max_seconds": 120.0
+ },
+ "ranges": {
+  "level_tol_db": [
+   -3.0,
+   3.0
+  ],
+  "coherence_min": [
+   0.5,
+   1.0
+  ]
+ },
+ "weakens": {
+  "reference": "either",
+  "low_hz": "either",
+  "high_hz": "either",
+  "segment_s": "either",
+  "max_seconds": "down"
+ },
+ "neutral": [
+  "gauge"
+ ],
+ "operations": [
+  {
+   "op": "gauge_against_control",
+   "params": {
+    "gauge": "$gauge",
+    "reference": "$reference",
+    "low_hz": "$low_hz",
+    "high_hz": "$high_hz",
+    "segment_s": "$segment_s",
+    "coherence_min": "$coherence_min"
+   }
+  }
+ ],
+ "criteria": [
+  {
+   "id": "level",
+   "measure": "level_error_db",
+   "test": "within",
+   "limit": "$level_tol_db",
+   "applies_to": [
+    "gauge"
+   ],
+   "text": "The gauge reads the control channel's level over the band, within this many dB."
+  },
+  {
+   "id": "coherence",
+   "measure": "coherence",
+   "test": "at_least",
+   "limit": "$coherence_min",
+   "applies_to": [
+    "gauge"
+   ],
+   "text": "The gauge and the control channel read the same motion: their coherence over the band is at least this."
+  },
+  {
+   "id": "polarity",
+   "measure": "sign_agrees",
+   "test": "equals",
+   "limit": 1,
+   "applies_to": [
+    "gauge"
+   ],
+   "undetermined": "fail",
+   "text": "The gauge reads the control's motion with the same sign; a sign that cannot be read (the coherence below the minimum) fails."
+  }
+ ]
+}

@@ -42,7 +42,9 @@ DISTRIBUTION = {'PySide6': 'pyside6', 'netCDF4': 'netcdf4',
                 # the STEP kernel's bindings ride the cadquery-ocp-novtk wheel
                 'OCP': 'cadquery-ocp-novtk',
                 # the Objective-C bridge the macOS updater speaks through
-                'objc': 'pyobjc-core'}
+                'objc': 'pyobjc-core',
+                # the analysis agent listener's TLS, which pins a client certificate
+                'OpenSSL': 'pyopenssl'}
 
 
 def third_party_imports():
@@ -77,7 +79,9 @@ def declared():
     `dependencies`, plus the `app` extra: its import lives behind a
     graceful fallback (the manifest check where no Sparkle can be
     driven), which is the one shape an optional import is allowed to
-    take here. The dev/docs
+    take here. So does the `mcp` extra: the MCP adapter
+    (`hertzforge.mcp`) imports it only when started, and says how to
+    install it when it is missing. The dev/docs
     extras stay out — hiding a runtime import in them would be the bug
     this test exists to catch."""
     import tomllib
@@ -86,6 +90,7 @@ def declared():
         data = tomllib.load(handle)
     names = list(data['project']['dependencies'])
     names += data['project'].get('optional-dependencies', {}).get('app', [])
+    names += data['project'].get('optional-dependencies', {}).get('mcp', [])
     return {name.split(';')[0].split('[')[0].split('>')[0].split('=')[0]
             .strip().lower() for name in names}
 

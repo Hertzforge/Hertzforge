@@ -94,6 +94,15 @@ AGENT_NOTE = 'agent_note'
 #: series' record, never an operator's action
 SEQUENCE = 'sequence'
 
+#: the `action` of the service's own notes on a run's control: the controller's
+#: connection lost and control back (schema/PROTOCOL.md, "Session"). Their `by`
+#: names the client the note is about, not a sender: never an operator's action.
+#: So are the notes that a hand-off's scope ended with its run or its series and
+#: the seat returned ("Agent Seat"): the service writes them, naming the agent.
+SERVICE_NOTES = frozenset({
+    'controller_lost', 'controller_back', 'run_scope_ended', 'series_scope_ended',
+})
+
 
 @dataclass(frozen=True)
 class Event:
@@ -374,8 +383,12 @@ def _client_sent(event: Event) -> bool:
     """Whether a client sent the entry: one naming its sender, or of the kind
     `operator`, unless the sender is the schedule or the service itself. An
     agent client's own note is no action: it records what the agent thought; nor
-    is a sequence runner's entry: it records the series' steps."""
+    is a sequence runner's entry: it records the series' steps; nor is the
+    service's note that the controller was lost or is back, whose `by` names the
+    client it is about."""
     if event.kind in (AGENT_NOTE, SEQUENCE):
+        return False
+    if event.data.get('action') in SERVICE_NOTES:
         return False
     by = event.data.get('by')
     if by == 'schedule' or by in SERVICE_SENDERS:

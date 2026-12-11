@@ -33,6 +33,10 @@
 	import TestTypeChooser from '$lib/acquire/TestTypeChooser.svelte';
 	import ConfigureScreen from '$lib/acquire/ConfigureScreen.svelte';
 	import { STATE_WORDS } from '$lib/acquire/words';
+	import ActivityPane from '$lib/agent/ActivityPane.svelte';
+	import AgentGate from '$lib/agent/AgentGate.svelte';
+	import { provideAgentSeatFeed } from '$lib/agent/context';
+	import { agentControlsShown } from '$lib/agent/seat';
 
 	interface Props {
 		app: AppState;
@@ -40,6 +44,12 @@
 	let { app }: Props = $props();
 
 	const tests = $derived(app.tests);
+	// The run screens' headers read the agent seat from here. The activity pane follows a test
+	// type's screen as its sibling, only while the station's agent seat is on, so the screen is
+	// never remounted when the seat turns on or off.
+	// svelte-ignore state_referenced_locally (the shell's one state, never replaced)
+	provideAgentSeatFeed(app.acquire.agent);
+	const paneShown = $derived(agentControlsShown(app.acquire.agentSeat) && tests.screen !== null && tests.screen !== 'chooser' && tests.screen !== 'configure');
 	const liveWord = $derived(
 		app.acquire.isLive && app.acquire.run
 			? STATE_WORDS[app.acquire.run.state]
@@ -109,7 +119,7 @@
 	<ModalTestScreen {app} />
 {:else}
 	<TestTypeChooser {tests} {liveWord} />
-{/if}
+{/if}{#if paneShown}<AgentGate seat={app.acquire.agentSeat}><ActivityPane feed={app.acquire.agent} connected={app.acquire.connected} /></AgentGate>{/if}
 
 <style>
 	/* Shown only if the answer is slow; a quick one never draws it. */

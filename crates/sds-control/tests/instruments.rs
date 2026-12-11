@@ -11,6 +11,7 @@ mod support;
 
 use hertzforge_station::StationBuildError;
 use sds_control::agent_client::{AgentClient, FixedCeiling};
+use sds_control::confirm_recipes::AnalysisRecipes;
 use sds_control::seat::Level;
 use sds_control::server::{self, Service};
 use sds_control::station::FixedScanner;
@@ -936,4 +937,63 @@ async fn a_malformed_wait_for_is_refused_at_validation_by_name() {
     let v = p.ok("sequence.validate", json!({ "sequence": seq })).await;
     assert_eq!(v["valid"], false, "{v}");
     assert_eq!(v["problems"][0]["reason"], "bad_step", "{v}");
+}
+
+/// The confirm provider and the instrument provider are both set after the
+/// service's binary sets them (`start_sequence_providers`: the confirm provider,
+/// then the instruments' start) and in the other order: a sequence with a confirm
+/// step and a wait_for step is refused neither `no_confirm_provider` nor
+/// `no_instrument_provider`, and its confirm step reaches the provider (here an
+/// analysis service out of reach).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn both_sequence_providers_stay_set_whichever_is_set_first() {
+    let closed = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    for binary_order in [true, false] {
+        let opts = options(
+            no_driver(),
+            4.0,
+            Duration::from_secs(30),
+            Duration::from_secs(5),
+        );
+        std::fs::create_dir_all(&opts.data_root).unwrap();
+        let list = json!({"format": "hertzforge-instruments/1",
+                          "instruments": [chamber(json!({}))]});
+        std::fs::write(
+            opts.data_root.join("instruments.json"),
+            serde_json::to_vec_pretty(&list).unwrap(),
+        )
+        .unwrap();
+        let svc = Service::with_options(opts);
+        let confirm = Arc::new(AnalysisRecipes::new(&format!("ws://{closed}/")).unwrap());
+        if binary_order {
+            assert_eq!(svc.start_sequence_providers(confirm), Ok(1));
+        } else {
+            assert_eq!(svc.start_instruments(), Ok(1));
+            svc.set_confirm_provider(confirm);
+        }
+        let people = serve(svc.clone()).await;
+        let mut p = Client::connect(people).await;
+        let seq = sequence(
+            "both providers",
+            json!([{"step": "run", "module": "random", "setup": short(1.0)},
+                   {"step": "confirm", "name": "setup.low_level_probe", "version": 1},
+                   at_25(0.0, 5.0)]),
+        );
+        let v = p.ok("sequence.validate", json!({ "sequence": seq })).await;
+        let reasons: Vec<&str> = v["problems"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["reason"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            reasons,
+            ["confirm_provider_unreachable"],
+            "binary order {binary_order}: {v}"
+        );
+    }
 }

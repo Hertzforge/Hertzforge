@@ -53,7 +53,7 @@ async def listener(certificates):
         peers.append(der)
         await socket.send(frames.encode_text({'type': 'hello', 'protocol': 'sds/1',
                                               'service': 'control', 'version': '0',
-                                              'interface': '1.0'}))
+                                              'interface': '1.1'}))
         async for frame in socket:
             request = frames.decode(frame)
             await socket.send(frames.encode_text({'type': 'response', 'id': request['id'],
@@ -77,7 +77,7 @@ def test_a_client_certificate_and_a_pinned_listener_connect(certificates):
             return client.hello, await client.call('session.state'), peers
 
     hello, result, peers = go(check())
-    assert hello.interface == '1.0' and result == {'tls': True}
+    assert hello.interface == '1.1' and result == {'tls': True}
     import hashlib
     assert hashlib.sha256(peers[0]).hexdigest() == certificate_sha256(cert)
 
@@ -134,7 +134,7 @@ def test_the_command_line_connects_with_its_certificate_options(certificates, ca
     go(check())
     out = capsys.readouterr().out
     assert codes == [0, 3]
-    assert 'control service 0 at wss://' in out and 'interface 1.0' in out
+    assert 'control service 0 at wss://' in out and 'interface 1.1' in out
     with pytest.raises(SystemExit) as usage:
         main(['--cert', str(cert), 'state'])
     assert usage.value.code == 2

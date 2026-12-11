@@ -46,6 +46,10 @@ dependencies = [
     "cadquery-ocp-novtk",
     # BSD-3-Clause: the analysis service's WebSocket server
     "websockets",
+    # Apache-2.0: the TLS of the analysis service's agent listener, which accepts a client
+    # certificate by its fingerprint alone, as the station's seat setting pins it (Python's own
+    # TLS accepts only a certificate an authority it holds signed)
+    "pyopenssl",
     # MIT: smoothed-aggregation algebraic multigrid, the preconditioner of
     # the iterative modal solve for a model whose factor will not fit in
     # memory (`core.iterative_modes`)
@@ -59,6 +63,16 @@ classifiers = [
     "Topic :: Scientific/Engineering",
 ]
 
+[project.optional-dependencies]
+# The MCP adapter (`hertzforge.mcp`), for an agent host that speaks the
+# Model Context Protocol; the station needs none of it.
+mcp = [
+    # MIT: the official MCP Python SDK. The adapter is written to its 2.x
+    # server API (handlers given to the low-level Server), which 1.x lacks;
+    # declared by name (principle 12), it refuses an older SDK when it starts
+    "mcp",
+]
+
 [project.urls]
 Homepage = "https://hertzforge.com"
 Source = "https://github.com/hertzforge/hertzforge"
@@ -68,7 +82,9 @@ hertzforge = "hertzforge.__main__:main"
 
 [tool.setuptools.package-data]
 hertzforge = ["py.typed", "io/escdf_specifications/*.txt", "io/escdf_specifications/LICENSE",
-              "report/viewer.html", "shell/**/*", "demo/*.json"]
+              "report/viewer.html", "shell/**/*", "demo/*.json",
+              "recipes/builtin/*.json", "recipes/templates/*.json", "mcp/schema/*.json",
+              "mcp/agent_skills/**/*"]
 
 [tool.ruff]
 # Ruff's own rule set, 100 columns.

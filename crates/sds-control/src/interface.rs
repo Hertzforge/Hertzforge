@@ -68,6 +68,7 @@ pub const NAMED: &[(&str, &str, &[&str])] = &[
     ("session.state", "result", &["sessionState"]),
     ("seat.hand_off", "result", &["sessionState"]),
     ("seat.take_back", "result", &["sessionClaimResult"]),
+    ("seat.clients", "params", &["ignoredParams"]),
     ("seat.request", "result", &["seatRequest"]),
     ("seat.approve", "result", &["seatApproved"]),
     ("seat.decline", "result", &["seatDeclined"]),
@@ -663,6 +664,7 @@ pub const EVENT_TOPICS: &[(&str, &[&str])] = &[
     ("seat.setup_ready", &["seatSetupReady"]),
     ("seat.approval_used", &["seatApprovalUsed"]),
     ("seat.approval_void", &["seatApprovalVoid"]),
+    ("seat.notify_dropped", &["seatNotifyDropped"]),
     ("seat.setting", &["seatSettingEvent"]),
     ("random.state", &["randomState"]),
     ("random.live", &["randomLive"]),
@@ -848,6 +850,31 @@ pub const OWN_REFUSALS: &[(&str, &[&str])] = &[
         ],
     ),
     ("sequence.stop", &["not_running"]),
+    // The approval's: a request with nothing configured to ask for, or one bound to
+    // a sequence that is not loaded or cannot run here; an answer about a request
+    // that is not there or is another agent's.
+    (
+        "seat.request",
+        &["not_configured", "no_sequence", "sequence_invalid"],
+    ),
+    ("seat.answer", &["no_such_request", "not_your_request"]),
+    // An agent's claim, other than resuming its own seat with its lease.
+    ("session.claim", &["agent_cannot_claim"]),
+];
+
+/// Where each of [`OWN_REFUSALS`] is made, for the test that each is a code.
+#[cfg(test)]
+const OWN_REFUSAL_SOURCES: &[(&str, &str)] = &[
+    ("run.note", include_str!("server_notes.rs")),
+    (
+        "seat.request",
+        concat!(
+            include_str!("server_approvals.rs"),
+            include_str!("server_sequence.rs")
+        ),
+    ),
+    ("seat.answer", include_str!("approvals.rs")),
+    ("session.claim", include_str!("session.rs")),
 ];
 
 /// The reasons the seat refuses `entry` to an agent client, found by asking
@@ -868,6 +895,12 @@ pub fn agent_refusals(entry: &Method) -> Vec<&'static str> {
     if entry.dry_run_plan {
         let mut p = Map::new();
         p.insert("dry_run".into(), Value::Bool(true));
+        probes.push(p);
+    }
+    // A call a person alone may make in one form (`laws.check` with a `path`).
+    for (_, param) in seat::PERSON_PARAMS.iter().filter(|(m, _)| *m == entry.name) {
+        let mut p = Map::new();
+        p.insert((*param).into(), Value::Bool(true));
         probes.push(p);
     }
     for (_, param) in HOLD_CHANGES.iter().filter(|(m, _)| *m == entry.name) {
@@ -899,8 +932,92 @@ pub fn agent_refusals(entry: &Method) -> Vec<&'static str> {
     if crate::server::DRIVE_METHODS.contains(&entry.name) {
         found.insert("not_approved");
         found.insert("sequence_bound");
+        // A start's approval voided while the station was made ready.
+        if entry.name.ends_with(".arm") || entry.name.ends_with(".start") {
+            found.insert("approval_void");
+            // The next run of a series whose hand-off's terms no longer hold.
+            found.insert("person_absent");
+            found.insert("walk_away_lapsed");
+        }
+    }
+    if !entry.person_only {
+        // While an agent's start waits for the station, a call that changes what it
+        // starts from or drives waits too.
+        if probes
+            .iter()
+            .any(|p| crate::seat_protected::serialized(entry.name, p))
+        {
+            found.insert("start_pending");
+        }
+        // A change of a protected setting (abort limits, drive ceilings and the
+        // rest) in a setup or the channel table, without a person's approval.
+        if entry.class == Class::Prepare
+            && (crate::seat_protected::of(entry.name).is_some() || entry.name == "channels.set")
+        {
+            found.insert("protected_setting");
+        }
     }
     found.into_iter().collect()
+}
+
+/// [`agent_refusals`], with the refusals a method's params decide: a method whose
+/// params name a file or folder (a member of
+/// [`crate::seat_protected::PATH_KEYS`] anywhere in its params' definition) is
+/// refused `path_outside_data_root` for a path outside the data folders, and any
+/// method that reads params and is not a stop or abort
+/// ([`crate::server::PATHLESS_METHODS`]) is refused `seat_folder` for a string that
+/// reaches the seat setting's folder.
+pub fn agent_refusals_with(entry: &Method, defs: &Map<String, Value>) -> Vec<&'static str> {
+    let mut found: BTreeSet<&'static str> = agent_refusals(entry).into_iter().collect();
+    if entry.person_only {
+        return found.into_iter().collect();
+    }
+    let params: Vec<String> = match described(entry.name, "params", defs) {
+        Described::Refs(names) => names,
+        _ => Vec::new(),
+    };
+    let reads_params = params.iter().any(|d| d != "ignoredParams");
+    if reads_params && !crate::server::PATHLESS_METHODS.contains(&entry.name) {
+        found.insert("seat_folder");
+    }
+    let mut seen = BTreeSet::new();
+    if params.iter().any(|d| names_a_path(d, defs, &mut seen)) {
+        found.insert("path_outside_data_root");
+    }
+    found.into_iter().collect()
+}
+
+/// Whether the definition `name` has, at any depth, a property named in
+/// [`crate::seat_protected::PATH_KEYS`].
+fn names_a_path(name: &str, defs: &Map<String, Value>, seen: &mut BTreeSet<String>) -> bool {
+    fn walk(v: &Value, defs: &Map<String, Value>, seen: &mut BTreeSet<String>) -> bool {
+        match v {
+            Value::Object(m) => {
+                if let Some(Value::Object(props)) = m.get("properties") {
+                    if props
+                        .keys()
+                        .any(|k| crate::seat_protected::PATH_KEYS.contains(&k.as_str()))
+                    {
+                        return true;
+                    }
+                }
+                if let Some(r) = m.get("$ref").and_then(Value::as_str) {
+                    if let Some(d) = r.strip_prefix("#/$defs/") {
+                        if names_a_path(d, defs, seen) {
+                            return true;
+                        }
+                    }
+                }
+                m.values().any(|x| walk(x, defs, seen))
+            }
+            Value::Array(a) => a.iter().any(|x| walk(x, defs, seen)),
+            _ => false,
+        }
+    }
+    if !seen.insert(name.to_owned()) {
+        return false;
+    }
+    defs.get(name).is_some_and(|d| walk(d, defs, seen))
 }
 
 /// One method's row.
@@ -939,7 +1056,10 @@ fn method_json(entry: &Method, defs: &Map<String, Value>) -> Value {
     if !none.is_empty() {
         row.insert("no_definition".into(), Value::Object(none));
     }
-    row.insert("agent_refusals".into(), json!(agent_refusals(entry)));
+    row.insert(
+        "agent_refusals".into(),
+        json!(agent_refusals_with(entry, defs)),
+    );
     Value::Object(row)
 }
 
@@ -1004,11 +1124,13 @@ mod tests {
     /// approval's refusal is listed where an approval is needed.
     #[test]
     fn own_refusals_are_the_codes() {
-        let notes = include_str!("server_notes.rs");
         let seq = include_str!("server_sequence.rs");
         for (method, reasons) in OWN_REFUSALS {
             assert!(seat::classify(method).is_some(), "{method}");
-            let code = if *method == "run.note" { notes } else { seq };
+            let code = OWN_REFUSAL_SOURCES
+                .iter()
+                .find(|(m, _)| m == method)
+                .map_or(seq, |(_, c)| *c);
             for r in *reasons {
                 assert!(code.contains(&format!("\"{r}\"")), "{method}: {r}");
             }
@@ -1336,19 +1458,89 @@ mod tests {
         assert_eq!(refusals("random.abort"), vec!["not_controller"]);
         assert_eq!(
             refusals("random.configure"),
-            vec!["level_too_low", "not_controller"]
+            vec![
+                "level_too_low",
+                "not_controller",
+                "protected_setting",
+                "start_pending"
+            ]
         );
         assert_eq!(
             refusals("random.start"),
             vec![
+                "approval_void",
                 "level_too_low",
                 "not_approved",
                 "not_controller",
+                "person_absent",
                 "sequence_bound",
-                "stop_condition"
+                "start_pending",
+                "stop_condition",
+                "walk_away_lapsed"
             ]
         );
         assert!(refusals("mimo_random.iterate_prediction").contains(&"hold_change"));
         assert_eq!(refusals("laws.import"), vec!["person_only"]);
+        assert_eq!(refusals("seat.clients"), vec!["person_only"]);
+    }
+
+    /// The description lists every reason the service refuses an agent's call
+    /// with: the approval's and the claim's own, a start's, the protected
+    /// settings', and the params' (a path outside the data folders, the seat
+    /// setting's folder), each where the method can meet it.
+    #[test]
+    fn the_description_lists_the_approval_claim_and_path_refusals() {
+        let schema: Value =
+            serde_json::from_str(&std::fs::read_to_string(schema_path()).unwrap()).unwrap();
+        let defs = schema["$defs"].as_object().unwrap();
+        let refusals = |name: &str| agent_refusals_with(seat::classify(name).unwrap(), defs);
+        let has = |name: &str, want: &[&str]| {
+            let got = refusals(name);
+            for w in want {
+                assert!(got.contains(w), "{name} lacks {w}: {got:?}");
+            }
+        };
+        has(
+            "seat.request",
+            &[
+                "not_configured",
+                "no_sequence",
+                "sequence_invalid",
+                "level_too_low",
+            ],
+        );
+        has("seat.answer", &["no_such_request", "not_your_request"]);
+        has("session.claim", &["agent_cannot_claim"]);
+        has(
+            "random.start",
+            &["approval_void", "start_pending", "not_approved"],
+        );
+        has("channels.set", &["protected_setting"]);
+        has(
+            "laws.check",
+            &["person_only", "path_outside_data_root", "seat_folder"],
+        );
+        // A stop names no file, and a read with no params is never refused.
+        assert!(!refusals("random.abort").contains(&"seat_folder"));
+        assert_eq!(refusals("random.state"), Vec::<&str>::new());
+        assert_eq!(refusals("seat.clients"), vec!["person_only"]);
+        // Every reason a refusal in the service's code names, outside the seat's
+        // gate, is listed on some method (or is one no agent can meet).
+        let listed: BTreeSet<&str> = seat::TABLE
+            .iter()
+            .flat_map(|m| agent_refusals_with(m, defs))
+            .collect();
+        for reason in [
+            "agent_cannot_claim",
+            "approval_void",
+            "start_pending",
+            "protected_setting",
+            "path_outside_data_root",
+            "seat_folder",
+            "not_your_request",
+            "no_such_request",
+        ] {
+            assert!(listed.contains(reason), "{reason}");
+        }
     }
 }

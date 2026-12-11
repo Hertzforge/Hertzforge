@@ -131,7 +131,12 @@ claims the seat itself. The methods are the protocol description's "Agent Seat" 
 An agent's start needs a person's approval of that run, on the setup the person saw: the agent
 asks (`seat_request`), a person sets Gate 2 and approves, and the agent then runs, for example
 with `run_module` or `hertzforge client run --no-claim`. Any other station answers
-`unknown_method`.
+`unknown_method`. Approvals belong to one hand-off of one connection, so the request and the run
+go on the same connection: `run_approved(client, module, setup)` does the whole of it (it waits
+for the seat with `wait_for_seat`, asks and waits for the answer with `request_approval`, then
+runs), raising `NotApproved` (`reason` `declined` or `void`) when the request is not approved.
+`run_module`'s `proceed` may be a function of the client and the held state that decides at the
+review hold.
 
 The repository's end-to-end test of this path (`tests/test_client_agent_seat.py`) runs against
 `seat_test_service`, an example of the `sds-control` package that serves a seat setting from a
@@ -155,8 +160,10 @@ hertzforge client [--service control|analysis] [--url URL] [--cert PEM --key PEM
 | `claim [--lease L] [--seconds S]` | Take control and hold it while the command runs, writing each `session.changed` |
 | `release [--lease L]` | Give control back; with the lease of a holder that dropped, resume it and release it |
 | `run MODULE --setup FILE [--proceed] [--no-claim] [--seat-wait S] [--run-timeout S]` | Configure, start, follow to the end and write the outcome |
+| `run MODULE --setup FILE --request [--note TEXT] [--approval-wait S] ...` | An agent client's whole approved test on one connection: wait for the seat, ask a person to approve the run, wait for the approval, then run it |
 | `ops` | The analysis service's operations |
 | `op OP [--params JSON\|@file] [--preview]` | Run one analysis operation |
+| `mcp [--only PATTERN] [--interface FILE] [--log FILE]` | Serve the control service's methods as MCP tools over stdio (below) |
 
 Output is JSON for programs: one document per command, one line per answer for `batch` and per
 event for `watch`. `--text` writes lines for people. Arrays are written as their dtype and shape
@@ -189,6 +196,13 @@ $ hertzforge client --service analysis --text ops
 to be handed to its connection. Without `--proceed` it stops at the review hold, the run held,
 and exits 5.
 
+`run --request` is for an agent client: it waits for the seat as `--no-claim` does, asks a person
+to approve a run of the module on the setup (`seat.request`, with `--note`), waits up to
+`--approval-wait` seconds for the approval, and then runs it, all on its one connection. JSON
+output adds the approved `request`. A request declined, or voided before the run starts (the
+setup, the table or the station changed, or the hand-off ended, a take-back included, even
+between the approval and the start), exits 7.
+
 A `run` that ends with its run still live (held at review, exit 5; `--run-timeout` passed, exit
 6; interrupted, 130) does not stop the run, but it closes its connection, and a clean close
 gives control back. Unless a client takes control within the service's timeout (`timeout_s` of
@@ -207,5 +221,87 @@ person, hold control from a connection that stays open (`claim`, or the library)
 | 3 | The service could not be reached, did not greet as `sds/1`, or the connection was lost |
 | 4 | `run`: the run ended other than `completed` |
 | 5 | `run`: the run is held at the review hold |
-| 6 | No answer in time, or the seat was not handed over in time |
+| 6 | No answer in time, or the seat was not handed over in time, or (`run --request`) the request was not answered in time |
+| 7 | `run --request`: the request was declined, or voided before the run started |
 | 130 | Interrupted |
+
+## The MCP Adapter
+
+For an agent host that speaks the Model Context Protocol, `hertzforge client mcp` serves the
+control service's methods as MCP tools over its standard input and output (the stdio transport;
+there is no network transport). It is a thin layer on the library and needs the MCP SDK, an
+optional extra: `pip install 'hertzforge[mcp]'`. It needs the SDK's 2.x server API and refuses
+to start (exit 2) with an SDK older than 2.3.
+
+```
+hertzforge client --url wss://<station>:8794/ --cert agent_cert.pem --key agent_key.pem \
+                  --server-cert station_cert.pem mcp
+```
+
+The address and certificates may come from the environment instead (`HERTZFORGE_URL`,
+`HERTZFORGE_CLIENT_CERT`, `HERTZFORGE_CLIENT_KEY`, `HERTZFORGE_SERVER_CERT`); `python -m
+hertzforge.mcp` takes the same options. The adapter acts for an agent, so it connects only to the
+agent listener: without a `wss://` address and this client's certificate and key it refuses to
+start (exit 2). It never falls back on the people's listener, where it would hold a person's seat.
+
+- **Tools.** One per method of the protocol description (`schema/interface.json`), made when the
+  adapter starts, so they follow the service with no list kept by hand. A tool's name is the
+  method's with `_` for `.` (`random.state` is `random_state`); its input schema is the method's
+  params definition from `schema/protocol.schema.json`, always an object at the top: a definition
+  with alternative forms (`oneOf` at its top, such as `random.level`'s `delta_db` or `to_db`) has
+  the forms' members merged and the forms named in the description, and the service still checks
+  the call against the whole definition. Its description gives the method's class, the lowest
+  seat level it needs and whether it is a person's alone. `--only PATTERN` (repeatable, such as
+  `random.*`) lists fewer. The description is found at `--interface` or `HERTZFORGE_INTERFACE`,
+  else in the checkout's `schema/`, else in the copy an installed package carries.
+- **Calls.** A tool call sends its method with the arguments as params and answers the result as
+  JSON; an error answer is the service's error, the call marked as an error. The adapter holds one
+  connection while it runs, so a person can hand the seat to it and its approvals stay its own.
+  Handed the seat, it learns the seat's lease (`session.claim` while holding it); when the
+  connection drops it opens it again at once and resumes the seat with that lease, within the
+  service's timeout, with no tool call needed.
+- **Events.** One tool of the adapter's own, `events_read` (`since`, `topics`, `wait_s` up to
+  60 s), answers the events the connection has received, numbered by the adapter, so an agent
+  sees a person's approval or a run's end. Live data (`*.live`, `*.data`) is kept apart, the last
+  100, so it never pushes out the last 1000 of the other events.
+- **Transcript.** `--log FILE` appends every call, answer and event, one JSON object per line
+  with the time. Leases and other secrets are written as `[redacted]`, live data only as counts by
+  topic, and the file moves to `FILE.1` once it reaches 16 MB.
+
+Its standard output is the MCP channel; it says what goes wrong on its standard error.
+
+### Skills
+
+The adapter also serves an agent playbook, the skills in the repository's `skills/` folder, over
+the MCP skills extension (`io.modelcontextprotocol/skills`), read-only. Each skill is a
+`SKILL.md` in the Agent Skills format with the reference files it points to:
+
+| Skill | For |
+|---|---|
+| `hertzforge-station-agent` | connecting, the seat levels, waiting for a hand-off, reading refusals and backing off, stop and abort |
+| `hertzforge-approved-run` | configure, ask for approval, Setup is ready, the review hold, `run.outcome` |
+| `hertzforge-series` | sequence files, person and confirm steps, instruments, the walk-away rules |
+| `hertzforge-run-analysis` | judging a finished run with a recipe and reporting the verdict |
+
+The adapter declares the extension in its capabilities and answers `skills/list` and
+`skills/get`: each skill's entry carries its frontmatter as written and every file's
+`skill://<skill>/<path>` URI, size and SHA-256 digest. Each file is a resource, read with
+`resources/read`; the files are read once when the adapter starts, so what it serves is what
+the digests describe. The server's instructions point to `hertzforge-station-agent` first. No
+skill carries `allowed-tools`, and nothing relies on it. The skills are found at
+`HERTZFORGE_SKILLS`, else in the checkout's `skills/`, else in the copy an installed package
+carries; with none, the adapter serves no skills and does not declare the extension.
+
+A host without the extension can install the skills as plain Agent Skills by copying the
+folders into its skills folder. The level table, the refusal reasons and the methods each
+level opens are written from `schema/interface.json` by `tools/make_skills.py`, and a test
+fails when they are stale.
+
+## The Reference Client
+
+`tools/reference_client/` is a scripted agent client with no model: it waits for the seat, asks
+for a Random run and waits for a person's approval, proceeds at the review hold only when the
+identification's coherence reaches a threshold (otherwise it stops the run there), and reads the
+outcome. It connects only to the agent listener, and runs only a Random setup with the review hold
+on. It ships as a separate
+optional download, not in the station installer; its `README.md` says how to run it.

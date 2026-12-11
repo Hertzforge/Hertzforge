@@ -110,6 +110,10 @@ async def _serve(host: str, port: int, *, watch_stdin: bool = False,
           file=sys.stderr, flush=True)
     if ready is not None:
         ready(bound[0], bound[1])
+    # the agent listener, while the station's seat setting is on (`agent_listener`); people's
+    # listener above is the same with the seat on or off
+    from .agent_listener import for_service
+    seat = asyncio.ensure_future(for_service(service).watch())
     try:
         serving = asyncio.ensure_future(server.serve_forever())
         if quit_when_closed is not None:
@@ -137,6 +141,9 @@ async def _serve(host: str, port: int, *, watch_stdin: bool = False,
         else:
             await serving
     finally:
+        seat.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await seat
         server.close()
         await server.wait_closed()
         service.close()

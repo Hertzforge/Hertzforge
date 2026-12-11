@@ -148,6 +148,27 @@ impl Service {
         }
         if begins_run(method) {
             if let Some(d) = digest.as_deref().filter(|d| a.can_start(module, d, runner)) {
+                // The next run of a series: its hand-off's terms still hold (a
+                // sequence's runner checks them at each step itself).
+                if !runner {
+                    if let Err((reason, why)) = self.series_hold(&inner) {
+                        drop(inner);
+                        self.tell(
+                            crate::notify::Event::Person,
+                            "Hertzforge: a series waits for a person".into(),
+                            format!("The agent's next run was refused: {why}."),
+                            json!({"why": reason, "method": method}),
+                        );
+                        return Err(bad(
+                            reason,
+                            format!(
+                                "{method} starts no run: {why}. A person takes the seat back \
+                                 or hands it off again."
+                            ),
+                            json!({"method": method, "module": module}),
+                        ));
+                    }
+                }
                 return Ok(Some(d.to_owned()));
             }
             if digest
@@ -559,6 +580,17 @@ impl Service {
             .map(|q| q.to_json())
             .unwrap_or(Value::Null);
         self.emit("seat.request", json!({"request": r, "by": by}));
+        self.tell(
+            crate::notify::Event::Person,
+            format!("Hertzforge: {by} asks a person to approve"),
+            format!(
+                "{by} requested approval ({}); a person at the station reviews it, says the \
+                 setup is ready and approves or declines.",
+                r.get("id").and_then(Value::as_str).unwrap_or("a request")
+            ),
+            json!({"why": "approval_request", "by": by, "id": r.get("id"),
+                   "kind": r.get("kind")}),
+        );
         note_live(
             &inner,
             format!(

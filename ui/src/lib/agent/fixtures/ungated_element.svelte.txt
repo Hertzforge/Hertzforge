@@ -1,0 +1,10 @@
+<script lang="ts">
+	import AgentGate from '$lib/agent/AgentGate.svelte';
+	import ApprovalPrompt from '$lib/agent/ApprovalPrompt.svelte';
+	import Takeback from '$lib/agent/TakeBack.svelte';
+	let { seat, request } = $props();
+</script>
+
+<AgentGate {seat}><p>The agent seat is on.</p></AgentGate>
+<ApprovalPrompt {seat} {request} />
+{#if seat}<Takeback {seat} />{/if}

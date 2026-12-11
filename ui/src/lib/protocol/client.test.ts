@@ -170,7 +170,7 @@ describe('ServiceClient over the mock transport', () => {
 
 	it('opens on a hello with an interface version, and on one without', async () => {
 		for (const hello of [
-			{ type: 'hello', protocol: 'sds/1', service: 'analysis', version: 'x', interface: '1.0' },
+			{ type: 'hello', protocol: 'sds/1', service: 'analysis', version: 'x', interface: '1.1' },
 			{ type: 'hello', protocol: 'sds/1', service: 'analysis', version: 'x', interface: '2.7', later: true },
 			{ type: 'hello', protocol: 'sds/1', service: 'analysis', version: 'x' }
 		] as const) {

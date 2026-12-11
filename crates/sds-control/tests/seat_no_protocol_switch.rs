@@ -196,6 +196,8 @@ async fn no_protocol_method_changes_the_seat_setting() {
             ceiling: 0,
         }],
         password_set: true,
+        walk_away: false,
+        notify: Vec::new(),
     };
     seat::write(&paths, &setting).unwrap();
     seat::write_password(&paths, &hash).unwrap();
@@ -477,8 +479,9 @@ async fn no_protocol_method_changes_the_seat_setting() {
 /// writers or its password hash; nothing the service serves does.
 #[test]
 fn only_the_station_side_command_writes_the_setting() {
-    const WRITERS: [&str; 8] = [
+    const WRITERS: [&str; 9] = [
         "seat::write(",
+        "seat_admin::write_secrets(",
         "seat_setting::write(",
         "append_audit(",
         "hash_password(",

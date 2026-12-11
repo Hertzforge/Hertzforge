@@ -1,0 +1,76 @@
+{
+ "format": "hertzforge-recipe/1",
+ "id": "setup.amplifier_projection",
+ "version": 1,
+ "title": "Amplifier projection to full level",
+ "summary": "Each drive, measured at a low level once the loop is engaged against the control's rms in the profile's band, projected to full level (or above it) against the drive ceiling of the run's own setup, with headroom to spare beyond a margin for nonlinearity.",
+ "status": "ready",
+ "inputs": [
+  {
+   "name": "run",
+   "kind": "run_folder",
+   "required": true
+  }
+ ],
+ "parameters": {
+  "reference": 0,
+  "full_level_db": 0.0,
+  "block_s": 1.0,
+  "levels_db": [
+   -30.0,
+   -3.0
+  ],
+  "after_state": "engaged",
+  "headroom_min_db": 1.0,
+  "nonlinearity_margin_db": 1.0,
+  "max_seconds": 600.0
+ },
+ "ranges": {
+  "headroom_min_db": [
+   0.0,
+   20.0
+  ],
+  "full_level_db": [
+   0.0,
+   12.0
+  ],
+  "nonlinearity_margin_db": [
+   0.0,
+   12.0
+  ]
+ },
+ "weakens": {
+  "reference": "either",
+  "full_level_db": "down",
+  "block_s": "either",
+  "levels_db": "either",
+  "after_state": "either",
+  "nonlinearity_margin_db": "down",
+  "max_seconds": "down"
+ },
+ "operations": [
+  {
+   "op": "drive_projection",
+   "params": {
+    "reference": "$reference",
+    "full_level_db": "$full_level_db",
+    "block_s": "$block_s",
+    "levels_db": "$levels_db",
+    "after_state": "$after_state",
+    "nonlinearity_margin_db": "$nonlinearity_margin_db"
+   }
+  }
+ ],
+ "criteria": [
+  {
+   "id": "headroom",
+   "measure": "headroom_db",
+   "test": "at_least",
+   "limit": "$headroom_min_db",
+   "applies_to": [
+    "drive"
+   ],
+   "text": "The drive projected to full level stays this many dB under the drive ceiling, after the margin kept for nonlinearity (nonlinearity_margin_db)."
+  }
+ ]
+}

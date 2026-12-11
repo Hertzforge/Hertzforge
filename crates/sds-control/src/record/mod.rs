@@ -85,6 +85,9 @@ pub struct RecordOptions {
     /// Where the station's instruments hand their samples to every open record
     /// ([`InstrumentStreams`]): shared by every record made with these options.
     pub instruments: InstrumentStreams,
+    /// Where a run's end is told (`crate::notify`): an alarm or a run end, sent
+    /// when `end.json` is written. None (the default): nothing is sent.
+    pub notify: crate::notify::Notifier,
 }
 
 type OpenRecord = (u64, Sender<Msg>);
@@ -255,6 +258,7 @@ impl Default for RecordOptions {
             seat: None,
             closing: ClosingNotes::default(),
             instruments: InstrumentStreams::default(),
+            notify: crate::notify::Notifier::none(),
         }
     }
 }
@@ -1421,6 +1425,14 @@ impl Writer {
         }
         self.pause();
         let path = self.status.folder.join("end.json");
+        // Told once the end is known; the queue never waits.
+        if let Some(test) = self.manifest.get("test").and_then(Value::as_str) {
+            self.options.notify.send(crate::notify::Message::run_ended(
+                test,
+                &self.status.folder,
+                &end,
+            ));
+        }
         match hertzforge_capture::write_atomic(&path, &pretty(&Value::Object(end))) {
             Ok(()) => {
                 self.manifest.insert("complete".into(), Value::from(true));

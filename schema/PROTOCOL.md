@@ -72,6 +72,46 @@ reads while the run's record is open is an entry of the same `kind` and `data`, 
 event carries the same `data` with its `text`, to every connection, each time the service reads a
 changed setting.
 
+### Analysis Agent Listener
+
+The analysis service has an agent listener of its own, read from the same seat setting file with
+the same rules: off while the file is missing, not honoured when the file or its folder breaks
+the ownership and access rules (or is enabled with no password file), read every 2 s, and never
+written. It listens on the setting's `listen` host at the next port (`127.0.0.1:8795` by
+default), with TLS 1.3 alone, the station's certificate, and a client certificate accepted only
+when its SHA-256 fingerprint is installed; the same limits on handshakes apply. Turning the seat
+off closes the listener and every agent connection; removing a client, or reinstalling it under
+another name or ceiling, closes that client's connections. The people's listener is unchanged.
+On Windows the analysis service does not read the folder's access list, so it honours no setting
+there and never listens for agents.
+
+The analysis service holds no seat of its own; it asks the control service. For each agent
+request above Observe it sends `session.state` to the control service's people's listener on
+the same computer (`ws://127.0.0.1:8792/`), over one connection it keeps: the agent holds the
+seat when `holder_kind` is `"agent"` and `controller.name` is the agent's installed name, and it
+then works at the lowest of its own ceiling, the site's and the `level` it holds the seat at.
+Every method, and every operation `op.run` runs, has a level in the interface description
+(`min_level` on each operation; `agent_methods` and `agent_levels` in the analysis part):
+Observe reads (`catalog.list`, `recipe.list`), Plan works on the connection's own scratch
+project (most operations, `recipe.run`), Prepare writes a file (`project.save`, `tables.save`,
+`drive.convert`, `recipe.save`, operations that export). `project.claim`, `report.print`,
+`report.issue`, `files.choose` and `runs.delete` are a person's alone (`min_level` null).
+
+Refusals are `refused` with the control service's reason names: `unclassified` (a method or
+operation with no level), `person_only`, `not_controller` (above Observe without the seat; and,
+while the control service cannot be reached, any request that writes, Prepare and above, while
+Plan goes on), `level_too_low` (`detail.needs` and `detail.level`), `seat_folder` (a text that
+reaches the seat folder: by its name, the same file by another path, or a descriptor or process
+path), and `path_outside_data_root`. That last is as on the control service: every file or
+folder an agent names, to read or to write, must be absolute, without `..`, and resolve inside
+the data folder once every link along it is followed, a dangling one included. The analysis
+service's requests name their paths in many members, so it looks at every text at any depth:
+`path`, `folder`, `pair_path`, `paths`, `out`, `target`, `search` and `runs` are paths whenever
+they hold text (one per line or separated by semicolons), and any other text is taken for a
+path when it starts with `/`, `\`, `~`, `./`, `../` or a drive letter, or names something that
+exists from the service's working folder. `detail` is `{"method","param","path","params"}`.
+A person's requests are not checked.
+
 ## Frames
 
 - **Text frame:** one UTF-8 JSON message that carries no arrays.
@@ -100,7 +140,7 @@ plus shape) and drops the `arrays` list. Every listed array is referenced exactl
 
 ```
 hello     {"type":"hello","protocol":"sds/1","service":"analysis"|"control","version":"0.1.0",
-           "interface":"1.0"}
+           "interface":"1.1"}
 request   {"type":"request","id":<int>,"method":"<name>","params":{...}}
 response  {"type":"response","id":<int>,"result":{...}}
           {"type":"response","id":<int>,"error":{"code":"<code>","message":"<text>",
@@ -120,7 +160,9 @@ error from the hardware and Random methods carries a `reason` (see "Refusals" be
 `major.minor`. The minor number goes up for an additive change: a new method, a new optional
 member, a new event topic. The major number goes up for a breaking one: a method removed or
 renamed, a member removed, renamed or made required, a value's meaning changed. Both services
-send `1.0` today.
+send `1.1` today. `1.1` added sequences, instruments, agent notes, notifications and
+`seat.clients` to the control service, and recipes and the agent listener to the analysis
+service, each beside what `1.0` had.
 
 `protocol` is unchanged by this and keeps its rule: the client compares it for an exact match
 and closes the connection on any difference. The shell checks `protocol` only. A client built on
@@ -146,7 +188,16 @@ interface version, and for the control service every method it serves, each with
 - `agent_refusals`: the reasons the seat refuses it to an agent client at some level or
   standing, with the method's own refusals of an agent's call (`run.note`'s and the
   `sequence.*` methods', each as its section names them), and on every drive verb the
-  approval's refusals, `not_approved` and `sequence_bound`.
+  approval's refusals, `not_approved` and `sequence_bound`. The list is every reason the
+  service can give an agent's call of the method: `person_only` on a person's method or a
+  person's form of it (`laws.check` with a `path`), `approval_void` on the drive verbs that
+  start a run, `start_pending` on every call taken one at a time, `protected_setting` on a
+  prepare call that can change a protected setting, `seat_folder` and
+  `path_outside_data_root` on a call that names a file or folder, `seat.request`'s and
+  `seat.answer`'s own reasons (`not_configured`, `no_sequence`, `sequence_invalid`,
+  `no_such_request`, `not_your_request`), `session.claim`'s `agent_cannot_claim`, and on the
+  verbs that start a run `person_absent` and `walk_away_lapsed` (a series hand-off's terms no
+  longer holding, "Agent Seat").
 
 Every control method's params and result have a definition; the `no_definition` list is
 empty. A method that reads no params names `ignoredParams`: send `{}`, and the service ignores
@@ -876,6 +927,7 @@ projects downloaded from hertzforge.com and opened like any other file.
 | `drive.fix_ends` | `{"folder","taper_s"?,"out"?}` | `{"folder","drive","from","taper_s","taper_samples","channels"}` |
 | `runs.delete` | `{"folder","dry_run"?,"not_live"?}` | `{"folder","project_file","project_file_exists","complete","deleted"}` |
 | `fit.*` | see Fitting modes below | |
+| `recipe.*` | see Recipes below | |
 
 **Gizmos.** A `shape3d` with `gizmo` draws arrows and rings at `origin`, along the three `axes`.
 Letting go of one runs `slide` or `turn`: its `op` with its `params`, the amount in meters or degrees
@@ -883,6 +935,51 @@ in the param `values` names for that axis, and what `adds` (optional) gives for 
 `values` does not name has no arrow or ring, and a gizmo with no `turn` is arrows alone: a sensor of
 one axis is slid by one arrow along it. `origin` is
 in the view's `unit`; `to_si` (optional) is what a length dragged is multiplied by to send it in meters. A `slide` with `"in_display":true` takes the length as dragged, in the view's unit, since its `op` takes it as a length typed in the display system; the view then has no `to_si`.
+
+**Recipes.** A recipe is a saved, versioned check: the operations it runs on a run folder, the
+inputs it takes (other run folders, such as the run before), its parameters and their defaults,
+and its pass criteria. Its digest is the SHA-256 of its canonical JSON (keys sorted, no spaces),
+so a recipe is named by `id` and `version` and pinned by `digest`. Built-in recipes ship with the
+package; saved ones are kept in `<data root>/recipes/<id>/v<version>.json` and a version, once
+kept, is never changed. A shipped recipe's id is the package's: `recipe.save` refuses it, and a
+file kept under it is left out (`problems` says so), so no saved version stands in for a shipped
+one.
+
+| Method | Params | Result |
+|---|---|---|
+| `recipe.list` | `{}` | `{"recipes":[{"id","version","title","status","digest","builtin","inputs","waits_on"?}...],"problems"}` |
+| `recipe.get` | `{"id","version"?}` | `{"recipe"}`, the highest version when none is named |
+| `recipe.run` | `{"id","version","run","inputs"?,"parameters"?,"digest"?,"max_checks"?}` | the verdict |
+| `recipe.save` | `{"recipe"}` | `{"id","version","digest"}` |
+| `recipe.templates` | `{}` | `{"templates":[{"id","version","title","institution"}...]}` |
+| `recipe.report` | `{"verdict","template"?,"narrative"?}` | `{"template","format":"markdown","text"}` |
+| `recipe.verify` | `{"verdict"}` | `{"genuine"}`: whether this service judged the verdict, unchanged (its `seal`) |
+
+`recipe.run` opens the run folders read-only. The verdict is judged by the service's code, never
+by the caller: `verdict` is `pass`, `fail` or `not_judged`, with `counts`, `reasons`, the
+`criteria` in words, `data` (each run folder, its run id, stream, frames, rate and the stream's
+SHA-256), the `parameters` used, and `checks`, each one channel against one criterion with its
+`measured` value (or `why` it could not be judged), `test`, `limit` and `result`, failures first,
+at most `max_checks` (64 by default; `more_checks` counts the rest). A run may tighten a pass
+criterion's limit; it may loosen one only within the range the recipe declares for it
+(`ranges`), and is refused `refused` otherwise. A parameter that is not a limit weakens the check
+in the direction the recipe's `weakens` gives it (`up`, `down` or `either`; `either` when it
+names none) unless the recipe lists it as `neutral` (such as the channel a lab names as its
+gauge). `departures` names each parameter given other than the recipe's default
+(`{"name","default","given","kind"}`, `kind` `tightened`, `loosened`, or `changed` for a neutral
+parameter only), and `limits` is `as_recipe`, `tightened` or `loosened`; a loosened limit is also
+the first of the `reasons`, and every report made from the verdict says so at its top, whatever
+its template. A sign that cannot be read (coherence below the recipe's minimum) fails the
+polarity checks rather than passing them. An optional measure a row says it lacks, and why, is a
+check `not_checked` (counted in `counts.not_checked`), which neither passes nor holds the verdict
+back. A recipe whose `status` is
+`waits` is listed and answered `not_judged` with what it waits on. `recipe.report` lays a verdict
+out with a report template; it takes only a verdict this service gave, unchanged (the verdict's
+`seal`), and marks the narrative as its author's words, not part of the verdict.
+
+Report templates (`hertzforge-report-template/1`) name an institution (name, lines, logo) and the
+sections a report has: `heading`, `fields`, `checks`, `narrative`, `text` and `signatures`. One
+default template ships, with no institution; others are kept in `<data root>/report_templates`.
 
 **File Dialogs.** A browser never gives a page the path of a file it picks, and the service reads a
 file where it is. `files.choose` shows the system's own dialog on the service's machine (AppleScript on
@@ -1958,7 +2055,7 @@ needs); without the seat, `not_controller`.
 
 | Method | Params | Result |
 |---|---|---|
-| `seat.hand_off` | `{"to","level","scope","stop_on"}` (`stop_on` optional) | the sender's `session.state` |
+| `seat.hand_off` | `{"to","level","scope","stop_on","walk_away"}` (`stop_on` and `walk_away` optional) | the sender's `session.state` |
 | `seat.take_back` | `{"name"}` (optional) | as `session.claim` |
 
 `seat.hand_off` is sent by the person holding the seat. `to` names a connected agent client;
@@ -1972,6 +2069,30 @@ answer, whoever sent it, and the state's feasibility verdict and checks) and `ho
 review hold, checked when the agent sends a run-class method as well as on the service's clock).
 When one is met the agent's run-class methods are refused `stop_condition`, a
 `seat.attention` event goes to every connection, and the run stays as it is.
+
+`walk_away` (true or false, default false; `bad_params` unless a boolean, and unless `scope` is
+`series`) marks a series hand-off with no person at the station: the person walks away and the
+station tells them by its notification channels (below). It is refused, with the reason named,
+`walk_away_not_allowed` unless the station's setting allows walk-away, `walk_away_no_channel`
+unless the setting has a notification channel that takes both `alarm` and `person` messages,
+`walk_away_untested` unless such a channel's last test, sent by the service, was delivered, and
+`walk_away_same_computer` when the agent's connection comes from this computer (a loopback
+address): an agent on the station itself is never handed a walk-away series. While an agent holds
+the seat, `session.state` and `session.changed` carry `walk_away` (true for a walk-away
+hand-off), and the hand-off's note says so.
+
+A series hand-off holds to its terms while it lasts. Before each step of a sequence the agent
+runs, and at the agent's start of each run of an approved series:
+
+- Without `walk_away`, a person must be present: at least one person's connection open to the
+  service. When none has been open for 30 s, the series stops there (a sequence's stop, its
+  reason in its log, and a `person` notification), or the start is refused `person_absent`.
+- With `walk_away`, the setting must still allow it and still have a channel it relies on (as at
+  the hand-off), and that channel must still be delivering: when the last 3 `alarm` and
+  `run_end` messages to every such channel all failed, it is not. Otherwise the series stops
+  there, or the start is refused `walk_away_lapsed`.
+
+A run already live is never aborted for these: it finishes, or stops, under its own rules.
 
 `seat.take_back` works from any person's connection while an agent client holds the seat, present
 or absent, and needs nothing from the agent; a live run goes on under the person. A person's
@@ -2100,6 +2221,49 @@ When a run-scope hand-off ends with its run, its note that the seat returns is w
 run's own folder as well as the live log: it is the folder log's last entry before `end.json`, even
 when the record closes before the service sees the run end.
 
+**Installed clients.** `seat.clients` (`{}`, read, a person's only: an agent's is refused
+`person_only`) answers `{"enabled","site_ceiling","listen","clients","walk_away","notify"}`:
+whether the seat is on, the site's ceiling, the agent listener's address (null while it is off),
+each installed client as `{"name","ceiling","connected"}`, whether the setting allows walk-away,
+and each notification channel as `{"name","kind","host","events","last_test"}` (`last_test`
+null, or `{"at","ok","detail"}`). It carries no client fingerprint and no secret: a webhook's
+address (beyond its host), its header's value and an email password are in the station's
+secrets file only. It is the hand-off dialog's list and the
+admin page's view; nothing in the protocol changes the setting.
+
+**Notifications.** The station's administrator adds channels to the seat setting with the admin
+command (`sds-control seat add-notify`, `remove-notify`, `test-notify`; see
+`docs/agent-seat.md`): a webhook (an HTTPS POST of JSON, with an optional secret header) or email
+(SMTP over STARTTLS or TLS; plain only to this computer). While the seat is on, the service sends
+each channel the events it asks for:
+
+| Event | When |
+|---|---|
+| `alarm` | a run ends by an abort, a protection, a fault or a safe stop |
+| `run_end` | any other run end |
+| `hand_back` | the seat comes back from an agent: a take-back, its release, a scope's end, its lease running out |
+| `person` | a person is asked for: an approval request, a sequence's person step, a stop condition met, a series stopped |
+
+A webhook's body is `{"source":"hertzforge","event","title","text","at","data"}` (`at` UTC
+ISO 8601); an email's subject is the title and its body the text. Sending never holds up the
+service: each channel has its own queue of 64 and its own sender, so a channel that does not answer
+holds up no other. Each try has a 15 s timeout, and a message is tried three times (2 s and 10 s
+apart). A queue sends its most urgent message first: an `alarm`, then a `person` message or a
+test, then the rest, oldest first within each. A full queue drops its oldest least urgent message
+(a `run_end` or `hand_back` before a `person` message, before an `alarm`), or the new one when it
+is less urgent than everything waiting. Every drop, and every message discarded because the seat
+turned off or its channel was removed, is said in the service's log, as a `seat.notify_dropped`
+event to every connection (`{"event","title","channel","why"}`), and as a note in every live run's
+log (`action` `notification_dropped`). Each try is logged by channel name, never with a secret,
+and nothing a channel is sent goes into a run's records.
+
+`test-notify` is sent by the running service, not by the admin command, so a passed test proves
+what walk-away relies on: the service's account, its secrets file and its network. The command
+marks the channel's last test as requested in the setting; the service, which reads the setting
+within 2 s, sends the test to that channel and writes the outcome to `seat_notify_results.json`
+beside the setting (a file the command makes for it); the command waits at most 90 s for it and
+records it as the channel's last test. The seat must be on.
+
 ### Sequences
 
 A sequence file (`*.hfseq.json`, `schema/sequence.schema.json`, the definition `sequenceFile`) is
@@ -2112,7 +2276,7 @@ the steps of a series on one setup, the unit a series approval covers:
           {"step":"run","module":"random","setup":{...},
            "hooks":[{"at":"schedule","after_s":30,"do":{"note":"half a minute in"}}]},
           {"step":"run","module":"random","setup_file":"setups/long.json"},
-          {"step":"confirm","name":"sweep check","criteria":{...}},
+          {"step":"confirm","name":"setup.truth_gauge","version":1,"parameters":{"gauge":3}},
           {"step":"wait_for","instrument":"chamber","condition":{...},"timeout_s":600},
           {"step":"action","instrument":"chamber","command":"set","args":{...}}]}
 ```
@@ -2122,8 +2286,25 @@ the steps of a series on one setup, the unit a series approval covers:
 - `run`: the module's setup, inline (`setup`) or a setup file (`setup_file`, relative to the
   service's data folder; an agent's must be inside the data or records folder). The series
   configures it, starts it, proceeds from its review hold, and waits for its end.
-- `confirm`: a confirmation run by `name`, against `criteria`, judged by the station's
-  confirmation provider.
+- `confirm`: a confirmation run by `name` at a pinned `version` (and, if given, `digest`), judged
+  by the station's confirmation provider. With the control service's own provider it is an
+  analysis recipe (`setup.low_level_probe`, `setup.in_axis_polarity`, `setup.teds`,
+  `setup.truth_gauge`, `setup.amplifier_projection`, or a lab's own), run by the analysis service
+  asked on its people's listener on this computer (`sds-control --analysis`, default
+  `ws://127.0.0.1:8791/`) with `recipe.run` on a run folder: `run`, the index of an earlier run
+  step or a folder path (relative to the data folder; inside the data or records folder), default
+  the last run step before it; `inputs` `{name: run}` likewise; `parameters` the recipe's,
+  given; `loosen` the names of the given parameters that loosen a limit. The step passes only
+  on a `pass` that answers what was asked (that recipe, version and digest, pinned from
+  `recipe.get` as the step runs; the folder judged; the parameters, the recipe's defaults with
+  the step's) and that the analysis service says it judged (`recipe.verify`), on the recipe's
+  own or tightened limits and parameters, or on loosened ones every one of which `loosen`
+  names (the approval digest covers the step, so covers them). A `fail` or a `not_judged`
+  (undetermined) verdict, a verdict that answers something else or is not genuine, an answer
+  that is not the protocol's (it fails at once), no answer in time, or the analysis service out
+  of reach fails the step and stops the series. `run` judges a run of the series itself: a path
+  that is not the folder of one of the series' runs is refused in the series. A lab picks its
+  confirmations in the sequence file; none is required.
 - `wait_for`: until an instrument's `condition` holds, polled every `poll_s` (0.5 s), at most
   `timeout_s`.
 - `action`: a command to an instrument.
@@ -2139,7 +2320,12 @@ the sequence is refused at validation, by name: `no_confirm_provider`, `unknown_
 `no_instrument_provider`, `unknown_instrument`, and a `wait_for` condition the instrument cannot
 judge `bad_condition` (its form, or a reading the instrument does not give), an `action` step
 or hook the instrument would refuse `bad_action` (a command it does not have, arguments of the
-wrong kind or outside the station's bounds). The other reasons a sequence is refused are
+wrong kind or outside the station's bounds). A confirm step is checked with the analysis
+service when the sequence is loaded, validated and started: `confirm_unpinned` (no `version`),
+`no_run_to_confirm`, `confirm_folder_outside`, `confirm_criteria_unused` (a recipe's criteria are
+its own), `confirm_provider_unreachable`, `unknown_confirmation`, `confirmation_unavailable` (a
+recipe that waits, such as `setup.mimo_geometry`, with what it waits on),
+`confirm_digest_mismatch` and `confirm_parameter_unknown`. The other reasons a sequence is refused are
 `bad_format`, `no_name`, `no_steps`, `bad_step`, `unknown_member`, `unknown_module`, `no_setup`,
 `setup_file_unreadable`, `bad_hook`, `after_end_of_setup` and `no_run_step`; each problem is
 `{"step","reason","message"}`, `step` null for the file as a whole.
@@ -2207,6 +2393,10 @@ never counts a `sequence` entry as an operator's action. Every entry is also app
 made and written through, to the series' own log in the data folder,
 `sequences/<UTC start>_<name>.jsonl` (docs/run-folder.md, "Sequence logs"), so entries after the
 last run, or of a series stopped before any run, are kept.
+A confirm step's entry carries `data` `confirmation`, `version`, `passed`, `folder` (the run
+folder judged) and `verdict` (the sealed verdict, whole, or null when none came); the same is
+appended to the judged folder's `log.jsonl` as an entry of kind `sequence`, `data.action`
+`confirmation`, after its `end.json`.
 
 ### Instruments
 

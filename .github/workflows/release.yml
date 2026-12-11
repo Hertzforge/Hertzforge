@@ -31,6 +31,18 @@ jobs:
           npm --prefix ui run build
           rm -rf src/hertzforge/shell
           cp -R ui/build src/hertzforge/shell
+      # The protocol description goes into the package too, so the MCP
+      # adapter makes its tools from a pip install.
+      - name: Add the protocol description
+        run: |
+          rm -rf src/hertzforge/mcp/schema
+          mkdir src/hertzforge/mcp/schema
+          cp schema/interface.json schema/protocol.schema.json src/hertzforge/mcp/schema/
+      # And the agent skills, which the MCP adapter serves.
+      - name: Add the agent skills
+        run: |
+          rm -rf src/hertzforge/mcp/agent_skills
+          cp -R skills src/hertzforge/mcp/agent_skills
       # The tests CI runs before every merge (ci.yml's package job), so the upload
       # waits on the same answer: the slow and timing tests run on their own there.
       - name: Test
@@ -45,4 +57,6 @@ jobs:
       - name: Check the wheel carries the interface
         run: |
           python -c "import sys, zipfile, glob; names = zipfile.ZipFile(glob.glob('dist/*.whl')[0]).namelist(); sys.exit(0 if 'hertzforge/shell/index.html' in names else 'the wheel has no hertzforge/shell/index.html')"
+          python -c "import sys, zipfile, glob; names = zipfile.ZipFile(glob.glob('dist/*.whl')[0]).namelist(); sys.exit(0 if 'hertzforge/mcp/schema/interface.json' in names else 'the wheel has no hertzforge/mcp/schema/interface.json')"
+          python -c "import sys, zipfile, glob; names = zipfile.ZipFile(glob.glob('dist/*.whl')[0]).namelist(); sys.exit(0 if 'hertzforge/mcp/agent_skills/hertzforge-station-agent/references/refusals.md' in names else 'the wheel has no hertzforge/mcp/agent_skills')"
       - uses: pypa/gh-action-pypi-publish@release/v1
