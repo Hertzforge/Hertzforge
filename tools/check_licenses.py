@@ -357,14 +357,32 @@ def declared_elsewhere(root: pathlib.Path = ROOT) -> frozenset[str]:
     return frozenset(out)
 
 
+def declared_extras(root: pathlib.Path = ROOT) -> frozenset[str]:
+    """The packages `pyproject.toml` declares in its optional extras, by
+    normalized name. The desktop app's runtime installs no extra, so its
+    check leaves their imports out; CI installs the extras and checks their
+    licenses, so the checks there do not."""
+    import tomllib
+
+    try:
+        project = tomllib.loads((root / 'pyproject.toml').read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        return frozenset()
+    extras = project.get('project', {}).get('optional-dependencies', {})
+    return frozenset(normalized(re.split(r'[\s;\[<>=!~]', requirement.strip(), maxsplit=1)[0])
+                     for requirements in extras.values() for requirement in requirements)
+
+
 def check_imports(files: Iterable[pathlib.Path], own: Mapping[pathlib.Path, frozenset[str]],
                   provided: Mapping[str, Sequence[str]] | None = None,
-                  root: pathlib.Path = ROOT) -> list[str]:
+                  root: pathlib.Path = ROOT,
+                  left_out: frozenset[str] = frozenset()) -> list[str]:
     """Every import that is not the standard library, not one of the file's
     own names (`first_party`), not provided by an installed distribution,
-    and not a dependency declared for another platform."""
+    not a dependency declared for another platform, and not in `left_out`
+    (`declared_extras`, in an environment that installs none)."""
     provided = metadata.packages_distributions() if provided is None else provided
-    elsewhere = declared_elsewhere(root)
+    elsewhere = declared_elsewhere(root) | left_out
     found = []
     for path in files:
         for line, module in imports(path.read_text(encoding='utf-8')):
