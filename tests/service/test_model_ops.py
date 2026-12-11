@@ -476,17 +476,40 @@ def _solid_model():
 
 def test_keep_surface_shows_what_goes_before_it_keeps_anything(validate):
     project = _solid_model()
-    reading, view = run(project, 'project.keep_surface', geometry='Model')
+    reading, view = run(project, 'project.keep_surface', geometry='Model', shapes='Modes')
     wire_views([reading, view], validate)
     rows = {row['label']: row['value'] for row in reading['rows']}
     assert (rows['Nodes'], rows['Kept'], rows['Removed']) == (112.0, 96.0, 16.0)
     assert rows['Faces made'] == 108.0 and rows['Modes DOFs'] == '336 to 288'
     assert rows['Saved once the full model is deleted'].endswith('kB')
+    assert 'File size, geometry and set' in rows
     assert view['view'] == 'shape3d' and len(view['node_ids']) == 96
     assert set(project) == {'Model', 'Modes'}, 'the preview adds nothing'
-    (shown,) = run(project, 'project.keep_surface', geometry='Model', keep=True)
+    (shown,) = run(project, 'project.keep_surface', geometry='Model', shapes='Modes', keep=True)
     assert shown['title'] == 'Model surface'
     assert set(project) == {'Model', 'Modes', 'Model surface', 'Modes surface'}
+
+
+def test_keep_surface_keeps_the_modes_picked_under_the_set():
+    project = _solid_model()
+    (reading, _view) = run(project, 'project.keep_surface', geometry='Model', shapes='Modes',
+                           modes='2')
+    rows = {row['label']: row['value'] for row in reading['rows']}
+    assert rows['Modes modes'] == '1 of 2, as picked'
+    run(project, 'project.keep_surface', geometry='Model', shapes='Modes', modes='2',
+        keep=True)
+    assert list(project['Modes surface'].frequency) == [20.0]
+    (whole, _view) = run(project, 'project.keep_surface', geometry='Model', shapes='Modes')
+    assert 'Modes modes' not in {row['label'] for row in whole['rows']}
+
+
+def test_keep_surface_on_a_geometry_alone_reduces_the_geometry_alone():
+    project = _solid_model()
+    (reading, _view) = run(project, 'project.keep_surface', geometry='Model')
+    labels = [row['label'] for row in reading['rows']]
+    assert 'Modes DOFs' not in labels and 'File size, geometry' in labels
+    run(project, 'project.keep_surface', geometry='Model', keep=True)
+    assert set(project) == {'Model', 'Modes', 'Model surface'}
 
 
 def test_keep_surface_says_why_a_model_of_plates_has_nothing_to_drop(project):
@@ -494,4 +517,5 @@ def test_keep_surface_says_why_a_model_of_plates_has_nothing_to_drop(project):
     with pytest.raises(ProtocolError, match='not one of the choices'):
         run(project, 'project.keep_surface', geometry=name)
     with pytest.raises(ProtocolError, match=f'{name} has no solid elements'):
-        OPS['project.keep_surface'].run(project, {'geometry': name, 'keep': False})
+        OPS['project.keep_surface'].run(project, {'geometry': name, 'shapes': '',
+                                                  'keep': False})

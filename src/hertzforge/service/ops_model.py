@@ -15,7 +15,7 @@ from . import views as v
 from .descriptors import Operation, Option, Param
 from .mesh import element_colors, places_view, shown_mesh
 from .ops_geometry import entity_table
-from .parsing import parse_id_runs
+from .parsing import parse_id_runs, parse_optional_picks
 from .protocol import core_refusals, refused
 
 GEOMETRY = Param('geometry', 'Geometry', 'enum', options_from='objects:geometry')
@@ -426,6 +426,9 @@ def align_meshes(project: Any, params: dict[str, Any]) -> list[dict]:
 
 
 SOLIDS = Param('geometry', 'Geometry', 'enum', options_from='verb:keep_surface')
+SURFACE_SHAPES = Param('shapes', 'Shape set (none: the geometry alone)', 'enum',
+                       options_from='objects:shape_set', default='')
+SURFACE_MODES = Param('modes', 'Modes (blank: all)', 'string', default='')
 SURFACE_KEEP = Param('keep', 'Keep (else show what would be kept)', 'boolean', default=False)
 
 
@@ -438,17 +441,22 @@ def _size(count: int) -> str:
 
 
 def keep_surface(project: Any, params: dict[str, Any]) -> list[dict]:
-    """`project.keep_surface`: the nodes inside a geometry's element groups dropped, its
-    solids replaced by their outer faces, and its shape sets cut to the nodes kept. Shown
-    first: how many nodes go and stay, each set's DOFs, the file size saved, and the surface
-    drawn; with `keep`, the surface and its sets added (`Project.keep_surface`)."""
+    """`project.keep_surface`: the nodes inside a picked geometry's element groups dropped
+    and its solids replaced by their outer faces, and a shape set picked with it cut to the
+    nodes kept. Only what is picked is reduced. Shown first: how many nodes go and stay, the
+    set's DOFs, the file size saved, and the surface drawn; with `keep`, the surface and the
+    set added (`Project.keep_surface`)."""
     name = params['geometry']
+    shapes = params['shapes'] or None
+    # the modes picked under the set, every one when it is picked whole
+    modes = (None if shapes is None
+             else parse_optional_picks(params['modes'], project[shapes].num_shapes, 'mode'))
     if params['keep']:
         with core_refusals():
-            done = project.keep_surface(name)
+            done = project.keep_surface(name, shapes, modes)
         return [_geometry_view(done['geometry'], project[done['geometry']])]
     with core_refusals():
-        made, _shapes, report = project.surface_of(name)
+        made, cut, report = project.surface_of(name, shapes, modes)
     rows = [v.row('Nodes', float(report['nodes']), '', 'info'),
             v.row('Kept', float(report['kept']), '', 'info'),
             v.row('Removed', float(report['removed']), '', 'info')]
@@ -457,15 +465,18 @@ def keep_surface(project: Any, params: dict[str, Any]) -> list[dict]:
                           'info'))
     rows += [v.row('Solid elements replaced', float(report['solids']), '', 'info'),
              v.row('Faces made', float(report['faces']), '', 'info')]
-    rows += [v.row(f'{member} DOFs', f'{before:,} to {after:,}', None, 'info')
-             for member, (before, after) in report['sets'].items()]
+    if shapes is not None:
+        before, after = report['dofs']
+        rows.append(v.row(f'{shapes} DOFs', f'{before:,} to {after:,}', None, 'info'))
+        if cut.num_shapes < project[shapes].num_shapes:
+            rows.append(v.row(f'{shapes} modes', f'{cut.num_shapes} of '
+                              f'{project[shapes].num_shapes}, as picked', None, 'info'))
+    what = 'geometry and set' if shapes is not None else 'geometry'
+    surface = 'surface and set' if shapes is not None else 'surface'
     saved = report['bytes'] - report['surface_bytes']
-    rows += [v.row('File size, geometry and sets', _size(report['bytes']), None, 'info'),
-             v.row('File size, surface and sets', _size(report['surface_bytes']), None, 'info'),
+    rows += [v.row(f'File size, {what}', _size(report['bytes']), None, 'info'),
+             v.row(f'File size, {surface}', _size(report['surface_bytes']), None, 'info'),
              v.row('Saved once the full model is deleted', _size(max(saved, 0)), None, 'info')]
-    if report['left']:
-        rows.append(v.row('Left with the full model', ', '.join(report['left']), None,
-                          'info'))
     return [v.reading(f'Keep Surface of {name}', rows),
             _geometry_view(f'Surface of {name}', made)]
 
@@ -497,10 +508,10 @@ OPERATIONS = (
         run=merge_coincident_nodes, edits=True, edits_when=_kept, commits='keep'),
     Operation(
         id='project.keep_surface', title='Keep Surface', workspace='geometry',
-        summary='The nodes inside each element group dropped, solids replaced by their '
-                'outer faces and shape sets cut to the nodes kept, as a new geometry and '
-                'sets, to make a large model\'s file smaller.',
-        params=(SOLIDS, SURFACE_KEEP), outputs=('reading', 'shape3d'), run=keep_surface,
+        summary='The nodes inside each element group of the picked geometry dropped and its '
+                'solids replaced by their outer faces, and a shape set picked with it cut to '
+                'the nodes kept, as new objects, to make a large model\'s file smaller.',
+        params=(SOLIDS, SURFACE_SHAPES, SURFACE_MODES, SURFACE_KEEP), outputs=('reading', 'shape3d'), run=keep_surface,
         edits=True, edits_when=_kept, commits='keep', opens_previewed=True),
     Operation(
         id='project.element_groups', title='Element Groups', workspace='geometry',

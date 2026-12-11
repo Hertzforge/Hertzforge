@@ -6732,6 +6732,8 @@
         "workspace": "geometry",
         "params": [
           "geometry",
+          "shapes",
+          "modes",
           "keep"
         ],
         "min_level": 1

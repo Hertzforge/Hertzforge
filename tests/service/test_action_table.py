@@ -988,6 +988,16 @@ def test_keep_surface_is_offered_on_a_geometry_of_solids_alone(plate):
     state.project.add('Cube', block([0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], 0.5, 'cube'))
     first = table(state, 'Cube')[0]
     keep = row(first, 'Keep Surface')
-    assert keep['ready'] and keep['fill'] == {'geometry': 'Cube'}
+    assert keep['ready'] and keep['fill'] == {'geometry': 'Cube', 'modes': ''}
+    assert 'shapes' in keep['omit'], 'a set is reduced only when it is picked in the tree'
+    dofs = [f'{n}{d}+' for n in state.project['Cube'].node_id for d in 'XYZ']
+    state.project.add('Cube Modes', ShapeSet([10.0], [0.01], dofs, np.ones((1, len(dofs)))))
+    state.project.link('Cube', 'Cube Modes')
+    both = row(table(state, 'Cube Modes', 'Cube')[0], 'Keep Surface')
+    assert both['ready'] and both['fill'] == {'geometry': 'Cube', 'shapes': 'Cube Modes',
+                                            'modes': ''}
+    some = row(table(state, 'Cube Modes', 'Cube', records={'Cube Modes': [0]})[0],
+               'Keep Surface')
+    assert some['fill']['modes'] == '1' and 'modes' in some['omit']
     plates = row(table(state, named(plate, 'geometry'))[0], 'Keep Surface')
     assert not plates['ready'] and plates['reason'] == 'It has no solid elements'

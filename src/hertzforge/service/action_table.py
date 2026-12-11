@@ -135,6 +135,7 @@ PICKED = {'project.synthesize_modal_frfs': {'modes': 'source'},
           'project.color_element_shapes': {'modes': 'object'},
           'project.transform': {'modes': 'shapes'},
           'project.project_onto_basis': {'modes': 'source'},
+          'project.keep_surface': {'modes': 'shapes'},
           'project.expand_modes': {'modes': 'source', 'basis': 'onto'},
           'project.export_state_space': {'modes': 'shapes'},
           'project.project_onto_channels': {'modes': 'source', 'rows': 'table'},
@@ -913,6 +914,10 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
             # in the tree
             more['instant'] = True
             more['omit'] = list(dict.fromkeys([*more.get('omit', []), 'name', 'id', 'family']))
+        if op.id == 'project.keep_surface':
+            # what is reduced is what is picked in the tree, the set too: the form never
+            # offers one (Brandon, 2026-12-11)
+            more['omit'] = list(dict.fromkeys([*more.get('omit', []), 'shapes']))
         if op.id == 'project.save_as':
             more['formats'] = export_formats(project[fill['object']])
         if op.id == 'project.mate_surfaces':

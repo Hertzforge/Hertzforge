@@ -6138,39 +6138,48 @@ class Project(dict):
         self._refuse_linked(name, moving, 'aligning would move — align')
         return geometry.align_meshes(reach, groups, exclude)
 
-    def surface_of(self, source: Any) -> tuple[Geometry, dict[str, ShapeSet], dict]:
+    def surface_of(self, source: Any, shapes: Any = None,
+                   modes: Iterable[int] | None = None
+                   ) -> tuple[Geometry, ShapeSet | None, dict]:
         """What `keep_surface` would add, without adding it: the
-        geometry's surface (`core.surface.surface`), each shape set linked
-        with it at the surface's nodes, and a report.
+        geometry's surface (`core.surface.surface`), the shape set given
+        at the surface's nodes, and a report.
 
         The nodes kept for data are those any object in the project names
         (a record's responses and references, a shape set's DOFs, a
         channel table's nodes), apart from the shape sets linked with the
-        geometry, whose DOFs are what is being dropped.
+        geometry and the one given, which are the model's own and name
+        every node it has.
 
         Parameters
         ----------
         source : str or object
             The geometry, by name or as the object itself.
+        shapes : str or object, optional
+            A shape set on the geometry to cut to the surface's nodes.
+            None for the geometry alone.
+        modes : iterable of int, optional
+            The set's modes to keep, by index from zero, such as the ones
+            picked in the tree. Every mode when omitted.
 
         Returns
         -------
-        (Geometry, dict of str to ShapeSet, dict)
-            The surface; the shape sets, by the name of the set each came
-            from; and the report: `core.surface.surface`'s counts, 'sets'
-            (the DOFs each set had and keeps), 'left' (the other objects
-            linked with the geometry, which stay with it) and 'bytes' and
-            'surface_bytes', about how much the geometry and its sets take
-            in a `.hforge` file and how much the surface and its sets
+        (Geometry, ShapeSet or None, dict)
+            The surface; the shape set cut to it, or None; and the
+            report: `core.surface.surface`'s counts, 'dofs' (the DOFs the
+            set had and keeps, when one is given), and 'bytes' and
+            'surface_bytes', about how much the geometry and the set take
+            in a `.hforge` file and how much the surface and the cut set
             would.
 
         Raises
         ------
         TypeError
-            If the object is not a geometry.
+            If `source` is not a geometry or `shapes` not a shape set.
         ValueError
-            If the geometry has no solid elements: every node of it is on
-            the outside already.
+            If the geometry has no solid elements (every node of it is on
+            the outside already), or the set names a node the geometry
+            does not have.
         """
         from .core.surface import stored_bytes, surface
 
@@ -6178,11 +6187,19 @@ class Project(dict):
         geometry = self[name]
         if not isinstance(geometry, Geometry):
             raise TypeError(f'{name!r} is not a geometry')
-        linked = [member for member in self.object_group_of(name) or () if member != name]
-        sets = [member for member in linked if isinstance(self[member], ShapeSet)]
+        set_name = None if shapes is None else self.name_of(shapes)
+        if set_name is not None:
+            if not isinstance(self[set_name], ShapeSet):
+                raise TypeError(f'{set_name!r} is not a shape set')
+            outside = sorted(_dof_nodes(self[set_name]) - set(geometry.node_id.tolist()))
+            if outside:
+                raise ValueError(f'{set_name} names node {outside[0]}, which {name} does not '
+                                 'have: pick the geometry the set is on')
+        own = {member for member in self.object_group_of(name) or ()
+               if isinstance(self.get(member), ShapeSet)} | {set_name}
         data: set[int] = set()
         for other, obj in self.items():
-            if other == name or other in sets:
+            if other == name or other in own:
                 continue
             data |= _dof_nodes(obj)
             frame = getattr(obj, 'frame', None)
@@ -6192,63 +6209,72 @@ class Project(dict):
         if not report['solids']:
             raise ValueError(f'{name} has no solid elements: every node of it is on the '
                              'outside already')
-        kept = made.node_id.tolist()
-        shapes = {member: self[member].at_nodes(kept) for member in sets}
-        report['sets'] = {member: (self[member].num_dofs, shapes[member].num_dofs)
-                          for member in sets}
-        report['left'] = [member for member in linked if member not in sets]
-        report['bytes'] = (stored_bytes(geometry)
-                           + sum(stored_bytes(self[member]) for member in sets))
-        report['surface_bytes'] = (stored_bytes(made)
-                                   + sum(stored_bytes(s) for s in shapes.values()))
-        return made, shapes, report
+        cut = (None if set_name is None
+               else self[set_name].at_nodes(made.node_id.tolist()).kept(
+                   None if modes is None else list(modes)))
+        report['bytes'] = stored_bytes(geometry)
+        report['surface_bytes'] = stored_bytes(made)
+        if cut is not None:
+            report['dofs'] = (self[set_name].num_dofs, cut.num_dofs)
+            report['bytes'] += stored_bytes(self[set_name])
+            report['surface_bytes'] += stored_bytes(cut)
+        return made, cut, report
 
-    def keep_surface(self, source: Any, name: str | None = None) -> dict:
+    def keep_surface(self, source: Any, shapes: Any = None,
+                     modes: Iterable[int] | None = None,
+                     name: str | None = None) -> dict:
         """Add a geometry's surface, its nodes inside each element group
-        dropped and its solids replaced by their outer faces, and each
-        shape set linked with it at the surface's nodes (Keep Surface).
+        dropped and its solids replaced by their outer faces, and, when a
+        shape set is given, that set at the surface's nodes (Keep
+        Surface).
 
         A large finite element model of solids holds most of its nodes,
         and most of its shapes' values, inside its parts, where no test
         measures. The surface keeps every node on the outside of an
         element group it belongs to, the nodes no element uses, and the
         nodes data in the project names (`surface_of`), so it draws as
-        the model did and its sets compare with a test's as the model's
-        did. The surface and its sets are new objects linked in a group
-        of their own; the geometry and its sets are left as they were, to
-        be deleted once the surface is checked, which is what makes the
-        file smaller. Other objects linked with the geometry (strain and
-        stress sets, records) stay with it.
+        the model did and a set cut to it compares with a test's as the
+        model's did. Only what is given is reduced: the geometry, and
+        the one set named. The results are new objects, linked together
+        when there are two; the geometry and the set are left as they
+        were, to be deleted once the surface is checked, which is what
+        makes the file smaller.
 
         Parameters
         ----------
         source : str or object
             The geometry, by name or as the object itself.
+        shapes : str or object, optional
+            A shape set on the geometry to cut to the surface's nodes.
+        modes : iterable of int, optional
+            The set's modes to keep, by index from zero, such as the ones
+            picked in the tree. Every mode when omitted.
         name : str, optional
             What to call the surface. Defaults to the geometry's name
-            followed by ' surface'; each set is its own name followed by
+            followed by ' surface'; the set is its own name followed by
             ' surface'.
 
         Returns
         -------
         dict
             `surface_of`'s report, with 'geometry', the surface's name,
-            and 'shapes', the names its sets were added under.
+            and 'shapes', the name the set was added under, or None.
 
         Raises
         ------
         TypeError
-            If the object is not a geometry.
+            If `source` is not a geometry or `shapes` not a shape set.
         ValueError
-            If the geometry has no solid elements.
+            As `surface_of` raises it.
         """
         source = self.name_of(source)
-        made, shapes, report = self.surface_of(source)
+        made, cut, report = self.surface_of(source, shapes, modes)
         added = self.add(name or f'{source} surface', made)
-        names = [self.add(f'{member} surface', shapes[member]) for member in shapes]
-        if names:
-            self.link(added, *names)
-        return {**report, 'geometry': added, 'shapes': names}
+        added_set = None
+        if cut is not None:
+            added_set = self.add(f'{self.name_of(shapes)} surface', cut)
+            self.link(added, added_set)
+        return {**report, 'geometry': added, 'shapes': added_set}
 
     def new_geometry(self, name: str = 'Geometry', *,
                      unit: str = 'm') -> str:

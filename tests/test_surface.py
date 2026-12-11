@@ -238,35 +238,82 @@ def test_a_shape_set_keeps_its_surface_values_unchanged():
     assert len(cut.dof_nodes) == cut.num_dofs
 
 
-def test_keep_surface_adds_a_linked_surface_and_its_sets():
-    geometry = _model()
-    project = _project(geometry, _shapes(geometry))
-    inside = int(geometry.node_id[np.flatnonzero(
+def _inside(geometry: Geometry) -> int:
+    return int(geometry.node_id[np.flatnonzero(
         np.all(np.isclose(geometry.node_xyz, [4.0, 1.0, 2.0]), axis=1))[0]])
+
+
+def _measured(project: Project, node: int) -> None:
     t = np.arange(16) / 16.0
     project.add('Test', TimeHistory(abscissa=t, ordinate=np.zeros((1, 16)),
-                                    response_dof=[f'{inside}Z+'],
-                                    ordinate_dim=['acceleration']))
-    project.link('Model', 'Test')
+                                    response_dof=[f'{node}Z+'], ordinate_dim=['acceleration']))
+
+
+def test_a_geometry_picked_alone_gives_its_surface_alone():
+    """Only what is picked is reduced: the set linked with the geometry is left as it was,
+    and nothing is made from it."""
+    geometry = _model()
+    project = _project(geometry, _shapes(geometry))
     done = project.keep_surface('Model')
-    assert done['geometry'] == 'Model surface' and done['shapes'] == ['Modes surface']
-    assert done['left'] == ['Test'], 'a record linked with the model stays with it'
+    assert done['geometry'] == 'Model surface' and done['shapes'] is None
+    assert set(project) == {'Model', 'Modes', 'Model surface'}
+    assert project.object_group_of('Model surface') in (None, [], ['Model surface'])
+    assert set(project.object_group_of('Model')) == {'Model', 'Modes'}
+    assert 'dofs' not in done and done['bytes'] == stored_bytes(geometry)
+    assert set(project['Model surface'].node_id.tolist()) == _expected(geometry)
+
+
+def test_a_geometry_and_a_set_picked_give_both_linked():
+    geometry = _model()
+    project = _project(geometry, _shapes(geometry))
+    project.add('Other', _shapes(geometry, seed=2))
+    project.link('Model', 'Other')
+    inside = _inside(geometry)
+    _measured(project, inside)
+    done = project.keep_surface('Model', 'Modes')
+    assert done['geometry'] == 'Model surface' and done['shapes'] == 'Modes surface'
     assert set(project.object_group_of('Model surface')) == {'Model surface', 'Modes surface'}
-    assert set(project.object_group_of('Model')) == {'Model', 'Modes', 'Test'}
+    assert 'Other surface' not in project, 'a set not picked is not reduced'
     kept = set(project['Model surface'].node_id.tolist())
-    assert kept == _expected(geometry) | {inside}
-    assert done['held'] == 1
+    assert kept == _expected(geometry) | {inside} and done['held'] == 1
     assert {int(dof[:-2]) for dof in project['Modes surface'].coordinate} == kept
-    assert done['sets'] == {'Modes': (3 * 112, 3 * len(kept))}
+    assert done['dofs'] == (3 * 112, 3 * len(kept))
     assert project['Model'].num_nodes == 112 and project['Modes'].num_dofs == 3 * 112
 
 
-def test_the_sets_own_nodes_do_not_hold_the_inside():
-    """The shape sets on the geometry name every node; they are what is cut, so they are
-    not data that keeps a node."""
+def test_the_modes_given_are_the_ones_kept():
     geometry = _model()
-    _made, _shapes_out, report = _project(geometry, _shapes(geometry)).surface_of('Model')
-    assert report['held'] == 0 and report['removed'] == 12
+    project = _project(geometry, _shapes(geometry))
+    done = project.keep_surface('Model', 'Modes', modes=[0, 2])
+    cut = project['Modes surface']
+    assert list(cut.frequency) == [10.0, 30.0]
+    kept = [k for k, dof in enumerate(project['Modes'].coordinate)
+            if int(dof[:-2]) in set(project['Model surface'].node_id.tolist())]
+    np.testing.assert_array_equal(cut.shape_matrix,
+                                  project['Modes'].shape_matrix[[0, 2]][:, kept])
+    assert done['dofs'] == (3 * 112, 3 * 100)
+
+
+def test_the_models_own_sets_do_not_hold_the_inside():
+    """The shape sets on the geometry name every node, picked or not; they are the model's
+    own, so they are not data that keeps a node."""
+    geometry = _model()
+    project = _project(geometry, _shapes(geometry))
+    for picked in (None, 'Modes'):
+        _made, _cut, report = project.surface_of('Model', picked)
+        assert report['held'] == 0 and report['removed'] == 12
+
+
+def test_a_set_on_another_geometry_is_refused():
+    geometry = _model()
+    project = _project(geometry, _shapes(geometry))
+    other = block([0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], 0.5, 'small')
+    project.add('Small', other)
+    with pytest.raises(ValueError, match='Modes names node .*, which Small does not have'):
+        project.keep_surface('Small', 'Modes')
+    with pytest.raises(TypeError, match="'Model' is not a shape set"):
+        project.keep_surface('Small', 'Model')
+    assert 'Small surface' not in project
 
 
 def test_a_geometry_of_no_solids_is_refused():
@@ -289,7 +336,7 @@ def test_the_size_saved_is_what_the_file_saves(tmp_path):
     project = _project(big, _shapes(big, modes=20))
     full = tmp_path / 'full.hforge'
     project.save(full)
-    done = project.keep_surface('Model')
+    done = project.keep_surface('Model', 'Modes')
     del project['Model'], project['Modes']
     small = tmp_path / 'small.hforge'
     project.save(small)
