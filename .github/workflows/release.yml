@@ -23,6 +23,15 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: lts/*
+      # The tests CI runs before every merge, in the setup its package job gives
+      # them: the package in place with its extras, before anything is copied into it.
+      # The upload then waits on an answer the merge already had. The slow and timing
+      # tests run on their own there.
+      - name: Test
+        run: |
+          pip install -q -e '.[mcp]' pytest pytest-xdist jsonschema
+          bash scripts/fetch_testdata.sh
+          python -m pytest tests -q -n auto -m "not slow and not timing"
       # The shell's build goes into the package, so `hertzforge` with no
       # command can open the interface from a pip install.
       - name: Build the interface
@@ -43,13 +52,6 @@ jobs:
         run: |
           rm -rf src/hertzforge/mcp/agent_skills
           cp -R skills src/hertzforge/mcp/agent_skills
-      # The tests CI runs before every merge (ci.yml's package job), so the upload
-      # waits on the same answer: the slow and timing tests run on their own there.
-      - name: Test
-        run: |
-          pip install -q . pytest pytest-xdist jsonschema
-          bash scripts/fetch_testdata.sh
-          python -m pytest tests -q -n auto -m "not slow and not timing"
       - name: Build
         run: |
           pip install -q build
