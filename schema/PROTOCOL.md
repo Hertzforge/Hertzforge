@@ -1537,6 +1537,7 @@ project, and opening or starting another project ends it.
 | `fit.edit` | `{"mode","damping"?,"description"?}` | `{"fit","project"?}` |
 | `fit.scale` | `{"modes","reference"}` | `{"fit","project"?}` |
 | `fit.residual` | `{"show"}` | `{"fit"}` |
+| `fit.saved_set` | `{"show"}` | `{"fit"}` |
 | `fit.indicator` | `{"indicator"}` | `{"fit"}` |
 | `fit.complex` | `{"complex"}` | `{"fit"}` |
 | `fit.publish` | `{"name"?}` | `{"name","project","fit"}` |
@@ -1556,7 +1557,10 @@ range, and searches the damping there; `fit.damping` holds the damping at a frac
 `fit.fit` fits the pending mode without adding it (the preview), so its synthesis can be judged,
 and `fit.confirm` adds it. `fit.refine` fits every confirmed mode's residues again, together.
 `fit.delete` takes back the confirmed modes at `modes` (indices into `modes`, from 0) and drops
-the preview. `fit.edit` types a confirmed mode's `damping` or `description` into its row; a damping changes the synthesis and the residual. `fit.scale` takes the published scale of the confirmed modes at `modes` from the reference `reference`, one of the state's `scale_references`, or from every record again with `""`: each mode's shape is still the one every record gives, and its size is the one that reference's FRFs give. A reference that gives a mode no scale (its drive point at the mode's node, or a real mode's drive-point residue of the wrong sign) is refused, and so is every mode of that request. `fit.residual` draws the residual's own CMIF in the view, or stops. `fit.indicator` draws the
+the preview. `fit.edit` types a confirmed mode's `damping` or `description` into its row; a damping changes the synthesis and the residual. `fit.scale` takes the published scale of the confirmed modes at `modes` from the reference `reference`, one of the state's `scale_references`, or from every record again with `""`: each mode's shape is still the one every record gives, and its size is the one that reference's FRFs give. A reference that gives a mode no scale (its drive point at the mode's node, or a real mode's drive-point residue of the wrong sign) is refused, and so is every mode of that request. `fit.residual` draws the residual's own CMIF in the view, or stops. `fit.saved_set` draws what the
+set named in `shapes` gives on its own, or stops: each mode participates as its shape says, without
+the participation per reference the fit keeps and a shape set does not hold, so it is the
+resynthesis anyone who opens the set gets. `fit.indicator` draws the
 view on the CMIF (`"cmif"`, the default) or the QMIF (`"qmif"`), the singular values of the
 quadrature part of the FRF matrix: the imaginary part of receptance and accelerance, the real part
 of mobility. The measured, synthesized and residual curves, the pending mode's curve, `fit.find`'s
@@ -1597,7 +1601,8 @@ first four singular values (`CMIF 1`...), the synthesis's (`CMIF 1, synthesized`
 `mac` is a `matrix` view of the confirmed modes' auto-MAC with the preview's row and column last
 (`New: <f> Hz`), how alike the shapes are; null for fewer than two. `coherence` names the
 coherence the fit is weighted by, or null; `residual` says whether the view draws the residual's
-CMIF (`CMIF 1, residual`..., role `drive`). `half_power` is the half-power reading of the residual
+CMIF (`CMIF 1, residual`..., role `drive`), and `saved_set` whether it draws the saved set's
+(`CMIF 1, saved set`..., role `tolerance`, sent while the fit has a confirmed mode). `half_power` is the half-power reading of the residual
 CMIF peak under the cursor: `{"frequency","low","high","q","damping","notes"}`, each of `low`,
 `high`, `q` and `damping` null where it could not be read, and `notes` saying why.
 
