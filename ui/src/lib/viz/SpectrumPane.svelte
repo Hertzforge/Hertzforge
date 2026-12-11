@@ -20,7 +20,7 @@
 	import { cssVar, theme } from '$lib/theme/theme.svelte';
 	import { glyphBox, windowStrips, draggedSpan, framesText, previewFrames, railShare, windowGlyph, windowGradient, type DragPart } from './frames';
 	import type { Region } from '$lib/protocol/types';
-	import { alignSeries, valueAt } from './align';
+	import { alignSeries, nearestLine, valueAt } from './align';
 	import { cursors, playheadGroup, playheads, withinData } from './cursor';
 	import { formatFixed, formatTick } from './format';
 	import { decadeStride, logRange, logTicks, mantissasFor } from './logTicks';
@@ -235,6 +235,16 @@
 	/** Plot order: draw low-z roles first so the measured line stays on top. */
 	const drawOrder = $derived([...styled].sort((a, b) => a.style.z - b.style.z || a.index - b.index));
 
+	/**
+	 * The line the cursor rests on near `x`: one of the first curve shown that was computed per
+	 * line, so the readout gives values computed there and not ones read between two lines.
+	 * Null where no such curve reaches `x`, and the cursor then follows the pointer.
+	 */
+	function snapX(x: number): number | null {
+		const first = styled.find((e) => e.shown && (e.series.shape ?? 'line') === 'line');
+		return first ? nearestLine(first.series, x, logX) : null;
+	}
+
 	const readouts = $derived(
 		styled.map(({ series }) => (cursorX === null ? null : valueAt(series, cursorX, logX, logY)))
 	);
@@ -389,7 +399,13 @@
 				drag: { x: false, y: false, setScale: false },
 				focus: { prox: -1 },
 				// a double-click views all, as the menu's View All does
-				bind: { dblclick: () => () => (resetZoom(), null) }
+				bind: { dblclick: () => () => (resetZoom(), null) },
+				// the line drawn rests on the nearest computed line, as the readout does
+				move: (u, left, top) => {
+					if (left < 0 || quiet) return [left, top];
+					const x = snapX(u.posToVal(left, 'x'));
+					return [x === null ? left : u.valToPos(x, 'x'), top];
+				}
 			},
 			scales: {
 				x: {
@@ -486,7 +502,8 @@
 							else cursorX = null;
 							return;
 						}
-						const x = u.posToVal(left, 'x');
+						const raw = u.posToVal(left, 'x');
+						const x = snapX(raw) ?? raw;
 						cursorIsLocal = true;
 						if (view.link) cursors.set(view.link, x, paneId);
 						else cursorX = x;
@@ -544,7 +561,8 @@
 			const moved = pressedAt === null ? 0 : Math.abs(e.clientX - pressedAt);
 			pressedAt = null;
 			if (!plot || !onPick || moved > 3) return;
-			onPick(withinData(plot.posToVal(e.clientX - plot.over.getBoundingClientRect().left, 'x'), view.series));
+			const raw = plot.posToVal(e.clientX - plot.over.getBoundingClientRect().left, 'x');
+			onPick(withinData(snapX(raw) ?? raw, view.series));
 		});
 		if (xFixed) plot.setScale('x', { min: xFixed[0], max: xFixed[1] });
 		else if (kept) plot.setScale('x', kept);
@@ -1318,7 +1336,8 @@
 		subscribedLink = link;
 		if (!link) return;
 		unsubscribeCursor = cursors.subscribe(link, (state) => {
-			cursorX = state.x;
+			// a pane on other lines than the one moving the cursor rests on its own nearest line
+			cursorX = state.x === null || state.source === paneId ? state.x : (snapX(state.x) ?? state.x);
 			if (!plot || state.source === paneId) return;
 			cursorIsLocal = false;
 			if (state.x === null) {

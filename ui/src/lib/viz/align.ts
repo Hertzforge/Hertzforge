@@ -87,3 +87,33 @@ export function valueAt(s: Series, x: number, logX: boolean, logY: boolean): num
 	const t = logX ? Math.log(x / x0) / Math.log(x1 / x0) : (x - x0) / (x1 - x0);
 	return logY ? Math.exp(Math.log(y0) + t * Math.log(y1 / y0)) : y0 + t * (y1 - y0);
 }
+
+/**
+ * The x of the sample of `s` nearest `x`, measured as the pane draws it (log x on a log axis),
+ * so a cursor rests on a line the values were computed at and reads that line's value rather
+ * than one between two lines. Null where nothing was computed per line: a series drawn as steps
+ * (read flat across its bin) or along a law, an empty one, or an `x` more than half a spacing
+ * beyond either end.
+ */
+export function nearestLine(s: Series, x: number, logX: boolean): number | null {
+	if ((s.shape ?? 'line') !== 'line' || !Number.isFinite(x)) return null;
+	const xs = s.x;
+	let first = 0;
+	let last = Math.min(xs.length, s.y.length) - 1;
+	// a line at or below zero cannot sit on a log axis, so it is not one to rest on there
+	if (logX) while (first <= last && !(xs[first] > 0)) first++;
+	if (first > last) return null;
+	const at = (v: number) => (logX ? Math.log(v) : v);
+	const p = at(x);
+	if (first === last) return xs[first];
+	const half = (a: number, b: number) => (at(xs[b]) - at(xs[a])) / 2;
+	if (p < at(xs[first]) - half(first, first + 1) || p > at(xs[last]) + half(last - 1, last)) return null;
+	let lo = first;
+	let hi = last;
+	while (hi - lo > 1) {
+		const mid = (lo + hi) >> 1;
+		if (at(xs[mid]) <= p) lo = mid;
+		else hi = mid;
+	}
+	return Math.abs(p - at(xs[lo])) <= Math.abs(at(xs[hi]) - p) ? xs[lo] : xs[hi];
+}
