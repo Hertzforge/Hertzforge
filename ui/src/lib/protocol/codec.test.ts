@@ -75,7 +75,7 @@ describe('decodeFrame against golden frames', () => {
 
 	it('decodes the text frames', () => {
 		const hello = readFileSync(golden('hello.json'), 'utf-8');
-		expect(decodeFrame(hello)).toEqual({ type: 'hello', protocol: 'sds/1', service: 'analysis', version: '0.1.0' });
+		expect(decodeFrame(hello)).toEqual({ type: 'hello', protocol: 'sds/1', service: 'analysis', version: '0.1.0', interface: '1.0' });
 		const err = decodeFrame(readFileSync(golden('response_error.json'), 'utf-8'));
 		expect(err).toMatchObject({ type: 'response', id: 8, error: { code: 'not_found' } });
 	});

@@ -36,6 +36,10 @@
 //! - [`laws`]: the control-law catalog on the wire.
 //! - [`prerun`]: the pre-run checks a run takes when its identification is done.
 //! - [`server`]: the WebSocket service, loopback only.
+//! - [`seat_setting`], [`seat_acl`], [`seat_admin`], [`agent_seat`]: the agent
+//!   seat's station setting, its file rules on Windows, its admin command and the
+//!   agent listener (TLS, installed client certificates only, only while the
+//!   setting is on); an agent connection's client is [`agent_client::AgentClient`].
 //!
 //! Hardware is reached only through `hertzforge-station`, the controller's one
 //! construction point; a run's `source` is `HARDWARE` only on physical NI devices,
@@ -43,8 +47,11 @@
 #![forbid(unsafe_code)]
 
 pub mod agent_client;
+pub mod agent_seat;
+pub mod approvals;
 pub mod codec;
 pub mod explorer;
+pub mod interface;
 pub mod laws;
 pub mod mimo;
 pub mod mimo_mixed;
@@ -62,7 +69,10 @@ pub mod random;
 pub mod record;
 pub mod recorder;
 pub mod seat;
+pub mod seat_acl;
+pub mod seat_admin;
 pub mod seat_protected;
+pub mod seat_setting;
 pub mod server;
 pub mod session;
 pub mod shock;

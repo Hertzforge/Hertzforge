@@ -56,9 +56,14 @@ impl Service {
 
     /// The site's ceiling now.
     pub fn site_level(&self) -> Level {
+        self.site_ceiling_source().level()
+    }
+
+    /// Where the site's ceiling comes from now ([`Service::set_site_ceiling`]).
+    pub(super) fn site_ceiling_source(&self) -> Arc<dyn SiteCeiling> {
         match self.site_ceiling.read() {
-            Ok(c) => c.level(),
-            Err(p) => p.into_inner().level(),
+            Ok(c) => c.clone(),
+            Err(p) => p.into_inner().clone(),
         }
     }
 
@@ -88,26 +93,34 @@ impl Service {
     /// After a configure that was carried out (not a dry run), keep what it set: the
     /// protected settings an agent is held to are the ones last configured, even
     /// after the configuration is cleared.
-    pub(super) fn keep_baseline(&self, method: &str, params: &Map<String, Value>, answer: &Value) {
-        let Some(p) = seat_protected::of(method) else {
-            return;
-        };
+    pub(super) fn keep_baseline(
+        &self,
+        method: &str,
+        params: &Map<String, Value>,
+        answer: &Value,
+    ) -> Option<Value> {
+        let p = seat_protected::of(method)?;
         if params.get("dry_run") == Some(&Value::Bool(true)) {
-            return;
+            return None;
         }
-        if let Some(config) = params.get(p.param).filter(|c| c.is_object()) {
-            self.baselines().insert(p.method, config.clone());
-            self.checks()
-                .insert(p.method, seat_protected::checks_of(answer));
-        }
+        let config = params.get(p.param).filter(|c| c.is_object())?;
+        self.checks()
+            .insert(p.method, seat_protected::checks_of(answer));
+        let old = self.baselines().insert(p.method, config.clone());
+        (old.as_ref() != Some(config)).then(|| config.clone())
     }
 
     /// The pre-run checks the last accepted setup of each setup method answered.
-    fn checks(&self) -> std::sync::MutexGuard<'_, HashMap<&'static str, Value>> {
+    pub(super) fn checks(&self) -> std::sync::MutexGuard<'_, HashMap<&'static str, Value>> {
         match self.checks.lock() {
             Ok(c) => c,
             Err(p) => p.into_inner(),
         }
+    }
+
+    /// The setup method's last accepted setup.
+    pub(super) fn baseline_of(&self, method: &str) -> Option<Value> {
+        self.baselines().get(method).cloned()
     }
 
     /// An agent connection's call: the gate, then the method, then what its answer
@@ -120,16 +133,49 @@ impl Service {
         method: &str,
         params: &Map<String, Value>,
         flags: CallFlags,
+        serial: &mut Option<tokio::sync::MutexGuard<'_, ()>>,
     ) -> Result<(Value, Arrays), MethodError> {
-        let gate = match self.agent_gate(conn, client, method, params, flags).await {
-            Ok(class) => self.warning_check(conn, method, class).await,
+        // A configure applying the next approved run's own setup carries the
+        // person's approval, for that request only.
+        let flags = CallFlags {
+            person_approved: flags.person_approved || self.approved_change(method, params).await,
+        };
+        let uses = match self.agent_gate(conn, client, method, params, flags).await {
+            Ok(class) => match self.warning_check(conn, method, class).await {
+                Ok(()) => self.approval_check(method).await,
+                Err(e) => Err(e),
+            },
             Err(e) => Err(e),
         };
-        if let Err(e) = gate {
-            self.agent_refused(client, method, &e).await;
-            return Err(e);
+        let uses = match uses {
+            Ok(u) => u,
+            Err(e) => {
+                self.agent_refused(client, method, &e).await;
+                return Err(e);
+            }
+        };
+        // A start is pending while the station is made ready, without the seat's
+        // lock, so a take-back or a stop never waits behind it; it is checked again
+        // before its approval is used.
+        let starting =
+            super::approval_methods::begins_run(method) && super::DRIVE_METHODS.contains(&method);
+        if starting {
+            if let Err(e) = self.begin_start(method, &uses).await {
+                self.agent_refused(client, method, &e).await;
+                return Err(e);
+            }
+            serial.take();
         }
         let answer = self.dispatch(conn, method, params).await;
+        if starting {
+            if let Err(e) = self
+                .finish_start(&agent_name(client), method, answer.is_ok())
+                .await
+            {
+                self.agent_refused(client, method, &e).await;
+                return Err(e);
+            }
+        }
         match &answer {
             Err(e) if e.code == ErrorCode::Refused => self.agent_refused(client, method, e).await,
             Ok((result, _)) => {
@@ -200,9 +246,12 @@ impl Service {
             }
             let holds = inner.session.is_controller(conn.id);
             let held = inner.session.agent_seat().filter(|_| holds);
+            let (setup_ready, approved) = Service::approval_standing(&inner);
             Standing {
                 level: held.map(|a| a.level.min(self.site_level()).min(client.ceiling)),
                 suspended: held.and_then(|a| a.suspended),
+                setup_ready,
+                approved,
             }
         };
         seat::decide(method, class, params, standing)?;
@@ -340,7 +389,7 @@ impl Service {
 
     /// Tell every connection an agent's call was refused, and write it to a live
     /// run's log.
-    async fn agent_refused(&self, client: &AgentClient, method: &str, e: &MethodError) {
+    pub(super) async fn agent_refused(&self, client: &AgentClient, method: &str, e: &MethodError) {
         let by = agent_name(client);
         let reason = e.reason.unwrap_or("refused");
         let inner = self.inner.lock().await;
@@ -604,10 +653,13 @@ impl Service {
             );
         }
         self.session_changed(&inner);
-        let state = inner
-            .session
-            .state(conn.id, Instant::now(), inner.any_live());
-        Ok(self.usable_level(&inner, state))
+        let state = self.usable_level(
+            &inner,
+            inner
+                .session
+                .state(conn.id, Instant::now(), inner.any_live()),
+        );
+        Ok(self.with_agent_seat(state))
     }
 
     /// `seat.take_back`: any person's connection takes the seat from the agent
@@ -681,9 +733,19 @@ impl Service {
     /// On each orphan-clock tick: a run scope ends with its run, and the stop
     /// condition `hold` is met when a run reaches a review hold.
     pub(super) fn seat_tick(&self, inner: &mut Inner, live: bool, open: &HashSet<ConnId>) {
+        let series_ended = self.approvals_tick(inner);
         let Some(a) = inner.session.agent_seat() else {
             return;
         };
+        if a.scope == Scope::Series && series_ended {
+            if inner
+                .session
+                .return_seat(&|c| open.contains(&c), Instant::now(), live)
+            {
+                self.session_changed(inner);
+            }
+            return;
+        }
         if a.scope == Scope::Run && live && !a.saw_run {
             let running = live_module(inner);
             if let Some(a) = inner.session.agent_seat_mut() {
@@ -721,7 +783,7 @@ fn at_review(inner: &Inner) -> bool {
 
 /// Write a note to the log of every live run that keeps one through its shared
 /// log (MIMO Random's log is the controller's own and takes no note).
-fn note_live(inner: &Inner, text: String, data: Value) {
+pub(super) fn note_live(inner: &Inner, text: String, data: Value) {
     note_runs(inner, &text, &data, &|_, live| live);
 }
 
@@ -745,6 +807,12 @@ fn note_runs(inner: &Inner, text: &str, data: &Value, which: &dyn Fn(&str, bool)
         random, shock, srs, mimo_shock, mimo_sine, mimo_twr, sine, mixed, mimo_mixed, twr,
         explorer, recorder, playback
     );
+    // MIMO Random's log is the controller's own; the note goes in through its run.
+    if let Some(m) = &inner.mimo {
+        if which("mimo_random", m.is_live()) {
+            m.note(text, data);
+        }
+    }
     if let Some(s) = &inner.modal_test {
         if which("modal_test", s.view().is_live()) {
             s.shared

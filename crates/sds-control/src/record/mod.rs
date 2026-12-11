@@ -74,6 +74,29 @@ pub struct RecordOptions {
     /// writer may fall behind before blocks are dropped. A simulator run unpaced
     /// goes many times faster than real time and needs more.
     pub stream_buffer_s: f64,
+    /// The station's agent seat setting as the service last read it
+    /// (`crate::agent_seat`): every run's log names it at the start
+    /// ([`RecordOptions::seat_entry`]). `None` (the default, and every test that
+    /// sets none): the service watches no setting and the log does not name one.
+    pub seat: Option<crate::seat_setting::SeatLive>,
+}
+
+impl RecordOptions {
+    /// The run log's entry for the seat setting at a run's start: its words and its
+    /// facts (`data`, with `by` null), or `None` when the service watches no setting.
+    pub fn seat_entry(&self) -> Option<(String, Value)> {
+        self.seat.as_ref().map(|s| {
+            let summary = s.get();
+            (summary.words(), summary.facts())
+        })
+    }
+}
+
+/// The run log's words for a change of the seat setting during a run.
+pub fn seat_change_words(summary: &crate::seat_setting::SeatSummary) -> String {
+    summary
+        .words()
+        .replacen("agent seat:", "agent seat changed:", 1)
 }
 
 impl Default for RecordOptions {
@@ -83,6 +106,7 @@ impl Default for RecordOptions {
             free_space_floor_bytes: FREE_SPACE_FLOOR_BYTES,
             write_delay: Duration::ZERO,
             stream_buffer_s: STREAM_BUFFER_S,
+            seat: None,
         }
     }
 }
@@ -259,6 +283,11 @@ enum Msg {
 pub struct RunRecord {
     tx: Sender<Msg>,
     status: Arc<RecordStatus>,
+    /// The station's seat setting, when the service watches one, and the
+    /// subscription that logs its changes while the record is open
+    /// ([`RunRecord::on_seat_change`]).
+    seat: Option<crate::seat_setting::SeatLive>,
+    seat_watch: Mutex<Option<crate::seat_setting::SeatWatch>>,
 }
 
 /// A handle that appends log entries; it never blocks.
@@ -286,6 +315,7 @@ impl RunRecord {
         options: &RecordOptions,
         problem: ProblemFn,
     ) -> Result<RunRecord, OpenError> {
+        let seat = options.seat.clone();
         let (tx, rx) = mpsc::channel::<Msg>();
         let (answer_tx, answer_rx) = mpsc::channel::<Result<Answer, OpenError>>();
         let options = options.clone();
@@ -319,7 +349,12 @@ impl RunRecord {
                 link.attach(tx.clone(), id);
             }
         }
-        Ok(RunRecord { tx, status })
+        Ok(RunRecord {
+            tx,
+            status,
+            seat,
+            seat_watch: Mutex::new(None),
+        })
     }
 
     /// The run folder.
@@ -335,6 +370,18 @@ impl RunRecord {
         LogHandle {
             tx: self.tx.clone(),
         }
+    }
+
+    /// While this record is open (until it is finished or dropped), call `log`
+    /// with the words and facts of each change of the station's seat setting, for
+    /// the run's log (docs/agent-seat.md: every change is in the run records).
+    /// Nothing when the service watches no setting.
+    pub fn on_seat_change(&self, log: impl Fn(String, Value) + Send + Sync + 'static) {
+        let Some(seat) = &self.seat else {
+            return;
+        };
+        let watch = seat.subscribe(move |s| log(seat_change_words(s), s.facts()));
+        *self.seat_watch.lock().unwrap_or_else(|p| p.into_inner()) = Some(watch);
     }
 
     /// Set members of `run.json` (each replaces the member of its name) and

@@ -63,6 +63,15 @@ async fn configured(p: &mut Client, config: &Value) {
     p.ok("random.configure", json!({ "config": config })).await;
 }
 
+/// The agent asks for a run of `module`, the person marks the setup ready and approves.
+async fn approved(p: &mut Client, a: &mut Client, module: &str) {
+    let r = a
+        .ok("seat.request", json!({"kind": "run", "module": module}))
+        .await;
+    p.ok("seat.setup_ready", json!({})).await;
+    p.ok("seat.approve", json!({"id": r["id"]})).await;
+}
+
 async fn hand_off(p: &mut Client, level: u8, scope: &str, stop_on: Value) -> Value {
     p.ok(
         "seat.hand_off",
@@ -320,6 +329,7 @@ async fn each_level_opens_its_classes_and_an_agent_may_always_stop() {
     p.ok("seat.take_back", json!({})).await;
 
     hand_off(&mut p, 3, "until_taken_back", json!([])).await;
+    approved(&mut p, &mut a, "random").await;
     a.ok("random.start", json!({})).await;
     a.wait_phase("engaged", LONG).await;
     p.ok("seat.take_back", json!({})).await;
@@ -385,6 +395,8 @@ async fn a_take_back_needs_no_consent_and_the_run_goes_on_under_the_person() {
         .await;
     schema.assert_valid(p.events[changed].data(), Some("sessionChanged"));
 
+    approved(&mut p, &mut a, "random").await;
+
     a.ok("random.start", json!({})).await;
     a.wait_phase("engaged", LONG).await;
     // Another person, not the one who handed off, takes it back.
@@ -449,6 +461,7 @@ async fn an_agent_never_claims_resumes_its_own_lease_and_an_orphaned_seat_goes_b
     );
     hand_off(&mut p, 3, "until_taken_back", json!([])).await;
     let lease = a.ok("session.claim", json!({})).await["lease"].clone();
+    approved(&mut p, &mut a, "random").await;
     a.ok("random.start", json!({})).await;
     a.wait_phase("engaged", LONG).await;
 
@@ -504,6 +517,7 @@ async fn a_run_scope_ends_with_its_run_and_a_hold_suspends_the_agents_run_verbs(
     configured(&mut p, &short).await;
     hand_off(&mut p, 3, "run", json!([])).await;
     p.events.clear();
+    approved(&mut p, &mut a, "random").await;
     a.ok("random.start", json!({})).await;
     p.wait_state("finished", LONG).await;
     p.wait_for("the seat back after the run", LONG, |e| {
@@ -518,6 +532,7 @@ async fn a_run_scope_ends_with_its_run_and_a_hold_suspends_the_agents_run_verbs(
     held["control"]["review_after_sysid"] = json!(true);
     p.ok("random.configure", json!({ "config": held })).await;
     hand_off(&mut p, 3, "until_taken_back", json!(["hold"])).await;
+    approved(&mut p, &mut a, "random").await;
     a.ok("random.start", json!({})).await;
     a.wait_state("review", LONG).await;
     let i = p

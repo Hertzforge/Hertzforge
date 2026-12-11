@@ -566,6 +566,15 @@ impl PlaybackRun {
             .with_detail(json!({"path": e.path.display().to_string(), "reason": e.reason}))
         })?;
         self.shared.attach_record(record.log());
+        // The station's agent seat setting at the start, and each change while the
+        // record is open (docs/agent-seat.md).
+        if let Some((words, facts)) = ctx.record.seat_entry() {
+            self.shared.add_log_data("seat", words, Some(facts));
+        }
+        let seat_log = self.shared.clone();
+        record.on_seat_change(move |words, facts| {
+            seat_log.add_log_data("seat", words, Some(facts));
+        });
         // The check that let the run be configured, and its pass again at start, now
         // that the record holds the entries' facts.
         self.shared.add_log_data(
