@@ -1710,7 +1710,9 @@ def _resynthesis(project: Any, frf_name: str, set_name: str, records: dict[str, 
     modes limit the synthesis to them. On the flat plot each synthesis
     follows its measurement dashed in its color; on the stage each record
     is a station, the measurement colored by level and the synthesis in
-    the reference gray at the same depth. Edit Fit is the act beside it."""
+    the reference gray at the same depth. The measurements set the level
+    range on both, and a synthesis below it (no rigid-body modes) is
+    clipped. Edit Fit is the act beside it."""
     import hertzforge as hz
     from hertzforge.core.shapes import synthesize_overlay
     from hertzforge.drawing.viz.waterfall import waterfall_arrays
@@ -1746,7 +1748,7 @@ def _resynthesis(project: Any, frf_name: str, set_name: str, records: dict[str, 
             continue
         kept = np.isfinite(x) & np.isfinite(y)
         lines.append(v.series(f'{lines[k]["name"]}, synthesized', 'measured', x[kept], y[kept],
-                              follows=k))
+                              follows=k, autoscale=False))
         followed += 1
     view = v.spectrum(f'{frf_name} with {set_name} resynthesized',
                       *axes(frf, arrays['drawn'][0], component, arrays), lines)
@@ -1799,7 +1801,8 @@ def _resynthesis_stage(frf_name: str, set_name: str, frf: Any, synth: Any, picks
     x, z = axes(frf, arrays['drawn'][0], component, arrays)
     view = v.waterfall(f'{frf_name} with {set_name} resynthesized', x, z, labels, curves,
                        drawn_span(curves), page=_pages(arrays))
-    return ([v.staged(view, stations, depths, roles)],
+    return ([v.staged(view, stations, depths, roles,
+                      autoscale=[role == 'measured' for role in roles])],
             [_resynthesis_note(roles.count('reference'), len(arrays['drawn']), used, set_name)])
 
 

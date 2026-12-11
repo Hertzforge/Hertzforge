@@ -430,17 +430,17 @@ def _view(fit: Fit) -> dict[str, Any]:
         for k in range(min(len(residual), CMIF_LINES)):
             if residual[k].max() > floor:
                 lines.append(v.series(f'{label} {k + 1}, residual', 'drive',
-                                      *_finite(f, residual[k])))
+                                      *_finite(f, residual[k]), autoscale=False))
     if fit.saved_set and fit.saved is not None and session.modes:
         # the dash of a tolerance and not a follower's: a second dashed curve in the measured
         # color could not be told from the fit's, and a follower is not in the legend
         alone = session.shape_set_singular_values(fit.saved)
         for k in range(min(len(alone), CMIF_LINES)):
             lines.append(v.series(f'{label} {k + 1}, saved set', 'tolerance',
-                                  *_finite(f, alone[k])))
+                                  *_finite(f, alone[k]), autoscale=False))
     curve = session.pending_curve()
     if curve is not None and len(curve[0]):
-        lines.append(v.series('Pending mode', 'reference', *_finite(*curve)))
+        lines.append(v.series('Pending mode', 'reference', *_finite(*curve), autoscale=False))
     return v.spectrum(f'{fit.frf}: {label}', v.axis('Frequency', 'Hz', 'linear'),
                       v.axis(label, unit, 'log'), lines, link='frequency')
 
@@ -449,13 +449,14 @@ def _indicator_lines(label: str, f: np.ndarray, measured: np.ndarray,
                      synthesized: np.ndarray | None) -> list[dict]:
     """Each measured singular value of the indicator solid, and the synthesis's following
     it dashed in its color: the fit's view and Mode Indicators on an FRF and a shape set
-    draw the comparison alike."""
+    draw the comparison alike. The measurement sets the plot's range: a synthesis with no
+    rigid-body modes or residuals falls toward zero at low frequency, and is clipped there."""
     lines = [v.series(f'{label} {k + 1}', 'measured', *_finite(f, measured[k]))
              for k in range(len(measured))]
     if synthesized is not None:
         for k in range(min(len(synthesized), len(measured))):
             lines.append(v.series(f'{label} {k + 1}, synthesized', 'measured',
-                                  *_finite(f, synthesized[k]), follows=k))
+                                  *_finite(f, synthesized[k]), follows=k, autoscale=False))
     return lines
 
 

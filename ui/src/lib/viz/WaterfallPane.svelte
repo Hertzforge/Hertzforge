@@ -76,6 +76,7 @@
 		fraction,
 		levelAt,
 		levelRange,
+		rangedLevels,
 		namedRecords,
 		pickedPoint,
 		recordOf,
@@ -189,7 +190,7 @@
 		const top = b > 0 ? b : 1;
 		return [Math.min(Number.isFinite(lo) ? lo : top / 10, top / 1.0001), top];
 	});
-	const zRange = $derived(levelRange(view.z_values, logZ, view.z_range));
+	const zRange = $derived(levelRange(rangedLevels(view.z_values, view.offsets, view.autoscale), logZ, view.z_range));
 	const xTicks = $derived(axisTicks(xRange, logX).filter((t) => t >= xRange[0] && t <= xRange[1]));
 	const zTicks = $derived(axisTicks(zRange, logZ).filter((t) => t >= zRange[0] * (1 - 1e-9) && t <= zRange[1] * (1 + 1e-9)));
 	const named = $derived(namedRecords(stationCount));

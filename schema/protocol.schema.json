@@ -92,7 +92,8 @@
         "shape": {"enum": ["line", "steps", "law"]},
         "edges": {"$ref": "#/$defs/arrayRef"},
         "follows": {"type": "integer", "minimum": 0},
-        "color": {"type": "string", "pattern": "^#[0-9a-f]{6}$"}
+        "color": {"type": "string", "pattern": "^#[0-9a-f]{6}$"},
+        "autoscale": {"const": false}
       },
       "if": {"required": ["shape"], "properties": {"shape": {"const": "steps"}}},
       "then": {"required": ["edges"]}
@@ -521,6 +522,7 @@
         "stations": {"type": "array", "items": {"type": "string"}},
         "depths": {"type": "array", "items": {"type": "integer", "minimum": 0}},
         "roles": {"type": "array", "items": {"enum": ["measured", "reference", "tolerance", "abort", "limit", "drive", "other"]}},
+        "autoscale": {"type": "array", "items": {"type": "boolean"}},
         "zones": {
           "type": "array",
           "items": {

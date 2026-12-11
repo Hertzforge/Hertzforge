@@ -872,6 +872,30 @@ def test_edit_fit_draws_the_set_it_was_started_from(complex_modes):
         np.testing.assert_array_equal(mode['participation'], was)
 
 
+def test_only_the_measurement_sets_the_range_of_the_fits_plot(project, validate):
+    """A synthesis from modes with no rigid-body modes or residuals falls toward zero at low
+    frequency; ranged on it, the plot's floor would sit decades under the measurement. Every
+    curve the fit draws from its model goes out with autoscale False, and the measured
+    singular values alone set the range, here and on Mode Indicators with a shape set."""
+    fit = _two_confirmed(project)
+    fitting.save(project, fit)
+    fitting.act(fit, 'fit.residual', {'show': True})
+    fitting.act(fit, 'fit.saved_set', {'show': True})
+    fitting.act(fit, 'fit.fit', {})
+    state = fitting.state(fit)
+    validate(frames.to_wire(state)[0], 'fitState')
+    series = {s['name']: s for s in state['view']['series']}
+    model = {name for name in series if name.endswith((', synthesized', ', residual', ', saved set'))
+             or name == 'Pending mode'}
+    assert {'CMIF 1, synthesized', 'CMIF 1, residual', 'CMIF 1, saved set', 'Pending mode'} <= model
+    assert {name for name, s in series.items() if s.get('autoscale') is False} == model
+    assert all('autoscale' not in series[name] for name in series if name not in model)
+    alone = fitting.resynthesized_indicators(project, 'FRF', None, fit.shapes, None, 'cmif')
+    synthesized = [s for s in alone['series'] if 'follows' in s]
+    assert synthesized and all(s['autoscale'] is False for s in synthesized)
+    assert all('autoscale' not in s for s in alone['series'] if 'follows' not in s)
+
+
 def test_the_saved_set_is_asked_for_through_the_server():
     _fit, answer = _through_the_server(('fit.start', {'frf': 'FRF'}), ('fit.confirm', {}),
                                       ('fit.saved_set', {'show': True}))

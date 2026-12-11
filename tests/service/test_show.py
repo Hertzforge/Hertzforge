@@ -522,6 +522,9 @@ def test_an_frf_beside_a_shape_set_shows_its_resynthesis(plate, validate):
         followers = [s for s in plot['series'] if 'follows' in s]
         assert followers and all(s['name'].endswith(', synthesized') for s in followers)
         assert all(0 <= s['follows'] < len(plot['series']) - len(followers) for s in followers)
+        # the measurements set the range; a synthesis with no rigid-body modes is clipped to it
+        assert all(s['autoscale'] is False for s in followers)
+        assert all('autoscale' not in s for s in plot['series'] if 'follows' not in s)
         assert 'resynthesized from 2 modes' in out['note']
         one = shown(plate, named(plate, 'frf'), 'Fit', records={'Fit': [0]})
         assert 'from 1 mode' in one['note']
@@ -555,6 +558,9 @@ def test_resynthesis_on_the_stage_puts_each_synthesis_at_its_records_station(pla
         assert stage['stations'] == labels
         assert stage['roles'] == ['reference', 'measured'] * 3 + ['measured']
         assert stage['depths'] == [0, 0, 1, 1, 2, 2, 3]
+        assert stage['autoscale'] == [False, True] * 3 + [True], \
+            'the measurements alone set the stage\'s level range'
+
         assert stage['records'] == [part for label in labels[:3]
                                     for part in (f'{label}, synthesized', label)] + [labels[3]]
         assert out['note'] == ('3 of 4 records resynthesized from 2 modes; '

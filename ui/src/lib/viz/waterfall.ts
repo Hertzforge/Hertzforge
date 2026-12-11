@@ -116,6 +116,20 @@ export function recordOf(offsets: ArrayLike<number>, points: number): Float32Arr
 }
 
 /**
+ * The levels a stage's range is set from: every record's, less a record `autoscale` marks false (a
+ * model's prediction beside its measurement, which the range is the measurement's alone).
+ */
+export function rangedLevels(z: ArrayLike<number>, offsets: ArrayLike<number>, autoscale?: readonly boolean[]): ArrayLike<number> {
+	if (!autoscale || autoscale.every(Boolean)) return z;
+	const out: number[] = [];
+	for (let r = 0; r + 1 < offsets.length; r++) {
+		if (autoscale[r] === false) continue;
+		for (let i = offsets[r]; i < offsets[r + 1]; i++) out.push(z[i]);
+	}
+	return out;
+}
+
+/**
  * The level range the stage and the colors span: the pinned range when the data pins one (and the
  * axis is linear), else the drawable values' own range. On a log axis the range is in real
  * values, never below the smallest positive level, and at most `LOG_DECADES` deep.

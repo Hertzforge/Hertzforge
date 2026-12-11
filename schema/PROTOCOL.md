@@ -250,7 +250,8 @@ hidden: a time comparison's traces are titled with the station drawn.
  "y":{"label":"PSD","unit":"g²/Hz","scale":"log"|"linear"},
  "series":[{"name":"...","role":"measured"|"reference"|"tolerance"|"abort"|"limit"|"drive"|"other",
             "x":{"$array":..},"y":{"$array":..},
-            "shape":"line"|"steps"|"law", "edges":{"$array":..}, "follows":0, "color":"#2a788e"}],
+            "shape":"line"|"steps"|"law", "edges":{"$array":..}, "follows":0, "color":"#2a788e",
+            "autoscale":false}],
  "link":"frequency",
  "regions":[{"x0":0.5,"x1":0.9,"kind":"frame"|"cut","label":"..."}],
  "handles":[{"series":0,"x":100.0,"decibels":3.0,"label":"...","op":"...","params":{...}}]}
@@ -303,6 +304,13 @@ specification's band edges are dragged (`project.set_band_edge`).
 `follows` (optional) is the index, in this view's `series`, of the measurement a curve follows:
 a model's prediction of it, such as an FRF synthesized from fitted modes. A follower is drawn
 dashed in its measurement's color, above it, and left out of the legend. It names an earlier series that is not itself a follower.
+
+`autoscale` (optional, only ever `false`) leaves a curve out of the y range the plot sets itself,
+on a linear axis and a log one alike: the range comes from the other curves, and this one is drawn
+on it and clipped where it leaves it. A model's prediction is sent this way, so an FRF or a mode
+indicator synthesized from modes with no rigid-body modes or residuals, which falls toward zero at
+low frequency, does not pull the range down by decades below what was measured. A range zoomed or
+held by hand is not affected.
 
 `color` (optional, `#rrggbb`) draws a curve in that color instead of its role's, keeping the role's
 line style; a color the user gives the line in the legend still wins. A time comparison sends the
@@ -568,6 +576,8 @@ A waterfall can also be one of the stages, with these optional fields:
  "walls":[{"$array"..}],                    one abscissa a station: a translucent wall
  "surface":true                             the records are one surface, each on the same
                                             abscissa, rather than separate lines
+ "autoscale":[true,false,...]               one a record: a false record is left out of the level
+                                            range the stage sets itself, as a spectrum's series is
  "regions":[region...]                      spans of the abscissa across the whole stage, as a
                                             spectrum's regions are, dragged the same way
  "note":"..."                               optional words under the toolbar
