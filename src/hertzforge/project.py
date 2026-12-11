@@ -5101,7 +5101,10 @@ class Project(dict):
         The model is built from the geometry the set was solved on (Solve
         Modes), or for a set with no record of its solve the geometry it is
         linked to, as the geometry stands, and the set's modes are checked to
-        be that model's modes first. A column is computed once per force DOF
+        be that model's modes first. The DOFs are matched by name, so a node
+        the geometry gained or lost since the solve with no element on it,
+        which leaves the model as it was, is no reason to refuse; one with
+        elements on it is named in the refusal. A column is computed once per force DOF
         and kept while the set and the geometry are unchanged; the forces
         asked for at once share one factorization.
 
@@ -5150,15 +5153,22 @@ class Project(dict):
             unsigned.append(force[:-1] + '+')
         missing = [dof for dof in dict.fromkeys(unsigned) if dof not in columns]
         if missing:
+            where = {dof: k for k, dof in enumerate(modes.coordinate)}
+            absent = [dof for dof in missing if dof not in where]
+            if absent:
+                raise ValueError(f'the force {absent[0]!r} is on no DOF of {name}')
             model = Model.from_geometry(self[geometry], name=geometry)
-            _check_solved_on(model, modes, name, geometry)
-            static = model.static_deflections(missing)
+            rows = _check_solved_on(model, modes, name, geometry)
+            # the static deflection in the set's order: a DOF the set has and the
+            # model does not is a node nothing touched, which does not move
+            static = np.zeros((len(modes.coordinate), len(missing)))
+            held = rows >= 0
+            static[rows[held]] = model.static_deflections(missing)[held]
             phi = np.real(np.asarray(modes.shape_matrix))
             elastic = np.asarray(modes.frequency) > 0.0
             phi = phi[elastic]
             weight = 1.0 / (np.asarray(modes.modal_mass)[elastic]
                             * (2.0 * np.pi * np.asarray(modes.frequency)[elastic]) ** 2)
-            where = {dof: k for k, dof in enumerate(modes.coordinate)}
             at = [where[dof] for dof in missing]
             kept = phi.T @ (phi[:, at] * weight[:, np.newaxis])
             for j, dof in enumerate(missing):
@@ -12734,9 +12744,16 @@ def _at_channels(project, source, params):
         if carried != basis:
             raise ValueError(f'{source!r} carries the residual of {carried!r}, and its records '
                              f'are modes of {basis!r}')
-        residual = project._residual_at_table(
-            basis, table, references, tolerance=params.get('tolerance', 0.02),
-            distance=params.get('distance'))
+        try:
+            residual = project._residual_at_table(
+                basis, table, references, tolerance=params.get('tolerance', 0.02),
+                distance=params.get('distance'))
+        except _StaleModes as error:
+            # the modes alone need no model; only the residual is refused
+            raise ValueError(f'{source!r} carries the residual of {carried!r}, which cannot be '
+                             f'read: {error}, then synthesize the modal FRFs again from the new '
+                             'set; or synthesize them without the Residual to expand the modes '
+                             'alone') from error
     result, report = frfs_at_channels(modal, shapes, references, responses,
                                       records=params.get('records'), strains=strains,
                                       residual=residual)
@@ -12819,29 +12836,75 @@ def _model_digest(shapes, geometry) -> str:
     return digest.hexdigest()
 
 
-def _check_solved_on(model, modes, name, geometry) -> None:
-    """ValueError unless each elastic mode of `modes` is a mode of `model`:
-    its Rayleigh quotient the mode's frequency and its mass the modal mass,
-    each to a part in 1e6. A residual from a model the modes were not solved
-    on would subtract the wrong sum."""
-    if list(modes.coordinate) != model.dof_strings():
-        raise ValueError(f'{name} does not have the DOFs of the model of {geometry} as it '
-                         'stands: solve its modes again')
-    mass, stiffness = model.sparse_matrices()
+class _StaleModes(ValueError):
+    """A solved set's modes are not the modes of its geometry's model as
+    the geometry stands (`_check_solved_on`)."""
+
+
+def _check_solved_on(model, modes, name, geometry) -> np.ndarray:
+    """Where each of `model`'s DOFs is in `modes`, -1 for none; ValueError
+    unless each elastic mode of `modes` is a mode of `model`: its Rayleigh
+    quotient the mode's frequency and its mass the modal mass, each to a
+    part in 1e6. A residual from a model the modes were not solved on would
+    subtract the wrong sum.
+
+    The DOFs are matched by name, not by place. A node the geometry gained
+    since the solve that nothing touches is grounded in the solve
+    (`fem.Model.loose_nodes`), and one it lost that did not move in any mode
+    was such a node: neither changes the model, so neither refuses. A node
+    gained or lost that elements use is named in the refusal."""
+    from .core.data import parse_dof
+
+    dofs = model.dof_strings()
+    where = {dof: k for k, dof in enumerate(modes.coordinate)}
+    at = np.array([where.get(dof, -1) for dof in dofs], dtype=np.int64)
+    shapes = np.real(np.asarray(modes.shape_matrix))
+    if len(dofs) != len(where) or np.any(at < 0):
+        loose = set(model.loose_nodes())
+        model_dofs = set(dofs)
+        gained = sorted({parse_dof(dof)[0] for dof, k in zip(dofs, at, strict=True)
+                         if k < 0} - loose)
+        lost = sorted({parse_dof(dof)[0] for k, dof in enumerate(modes.coordinate)
+                       if dof not in model_dofs and np.any(shapes[:, k] != 0.0)})
+        if gained or lost:
+            changes = []
+            if gained:
+                changes.append(f'{geometry} has {_nodes_named(gained)} that elements use, '
+                               f'which {name} does not')
+            if lost:
+                changes.append(f'{name} moves at {_nodes_named(lost)}, which {geometry} no '
+                               'longer has')
+            raise _StaleModes(f'{name} does not have the DOFs of the model of {geometry} as it '
+                               f'stands ({"; ".join(changes)}): solve its modes again on '
+                              f'{geometry} as it is now')
     elastic = np.flatnonzero(np.asarray(modes.frequency) > 0.0)
     if not len(elastic):
-        return
-    phi = model._out_of_displacement_frames(
-        np.real(np.asarray(modes.shape_matrix))[elastic].T)
+        return at
+    mass, stiffness = model.sparse_matrices()
+    phi = np.zeros((len(dofs), len(elastic)))
+    held = at >= 0
+    phi[held] = shapes[elastic][:, at[held]].T
+    phi = model._out_of_displacement_frames(phi)
     m = np.einsum('ij,ij->j', phi, mass @ phi)
     k = np.einsum('ij,ij->j', phi, stiffness @ phi)
     omega2 = (2.0 * np.pi * np.asarray(modes.frequency)[elastic]) ** 2
     expected = np.asarray(modes.modal_mass)[elastic]
     if (np.any(np.abs(m - expected) > 1e-6 * expected)
             or np.any(np.abs(k / m - omega2) > 1e-6 * omega2)):
-        raise ValueError(f'the modes of {name} are not the modes of {geometry} as it stands '
-                         '(a material, thickness, section or the mesh changed since they '
-                         'were solved): solve its modes again')
+        raise _StaleModes(f'the modes of {name} are not the modes of {geometry} as it stands '
+                          '(a material, thickness, section or the mesh changed since they '
+                          'were solved): solve its modes again')
+    return at
+
+
+def _nodes_named(nodes) -> str:
+    """'node 12', 'nodes 12, 13 and 14', or the first eight and a count."""
+    shown = [str(n) for n in nodes[:8]]
+    if len(nodes) > 8:
+        return f'nodes {", ".join(shown)} and {len(nodes) - 8} more'
+    if len(shown) == 1:
+        return f'node {shown[0]}'
+    return f'nodes {", ".join(shown[:-1])} and {shown[-1]}'
 
 
 def _elements_digest(shapes, geometry) -> str | None:
