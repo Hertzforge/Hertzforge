@@ -948,6 +948,7 @@
         "mac": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/matrixView"}]},
         "coherence": {"type": ["string", "null"]},
         "residual": {"type": "boolean"},
+        "saved_set": {"type": "boolean"},
         "indicator": {"enum": ["cmif", "qmif"]},
         "complex": {"type": "boolean"},
         "half_power": {

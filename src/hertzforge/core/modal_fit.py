@@ -590,6 +590,32 @@ class ModalFitSession:
         any a new mode cannot be confirmed, since it would have no value
         there.
         """
+        modes, kept = self._modes_of(shapes)
+        self.kept = [shapes.coordinate[k] for k in kept]
+        self._adopted = shapes
+        self.complex_modes = shapes.is_complex
+        self.preview = None
+        self.modes += modes
+        # a published set has lost its confirm order, so an
+        # adopted session replays in frequency order — the one
+        # canonical reading of a set whose sequence is gone
+        self.confirmed += [mode['pick'] for mode in modes]
+        # a mode scaled from one reference keeps that choice, when this fit has that
+        # reference's drive point; otherwise every record sets it again
+        choices = {_split_sign(dof)[0]: dof for dof in self.scale_references()}
+        for mode, reference in zip(modes, getattr(shapes, 'scale_reference', ())):
+            if reference and _split_sign(reference)[0] in choices:
+                mode['scale_from'] = choices[_split_sign(reference)[0]]
+        self.modes.sort(key=lambda mode: mode['frequency'])
+        self.confirmed.sort()
+        if fit_participation:
+            self._fit_participation()
+        self.suggest()
+
+    def _modes_of(self, shapes: ShapeSet) -> tuple[list[dict[str, Any]], list[int]]:
+        """(a shape set's modes as this session holds modes, the positions of the set's DOFs
+        this session does not fit). Each mode participates as its shape says, the set holding
+        nothing else. ValueError for a set the session cannot hold (`adopt`)."""
         why = _adoption_refusal(shapes)
         if why:
             raise ValueError(f'Edit Fit cannot take this set: {why}')
@@ -605,15 +631,13 @@ class ModalFitSession:
         ours = {base for base, _sign in split}
         kept = [k for k, dof in enumerate(shapes.coordinate)
                 if _split_sign(dof)[0] not in ours]
-        self.kept = [shapes.coordinate[k] for k in kept]
-        self._adopted = shapes
-        self.complex_modes = shapes.is_complex
-        self.preview = None
+        modes = []
         for m in range(shapes.num_shapes):
-            if self.complex_modes:
+            pick = (float(shapes.frequency[m]), float(shapes.damping[m]))
+            if shapes.is_complex:
                 shape = shapes.shape_matrix[m, columns] * signs
                 modal_a = complex(shapes.modal_mass[m])
-                self.modes.append({
+                modes.append({
                     'frequency': float(shapes.frequency[m]),
                     'damping': float(shapes.damping[m]),
                     'shape': shape,
@@ -627,42 +651,23 @@ class ModalFitSession:
                                       else shapes.modal_damping[m]),
                     'adopted': shape.copy(),
                     'kept': shapes.shape_matrix[m, kept],
-                    'pick': (float(shapes.frequency[m]), float(shapes.damping[m]))})
-                self.confirmed.append((float(shapes.frequency[m]),
-                                       float(shapes.damping[m])))
+                    'pick': pick})
                 continue
             mass = float(shapes.modal_mass[m])
             shape = shapes.shape_matrix[m, columns] * signs / np.sqrt(mass)
-            self.modes.append({'frequency': float(shapes.frequency[m]),
-                               'damping': float(shapes.damping[m]),
-                               'shape': shape,
-                               'scaled': not shapes.unscaled,
-                               'description': shapes.description[m],
-                               'comment': shapes.comment[m],
-                               'modal_mass': mass,
-                               'modal_damping': (None if shapes.modal_damping is None
-                                                 else shapes.modal_damping[m]),
-                               'adopted': shape.copy(),
-                               'kept': shapes.shape_matrix[m, kept] / np.sqrt(mass),
-                               'pick': (float(shapes.frequency[m]),
-                                        float(shapes.damping[m]))})
-            # a published set has lost its confirm order, so an
-            # adopted session replays in frequency order — the one
-            # canonical reading of a set whose sequence is gone
-            self.confirmed.append((float(shapes.frequency[m]),
-                                   float(shapes.damping[m])))
-        # a mode scaled from one reference keeps that choice, when this fit has that
-        # reference's drive point; otherwise every record sets it again
-        choices = {_split_sign(dof)[0]: dof for dof in self.scale_references()}
-        for mode, reference in zip(self.modes[-shapes.num_shapes:],
-                                   getattr(shapes, 'scale_reference', ())):
-            if reference and _split_sign(reference)[0] in choices:
-                mode['scale_from'] = choices[_split_sign(reference)[0]]
-        self.modes.sort(key=lambda mode: mode['frequency'])
-        self.confirmed.sort()
-        if fit_participation:
-            self._fit_participation()
-        self.suggest()
+            modes.append({'frequency': float(shapes.frequency[m]),
+                          'damping': float(shapes.damping[m]),
+                          'shape': shape,
+                          'scaled': not shapes.unscaled,
+                          'description': shapes.description[m],
+                          'comment': shapes.comment[m],
+                          'modal_mass': mass,
+                          'modal_damping': (None if shapes.modal_damping is None
+                                            else shapes.modal_damping[m]),
+                          'adopted': shape.copy(),
+                          'kept': shapes.shape_matrix[m, kept] / np.sqrt(mass),
+                          'pick': pick})
+        return modes, kept
 
     def _fit_participation(self) -> None:
         """Fit each adopted mode's participation to the measurement, and its shape at the
@@ -965,15 +970,30 @@ class ModalFitSession:
         and the plot's floor test counts rows. None when there is no
         mode to synthesize.
         """
-        # On the drone survey this is the difference between 6.5 s
-        # (building a two-gigabyte record array and decomposing 1197x12
-        # at every line) and a few milliseconds.
         modes = list(self.modes)
         if include_preview and self.preview is not None:
             modes.append(self.preview)
-        if not modes:
-            return None
-        left, right, scalars = self._factors(modes)
+        return self._singular_values(modes, self.complex_modes) if modes else None
+
+    def shape_set_singular_values(self, shapes: ShapeSet) -> np.ndarray:
+        """The singular values of a shape set's own resynthesis of this session's records,
+        (k, lines), under the indicator: the set alone, each mode participating as its shape
+        says (residues phi phi^T / m).
+
+        This is what any program that reads the set gets from it. The session's own synthesis
+        (`synthesis_singular_values`) keeps each reference's participation apart from the
+        shape, which the set does not hold, so the two part where the FRFs are not reciprocal.
+        The session's modes are left as they are. ValueError for a set the session cannot hold
+        (`adopt`).
+        """
+        return self._singular_values(self._modes_of(shapes)[0], shapes.is_complex)
+
+    def _singular_values(self, modes, complex_modes) -> np.ndarray:
+        """The synthesis of `modes` as `synthesis_singular_values` gives it."""
+        # On the drone survey this is the difference between 6.5 s
+        # (building a two-gigabyte record array and decomposing 1197x12
+        # at every line) and a few milliseconds.
+        left, right, scalars = self._factors(modes, complex_modes)
         full = min(len(self.responses), len(self.references))
         r_left = np.linalg.qr(left, mode='r')            # (min(nr,m), m)
         r_right = np.linalg.qr(right, mode='r')          # (min(nc,m), m)
@@ -985,8 +1005,8 @@ class ModalFitSession:
                                     singular.shape[1]))])
         return singular
 
-    def _factors(self, modes):
-        """The synthesis of `modes` as U diag(q(w)) V^T, under the indicator: (U, V, q), U
+    def _factors(self, modes, complex_modes):
+        """The synthesis of `modes`, real or complex, as U diag(q(w)) V^T, under the indicator: (U, V, q), U
         (responses, n), V (references, n), q (lines, n).
 
         A real mode is one column: its shape, its participation and `_mode_scalars`, all of the
@@ -1001,7 +1021,7 @@ class ModalFitSession:
         for mode in modes:
             shape = mode['shape'][:len(self.responses)]
             participation = self._participation(mode)
-            if not self.complex_modes:
+            if not complex_modes:
                 q = self._mode_scalars(mode)
                 lefts.append(shape)
                 rights.append(participation)
