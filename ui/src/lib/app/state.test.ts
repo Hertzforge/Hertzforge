@@ -858,6 +858,157 @@ describe('a form that opens with its object', () => {
 	});
 });
 
+describe('the action pane, another object picked', () => {
+	// Mode Indicators opened on FRFs and a shape set kept its settings in the action pane after
+	// other objects were picked, so the pane no longer showed what they can take
+	const indicator = {
+		id: 'project.mode_indicator',
+		title: 'Mode Indicator',
+		workspace: 'modal',
+		modules: ['modal'],
+		outputs: ['spectrum', 'reading'],
+		params: [
+			{ name: 'frf', label: 'FRFs', type: 'enum', options_from: 'objects:frf' },
+			{ name: 'shapes', label: 'Shapes', type: 'enum', options_from: 'objects:shape_set' },
+			{ name: 'kind', label: 'Indicator', type: 'enum', default: 'cmif', options: [{ value: 'cmif', label: 'CMIF' }] }
+		]
+	} as unknown as OperationDescriptor;
+	const scores = {
+		id: 'project.set_time_comparison_window',
+		title: 'Scores',
+		workspace: 'modal',
+		modules: ['modal'],
+		outputs: ['reading'],
+		params: [
+			{ name: 'source', label: 'Comparison', type: 'enum', options_from: 'objects:time_comparison' },
+			{ name: 'stop', label: 'Stop', type: 'number', default: 1 }
+		]
+	} as unknown as OperationDescriptor;
+	const kinds: Record<string, string> = { F: 'frf', F2: 'frf', S: 'shape_set', C: 'time_comparison', C2: 'time_comparison' };
+	const order = Object.keys(kinds);
+
+	function modal() {
+		const app = new AppState(readConfig('?analysis=ws://127.0.0.1:1&control=ws://127.0.0.1:1'));
+		app.workspace = 'modal';
+		const runs: Sent[] = [];
+		// the indicator is offered on any FRFs picked with a shape set, as the service offers it, so
+		// a form that followed the selection would stay open on the next FRFs picked
+		const offered = (): ActionRow[] => {
+			const picked = app.project.selection.objects;
+			const frf = picked.find((n) => kinds[n] === 'frf');
+			const shapes = picked.find((n) => kinds[n] === 'shape_set');
+			const comparison = picked.find((n) => kinds[n] === 'time_comparison');
+			const rows: ActionRow[] = [];
+			if (frf && shapes) rows.push({ id: indicator.id, verb: 'Mode Indicator', kind: 'run', ready: true, live: true, shows: true, fill: { frf, shapes } } as unknown as ActionRow);
+			if (comparison) rows.push({ id: scores.id, verb: 'Scores', kind: 'run', ready: true, modules: ['modal'], live: true, shows: true, opens: true, fill: { source: comparison, stop: '0.5' } } as unknown as ActionRow);
+			return rows;
+		};
+		const request = vi.fn(async (method: string, params: Sent) => {
+			if (method === 'op.run') {
+				runs.push(params);
+				return { views: [{ view: 'reading', title: `${params.op} ${JSON.stringify(params.params)}`, rows: [] }] };
+			}
+			if (method === 'project.actions') return { table: { columns: [{ kinds: [], current: true, rows: offered() }] } };
+			if (method === 'project.show') return { title: 'shown', views: [], note: '' };
+			return {};
+		});
+		(app.analysis as unknown as { request: unknown }).request = request;
+		Object.defineProperty(app.analysis, 'isOpen', { get: () => true });
+		app.catalog = { operations: [indicator, scores] } as never;
+		app.project.summary = { ...summary, objects: order.map((name) => ({ name, kind: kinds[name], records: 4, groups: [], verbs: [] })) } as unknown as ProjectSummary;
+		const pick = async (objects: string[], records: Record<string, number[]> = {}) => {
+			app.project.selection = { objects, records, part: null, anchor: objects[0] ?? null };
+			await a.showSelection();
+		};
+		const a = app.analyze;
+		return { app, a, runs, offered, pick };
+	}
+
+	async function opened() {
+		const m = modal();
+		await m.pick(['F', 'S']);
+		const row = m.offered()[0];
+		await m.a.perform(row, { ...column, rows: [row] } as ActionColumn);
+		expect(m.a.formOpen).toBe(true);
+		expect(m.a.opId).toBe(indicator.id);
+		expect(m.a.readingId).toBe(indicator.id);
+		return m;
+	}
+
+	it('returns to the table when other objects are picked, though they could take the same action', async () => {
+		const { a, pick } = await opened();
+		await pick(['F2', 'S']);
+		expect(a.formOpen, 'the indicator form must not follow onto other FRFs').toBe(false);
+		expect(a.formRow).toBeNull();
+		expect(a.reading).toBeNull();
+		expect(a.actions?.table.columns[0].rows.map((r) => r.id)).toEqual([indicator.id]);
+	});
+
+	it('returns to the table when an object is added to the picks or one is left out', async () => {
+		const added = await opened();
+		await added.pick(['F', 'S', 'F2']);
+		expect(added.a.formOpen).toBe(false);
+		const dropped = await opened();
+		await dropped.pick(['S']);
+		expect(dropped.a.formOpen).toBe(false);
+	});
+
+	it('returns to the table as other objects are picked, before the service says what they can take', async () => {
+		const { app, a } = await opened();
+		// what the service answers, slow or refused, does not hold the pane on the form
+		const stub = app.analysis as unknown as { request: (method: string, params: Sent) => Promise<unknown> };
+		const answer = stub.request;
+		stub.request = async (method, params) => (method === 'project.actions' ? Promise.reject(new RequestError('timeout', 'no answer', method)) : answer(method, params));
+		app.project.clickObject('F2', order);
+		expect(a.formOpen, 'the form must close as the pick is made').toBe(false);
+		await vi.waitFor(() => expect(a.actions).toBeNull());
+		expect(a.formOpen).toBe(false);
+	});
+
+	it('stays on the action while records under the same objects are picked, in any order', async () => {
+		const { a, pick } = await opened();
+		await pick(['F', 'S'], { S: [1, 2] });
+		expect(a.formOpen).toBe(true);
+		await pick(['S', 'F'], { F: [0] });
+		expect(a.formOpen).toBe(true);
+		expect(a.opId).toBe(indicator.id);
+	});
+
+	it('keeps open a form whose own act picked objects into the selection as it opened', async () => {
+		const { app, a, offered } = modal();
+		app.project.selection = { objects: ['S'], records: {}, part: null, anchor: 'S' };
+		const reciprocal = { id: indicator.id, verb: 'Mode Indicator', kind: 'run', ready: true, live: true, shows: true, fill: { frf: 'F', shapes: 'S' }, picks: { F: [1, 3] } } as unknown as ActionRow;
+		await a.perform(reciprocal, { ...column, rows: [reciprocal] } as ActionColumn);
+		expect(app.project.selection.objects).toEqual(['S', 'F']);
+		await a.showSelection();
+		expect(offered().map((r) => r.id)).toEqual([indicator.id]);
+		expect(a.formOpen, 'the objects its act picked are the ones it opened on').toBe(true);
+	});
+
+	it('opens the settings of the object now picked where its row opens with it', async () => {
+		const { a, pick, runs } = modal();
+		await pick(['C']);
+		await vi.waitFor(() => expect(a.formOpen).toBe(true));
+		expect(a.formRow?.fill?.source).toBe('C');
+		await pick(['C2']);
+		await vi.waitFor(() => expect(a.formRow?.fill?.source).toBe('C2'));
+		expect(a.formOpen).toBe(true);
+		expect(a.currentValues.source).toBe('C2');
+		await vi.waitFor(() => expect(runs.map((r) => r.params?.source)).toEqual(['C', 'C2']));
+	});
+
+	it('closes a tool opened from the command palette when other objects are picked', async () => {
+		const { a, pick } = modal();
+		await pick(['F', 'S']);
+		a.selectOp(indicator.id);
+		a.openForm();
+		await pick(['F', 'S'], { F: [2] });
+		expect(a.formOpen).toBe(true);
+		await pick(['F2', 'S']);
+		expect(a.formOpen).toBe(false);
+	});
+});
+
 describe('a finished run opened in Analysis', () => {
 	const runObjects = ['Channel Table', 'inputs', 'drives', 'Specification', 'Run Record'].map((name) => ({ name, kind: 'time_history', records: 1, groups: ['run'], verbs: [] }));
 	function runApp(start: ProjectSummary | null) {

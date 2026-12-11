@@ -89,6 +89,11 @@ function message(err: unknown): string {
 	return String(err);
 }
 
+/** Which objects are picked, in whatever order they were picked. */
+function objectsKey(objects: string[]): string {
+	return JSON.stringify([...objects].sort());
+}
+
 /**
  * Whether a row holds a param so that its form does not ask it: an object the tree's selection
  * names, a field the row leaves out, the solid a form that applies as it goes is editing.
@@ -134,6 +139,8 @@ class AnalyzeState {
 	formOpen = $state(false);
 	/** The table's row the open form came from; null when it came from elsewhere. */
 	formRow = $state<ActionRow | null>(null);
+	/** The objects picked when the form opened: picking others in the tree returns to the table. */
+	private formFor: string | null = null;
 	/** Which of a lone shape set's views a verb asked for; null, the one selecting it shows. */
 	shapeView = $state<ShapeView | null>(null);
 	/** The reading drawn in place of what the selection shows, by its row's id. */
@@ -306,6 +313,9 @@ class AnalyzeState {
 	async showSelection(redraw = false, keepReading = false): Promise<void> {
 		const selection = this.app.project.selection;
 		const seq = ++this.showSeq;
+		// other objects picked return the pane to the table at once, without waiting on what
+		// the service says they can take
+		if (this.formOpen && !this.formFollows()) this.closeForm();
 		// an open form that previews follows the selection itself (Expand, as modes are picked):
 		// its preview stays until the next one is drawn, or the form closes when the selection
 		// can no longer take it
@@ -515,8 +525,9 @@ class AnalyzeState {
 				if (row?.ready && current) void this.perform(row, current);
 				return;
 			}
-			// an open form follows the selection while the selection can still take it; only
-			// what the selection now fills differently is filled again, so a value typed stays
+			// an open form follows picks under the objects it opened on (records, modes, parts;
+			// `showSelection` closes it when others are picked) while the selection can still take
+			// it; only what the selection now fills differently is filled again, so a value typed stays
 			if (this.formOpen) {
 				const row = current?.rows.find((r) => r.id === this.opId && r.ready);
 				if (row) this.followRow(row);
@@ -603,7 +614,7 @@ class AnalyzeState {
 		const fill = row.fill ?? {};
 		const asks = this.paramsOf(op).filter((p) => !p.in_view && !(p.name in fill && (p.options_from || row.omit?.includes(p.name))));
 		// a form that applies as it goes is filled in full and opens all the same
-		if (asks.length || row.live) this.formOpen = true;
+		if (asks.length || row.live) this.openForm();
 		else await this.run();
 		// a reading with no Apply is drawn as its form opens
 		if (this.formOpen && row.shows) await this.run();
@@ -639,9 +650,9 @@ class AnalyzeState {
 
 	/**
 	 * The open form's row as the actions now give it: the fields it fills differently from before
-	 * are filled, so a value typed stays; and every field it fills when it reads another object,
-	 * so the Averaging form shows the frames of the history now picked and not a value typed for
-	 * the last one.
+	 * are filled, so a value typed stays; and every field it fills when it reads another object
+	 * of those picked, so the Averaging form shows the frames of the history it now reads and not
+	 * a value typed for the last one.
 	 */
 	private followRow(row: ActionRow): void {
 		const was = this.formRow?.id === row.id ? (this.formRow.fill ?? {}) : {};
@@ -728,9 +739,25 @@ class AnalyzeState {
 		this.app.project.clickPart(name, kind, id, { toggle: true });
 	}
 
+	/** The current operation's form takes the action pane, on the objects picked now. */
+	openForm(): void {
+		this.formOpen = true;
+		this.formFor = objectsKey(this.app.project.selection.objects);
+	}
+
+	/**
+	 * Whether the objects picked are still those the open form opened on. Picks under them
+	 * (records, modes, parts) keep it; any other object picked, added or left out returns the
+	 * pane to the table, so it always offers what the selection can take.
+	 */
+	private formFollows(): boolean {
+		return this.formFor === objectsKey(this.app.project.selection.objects);
+	}
+
 	/** Back from a form to the table; a preview it had drawn goes with it, since nothing ran. */
 	closeForm(): void {
 		this.formOpen = false;
+		this.formFor = null;
 		this.formRow = null;
 		this.runError = null;
 		this.triedRun = false;
@@ -1126,7 +1153,7 @@ class AnalyzeState {
 			} else if (!preview && onPlot && op.id === 'project.detect_averaging' && this.rowOf('project.set_averaging')) {
 				// what was found is shown where it can be seen and changed: the Averaging form, on the plot
 				this.openRow(this.rowOf('project.set_averaging')!);
-				this.formOpen = true;
+				this.openForm();
 				this.followSource();
 			} else if (res.views.length) {
 				this.reading = { title: preview ? `${this.formTitle}, preview` : this.formTitle, views: res.views };
