@@ -757,6 +757,19 @@ def test_a_modes_scale_is_taken_from_the_reference_picked_in_its_row(project, va
     assert [m['scale'] for m in fitting.state(fit)['modes']] == ['110Z+', '']
 
 
+def test_the_fit_says_when_a_drive_point_is_negative(project, validate):
+    """The plate's drive points are right, so nothing is said until one's records are turned."""
+    assert fitting.state(_two_confirmed(project))['drive_points'] == []
+    frf = project['FRF']
+    for i in range(frf.num_records):
+        if frf.reference_dof[i] == '110Z+':
+            frf.ordinate[i] = -frf.ordinate[i]
+    said = fitting.state(_two_confirmed(project))
+    validate(frames.to_wire(said)[0], 'fitState')
+    (warning,) = said['drive_points']
+    assert warning.startswith('Negative drive point 110Z+ (2 of 2 modes): the force gauge or ')
+
+
 def test_a_scale_refused_for_one_mode_changes_none(project):
     fit = _two_confirmed(project)
     fitting.act(fit, 'fit.scale', {'modes': [1], 'reference': '101Z+'})

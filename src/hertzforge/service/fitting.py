@@ -323,6 +323,8 @@ def _journal(project: Any, fit: Fit) -> None:
 def state(fit: Fit) -> dict[str, Any]:
     """What the shell shows: the pending mode, the preview, the confirmed
     modes and the indicator's view."""
+    from hertzforge.core.modal_fit import drive_point_warnings
+
     session = fit.session
     preview = session.preview
     pending = session.pending
@@ -343,6 +345,7 @@ def state(fit: Fit) -> dict[str, Any]:
                    'scale_note': mode.get('scale_note', '')}
                   for mode in session.modes],
         'scale_references': session.scale_references(),
+        'drive_points': drive_point_warnings(session.drive_point_signs()),
         'view': _view(fit),
         'mac': _mac(fit),
         'coherence': fit.coherence,
