@@ -311,6 +311,22 @@ async fn walk_away_is_refused_without_a_tested_channel_and_accepted_with_one() {
     let e = p.refused("seat.hand_off", walk_away()).await;
     assert_eq!(e["reason"], "walk_away_no_channel", "{e}");
 
+    // Windows refuses every channel for now (the secrets file's access list cannot
+    // name the service account), so walk-away stays refused there.
+    if cfg!(windows) {
+        let e = admin(
+            &paths,
+            &["add-notify", "lab", "webhook"],
+            &[PASSWORD, &format!("http://{hook}/x")],
+        )
+        .unwrap_err();
+        assert!(e.contains("cannot be configured on Windows"), "{e}");
+        reread(&paths, &live);
+        let e = p.refused("seat.hand_off", walk_away()).await;
+        assert_eq!(e["reason"], "walk_away_no_channel", "{e}");
+        return;
+    }
+
     // A channel that does not take alarms and requests for a person is no channel
     // for walk-away.
     let (runs_hook, _runs) = webhook(200).await;
@@ -919,12 +935,18 @@ async fn a_walk_away_series_stops_when_its_channel_is_removed() {
     admin(&paths, &["set-ceiling", "3"], &[PASSWORD]).unwrap();
     admin(&paths, &["walk-away", "on"], &[PASSWORD]).unwrap();
     let (hook, _posted) = webhook(200).await;
-    admin(
+    let added = admin(
         &paths,
         &["add-notify", "lab", "webhook"],
         &[PASSWORD, &format!("http://{hook}/x")],
-    )
-    .unwrap();
+    );
+    // Windows refuses every channel for now, so there is no walk-away series to stop.
+    if cfg!(windows) {
+        let e = added.unwrap_err();
+        assert!(e.contains("cannot be configured on Windows"), "{e}");
+        return;
+    }
+    added.unwrap();
     let live = SeatLive::new();
     reread(&paths, &live);
     let notifier = Notifier::start_with(paths.clone(), live.clone(), quick());
