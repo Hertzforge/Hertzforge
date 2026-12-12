@@ -648,15 +648,27 @@ export class AcquireState {
 		this.session = { ...(this.session ?? { controller: null, orphan_s: null }), heartbeat_s: res.heartbeat_s, timeout_s: res.timeout_s, role: 'controller' };
 	}
 
+	/** A note that clears itself after `ms` unless something else has replaced it. */
+	private fleetingNote(n: NonNullable<typeof this.note>, ms = 8000) {
+		this.note = n;
+		setTimeout(() => {
+			if (this.note === n) this.note = null;
+		}, ms);
+	}
+
 	/** After a drop: present the lease. The seat comes back if it was kept for this screen. */
 	private async resume(): Promise<void> {
 		try {
 			const res = await this.control.request<SessionClaimResult>('session.claim', { name: this.name, lease: this.lease });
 			this.setLease(res.lease);
 			this.holdSeat(res);
-			this.note = res.resumed
-				? { tone: 'pass', text: 'The connection dropped and came back. This screen still holds control.' }
-				: { tone: 'warn', text: 'The connection dropped for longer than the service keeps a seat. This screen has taken control again.' };
+			// Both end well: control is held. Said for a few seconds, then gone, not left on top of
+			// the screen until dismissed (HMI review, 2026-12-12).
+			this.fleetingNote(
+				res.resumed
+					? { tone: 'pass', text: 'The connection dropped and came back. This screen still holds control.' }
+					: { tone: 'info', text: 'The connection dropped for longer than the service keeps a seat. This screen has taken control again.' }
+			);
 		} catch (err) {
 			this.setLease(null);
 			const r = toRefusal('Resume Control', err);

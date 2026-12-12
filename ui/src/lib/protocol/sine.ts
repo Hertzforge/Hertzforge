@@ -256,6 +256,7 @@ export type SineItemReason =
 	| 'abort_below_ceiling'
 	| 'identification_over_ceiling'
 	| 'abort_at_ceiling'
+	| 'under_identification'
 	| 'limit_on_control_channel'
 	| 'cola_needs_two_outputs'
 	| 'safe_stop_budget'

@@ -190,6 +190,9 @@ fn main_window(app: &AppHandle, query: &str) -> tauri::Result<()> {
         .title("Hertzforge")
         .inner_size(1440.0, 900.0)
         .min_inner_size(960.0, 600.0)
+        // A test station's screen: open filling it, not a window to enlarge on every
+        // launch (HMI review, 2026-12-12). Un-maximizing restores the size above.
+        .maximized(true)
         // A display page opened from the shell, for another monitor: a window of
         // the app's own, in the same webview context so the page can be its opener.
         .on_new_window(move |_url, features| {

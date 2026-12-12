@@ -832,3 +832,33 @@ fn a_test_that_is_not_a_sweep_takes_its_schedule_in_seconds_by_default() {
     assert_eq!(b.ladder.per_rung, RungFor::Sweeps(1));
     assert_eq!(b.ladder.full_for, RungFor::Sweeps(1));
 }
+
+/// A band starting under the identification burst's floor (a thousandth of the
+/// rate) is warned of at configure: its low end runs with no identified gain (the
+/// simulator aborted low at 11 Hz on 10 Hz to 10 kHz at 50 kHz, 2026-12-12).
+#[test]
+fn a_band_under_the_identification_floor_is_warned_at_configure() {
+    let mut c = golden();
+    set(&mut c, "acquisition.fs_hz", json!(50000));
+    set(&mut c, "test.band_hz", json!([10.0, 10000.0]));
+    let t = table(false);
+    let law = |id: &str| sds_control::laws::sine_lookup(None, id);
+    let ctx = CheckContext {
+        table: &t,
+        law: &law,
+        timeout_s: 30.0,
+        station_outputs: 1,
+    };
+    let warned = |r: &sds_control::table::Report| {
+        r.warnings.iter().any(|i| {
+            i.reason == "under_identification"
+                && matches!(&i.at, table::At::Field(f) if f == "test.band_hz.0")
+        })
+    };
+    let (r, _) = wire(&c).check(&ctx);
+    assert!(warned(&r), "{:?}", r.warnings.iter().map(|i| i.reason).collect::<Vec<_>>());
+    // From 50 Hz the identification covers the band: no warning.
+    set(&mut c, "test.band_hz", json!([50.0, 10000.0]));
+    let (r, _) = wire(&c).check(&ctx);
+    assert!(!warned(&r));
+}

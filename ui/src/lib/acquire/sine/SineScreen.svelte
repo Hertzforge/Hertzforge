@@ -50,6 +50,16 @@
 		});
 	});
 
+	// New Run clears the run: its plots go with it, not left on screen as if they were the next
+	// run's (HMI review, 2026-12-12). The next run's first frame draws them again.
+	$effect(() => {
+		const id = sine.status?.run_id ?? null;
+		if (id !== null) return;
+		untrack(() => {
+			if (views.data) views.data = null;
+		});
+	});
+
 	// The review hold brings the identified system forward, once per hold.
 	let reviewed: string | null = null;
 	$effect(() => {
