@@ -196,6 +196,8 @@ async fn no_protocol_method_changes_the_seat_setting() {
             ceiling: 0,
         }],
         password_set: true,
+        walk_away: false,
+        notify: Vec::new(),
     };
     seat::write(&paths, &setting).unwrap();
     seat::write_password(&paths, &hash).unwrap();
@@ -294,7 +296,7 @@ async fn no_protocol_method_changes_the_seat_setting() {
     let mut answered = 0usize;
     for method in &methods {
         for (set, params) in &sets {
-            let id = c.send(method, params.clone()).await;
+            let id = c.send_off_description(method, params.clone()).await;
             if let Some(a) = c.answer(id, Duration::from_secs(5)).await {
                 answered += 1;
                 check("person, seat off", method, set, &a);
@@ -347,6 +349,8 @@ async fn no_protocol_method_changes_the_seat_setting() {
         }
     }
     let mut agent = AgentCalls::new(agent_ws.unwrap());
+    // The walk sends every method the same params, off the description on purpose.
+    agent.off_description = true;
     // An agent client never claims the seat: the person hands it over, at the level
     // the setting allows (0 here), once the service has the agent's connection.
     // The walk above may have ended the person's control (session.release); take it again.
@@ -408,6 +412,7 @@ async fn no_protocol_method_changes_the_seat_setting() {
                     let (ws, _) = connect().await.expect("the agent connects again");
                     let events = std::mem::take(&mut agent.events);
                     agent = AgentCalls::new(ws);
+                    agent.off_description = true;
                     agent.events = events;
                 }
             }
@@ -420,7 +425,7 @@ async fn no_protocol_method_changes_the_seat_setting() {
     c.ok("session.claim", json!({"name": "Walker"})).await;
     for method in &methods {
         for (set, params) in &sets {
-            let id = c.send(method, params.clone()).await;
+            let id = c.send_off_description(method, params.clone()).await;
             if let Some(a) = c.answer(id, Duration::from_secs(5)).await {
                 check("person, seat on", method, set, &a);
             }
@@ -474,8 +479,9 @@ async fn no_protocol_method_changes_the_seat_setting() {
 /// writers or its password hash; nothing the service serves does.
 #[test]
 fn only_the_station_side_command_writes_the_setting() {
-    const WRITERS: [&str; 8] = [
+    const WRITERS: [&str; 9] = [
         "seat::write(",
+        "seat_admin::write_secrets(",
         "seat_setting::write(",
         "append_audit(",
         "hash_password(",

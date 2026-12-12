@@ -66,7 +66,10 @@ The project holds, in this order:
   in the channels' units as written; a Playback run's check of its drive
   file, `playback_check`, and its outcome, `playback_outcome`, whose
   drive file is named in the setup with its SHA-256 and sidecar), and
-  what the folder lacked. A Playback run has no specification: its
+  what the folder lacked, and each station instrument's samples
+  (`instruments/<name>`, kind `instrument_stream`: `at_unix` on the
+  station's clock and each reading, NaN where a sample gave none, its
+  faults in the description). A Playback run has no specification: its
   inputs and its drives as played are its time histories.
 
 A Modal Test run has no specification either, and its streams are not
@@ -1303,6 +1306,38 @@ def _transient_specification(result: run_folder.Result, table: Any,
 
 # ---- the conversion ----------------------------------------------------
 
+#: the run record's name for a station instrument's samples, before its name
+INSTRUMENT_PREFIX = 'instruments/'
+
+
+def _instrument_arrays(instrument: run_folder.Instrument
+                       ) -> tuple[dict[str, Any], dict[str, np.ndarray]]:
+    """A station instrument's samples as run record arrays: `at_unix` (the
+    station's clock) and each reading, NaN where a sample gave none, with
+    its declaration, `kind` `instrument_stream`, and its faults (each
+    `at_unix` and `fault`) in the description."""
+    names = [str(r['name']) for r in instrument.description.get('readings') or []
+             if isinstance(r, Mapping) and r.get('name')]
+    for sample in instrument.samples:
+        for n in sample.get('readings') or {}:
+            if n not in names:
+                names.append(str(n))
+    at = np.array([float(s.get('at_unix', np.nan)) for s in instrument.samples])
+    arrays: dict[str, np.ndarray] = {'at_unix': at}
+    for n in names:
+        values = []
+        for s in instrument.samples:
+            v = (s.get('readings') or {}).get(n)
+            values.append(float(v) if isinstance(v, (int, float)) else np.nan)
+        arrays[n] = np.array(values)
+    faults = [{'at_unix': s.get('at_unix'), 'fault': s['fault']}
+              for s in instrument.samples if s.get('fault') is not None]
+    description = {**instrument.description, 'name': instrument.name,
+                   'kind': 'instrument_stream', 'samples': len(instrument.samples),
+                   'faults': faults}
+    return description, arrays
+
+
 def default_output(folder: str | os.PathLike) -> str:
     """Where a run folder's project file goes unless told otherwise:
     `<run name>.hforge` inside the folder.
@@ -1472,6 +1507,9 @@ def convert(path: str | os.PathLike, output: str | os.PathLike | None = None,
         extra = {k: v for k, v in result.arrays.items() if k not in kept}
         if extra:
             unmapped[name] = extra
+    for name, instrument in run.instruments.items():
+        key = f'{INSTRUMENT_PREFIX}{name}'
+        descriptions[key], unmapped[key] = _instrument_arrays(instrument)
     record = RunRecord(run.manifest, run.table, run.setup, log=run.log, end=run.end,
                        law=run.law, law_file=run.law_file,
                        streams={name: s.description for name, s in run.streams.items()},

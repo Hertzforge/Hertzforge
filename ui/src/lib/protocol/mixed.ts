@@ -302,6 +302,7 @@ export type MixedItemReason =
 	| 'duplicate_part_id'
 	| 'part_out_of_band'
 	| 'parts_too_close'
+	| 'part_never_plays'
 	| 'too_many_tones'
 	| 'too_many_bands'
 	| 'follow_unknown_part'

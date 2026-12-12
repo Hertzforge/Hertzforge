@@ -77,9 +77,10 @@ def test_every_row_has_a_glyph():
 
 def test_verbs_are_short():
     # two words, but for Auto Compute, which names its kind of test now that the one
-    # analysis module offers all six together; under its row they read by the test alone
+    # analysis module offers all six together; under its row they read by the test alone,
+    # and Remove Internal Nodes, which says what goes (Brandon, 2026-12-11)
     long = [v for v in verbs.VERBS.values() if len(v.split()) > 2]
-    assert all(v.startswith('Auto Compute ') for v in long)
+    assert all(v.startswith('Auto Compute ') or v == 'Remove Internal Nodes' for v in long)
     work_ups = [v for k, v in verbs.VERBS.items() if 'work_up_' in k]
     assert len(set(work_ups)) == len(work_ups) == 6
 
@@ -978,3 +979,55 @@ def test_drive_points_of_a_density_with_no_references_says_why(plate):
         assert 'picks' not in drive
     finally:
         plate.project.remove('Autos')
+
+
+def test_remove_internal_nodes_is_offered_on_a_geometry_of_solids_alone(plate):
+    from hertzforge.core.mesh import block
+
+    state = copy.copy(plate)
+    state.project = copy.copy(plate.project)
+    state.project.add('Cube', block([0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], 0.5, 'cube'))
+    first = table(state, 'Cube')[0]
+    keep = row(first, 'Remove Internal Nodes')
+    assert keep['ready'] and keep['fill'] == {'geometry': 'Cube', 'modes': ''}
+    assert {'shapes', 'groups'} <= set(keep['omit']), 'only what is picked in the tree is reduced'
+    dofs = [f'{n}{d}+' for n in state.project['Cube'].node_id for d in 'XYZ']
+    state.project.add('Cube Modes', ShapeSet([10.0], [0.01], dofs, np.ones((1, len(dofs)))))
+    state.project.link('Cube', 'Cube Modes')
+    both = row(table(state, 'Cube Modes', 'Cube')[0], 'Remove Internal Nodes')
+    assert both['ready'] and both['fill'] == {'geometry': 'Cube', 'shapes': 'Cube Modes',
+                                            'modes': ''}
+    some = row(table(state, 'Cube Modes', 'Cube', records={'Cube Modes': [0]})[0],
+               'Remove Internal Nodes')
+    assert some['fill']['modes'] == '1' and 'modes' in some['omit']
+    plates = row(table(state, named(plate, 'geometry'))[0], 'Remove Internal Nodes')
+    assert not plates['ready'] and plates['reason'] == 'It has no solid elements'
+
+
+def test_remove_internal_nodes_acts_on_the_element_groups_picked(plate):
+    """Groups picked fill the groups, alone or with a shape set picked beside them; a group
+    of plates picked has nothing inside to remove."""
+    from hertzforge.core.mesh import assemble, block, plane
+
+    state = copy.copy(plate)
+    state.project = copy.copy(plate.project)
+    model = assemble(block([0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], 0.5, 'A'),
+                     block([1, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], 0.5, 'B'),
+                     plane([0, 0, 1], [1, 0, 0], [0, 1, 0], 0.5, 'P'))
+    state.project.add('M', model)
+    dofs = [f'{n}{d}+' for n in model.node_id for d in 'XYZ']
+    state.project.add('M Modes', ShapeSet([10.0, 20.0], [0.01] * 2, dofs,
+                                          np.ones((2, len(dofs)))))
+    state.project.link('M', 'M Modes')
+    a, b, p = (int(model.group_id[list(model.group_name).index(n)]) for n in 'ABP')
+    two = row(table(state, 'M', part={'kind': 'group', 'id': a, 'ids': [a, b]})[0],
+              'Remove Internal Nodes')
+    assert two['ready'] and two['fill']['groups'] == f'{a}, {b}'
+    assert {'groups', 'shapes'} <= set(two['omit'])
+    shell = row(table(state, 'M', part={'kind': 'group', 'id': p})[0], 'Remove Internal Nodes')
+    assert not shell['ready'] and shell['reason'] == 'It has no solid elements'
+    with_set = row(column(table(state, 'M', 'M Modes', records={'M Modes': [1]},
+                                part={'kind': 'group', 'id': b}), 'geometry', 'shape_set'),
+                   'Remove Internal Nodes')
+    assert with_set['ready'] and with_set['fill'] == {
+        'geometry': 'M', 'shapes': 'M Modes', 'groups': str(b), 'modes': '2'}

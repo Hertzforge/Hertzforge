@@ -325,6 +325,16 @@ impl Service {
                 |i| matches!(&i.at, crate::table::At::Field(f) if f.starts_with("envelope")),
             ),
         );
+        if r.errors.is_empty() {
+            // A preview draws a pulse a run could play: one longer than the controller
+            // timeout is refused before its synthesis is paid for, as a configuration is.
+            let timeout_s = self.opts.timeout.as_secs_f64();
+            if let Some(item) =
+                config::record_too_long(preview::record_samples(&w), w.fs_hz, timeout_s)
+            {
+                r.errors.push(item);
+            }
+        }
         if let Some(first) = r.errors.first() {
             let field = match &first.at {
                 crate::table::At::Field(f) if f == "acquisition.fs_hz" => "fs_hz".to_owned(),

@@ -313,6 +313,59 @@ fn sig3(x: f64) -> serde_json::Value {
     crate::protocol::num(super::view::sig(x, 3))
 }
 
+/// The end message of a completed schedule. A limit that held full-level pulses under
+/// full level is said in it: the schedule finished, but not at the level it asked for.
+fn completed_message(svc: &Service) -> String {
+    completed_words(
+        svc.config().schedule.full_db(),
+        svc.report_data()
+            .pulses
+            .iter()
+            .map(|p| (p.scheduled_level_db, p.drive_limit_scale)),
+    )
+}
+
+/// The words of a run whose schedule finished, for Classical and SRS Shock alike, from
+/// each pulse's scheduled level and limit scale: a full-level pulse a limit held under
+/// full level is named, since the test did not run at full level throughout.
+pub(crate) fn completed_words(full_db: f64, pulses: impl Iterator<Item = (f64, f64)>) -> String {
+    let held: Vec<f64> = pulses
+        .filter(|&(db, scale)| db >= full_db - 1e-9 && scale < 1.0 - 1e-9)
+        .map(|(_, scale)| 20.0 * scale.log10())
+        .collect();
+    if held.is_empty() {
+        return "The schedule finished.".into();
+    }
+    let lowest = held.iter().copied().fold(f64::INFINITY, f64::min);
+    format!(
+        "The schedule finished, but a limit held {} of its full-level pulses under full level \
+         (the lowest {} dB): the test did not run at full level throughout.",
+        held.len(),
+        crate::protocol::num(config::round(lowest, 2))
+    )
+}
+
+/// Words for a run that did not converge at `level_db` while a limit held pulses there
+/// under the level: those pulses count as tries, never as the level's pass, so without
+/// these words the end reads as a law that could not correct. Empty when none was held.
+fn held_words(svc: &Service, level_db: f64) -> String {
+    let held = svc
+        .report_data()
+        .pulses
+        .iter()
+        .filter(|p| {
+            (p.scheduled_level_db - level_db).abs() < 1e-9 && p.drive_limit_scale < 1.0 - 1e-9
+        })
+        .count();
+    if held == 0 {
+        return String::new();
+    }
+    format!(
+        " A limit (the drive ceiling, the peak acceleration ceiling or a monitor) held {held} of \
+         them under the level; a held pulse never counts as the level's pass."
+    )
+}
+
 /// A controller trip on the wire: the end it makes, its words and its trip.
 /// `predicted_db` is the level a drive found over the abort at the seed names
 /// (the top of an automatic schedule, the present manual level).
@@ -594,7 +647,13 @@ impl ServiceEngine {
         match svc.state() {
             RunState::Aborted | RunState::NotConverged => Some(
                 svc.trip()
-                    .map(|t| end_of_trip(t, self.predicted_db()))
+                    .map(|t| {
+                        let mut end = end_of_trip(t, self.predicted_db());
+                        if svc.state() == RunState::NotConverged {
+                            end.message.push_str(&held_words(svc, t.at_level_db));
+                        }
+                        end
+                    })
                     .unwrap_or_else(|| EngineEnd {
                         outcome: "fault",
                         message: "The controller ended the run without a trip record.".into(),
@@ -603,7 +662,7 @@ impl ServiceEngine {
             ),
             RunState::Stopped if svc.status().ladder_completed => Some(EngineEnd {
                 outcome: "completed",
-                message: "The schedule finished.".into(),
+                message: completed_message(svc),
                 trip: None,
             }),
             _ => None,
@@ -1144,7 +1203,7 @@ impl ShockEngine for ServiceEngine {
                 let _ = self.svc()?.stop();
                 fired.end = Some(EngineEnd {
                     outcome: "completed",
-                    message: "The schedule finished.".into(),
+                    message: completed_message(self.svc()?),
                     trip: None,
                 });
             }

@@ -4,8 +4,9 @@
 //! 5e-4 g^2/Hz floor stands about 13 dB over the floor in its tracker's band
 //! and a single reading scatters about 1.3 dB: judged on single readings it
 //! false-tripped its 3 dB abort within a minute; judged as now, it runs ten
-//! minutes, dwelling or sweeping, with no alarm and no trip. A real 4 dB
-//! shortfall on that tone still ends in its abort, and a large tone's abort
+//! minutes, dwelling or sweeping, with no trip and the scatter its judging
+//! predicts (its alarm sits three sigma out: rarely set, by design). A real
+//! 4 dB shortfall on that tone still ends in its abort, and a large tone's abort
 //! comes as fast as before.
 
 mod common;
@@ -151,47 +152,98 @@ fn engaged(c: MixedConfig, laws: MixedLawFactories) -> MixedService {
     s
 }
 
-/// Ten minutes from the parts coming in: whether an alarm was ever set, the
-/// worst judged error, and the end.
-fn ten_minutes(schedule: PartSchedule) -> (bool, f64, Option<String>, f64) {
+/// Ten minutes from the parts coming in, judged as the design states it.
+///
+/// The judging puts a tone's alarm three sigma of its judged scatter from
+/// target ([`hertzforge_mixed::tone::TONE_JUDGE_SHARE`]): about one false
+/// alarm in 370 independent judgements, so a ten-minute run of an 8 s judged
+/// figure may set one by design. What the test holds is what that design
+/// promises: no trip; the judged figure's scatter no wider than predicted; and
+/// readings past the alarm as rare as three sigma makes them. Judged on single
+/// readings (the defect this file guards) the scatter is about twice the
+/// prediction and readings past the alarm are counted in tens of percent.
+struct TenMinutes {
+    readings: usize,
+    over_alarm: usize,
+    mean_db: f64,
+    sd_db: f64,
+    worst_db: f64,
+    sigma_db: f64,
+    alarm_db: f64,
+    judge_s: f64,
+    end: Option<String>,
+}
+
+fn ten_minutes(schedule: PartSchedule) -> TenMinutes {
     let c = cfg(5e-4, schedule, 0.1);
-    let judge = predict(&c).unwrap().tone_judging[0].judge_s;
+    let j = predict(&c).unwrap().tone_judging[0].clone();
+    let alarm_db = j.alarm_db.0.min(j.alarm_db.1);
     let mut s = engaged(c, MixedLawFactories::builtin());
-    let (mut alarm, mut worst) = (false, 0.0f64);
+    let mut e = Vec::new();
     for _ in 0..2400 {
         if !s.run_chunk().unwrap() {
             break;
         }
         let st = s.live_status();
         let r = st.parts.iter().find(|r| r.kind == PartKind::Tone).unwrap();
-        alarm |= r.alarm;
-        worst = worst.max(r.judged_error_db.unwrap_or(0.0).abs());
+        if let Some(x) = r.judged_error_db {
+            e.push(x);
+        }
     }
-    (alarm, worst, s.end_reason(), judge)
+    let n = e.len().max(1) as f64;
+    let mean_db = e.iter().sum::<f64>() / n;
+    let sd_db = (e.iter().map(|x| (x - mean_db).powi(2)).sum::<f64>() / n).sqrt();
+    TenMinutes {
+        readings: e.len(),
+        over_alarm: e.iter().filter(|x| x.abs() > alarm_db).count(),
+        mean_db,
+        sd_db,
+        worst_db: e.iter().fold(0.0f64, |w, x| w.max(x.abs())),
+        sigma_db: j.sigma_db,
+        alarm_db,
+        judge_s: j.judge_s,
+        end: s.end_reason(),
+    }
+}
+
+fn holds_its_judging(what: &str, t: TenMinutes) {
+    eprintln!(
+        "{what}: judged over {:.1} s, {} readings, mean {:.2} dB, sd {:.2} dB against {:.2} predicted, worst {:.2} dB, {} past the {:.2} dB alarm, end {:?}",
+        t.judge_s, t.readings, t.mean_db, t.sd_db, t.sigma_db, t.worst_db, t.over_alarm, t.alarm_db, t.end
+    );
+    assert!(t.end.is_none(), "{what} ended: {:?}", t.end);
+    assert!(
+        t.readings > 1000,
+        "{what}: only {} judged readings",
+        t.readings
+    );
+    assert!(
+        t.sd_db <= 1.1 * t.sigma_db,
+        "{what}: judged scatter {:.2} dB over the predicted {:.2} dB",
+        t.sd_db,
+        t.sigma_db
+    );
+    assert!(
+        t.mean_db.abs() <= t.sigma_db,
+        "{what}: judged figure off target by {:.2} dB",
+        t.mean_db
+    );
+    assert!(
+        (t.over_alarm as f64) <= 0.01 * t.readings as f64,
+        "{what}: {} of {} readings past the alarm",
+        t.over_alarm,
+        t.readings
+    );
 }
 
 #[test]
-fn a_small_tone_dwelling_runs_ten_minutes_with_no_alarm_and_no_trip() {
-    let (alarm, worst, end, judge) = ten_minutes(dwell(240.0));
-    eprintln!(
-        "dwell: judged over {judge:.1} s, worst judged {worst:.2} dB, alarm {alarm}, end {end:?}"
-    );
-    assert!(
-        end.is_none() && !alarm,
-        "{end:?} alarm {alarm} worst {worst}"
-    );
+fn a_small_tone_dwelling_runs_ten_minutes_with_no_trip_and_its_predicted_scatter() {
+    holds_its_judging("dwell", ten_minutes(dwell(240.0)));
 }
 
 #[test]
-fn a_small_tone_sweeping_runs_ten_minutes_with_no_alarm_and_no_trip() {
-    let (alarm, worst, end, judge) = ten_minutes(sweep());
-    eprintln!(
-        "sweep: judged over {judge:.1} s, worst judged {worst:.2} dB, alarm {alarm}, end {end:?}"
-    );
-    assert!(
-        end.is_none() && !alarm,
-        "{end:?} alarm {alarm} worst {worst}"
-    );
+fn a_small_tone_sweeping_runs_ten_minutes_with_no_trip_and_its_predicted_scatter() {
+    holds_its_judging("sweep", ten_minutes(sweep()));
 }
 
 /// A tone law that plays the identification's prediction 4 dB low.

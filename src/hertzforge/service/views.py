@@ -24,7 +24,7 @@ def axis(label: str, unit: str | None, scale: Scale) -> dict[str, Any]:
 
 def series(name: str, role: Role, x: Any, y: Any, shape: Shape = 'line',
            edges: Any = None, follows: int | None = None,
-           color: str | None = None) -> dict[str, Any]:
+           color: str | None = None, autoscale: bool = True) -> dict[str, Any]:
     """One curve. f64 is kept for spectra, which are short.
 
     `shape` is how the points mean to be drawn (schema/PROTOCOL.md, Views);
@@ -32,6 +32,11 @@ def series(name: str, role: Role, x: Any, y: Any, shape: Shape = 'line',
     the curve a follower of the view's series at that index: a model's
     prediction of that measurement, drawn dashed in its colour. `color`
     (#rrggbb) draws the curve in that color instead of its role's.
+    `autoscale` False leaves the curve out of the y range the plot sets
+    itself: a model's prediction is drawn on the range its measurements
+    set and clipped outside it, since a synthesis with no rigid-body
+    modes falls toward zero at low frequency and would otherwise pull the
+    range down by decades.
     """
     x = np.ascontiguousarray(x, dtype=np.float64)
     y = np.ascontiguousarray(y, dtype=np.float64)
@@ -51,6 +56,8 @@ def series(name: str, role: Role, x: Any, y: Any, shape: Shape = 'line',
         out['follows'] = follows
     if color is not None:
         out['color'] = color
+    if not autoscale:
+        out['autoscale'] = False
     return out
 
 
@@ -226,7 +233,8 @@ def dragging(op: str, params: dict[str, Any], low: str, high: str | None = None,
     return out
 
 
-def picking(op: str, params: dict[str, Any], target: Literal['point', 'nodes', 'faces'],
+def picking(op: str, params: dict[str, Any],
+            target: Literal['point', 'nodes', 'faces', 'arrows'],
             hint: str, **fields: Any) -> dict[str, Any]:
     """What a click in a `shape3d` view does: run `op` with `params` and
     what was clicked. A 'point' click sends the place it lands as `x`, `y`
@@ -237,6 +245,8 @@ def picking(op: str, params: dict[str, Any], target: Literal['point', 'nodes', '
     toggles the surface its
     triangle belongs to (`faces`, one owner a triangle, -1 for none): a
     surface in `kept` is named in the `out` param, any other in `back`.
+    An 'arrows' click picks the view's DOF arrow under it and sends that
+    arrow's entry of `values` (0: it picks nothing) as `param`.
     `hint` says what a click does."""
     out: dict[str, Any] = {'op': op, 'params': dict(params), 'target': target, 'hint': hint}
     for key, value in fields.items():
@@ -351,7 +361,8 @@ def waterfall(title: str, x: dict, z: dict, records: Sequence[str],
 
 def staged(view: dict[str, Any], stations: Sequence[str], depths: Sequence[int],
            roles: Sequence[str], zones: Sequence[dict] = (), exceed: Sequence[dict] = (),
-           walls: Sequence[Any] = (), surface: bool = False) -> dict[str, Any]:
+           walls: Sequence[Any] = (), surface: bool = False,
+           autoscale: Sequence[bool] = ()) -> dict[str, Any]:
     """A `waterfall` view turned into one of the stages: its
     records stand at named `stations` (`depths`, one station index a
     record, so two records can share one) and are drawn by `roles` (a
@@ -364,7 +375,9 @@ def staged(view: dict[str, Any], stations: Sequence[str], depths: Sequence[int],
     z}: one rectangle a line from its limit to the top or the floor.
     `walls` are curves of one abscissa a station, drawn as translucent
     walls from floor to top (a scalogram's cone of influence). `surface`
-    draws the records as one surface, every record on the same abscissa."""
+    draws the records as one surface, every record on the same abscissa.
+    `autoscale`, one a record, leaves a False record out of the level
+    range the stage sets itself, as a spectrum's series of that name."""
     view['stations'] = [str(s) for s in stations]
     view['depths'] = [int(d) for d in depths]
     view['roles'] = list(roles)
@@ -378,6 +391,8 @@ def staged(view: dict[str, Any], stations: Sequence[str], depths: Sequence[int],
         view['walls'] = [np.asarray(w, np.float32) for w in walls]
     if surface:
         view['surface'] = True
+    if autoscale and not all(autoscale):
+        view['autoscale'] = [bool(a) for a in autoscale]
     return view
 
 
