@@ -74,7 +74,9 @@ Channels).
 - **Band grid:** from the first band's center to the first center at or above the top, below half
   the sample rate, in whole, 1/3, 1/6 or 1/12 octaves, and the quality factor every SRS of the test
   is computed at (usually 10). Because the last band sits at or just above the top, the target's
-  breakpoints run to that band or past it.
+  breakpoints run to that band or past it. The lowest band sets the pulse's length (a wavelet
+  lasts several of its cycles), so a grid starting far under a hertz is refused at once, as a record
+  longer than the controller timeout.
 
 Beside the target, the control service draws it on its grid with the alarm and abort bands, and the
 offline synthesis against it.
@@ -84,7 +86,9 @@ offline synthesis against it.
 - **Engine:** wavelets (odd half-cycle wavelets, at rest at both ends by construction) or damped
   sines (with the terms that bring the pulse to rest).
 - **Components:** one per band (the service places one at each band's center), or a table: typed
-  here, or read from a file by **Read Table** (the engine's columns named in a header row).
+  here, or read from a file by **Read Table** (the engine's columns named in a header row). A row
+  at or over half the sample rate, or of 0 g, is refused: the fit only scales components, so a 0 g
+  one never comes up.
 - **Offline fit:** at most so many passes, done when every band is within a tolerance, each pass
   moving a component at most so far. This does not set the run's control law; the law refines from
   where the fit ends. A fit that does not reach the tolerance is a warning: the test may run.
@@ -158,8 +162,8 @@ component, a number above zero; anything else is a miss.
   ceiling aborts instead of scaling.
 - **Kinematic ceilings:** peak acceleration, peak velocity and peak-to-peak displacement. A pulse
   predicted past one never fires; a measured pulse past one aborts the run.
-- **Monitored channels:** any enabled input with a peak ceiling, checked after each pulse or
-  predicted before it.
+- **Monitored channels:** any enabled input, the control row included, with a peak ceiling,
+  checked after each pulse or predicted before it.
 - **Shaker and moving mass:** the shaker record, the moving masses and the residual velocity and
   displacement the synthesis may leave. Checked at arm. Without them, feasibility is not evaluated
   and the run says so.
@@ -242,7 +246,7 @@ resumes the run; otherwise it ends with a safe stop.
 
 | Outcome | Meaning |
 |---|---|
-| Completed | The schedule finished |
+| Completed | The schedule finished. If a limit held a full-level pulse under full level, the end says so and the record does not count the test as run at full level throughout |
 | Stopped on command | Stop: the pulse in flight finished, nothing more fired |
 | Aborted on command | Abort |
 | Stopped: nobody held control | No screen held control for the timeout, or the service shut down |

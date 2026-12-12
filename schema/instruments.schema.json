@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "hertzforge-instruments/1",
+  "title": "A Hertzforge station's instrument list (instruments.json in the control service's data folder)",
+  "description": "Defined once, in protocol.schema.json (instrumentList); this file names it for the list on its own. schema/PROTOCOL.md, \"Instruments\", describes it. The list is read when the control service starts and never comes from the protocol.",
+  "$ref": "protocol.schema.json#/$defs/instrumentList"
+}

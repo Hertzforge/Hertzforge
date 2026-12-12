@@ -841,13 +841,18 @@ pub fn outcome_pulses() -> Verdicts {
     ))
 }
 
-/// Count one fired pulse, when it was fired at full level and judged.
+/// Count one fired pulse, when it was fired at full level and judged. A pulse a
+/// limit held under full level (`limit_scale` under 1) is not within: it was
+/// judged at the level it fired, and the test asked for full level.
 pub fn outcome_push(v: &mut Verdicts, row: &Row) {
     let Some(passed) = row.passed.filter(|_| row.scheduled_db.abs() < 1e-9) else {
         return;
     };
+    let held_under = row.limit_scale < 1.0 - 1e-9;
+    let passed = passed && !held_under;
     v.push(passed, row.error_pct.unwrap_or(0.0), || {
         json!({"pulse": row.index, "passed": passed,
+        "held_under_db": held_under.then(|| num(round(20.0 * row.limit_scale.log10(), 2))),
         "error_pct": row.error_pct.map(|e| num(round(e, 2))),
         "peak_ratio": row.peak_ratio.map(|e| num(round(e, 4))),
         "velocity_change_ratio": row.velocity_change_ratio.map(|e| num(round(e, 4))),

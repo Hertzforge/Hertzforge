@@ -219,6 +219,18 @@ def test_the_tag_workflow_follows_with_this_script_and_decides_with_the_tool():
     assert "if: startsWith(github.ref, 'refs/tags/v')" in desktop
 
 
+def test_the_upload_runs_the_tests_in_the_setup_the_merge_ran_them_in():
+    """A test that passes in CI and fails only in the upload's own setup stops a release
+    whose tag is made and whose apps are out."""
+    workflows = ROOT / '.github' / 'workflows'
+    release = (workflows / 'release.yml').read_text(encoding='utf-8')
+    installs = "pip install {}-e '.[mcp]' pytest pytest-xdist "
+    assert installs.format('') in (workflows / 'ci.yml').read_text(encoding='utf-8')
+    assert installs.format('-q ') in release
+    # the tests come before anything is copied into the package
+    assert 0 < release.index('python -m pytest tests') < release.index('src/hertzforge/')
+
+
 GIT = textwrap.dedent('''\
     #!/usr/bin/env python3
     import sys

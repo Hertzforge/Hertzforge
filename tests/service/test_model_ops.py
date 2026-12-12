@@ -28,7 +28,8 @@ def project():
 def run(project, op_id, **given):
     op = OPS[op_id]
     values = op.resolve(given, objects={name: projects.kind_of(obj)
-                                        for name, obj in project.items()})
+                                        for name, obj in project.items()},
+                        verbs={name: projects.verbs_of(project, name) for name in project})
     return op.run(project, values)
 
 
@@ -455,3 +456,77 @@ def test_a_custom_material_is_typed_in_the_display_system(project):
     held = project['Geometry'].group_properties[1].material
     assert held.youngs_modulus == pytest.approx(189e9, rel=1e-9)
     assert held.density == pytest.approx(7885.0, rel=1e-9)
+
+
+def _solid_model():
+    from hertzforge.core.mesh import assemble, block
+    from hertzforge.core.shapes import ShapeSet
+    from hertzforge.project import Project
+
+    geometry = assemble(block([0, 0, 0], [3, 0, 0], [0, 3, 0], [0, 0, 3], 1.0, 'A'),
+                        block([3, 0, 0], [3, 0, 0], [0, 3, 0], [0, 0, 3], 1.0, 'B'))
+    dofs = [f'{n}{d}+' for n in geometry.node_id for d in 'XYZ']
+    project = Project()
+    project.add('Model', geometry)
+    project.add('Modes', ShapeSet([10.0, 20.0], [0.01, 0.01], dofs,
+                                  np.ones((2, len(dofs)))))
+    project.link('Model', 'Modes')
+    return project
+
+
+def test_remove_internal_nodes_reduces_the_groups_picked_alone():
+    project = _solid_model()
+    b = int(project['Model'].group_id[list(project['Model'].group_name).index('B')])
+    (reading, _view) = run(project, 'project.remove_internal_nodes', geometry='Model',
+                           groups=str(b))
+    rows = {row['label']: row['value'] for row in reading['rows']}
+    assert rows['Removed'] == 8.0 and rows['Solid elements replaced'] == 27.0
+    run(project, 'project.remove_internal_nodes', geometry='Model', groups=str(b), keep=True)
+    assert project['Model surface'].num_nodes == project['Model'].num_nodes - 8
+
+
+def test_remove_internal_nodes_shows_what_goes_before_it_keeps_anything(validate):
+    project = _solid_model()
+    reading, view = run(project, 'project.remove_internal_nodes', geometry='Model', shapes='Modes')
+    wire_views([reading, view], validate)
+    rows = {row['label']: row['value'] for row in reading['rows']}
+    assert (rows['Nodes'], rows['Kept'], rows['Removed']) == (112.0, 96.0, 16.0)
+    assert rows['Faces made'] == 108.0 and rows['Modes DOFs'] == '336 to 288'
+    assert rows['Saved once the full model is deleted'].endswith('kB')
+    assert 'File size, geometry and set' in rows
+    assert view['view'] == 'shape3d' and len(view['node_ids']) == 96
+    assert set(project) == {'Model', 'Modes'}, 'the preview adds nothing'
+    (shown,) = run(project, 'project.remove_internal_nodes', geometry='Model', shapes='Modes', keep=True)
+    assert shown['title'] == 'Model surface'
+    assert set(project) == {'Model', 'Modes', 'Model surface', 'Modes surface'}
+
+
+def test_remove_internal_nodes_keeps_the_modes_picked_under_the_set():
+    project = _solid_model()
+    (reading, _view) = run(project, 'project.remove_internal_nodes', geometry='Model', shapes='Modes',
+                           modes='2')
+    rows = {row['label']: row['value'] for row in reading['rows']}
+    assert rows['Modes modes'] == '1 of 2, as picked'
+    run(project, 'project.remove_internal_nodes', geometry='Model', shapes='Modes', modes='2',
+        keep=True)
+    assert list(project['Modes surface'].frequency) == [20.0]
+    (whole, _view) = run(project, 'project.remove_internal_nodes', geometry='Model', shapes='Modes')
+    assert 'Modes modes' not in {row['label'] for row in whole['rows']}
+
+
+def test_remove_internal_nodes_on_a_geometry_alone_reduces_the_geometry_alone():
+    project = _solid_model()
+    (reading, _view) = run(project, 'project.remove_internal_nodes', geometry='Model')
+    labels = [row['label'] for row in reading['rows']]
+    assert 'Modes DOFs' not in labels and 'File size, geometry' in labels
+    run(project, 'project.remove_internal_nodes', geometry='Model', keep=True)
+    assert set(project) == {'Model', 'Modes', 'Model surface'}
+
+
+def test_remove_internal_nodes_says_why_a_model_of_plates_has_nothing_to_drop(project):
+    name = next(iter(project))
+    with pytest.raises(ProtocolError, match='not one of the choices'):
+        run(project, 'project.remove_internal_nodes', geometry=name)
+    with pytest.raises(ProtocolError, match=f'{name} has no solid elements'):
+        OPS['project.remove_internal_nodes'].run(project, {'geometry': name, 'groups': '',
+                                                           'shapes': '', 'keep': False})

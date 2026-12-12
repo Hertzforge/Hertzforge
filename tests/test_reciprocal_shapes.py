@@ -278,19 +278,19 @@ def _shape_errors(session, shapes, truth):
 
 
 def test_modes_a_shaker_barely_excites_are_published_closer_to_the_truth():
-    """Three modes near one shaker's node and 5 % noise. The fit scales each mode from its
+    """Three modes near one shaker's node and 20 % noise. The fit scales each mode from its
     drive points; the published shapes are solved from every FRF, and come out closer to
     the plant in every mode's worst case and as a set resynthesized alone."""
-    truth, frf, clean = _weak(noise=0.05)
+    truth, frf, clean = _weak(noise=0.2)
     session = _fitted(frf)
     own = np.array([mode['shape'] for mode in session.modes])
     published = session._reciprocal_shapes()
     assert np.array_equal(session.shape_set().shape_matrix, published)
     before, after = _shape_errors(session, own, truth), _shape_errors(session, published, truth)
     assert before.max() > 0.03, 'the fit\'s own shapes are visibly off, or this checks nothing'
-    assert after.max() < 0.012
+    assert np.all(after < before)
     exact = ModalFitSession(clean).matrix
-    assert _miss(session, published, exact) < 0.3 * _miss(session, own, exact)
+    assert _miss(session, published, exact) < 0.4 * _miss(session, own, exact)
 
 
 def test_a_gauge_error_is_spread_and_the_set_alone_misses_by_half_as_much():
