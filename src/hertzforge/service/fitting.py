@@ -12,7 +12,8 @@ shape set adopts it (Edit Fit), and publishing replaces that set.
 
 Every answer carries the session's state and one `spectrum` view: each
 measured singular value of the indicator solid, the synthesis's following it dashed in
-its color, and the pending mode's curve under the cursor.
+its color, and the pending mode's curve under the cursor. The residual's own curves and the
+saved set's are drawn when asked for (`fit.residual`, `fit.saved_set`).
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ from .waterfalls import unit_text
 
 FIT_METHODS = ('fit.start', 'fit.find', 'fit.move', 'fit.damping', 'fit.fit',
                'fit.confirm', 'fit.refine', 'fit.delete', 'fit.edit', 'fit.scale', 'fit.residual',
-               'fit.indicator', 'fit.complex', 'fit.publish', 'fit.end')
+               'fit.saved_set', 'fit.indicator', 'fit.complex', 'fit.publish', 'fit.end')
 
 #: the most measured singular values drawn: the rest are noise floor
 CMIF_LINES = 4
@@ -53,6 +54,10 @@ class Fit:
     coherence: str | None = None
     #: whether the view draws the residual's own CMIF
     residual: bool = False
+    #: the set the fit was started from or last published, or None
+    saved: Any = field(default=None, repr=False)
+    #: whether the view draws the resynthesis of `saved` alone
+    saved_set: bool = False
     #: whether the fit added `shapes` to the project, rather than starting from it
     created: bool = False
 
@@ -118,7 +123,8 @@ def start(project: Any, params: Mapping[str, Any]) -> Fit:
         if shapes is not None:
             session.adopt(project[shapes])
     measured = session.measured_singular_values()
-    return Fit(session, name, shapes, {'cmif': measured[:CMIF_LINES]}, coherence)
+    return Fit(session, name, shapes, {'cmif': measured[:CMIF_LINES]}, coherence,
+               saved=None if shapes is None else project[shapes])
 
 
 def act(fit: Fit, method: str, params: Mapping[str, Any]) -> None:
@@ -157,6 +163,11 @@ def act(fit: Fit, method: str, params: Mapping[str, Any]) -> None:
             if not isinstance(show, bool):
                 raise bad_request('fit.residual needs "show", true or false')
             fit.residual = show
+        elif method == 'fit.saved_set':
+            show = params.get('show')
+            if not isinstance(show, bool):
+                raise bad_request('fit.saved_set needs "show", true or false')
+            fit.saved_set = show
         elif method == 'fit.indicator':
             indicator = params.get('indicator')
             if not isinstance(indicator, str):
@@ -265,7 +276,7 @@ def publish(project: Any, fit: Fit, params: Mapping[str, Any]) -> str:
     if getattr(project[fit.frf], 'source', None) is not None:
         shapes.source = project[fit.frf].source
     if fit.shapes is not None and fit.shapes in project:
-        project[fit.shapes] = shapes
+        project[fit.shapes] = fit.saved = shapes
         _journal(project, fit)
         return fit.shapes
     name = params.get('name') or f'{fit.frf} Modes'
@@ -281,6 +292,7 @@ def publish(project: Any, fit: Fit, params: Mapping[str, Any]) -> str:
         except ValueError:
             pass
     fit.shapes = added
+    fit.saved = shapes
     fit.created = True
     _journal(project, fit)
     return added
@@ -302,7 +314,7 @@ def save(project: Any, fit: Fit) -> bool:
     if fit.created and fit.shapes is not None and fit.shapes in project:
         with project.journal_as(None):
             project.remove(fit.shapes)
-        fit.shapes = None
+        fit.shapes = fit.saved = None
         fit.created = False
         return True
     return False
@@ -323,9 +335,12 @@ def _journal(project: Any, fit: Fit) -> None:
 def state(fit: Fit) -> dict[str, Any]:
     """What the shell shows: the pending mode, the preview, the confirmed
     modes and the indicator's view."""
+    from hertzforge.core.modal_fit import drive_point_warnings
+
     session = fit.session
     preview = session.preview
     pending = session.pending
+    negative = session.negative_drive_points()
     out: dict[str, Any] = {
         'frf': fit.frf, 'shapes': fit.shapes,
         'pending': {'frequency': float(pending['frequency']),
@@ -340,13 +355,19 @@ def state(fit: Fit) -> dict[str, Any]:
                    'description': str(mode.get('description') or ''),
                    'mpc': _mpc(mode),
                    'scale': mode.get('scale_from', ''),
-                   'scale_note': mode.get('scale_note', '')}
-                  for mode in session.modes],
+                   'scale_note': mode.get('scale_note', ''),
+                   'negative_drive': negative[m]}
+                  for m, mode in enumerate(session.modes)],
         'scale_references': session.scale_references(),
+        # a few negative modes are marked on their rows; a drive point negative at most of
+        # them is its sensor, which no one row says
+        'drive_points': drive_point_warnings(
+            [sign for sign in session.drive_point_signs() if sign.reversed]),
         'view': _view(fit),
         'mac': _mac(fit),
         'coherence': fit.coherence,
         'residual': fit.residual,
+        'saved_set': fit.saved_set,
         'indicator': session.indicator,
         'complex': session.complex_modes,
         'half_power': _half_power(fit)}
@@ -414,10 +435,17 @@ def _view(fit: Fit) -> dict[str, Any]:
         for k in range(min(len(residual), CMIF_LINES)):
             if residual[k].max() > floor:
                 lines.append(v.series(f'{label} {k + 1}, residual', 'drive',
-                                      *_finite(f, residual[k])))
+                                      *_finite(f, residual[k]), autoscale=False))
+    if fit.saved_set and fit.saved is not None and session.modes:
+        # the dash of a tolerance and not a follower's: a second dashed curve in the measured
+        # color could not be told from the fit's, and a follower is not in the legend
+        alone = session.shape_set_singular_values(fit.saved)
+        for k in range(min(len(alone), CMIF_LINES)):
+            lines.append(v.series(f'{label} {k + 1}, saved set', 'tolerance',
+                                  *_finite(f, alone[k]), autoscale=False))
     curve = session.pending_curve()
     if curve is not None and len(curve[0]):
-        lines.append(v.series('Pending mode', 'reference', *_finite(*curve)))
+        lines.append(v.series('Pending mode', 'reference', *_finite(*curve), autoscale=False))
     return v.spectrum(f'{fit.frf}: {label}', v.axis('Frequency', 'Hz', 'linear'),
                       v.axis(label, unit, 'log'), lines, link='frequency')
 
@@ -426,13 +454,14 @@ def _indicator_lines(label: str, f: np.ndarray, measured: np.ndarray,
                      synthesized: np.ndarray | None) -> list[dict]:
     """Each measured singular value of the indicator solid, and the synthesis's following
     it dashed in its color: the fit's view and Mode Indicators on an FRF and a shape set
-    draw the comparison alike."""
+    draw the comparison alike. The measurement sets the plot's range: a synthesis with no
+    rigid-body modes or residuals falls toward zero at low frequency, and is clipped there."""
     lines = [v.series(f'{label} {k + 1}', 'measured', *_finite(f, measured[k]))
              for k in range(len(measured))]
     if synthesized is not None:
         for k in range(min(len(synthesized), len(measured))):
             lines.append(v.series(f'{label} {k + 1}, synthesized', 'measured',
-                                  *_finite(f, synthesized[k]), follows=k))
+                                  *_finite(f, synthesized[k]), follows=k, autoscale=False))
     return lines
 
 

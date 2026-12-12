@@ -1276,6 +1276,13 @@ impl RecorderRun {
                     )
                 } else {
                     match cause {
+                        "safe_stop" if by == crate::session::LIMIT_BY => (
+                            "safe_stop",
+                            format!(
+                                "{}: the run stopped and every recording is saved.",
+                                crate::session::LIMIT_WORDS
+                            ),
+                        ),
                         "safe_stop" => (
                             "safe_stop",
                             "Nobody held control: the run stopped and every recording is saved."

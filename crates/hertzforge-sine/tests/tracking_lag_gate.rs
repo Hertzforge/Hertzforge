@@ -348,3 +348,27 @@ fn arm_refuses_a_configuration_the_check_rejects() {
         "the arm refusal must carry the check's own sentence: {text}"
     );
 }
+
+/// A linear sweep so fast that, one transport lag ago, its frequency would have
+/// been below 0 Hz is the worst case of all, not a case to skip. At 1e6 Hz/s
+/// over 100 to 800 Hz every scan point was skipped and the gate passed it.
+#[test]
+fn a_linear_sweep_that_crosses_zero_inside_one_lag_is_refused() {
+    let v = assess_tracking_lag(
+        (100.0, 800.0),
+        SweepRate::LinearHzPerSec(1.0e6),
+        BandwidthMode::FixedHz(0.5),
+        64,
+        4096.0,
+    );
+    assert!(v.is_refusal(), "got ratio {:.3}: {v:?}", v.ratio());
+    // Downward too: one lag ago it was above the band, never skipped.
+    let slow = assess_tracking_lag(
+        (100.0, 800.0),
+        SweepRate::LinearHzPerSec(1.0e-4),
+        BandwidthMode::FixedHz(0.5),
+        64,
+        4096.0,
+    );
+    assert!(!slow.is_refusal() && slow.ratio() < TRACKING_LAG_ADVISORY_RATIO);
+}

@@ -1,0 +1,87 @@
+{
+ "format": "hertzforge-recipe/1",
+ "id": "setup.signature",
+ "version": 1,
+ "title": "Pre and post signature",
+ "summary": "A low-level run after the test (or after a change) against the same run before: each channel's response to the reference channel keeps its level, its sign and its largest peak.",
+ "status": "ready",
+ "inputs": [
+  {
+   "name": "run",
+   "kind": "run_folder",
+   "required": true
+  },
+  {
+   "name": "reference_run",
+   "kind": "run_folder",
+   "required": true
+  }
+ ],
+ "parameters": {
+  "low_hz": 20.0,
+  "high_hz": 500.0,
+  "reference": 0,
+  "segment_s": 0.5,
+  "coherence_min": 0.9,
+  "peak_ratio": 2.0,
+  "change_db_max": 3.0,
+  "peak_shift_pct_max": 5.0,
+  "max_seconds": 120.0
+ },
+ "weakens": {
+  "low_hz": "either",
+  "high_hz": "either",
+  "reference": "either",
+  "segment_s": "either",
+  "coherence_min": "down",
+  "peak_ratio": "either",
+  "max_seconds": "down"
+ },
+ "operations": [
+  {
+   "op": "signature_against",
+   "params": {
+    "low_hz": "$low_hz",
+    "high_hz": "$high_hz",
+    "reference": "$reference",
+    "segment_s": "$segment_s",
+    "coherence_min": "$coherence_min",
+    "peak_ratio": "$peak_ratio"
+   }
+  }
+ ],
+ "criteria": [
+  {
+   "id": "change",
+   "measure": "change_db",
+   "test": "at_most",
+   "limit": "$change_db_max",
+   "applies_to": [
+    "response"
+   ],
+   "text": "No channel's response to the reference changed by more than this many dB."
+  },
+  {
+   "id": "polarity",
+   "measure": "polarity_same",
+   "test": "equals",
+   "limit": 1,
+   "applies_to": [
+    "response"
+   ],
+   "text": "Every channel's response keeps its sign; a channel whose sign cannot be read now (its coherence on the signature's lines below the minimum) fails.",
+   "undetermined": "fail"
+  },
+  {
+   "id": "peak_shift",
+   "measure": "peak_shift_pct",
+   "test": "at_most",
+   "limit": "$peak_shift_pct_max",
+   "applies_to": [
+    "response"
+   ],
+   "optional": true,
+   "text": "A channel's largest peak moved by at most this percent of its frequency."
+  }
+ ]
+}

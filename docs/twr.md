@@ -217,7 +217,8 @@ Beside them:
   table. On the automatic ladder the level verbs are offered only at a level held for its gate; a
   move there releases the hold and the run goes on from the new level.
 - **Freeze** holds the law's corrections off from the next play (a play in flight is corrected as
-  it would have been): the drive in force plays again until **Resume Corrections**.
+  it would have been): the drive in force plays again until **Resume Corrections**. The verb is
+  taken at once and applied when the play in flight ends, so the run's state shows `frozen` from then.
 
 A verb that cannot run says why when it is focused or hovered: "A play is in flight", "Once a play
 at this level meets the gate", "At the last level of the table", "Take control to iterate".

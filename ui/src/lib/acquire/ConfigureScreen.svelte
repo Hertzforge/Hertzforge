@@ -12,6 +12,8 @@
 	import type { AppState } from '$lib/app/state.svelte';
 	import type { SimModel, SimulatorChoice } from '$lib/protocol/types';
 	import DataFolderLine from '$lib/shell/DataFolderLine.svelte';
+	import AgentGate from '$lib/agent/AgentGate.svelte';
+	import AgentAccess from '$lib/agent/AgentAccess.svelte';
 	import RecorderSimSource from './recorder/RecorderSimSource.svelte';
 	import { recorderRows } from './recorder/recorderSetup';
 	import { modelWords, SHOCK_PLANT_WORDS, SINE_STRUCTURE_WORDS, TWR_STRUCTURE_WORDS } from './simModels';
@@ -138,6 +140,8 @@
 		<section class="aq-panel" aria-label="Where runs are kept">
 			<DataFolderLine {locked} />
 		</section>
+
+		<AgentGate seat={acq.agentSeat}><AgentAccess seat={acq.agentSeat} setting={acq.agent.setting} /></AgentGate>
 	</div>
 </div>
 

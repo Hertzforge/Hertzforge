@@ -68,7 +68,8 @@ PY="$OUT/python/$EXE"
 
 # No GPL package in the bundle, and every import of the shipped code provided by an
 # installed package: tools/check_licenses.py's two checks, run on the environment the
-# app ships (the second over src/ only, since the tests' own tools are not shipped).
+# app ships (the second over src/ only, since the tests' own tools are not shipped). The
+# app ships no optional extra; CI installs them and checks their licenses.
 (cd "$ROOT" && "$PY" - <<'PY'
 import sys
 from importlib import metadata
@@ -76,7 +77,8 @@ sys.path.insert(0, 'tools')
 import check_licenses as c
 files = c.tracked_python()
 shipped = [p for p in files if p.relative_to(c.ROOT).parts[0] == 'src']
-findings = c.check_installed() + c.check_imports(shipped, c.first_party(files, c.ROOT))
+findings = c.check_installed() + c.check_imports(
+    shipped, c.first_party(files, c.ROOT), left_out=c.declared_extras())
 print(*findings, sep='\n')
 count = sum(1 for _ in metadata.distributions())
 print(f'check_licenses: the bundled runtime: {count} installed packages, '

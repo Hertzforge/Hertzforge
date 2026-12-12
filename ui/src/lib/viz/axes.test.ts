@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { along, labeledEdges, niceStep, niceTicks, snappedRange, type Point } from './axes';
+import { along, labeledEdges, niceStep, niceTicks, rangedColumns, snappedRange, type Point } from './axes';
+import { logRange } from './logTicks';
 
 describe('niceTicks', () => {
 	it('steps by 1, 2 or 5 times a power of ten and writes the decimals the step needs', () => {
@@ -57,5 +58,30 @@ describe('along', () => {
 	it('places a value on the edge in proportion', () => {
 		expect(along({ x: 0, y: 0 }, { x: 10, y: 20 }, -1, 1, 0)).toEqual({ x: 5, y: 10 });
 		expect(along({ x: 0, y: 0 }, { x: 10, y: 20 }, 2, 2, 2)).toEqual({ x: 5, y: 10 });
+	});
+});
+
+describe('rangedColumns', () => {
+	// a CMIF measured from 1e-3 to 1, and its synthesis from modes with no rigid-body modes, which
+	// falls to 1e-12 at the low end
+	const measured = [1e-3, 0.5, 1];
+	const synthesized = [1e-12, 0.4, 1.2];
+	const extent = (cols: number[][]): [number, number] => [Math.min(...cols.flat()), Math.max(...cols.flat())];
+
+	it('leaves a series the service sends with autoscale false out of the range, on a log axis and a linear one', () => {
+		const series = [{}, { autoscale: false as const }];
+		const cols = rangedColumns(series, [measured, synthesized]);
+		expect(cols).toEqual([measured]);
+		expect(logRange(...extent(cols))).toEqual([1e-3, 1]);
+		expect(snappedRange(...extent(cols))[1]).toBeLessThan(1.2);
+	});
+
+	it('ranges on every series kept on the plot when none is marked', () => {
+		const cols = rangedColumns([{}, {}], [measured, synthesized]);
+		expect(logRange(...extent(cols))).toEqual([1e-12, 10]);
+	});
+
+	it('leaves out a series hidden from the plot as well', () => {
+		expect(rangedColumns([{}, {}], [measured, synthesized], (i) => i !== 0)).toEqual([synthesized]);
 	});
 });

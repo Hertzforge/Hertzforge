@@ -15,7 +15,7 @@ from . import views as v
 from .descriptors import Operation, Option, Param
 from .mesh import element_colors, places_view, shown_mesh
 from .ops_geometry import entity_table
-from .parsing import parse_id_runs
+from .parsing import parse_id_runs, parse_optional_picks
 from .protocol import core_refusals, refused
 
 GEOMETRY = Param('geometry', 'Geometry', 'enum', options_from='objects:geometry')
@@ -76,6 +76,11 @@ def view_geometry(project: Any, params: dict[str, Any]) -> list[dict]:
     geometry = project[name]
     if solids.top_level(geometry):
         return [_drawn(name, geometry)[0]]
+    return [_geometry_view(name, geometry)]
+
+
+def _geometry_view(name: str, geometry: Any) -> dict:
+    """A geometry drawn on its own: its elements, and the nodes no element uses as points."""
     from . import scans
 
     rows, triangles, lines = shown_mesh(geometry)
@@ -91,7 +96,7 @@ def view_geometry(project: Any, params: dict[str, Any]) -> list[dict]:
         view['points'] = points
     if note:
         view['note'] = note
-    return [view]
+    return view
 
 
 _family = group_cells.family
@@ -420,6 +425,65 @@ def align_meshes(project: Any, params: dict[str, Any]) -> list[dict]:
                          places, out, 'Click a move to leave it out or put it back')]
 
 
+SOLIDS = Param('geometry', 'Geometry', 'enum', options_from='verb:remove_internal_nodes')
+SURFACE_SHAPES = Param('shapes', 'Shape set (none: the geometry alone)', 'enum',
+                       options_from='objects:shape_set', default='')
+SURFACE_MODES = Param('modes', 'Modes (blank: all)', 'string', default='')
+SURFACE_KEEP = Param('keep', 'Keep (else show what would be kept)', 'boolean', default=False)
+
+
+def _size(count: int) -> str:
+    """A byte count in words, three figures."""
+    for unit, scale in (('GB', 1e9), ('MB', 1e6), ('kB', 1e3)):
+        if count >= scale:
+            return f'{count / scale:.3g} {unit}'
+    return f'{count} bytes'
+
+
+def remove_internal_nodes(project: Any, params: dict[str, Any]) -> list[dict]:
+    """`project.remove_internal_nodes`: the nodes inside a picked geometry's element groups,
+    or inside the element groups picked, dropped and their solids replaced by their outer
+    faces, and a shape set picked with them cut to the nodes kept. Only what is picked is
+    reduced. Shown first: how many nodes go and stay, the set's DOFs, the file size saved,
+    and the surface drawn; with `keep`, the surface and the set added
+    (`Project.remove_internal_nodes`)."""
+    name = params['geometry']
+    shapes = params['shapes'] or None
+    # the groups picked in the tree, every group when the geometry is picked whole
+    groups = _groups(project[name], params['groups']) if params['groups'].strip() else None
+    # the modes picked under the set, every one when it is picked whole
+    modes = (None if shapes is None
+             else parse_optional_picks(params['modes'], project[shapes].num_shapes, 'mode'))
+    if params['keep']:
+        with core_refusals():
+            done = project.remove_internal_nodes(name, shapes, modes, groups)
+        return [_geometry_view(done['geometry'], project[done['geometry']])]
+    with core_refusals():
+        made, cut, report = project.surface_of(name, shapes, modes, groups)
+    rows = [v.row('Nodes', float(report['nodes']), '', 'info'),
+            v.row('Kept', float(report['kept']), '', 'info'),
+            v.row('Removed', float(report['removed']), '', 'info')]
+    if report['held']:
+        rows.append(v.row('Kept inside, where data is measured', float(report['held']), '',
+                          'info'))
+    rows += [v.row('Solid elements replaced', float(report['solids']), '', 'info'),
+             v.row('Faces made', float(report['faces']), '', 'info')]
+    if shapes is not None:
+        before, after = report['dofs']
+        rows.append(v.row(f'{shapes} DOFs', f'{before:,} to {after:,}', None, 'info'))
+        if cut.num_shapes < project[shapes].num_shapes:
+            rows.append(v.row(f'{shapes} modes', f'{cut.num_shapes} of '
+                              f'{project[shapes].num_shapes}, as picked', None, 'info'))
+    what = 'geometry and set' if shapes is not None else 'geometry'
+    surface = 'surface and set' if shapes is not None else 'surface'
+    saved = report['bytes'] - report['surface_bytes']
+    rows += [v.row(f'File size, {what}', _size(report['bytes']), None, 'info'),
+             v.row(f'File size, {surface}', _size(report['surface_bytes']), None, 'info'),
+             v.row('Saved once the full model is deleted', _size(max(saved, 0)), None, 'info')]
+    return [v.reading(f'Remove Internal Nodes of {name}', rows),
+            _geometry_view(f'Surface of {name}', made)]
+
+
 def _kept(params: dict[str, Any]) -> bool:
     return params['keep']
 
@@ -445,6 +509,15 @@ OPERATIONS = (
         params=(GEOMETRY, GROUPS, TOLERANCE, LEFT_OUT, TOGGLE, MERGE_KEEP),
         outputs=('reading', 'shape3d'),
         run=merge_coincident_nodes, edits=True, edits_when=_kept, commits='keep'),
+    Operation(
+        id='project.remove_internal_nodes', title='Remove Internal Nodes', workspace='geometry',
+        summary='The nodes inside each element group of the picked geometry, or of the '
+                'element groups picked, dropped and their solids replaced by their outer '
+                'faces, and a shape set picked with them cut to the nodes kept, as new '
+                'objects, to make a large model\'s file smaller.',
+        params=(SOLIDS, GROUPS, SURFACE_SHAPES, SURFACE_MODES, SURFACE_KEEP),
+        outputs=('reading', 'shape3d'), run=remove_internal_nodes,
+        edits=True, edits_when=_kept, commits='keep', opens_previewed=True),
     Operation(
         id='project.element_groups', title='Element Groups', workspace='geometry',
         summary='A geometry\'s element groups: each one\'s name, what its elements are, '

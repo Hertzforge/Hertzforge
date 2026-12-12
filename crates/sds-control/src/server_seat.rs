@@ -9,6 +9,7 @@
 use super::{Conn, Inner, Service};
 use crate::agent_client::{AgentClient, SiteCeiling};
 use crate::codec::Arrays;
+use crate::notify::Event;
 use crate::protocol::{self, ErrorCode, MethodError};
 use crate::seat::{self, Class, Level, Scope, Standing, StopOn};
 use crate::seat_protected;
@@ -33,8 +34,94 @@ pub fn agent_name(client: &AgentClient) -> String {
 }
 
 impl Service {
-    pub(super) fn peers(&self) -> std::sync::MutexGuard<'_, HashMap<ConnId, Option<AgentClient>>> {
+    /// Put a notification on the queue (`crate::notify`); never waits.
+    pub(super) fn tell(&self, event: Event, title: String, text: String, data: Value) {
+        self.opts.record.notify.notify(event, title, text, data);
+    }
+
+    /// Whether a series an agent holds the seat for may take its next step (or an
+    /// agent start the next run of an approved series). `Ok` unless the agent holds
+    /// a series scope and: handed off without walk-away, no person's connection has
+    /// been open for [`super::ServiceOptions::person_grace`] (`person_absent`); or
+    /// handed off for walk-away, the setting no longer allows it or has no channel
+    /// it relies on, or the last [`crate::notify::LAPSE_AFTER`] alarm and run-end
+    /// messages to every such channel were not delivered (`walk_away_lapsed`).
+    pub(super) fn series_hold(&self, inner: &Inner) -> Result<(), (&'static str, String)> {
+        let Some(a) = inner.session.agent_seat() else {
+            return Ok(());
+        };
+        if a.scope != Scope::Series {
+            return Ok(());
+        }
+        if a.walk_away {
+            let summary = self.seat_summary();
+            if let Some((_, words)) = summary.walk_away_refusal() {
+                return Err((
+                    "walk_away_lapsed",
+                    format!("walk-away no longer holds: {words}"),
+                ));
+            }
+            let notify = &self.opts.record.notify;
+            if summary.walk_away_channels().all(|c| notify.lapsed(&c.name)) {
+                return Err((
+                    "walk_away_lapsed",
+                    format!(
+                        "walk-away no longer holds: the last {} alarm and run-end messages \
+                         to every channel it relies on were not delivered",
+                        crate::notify::LAPSE_AFTER
+                    ),
+                ));
+            }
+            return Ok(());
+        }
+        let gone = *self.people_gone();
+        match gone {
+            Some(t) if t.elapsed() >= self.opts.person_grace => Err((
+                "person_absent",
+                format!(
+                    "no person has been connected to the service for {} s, and the series \
+                     was not handed off for walk-away",
+                    t.elapsed().as_secs()
+                ),
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    /// What the notification queue dropped or discarded since the last look: an
+    /// event to every connection and a note in every live run's log, each.
+    pub(super) async fn notify_reports(&self) {
+        let reports = self.opts.record.notify.take_reports();
+        if reports.is_empty() {
+            return;
+        }
+        let inner = self.inner.lock().await;
+        for r in reports {
+            let to = r["channel"]
+                .as_str()
+                .map_or(String::new(), |c| format!(" to channel {c}"));
+            let text = format!(
+                "notification {}{to} not sent: {} ({})",
+                r["event"].as_str().unwrap_or_default(),
+                r["why"].as_str().unwrap_or_default(),
+                r["title"].as_str().unwrap_or_default()
+            );
+            let mut data = r.clone();
+            data["action"] = json!("notification_dropped");
+            note_live(&inner, text, data);
+            self.emit("seat.notify_dropped", r);
+        }
+    }
+
+    pub(super) fn peers(&self) -> std::sync::MutexGuard<'_, HashMap<ConnId, super::Peer>> {
         match self.peers.lock() {
+            Ok(p) => p,
+            Err(p) => p.into_inner(),
+        }
+    }
+
+    pub(super) fn people_gone(&self) -> std::sync::MutexGuard<'_, Option<Instant>> {
+        match self.people_gone.lock() {
             Ok(p) => p,
             Err(p) => p.into_inner(),
         }
@@ -333,6 +420,70 @@ impl Service {
             a.saw_run = true;
             a.run_module = method.split('.').next().map(str::to_owned);
         }
+        self.sync_seat_closing(&inner);
+    }
+
+    /// A run scope's "seat returns" note, kept for the record of the run it lasts
+    /// for, so the run folder's own log has it (the record closes on the run's
+    /// thread before the service sees the end). Kept while an agent holds the seat
+    /// for a run scope whose run has been seen; cleared when the hand-off ends any
+    /// other way. Called wherever the seat changes (`session_changed`).
+    pub(super) fn sync_seat_closing(&self, inner: &Inner) {
+        let closing = &self.opts.record.closing;
+        // The run it lasts for: the one seen, or the agent's start under way.
+        let pending = inner.session.approvals.pending.as_ref().map(|p| &p.module);
+        let module = inner
+            .session
+            .agent_seat()
+            .and_then(|a| match a.scope {
+                Scope::Run => match a.saw_run {
+                    true => a.run_module.as_ref(),
+                    false => pending,
+                },
+                // The series' last run: the one in force that ends it, or the start
+                // under way that will.
+                Scope::Series => {
+                    let ap = &inner.session.approvals;
+                    match &ap.in_force {
+                        Some(f) if f.ends_series => Some(&f.module),
+                        _ => ap.pending.as_ref().and_then(|p| {
+                            let d = p.digest.as_deref()?;
+                            ap.ends_series_if_started(&p.module, d).then_some(&p.module)
+                        }),
+                    }
+                }
+                _ => None,
+            })
+            .cloned();
+        match module {
+            Some(module) => self.seat_closing_for(inner, &module),
+            None => closing.clear_standing(SEAT_NOTE),
+        }
+    }
+
+    /// Keep the run scope's closing note for `module`'s run, while an agent holds
+    /// the seat for a run scope: set before an agent's start is carried out, so a
+    /// run that ends at once still has it.
+    pub(super) fn seat_closing_for(&self, inner: &Inner, module: &str) {
+        let Some(a) = inner
+            .session
+            .agent_seat()
+            .filter(|a| matches!(a.scope, Scope::Run | Scope::Series))
+        else {
+            return;
+        };
+        let (text, data) = scope_end_note(a.scope, &agent_name(&a.client), &a.handed_by.name);
+        self.opts.record.closing.set(
+            SEAT_NOTE,
+            Some(crate::record::ClosingNote {
+                owner: SEAT_NOTE,
+                kind: "note",
+                test: record_test(module).to_owned(),
+                text,
+                data,
+                ended: false,
+            }),
+        );
     }
 
     /// Every file or folder an agent's call names, read or written, must resolve
@@ -452,6 +603,16 @@ impl Service {
             json!({"condition": condition, "holder": by, "handed_by": handed_by,
                    "detail": detail}),
         );
+        self.tell(
+            Event::Person,
+            format!("Hertzforge: a person is needed (stop condition {condition})"),
+            format!(
+                "A stop condition of the hand-off to {by} was met ({condition}); the agent \
+                 may not drive until a person decides what happens next."
+            ),
+            json!({"why": "stop_condition", "condition": condition, "holder": by,
+                   "handed_by": handed_by}),
+        );
         if inner.any_live() {
             note_live(
                 inner,
@@ -497,9 +658,33 @@ impl Service {
             }
         }
         if changed {
+            let to = inner
+                .session
+                .holder_conn()
+                .map(|c| inner.session.client_name(c, ""));
+            self.tell_returned(&by, to.as_deref(), "released the seat");
             self.seat_returned(inner);
         }
         changed
+    }
+
+    /// A hand-back notification: the seat went back from `agent` to `to` (a person
+    /// connected), or to nobody.
+    pub(super) fn tell_returned(&self, agent: &str, to: Option<&str>, how: &str) {
+        let text = match to {
+            Some(to) => format!("{agent} {how}; the seat returns to {to}."),
+            None => format!(
+                "{agent} {how}; the person who handed it off is gone, so nobody holds \
+                 control, and a live run stops with its controlled stop unless control \
+                 is claimed."
+            ),
+        };
+        self.tell(
+            Event::HandBack,
+            format!("Hertzforge: the seat came back from {agent}"),
+            text,
+            json!({"from": agent, "to": to, "how": how}),
+        );
     }
 
     /// The seat just went back from an agent client: to the person who handed it off,
@@ -519,8 +704,14 @@ impl Service {
 
     /// A person took the seat back from `agent` (a take-back or a claim).
     pub(super) fn taken_back(&self, inner: &Inner, conn: &Conn, agent: &str) {
+        let by = inner.session.client_name(conn.id, &conn.peer);
+        self.tell(
+            Event::HandBack,
+            format!("Hertzforge: {by} took the seat back from {agent} (agent)"),
+            format!("{by} took the seat back from {agent} (agent); any run goes on under them."),
+            json!({"from": format!("{agent} (agent)"), "to": by, "how": "take_back"}),
+        );
         if inner.any_live() {
-            let by = inner.session.client_name(conn.id, &conn.peer);
             note_live(
                 inner,
                 format!("{by} took the seat back from {agent} (agent); the run goes on"),
@@ -585,6 +776,34 @@ impl Service {
                 ))
             }
         }
+        let walk_away = match params.get("walk_away") {
+            None | Some(Value::Null) => false,
+            Some(Value::Bool(b)) => *b,
+            Some(_) => {
+                return Err(MethodError::bad_params(
+                    "walk_away",
+                    "\"walk_away\" is true or false.",
+                ))
+            }
+        };
+        if walk_away && scope != Scope::Series {
+            return Err(MethodError::bad_params(
+                "walk_away",
+                "A walk-away hand-off is a series: \"scope\" is \"series\".",
+            ));
+        }
+        if walk_away {
+            let summary = self.seat_summary();
+            if let Some((reason, words)) = summary.walk_away_refusal() {
+                return Err(seat::refuse(
+                    reason,
+                    words,
+                    json!({"walk_away": true, "allowed": summary.enabled && summary.walk_away,
+                           "channels": summary.notify.len(),
+                           "tested": summary.notify.iter().filter(|c| c.tested_ok()).count()}),
+                ));
+            }
+        }
         let site = self.site_level();
         if level > site {
             return Err(seat::refuse(
@@ -605,19 +824,31 @@ impl Service {
         let found = self
             .peers()
             .iter()
-            .filter_map(|(id, a)| {
-                a.as_ref()
+            .filter_map(|(id, p)| {
+                p.agent
+                    .as_ref()
                     .filter(|a| a.name == to)
-                    .map(|a| (*id, a.clone()))
+                    .map(|a| (*id, a.clone(), p.addr.clone()))
             })
-            .max_by_key(|(id, _)| *id);
-        let Some((to_conn, client)) = found else {
+            .max_by_key(|(id, _, _)| *id);
+        let Some((to_conn, client, addr)) = found else {
             return Err(seat::refuse(
                 "agent_not_connected",
                 format!("No agent client named \"{to}\" is connected."),
                 json!({"to": to}),
             ));
         };
+        if walk_away && same_computer(&addr) {
+            return Err(seat::refuse(
+                "walk_away_same_computer",
+                format!(
+                    "{to} is connected from this computer; an agent on the station itself is \
+                     never handed a walk-away series (design section 4). Hand it a series \
+                     with a person present."
+                ),
+                json!({"walk_away": true, "to": to}),
+            ));
+        }
         if level > client.ceiling {
             return Err(seat::refuse(
                 "above_client_ceiling",
@@ -639,17 +870,20 @@ impl Service {
             // A run live at the hand-off is the run a run scope lasts for.
             a.saw_run = running.is_some();
             a.run_module = running.map(str::to_owned);
+            a.walk_away = walk_away;
         }
         if inner.any_live() {
             note_live(
                 &inner,
                 format!(
-                    "{by} handed the seat to {name} at level {} ({})",
+                    "{by} handed the seat to {name} at level {} ({}{})",
                     level.number(),
-                    scope.name()
+                    scope.name(),
+                    if walk_away { ", walk-away" } else { "" }
                 ),
                 json!({"action": "hand_off", "by": by, "to": name, "level": level.number(),
-                       "scope": scope.name(), "stop_on": stop_on.names()}),
+                       "scope": scope.name(), "stop_on": stop_on.names(),
+                       "walk_away": walk_away}),
             );
         }
         self.session_changed(&inner);
@@ -660,6 +894,44 @@ impl Service {
                 .state(conn.id, Instant::now(), inner.any_live()),
         );
         Ok(self.with_agent_seat(state))
+    }
+
+    /// `seat.clients`, a person's read: the installed agent clients by name, each
+    /// with its ceiling and whether it is connected now, the agent listener's
+    /// address, the site's ceiling, whether walk-away is allowed and the
+    /// notification channels (name, kind, server, events, last test). Never a
+    /// fingerprint or a secret.
+    pub(super) fn seat_clients(&self, conn: &Conn) -> Result<Value, MethodError> {
+        if conn.agent.is_some() {
+            return Err(seat::refuse(
+                "person_only",
+                "seat.clients is a person's read; an agent client cannot send it.",
+                json!({"method": "seat.clients"}),
+            ));
+        }
+        let s = self.seat_summary();
+        let connected: HashSet<String> = self
+            .peers()
+            .values()
+            .filter_map(|p| p.agent.as_ref().map(|a| a.name.clone()))
+            .collect();
+        let clients: Vec<Value> = s
+            .clients
+            .iter()
+            .map(|c| {
+                json!({"name": c.name, "ceiling": c.ceiling,
+                       "connected": connected.contains(&c.name)})
+            })
+            .collect();
+        Ok(json!({
+            "enabled": s.enabled,
+            "site_ceiling": s.site_ceiling,
+            "listen": s.listen.map(|a| a.to_string()),
+            "clients": clients,
+            "walk_away": s.walk_away,
+            "notify": s.notify.iter().map(crate::notify::Channel::public_json)
+                .collect::<Vec<_>>(),
+        }))
     }
 
     /// `seat.take_back`: any person's connection takes the seat from the agent
@@ -710,6 +982,13 @@ impl Service {
             a.handed_by.name.clone(),
             a.run_module.clone(),
         );
+        // The run's record may close before this is seen: its note was kept for the
+        // record to close with ([`Service::sync_seat_closing`]), and stays for it.
+        self.sync_seat_closing(inner);
+        self.opts.record.closing.mark_ended(SEAT_NOTE);
+        if let Some(m) = &module {
+            self.sequence_run_ended(m);
+        }
         if !inner
             .session
             .return_seat(&|c| open.contains(&c), Instant::now(), false)
@@ -717,15 +996,10 @@ impl Service {
             return false;
         }
         if let Some(m) = module {
-            note_module(
-                inner,
-                &m,
-                format!(
-                    "the run ended, so {agent}'s run scope ended; the seat returns to {handed_by}"
-                ),
-                json!({"action": "run_scope_ended", "by": agent, "to": handed_by}),
-            );
+            let (text, data) = scope_end_note(Scope::Run, &agent, &handed_by);
+            note_module(inner, &m, text, data);
         }
+        self.tell_returned(&agent, Some(&handed_by), "reached the end of its run scope");
         self.session_changed(inner);
         true
     }
@@ -733,15 +1007,30 @@ impl Service {
     /// On each orphan-clock tick: a run scope ends with its run, and the stop
     /// condition `hold` is met when a run reaches a review hold.
     pub(super) fn seat_tick(&self, inner: &mut Inner, live: bool, open: &HashSet<ConnId>) {
-        let series_ended = self.approvals_tick(inner);
+        let series_ended_module = self.approvals_tick(inner);
+        let series_ended = series_ended_module.is_some();
+        if let Some(m) = &series_ended_module {
+            self.sequence_run_ended(m);
+        }
         let Some(a) = inner.session.agent_seat() else {
             return;
         };
         if a.scope == Scope::Series && series_ended {
+            let (agent, handed_by) = (agent_name(&a.client), a.handed_by.name.clone());
+            let module = series_ended_module.clone();
+            // The last run's record may close before this is seen: its note was kept
+            // for the record to close with, and stays for it.
+            self.sync_seat_closing(inner);
+            self.opts.record.closing.mark_ended(SEAT_NOTE);
             if inner
                 .session
                 .return_seat(&|c| open.contains(&c), Instant::now(), live)
             {
+                if let Some(m) = module {
+                    let (text, data) = scope_end_note(Scope::Series, &agent, &handed_by);
+                    note_module(inner, &m, text, data);
+                }
+                self.tell_returned(&agent, Some(&handed_by), "reached the end of its series");
                 self.session_changed(inner);
             }
             return;
@@ -752,6 +1041,7 @@ impl Service {
                 a.saw_run = true;
                 a.run_module = running.map(str::to_owned);
             }
+            self.sync_seat_closing(inner);
         }
         if self.end_run_scope(inner, live, open) {
             return;
@@ -762,6 +1052,44 @@ impl Service {
         if a.stop_on.hold && a.suspended.is_none() && at_review(inner) {
             self.suspend(inner, StopOn::HOLD, json!({}));
         }
+    }
+}
+
+/// Whether a connection from `addr` (`ip:port`) is from this computer: a loopback
+/// address, an IPv4 one mapped into IPv6 included. An address that cannot be read
+/// counts as this computer's.
+fn same_computer(addr: &str) -> bool {
+    addr.parse::<std::net::SocketAddr>()
+        .map_or(true, |a| a.ip().to_canonical().is_loopback())
+}
+
+/// The owner of the seat's closing note ([`crate::record::ClosingNotes`]).
+const SEAT_NOTE: &str = "seat";
+
+/// The run log's words and data when a run scope ends with its run, or a series
+/// scope with its series' last run.
+fn scope_end_note(scope: Scope, agent: &str, handed_by: &str) -> (String, Value) {
+    match scope {
+        Scope::Series => (
+            format!(
+                "the series' last run ended, so {agent}'s series scope ended; the seat \
+                 returns to {handed_by}"
+            ),
+            json!({"action": "series_scope_ended", "by": agent, "to": handed_by}),
+        ),
+        _ => (
+            format!("the run ended, so {agent}'s run scope ended; the seat returns to {handed_by}"),
+            json!({"action": "run_scope_ended", "by": agent, "to": handed_by}),
+        ),
+    }
+}
+
+/// The run folder's `test` for a module's run (`run.json`): the module's name, but
+/// `classical_shock` for `shock`.
+pub(super) fn record_test(module: &str) -> &str {
+    match module {
+        "shock" => "classical_shock",
+        m => m,
     }
 }
 
@@ -784,21 +1112,66 @@ fn at_review(inner: &Inner) -> bool {
 /// Write a note to the log of every live run that keeps one through its shared
 /// log (MIMO Random's log is the controller's own and takes no note).
 pub(super) fn note_live(inner: &Inner, text: String, data: Value) {
-    note_runs(inner, &text, &data, &|_, live| live);
+    note_runs(inner, "note", &text, &data, &mut |_, live| live);
 }
 
 /// Write a note to module `module`'s run log, live or just ended (an ended run's
 /// log keeps it in the service; its record may have closed).
-fn note_module(inner: &Inner, module: &str, text: String, data: Value) {
-    note_runs(inner, &text, &data, &|m, _| m == module);
+pub(super) fn note_module(inner: &Inner, module: &str, text: String, data: Value) {
+    note_runs(inner, "note", &text, &data, &mut |m, _| m == module);
 }
 
-fn note_runs(inner: &Inner, text: &str, data: &Value, which: &dyn Fn(&str, bool) -> bool) {
+/// Write an agent's note (kind `agent_note`) to the log of every live run, or of
+/// `module`'s run when it is live: the modules written to.
+pub(super) fn agent_note_live(
+    inner: &Inner,
+    module: Option<&str>,
+    allowed: &dyn Fn(&str) -> bool,
+    text: &str,
+    data: &Value,
+) -> Vec<&'static str> {
+    let mut wrote = Vec::new();
+    note_runs(
+        inner,
+        AGENT_NOTE,
+        text,
+        data,
+        &mut |m: &'static str, live| {
+            let yes = live && module.is_none_or(|x| x == m) && allowed(m);
+            if yes {
+                wrote.push(m);
+            }
+            yes
+        },
+    );
+    wrote
+}
+
+/// The run log's kind of an agent client's note: never written by the controller,
+/// never counted as an operator's or the controller's event.
+pub const AGENT_NOTE: &str = "agent_note";
+
+/// The run log's kind of a sequence's entry (a step, an outcome, a hook): the
+/// series' record, never counted as an operator's action.
+pub const SEQUENCE_KIND: &str = "sequence";
+
+/// Write a sequence's entry (kind `sequence`) to module `module`'s run log.
+pub(super) fn sequence_note_module(inner: &Inner, module: &str, text: String, data: Value) {
+    note_runs(inner, SEQUENCE_KIND, &text, &data, &mut |m, _| m == module);
+}
+
+fn note_runs(
+    inner: &Inner,
+    kind: &'static str,
+    text: &str,
+    data: &Value,
+    which: &mut dyn FnMut(&'static str, bool) -> bool,
+) {
     macro_rules! note {
         ($($run:ident),*) => {$(
             if let Some(s) = &inner.$run {
                 if which(stringify!($run), s.view().state.is_live()) {
-                    s.shared.add_log_data("note", text.to_owned(), Some(data.clone()));
+                    s.shared.add_log_data(kind, text.to_owned(), Some(data.clone()));
                 }
             }
         )*};
@@ -810,15 +1183,45 @@ fn note_runs(inner: &Inner, text: &str, data: &Value, which: &dyn Fn(&str, bool)
     // MIMO Random's log is the controller's own; the note goes in through its run.
     if let Some(m) = &inner.mimo {
         if which("mimo_random", m.is_live()) {
-            m.note(text, data);
+            match kind {
+                "note" => m.note(text, data),
+                k => m.note_as(k, text, data),
+            }
         }
     }
     if let Some(s) = &inner.modal_test {
         if which("modal_test", s.view().is_live()) {
             s.shared
-                .add_log_data("note", text.to_owned(), Some(data.clone()));
+                .add_log_data(kind, text.to_owned(), Some(data.clone()));
         }
     }
+}
+
+/// Every module whose run is live now.
+pub(super) fn live_modules(inner: &Inner) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    macro_rules! live {
+        ($($run:ident),*) => {$(
+            if inner.$run.as_ref().is_some_and(|s| s.view().state.is_live()) {
+                out.push(stringify!($run));
+            }
+        )*};
+    }
+    live!(
+        random, shock, srs, mimo_shock, mimo_sine, mimo_twr, sine, mixed, mimo_mixed, twr,
+        explorer, recorder, playback
+    );
+    if inner
+        .modal_test
+        .as_ref()
+        .is_some_and(|s| s.view().is_live())
+    {
+        out.push("modal_test");
+    }
+    if inner.mimo_live() {
+        out.push("mimo_random");
+    }
+    out
 }
 
 /// The module whose run is live, if one is.
