@@ -314,7 +314,11 @@ pub fn tone_products(
 /// plays, and the derived facts configure returned (`derived`) for the floor's
 /// band, the realized line spacing and the spans left out of the floor's average;
 /// the floor's own alarm band is the tolerance a product is judged against.
-pub fn for_run(core: &hertzforge_mixed::MixedConfig, derived: &Value) -> Vec<Check> {
+pub fn for_run(
+    core: &hertzforge_mixed::MixedConfig,
+    derived: &Value,
+    frf: Option<&hertzforge_mixed::MixedFrf>,
+) -> Vec<Check> {
     use hertzforge_mixed::PartBody;
     let motions = core.motions().unwrap_or_default();
     let tones: Vec<Tone> = core
@@ -362,14 +366,202 @@ pub fn for_run(core: &hertzforge_mixed::MixedConfig, derived: &Value) -> Vec<Che
         let k = ((f - l.f0_hz) / l.df_hz).round();
         (k >= 0.0).then(|| l.psd.get(k as usize).copied()).flatten()
     };
-    vec![tone_products(
+    let mut checks = vec![tone_products(
         &tones,
         band_hz,
         &excluded,
         df_hz,
         alarm_hi_db,
         &floor_psd,
-    )]
+    )];
+    if let Some(frf) = frf {
+        // The identification is on the core's line grid: line k at k df.
+        let gain2 = |f: f64| -> Option<f64> {
+            let k = (f / core.df_hz).round();
+            if k < 0.0 {
+                return None;
+            }
+            let k = k as usize;
+            let trusted = frf.trusted.get(k).copied().unwrap_or(true);
+            let g = f64::from(*frf.h_mag2.get(k)?);
+            (trusted && g.is_finite() && g > 0.0).then_some(g)
+        };
+        let mut floor_lines: Vec<(f64, f64)> = Vec::new();
+        if let Some(l) = lines.as_ref() {
+            for (i, &p) in l.psd.iter().enumerate() {
+                let f = l.f0_hz + i as f64 * l.df_hz;
+                if f >= band_hz.0 && f <= band_hz.1 {
+                    floor_lines.push((f, p));
+                }
+            }
+        }
+        let bands: Vec<Band> = core
+            .parts
+            .iter()
+            .zip(motions.iter())
+            .filter(|(p, _)| p.enabled)
+            .filter_map(|(p, m)| {
+                let (PartBody::Narrowband(b), Some(m)) = (&p.body, m) else {
+                    return None;
+                };
+                Some(Band {
+                    center_hz: (m.lo_hz, m.hi_hz),
+                    level_g2_hz: b.level_g2_hz,
+                    edges: [b.width.edges_at(m.lo_hz), b.width.edges_at(m.hi_hz)],
+                })
+            })
+            .collect();
+        checks.push(drive_headroom(
+            &floor_lines,
+            df_hz,
+            &tones,
+            &bands,
+            &gain2,
+            core.crest_factor,
+            core.limits.drive_vpk_ceiling,
+            core.limits.drive_vpk_abort,
+        ));
+    }
+    checks
+}
+
+/// One narrowband as the drive-headroom check reads it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Band {
+    /// The lowest and highest center its motion reaches, Hz.
+    pub center_hz: (f64, f64),
+    /// The density it adds over the floor, g^2/Hz at full level.
+    pub level_g2_hz: f64,
+    /// Its edges at its lowest and at its highest center, Hz.
+    pub edges: [(f64, f64); 2],
+}
+
+/// `drive_headroom` for Mixed Mode: the peak of the summed drive the
+/// identification predicts at full level, against the drive ceiling and the
+/// drive abort (both in V pk). The random part (the floor, and each narrowband
+/// where it needs the most drive) is its rms over the identified gain times the
+/// crest factor; each tone is its peak over the gain at the frequency in its
+/// motion that needs the most drive, and the tones add. A warning when the
+/// prediction is over the ceiling (the drive is clamped there and the response
+/// falls short), and a stronger one when it reaches the abort (a commanded peak
+/// at or over the abort ends the run); information otherwise. Lines the
+/// identification is not trusted on are left out (`gain2` gives `None`).
+#[allow(clippy::too_many_arguments)]
+pub fn drive_headroom(
+    floor_lines: &[(f64, f64)],
+    df_hz: f64,
+    tones: &[Tone],
+    bands: &[Band],
+    gain2: &dyn Fn(f64) -> Option<f64>,
+    crest_factor: f64,
+    ceiling_vpk: f64,
+    abort_vpk: Option<f64>,
+) -> Check {
+    let unit = "V pk";
+    let abort = abort_vpk.unwrap_or(ceiling_vpk);
+    // The random part's mean square of drive: the floor, then each band at the
+    // place in its motion that needs the most.
+    let mut ms: f64 = floor_lines
+        .iter()
+        .filter_map(|&(f, p)| gain2(f).map(|g| p / g * df_hz))
+        .sum();
+    for b in bands {
+        let mut worst = 0.0f64;
+        for (lo, hi) in b.edges {
+            let mut f = lo.max(df_hz);
+            let mut m = 0.0;
+            while f <= hi {
+                if let Some(g) = gain2(f) {
+                    m += b.level_g2_hz / g * df_hz;
+                }
+                f += df_hz;
+            }
+            worst = worst.max(m);
+        }
+        ms += worst;
+    }
+    let random_vrms = ms.sqrt();
+    let mut tones_vpk = 0.0;
+    for t in tones {
+        let (lo, hi) = t.freq_hz;
+        let steps = (((hi - lo) / df_hz).ceil() as usize).clamp(0, 100_000);
+        let worst = (0..=steps)
+            .filter_map(|i| {
+                let f = (lo + i as f64 * df_hz).min(hi);
+                gain2(f).map(|g| t.peak / g.sqrt())
+            })
+            .fold(0.0f64, f64::max);
+        tones_vpk += worst;
+    }
+    let predicted = crest_factor * random_vrms + tones_vpk;
+    let values = json!({
+        "predicted": rnd(predicted, 4),
+        "random_vrms": rnd(random_vrms, 4),
+        "tones_vpk": rnd(tones_vpk, 4),
+        "crest_factor": rnd(crest_factor, 3),
+        "ceiling": rnd(ceiling_vpk, 4),
+        "abort": rnd(abort, 4),
+        "unit": unit,
+        "headroom_db": rnd(20.0 * (ceiling_vpk / predicted).log10(), 1),
+    });
+    if !(predicted.is_finite() && predicted > 0.0) {
+        return Check::new(
+            "drive_headroom",
+            Severity::Warning,
+            format!(
+                "The identification is not trusted anywhere the test plays, so the drive at full \
+                 level cannot be predicted against the drive ceiling of {} {unit}.",
+                super::random::sig(ceiling_vpk)
+            ),
+            values,
+        );
+    }
+    let parts = format!(
+        "the random part's {} V rms at a crest factor of {} and the tones' {} V pk",
+        super::random::sig(random_vrms),
+        super::random::sig(crest_factor),
+        super::random::sig(tones_vpk)
+    );
+    if predicted >= abort {
+        Check::new(
+            "drive_headroom",
+            Severity::Warning,
+            format!(
+                "The identification predicts a full-level drive peak of {} {unit} ({parts}), at \
+                 or over the drive abort of {} {unit}: a commanded peak there ends the run, so it \
+                 is likely to abort before or at full level.",
+                super::random::sig(predicted),
+                super::random::sig(abort)
+            ),
+            values,
+        )
+    } else if predicted > ceiling_vpk {
+        Check::new(
+            "drive_headroom",
+            Severity::Warning,
+            format!(
+                "The identification predicts a full-level drive peak of {} {unit} ({parts}), over \
+                 the drive ceiling of {} {unit}: the drive will be clamped at the ceiling and the \
+                 response will fall short at full level.",
+                super::random::sig(predicted),
+                super::random::sig(ceiling_vpk)
+            ),
+            values,
+        )
+    } else {
+        Check::new(
+            "drive_headroom",
+            Severity::Info,
+            format!(
+                "The identification predicts a full-level drive peak of {} {unit} ({parts}), {} dB \
+                 under the drive ceiling of {} {unit}.",
+                super::random::sig(predicted),
+                words(20.0 * (ceiling_vpk / predicted).log10(), 1),
+                super::random::sig(ceiling_vpk)
+            ),
+            values,
+        )
+    }
 }
 
 #[cfg(test)]
@@ -601,5 +793,55 @@ mod tests {
         assert_eq!(c.severity, Severity::Info);
         assert_eq!(c.values["moving_pairs"], 1);
         assert!(c.message.contains("not checked"), "{}", c.message);
+    }
+
+    /// A flat gain of 1 g/V: the floor at 0.01 g^2/Hz over 100 lines 1 Hz apart is
+    /// 1 V rms of drive, 3 V pk at a crest factor of 3; a 2 g tone is 2 V pk; the sum
+    /// 5 V pk. It is information under a 6 V ceiling, a warning that the drive is
+    /// clamped over a 4 V ceiling, and a warning that the run will abort when it
+    /// reaches the abort.
+    #[test]
+    fn the_drive_headroom_adds_the_random_peak_and_the_tones() {
+        let floor: Vec<(f64, f64)> = (0..100).map(|k| (100.0 + k as f64, 0.01)).collect();
+        let tones = [Tone::new((150.0, 150.0), 2.0)];
+        let gain = |_f: f64| Some(1.0);
+        let c = drive_headroom(&floor, 1.0, &tones, &[], &gain, 3.0, 6.0, Some(8.0));
+        assert_eq!(c.severity, Severity::Info, "{}", c.message);
+        assert!(
+            (c.values["predicted"].as_f64().unwrap() - 5.0).abs() < 1e-3,
+            "{:?}",
+            c.values
+        );
+        let c = drive_headroom(&floor, 1.0, &tones, &[], &gain, 3.0, 4.0, Some(8.0));
+        assert_eq!(c.severity, Severity::Warning);
+        assert!(
+            c.message.contains("clamped at the ceiling"),
+            "{}",
+            c.message
+        );
+        let c = drive_headroom(&floor, 1.0, &tones, &[], &gain, 3.0, 2.0, Some(4.0));
+        assert_eq!(c.severity, Severity::Warning);
+        assert!(c.message.contains("abort"), "{}", c.message);
+        // Half the gain (|H|^2 0.25) needs twice the drive.
+        let half = |_f: f64| Some(0.25);
+        let c = drive_headroom(&floor, 1.0, &tones, &[], &half, 3.0, 20.0, None);
+        assert!((c.values["predicted"].as_f64().unwrap() - 10.0).abs() < 1e-3);
+        // A narrowband 10 Hz wide at 0.1 g^2/Hz adds 1 V^2 to the random part.
+        let band = Band {
+            center_hz: (150.0, 150.0),
+            level_g2_hz: 0.1,
+            edges: [(145.0, 154.0), (145.0, 154.0)],
+        };
+        let c = drive_headroom(&floor, 1.0, &[], &[band], &gain, 3.0, 20.0, None);
+        assert!(
+            (c.values["random_vrms"].as_f64().unwrap() - 2f64.sqrt()).abs() < 1e-3,
+            "{:?}",
+            c.values
+        );
+        // Trusted nowhere: a warning that nothing can be predicted.
+        let none = |_f: f64| None;
+        let c = drive_headroom(&floor, 1.0, &tones, &[], &none, 3.0, 20.0, None);
+        assert_eq!(c.severity, Severity::Warning);
+        assert!(c.message.contains("not trusted"), "{}", c.message);
     }
 }

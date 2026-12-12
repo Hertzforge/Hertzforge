@@ -1882,6 +1882,13 @@ impl Actor {
                 "shutdown",
                 "The service was shut down; the run took its controlled stop.".to_owned(),
             ),
+            "safe_stop" if by == crate::session::LIMIT_BY => (
+                "instrument_limit",
+                format!(
+                    "{}; the run took its controlled stop.",
+                    crate::session::LIMIT_WORDS
+                ),
+            ),
             "safe_stop" => (
                 "orphan",
                 format!(

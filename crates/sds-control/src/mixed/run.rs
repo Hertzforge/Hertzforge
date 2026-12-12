@@ -951,7 +951,14 @@ impl Actor {
             return;
         }
         if let Err(e) = r {
-            if self.svc.as_ref().map(MixedService::state) == Some(MixedState::Aborted) {
+            // A trip during identification ends as the trip; anything else (the
+            // station's error, a stop the core gave no trip for) is a fault that
+            // says what failed, never "without a trip".
+            let tripped = self
+                .svc
+                .as_ref()
+                .is_some_and(|s| s.state() == MixedState::Aborted && s.end_reason().is_some());
+            if tripped {
                 self.finish_from_controller();
             } else {
                 self.fault(&format!("identification failed: {e}"));
@@ -1003,7 +1010,9 @@ impl Actor {
     /// The pre-run checks, once the identification is done: into the state beside
     /// the arm's verdict, and into the log (so the record) whole.
     fn prerun_checks(&mut self) {
-        let checks = crate::prerun::mixed::for_run(&self.plan.core, &self.plan.derived);
+        let frf = self.svc.as_ref().and_then(|s| s.frf());
+        let checks =
+            crate::prerun::mixed::for_run(&self.plan.core, &self.plan.derived, frf.as_ref());
         self.shared.add_log_data(
             "feasibility",
             crate::prerun::log_text(&checks),
@@ -1310,6 +1319,11 @@ impl Actor {
                 if on { "Holding" } else { "Resuming" },
             ));
         }
+        // Asking for the hold the run is already in answers with it, unchanged,
+        // and logs nothing (a resume that resumed nothing is not a resume).
+        if self.view.held == on {
+            return Ok(());
+        }
         let svc = self
             .svc
             .as_ref()
@@ -1436,6 +1450,11 @@ impl Actor {
             if outcome == "safe_stop" && by == SHUTDOWN_BY {
                 "the control service is shutting down; stopping the run with its controlled stop"
                     .to_owned()
+            } else if outcome == "safe_stop" && by == crate::session::LIMIT_BY {
+                format!(
+                    "{}; stopping the run with its controlled stop",
+                    crate::session::LIMIT_WORDS.to_lowercase()
+                )
             } else if outcome == "safe_stop" {
                 format!(
                     "nobody held control for {} s; stopping the run with its controlled stop",
@@ -1634,6 +1653,10 @@ impl Actor {
             "safe_stop" if by == SHUTDOWN_BY => format!(
                 "The control service was shut down, so it stopped the run with its controlled \
                  stop, {from}."
+            ),
+            "safe_stop" if by == crate::session::LIMIT_BY => format!(
+                "{}, so the service stopped the run with its controlled stop, {from}.",
+                crate::session::LIMIT_WORDS
             ),
             "safe_stop" => format!(
                 "Nobody held control for {} s, so the service stopped the run with its \

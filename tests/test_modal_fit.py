@@ -1078,62 +1078,57 @@ def test_a_repeated_roots_second_mode_is_still_offered():
         'the second fit found the other shape')
 
 
-def test_refine_leaves_distant_modes_alone():
-    """An accelerance SDOF term tends to a constant far above its pole
-    — the mass line — so in a *global* joint solve a low mode's basis
-    column reaches across every higher cluster's lines, and the refine
-    once inflated a 64 Hz fundamental fivefold to shim milli-errors
-    across a 1400 Hz cluster. Modes couple through the solve only when
-    their bands overlap; a distant mode's amplitude is not the
-    cluster's to spend."""
+def test_refine_brings_a_quiet_mode_under_loud_ones_closer():
+    """A very quiet fundamental far below a loud cluster, whose tail and noise lie over it.
+    Solved for together with the cluster it was once inflated fivefold, and every refit
+    tried on it alone took the tail into the mode, so a lone mode was left as Confirm fitted
+    it: here, off by 60 % of its residues in the middle draw. Refitted with the tail allowed
+    for it is off by 30 %, its size unbiased. Where the shaker barely moves the mode its
+    residues are under the noise, and no fit brings those closer, so the draws are judged
+    by their middle one."""
     from hertzforge.core.data import Frf
 
-    rng = np.random.default_rng(5)
     frequencies = np.linspace(5.0, 1500.0, 6001)
     omega = 2.0 * np.pi * frequencies
     responses = [f'{n}Z+' for n in range(1, 7)]
+    references = responses[:2]
     poles = [(60.0, 0.01), (900.0, 0.02), (905.0, 0.02), (910.0, 0.02)]
-    shapes = [rng.standard_normal(6) for _ in poles]
-    # the drone's disparity, exaggerated to where the disease is vivid:
-    # a very quiet fundamental under a loud cluster — the configuration
-    # where a globally judged solve bought a 7.7x shim
-    shapes = [shapes[0] * 0.1] + [phi * 6.0 for phi in shapes[1:]]
-    rows = []
-    for j in range(6):
-        h = sum(phi[j] * phi[0]
-                * ((1j * omega) ** 2
-                   / ((2 * np.pi * f) ** 2 - omega ** 2
-                      + 2j * z * (2 * np.pi * f) * omega))
-                for (f, z), phi in zip(poles, shapes))
-        level = np.median(np.abs(h))
-        h = h + 0.005 * level * (rng.standard_normal(len(h))
-                                 + 1j * rng.standard_normal(len(h)))
-        rows.append(h)
-    frf = Frf(frequencies, np.array(rows), response_dof=responses,
-              reference_dof=[responses[0]] * 6)
-    session = ModalFitSession(frf)
-    for f, z in poles:
-        session.confirm(frequency=f, damping=z)
-    truth = float(np.linalg.norm(shapes[0]))
-    low_before = next(np.linalg.norm(m['shape'])
-                      for m in session.modes
-                      if m['frequency'] < 100.0)
-    session.refine_residues()
-    low_after = next(np.linalg.norm(m['shape'])
-                     for m in session.modes if m['frequency'] < 100.0)
-    # untouched, exactly: a cluster of one has nobody to borrow from,
-    # and every least-squares refit tried on it — global, locally judged —
-    # absorbed the loud cluster's tails or the noise into the quiet
-    # mode. Its pole is searched and its shape fitted again as Confirm
-    # fits one, and kept only where its own band's CMIF comes closer,
-    # which here it does not.
-    assert low_after == low_before, (
-        'a lone mode keeps its fit unless its own band says otherwise')
-    # the sequential answer itself is imperfect on so extreme a
-    # disparity — the guarantee is that refine does not make it *worse*,
-    # which every refit estimator tried here did
-    assert abs(low_after - truth) <= abs(low_before - truth)
-    del truth
+    before, after, size = [], [], []
+    for seed in range(3, 13):
+        rng = np.random.default_rng(seed)
+        shapes = [rng.standard_normal(6) for _ in poles]
+        shapes = [shapes[0] * 0.1] + [phi * 6.0 for phi in shapes[1:]]
+        rows = []
+        for k in range(len(references)):
+            for j in range(6):
+                h = sum(phi[j] * phi[k]
+                        * ((1j * omega) ** 2
+                           / ((2 * np.pi * f) ** 2 - omega ** 2
+                              + 2j * z * (2 * np.pi * f) * omega))
+                        for (f, z), phi in zip(poles, shapes))
+                level = np.median(np.abs(h))
+                rows.append(h + 0.005 * level * (rng.standard_normal(len(h))
+                                                 + 1j * rng.standard_normal(len(h))))
+        session = ModalFitSession(Frf(
+            frequencies, np.array(rows), response_dof=responses * len(references),
+            reference_dof=[dof for dof in references for _ in responses]))
+        for f, z in poles:
+            session.confirm(frequency=f, damping=z)
+        truth = np.outer(shapes[0], shapes[0][:len(references)])
+
+        def missed(session=session, truth=truth):
+            quiet = min(session.modes, key=lambda mode: mode['frequency'])
+            residue = session._residue(quiet)
+            return (np.linalg.norm(residue - truth) / np.linalg.norm(truth),
+                    np.linalg.norm(residue) / np.linalg.norm(truth))
+
+        before.append(missed()[0])
+        session.refine_residues()
+        miss, ratio = missed()
+        after.append(miss)
+        size.append(ratio)
+    assert np.median(after) < 0.6 * np.median(before)
+    assert np.median(size) == pytest.approx(1.0, abs=0.15)
 
 
 def test_suggestions_rank_by_prominence_not_height():

@@ -660,9 +660,12 @@ def cmif(project: Any, params: dict[str, Any]) -> list[dict]:
 def drive_points(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.drive_points`: only the records of an FRF set whose
     response and reference are one node and axis, either sign, its
-    drive points, or the autospectra of a cross-spectral matrix, drawn."""
+    drive points, or the autospectra of a cross-spectral matrix, drawn. With
+    the drive points, the sign of each at its resonances, where a negative one
+    is a reversed sensor (`drive_point_signs`)."""
     import hertzforge as hz
     from hertzforge.core.data import Psd, drive_point_records
+    from hertzforge.core.modal_fit import drive_point_signs, drive_point_warnings
     from hertzforge.drawing.viz.waterfall import waterfall_arrays
 
     from .waterfalls import axes
@@ -688,8 +691,18 @@ def drive_points(project: Any, params: dict[str, Any]) -> list[dict]:
     title = f'{what.capitalize()} of {name}: {len(records)} of {data.num_records} records'
     if left:
         title += f' ({left} of another quantity left out)'
-    return [v.spectrum(title, *axes(data, arrays['drawn'][0], params['component'], arrays),
-                       lines, link='frequency')]
+    views = [v.spectrum(title, *axes(data, arrays['drawn'][0], params['component'], arrays),
+                        lines, link='frequency')]
+    if isinstance(data, Psd):
+        return views
+    signs = drive_point_signs(data, records)
+    rows = [v.row(sign.name, f'negative at {sign.count}' if sign.negative else
+                  f'positive at {sign.judged} {"peak" if sign.judged == 1 else "peaks"}'
+                  if sign.judged else 'no clear resonance to read the sign at',
+                  None, 'warn' if sign.negative else 'pass' if sign.judged else 'info')
+            for sign in signs]
+    return [*views, v.reading('Drive Point Sign',
+                              [*rows, *v.notes(drive_point_warnings(signs), 'warn')])]
 
 
 def reciprocal_pairs(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -828,7 +841,8 @@ OPERATIONS = (
         summary='Only the drive-point FRFs, response and reference at one node and '
                 'axis, either sign, or the autospectra of a cross-spectral matrix. In the '
                 'project tree it picks them.',
-        params=(DIAGONAL, COMPONENT, RECORDS), outputs=('spectrum',), run=drive_points),
+        params=(DIAGONAL, COMPONENT, RECORDS), outputs=('spectrum', 'reading'),
+        run=drive_points),
     Operation(
         id='project.reciprocal_pairs', title='Reciprocal Pairs', workspace='modal',
         summary='The FRFs measured both ways round, H_jk beside H_kj on one plot, so '

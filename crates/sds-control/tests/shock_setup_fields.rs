@@ -366,7 +366,7 @@ fn every_wire_field_reaches_the_controllers_configuration() {
         ),
         (
             "limits.monitors",
-            json!([{"channel": 4, "unit": "g", "peak_ceiling": 30, "kind": "predictive"}]),
+            json!([{"channel": 1, "unit": "g", "peak_ceiling": 30, "kind": "predictive"}]),
             |k| {
                 let m = &k.drive_limit.monitors[0];
                 json!([
@@ -376,7 +376,7 @@ fn every_wire_field_reaches_the_controllers_configuration() {
                     m.kind == DriveMonitorKind::Predictive
                 ])
             },
-            json!(["ch4", "g", 30.0, true]),
+            json!(["ch1", "g", 30.0, true]),
         ),
         (
             "feasibility.moving_mass_lb.test_article",
@@ -776,6 +776,14 @@ fn each_content_error_is_refused_by_name_at_its_field() {
             "limits.monitors",
             json!([{"channel": 9, "unit": "A", "peak_ceiling": 40, "kind": "between_pulse"}]),
             "limit_unknown_channel",
+            "limits.monitors[0].channel",
+        ),
+        (
+            // The judge measures the control row only: a monitor elsewhere would
+            // never be checked.
+            "limits.monitors",
+            json!([{"channel": 2, "unit": "A", "peak_ceiling": 40, "kind": "between_pulse"}]),
+            "monitor_not_measured",
             "limits.monitors[0].channel",
         ),
         (

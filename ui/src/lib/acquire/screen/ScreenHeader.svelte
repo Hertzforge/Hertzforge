@@ -8,6 +8,9 @@
 	import type { Snippet } from 'svelte';
 	import type { RunBarHost } from '../actions';
 	import ConfigureButton from '../ConfigureButton.svelte';
+	import AgentGate from '$lib/agent/AgentGate.svelte';
+	import SeatControls from '$lib/agent/SeatControls.svelte';
+	import { agentSeatFeed } from '$lib/agent/context';
 	import StateChip from '../StateChip.svelte';
 	import { clock, db, phaseWord } from '../words';
 
@@ -65,6 +68,8 @@
 	const seat = $derived(acq.session?.controller ?? null);
 	const canClaim = $derived(acq.connected && !acq.isController && (!seat || !seat.present));
 	const a = $derived(acq.actions);
+	/** The workspace's agent seat feed, if any: the seat controls show only through its gate. */
+	const seatFeed = agentSeatFeed();
 </script>
 
 <header class="head" data-testid="screen-header">
@@ -145,7 +150,7 @@
 			{#if !compact}<button class="btn sm primary" data-testid="claim" onclick={() => acq.claim()} disabled={!canClaim || acq.busy === 'Take Control'} title={canClaim ? 'Take control of the station and the run.' : seat?.present ? `${seat.name} has control. Control passes when it is released.` : 'The control service is not connected.'}>
 				Take Control
 			</button>{/if}
-		{/if}
+		{/if}{#if !compact}<AgentGate seat={seatFeed?.seat}><SeatControls connected={acq.connected} live={acq.isLive} /></AgentGate>{/if}
 		{#if ends}
 			<span class="ends" role="group" aria-label="Stop the run">
 				{#if a.stop.visible}
