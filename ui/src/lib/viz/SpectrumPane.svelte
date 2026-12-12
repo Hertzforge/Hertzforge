@@ -1104,6 +1104,9 @@
 
 	/** How near an edge, in pixels, a press takes that edge rather than the whole span. */
 	const EDGE_PX = 6;
+	/** A segment's caption: its first row's distance below the plot's top, and the step to the next row, in pixels. */
+	const CAPTION_TOP = 4;
+	const CAPTION_ROW = 14;
 
 	/**
 	 * A draggable region pressed: the middle slides it, an edge (when the span has two) moves that
@@ -1214,6 +1217,17 @@
 			const el = document.createElement('div');
 			el.className = `region ${r.kind}`;
 			if (r.label) el.title = r.label;
+			if (r.kind === 'segment') {
+				// a segment is named where it is, on its caption row, so the plot reads without a key
+				if (r.status) el.dataset.status = r.status;
+				if (r.label) {
+					const caption = document.createElement('span');
+					caption.className = 'caption';
+					caption.textContent = r.label;
+					caption.style.top = `${CAPTION_TOP + (r.level ?? 0) * CAPTION_ROW}px`;
+					el.appendChild(caption);
+				}
+			}
 			if (r.window?.length) {
 				// the shading follows the window, so it shows the weight each part of the record carries;
 				// where two frames overlap their shadings add
@@ -1469,6 +1483,37 @@
 			} else if (region.kind === 'span') {
 				line(a, 1.5, 1);
 				line(b, 1.5, 1);
+			} else if (region.kind === 'segment') {
+				ctx.globalAlpha = 1;
+				ctx.fillStyle = cssVar('--region-frame');
+				ctx.fillRect(a, box.top, b - a, box.height);
+				if (region.status === 'fail') {
+					// the hatch, as on screen: a failed segment shows without its color
+					ctx.save();
+					ctx.beginPath();
+					ctx.rect(a, box.top, b - a, box.height);
+					ctx.clip();
+					ctx.globalAlpha = 0.35;
+					ctx.strokeStyle = edge;
+					ctx.lineWidth = r;
+					for (let x = a - box.height; x < b; x += 6 * r) {
+						ctx.beginPath();
+						ctx.moveTo(x, box.top + box.height);
+						ctx.lineTo(x + box.height, box.top);
+						ctx.stroke();
+					}
+					ctx.restore();
+				}
+				line(a, 1, 1);
+				line(b, 1, 1);
+				if (region.label) {
+					ctx.globalAlpha = 1;
+					ctx.fillStyle = cssVar('--text-2');
+					ctx.font = `${Math.round(11 * r)}px ${cssVar('--font-mono')}`;
+					ctx.textAlign = 'left';
+					ctx.textBaseline = 'top';
+					ctx.fillText(region.label, a + 4 * r, box.top + (CAPTION_TOP + (region.level ?? 0) * CAPTION_ROW) * r);
+				}
 			} else {
 				ctx.globalAlpha = 1;
 				if (region.kind === 'over' || region.kind === 'under') ctx.globalAlpha = 0.45;
@@ -2040,6 +2085,30 @@
 
 	.plot :global(.region.under) {
 		background: color-mix(in srgb, #3d7fd6 45%, transparent);
+	}
+
+	/* a segment judged on its own: shaded, both edges drawn, its name and verdict written in it */
+	.plot :global(.region.segment) {
+		background: var(--region-frame);
+		border-left: 1px solid var(--region-frame-edge);
+		border-right: 1px solid var(--region-frame-edge);
+	}
+
+	.plot :global(.region.segment[data-status='fail']) {
+		background:
+			repeating-linear-gradient(-45deg, color-mix(in srgb, var(--region-frame-edge) 35%, transparent) 0 1px, transparent 1px 6px),
+			var(--region-frame);
+	}
+
+	/* the name runs past a short segment's right edge, over the plot, and is never cut */
+	.plot :global(.region.segment .caption) {
+		position: absolute;
+		left: 4px;
+		font-size: 11px;
+		line-height: 1;
+		white-space: nowrap;
+		font-family: var(--font-mono);
+		color: var(--text-2);
 	}
 
 	.plot :global(.region.span) {

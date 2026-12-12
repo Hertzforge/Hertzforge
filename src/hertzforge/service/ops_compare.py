@@ -1136,9 +1136,20 @@ def replication_segments(project: Any, params: dict[str, Any]) -> list[dict]:
     result = refusing(judge, run, reference, marks, channel=dof, playing=playing, **settings)
     time, target, control, _dof, _lag = aligned_traces(run, reference, dof, result.lag, playing)
     unit = unit_text(str(reference.ordinate_dim[params['record'] - 1]))
+    # each segment shaded on the traces and named with its kind and verdict, captions on two rows
+    # so a short segment's name does not run into the next one's
+    regions = [v.region(seg.segment.start, seg.segment.end, 'segment',
+                        f'{seg.label}, {seg.segment.kind}: {_SEGMENT_WORDS[seg.passed]}',
+                        level=k % 2, status=_SEGMENT_STATUS[seg.passed])
+               for k, seg in enumerate(result.segments)]
     plot = v.spectrum(f'{dof}: {result.describe()}', TIME, v.axis('Amplitude', unit, 'linear'),
                       [_trace(f'{run_name}, event {playing + 1}', 'measured', time, control),
-                       _trace(ref_name, 'reference', time, target)], link='time')
+                       _trace(ref_name, 'reference', time, target)], link='time',
+                      regions=regions)
+    difference = v.spectrum('Difference, control less reference', TIME,
+                            v.axis('Difference', unit, 'linear'),
+                            [_trace('difference', 'measured', time, control - target)],
+                            link='time', regions=regions)
     words, status = _verdict(result.passed)
     rows = [v.row('Verdict', f'{words}: {result.describe()}', None, status),
             v.row('Whole-record RMS error', _db(result.rms_error), '%', 'info')]
@@ -1152,7 +1163,12 @@ def replication_segments(project: Any, params: dict[str, Any]) -> list[dict]:
         for check in segment.checks:
             rows.append(v.row(f'{segment.label}: {check.reading}', check.describe(), None,
                               {True: 'pass', False: 'fail', None: 'warn'}[check.passed]))
-    return [plot, v.reading(f'Segments of {dof}, {run_name} against {ref_name}', rows)]
+    return [plot, difference,
+            v.reading(f'Segments of {dof}, {run_name} against {ref_name}', rows)]
+
+
+_SEGMENT_WORDS = {True: 'passes', False: 'fails', None: 'not judged'}
+_SEGMENT_STATUS: dict[bool | None, Any] = {True: 'pass', False: 'fail', None: 'warn'}
 
 
 # ---- the operations ------------------------------------------------------------
