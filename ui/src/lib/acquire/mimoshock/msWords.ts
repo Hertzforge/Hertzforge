@@ -54,7 +54,7 @@ export const MS_PHASE_WORDS: Record<MimoShockPhase, string> = {
 };
 
 export const MS_STATE_WORDS: Record<MimoShockRunState, string> = {
-	unconfigured: 'Not set up',
+	unconfigured: 'Setup not applied',
 	configured: 'Set up',
 	armed: 'Armed',
 	running: 'Running',
@@ -283,7 +283,7 @@ export function msLevelStatus(s: MimoShockState | null): LevelStatus {
 	const state = s?.state ?? 'unconfigured';
 	switch (state) {
 		case 'unconfigured':
-			return { mark: 'idle', text: 'Not set up', tone: 'info' };
+			return { mark: 'idle', text: 'Setup not applied', tone: 'info' };
 		case 'configured':
 			return { mark: 'idle', text: 'Set up, ready to start', tone: 'info' };
 		case 'armed':

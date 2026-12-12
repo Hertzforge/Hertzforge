@@ -11,6 +11,7 @@
  * it and sends them when the operator says so.
  */
 
+import { actionable } from '$lib/acquire/table';
 import { regresses } from '../runOrder';
 import { untrack } from 'svelte';
 import type { ServiceClient } from '$lib/protocol/client.svelte';
@@ -257,7 +258,7 @@ export class ShockStore {
 	}
 
 	get fieldWarnings(): FieldErrors {
-		return this.check && this.checkedKey === this.key ? shockByKey(this.check.warnings) : {};
+		return this.check && this.checkedKey === this.key ? shockByKey(actionable(this.check.warnings)) : {};
 	}
 
 	/** Errors and warnings per section. */

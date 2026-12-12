@@ -217,7 +217,7 @@ describe('the shared setup bar on every test', () => {
 		expect(await files.openSaved('older')).toBe(false);
 		expect(files.refused).toBe('This setup was written under protocol sds/0; the control service speaks sds/1. It is not opened, since its members may not mean the same.');
 		expect(files.host.key()).toBe(before);
-		expect(files.originWords).toBe('Setup typed here');
+		expect(files.originWords).toBe('New setup, not saved to a file');
 	});
 
 	it('flags a setup made with another channel table and opens it only when told', async () => {
@@ -336,7 +336,7 @@ describe('the origin the Arm verb shows', () => {
 	it('says typed, a saved setup by name, a run by its id, or a seed, until the operator edits', () => {
 		let key = 'a';
 		const o = new SetupOriginState(() => key);
-		expect(o.words).toBe('Setup typed here');
+		expect(o.words).toBe('New setup, not saved to a file');
 		o.set({ kind: 'setup', name: 'Qualification' }, 'a');
 		expect(o.words).toBe('Setup from the saved setup "Qualification"');
 		o.set({ kind: 'run', run_uid: 'u-1', run_id: 'r-0007' }, 'a');

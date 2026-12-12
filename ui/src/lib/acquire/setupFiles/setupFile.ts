@@ -237,7 +237,7 @@ export function originWords(origin: SetupOrigin, edited: boolean): string {
 				: origin.kind === 'seed'
 					? `${origin.fills ? `${origin.fills} ` : ''}seeded from "${origin.object}" (SHA-256 ${origin.checksum.slice(0, 12)})`
 					: '';
-	if (origin.kind === 'typed') return 'Setup typed here';
+	if (origin.kind === 'typed') return 'New setup, not saved to a file';
 	if (edited) return `Setup edited here, after opening ${whence}`;
 	return origin.kind === 'seed' ? `Setup with ${whence}` : `Setup from ${whence}`;
 }

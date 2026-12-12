@@ -238,3 +238,12 @@ describe('stationWords', () => {
 		expect(stationWords(null)).toBeNull();
 	});
 });
+
+describe('readyNote', () => {
+	it('says nothing is missing, and names the tabs that hold warnings', async () => {
+		const { readyNote } = await import('./words');
+		expect(readyNote([{ label: 'Channels', warnings: 0 }])).toBe('Nothing is missing. Proceed to Run applies the setup.');
+		expect(readyNote([{ label: 'Channels', warnings: 1 }, { label: 'Test', warnings: 0 }])).toBe('Nothing is missing; 1 warning to read on Channels. Proceed to Run applies the setup.');
+		expect(readyNote([{ label: 'Profile', warnings: 2 }, { label: 'Test', warnings: 1 }, { label: 'Limits', warnings: 1 }])).toBe('Nothing is missing; 4 warnings to read on Profile, Test and Limits. Proceed to Run applies the setup.');
+	});
+});

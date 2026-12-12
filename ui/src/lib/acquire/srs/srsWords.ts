@@ -127,7 +127,7 @@ export function srsLevelStatus(s: SrsState | null): LevelStatus {
 	const state = s?.state ?? 'unconfigured';
 	switch (state) {
 		case 'unconfigured':
-			return { mark: 'idle', text: 'Not set up', tone: 'info' };
+			return { mark: 'idle', text: 'Setup not applied', tone: 'info' };
 		case 'configured':
 			return { mark: 'idle', text: 'Set up, ready to arm', tone: 'info' };
 		case 'blocked':

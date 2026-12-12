@@ -14,6 +14,7 @@
  * draft whose law does not accept the kind takes that default.
  */
 
+import { actionable } from '$lib/acquire/table';
 import { untrack } from 'svelte';
 import type { ServiceClient } from '$lib/protocol/client.svelte';
 import type { ChannelRow, LogEntry, RunRecordRef, View } from '$lib/protocol/types';
@@ -221,7 +222,7 @@ export class MimoShockStore {
 	}
 
 	get fieldWarnings(): FieldErrors {
-		return this.check && this.checkedKey === this.key ? msByKey(this.check.warnings) : {};
+		return this.check && this.checkedKey === this.key ? msByKey(actionable(this.check.warnings)) : {};
 	}
 
 	get counts(): Record<MsSection, { errors: number; warnings: number }> {

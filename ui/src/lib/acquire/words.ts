@@ -51,7 +51,7 @@ export function clock(seconds: number | null | undefined): string {
 }
 
 export const STATE_WORDS: Record<RandomRunState, string> = {
-	unconfigured: 'Not Set Up',
+	unconfigured: 'Setup Not Applied',
 	configured: 'Ready to Arm',
 	blocked: 'Blocked',
 	armed: 'Armed',
@@ -198,7 +198,7 @@ export function levelStatus(run: RandomState | null, frame: RandomLiveHead | nul
 	const f = frame && run && frame.run_id === run.run_id ? frame : null;
 	switch (state) {
 		case 'unconfigured':
-			return { mark: 'idle', text: 'Not set up', tone: 'info' };
+			return { mark: 'idle', text: 'Setup not applied', tone: 'info' };
 		case 'configured':
 			return { mark: 'idle', text: 'Set up, ready to arm', tone: 'info' };
 		case 'blocked':
@@ -270,7 +270,7 @@ const REFUSAL_TITLES: Record<RefusalReason, string> = {
 	not_controller: 'This Screen Is Observing',
 	controller_held: 'Another Screen Has Control',
 	run_active: 'A Run Is Live',
-	not_configured: 'Not Set Up',
+	not_configured: 'Setup Not Applied',
 	run_finished: 'The Run Has Finished',
 	wrong_state: 'Not Available Now',
 	manual_mode_required: 'Manual Mode Needed',
@@ -475,4 +475,19 @@ export function stationWords(source: { source: 'SIM' | 'HARDWARE'; cls: 'sim' | 
 	if (source.cls === 'sim') return { text: 'Simulator', sim: true };
 	if (source.cls === 'ni_simulated') return { text: 'NI simulated device', sim: true };
 	return { text: 'NI hardware', sim: false };
+}
+
+/**
+ * The setup footer's sentence once nothing is missing: how many warnings are left
+ * to read, and on which tabs. "The setup checks clean, with 1 warning" read as a
+ * contradiction to a new user (HMI review, 2026-12-12), and did not say where the
+ * warning was.
+ */
+export function readyNote(tabs: { label: string; warnings: number }[]): string {
+	const warned = tabs.filter((t) => t.warnings > 0);
+	const n = warned.reduce((s, t) => s + t.warnings, 0);
+	if (n === 0) return 'Nothing is missing. Proceed to Run applies the setup.';
+	const where = warned.map((t) => t.label);
+	const on = where.length === 1 ? where[0] : `${where.slice(0, -1).join(', ')} and ${where[where.length - 1]}`;
+	return `Nothing is missing; ${n === 1 ? '1 warning' : `${n} warnings`} to read on ${on}. Proceed to Run applies the setup.`;
 }
