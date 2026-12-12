@@ -1966,7 +1966,7 @@ path such as `control.damping`) locates the problem. Item reasons:
 | SRS shock | `out_of_range`, `levels_empty`, `levels_not_ascending`, `pulses_length_mismatch`, `band_above_grid`, `bands_empty`, `target_not_covering`, `target_not_ascending`, `alarm_wider_than_abort`, `per_band_length_mismatch`, `components_engine_mismatch`, `component_invalid`, `record_too_long`, `call_budget_too_short`, `limit_unknown_channel`, `limit_no_frf`, `no_control_channel`, `no_drive_channel`, `extra_drive_channels`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid`; `target_file` and `table_file` from the imports | `synthesis_not_converged`; `target_file` (an ignored column) from the target import |
 | Sine | `out_of_range`, `profile_too_short`, `frequency_not_positive`, `frequency_not_ascending`, `value_not_positive`, `quantity_ambiguous`, `profile_not_covering`, `band_above_grid`, `levels_empty`, `levels_not_ascending`, `start_not_a_level`, `end_before_full_level`, `tick_out_of_range`, `abort_below_ceiling`, `identification_over_ceiling`, `no_control_channel`, `weight_unknown_channel`, `no_drive_channel`, `limit_unknown_channel`, `limit_on_control_channel`, `cola_needs_two_outputs`, `safe_stop_budget`, `tracking_lag`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid`; `profile_file` from the import | `join_discontinuity`, `alarm_wider_than_abort`, `abort_at_ceiling`, `tracking_lag`; `units_column_ignored` from the import |
 | Mixed Mode | Random's profile, acquisition, schedule and control reasons for the floor and the ladder, `out_of_range`, `no_floor`, `too_many_floors`, `unknown_part_kind`, `duplicate_part_id`, `part_out_of_band`, `parts_too_close`, `too_many_tones`, `too_many_bands`, `follow_unknown_part`, `follow_self`, `follow_loop`, `schedule_unsupported`, `profile_too_short`, `value_not_positive`, `profile_not_covering`, `tick_out_of_range`, `abort_below_ceiling`, `no_control_channel`, `weight_unknown_channel`, `no_drive_channel`, `limit_unknown_channel`, `tracking_lag`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid` | `alarm_wider_than_abort`, `join_discontinuity`, `tracking_lag`, `part_never_plays` (a tone or narrowband whose window opens at or after the automatic schedule's end) |
-| TWR | `out_of_range`, `reference_unknown`, `reference_changed`, `units_mismatch`, `rate_mismatch`, `section_outside_reference`, `record_too_long`, `band_above_grid`, `band_outside_identification`, `highpass_above_band`, `identification_too_short`, `levels_empty`, `levels_not_ascending`, `alarm_wider_than_abort`, `no_control_channel`, `no_drive_channel`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid` | `reference_resampled` |
+| TWR | `out_of_range`, `reference_unknown`, `reference_changed`, `units_mismatch`, `rate_mismatch`, `section_outside_reference`, `record_too_long`, `band_above_grid`, `band_outside_identification`, `coverage_below_floor`, `highpass_above_band`, `identification_too_short`, `levels_empty`, `levels_not_ascending`, `alarm_wider_than_abort`, `no_control_channel`, `no_drive_channel`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid` | `reference_resampled`, `clip_above_ceiling` |
 | Explorer | `out_of_range`, `band_above_grid`, `ceiling_over_range`, `safe_stop_budget`, `no_drive_channel`, `extra_drive_channels`, `no_input_channel` | |
 | Recorder | `out_of_range`, `not_power_of_two`, `row_not_recorded`, `frf_same_row`, `no_input_channel` | `drive_channel_present` |
 
@@ -7004,7 +7004,7 @@ parameter for a wrong shape (`reference.sha256` that is not 64 lowercase hexadec
              "on_gate_fail":"abort"},
  "run":{"schedule":"duration","duration_s":60},
  "adaptation":{"during_playback":false},
- "limits":{"drive_vpk_ceiling":0.5,"drive_clip_vpk":0.8,"drive_vrms_limit":null,
+ "limits":{"drive_vpk_ceiling":0.5,"drive_clip_vpk":0.45,"drive_vrms_limit":null,
            "response_rms_limit":null,"envelope_alarm_frac":0.25,"envelope_abort_frac":0.5,
            "envelope_debounce_samples":8,"divergence_plays":3,"divergence_rise_frac":0.1},
  "feasibility":{"peak_accel":null,"peak_velocity_ips":null,"disp_pkpk_in":1.0,
@@ -7087,10 +7087,13 @@ Item reasons (TWR): errors `out_of_range`, `reference_unknown` (no stored refere
 SHA-256), `reference_changed` (the file at `reference.path` no longer has it), `units_mismatch`
 (the reference's unit is not the control row's), `rate_mismatch`, `section_outside_reference`,
 `record_too_long`, `band_above_grid`, `band_outside_identification` (the correction band leaves
-the identification band), `highpass_above_band`, `identification_too_short` (fewer than two
-blocks), `levels_empty`, `levels_not_ascending`, `alarm_wider_than_abort`, `no_control_channel`,
-`no_drive_channel`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid`;
-warnings `reference_resampled`.
+the identification band), `coverage_below_floor` (the correction band holds less of the
+reference's energy than `correction.min_band_energy`, so the run would end at identification),
+`highpass_above_band`, `identification_too_short` (fewer than two blocks), `levels_empty`,
+`levels_not_ascending`, `alarm_wider_than_abort`, `no_control_channel`, `no_drive_channel`,
+`law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid`; warnings
+`reference_resampled`, `clip_above_ceiling` (the drive clip is over the drive ceiling, so it
+never acts).
 
 ### Running a TWR Test
 

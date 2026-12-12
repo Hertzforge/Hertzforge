@@ -506,7 +506,12 @@ impl Actor {
             State::Finished => return Err(self.finished_refusal()),
             _ => return Err(self.run_active()),
         }
-        if ack.is_some() && self.view.state != State::Blocked {
+        // An acknowledgement is needed when the configured section is over a
+        // feasibility ceiling, whether or not an arm without one has already
+        // been refused: the refusal says to arm with one, and arming with one
+        // first must not be told "nothing blocks".
+        let exceeded = self.plan.derived["feasibility"]["verdict"] == "exceeded";
+        if ack.is_some() && self.view.state != State::Blocked && !exceeded {
             return Err(refuse(
                 "override_not_needed",
                 "The run is not blocked by feasibility; arm without an acknowledgement.",

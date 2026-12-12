@@ -332,6 +332,45 @@ async fn an_auto_run_goes_from_the_import_through_review_to_completed() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// A correction band that holds less of the reference's energy than the coverage
+/// floor is refused at the setup: the run's trust mask is that band and less, so
+/// the run could only end at identification. A drive clip over the ceiling, which
+/// can never act, is warned of.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_empty_correction_band_is_refused_and_a_clip_over_the_ceiling_warned_of() {
+    let svc = service(0.0, Duration::from_secs(30));
+    let addr = serve(svc).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let sha = import(&mut c).await;
+    let mut empty = config(&sha, "auto", true);
+    // Inside the identification's band, above the reference's content.
+    empty["correction"] = json!({"band_hz": [1800, 2000]});
+    let e = c.refused("twr.configure", json!({"config": empty})).await;
+    assert_eq!(e["reason"], "config_invalid", "{e}");
+    let errors = e["detail"]["errors"].as_array().unwrap();
+    assert_eq!(errors.len(), 1, "{e}");
+    assert_eq!(errors[0]["reason"], "coverage_below_floor", "{e}");
+    assert_eq!(errors[0]["field"], "correction.band_hz", "{e}");
+
+    let mut clip = config(&sha, "auto", true);
+    clip["limits"]["drive_vpk_ceiling"] = json!(5);
+    clip["limits"]["drive_clip_vpk"] = json!(8);
+    let r = c.ok("twr.configure", json!({"config": clip})).await;
+    let reasons: Vec<&str> = r["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["reason"].as_str().unwrap())
+        .collect();
+    assert!(reasons.contains(&"clip_above_ceiling"), "{r}");
+    let mut at = config(&sha, "auto", true);
+    at["limits"]["drive_vpk_ceiling"] = json!(5);
+    at["limits"]["drive_clip_vpk"] = json!(5);
+    let r = c.ok("twr.configure", json!({"config": at})).await;
+    assert!(!r.to_string().contains("clip_above_ceiling"), "{r}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_twr_configuration_with_errors_is_refused_with_its_items() {
     let schema = Schema::load();

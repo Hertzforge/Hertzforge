@@ -2397,7 +2397,7 @@ TWR_CONFIG = {
                  'max_iterations': 8, 'on_gate_fail': 'abort'},
     'run': {'schedule': 'duration', 'duration_s': 60},
     'adaptation': {'during_playback': False},
-    'limits': {'drive_vpk_ceiling': 0.5, 'drive_clip_vpk': 0.8, 'drive_vrms_limit': None,
+    'limits': {'drive_vpk_ceiling': 0.5, 'drive_clip_vpk': 0.45, 'drive_vrms_limit': None,
                'response_rms_limit': None, 'envelope_alarm_frac': 0.25,
                'envelope_abort_frac': 0.5, 'envelope_debounce_samples': 8,
                'divergence_plays': 3, 'divergence_rise_frac': 0.1},
