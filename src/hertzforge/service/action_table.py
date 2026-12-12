@@ -85,6 +85,7 @@ VERB_WHEN: dict[str, tuple[tuple[str, ...], str]] = {
     'solve_modes': (('geometry',), 'Its element groups have no properties yet'),
     'plan_instrumentation': (('shape_set',), 'It needs a mode above 0 Hz on a geometry with elements'),
     'create_sensors': (('geometry',), 'It holds no points measured on accelerometers'),
+    'remove_internal_nodes': (('geometry',), 'It has no solid elements'),
     'geometry_from_motion': (
         _HISTORY, 'It needs seven channels of translation with their units declared'),
     'rigid_body_check': (
@@ -134,6 +135,7 @@ PICKED = {'project.synthesize_modal_frfs': {'modes': 'source'},
           'project.color_element_shapes': {'modes': 'object'},
           'project.transform': {'modes': 'shapes'},
           'project.project_onto_basis': {'modes': 'source'},
+          'project.remove_internal_nodes': {'modes': 'shapes'},
           'project.expand_modes': {'modes': 'source', 'basis': 'onto'},
           'project.export_state_space': {'modes': 'shapes'},
           'project.project_onto_channels': {'modes': 'source', 'rows': 'table'},
@@ -263,6 +265,15 @@ def _fittable(project: Any, name: str) -> str:
 
 def _solids(project: Any, name: str) -> str:
     return '' if project[name].solids else 'It has no solids yet'
+
+
+def _holds_solids(geometry: Any, groups: list[Any]) -> bool:
+    """Whether any of these element groups holds a solid element."""
+    from hertzforge.core.geometry import ELEMENT_TYPES
+
+    wanted = {int(g) for g in groups}
+    return any(int(group) in wanted and ELEMENT_TYPES[int(code)][2] == 'volume'
+               for code, group in zip(geometry.elem_type, geometry.elem_group, strict=True))
 
 
 def _made_of(project: Any, geometry: str, ids: list[Any]) -> bool:
@@ -862,6 +873,11 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
                 fill[where] = str(part['id'])
             if any(p.name == f'{where}s' for p in op.params):
                 fill[f'{where}s'] = ', '.join(str(i) for i in picked)
+            if (op.id == 'project.remove_internal_nodes'
+                    and not _holds_solids(project[fill['geometry']], picked)):
+                rows.append(_op_row(op, f'{"They have" if len(picked) > 1 else "It has"} no '
+                                        'solid elements', fill=fill, part=True))
+                continue
             if op.id == 'project.separate_solids' and not _made_of(project, fill['geometry'], picked):
                 rows.append(_op_row(op, 'It is not a boolean or a pattern', fill=fill, part=True))
                 continue
@@ -912,6 +928,10 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
             # in the tree
             more['instant'] = True
             more['omit'] = list(dict.fromkeys([*more.get('omit', []), 'name', 'id', 'family']))
+        if op.id == 'project.remove_internal_nodes':
+            # what is reduced is what is picked in the tree, the set too: the form never
+            # offers one (Brandon, 2026-12-11)
+            more['omit'] = list(dict.fromkeys([*more.get('omit', []), 'shapes', 'groups']))
         if op.id == 'project.save_as':
             more['formats'] = export_formats(project[fill['object']])
         if op.id == 'project.mate_surfaces':

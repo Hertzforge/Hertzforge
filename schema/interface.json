@@ -6728,6 +6728,18 @@
         "min_level": 1
       },
       {
+        "id": "project.remove_internal_nodes",
+        "workspace": "geometry",
+        "params": [
+          "geometry",
+          "groups",
+          "shapes",
+          "modes",
+          "keep"
+        ],
+        "min_level": 1
+      },
+      {
         "id": "project.element_groups",
         "workspace": "geometry",
         "params": [

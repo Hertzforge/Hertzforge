@@ -170,6 +170,7 @@ OPERATIONS: dict[str, int | None] = {
     'project.delete_element_groups': PLAN,
     'project.tie_elements': PLAN,
     'project.align_meshes': PLAN,
+    'project.remove_internal_nodes': PLAN,
     'project.derive_specification': PLAN,
     'project.rms_check': PLAN,
     'project.time_statistics': PLAN,

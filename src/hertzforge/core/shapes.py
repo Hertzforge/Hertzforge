@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import math
 import os
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -876,6 +876,32 @@ class ShapeSet:
         if len(chosen) < self.num_shapes:
             copy.delete_modes([k for k in range(self.num_shapes) if k not in chosen])
         return copy
+
+    def at_nodes(self, nodes: Iterable[int]) -> ShapeSet:
+        """A copy holding only the DOFs at `nodes`, and the DOFs that name
+        no node, each value as it was.
+
+        Parameters
+        ----------
+        nodes : iterable of int
+            The nodes whose DOFs stay, by id.
+
+        Returns
+        -------
+        ShapeSet
+        """
+        from copy import copy
+
+        node = self.dof_nodes
+        keep = (node < 0) | np.isin(node, np.fromiter((int(n) for n in nodes), dtype=np.int64))
+        out = copy(self)
+        out.__dict__ = self.__getstate__()
+        out.__dict__.pop('_parsed_kept', None)
+        out.shape_matrix = self.shape_matrix[:, keep]
+        out.coordinate = [dof for dof, kept in zip(self.coordinate, keep) if kept]
+        held = set(out.coordinate)
+        out.reference_only = [dof for dof in self.reference_only if dof in held]
+        return out
 
     @property
     def num_shapes(self) -> int:
