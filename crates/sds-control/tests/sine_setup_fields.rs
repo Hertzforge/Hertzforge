@@ -856,7 +856,11 @@ fn a_band_under_the_identification_floor_is_warned_at_configure() {
         })
     };
     let (r, _) = wire(&c).check(&ctx);
-    assert!(warned(&r), "{:?}", r.warnings.iter().map(|i| i.reason).collect::<Vec<_>>());
+    assert!(
+        warned(&r),
+        "{:?}",
+        r.warnings.iter().map(|i| i.reason).collect::<Vec<_>>()
+    );
     // From 50 Hz the identification covers the band: no warning.
     set(&mut c, "test.band_hz", json!([50.0, 10000.0]));
     let (r, _) = wire(&c).check(&ctx);
