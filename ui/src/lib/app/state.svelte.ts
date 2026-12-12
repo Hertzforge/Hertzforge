@@ -513,11 +513,14 @@ class AnalyzeState {
 		}
 		const selection = this.app.project.selection;
 		try {
-			const res = await this.app.analysis.request<Actions>('project.actions', {
-				objects: selection.objects,
-				records: selection.records,
-				part: partForService(selection)
-			});
+			// waited for as an operation is: the service answers it beside whatever else runs, but the
+			// first pick of a model's modes can wait on their DOFs being read in, and an answer given up
+			// on at the usual 10 s left the table asking until the next pick
+			const res = await this.app.analysis.request<Actions>(
+				'project.actions',
+				{ objects: selection.objects, records: selection.records, part: partForService(selection) },
+				{ timeoutMs: RUN_TIMEOUT_MS }
+			);
 			if (seq !== this.actionSeq) return;
 			this.actions = res;
 			this.actionsError = null;

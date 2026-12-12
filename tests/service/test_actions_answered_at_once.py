@@ -74,13 +74,13 @@ PICKS = (['Model'], ['Model Modes'], ['Test Geometry'], ['Test Modes'],
          ['Model', 'Test Geometry'], ['Model Modes', 'Test Modes'], ['Model', 'Model Modes'])
 
 
-def _connection(project: Project, path) -> tuple[Service, Connection]:
+def _connection(project: Project, path, read_ahead: bool = True) -> tuple[Service, Connection]:
     project.save(path)
     service = Service()
     connection = Connection(service, None)
     asyncio.run(connection.project_request('project.open', {'path': str(path)}))
-    # what the open read ahead is in before the first pick is timed
-    service.reader.submit(lambda: None).result()
+    if read_ahead:
+        service.reader.submit(lambda: None).result()
     return service, connection
 
 
@@ -195,8 +195,10 @@ def test_a_pick_on_a_model_of_a_million_dofs_is_answered_in_well_under_a_second(
     # 600 by 600 by 2 nodes: 720,000 nodes, 2,160,000 DOFs in the model's set. Read in
     # Python string by string, the first pick of the model's modes took 1.8 s and every
     # pick of the two sets together 0.4 s; behind the project's lock, a pick waited out
-    # whatever held it, a save of a model of 8 GB for minutes
-    service, connection = _connection(_model(600), tmp_path / 'large.hforge')
+    # whatever held it, a save of a model of 8 GB for minutes. The first pick is made
+    # the moment the project is open, so it waits for what the open reads ahead: counting
+    # the nodes held in fewer than three directions by sorting the DOFs took 0.47 s of it
+    service, connection = _connection(_model(600), tmp_path / 'large.hforge', read_ahead=False)
     release = threading.Event()
 
     async def picks():
@@ -219,7 +221,25 @@ def test_a_pick_on_a_model_of_a_million_dofs_is_answered_in_well_under_a_second(
     try:
         took = asyncio.run(picks())
         print('picks answered in', ', '.join(f'{t * 1000:.0f} ms' for t in took))
-        assert max(took) < 0.5, f'a pick took {max(took):.2f} s'
+        assert max(took) < 0.2, f'a pick took {max(took):.2f} s'
     finally:
         release.set()
         service.close()
+
+
+@pytest.mark.timing
+def test_a_models_dofs_are_read_as_bytes_several_times_faster_than_by_the_expression():
+    # the open parses every DOF of a model's set to check it against its geometry, and a
+    # set of 17 million took 13 s by the regular expression; read as bytes, 2 s. Timed
+    # against each other on the same strings, so a slower machine does not fail it
+    from hertzforge import deform
+
+    dofs = [f'{node}{axis}' for node in range(1, 400_001) for axis in ('X+', 'Y+', 'Z+')]
+    started = time.perf_counter()
+    deform.parse_dofs(dofs)
+    fast = time.perf_counter() - started
+    started = time.perf_counter()
+    deform.parse_dofs([*dofs[:-1], ' ' + dofs[-1]])
+    slow = time.perf_counter() - started
+    print(f'read as bytes {fast:.2f} s, by the expression {slow:.2f} s')
+    assert 3 * fast < slow, (fast, slow)

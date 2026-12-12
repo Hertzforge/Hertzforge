@@ -378,6 +378,17 @@ def test_nodes_measured_in_fewer_than_three_directions_are_counted():
     assert partial_nodes(_set(['1X+', '1Y+', '1Z+', '1RX+', 'M1'])) == 0
 
 
+def test_nodes_numbered_far_apart_are_counted_as_close_ones_are():
+    # nodes numbered densely are counted in a table of every id; ids spread far wider than
+    # their count are sorted instead, and the two must agree
+    from hertzforge.core.correlate import partial_nodes
+
+    layout = [('X+', 'Y+', 'Z+'), ('Z+',), ('X+', 'Y-'), ('X-',), ('X+', 'Y+', 'Z+', 'RX+')]
+    for spacing in (1, 10**9):
+        dofs = [f'{(k + 1) * spacing}{d}' for k, axes in enumerate(layout) for d in axes]
+        assert partial_nodes(_set(dofs)) == 3, spacing
+
+
 class _Counted(list):
     """A DOF list that counts how often it is read through."""
 

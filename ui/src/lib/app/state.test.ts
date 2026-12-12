@@ -2063,4 +2063,17 @@ describe('what the selection can take', () => {
 		expect(a.actions?.table.columns[0].current).toBe(true);
 		expect(a.actionsError, 'an answer takes the reason down').toBeNull();
 	});
+
+	it('is waited for as long as an operation is, not given up on at the usual 10 s', async () => {
+		const app = new AppState(readConfig('?analysis=ws://127.0.0.1:1&control=ws://127.0.0.1:1'));
+		const asked: { method: string; timeoutMs?: number }[] = [];
+		(app.analysis as unknown as { request: unknown }).request = vi.fn(async (method: string, _params: unknown, options?: { timeoutMs?: number }) => {
+			asked.push({ method, timeoutMs: options?.timeoutMs });
+			return { table: { columns: [] } };
+		});
+		Object.defineProperty(app.analysis, 'isOpen', { get: () => true });
+		app.project.summary = summary;
+		await app.analyze.loadActions();
+		expect(asked.find((r) => r.method === 'project.actions')?.timeoutMs).toBeGreaterThanOrEqual(120_000);
+	});
 });
