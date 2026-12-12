@@ -40,6 +40,8 @@
 //!   seat's station setting, its file rules on Windows, its admin command and the
 //!   agent listener (TLS, installed client certificates only, only while the
 //!   setting is on); an agent connection's client is [`agent_client::AgentClient`].
+//! - [`sequence`]: a series' sequence file, its checks, its digest and the
+//!   providers its confirmation and instrument steps need.
 //!
 //! Hardware is reached only through `hertzforge-station`, the controller's one
 //! construction point; a run's `source` is `HARDWARE` only on physical NI devices,
@@ -50,6 +52,7 @@ pub mod agent_client;
 pub mod agent_seat;
 pub mod approvals;
 pub mod codec;
+pub mod confirm_recipes;
 pub mod explorer;
 pub mod interface;
 pub mod laws;
@@ -60,6 +63,7 @@ pub mod mimo_sine;
 pub mod mimo_twr;
 pub mod mixed;
 pub mod modal_test;
+pub mod notify;
 pub mod playback;
 pub mod prerun;
 pub mod profiles;
@@ -73,6 +77,7 @@ pub mod seat_acl;
 pub mod seat_admin;
 pub mod seat_protected;
 pub mod seat_setting;
+pub mod sequence;
 pub mod server;
 pub mod session;
 pub mod shock;

@@ -88,17 +88,24 @@ impl RandomRun {
         }
     }
 
+    /// Record how a stop the run thread may take from the station signal ends the
+    /// run, and who sent it, before the signal is set: the signal can end
+    /// identification or the coherence gate before the queued request is taken.
+    pub fn note_stop(&self, outcome: &'static str, by: &str) {
+        if let Ok(mut p) = self.shared.pending_stop.lock() {
+            if p.is_none() {
+                *p = Some((outcome, by.to_owned()));
+            }
+        }
+    }
+
     /// Start the controlled stop at the next output block, from the socket's
     /// thread, while the run thread is inside a control loop; the queued stop
     /// request then finds it under way. Records how the run will end, in case the
     /// ramp-down arrives before that request is taken. `false` when no stop ramp
     /// is configured or the run has not armed (the request alone stops it).
     pub fn begin_stop(&self, outcome: &'static str, by: &str) -> bool {
-        if let Ok(mut p) = self.shared.pending_stop.lock() {
-            if p.is_none() {
-                *p = Some((outcome, by.to_owned()));
-            }
-        }
+        self.note_stop(outcome, by);
         let ramp = self.shared.ramp.lock().ok().and_then(|r| r.clone());
         let started = ramp.is_some_and(|r| r.request_stop().is_some());
         if started {

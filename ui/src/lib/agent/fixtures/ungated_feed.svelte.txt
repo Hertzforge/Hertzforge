@@ -1,0 +1,8 @@
+<script lang="ts">
+	import { acquire } from '$lib/acquire/store.svelte';
+	const acq = acquire();
+</script>
+
+{#if acq.agent.holder}
+	<button onclick={() => acq.agent.takeBack()}>Take back the seat</button>
+{/if}

@@ -1422,6 +1422,26 @@ impl WireTwr {
             self.check_identification_drive(&mut r, fs);
         }
 
+        if let Some((_, _, preview)) = &shaped {
+            // The run's trust mask is the band and the reference floor, then the
+            // coherence gate, which only takes lines away: its coverage is at most
+            // this one, so under the floor the run is sure to end at identification.
+            let floor = self.shape.correction.min_band_energy;
+            if preview.coverage < floor {
+                r.errors.push(Item::field(
+                    "coverage_below_floor",
+                    "correction.band_hz",
+                    format!(
+                        "The correction band ({}) holds {} % of the reference's energy, under \
+                         the coverage floor ({} %); the run would end at identification. Widen \
+                         the band to the reference's content or lower the floor.",
+                        band_words(preview.band_hz),
+                        num(sig(100.0 * preview.coverage, 3)),
+                        num(sig(100.0 * floor, 3))
+                    ),
+                ));
+            }
+        }
         if let Some((stored, _, preview)) = &shaped {
             if preview.grid.fs_hz != stored.fs_hz && r.errors.is_empty() {
                 r.warnings.push(Item::field(
@@ -1768,6 +1788,23 @@ impl WireTwr {
                 c > 0.0 && c <= MAX_DRIVE_V,
                 &format!("it is above 0 and at most {} V.", num(MAX_DRIVE_V)),
             );
+        }
+        if let Some(c) = self.drive_clip_vpk {
+            // The clip comes first and the ceiling then ends the run on any drive
+            // over it: a clip over the ceiling never holds a sample.
+            if c > 0.0 && self.drive_vpk_ceiling > 0.0 && c > self.drive_vpk_ceiling {
+                r.warnings.push(Item::field(
+                    "clip_above_ceiling",
+                    "limits.drive_clip_vpk",
+                    format!(
+                        "The drive clip ({} V) is over the drive ceiling ({} V), so it \
+                         never acts: a drive that reaches it ends the run at the ceiling. Set \
+                         the clip at or under the ceiling, or leave it out.",
+                        num(c),
+                        num(self.drive_vpk_ceiling)
+                    ),
+                ));
+            }
         }
         if let Some(x) = self.drive_vrms_limit {
             positive(r, "limits.drive_vrms_limit", x);

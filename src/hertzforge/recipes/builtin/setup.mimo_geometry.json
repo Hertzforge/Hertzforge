@@ -1,0 +1,19 @@
+{
+ "format": "hertzforge-recipe/1",
+ "id": "setup.mimo_geometry",
+ "version": 1,
+ "title": "MIMO geometry through the rigid-body modes",
+ "summary": "A MIMO setup's control channels against the rigid-body motions their placement on the geometry gives. Listed; it runs once the run record carries a geometry placing the rigid-body sensors.",
+ "status": "waits",
+ "waits_on": "a geometry seed placing the rigid-body sensors of a MIMO setup",
+ "inputs": [
+  {
+   "name": "run",
+   "kind": "run_folder",
+   "required": true
+  }
+ ],
+ "parameters": {},
+ "operations": [],
+ "criteria": []
+}

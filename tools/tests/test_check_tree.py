@@ -285,3 +285,18 @@ def test_the_readme_states_the_license_rule_the_checks_enforce():
     assert not any(name.startswith(('LGPL', 'MPL')) for name in check_tree.ALLOWED_LICENSES)
     assert 'OFL-1.1' in check_tree.ALLOWED_LICENSES
     assert 'npm packages' in rule and 'permissive only' in rule and 'OFL-1.1' in rule
+
+
+def test_a_long_line_without_an_address_is_read_in_linear_time():
+    import time
+    line = 'aB3+.-' * 33334            # 200,004 characters a scheme may hold, no '://'
+    start = time.perf_counter()
+    assert check_tree.without_references(line) == line
+    assert time.perf_counter() - start < 1.0
+
+
+def test_an_address_after_a_long_run_is_still_found():
+    reference = 'https://example.org/a'
+    listed = frozenset({check_tree.reference_hash(reference)})
+    line = 'x' * 50000 + ' ' + reference + ' end'
+    assert check_tree.without_references(line, listed) == 'x' * 50000 + '  end'

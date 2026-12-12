@@ -134,7 +134,7 @@ async def _study(client, socket, validate, seen):
     validate(hello)
     assert hello == {'type': 'hello', 'protocol': 'sds/1',
                      'service': 'analysis', 'version': hello['version'],
-                     'interface': '1.0'}
+                     'interface': '1.1'}
 
     catalog, frame = await client.call('catalog.list', raw=True)
     assert isinstance(frame, str)

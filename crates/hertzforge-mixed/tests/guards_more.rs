@@ -53,7 +53,11 @@ fn kind(s: &MixedService) -> Option<MixedTripKind> {
 fn a_velocity_limit_on_the_raw_samples_ends_the_run() {
     let mut t = table();
     t.channels[0].abort.velocity_ips = Some(2.8);
-    let c = quick(config(vec![floor(0.01), tone("t1", fixed(60.0), 3.0)]));
+    let mut c = quick(config(vec![floor(0.01), tone("t1", fixed(60.0), 3.0)]));
+    // Identified at its -12 dB on this floor (0.78 g rms, flat down to 20 Hz)
+    // the control point's own velocity peaks reach about 2.8 in/s: the
+    // identification is held 8 dB further down so the trip is the tone's.
+    c.identification.sysid_level_db = -20.0;
     for on in [true, false] {
         let mut c = c.clone();
         c.limits.kinematic_monitor = on;
@@ -295,8 +299,9 @@ fn a_floor_law_fault_ends_the_run_by_the_controlled_stop() {
     assert!(s.end_reason().unwrap().starts_with("Floor law fault"));
 }
 
-/// Between the identification and the engage the station is parked: no
-/// engine, nothing played; proceeding restarts it and the run closes its loop.
+/// Until identification the station is armed and not started; between the
+/// identification and the engage it is parked: no engine, nothing played;
+/// proceeding restarts it and the run closes its loop.
 #[test]
 fn the_station_is_parked_through_the_gate_and_review_and_restarts_at_engage() {
     let mut s = MixedService::new(
@@ -310,7 +315,9 @@ fn the_station_is_parked_through_the_gate_and_review_and_restarts_at_engage() {
     .unwrap()
     .with_block_frames(BLOCK);
     s.arm().unwrap();
-    assert!(s.engine_health().is_some());
+    // Armed, not started: a hardware output that does not regenerate runs dry
+    // if it is started and left unfed; identification starts it.
+    assert!(s.engine_health().is_none() && s.drive_is_zero());
     s.run_sysid(0).unwrap();
     assert!(s.engine_health().is_none() && s.drive_is_zero());
     assert!(s.coherence_gate().unwrap());

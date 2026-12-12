@@ -54,6 +54,16 @@ export function snappedRange(lo: number, hi: number): [number, number] {
 	return [a, b];
 }
 
+/**
+ * The columns, one a series, a plot's y range is set from: each series still on the plot, less one
+ * the service sends with `autoscale: false`. That is a model's prediction, drawn on the range its
+ * measurements set and clipped outside it: an FRF synthesized from modes with no rigid-body modes
+ * falls toward zero at low frequency and would otherwise pull the floor decades under the data.
+ */
+export function rangedColumns<T>(series: readonly { autoscale?: boolean }[], cols: readonly T[], kept: (index: number) => boolean = () => true): T[] {
+	return cols.filter((_, i) => kept(i) && series[i]?.autoscale !== false);
+}
+
 /** An axis's labeled edge on the picture: the box corners it runs between, by index, and the unit direction pointing away from the box, where its labels go. */
 export interface LabeledEdge {
 	from: number;
