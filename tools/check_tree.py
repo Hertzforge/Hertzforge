@@ -103,8 +103,10 @@ REFERENCES = frozenset({
 _WORD = re.compile(r'[a-z0-9]+')
 
 #: an address in a line: a scheme, `://`, and everything to the next space,
-#: quote or bracket
-_ADDRESS = re.compile(r'[a-z][a-z0-9+.-]*://[^\s\'"<>()\[\]]+', re.IGNORECASE)
+#: quote or bracket. The scheme is at most 32 characters: unbounded, the search
+#: takes time in the square of a line's length on a long run of scheme
+#: characters with no `://` (a data URI in a one-file page), hours on one line.
+_ADDRESS = re.compile(r'[a-z][a-z0-9+.-]{0,31}://[^\s\'"<>()\[\]]+', re.IGNORECASE)
 
 
 def phrase_hash(text: str) -> str:

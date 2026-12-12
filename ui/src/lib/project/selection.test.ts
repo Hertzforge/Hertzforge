@@ -124,6 +124,40 @@ describe('element groups picked together', () => {
 	});
 });
 
+describe('element groups with a shape set', () => {
+	const order = ['Plate', 'Modes'];
+	const groups = clickPart(clickPart(EMPTY, 'Plate', 'group', 1), 'Plate', 'group', 3, { toggle: true }, [1, 2, 3]);
+
+	it('Cmd adds a shape set and keeps the groups picked', () => {
+		const both = clickObject(groups, 'Modes', order, { toggle: true });
+		expect(both.objects).toEqual(['Plate', 'Modes']);
+		expect(partForService(both)).toEqual({ kind: 'group', id: 1, ids: [1, 3] });
+	});
+
+	it('modes picked under the set with Cmd keep the groups too', () => {
+		const some = clickRecord(groups, 'Modes', 2, { toggle: true });
+		expect(some.records).toEqual({ Modes: [2] });
+		expect(some.part?.ids).toEqual([1, 3]);
+		expect(clickRecords(groups, 'Modes', [0, 1], { toggle: true }).part?.ids).toEqual([1, 3]);
+	});
+
+	it('Cmd on a group keeps the set and the modes picked under it', () => {
+		const modes = clickRecord(EMPTY, 'Modes', 0);
+		const both = clickPart(modes, 'Plate', 'group', 2, { toggle: true }, [1, 2, 3]);
+		expect(both.objects).toEqual(['Plate', 'Modes']);
+		expect(both.records).toEqual({ Modes: [0] });
+		expect(both.part).toEqual({ name: 'Plate', kind: 'group', id: 2 });
+	});
+
+	it('the groups go with their geometry, and a plain click starts again', () => {
+		const both = clickObject(groups, 'Modes', order, { toggle: true });
+		expect(clickObject(both, 'Plate', order, { toggle: true }).part).toBeNull();
+		expect(clickObject(both, 'Modes', order).part).toBeNull();
+		expect(clickRecord(both, 'Modes', 1).part).toBeNull();
+		expect(clickPart(both, 'Plate', 'group', 2, {}, [1, 2, 3]).objects).toEqual(['Plate']);
+	});
+});
+
 describe('solids picked together', () => {
 	const one = clickPart(EMPTY, 'Frame', 'solid', 1);
 

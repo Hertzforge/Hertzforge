@@ -189,9 +189,9 @@ def test_each_template_carries_the_record_facts(projects, name):
 
 def test_the_mixed_template_shows_each_part_with_its_unit(projects):
     _html, blocks, text = _page(projects['mixed'], _report(projects['mixed']))
-    assert 'narrowband 1 at 419.375 Hz: 0.002125 g^2/Hz measured, 0.0025 g^2/Hz its ' \
-        'reference, error -0.90 dB (at 5.75 s from engage, 0 dB)' in text
-    assert 'the floor: 0.3142 g rms measured, 0.4472 g rms its reference' in text
+    assert 'narrowband 1 at 417.373 Hz: 0.002566 g^2/Hz measured, 0.0025 g^2/Hz its ' \
+        'reference, error +0.19 dB (at 6.5 s from engage, 0 dB)' in text
+    assert 'the floor: 0.3123 g rms measured, 0.4472 g rms its reference' in text
     assert 'tone 1: no point recorded' in text
     captions = [b.get('caption', '') for b in blocks]
     assert any(c.startswith('Floor with the tones taken out') for c in captions)
@@ -395,6 +395,86 @@ def test_the_services_own_stops_are_not_operator_actions(projects):
         'stop began: a stop command from Bench agent (controller)']
 
 
+def test_an_agent_note_is_no_operator_or_controller_event(projects):
+    # an agent client's own note names its sender as a level change does, but it
+    # is the agent's record of its reasoning: kept, listed apart, never an action
+    entries = [
+        ('agent_note', 'Bench agent: the third resonance moved; holding at -6 dB',
+         {'time': '2026-12-09T10:00:00Z', 'action': 'observe', 'actor': 'Bench agent',
+          'by': 'Bench agent (controller)', 'text': 'the third resonance moved'}),
+        ('level', 'level -3.0 dB, from Bench agent (controller)',
+         {'level_db': -3.0, 'by': 'Bench agent (controller)'}),
+    ]
+
+    def change(record):
+        for kind, text, data in entries:
+            record.log.append({'seq': record.log[-1]['seq'] + 1,
+                               'at_unix': record.log[-1]['at_unix'] + 1, 'frame': None,
+                               'kind': kind, 'text': text, 'data': data})
+    changed = rr.facts(_changed(projects['random'], change)['Run Record'])
+    added = {text for _kind, text, _data in entries}
+    assert [e.text for e in changed.operator_actions if e.text in added] == [
+        'level -3.0 dB, from Bench agent (controller)']
+    listed = (*changed.holds, *changed.resumes, *changed.trips, *changed.alarms,
+              *changed.overloads)
+    assert not [e for e in listed if e.kind == 'agent_note']
+    assert [e.data['action'] for e in changed.agent_notes] == ['observe']
+
+
+def test_a_sequence_entry_is_no_operator_action(projects):
+    # the sequence runner's entries name the series' starter as their sender, but
+    # they are the series' record: never counted as an operator's action
+    entries = [
+        ('sequence', 'step 1 of 2: run random',
+         {'action': 'sequence', 'sequence': 'two lengths', 'step': 0,
+          'by': 'Bench agent (agent)'}),
+        ('level', 'level -3.0 dB, from Operator',
+         {'level_db': -3.0, 'by': 'Operator'}),
+    ]
+
+    def change(record):
+        for kind, text, data in entries:
+            record.log.append({'seq': record.log[-1]['seq'] + 1,
+                               'at_unix': record.log[-1]['at_unix'] + 1, 'frame': None,
+                               'kind': kind, 'text': text, 'data': data})
+    changed = rr.facts(_changed(projects['random'], change)['Run Record'])
+    added = {text for _kind, text, _data in entries}
+    assert [e.text for e in changed.operator_actions if e.text in added] == [
+        'level -3.0 dB, from Operator']
+
+
+def test_the_controller_lost_and_back_notes_are_no_operator_actions(projects):
+    # the service's notes that the controller's connection was lost, that
+    # control is back, and that a hand-off's scope ended name the client they
+    # are about in `by`: not a sender
+    entries = [
+        ('note', ('controller lost: Operator closed its connection; the run goes on, and '
+                  'stops with its controlled stop in 30 s unless control is claimed'),
+         {'action': 'controller_lost', 'by': 'Operator closed its connection'}),
+        ('note', 'controller back: Operator holds control again',
+         {'action': 'controller_back', 'by': 'Operator'}),
+        ('note', 'the run scope ended with its run: the seat returns to Operator',
+         {'action': 'run_scope_ended', 'by': 'Bench (agent)', 'to': 'Operator'}),
+        ('note', 'the series scope ended with its last run: the seat returns to Operator',
+         {'action': 'series_scope_ended', 'by': 'Bench (agent)', 'to': 'Operator'}),
+        ('level', 'level -3.0 dB, from Operator',
+         {'level_db': -3.0, 'by': 'Operator'}),
+    ]
+
+    def change(record):
+        for kind, text, data in entries:
+            record.log.append({'seq': record.log[-1]['seq'] + 1,
+                               'at_unix': record.log[-1]['at_unix'] + 1, 'frame': None,
+                               'kind': kind, 'text': text, 'data': data})
+    changed = rr.facts(_changed(projects['random'], change)['Run Record'])
+    added = {text for _kind, text, _data in entries}
+    assert [e.text for e in changed.operator_actions if e.text in added] == [
+        'level -3.0 dB, from Operator']
+    # still in the run's events, as before
+    assert {e.data.get('action') for e in changed.events if e.text in added} >= {
+        'controller_lost', 'controller_back', 'run_scope_ended', 'series_scope_ended'}
+
+
 def test_the_service_senders_are_the_services_own():
     # the report's list is the one the service names in its run logs
     with open(os.path.join(ROOT, 'crates', 'sds-control', 'src', 'session.rs'),
@@ -548,7 +628,7 @@ OUTCOME = {
               '312.527 Hz'),
              ("24 points in the controller's settle window, not judged; "
               '3.503 s at full level')),
-    'mixed': 'floor: 12 of 12 lines within -3/+3 dB, worst +0.88 dB at 336 Hz',
+    'mixed': 'floor: 12 of 12 lines within -3/+3 dB, worst +0.81 dB at 128 Hz',
     'classical_shock': ('control channel 1: 1 of 1 pulses within its tolerance, worst '
                         'pulse 1 with 0.4% error'),
     'srs': 'control channel 1: 7 of 7 bands within -3/+3 dB, worst +2.31 dB at 634.96 Hz',

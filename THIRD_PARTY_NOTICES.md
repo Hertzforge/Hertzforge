@@ -48,8 +48,11 @@ its own license. `tools/check_licenses.py` reads every installed package's licen
 |---|---|---|
 | numpy, scipy, h5py, pandas, pint, threadpoolctl | BSD-3-Clause | arrays, signal processing, HDF5 files, tables, units, BLAS threads |
 | netCDF4, openpyxl, pyamg | MIT | Rattlesnake `.nc4` files, Excel channel tables, multigrid for the iterative modal solve |
+| websockets | BSD-3-Clause | the analysis service's server and the client library's connections |
+| mcp, the official MCP Python SDK (only with the optional `mcp` extra, whose own dependencies each carry their own permissive license) | MIT | the MCP adapter |
 | certifi (netCDF4's dependency) | MPL-2.0 | used unmodified; source at github.com/certifi/python-certifi |
 | cadquery-ocp-novtk (the `OCP` bindings) | Apache-2.0 | solids, booleans and STEP/IGES import |
+| pyOpenSSL, with cryptography (Apache-2.0 or BSD-3-Clause, carrying OpenSSL, Apache-2.0), cffi (MIT-0) and pycparser (BSD-3-Clause) | Apache-2.0 | the analysis service's agent listener: TLS 1.3 with a client certificate pinned by its fingerprint |
 | OpenCASCADE Technology 8.0.1, inside that wheel | LGPL-2.1 with the Open CASCADE exception | shipped as shared libraries, unmodified and replaceable; source at github.com/Open-Cascade-SAS/OCCT, tag `V8_0_1` |
 
 Hertzforge makes use of facilities provided by the Open CASCADE Technology software

@@ -1,0 +1,89 @@
+{
+ "format": "hertzforge-report-template/1",
+ "id": "default",
+ "version": 1,
+ "title": "Check report",
+ "institution": {
+  "name": "",
+  "lines": [],
+  "logo": null
+ },
+ "sections": [
+  {
+   "kind": "heading",
+   "text": "{recipe.title}: {verdict}"
+  },
+  {
+   "kind": "fields",
+   "fields": [
+    [
+     "Verdict",
+     "verdict"
+    ],
+    [
+     "Judged by",
+     "judged_by"
+    ],
+    [
+     "Recipe",
+     "recipe.id"
+    ],
+    [
+     "Recipe version",
+     "recipe.version"
+    ],
+    [
+     "Recipe digest",
+     "recipe.digest"
+    ],
+    [
+     "Run folder",
+     "data.run_folder"
+    ],
+    [
+     "Run",
+     "data.run_uid"
+    ],
+    [
+     "Source",
+     "data.source"
+    ],
+    [
+     "Stream",
+     "data.stream"
+    ],
+    [
+     "Stream SHA-256",
+     "data.stream_sha256"
+    ],
+    [
+     "Checks passed",
+     "counts.passed"
+    ],
+    [
+     "Checks failed",
+     "counts.failed"
+    ],
+    [
+     "Checks not judged",
+     "counts.not_judged"
+    ]
+   ]
+  },
+  {
+   "kind": "checks",
+   "show": "all"
+  },
+  {
+   "kind": "narrative",
+   "label": "Notes"
+  },
+  {
+   "kind": "signatures",
+   "lines": [
+    "Prepared by",
+    "Reviewed by"
+   ]
+  }
+ ]
+}

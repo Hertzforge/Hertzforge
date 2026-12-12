@@ -541,7 +541,7 @@ export interface MimoTwrChannelVerdict {
 
 export interface MimoTwrPlayVerdict {
 	passed: boolean;
-	global_rms_error_pct: number;
+	global_rms_error_pct: number | null;
 	controls: MimoTwrChannelVerdict[];
 }
 

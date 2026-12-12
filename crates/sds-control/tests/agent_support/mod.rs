@@ -140,6 +140,9 @@ pub struct AgentCalls {
     ws: AgentWs,
     next_id: i64,
     pub events: Vec<Value>,
+    /// The calls send params off the description on purpose (a walk of every
+    /// method with the same params): only their answers are checked.
+    pub off_description: bool,
 }
 
 impl AgentCalls {
@@ -148,6 +151,7 @@ impl AgentCalls {
             ws,
             next_id: 1,
             events: Vec::new(),
+            off_description: false,
         }
     }
 
@@ -156,7 +160,7 @@ impl AgentCalls {
     pub async fn call(&mut self, method: &str, params: Value, wait: Duration) -> Option<Value> {
         let id = self.next_id;
         self.next_id += 1;
-        let req = json!({"type": "request", "id": id, "method": method, "params": params});
+        let req = json!({"type": "request", "id": id, "method": method, "params": params.clone()});
         self.ws.send(Message::Text(req.to_string())).await.ok()?;
         let deadline = Instant::now() + wait;
         loop {
@@ -168,6 +172,13 @@ impl AgentCalls {
             if let Message::Text(t) = msg {
                 let v: Value = serde_json::from_str(&t).unwrap();
                 if v["type"] == "response" && v["id"] == id {
+                    // Checked against the protocol description, as a person's are.
+                    crate::support::traffic::assert_described_with(
+                        method,
+                        &params,
+                        &v,
+                        !self.off_description,
+                    );
                     return Some(v);
                 }
                 if v["type"] == "event" {

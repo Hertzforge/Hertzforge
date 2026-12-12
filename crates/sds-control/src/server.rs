@@ -76,8 +76,15 @@ mod agent_methods;
 mod approval_methods;
 #[path = "server_explorer.rs"]
 mod explorer_methods;
+#[path = "server_instruments.rs"]
+mod instrument_methods;
+#[path = "server_notes.rs"]
+mod note_methods;
+pub use instrument_methods::BankProvider;
 #[path = "server_seat.rs"]
 mod seat_methods;
+#[path = "server_sequence.rs"]
+mod sequence_methods;
 pub use seat_methods::CallFlags;
 #[path = "server_modal_test.rs"]
 mod modal_test_methods;
@@ -303,7 +310,9 @@ pub(crate) const METHODS: &str = "session.state, session.claim, session.release,
     modal_test.drive_stop, modal_test.sim_hit, modal_test.end, modal_test.abort, \
     modal_test.reset, modal_test.clear, modal_test.state, modal_test.log, laws.list, laws.import, laws.check, sim.profiles, \
     sim.start, sim.stop, sim.state, seat.hand_off, seat.take_back, seat.request, \
-    seat.approve, seat.decline, seat.why, seat.answer, seat.setup_ready and run.outcome";
+    seat.approve, seat.decline, seat.why, seat.answer, seat.setup_ready, run.outcome, \
+    run.note, sequence.load, sequence.validate, sequence.start, sequence.status, \
+    sequence.stop, instrument.list, instrument.read and instrument.action";
 
 /// Refuse to serve anywhere but loopback. `localhost` and any loopback address pass.
 pub fn check_loopback(host: &str) -> Result<(), String> {
@@ -380,7 +389,15 @@ pub struct ServiceOptions {
     /// law's engage, where one late call stops the run, failed a case with nothing
     /// wrong in it. So the wire tests pass a stopped clock.
     pub mimo_mixed_check_clocks: Option<hertzforge_mimo_mixed_laws::MimoMixedCheckClocks>,
+    /// How long a series handed to an agent without walk-away goes on with no
+    /// person's connection open before it stops at its next step ([`PERSON_GRACE`]).
+    pub person_grace: Duration,
 }
+
+/// How long a series handed off without walk-away goes on with nobody's connection
+/// open but agents' (a screen reconnecting, a laptop's lid closed a moment); then it
+/// stops at its next step, and a live run finishes under its own rules.
+pub const PERSON_GRACE: Duration = Duration::from_secs(30);
 
 /// The simulated MIMO driver ([`crate::mimo::sim::SimulatedMimoDriver`]) at `speed`
 /// simulated seconds per wall second: for wire tests that exercise the protocol
@@ -443,6 +460,7 @@ impl Default for ServiceOptions {
             keep_table: false,
             mimo_sine_law_budget: None,
             mimo_mixed_check_clocks: None,
+            person_grace: PERSON_GRACE,
         }
     }
 }
@@ -518,6 +536,14 @@ impl Out {
             }
         })
     }
+}
+
+/// An open connection as the seat sees it: the agent client it arrived as
+/// (`None`: a person's) and its address.
+#[derive(Debug, Clone)]
+pub(crate) struct Peer {
+    pub agent: Option<AgentClient>,
+    pub addr: String,
 }
 
 /// A connection, as the service sees it.
@@ -1110,8 +1136,11 @@ pub struct Service {
     /// configure in flight is about to replace.
     seat_serial: tokio::sync::Mutex<()>,
     /// The connections now open, each with the agent client it arrived as (`None`:
-    /// a person's).
-    peers: std::sync::Mutex<HashMap<ConnId, Option<AgentClient>>>,
+    /// a person's) and its address.
+    peers: std::sync::Mutex<HashMap<ConnId, Peer>>,
+    /// Since when no person's connection has been open (`None` while one is): a
+    /// series handed off without walk-away needs a person present.
+    people_gone: std::sync::Mutex<Option<Instant>>,
     /// The highest level the site allows an agent client: the station's seat
     /// setting the service watches, else [`SeatOff`].
     site_ceiling: std::sync::RwLock<Arc<dyn SiteCeiling>>,
@@ -1121,6 +1150,16 @@ pub struct Service {
     /// Each module's configuration as last configured, by configure method: what
     /// an agent's configure is held to (`crate::seat_protected`).
     baselines: std::sync::Mutex<HashMap<&'static str, Value>>,
+    /// The loaded sequence and its series (`sequence.*`).
+    sequence: std::sync::Mutex<sequence_methods::Slot>,
+    /// Which agent clients took part in each run, and its notes (`run.note`).
+    notes: std::sync::Mutex<note_methods::NoteLedger>,
+    /// What a sequence's confirm, wait_for and action steps are carried out by.
+    sequence_providers: std::sync::RwLock<crate::sequence::Providers>,
+    /// The station's instruments, once started (`Service::start_instruments`).
+    instruments: std::sync::OnceLock<instrument_methods::Station>,
+    /// Off only in a test of what stands behind the instruments' arm gate.
+    instrument_gate_off: std::sync::atomic::AtomicBool,
 }
 
 fn unix_s() -> u64 {
@@ -1340,9 +1379,15 @@ impl Service {
             drive_gate: tokio::sync::RwLock::new(()),
             seat_serial: tokio::sync::Mutex::new(()),
             peers: std::sync::Mutex::new(HashMap::new()),
+            people_gone: std::sync::Mutex::new(Some(Instant::now())),
             site_ceiling: std::sync::RwLock::new(site_ceiling),
             baselines: std::sync::Mutex::new(HashMap::new()),
             checks: std::sync::Mutex::new(HashMap::new()),
+            sequence: std::sync::Mutex::new(sequence_methods::Slot::default()),
+            notes: std::sync::Mutex::new(note_methods::NoteLedger::default()),
+            sequence_providers: std::sync::RwLock::new(Default::default()),
+            instruments: std::sync::OnceLock::new(),
+            instrument_gate_off: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -1364,7 +1409,16 @@ impl Service {
             peer,
             agent,
         };
-        self.peers().insert(conn.id, conn.agent.clone());
+        self.peers().insert(
+            conn.id,
+            Peer {
+                agent: conn.agent.clone(),
+                addr: conn.peer.clone(),
+            },
+        );
+        if conn.agent.is_none() {
+            *self.people_gone() = None;
+        }
         conn
     }
 
@@ -1475,6 +1529,9 @@ impl Service {
     }
 
     fn session_changed(&self, inner: &Inner) {
+        self.sync_seat_closing(inner);
+        self.notes_tick(inner);
+        self.sequence_seat_check(inner);
         let live = inner.any_live();
         let seq = self.seq.fetch_add(1, Ordering::Relaxed);
         let _ = self.events.send(Arc::new(Out::Session {
@@ -1647,6 +1704,17 @@ impl Service {
                 svc.orphan_clock().await;
             }
         });
+        if self.opts.record.notify != crate::notify::Notifier::none() {
+            let svc = self.clone();
+            tokio::spawn(async move {
+                let mut tick = tokio::time::interval(Duration::from_millis(500));
+                tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                loop {
+                    tick.tick().await;
+                    svc.notify_reports().await;
+                }
+            });
+        }
     }
 
     /// A run published `v`: send `random.state` if what it shows changed, and the
@@ -1686,14 +1754,23 @@ impl Service {
     /// Run the orphan clock: give up an absent seat, and safe-stop an unattended run.
     async fn orphan_clock(&self) {
         let mut inner = self.inner.lock().await;
+        self.notes_tick(&inner);
         let live = inner.any_live();
         let open = self.open_conns();
-        let agent_held = inner.session.agent_seat().is_some();
+        let agent_held = inner
+            .session
+            .agent_seat()
+            .map(|a| seat_methods::agent_name(&a.client));
         let e = inner
             .session
             .expire_with(Instant::now(), live, &|c| open.contains(&c));
-        if e.changed && agent_held {
+        if let Some(agent) = agent_held.as_deref().filter(|_| e.changed) {
             // An absent agent's timeout ran out: the seat went back to the person.
+            let to = inner
+                .session
+                .holder_conn()
+                .map(|c| inner.session.client_name(c, ""));
+            self.tell_returned(agent, to.as_deref(), "stayed away past its timeout");
             self.seat_returned(&inner);
         }
         if e.changed {
@@ -2232,7 +2309,13 @@ impl Service {
     /// The connection went: with a goodbye (a clean close) control is free at once;
     /// without one, the seat is kept for the timeout.
     pub async fn disconnected(&self, conn: &Conn, goodbye: bool) {
-        self.peers().remove(&conn.id);
+        {
+            let mut peers = self.peers();
+            peers.remove(&conn.id);
+            if !peers.values().any(|p| p.agent.is_none()) {
+                self.people_gone().get_or_insert_with(Instant::now);
+            }
+        }
         self.displays().remove(&conn.id);
         self.mimo_displays().remove(&conn.id);
         self.shock_displays().remove(&conn.id);
@@ -2451,12 +2534,18 @@ impl Service {
             if self.closing.load(Ordering::SeqCst) {
                 return Err(shutting_down());
             }
+            if instrument_methods::arms_a_run(method) {
+                self.instrument_gate()?;
+            }
             Some(gate)
         } else {
             None
         };
         match method {
-            "random.configure" => self.random_configure(conn, params).await,
+            "random.configure" => {
+                MethodError::only_params(params, &["config", "dry_run"])?;
+                self.random_configure(conn, params).await
+            }
             "random.config" => Ok(self.random_config().await),
             "mimo_random.reference.build_breakpoints"
             | "mimo_random.reference.validate"
@@ -2475,9 +2564,15 @@ impl Service {
             "mimo_sine.configure" => self.mimo_sine_configure(conn, params).await,
             "mimo_twr.configure" => self.mimo_twr_configure(conn, params).await,
             "mimo_sine.config" => Ok(self.mimo_sine_config().await),
-            "sine.configure" => self.sine_configure(conn, params).await,
+            "sine.configure" => {
+                MethodError::only_params(params, &["config", "dry_run"])?;
+                self.sine_configure(conn, params).await
+            }
             "sine.config" => Ok(self.sine_config().await),
-            "sine.profile.validate" => self.sine_profile_validate(params).await,
+            "sine.profile.validate" => {
+                MethodError::only_params(params, &["profile", "band_hz", "feasibility"])?;
+                self.sine_profile_validate(params).await
+            }
             "mixed.configure" => self.mixed_configure(conn, params).await,
             "mixed.config" => Ok(self.mixed_config().await),
             "mimo_mixed.configure" => self.mimo_mixed_configure(conn, params).await,
@@ -2568,12 +2663,22 @@ impl Service {
 
             "seat.hand_off" => self.seat_hand_off(conn, params).await,
             "seat.take_back" => self.seat_take_back(conn, params).await,
+            "seat.clients" => self.seat_clients(conn),
             "seat.request" => self.seat_request(conn, params).await,
             "seat.approve" | "seat.decline" | "seat.why" | "seat.setup_ready" => {
                 self.seat_decide(conn, method, params).await
             }
             "seat.answer" => self.seat_answer(conn, params).await,
             "run.outcome" => self.run_outcome(conn, params).await,
+            "run.note" => self.run_note(conn, params).await,
+            "sequence.load" => self.sequence_load(conn, params).await,
+            "sequence.validate" => self.sequence_validate(conn, params).await,
+            "sequence.start" => self.sequence_start(conn).await,
+            "sequence.status" => Ok(self.sequence_status()),
+            "sequence.stop" => self.sequence_stop(conn).await,
+            "instrument.list" => Ok(self.instrument_list()),
+            "instrument.read" => self.instrument_read(params),
+            "instrument.action" => self.instrument_action(conn, params).await,
 
             "station.list" => self.station_list(params).await,
             "station.select" => self.station_select(conn, params).await,
@@ -2584,18 +2689,33 @@ impl Service {
             "channels.set" => self.channels_set(conn, params).await,
             "channels.apply" => self.channels_apply(conn, params).await,
 
-            "random.arm" => self.random_arm(conn, params, false).await,
+            "random.arm" => {
+                MethodError::only_params(params, &["override_ack"])?;
+                self.random_arm(conn, params, false).await
+            }
             "random.start" => self.random_arm(conn, params, true).await,
             "random.proceed" => self.random_proceed(conn).await,
-            "random.level" => self.random_level(conn, params).await,
-            "random.mode" => self.random_mode(conn, params).await,
+            "random.level" => {
+                MethodError::only_params(params, &["delta_db", "to_db"])?;
+                self.random_level(conn, params).await
+            }
+            "random.mode" => {
+                MethodError::only_params(params, &["mode"])?;
+                self.random_mode(conn, params).await
+            }
             "random.stop" => self.random_end(conn, false).await,
             "random.abort" => self.random_end(conn, true).await,
             "random.reset" => self.random_reset(conn).await,
             "random.clear" => self.random_clear(conn).await,
             "random.state" => Ok(self.state_now().await),
-            "random.log" => self.random_log(params).await,
-            "random.subscribe" => self.random_subscribe(conn, params).await,
+            "random.log" => {
+                MethodError::only_params(params, &["since"])?;
+                self.random_log(params).await
+            }
+            "random.subscribe" => {
+                MethodError::only_params(params, &["default", "rate_hz", "plots"])?;
+                self.random_subscribe(conn, params).await
+            }
 
             "mimo_random.setup" => self.mimo_setup(conn, params).await,
             "mimo_random.validate" => self.mimo_validate(params).await,
@@ -2694,25 +2814,49 @@ impl Service {
             "mimo_twr.log" => self.mimo_twr_log(params).await,
             "mimo_twr.plays" => self.mimo_twr_plays(params).await,
             "mimo_twr.report" => Ok(self.mimo_twr_report().await),
-            "sine.profile.import" => self.sine_profile_import(params).await,
-            "sine.arm" => self.sine_arm(conn, params, false).await,
+            "sine.profile.import" => {
+                MethodError::only_params(params, &["path", "text"])?;
+                self.sine_profile_import(params).await
+            }
+            "sine.arm" => {
+                MethodError::only_params(params, &["override_ack"])?;
+                self.sine_arm(conn, params, false).await
+            }
             "sine.start" => self.sine_arm(conn, params, true).await,
             "sine.proceed" => self.sine_proceed(conn).await,
-            "sine.level" => self.sine_level(conn, params).await,
-            "sine.mode" => self.sine_mode(conn, params).await,
+            "sine.level" => {
+                MethodError::only_params(params, &["delta_db", "to_db"])?;
+                self.sine_level(conn, params).await
+            }
+            "sine.mode" => {
+                MethodError::only_params(params, &["mode"])?;
+                self.sine_mode(conn, params).await
+            }
             "sine.hold" => self.sine_hold(conn, true).await,
             "sine.resume" => self.sine_hold(conn, false).await,
             "sine.reverse" => self.sine_reverse(conn).await,
-            "sine.jog" => self.sine_jog(conn, params).await,
-            "sine.goto" => self.sine_goto(conn, params).await,
-            "sine.adjust" => self.sine_adjust(conn, params).await,
+            "sine.jog" => {
+                MethodError::only_params(params, &["delta_hz"])?;
+                self.sine_jog(conn, params).await
+            }
+            "sine.goto" => {
+                MethodError::only_params(params, &["hz"])?;
+                self.sine_goto(conn, params).await
+            }
+            "sine.adjust" => {
+                MethodError::only_params(params, &["key", "value"])?;
+                self.sine_adjust(conn, params).await
+            }
             "sine.stop" => self.sine_end(conn, false).await,
             "sine.abort" => self.sine_end(conn, true).await,
             "sine.reset" => self.sine_reset(conn).await,
             "sine.clear" => self.sine_clear(conn).await,
             "sine.state" => Ok(self.sine_state_now().await),
             "sine.log" => self.sine_log(params).await,
-            "sine.subscribe" => self.sine_subscribe(conn, params).await,
+            "sine.subscribe" => {
+                MethodError::only_params(params, &["default", "rate_hz", "plots"])?;
+                self.sine_subscribe(conn, params).await
+            }
             "mixed.arm" => self.mixed_arm(conn, params, false).await,
             "mixed.start" => self.mixed_arm(conn, params, true).await,
             "mixed.proceed" | "mixed.level" | "mixed.mode" | "mixed.hold" | "mixed.resume"
@@ -3915,6 +4059,9 @@ async fn stop_run(run: &RandomRun, outcome: &'static str, by: String, wait: bool
     }
     run.note_request_level();
     if v.state == State::Running && matches!(v.phase, "sysid" | "coherence_gate") {
+        // Who sent it goes first: the signal alone ends the phase, as a stop whose
+        // sender the run was not told of.
+        run.note_stop(outcome, &by);
         run.signal(STOP);
     }
     // While the loop drives, the drive starts down at the next output block, not
@@ -4023,6 +4170,30 @@ pub async fn serve_as_agent(
     service.start_background();
     loop {
         let (stream, peer) = listener.accept().await?;
+        let service = service.clone();
+        let client = client.clone();
+        tokio::spawn(async move {
+            if let Err(e) = connection(stream, peer.to_string(), service, Some(client), None).await
+            {
+                eprintln!("sds-control: connection ended: {e}");
+            }
+        });
+    }
+}
+
+/// As [`serve_as_agent`], every connection named as arriving from `peer`: the seam
+/// the wire tests drive an agent on another computer through (a walk-away hand-off
+/// refuses one on this computer). Never used by the service.
+#[doc(hidden)]
+pub async fn serve_as_agent_from(
+    listener: TcpListener,
+    service: Arc<Service>,
+    client: AgentClient,
+    peer: std::net::SocketAddr,
+) -> std::io::Result<()> {
+    service.start_background();
+    loop {
+        let (stream, _) = listener.accept().await?;
         let service = service.clone();
         let client = client.clone();
         tokio::spawn(async move {

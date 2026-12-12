@@ -506,7 +506,12 @@ impl Actor {
             State::Finished => return Err(self.finished_refusal()),
             _ => return Err(self.run_active()),
         }
-        if ack.is_some() && self.view.state != State::Blocked {
+        // An acknowledgement is needed when the configured section is over a
+        // feasibility ceiling, whether or not an arm without one has already
+        // been refused: the refusal says to arm with one, and arming with one
+        // first must not be told "nothing blocks".
+        let exceeded = self.plan.derived["feasibility"]["verdict"] == "exceeded";
+        if ack.is_some() && self.view.state != State::Blocked && !exceeded {
             return Err(refuse(
                 "override_not_needed",
                 "The run is not blocked by feasibility; arm without an acknowledgement.",
@@ -1463,6 +1468,10 @@ impl Actor {
             "safe_stop" if by == SHUTDOWN_BY => {
                 "The service was shut down; the run took its controlled stop.".to_owned()
             }
+            "safe_stop" if by == crate::session::LIMIT_BY => format!(
+                "{}; the run took its controlled stop.",
+                crate::session::LIMIT_WORDS
+            ),
             "safe_stop" => format!(
                 "Nobody held control for {} s; the run took its controlled stop.",
                 num(self.plan.timeout_s.round())
