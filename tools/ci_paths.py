@@ -33,7 +33,7 @@ from collections.abc import Iterable, Sequence
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 # Folders the Rust workspace's build and tests do not read.
-NOT_READ_BY_RUST = ('src/hertzforge/', 'tests/', 'ui/', 'docs/', 'site/')
+NOT_READ_BY_RUST = ('src/hertzforge/', 'tests/', 'ui/', 'docs/', 'site/', 'skills/')
 
 # Files at the top of the tree the Rust workspace does not read.
 NOT_READ_BY_RUST_FILES = ('pyproject.toml',)

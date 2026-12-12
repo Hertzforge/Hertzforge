@@ -537,7 +537,7 @@ def _alone(project: Any, name: str, picks: list[int],
             return [_coherence_map(name, obj, picks)], []
         if picks and prefs['flat']:
             return _run(project, 'project.plot', data=name, records=picks_text(picks),
-                        component=component, limits=bool(prefs['limits'])), []
+                        component=component, limits=bool(prefs['limits'])), _drive_notes(obj, picks)
         if picks:
             from .waterfalls import waterfall_view
 
@@ -546,7 +546,7 @@ def _alone(project: Any, name: str, picks: list[int],
             view = waterfall_view(name, obj, component=component,
                                   quantity=prefs['quantity'] or '', records=sorted(set(picks)))
             _faced([view], obj)
-            return [view], []
+            return [view], _drive_notes(obj, picks)
         if prefs['flat']:
             # the flat plot draws every record
             return _run(project, 'project.plot', data=name,
@@ -719,6 +719,16 @@ def _faced(views: list[dict], obj: Any) -> None:
 #: how many records a cross-object view draws before standing down: two whole
 #: surveys together are thousands of curves, and each object is then shown alone
 STACK_LIMIT = 500
+
+
+def _drive_notes(data: Any, picks: list[int]) -> list[str]:
+    """What is wrong with the sign of the drive points among the FRFs picked."""
+    from hertzforge.core.data import Frf
+    from hertzforge.core.modal_fit import drive_point_signs, drive_point_warnings
+
+    if not isinstance(data, Frf) or data.reference_dof is None:
+        return []
+    return drive_point_warnings(drive_point_signs(data, sorted(set(picks))))
 
 
 def _picked_records(data: Any, picks: list[int]) -> list[int]:
@@ -1700,7 +1710,9 @@ def _resynthesis(project: Any, frf_name: str, set_name: str, records: dict[str, 
     modes limit the synthesis to them. On the flat plot each synthesis
     follows its measurement dashed in its color; on the stage each record
     is a station, the measurement colored by level and the synthesis in
-    the reference gray at the same depth. Edit Fit is the act beside it."""
+    the reference gray at the same depth. The measurements set the level
+    range on both, and a synthesis below it (no rigid-body modes) is
+    clipped. Edit Fit is the act beside it."""
     import hertzforge as hz
     from hertzforge.core.shapes import synthesize_overlay
     from hertzforge.drawing.viz.waterfall import waterfall_arrays
@@ -1736,7 +1748,7 @@ def _resynthesis(project: Any, frf_name: str, set_name: str, records: dict[str, 
             continue
         kept = np.isfinite(x) & np.isfinite(y)
         lines.append(v.series(f'{lines[k]["name"]}, synthesized', 'measured', x[kept], y[kept],
-                              follows=k))
+                              follows=k, autoscale=False))
         followed += 1
     view = v.spectrum(f'{frf_name} with {set_name} resynthesized',
                       *axes(frf, arrays['drawn'][0], component, arrays), lines)
@@ -1789,7 +1801,8 @@ def _resynthesis_stage(frf_name: str, set_name: str, frf: Any, synth: Any, picks
     x, z = axes(frf, arrays['drawn'][0], component, arrays)
     view = v.waterfall(f'{frf_name} with {set_name} resynthesized', x, z, labels, curves,
                        drawn_span(curves), page=_pages(arrays))
-    return ([v.staged(view, stations, depths, roles)],
+    return ([v.staged(view, stations, depths, roles,
+                      autoscale=[role == 'measured' for role in roles])],
             [_resynthesis_note(roles.count('reference'), len(arrays['drawn']), used, set_name)])
 
 

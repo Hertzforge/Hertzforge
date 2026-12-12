@@ -6,6 +6,7 @@ import {
 	exceedTriangles,
 	fraction,
 	levelRange,
+	rangedLevels,
 	namedRecords,
 	onStage,
 	pickedPoint,
@@ -71,6 +72,15 @@ describe('levelRange', () => {
 	it('spans at most LOG_DECADES on a log axis, below the highest level', () => {
 		expect(levelRange([1e-14, 1e-3, 125], true)).toEqual([125e-8, 125]);
 		expect(levelRange([1e-14, 125], false)).toEqual([1e-14, 125]);
+	});
+
+	it('is the measurements\' alone when the stage marks a synthesis beside each', () => {
+		// two records, a synthesis then its measurement: the synthesis falls to 1e-12, the measurement spans 1e-3 to 1
+		const z = [1e-12, 0.4, 1.2, 1e-3, 0.5, 1];
+		const offsets = [0, 3, 6];
+		expect(levelRange(rangedLevels(z, offsets, [false, true]), true)).toEqual([1e-3, 1]);
+		expect(levelRange(rangedLevels(z, offsets, [false, true]), false)).toEqual([1e-3, 1]);
+		expect(levelRange(rangedLevels(z, offsets), true)).toEqual([1.2e-8, 1.2]);
 	});
 
 	it('widens a flat record so it still stands on the stage', () => {

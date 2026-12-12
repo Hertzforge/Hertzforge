@@ -208,6 +208,7 @@ export type SrsItemReason =
 	| ItemReason
 	| 'pulses_length_mismatch'
 	| 'record_too_long'
+	| 'call_budget_too_short'
 	| 'bands_empty'
 	| 'target_not_covering'
 	| 'target_not_ascending'

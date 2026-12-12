@@ -87,7 +87,7 @@
    },
    "limits": {
     "drive_vpk_ceiling": 0.5,
-    "drive_clip_vpk": 0.8,
+    "drive_clip_vpk": 0.45,
     "drive_vrms_limit": null,
     "response_rms_limit": null,
     "envelope_alarm_frac": 0.25,

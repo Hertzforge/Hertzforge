@@ -158,6 +158,60 @@ async fn an_acknowledged_arm_keeps_its_sender_in_the_run_folder() {
     assert_eq!(ack["data"]["by"], "Shell (controller)", "{ack}");
 }
 
+/// A setup over a feasibility ceiling may be acknowledged at its first arm: the
+/// start's refusal says "arm with an acknowledgement", and an arm that carries
+/// one before any refusal is not told that nothing blocks. A setup within its
+/// ceilings is still refused an acknowledgement it does not need.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_acknowledgement_is_taken_at_the_first_arm_when_the_setup_needs_one() {
+    let addr = serve(Service::with_options(opts(0.0, Duration::from_secs(30)))).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let sha = import(&mut c).await;
+    c.ok("twr.configure", json!({"config": config(&sha, "auto")}))
+        .await;
+    assert_eq!(
+        c.refused("twr.arm", json!({"override_ack": "not needed"}))
+            .await["reason"],
+        "override_not_needed"
+    );
+    let mut cfg = config(&sha, "auto");
+    cfg["feasibility"] = json!({"disp_pkpk_in": 1e-9});
+    c.ok("twr.configure", json!({ "config": cfg })).await;
+    c.ok(
+        "twr.arm",
+        json!({"override_ack": "travel checked on the bench"}),
+    )
+    .await;
+    c.ok("twr.start", json!({})).await;
+    let end = wait_twr(&mut c, "finished", |d| d["state"] == "finished").await;
+    let log = record_log(&end).await;
+    let ack = logged(&log, "what", "feasibility_exceeded");
+    assert_eq!(ack["kind"], "override", "{ack}");
+}
+
+/// A drive clip under the drive the response needs ends the run (the law's
+/// larger asks refused, or the level never gating), and the end says the clip
+/// held the drive. The first clipped drive becomes the drive in force, so the
+/// plays after it clip nothing: the words come from the run's worst clip.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_end_a_low_drive_clip_brought_names_the_clip() {
+    let addr = serve(Service::with_options(opts(0.0, Duration::from_secs(30)))).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let sha = import(&mut c).await;
+    let mut cfg = config(&sha, "auto");
+    cfg["identification"]["drive_vrms"] = json!(0.005);
+    cfg["limits"]["drive_clip_vpk"] = json!(0.05);
+    c.ok("twr.configure", json!({ "config": cfg })).await;
+    c.ok("twr.start", json!({})).await;
+    let end = wait_twr(&mut c, "finished", |d| d["state"] == "finished").await;
+    let outcome = end["end"]["outcome"].as_str().unwrap();
+    assert!(["law_fault", "not_converged"].contains(&outcome), "{end}");
+    let words = end["end"]["message"].as_str().unwrap();
+    assert!(words.contains(". The drive clip held up to"), "{words}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn sim_2_manual_verbs_then_a_stop_inside_a_play() {
     let addr = serve(Service::with_options(opts(1.0, Duration::from_secs(30)))).await;
