@@ -389,7 +389,10 @@ impl MixedTrip {
             MixedTripKind::DriveVpk {
                 realized_vpk,
                 limit_vpk,
-            } => format!("Drive peak {realized_vpk:.3} V at the {limit_vpk:.3} V abort"),
+            } => format!(
+                "Drive commanded {realized_vpk:.3} V peak, at the {limit_vpk:.3} V abort (what \
+                 played was clamped at the drive ceiling)"
+            ),
             MixedTripKind::RandomVrms {
                 realized_vrms,
                 limit_vrms,

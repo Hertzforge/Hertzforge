@@ -1191,20 +1191,8 @@ impl WireMixed {
             self.floor_settle_s > 0.0 && self.floor_settle_s <= MAX_FLOOR_SETTLE_S,
             "it is above 0, at most 600 s",
         );
-        range(
-            r,
-            "control.trust_coherence",
-            self.trust_coherence,
-            (0.0..=1.0).contains(&self.trust_coherence),
-            "it runs from 0 to 1",
-        );
-        range(
-            r,
-            "control.trust_h_floor_frac",
-            self.trust_h_floor_frac,
-            (0.0..1.0).contains(&self.trust_h_floor_frac),
-            "it runs from 0 to below 1",
-        );
+        // control.trust_coherence and control.trust_h_floor_frac are Random's own
+        // fields, checked (once) by Random's checks above.
         if !self.tick_ok(tones_builtin) {
             let lo = if tones_builtin { 2 } else { 8 };
             r.errors.push(Item::field(
@@ -1445,7 +1433,9 @@ impl WireMixed {
             .iter()
             .any(|p| matches!(p.body, WireBody::Tone { .. }));
         if let Some(d) = &rderived {
-            if has_tones && d.grid.df_hz > self.exclusion_hz / 2.0 + 1e-12 {
+            // An exclusion width already out of range is said once, above.
+            let exclusion_ok = self.exclusion_hz > 0.0 && self.exclusion_hz <= MAX_EXCLUSION_HZ;
+            if has_tones && exclusion_ok && d.grid.df_hz > self.exclusion_hz / 2.0 + 1e-12 {
                 r.errors.push(Item::field(
                     "out_of_range",
                     "exclusion_hz",
@@ -1676,6 +1666,8 @@ impl WireMixed {
                 )),
                 None => crate::sine::config::Tracking::of(&TrackingLagVerdict::Ok { ratio: 0.0 }),
             };
+            let mut verdict = verdict;
+            verdict.message = verdict.message.map(fixed_width_remedy);
             match verdict.verdict {
                 "refused" => r.errors.push(Item::field(
                     "tracking_lag",
@@ -1698,6 +1690,25 @@ impl WireMixed {
             ),
             hertzforge_random::service::config::RunMode::Manual => None,
         };
+        // A part whose window opens at or after the schedule's end never plays.
+        if let Some(end_s) = test_s {
+            let names = part_names(&self.parts);
+            for (i, p) in self.parts.iter().enumerate() {
+                if p.body != WireBody::Floor && p.on_s >= end_s {
+                    r.warnings.push(Item::field(
+                        "part_never_plays",
+                        format!("parts[{i}].window.on_s"),
+                        format!(
+                            "{}'s window opens at {} s of parts time, and the schedule ends at \
+                             {} s: it never plays",
+                            names[i],
+                            num(p.on_s),
+                            num(round(end_s, 3))
+                        ),
+                    ));
+                }
+            }
+        }
         // The predicted figures are the core's (`predict`): the parts' mean
         // squares, the peaks of the sum and the shaker's ratings.
         let mut floor_equalize_s = None;
@@ -2378,6 +2389,18 @@ pub fn to_wire(core: &MixedConfig, extras: &WireMixed) -> Value {
 }
 
 /// The refusal of a configuration with errors.
+/// Mixed Mode tracks every tone at one fixed width, so the Sine gate's remedy
+/// never offers it a proportional corner (one its setup refuses).
+fn fixed_width_remedy(message: String) -> String {
+    message
+        .replace(
+            ", or switch to a proportional corner (which scales with frequency and removes the \
+             anchor entirely)",
+            "",
+        )
+        .replace("x, widen the corner to", "x or widen the tracking width to")
+}
+
 pub fn config_invalid(report: &Report) -> MethodError {
     crate::shock::config::config_invalid(report)
 }

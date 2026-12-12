@@ -256,7 +256,13 @@ async fn a_mixed_review_hold_names_the_tone_products_on_the_floor() {
     let review = module_state(&mut c, "mixed", "review").await;
     schema.assert_valid(&review, Some("mixedState"));
     let checks = review["feasibility"]["checks"].clone();
-    assert_eq!(codes(&checks), ["tone_products"], "{review}");
+    // The summed drive's headroom follows the products (its own test is in
+    // mixed_sim_run.rs).
+    assert_eq!(
+        codes(&checks),
+        ["tone_products", "drive_headroom"],
+        "{review}"
+    );
     assert_eq!(checks[0]["severity"], "warning", "{checks}");
     let products = checks[0]["values"]["products"].as_array().unwrap();
     let found: Vec<(f64, &str, bool)> = products

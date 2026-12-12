@@ -275,6 +275,11 @@ async fn the_level_hold_and_a_part_switched_live_reach_the_core() {
     );
     let s = c.ok("mixed.hold", json!({})).await;
     assert_eq!(s["held"], true, "{s}");
+    // Asking for the hold the run is in answers with it, unchanged.
+    let s = c.ok("mixed.hold", json!({})).await;
+    assert_eq!(s["held"], true, "{s}");
+    let s = c.ok("mixed.resume", json!({})).await;
+    assert_eq!(s["held"], false, "{s}");
     let s = c.ok("mixed.resume", json!({})).await;
     assert_eq!(s["held"], false, "{s}");
     let r = c.ok("mixed.part", json!({"id": "t2", "on": false})).await;
@@ -317,6 +322,17 @@ async fn the_level_hold_and_a_part_switched_live_reach_the_core() {
         parts.iter().any(|t| t.contains("t2") && t.contains("off")),
         "{parts:?}"
     );
+    // One hold and one resume happened, and the log says so once each: the
+    // second hold and the second resume changed nothing.
+    let holds: Vec<&str> = log["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "hold")
+        .filter_map(|e| e["text"].as_str())
+        .filter(|t| t.starts_with("progress "))
+        .collect();
+    assert_eq!(holds, ["progress held", "progress resumed"]);
     // Every command logged names the seat holder that sent it.
     let log = record_log(&end).await;
     assert_sent_by(
@@ -964,4 +980,39 @@ async fn mixed_identification_views_carry_their_curves_at_the_hold_and_after_the
         .find(|e| drawn(e))
         .expect("identification views after the run");
     check("after the run", identification_curves(last));
+}
+
+/// The pre-run checks at the review hold include the summed drive's headroom:
+/// the identification's prediction of the drive peak at full level against the
+/// drive ceiling and the abort. Under a ceiling with room it is information; under
+/// one the floor alone needs more than, a warning that names the abort, so the
+/// person (or agent) at the review hold can stop before the run aborts itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_review_hold_states_the_summed_drives_headroom() {
+    for (ceiling, abort, severity, says) in [
+        (5.0, 8.0, "info", "under the drive ceiling"),
+        (0.01, 0.02, "warning", "drive abort"),
+    ] {
+        let addr = serve(service(Duration::from_secs(30))).await;
+        let mut c = Client::connect(addr).await;
+        controller(&mut c).await;
+        let mut cfg = config(vec![floor(), tone("t1", 160.0, 0.5)], auto(2.0));
+        cfg["limits"] = json!({"drive_vpk_ceiling": ceiling, "drive_vpk_abort": abort});
+        c.ok("mixed.configure", json!({"config": cfg})).await;
+        c.ok("mixed.start", json!({})).await;
+        let st = wait_state(&mut c, "review").await;
+        let checks = st["feasibility"]["checks"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let h = checks
+            .iter()
+            .find(|k| k["code"] == "drive_headroom")
+            .unwrap_or_else(|| panic!("no drive_headroom at the review: {checks:?}"));
+        assert_eq!(h["severity"], severity, "{h}");
+        assert!(h["message"].as_str().unwrap().contains(says), "{h}");
+        assert!(h["values"]["predicted"].as_f64().unwrap() > 0.0, "{h}");
+        c.ok("mixed.stop", json!({})).await;
+        wait_state(&mut c, "finished").await;
+    }
 }

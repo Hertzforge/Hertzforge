@@ -18,6 +18,11 @@ use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
 const TICKS_PER_BATCH_F: f64 = super::run::TICKS_PER_BATCH as f64;
+/// The identification's first probe, dB under its start drive (Random's).
+use hertzforge_random::service::config::{PRETEST_FIRST_PROBE_DB, PRETEST_LEVEL_TOLERANCE_DB};
+/// The most probes the identification takes to find its level; it then
+/// identifies at the last probe's drive.
+const MAX_PROBES: usize = 8;
 
 /// The most points a history keeps.
 const HISTORY_POINTS: usize = 2400;
@@ -182,18 +187,66 @@ impl MixedService {
             .floor()
             .and_then(|f| f.breakpoints.grms_of_table().ok())
             .unwrap_or(1.0);
-        let mut vrms = grms * 10f64.powf(id.sysid_level_db / 20.0);
+        // The identification's level is a response level: the floor's
+        // reference rms, `db` under it. The drive that reaches it depends on
+        // the article, so it is found by probing up from a small drive on the
+        // gain each probe reads (Random's referenced identification), never set
+        // from the reference's g as if they were volts.
+        let db = id.pretest_reference_db.unwrap_or(id.sysid_level_db);
+        let target_g = grms * 10f64.powf(db / 20.0);
+        let mut cap = self.cfg.limits.drive_vpk_ceiling / 5.0;
         if let Some(m) = id.pretest_max_vrms {
-            vrms = vrms.min(m);
+            cap = cap.min(m);
         }
-        if let Some(m) = id.pretest_min_vrms {
-            vrms = vrms.max(m);
-        }
-        vrms = vrms.min(self.cfg.limits.drive_vpk_ceiling / 5.0);
+        let floor_v = id.pretest_min_vrms.unwrap_or(0.0).min(cap);
+        let start = id
+            .pretest_start_vrms
+            .unwrap_or(cap * 10f64.powf(-40.0 / 20.0))
+            .min(cap);
+        let mut v = (start * 10f64.powf(PRETEST_FIRST_PROBE_DB / 20.0)).max(floor_v);
         let weights: Vec<f64> = self.cfg.control.channels.iter().map(|c| c.weight).collect();
         let trust = (id.trust_coherence, id.trust_h_floor_frac);
         let cancel = self.sysid_cancel.clone();
+        let mut probes = Vec::new();
+        let vrms = loop {
+            let rt = self.rt.as_mut().expect("armed");
+            let got = match rt.probe(v, &weights, trust, &cancel) {
+                Ok(g) => g,
+                Err(e) => {
+                    self.set_state(MixedState::Aborted);
+                    self.outcome = Some(MixedOutcome::Aborted);
+                    return Err(e);
+                }
+            };
+            probes.push(format!("{v:.3e} V rms read {got:.3e} g"));
+            let off_db = 20.0 * (got.max(f64::MIN_POSITIVE) / target_g).log10();
+            if off_db.abs() <= PRETEST_LEVEL_TOLERANCE_DB || probes.len() >= MAX_PROBES {
+                break v;
+            }
+            let next = if got > 0.0 {
+                // Up at most 20 dB a probe: a gain read under the noise is
+                // read again before it is trusted with a large step.
+                (v * target_g / got).min(v * 10.0)
+            } else {
+                v * 10.0
+            };
+            let next = next.clamp(floor_v, cap);
+            if (next - v).abs() <= 1e-12 * v.max(1e-300) {
+                break v;
+            }
+            v = next;
+        };
         let rt = self.rt.as_mut().expect("armed");
+        self.log.push(
+            0.0,
+            MixedEventKind::Note {
+                text: format!(
+                    "identification level: {target_g:.4} g rms ({db:+.1} dB on the floor's \
+                     reference), drive {vrms:.4} V rms after probes {}",
+                    probes.join(", ")
+                ),
+            },
+        );
         match rt.identify(vrms, &weights, trust, &cancel) {
             Ok(()) => {
                 let lag = rt.ident.lag;
@@ -261,6 +314,7 @@ impl MixedService {
             0.0
         };
         self.engaged_at = rt.step.frames;
+        self.at_start_at = None;
         self.set_state(MixedState::Engaged);
         self.set_phase(MixedPhase::FloorOnly);
         self.init_histories();
@@ -529,6 +583,9 @@ impl MixedService {
                 let at_start = rt.step.level.settled() && rt.step.level.value() >= start * 0.999;
                 if at_start {
                     rt.relax_db = 0.0;
+                    if self.at_start_at.is_none() {
+                        self.at_start_at = Some(rt.step.frames);
+                    }
                 }
                 let equalized = at_start
                     && rt.floor_dof >= self.cfg.control_dof
@@ -537,8 +594,16 @@ impl MixedService {
                         .is_some_and(|e| e.abs() <= FLOOR_EQUALIZED_DB);
                 // The parts wait for the larger of the settle time and the
                 // time this grid needs to reach the control degrees of freedom.
-                let wait_s = self.cfg.floor_settle_s.max(rt.equalize_s(&self.cfg));
-                let timeout = in_phase_s >= wait_s;
+                // The estimate takes only frames played at a steady level, so
+                // that time counts from when the floor stood at the start level
+                // (after the ramp in and the soft start), and a loop more, since
+                // the degrees of freedom are read once a loop.
+                let grid_s = rt.equalize_s(&self.cfg);
+                let since_start_s = self
+                    .at_start_at
+                    .map(|f| rt.step.frames.saturating_sub(f) as f64 / fs);
+                let timeout = in_phase_s >= self.cfg.floor_settle_s
+                    && since_start_s.is_some_and(|s| s >= grid_s + rt.loop_s(&self.cfg));
                 if equalized || timeout {
                     if timeout && !equalized {
                         let t = self.t_s();
@@ -546,11 +611,11 @@ impl MixedService {
                             t,
                             MixedEventKind::Note {
                                 text: format!(
-                                    "the floor did not equalize in {wait_s:.1} s (the larger \
-                                     of its settle time and the {:.1} s this grid needs for \
-                                     {} degrees of freedom); the parts come in now",
-                                    self.rt.as_ref().map_or(0.0, |r| r.equalize_s(&self.cfg)),
-                                    self.cfg.control_dof
+                                    "the floor did not equalize in {in_phase_s:.1} s (at least \
+                                     its settle time, {:.1} s, and the {grid_s:.1} s this grid \
+                                     needs for {} degrees of freedom at the start level); the \
+                                     parts come in now",
+                                    self.cfg.floor_settle_s, self.cfg.control_dof
                                 ),
                             },
                         );

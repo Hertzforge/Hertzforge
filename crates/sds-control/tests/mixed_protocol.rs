@@ -704,3 +704,104 @@ fn the_envelope_alarms_worst_line_is_read_from_the_clean_lines() {
     assert!((w + 4.0).abs() < 1e-4, "{w}");
     assert_eq!(envelope_worst_db(&MixedDisplay::default()), None);
 }
+
+/// The whole report of `c`: its errors and its warnings, as wire items.
+fn report(c: &Value) -> (Vec<Value>, Vec<Value>) {
+    let w = config::parse(c).unwrap_or_else(|e| panic!("{e:?}"));
+    let (cat, dir) = catalog();
+    let floor = |i: &str| laws::mixed_lookup(Some(&cat), i, LawWorld::Single);
+    let tones = |i: &str| laws::mixed_lookup(Some(&cat), i, LawWorld::Sine);
+    let t = table();
+    let ctx = CheckContext {
+        table: &t,
+        floor_law: &floor,
+        tone_law: &tones,
+    };
+    let (r, _) = w.check(&ctx);
+    let _ = std::fs::remove_dir_all(&dir);
+    (
+        r.errors.iter().map(|i| i.to_json()).collect(),
+        r.warnings.iter().map(|i| i.to_json()).collect(),
+    )
+}
+
+/// A field out of range is said once: the trust gate's coherence floor is
+/// Random's field and Random's checks say it, and an exclusion width out of range
+/// is not said again as too narrow for the lines.
+#[test]
+fn a_field_out_of_range_is_said_once() {
+    let cases: [(Value, &str); 2] = [
+        (
+            with(|c| c["control"]["trust_coherence"] = json!(1.5)),
+            "control.trust_coherence",
+        ),
+        (with(|c| c["exclusion_hz"] = json!(0)), "exclusion_hz"),
+    ];
+    for (c, field) in cases {
+        let (errors, _) = report(&c);
+        let at: Vec<&Value> = errors.iter().filter(|i| i["field"] == field).collect();
+        assert_eq!(at.len(), 1, "{field} said {} times: {at:?}", at.len());
+    }
+}
+
+/// With the automatic ladder, a part whose window opens at or after the
+/// schedule's end never plays, and the setup says so; one that opens inside it
+/// is not warned of.
+#[test]
+fn a_part_whose_window_opens_after_the_schedule_ends_is_warned_of() {
+    // The golden ladder: 30 s at -12 dB, 30 s at -6 dB, 300 s at full level.
+    let never = with(|c| c["parts"][1]["window"]["on_s"] = json!(360));
+    let (errors, warnings) = report(&never);
+    assert!(errors.is_empty(), "{errors:?}");
+    let w: Vec<&Value> = warnings
+        .iter()
+        .filter(|i| i["reason"] == "part_never_plays")
+        .collect();
+    assert_eq!(w.len(), 1, "{warnings:?}");
+    assert_eq!(w[0]["field"], "parts[1].window.on_s");
+    assert!(
+        w[0]["message"].as_str().unwrap().contains("Blade pass"),
+        "{w:?}"
+    );
+    let inside = with(|c| c["parts"][1]["window"]["on_s"] = json!(359));
+    let (_, warnings) = report(&inside);
+    assert!(
+        warnings.iter().all(|i| i["reason"] != "part_never_plays"),
+        "{warnings:?}"
+    );
+}
+
+/// A sweep too fast for the tracking width is refused with a remedy Mixed Mode
+/// can take: it tracks every tone at one fixed width, so the refusal never
+/// offers a proportional corner, which its setup refuses.
+#[test]
+fn a_tracking_lag_refusal_offers_only_what_mixed_mode_accepts() {
+    let fast = with(|c| c["parts"][2]["schedule"]["rate"]["oct_per_min"] = json!(20));
+    let (errors, _) = report(&fast);
+    let lag: Vec<&Value> = errors
+        .iter()
+        .filter(|i| i["reason"] == "tracking_lag")
+        .collect();
+    assert!(!lag.is_empty(), "{errors:?}");
+    for i in lag {
+        let m = i["message"].as_str().unwrap();
+        assert!(!m.contains("proportional"), "{m}");
+        assert!(m.contains("or widen the tracking width to"), "{m}");
+    }
+}
+
+/// A linear sweep so fast that one transport lag ago it would have been below
+/// 0 Hz is refused, not passed.
+#[test]
+fn a_linear_sweep_too_fast_to_track_is_refused() {
+    let fast = with(|c| {
+        c["parts"][2]["schedule"]["rate"] = json!({"law": "linear", "hz_per_s": 1.0e6});
+    });
+    let (errors, _) = report(&fast);
+    assert!(
+        errors
+            .iter()
+            .any(|i| i["reason"] == "tracking_lag" && i["field"] == "parts[2].schedule"),
+        "{errors:?}"
+    );
+}

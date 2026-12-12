@@ -459,10 +459,11 @@ pub fn assess_tracking_lag(
         };
         // Where the commanded frequency was one transport lag ago. Works for
         // both laws and both sweep directions; the magnitude is what beats.
+        // A linear sweep fast enough to have crossed 0 Hz inside one lag is
+        // at least as far off as the whole frequency: it is the worst case,
+        // never a point to skip.
         let past = rate.freq_at(f, -tau_s);
-        if !past.is_finite() || past <= 0.0 {
-            continue;
-        }
+        let past = if past.is_finite() { past.max(0.0) } else { 0.0 };
         let df = (f - past).abs();
         let eff_bw = bw.effective_bw(f);
         if !(eff_bw.is_finite() && eff_bw > 0.0) {
