@@ -651,8 +651,9 @@ export class AcquireState {
 	/** A note that clears itself after `ms` unless something else has replaced it. */
 	private fleetingNote(n: NonNullable<typeof this.note>, ms = 8000) {
 		this.note = n;
+		// The state holds a proxy of `n`, never `n` itself: compare what it says.
 		setTimeout(() => {
-			if (this.note === n) this.note = null;
+			if (this.note && this.note.tone === n.tone && this.note.text === n.text) this.note = null;
 		}, ms);
 	}
 

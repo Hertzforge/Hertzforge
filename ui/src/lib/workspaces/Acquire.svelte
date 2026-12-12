@@ -65,9 +65,10 @@
 		const acq = app.acquire;
 		const devices = acq.lastHardware;
 		if (!devices) return null;
-		const chassis = devices.find((d) => d.parent === null) ?? devices[0];
+		// Name the chassis the modules sit in (cDAQ2), not the first module (cDAQ2Mod1).
+		const chassis = devices.find((d) => d.parent === null)?.id ?? devices[0].parent ?? devices[0].id;
 		const why = !acq.isController ? 'Take control to choose a station.' : acq.isLive ? 'A run is live.' : null;
-		return { label: `Use ${chassis.id} again`, use: () => acq.useLastHardware(), why };
+		return { label: `Use ${chassis} again`, use: () => acq.useLastHardware(), why };
 	});
 	const paneShown = $derived(agentControlsShown(app.acquire.agentSeat) && tests.screen !== null && tests.screen !== 'chooser' && tests.screen !== 'configure');
 	const liveWord = $derived(

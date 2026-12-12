@@ -47,6 +47,8 @@
 		showTitle?: boolean;
 		/** A y range the operator fixed; null lets the pane range itself. */
 		yFixed?: [number, number] | null;
+		/** A range held where an earlier zoom left it (kept with the plot): the A shows so it can be let go. */
+		held?: boolean;
 		/** The result the view belongs to, which a playhead is scoped to. */
 		scope?: string;
 		/** A click on the plot (not a drag), with the x it landed on: a cursor the caller places. */
@@ -122,6 +124,7 @@
 		minHeight = 180,
 		showTitle = true,
 		yFixed = null,
+		held = false,
 		scope,
 		onPick,
 		onRange,
@@ -1745,7 +1748,7 @@
 					{@const at = dragNote?.id === n.id ? dragNote : n}
 					<div class="note" class:movable={!!onnote} style:left="{at.fx * 100}%" style:top="{at.fy * 100}%" onpointerdown={(e) => startNote(e, n)} role="note" title={onnote ? 'Drag to move the note' : undefined}>{n.text}</div>
 				{/each}
-				{#if zoomed}
+				{#if zoomed || held}
 					<!-- pyqtgraph's A: the ranges were moved by hand, and this views all again -->
 					<button class="autorange" data-testid="spectrum-view-all" title="View all (or double-click the plot)" onclick={viewAll}>A</button>
 				{/if}
