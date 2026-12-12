@@ -927,7 +927,10 @@ fn a_rescan_still_sees_a_law_file_changed_or_removed_by_hand() {
     let scratch = Scratch::new("catalog-rescan-reuse");
     let mut cat = open(scratch.path());
     let law = cat.import(&law_file(RATIO)).unwrap();
-    let stored = scratch.path().join(LAWS_DIR).join(format!("{}.wasm", law.id));
+    let stored = scratch
+        .path()
+        .join(LAWS_DIR)
+        .join(format!("{}.wasm", law.id));
 
     // Unchanged: still listed, still unchecked, no problem.
     cat.rescan().unwrap();
@@ -951,7 +954,10 @@ fn a_rescan_still_sees_a_law_file_changed_or_removed_by_hand() {
     )
     .unwrap();
     cat.rescan().unwrap();
-    assert_eq!(cat.entry(&law.id).unwrap().check, CheckStatus::Checked(record));
+    assert_eq!(
+        cat.entry(&law.id).unwrap().check,
+        CheckStatus::Checked(record)
+    );
 
     // Rewritten in place with other bytes: no longer the law its name says.
     std::fs::write(&stored, b"not the law this file is named for").unwrap();

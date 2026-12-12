@@ -760,7 +760,11 @@ mod tests {
         assert_eq!(c.code, "drive_resolution");
         assert_eq!(c.severity, Severity::Warning);
         assert!(c.message.contains("-12.0, -6.0, 0.0 dB"), "{}", c.message);
-        assert!(c.message.contains("120 uV pk at 9500.9 Hz (at 0.0 dB)"), "{}", c.message);
+        assert!(
+            c.message.contains("120 uV pk at 9500.9 Hz (at 0.0 dB)"),
+            "{}",
+            c.message
+        );
         assert!(c.message.contains("(305 uV)"), "{}", c.message);
         assert_eq!(c.values["at_hz"], 9500.93);
         // Every rung over the step: nothing to say.
