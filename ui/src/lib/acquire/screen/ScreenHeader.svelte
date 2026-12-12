@@ -12,7 +12,8 @@
 	import SeatControls from '$lib/agent/SeatControls.svelte';
 	import { agentSeatFeed } from '$lib/agent/context';
 	import StateChip from '../StateChip.svelte';
-	import { clock, db, phaseWord } from '../words';
+	import { headerStation, nextStation } from './stationContext';
+	import { clock, db, phaseWord, stationWords } from '../words';
 
 	interface Props {
 		acq: RunBarHost;
@@ -42,6 +43,11 @@
 	}
 	let { acq, name, step = null, onsetup, onrun, runWhy = null, onleave = null, onconfigure = null, reason = null, ends = false, abortKeys, compact = false, nums, heading = $bindable(null) }: Props = $props();
 
+	/** Which station a run here drives, always in view: after a service restart the station is the
+	 * simulator again, and nothing on a test screen said so (2026-12-12). */
+	const next = nextStation();
+	const shownSource = $derived(headerStation(acq.isLive, acq.source, next?.()));
+	const where = $derived(stationWords(shownSource));
 	const run = $derived(acq.run);
 	const frame = $derived(acq.frame);
 	const levelNow = $derived(frame?.level_db ?? null);
@@ -82,6 +88,9 @@
 			<span class="sep" aria-hidden="true">/</span>
 		{/if}
 		<h1 class="here" tabindex="-1" bind:this={heading}>{name}</h1>
+		{#if where}
+			<span class="where-chip" class:sim={where.sim} data-testid="screen-station" data-station={shownSource?.cls} title={where.sim ? 'Runs on this screen drive the simulator, not hardware. Choose a station in Configure.' : 'Runs on this screen drive the hardware station.'}>{where.text}</span>
+		{/if}
 		{#if step}
 			<ol class="flow" aria-label="Steps">
 				<li>
@@ -216,6 +225,26 @@
 		font-weight: var(--weight-strong);
 		color: var(--text-1);
 		white-space: nowrap;
+	}
+
+	.where-chip {
+		margin-left: var(--sp-2);
+		padding: 1px 8px;
+		font-size: var(--text-2xs);
+		font-weight: var(--weight-strong);
+		letter-spacing: 0.04em;
+		text-transform: uppercase;
+		color: var(--text-2);
+		border: 1px solid var(--line-2);
+		border-radius: 10px;
+		white-space: nowrap;
+	}
+
+	/* The simulator is the case to notice: dashed, filled, and named, not told by hue alone. */
+	.where-chip.sim {
+		color: var(--amber-1);
+		background: var(--amber-weak);
+		border: 1px dashed var(--amber-line);
 	}
 
 	.here:focus {

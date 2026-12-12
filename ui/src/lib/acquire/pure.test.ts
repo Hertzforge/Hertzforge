@@ -5,7 +5,7 @@ import type { ChannelRow, NiDevice, RandomState, RefusalReason } from '$lib/prot
 import { primaryAction, runActions, type RunContext } from './actions';
 import { byField, defaultSetup, fromConfig, itemKey, localErrors, toConfig } from './setup';
 import { bindUnbound, newRow, rowFindings, tableChanges } from './table';
-import { clock, db, levelReadout, outcomeTone, overloadNote, RANGE_MEANING, refusalTitle, toRefusal, tripFacts } from './words';
+import { clock, db, levelReadout, outcomeTone, overloadNote, RANGE_MEANING, refusalTitle, stationWords, toRefusal, tripFacts } from './words';
 
 function state(over: Partial<RandomState>): RandomState {
 	return {
@@ -227,5 +227,14 @@ describe('words', () => {
 		expect(db(3.04)).toBe('+3.0 dB');
 		expect(clock(42)).toBe('42.0 s');
 		expect(clock(725)).toBe('12:05');
+	});
+});
+
+describe('stationWords', () => {
+	it('names the simulator as such, and hardware as hardware', () => {
+		expect(stationWords({ source: 'SIM', cls: 'sim' })).toEqual({ text: 'Simulator', sim: true });
+		expect(stationWords({ source: 'HARDWARE', cls: 'ni_simulated' })).toEqual({ text: 'NI simulated device', sim: true });
+		expect(stationWords({ source: 'HARDWARE', cls: 'ni_real' })).toEqual({ text: 'NI hardware', sim: false });
+		expect(stationWords(null)).toBeNull();
 	});
 });

@@ -395,10 +395,60 @@ pub fn for_run(
         trusted: &frf.trusted,
     };
     let moves = transitions(&cfg.profile, &cfg.test, tick_s);
-    vec![
+    let mut checks = vec![
         target_jumps(&cfg.profile, &moves, &id),
         drive_headroom(&cfg.profile, cfg.test.band(), &id, cfg.drive_vpk_ceiling),
-    ]
+    ];
+    checks.extend(svc.rungs_under_step().as_ref().and_then(drive_resolution));
+    checks
+}
+
+/// `drive_resolution`: a warning when a rung of the schedule needs a drive under
+/// one step of the output somewhere in the band, at the identified gain. The
+/// output cannot make it there: a sweep reaching it stops on the abort band, and a
+/// move down to the rung is refused. Nothing when every rung is over it, or when
+/// the station reports no step (the simulator).
+pub fn drive_resolution(under: &hertzforge_sine::service::RungsUnderStep) -> Option<Check> {
+    let worst = under
+        .rungs
+        .iter()
+        .max_by(|a, b| a.level_db.total_cmp(&b.level_db))?;
+    let levels: Vec<String> = under.rungs.iter().map(|r| words(r.level_db, 1)).collect();
+    let at = if under.rungs.len() == 1 {
+        format!("the {} dB level", levels[0])
+    } else {
+        format!("the levels {} dB", levels.join(", "))
+    };
+    Some(Check::new(
+        "drive_resolution",
+        Severity::Warning,
+        format!(
+            "At {at} the identification predicts a drive of about {} pk at {} Hz (at {} dB), \
+             under one step of the output ({}): the output cannot make it, so the run will \
+             stop there. Lower the amplifier's gain so the drive is larger, or end the band \
+             lower.",
+            volts(worst.drive_vpk),
+            words(worst.at_hz, 1),
+            words(worst.level_db, 1),
+            volts(under.step_v)
+        ),
+        json!({
+            "step": rnd(under.step_v, 9),
+            "levels_db": under.rungs.iter().map(|r| r.level_db).collect::<Vec<_>>(),
+            "predicted": rnd(worst.drive_vpk, 9),
+            "at_hz": rnd(worst.at_hz, 2),
+            "unit": "V pk"
+        }),
+    ))
+}
+
+/// Volts for a sentence, in microvolts under a millivolt: an output step is 305 uV.
+fn volts(v: f64) -> String {
+    if v.abs() < 1e-3 {
+        format!("{} uV", sig(v * 1e6))
+    } else {
+        format!("{} V", sig(v))
+    }
 }
 
 fn capital(s: &str) -> String {
@@ -689,6 +739,36 @@ mod tests {
             took < std::time::Duration::from_millis(50),
             "the sweep took {took:?} to read"
         );
+    }
+
+    /// The 2026-12-12 bench run: an amplifier at full gain needs 30 to 120 uV at
+    /// 9.5 kHz on every rung, under the NI 9263's 305 uV step. The review screen
+    /// must say so; it said "No Warnings" and the run aborted at 9.1 kHz.
+    #[test]
+    fn rungs_under_one_output_step_are_a_warning() {
+        use hertzforge_sine::service::{RungUnderStep, RungsUnderStep};
+        let rung = |level_db: f64, drive_vpk: f64| RungUnderStep {
+            level_db,
+            drive_vpk,
+            at_hz: 9500.93,
+        };
+        let under = RungsUnderStep {
+            step_v: 305e-6,
+            rungs: vec![rung(-12.0, 30.3e-6), rung(-6.0, 60.4e-6), rung(0.0, 120e-6)],
+        };
+        let c = drive_resolution(&under).expect("a warning");
+        assert_eq!(c.code, "drive_resolution");
+        assert_eq!(c.severity, Severity::Warning);
+        assert!(c.message.contains("-12.0, -6.0, 0.0 dB"), "{}", c.message);
+        assert!(c.message.contains("120 uV pk at 9500.9 Hz (at 0.0 dB)"), "{}", c.message);
+        assert!(c.message.contains("(305 uV)"), "{}", c.message);
+        assert_eq!(c.values["at_hz"], 9500.93);
+        // Every rung over the step: nothing to say.
+        let none = RungsUnderStep {
+            step_v: 305e-6,
+            rungs: Vec::new(),
+        };
+        assert!(drive_resolution(&none).is_none());
     }
 
     #[test]

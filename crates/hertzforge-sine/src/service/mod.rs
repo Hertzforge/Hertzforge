@@ -81,6 +81,25 @@ fn identification_band(band: (f64, f64), df: f64) -> (f64, f64) {
     }
 }
 
+/// The schedule's rungs whose drive would be under one step of the output
+/// ([`SineService::rungs_under_step`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct RungsUnderStep {
+    /// One step of the drive output, volts.
+    pub step_v: f64,
+    /// Each rung under it, in the schedule's order; empty when none is.
+    pub rungs: Vec<RungUnderStep>,
+}
+
+/// One rung whose drive would be under one step of the output: the lowest drive
+/// it needs in the band, and where.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RungUnderStep {
+    pub level_db: f64,
+    pub drive_vpk: f64,
+    pub at_hz: f64,
+}
+
 /// The burst's band, Hz: the identification band with
 /// [`SYSID_BURST_MARGIN_OCT`] either side, at least [`SYSID_BURST_MIN_WIDTH`] of
 /// the rate wide, and inside (fs/1000, 0.45 fs).
@@ -2737,17 +2756,43 @@ impl SineService {
     /// at a trusted bin in the band. A station that reports no step is not
     /// judged.
     fn note_rungs_under_step(&mut self) {
-        let Some(step) = self
+        let Some(under) = self.rungs_under_step() else {
+            return;
+        };
+        let notes: Vec<String> = under
+            .rungs
+            .iter()
+            .map(|r| {
+                format!(
+                    "the schedule's rung at {} dB needs about {} pk at {:.2} Hz at the \
+                     identified gain, under one step of the output ({}): the output \
+                     cannot make it there, and a move down to it will be refused",
+                    r.level_db,
+                    volts3(r.drive_vpk),
+                    r.at_hz,
+                    volts3(under.step_v)
+                )
+            })
+            .collect();
+        for text in notes {
+            self.log.push(EventKind::Note { text });
+        }
+    }
+
+    /// The schedule's rungs whose drive at the identified gain would be under one
+    /// step of the output somewhere in the band (see [`Self::note_rungs_under_step`]),
+    /// with the output's step; `None` before the identification, or when the station
+    /// reports no step (the simulator's output is continuous). The pre-run checks
+    /// read it so the review screen names it, not only the run log (2026-12-12: a
+    /// run at full amplifier gain was shown "No Warnings" and then aborted at
+    /// 9.1 kHz under one step).
+    pub fn rungs_under_step(&self) -> Option<RungsUnderStep> {
+        let step = self
             .backend
             .as_ref()
             .and_then(|b| b.output_step_v())
-            .filter(|s| s.is_finite() && *s > 0.0)
-        else {
-            return;
-        };
-        let Some(frf) = self.frf.as_ref() else {
-            return;
-        };
+            .filter(|s| s.is_finite() && *s > 0.0)?;
+        let frf = self.frf.as_ref()?;
         let (lo, hi) = self.band;
         // The trusted bins the run plays: those in its band, or, for a band
         // narrower than the grid (a dwell), the trusted bin nearest it.
@@ -2776,31 +2821,21 @@ impl SineService {
                 (t.is_finite() && t > 0.0).then_some((t / frf.h_mag[k], f))
             })
             .min_by(|a, b| a.0.total_cmp(&b.0));
-        let Some((drive_0db, at_hz)) = lowest else {
-            return;
-        };
-        let mut rungs = self.cfg.ladder.table_db.clone();
-        rungs.dedup();
-        let notes: Vec<String> = rungs
+        let (drive_0db, at_hz) = lowest?;
+        let mut levels = self.cfg.ladder.table_db.clone();
+        levels.dedup();
+        let rungs = levels
             .iter()
             .filter_map(|&l| {
                 let d = drive_0db * 10f64.powf(l / 20.0);
-                (d < step).then(|| {
-                    format!(
-                        "the schedule's rung at {} dB needs about {} pk at {:.2} Hz at the \
-                         identified gain, under one step of the output ({}): the output \
-                         cannot make it there, and a move down to it will be refused",
-                        l,
-                        volts3(d),
-                        at_hz,
-                        volts3(step)
-                    )
+                (d < step).then_some(RungUnderStep {
+                    level_db: l,
+                    drive_vpk: d,
+                    at_hz,
                 })
             })
             .collect();
-        for text in notes {
-            self.log.push(EventKind::Note { text });
-        }
+        Some(RungsUnderStep { step_v: step, rungs })
     }
 
     /// Release the [`RunState::AwaitingReview`] park: build the step and engage.

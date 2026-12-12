@@ -2953,7 +2953,7 @@
       "type": "object", "required": ["code", "severity", "message", "values"], "additionalProperties": false,
       "properties": {
         "code": {"enum": ["uncorrected_lines", "drive_headroom", "target_jump", "pulse_coverage",
-                          "band_coverage", "tone_products", "none_apply"]},
+                          "band_coverage", "tone_products", "drive_resolution", "none_apply"]},
         "severity": {"enum": ["warning", "info"]},
         "message": {"type": "string", "minLength": 1},
         "values": {"type": "object"}

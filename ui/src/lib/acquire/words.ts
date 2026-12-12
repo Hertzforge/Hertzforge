@@ -468,3 +468,11 @@ export function toRefusal(verb: string, err: unknown): Refusal {
 	const message = err instanceof Error ? err.message : String(err);
 	return { verb, reason: null, code: 'internal', title: refusalTitle(null, 'internal'), message, facts: [], detail: undefined };
 }
+
+/** The station a test screen's runs drive, for its header: the simulator is named as such. */
+export function stationWords(source: { source: 'SIM' | 'HARDWARE'; cls: 'sim' | 'ni_simulated' | 'ni_real' } | null): { text: string; sim: boolean } | null {
+	if (!source) return null;
+	if (source.cls === 'sim') return { text: 'Simulator', sim: true };
+	if (source.cls === 'ni_simulated') return { text: 'NI simulated device', sim: true };
+	return { text: 'NI hardware', sim: false };
+}
