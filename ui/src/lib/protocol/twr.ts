@@ -242,6 +242,8 @@ export type TwrItemReason =
 	| 'section_outside_reference'
 	| 'record_too_long'
 	| 'band_outside_identification'
+	| 'coverage_below_floor'
+	| 'clip_above_ceiling'
 	| 'highpass_above_band'
 	| 'identification_too_short'
 	| 'reference_resampled';

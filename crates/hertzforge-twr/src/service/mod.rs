@@ -200,6 +200,10 @@ pub struct TwrService<P: ReferencePlayer> {
     alarm_latched: bool,
     /// Clipped fraction of the last realized drive record (status surface).
     last_clipped_frac: f64,
+    /// The most the clip held of any drive this run (identification included):
+    /// a clipped drive becomes the drive in force, so the replays that follow
+    /// clip nothing while the law still asks for more than the clip allows.
+    most_clipped_frac: f64,
     abort_reason: Option<String>,
     adapt_frozen: bool,
     player_armed: bool,
@@ -334,6 +338,7 @@ impl<P: ReferencePlayer> TwrService<P> {
             plays_completed: 0,
             alarm_latched: false,
             last_clipped_frac: 0.0,
+            most_clipped_frac: 0.0,
             abort_reason: None,
             adapt_frozen: false,
             player_armed: false,
@@ -565,6 +570,7 @@ impl<P: ReferencePlayer> TwrService<P> {
         } else {
             clipped as f64 / excitation.len() as f64
         };
+        self.most_clipped_frac = self.most_clipped_frac.max(self.last_clipped_frac);
         // The ranging excitation is DRIVE: the ceiling binds it too.
         if let Some(t) = self.config.limits.drive_peak_trip(&excitation) {
             return self.trip_with(t, None);
@@ -752,6 +758,7 @@ impl<P: ReferencePlayer> TwrService<P> {
         } else {
             clipped as f64 / drive.len() as f64
         };
+        self.most_clipped_frac = self.most_clipped_frac.max(self.last_clipped_frac);
         if clipped > 0 {
             // Clip-then-measure: the law corrects the REALIZED drive.
             match self.closed.as_mut().and_then(|c| c.run.as_mut()) {
@@ -1173,12 +1180,34 @@ impl<P: ReferencePlayer> TwrService<P> {
     /// End the run on a trip the core found: the trip is recorded with the play
     /// it judged and the level now, and the sentence becomes the abort reason.
     fn trip_with(&mut self, t: LimitTrip, play: Option<u64>) -> Result<Advanced, TwrError> {
+        let mut message = t.message;
+        // A drive the clip holds plays short, so the response falls short: the
+        // run then ends not converged, or on a law whose larger asks are
+        // refused. Said plainly, or the end reads as the law's fault alone.
+        let clip_shaped = matches!(
+            t.kind,
+            TripKind::NotConverged { .. }
+                | TripKind::LawFault {
+                    reason: LawFault::BadOutput(_),
+                    ..
+                }
+        );
+        if clip_shaped && self.most_clipped_frac > 0.0 {
+            if !message.ends_with('.') {
+                message.push('.');
+            }
+            message.push_str(&format!(
+                " The drive clip held up to {:.1} % of a drive's samples: the drive the \
+                 response needs is over the clip.",
+                100.0 * self.most_clipped_frac
+            ));
+        }
         let trip = TwrTrip {
             kind: t.kind,
             play,
             at_level_db: self.ladder.current_level_db(),
         };
-        self.end_with(Some(trip), t.message)
+        self.end_with(Some(trip), message)
     }
 
     /// End the run with no trip: the operator's abort.
@@ -1871,6 +1900,7 @@ impl<P: ReferencePlayer> TwrService<P> {
         self.abort_reason = None;
         self.adapt_frozen = false;
         self.last_clipped_frac = 0.0;
+        self.most_clipped_frac = 0.0;
         self.plays.clear();
         self.station_frames = 0;
         self.trip = None;
