@@ -2835,7 +2835,10 @@ impl SineService {
                 })
             })
             .collect();
-        Some(RungsUnderStep { step_v: step, rungs })
+        Some(RungsUnderStep {
+            step_v: step,
+            rungs,
+        })
     }
 
     /// Release the [`RunState::AwaitingReview`] park: build the step and engage.
