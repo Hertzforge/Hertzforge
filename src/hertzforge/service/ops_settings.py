@@ -246,6 +246,16 @@ def _averaging_reading(name: str, history: Any) -> dict:
         v.row('To', averaging.stop(rate), 's', 'info'),
         v.row('Window', averaging.window, None, 'info'),
     ]
+    from hertzforge.core.averaging import chi_square_factors
+
+    dof = averaging.statistical_dof()
+    low, high = chi_square_factors(dof.equivalent, 0.90)
+    rows += [
+        v.row('DOF (2n)', float(dof.nominal), '', 'info'),
+        v.row('Equivalent DOF', dof.equivalent, '', 'info'),
+        v.row('90 % band, low', 10.0 * float(np.log10(low)), 'dB', 'info'),
+        v.row('90 % band, high', 10.0 * float(np.log10(high)), 'dB', 'info'),
+    ]
     return v.reading(f'Averaging of {name}', rows)
 
 

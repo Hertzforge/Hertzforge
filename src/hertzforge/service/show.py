@@ -300,6 +300,22 @@ def _marks(project: Any, views: list[dict], objects: list[str], prefs: dict[str,
 AVERAGING_FIELDS = ('frame_length', 'overlap', 'window', 'frames', 'start', 'detrend')
 
 
+def statistics_said(averaging: Any) -> str:
+    """What an averaging gives a spectrum's level, in words: the degrees of freedom shown as
+    two a frame, the count discounted for the overlap (Welch's, `statistical_dof`) when the
+    frames share samples, and the 90 % band about the estimate at that count, such as
+    '238 DOF, 225.9 with the overlap; 90 % band -0.6 / +0.7 dB'. The overlap is what makes the
+    two counts differ, so it is the setting the band turns on."""
+    from hertzforge.core.averaging import chi_square_factors, dof_text
+
+    dof = averaging.statistical_dof()
+    low, high = chi_square_factors(dof.equivalent, 0.90)
+    counted = f'{dof.nominal} DOF'
+    if abs(dof.equivalent - dof.nominal) > 0.05:
+        counted += f', {dof_text(dof.equivalent)} with the overlap'
+    return (f'{counted}; 90 % band {10 * np.log10(low):+.1f} / {10 * np.log10(high):+.1f} dB')
+
+
 def averaging_drawn(project: Any, name: str, draft: dict[str, Any]
                     ) -> tuple[list[dict] | None, str]:
     """(regions, note) for an averaging drawn on the time history `name`: what
@@ -327,7 +343,7 @@ def averaging_drawn(project: Any, name: str, draft: dict[str, Any]
     # says it before the averaging is stored
     said = (f'{averaging.frames} frame{"s" * (averaging.frames != 1)} of '
             f'{averaging.frame_length / rate:g} s, lines {rate / averaging.frame_length:.4g} Hz '
-            'apart')
+            f'apart; {statistics_said(averaging)}')
     if averaging.frames > most:
         said += f'; only {most} fit from {averaging.start:g} s'
     return averaging_regions(name, history, averaging), said
