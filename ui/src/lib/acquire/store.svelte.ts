@@ -761,7 +761,46 @@ export class AcquireState {
 		if (this.stations) this.stations = { ...this.stations, selected: res.selected };
 		this.stationDraft = draftOf(res.selected, this.stationDraft);
 		this.refit();
+		if (res.selected.kind === 'ni') rememberHardware(res.selected.devices);
 		return true;
+	}
+
+	/**
+	 * The NI devices this computer last chose, when the service is on the simulator now and every
+	 * one of them is present: the service starts on the simulator after each restart (it never
+	 * drives hardware unasked), and choosing the chassis again took four clicks in Configure every
+	 * launch (HMI review, 2026-12-12). Null otherwise.
+	 */
+	get lastHardware(): NiDevice[] | null {
+		const sel = this.selected;
+		if (!sel || sel.kind === 'ni') return null;
+		const ids = recalledHardware();
+		if (!ids.length) return null;
+		const found = ids.map((id) => this.niDevices.find((d) => d.id === id));
+		return found.every((d): d is NiDevice => !!d) ? found : null;
+	}
+
+	/** Whether this window has already put the remembered station back since it opened. */
+	private restoredOnce = false;
+
+	/**
+	 * Put the remembered NI station back once, when this window holds control, no run is live and
+	 * the service is on the simulator (Kevin, 2026-12-12: choosing it again every launch was "very
+	 * annoying"). Choosing a station drives nothing: a run still needs its channel table applied
+	 * and an Arm or Start. Once only, so a person who then picks the simulator keeps it.
+	 */
+	async restoreHardwareOnce(): Promise<boolean> {
+		if (this.restoredOnce || !this.isController || this.isLive || !this.lastHardware) return false;
+		this.restoredOnce = true;
+		return this.useLastHardware();
+	}
+
+	/** Choose the remembered NI devices again. */
+	async useLastHardware(): Promise<boolean> {
+		const devices = this.lastHardware;
+		if (!devices) return false;
+		this.stationDraft = { ...this.stationDraft, kind: 'ni', devices: devices.map((d) => d.id) };
+		return this.useStation();
 	}
 
 	// =========================================================================================
@@ -1315,5 +1354,24 @@ export class AcquireState {
 		} finally {
 			if (exclusive && this.busy === verb) this.busy = null;
 		}
+	}
+}
+
+const LAST_HARDWARE = 'hertzforge.lastHardware';
+
+function rememberHardware(devices: string[]): void {
+	try {
+		localStorage.setItem(LAST_HARDWARE, JSON.stringify(devices));
+	} catch {
+		/* nowhere to keep it: the person chooses in Configure next time */
+	}
+}
+
+function recalledHardware(): string[] {
+	try {
+		const v = JSON.parse(localStorage.getItem(LAST_HARDWARE) ?? '[]');
+		return Array.isArray(v) ? v.filter((d): d is string => typeof d === 'string') : [];
+	} catch {
+		return [];
 	}
 }

@@ -65,7 +65,7 @@
 
 {#snippet cards(kind: CardKind)}
 	{#if kind === 'level'}
-		<SineLevelCard {status} {live} config={sine.runConfig} {compact} />
+		<SineLevelCard {status} {live} config={sine.runConfig} {compact} identifyS={sine.check?.derived?.identification_s ?? null} />
 	{:else if kind === 'law'}
 		<SineLiveParams {sine} />
 	{/if}

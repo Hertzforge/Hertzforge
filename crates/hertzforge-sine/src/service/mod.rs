@@ -81,6 +81,113 @@ fn identification_band(band: (f64, f64), df: f64) -> (f64, f64) {
     }
 }
 
+/// The identification burst's estimate so far: gain and coherence over the band
+/// from the burst played until now, coarse (its own short blocks, not the final
+/// estimate's resolution), so a person sees the system emerge while the burst
+/// plays instead of waiting minutes for one picture (Kevin, 2026-12-12: "it should
+/// be displaying the data as it comes in for the user to evaluate").
+#[derive(Debug, Clone, PartialEq)]
+pub struct SysidPreview {
+    pub freqs_hz: Vec<f64>,
+    /// |H1|, response over drive.
+    pub gain: Vec<f64>,
+    pub coherence: Vec<f64>,
+    /// Frames of the burst played, and its length.
+    pub done_frames: usize,
+    pub total_frames: usize,
+    /// The pipeline lag the preview aligned drive and response by, frames.
+    pub lag_frames: usize,
+}
+
+/// Receives each [`SysidPreview`] on the thread playing the burst; it must be
+/// quick (it runs between blocks of the burst).
+pub type SysidPreviewSink = Box<dyn FnMut(&SysidPreview) + Send>;
+
+/// The preview's points across the band, log-spaced.
+const PREVIEW_POINTS: usize = 400;
+
+/// The running estimate behind [`SysidPreview`]: drive and response blocks summed
+/// as they arrive, once the lag is measured from the burst's first seconds.
+struct PreviewAcc {
+    nfft: usize,
+    chunk: usize,
+    probe: usize,
+    lag: Option<usize>,
+    next: usize,
+    sums: hertzforge_dsp::frf::CrossSpectra,
+    fs: f64,
+    band: (f64, f64),
+}
+
+impl PreviewAcc {
+    fn new(fs: f64, band: (f64, f64), burst_lo: f64) -> PreviewAcc {
+        // Blocks short enough to update about every second, fine enough to show the
+        // burst's low edge with a few lines across a decade.
+        let df = (burst_lo / 8.0).max(fs / 65_536.0);
+        let nfft = ((fs / df).ceil() as usize)
+            .next_power_of_two()
+            .clamp(4096, 65_536);
+        let chunk = nfft * 8;
+        PreviewAcc {
+            nfft,
+            chunk,
+            probe: chunk.max((2.0 * fs) as usize),
+            lag: None,
+            next: 0,
+            sums: hertzforge_dsp::frf::CrossSpectra::new(nfft),
+            fs,
+            band,
+        }
+    }
+
+    /// Take what has arrived; a preview when a new chunk was summed.
+    fn feed(&mut self, drive: &[f64], resp: &[f64]) -> Option<SysidPreview> {
+        let have = resp.len();
+        if self.lag.is_none() {
+            if have < self.probe {
+                return None;
+            }
+            let (lag, ..) = measured_pipeline_lag(&drive[..have], resp, self.fs);
+            self.lag = Some(lag);
+        }
+        let lag = self.lag?;
+        let mut grew = false;
+        while self.next + self.chunk + lag <= have && self.next + self.chunk <= drive.len() {
+            let (a, b) = (self.next, self.next + self.chunk);
+            self.sums.add(&drive[a..b], &resp[a + lag..b + lag]);
+            self.next = b;
+            grew = true;
+        }
+        if !grew {
+            return None;
+        }
+        let (h, coh) = self.sums.h1_with_coherence();
+        let df = self.fs / self.nfft as f64;
+        let (lo, hi) = (self.band.0.max(df), self.band.1.min(self.fs / 2.0));
+        if hi <= lo {
+            return None;
+        }
+        let mut idx: Vec<usize> = (0..PREVIEW_POINTS)
+            .map(|k| {
+                let f = lo * (hi / lo).powf(k as f64 / (PREVIEW_POINTS - 1) as f64);
+                ((f / df).round() as usize).clamp(1, h.len() - 1)
+            })
+            .collect();
+        idx.dedup();
+        Some(SysidPreview {
+            freqs_hz: idx.iter().map(|&k| k as f64 * df).collect(),
+            gain: idx
+                .iter()
+                .map(|&k| (h[k].0 * h[k].0 + h[k].1 * h[k].1).sqrt())
+                .collect(),
+            coherence: idx.iter().map(|&k| coh[k]).collect(),
+            done_frames: have,
+            total_frames: drive.len(),
+            lag_frames: lag,
+        })
+    }
+}
+
 /// The schedule's rungs whose drive would be under one step of the output
 /// ([`SineService::rungs_under_step`]).
 #[derive(Debug, Clone, PartialEq)]
@@ -559,6 +666,9 @@ pub struct SineService {
     /// Read once per block inside the sysID burst; `true` cancels it. Shared so a
     /// Stop can be raised from another thread WITHOUT the service mutex.
     sysid_cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Where the identification burst's running estimate goes while it plays
+    /// ([`SineService::set_sysid_preview`]); `None` when nobody watches.
+    sysid_preview: Option<SysidPreviewSink>,
     /// The drive->response pipeline lag the sysID measured, in frames.
     sysid_lag_frames: usize,
     /// The fraction of the sysID grid inside the run band the feedforward
@@ -820,6 +930,7 @@ impl SineService {
             device_started: false,
             leadin_frames: 0,
             sysid_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            sysid_preview: None,
             sysid_lag_frames: 0,
             ident_trusted_frac: 0.0,
             gate_passed: None,
@@ -2589,11 +2700,18 @@ impl SineService {
     /// frames_per_tick = 1 shape: every drive value reaches the plant).
     fn drive_burst(&mut self, drive: &[f64]) -> Result<Vec<f64>, ServiceError> {
         let n_in = self.n_input_slots().max(1);
+        let fs = self.sample_rate_hz();
+        let band = self.band;
+        let mut acc = self
+            .sysid_preview
+            .is_some()
+            .then(|| PreviewAcc::new(fs, band, sysid_burst_band(band, fs).0));
         let backend = self
             .backend
             .as_mut()
             .ok_or_else(|| ServiceError::BadState("not armed".into()))?;
         let ctrl_slot = self.control_slots.first().copied().unwrap_or(0);
+        let sink = &mut self.sysid_preview;
 
         // BLOCK-WISE, through the shared delivery helper. This loop used to
         // write ONE frame and read ONE frame per sample, and said so:
@@ -2667,6 +2785,11 @@ impl SineService {
             |frames, n| {
                 for f in 0..n {
                     out.push(frames[f * n_in + ctrl_slot] as f64);
+                }
+                if let (Some(a), Some(k)) = (acc.as_mut(), sink.as_mut()) {
+                    if let Some(p) = a.feed(drive, &out) {
+                        k(&p);
+                    }
                 }
             },
         )
@@ -2777,6 +2900,18 @@ impl SineService {
         for text in notes {
             self.log.push(EventKind::Note { text });
         }
+    }
+
+    /// Watch the identification burst while it plays: `sink` is given a running
+    /// gain and coherence estimate about once a second ([`SysidPreview`]). The
+    /// final identification is computed as before, from the whole burst.
+    pub fn set_sysid_preview(&mut self, sink: SysidPreviewSink) {
+        self.sysid_preview = Some(sink);
+    }
+
+    /// Stop watching the burst (the sink is dropped).
+    pub fn clear_sysid_preview(&mut self) {
+        self.sysid_preview = None;
     }
 
     /// The schedule's rungs whose drive at the identified gain would be under one
@@ -5300,5 +5435,56 @@ fn volts3(v: f64) -> String {
         format!("{:.*} {unit}", d as usize, x)
     } else {
         format!("{:.0} {unit}", x)
+    }
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+
+    /// A response twice the drive and 37 frames late: the preview finds the lag,
+    /// reads a gain of 2 and a coherence of 1 across the band, and grows as the
+    /// burst is fed to it a block at a time.
+    #[test]
+    fn the_preview_reads_the_system_as_the_burst_arrives() {
+        let fs = 16_384.0;
+        let band = (50.0, 2000.0);
+        let n = 16_384 * 24;
+        let drive = sysid_burst(n, 7, band, fs, 1.0);
+        let lag = 37;
+        let resp_full: Vec<f64> = (0..n)
+            .map(|k| if k >= lag { 2.0 * drive[k - lag] } else { 0.0 })
+            .collect();
+        let mut acc = PreviewAcc::new(fs, band, sysid_burst_band(band, fs).0);
+        let mut seen = Vec::new();
+        let mut resp = Vec::new();
+        for chunk in resp_full.chunks(1024) {
+            resp.extend_from_slice(chunk);
+            if let Some(p) = acc.feed(&drive, &resp) {
+                seen.push(p);
+            }
+        }
+        assert!(seen.len() >= 2, "previews: {}", seen.len());
+        let last = seen.last().unwrap();
+        assert_eq!(last.lag_frames, lag);
+        assert!(seen.windows(2).all(|w| w[1].done_frames > w[0].done_frames));
+        let mid: Vec<usize> = (0..last.freqs_hz.len())
+            .filter(|&i| last.freqs_hz[i] > 100.0 && last.freqs_hz[i] < 1500.0)
+            .collect();
+        assert!(!mid.is_empty());
+        for &i in &mid {
+            assert!(
+                (last.gain[i] - 2.0).abs() < 0.05,
+                "gain {} at {}",
+                last.gain[i],
+                last.freqs_hz[i]
+            );
+            assert!(
+                last.coherence[i] > 0.99,
+                "coherence {} at {}",
+                last.coherence[i],
+                last.freqs_hz[i]
+            );
+        }
     }
 }

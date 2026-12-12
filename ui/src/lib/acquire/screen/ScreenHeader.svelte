@@ -12,7 +12,7 @@
 	import SeatControls from '$lib/agent/SeatControls.svelte';
 	import { agentSeatFeed } from '$lib/agent/context';
 	import StateChip from '../StateChip.svelte';
-	import { headerStation, nextStation } from './stationContext';
+	import { headerStation, nextStation, stationRestore } from './stationContext';
 	import { clock, db, phaseWord, stationWords } from '../words';
 
 	interface Props {
@@ -46,6 +46,8 @@
 	/** Which station a run here drives, always in view: after a service restart the station is the
 	 * simulator again, and nothing on a test screen said so (2026-12-12). */
 	const next = nextStation();
+	const restoreOf = stationRestore();
+	const restore = $derived(restoreOf?.() ?? null);
 	const shownSource = $derived(headerStation(acq.isLive, acq.source, next?.()));
 	const where = $derived(stationWords(shownSource));
 	const run = $derived(acq.run);
@@ -90,6 +92,9 @@
 		<h1 class="here" tabindex="-1" bind:this={heading}>{name}</h1>
 		{#if where}
 			<span class="where-chip" class:sim={where.sim} data-testid="screen-station" data-station={shownSource?.cls} title={where.sim ? 'Runs on this screen drive the simulator, not hardware. Choose a station in Configure.' : 'Runs on this screen drive the hardware station.'}>{where.text}</span>
+			{#if where.sim && restore}
+				<button type="button" class="restore" data-testid="screen-station-restore" aria-disabled={!!restore.why} title={restore.why ?? 'Choose the NI station this computer used last, as Configure would.'} onclick={() => { if (!restore.why) void restore.use(); }}>{restore.label}</button>
+			{/if}
 		{/if}
 		{#if step}
 			<ol class="flow" aria-label="Steps">
@@ -245,6 +250,24 @@
 		color: var(--amber-1);
 		background: var(--amber-weak);
 		border: 1px dashed var(--amber-line);
+	}
+
+	.restore {
+		margin-left: 6px;
+		padding: 1px 8px;
+		border: 1px solid var(--blue-line, var(--line-2));
+		border-radius: 999px;
+		background: transparent;
+		color: var(--blue-1);
+		font-size: var(--text-xs);
+		font-weight: var(--weight-medium);
+		cursor: pointer;
+		white-space: nowrap;
+	}
+
+	.restore[aria-disabled='true'] {
+		opacity: 0.55;
+		cursor: default;
 	}
 
 	.here:focus {
