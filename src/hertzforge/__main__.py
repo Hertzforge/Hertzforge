@@ -34,6 +34,10 @@ def main(argv: list[str] | None = None) -> int:
     # the service parses its own options, so `hertzforge serve --help` is its help
     commands.add_parser("serve", add_help=False,
                         help="start the analysis service (sds/1 over WebSocket)")
+    # the client parses its own options, so `hertzforge client --help` is its help
+    commands.add_parser("client", add_help=False,
+                        help="talk to the control or analysis service from the command line "
+                             "(sds/1): state, call, watch, claim, release, run, ops, op")
     # the packaged builds are tested with it: a bundle that leaves oneMKL out
     # still solves, through SuperLU, many times slower on a large model
     commands.add_parser("check-solver",
@@ -201,6 +205,10 @@ def main(argv: list[str] | None = None) -> int:
         from hertzforge.service.__main__ import main as serve
 
         return serve(rest)
+    if args.command == "client":
+        from hertzforge.client.__main__ import main as client
+
+        return client(rest)
     if args.command == "check-solver":
         from hertzforge.core.sparse_solve import check
 

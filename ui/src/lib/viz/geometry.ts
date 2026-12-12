@@ -170,7 +170,7 @@ export function rigidShape(nodes: Float32Array, o: Vec3, dof: number[]): Float32
 }
 
 /** The six degrees of freedom's rms in X, Y, Z, RX, RY, RZ order from named readings; null without all six. */
-export function dofVector(rows: { label: string; value: number | string }[]): number[] | null {
+export function dofVector(rows: { label: string; value: number | string | null }[]): number[] | null {
 	const out: number[] = [];
 	for (const name of DOF_ORDER) {
 		const row = rows.find((r) => r.label.trim().toUpperCase() === name);

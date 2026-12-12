@@ -1,0 +1,68 @@
+{
+ "format": "hertzforge-recipe/1",
+ "id": "setup.teds",
+ "version": 1,
+ "title": "TEDS against the channel table",
+ "summary": "Each input's TEDS record, read into the run folder (teds.json), against its row of the channel table: the sensitivity within a tolerance, and the serial number and units the same where both give them. A run folder with no TEDS data is not judged, and says so.",
+ "status": "ready",
+ "inputs": [
+  {
+   "name": "run",
+   "kind": "run_folder",
+   "required": true
+  }
+ ],
+ "parameters": {
+  "sensitivity_tol_pct": 2.0,
+  "max_seconds": 1.0
+ },
+ "ranges": {
+  "sensitivity_tol_pct": [
+   0.0,
+   10.0
+  ]
+ },
+ "weakens": {
+  "max_seconds": "down"
+ },
+ "operations": [
+  {
+   "op": "teds_against_table",
+   "params": {}
+  }
+ ],
+ "criteria": [
+  {
+   "id": "sensitivity",
+   "measure": "sensitivity_error_pct",
+   "test": "at_most",
+   "limit": "$sensitivity_tol_pct",
+   "applies_to": [
+    "input"
+   ],
+   "text": "The table's sensitivity is within this many percent of the sensor's TEDS."
+  },
+  {
+   "id": "serial",
+   "measure": "serial_matches",
+   "test": "equals",
+   "limit": 1,
+   "applies_to": [
+    "input"
+   ],
+   "optional": true,
+   "text": "The table names the serial number the sensor's TEDS gives."
+  },
+  {
+   "id": "units",
+   "measure": "units_match",
+   "test": "equals",
+   "limit": 1,
+   "applies_to": [
+    "input"
+   ],
+   "optional": true,
+   "text": "The table's units are the sensor's TEDS units."
+  }
+ ]
+}

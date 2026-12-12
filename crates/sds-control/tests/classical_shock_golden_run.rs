@@ -68,7 +68,7 @@ pub fn golden_config() -> Value {
         "identification": {"duration_s": 0.5, "nfft": 512, "band_hz": [4, 800],
                            "review": false},
         "control": {"band_hz": [4, 800]},
-        "limits": {"drive_vpk_ceiling": 2, "drive_vpk_abort": 3}
+        "limits": {"drive_vpk_ceiling": 4, "drive_vpk_abort": 6}
     })
 }
 

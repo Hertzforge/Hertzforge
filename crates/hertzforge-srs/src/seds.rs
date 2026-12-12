@@ -152,7 +152,7 @@ pub fn seds_component_into(component: &DampedSineComponent, fs_hz: f64, out: &mu
 /// active support plus a quiet tail. The support is taken as the point at which the
 /// slowest component has decayed to a small fraction of its peak, bounded by a sane
 /// minimum; the tail then lets residual motion develop.
-fn raw_record_samples(table: &DampedSineTable, fs_hz: f64) -> usize {
+pub(crate) fn raw_record_samples(table: &DampedSineTable, fs_hz: f64) -> usize {
     // The lowest frequency sets both the tail length and the slowest decay envelope.
     let f_lowest = table
         .components

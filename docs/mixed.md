@@ -106,7 +106,8 @@ Each part is a row of its table: up to 12 tones and up to 12 narrowbands. A row 
   tone's row state how long. A tone too close to the floor for even 8 seconds to settle its reading is
   judged against tolerances widened to that scatter, and its row says so.
 - **On at and off at,** in parts time: when the part ramps in and out. Parts time is 0 when the floor
-  has equalized, counts on the station's clock, and stops on a hold.
+  has equalized, counts on the station's clock, and stops on a hold. With the automatic ladder, a part
+  whose window opens at or after the schedule's end never plays, and the setup warns of it.
 
 The service checks every part's motion against the floor's band and keeps two tones at least two
 tracking widths apart through the whole of both motions (two tones that follow one leader are
@@ -125,8 +126,14 @@ the run moves only when the level is stepped. Every part moves by the same dB, t
 level ramp.
 
 Identification steps up to its level under the floor's reference over a number of averages, from a
-starting drive and at most a capped drive, and must reach the coherence floor; with the review hold
-on, nothing plays until the operator proceeds.
+starting drive and at most a capped drive, and must reach the coherence floor. Its level is a level
+of the response, not of the drive: short probes, each a few seconds, read the article's gain and
+step the drive up (at most 20 dB a probe) until the response is at its level, and the log names each
+probe. The station starts when identification begins, not when the run arms; with the review hold
+on, nothing plays until the operator proceeds. The review states the pre-run checks: the tones'
+distortion products that would land on the floor's lines, and the summed drive's headroom (the
+drive peak the identification predicts at full level, the random part at its crest factor plus every
+tone, against the drive ceiling, and a warning when it reaches the abort, where the run would end).
 
 ## Control
 

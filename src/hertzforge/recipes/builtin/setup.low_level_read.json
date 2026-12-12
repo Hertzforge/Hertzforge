@@ -1,0 +1,79 @@
+{
+ "format": "hertzforge-recipe/1",
+ "id": "setup.low_level_read",
+ "version": 1,
+ "title": "Low-level read against the scaled prediction",
+ "summary": "A run at a low level, before full level: every channel reads a live signal, and the control channel (and any channel given a prediction) reads the full-level prediction scaled to the run's level.",
+ "status": "ready",
+ "inputs": [
+  {
+   "name": "run",
+   "kind": "run_folder",
+   "required": true
+  }
+ ],
+ "parameters": {
+  "level_db": null,
+  "predictions": {},
+  "reference": 0,
+  "segment_s": 0.5,
+  "live_min": 0.0001,
+  "level_error_db": [
+   -1.5,
+   1.5
+  ],
+  "max_seconds": 120.0
+ },
+ "weakens": {
+  "level_db": "either",
+  "predictions": "either",
+  "reference": "either",
+  "segment_s": "either",
+  "max_seconds": "down"
+ },
+ "operations": [
+  {
+   "op": "level_against_prediction",
+   "params": {
+    "level_db": "$level_db",
+    "predictions": "$predictions",
+    "reference": "$reference",
+    "segment_s": "$segment_s"
+   }
+  }
+ ],
+ "criteria": [
+  {
+   "id": "live",
+   "measure": "rms_of_range",
+   "test": "at_least",
+   "limit": "$live_min",
+   "applies_to": [
+    "control",
+    "monitor"
+   ],
+   "text": "Every channel reads a signal: its RMS is at least this fraction of its range."
+  },
+  {
+   "id": "control_level",
+   "measure": "level_error_db",
+   "test": "within",
+   "limit": "$level_error_db",
+   "applies_to": [
+    "control"
+   ],
+   "text": "The control channel reads the profile's RMS scaled to the run's level, within this many dB."
+  },
+  {
+   "id": "monitor_level",
+   "measure": "level_error_db",
+   "test": "within",
+   "limit": "$level_error_db",
+   "applies_to": [
+    "monitor"
+   ],
+   "optional": true,
+   "text": "A channel given a prediction reads it scaled to the run's level, within this many dB."
+  }
+ ]
+}
