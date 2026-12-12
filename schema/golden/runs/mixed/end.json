@@ -3,16 +3,16 @@
   "end": {
     "outcome": "completed",
     "message": "Test complete: the schedule finished and every part ramped down with the controlled stop.",
-    "at_s": 6.25,
+    "at_s": 7,
     "level_db": 0,
-    "ramp_s": 0.688,
+    "ramp_s": 0.75,
     "trip": null
   },
   "at_unix": 1794240060.25,
-  "station_frames": 36096,
+  "station_frames": 57856,
   "summary": {
-    "elapsed_s": 6.25,
-    "t_s": 6.25,
+    "elapsed_s": 7.0,
+    "t_s": 7.0,
     "level_records": 1,
     "trace_records": 1,
     "spectra_records": 3
@@ -24,7 +24,7 @@
     "protection": null,
     "by": null,
     "message": "Test complete: the schedule finished and every part ramped down with the controlled stop.",
-    "duration_s": 6.25,
+    "duration_s": 7,
     "full_level_s": 0.75,
     "all_within": true,
     "judged_on": "the floor on the spectra kept at full level, record 1 of control_psd; the tones and bands at every chunk at full level",
@@ -43,28 +43,28 @@
         ],
         "worst": [
           {
-            "hz": 336,
-            "error_db": 0.88,
+            "hz": 128,
+            "error_db": 0.81,
             "within": true
           },
           {
             "hz": 304,
-            "error_db": 0.82,
+            "error_db": 0.49,
             "within": true
           },
           {
-            "hz": 320,
-            "error_db": 0.72,
+            "hz": 496,
+            "error_db": 0.39,
             "within": true
           },
           {
-            "hz": 288,
-            "error_db": 0.63,
+            "hz": 240,
+            "error_db": -0.37,
             "within": true
           },
           {
             "hz": 112,
-            "error_db": -0.62,
+            "error_db": 0.35,
             "within": true
           }
         ]
@@ -79,23 +79,23 @@
         "fraction": 1,
         "worst": [
           {
-            "hz": 419.375,
-            "error_db": -0.9,
-            "within": true
-          },
-          {
             "hz": 413.369,
-            "error_db": -0.88,
+            "error_db": 0.42,
             "within": true
           },
           {
-            "hz": 409.365,
-            "error_db": -0.46,
+            "hz": 393.35,
+            "error_db": -0.34,
             "within": true
           },
           {
-            "hz": 391.348,
-            "error_db": -0.43,
+            "hz": 417.373,
+            "error_db": 0.19,
+            "within": true
+          },
+          {
+            "hz": 407.363,
+            "error_db": 0.08,
             "within": true
           }
         ]

@@ -105,6 +105,11 @@ pub(crate) struct ToneCtl {
     pub(crate) shown_db: f64,
     /// Whether the drive ceiling held the tone's amplitude on the last tick.
     pub(crate) limiting: bool,
+    /// Seconds since the drive ceiling last held the tone (infinite: never).
+    /// The tone's judged figure averages over its judging time, so a hold
+    /// inside that time is part of what an abort judges, even on a tick the
+    /// law happens to ask for no more than the ceiling leaves.
+    pub(crate) held_s: f64,
     /// How the tone's alarm and abort are judged at its frequency now.
     pub(crate) judging: Option<ToneJudging>,
     /// The tone's reading squared, averaged for its judgement (full level).
@@ -488,6 +493,9 @@ impl MixedProcessStep {
                     t.tally.calls += 1;
                     let lim = self.tone_ceiling(j, rand_vpk);
                     self.tones[j].limiting = a > lim;
+                    if a > lim {
+                        self.tones[j].held_s = 0.0;
+                    }
                     self.bank.voice_mut(j).set_amplitude(a.min(lim));
                 }
                 let frames = self.part_ramp_frames;
@@ -663,6 +671,7 @@ impl MixedProcessStep {
                 let capped = capped.min(lim);
                 let t = &mut self.tones[j];
                 t.limiting = held;
+                t.held_s = if held { 0.0 } else { t.held_s + dt };
                 if bound_now {
                     t.tally.capped += 1;
                     t.cap_bound_s += dt;
@@ -735,7 +744,9 @@ impl MixedProcessStep {
                 }
                 if t.abort_s >= TONE_ABORT_DEBOUNCE_S {
                     let part = t.part;
-                    let held_at_vpk = t.limiting.then_some(self.ceiling_vpk);
+                    let window = jd.judge_s.max(TONE_ABORT_DEBOUNCE_S);
+                    let held_at_vpk =
+                        (t.limiting || t.held_s <= window).then_some(self.ceiling_vpk);
                     self.latch(
                         MixedTripKind::ToneAbort {
                             error_db: e,

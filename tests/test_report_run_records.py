@@ -189,9 +189,9 @@ def test_each_template_carries_the_record_facts(projects, name):
 
 def test_the_mixed_template_shows_each_part_with_its_unit(projects):
     _html, blocks, text = _page(projects['mixed'], _report(projects['mixed']))
-    assert 'narrowband 1 at 419.375 Hz: 0.002125 g^2/Hz measured, 0.0025 g^2/Hz its ' \
-        'reference, error -0.90 dB (at 5.75 s from engage, 0 dB)' in text
-    assert 'the floor: 0.3142 g rms measured, 0.4472 g rms its reference' in text
+    assert 'narrowband 1 at 417.373 Hz: 0.002566 g^2/Hz measured, 0.0025 g^2/Hz its ' \
+        'reference, error +0.19 dB (at 6.5 s from engage, 0 dB)' in text
+    assert 'the floor: 0.3123 g rms measured, 0.4472 g rms its reference' in text
     assert 'tone 1: no point recorded' in text
     captions = [b.get('caption', '') for b in blocks]
     assert any(c.startswith('Floor with the tones taken out') for c in captions)
@@ -628,7 +628,7 @@ OUTCOME = {
               '312.527 Hz'),
              ("24 points in the controller's settle window, not judged; "
               '3.503 s at full level')),
-    'mixed': 'floor: 12 of 12 lines within -3/+3 dB, worst +0.88 dB at 336 Hz',
+    'mixed': 'floor: 12 of 12 lines within -3/+3 dB, worst +0.81 dB at 128 Hz',
     'classical_shock': ('control channel 1: 1 of 1 pulses within its tolerance, worst '
                         'pulse 1 with 0.4% error'),
     'srs': 'control channel 1: 7 of 7 bands within -3/+3 dB, worst +2.31 dB at 634.96 Hz',

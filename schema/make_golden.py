@@ -3015,14 +3015,7 @@ MIXED_BUILT_TEXT = {'response_mixed_configure': {'type': 'response',
                                                                               'raw-ring watchdog '
                                                                               'could see it. Fix: '
                                                                               'slow the sweep by '
-                                                                              '1.1x, widen the '
-                                                                              'corner to 0.5 Hz, '
-                                                                              'or switch to a '
-                                                                              'proportional corner '
-                                                                              '(which scales with '
-                                                                              'frequency and '
-                                                                              'removes the anchor '
-                                                                              'entirely).'},
+                                                                              '1.1x or widen the tracking width to 0.5 Hz.'},
                                                                   {'part': 't3',
                                                                    'verdict': 'advisory',
                                                                    'ratio': 0.433,
@@ -3055,14 +3048,7 @@ MIXED_BUILT_TEXT = {'response_mixed_configure': {'type': 'response',
                                                                               'raw-ring watchdog '
                                                                               'could see it. Fix: '
                                                                               'slow the sweep by '
-                                                                              '2.2x, widen the '
-                                                                              'corner to 1.1 Hz, '
-                                                                              'or switch to a '
-                                                                              'proportional corner '
-                                                                              '(which scales with '
-                                                                              'frequency and '
-                                                                              'removes the anchor '
-                                                                              'entirely).'}],
+                                                                              '2.2x or widen the tracking width to 1.1 Hz.'}],
                                                      'test_s': 360,
                                                      'floor_equalize_s': 70,
                                                      'tone_judging': [{'part': 't1',
@@ -3121,11 +3107,7 @@ MIXED_BUILT_TEXT = {'response_mixed_configure': {'type': 'response',
                                                                   'the true response by that much '
                                                                   'and only the raw-ring watchdog '
                                                                   'could see it. Fix: slow the '
-                                                                  'sweep by 1.1x, widen the corner '
-                                                                  'to 0.5 Hz, or switch to a '
-                                                                  'proportional corner (which '
-                                                                  'scales with frequency and '
-                                                                  'removes the anchor entirely).'},
+                                                                  'sweep by 1.1x or widen the tracking width to 0.5 Hz.'},
                                                       {'reason': 'tracking_lag',
                                                        'field': 'parts[3].schedule',
                                                        'message': 'sweep rate 1 oct/min against '
@@ -3144,12 +3126,7 @@ MIXED_BUILT_TEXT = {'response_mixed_configure': {'type': 'response',
                                                                   'the true response by that much '
                                                                   'and only the raw-ring watchdog '
                                                                   'could see it. Fix: slow the '
-                                                                  'sweep by 2.2x, widen the corner '
-                                                                  'to 1.1 Hz, or switch to a '
-                                                                  'proportional corner (which '
-                                                                  'scales with frequency and '
-                                                                  'removes the anchor '
-                                                                  'entirely).'}]}},
+                                                                  'sweep by 2.2x or widen the tracking width to 1.1 Hz.'}]}},
  'event_mixed_state': {'type': 'event',
                        'topic': 'mixed.state',
                        'seq': 190,

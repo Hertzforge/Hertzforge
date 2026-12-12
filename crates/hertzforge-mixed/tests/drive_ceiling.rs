@@ -321,3 +321,22 @@ fn a_band_the_random_ceiling_holds_does_not_wind_its_gain_up() {
     assert!(band_limiting && floor_limiting);
     assert!(worst_gain <= 1.0 + 1e-9, "band gain {worst_gain:+.2} dB");
 }
+
+/// The drive-peak abort judges the drive as commanded, before the clamp at the
+/// ceiling: the run end says the commanded peak, and that what played was
+/// clamped, not that the drive played that peak.
+#[test]
+fn the_drive_peak_abort_says_the_peak_was_commanded_not_played() {
+    let t = hertzforge_mixed::MixedTrip {
+        kind: MixedTripKind::DriveVpk {
+            realized_vpk: 1.049,
+            limit_vpk: 1.0,
+        },
+        part: None,
+        t_s: 7.9,
+    };
+    let w = t.words();
+    assert!(w.contains("commanded 1.049 V peak"), "{w}");
+    assert!(w.contains("1.000 V abort"), "{w}");
+    assert!(w.contains("clamped at the drive ceiling"), "{w}");
+}

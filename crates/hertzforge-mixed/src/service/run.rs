@@ -37,6 +37,8 @@ pub(crate) const CHUNK_S: f64 = 0.25;
 const SYSID_RAMP_S: f64 = 0.25;
 /// Analysis frames the identification averages.
 const SYSID_FRAMES: usize = 48;
+/// Hops a level probe of the identification reads its gain on.
+const PROBE_FRAMES: usize = 8;
 /// Longest pipeline lag the identification searches, seconds.
 const MAX_LAG_S: f64 = 0.25;
 /// A floor line is judged against its envelope at this many degrees of freedom.
@@ -128,6 +130,10 @@ pub(crate) struct Runtime {
     pub(crate) win: Vec<f64>,
     scratch: Vec<(f64, f64)>,
     synth: ColaSynth,
+    /// The identification's level probes draw their noise from their own
+    /// stream, so the run's drive is the same realization from its seed
+    /// however many probes the article's gain took.
+    probe_synth: ColaSynth,
     hop: usize,
     // Analysis.
     res_buf: Vec<VecDeque<f64>>,
@@ -242,9 +248,12 @@ impl Runtime {
             fs,
         )
         .map_err(|reason| MixedError::BadState(format!("arm refused: {reason}")))?;
-        backend.arm().map_err(plant)?;
-        backend.start().map_err(plant)?;
-
+        // The station is not started here: a hardware output that does not
+        // regenerate runs dry if it is started and then waits (for the rest of
+        // the arm and the service's own arm work) before its first tick, and an
+        // output that has run dry accepts nothing more. Identification starts
+        // it ([`Self::restart`]) right before it plays, as the gate's park and
+        // the engage restart do.
         let nfft = frame_len(cfg, fs);
         let df = fs / nfft as f64;
         // The exclusion must cover at least two lines either side of a tone
@@ -364,15 +373,9 @@ impl Runtime {
         }
         let n_ctrl = cfg.control.channels.len();
         let depth = (cfg.control_dof / dof_per_frame()).ceil() as usize;
-        let mut ecfg = EngineConfig::with_block(n_in.max(1), 1, &actual);
-        if !station.is_hardware() {
-            ecfg.jitter_frac = hertzforge_engine::TEST_DISABLE_JITTER_GUARD;
-            ecfg.compute_budget = Some(hertzforge_engine::TEST_RELAX_COMPUTE_BUDGET);
-        }
-        let engine = Engine::new(ecfg, table, backend.as_ref());
         Ok(Runtime {
             backend,
-            engine: Some(engine),
+            engine: None,
             table: table.clone(),
             sim: !station.is_hardware(),
             n_in: n_in.max(1),
@@ -387,6 +390,7 @@ impl Runtime {
             win: hann(nfft),
             scratch: Vec::with_capacity(nfft),
             synth: ColaSynth::with_seed(nfft, 0.5, fs, 0x4D49_5845_445F_0001),
+            probe_synth: ColaSynth::with_seed(nfft, 0.5, fs, 0x4D49_5845_5052_0001),
             hop: nfft / 2,
             res_buf: vec![VecDeque::new(); n_ctrl],
             ctl_buf: vec![VecDeque::new(); n_ctrl],
@@ -529,6 +533,43 @@ impl Runtime {
         trust: (f64, f64),
         cancel: &std::sync::atomic::AtomicBool,
     ) -> Result<(), MixedError> {
+        self.play_identification(vrms, SYSID_FRAMES, weights, trust, cancel, true)
+            .map(|_| ())
+    }
+
+    /// A short identification at `vrms` that sets nothing: the in-band rms of
+    /// the control response the drive explains (`H1` is unbiased by noise on
+    /// the response, so a probe under the noise still reads the gain), g.
+    pub(crate) fn probe(
+        &mut self,
+        vrms: f64,
+        weights: &[f64],
+        trust: (f64, f64),
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<f64, MixedError> {
+        std::mem::swap(&mut self.synth, &mut self.probe_synth);
+        let played = self.play_identification(vrms, PROBE_FRAMES, weights, trust, cancel, false);
+        std::mem::swap(&mut self.synth, &mut self.probe_synth);
+        let id = played?;
+        let (lo, hi) = self.band;
+        let width = (hi - lo) as f64 * self.df;
+        let p = vrms * vrms / width.max(f64::MIN_POSITIVE);
+        let ms: f64 = id.h_mag2[lo..hi].iter().map(|h2| h2 * p * self.df).sum();
+        Ok(ms.sqrt())
+    }
+
+    /// Flat noise in the floor's band at `vrms`, ramped in and out, `frames`
+    /// hops long; the plant it reads, stored as the identification when
+    /// `store`.
+    fn play_identification(
+        &mut self,
+        vrms: f64,
+        frames: usize,
+        weights: &[f64],
+        trust: (f64, f64),
+        cancel: &std::sync::atomic::AtomicBool,
+        store: bool,
+    ) -> Result<Ident, MixedError> {
         let (lo, hi) = self.band;
         let width = (hi - lo) as f64 * self.df;
         let mut psd = vec![0.0; self.lines];
@@ -536,7 +577,7 @@ impl Runtime {
             *p = vrms * vrms / width;
         }
         let max_lag = (MAX_LAG_S * self.fs) as usize;
-        let need = SYSID_FRAMES * self.hop + self.nfft + max_lag;
+        let need = frames * self.hop + self.nfft + max_lag;
         let ramp = SYSID_RAMP_S * self.fs;
         self.step.mode = StepMode::Identify;
         self.step.level = Ramp::at(1.0);
@@ -549,6 +590,7 @@ impl Runtime {
         let mut recorded = 0usize;
         let skip = ramp as usize + self.batch_frames();
         let mut stopping = false;
+        self.restart()?;
         loop {
             while self.step.ring.len() < 4 * self.batch_frames() + self.hop {
                 let x = self.synth.next_frame(&psd);
@@ -594,9 +636,13 @@ impl Runtime {
                 "the identification was cancelled".into(),
             ));
         }
-        self.ident = estimate_plant(
+        let ident = estimate_plant(
             &drive, &resp, weights, self.fs, self.nfft, self.band, max_lag, trust,
         );
+        if !store {
+            return Ok(ident);
+        }
+        self.ident = ident.clone();
         for (l, y) in self.limits.iter_mut().zip(lresp) {
             l.h_mag2 = estimate_plant(
                 &drive,
@@ -610,7 +656,7 @@ impl Runtime {
             )
             .h_mag2;
         }
-        Ok(())
+        Ok(ident)
     }
 
     // ---- engage --------------------------------------------------------------
@@ -720,6 +766,7 @@ impl Runtime {
                 read_once: false,
                 shown_db: 0.0,
                 limiting: false,
+                held_s: f64::INFINITY,
                 judging: None,
                 avg_ms: 0.0,
                 avg_s: 0.0,
@@ -1306,6 +1353,11 @@ impl Runtime {
 
     /// The longest the floor can need to reach its degrees of freedom on
     /// this grid, seconds: the frames `control_dof` needs, a frame, and a loop.
+    /// One floor loop, seconds.
+    pub(crate) fn loop_s(&self, cfg: &MixedConfig) -> f64 {
+        cfg.blocks_per_window as f64 * self.hop as f64 / self.fs
+    }
+
     pub(crate) fn equalize_s(&self, cfg: &MixedConfig) -> f64 {
         let frames = (cfg.control_dof / dof_per_frame()).ceil();
         let hop = self.hop as f64 / self.fs;
