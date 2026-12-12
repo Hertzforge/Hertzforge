@@ -1042,6 +1042,7 @@ impl Actor {
             }
             Ok(_) => {
                 if self.shared.signal.load(Ordering::SeqCst) == STOP {
+                    self.take_pending_stop();
                     self.end(self.stop_outcome, "stopped", None, None);
                     return;
                 }
@@ -1098,6 +1099,7 @@ impl Actor {
                 true
             }
             STOP => {
+                self.take_pending_stop();
                 self.end(self.stop_outcome, "stopped", None, None);
                 true
             }
@@ -1628,6 +1630,11 @@ impl Actor {
             } else if outcome == "safe_stop" && self.stopped_by == SHUTDOWN_BY {
                 "the control service is shutting down; stopping the run with its shutdown ramp"
                     .to_owned()
+            } else if outcome == "safe_stop" && self.stopped_by == crate::session::LIMIT_BY {
+                format!(
+                    "{}; stopping the run with its shutdown ramp",
+                    crate::session::LIMIT_WORDS.to_lowercase()
+                )
             } else if outcome == "safe_stop" {
                 format!(
                     "nobody held control for {} s; stopping the run with its shutdown ramp",
@@ -1716,6 +1723,10 @@ impl Actor {
             "safe_stop" if self.stopped_by == SHUTDOWN_BY => format!(
                 "The control service was shut down, so it stopped the run with its shutdown ramp, \
                  {from}."
+            ),
+            "safe_stop" if self.stopped_by == crate::session::LIMIT_BY => format!(
+                "{}, so the service stopped the run with its shutdown ramp, {from}.",
+                crate::session::LIMIT_WORDS
             ),
             "safe_stop" => format!(
                 "Nobody held control for {} s, so the service stopped the run with its shutdown \
@@ -2112,14 +2123,25 @@ fn trip_facts(t: &hertzforge_random::TripRecord, during_sysid: bool) -> (Value, 
         }
     };
     let (mut facts, message) = match &t.kind {
-        TripKind::Envelope { abort_lines, worst_db } => (
-            json!({"kind": "envelope", "abort_lines": abort_lines, "worst_db": num(super::config::round(finite_db(*worst_db), 2))}),
-            format!(
+        TripKind::Envelope { abort_lines, worst_db, ceiling_held_vrms } => {
+            let mut facts = json!({"kind": "envelope", "abort_lines": abort_lines, "worst_db": num(super::config::round(finite_db(*worst_db), 2))});
+            let mut message = format!(
                 "Envelope abort: {abort_lines} lines outside the abort band, worst {}, {}.",
                 db(finite_db(*worst_db)),
                 at_words(t.at_level_db)
-            ),
-        ),
+            );
+            // The ceiling held the drive down: the response fell short because
+            // the drive was not allowed to rise, which is the operator's fix
+            // (raise the ceiling or lower the reference), not the control's.
+            if let Some(v) = ceiling_held_vrms {
+                facts["drive_ceiling_vrms"] = num(*v);
+                message.push_str(&format!(
+                    " The drive was held at its {} V rms ceiling.",
+                    num(*v)
+                ));
+            }
+            (facts, message)
+        }
         TripKind::Kinematic { channel_index, axis, value, limit, .. } => {
             let axis = axis.to_ascii_lowercase();
             let axis = match axis.as_str() {
@@ -2285,6 +2307,30 @@ mod tests {
             "{message}"
         );
         assert_eq!(facts["value"], json!(1230));
+    }
+
+    /// An envelope trip on a loop the drive ceiling held down names the
+    /// ceiling: the response fell short because the drive could not rise.
+    #[test]
+    fn an_envelope_trip_under_a_held_drive_names_the_ceiling() {
+        let held = |ceiling_held_vrms| TripRecord {
+            kind: TripKind::Envelope {
+                abort_lines: 15,
+                worst_db: -8.0,
+                ceiling_held_vrms,
+            },
+            at_level_db: -6.0,
+            at_loop: 9,
+        };
+        let (facts, message) = trip_facts(&held(Some(2.5)), false);
+        assert_eq!(facts["drive_ceiling_vrms"], json!(2.5), "{facts}");
+        assert!(
+            message.ends_with("The drive was held at its 2.5 V rms ceiling."),
+            "{message}"
+        );
+        let (facts, message) = trip_facts(&held(None), false);
+        assert!(facts.get("drive_ceiling_vrms").is_none(), "{facts}");
+        assert!(!message.contains("ceiling"), "{message}");
     }
 
     #[test]

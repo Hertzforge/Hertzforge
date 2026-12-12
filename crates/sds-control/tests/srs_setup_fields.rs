@@ -1072,3 +1072,87 @@ fn mimo_shock_srs_refuses_a_second_drive_row() {
         r.errors
     );
 }
+
+/// Reports of `c` at a 30 s controller timeout, and how long the check took.
+fn report_of(c: &Value) -> (sds_control::table::Report, std::time::Duration) {
+    let w = config::parse(c).unwrap();
+    let t = table();
+    let start = std::time::Instant::now();
+    let (r, _) = w.check(&CheckContext {
+        table: &t,
+        law: &law,
+        timeout_s: 30.0,
+    });
+    (r, start.elapsed())
+}
+
+fn has(items: &[sds_control::table::Item], reason: &str, field: &str) -> bool {
+    items
+        .iter()
+        .any(|i| i.reason == reason && matches!(&i.at, table::At::Field(f) if f == field))
+}
+
+/// Components the synthesis cannot use are refused by row: one at or over half the
+/// sample rate (it cannot be played, and its band is aliased) and one of 0 g (the
+/// synthesis only scales amplitudes, so it never comes up to the target).
+#[test]
+fn a_component_over_half_the_rate_or_of_zero_amplitude_is_refused() {
+    for row in [
+        json!({"freq_hz": 25600, "amplitude_g": 1, "half_cycles": 5}),
+        json!({"freq_hz": 30000, "amplitude_g": 1, "half_cycles": 5}),
+        json!({"freq_hz": 150, "amplitude_g": 0, "half_cycles": 5}),
+    ] {
+        let mut c = golden_config();
+        set(
+            &mut c,
+            "synthesis.components",
+            json!({"engine": "wavsyn", "rows": [row.clone()]}),
+        );
+        let (r, _) = report_of(&c);
+        assert!(
+            has(
+                &r.errors,
+                "component_invalid",
+                "synthesis.components.rows[0]"
+            ),
+            "{row}: {:?}",
+            r.errors
+        );
+    }
+}
+
+/// A band grid whose low edge is far under a hertz asks for hours of record. The check
+/// refuses it from the table's length, before any synthesis is run: it used to
+/// synthesize first, for minutes and gigabytes, even on a dry run.
+#[test]
+fn a_record_too_long_is_refused_before_it_is_synthesized() {
+    let mut c = golden_config();
+    set(&mut c, "bands.f_lo_hz", json!(0.001));
+    set(&mut c, "target", json!({"kind": "flat", "accel_g": 50}));
+    set(&mut c, "limit_channels", Value::Null);
+    let (r, took) = report_of(&c);
+    assert!(
+        has(&r.errors, "record_too_long", "bands.f_lo_hz"),
+        "{:?}",
+        r.errors
+    );
+    assert!(took.as_secs_f64() < 2.0, "the check took {took:?}");
+}
+
+/// A time between pulses that leaves a law call under 10 ms is refused: every call
+/// would miss and the run would end before its first pulse.
+#[test]
+fn a_time_between_pulses_too_short_for_a_law_call_is_refused() {
+    let mut c = golden_config();
+    set(
+        &mut c,
+        "spacing",
+        json!({"cooling_s": 0.001, "settling_s": 0, "compute_s": 0}),
+    );
+    let (r, _) = report_of(&c);
+    assert!(
+        has(&r.errors, "call_budget_too_short", "control.law_budget"),
+        "{:?}",
+        r.errors
+    );
+}

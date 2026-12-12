@@ -124,6 +124,8 @@ impl Station {
                 })
                 .collect(),
             password_set: true,
+            walk_away: false,
+            notify: Vec::new(),
         }
     }
 

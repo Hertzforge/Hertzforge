@@ -184,6 +184,8 @@ export type ShockItemReason =
 	| 'pulses_length_mismatch'
 	| 'record_too_long'
 	| 'spacing_below_floor'
+	| 'monitor_not_measured'
+	| 'call_budget_too_short'
 	| 'quiet_window_exceeded';
 
 export type ShockReportItem = Omit<ReportItem, 'reason'> & { reason: ShockItemReason };

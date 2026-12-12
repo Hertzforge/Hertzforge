@@ -55,7 +55,7 @@ VERBS = {f'project.{name}': verb for name, verb in {
     'set_truncation': 'Truncation', 'group_properties': 'Set Properties',
     'merge_coincident_nodes': 'Merge Nodes', 'element_groups': 'Show Groups',
     'merge_element_groups': 'Merge Groups', 'delete_element_groups': 'Delete Groups',
-    'tie_elements': 'Tie', 'align_meshes': 'Align', 'derive_specification': 'Derive Spec',
+    'tie_elements': 'Tie', 'align_meshes': 'Align', 'remove_internal_nodes': 'Remove Internal Nodes', 'derive_specification': 'Derive Spec',
     'rms_check': 'Check RMS', 'time_statistics': 'Statistics', 'overload': 'Check Overload',
     'spec_rms_error': 'RMS Error', 'spec_lines_out': 'Lines Out', 'spec_chance': 'Chance',
     'spec_composite': 'Composite', 'comparison_scale': 'Scale', 'spec_rms': 'RMS',
@@ -188,6 +188,8 @@ PARTS = {f'project.{name}': part for name, part in {
     'add_element_group': 'family',
     'group_properties': 'group',
     'merge_coincident_nodes': 'group',
+    # the geometry whole, or the element groups of it picked
+    'remove_internal_nodes': ('', 'group'),
     'align_meshes': 'group',
     'mate_surfaces': ('group', 'mate'),
     'add_node': 'part:nodes',

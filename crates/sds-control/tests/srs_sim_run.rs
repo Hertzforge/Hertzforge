@@ -612,3 +612,31 @@ async fn auto_pulses_are_spaced_at_the_time_between_pulses() {
         assert!(w[1] - w[0] >= 0.4 - 0.005, "pulses {} s apart", w[1] - w[0]);
     }
 }
+
+/// A between-pulse monitor on the control row, under the pulse's peak, holds the next
+/// pulses under the level: the control row is measured like any other input (it was
+/// not), and the finished run says a limit held its full-level pulses.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_monitor_on_the_control_row_holds_the_next_pulse_and_the_end_says_so() {
+    let addr = serve(Service::with_options(real(Duration::from_secs(30)))).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let mut cfg = config("auto");
+    cfg["schedule"] = json!({"mode": "auto", "levels_db": [0], "pulses": [3],
+                             "advance": "count", "max_pulses_per_level": 3});
+    cfg["limits"]["monitors"] =
+        json!([{"channel": 1, "unit": "g", "peak_ceiling": 0.5, "kind": "between_pulse"}]);
+    let id = run_id(&mut c, cfg).await;
+    c.ok("srs.start", json!({})).await;
+    let end = wait_end(&mut c, &id).await;
+    assert_eq!(end["end"]["outcome"], "completed", "{end}");
+    let words = end["end"]["message"].as_str().unwrap();
+    assert!(words.contains("held"), "{words}");
+    let rows = rows(&mut c).await;
+    assert!(
+        rows[1..]
+            .iter()
+            .all(|r| r["limit_scale"].as_f64().unwrap() < 1.0),
+        "{rows:?}"
+    );
+}

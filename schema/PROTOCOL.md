@@ -72,6 +72,46 @@ reads while the run's record is open is an entry of the same `kind` and `data`, 
 event carries the same `data` with its `text`, to every connection, each time the service reads a
 changed setting.
 
+### Analysis Agent Listener
+
+The analysis service has an agent listener of its own, read from the same seat setting file with
+the same rules: off while the file is missing, not honoured when the file or its folder breaks
+the ownership and access rules (or is enabled with no password file), read every 2 s, and never
+written. It listens on the setting's `listen` host at the next port (`127.0.0.1:8795` by
+default), with TLS 1.3 alone, the station's certificate, and a client certificate accepted only
+when its SHA-256 fingerprint is installed; the same limits on handshakes apply. Turning the seat
+off closes the listener and every agent connection; removing a client, or reinstalling it under
+another name or ceiling, closes that client's connections. The people's listener is unchanged.
+On Windows the analysis service does not read the folder's access list, so it honours no setting
+there and never listens for agents.
+
+The analysis service holds no seat of its own; it asks the control service. For each agent
+request above Observe it sends `session.state` to the control service's people's listener on
+the same computer (`ws://127.0.0.1:8792/`), over one connection it keeps: the agent holds the
+seat when `holder_kind` is `"agent"` and `controller.name` is the agent's installed name, and it
+then works at the lowest of its own ceiling, the site's and the `level` it holds the seat at.
+Every method, and every operation `op.run` runs, has a level in the interface description
+(`min_level` on each operation; `agent_methods` and `agent_levels` in the analysis part):
+Observe reads (`catalog.list`, `recipe.list`), Plan works on the connection's own scratch
+project (most operations, `recipe.run`), Prepare writes a file (`project.save`, `tables.save`,
+`drive.convert`, `recipe.save`, operations that export). `project.claim`, `report.print`,
+`report.issue`, `files.choose` and `runs.delete` are a person's alone (`min_level` null).
+
+Refusals are `refused` with the control service's reason names: `unclassified` (a method or
+operation with no level), `person_only`, `not_controller` (above Observe without the seat; and,
+while the control service cannot be reached, any request that writes, Prepare and above, while
+Plan goes on), `level_too_low` (`detail.needs` and `detail.level`), `seat_folder` (a text that
+reaches the seat folder: by its name, the same file by another path, or a descriptor or process
+path), and `path_outside_data_root`. That last is as on the control service: every file or
+folder an agent names, to read or to write, must be absolute, without `..`, and resolve inside
+the data folder once every link along it is followed, a dangling one included. The analysis
+service's requests name their paths in many members, so it looks at every text at any depth:
+`path`, `folder`, `pair_path`, `paths`, `out`, `target`, `search` and `runs` are paths whenever
+they hold text (one per line or separated by semicolons), and any other text is taken for a
+path when it starts with `/`, `\`, `~`, `./`, `../` or a drive letter, or names something that
+exists from the service's working folder. `detail` is `{"method","param","path","params"}`.
+A person's requests are not checked.
+
 ## Frames
 
 - **Text frame:** one UTF-8 JSON message that carries no arrays.
@@ -100,7 +140,7 @@ plus shape) and drops the `arrays` list. Every listed array is referenced exactl
 
 ```
 hello     {"type":"hello","protocol":"sds/1","service":"analysis"|"control","version":"0.1.0",
-           "interface":"1.0"}
+           "interface":"1.1"}
 request   {"type":"request","id":<int>,"method":"<name>","params":{...}}
 response  {"type":"response","id":<int>,"result":{...}}
           {"type":"response","id":<int>,"error":{"code":"<code>","message":"<text>",
@@ -120,7 +160,9 @@ error from the hardware and Random methods carries a `reason` (see "Refusals" be
 `major.minor`. The minor number goes up for an additive change: a new method, a new optional
 member, a new event topic. The major number goes up for a breaking one: a method removed or
 renamed, a member removed, renamed or made required, a value's meaning changed. Both services
-send `1.0` today.
+send `1.1` today. `1.1` added sequences, instruments, agent notes, notifications and
+`seat.clients` to the control service, and recipes and the agent listener to the analysis
+service, each beside what `1.0` had.
 
 `protocol` is unchanged by this and keeps its rule: the client compares it for an exact match
 and closes the connection on any difference. The shell checks `protocol` only. A client built on
@@ -144,7 +186,43 @@ interface version, and for the control service every method it serves, each with
   it stood when the description was introduced, and a test fails when a method is added without its
   definitions or when a defined entry is left in the list.
 - `agent_refusals`: the reasons the seat refuses it to an agent client at some level or
-  standing.
+  standing, with the method's own refusals of an agent's call (`run.note`'s and the
+  `sequence.*` methods', each as its section names them), and on every drive verb the
+  approval's refusals, `not_approved` and `sequence_bound`. The list is every reason the
+  service can give an agent's call of the method: `person_only` on a person's method or a
+  person's form of it (`laws.check` with a `path`), `approval_void` on the drive verbs that
+  start a run, `start_pending` on every call taken one at a time, `protected_setting` on a
+  prepare call that can change a protected setting, `seat_folder` and
+  `path_outside_data_root` on a call that names a file or folder, `seat.request`'s and
+  `seat.answer`'s own reasons (`not_configured`, `no_sequence`, `sequence_invalid`,
+  `no_such_request`, `not_your_request`), `session.claim`'s `agent_cannot_claim`, and on the
+  verbs that start a run `person_absent` and `walk_away_lapsed` (a series hand-off's terms no
+  longer holding, "Agent Seat").
+
+Every control method's params and result have a definition; the `no_definition` list is
+empty. A method that reads no params names `ignoredParams`: send `{}`, and the service ignores
+any member sent. A member whose shape the service does not fix (a MIMO Sine configuration as
+given, some derived values) is an object with a description of what it holds. A verb that is
+served but always refused (MIMO Mixed's verbs not yet built, `mimo_sine.reverse`) has a result
+definition that nothing matches, and its description says why. A run log's entries name their
+`kind` freely in every family but Random (`runLogEntry`): the kinds differ between families and
+grow, so a reader shows `text` and does not rely on the set of kinds.
+
+The control part also lists `events`: every topic the service emits, each with `data`, a `$ref`
+(or `oneOf` such references) to its data's definition, or `no_definition` with the reason when
+its data has none. A test reads the service's code for every topic it emits and
+fails when one is not listed, or when a listed topic is never emitted. Every topic's data is
+defined today; a topic without a definition must be marked so explicitly, and that list may only
+shrink (`schema/no_event_definition_baseline.txt`, empty). A binary event's definition describes
+its message as sent, each array a `{"$array": ...}` reference.
+
+The description is checked against real traffic: the control service's wire tests run on the
+simulator, and every successful response a test reads is checked, with its request, against the
+definitions the file names for the method (the dry-run result's for a call with
+`"dry_run": true`); every event's topic must be listed, and its data, text or binary, must match its topic's
+definitions. A response that does not match fails
+the test that read it. Every golden request is also checked against its params definition and
+replayed on the simulator.
 
 For the analysis service it lists the
 operations `op.run` runs, with their workspace and params; `catalog.list` describes them in
@@ -172,7 +250,8 @@ hidden: a time comparison's traces are titled with the station drawn.
  "y":{"label":"PSD","unit":"g²/Hz","scale":"log"|"linear"},
  "series":[{"name":"...","role":"measured"|"reference"|"tolerance"|"abort"|"limit"|"drive"|"other",
             "x":{"$array":..},"y":{"$array":..},
-            "shape":"line"|"steps"|"law", "edges":{"$array":..}, "follows":0, "color":"#2a788e"}],
+            "shape":"line"|"steps"|"law", "edges":{"$array":..}, "follows":0, "color":"#2a788e",
+            "autoscale":false}],
  "link":"frequency",
  "regions":[{"x0":0.5,"x1":0.9,"kind":"frame"|"cut","label":"..."}],
  "handles":[{"series":0,"x":100.0,"decibels":3.0,"label":"...","op":"...","params":{...}}]}
@@ -225,6 +304,13 @@ specification's band edges are dragged (`project.set_band_edge`).
 `follows` (optional) is the index, in this view's `series`, of the measurement a curve follows:
 a model's prediction of it, such as an FRF synthesized from fitted modes. A follower is drawn
 dashed in its measurement's color, above it, and left out of the legend. It names an earlier series that is not itself a follower.
+
+`autoscale` (optional, only ever `false`) leaves a curve out of the y range the plot sets itself,
+on a linear axis and a log one alike: the range comes from the other curves, and this one is drawn
+on it and clipped where it leaves it. A model's prediction is sent this way, so an FRF or a mode
+indicator synthesized from modes with no rigid-body modes or residuals, which falls toward zero at
+low frequency, does not pull the range down by decades below what was measured. A range zoomed or
+held by hand is not affected.
 
 `color` (optional, `#rrggbb`) draws a curve in that color instead of its role's, keeping the role's
 line style; a color the user gives the line in the legend still wins. A time comparison sends the
@@ -329,11 +415,15 @@ the result's place:
 
 ```
 "pick":{"op":"project.add_node","params":{"geometry":"Plate"},
-        "target":"point"|"nodes"|"faces",
+        "target":"point"|"nodes"|"faces"|"arrows",
         "hint":"Click in the view to place a node",
         "ids":[1,2,3,...],             the node id of each of the model's own rows, first rows first
         "count":3,                     nodes: how many make one; 0 takes any number, then Enter
-        "param":"nodes",               nodes: the param the ids go in, as "4, 7, 9"
+        "param":"nodes",               nodes: the param the ids go in, as "4, 7, 9"; arrows: the
+                                       param an arrow's value goes in
+        "values":[3,0,4,...],          arrows: one value a DOF arrow of the view's `arrows`, sent
+                                       as `param` when it is clicked; 0 for an arrow that picks
+                                       nothing
         "faces":{"$array":.. i32 [T]}, faces: each triangle's surface, -1 for none
         "kept":[1,3],                  faces: the surfaces in use now
         "out":"leave_out","back":"put_back",   faces: the params a click names a surface in
@@ -356,6 +446,10 @@ set's `remove` (`{"op","params"}`) runs on Delete with the ids marked as `ids`. 
 takes the clicks, with its `settings`: Add Element's Type (the family's types) and Element group.
 The mode carries over to the view an element added answers with.
 
+An `arrows` pick (Rigid Body Check) takes a click on one of the view's DOF arrows: the arrow nearest
+the camera under the pointer, its value sent as `param`, and the pointer shows over an arrow that
+picks something. A click elsewhere does nothing.
+
 A point clicked is sent in the view's `unit` when the pick says `"in_display":true` (its `op` takes
 its `x`, `y` and `z` as lengths typed in the display system), and otherwise in meters, by the
 pick's `to_si` (`[scale, offset]`, absent where the view's unit is already meters).
@@ -365,8 +459,8 @@ surfaces inside the model show; the view's own slider changes it after.
 
 A `shape3d` colored by a value carries `legend` (`{"title","low","high","colors"}`): the shell draws
 a color bar titled `title`, running through `colors` (`#rrggbb`, evenly spaced) from `low` to
-`high`, the scale the service colored the view with. A time comparison's scores on its geometry
-send one. With `"place":"top"` the 3-D view is drawn across the top of the plots that come with
+`high`, the scale the service colored the view with; `low` is above `high` where the scale runs
+down (a Rigid Body Check's TRAC, 1 to 0). A time comparison's scores on its geometry send one. With `"place":"top"` the 3-D view is drawn across the top of the plots that come with
 it, the tables and readings in a column beside them, in place of the 3-D view down the left.
 
 A `point` click sends `x`, `y` and `z` in the view's unit: where it lands on the model's surface,
@@ -490,6 +584,8 @@ A waterfall can also be one of the stages, with these optional fields:
  "walls":[{"$array"..}],                    one abscissa a station: a translucent wall
  "surface":true                             the records are one surface, each on the same
                                             abscissa, rather than separate lines
+ "autoscale":[true,false,...]               one a record: a false record is left out of the level
+                                            range the stage sets itself, as a spectrum's series is
  "regions":[region...]                      spans of the abscissa across the whole stage, as a
                                             spectrum's regions are, dragged the same way
  "note":"..."                               optional words under the toolbar
@@ -849,6 +945,7 @@ projects downloaded from hertzforge.com and opened like any other file.
 | `drive.fix_ends` | `{"folder","taper_s"?,"out"?}` | `{"folder","drive","from","taper_s","taper_samples","channels"}` |
 | `runs.delete` | `{"folder","dry_run"?,"not_live"?}` | `{"folder","project_file","project_file_exists","complete","deleted"}` |
 | `fit.*` | see Fitting modes below | |
+| `recipe.*` | see Recipes below | |
 
 **Gizmos.** A `shape3d` with `gizmo` draws arrows and rings at `origin`, along the three `axes`.
 Letting go of one runs `slide` or `turn`: its `op` with its `params`, the amount in meters or degrees
@@ -856,6 +953,51 @@ in the param `values` names for that axis, and what `adds` (optional) gives for 
 `values` does not name has no arrow or ring, and a gizmo with no `turn` is arrows alone: a sensor of
 one axis is slid by one arrow along it. `origin` is
 in the view's `unit`; `to_si` (optional) is what a length dragged is multiplied by to send it in meters. A `slide` with `"in_display":true` takes the length as dragged, in the view's unit, since its `op` takes it as a length typed in the display system; the view then has no `to_si`.
+
+**Recipes.** A recipe is a saved, versioned check: the operations it runs on a run folder, the
+inputs it takes (other run folders, such as the run before), its parameters and their defaults,
+and its pass criteria. Its digest is the SHA-256 of its canonical JSON (keys sorted, no spaces),
+so a recipe is named by `id` and `version` and pinned by `digest`. Built-in recipes ship with the
+package; saved ones are kept in `<data root>/recipes/<id>/v<version>.json` and a version, once
+kept, is never changed. A shipped recipe's id is the package's: `recipe.save` refuses it, and a
+file kept under it is left out (`problems` says so), so no saved version stands in for a shipped
+one.
+
+| Method | Params | Result |
+|---|---|---|
+| `recipe.list` | `{}` | `{"recipes":[{"id","version","title","status","digest","builtin","inputs","waits_on"?}...],"problems"}` |
+| `recipe.get` | `{"id","version"?}` | `{"recipe"}`, the highest version when none is named |
+| `recipe.run` | `{"id","version","run","inputs"?,"parameters"?,"digest"?,"max_checks"?}` | the verdict |
+| `recipe.save` | `{"recipe"}` | `{"id","version","digest"}` |
+| `recipe.templates` | `{}` | `{"templates":[{"id","version","title","institution"}...]}` |
+| `recipe.report` | `{"verdict","template"?,"narrative"?}` | `{"template","format":"markdown","text"}` |
+| `recipe.verify` | `{"verdict"}` | `{"genuine"}`: whether this service judged the verdict, unchanged (its `seal`) |
+
+`recipe.run` opens the run folders read-only. The verdict is judged by the service's code, never
+by the caller: `verdict` is `pass`, `fail` or `not_judged`, with `counts`, `reasons`, the
+`criteria` in words, `data` (each run folder, its run id, stream, frames, rate and the stream's
+SHA-256), the `parameters` used, and `checks`, each one channel against one criterion with its
+`measured` value (or `why` it could not be judged), `test`, `limit` and `result`, failures first,
+at most `max_checks` (64 by default; `more_checks` counts the rest). A run may tighten a pass
+criterion's limit; it may loosen one only within the range the recipe declares for it
+(`ranges`), and is refused `refused` otherwise. A parameter that is not a limit weakens the check
+in the direction the recipe's `weakens` gives it (`up`, `down` or `either`; `either` when it
+names none) unless the recipe lists it as `neutral` (such as the channel a lab names as its
+gauge). `departures` names each parameter given other than the recipe's default
+(`{"name","default","given","kind"}`, `kind` `tightened`, `loosened`, or `changed` for a neutral
+parameter only), and `limits` is `as_recipe`, `tightened` or `loosened`; a loosened limit is also
+the first of the `reasons`, and every report made from the verdict says so at its top, whatever
+its template. A sign that cannot be read (coherence below the recipe's minimum) fails the
+polarity checks rather than passing them. An optional measure a row says it lacks, and why, is a
+check `not_checked` (counted in `counts.not_checked`), which neither passes nor holds the verdict
+back. A recipe whose `status` is
+`waits` is listed and answered `not_judged` with what it waits on. `recipe.report` lays a verdict
+out with a report template; it takes only a verdict this service gave, unchanged (the verdict's
+`seal`), and marks the narrative as its author's words, not part of the verdict.
+
+Report templates (`hertzforge-report-template/1`) name an institution (name, lines, logo) and the
+sections a report has: `heading`, `fields`, `checks`, `narrative`, `text` and `signatures`. One
+default template ships, with no institution; others are kept in `<data root>/report_templates`.
 
 **File Dialogs.** A browser never gives a page the path of a file it picks, and the service reads a
 file where it is. `files.choose` shows the system's own dialog on the service's machine (AppleScript on
@@ -1053,7 +1195,8 @@ colors it by as it colors the orientation axes, `length`, one for all of them, o
 f32 [A] each its own (a picture of several objects' DOFs sizes each object's to its own spacing),
 `labels`, each
 arrow's DOF, which the shell writes at the arrow's free end when asked, and `inward` u8 [A], 1 for
-an arrow that points in and ends on its node. With `follow` u32 [A] the arrows move instead: each
+an arrow that points in and ends on its node. With `colors` u8 [A, 3] each arrow is that sRGB color
+instead of its axis's (a Rigid Body Check's score, on the view's `legend`). With `follow` u32 [A] the arrows move instead: each
 takes the motion of that row of the view's `nodes`, as a body's points do (2^32 − 1 stays put), and
 its label goes with it. A channel table
 picked with a geometry shows the geometry alone with the table's arrows always drawn, so `arrows` is
@@ -1430,6 +1573,7 @@ project, and opening or starting another project ends it.
 | `fit.edit` | `{"mode","damping"?,"description"?}` | `{"fit","project"?}` |
 | `fit.scale` | `{"modes","reference"}` | `{"fit","project"?}` |
 | `fit.residual` | `{"show"}` | `{"fit"}` |
+| `fit.saved_set` | `{"show"}` | `{"fit"}` |
 | `fit.indicator` | `{"indicator"}` | `{"fit"}` |
 | `fit.complex` | `{"complex"}` | `{"fit"}` |
 | `fit.publish` | `{"name"?}` | `{"name","project","fit"}` |
@@ -1449,7 +1593,10 @@ range, and searches the damping there; `fit.damping` holds the damping at a frac
 `fit.fit` fits the pending mode without adding it (the preview), so its synthesis can be judged,
 and `fit.confirm` adds it. `fit.refine` fits every confirmed mode's residues again, together.
 `fit.delete` takes back the confirmed modes at `modes` (indices into `modes`, from 0) and drops
-the preview. `fit.edit` types a confirmed mode's `damping` or `description` into its row; a damping changes the synthesis and the residual. `fit.scale` takes the published scale of the confirmed modes at `modes` from the reference `reference`, one of the state's `scale_references`, or from every record again with `""`: each mode's shape is still the one every record gives, and its size is the one that reference's FRFs give. A reference that gives a mode no scale (its drive point at the mode's node, or a real mode's drive-point residue of the wrong sign) is refused, and so is every mode of that request. `fit.residual` draws the residual's own CMIF in the view, or stops. `fit.indicator` draws the
+the preview. `fit.edit` types a confirmed mode's `damping` or `description` into its row; a damping changes the synthesis and the residual. `fit.scale` takes the published scale of the confirmed modes at `modes` from the reference `reference`, one of the state's `scale_references`, or from every record again with `""`: each mode's shape is still the one every record gives, and its size is the one that reference's FRFs give. A reference that gives a mode no scale (its drive point at the mode's node, or a real mode's drive-point residue of the wrong sign) is refused, and so is every mode of that request. `fit.residual` draws the residual's own CMIF in the view, or stops. `fit.saved_set` draws what the
+set named in `shapes` gives on its own, or stops: each mode participates as its shape says, without
+the participation per reference the fit keeps and a shape set does not hold, so it is the
+resynthesis anyone who opens the set gets. `fit.indicator` draws the
 view on the CMIF (`"cmif"`, the default) or the QMIF (`"qmif"`), the singular values of the
 quadrature part of the FRF matrix: the imaginary part of receptance and accelerance, the real part
 of mobility. The measured, synthesized and residual curves, the pending mode's curve, `fit.find`'s
@@ -1473,12 +1620,15 @@ ends.
 
 `fit` is `{"frf","shapes","pending":{"frequency","damping","held"},"preview","modes":[...],"view"}`.
 `shapes` is the set the fit edits or last published, or null. `preview` is null or the previewed
-mode's `{"frequency","damping","mpc"}`; each of `modes` is `{"frequency","damping","description","mpc","scale","scale_note"}` in
+mode's `{"frequency","damping","mpc"}`; each of `modes` is `{"frequency","damping","description","mpc","scale","scale_note","negative_drive"}` in
 frequency order, damping a fraction of critical. `scale` is the reference the mode's published
 scale is taken from, or `""` where every record sets it; `scale_note` says why a mode given a
 reference was scaled by every record after all (that reference no longer gives it a scale, after
 `fit.refine`), or is `""`. `scale_references` lists the references a scale can come from, those
-also measured as responses, and is empty when fewer than two are. `mpc` is the modal phase collinearity of the complex
+also measured as responses, and is empty when fewer than two are. `negative_drive` lists the drive
+points the mode's residue is negative at, which a mode cannot have (near a node, in noise, or a
+reversed sensor), empty when none is. `drive_points` is a sentence for the drive points negative at
+most modes, whose force gauge or accelerometer looks reversed, empty when none is. `mpc` is the modal phase collinearity of the complex
 shape the mode was fitted from, the residual's at its line (`phase_collinearity`): 1 for a real
 normal mode, lower as its DOFs' phases spread, where a real-mode fit leaves part of the mode in the
 residual. It is null for a mode adopted from a set. `view` is a `spectrum` view, frames carrying its
@@ -1488,7 +1638,8 @@ first four singular values (`CMIF 1`...), the synthesis's (`CMIF 1, synthesized`
 `mac` is a `matrix` view of the confirmed modes' auto-MAC with the preview's row and column last
 (`New: <f> Hz`), how alike the shapes are; null for fewer than two. `coherence` names the
 coherence the fit is weighted by, or null; `residual` says whether the view draws the residual's
-CMIF (`CMIF 1, residual`..., role `drive`). `half_power` is the half-power reading of the residual
+CMIF (`CMIF 1, residual`..., role `drive`), and `saved_set` whether it draws the saved set's
+(`CMIF 1, saved set`..., role `tolerance`, sent while the fit has a confirmed mode). `half_power` is the half-power reading of the residual
 CMIF peak under the cursor: `{"frequency","low","high","q","damping","notes"}`, each of `low`,
 `high`, `q` and `damping` null where it could not be read, and `notes` saying why.
 
@@ -1751,7 +1902,7 @@ plain words: it never names a protocol method.
 
 | `reason` | `code` | Cause | `detail` |
 |---|---|---|---|
-| `bad_params` | `bad_request` | A parameter is missing, of the wrong type, or not one of its stated values | `param` |
+| `bad_params` | `bad_request` | A parameter is missing, of the wrong type, or not one of its stated values; or, on a Random or Sine method whose params the map closes (`additionalProperties: false`), a member the call does not take | `param` |
 | `not_controller` | `refused` | A method that changes the station, the table or the run (other than `random.stop` and `random.abort`), from a connection that does not hold control | `holder` (null when nobody does) |
 | `controller_held` | `refused` | `session.claim` while another connected client holds control | `holder` |
 | `run_active` | `refused` | The call would change what a live run (armed, running, holding for review or stopping) depends on, or start a second run | `run_id` |
@@ -1821,11 +1972,11 @@ path such as `control.damping`) locates the problem. Item reasons:
 | MIMO channels and control space | `control_unknown_channel`, `drive_unknown_channel`, `duplicate_channel`, `no_control_channel`, `no_drive_channel`, `transform_shape`, `transform_rank_deficient`, `backend_not_selected`, and on the simulator `plant_unknown` (the table's enabled inputs by drives is not a size the simulator plays; the message names the sizes it plays) | `transform_ill_conditioned`, `alarm_wider_than_abort` |
 | MIMO reference | `reference_shape`, `reference_too_large_inline`, `reference_not_hermitian`, `reference_not_psd`, `too_few_lines`, `frequency_not_ascending` | `reference_repaired`, `reference_rank_above_drives`, `reference_file_unread` |
 | MIMO law | `law_unknown`, `law_wrong_world`, `law_shape_not_supported`, `law_param_unknown`, `law_param_invalid` | |
-| Classical shock | `out_of_range`, `levels_empty`, `levels_not_ascending`, `pulses_length_mismatch`, `band_above_grid`, `record_too_long`, `spacing_below_floor`, `limit_unknown_channel`, `no_control_channel`, `no_drive_channel`, `extra_drive_channels`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid` | `quiet_window_exceeded` |
-| SRS shock | `out_of_range`, `levels_empty`, `levels_not_ascending`, `pulses_length_mismatch`, `band_above_grid`, `bands_empty`, `target_not_covering`, `target_not_ascending`, `alarm_wider_than_abort`, `per_band_length_mismatch`, `components_engine_mismatch`, `component_invalid`, `record_too_long`, `limit_unknown_channel`, `limit_no_frf`, `no_control_channel`, `no_drive_channel`, `extra_drive_channels`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid`; `target_file` and `table_file` from the imports | `synthesis_not_converged`; `target_file` (an ignored column) from the target import |
+| Classical shock | `out_of_range`, `levels_empty`, `levels_not_ascending`, `pulses_length_mismatch`, `band_above_grid`, `record_too_long`, `spacing_below_floor`, `call_budget_too_short`, `limit_unknown_channel`, `monitor_not_measured`, `no_control_channel`, `no_drive_channel`, `extra_drive_channels`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid` | `quiet_window_exceeded` |
+| SRS shock | `out_of_range`, `levels_empty`, `levels_not_ascending`, `pulses_length_mismatch`, `band_above_grid`, `bands_empty`, `target_not_covering`, `target_not_ascending`, `alarm_wider_than_abort`, `per_band_length_mismatch`, `components_engine_mismatch`, `component_invalid`, `record_too_long`, `call_budget_too_short`, `limit_unknown_channel`, `limit_no_frf`, `no_control_channel`, `no_drive_channel`, `extra_drive_channels`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid`; `target_file` and `table_file` from the imports | `synthesis_not_converged`; `target_file` (an ignored column) from the target import |
 | Sine | `out_of_range`, `profile_too_short`, `frequency_not_positive`, `frequency_not_ascending`, `value_not_positive`, `quantity_ambiguous`, `profile_not_covering`, `band_above_grid`, `levels_empty`, `levels_not_ascending`, `start_not_a_level`, `end_before_full_level`, `tick_out_of_range`, `abort_below_ceiling`, `identification_over_ceiling`, `no_control_channel`, `weight_unknown_channel`, `no_drive_channel`, `limit_unknown_channel`, `limit_on_control_channel`, `cola_needs_two_outputs`, `safe_stop_budget`, `tracking_lag`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid`; `profile_file` from the import | `join_discontinuity`, `alarm_wider_than_abort`, `abort_at_ceiling`, `tracking_lag`; `units_column_ignored` from the import |
-| Mixed Mode | Random's profile, acquisition, schedule and control reasons for the floor and the ladder, `out_of_range`, `no_floor`, `too_many_floors`, `unknown_part_kind`, `duplicate_part_id`, `part_out_of_band`, `parts_too_close`, `too_many_tones`, `too_many_bands`, `follow_unknown_part`, `follow_self`, `follow_loop`, `schedule_unsupported`, `profile_too_short`, `value_not_positive`, `profile_not_covering`, `tick_out_of_range`, `abort_below_ceiling`, `no_control_channel`, `weight_unknown_channel`, `no_drive_channel`, `limit_unknown_channel`, `tracking_lag`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid` | `alarm_wider_than_abort`, `join_discontinuity`, `tracking_lag` |
-| TWR | `out_of_range`, `reference_unknown`, `reference_changed`, `units_mismatch`, `rate_mismatch`, `section_outside_reference`, `record_too_long`, `band_above_grid`, `band_outside_identification`, `highpass_above_band`, `identification_too_short`, `levels_empty`, `levels_not_ascending`, `alarm_wider_than_abort`, `no_control_channel`, `no_drive_channel`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid` | `reference_resampled` |
+| Mixed Mode | Random's profile, acquisition, schedule and control reasons for the floor and the ladder, `out_of_range`, `no_floor`, `too_many_floors`, `unknown_part_kind`, `duplicate_part_id`, `part_out_of_band`, `parts_too_close`, `too_many_tones`, `too_many_bands`, `follow_unknown_part`, `follow_self`, `follow_loop`, `schedule_unsupported`, `profile_too_short`, `value_not_positive`, `profile_not_covering`, `tick_out_of_range`, `abort_below_ceiling`, `no_control_channel`, `weight_unknown_channel`, `no_drive_channel`, `limit_unknown_channel`, `tracking_lag`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid` | `alarm_wider_than_abort`, `join_discontinuity`, `tracking_lag`, `part_never_plays` (a tone or narrowband whose window opens at or after the automatic schedule's end) |
+| TWR | `out_of_range`, `reference_unknown`, `reference_changed`, `units_mismatch`, `rate_mismatch`, `section_outside_reference`, `record_too_long`, `band_above_grid`, `band_outside_identification`, `coverage_below_floor`, `highpass_above_band`, `identification_too_short`, `levels_empty`, `levels_not_ascending`, `alarm_wider_than_abort`, `no_control_channel`, `no_drive_channel`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid` | `reference_resampled`, `clip_above_ceiling` |
 | Explorer | `out_of_range`, `band_above_grid`, `ceiling_over_range`, `safe_stop_budget`, `no_drive_channel`, `extra_drive_channels`, `no_input_channel` | |
 | Recorder | `out_of_range`, `not_power_of_two`, `row_not_recorded`, `frf_same_row`, `no_input_channel` | `drive_channel_present` |
 
@@ -1924,7 +2075,7 @@ needs); without the seat, `not_controller`.
 
 | Method | Params | Result |
 |---|---|---|
-| `seat.hand_off` | `{"to","level","scope","stop_on"}` (`stop_on` optional) | the sender's `session.state` |
+| `seat.hand_off` | `{"to","level","scope","stop_on","walk_away"}` (`stop_on` and `walk_away` optional) | the sender's `session.state` |
 | `seat.take_back` | `{"name"}` (optional) | as `session.claim` |
 
 `seat.hand_off` is sent by the person holding the seat. `to` names a connected agent client;
@@ -1938,6 +2089,30 @@ answer, whoever sent it, and the state's feasibility verdict and checks) and `ho
 review hold, checked when the agent sends a run-class method as well as on the service's clock).
 When one is met the agent's run-class methods are refused `stop_condition`, a
 `seat.attention` event goes to every connection, and the run stays as it is.
+
+`walk_away` (true or false, default false; `bad_params` unless a boolean, and unless `scope` is
+`series`) marks a series hand-off with no person at the station: the person walks away and the
+station tells them by its notification channels (below). It is refused, with the reason named,
+`walk_away_not_allowed` unless the station's setting allows walk-away, `walk_away_no_channel`
+unless the setting has a notification channel that takes both `alarm` and `person` messages,
+`walk_away_untested` unless such a channel's last test, sent by the service, was delivered, and
+`walk_away_same_computer` when the agent's connection comes from this computer (a loopback
+address): an agent on the station itself is never handed a walk-away series. While an agent holds
+the seat, `session.state` and `session.changed` carry `walk_away` (true for a walk-away
+hand-off), and the hand-off's note says so.
+
+A series hand-off holds to its terms while it lasts. Before each step of a sequence the agent
+runs, and at the agent's start of each run of an approved series:
+
+- Without `walk_away`, a person must be present: at least one person's connection open to the
+  service. When none has been open for 30 s, the series stops there (a sequence's stop, its
+  reason in its log, and a `person` notification), or the start is refused `person_absent`.
+- With `walk_away`, the setting must still allow it and still have a channel it relies on (as at
+  the hand-off), and that channel must still be delivering: when the last 3 `alarm` and
+  `run_end` messages to every such channel all failed, it is not. Otherwise the series stops
+  there, or the start is refused `walk_away_lapsed`.
+
+A run already live is never aborted for these: it finishes, or stops, under its own rules.
 
 `seat.take_back` works from any person's connection while an agent client holds the seat, present
 or absent, and needs nothing from the agent; a live run goes on under the person. A person's
@@ -2053,13 +2228,293 @@ an approval and not yet ended).
 - `seat.approved`: `{"id","by","request"}`; `seat.declined`: `{"id","by","reason"}`.
 - `seat.why`: `{"id","by","question"}`; `seat.answer`: `{"id","by","text"}`.
 - `seat.setup_ready`: `{"ready","by","reason"}`; `reason` is null when a person set or cleared it,
-  else what cleared it (`the channel table changed`, `the station changed`).
+  else what cleared it (`the channel table changed`, `the station changed`, or a sequence's person
+  step, `the sequence asks a person: <what to do>`).
 - `seat.approval_used`: `{"id","run","left","module","digest","method","by"}`; `run` is the index
   of the run used, `left` how many runs of the request are left.
 - `seat.approval_void`: `{"ids","reason","by"}`, what voided them and who made the change:
   `the setup changed (<method>)`, `the channel table changed`, `the station changed`,
   `the run's inputs changed (<method>)`, `the agent's hand-off ended`, `the seat was handed off
-  again`.
+  again`, `the sequence changed (sequence.load)`.
+
+When a run-scope hand-off ends with its run, its note that the seat returns is written into that
+run's own folder as well as the live log: it is the folder log's last entry before `end.json`, even
+when the record closes before the service sees the run end.
+
+**Installed clients.** `seat.clients` (`{}`, read, a person's only: an agent's is refused
+`person_only`) answers `{"enabled","site_ceiling","listen","clients","walk_away","notify"}`:
+whether the seat is on, the site's ceiling, the agent listener's address (null while it is off),
+each installed client as `{"name","ceiling","connected"}`, whether the setting allows walk-away,
+and each notification channel as `{"name","kind","host","events","last_test"}` (`last_test`
+null, or `{"at","ok","detail"}`). It carries no client fingerprint and no secret: a webhook's
+address (beyond its host), its header's value and an email password are in the station's
+secrets file only. It is the hand-off dialog's list and the
+admin page's view; nothing in the protocol changes the setting.
+
+**Notifications.** The station's administrator adds channels to the seat setting with the admin
+command (`sds-control seat add-notify`, `remove-notify`, `test-notify`; see
+`docs/agent-seat.md`): a webhook (an HTTPS POST of JSON, with an optional secret header) or email
+(SMTP over STARTTLS or TLS; plain only to this computer). While the seat is on, the service sends
+each channel the events it asks for:
+
+| Event | When |
+|---|---|
+| `alarm` | a run ends by an abort, a protection, a fault or a safe stop |
+| `run_end` | any other run end |
+| `hand_back` | the seat comes back from an agent: a take-back, its release, a scope's end, its lease running out |
+| `person` | a person is asked for: an approval request, a sequence's person step, a stop condition met, a series stopped |
+
+A webhook's body is `{"source":"hertzforge","event","title","text","at","data"}` (`at` UTC
+ISO 8601); an email's subject is the title and its body the text. Sending never holds up the
+service: each channel has its own queue of 64 and its own sender, so a channel that does not answer
+holds up no other. Each try has a 15 s timeout, and a message is tried three times (2 s and 10 s
+apart). A queue sends its most urgent message first: an `alarm`, then a `person` message or a
+test, then the rest, oldest first within each. A full queue drops its oldest least urgent message
+(a `run_end` or `hand_back` before a `person` message, before an `alarm`), or the new one when it
+is less urgent than everything waiting. Every drop, and every message discarded because the seat
+turned off or its channel was removed, is said in the service's log, as a `seat.notify_dropped`
+event to every connection (`{"event","title","channel","why"}`), and as a note in every live run's
+log (`action` `notification_dropped`). Each try is logged by channel name, never with a secret,
+and nothing a channel is sent goes into a run's records.
+
+`test-notify` is sent by the running service, not by the admin command, so a passed test proves
+what walk-away relies on: the service's account, its secrets file and its network. The command
+marks the channel's last test as requested in the setting; the service, which reads the setting
+within 2 s, sends the test to that channel and writes the outcome to `seat_notify_results.json`
+beside the setting (a file the command makes for it); the command waits at most 90 s for it and
+records it as the channel's last test. The seat must be on.
+
+### Sequences
+
+A sequence file (`*.hfseq.json`, `schema/sequence.schema.json`, the definition `sequenceFile`) is
+the steps of a series on one setup, the unit a series approval covers:
+
+```
+{"format":"hertzforge-sequence/1","name":"two lengths","note":"...",
+ "hooks":[{"at":"series_start","do":{"instrument":"chamber","command":"open"}}],
+ "steps":[{"step":"person","say":"Check the fixture bolts"},
+          {"step":"run","module":"random","setup":{...},
+           "hooks":[{"at":"schedule","after_s":30,"do":{"note":"half a minute in"}}]},
+          {"step":"run","module":"random","setup_file":"setups/long.json"},
+          {"step":"confirm","name":"setup.truth_gauge","version":1,"parameters":{"gauge":3}},
+          {"step":"wait_for","instrument":"chamber","condition":{...},"timeout_s":600},
+          {"step":"action","instrument":"chamber","command":"set","args":{...}}]}
+```
+
+- `person`: the series clears Gate 2 (`seat.setup_ready` false, its reason the step's `say`) and
+  waits for a person's `seat.setup_ready`. Nothing else ends the wait.
+- `run`: the module's setup, inline (`setup`) or a setup file (`setup_file`, relative to the
+  service's data folder; an agent's must be inside the data or records folder). The series
+  configures it, starts it, proceeds from its review hold, and waits for its end.
+- `confirm`: a confirmation run by `name` at a pinned `version` (and, if given, `digest`), judged
+  by the station's confirmation provider. With the control service's own provider it is an
+  analysis recipe (`setup.low_level_probe`, `setup.in_axis_polarity`, `setup.teds`,
+  `setup.truth_gauge`, `setup.amplifier_projection`, or a lab's own), run by the analysis service
+  asked on its people's listener on this computer (`sds-control --analysis`, default
+  `ws://127.0.0.1:8791/`) with `recipe.run` on a run folder: `run`, the index of an earlier run
+  step or a folder path (relative to the data folder; inside the data or records folder), default
+  the last run step before it; `inputs` `{name: run}` likewise; `parameters` the recipe's,
+  given; `loosen` the names of the given parameters that loosen a limit. The step passes only
+  on a `pass` that answers what was asked (that recipe, version and digest, pinned from
+  `recipe.get` as the step runs; the folder judged; the parameters, the recipe's defaults with
+  the step's) and that the analysis service says it judged (`recipe.verify`), on the recipe's
+  own or tightened limits and parameters, or on loosened ones every one of which `loosen`
+  names (the approval digest covers the step, so covers them). A `fail` or a `not_judged`
+  (undetermined) verdict, a verdict that answers something else or is not genuine, an answer
+  that is not the protocol's (it fails at once), no answer in time, or the analysis service out
+  of reach fails the step and stops the series. `run` judges a run of the series itself: a path
+  that is not the folder of one of the series' runs is refused in the series. A lab picks its
+  confirmations in the sequence file; none is required.
+- `wait_for`: until an instrument's `condition` holds, polled every `poll_s` (0.5 s), at most
+  `timeout_s`.
+- `action`: a command to an instrument.
+
+Hooks are a note or an instrument command at a point: `series_start` and `abort` in the
+sequence's `hooks`; `test_start`, `schedule` (at `after_s` seconds from the start, or once the
+level reaches `level_db`), `run_end` and `abort` in a run step's. The sequence ends at the end of
+its setup: after a person step that follows a run, only person steps may come (another setup is
+another sequence).
+
+`confirm`, `wait_for`, `action` and instrument hooks need a provider the station has; with none
+the sequence is refused at validation, by name: `no_confirm_provider`, `unknown_confirmation`,
+`no_instrument_provider`, `unknown_instrument`, and a `wait_for` condition the instrument cannot
+judge `bad_condition` (its form, or a reading the instrument does not give), an `action` step
+or hook the instrument would refuse `bad_action` (a command it does not have, arguments of the
+wrong kind or outside the station's bounds). A confirm step is checked with the analysis
+service when the sequence is loaded, validated and started: `confirm_unpinned` (no `version`),
+`no_run_to_confirm`, `confirm_folder_outside`, `confirm_criteria_unused` (a recipe's criteria are
+its own), `confirm_provider_unreachable`, `unknown_confirmation`, `confirmation_unavailable` (a
+recipe that waits, such as `setup.mimo_geometry`, with what it waits on),
+`confirm_digest_mismatch` and `confirm_parameter_unknown`. The other reasons a sequence is refused are
+`bad_format`, `no_name`, `no_steps`, `bad_step`, `unknown_member`, `unknown_module`, `no_setup`,
+`setup_file_unreadable`, `bad_hook`, `after_end_of_setup` and `no_run_step`; each problem is
+`{"step","reason","message"}`, `step` null for the file as a whole.
+
+**Methods.**
+
+- `sequence.load` (prepare) `{"sequence"}` or `{"path"}` loads it: `{"name","digest","valid",
+  "problems","steps","voided"}`. A sequence that cannot be read at all is refused `bad_sequence`
+  with its `problems`; one that can but cannot run here loads with `valid` false. While a series
+  is under way it is refused `sequence_running`.
+- `sequence.validate` (plan) `{"sequence"}`, `{"path"}` or `{}` (the loaded one) checks it and
+  loads nothing: `{"valid","digest","problems"}`.
+- `sequence.start` (run) starts the loaded sequence's series. An agent needs an approved series
+  bound to the loaded sequence (`not_approved`); a person must hold the seat. Refused
+  `no_sequence`, `sequence_invalid` or `sequence_running`.
+- `sequence.status` (read) and `sequence.stop` (stop; `not_running` when none is under way).
+  `sequence.start`, `sequence.status` and `sequence.stop` answer the status, `{"state","name",
+  "digest","step","steps","stop_reason","started_by","entries","log"}`: `state` one of `none`,
+  `loaded`, `running`, `waiting_for_person`, `completed`, `stopped`; each step's `state`
+  `pending`, `running`, `done` or `failed` with its `outcome`; `log` the series' own log file
+  (below), null before a series starts.
+- The event `sequence.changed` carries the status at each change.
+
+**Approval.** `seat.request` with `{"kind":"series","sequence":true}` (and no `runs`) asks for the
+loaded sequence's run steps as one series, bound to its digest (`sequence` `{"name","digest"}` in
+the request). The digest is over the sequence with its setup files read in, so any edit, of the
+file or a setup it names, gives another digest; loading any other sequence voids every request and
+approval bound to one (`seat.approval_void`, `the sequence changed (sequence.load)`), and loading
+the approved one back does not bring its approval back. The series' runs then use the approval as
+any series does, through the series alone: an agent's own drive verb under it (a `*.start`, or
+any drive verb while its run is in force) is refused `sequence_bound`, and the approval is left
+for the series.
+
+**The seat.** The series is its starter's: an agent's runs under the hand-off it held at
+`sequence.start` (the same hand-off, at the run level, not suspended), a person's while they hold
+the seat. A take-back, a return of the seat, the end of the hand-off's scope, the agent's
+connection closing, or a stop condition that suspends it, stops the series at once: a pending
+`wait_for` or provider call is cancelled, no further step, action or hook is carried out, and the
+reason (`the seat was lost: ...`) is the stop reason and the log's. A run the series was making is
+left as it is, to the seat's holder. Every confirm, wait_for, action and instrument hook checks
+the seat again just before it acts. Person steps need no seat: a series whose steps left are all
+person steps goes on, and the end of a scope with the series' last run is no loss. A stopped
+series frees `sequence.load`.
+
+**Stopping.** The series stops, and leaves the station as it is, when: a run's pre-run checks warn
+when it is configured (it is not started); at a review hold the checks warn or the hand-off's stop
+conditions refuse the proceed (the run is left at its hold for a person); a run ends other than
+`completed`; a step fails; the seat is lost (above); or `sequence.stop`. Its `abort` hooks are
+carried out, each only while the series' starter still holds the seat. At a review hold each
+module's hold is read in its own shape, and anything that cannot be read counts as a warning: the
+feasibility verdict and pre-run checks of Random, Sine, Shock, SRS, Mixed and TWR (and an
+identification that did not pass); MIMO Random's prediction (`drives_pass`, each
+`feasibility` verdict); MIMO Shock's review (each control's `reachable_ok`, its `hold`); MIMO
+Sine's flagged resonances and feasibility; MIMO TWR's prediction (`held`, each control's
+`held`) and `unseen_hold`; MIMO Mixed's prediction (`within`, each drive's, the forecast's
+`cannot_fit` and `refused`). A setup's `drive_channel_present` (a table row is a drive output) is
+no pre-run check.
+
+**Logging.** Every step and outcome is an entry of kind `sequence` in the current run's log,
+`data` `{"action":"sequence","sequence","step","by"}`, `by` the client that started the series
+(or the person who said the setup is ready); entries before a run's start go into that run's log
+once it is configured. Each run step's end is the folder log's last entry before `end.json`
+(`data.action` `sequence_step_end`), and the step's end entry names the run's `folder`. A report
+never counts a `sequence` entry as an operator's action. Every entry is also appended, as it is
+made and written through, to the series' own log in the data folder,
+`sequences/<UTC start>_<name>.jsonl` (docs/run-folder.md, "Sequence logs"), so entries after the
+last run, or of a series stopped before any run, are kept.
+A confirm step's entry carries `data` `confirmation`, `version`, `passed`, `folder` (the run
+folder judged) and `verdict` (the sealed verdict, whole, or null when none came); the same is
+appended to the judged folder's `log.jsonl` as an entry of kind `sequence`, `data.action`
+`confirmation`, after its `end.json`.
+
+### Instruments
+
+The station's external instruments (a climatic chamber, a supply, anything spoken to in SCPI) are
+listed in `instruments.json` in the service's data folder (`schema/instruments.schema.json`, the
+definition `instrumentList`), read once when the service starts and never set through the
+protocol:
+
+```
+{"format":"hertzforge-instruments/1",
+ "instruments":[
+  {"name":"chamber","driver":"simulated_chamber","title":"Chamber (simulated)","period_s":1,
+   "start_c":20,"tau_s":60,"limits":[{"reading":"temperature_c","above":85}],
+   "bounds":{"set_temperature":{"c":{"min":-40,"max":70}}}},
+  {"name":"supply","driver":"scpi","timeout_s":2,
+   "transport":{"tcp":"192.168.1.20:5025"},"terminator":"\n","check_errors":true,
+   "readings":[{"name":"volts","unit":"V","query":"MEAS:VOLT?"}],
+   "commands":[{"name":"set_volts","send":"VOLT {v}","args":{"v":"number"}}]}]}
+```
+
+- `driver` is `simulated_chamber` (settles toward its setpoint; commands `set_temperature {c}`,
+  `fail`, `stall`, `recover`), `scpi` (raw TCP `{"tcp":"host:port"}` or serial
+  `{"serial":"/dev/...","baud"}`) or `visa` (not available in this build; listed as a problem).
+- Each instrument runs on a thread of its own, sampling its readings every `period_s` (1 s); every
+  exchange is bounded by its `timeout_s` (2 s), a TCP connection's host name lookup and connect
+  together included. A list with a structural error is not used at all;
+  an instrument that cannot be built is left out and named in `problems`.
+- Names are letters, digits, `_` and `-`, at most 64; no two may differ only by case, and none
+  may be a name Windows reserves (`CON`, `PRN`, `AUX`, `NUL`, `COM0`-`COM9`, `LPT0`-`LPT9`, in
+  any case), since each names a file.
+- `bounds` `{command: {arg: {"min","max"}}}` (either one or both) bound a command's `number` or
+  `integer` argument: a value outside is refused `bad_command`, from `instrument.action` and
+  from a sequence (checked when it is validated, and again when sent). A bound on a command or
+  argument the instrument does not have, or a min above its max, is a structural error.
+- `limits` are `{"reading","above"}` or `{"reading","below"}`. A sample beyond one asks for the
+  controlled stop of every live run (outcome `safe_stop`, `by` "the service (an instrument
+  limit)", in every phase of the run), notes it in each live run's log (`data.action`
+  `instrument_limit`, with `stopping`), and emits `instrument.limit`
+  `{"instrument","reading","value","side","bound","at_unix","unreadable","stopping"}` once per
+  crossing; the reading must come back inside before it fires again.
+- A limit nobody can read is not a limit. When an instrument with limits fails to give a value
+  for one of them in 3 of its last 5 samples (a fault, or a sample without it; not only in a
+  row), or gives no sample at all for 3 periods plus twice its timeout (a driver stuck), the
+  same happens with `value` null and `unreadable` saying why, once, until its last 5 samples
+  all give every limited reading. The entry's
+  `on_fault` is `stop` (the default) or `warn`: a warning is the event and the log entry with
+  `stopping` false, and the run goes on.
+- Every method that arms or starts a run (each `*.arm`, `*.start` and `*.drive_start`, and so a
+  sequence's run steps) is refused, fail closed, while a limit stands: `instrument_limit`
+  (a reading still beyond its limit, or a limit unreadable with `on_fault` `stop`;
+  `detail.limits` the `instrument.limit` events that stand) or `instrument_limits_not_live`
+  (`detail.problems` `[{"instrument","message"}]`, `instrument` null for the list as a whole):
+  the list cannot be used, an instrument with limits could not start (a `visa` one, a bad
+  entry), or one has not been read yet since the service started. An instrument without
+  limits that cannot start is only a problem. A run that is live while a limit stands (one
+  armed before the list was read) is stopped the same way, checked every 0.2 s.
+
+| Method | Level | Params | Result |
+|---|---|---|---|
+| `instrument.list` | read | `{}` | `{"file","instruments","problems"}`: each instrument's `name`, `driver`, `title`, `period_s`, `timeout_s`, `commands`, `readings`, `limits`, `on_fault` and `latest` sample |
+| `instrument.read` | read | `{"instrument"}` | `{"instrument","at_unix","age_s","readings","fault"}`, the latest sample (never a new read) |
+| `instrument.action` | run | `{"instrument","command","args"}` | `{"instrument","command","answer","at_unix","by"}` |
+
+`instrument.action` outside a sequence needs, for an agent, the seat at Run level (the gate's
+`not_controller`, `level_too_low`); a person must hold the seat (`not_controller`). Refused
+`unknown_instrument`, `bad_command` (a command it does not have, or arguments of the wrong kind)
+or `instrument_failed` (`detail.why` one of `timeout`, `malformed_reply`, `io`, `failed`,
+`not_available`, `busy`). Each action is a note in every live run's log, `data`
+`{"action":"instrument_action","instrument","command","args","answer","by"}`.
+
+A sequence's `wait_for` and `action` steps and its instrument hooks are carried out by the same
+instruments, each after the series' seat re-check ("Sequences"); a `wait_for` condition is checked
+whole when the sequence is validated (`bad_condition`), and an `action` step or hook's command
+and arguments as the instrument checks them, bounds included (`bad_action`). A `wait_for` condition is `{"reading","target","band","hold_s"}` or
+`{"reading","min","max","hold_s"}`: it holds once every sample of the last `hold_s` seconds (0
+by default) is inside, the latest no older than three sampling periods (at least `timeout_s`
+plus one); a reading not yet fresh is "not yet", and a failed instrument fails the step.
+
+Every sample goes into each open run record's folder, `instruments/<name>.jsonl`, on the station's
+clock (docs/run-folder.md).
+
+### Agent Notes
+
+`run.note` (note, an agent client's at any level, with or without the seat now) `{"action",
+"text","fields","module"}` writes an entry of kind `agent_note`: the agent's own record of what it
+saw or decided, of a run it took part in: one during which it held the seat at some time (a run
+under its hand-off is one). The service keeps which agents took part in each module's live run
+and last ended run, in memory; a run before the service started takes no agent's note. Only `action` is required; the service adds `time` (the station's clock, Unix seconds) and
+`actor` (the agent as the session names it), and keeps `fields` beside them in the entry's `data`.
+It goes to every live run's log, or the live run of `module`; with no live run, to `module`'s last
+closed run folder, appended to its `log.jsonl` with the next `seq` (read from the log's end).
+Refused `agent_only` (a person), `no_live_run`, `no_run_folder`, `record_open` (the folder's
+record has not ended), `not_participant` (the agent took no part in the run, or the folder is not
+of the run it took part in), `note_too_large` (the note's data over 8192 bytes) or `note_limit`
+(a run takes at most 200 notes, live and in its folder together). Answer:
+`{"kind":"agent_note","at_unix","action","actor","to","modules","folder","seq"}`, `to` `live` or
+`folder`. The controller never writes an `agent_note`, and a report never counts one as an
+operator's action or the controller's event.
 
 ### Stations
 
@@ -2613,7 +3068,7 @@ could not write (a stream stopped, a file not written). A problem never stops th
 | `completed` | The schedule finished |
 | `operator_stop` | `random.stop` |
 | `operator_abort` | `random.abort` |
-| `safe_stop` | The service stopped the run with the controlled stop: nobody held control for `timeout_s` (see Controller and Observers), or the service was shut down (see Shutting Down); `message` says which |
+| `safe_stop` | The service stopped the run with the controlled stop: nobody held control for `timeout_s` (see Controller and Observers), the service was shut down (see Shutting Down), or a station instrument crossed a limit (see Instruments); `message` says which |
 | `aborted` | A protection abort tripped; `trip` says which |
 | `held` | The coherence gate held: the band coherence stayed below `coherence_floor`, so the run never drove at test level |
 | `sysid_level_unreachable` | System identification could not bring the control response to `pretest.level_db` within its drive ceiling, or the response did not settle on it; the run never drove at test level |
@@ -2785,11 +3240,12 @@ and is the run's level history and alarm record. `shock.log` and its event take 
 An entry a command made names its sender in `data.by`: a client as the session names it (its
 name and its role, "Bench agent (controller)"), or the service itself, in one of three fixed
 names that are no client's: "the service (nobody held control)" (the safe stop when nobody held
-control), "the service (shutting down)" (the stop at shutdown) and "a sender the run was not told
-of" (a stop whose sender was lost; the log never guesses one). `by` null is no sender (an end
+control), "the service (shutting down)" (the stop at shutdown), "the service (an instrument
+limit)" (the safe stop when a station instrument's reading crossed a limit, "Instruments") and "a
+sender the run was not told of" (a stop whose sender was lost; the log never guesses one). `by` null is no sender (an end
 the schedule or a protection brought), and "schedule" a level the schedule set; every module's
 log names its senders the same way. A report counts as an operator's action only an entry a
-client sent.
+client sent, and never an `agent_note` (an agent client's own note, "Agent Notes").
 
 ### Pre-Run Checks
 
@@ -2820,7 +3276,7 @@ identification is done.
 | Code | Module | Finds | `values` |
 | --- | --- | --- | --- |
 | `uncorrected_lines` | Random | Control lines whose identified gain is under the trust gate's gain floor (`control.trust_h_floor_frac` of the band's peak gain): the controller seeds such a line as if its gain were the floor and never corrects it, so it runs under its reference for the whole run. A warning when there is any | `control_lines`, `lines`, `bands_hz` (`[lo, hi]` ranges), `shortfall_db` (`least`, `worst`: how far under the reference those lines run), `no_gain_lines`, `gain_floor_frac`, `coherence_held_lines` (held for low coherence only, which the loop may release; counted, not warned), `trust_coherence` |
-| `drive_headroom` | Random, Sine | The drive the identification predicts at full level (Random: rms over the band, the reference over the gain; Sine: the largest peak over the band, the target over the gain) against the drive ceiling. A warning over it, and a warning when the identification is trusted on no line of the band, so nothing can be predicted (`predicted` 0, `headroom_db` null) | `predicted`, `ceiling`, `unit` (`V rms` or `V pk`), `headroom_db`; Sine adds `at_hz` |
+| `drive_headroom` | Random, Sine, Mixed Mode | The drive the identification predicts at full level (Random: rms over the band, the reference over the gain; Sine: the largest peak over the band, the target over the gain; Mixed Mode: the peak of the summed drive, the random part's rms (the floor, and each narrowband where its motion needs the most) at the crest factor plus each tone's peak where its motion needs the most, on the lines the identification is trusted on) against the drive ceiling. A warning over it, and a warning when the identification is trusted on no line of the band, so nothing can be predicted (`predicted` 0, `headroom_db` null). Mixed Mode warns apart when the prediction reaches the drive abort, since a commanded peak there ends the run | `predicted`, `ceiling`, `unit` (`V rms` or `V pk`), `headroom_db`; Sine adds `at_hz`; Mixed Mode adds `random_vrms`, `tones_vpk`, `crest_factor` and `abort` |
 | `target_jump` | Sine | Every move between two control ticks where the profile's target changes by more than 1 dB (a step across a table break, a sweep across a steep row): the controller scales the drive by the targets' ratio and re-opens the settle window, so what arrives first is off the new target by the plant's own change in gain, which the identification predicts. A sweep is read whole, however long, at the run's realized tick (`tick_frames / fs_hz`): its ticks follow the sweep's law in closed form, and the moves that can change the target by more than 1 dB are those beside a profile row, a band edge or the start. A warning when that arrival is over the alarm band's upper side, or when the identification does not cover the move | `jump_threshold_db`, `jumps` (each `from_hz`, `to_hz`, `target_change_db`, `arrival_db`, null when it cannot be predicted, `alarm_db`) |
 | `pulse_coverage` | Classical shock | The share of the reference pulse's energy on lines the controller trusts, against `control.min_band_energy` (under it the run holds). The classical law does not drive those lines at all (its first drive and every correction touch only the trusted lines), so the pulse is missing that energy. A warning when the run holds, or when 5% or more of the energy is on lines it does not trust; the message names the lines that hold the most of it, or the span it is spread over when no line stands out | `coverage`, `min_band_energy`, `uncovered` (the lines that hold the most: `hz`, `share`, `coherence`), `below_band_share`, `above_band_share`, `identification_band_hz`, `line_spacing_hz`, `identification_spacing_hz` |
 | `band_coverage` | SRS shock | Each band centre against the identification: outside its lines, or where its coherence is under the value the identification's mean coherence must reach for the run to go on (the service has no trust value line by line, so that hold is read band by band). The first pulse's drive there rests on a gain the identification did not measure. A warning when any band is so | `bands`, `uncovered_bands`, `bands_hz`, `uncovered` (each `hz`, `coherence`, `why`: `outside` or `coherence`), `mean_coherence_hold` |
@@ -3416,7 +3872,10 @@ and no configuration, so a screen draws a pulse without computing it.
 Item reasons (Classical Shock): errors `out_of_range`, `levels_empty`, `levels_not_ascending`,
 `pulses_length_mismatch`, `band_above_grid`, `record_too_long` (one pulse's record is as long as
 the controller timeout), `spacing_below_floor` (a train or gunfire spacing below the time between
-pulses), `limit_unknown_channel` (a monitor on a channel that is not an enabled input),
+pulses), `call_budget_too_short` (at `control.law_budget`: the law's share of the time between
+pulses is under 10 ms, so every call would miss), `limit_unknown_channel` (a monitor on a channel
+that is not an enabled input), `monitor_not_measured` (at `limits.monitors[i].channel`: a monitor
+on a row other than the control row, which the run neither predicts nor measures),
 `no_control_channel`, `no_drive_channel`, `extra_drive_channels` (more than one enabled drive row:
 the station would open every one as an output and split the one pulse across them), `law_unknown`,
 `law_wrong_world`, `law_param_unknown`, `law_param_invalid`; warnings `quiet_window_exceeded`.
@@ -3768,8 +4227,10 @@ Item reasons (SRS Shock): errors `out_of_range`, `levels_empty`, `levels_not_asc
 `pulses_length_mismatch`, `band_above_grid`, `bands_empty`, `target_not_covering` (the breakpoints
 do not cover the band grid), `target_not_ascending`, `alarm_wider_than_abort`,
 `per_band_length_mismatch` (a per-band envelope or bound list that is not one per band),
-`components_engine_mismatch`, `component_invalid` (at `synthesis.components.rows[i]`),
-`record_too_long`, `limit_unknown_channel`, `limit_no_frf` (a limit channel with no `frf` and no
+`components_engine_mismatch`, `component_invalid` (at `synthesis.components.rows[i]`; also a row
+at or over half the sample rate, or of 0 g), `record_too_long` (checked from the components'
+lengths before anything is synthesized, so a grid far under a hertz is refused at once),
+`call_budget_too_short` (as in Classical Shock), `limit_unknown_channel`, `limit_no_frf` (a limit channel with no `frf` and no
 input to measure one from), `no_control_channel`, `no_drive_channel`, `extra_drive_channels` (more
 than one enabled drive row, as in Classical Shock), `law_unknown`,
 `law_wrong_world`, `law_param_unknown`, `law_param_invalid`; warnings `synthesis_not_converged`
@@ -4179,7 +4640,7 @@ figures).
 | `completed` | Full level passed its pulses |
 | `operator_stop` | `mimo_shock.stop` |
 | `operator_abort` | `mimo_shock.abort` |
-| `safe_stop` | The controlled stop: nobody held control (`reason` `orphan`), the service shut down (`shutdown`), a control over its level-scaled line with scaled aborts on (`control_abort_scaled`), the divergence watch (`divergence`), a predicted response over a scaled line before a fire (`predicted_abort`), or the pulse cap (`max_pulses`) |
+| `safe_stop` | The controlled stop: nobody held control (`reason` `orphan`), the service shut down (`shutdown`), a station instrument's limit (`instrument_limit`), a control over its level-scaled line with scaled aborts on (`control_abort_scaled`), the divergence watch (`divergence`), a predicted response over a scaled line before a fire (`predicted_abort`), or the pulse cap (`max_pulses`) |
 | `aborted` | A protection tripped on what was driven or measured: `drive_abort`, `control_abort_absolute` (a control over its full-level line), `limit_abort`, `kinematics` |
 | `not_converged` | `max_pulses_per_level` pulses at one level without a joint pass (`not_converged`) |
 | `held` | Identification held the run before any pulse: `low_coherence` or `reference_out_of_band` |
@@ -4568,7 +5029,9 @@ equals the ceiling, so a drive held at the ceiling aborts the run), `tracking_la
   compression's rate limit plus 0.3 s (0.97 s at `fast`, 2.3 s at `slow`), the band, servo-fault and kinematic
   aborts are off and only the drive ceiling and the drive abort bound the drive, while the
   response comes onto the band at the new frequency.
-- **A step test's step** to its next frequency holds the drive in force and keeps the band,
+- **A step test's step** to its next frequency moves the drive in force by the ratio the
+  identification predicts between the two frequencies (where it is trusted at both; otherwise
+  the drive is not moved), holds it there and keeps the band,
   servo-fault and kinematic aborts off for the drive-to-response lag the identification
   measured plus three of the tracking filter's settling times at the new frequency (0.68 s
   at 48.6 Hz on a 10 % filter and an 82 ms lag): the filters read the old frequency's
@@ -5987,8 +6450,10 @@ computes at configure, at full level (0 dB):
   `ok`, `advisory` (a warning `tracking_lag`) or `refused` (an error `tracking_lag`).
 - `test_s` is the ladder's length in parts time (the dwells and `full_level_s`; null in
   `manual`); `floor_equalize_s` the core's prediction of the station time the floor needs to
-  reach `control_dof` degrees of freedom on this grid: the parts come in after the larger of it
-  and `floor_settle_s`; `identification_s` the identification's measuring time (`pretest.averages`
+  reach `control_dof` degrees of freedom on this grid: the parts come in once the floor has
+  equalized, and at the latest once both `floor_settle_s` has passed and this time and one floor
+  loop more have passed since the floor stood at the start level (its estimate takes only frames
+  played at a steady level, so the ramp in and the soft start do not count); `identification_s` the identification's measuring time (`pretest.averages`
   loops); `call_budget_s` one floor law call's budget (a fraction of the loop's acquisition
   time) and one tone law call's (a fraction of the tick), 7 decimals.
 - `tone_judging` is the core's prediction of how each tone will be judged, one
@@ -6138,7 +6603,7 @@ adopted; only the safe stop's countdown (`orphan_s`) is the service's clock.
 
 - `mode`, `levels_db`, `level_db` (the commanded level), `full_level_s`, `at_level_s` and
   `remaining_at_level_s` are Random's; `phase` turns `full_level` once the drive is at full level.
-- `feasibility` is Random's: the verdict from arm, and the pre-run checks (`tone_products`) once
+- `feasibility` is Random's: the verdict from arm, and the pre-run checks (`tone_products`, `drive_headroom`) once
   identification is done ("Pre-Run Checks").
 - `t_s` is station time since the floor engaged, holds included; `elapsed_s` the same with holds
   excluded; `parts_s` parts time (null before the parts come in).
@@ -6551,7 +7016,7 @@ parameter for a wrong shape (`reference.sha256` that is not 64 lowercase hexadec
              "on_gate_fail":"abort"},
  "run":{"schedule":"duration","duration_s":60},
  "adaptation":{"during_playback":false},
- "limits":{"drive_vpk_ceiling":0.5,"drive_clip_vpk":0.8,"drive_vrms_limit":null,
+ "limits":{"drive_vpk_ceiling":0.5,"drive_clip_vpk":0.45,"drive_vrms_limit":null,
            "response_rms_limit":null,"envelope_alarm_frac":0.25,"envelope_abort_frac":0.5,
            "envelope_debounce_samples":8,"divergence_plays":3,"divergence_rise_frac":0.1},
  "feasibility":{"peak_accel":null,"peak_velocity_ips":null,"disp_pkpk_in":1.0,
@@ -6634,10 +7099,13 @@ Item reasons (TWR): errors `out_of_range`, `reference_unknown` (no stored refere
 SHA-256), `reference_changed` (the file at `reference.path` no longer has it), `units_mismatch`
 (the reference's unit is not the control row's), `rate_mismatch`, `section_outside_reference`,
 `record_too_long`, `band_above_grid`, `band_outside_identification` (the correction band leaves
-the identification band), `highpass_above_band`, `identification_too_short` (fewer than two
-blocks), `levels_empty`, `levels_not_ascending`, `alarm_wider_than_abort`, `no_control_channel`,
-`no_drive_channel`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid`;
-warnings `reference_resampled`.
+the identification band), `coverage_below_floor` (the correction band holds less of the
+reference's energy than `correction.min_band_energy`, so the run would end at identification),
+`highpass_above_band`, `identification_too_short` (fewer than two blocks), `levels_empty`,
+`levels_not_ascending`, `alarm_wider_than_abort`, `no_control_channel`, `no_drive_channel`,
+`law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid`; warnings
+`reference_resampled`, `clip_above_ceiling` (the drive clip is over the drive ceiling, so it
+never acts).
 
 ### Running a TWR Test
 

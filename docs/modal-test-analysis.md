@@ -103,11 +103,28 @@ of three, which is the mark of a drive point whose residue is noise.
 
 Mode Indicators, on an FRF picked with the set, draws the check. "From the set alone" is the
 set's own resynthesis, what anyone who receives the set will get; "fitted to the FRFs" adds
-the participation back. Where the two differ, the FRFs are not reciprocal by that much (a
+the participation back. While fitting, the Saved Set toggle draws the first beside the fit, dotted,
+so the check needs no leaving the fit. Where the two differ, the FRFs are not reciprocal by that much (a
 force gauge's calibration, a shaker loading the structure, a structure that changed between
 runs), and no shape set can close the difference. Edit Fit, opening a set, fits each mode's
 shape and participation to the FRFs again with the poles held, so it opens on a residual no
 larger than the one the set was published from.
+
+## A Negative Drive Point
+
+A mode adds the square of its shape to a drive point, so at resonance a drive point's
+quadrature part (the imaginary part of accelerance or receptance, the real part of mobility)
+has one sign in every mode. A force gauge or accelerometer mounted or wired backward, or a
+direction written with the wrong sign, turns it. The shapes a fit draws can still look
+right, because each reference keeps its own participation, but the set it publishes does
+not: one such reference among several bends the shapes, and with all of them turned the set
+resynthesizes every FRF 180 degrees out, which no CMIF shows.
+
+The fitting screen says so in the line above the plot, counting the confirmed modes a drive
+point is negative at, and Drive Points says so for the FRFs it picks, counting their clear
+peaks. Negative at most of them is a reversed sensor. Negative at a few is a drive point near
+a node, or noise. The warning stops nothing. A sensor and its force both reversed read
+positive, and only Reciprocal Pairs, against another reference, can show that.
 
 ## Estimating A Measurement Again
 

@@ -117,6 +117,8 @@ export interface Series {
 	follows?: number;
 	/** A color the service gives the curve (#rrggbb), in place of its role's; its line style stays the role's. */
 	color?: string;
+	/** False: the curve takes no part in the y range the plot sets itself (a model's prediction), and is clipped to it. */
+	autoscale?: false;
 }
 
 export type SeriesShape = 'line' | 'steps' | 'law';
@@ -204,7 +206,8 @@ export type Status = 'pass' | 'warn' | 'fail' | 'info';
 
 export interface ReadingRow {
 	label: string;
-	value: number | string;
+	/** null when the reading has no value yet. */
+	value: number | string | null;
 	unit?: string | null;
 	status: Status;
 }
@@ -319,8 +322,9 @@ export interface Shape3DView {
 	 * axis (0 X, 1 Y, 2 Z), which picks its color, and the one `length`. `labels` names each
 	 * arrow's DOF; `inward` [A] is 1 for an arrow that points in and ends on its node. With
 	 * `follow` [A] the arrows move: each takes the motion of that row of `nodes` (2^32 − 1 stays put).
+	 * With `colors` u8 [A, 3] each arrow is that sRGB color instead of its axis's (a score, on the `legend`).
 	 */
-	arrows?: { tails: Float32Array; directions: Float32Array; axes: Uint8Array; length: number; lengths?: Float32Array; labels: string[]; inward: Uint8Array; follow?: Uint32Array };
+	arrows?: { tails: Float32Array; directions: Float32Array; axes: Uint8Array; length: number; lengths?: Float32Array; labels: string[]; inward: Uint8Array; follow?: Uint32Array; colors?: Uint8Array };
 	/**
 	 * Solids over the model in its own coordinates: sensor bodies. `colors` u8 [P, 3] is each
 	 * point's sRGB; `follow` [P] the row in `nodes` whose motion a point takes, or 2^32 − 1 to stay put.
@@ -427,14 +431,16 @@ export interface SpectrumHandle {
 export interface Pick3D {
 	op: string;
 	params: Record<string, unknown>;
-	target: 'point' | 'nodes' | 'faces';
+	target: 'point' | 'nodes' | 'faces' | 'arrows';
 	hint: string;
 	/** nodes: the node id of each pickable row, first rows first. */
 	ids?: number[];
 	/** nodes: how many make one; 0 takes any number, then Enter. */
 	count?: number;
-	/** nodes: the param the ids go in. */
+	/** nodes: the param the ids go in; arrows: the param an arrow's value goes in. */
 	param?: string;
+	/** arrows: one value a DOF arrow of the view's `arrows`, sent as `param` when it is clicked; 0 picks nothing. */
+	values?: number[];
 	/** nodes: how many of the last `ids` are left out, and drawn dim. */
 	off?: number;
 	/** nodes: a second set of places after the `ids` rows, drawn in their own color and not clicked: how many held, then how many not. */
@@ -508,6 +514,8 @@ export interface WaterfallView {
 	walls?: Float32Array[];
 	/** The records are one surface, each on the same abscissa. */
 	surface?: boolean;
+	/** One a record: a false record takes no part in the level range the stage sets itself. */
+	autoscale?: boolean[];
 	/** Spans of the abscissa across the whole stage, dragged as a spectrum's regions are. */
 	regions?: Region[];
 }
@@ -1030,6 +1038,8 @@ export interface FitMode {
 	scale?: string;
 	/** Why a mode given a reference was scaled by every record after all, or ''. */
 	scale_note?: string;
+	/** The drive points this mode's residue is negative at, which a mode cannot have. */
+	negative_drive?: string[];
 }
 
 /** `fit.*`: the mode fit under way on the project. */
@@ -1047,6 +1057,8 @@ export interface FitStateView {
 	coherence?: string | null;
 	/** Whether the view draws the residual's own CMIF. */
 	residual?: boolean;
+	/** Whether the view draws the saved set's own CMIF (`fit.saved_set`). */
+	saved_set?: boolean;
 	/** Whether the fit's modes are complex (`fit.complex`); real normal modes when false. */
 	complex?: boolean;
 	/**
@@ -1058,6 +1070,8 @@ export interface FitStateView {
 	half_power?: HalfPowerReading;
 	/** The references a mode's scale can be taken from; empty when fewer than two have a drive point. */
 	scale_references?: string[];
+	/** A sentence for the drive points negative at most modes, a sensor that looks reversed; empty when none is. */
+	drive_points?: string[];
 }
 
 /** Q read off the half-power width of the residual CMIF peak; null where it could not be read. */
@@ -1315,7 +1329,55 @@ export interface AgentSeatState {
 	ceiling: number;
 }
 
-export interface SessionState {
+/** A hand-off's scope: this run, an approved series, or until a person takes the seat back. */
+export type SeatScope = 'run' | 'series' | 'until_taken_back';
+/** Where an agent holding the seat must stop and wait for a person. */
+export type SeatStopOn = 'warning' | 'hold';
+
+/** One run of an agent's request: the module, the setup's digest and the pre-run checks it carries. */
+export interface SeatRequestRun {
+	module: string;
+	digest: string;
+	/** Null, or `{warnings, validation, checks, protected_changes}` as the setup answered them. */
+	checks: unknown;
+	used: boolean;
+}
+
+/** An agent's request to start a run or a series. */
+export interface SeatRequest {
+	id: string;
+	kind: 'run' | 'series';
+	agent: string;
+	note: string | null;
+	state: 'pending' | 'approved';
+	approved_by: string | null;
+	runs: SeatRequestRun[];
+	questions: { by: string; question: string; answer: string | null }[];
+}
+
+/** The members `session.state` and `session.changed` carry while an agent holds the seat, and once there is a request or Gate 2 has been set. */
+export interface SeatHoldMembers {
+	holder_kind?: 'agent';
+	level?: number;
+	handed_level?: number;
+	scope?: SeatScope;
+	handed_by?: string;
+	stop_on?: SeatStopOn[];
+	suspended?: SeatStopOn | null;
+	setup_ready?: boolean;
+	requests?: SeatRequest[];
+	approval_in_force?: { id: string; module: string } | null;
+}
+
+/** `seat.hand_off`'s params. */
+export interface SeatHandOffParams {
+	to: string;
+	level: number;
+	scope: SeatScope;
+	stop_on?: SeatStopOn[];
+}
+
+export interface SessionState extends SeatHoldMembers {
 	role: SessionRole;
 	controller: ControllerSeat | null;
 	/** Seconds before an unattended live run is stopped, or null. */
@@ -1340,7 +1402,7 @@ export interface SessionReleaseResult {
 }
 
 /** Each connection receives its own copy: `role` is the receiving connection's. */
-export interface SessionChanged {
+export interface SessionChanged extends SeatHoldMembers {
 	role: SessionRole;
 	controller: ControllerSeat | null;
 	orphan_s: number | null;
@@ -1739,7 +1801,7 @@ export interface StationRef {
 }
 
 export type Trip = { at_level_db: number; at_loop: number } & (
-	| { kind: 'envelope'; abort_lines: number; worst_db: number }
+	| { kind: 'envelope'; abort_lines: number; worst_db: number; drive_ceiling_vrms?: number }
 	| { kind: 'kinematic'; channel: number; axis: 'accel' | 'velocity' | 'displacement'; value: number; limit: number }
 	| { kind: 'drive_vrms'; realized_vrms: number; limit_vrms: number }
 	| { kind: 'divergence'; consecutive_loops: number; divergent_bins: number }

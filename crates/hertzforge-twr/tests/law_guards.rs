@@ -567,3 +567,44 @@ fn every_call_is_recorded_between_plays() {
     assert_eq!(line.misses, 0);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A drive clip set under the drive the article needs holds the drive short:
+/// the response falls short and the run ends not converged (or, on the bench's
+/// service, on the law's refused asks). The end says the clip held the drive;
+/// in the agent sweep it read as the law's fault alone. A clip the drive stays
+/// under is not named.
+#[test]
+fn an_end_the_drive_clip_caused_names_the_clip() {
+    let full = full_level_drive_peak();
+    let mut cfg = config();
+    cfg.limits.drive_clip = Some(0.3 * full);
+    let mut svc = service(sim_backend(), cfg, Mode::Ok);
+    run(&mut svc);
+    assert_eq!(svc.state(), TwrState::Aborted);
+    assert!(
+        matches!(
+            svc.trip().map(|t| &t.kind),
+            Some(TripKind::NotConverged { .. } | TripKind::LawFault { .. })
+        ),
+        "{:?}",
+        svc.trip()
+    );
+    let words = svc.status().abort_reason.unwrap_or_default();
+    assert!(words.contains("The drive clip held up to"), "{words}");
+    // Not converged with no clip in the way: nothing about a clip.
+    let mut cfg = config();
+    cfg.limits.drive_clip = Some(10.0 * full);
+    cfg.schedule.gate_rms_error_pct = 0.01;
+    let mut svc = service(sim_backend(), cfg, Mode::Ok);
+    run(&mut svc);
+    assert!(
+        matches!(
+            svc.trip().map(|t| &t.kind),
+            Some(TripKind::NotConverged { .. })
+        ),
+        "{:?}",
+        svc.trip()
+    );
+    let words = svc.status().abort_reason.unwrap_or_default();
+    assert!(!words.contains("drive clip"), "{words}");
+}

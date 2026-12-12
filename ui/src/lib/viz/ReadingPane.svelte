@@ -15,8 +15,8 @@
 
 	let { view, layout = 'list', showTitle = true }: Props = $props();
 
-	function valueText(v: number | string): string {
-		return typeof v === 'number' ? formatNumber(v, 4) : v;
+	function valueText(v: number | string | null): string {
+		return v === null ? '-' : typeof v === 'number' ? formatNumber(v, 4) : v;
 	}
 </script>
 
