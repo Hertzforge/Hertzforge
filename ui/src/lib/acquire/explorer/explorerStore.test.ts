@@ -197,13 +197,14 @@ describe('the Explorer store', () => {
 		await explorer.abort();
 	}, 15000);
 
-	it('refuses an Explorer dB step from 0 V by name, and two parts of one kind', async () => {
+	it('brings an Explorer level up from 0 V by dB steps and back to 0 V, and refuses two parts of one kind', async () => {
 		const { explorer, client } = await screen();
 		ready(explorer);
 		await running(explorer);
-		expect(explorer.verbs.levelStep.reason).toMatch(/set a level in volts first/);
-		expect(await explorer.stepLevel(3)).toBeNull();
-		expect([explorer.refusal?.reason, explorer.refusal?.title]).toEqual(['level_zero', 'The Level Is 0 V']);
+		expect(explorer.verbs.levelStep.enabled).toBe(true);
+		const ceiling = explorer.setup.max_drive_vpk;
+		expect((await explorer.stepLevel(3))?.vpk).toBeCloseTo(ceiling * 0.001, 9);
+		expect((await explorer.stepLevel(-3))?.vpk).toBe(0);
 		const e = await refusal(client.request('explorer.steer', { hz: 100, step_hz: 10 }));
 		expect([e.reason, e.detail?.param]).toEqual(['bad_params', 'step_hz']);
 		const f = await refusal(client.request('explorer.steer', {}));

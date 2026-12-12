@@ -11,7 +11,7 @@ use hertzforge_explorer_host::analysis::SpectrumFrame;
 use hertzforge_explorer_host::host::{HostNote, HostSink, HostView, Pacing, RunHost};
 use hertzforge_explorer_host::profile_raster::ProfileRaster;
 use hertzforge_explorer_host::service::{
-    ExplorerHostConfig, ExplorerHostService, RunState, ServiceError,
+    ExplorerHostConfig, ExplorerHostService, RunState, FIRST_LEVEL_RE_CEILING,
 };
 use hertzforge_explorer_host::slew::SlewLimits;
 use hertzforge_explorer_host::step::AmplitudeRamp;
@@ -356,19 +356,22 @@ fn explorer_intents_are_recorded_with_what_was_asked_and_adopted() {
     );
     assert!(r.svc.take_intents().is_empty(), "taken once");
 
-    // A dB step from 0 V has nothing to scale, and refusing it applies nothing.
+    // From 0 V a step up starts the tone at the first level, 40 dB under the ceiling,
+    // with its frequency part; a step down from there goes back to 0 V (Kevin,
+    // 2026-12-12: brought up by hand, as a shaker controller's level knob is).
     let mut q = rig();
-    let err = q
+    let ceiling = 0.5; // the rig's max_drive_vpk
+    let s = q
         .svc
         .steer(Some(FrequencyPart::Hz(300.0)), Some(LevelPart::StepDb(3.0)))
-        .unwrap_err();
-    assert_eq!(err, ServiceError::LevelZero);
-    let st = q.passes(1);
-    assert_eq!(
-        st.target_freq_hz, 250.0,
-        "the frequency part was not applied"
-    );
-    assert!(q.svc.take_intents().is_empty());
+        .unwrap();
+    assert_eq!((s.hz, s.vpk), (300.0, ceiling * FIRST_LEVEL_RE_CEILING));
+    let s = q.svc.steer(None, Some(LevelPart::StepDb(6.0))).unwrap();
+    assert!((s.vpk - ceiling * FIRST_LEVEL_RE_CEILING * 10f64.powf(0.3)).abs() < 1e-12);
+    let s = q.svc.steer(None, Some(LevelPart::StepDb(-9.0))).unwrap();
+    assert_eq!(s.vpk, 0.0, "under the first level is 0 V");
+    let s = q.svc.steer(None, Some(LevelPart::StepDb(-3.0))).unwrap();
+    assert_eq!(s.vpk, 0.0, "a step down from 0 V stays at 0 V");
 }
 
 #[test]

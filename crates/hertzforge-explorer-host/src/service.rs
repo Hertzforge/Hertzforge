@@ -134,6 +134,11 @@ pub const MAX_RECENT_POINTS: usize = 4096;
 /// chassis), so it ends a stop only where the station has stopped acquiring.
 const STOP_ZERO_WAIT_BATCHES: u32 = 64;
 
+/// The first level a step up from 0 V goes to, as a fraction of the drive ceiling:
+/// 60 dB under it (a shaker on a bridged amplifier read 3.7 g rms at 1% of a 2 V pk
+/// ceiling, bench 2026-12-12). A step down that would leave the level under it goes to 0 V.
+pub const FIRST_LEVEL_RE_CEILING: f64 = 0.001;
+
 /// Errors from an [`ExplorerHostService`] operation.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ServiceError {
@@ -691,12 +696,7 @@ impl ExplorerHostService {
         // The control channel: the first enabled Control row, else the first enabled
         // input. Its slot is its POSITION among enabled inputs, which is what a
         // configured backend presents per frame.
-        //
-        // NB `AbortMonitor` derives ITS slots as `index - 1` instead (its own documented
-        // convention, so that disabling a channel cannot silently re-point a limiter at a
-        // different signal). The two agree for any table whose enabled input indices are
-        // 1..=n, which is every table this path builds today; they are not the same rule
-        // and neither is being changed here.
+        // The abort monitor takes its slots the same way, from `input_indices`.
         let control_slot = enabled_inputs
             .iter()
             .position(|c| c.role == ChannelRole::Control)
@@ -1289,9 +1289,9 @@ impl ExplorerHostService {
         let nfft = self.cfg.display_nfft.max(2);
         self.survey = Some(ProfileRaster::new(0.0, fs / nfft as f64, nfft / 2 + 1));
         self.monitor = Some(
-            AbortMonitor::new(
+            AbortMonitor::with_frame(
                 &self.table,
-                self.n_interleave,
+                &self.input_indices,
                 fs,
                 DERIVED_HP_HZ,
                 // The SAME debounce the engine's own watchdog was configured with, read
@@ -1332,23 +1332,39 @@ impl ExplorerHostService {
     /// resolved against the target in force. Answers the targets in force after the
     /// steer, the clamp flags, and where it lands ([`Steered`]); the intent is recorded.
     ///
-    /// A [`LevelPart::StepDb`] while the target level is 0 V is refused
-    /// ([`ServiceError::LevelZero`]) and nothing is applied.
+    /// A [`LevelPart::StepDb`] up from 0 V goes to the first level
+    /// ([`FIRST_LEVEL_RE_CEILING`] of the ceiling), and one down that would leave the level
+    /// under it goes to 0 V.
     pub fn steer(
         &mut self,
         frequency: Option<FrequencyPart>,
         level: Option<LevelPart>,
     ) -> Result<Steered, ServiceError> {
+        let first = self.cfg.max_drive_vpk * FIRST_LEVEL_RE_CEILING;
         let step = self.live_step()?;
         let level_ask = match level {
             None => None,
             Some(LevelPart::Vpk(v)) => Some(v),
             Some(LevelPart::StepDb(db)) => {
+                // Brought up by hand from 0 V, as a shaker controller's level knob is:
+                // a step up from 0 V starts the tone at the first level, 60 dB under the
+                // ceiling, and a step down from under it goes to 0 V (Kevin, 2026-12-12:
+                // the level could not be cycled up without typing a voltage first).
                 let target = step.target_drive_vpk();
-                if target <= 0.0 {
-                    return Err(ServiceError::LevelZero);
-                }
-                Some(target * 10f64.powf(db / 20.0))
+                Some(if target <= 0.0 {
+                    if db > 0.0 {
+                        first
+                    } else {
+                        0.0
+                    }
+                } else {
+                    let next = target * 10f64.powf(db / 20.0);
+                    if db < 0.0 && next < first * (1.0 - 1e-9) {
+                        0.0
+                    } else {
+                        next
+                    }
+                })
             }
         };
         let freq_ask = frequency.map(|f| match f {
@@ -2063,9 +2079,13 @@ impl ExplorerHostService {
             // its commanded frequency. Drained, so the capture stays bounded and the
             // survey is the one thing that remembers.
             let points = p.take_points();
+            // The stop ramp is not a visit: it would overwrite the last frequency's reading
+            // with the ramp down to the noise floor (bench, 2026-12-12: a survey read
+            // 0.014 g at 100 Hz after a stop from 3.7 g).
+            let stopping = self.state != RunState::Running;
             if !points.is_empty() {
                 let mut changed = false;
-                if let Some(sv) = self.survey.as_mut() {
+                if let Some(sv) = self.survey.as_mut().filter(|_| !stopping) {
                     for q in &points {
                         changed |= sv.visit(q.freq_hz, q.amplitude);
                     }

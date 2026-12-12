@@ -48,7 +48,7 @@
 	const DOES: Partial<Record<ActionId, string>> = {
 		apply: 'Apply Setup: send this setup to the control service; nothing drives.',
 		arm: 'Arm: open the station and its channels and check the setup; nothing drives until Start.',
-		start: 'Start: arm if needed, then run: a closed-loop test first identifies the system at a low drive.',
+		start: 'Start: arm if needed, then begin the run.',
 		proceed: 'Proceed: leave the review hold and drive at test level.',
 		reset: 'New Run: clear the finished run so the setup can be changed and run again.'
 	};

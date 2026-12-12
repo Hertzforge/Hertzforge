@@ -1946,7 +1946,7 @@ plain words: it never names a protocol method.
 | `reference_unreadable` | `refused` | `twr.reference.import`: the file cannot be read, or its content is not a record (the message names the line or field) | `path` (null for pasted text), `line` (null when no line is at fault) |
 | `not_converged` | `refused` | `twr.play` before the present level has gated | `level_db`, `gate_pct` |
 | `coherence_hold` | `refused` | `twr.proceed`, `twr.iterate` or `twr.play` while the coherence hold holds the run; `twr.reset` alone releases it | `coherence_mean` (null when not measured), `min_mean_coherence` |
-| `level_zero` | `refused` | `explorer.steer` with `step_db` while the target level is 0 V: a step in dB has nothing to step from; set a level in volts first | |
+| `level_zero` | `refused` | Not given since 2026-12-12: a `step_db` up from 0 V goes to the first level (see `explorer.steer`). Kept so an older client still reads it | |
 | `not_enough_space` | `refused` | `recorder.start` while the data volume's free space is under the run's free-space floor | `free_bytes`, `floor_bytes` |
 | `not_a_sweep` | `refused` | `sine.reverse`, `sine.jog` or `sine.goto` when the test is not a sweep | `test` |
 | `out_of_band` | `refused` | `sine.goto` to a frequency outside the test's band | `band_hz` |
@@ -7846,7 +7846,8 @@ volts peak at the drive output, from 0 V up to the ceiling set at configure, and
 never asked for in any other unit. The run starts quiet: the tone runs at exactly 0 V until the
 operator raises the level, which is why Explorer has no review hold. While the tone moves the
 service remembers the response level at each frequency it has visited, the survey line, from
-which the operator reads a resonance. The run is one test like any other: an Explorer run, a TWR
+which the operator reads a resonance. The stop ramp adds nothing to it, so a stopped run keeps
+the levels the tone was driven at. The run is one test like any other: an Explorer run, a TWR
 run, a Sine run, an SRS shock run, a classical shock run, a Random run, a MIMO run, a Recorder run
 and a `sim.start` run exclude each other, each refused `run_active` while another is live. **Any
 connected screen may stop or abort** (`explorer.stop`, `explorer.abort`); `explorer.configure`
@@ -7987,9 +7988,10 @@ station at 12 800 Hz:
   is clamped into the band and the tone lands on it in one frame without a break in phase;
   setting a frequency halts a sweep. A level is clamped to `[0, max_drive_vpk]` and the drive
   ramps to it at the drive slew: from 0 V it steps once to 1% of the level (40 dB under it), then
-  ramps; down to 0 V it ramps to 1% of where it was, then steps to 0. A `step_db` while the target
-  level is 0 V is refused `level_zero` and nothing of the steer is applied: set a level in volts
-  first. The answer is what the service adopted: `hz` and `vpk` are the targets in force after
+  ramps; down to 0 V it ramps to 1% of where it was, then steps to 0. A level is brought up by hand
+  as with a level knob: a `step_db` up from 0 V goes to the first level, 0.1% of `max_drive_vpk`
+  (60 dB under it), a `step_db` down that would leave the level under the first level goes to
+  0 V, and one down from 0 V leaves it there. The answer is what the service adopted: `hz` and `vpk` are the targets in force after
   the steer, `clamped` is `{"hz","vpk"}`, true where a part was clamped (false for a part not
   sent), `frame` is the first generated frame made under the change, and `input_frame` the input
   frames acquired when the service took it (see "Time is the station's"); the sweep and hold
@@ -8212,7 +8214,8 @@ Event topics:
 - `peak` is the survey's highest point, or null; `blocks_dropped` and `pass_ms` as in `health`.
 - `views` are **Survey** (`spectrum`, x `Frequency` Hz log, y `Level` in the control row's unit,
   log: `Survey` (`measured`), the survey line drawn on 256 log-spaced points across the band,
-  nothing outside the span visited; `link` `frequency`) and **Run** (a `reading`, in this order:
+  nothing outside the span visited; `link` `frequency`; `x_home` the band, so it opens on the
+  whole band with the part not yet visited empty) and **Run** (a `reading`, in this order:
   `Frequency` and `Target` Hz, `Measured` Hz (`none` while there is no measurement), `Drive` and
   `Target drive` V, `Ceiling` V, `Sweep` (`up at 30 oct/min` while it moves the tone, `parked`
   once at its edge, or `none`), `Control rms` in the control row's unit, `Velocity` in/s and
@@ -8235,7 +8238,7 @@ to, in table order, and null for the rest;
 
 | `quantity` | Views | What they show |
 |---|---|---|
-| `survey` | one `spectrum` | The live frame's **Survey**, on the survey's own points (joined by straight lines in log frequency) or drawn at `points` |
+| `survey` | one `spectrum` | The live frame's **Survey** (with its `x_home`), on the survey's own points (joined by straight lines in log frequency) or drawn at `points` |
 | `spectrum` | one `spectrum` per resolved channel | Titled `Channel <index>: <description>` (the role when there is no description), x `Frequency` Hz linear from 0 to half the rate at the display line spacing, y `Amplitude` in the channel's unit, linear: `Channel <index>` (`measured`), the latest display window's magnitude (Hann, amplitude-corrected, peak); `link` `frequency` |
 | `time` | one `spectrum` | **Time**: the control row's most recent `points` samples, x `Time` s of station time (the input frame over the rate), y `Amplitude` in its unit, linear: `Channel <index>` (`measured`) |
 | `readings` | one `reading` | The live frame's **Run** reading |

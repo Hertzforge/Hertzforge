@@ -449,9 +449,16 @@ pub fn live_head(v: &ExplorerView) -> Map<String, Value> {
     m
 }
 
-/// The **Survey** view: the survey line on `points` (its own, or drawn).
-pub fn survey_view(points: &[(f64, f64)], unit: &str, arrays: &mut Arrays) -> Value {
-    views::spectrum(
+/// The **Survey** view: the survey line on `points` (its own, or drawn), opening on the
+/// band (`x_home`) so the part not yet surveyed shows as such (bench, 2026-12-12: a
+/// survey of 10 to 100 Hz opened on 1 to 100 Hz of a 2 kHz band).
+pub fn survey_view(
+    points: &[(f64, f64)],
+    unit: &str,
+    band_hz: (f64, f64),
+    arrays: &mut Arrays,
+) -> Value {
+    let mut view = views::spectrum(
         arrays,
         "Survey",
         &Axis::new("Frequency", Some("Hz"), Scale::Log),
@@ -463,7 +470,11 @@ pub fn survey_view(points: &[(f64, f64)], unit: &str, arrays: &mut Arrays) -> Va
             points.iter().map(|p| p.1).collect(),
         )],
         Some("frequency"),
-    )
+    );
+    if band_hz.0 > 0.0 && band_hz.1 > band_hz.0 {
+        view["x_home"] = json!([num(band_hz.0), num(band_hz.1)]);
+    }
+    view
 }
 
 /// The **Run** reading.
@@ -537,7 +548,10 @@ fn reading(title: &str, rows: Vec<Row>) -> Value {
 /// The `explorer.live` frame: the head, then the survey drawn and the run reading.
 pub fn live_json(v: &ExplorerView, drawn: &[(f64, f64)], arrays: &mut Arrays) -> Value {
     let mut m = live_head(v);
-    let views = vec![survey_view(drawn, &v.control_unit, arrays), run_reading(v)];
+    let views = vec![
+        survey_view(drawn, &v.control_unit, v.band_hz, arrays),
+        run_reading(v),
+    ];
     m.insert("views".into(), Value::Array(views));
     Value::Object(m)
 }

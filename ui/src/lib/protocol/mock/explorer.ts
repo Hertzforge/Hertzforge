@@ -979,7 +979,6 @@ export function createExplorerMock(host: ExplorerMockHost): ExplorerMock {
 				const r = needRun();
 				const parts = parseSteer(params);
 				needRunning(r, 'Steering');
-				if (parts.level === 'step_db' && r.targetVpk === 0) refuse('refused', 'level_zero', 'The level is 0 V; a step in dB needs a level to step from. Set a level in volts first.', { target_vpk: 0 });
 				const input = r.frames;
 				const frame = genFrame(r);
 				const clamped = { hz: false, vpk: false };
@@ -998,7 +997,11 @@ export function createExplorerMock(host: ExplorerMockHost): ExplorerMock {
 				}
 				if (parts.level) {
 					const v = params[parts.level] as number;
-					const want = parts.level === 'vpk' ? v : r.targetVpk * 10 ** (v / 20);
+					// A step up from 0 V starts at the first level, 60 dB under the ceiling; a step
+					// down that leaves the level under it goes to 0 V.
+					const first = r.config.max_drive_vpk * 0.001;
+					const stepped = r.targetVpk * 10 ** (v / 20);
+					const want = parts.level === 'vpk' ? v : r.targetVpk === 0 ? (v > 0 ? first : 0) : v < 0 && stepped < first * (1 - 1e-9) ? 0 : stepped;
 					const vpk = clamp(want, 0, r.config.max_drive_vpk);
 					clamped.vpk = Math.abs(vpk - want) > 1e-12;
 					setTargetVpk(r, vpk);

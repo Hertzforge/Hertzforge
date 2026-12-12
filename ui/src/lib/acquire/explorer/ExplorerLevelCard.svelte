@@ -67,7 +67,7 @@
 	<dl class="nums">
 		<div>
 			<dt>Drive</dt>
-			<dd class="num" data-testid="explorer-drive" data-vpk={drive ?? ''} data-target={targetV ?? ''}>{vpk(drive)}{#if targetV !== null && drive !== null && Math.abs(targetV - drive) > 5e-4}<span class="sub"> to {vpk(targetV)}</span>{/if}</dd>
+			<dd class="num" data-testid="explorer-drive" data-vpk={drive ?? ''} data-target={targetV ?? ''}>{vpk(drive)}<span class="sub" class:idle={!(targetV !== null && drive !== null && Math.abs(targetV - drive) > 5e-4)}> to {vpk(targetV ?? drive)}</span></dd>
 		</div>
 		<div><dt>Ceiling</dt><dd class="num">{vpk(status?.max_drive_vpk)}</dd></div>
 		<div><dt>Measured</dt><dd class="num" data-testid="explorer-measured" data-hz={live?.measured_hz ?? ''}>{live?.measured_hz === null || live?.measured_hz === undefined ? 'Not yet' : hz(live.measured_hz)}</dd></div>
@@ -154,6 +154,13 @@
 
 	.sub {
 		color: var(--text-3);
+		/* "to 0.020 V pk" goes to the next line whole, never split from its unit */
+		display: inline-block;
+		white-space: nowrap;
+	}
+	/* laid out while the level holds too, so nothing under it moves when a step starts */
+	.sub.idle {
+		visibility: hidden;
 	}
 
 	.line {

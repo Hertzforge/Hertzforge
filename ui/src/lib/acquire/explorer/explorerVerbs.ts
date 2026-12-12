@@ -88,12 +88,11 @@ export function explorerSteerVerbs(ctx: ExplorerVerbContext): Record<ExplorerVer
 	const state = run?.state ?? 'unconfigured';
 	const shown = EXPLORER_LIVE_STATES.includes(state);
 	const notNow = state === 'starting' ? 'Once the station has opened and the tone runs at 0 V.' : state === 'stopping' ? 'The run is stopping: nothing raises or moves the drive now.' : null;
-	const fromZero = run && run.target_vpk === 0 ? 'The level is 0 V: set a level in volts first, then step it in dB.' : null;
 	const moving = !!run?.sweep && !run.sweep.halted;
 	return {
 		frequency: gate(shown, 'steer the tone', notNow),
 		levelVolts: gate(shown, 'set the level', notNow),
-		levelStep: gate(shown, 'step the level', notNow ?? fromZero),
+		levelStep: gate(shown, 'step the level', notNow),
 		sweep: gate(shown, 'sweep the tone', notNow),
 		hold: gate(shown, 'hold the tone', notNow ?? (moving ? null : 'No sweep is moving the tone.')),
 		clearSurvey: gate(shown, 'clear the survey', state === 'starting' ? 'Once the run is running.' : null)

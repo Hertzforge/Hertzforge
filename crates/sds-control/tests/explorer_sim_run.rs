@@ -224,8 +224,11 @@ async fn explorer_sim_1_dwells_meet_the_stations_response_and_the_peak_is_a_mode
 async fn explorer_sim_2_steering_answers_what_the_step_adopted() {
     let mut r = rig(Duration::from_secs(30), None, config(1.0, 240.0)).await;
     r.c.ok("explorer.start", json!({})).await;
-    let e = r.c.refused("explorer.steer", json!({"step_db": 3})).await;
-    assert_eq!(e["reason"], "level_zero");
+    // Up from 0 V, a dB step starts the tone at the first level, 0.1% of the 0.5 V ceiling.
+    let s = r.c.ok("explorer.steer", json!({"step_db": 3})).await;
+    assert_eq!(s["vpk"], json!(0.0005));
+    let s = r.c.ok("explorer.steer", json!({"step_db": -3})).await;
+    assert_eq!(s["vpk"], json!(0));
     let s = r.c.ok("explorer.steer", json!({"hz": 5000})).await;
     assert_eq!(
         (s["hz"].clone(), s["clamped"]["hz"].clone()),

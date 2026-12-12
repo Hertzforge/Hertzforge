@@ -67,9 +67,8 @@ impl std::error::Error for AbortMonitorError {}
 /// during the integrator's startup transient.
 pub struct AbortMonitor {
     limiters: Vec<ChannelLimiter>,
-    /// The interleaved frame slot each limiter reads: channel `index` lives at slot
-    /// `index - 1`, independent of which other channels are enabled. (Position-among-
-    /// enabled slots would monitor the WRONG channels whenever any channel is disabled.)
+    /// The interleaved frame slot each limiter reads: where the frame carries the
+    /// channel ([`AbortMonitor::with_frame`]).
     slots: Vec<usize>,
     /// The interleave stride of an acquired frame, supplied by the caller.
     stride: usize,
@@ -112,6 +111,25 @@ impl AbortMonitor {
         sustain: u32,
         settle_hp_constants: f64,
     ) -> Result<Self, AbortMonitorError> {
+        let frame: Vec<u32> = (1..=n_interleave as u32).collect();
+        Self::with_frame(table, &frame, fs_hz, hp_hz, sustain, settle_hp_constants)
+    }
+
+    /// As [`Self::new`], for a frame whose slots carry the channels `frame` names, in
+    /// order: a channel's slot is its position there. A station acquires the enabled
+    /// inputs only, so a Drive row (or a disabled row) before an input moves that input
+    /// to an earlier slot than `index - 1`. Reading `index - 1` then watched the next
+    /// channel's signal, or refused a channel the frame did carry (bench, 2026-12-12:
+    /// drive on channel 2, inputs 1, 3, 4, 5; channel 5's limits were refused at arm).
+    pub fn with_frame(
+        table: &ChannelTable,
+        frame: &[u32],
+        fs_hz: f64,
+        hp_hz: f64,
+        sustain: u32,
+        settle_hp_constants: f64,
+    ) -> Result<Self, AbortMonitorError> {
+        let n_interleave = frame.len();
         if n_interleave == 0 {
             return Err(AbortMonitorError::ZeroInterleave);
         }
@@ -127,9 +145,15 @@ impl AbortMonitor {
             if !ChannelLimiter::has_limit(&ch.abort) {
                 continue;
             }
-            // Channel `index` is decoded at interleave slot `index - 1`, independent of
-            // which other channels are enabled. Out of range = refuse; see the doc above.
-            let slot = (ch.index as usize).saturating_sub(1);
+            // The channel's slot is where the frame carries it. Not carried = refuse; see
+            // the doc above.
+            let Some(slot) = frame.iter().position(|i| *i == ch.index) else {
+                return Err(AbortMonitorError::ChannelOutOfRange {
+                    channel_index: ch.index,
+                    slot: (ch.index as usize).saturating_sub(1),
+                    n_interleave,
+                });
+            };
             if slot >= n_interleave {
                 return Err(AbortMonitorError::ChannelOutOfRange {
                     channel_index: ch.index,
@@ -298,6 +322,43 @@ mod tests {
         // Over-limit value on CH3's physical slot (2): trips, attributed to CH3.
         let trip = mon.feed(&frame_with(3, 50.0)).expect("CH3 trips on slot 2");
         assert_eq!(trip.channel_index, 3);
+    }
+
+    /// A frame of the enabled inputs only: the Drive row on channel 2 is not in it, so
+    /// channel 5 is the frame's fourth slot (bench, 2026-12-12: refused at arm as slot 4 of
+    /// a 4-channel frame, and a limit on channel 4 would have watched channel 5).
+    #[test]
+    fn a_frame_of_the_inputs_reads_each_channel_where_it_is_carried() {
+        let mut t = ChannelTable::new();
+        t.channels.push(Channel::new(1));
+        let mut drive = Channel::new(2);
+        drive.role = ChannelRole::Drive;
+        t.channels.push(drive);
+        t.channels.push(Channel::new(3));
+        t.channels.push(Channel::new(4));
+        let mut ch5 = Channel::new(5);
+        ch5.role = ChannelRole::Control;
+        ch5.abort = AbortLimits {
+            accel_g: Some(10.0),
+            ..Default::default()
+        };
+        t.channels.push(ch5);
+        let mut mon = AbortMonitor::with_frame(&t, &[1, 3, 4, 5], 65536.0, 5.0, 1, 5.0)
+            .ok()
+            .expect("channel 5 is carried");
+        assert_eq!(mon.stride(), 4);
+        let mut quiet = vec![0.0f32; 4 * 64];
+        // Over the limit in channel 4's slot (2): no trip, channel 4 has no limit.
+        for f in 0..64 {
+            quiet[f * 4 + 2] = 50.0;
+        }
+        assert!(mon.feed(&quiet).is_none());
+        let mut loud = vec![0.0f32; 4 * 64];
+        for f in 0..64 {
+            loud[f * 4 + 3] = 50.0;
+        }
+        let trip = mon.feed(&loud).expect("channel 5 trips in slot 3");
+        assert_eq!(trip.channel_index, 5);
     }
 
     /// The `.min(NCH - 1)` clamp is GONE. A limited channel whose slot falls outside
