@@ -491,8 +491,9 @@ def _say_outcome(out: _Out, result: dict[str, Any]) -> None:
         verdict = {True: 'all within', False: 'not all within', None: 'nothing judged'}
         out.say(f'against its tolerances: {verdict.get(within, within)}; '
                 f'{summary.get("judged_on")}')
-        out.say(f'duration {summary.get("duration_s")} s, at full level '
-                f'{summary.get("full_level_s")} s')
+        full = summary.get('full_level_s')
+        out.say(f'duration {summary.get("duration_s")} s'
+                + ('' if full is None else f', at full level {full} s'))
     elif result['outcome_from'] == 'unreachable':
         out.say('the outcome summary is in the run folder\'s end.json, which is not on this '
                 'computer')

@@ -1125,9 +1125,14 @@ impl OutcomeTally {
         let Some(passed) = row.passed.filter(|_| row.scheduled_db.abs() < 1e-9) else {
             return;
         };
+        // A pulse a limit held under full level is not within: the test asked for
+        // full level, and the pulse was judged at the level it fired.
+        let held_under = row.limit_scale < 1.0 - 1e-9;
+        let passed = passed && !held_under;
         let worst = row.worst_err_db.map_or(0.0, f64::abs);
         self.pulses.push(passed, worst, || {
             json!({"pulse": row.index, "passed": passed,
+                   "held_under_db": held_under.then(|| num(round(20.0 * row.limit_scale.log10(), 2))),
                    "worst_band_hz": row.worst_band_hz.map(|f| num(round(f, 2))),
                    "worst_error_db": row.worst_err_db.map(|e| num(round(e, 2))),
                    "alarm_bands": row.alarm_bands, "abort_bands": row.abort_bands})

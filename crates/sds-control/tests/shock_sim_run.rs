@@ -67,7 +67,7 @@ fn config(mode: &str) -> Value {
                      "advance": "on_pass", "max_pulses_per_level": 5},
         "spacing": {"cooling_s": 0.05, "settling_s": 0, "compute_s": 0},
         "identification": {"duration_s": 2, "nfft": 2048, "review": false},
-        "limits": {"drive_vpk_ceiling": 2, "drive_vpk_abort": 3}
+        "limits": {"drive_vpk_ceiling": 4, "drive_vpk_abort": 6}
     })
 }
 
@@ -500,4 +500,30 @@ async fn the_drive_abort_under_the_prediction_ends_the_run_before_a_pulse() {
         "{end}"
     );
     assert_eq!(end["pulses"]["fired"], 0);
+}
+
+/// A drive ceiling under what full level needs holds every full-level pulse under it.
+/// Those pulses are judged at the level they fired and may pass there, but none of
+/// them is the schedule's full level: the ladder never counts one as a pass of the
+/// level, so the run does not end `completed`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn pulses_a_drive_ceiling_holds_under_full_level_do_not_complete_the_run() {
+    let addr = serve(Service::with_options(real(Duration::from_secs(30)))).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let mut cfg = config("auto");
+    cfg["limits"] = json!({"drive_vpk_ceiling": 2, "drive_vpk_abort": 3});
+    let id = run_id(&mut c, cfg).await;
+    c.ok("shock.start", json!({})).await;
+    let end = wait_end(&mut c, &id).await;
+    assert_ne!(end["end"]["outcome"], "completed", "{end}");
+    // The end names the hold: without it the run reads as a law that could not correct.
+    let words = end["end"]["message"].as_str().unwrap();
+    assert!(words.contains("held"), "{words}");
+    let rows = rows(&mut c).await;
+    let full: Vec<_> = rows.iter().filter(|r| r["scheduled_db"] == 0).collect();
+    assert!(!full.is_empty(), "no pulse reached full level: {rows:?}");
+    for r in full {
+        assert!(r["drive_vpk"].as_f64().unwrap() <= 2.0 + 1e-9, "{r}");
+    }
 }

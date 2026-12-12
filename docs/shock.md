@@ -58,7 +58,8 @@ problem shows in the section it belongs to, and a setup with errors is never acc
 The station, the simulator or the NI hardware, is set for every test type in the Configure view,
 opened from **Configure** at the upper right of Acquire & Control. The run controls on the
 channel table's first enabled **control** row and drives its first enabled **drive** row; the
-section names both. Any other enabled row can be monitored (Limits).
+section names both. The control row can be monitored (Limits); the run measures no other row, so a
+monitor on another row is refused (SRS Shock monitors any enabled input).
 
 ## The Pulse
 
@@ -96,6 +97,8 @@ a warning, not an error: the test may run, and longer, lower shoulders bring it 
   operator steps the level, goes to a level of the table, and fires trains and bursts. The mode is
   fixed for the run.
 - **Levels:** from the first level to full level, 0 dB, the last, each with its pulses.
+- **Time between pulses:** a control law call gets its share of it, which must come to at least 10 ms;
+  less is refused, since every call would miss.
 - **When a level is done:** on passing pulses (the usual choice: the law keeps correcting until a
   level's pulses pass, and too many tries at one level end the run as not converged), or after its
   pulses, passed or not.
@@ -155,8 +158,12 @@ the pulses in a row with a growing error that end the run.
   and the run says so. A drive predicted over the abort is never played: the run aborts first.
 - **Peak acceleration ceiling:** a predicted response peak over it scales the pulse down before it
   fires.
-- **Monitored channels:** any enabled row with a peak ceiling, checked after each pulse or predicted
-  before it. A monitor over its ceiling aborts the run.
+- **Monitored channels:** the control row with a peak ceiling, predicted before each pulse or
+  measured after it. A predicted peak over the ceiling scales that pulse down to it; a measured one
+  scales the next. A monitor on any other row is refused, since the run measures the control row only.
+- **A pulse a limit holds under its level** (the drive ceiling, the peak acceleration ceiling or a
+  monitor) is judged at the level it fired, but it never counts as a pass of its level: the
+  schedule moves on only on pulses that fired at their level.
 - **Shaker and moving mass:** the shaker record, the moving masses and the residual velocity and
   displacement the pulse may leave. Checked at arm; the shaker's ratings are also the run's
   kinematic aborts. Without them, feasibility is not evaluated and the run says so.
@@ -221,7 +228,7 @@ resumes the run; otherwise it ends with a safe stop.
 
 | Outcome | Meaning |
 |---|---|
-| Completed | The schedule finished |
+| Completed | The schedule finished. If a limit held a full-level pulse under full level, the end says so and the record does not count the test as run at full level throughout |
 | Stopped on command | Stop: the pulse in flight finished, nothing more fired |
 | Aborted on command | Abort |
 | Stopped: nobody held control | No screen held control for the timeout, or the service shut down |

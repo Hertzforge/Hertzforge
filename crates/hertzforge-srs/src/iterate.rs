@@ -95,25 +95,62 @@ impl SynthesisEngine {
     /// lowest component period.
     pub fn synthesize(&self, fs_hz: f64) -> Vec<f64> {
         match self {
-            SynthesisEngine::Wavsyn(t) => {
-                // A tail of a few of the lowest-frequency period lets residual motion
-                // (there should be none) develop; also gives the SRS residual response
-                // room to ring out.
-                let f_lo = t
-                    .components
-                    .iter()
-                    .map(|c| c.freq_hz)
-                    .fold(f64::INFINITY, f64::min);
-                let tail = if f_lo.is_finite() && f_lo > 0.0 {
-                    4.0 / f_lo
-                } else {
-                    0.0
-                };
-                wavsyn_composite(t, fs_hz, tail)
-            }
+            SynthesisEngine::Wavsyn(t) => wavsyn_composite(t, fs_hz, wavsyn_tail_s(t)),
             SynthesisEngine::Seds(t) => seds_compensated(t, fs_hz).waveform_g,
         }
     }
+
+    /// The number of samples [`Self::synthesize`] returns at `fs_hz`, worked out from
+    /// the table alone, without synthesizing. The record's length depends only on the
+    /// frequencies, half-cycles, decays and delays, never on the amplitudes, so it holds
+    /// for every pass of [`synthesize_to_target`] from this table. A caller checks it
+    /// before paying for a synthesis whose record would be too long to hold.
+    pub fn record_samples(&self, fs_hz: f64) -> usize {
+        if fs_hz <= 0.0 {
+            return 0;
+        }
+        match self {
+            SynthesisEngine::Wavsyn(t) => {
+                if t.components.is_empty() {
+                    return 0;
+                }
+                let latest_end = t
+                    .components
+                    .iter()
+                    .map(|c| c.end_time_s())
+                    .fold(0.0f64, f64::max);
+                let total_s = latest_end + wavsyn_tail_s(t).max(0.0);
+                samples(total_s, fs_hz).max(1)
+            }
+            SynthesisEngine::Seds(t) => {
+                if t.components.is_empty() {
+                    return 0;
+                }
+                crate::seds::raw_record_samples(t, fs_hz)
+            }
+        }
+    }
+}
+
+/// The WAVSYN quiet tail: a few of the lowest component's periods, so residual motion
+/// (there should be none) can develop and the SRS's residual response can ring out.
+fn wavsyn_tail_s(t: &WaveletTable) -> f64 {
+    let f_lo = t
+        .components
+        .iter()
+        .map(|c| c.freq_hz)
+        .fold(f64::INFINITY, f64::min);
+    if f_lo.is_finite() && f_lo > 0.0 {
+        4.0 / f_lo
+    } else {
+        0.0
+    }
+}
+
+/// `ceil(seconds * fs_hz)` as a sample count, saturating at `usize::MAX` for a length
+/// no record could hold (a cast of a too-large float saturates the same way).
+fn samples(seconds: f64, fs_hz: f64) -> usize {
+    (seconds * fs_hz).ceil() as usize
 }
 
 /// Knobs for [`synthesize_to_target`].

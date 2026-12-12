@@ -142,6 +142,12 @@ pub fn seed_table(s: &WireSynthesis) -> Option<SynthesisEngine> {
     synthesis_cfg(s).seed_table().ok()
 }
 
+/// The length in samples of the record the synthesis of `s` makes, from its seed table
+/// alone (no synthesis); 0 when the table cannot be built.
+pub fn record_samples(s: &WireSynthesis) -> usize {
+    seed_table(s).map_or(0, |t| t.record_samples(s.fs_hz))
+}
+
 /// The target on the band grid, by the controller's own interpolation.
 pub fn target_on_grid(s: &WireSynthesis) -> Vec<f64> {
     synthesis_cfg(s).target_on_grid().unwrap_or_default()
