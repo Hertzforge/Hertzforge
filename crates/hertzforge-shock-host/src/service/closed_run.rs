@@ -824,6 +824,31 @@ impl<F: PulseFirer> ClassicalShockService<F> {
                 return Ok(false);
             }
         }
+        // 2a'. A predictive monitor on the control row: the same prediction,
+        // against its own ceiling (the judge predicts the control row only; the
+        // configuration refuses a monitor on any other row).
+        let predicted_peak = peak(&predicted_full) * ladder_scale * extra_scale;
+        if let Some(decision) = self
+            .cfg
+            .drive_limit
+            .pre_fire_monitor(&self.control_channel_name, predicted_peak)
+            .filter(|d| !d.allowed)
+        {
+            if decision.scale_factor > 0.0 {
+                extra_scale *= decision.scale_factor;
+                self.drive_limit_action(
+                    self.pulses_fired,
+                    "pre-fire",
+                    decision.scale_factor,
+                    decision.reason,
+                );
+            } else {
+                self.latch_trip(TripKind::PreFireRefused {
+                    reason: decision.reason,
+                });
+                return Ok(false);
+            }
+        }
         // 2b. The drive in volts: over the abort it is refused, over the
         // ceiling it is scaled to it.
         let vpk = peak(&drive_full) * ladder_scale * extra_scale;
@@ -1153,7 +1178,10 @@ impl<F: PulseFirer> ClassicalShockService<F> {
                 ServiceError::Internal("no ladder while running (ladder tick)".into())
             })?;
             let before = ladder.current_level_db();
-            let tick = ladder.on_pulse_judged(passed);
+            // A pulse a limit held under its level is judged at the level it fired, but
+            // it did not do what the schedule asked: it never counts as the level's pass.
+            let at_level = extra_scale >= 1.0 - 1e-12;
+            let tick = ladder.on_pulse_judged(passed && at_level);
             (tick, before, ladder.current_level_db())
         };
         match tick {

@@ -1743,13 +1743,22 @@ impl SrsShockService {
 
         // --- between-pulse drive monitors (measured side) -------------
         if !self.cfg.drive_limit.monitors.is_empty() {
-            let peaks: Vec<MeasuredPeak> = monitors
+            let mut peaks: Vec<MeasuredPeak> = monitors
                 .iter()
                 .map(|(name, rec)| MeasuredPeak {
                     channel: name.clone(),
                     peak_eu: rec.iter().fold(0.0f64, |m, &v| m.max(v.abs())),
                 })
                 .collect();
+            // The control row is not among the monitor records (it is the control
+            // record): a monitor on it is measured from that, or it would never be
+            // checked.
+            if let Some(name) = self.control_display_name() {
+                peaks.push(MeasuredPeak {
+                    channel: name,
+                    peak_eu: control.iter().fold(0.0f64, |m, &v| m.max(v.abs())),
+                });
+            }
             let decision = self.cfg.drive_limit.between_pulse(&self.caps, &peaks);
             for action in &decision.actions {
                 if action.enforcement == MonitorEnforcement::Enforced {
@@ -2515,6 +2524,18 @@ fn interp_clamped(xs: &[f64], ys: &[f64], x: f64) -> f64 {
         return y0;
     }
     y0 + (y1 - y0) * (x - x0) / (x1 - x0)
+}
+
+impl SrsShockService {
+    /// The control row's display name, the name a monitor on it is given
+    /// ([`crate::service::plant::channel_display_name`]).
+    fn control_display_name(&self) -> Option<String> {
+        self.table
+            .channels
+            .iter()
+            .find(|c| c.enabled && c.role == hertzforge_channel_table::ChannelRole::Control)
+            .map(|c| plant::channel_display_name(c.index, &c.description))
+    }
 }
 
 #[cfg(test)]

@@ -327,7 +327,9 @@ part of this one (MIMO Mixed's floor names the bands folded into it) and `worst`
 the five worst, worst first: for a line, band or point its `hz`, `error_db` and
 `within` (and SRS's `limit_held` for a band the limit channels hold down, passed
 reading low); for a pulse or a play its number and the controller's own figures
-for it.
+for it. A pulse module's pulse at full level that a limit held under full level is not
+`within`, whatever its own verdict. Each pulse entry carries `held_under_db`: how far under its
+level a limit held it, in dB, or null for a pulse that fired at its level.
 
 What each module judges:
 

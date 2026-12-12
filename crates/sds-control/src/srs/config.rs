@@ -38,6 +38,10 @@ pub use crate::shock::config::{
     MAX_SPACING_S,
 };
 
+/// The shortest time a control law call may be given, s: under it every call misses
+/// and a run ends before its first pulse (a 1 ms spacing gave a 0.25 ms budget).
+pub const MIN_CALL_BUDGET_S: f64 = 0.010;
+
 /// The most bands per octave a grid may have.
 pub const MAX_BANDS_PER_OCTAVE: f64 = 24.0;
 /// The quality factor's bounds: above the first, at most the second.
@@ -105,6 +109,7 @@ impl WireTarget {
 
 /// The band grid as sent.
 #[derive(Debug, Clone, Copy, PartialEq)]
+
 pub struct WireBands {
     pub f_lo_hz: f64,
     pub f_hi_hz: f64,
@@ -196,21 +201,51 @@ impl WireComponents {
     }
 
     /// Each row's problem, by its place in the table.
-    pub fn row_problems(&self) -> Vec<(usize, String)> {
+    /// Each row that cannot be synthesized at `fs_hz`, with why: the library's own
+    /// invariants, a frequency at or over half the rate (it cannot be played or
+    /// measured, and its band is aliased), and an amplitude of 0 (the synthesis and the
+    /// law scale amplitudes, so a component of 0 g stays 0 and its band can never come
+    /// up to the target).
+    pub fn row_problems(&self, fs_hz: f64) -> Vec<(usize, String)> {
         let mut out = Vec::new();
+        let mut row = |i: usize, valid: Result<(), String>, freq_hz: f64, amplitude_g: f64| {
+            if let Err(e) = valid {
+                out.push((i, e));
+            } else if freq_hz >= fs_hz / 2.0 {
+                out.push((
+                    i,
+                    format!(
+                        "its frequency, {} Hz, is at or over half the sample rate ({} Hz)",
+                        num(freq_hz),
+                        num(fs_hz / 2.0)
+                    ),
+                ));
+            } else if amplitude_g == 0.0 {
+                out.push((
+                    i,
+                    "its amplitude is 0 g, and a component of 0 g is never scaled up".into(),
+                ));
+            }
+        };
         match self {
             WireComponents::Wavsyn(rows) => {
                 for (i, c) in rows.iter().enumerate() {
-                    if let Err(e) = c.validate() {
-                        out.push((i, e.to_string()));
-                    }
+                    row(
+                        i,
+                        c.validate().map_err(|e| e.to_string()),
+                        c.freq_hz,
+                        c.amplitude_g,
+                    );
                 }
             }
             WireComponents::Seds(rows) => {
                 for (i, c) in rows.iter().enumerate() {
-                    if let Err(e) = c.validate() {
-                        out.push((i, e.to_string()));
-                    }
+                    row(
+                        i,
+                        c.validate().map_err(|e| e.to_string()),
+                        c.freq_hz,
+                        c.amplitude_g,
+                    );
                 }
             }
         }
@@ -1654,20 +1689,33 @@ impl WireSrs {
         if !synthesis_sound {
             return (r, None);
         }
-        let syn = preview::synthesize(&self.synthesis);
+        // The record's length follows from the table alone: refuse a record that is too
+        // long before the synthesis is paid for, since a table whose lowest band is far
+        // under a hertz asks for hours of samples.
         let ring = ring_out_samples(self.ring_out_s, self.fs_hz());
+        let planned = preview::record_samples(&self.synthesis).saturating_add(ring);
+        if let Some(item) = record_too_long(planned, self.fs_hz(), ctx.timeout_s) {
+            r.errors.push(item);
+            return (r, None);
+        }
+        let syn = preview::synthesize(&self.synthesis);
         let record_len = syn.waveform_g.len() + ring;
-        let record_s = record_len as f64 / self.fs_hz();
-        if record_s >= ctx.timeout_s {
+        if let Some(item) = record_too_long(record_len, self.fs_hz(), ctx.timeout_s) {
+            r.errors.push(item);
+        }
+        let call_budget_s = self.law_budget * spacing_s;
+        if spacing_s > 0.0 && call_budget_s < MIN_CALL_BUDGET_S {
             r.errors.push(Item::field(
-                "record_too_long",
-                "bands.f_lo_hz",
+                "call_budget_too_short",
+                "control.law_budget",
                 format!(
-                    "One pulse is {} s of record, and the controller timeout is {} s: a safe \
-                     stop could not wait for the pulse in flight. Raise the grid's low edge or \
-                     shorten the ring-out.",
-                    num(round(record_s, 3)),
-                    num(round(ctx.timeout_s, 1))
+                    "One control law call may take {} ms ({} of the {} s between pulses), \
+                     under the {} ms any law needs: every call would miss and nothing would \
+                     fire. Raise the time between pulses or the law's share of it.",
+                    num(round(1000.0 * call_budget_s, 3)),
+                    num(self.law_budget),
+                    num(round(spacing_s, 4)),
+                    num(1000.0 * MIN_CALL_BUDGET_S)
                 ),
             ));
         }
@@ -1990,7 +2038,7 @@ pub fn check_synthesis(r: &mut Report, s: &WireSynthesis, prefix: &str) -> bool 
                 ),
             ));
         }
-        for (i, why) in c.row_problems() {
+        for (i, why) in c.row_problems(s.fs_hz) {
             r.errors.push(Item::field(
                 "component_invalid",
                 format!("{}[{i}]", at("synthesis.components.rows")),
@@ -1999,6 +2047,25 @@ pub fn check_synthesis(r: &mut Report, s: &WireSynthesis, prefix: &str) -> bool 
         }
     }
     r.errors.len() == before
+}
+
+/// `record_too_long` when one pulse of `record_len` samples at `fs_hz` is as long as the
+/// controller timeout: a safe stop could not wait for the pulse in flight.
+pub(crate) fn record_too_long(record_len: usize, fs_hz: f64, timeout_s: f64) -> Option<Item> {
+    let record_s = record_len as f64 / fs_hz;
+    (record_s >= timeout_s).then(|| {
+        Item::field(
+            "record_too_long",
+            "bands.f_lo_hz",
+            format!(
+                "One pulse is {} s of record, and the controller timeout is {} s: a safe \
+                 stop could not wait for the pulse in flight. Raise the grid's low edge or \
+                 shorten the ring-out.",
+                num(round(record_s, 3)),
+                num(round(timeout_s, 1))
+            ),
+        )
+    })
 }
 
 fn check_schedule(r: &mut Report, w: &WireSrs) {

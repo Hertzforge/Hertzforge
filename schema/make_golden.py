@@ -1098,8 +1098,9 @@ SHOCK_CONFIG = {
                 'ref_floor_db': 50, 'min_band_energy': 0.9, 'law_budget': 0.25, 'law_misses': 3,
                 'max_pulses': 100, 'max_peak_rise_db': 10, 'max_bin_rise_db': 10,
                 'first_drive_ratio': 2, 'divergence_pulses': 3},
+    # The monitor is on the control row: Classical Shock measures no other row.
     'limits': {'drive_vpk_ceiling': 0.5, 'drive_vpk_abort': 0.8, 'peak_accel_g': None,
-               'monitors': [{'channel': 2, 'unit': 'A', 'peak_ceiling': 40,
+               'monitors': [{'channel': 1, 'unit': 'g', 'peak_ceiling': 40,
                              'kind': 'between_pulse'}]},
     'feasibility': {'shaker': SHOCK_SHAKER,
                     'moving_mass_lb': {'armature': 45, 'slip_table': 0, 'drive_adapter': 3,

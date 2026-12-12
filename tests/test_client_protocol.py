@@ -308,6 +308,19 @@ def test_a_call_with_no_answer_times_out():
     go(check())
 
 
+def test_params_a_frame_cannot_carry_are_refused_before_anything_waits_for_an_answer():
+    # a NaN cannot go in a JSON frame: the call raises at once, and no request is left
+    # pending to fail later (when the connection closes) with nobody to hear it
+    async def check():
+        async with running(Fake()) as url, Client(url) as client:
+            with pytest.raises(frames.FrameError):
+                await client.call('echo', {'x': float('nan')})
+            assert client._pending == {}
+            assert await client.call('echo', {'a': 1}) == {'a': 1}
+
+    go(check())
+
+
 # -- events --------------------------------------------------------------------------------
 
 def test_events_reach_iterators_by_topic_pattern_and_callbacks_with_their_arrays():

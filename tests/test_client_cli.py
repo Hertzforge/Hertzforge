@@ -4,6 +4,7 @@ documents."""
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import contextlib
 import json
@@ -183,3 +184,23 @@ def test_run_exits_by_how_the_run_ended_or_where_it_was_left(capsys, tmp_path, o
     assert fake.claims == [{'name': 'hertzforge client'}]
     if proceed:
         assert out['end'] == {'outcome': outcome} and out['outcome_from'] == 'unreachable'
+
+
+def test_a_run_that_never_held_full_level_says_no_full_level_time(capsys):
+    # a shock run ends with no time at full level (null): the text leaves it out
+    # rather than writing "at full level None s"
+    from hertzforge.client.__main__ import _Out, _say_outcome
+    out = _Out(argparse.Namespace(text=True, arrays='summary'))
+    summary = {'all_within': None, 'judged_on': 'every pulse', 'duration_s': 4.06,
+               'full_level_s': None}
+    _say_outcome(out, {'checks': None, 'held': False, 'module': 'classical_shock',
+                       'run_id': 's-1', 'end': {'outcome': 'aborted', 'message': 'x'},
+                       'outcome': summary, 'outcome_from': 'end.json', 'record': None})
+    _say_outcome(out, {'checks': None, 'held': False, 'module': 'random', 'run_id': 'r-1',
+                       'end': {'outcome': 'completed', 'message': 'y'},
+                       'outcome': {**summary, 'full_level_s': 15.0},
+                       'outcome_from': 'end.json', 'record': None})
+    text = capsys.readouterr().out
+    assert 'None' not in text
+    assert 'duration 4.06 s\n' in text
+    assert 'duration 4.06 s, at full level 15.0 s' in text

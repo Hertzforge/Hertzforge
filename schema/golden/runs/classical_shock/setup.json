@@ -55,8 +55,8 @@
       ]
     },
     "limits": {
-      "drive_vpk_ceiling": 2,
-      "drive_vpk_abort": 3
+      "drive_vpk_ceiling": 4,
+      "drive_vpk_abort": 6
     }
   },
   "resolved": {
@@ -163,8 +163,8 @@
         "max_peak_rise_db": 10.0,
         "max_bin_rise_db": 10.0,
         "first_drive_ratio": 2.0,
-        "drive_vpk_ceiling": 2.0,
-        "drive_vpk_abort": 3.0,
+        "drive_vpk_ceiling": 4.0,
+        "drive_vpk_abort": 6.0,
         "overshoot_abort": null,
         "tolerance_abort": "full_level",
         "divergence_pulses": 3,
@@ -172,8 +172,8 @@
       }
     },
     "limits": {
-      "drive_vpk_ceiling": 2,
-      "drive_vpk_abort": 3,
+      "drive_vpk_ceiling": 4,
+      "drive_vpk_abort": 6,
       "peak_accel_g": null,
       "monitors": []
     },

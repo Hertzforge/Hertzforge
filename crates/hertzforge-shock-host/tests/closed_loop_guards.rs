@@ -517,17 +517,28 @@ fn a_predicted_drive_over_the_abort_ends_the_run_before_any_pulse() {
     assert!(s.report_data().pulses.is_empty());
 }
 
+/// A drive held at the ceiling is judged at the level it fired, and passes there;
+/// but it is not the schedule's full level, so no such pulse counts toward the
+/// level and the run ends not converged at the level's pulse limit.
 #[test]
 fn a_drive_over_the_ceiling_is_scaled_to_it_and_judged_as_commanded() {
     let s = run_builtin(config(0.475, 0.6), "ceiling");
-    assert_eq!(s.state(), RunState::Stopped, "{:?}", s.trip());
+    assert_eq!(s.state(), RunState::NotConverged, "{:?}", s.trip());
+    assert!(
+        matches!(
+            s.trip().map(|t| &t.kind),
+            Some(TripKind::NotConverged { .. })
+        ),
+        "{:?}",
+        s.trip()
+    );
     let report = s.report_data();
     let full: Vec<_> = report
         .pulses
         .iter()
         .filter(|r| r.scheduled_level_db == 0.0)
         .collect();
-    assert_eq!(full.len(), 3);
+    assert_eq!(full.len(), 5);
     for r in full {
         assert!((r.drive_vpk.unwrap() - 0.475).abs() < 1e-9, "{r:?}");
         assert!(r.drive_limit_scale < 1.0);

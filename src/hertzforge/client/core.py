@@ -501,10 +501,12 @@ class Client:
             raise ConnectionProblem(f'{method}: not connected to {self.url}'
                                     + (f' ({self._lost})' if self._lost else ''))
         ident = next(self._ids)
-        future: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
-        self._pending[ident] = (method, future)
+        # pack first: params a frame cannot carry (NaN, an object JSON has no form for)
+        # raise here, before a request is left waiting for an answer that never comes
         frame = frames.pack({'type': 'request', 'id': ident, 'method': method,
                              'params': dict(params or {})})
+        future: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
+        self._pending[ident] = (method, future)
         try:
             await self._socket.send(frame)
         except ConnectionClosed as closed:

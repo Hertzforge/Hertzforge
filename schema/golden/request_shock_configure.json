@@ -99,8 +99,8 @@
     "peak_accel_g": null,
     "monitors": [
      {
-      "channel": 2,
-      "unit": "A",
+      "channel": 1,
+      "unit": "g",
       "peak_ceiling": 40,
       "kind": "between_pulse"
      }
