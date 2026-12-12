@@ -555,3 +555,107 @@ describe('the agent seat', () => {
 		b.client.close();
 	});
 });
+
+describe('the agent seat: the lease through a hand-off', () => {
+	const SEAT_ON = { enabled: true, ceiling: 2 };
+	const HAND = { to: 'Bench agent', level: 1, scope: 'run' as const };
+
+	it('keeps the lease through a hand-off, holds the seat when it comes back, and tells of a later loss', async () => {
+		const server = createControlServer({ speed: 10, agentSeat: SEAT_ON });
+		const a = await screen(server, 'Shell on bench-pc', memoryStorage());
+		const b = await screen(server, 'Shell on laptop');
+		expect(await a.acq.claim()).toBe(true);
+		const lease = a.acq.lease;
+
+		expect(await a.acq.agent.handOff(HAND)).toBe(true);
+		expect(a.acq.role).toBe('observer');
+		expect(a.acq.session?.holder_kind).toBe('agent');
+		expect(a.acq.lease).toBe(lease);
+		expect(a.acq.note).toBeNull();
+
+		// The run scope ends: the seat comes back to this screen, under the same lease.
+		server.returnSeat();
+		await until(() => a.acq.role === 'controller');
+		expect(a.acq.lease).toBe(lease);
+		expect(a.acq.note?.text).toBe('The seat is back with this screen.');
+		a.acq.setup = quick();
+		expect(await a.acq.apply()).toBe(true);
+
+		// Handed off again, and another person takes it back: this screen has lost the seat.
+		expect(await a.acq.agent.handOff(HAND)).toBe(true);
+		expect(await b.acq.agent.takeBack()).toBe(true);
+		expect(b.acq.role).toBe('controller');
+		await until(() => a.acq.lease === null);
+		expect(a.acq.role).toBe('observer');
+		expect(a.acq.note).toEqual({ tone: 'warn', text: 'Shell on laptop holds control now. The seat will not come back to this screen.' });
+		expect(server.claimsWhileAgent()).toBe(0);
+		a.client.close();
+		b.client.close();
+	});
+
+	it('resumes after a drop once the seat has come back', async () => {
+		const server = createControlServer({ speed: 10, agentSeat: SEAT_ON, timeoutS: 5 });
+		const storage = memoryStorage();
+		const a = await screen(server, 'Shell on bench-pc', storage);
+		await a.acq.claim();
+		const lease = a.acq.lease;
+		expect(await a.acq.agent.handOff(HAND)).toBe(true);
+		server.returnSeat();
+		await until(() => a.acq.role === 'controller');
+
+		a.client.close();
+		const again = await screen(server, 'Shell on bench-pc', storage);
+		expect(again.acq.role).toBe('controller');
+		expect(again.acq.lease).toBe(lease);
+		expect(again.acq.note?.text).toMatch(/still holds control/);
+		again.client.close();
+	});
+
+	it('sends no claim after a drop while the agent holds the seat, so the drop takes nothing back', async () => {
+		const server = createControlServer({ speed: 10, agentSeat: SEAT_ON, timeoutS: 5 });
+		const storage = memoryStorage();
+		const a = await screen(server, 'Shell on bench-pc', storage);
+		await a.acq.claim();
+		const lease = a.acq.lease;
+		expect(await a.acq.agent.handOff(HAND)).toBe(true);
+
+		a.client.close();
+		const again = await screen(server, 'Shell on bench-pc', storage);
+		expect(again.acq.session?.holder_kind).toBe('agent');
+		expect(again.acq.role).toBe('observer');
+		expect(again.acq.lease).toBe(lease);
+		expect(server.claimsWhileAgent()).toBe(0);
+
+		// Take Back is the person's own choice, and gets the same lease back.
+		expect(await again.acq.agent.takeBack()).toBe(true);
+		expect(again.acq.role).toBe('controller');
+		expect(again.acq.lease).toBe(lease);
+		again.client.close();
+	});
+
+	it('asks the session first when the connection drops before the hand-off is answered', async () => {
+		const server = createControlServer({ speed: 10, agentSeat: SEAT_ON, timeoutS: 5 });
+		const storage = memoryStorage();
+		const a = await screen(server, 'Shell on bench-pc', storage);
+		await a.acq.claim();
+		const lease = a.acq.lease;
+		// The service hands the seat off, and the connection goes before its answer comes.
+		const handOff = server.methods['seat.hand_off'];
+		server.methods['seat.hand_off'] = (params, conn) => {
+			const res = handOff(params, conn);
+			a.client.close();
+			return res;
+		};
+		expect(await a.acq.agent.handOff(HAND)).toBe(false);
+
+		const again = await screen(server, 'Shell on bench-pc', storage);
+		const sent = methodsSent(again.client);
+		await again.acq.sync();
+		expect(sent).toContain('session.state');
+		expect(sent).not.toContain('session.claim');
+		expect(server.claimsWhileAgent()).toBe(0);
+		expect(again.acq.session?.holder_kind).toBe('agent');
+		expect(again.acq.lease).toBe(lease);
+		again.client.close();
+	});
+});

@@ -680,7 +680,7 @@ impl ServiceEngine {
             ),
             RunState::Stopped if svc.status().ladder_completed => Some(EngineEnd {
                 outcome: "completed",
-                message: "The schedule finished.".into(),
+                message: completed_message(svc),
                 trip: None,
             }),
             _ => None,
@@ -1051,9 +1051,10 @@ impl SrsEngine for ServiceEngine {
             });
             if completed {
                 let _ = self.svc()?.stop();
+                let message = completed_message(self.svc()?);
                 fired.end = Some(EngineEnd {
                     outcome: "completed",
-                    message: "The schedule finished.".into(),
+                    message,
                     trip: None,
                 });
             }
@@ -1276,6 +1277,18 @@ impl SrsEngine for ServiceEngine {
     fn take_bring_ups(&mut self) -> Vec<(u64, hertzforge_shock_common::BringUp)> {
         std::mem::take(&mut self.bring_ups)
     }
+}
+
+/// The completed run's words: as Classical Shock's, naming full-level pulses a limit
+/// held under full level.
+fn completed_message(svc: &SrsShockService) -> String {
+    crate::shock::engine::completed_words(
+        svc.config().schedule.full_db(),
+        svc.report_data()
+            .pulses
+            .iter()
+            .map(|p| (p.scheduled_db, p.limit_scale)),
+    )
 }
 
 #[cfg(test)]

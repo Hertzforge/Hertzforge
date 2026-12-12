@@ -265,6 +265,10 @@ pub struct MixedService {
     engaged_at: u64,
     /// Station frame the phase last changed at.
     phase_at: u64,
+    /// Station frame the floor first stood at the start level (after its soft
+    /// start): the floor's estimate is counted toward its degrees of freedom
+    /// from here, so its equalizing time is counted from here too.
+    at_start_at: Option<u64>,
     /// Station frame the drive reached zero on the way to the end.
     zero_at: Option<u64>,
     histories: live::Histories,
@@ -362,6 +366,7 @@ impl MixedService {
             pending: std::sync::Mutex::new(Vec::new()),
             engaged_at: 0,
             phase_at: 0,
+            at_start_at: None,
             zero_at: None,
             histories: live::Histories::default(),
             chunk_peak: 0.0,

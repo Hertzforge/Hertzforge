@@ -25,6 +25,10 @@ use hertzforge_shock_host::{
 };
 use serde_json::{json, Map, Value};
 
+/// The shortest time a control law call may be given, s: under it every call misses
+/// and a run ends before its first pulse (a 1 ms spacing gave a 0.25 ms budget).
+pub const MIN_CALL_BUDGET_S: f64 = 0.010;
+
 /// The rate a configuration asks for when it gives none, Hz.
 pub const DEFAULT_FS_HZ: f64 = 51_200.0;
 /// Accepted requested rates, Hz.
@@ -64,6 +68,7 @@ impl Advance {
 
 /// A monitored channel as sent.
 #[derive(Debug, Clone, PartialEq)]
+
 pub struct WireMonitor {
     pub channel: u32,
     pub unit: String,
@@ -1627,6 +1632,12 @@ impl WireShock {
             .filter(|c| c.enabled && c.role != ChannelRole::Drive)
             .map(|c| c.index)
             .collect();
+        let control_row = ctx
+            .table
+            .channels
+            .iter()
+            .find(|c| c.enabled && c.role == ChannelRole::Control)
+            .map(|c| c.index);
         for (i, m) in self.monitors.iter().enumerate() {
             if !inputs.contains(&m.channel) {
                 r.errors.push(Item::field(
@@ -1635,6 +1646,20 @@ impl WireShock {
                     format!(
                         "Channel {} is not an enabled input of the channel table; monitor an \
                          enabled input, or remove the monitor.",
+                        m.channel
+                    ),
+                ));
+            } else if control_row.is_some_and(|c| c != m.channel) {
+                // The judge measures and predicts each pulse on the control row only:
+                // a monitor on any other row would be accepted and never checked.
+                r.errors.push(Item::field(
+                    "monitor_not_measured",
+                    format!("limits.monitors[{i}].channel"),
+                    format!(
+                        "Classical Shock measures and predicts each pulse on the control row \
+                         ({}) only, so a monitor on channel {} would never be checked. Monitor \
+                         the control row, or run SRS Shock, which measures every monitored row.",
+                        control_row.unwrap_or_default(),
                         m.channel
                     ),
                 ));
@@ -1780,6 +1805,22 @@ impl WireShock {
                      compensation.",
                     num(round(record_s, 3)),
                     num(round(ctx.timeout_s, 1))
+                ),
+            ));
+        }
+        let call_budget_s = self.law_budget * spacing_s;
+        if spacing_s > 0.0 && call_budget_s < MIN_CALL_BUDGET_S {
+            r.errors.push(Item::field(
+                "call_budget_too_short",
+                "control.law_budget",
+                format!(
+                    "One control law call may take {} ms ({} of the {} s between pulses), \
+                     under the {} ms any law needs: every call would miss and nothing would \
+                     fire. Raise the time between pulses or the law's share of it.",
+                    num(round(1000.0 * call_budget_s, 3)),
+                    num(self.law_budget),
+                    num(round(spacing_s, 4)),
+                    num(1000.0 * MIN_CALL_BUDGET_S)
                 ),
             ));
         }

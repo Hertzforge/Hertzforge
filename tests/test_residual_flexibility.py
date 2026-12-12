@@ -267,3 +267,63 @@ def test_at_a_test_geometry_expand_adds_it_through_the_modes_projection():
     assert full.response_dof == ['101X+', '102Z-']
     assert _close(full.ordinate - plain.ordinate,
                   -truth[:, np.newaxis] * omega[np.newaxis, :] ** 2, 1e-7)
+
+
+# ---- after the geometry is edited ---------------------------------------------------
+
+
+def test_a_node_nothing_touches_added_after_the_solve_leaves_the_residual_as_it_was():
+    """A node added to the geometry with no element on it (a point placed by
+    hand) is grounded in the solve, so the model is the one the modes were
+    solved on and its residual is read as before; the expansion at a
+    channel table goes through."""
+    project, shapes = _solved()
+    project.add('Channels', _channels())
+    before = project.residual_flexibility(shapes, ['18Z+', '1Z+'])
+    project['Plate'].add_node([5.0, 5.0, 5.0], node_id=9999)
+    after = project.residual_flexibility(shapes, ['18Z+', '1Z+'])
+    assert _close(after, before, 1e-10)
+    full = _expanded(project, shapes, 'displacement', residual=True)
+    assert full.transform_report.flexibility_of == shapes
+
+
+def test_a_node_nothing_touched_removed_after_the_solve_leaves_the_residual_as_it_was():
+    """A node with no element on it when the modes were solved did not move
+    in any mode; deleting it afterwards leaves the model as it was."""
+    project = hertzforge.Project()
+    project.add('Plate', _plate())
+    project['Plate'].add_node([5.0, 5.0, 5.0], node_id=9999)
+    shapes = project.solve_modes('Plate', num_modes=SOLVED)
+    assert '9999Z+' in project[shapes].coordinate
+    before = project.residual_flexibility(shapes, ['18Z+'])
+    project['Plate'].delete_nodes([9999])
+    project._residuals.clear()
+    after = project.residual_flexibility(shapes, ['18Z+'])
+    assert _close(after, before, 1e-10)
+    assert after[list(project[shapes].coordinate).index('9999Z+'), 0] == 0.0
+
+
+def test_an_element_removed_after_the_solve_is_named_and_expand_says_what_to_do():
+    """A corner element deleted with its corner node changes the model: the
+    refusal names the node the modes move at that the geometry lost, and
+    Expand says to solve and synthesize again or to leave the residual out,
+    which still expands the modes alone."""
+    project, shapes = _solved()
+    project.add('Channels', _channels())
+    elastic = [k for k, f in enumerate(project[shapes].frequency) if f > 0.0]
+    modal = project.synthesize_modal_frfs(shapes, sample_rate=512.0, frame_length=64,
+                                          modes=elastic, residual=True)
+    plate = project['Plate']
+    corner = [int(e) for e, conn in zip(plate.elem_id, plate.elem_conn, strict=True)
+              if 1 in conn]
+    plate.delete_elements(corner, nodes=True)
+    assert 1 not in plate.node_id
+    with pytest.raises(ValueError, match=r'Plate Modes moves at node 1, which Plate no longer '
+                                         r'has\): solve its modes again on Plate as it is now'):
+        project.residual_flexibility(shapes, ['18Z+'])
+    with pytest.raises(ValueError, match=r'synthesize the modal FRFs again from the new set; or '
+                                         r'synthesize them without the Residual'):
+        project.expand(modal, 'Channels')
+    plain = project.synthesize_modal_frfs(shapes, sample_rate=512.0, frame_length=64,
+                                          modes=elastic)
+    assert project[project.expand(plain, 'Channels')].response_dof == ['18Z+', '1Z+', '33Z-']

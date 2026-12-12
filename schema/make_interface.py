@@ -20,7 +20,11 @@ PATH = HERE / 'interface.json'
 
 
 def analysis_part() -> dict:
-    """The `analysis` member, from the analysis service's operation registry."""
+    """The `analysis` member, from the analysis service's operation registry, with the level
+    an agent client needs for each operation and each request method (`agent_levels`; null: a
+    person's alone)."""
+    from hertzforge.service.agent_levels import METHODS, NAMES
+    from hertzforge.service.agent_levels import OPERATIONS as LEVELS
     from hertzforge.service.server import OPERATIONS
 
     return {
@@ -28,9 +32,13 @@ def analysis_part() -> dict:
         'operation': {'$ref': 'protocol.schema.json#/$defs/operation'},
         'operations': [
             {'id': op.id, 'workspace': op.workspace,
-             'params': [param.name for param in op.params]}
+             'params': [param.name for param in op.params],
+             'min_level': LEVELS.get(op.id)}
             for op in OPERATIONS
         ],
+        'agent_levels': [{'level': level, 'name': name} for level, name in NAMES.items()],
+        'agent_methods': [{'name': name, 'min_level': level}
+                          for name, level in sorted(METHODS.items())],
     }
 
 

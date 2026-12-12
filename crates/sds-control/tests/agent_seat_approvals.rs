@@ -158,7 +158,7 @@ async fn a_per_run_approval_is_used_by_its_one_start() {
     schema.assert_valid(&ready, Some("seatSetupReady"));
     assert_eq!(ready["by"], "Operator");
     let ok = p
-        .ok("seat.approve", json!({"id": id, "name": "Mallory"}))
+        .ok_off_description("seat.approve", json!({"id": id, "name": "Mallory"}))
         .await;
     schema.assert_valid(&ok, Some("seatApproved"));
     assert_eq!(ok["request"]["state"], "approved");
@@ -338,7 +338,7 @@ async fn a_person_asks_why_and_the_agent_answers() {
     a.events.clear();
     // An observer, not the holder, asks.
     let q = o
-        .ok(
+        .ok_off_description(
             "seat.why",
             json!({"id": r["id"], "question": "why full level now?", "name": "Reviewer"}),
         )
