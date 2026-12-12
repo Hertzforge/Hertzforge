@@ -135,6 +135,8 @@ class AnalyzeState {
 	reading = $state.raw<{ title: string; views: View[] } | null>(null);
 	/** What the selection can take, as the service last answered; null while nothing is selected. */
 	actions = $state.raw<Actions | null>(null);
+	/** Why the service could not say what the selection can take, so the table says so and does not wait. */
+	actionsError = $state<string | null>(null);
 	/** The operation's form is open in the action column, in place of the table. */
 	formOpen = $state(false);
 	/** The table's row the open form came from; null when it came from elsewhere. */
@@ -506,6 +508,7 @@ class AnalyzeState {
 		const seq = ++this.actionSeq;
 		if (!this.app.project.summary || !this.app.analysis.isOpen) {
 			this.actions = null;
+			this.actionsError = null;
 			return;
 		}
 		const selection = this.app.project.selection;
@@ -517,6 +520,7 @@ class AnalyzeState {
 			});
 			if (seq !== this.actionSeq) return;
 			this.actions = res;
+			this.actionsError = null;
 			if (!this.onProject) return;
 			const current = res.table.columns.find((column) => column.current);
 			if (this.joined) {
@@ -542,8 +546,9 @@ class AnalyzeState {
 				if (opens && current && !this.formOpen) void this.perform(opens, current);
 			}
 		} catch (err) {
-			if (seq === this.actionSeq) this.actions = null;
-			void err;
+			if (seq !== this.actionSeq) return;
+			this.actions = null;
+			this.actionsError = message(err);
 		}
 	}
 

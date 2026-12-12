@@ -106,6 +106,11 @@ PROJECT_METHODS = ('project.claim', 'project.new', 'project.open', 'project.impo
 KEEPS_DRAWINGS = frozenset({'catalog.list', 'units.system', 'op.cancel', 'project.show',
                             'project.actions', 'project.children'})
 
+#: the requests that can bring objects into the project, after which what the action
+#: table will ask of them is read ahead (`Service.read_ahead`); an operation that changed
+#: the project reads ahead too (`Connection.project_op`)
+READS_AHEAD = frozenset({'project.claim', 'project.open', 'project.import'})
+
 #: the largest frame a client may send; requests are small
 MAX_INCOMING = 16 * 2**20
 
@@ -300,6 +305,11 @@ class Service:
         self.dialogs: bool = dialogs
         self.executor: ThreadPoolExecutor = ThreadPoolExecutor(
             workers, thread_name_prefix='hertzforge-service')
+        #: the thread that answers what a selection can take (`project.actions`) and reads
+        #: ahead what it will ask (`projects.read_ahead`): its own, so a pick is answered
+        #: while both workers are busy with a solve, a drawing or a save
+        self.reader: ThreadPoolExecutor = ThreadPoolExecutor(
+            1, thread_name_prefix='hertzforge-reader')
         #: the projects of connections that broke off, by the session that claimed them
         self.kept: dict[str, Kept] = {}
 
@@ -307,6 +317,7 @@ class Service:
         """Stop the worker threads without waiting; work not yet started is
         cancelled."""
         self.executor.shutdown(wait=False, cancel_futures=True)
+        self.reader.shutdown(wait=False, cancel_futures=True)
         for session in list(self.kept):
             self.kept.pop(session).uploads.close()
 
@@ -333,6 +344,17 @@ class Service:
         event loop."""
         return await asyncio.get_running_loop().run_in_executor(
             self.executor, call, *args)
+
+    async def in_reader(self, call: Callable[..., Any], *args: Any) -> Any:
+        """`call(*args)` run on the reader thread (`reader`), awaited without
+        blocking the event loop."""
+        return await asyncio.get_running_loop().run_in_executor(
+            self.reader, call, *args)
+
+    def read_ahead(self, state: Any) -> None:
+        """Read ahead, on the reader thread, what the action table will ask of
+        `state`'s objects (`projects.read_ahead`), so the first pick finds it."""
+        self.reader.submit(projects.read_ahead, state)
 
     # ---- methods --------------------------------------------------------------
 
@@ -501,9 +523,44 @@ class Connection:
     async def project_request(self, method: str,
                               params: Any) -> dict[str, Any]:
         """Answer one `project.*` request on this connection's project, after
-        any still running."""
+        any still running; what a selection can take is answered at once
+        (`actions`)."""
+        if method == 'project.actions':
+            return await self.actions(params)
         async with self.project_lock:
-            return await self._project_request(method, params)
+            answer = await self._project_request(method, params)
+        if method in READS_AHEAD:
+            self.service.read_ahead(self.project)
+        return answer
+
+    async def actions(self, params: Any) -> dict[str, Any]:
+        """`project.actions`, answered beside whatever holds the project's lock.
+
+        A pick asks it, and the table beside the tree waits on it, so it does
+        not queue behind a drawing, a solve or a save, which on a large model
+        take minutes: it runs on the reader thread and reads only what the
+        objects say of themselves. A table read while an operation changes the
+        project is the project as it stood then; an operation run from it
+        resolves its objects again under the lock. One that fails while the
+        lock is held is read again once it is free, since what failed may have
+        been the project changing under it."""
+        _only(params, ('objects', 'records', 'part'), 'project.actions')
+
+        def table() -> Any:
+            # an Edit row's values are filled in the display units
+            return self.service.in_reader(display_units.running_in, self.units,
+                                          projects.actions, self.project, params)
+
+        busy = self.project_lock.locked()
+        try:
+            return await table()
+        except ProtocolError:
+            raise
+        except Exception:
+            if not busy and not self.project_lock.locked():
+                raise
+        async with self.project_lock:
+            return await table()
 
     async def _project_request(self, method: str,
                                params: Any) -> dict[str, Any]:
@@ -610,11 +667,6 @@ class Connection:
                     'edit': {'op': '', 'params': {}, 'columns': list(FIELDS[params['kind']])}}
             display_units.convert([held], self.units)
             return {'rows': held['rows']}
-        if method == 'project.actions':
-            _only(params, ('objects', 'records', 'part'), method)
-            # an Edit row's values are filled in the display units
-            return await call(display_units.running_in, self.units, projects.actions,
-                              self.project, params)
         if method == 'project.show':
             _only(params, ('objects', 'records', 'part', 'prefs', 'span'), method)
             span = zoom.checked_span(params['span']) if params.get('span') is not None else None
@@ -692,6 +744,7 @@ class Connection:
                        or list(project) != before or len(project.journal) != journaled)
             if changed:
                 state.modified = True
+                self.service.read_ahead(state)
             elif thinned:
                 # a run that changed nothing can be run again for the span a zoomed plot shows
                 zoom.mark(views, 'op.run', params)

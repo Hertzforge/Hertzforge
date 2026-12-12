@@ -1419,7 +1419,10 @@ and `choices`, the units offered first; any unit Hertzforge reads is accepted. `
 declares units by `side` and `key`. Every unit is read before anything changes. A record converts
 when each of its channels is named, here or before, and one only half named waits; `converted`
 lists the records converted. Project requests on one connection run one
-at a time, in the order they arrive.
+at a time, in the order they arrive, except `project.actions`, which is answered at once beside
+whatever is running: it changes nothing, and a pick should not wait out a save or a solve. A
+table read while an operation changes the project is the project as it stood then; an operation
+run from it resolves its objects again when it runs.
 
 The project as the shell lists it:
 

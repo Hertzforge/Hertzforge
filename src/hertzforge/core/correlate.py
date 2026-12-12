@@ -55,14 +55,13 @@ def partial_nodes(shapes: ShapeSet) -> int:
     kept = getattr(shapes, '_partial_nodes', None)
     if kept is not None and kept[0] is held and kept[1] == len(held):
         return kept[2]
-    axes: dict[str, set[str]] = {}
-    for dof in held:
-        text = str(dof).strip().upper()
-        node = text[:len(text) - len(text.lstrip('0123456789'))]
-        direction = text[len(node):]
-        if node and direction[:1] in ('X', 'Y', 'Z'):
-            axes.setdefault(node, set()).add(direction[0])
-    count = sum(1 for found in axes.values() if len(found) < 3)
+    # counted on the DOFs the set keeps parsed, which drawing it reads too: a pass of
+    # Python over millions of DOF strings took seconds, the first time a selection asked
+    node, axis, _negative = shapes._parsed_dofs()
+    translation = (node >= 0) & (axis >= 0)
+    directions = np.unique(node[translation] * 3 + axis[translation])
+    _nodes, found = np.unique(directions // 3, return_counts=True)
+    count = int((found < 3).sum())
     shapes._partial_nodes = (held, len(held), count)
     return count
 
