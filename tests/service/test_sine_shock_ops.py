@@ -699,3 +699,60 @@ def test_shocks_is_drawn_as_its_form_opens_and_shock_window_opens_on_the_first_w
     run(project, 'project.set_shock', history='H', shock=1, start=float(fill['start']),
         stop=float(fill['stop']))
     assert _windows(project, origin) == [pytest.approx((10.0, 10.0 + (t[-1] - 10.0) / 10.0))]
+
+
+def _in_display_units(project, op_id, system, **typed):
+    """`op_id` run as the shell runs it in `system`: the typed numbers taken into SI by each
+    param's quantity, and the sentences written in the system."""
+    from hertzforge.service import display_units
+
+    op = OPS[op_id]
+    values = op.resolve(typed, objects={name: projects.kind_of(obj)
+                                        for name, obj in project.items()},
+                        verbs={name: projects.verbs_of(project, name) for name in project})
+    values = display_units.typed_lengths(op.params, values, system, None)
+    return display_units.running_in(system, op.run, project, values)
+
+
+def test_pulse_check_is_typed_and_said_in_the_display_units():
+    # 50 g typed in a system that shows acceleration in g is 50 g, not 50 m/s^2
+    project = _half_sine_project()
+    found = rows_of(reading(_in_display_units(project, 'project.pulse_check',
+                                              'in-slinch-lbf-s (g)', history='R',
+                                              shape='half-sine', peak=50.0, duration=0.011)))
+    assert found['Pulse']['value'] == '50 g, 11 ms half-sine'
+    assert found['Peak']['status'] == 'pass'
+    assert {p.name: p.quantity for p in OPS['project.pulse_check'].params}['peak'] == \
+        'acceleration'
+
+
+def test_stroke_ratings_are_typed_and_said_in_the_display_units():
+    # a 2.5 in stroke and 100 lb moving on a 400 lb body, typed in inches and lbf s^2/in
+    project = _half_sine_project()
+    slinch = 1 / 386.0886
+    views = _in_display_units(project, 'project.stroke', 'in-slinch-lbf-s (g)', history='R',
+                              stroke=2.5, moving_mass=100 * slinch, body_mass=400 * slinch)
+    in_si = run(project, 'project.stroke', history='R', stroke=2.5 * 0.0254,
+                moving_mass=100 * 0.45359237, body_mass=400 * 0.45359237)
+    said = rows_of(reading(views))
+    assert said['Verdict']['value'] == rows_of(reading(in_si))['Verdict']['value']
+    assert ' in' in said['Down / up']['value'] and ' m' not in said['Down / up']['value']
+    titles = [view.get('title', '') for view in views]
+    assert titles[0].endswith(' g, force 5,000 lbf') and 'in against 1.25 in to the stop' in titles[2]
+
+
+def test_replication_fit_is_typed_and_said_in_the_display_units():
+    # the starting shaker typed in inches and lbf: 4,000 lbf, 2 in of stroke, 70 in/s, 150 lb
+    project = _half_sine_project()
+    slinch = 1 / 386.0886
+    typed = {'force': 4000.0, 'stroke': 2.0, 'velocity': 70.0, 'moving_mass': 150 * slinch}
+    views = _in_display_units(project, 'project.replication_fit', 'in-slinch-lbf-s (g)',
+                              history='R', **typed)
+    in_si = run(project, 'project.replication_fit', history='R')
+    said, si = rows_of(reading(views)), rows_of(reading(in_si))
+    assert [row['status'] for row in said.values()] == [row['status'] for row in si.values()]
+    assert said['Largest peak']['value'].startswith('50 g at')
+    assert said['Force needed']['value'].split(',')[0].endswith(' lbf')
+    assert ' in, up ' in said['2 Hz']['value'] and ' in/s, ' in said['2 Hz']['value']
+    # the defaults typed in other units are still the defaults: the reading says to change them
+    assert 'starting point' in said['Reading']['value']
