@@ -1,0 +1,131 @@
+"""The app's own window pictured from a script (`hertzforge.screens`, `hertzforge screens`): the
+settings and steps refused before anything starts, the command line, and, where Chrome and a built
+interface are on the machine, a project opened, an object picked, a reading run and pictured."""
+
+from __future__ import annotations
+
+import json
+import struct
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+import hertzforge
+from hertzforge.__main__ import main
+from hertzforge.core.data import TimeHistory
+from hertzforge.screens import Screens, ScreensError, _project_path, run_steps
+
+
+def _project() -> hertzforge.Project:
+    t = np.arange(4096) / 1024.0
+    x = np.clip(1.4 * np.sin(2 * np.pi * 40 * t), -1, 1)[None]
+    project = hertzforge.Project('Screens')
+    project.add('History', TimeHistory(t, x, ['1Z+'], ordinate_dim=['acceleration']))
+    return project
+
+
+def _png_size(path: Path) -> tuple[int, int]:
+    head = path.read_bytes()[:24]
+    assert head[:8] == b'\x89PNG\r\n\x1a\n'
+    return struct.unpack('>II', head[16:24])
+
+
+@pytest.mark.parametrize('kwargs, words', [
+    ({'theme': 'blue'}, 'light or dark'),
+    ({'width': 320}, 'from 640 by 480'),
+    ({'scale': 8}, 'from 0.5 to 4'),
+])
+def test_a_window_that_cannot_be_pictured_is_refused_in_words(kwargs, words):
+    with pytest.raises(ScreensError, match=words):
+        Screens(**kwargs)
+
+
+@pytest.mark.parametrize('step, words', [
+    ({}, 'names one of'),
+    ({'open': 'a.hforge', 'shot': 'b'}, 'names one of'),
+    ({'press': 'x'}, 'names one of'),
+])
+def test_a_step_that_is_not_one_kind_is_refused_before_anything_starts(tmp_path, step, words):
+    with pytest.raises(ScreensError, match=f'step 1 {words}'):
+        run_steps([step], tmp_path)
+
+
+def test_a_missing_project_is_refused(tmp_path):
+    with pytest.raises(ScreensError, match='there is no project'):
+        _project_path(tmp_path / 'none.hforge')
+    with pytest.raises(ScreensError, match='a .hforge path or a Project'):
+        _project_path(42)
+
+
+def test_a_project_is_saved_to_open_it():
+    path = _project_path(_project())
+    assert path.suffix == '.hforge' and path.is_file()
+    assert 'History' in hertzforge.Project.open(path)
+
+
+def test_the_command_refuses_a_size_and_a_file_that_is_not_steps(tmp_path, capsys):
+    steps = tmp_path / 'steps.json'
+    steps.write_text('[]')
+    assert main(['screens', str(steps), '-o', str(tmp_path), '--size', 'big']) == 1
+    assert 'WIDTHxHEIGHT' in capsys.readouterr().out
+    steps.write_text('{"open": "a"}')
+    assert main(['screens', str(steps), '-o', str(tmp_path)]) == 1
+    assert 'a JSON list of steps' in capsys.readouterr().out
+    steps.write_text('not json')
+    assert main(['screens', str(steps), '-o', str(tmp_path)]) == 1
+    assert 'could not be read as JSON' in capsys.readouterr().out
+
+
+def _ready():
+    from hertzforge.record import RecordError, find_chrome
+    from hertzforge.service.server import shell_folder
+
+    try:
+        find_chrome()
+    except RecordError as error:
+        pytest.skip(str(error))
+    if shell_folder() is None:
+        pytest.skip('no built interface (npm --prefix ui run build)')
+
+
+@pytest.mark.slow
+def test_a_reading_is_pictured_in_the_window_with_its_control_marked(tmp_path):
+    _ready()
+    with Screens(width=1024, height=700, scale=1) as screens:
+        screens.open(_project())
+        screens.select('History')
+        plain = screens.shot(tmp_path / 'plain.png')
+        marked = screens.shot(tmp_path / 'marked.png', marks=['action-project.time_statistics'])
+        # the mark is drawn only for its picture
+        unmarked = screens.shot(tmp_path / 'unmarked.png')
+        screens.action('project.time_statistics')
+        reading = screens.shot(tmp_path / 'reading.png')
+    assert _png_size(plain) == _png_size(reading) == (1024, 700)
+    assert marked.read_bytes() != plain.read_bytes()
+    assert unmarked.read_bytes() == plain.read_bytes()
+    assert reading.stat().st_size > 20_000
+
+
+@pytest.mark.slow
+def test_the_command_runs_a_steps_file(tmp_path, capsys):
+    _ready()
+    _project().save(tmp_path / 'p.hforge')
+    steps = tmp_path / 'steps.json'
+    steps.write_text(json.dumps([
+        {'open': 'p.hforge'}, {'select': 'History'}, {'action': 'project.time_statistics'},
+        {'shot': 'statistics'}]))
+    out = tmp_path / 'out'
+    assert main(['screens', str(steps), '-o', str(out), '--size', '800x600', '--scale', '1',
+                 '--theme', 'dark']) == 0
+    assert f'wrote {out / "statistics.png"}' in capsys.readouterr().out
+    assert _png_size(out / 'statistics.png') == (800, 600)
+
+
+@pytest.mark.slow
+def test_a_step_that_fails_says_which_and_why(tmp_path):
+    _ready()
+    _project().save(tmp_path / 'p.hforge')
+    with pytest.raises(ScreensError, match=r"step 2 \(select 'Nothing'\).*object-Nothing"):
+        run_steps([{'open': str(tmp_path / 'p.hforge')}, {'select': 'Nothing'}], tmp_path,
+                  width=800, height=600, scale=1)
