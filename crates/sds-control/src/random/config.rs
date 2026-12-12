@@ -985,6 +985,30 @@ impl WireConfig {
                  if it were 1",
             ));
         }
+        // A ceiling above what the output can give never acts: the output reaches
+        // its range first, so the drive clips at the converter instead of being
+        // held, in shape, by the ceiling. Its rms alone over the range's peak is
+        // already past the output.
+        let drives: Vec<_> = table
+            .channels
+            .iter()
+            .filter(|ch| ch.enabled && ch.role == ChannelRole::Drive)
+            .collect();
+        if let [d] = drives.as_slice() {
+            if d.range_max > 0.0 && c.drive_ceiling_vrms > d.range_max {
+                r.warnings.push(Item::field(
+                    "ceiling_over_range",
+                    "control.drive_ceiling_vrms",
+                    format!(
+                        "the drive ceiling, {} V rms, is over the drive row's range of {} V: the \
+                         output reaches its range before the ceiling can hold the drive; lower \
+                         the ceiling or raise the row's range",
+                        num(c.drive_ceiling_vrms),
+                        num(d.range_max)
+                    ),
+                ));
+            }
+        }
         if let Some(abort) = c.drive_abort_vrms.filter(|a| *a > 0.0) {
             if c.drive_ceiling_vrms > 0.0 && abort > c.drive_ceiling_vrms {
                 r.warnings.push(Item::field(
@@ -1971,6 +1995,18 @@ mod tests {
         assert!(field_item(&r.warnings, "control.max_lines_out").is_some());
         assert!(field_item(&r.warnings, "control.drive_abort_vrms").is_some());
         assert!(field_item(&r.warnings, "schedule.levels.2.dwell_s").is_some());
+
+        // A ceiling over the drive row's range never acts.
+        let mut over = golden_config();
+        over["control"]["drive_ceiling_vrms"] = json!(100);
+        let (r, d) = parse(&over).unwrap().check(&table_with_monitor());
+        assert!(d.is_some(), "{:?}", r.errors);
+        assert!(
+            field_item(&r.warnings, "control.drive_ceiling_vrms")
+                .is_some_and(|i| i.reason == "ceiling_over_range"),
+            "{:?}",
+            r.warnings
+        );
 
         // An abort at or under the ceiling can fire: no warning.
         v["control"]["drive_abort_vrms"] = json!(2.5);
