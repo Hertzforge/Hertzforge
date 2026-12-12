@@ -430,8 +430,11 @@ and the shell draws it over that mode as the modes are stepped: a Matched Modes 
 `overlay_triangles` (u32 [T,3]) and `overlay_lines` (u32 [L,2]) (optional, together) are the mesh
 the overlays move when they are a second geometry's shapes: `nodes` then holds the first geometry's
 nodes followed by the second's, `triangles` and `lines` are the first's mesh alone, and a mode
-moves no node of the second geometry nor an overlay one of the first. Two shape sets on two
-geometries are shown so, a model's modes on the model and a test's on the test geometry over it.
+moves no node of the second geometry nor an overlay one of the first. `overlay_from` (integer) is
+then the row in `nodes` where the second geometry's nodes begin: those no overlay face or line uses
+are drawn as dots the overlay moves, as a test geometry of bare points is, and the first
+geometry's loose nodes are dots the mode moves. Two shape sets on two geometries are shown so, a
+model's modes on the model and a test's on the test geometry over it.
 
 `pick` (optional) says what a click in the view does. A click is a press and release in one place; a drag still turns the
 view. The shell runs `op` with `params` and what was clicked, and the views it answers with take
@@ -658,7 +661,9 @@ click.
 An axis that shows some of an object's items, such as the modes picked under each shape set, says
 which with `indices`, each row's or column's index in its object from 0. A pick on the grid is sent
 by those indices (Add Matches numbers a pair by its modes, not its cell), and `matched` names cells
-by position on the grid as drawn.
+by position on the grid as drawn. `opens` (optional), a cell as `[row, column]` on the grid as
+drawn, is the pair the shape view shows before any cell is clicked: the service sends it for two
+sets on two geometries, the cell of the largest MAC, so both sets are seen moving from the start.
 
 **`heatmap`** (rows of values against frequency, such as MIMO Random's error per control)
 

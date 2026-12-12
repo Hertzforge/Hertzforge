@@ -7,7 +7,7 @@
 import { untrack } from 'svelte';
 import { DisplayState } from '$lib/acquire/display/display.svelte';
 import { syncWithRetry } from '$lib/acquire/syncRetry';
-import { bestCell, pairsText, togglePick } from '$lib/viz/macBars';
+import { pairsText, togglePick } from '$lib/viz/macBars';
 import { setSpanAsker } from '$lib/viz/spanSource';
 import { askToReplace, chooseFiles, chooseObjectFile, chooseSavePath, discardUnsaved, hasNativeFiles, openingOrder, opensOnDrop, pastedFiles, sendFile, startDragOut } from '$lib/project/files';
 import { labelsToPaste, pasteParams, pickedDofs } from '$lib/project/dofLabels';
@@ -377,11 +377,10 @@ class AnalyzeState {
 			);
 			if (seq !== this.showSeq) return;
 			this.shown = res;
-			// two sets on two geometries: both are seen moving from the start, on the best pair;
-			// it is shown, not picked, so Add Matches keeps only what was clicked
-			const apart = res.views.some((v) => v.view === 'shape3d' && (v.overlay_triangles !== undefined || v.overlay_lines !== undefined));
+			// two sets on two geometries: both are seen moving from the start, on the pair the
+			// service opens on; it is shown, not picked, so Add Matches keeps only what was clicked
 			const compared = res.views.find((v): v is MatrixView => v.view === 'matrix' && v.selects === 'shape3d');
-			if (apart && compared && !this.pair) this.pair = bestCell(compared.values, compared.columns.ticks.length);
+			if (compared?.opens && !this.pair) this.pair = { row: compared.opens[0], column: compared.opens[1] };
 			// the views bring the setting's regions themselves
 			this.settingRegions = null;
 			this.showError = null;

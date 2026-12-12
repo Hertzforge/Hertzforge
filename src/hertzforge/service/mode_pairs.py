@@ -10,7 +10,7 @@ import numpy as np
 
 from . import views as v
 from .descriptors import Param
-from .mesh import drawn_mesh
+from .mesh import shown_mesh
 
 
 def translations(geometry: Any, dofs: Any, values: np.ndarray,
@@ -63,7 +63,11 @@ def _stage(geometry: Any, title: str, rows: Any, row_modes: list[int], columns: 
     geometry's followed by the second's, `triangles` and `lines` are the first's mesh and
     `overlay_triangles` and `overlay_lines` the second's, so a model's modes are drawn on the
     model and a test's on the test geometry laid over it (Brandon, 2026-11-16). A row mode
-    moves no node of the second geometry and a column mode none of the first.
+    moves no node of the second geometry and a column mode none of the first. `overlay_from`
+    is the first of the second geometry's nodes: a test geometry of bare points has no face
+    or line to carry its motion, and the shell draws its nodes as dots that the overlay moves.
+    Each geometry sends its nodes as a view of its modes does (`shown_mesh`), so measured
+    points beside a few tracelines are sent and move.
 
     `compared` is the two sets as they are compared (`Project.compared_sets`): sets on
     two geometries share no DOF, so the angle that aligns a pair is read from them with one
@@ -71,7 +75,7 @@ def _stage(geometry: Any, title: str, rows: Any, row_modes: list[int], columns: 
     apart."""
     from hertzforge.core.shapes import alignment_phases
 
-    drawn, triangles, lines = drawn_mesh(geometry)
+    drawn, triangles, lines = shown_mesh(geometry)
     nodes = np.asarray(geometry.node_xyz, dtype=float)[drawn]
     moved = translations(geometry, rows, rows.shape_matrix, drawn, row_modes)
     extra: dict[str, Any] = {}
@@ -81,7 +85,7 @@ def _stage(geometry: Any, title: str, rows: Any, row_modes: list[int], columns: 
                 translations(geometry, columns, columns.shape_matrix, drawn,
                              column_modes))
     else:
-        there, its_triangles, its_lines = drawn_mesh(column_geometry)
+        there, its_triangles, its_lines = shown_mesh(column_geometry)
         over = translations(column_geometry, columns, columns.shape_matrix, there,
                             column_modes)
         first, second = len(drawn), len(there)
@@ -91,6 +95,7 @@ def _stage(geometry: Any, title: str, rows: Any, row_modes: list[int], columns: 
         over = np.concatenate([np.zeros((*over.shape[:-2], first, 3), over.dtype), over], axis=-2)
         nodes = np.vstack([nodes, np.asarray(column_geometry.node_xyz, dtype=float)[there]])
         defined = defined and column_geometry.units_defined
+        extra['overlay_from'] = first
         extra['overlay_triangles'] = (np.ascontiguousarray(its_triangles + first, np.uint32)
                                       if its_triangles is not None and len(its_triangles)
                                       else np.zeros((0, 3), np.uint32))
@@ -142,6 +147,35 @@ def mode_axis(label: str, shapes: Any, modes: list[int]) -> dict:
     with its index in the set, which a picked square is named by."""
     return {'label': label, 'ticks': [f'{shapes.frequency[k]:.1f} Hz' for k in modes],
             'indices': list(modes)}
+
+
+def opening_pair(values: Any, first: str, rows: Any, row_modes: list[int], second: str,
+                 columns: Any, column_modes: list[int]) -> tuple[list[int] | None, str]:
+    """The MAC grid cell a stage of two geometries opens on, so both sets are seen moving
+    before any square is picked, and the sentence that says which pair it is and how well
+    the sets pair at all: (`[row, column]` of the grid or None, note). The pair is the cell
+    of the largest MAC; below `LOWEST_MAC` it is said to be no pair alike, and with no MAC
+    computed at all there is nothing to open on. The count is of the column set's modes
+    with a row mode at `LOWEST_MAC` or more, so sets of different sizes show how many of
+    the smaller one's modes have a partner."""
+    from hertzforge.core.matches import LOWEST_MAC
+
+    grid = np.asarray(values, dtype=float)
+    if not grid.size or not np.isfinite(grid).any():
+        return None, (f'no mode of {first} and {second} can be paired: no MAC was computed '
+                      'between them')
+    filled = np.where(np.isfinite(grid), grid, -np.inf)
+    i, j = (int(k) for k in np.unravel_index(np.argmax(filled), grid.shape))
+    r, c = row_modes[i], column_modes[j]
+    named = (f'{first} mode {r + 1} ({rows.frequency[r]:.1f} Hz) with {second} mode {c + 1} '
+             f'({columns.frequency[c]:.1f} Hz), MAC {grid[i, j]:.2f}')
+    if grid[i, j] < LOWEST_MAC:
+        return [i, j], (f'no pair of {first} and {second} has a MAC of {LOWEST_MAC:g} or more; '
+                        f'drawn on the closest, {named}')
+    alike = int((filled.max(axis=0) >= LOWEST_MAC).sum())
+    return [i, j], (f'drawn on {named}, the largest; {alike} of the {len(column_modes)} modes '
+                    f'of {second} have a mode of {first} at MAC {LOWEST_MAC:g} or more, and a '
+                    'square picks another pair')
 
 
 def matched_cells(pairs: Any, row_modes: list[int], column_modes: list[int]) -> list[list[int]]:

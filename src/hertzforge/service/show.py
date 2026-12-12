@@ -903,7 +903,7 @@ def _mac(project: Any, first: str, second: str, geometry: str | None,
     as `matched`."""
     from hertzforge.core.correlate import NoNodeMatched
 
-    from .mode_pairs import matched_cells, mode_axis, paired, picked_modes
+    from .mode_pairs import matched_cells, mode_axis, opening_pair, paired, picked_modes
 
     records = records or {}
     rows, columns = project[first], project[second]
@@ -947,12 +947,18 @@ def _mac(project: Any, first: str, second: str, geometry: str | None,
         matrix = v.matrix(title, mode_axis(first, rows, row_modes),
                           mode_axis(second, columns, column_modes), values, 'MAC', (0.0, 1.0))
         if apart:
-            # each set on its own geometry, the second's laid over the first's
+            # each set on its own geometry, the second's laid over the first's, both moving from
+            # the start on the pair `opens` names
             views = paired(homes[0][1], matrix, rows, row_modes, columns, column_modes,
                            column_geometry=homes[1][1], compared=(ours, theirs))
+            cell, opening = opening_pair(values, first, rows, row_modes, second, columns,
+                                         column_modes)
+            if cell is not None:
+                matrix['opens'] = cell
             notes.append(f'the MAC with {said}; {first} drawn on '
                          f'{homes[0][0]} and {second} on {homes[1][0]}, Projection animates '
                          'the projection')
+            notes.append(opening)
             if report is not None:
                 # the projection behind the MAC is made whether or not it is animated: what
                 # it matched is shown with it, as beside the Projection view

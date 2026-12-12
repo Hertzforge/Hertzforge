@@ -48,7 +48,7 @@ from .core.field_limit import COVERAGE as _FIELD_COVERAGE
 from .core.field_limit import MAX_BREAKPOINTS as _FIELD_BREAKPOINTS
 from .core.field_limit import OVERSHOOT_DB as _FIELD_OVERSHOOT
 from .core.geometry import Geometry, View
-from .core.matches import MatchedModes
+from .core.matches import LOWEST_MAC, MatchedModes
 from .core.photos import Photos
 from .core.prediction import Predictions
 from .core.report import Report
@@ -8301,7 +8301,7 @@ class Project(dict):
     def match_modes(self, first: str, second: str, *,
                     pairs: Iterable[tuple[int, int]] | None = None,
                     macs: Iterable[float] | None = None,
-                    threshold: float = 0.7,
+                    threshold: float = LOWEST_MAC,
                     first_modes: Iterable[int] | None = None,
                     second_modes: Iterable[int] | None = None,
                     name: str = 'Matched Modes') -> str:
