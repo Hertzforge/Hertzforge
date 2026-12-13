@@ -69,10 +69,10 @@ describe('a MIMO TWR plot on every channel', () => {
 });
 
 describe('identification under way', () => {
-	it('says how long it has run against the estimate, and when it has run past it', async () => {
+	it('says how long it has run against its bound, and when it has run past it', async () => {
 		const { identificationWords } = await import('./mtwrWords');
-		expect(identificationWords(42, 150)).toBe('Running, 42.0 s of about 2:30');
-		expect(identificationWords(160, 150)).toBe('Running, 2:40, past the 2:30 estimated');
+		expect(identificationWords(42, 150)).toBe('Running, 42.0 s of at most 2:30');
+		expect(identificationWords(160, 150)).toBe('Running, 2:40, past the 2:30 it was bounded by');
 		expect(identificationWords(5, null)).toBe('Running, 5.0 s');
 	});
 });

@@ -41,7 +41,7 @@
 	</div>
 	<dl class="facts" data-testid="mtwr-id-facts">
 		<div><dt>Grid spacing</dt><dd class="num" data-testid="mtwr-id-spacing">{spacing === null ? '-' : `${formatNumber(spacing, 4)} Hz${dry ? `, ${dry.grid_points} points` : ''}`}</dd></div>
-		<div><dt>Identification takes</dt><dd class="num" data-testid="mtwr-id-time">{dry ? `about ${clock(dry.identification_s)}` : mt.checking ? 'Checking' : 'Stated once the setup checks'}</dd></div>
+		<div><dt>Identification takes</dt><dd class="num" data-testid="mtwr-id-time">{dry ? `at most ${clock(dry.identification_s)}` : mt.checking ? 'Checking' : 'Stated once the setup checks'}</dd></div>
 		<div><dt>Record</dt><dd class="num">{dry ? `${dry.grid.record_len} frames, ${formatNumber(dry.grid.record_s, 4)} s` : '-'}</dd></div>
 	</dl>
 </section>
