@@ -2225,3 +2225,53 @@ async fn mimo_twr_a_square_or_tall_hardware_run_needs_both_unseen_drive_stops() 
         let _ = std::fs::remove_dir_all(&data_root);
     }
 }
+
+/// The dry run refuses a member the controller does not read at its path,
+/// refuses a negative weight, and locates the
+/// engine's own refusals at their keys, not at `config` (found by the agent
+/// sweep on the NI loopback).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_twr_the_dry_run_names_the_member_at_fault() {
+    let addr = serve(Service::with_options(opts(Duration::from_secs(60)))).await;
+    let mut c = Client::connect(addr).await;
+    let s = TwrStructure::Linear4x4;
+    let sha = controller(&mut c, s, 11).await;
+    let base = config(s, &sha);
+    let dry = |cfg: Value| json!({"config": cfg, "dry_run": true});
+    for (path, value, at) in [
+        ("/ladder/levels_db", json!([-6, 0]), "ladder.levels_db"),
+        ("/identification/frames", json!(64), "identification.frames"),
+        ("/limits/max_growth_db", json!(6), "limits.max_growth_db"),
+        ("/channels/4/peak_V", json!(1), "channels[4].peak_V"),
+        ("/reference/path", json!("x"), "reference.path"),
+    ] {
+        let mut cfg = base.clone();
+        let (parent, key) = path.rsplit_once('/').unwrap();
+        cfg.pointer_mut(parent).unwrap()[key] = value;
+        let e = c.refused("mimo_twr.configure", dry(cfg)).await;
+        assert_eq!(e["reason"], "bad_params", "{at}: {e}");
+        assert_eq!(e["detail"]["param"], at, "{e}");
+    }
+    for (path, value, field) in [
+        ("/channels/0/weight", json!(-1), "channels"),
+        ("/ladder/rungs_db", json!([0, -6]), "ladder.rungs_db"),
+        ("/ladder/max_plays_per_rung", json!(9), "ladder.max_plays_per_rung"),
+        ("/fs_hz", json!(2.0 * s.rate_hz()), "fs_hz"),
+    ] {
+        let mut cfg = base.clone();
+        let (parent, key) = path.rsplit_once('/').unwrap();
+        let o = if parent.is_empty() { &mut cfg } else { cfg.pointer_mut(parent).unwrap() };
+        match key.parse::<usize>() {
+            Ok(i) => o[i] = value,
+            Err(_) => o[key] = value,
+        }
+        let r = c.ok("mimo_twr.configure", dry(cfg)).await;
+        let fields: Vec<&str> = r["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|i| i["field"].as_str())
+            .collect();
+        assert!(fields.contains(&field), "{path}: {r}");
+    }
+}

@@ -7608,8 +7608,12 @@ the whole record within (controls + monitors with a reference + limit channels +
 at most 16777216. `derived` states the grid (`fs_hz`, `record_len`, `df_hz`, `record_s`,
 `section_start`, `section_len`), the identification grid (`grid_points`, `grid_df_hz`), the
 segments a law file would be called in (`segmenting`: `{"segment_len","overlap","count"}` or null)
-and the time the identification is expected to take. Refusals are `bad_params` naming the key;
-content errors are `config_invalid` with the items, located by `field` (the envelope's bounds
+and the time the identification is expected to take. Refusals are `bad_params` naming the key,
+at any depth (a member the controller does not read, `ladder.levels_db` or `channels[4].peak_V`,
+is refused at its path);
+content errors are `config_invalid` with the items, located by `field` at the key the rule
+reads (`ladder.rungs_db`, `fs_hz`, `channels` for a control's weight under 0 or none above 0;
+`config` only for a rule of the whole) (the envelope's bounds
 under their own keys, as the `tolerances` row states); the law's are `law_shape_not_accepted`, `law_record_too_long`, `law_segmenting_not_accepted` and
 `law_file_over_cap`.
 

@@ -94,7 +94,7 @@ fn text(o: &Map<String, Value>, key: &str) -> String {
 /// The first member of `written` (at `path`) that `read`, the same object as the
 /// controller read it and wrote it back, does not have, as its path and its
 /// parent's path. A null member is the default asked for and is not counted.
-fn unread_member(written: &Value, read: &Value, path: &str) -> Option<(String, String)> {
+pub(crate) fn unread_member(written: &Value, read: &Value, path: &str) -> Option<(String, String)> {
     match (written, read) {
         (Value::Object(w), Value::Object(r)) => w.iter().find_map(|(k, v)| {
             if v.is_null() {
