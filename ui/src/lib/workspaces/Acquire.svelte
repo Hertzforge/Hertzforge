@@ -61,6 +61,11 @@
 		const acq = app.acquire;
 		if (acq.isController && !acq.isLive && acq.lastHardware) untrack(() => void acq.restoreHardwareOnce());
 	});
+	// The table last applied on this computer is applied again by itself when the service restores it.
+	$effect(() => {
+		const acq = app.acquire;
+		if (acq.isController && !acq.isLive && acq.restoredIsLastApplied) untrack(() => void acq.applyLastTableOnce());
+	});
 	provideStationRestore(() => {
 		const acq = app.acquire;
 		const devices = acq.lastHardware;

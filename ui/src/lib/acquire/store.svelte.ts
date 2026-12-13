@@ -821,6 +821,7 @@ export class AcquireState {
 
 	private adoptTable(t: ChannelTable) {
 		this.server = t;
+		noteApplied(t);
 		this.base = t.revision;
 		this.baseRows = structuredClone(t.channels);
 		this.rows = structuredClone(t.channels);
@@ -831,6 +832,7 @@ export class AcquireState {
 	private onTable(t: ChannelTable) {
 		const prev = this.server;
 		this.server = t;
+		noteApplied(t);
 		const rows = $state.snapshot(this.rows) as ChannelRow[];
 		// a draft that differs from the service's table only by being fitted to the station holds
 		// no edit of this screen's: the service's table is taken, fitted the same way
@@ -950,6 +952,7 @@ export class AcquireState {
 		this.base = res.revision;
 		this.baseRows = rows;
 		this.server = { revision: res.revision, channels: rows, report: res.report };
+		if (!source) rememberApplied(rows);
 		this.tableCheck = res.report;
 		this.tableChange = null;
 		this.appliedEnvironments = this.tableEnvironments;
@@ -965,7 +968,10 @@ export class AcquireState {
 	private async showServerTable() {
 		try {
 			const t = await this.control.request<ChannelTable>('channels.get');
-			if (t.revision === this.base) this.server = t;
+			if (t.revision === this.base) {
+				this.server = t;
+				noteApplied(t);
+			}
 		} catch {
 			/* the next channels.changed says the same */
 		}
@@ -975,7 +981,7 @@ export class AcquireState {
 	 * The operator applies the restored table they reviewed, at the revision shown. Applying
 	 * changes no value; it lets runs arm on the table.
 	 */
-	async applyRestored(): Promise<boolean> {
+	async applyRestored(auto = false): Promise<boolean> {
 		const t = this.server;
 		if (!t?.restored) return false;
 		const res = await this.act<ChannelsApplyResult>('Apply Restored Table', 'channels.apply', { revision: t.revision });
@@ -984,8 +990,36 @@ export class AcquireState {
 			return false;
 		}
 		this.server = { ...t, restored: undefined, report: res.report };
-		this.note = { tone: 'pass', text: `Channel table revision ${res.revision} applied; runs may arm on it.` };
+		rememberApplied(t.channels);
+		this.note = auto
+			? { tone: 'pass', text: `Channel table revision ${res.revision} applied by itself: it is the table last applied on this computer.` }
+			: { tone: 'pass', text: `Channel table revision ${res.revision} applied; runs may arm on it.` };
 		return true;
+	}
+
+	/** Whether the service holds, restored, the very table this computer last applied. */
+	get restoredIsLastApplied(): boolean {
+		const t = this.server;
+		if (!t?.restored) return false;
+		const last = recalledApplied();
+		return last !== null && sameRows(t.channels, last);
+	}
+
+	/** The restored revision this window last applied by itself, so a refusal is not retried in a loop. */
+	private autoAppliedRevision: number | null = null;
+
+	/**
+	 * Apply a restored table by itself when it is the table this computer last applied, every value
+	 * the same (Kevin, 2026-12-13: applying it after every restart was "another annoyance"). Only
+	 * when this window holds control and no run is live. A table that differs in any value, or one
+	 * taken from a project or a file, still waits for the review.
+	 */
+	async applyLastTableOnce(): Promise<boolean> {
+		const t = this.server;
+		if (!t || !this.isController || this.isLive || !this.restoredIsLastApplied) return false;
+		if (this.autoAppliedRevision === t.revision) return false;
+		this.autoAppliedRevision = t.revision;
+		return this.applyRestored(true);
 	}
 
 	// ---- the project as the table's home ---------------------------------------------------
@@ -1103,6 +1137,7 @@ export class AcquireState {
 		try {
 			const t = await this.control.request<ChannelTable>('channels.get');
 			this.server = t;
+			noteApplied(t);
 			this.tableChange = { revision: t.revision, changes: tableChanges(this.baseRows, t.channels), server: structuredClone(t.channels) };
 		} catch {
 			/* the refusal is already on screen */
@@ -1371,6 +1406,29 @@ export class AcquireState {
 }
 
 const LAST_HARDWARE = 'hertzforge.lastHardware';
+const LAST_APPLIED_TABLE = 'hertzforge.lastAppliedTable';
+
+/** Keep the table the service holds applied, as the one a restored table is matched against. */
+function noteApplied(t: ChannelTable): void {
+	if (!t.restored) rememberApplied(t.channels);
+}
+
+function rememberApplied(rows: ChannelRow[]): void {
+	try {
+		localStorage.setItem(LAST_APPLIED_TABLE, JSON.stringify(rows));
+	} catch {
+		/* nowhere to keep it: a restored table waits for the review */
+	}
+}
+
+function recalledApplied(): ChannelRow[] | null {
+	try {
+		const v = JSON.parse(localStorage.getItem(LAST_APPLIED_TABLE) ?? 'null');
+		return Array.isArray(v) ? (v as ChannelRow[]) : null;
+	} catch {
+		return null;
+	}
+}
 
 function rememberHardware(devices: string[]): void {
 	try {

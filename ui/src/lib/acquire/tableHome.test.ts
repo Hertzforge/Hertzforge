@@ -4,7 +4,7 @@
  * the service's words until the operator applies it, and the project and the service exchange the
  * table with every column, each change shown before it is taken.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ServiceClient } from '$lib/protocol/client.svelte';
 import { createControlServer } from '$lib/protocol/mock/control';
 import { mockSocketFactory } from '$lib/protocol/mock/socket';
@@ -125,6 +125,37 @@ describe('a restored table cannot arm until it is applied', () => {
 		expect(await acq.applyRestored()).toBe(true);
 		expect(acq.restored).toBeNull();
 		expect(await acq.arm()).toBe(true);
+	});
+
+	it('the table last applied on this computer is applied again by itself; any other waits for the review', async () => {
+		const kept = new Map<string, string>();
+		vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) });
+		const { acq } = await controller();
+		const rows = [row(1, 'control', { description: 'Plate' }), row(2, 'drive')];
+		acq.openTable({ columns: [], rows: [], channels: structuredClone(rows), environments: {} }, '/bench/plate.csv');
+		expect(await acq.applyTable()).toBe(true);
+		await until(() => acq.restored !== null);
+		expect(acq.restoredIsLastApplied).toBe(false);
+		expect(await acq.applyLastTableOnce()).toBe(false);
+		expect(await acq.applyRestored()).toBe(true);
+
+		// the same table restored again (as after a service restart) is applied without the review
+		acq.openTable({ columns: [], rows: [], channels: structuredClone(rows), environments: {} }, '/bench/plate.csv');
+		expect(await acq.applyTable()).toBe(true);
+		await until(() => acq.restored !== null);
+		expect(acq.restoredIsLastApplied).toBe(true);
+		expect(await acq.applyLastTableOnce()).toBe(true);
+		expect(acq.restored).toBeNull();
+		expect(acq.note?.text).toContain('applied by itself');
+
+		// one value different and it waits
+		acq.openTable({ columns: [], rows: [], channels: [row(1, 'control', { description: 'Plate', sensitivity_mv_per_eu: 99 }), row(2, 'drive')], environments: {} }, '/bench/plate.csv');
+		expect(await acq.applyTable()).toBe(true);
+		await until(() => acq.restored !== null);
+		expect(acq.restoredIsLastApplied).toBe(false);
+		expect(await acq.applyLastTableOnce()).toBe(false);
+		expect(acq.restored).not.toBeNull();
+		vi.unstubAllGlobals();
 	});
 
 	it('a table typed here is applied as it is set', async () => {

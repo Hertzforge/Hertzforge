@@ -2764,6 +2764,14 @@ station is refused `table_invalid`. Applying changes no value and no revision; t
 line to its log naming the connection, the revision, the rows and where the table came from, and
 sends `channels.changed` without `restored`. The result's `applied` is the `restored` it cleared.
 
+**The desktop app applies the last table by itself.** The app keeps, on each computer, the rows of
+the last table the service held applied. When the service holds a restored table whose rows are those
+same rows, every value equal, and the window holds control with no run live, the app sends
+`channels.apply` for it by itself, once per revision, and says so (Kevin, 2026-12-13: applying it
+again after every restart was "another annoyance"). A restored table that differs in any value still
+waits for the operator's review. The service's rule is unchanged: the apply is still a client's
+`channels.apply`, logged the same way.
+
 ### Random Test Configuration
 
 | Method | Params | Result |
