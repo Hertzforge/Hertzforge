@@ -4526,7 +4526,11 @@ An SRS target replaces `target`:
 A configuration whose shape is wrong is refused `bad_params` naming the field; its content errors
 are refused `config_invalid` with the items, located by `field` or `channel`. A configuration
 that gives `capture` is refused `bad_params` at `config.capture`: every MIMO Shock run is
-recorded in its run folder (see "Run Folders"), and the module has no capture of its own.
+recorded in its run folder (see "Run Folders"), and the module has no capture of its own. A member the
+controller does not read is refused `bad_params` at its path (`config.schedule.rungs`), in a dry
+run as in a configure; a law's `params` are checked by its catalog entry (`law_param_unknown`), an
+SRS control's `target` and `synthesis` and the `bands` as SRS Shock's, and `simulator` is taken
+and not read (the plant is the station's).
 
 **Result.** `state` (`configured`), `derived` and `warnings`. `derived`:
 

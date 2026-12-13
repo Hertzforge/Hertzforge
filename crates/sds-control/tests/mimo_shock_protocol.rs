@@ -132,6 +132,37 @@ async fn mimo_shock_a_configuration_is_refused_by_shape_and_by_content() {
         .refused("mimo_shock.configure", json!({"config": cfg}))
         .await;
     assert_eq!(e["reason"], "bad_params", "{e}");
+    // A member the controller does not read is refused at its path, in a dry run
+    // as in a configure (found by the agent sweep: they were taken and ignored).
+    for (path, at) in [
+        (&["bogus"][..], "config.bogus"),
+        (&["channels", "drives", "0", "peak_V"], "config.channels.drives[0].peak_V"),
+        (&["target", "pulses", "1", "amplitude"], "config.target.pulses[1].amplitude"),
+        (&["schedule", "rungs"], "config.schedule.rungs"),
+        (&["acquisition", "n_pts"], "config.acquisition.n_pts"),
+        (&["control", "tracking"], "config.control.tracking"),
+        (&["channels", "monitors"], "config.channels.monitors"),
+    ] {
+        let mut cfg = config("auto");
+        if cfg.pointer("/control").is_none() && path[0] == "control" {
+            cfg["control"] = json!({});
+        }
+        let mut o = &mut cfg;
+        for k in &path[..path.len() - 1] {
+            o = match k.parse::<usize>() {
+                Ok(i) => &mut o[i],
+                Err(_) => &mut o[*k],
+            };
+        }
+        o[path[path.len() - 1]] = json!(1);
+        for dry in [true, false] {
+            let e = c
+                .refused("mimo_shock.configure", json!({"config": cfg, "dry_run": dry}))
+                .await;
+            assert_eq!(e["reason"], "bad_params", "{at}: {e}");
+            assert_eq!(e["detail"]["param"], at, "{e}");
+        }
+    }
     let mut cfg = config("auto");
     cfg["target"]["pulses"].as_array_mut().unwrap().pop();
     cfg["verdict"] = json!("global");
