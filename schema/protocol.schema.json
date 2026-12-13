@@ -1352,6 +1352,21 @@
                              {"required": ["object", "checksum", "fills"],
                               "properties": {"kind": {"const": "seed"}}}]}}
     },
+    "projectPlantFileParams": {
+      "type": "object", "required": ["params"], "additionalProperties": false,
+      "properties": {"params": {"type": "object"}}
+    },
+    "projectPlantFileResult": {
+      "type": "object", "required": ["path", "sha256", "name", "kind", "summary"],
+      "additionalProperties": false,
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "name": {"type": "string", "minLength": 1},
+        "kind": {"enum": ["modal"]},
+        "summary": {"type": "string"}
+      }
+    },
     "tableFileKind": {"enum": ["channels", "breakpoints"]},
     "tableCell": {"type": ["number", "string", "boolean", "null"]},
     "channelEnvironment": {

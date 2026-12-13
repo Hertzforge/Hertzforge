@@ -1,0 +1,733 @@
+{
+  "cases": {
+    "plain": {
+      "plant": {
+        "kind": "modal",
+        "name": "plain",
+        "outputs": [
+          {
+            "dof": "2X+",
+            "unit": "g",
+            "quantity": "acceleration"
+          },
+          {
+            "dof": "3X-",
+            "unit": "m/s^2",
+            "quantity": "acceleration"
+          },
+          {
+            "dof": "1X+",
+            "unit": "lbf",
+            "quantity": "force"
+          }
+        ],
+        "drives": [
+          {
+            "dof": "1X-",
+            "unit": "V"
+          },
+          {
+            "dof": "4Y+",
+            "unit": "V"
+          }
+        ],
+        "modes": [
+          {
+            "f_hz": 1.0,
+            "q": 0.7071067811865475,
+            "drive_shape": [
+              -222.41108076302504,
+              0.0
+            ],
+            "output_shape": [
+              0.050985810648896415,
+              -0.5,
+              0.0
+            ],
+            "response": "acceleration"
+          },
+          {
+            "f_hz": 50.0,
+            "q": 50.0,
+            "drive_shape": [
+              -137.89487007307554,
+              60.05099180601677
+            ],
+            "output_shape": [
+              -0.06322240520463156,
+              -0.44,
+              0.0
+            ],
+            "response": "acceleration"
+          },
+          {
+            "f_hz": 120.0,
+            "q": 16.666666666666668,
+            "drive_shape": [
+              128.99842684255452,
+              -38.92193913352938
+            ],
+            "output_shape": [
+              0.012236594555735138,
+              -0.73,
+              0.0
+            ],
+            "response": "acceleration"
+          },
+          {
+            "f_hz": 900.0,
+            "q": 25.0,
+            "drive_shape": [
+              -186.82530784094104,
+              231.30752399354608
+            ],
+            "output_shape": [
+              0.06730127005654327,
+              0.17,
+              0.0
+            ],
+            "response": "acceleration"
+          }
+        ],
+        "feedthrough": 0.0,
+        "transport_delay_samples": 3,
+        "noise_rms": 0.0001,
+        "residual": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          -100.0,
+          0.0
+        ]
+      },
+      "channels": [
+        {
+          "index": 1,
+          "enabled": true,
+          "description": "",
+          "role": "monitor",
+          "physical": null,
+          "interface": "single_ended",
+          "iepe_bias_v": null,
+          "units": "g",
+          "sensitivity_mv_per_eu": 100.0,
+          "range_max": 100.0,
+          "polarity": "positive",
+          "control_group": null,
+          "abort": {
+            "accel_g": null,
+            "velocity_ips": null,
+            "displacement_mil": null
+          },
+          "node": 2,
+          "direction": "X+",
+          "channel_type": "acceleration",
+          "analysis_role": "response"
+        },
+        {
+          "index": 2,
+          "enabled": true,
+          "description": "",
+          "role": "monitor",
+          "physical": null,
+          "interface": "single_ended",
+          "iepe_bias_v": null,
+          "units": "m/s^2",
+          "sensitivity_mv_per_eu": 100.0,
+          "range_max": 100.0,
+          "polarity": "positive",
+          "control_group": null,
+          "abort": {
+            "accel_g": null,
+            "velocity_ips": null,
+            "displacement_mil": null
+          },
+          "node": 3,
+          "direction": "X-",
+          "channel_type": "acceleration",
+          "analysis_role": "response"
+        },
+        {
+          "index": 3,
+          "enabled": true,
+          "description": "",
+          "role": "reference",
+          "physical": null,
+          "interface": "single_ended",
+          "iepe_bias_v": null,
+          "units": "lbf",
+          "sensitivity_mv_per_eu": 100.0,
+          "range_max": 100.0,
+          "polarity": "positive",
+          "control_group": null,
+          "abort": {
+            "accel_g": null,
+            "velocity_ips": null,
+            "displacement_mil": null
+          },
+          "node": 1,
+          "direction": "X+",
+          "channel_type": "force",
+          "analysis_role": "reference"
+        },
+        {
+          "index": 4,
+          "enabled": true,
+          "description": "",
+          "role": "drive",
+          "physical": null,
+          "interface": "single_ended",
+          "iepe_bias_v": null,
+          "units": "V",
+          "sensitivity_mv_per_eu": 1000.0,
+          "range_max": 10.0,
+          "polarity": "positive",
+          "control_group": null,
+          "abort": {
+            "accel_g": null,
+            "velocity_ips": null,
+            "displacement_mil": null
+          },
+          "node": 1,
+          "direction": "X-",
+          "channel_type": "voltage",
+          "analysis_role": "monitor"
+        },
+        {
+          "index": 5,
+          "enabled": true,
+          "description": "",
+          "role": "drive",
+          "physical": null,
+          "interface": "single_ended",
+          "iepe_bias_v": null,
+          "units": "V",
+          "sensitivity_mv_per_eu": 1000.0,
+          "range_max": 10.0,
+          "polarity": "positive",
+          "control_group": null,
+          "abort": {
+            "accel_g": null,
+            "velocity_ips": null,
+            "displacement_mil": null
+          },
+          "node": 4,
+          "direction": "Y+",
+          "channel_type": "voltage",
+          "analysis_role": "monitor"
+        }
+      ],
+      "sample_rate": 4096.0,
+      "lines_hz": [
+        0.5,
+        1.0,
+        20.0,
+        47.0,
+        50.0,
+        119.0,
+        120.0,
+        300.0,
+        900.0,
+        1500.0,
+        2000.0
+      ],
+      "re": [
+        1.9959003892630316,
+        0.0003841864136003987,
+        -19.58630861505111,
+        0.0021409243855348213,
+        -99.99973527669782,
+        0.0,
+        -0.040483651958601596,
+        0.0015371881760630425,
+        0.344144003298148,
+        0.00856668433446729,
+        -99.99894110819284,
+        0.0,
+        -13.027824319609675,
+        0.7268006986761694,
+        102.36660992971296,
+        4.185304758756695,
+        -99.57674144676598,
+        0.0,
+        -72.09998719487278,
+        26.48971864642117,
+        -296.6707725908185,
+        178.9402832255522,
+        -97.67000861287119,
+        0.0,
+        88.01546856547415,
+        -43.23123531802131,
+        819.9153216688271,
+        -307.1267734527377,
+        -97.3644249650812,
+        0.0,
+        6.267607295369548,
+        -6.173007482549523,
+        -246.49218552193923,
+        94.45197288907406,
+        -85.37603011381114,
+        0.0,
+        13.23996293163741,
+        -8.26254077059274,
+        -664.812009180438,
+        220.63761149530987,
+        -85.13551931052652,
+        0.0,
+        0.12678107831652927,
+        -1.1134751981061266,
+        9.89483340474052,
+        1.4462299245690364,
+        -18.906866414980627,
+        0.0,
+        265.0731402624998,
+        -325.19678137866083,
+        627.1686903037496,
+        -828.6779846810127,
+        54.01714727298928,
+        -0.0,
+        -12.834853745378553,
+        11.36436086412141,
+        32.76303570276645,
+        39.18845490356234,
+        -81.40363297059488,
+        0.0,
+        13.2939578196693,
+        -11.02993668635612,
+        -44.81538975133761,
+        -40.333176194614076,
+        97.57021300385284,
+        0.0
+      ],
+      "im": [
+        -1.891292097942726,
+        -9.618259218704745e-7,
+        18.547272633304697,
+        -5.331552615685897e-6,
+        0.2300969151425805,
+        0.0,
+        -8.018353173030727,
+        -7.697051987246264e-6,
+        78.63344708469505,
+        -0.000042668832511265836,
+        0.46019261204485706,
+        0.0,
+        0.4135922333097255,
+        -0.07412390365200994,
+        -1.4694309559885923,
+        -0.42603558422241716,
+        9.190895649713273,
+        0.0,
+        26.146947955605295,
+        -10.45896046248633,
+        142.22061772235932,
+        -71.43801556747962,
+        21.46088109937868,
+        0.0,
+        426.76542099318635,
+        -184.84318420904557,
+        2926.3649875107617,
+        -1284.7565387274517,
+        22.807208317088573,
+        0.0,
+        24.47290182208139,
+        -4.836311920213127,
+        -1537.191624801449,
+        451.91283577264824,
+        52.066625414036714,
+        0.0,
+        22.710545948102684,
+        -4.285703212039453,
+        -1431.465007372867,
+        419.90381286210885,
+        52.458968267846885,
+        0.0,
+        -0.5720933430901295,
+        5.719071772515012,
+        -64.22686607228452,
+        -2.795199456116554,
+        98.19638691095552,
+        0.0,
+        168.94967695786463,
+        -213.82925820738515,
+        493.6496921258469,
+        -529.1831013123541,
+        -84.15549774368985,
+        0.0,
+        8.85382892536041,
+        -7.733196931392289,
+        -24.34372334645853,
+        -26.92976167340018,
+        58.081395809576385,
+        0.0,
+        3.0008478425819676,
+        -2.496093569906151,
+        -10.010578664158661,
+        -9.11141701851927,
+        21.91012401568703,
+        -0.0
+      ]
+    },
+    "fitted": {
+      "plant": {
+        "kind": "modal",
+        "name": "fitted",
+        "outputs": [
+          {
+            "dof": "2X+",
+            "unit": "g",
+            "quantity": "acceleration"
+          },
+          {
+            "dof": "3X-",
+            "unit": "m/s^2",
+            "quantity": "acceleration"
+          },
+          {
+            "dof": "1X+",
+            "unit": "lbf",
+            "quantity": "force"
+          }
+        ],
+        "drives": [
+          {
+            "dof": "1X-",
+            "unit": "V"
+          },
+          {
+            "dof": "4Y+",
+            "unit": "V"
+          }
+        ],
+        "modes": [
+          {
+            "f_hz": 1.0,
+            "q": 0.7071067811865475,
+            "drive_shape": [
+              -222.41108076302504,
+              0.0
+            ],
+            "output_shape": [
+              0.050985810648896415,
+              -0.5,
+              0.0
+            ],
+            "response": "acceleration"
+          },
+          {
+            "f_hz": 50.0,
+            "q": 50.0,
+            "drive_shape": [
+              -137.89487007307554,
+              60.05099180601677
+            ],
+            "output_shape": [
+              -0.06322240520463156,
+              -0.44,
+              0.0
+            ],
+            "response": "acceleration"
+          },
+          {
+            "f_hz": 120.0,
+            "q": 16.666666666666668,
+            "drive_shape": [
+              128.99842684255452,
+              -38.92193913352938
+            ],
+            "output_shape": [
+              0.012236594555735138,
+              -0.73,
+              0.0
+            ],
+            "response": "acceleration"
+          },
+          {
+            "f_hz": 900.0,
+            "q": 25.0,
+            "drive_shape": [
+              -186.82530784094104,
+              231.30752399354608
+            ],
+            "output_shape": [
+              0.06730127005654327,
+              0.17,
+              0.0
+            ],
+            "response": "acceleration"
+          }
+        ],
+        "feedthrough": 0.0,
+        "transport_delay_samples": 2,
+        "noise_rms": 0.0001,
+        "residual": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          -100.0,
+          0.0
+        ],
+        "discretization": {
+          "kind": "fitted",
+          "band_hz": 1200.0
+        }
+      },
+      "channels": [
+        {
+          "index": 1,
+          "enabled": true,
+          "description": "",
+          "role": "monitor",
+          "physical": null,
+          "interface": "single_ended",
+          "iepe_bias_v": null,
+          "units": "g",
+          "sensitivity_mv_per_eu": 100.0,
+          "range_max": 100.0,
+          "polarity": "positive",
+          "control_group": null,
+          "abort": {
+            "accel_g": null,
+            "velocity_ips": null,
+            "displacement_mil": null
+          },
+          "node": 2,
+          "direction": "X+",
+          "channel_type": "acceleration",
+          "analysis_role": "response"
+        },
+        {
+          "index": 2,
+          "enabled": true,
+          "description": "",
+          "role": "monitor",
+          "physical": null,
+          "interface": "single_ended",
+          "iepe_bias_v": null,
+          "units": "m/s^2",
+          "sensitivity_mv_per_eu": 100.0,
+          "range_max": 100.0,
+          "polarity": "positive",
+          "control_group": null,
+          "abort": {
+            "accel_g": null,
+            "velocity_ips": null,
+            "displacement_mil": null
+          },
+          "node": 3,
+          "direction": "X-",
+          "channel_type": "acceleration",
+          "analysis_role": "response"
+        },
+        {
+          "index": 3,
+          "enabled": true,
+          "description": "",
+          "role": "reference",
+          "physical": null,
+          "interface": "single_ended",
+          "iepe_bias_v": null,
+          "units": "lbf",
+          "sensitivity_mv_per_eu": 100.0,
+          "range_max": 100.0,
+          "polarity": "positive",
+          "control_group": null,
+          "abort": {
+            "accel_g": null,
+            "velocity_ips": null,
+            "displacement_mil": null
+          },
+          "node": 1,
+          "direction": "X+",
+          "channel_type": "force",
+          "analysis_role": "reference"
+        },
+        {
+          "index": 4,
+          "enabled": true,
+          "description": "",
+          "role": "drive",
+          "physical": null,
+          "interface": "single_ended",
+          "iepe_bias_v": null,
+          "units": "V",
+          "sensitivity_mv_per_eu": 1000.0,
+          "range_max": 10.0,
+          "polarity": "positive",
+          "control_group": null,
+          "abort": {
+            "accel_g": null,
+            "velocity_ips": null,
+            "displacement_mil": null
+          },
+          "node": 1,
+          "direction": "X-",
+          "channel_type": "voltage",
+          "analysis_role": "monitor"
+        },
+        {
+          "index": 5,
+          "enabled": true,
+          "description": "",
+          "role": "drive",
+          "physical": null,
+          "interface": "single_ended",
+          "iepe_bias_v": null,
+          "units": "V",
+          "sensitivity_mv_per_eu": 1000.0,
+          "range_max": 10.0,
+          "polarity": "positive",
+          "control_group": null,
+          "abort": {
+            "accel_g": null,
+            "velocity_ips": null,
+            "displacement_mil": null
+          },
+          "node": 4,
+          "direction": "Y+",
+          "channel_type": "voltage",
+          "analysis_role": "monitor"
+        }
+      ],
+      "sample_rate": 4096.0,
+      "lines_hz": [
+        20.0,
+        47.0,
+        50.0,
+        119.0,
+        120.0,
+        300.0,
+        600.0,
+        900.0,
+        1100.0,
+        1200.0
+      ],
+      "re": [
+        -12.934127886932455,
+        0.714714060452572,
+        101.8082012042374,
+        4.121285289005921,
+        -98.31054874312163,
+        0.0,
+        -64.84694636014738,
+        23.636503231066687,
+        -259.4496405662346,
+        159.52439156636302,
+        -90.78861164876663,
+        0.0,
+        183.03819802448118,
+        -84.2623765847312,
+        1465.8536014581623,
+        -592.1127243391479,
+        -89.59662497561851,
+        0.0,
+        18.16130830999606,
+        -7.837801554577442,
+        -1012.6757898646349,
+        316.4235038449017,
+        -45.781330359887725,
+        0.0,
+        23.22030631942352,
+        -9.321882184278511,
+        -1316.8087187745627,
+        408.0091222229534,
+        -44.96113296546069,
+        0.0,
+        -0.9969312961558765,
+        5.958442041342415,
+        -61.81489927718473,
+        -1.2321091119910328,
+        92.85060804732153,
+        0.0,
+        6.92959159664803,
+        -12.528280085280759,
+        73.54817845421485,
+        -21.82886695664748,
+        -72.42470829514667,
+        0.0,
+        -285.3718401815597,
+        355.6128147372827,
+        -754.10816968051,
+        892.9439752509211,
+        41.64295600976367,
+        0.0,
+        31.988861758914762,
+        -35.371014193245465,
+        20.45015764354824,
+        -99.49051147949992,
+        76.51672656224589,
+        -0.0,
+        0.5009768626791615,
+        -0.8903201165198773,
+        5.565457408836457,
+        -1.775314181921118,
+        -4.906767432741745,
+        -0.0
+      ],
+      "im": [
+        1.6089425819697554,
+        -0.14005359552126984,
+        -10.873063275354891,
+        -0.8072032367586025,
+        18.303988795514094,
+        0.0,
+        41.049532842631876,
+        -15.91301708644109,
+        202.8179267685722,
+        -108.2768744103659,
+        41.9216888363224,
+        0.0,
+        395.43882851745406,
+        -170.10479933371064,
+        2662.1714527081913,
+        -1180.8144518509114,
+        44.41221445704292,
+        0.0,
+        17.541622675373883,
+        -0.8299760000844572,
+        -1183.1333378423758,
+        336.52258947339277,
+        88.90483558546644,
+        0.0,
+        12.317851419899084,
+        0.7666791659727688,
+        -870.150224693574,
+        241.96493875762195,
+        89.32243011955154,
+        0.0,
+        -0.4056210109693549,
+        2.382017583645956,
+        -22.0022470003328,
+        -1.5146940586415214,
+        37.13171939518376,
+        0.0,
+        5.945242185687375,
+        -11.12313469533489,
+        67.15656496954283,
+        -18.25669081134704,
+        -68.95405447370672,
+        -0.0,
+        131.7974839916502,
+        -158.1618768542403,
+        261.5971432074674,
+        -411.6649877571052,
+        90.91679830905225,
+        -0.0,
+        -22.047100702286357,
+        23.735897479939247,
+        -4.329088919298056,
+        68.2526052049887,
+        -64.38315428897914,
+        0.0,
+        -29.68139920606477,
+        31.217570864607445,
+        4.337392432126496,
+        91.89819484213335,
+        -99.87954562051725,
+        0.0
+      ]
+    }
+  }
+}

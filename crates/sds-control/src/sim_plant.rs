@@ -738,6 +738,84 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// The plants the analysis side builds from a shape set and a channel table, as
+    /// it writes them, with that table's rows as it sends them and the simulator's
+    /// own response to each plant on those rows
+    /// (`schema/golden/plant_frf.json`). A table a plant was made from is one
+    /// the plant goes on. The analysis side previews a plant's response with its own
+    /// code, and its tests hold that code to these numbers, so what is previewed
+    /// there is what is played here. Run with `HERTZFORGE_WRITE_GOLDEN_PLANT` set,
+    /// this writes the numbers again.
+    #[test]
+    fn the_analysis_sides_plants_have_the_response_the_golden_holds() {
+        let path =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../schema/golden/plant_frf.json");
+        let mut golden: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let write = std::env::var_os("HERTZFORGE_WRITE_GOLDEN_PLANT").is_some();
+        let dir = folder("golden");
+        let cases = golden["cases"].as_object_mut().unwrap();
+        assert!(!cases.is_empty(), "the golden holds no plant");
+        for (name, case) in cases.iter_mut() {
+            let p = load(&dir, &case["plant"].to_string()).unwrap();
+            let table = crate::table::parse_rows(&case["channels"])
+                .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+            let on_table = p
+                .on_table(&table)
+                .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+            let numbers = |key: &str| -> Vec<f64> {
+                case[key]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|v| v.as_f64().unwrap())
+                    .collect()
+            };
+            let lines = numbers("lines_hz");
+            let frf = on_table
+                .model
+                .analytic_frf_at(&lines, case["sample_rate"].as_f64().unwrap());
+            let (n, outputs, drives) = frf.dims();
+            let rows = |key: &str| case["plant"][key].as_array().unwrap().len();
+            assert_eq!(
+                (n, outputs, drives),
+                (lines.len(), rows("outputs"), rows("drives")),
+                "{name}"
+            );
+            assert!(n > 0, "{name}: no lines");
+            let (mut re, mut im) = (Vec::new(), Vec::new());
+            for k in 0..n {
+                for h in frf.line(k) {
+                    re.push(h.re);
+                    im.push(h.im);
+                }
+            }
+            if write {
+                case["re"] = json!(re);
+                case["im"] = json!(im);
+                continue;
+            }
+            let (held_re, held_im) = (numbers("re"), numbers("im"));
+            assert_eq!(held_re.len(), re.len(), "{name}");
+            for k in 0..n {
+                let at = k * outputs * drives..(k + 1) * outputs * drives;
+                let scale = at.clone().map(|e| re[e].hypot(im[e])).fold(0.0, f64::max);
+                for e in at {
+                    let off = (re[e] - held_re[e]).hypot(im[e] - held_im[e]);
+                    assert!(
+                        off <= 1e-12 * scale,
+                        "{name}: line {k} element {e} is off by {off}"
+                    );
+                }
+            }
+        }
+        if write {
+            let text = serde_json::to_string_pretty(&golden).unwrap() + "\n";
+            std::fs::write(&path, text).unwrap();
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     #[test]
     fn an_frf_plant_file_becomes_the_plant_it_describes() {
         let dir = folder("frf");

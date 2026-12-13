@@ -14,11 +14,11 @@ Operations through `op.run` at this level: 0.
 
 `fit.complex`, `fit.confirm`, `fit.damping`, `fit.delete`, `fit.edit`, `fit.end`, `fit.find`, `fit.fit`, `fit.indicator`, `fit.move`, `fit.publish`, `fit.refine`, `fit.residual`, `fit.saved_set`, `fit.scale`, `fit.start`, `op.run`, `project.activate`, `project.averaging`, `project.define_units`, `project.delete_parts`, `project.duplicate`, `project.import`, `project.new`, `project.open`, `project.refresh`, `project.remove`, `project.rename`, `project.retitle`, `project.seed`, `project.truncation`, `project.upload`, `recipe.run`, `report.generate`, `report.operate`
 
-Operations through `op.run` at this level: 235.
+Operations through `op.run` at this level: 236.
 
 ## Level 2, prepare
 
-`drive.convert`, `drive.fix_ends`, `project.drag_out`, `project.put_channel_table`, `project.save`, `project.save_setup`, `recipe.save`, `report.export`, `runlog.accept_event`, `runlog.close`, `runlog.export`, `runlog.new`, `runlog.open`, `runlog.write`, `tables.save`
+`drive.convert`, `drive.fix_ends`, `project.drag_out`, `project.plant_file`, `project.put_channel_table`, `project.save`, `project.save_setup`, `recipe.save`, `report.export`, `runlog.accept_event`, `runlog.close`, `runlog.export`, `runlog.new`, `runlog.open`, `runlog.write`, `tables.save`
 
 Operations through `op.run` at this level: 5.
 
