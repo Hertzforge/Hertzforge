@@ -102,7 +102,13 @@ def test_a_browser_that_does_not_answer_the_keepalive_is_named(caplog, monkeypat
     monkeypatch.setattr(server, 'CLOSE_TIMEOUT_S', 0.1)
 
     async def body(url, service):
-        socket = await opened(url, 'page-1')
+        # No project is imported: the short keepalive is in force from the first frame, and an
+        # import holds the service for longer than it on a slow machine, which ends the
+        # connection before the page stops reading.
+        socket = await connect(url, max_size=None)
+        await socket.recv()
+        claimed = await call(socket, 'project.claim', {'session': 'page-1'})
+        assert claimed['result'] == {'project': None}
         # a browser too busy to read answers no ping
         socket.transport.pause_reading()
         await ended(service)
