@@ -8435,6 +8435,22 @@
         "min_level": 1
       },
       {
+        "id": "project.simulation_plant_frf",
+        "workspace": "simulate",
+        "params": [
+          "source",
+          "table",
+          "force_per_volt",
+          "sample_rate",
+          "block",
+          "delay",
+          "noise",
+          "name",
+          "records"
+        ],
+        "min_level": 1
+      },
+      {
         "id": "project.sine_extraction",
         "workspace": "sine",
         "params": [

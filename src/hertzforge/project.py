@@ -8880,20 +8880,29 @@ class Project(dict):
         return model
 
     def simulation_plant(self, source: Any, table: Any, *,
-                         force_per_volt: float | Sequence[float],
+                         force_per_volt: float | Sequence[float] | None = None,
                          force_unit: str = 'N',
                          name: str | None = None,
                          modes: Sequence[int] | None = None,
+                         records: Sequence[int] | None = None,
                          maximum_frequency: float | None = None,
-                         rigid_frequency: float = 1.0,
+                         rigid_frequency: float | None = None,
                          sample_rate: float | None = None,
                          band_hz: float | None = None,
+                         block_frames: int | None = None,
                          transport_delay_samples: int = 0,
                          noise_rms: float = 1e-4,
                          noise_seed: int | None = None) -> Any:
-        """A shape set at a channel table's rows as a plant the simulator
-        plays (`core.plant`): the table's Drive rows drive it, in volts,
-        and its other rows read it, each in its own unit.
+        """A shape set or a set of FRFs at a channel table's rows as a
+        plant the simulator plays (`core.plant`): the table's Drive rows
+        drive it, in volts, and its other rows read it, each in its own
+        unit.
+
+        A shape set makes a modal plant, which reads accelerations and
+        its drives' forces. FRFs make a plant that plays their matrix by
+        convolution, and reads whatever quantities they hold at the
+        table's rows. A setting that belongs to the other kind of source
+        is refused.
 
         The plant is built when it is asked for and is not kept in the
         project. Its `frf` is the FRF matrix the simulator will play,
@@ -8903,31 +8912,45 @@ class Project(dict):
         Parameters
         ----------
         source : str or object
-            The shape set: real, mass-normalized, with a mass unit.
+            A shape set (real, mass-normalized, with a mass unit) or
+            FRFs (with declared units, on evenly spaced lines, per unit
+            force or per volt of drive).
         table : str or object
             The test's channel table.
-        force_per_volt : float or sequence of float
+        force_per_volt : float or sequence of float, optional
             The force a volt of drive puts on the structure, in
             `force_unit`: one value for every drive, or one for each in
-            table order. It has no default.
+            table order. A shape set and FRFs per unit force need it,
+            and nothing in a project states it. FRFs per volt of drive
+            are played as they are, and it is refused for them.
         force_unit : str, default 'N'
             The unit `force_per_volt` is in.
         name : str, optional
-            The plant's name, which a run's record states. The shape
-            set's name when omitted.
+            The plant's name, which a run's record states. The source's
+            name when omitted.
         modes : sequence of int, optional
-            The set's modes to put in the plant, by index from zero,
+            A shape set's modes to put in the plant, by index from zero,
             such as the ones picked in the tree. Every mode when omitted.
+        records : sequence of int, optional
+            The FRFs' records to read the plant from, by index from
+            zero. Every record when omitted.
         maximum_frequency : float, optional
-            Modes at or above this frequency, in Hz, are left out.
-        rigid_frequency : float, default 1.0
-            Modes below this frequency, in Hz, are moved up to it.
+            A shape set's modes at or above this frequency, in Hz, are
+            left out.
+        rigid_frequency : float, optional
+            A shape set's modes below this frequency, in Hz, are moved
+            up to it. 1 Hz when omitted.
         sample_rate : float, optional
             The rate the plant will be played at, in Hz. When given, a
-            kept mode at or above half of it is refused.
+            kept mode at or above half of it is refused, and so are
+            FRFs whose lines are too fine to play at it.
         band_hz : float, optional
             The top of the band each mode's filter is fitted over, in
             Hz. The file's plain filter when omitted.
+        block_frames : int, optional
+            The samples the simulator convolves FRFs in at a time, a
+            power of two, which is also the delay it adds. 256 when
+            omitted.
         transport_delay_samples : int, default 0
             A delay common to every path, in samples.
         noise_rms : float, default 1e-4
@@ -8937,31 +8960,57 @@ class Project(dict):
 
         Returns
         -------
-        ModalPlant
-            The plant: its rows, its modes at them and its settings.
+        ModalPlant or FrfPlant
+            The plant: its rows, its modes or its FRF matrix at them,
+            and its settings.
 
         Raises
         ------
         TypeError
-            If `source` is not a shape set or `table` not a channel table.
+            If `source` is not a shape set or FRFs, or `table` not a
+            channel table.
         ValueError
-            As `core.plant.modal_plant`.
+            As `core.plant.modal_plant` and `core.plant.frf_plant`; if a
+            shape set is given no force per volt; or if a setting of the
+            other kind of source is given.
         """
-        from .core.plant import modal_plant
+        from .core.plant import FRF_BLOCK_FRAMES, frf_plant, modal_plant
 
-        set_name, table_name = self.name_of(source), self.name_of(table)
-        if not isinstance(self[set_name], ShapeSet):
-            raise TypeError(f'{set_name!r} is not a shape set')
+        source_name, table_name = self.name_of(source), self.name_of(table)
+        held = self[source_name]
+        if not isinstance(held, (ShapeSet, Frf)):
+            raise TypeError(f'{source_name!r} is not a shape set or FRFs')
         if not isinstance(self[table_name], ChannelTable):
             raise TypeError(f'{table_name!r} is not a channel table')
-        return modal_plant(self[set_name].kept(modes), self[table_name],
-                           force_per_volt=force_per_volt, force_unit=force_unit,
-                           name=set_name if name is None else name,
-                           maximum_frequency=maximum_frequency,
-                           rigid_frequency=rigid_frequency, sample_rate=sample_rate,
-                           band_hz=band_hz,
-                           transport_delay_samples=transport_delay_samples,
-                           noise_rms=noise_rms, noise_seed=noise_seed)
+        shared = {'force_unit': force_unit,
+                  'name': source_name if name is None else name,
+                  'sample_rate': sample_rate,
+                  'transport_delay_samples': transport_delay_samples,
+                  'noise_rms': noise_rms, 'noise_seed': noise_seed}
+        if isinstance(held, Frf):
+            given = {'modes': modes, 'maximum_frequency': maximum_frequency,
+                     'rigid_frequency': rigid_frequency, 'band_hz': band_hz}
+            other = [key for key, value in given.items() if value is not None]
+            if other:
+                raise ValueError(f'a plant from FRFs takes no {" or ".join(other)}: '
+                                 'it plays the FRFs as they are')
+            return frf_plant(
+                held, self[table_name], force_per_volt=force_per_volt, records=records,
+                block_frames=FRF_BLOCK_FRAMES if block_frames is None else block_frames,
+                **shared)
+        given = {'records': records, 'block_frames': block_frames}
+        other = [key for key, value in given.items() if value is not None]
+        if other:
+            raise ValueError(f'a plant from modes takes no {" or ".join(other)}: '
+                             'that is a setting of a plant from FRFs')
+        if force_per_volt is None:
+            raise ValueError('a plant from modes needs the force a volt of drive makes; '
+                             'give the force per volt')
+        return modal_plant(
+            held.kept(modes), self[table_name], force_per_volt=force_per_volt,
+            maximum_frequency=maximum_frequency,
+            rigid_frequency=1.0 if rigid_frequency is None else rigid_frequency,
+            band_hz=band_hz, **shared)
 
     def generate_report(self, template: str = 'modal',
                         name: str = 'Report', marking: str | None = None,

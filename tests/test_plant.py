@@ -367,16 +367,17 @@ def _golden():
 
 def test_the_goldens_plants_are_the_ones_built_here():
     if os.environ.get(WRITE):
-        held = _golden()['cases'] if GOLDEN.exists() else {}
-        cases = {name: {'plant': _plant(name=name, **settings).as_file(),
-                        'channels': rows_from_channel_table(_table()),
-                        'sample_rate': rate, 'lines_hz': lines,
-                        're': held.get(name, {}).get('re', []),
-                        'im': held.get(name, {}).get('im', [])}
-                 for name, (settings, rate, lines) in CASES.items()}
+        # the cases built here; the FRF plants' cases are `test_plant_frf`'s to write
+        cases = _golden()['cases'] if GOLDEN.exists() else {}
+        for name, (settings, rate, lines) in CASES.items():
+            cases[name] = {'plant': _plant(name=name, **settings).as_file(),
+                           'channels': rows_from_channel_table(_table()),
+                           'sample_rate': rate, 'lines_hz': lines,
+                           're': cases.get(name, {}).get('re', []),
+                           'im': cases.get(name, {}).get('im', [])}
         GOLDEN.write_text(json.dumps({'cases': cases}, indent=1) + '\n', encoding='utf-8')
     golden = _golden()['cases']
-    assert set(golden) == set(CASES)
+    assert set(CASES) <= set(golden)
     for name, (settings, rate, lines) in CASES.items():
         built, held = _plant(name=name, **settings).as_file(), golden[name]['plant']
         assert (golden[name]['sample_rate'], golden[name]['lines_hz']) == (rate, lines)

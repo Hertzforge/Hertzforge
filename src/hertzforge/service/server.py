@@ -536,12 +536,20 @@ class Connection:
 
     def _plant_values(self, params: Mapping[str, Any]) -> tuple[Any, dict[str, Any]]:
         """The project and the values `project.plant_file` builds its plant from: the
-        params of `project.simulation_plant`, resolved and taken from the display system
-        as `op.run` takes them, so the file is the plant that operation previewed."""
+        params of `project.simulation_plant`, or of `project.simulation_plant_frf` when
+        the source is FRFs, resolved and taken from the display system as `op.run` takes
+        them, so the file is the plant that operation previewed."""
         if self.project is None:
             raise refused('project.plant_file works on a project, and none is open')
         project = self.project.project
-        op = self.service.operations['project.simulation_plant']
+        values = params.get('params', {})
+        source = values.get('source') if isinstance(values, Mapping) else None
+        held = project.get(source) if isinstance(source, str) else None
+        # a plant from FRFs has its own settings; any other source is the shape set
+        # operation's to refuse
+        op = self.service.operations[
+            'project.simulation_plant_frf' if held is not None
+            and projects.kind_of(held) == 'frf' else 'project.simulation_plant']
         values = op.resolve(
             params.get('params', {}),
             objects={name: projects.kind_of(obj) for name, obj in project.items()},

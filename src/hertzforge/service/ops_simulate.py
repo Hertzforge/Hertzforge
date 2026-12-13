@@ -1,17 +1,20 @@
 """Simulate's plant, from the project's own objects.
 
 A simulated test runs on a plant the simulator is given as a file
-(`docs/plant-file.md`). The plant is built from a shape set and the
-test's channel table, both picked in the project tree, with the
-settings of Simulate's Plant panel (`core.plant`, `Project.simulation_plant`).
-Nothing is kept in the project: the plant is built when it is asked for.
+(`docs/plant-file.md`). The plant is built from a shape set or a set of
+FRFs and the test's channel table, each picked in the project tree, with
+the settings of Simulate's Plant panel (`core.plant`,
+`Project.simulation_plant`). Nothing is kept in the project: the plant
+is built when it is asked for.
 
-`project.simulation_plant` is the panel's preview: the plant's rows
-against the table, the response it will play, and what was changed in
-the set to make it. `plant_file` (the `project.plant_file` request)
-builds the same plant from the same values, writes its file where the
-control service can read it, and answers with the path and the SHA-256
-the station is selected with.
+`project.simulation_plant` is the panel's preview of a plant from a
+shape set, and `project.simulation_plant_frf` of one from FRFs: the
+plant's rows against the table, the response it will play, and what the
+plant holds. Each has the settings of its own kind of source and no
+others. `plant_file` (the `project.plant_file` request) builds the same
+plant from the same values, writes its file where the control service
+can read it, and answers with the path and the SHA-256 the station is
+selected with.
 """
 
 from __future__ import annotations
@@ -49,6 +52,16 @@ NOISE = Param('noise', 'Noise on every output (rms, in its unit)', 'number', def
 NAME = Param('name', 'Name (blank: the shape set\'s)', 'string', default='')
 PARAMS = (SOURCE, TABLE, FORCE, MAXIMUM, RIGID, RATE, BAND, DELAY, NOISE, NAME, MODES)
 
+FRFS = Param('source', 'FRFs', 'enum', options_from='objects:frf')
+#: filled from the records picked under the FRFs
+RECORDS = Param('records', 'Records (blank: all)', 'string', default='')
+#: 0 for FRFs that are per volt of drive already; FRFs per unit force are refused without it
+FRF_FORCE = Param('force_per_volt', 'Force per volt of drive (0: the FRFs are per volt)',
+                  'number', default=0.0, unit='N', min=0.0, quantity='force')
+BLOCK = Param('block', 'Block', 'integer', default=256, unit='samples', min=1)
+FRF_NAME = Param('name', 'Name (blank: the FRFs\')', 'string', default='')
+FRF_PARAMS = (FRFS, TABLE, FRF_FORCE, RATE, BLOCK, DELAY, NOISE, FRF_NAME, RECORDS)
+
 #: lines in the preview's FRFs
 PREVIEW_LINES = 1600
 #: the most elements of the FRF matrix the preview draws; a larger plant is drawn at its
@@ -59,6 +72,18 @@ PREVIEW_ELEMENTS = 24
 def _plant(project: Any, params: dict[str, Any]) -> Any:
     """The plant `params` describe, refused in the core's words."""
     whole = project[params['source']]
+    if 'block' in params:
+        records = parse_optional_picks(params.get('records', ''), whole.num_records, 'record')
+        with core_refusals():
+            return project.simulation_plant(
+                params['source'], params['table'],
+                # typed in the display system, here in newtons; 0 is none given
+                force_per_volt=float(params['force_per_volt']) or None, force_unit='N',
+                name=params['name'].strip() or None, records=records,
+                sample_rate=float(params['sample_rate']) or None,
+                block_frames=int(params['block']),
+                transport_delay_samples=int(params['delay']),
+                noise_rms=float(params['noise']))
     modes = parse_optional_picks(params.get('modes', ''), whole.num_shapes, 'mode')
     with core_refusals():
         return project.simulation_plant(
@@ -89,6 +114,94 @@ def _drawn(plant: Any) -> list[tuple[int, int]]:
     return pairs
 
 
+def _rows_table(plant: Any, table: str) -> dict:
+    """The plant's rows against the table's channels."""
+    return v.table(
+        f'{plant.name}: rows on {table}',
+        ['Channel', 'Plays as', 'DOF', 'Type', 'Unit'],
+        [[row.channel, 'Drive', row.dof, '', row.unit] for row in plant.drives]
+        + [[row.channel, 'Output', row.dof, row.quantity, row.unit] for row in plant.outputs])
+
+
+def _frfs_drawn(plant: Any, lines: np.ndarray, rate: float | None
+                ) -> tuple[dict, list[tuple[int, int]]]:
+    """The spectrum view of the plant's FRFs at `lines`, as played at `rate` when it is
+    given, and the elements it draws."""
+    pairs = _drawn(plant)
+    h = plant.frf(lines, rate)
+    series = [v.series(f'{plant.outputs[i].dof} / {plant.drives[j].dof}', 'measured', lines,
+                       np.abs(h[:, i, j])) for i, j in pairs]
+    units = {plant.outputs[i].unit for i, _j in pairs}
+    return v.spectrum(
+        f'{plant.name}: FRFs ' + ('as played' if rate is not None else 'of the structure'),
+        v.axis('Frequency', 'Hz', 'linear'),
+        v.axis('FRF magnitude', f'{units.pop()}/V' if len(units) == 1 else None, 'log'),
+        series), pairs
+
+
+def _counts(plant: Any, pairs: list[tuple[int, int]]) -> list[dict]:
+    """The reading's rows every plant has: its drives, outputs and units, and how many of
+    its FRFs are drawn."""
+    elements = len(plant.outputs) * len(plant.drives)
+    return [v.row('Drives', float(len(plant.drives)), '', 'info'),
+            v.row('Outputs', float(len(plant.outputs)), '', 'info'),
+            v.row('Units', ', '.join(dict.fromkeys(row.unit for row in plant.outputs)),
+                  None, 'info'),
+            v.row('Drawn', f'{len(pairs)} of the {elements} FRFs' if len(pairs) < elements
+                  else f'all {elements} FRFs', None, 'info')]
+
+
+def simulation_plant_frf(project: Any, params: dict[str, Any]) -> list[dict]:
+    """`project.simulation_plant_frf`: a set of FRFs at a channel table's
+    rows as the plant a simulated test runs on (`Project.simulation_plant`).
+    The preview: the plant's rows against the table's channels, the FRFs
+    it will play, each in its output's unit per volt, and a reading of
+    what the plant holds. With the run's sample rate, the FRFs are the
+    ones the simulator plays at that rate, and the reading says when it
+    plays less of the impulse response than the FRFs' lines hold."""
+    plant = _plant(project, params)
+    rate = float(params['sample_rate']) or None
+
+    top = plant.last_hz
+    if rate is not None:
+        # the simulator plays nothing at or above half the sample rate
+        top = min(top, 0.5 * rate * (1.0 - 1.0 / PREVIEW_LINES))
+    held = np.arange(max(plant.first_line, 1), len(plant.matrix)) * plant.df_hz
+    held = held[held <= top]
+    lines = (held if 2 <= len(held) <= PREVIEW_LINES
+             else np.linspace(top / PREVIEW_LINES, top, PREVIEW_LINES))
+    spectrum, pairs = _frfs_drawn(plant, lines, rate)
+
+    rows = [v.row('Lines', f'{len(plant.matrix) - plant.first_line}, {plant.df_hz:.6g} Hz '
+                  f'apart, to {plant.last_hz:.6g} Hz', None, 'info'),
+            v.row('Per', 'unit force, scaled by the force per volt'
+                  if plant.reference == 'force' else 'volt of drive', None, 'info'),
+            *_counts(plant, pairs),
+            v.row('Delay', float(plant.delay_samples(rate)), 'samples', 'info')]
+    if plant.first_line:
+        rows.append(v.row('Below', f'no response below {plant.first_line * plant.df_hz:.6g} '
+                          'Hz, where the FRFs start', None, 'warn'))
+    if rate is None:
+        rows.append(v.row('Note', "these are the FRFs as they are held; with the run's sample "
+                          'rate they are the ones the simulator plays, which above '
+                          f'{plant.last_hz:.6g} Hz is nothing', None, 'warn'))
+        return [spectrum, _rows_table(plant, params['table']),
+                v.reading(f'Plant of {params["source"]} on {params["table"]}', rows)]
+    if plant.last_hz < 0.5 * rate:
+        rows.append(v.row('Above', f'no response above {plant.last_hz:.6g} Hz, the last line '
+                          f'of the FRFs; the run reaches {0.5 * rate:.6g} Hz', None, 'warn'))
+    grid, taps = plant.played_samples(rate)
+    if taps < grid:
+        rows.append(v.row(
+            'Played', f'{taps / rate:.4g} s of the {grid / rate:.4g} s the lines hold: a peak '
+            f'narrower than {rate / taps:.3g} Hz is played wider and lower than the FRFs '
+            'have it', None, 'warn'))
+    else:
+        rows.append(v.row('Played', f'all {taps / rate:.4g} s the lines hold', None, 'info'))
+    return [spectrum, _rows_table(plant, params['table']),
+            v.reading(f'Plant of {params["source"]} on {params["table"]}', rows)]
+
+
 def simulation_plant(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.simulation_plant`: a shape set at a channel table's rows as
     the plant a simulated test runs on (`Project.simulation_plant`). The
@@ -101,38 +214,22 @@ def simulation_plant(project: Any, params: dict[str, Any]) -> list[dict]:
     whole = project[params['source']]
     rate = float(params['sample_rate']) or None
 
-    table = v.table(
-        f'{plant.name}: rows on {params["table"]}',
-        ['Channel', 'Plays as', 'DOF', 'Type', 'Unit'],
-        [[row.channel, 'Drive', row.dof, '', row.unit] for row in plant.drives]
-        + [[row.channel, 'Output', row.dof, row.quantity, row.unit] for row in plant.outputs])
+    table = _rows_table(plant, params['table'])
 
     top = 1.25 * float(plant.frequency.max())
     if rate is not None:
         # the simulator plays nothing at or above half the sample rate
         top = min(top, 0.5 * rate * (1.0 - 1.0 / PREVIEW_LINES))
     lines = np.linspace(top / PREVIEW_LINES, top, PREVIEW_LINES)
-    pairs = _drawn(plant)
-    h = plant.frf(lines, rate)
-    series = [v.series(f'{plant.outputs[i].dof} / {plant.drives[j].dof}', 'measured', lines,
-                       np.abs(h[:, i, j])) for i, j in pairs]
-    units = {plant.outputs[i].unit for i, _j in pairs}
-    spectrum = v.spectrum(
-        f'{plant.name}: FRFs ' + ('as played' if rate is not None else 'of the structure'),
-        v.axis('Frequency', 'Hz', 'linear'),
-        v.axis('FRF magnitude', f'{units.pop()}/V' if len(units) == 1 else None, 'log'), series)
+    spectrum, pairs = _frfs_drawn(plant, lines, rate)
 
-    elements = len(plant.outputs) * len(plant.drives)
+    counts = _counts(plant, pairs)
     rows = [v.row('Modes', f'{len(plant.frequency)} of {whole.num_shapes}', None, 'info'),
             v.row('Moved up', float(plant.lifted), '', 'info'),
             v.row('Left out', float(plant.dropped), '', 'info'),
-            v.row('Drives', float(len(plant.drives)), '', 'info'),
-            v.row('Outputs', float(len(plant.outputs)), '', 'info'),
-            v.row('Units', ', '.join(dict.fromkeys(row.unit for row in plant.outputs)),
-                  None, 'info'),
+            *counts[:3],
             v.row('Delay', float(plant.delay_samples()), 'samples', 'info'),
-            v.row('Drawn', f'{len(pairs)} of the {elements} FRFs' if len(pairs) < elements
-                  else f'all {elements} FRFs', None, 'info')]
+            counts[3]]
     if plant.band_hz is None:
         rows.append(v.row('Filter', 'plain: each mode is right at its own frequency, and the '
                           'response away from it bends toward half the sample rate; name a '
@@ -170,7 +267,7 @@ def plant_file(project: Any, params: dict[str, Any]) -> dict[str, Any]:
     os.close(handle)
     with core_refusals():
         checksum = plant.write(path)
-    return {'path': path, 'sha256': checksum, 'name': plant.name, 'kind': 'modal',
+    return {'path': path, 'sha256': checksum, 'name': plant.name, 'kind': plant.kind,
             'summary': plant.summary()}
 
 
@@ -182,4 +279,13 @@ OPERATIONS = (
                 'Shows the plant\'s rows, the FRFs it will play and what was changed in the '
                 'set to make it.',
         params=PARAMS, outputs=('spectrum', 'table', 'reading'), run=simulation_plant),
+    Operation(
+        id='project.simulation_plant_frf', title='Simulation Plant from FRFs',
+        workspace='simulate',
+        summary='A set of FRFs at a channel table\'s rows as the plant a simulated test runs '
+                'on: the table\'s Drive rows drive it, in volts, and its other rows read the '
+                'FRFs of their own quantity at their DOFs. Shows the plant\'s rows, the FRFs '
+                'it will play and what the simulator plays of them.',
+        params=FRF_PARAMS, outputs=('spectrum', 'table', 'reading'),
+        run=simulation_plant_frf),
 )
