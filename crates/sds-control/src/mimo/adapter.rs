@@ -265,34 +265,71 @@ pub fn file_on_grid(setup: &MimoSetup, path: &str, sha256: &str) -> Result<GridR
         ));
     }
     let r = hertzforge_reference::native::read(&dir).map_err(|e| e.to_string())?;
-    let (lines, df) = grid_of(setup);
-    if (r.df_hz - df).abs() > 1e-9 * df || r.lines() != lines {
+    Ok(GridReference {
+        spec: file_reference_on_frame(
+            r,
+            setup.estimation.fs_hz,
+            setup.estimation.n_pts,
+            setup.controlled(),
+        )?,
+        source: format!("file {} ({})", dir.display(), hash),
+    })
+}
+
+/// A reference read from a file, on the lines of a run whose frame is `n_pts` points
+/// at `fs_hz` and which controls `controlled` quantities.
+///
+/// The run's grid goes up to half the sample rate. A reference is built on the lines
+/// up to the analysis bandwidth, `fs / 2.56`, the lines a setup's reference may use,
+/// so the file the service itself writes for a large reference stops below the top of
+/// the grid. A file on the grid's spacing that stops short is taken as it stands: the
+/// lines it holds keep their values, their alarm and abort lines and the band, and
+/// the lines above it hold nothing, as the lines outside an inline reference do. A
+/// file on another spacing, or one that goes on past the grid, is refused.
+pub fn file_reference_on_frame(
+    r: hertzforge_reference::Reference,
+    fs_hz: f64,
+    n_pts: usize,
+    controlled: usize,
+) -> Result<ReferenceSpec, String> {
+    let (lines, df) = (n_pts / 2 + 1, fs_hz / n_pts as f64);
+    if (r.df_hz - df).abs() > 1e-9 * df || r.lines() > lines {
         return Err(format!(
             "the reference file has {} lines of {} Hz and the setup's grid has {lines} lines of \
-             {df} Hz; build the reference on the setup's grid (sample rate {} Hz, {} points)",
+             {df} Hz; build the reference on the setup's grid (sample rate {fs_hz} Hz, {n_pts} \
+             points)",
             r.lines(),
             r.df_hz,
-            setup.estimation.fs_hz,
-            setup.estimation.n_pts
         ));
     }
-    if r.n() != setup.controlled() {
+    if r.n() != controlled {
         return Err(format!(
-            "the reference file is {} by {} and the setup controls {} quantities; choose a \
-             reference written for these controls",
+            "the reference file is {} by {} and the setup controls {controlled} quantities; \
+             choose a reference written for these controls",
             r.n(),
             r.n(),
-            setup.controlled()
         ));
     }
-    Ok(GridReference {
-        spec: ReferenceSpec {
-            sdm: r.sdm,
-            tolerances: r.tolerances,
-            band: r.band,
-            df_hz: r.df_hz,
-        },
-        source: format!("file {} ({})", dir.display(), hash),
+    let n = r.n();
+    let (mut sdm, mut tolerances) = (r.sdm, r.tolerances);
+    if sdm.lines() < lines {
+        let mut data = sdm.data().to_vec();
+        data.resize(lines * HermitianStack::packed_len(n), C64::new(0.0, 0.0));
+        sdm = HermitianStack::from_packed(lines, n, data).map_err(|e| e.0)?;
+        for limit in [
+            &mut tolerances.alarm_upper,
+            &mut tolerances.alarm_lower,
+            &mut tolerances.abort_upper,
+            &mut tolerances.abort_lower,
+        ] {
+            limit.resize(lines * n, f64::NAN);
+        }
+    }
+    Ok(ReferenceSpec {
+        sdm,
+        tolerances,
+        band: r.band,
+        df_hz: df,
     })
 }
 
@@ -3580,6 +3617,97 @@ mod tests {
         assert_eq!(sim_plant_for(4, 4), Some(SimStandardPlant::Modal4x4));
         assert_eq!(sim_plant_for(12, 6), Some(SimStandardPlant::Modal12x6));
         assert_eq!(sim_plant_for(3, 2), None);
+    }
+
+    /// A reference of 24 controls on 1 Hz lines from 20 to 1000 Hz, built for a frame
+    /// of 4096 points at 4096 Hz. It holds more values than a setup carries inline, so
+    /// the service writes it as a reference folder; this is that folder, read back.
+    fn large_reference(name: &str) -> hertzforge_reference::Reference {
+        let root =
+            std::env::temp_dir().join(format!("sds-file-on-frame-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let tables: Vec<Value> = (0..24)
+            .map(|k| {
+                json!({"label": format!("C{k}"), "rows": [
+                    {"freq_hz": 20, "psd_g2_hz": 0.01}, {"freq_hz": 1000, "psd_g2_hz": 0.01}]})
+            })
+            .collect();
+        let params = json!({"grid": {"fs_hz": 4096, "n_pts": 4096}, "tables": tables,
+                            "alarm_db": [3, 3], "abort_db": [6, 6]});
+        let (v, _) =
+            crate::mimo::reference::build_breakpoints(params.as_object().unwrap(), &root).unwrap();
+        assert_eq!(v["reference"]["kind"], "file", "{}", v["errors"]);
+        let r =
+            hertzforge_reference::native::read(Path::new(v["reference"]["path"].as_str().unwrap()))
+                .unwrap();
+        std::fs::remove_dir_all(&root).ok();
+        r
+    }
+
+    #[test]
+    fn a_reference_file_that_stops_at_the_analysis_bandwidth_goes_on_the_run_grid() {
+        let r = large_reference("short");
+        // The file holds the lines to 4096 / 2.56 = 1600 Hz, and the run's grid goes on
+        // to 2048 Hz.
+        assert_eq!((r.lines(), r.band), (1601, (20, 1001)));
+        let spec = file_reference_on_frame(r.clone(), 4096.0, 4096, 24).unwrap();
+        assert_eq!(
+            (spec.sdm.lines(), spec.sdm.n(), spec.band, spec.df_hz),
+            (2049, 24, (20, 1001), 1.0)
+        );
+        // The lines the file holds are the file's; the lines above it are zero.
+        let held = r.sdm.data().len();
+        assert_eq!(&spec.sdm.data()[..held], r.sdm.data());
+        assert!(spec.sdm.data()[held..]
+            .iter()
+            .all(|v| *v == C64::new(0.0, 0.0)));
+        assert!((spec.sdm.get(500, 7, 7).re - 0.01).abs() < 1e-12);
+        // So are the alarm and abort lines, with none above the file.
+        let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+        for (on_grid, in_file) in [
+            (&spec.tolerances.alarm_upper, &r.tolerances.alarm_upper),
+            (&spec.tolerances.alarm_lower, &r.tolerances.alarm_lower),
+            (&spec.tolerances.abort_upper, &r.tolerances.abort_upper),
+            (&spec.tolerances.abort_lower, &r.tolerances.abort_lower),
+        ] {
+            assert_eq!(on_grid.len(), 2049 * 24);
+            assert_eq!(bits(&on_grid[..in_file.len()]), bits(in_file));
+            assert!(on_grid[in_file.len()..].iter().all(|x| x.is_nan()));
+        }
+        let at = 500 * 24 + 7;
+        assert!((spec.tolerances.abort_upper[at] - 0.01 * 10f64.powf(0.6)).abs() < 1e-12);
+        assert!((spec.tolerances.alarm_lower[at] - 0.01 * 10f64.powf(-0.3)).abs() < 1e-12);
+        // A file that holds every line of the grid is taken unchanged.
+        let whole = file_reference_on_frame(r.clone(), 3200.0, 3200, 24).unwrap();
+        assert_eq!(whole.sdm.data(), r.sdm.data());
+        assert_eq!(
+            bits(&whole.tolerances.abort_upper),
+            bits(&r.tolerances.abort_upper)
+        );
+    }
+
+    #[test]
+    fn a_reference_file_off_the_run_grid_is_refused() {
+        let r = large_reference("refused");
+        // Another line spacing.
+        let e = file_reference_on_frame(r.clone(), 4096.0, 2048, 24).unwrap_err();
+        assert!(
+            e.contains("1601 lines of 1 Hz") && e.contains("1025 lines of 2 Hz"),
+            "{e}"
+        );
+        // The grid's spacing, with lines past the top of the grid: 1 Hz lines to 1600 Hz
+        // for a run whose grid ends at 1024 Hz.
+        let e = file_reference_on_frame(r.clone(), 2048.0, 2048, 24).unwrap_err();
+        assert!(
+            e.contains("1601 lines of 1 Hz") && e.contains("1025 lines of 1 Hz"),
+            "{e}"
+        );
+        // Another number of controls.
+        let e = file_reference_on_frame(r, 4096.0, 4096, 23).unwrap_err();
+        assert!(
+            e.contains("24 by 24") && e.contains("controls 23 quantities"),
+            "{e}"
+        );
     }
 
     #[test]
