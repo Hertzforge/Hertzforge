@@ -5439,7 +5439,11 @@ law.
 | `operator`, `article`, `notes`, `specification`, `record`, `metadata` | as Sine's | Sine's, for the run's record. None of them changes how the run drives |
 
 MIMO Sine takes no `capture` and no `cola`: a configuration that gives either is refused
-`bad_params` at `config.capture` or `config.cola`. A configuration whose shape is wrong is refused
+`bad_params` at `config.capture` or `config.cola`. A member the table above does not give, at any
+depth (a misspelt `peak_V` in a drive), is refused `bad_params` at its path
+(`config.channels.drives[0].peak_V`), not taken for its default; a law's `params` are checked
+against its catalog entry instead (`law_param_unknown`), and a `simulator` member, written before
+the structure became the station's, is taken and not read. A configuration whose shape is wrong is refused
 `bad_params` naming the field in `detail.param` as the request's own path; its content errors are
 refused `config_invalid` with the items, located by `field` (the path inside the configuration,
 `channels.drives[1].abort_vpk`, with no `config.` before it).

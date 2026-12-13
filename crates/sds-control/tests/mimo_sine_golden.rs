@@ -321,7 +321,7 @@ fn mimo_sine_golden_the_states_are_the_service_objects() {
     review.rung = None;
     review.frequency_hz = None;
     review.direction = None;
-    review.sweeps = Some((0, Some(2)));
+    review.sweeps = Some((0, Some(4)));
     review.elapsed_s = None;
     review.at_level_s = None;
     review.remaining_s = None;
