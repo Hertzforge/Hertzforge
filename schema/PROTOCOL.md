@@ -6090,7 +6090,11 @@ down; one still live twice its stop ramp later (at least ten seconds) is aborted
   `tone_abort`, `tone_abort_at_ceiling`, `tone_unreadable`, `band_abort`, `limit_abort` or
   `station_stop`; `law_fault` for a law fault (its `part` the floor, a tone or a band); `run_error`
   or `run_thread_failure` for a fault. `part`, `control` and `drive` are what the end names.
-  `ramp_s` is the ramp down's length, null for an end that did not ramp.
+  `ramp_s` is the ramp down's length, null for an end that did not ramp. A band ends the run
+  `band_abort` after 3 floor loops in a row outside its abort band on a control. A band folded
+  into the floor's reference is the floor law's to raise: over its abort band counts from its
+  first judged loop, under it only once it has been read inside its abort band on that control
+  or after 10 judged loops, so a law that limits its step per loop has the loops to bring it up.
 - `record` appears once a run folder is claimed (Run Folders).
 
 ### MIMO Mixed Mode Run Folders

@@ -17,6 +17,15 @@ use hertzforge_sdm::law::{MimoLoopInputs, MimoLoopOutputs};
 /// Loops in a row a servoed band's mean level may sit outside its abort band.
 pub const BAND_ABORT_LOOPS: u32 = 3;
 
+/// The floor loops a folded band is given to come up to its level before an
+/// under-test counts toward its abort. A folded band is the floor law's to
+/// raise, and a law that limits its step per loop needs loops for it: Mayes and
+/// Rohe's +100 % a loop (`independent`) takes four loops to add 10 dB, and on
+/// the NI loopback `independent` and `band_average` read a 10 dB band at
+/// -6 dB three loops after it entered and aborted `band_abort` there. An
+/// over-test counts from the first loop.
+pub const BAND_SETTLE_LOOPS: u32 = 10;
+
 /// What one batch's end looked like: the input frame it ended at, each
 /// tone's frequency (`NaN` when out) and each band's center (`NaN` when
 /// out).
@@ -643,8 +652,11 @@ impl MimoMixedService {
     /// floor's own reference against the band's increment (the floor law's
     /// reference less the floor's), dB per control, on the judged (`ripe`)
     /// lines; NaN while none of its lines is judged. Outside its abort band for `BAND_ABORT_LOOPS` loops in a
-    /// row it aborts `band_abort`, naming the band and the control. `false`
-    /// when the run is ending.
+    /// row it aborts `band_abort`, naming the band and the control. Over the
+    /// band counts from the first judged loop; under it counts once the band
+    /// has been read inside its abort band on that control, or after
+    /// [`BAND_SETTLE_LOOPS`] judged loops (the floor law's time to raise it).
+    /// `false` when the run is ending.
     fn judge_folded_bands(
         &mut self,
         meas: &HermitianStack,
@@ -657,6 +669,7 @@ impl MimoMixedService {
         let mut w = vec![0.0; self.lines];
         for b in self.bands.iter_mut().filter(|b| b.law.is_none()) {
             crate::band::weights_at(&b.width, b.center_hz, df, &mut w);
+            let mut judged = false;
             for i in 0..n {
                 let (mut a, mut st) = (0.0, 0.0);
                 for (l, _) in w.iter().enumerate().filter(|&(l, &x)| x >= 1.0 && ripe[l]) {
@@ -673,7 +686,12 @@ impl MimoMixedService {
                 };
                 let e = b.error_db[i];
                 let (lo, hi) = b.abort_db[i];
-                if e.is_finite() && (e < -lo || e > hi) {
+                judged |= e.is_finite();
+                if e.is_finite() && e >= -lo && e <= hi {
+                    b.settled[i] = true;
+                }
+                let under_judged = b.settled[i] || b.judged_loops >= BAND_SETTLE_LOOPS;
+                if e.is_finite() && (e > hi || (e < -lo && under_judged)) {
                     b.over_loops[i] += 1;
                 } else {
                     b.over_loops[i] = 0;
@@ -691,6 +709,9 @@ impl MimoMixedService {
                         ),
                     });
                 }
+            }
+            if judged {
+                b.judged_loops = b.judged_loops.saturating_add(1);
             }
         }
         match trip {
