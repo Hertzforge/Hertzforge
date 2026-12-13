@@ -167,7 +167,7 @@ impl std::fmt::Display for ServiceError {
         match self {
             ServiceError::Config(s) => write!(f, "config error: {s}"),
             ServiceError::BadState(s) => write!(f, "bad state: {s}"),
-            ServiceError::Plant(s) => write!(f, "plant error: {s}"),
+            ServiceError::Plant(s) => write!(f, "station error: {s}"),
             ServiceError::LevelZero => write!(
                 f,
                 "the target level is 0 V, so a step in dB has nothing to scale: set a level \

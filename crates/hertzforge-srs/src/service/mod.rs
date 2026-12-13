@@ -140,7 +140,7 @@ impl std::fmt::Display for ServiceError {
         match self {
             ServiceError::Config(e) => write!(f, "{e}"),
             ServiceError::BadState(s) => write!(f, "bad state: {s}"),
-            ServiceError::Plant(s) => write!(f, "plant error: {s}"),
+            ServiceError::Plant(s) => write!(f, "station error: {s}"),
             ServiceError::Io(s) => write!(f, "io error: {s}"),
             ServiceError::Cancelled(s) => write!(f, "cancelled: {s}"),
             ServiceError::DriveCeiling {

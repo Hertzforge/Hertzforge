@@ -1022,6 +1022,10 @@ impl Actor {
         );
         self.publish();
         self.finish_record();
+        // The station goes with the run: a finished run that kept its tasks
+        // reserved refused the next module's arm (NI -50103, bench 2026-12-13).
+        // Its figures, identification and law values are already published.
+        let _ = guarded(|| self.engine.release());
         self.lock = None;
     }
 
