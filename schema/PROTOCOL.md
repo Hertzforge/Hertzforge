@@ -7825,7 +7825,7 @@ channel). `points` is for the time quantities only. `{"default":true}` brings th
 | `envelope` | a control | one `spectrum` (time) | **Envelope**: the last play's response with the alarm (`tolerance`) and abort (`abort`) bands about the centre the play was watched against |
 | `drive` | a drive | one `spectrum` (time) | **Drive**: the last play's drive as played, V |
 | `limit` | a limit channel | one `spectrum` (time) | **Limit**: the last play's limit channel with its bounds |
-| `frf` | a control or limit channel | **Identification Gain**, **Identification Phase** (`spectrum`s, x `Frequency` Hz log) | `abs(H)` to each drive and its phase, on the identification grid |
+| `frf` | a control or limit channel | **Identification Gain**, **Identification Phase** (`spectrum`s, x `Frequency` Hz log) | `abs(H)` to each drive and its phase, on the identification grid; a path's phase is left out (NaN) on a line where its gain is under 0.01 of the line's largest to the channel |
 | `coherence` | a control or limit channel | one `spectrum` | **Coherence**: the channel's multiple coherence with `coherence_floor` |
 | `condition` | none | one `spectrum` | **Conditioning**: the condition number by line, in the band |
 | `prediction` | none | one `table` | The prediction's rows, held controls first |

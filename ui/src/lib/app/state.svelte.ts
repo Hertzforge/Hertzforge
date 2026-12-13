@@ -3050,7 +3050,11 @@ export class AppState {
 			setupTitle: () => this.mimoTwr.status?.title ?? (config.popout ? null : this.mimoTwr.setup.title),
 			showing: () => mimoTwrPopout || (!config.popout && this.workspace === 'acquire' && this.tests.screen === 'mimo_twr' && this.mimoTwr.step === 'run'),
 			page: mimoTwrPopout ? config.page : null
-		}, () => (this.mimoTwr.status ? this.mimoTwr.status.run_id : undefined));
+		}, () => (this.mimoTwr.status ? this.mimoTwr.status.run_id : undefined), () => {
+			const chs = (this.mimoTwr.served?.config ?? this.mimoTwr.wire).channels;
+			const of = (role: string) => chs.filter((c) => c.role === role).map((c) => c.channel);
+			return chs.length ? { controls: of('control'), drives: of('drive'), limits: of('limit') } : null;
+		});
 		const srsPopout = config.popout && config.popoutTest === 'srs';
 		this.srsViews = new SrsViewsState(
 			this.control,

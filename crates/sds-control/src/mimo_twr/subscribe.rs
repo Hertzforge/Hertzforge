@@ -945,6 +945,7 @@ fn frf_views(f: &Figures, k: usize, id: &str, arrays: &mut Arrays) -> Vec<Value>
             .collect()
     };
     let unit = format!("{}/V", f.unit(id));
+    let phase = phase_where_heard(gain, phase);
     vec![
         views::spectrum(
             arrays,
@@ -959,10 +960,63 @@ fn frf_views(f: &Figures, k: usize, id: &str, arrays: &mut Arrays) -> Vec<Value>
             "Identification Phase",
             &freq_x(),
             &Axis::new("Phase", Some("deg"), Scale::Linear),
-            named(phase),
+            named(&phase),
             Some("frequency"),
         ),
     ]
+}
+
+/// The fraction of a line's largest gain to a channel under which a path's
+/// phase is not drawn: 40 dB down.
+const PHASE_FLOOR: f64 = 0.01;
+
+/// Each drive's phase to a channel, left out (NaN) on a line where that
+/// path's gain is under `PHASE_FLOOR` of the line's largest. A path the
+/// channel barely hears has the noise's phase, which spans the whole range:
+/// on a decoupled four by four (the NI loopback, 2026-12-13) the twelve
+/// unheard paths drew a solid band over the four that carry the drive.
+fn phase_where_heard(gain: &[Vec<f64>], phase: &[Vec<f64>]) -> Vec<Vec<f64>> {
+    let lines = gain.iter().map(Vec::len).max().unwrap_or(0);
+    let most: Vec<f64> = (0..lines)
+        .map(|i| {
+            gain.iter()
+                .filter_map(|g| g.get(i).copied())
+                .filter(|g| g.is_finite())
+                .fold(0.0, f64::max)
+        })
+        .collect();
+    phase
+        .iter()
+        .zip(gain)
+        .map(|(p, g)| {
+            p.iter()
+                .enumerate()
+                .map(|(i, &v)| match (g.get(i), most.get(i)) {
+                    (Some(&gi), Some(&m)) if m > 0.0 && gi >= PHASE_FLOOR * m => v,
+                    _ => f64::NAN,
+                })
+                .collect()
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod phase_tests {
+    use super::*;
+
+    #[test]
+    fn a_path_forty_db_under_the_lines_strongest_has_no_phase_drawn() {
+        let gain = vec![vec![1.0, 0.5, 0.0], vec![0.001, 0.4, 0.0]];
+        let phase = vec![vec![10.0, 20.0, 30.0], vec![-170.0, 25.0, 35.0]];
+        let out = phase_where_heard(&gain, &phase);
+        assert_eq!(out[0][..2], [10.0, 20.0]);
+        assert!(out[1][0].is_nan(), "a path at -60 dB is left out");
+        assert_eq!(out[1][1], 25.0);
+        assert!(
+            out[0][2].is_nan() && out[1][2].is_nan(),
+            "a line no path hears is left out"
+        );
+    }
 }
 
 fn ends(x: &[f64]) -> Vec<f64> {

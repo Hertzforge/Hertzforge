@@ -131,7 +131,7 @@
 {#snippet cards(kind: CardKind)}
 	{#if kind === 'level'}
 		<LawLine law={status?.law?.name ? { name: status.law.name, version: status.law.version ?? '', misses: status.misses } : null} testid="mtwr-run-law" />
-		<MtwrLevelCard {status} rows={mt.plays} {maxPlays} {fsHz} />
+		<MtwrLevelCard {status} rows={mt.plays} {maxPlays} {fsHz} identificationS={mt.served?.derived.identification_s ?? null} />
 	{:else if kind === 'errors'}
 		<MtwrErrorGrid rows={mt.plays} controls={mt.runControls} />
 	{:else if kind === 'drives'}

@@ -163,6 +163,7 @@ export function plotTitle(spec: PlotPanelSpec, type: PlotType | null): string {
 	if (spec.title) return spec.title;
 	const words = type?.words ?? spec.quantity;
 	if (type?.parts && spec.parts !== undefined) return `${words}: ${partWords(spec.parts)}`;
+	if (type?.channels && spec.channels === 'all' && type.allWords) return `${words}: ${type.allWords}`;
 	return type?.channels ? `${words}: ${channelWords(spec.channels)}` : words;
 }
 

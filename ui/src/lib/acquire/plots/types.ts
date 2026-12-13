@@ -19,6 +19,8 @@ export interface PlotType {
 	group: 'frequency' | 'time' | 'numbers' | 'other';
 	/** Takes a channel selector. */
 	channels: boolean;
+	/** What its title calls every channel ('all inputs' when absent): 'every drive' for a drive's plot. */
+	allWords?: string;
 	/** The named channel choices the service takes for it; all three when absent. */
 	selectors?: ('all' | 'control' | 'limited')[];
 	/** Drawn against time: takes a point count and a time window, waveform or envelope. */

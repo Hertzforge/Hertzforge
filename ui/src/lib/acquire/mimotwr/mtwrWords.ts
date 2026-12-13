@@ -21,6 +21,7 @@ import type {
 } from '$lib/protocol/mimoTwr';
 import type { Status } from '$lib/protocol/types';
 import { formatNumber } from '$lib/viz/format';
+import { clock } from '../words';
 
 export const MTWR_OUTCOME_WORDS: Record<MimoTwrOutcome, string> = {
 	completed: 'Completed',
@@ -188,4 +189,15 @@ export function repeatWords(s: Pick<MimoTwrState, 'plays'> | null): string {
 	if (!s) return '-';
 	const p = s.plays;
 	return p.of_repeats === null ? `${p.repeats}` : `${p.repeats} of ${p.of_repeats}`;
+}
+
+/**
+ * Identification under way: how long it has run, against the service's estimate when there is one.
+ * Past the estimate it says so rather than counting down below zero.
+ */
+export function identificationWords(ranS: number, takesS: number | null): string {
+	const ran = clock(Math.max(0, ranS));
+	if (takesS === null || !(takesS > 0)) return `Running, ${ran}`;
+	if (ranS > takesS) return `Running, ${ran}, past the ${clock(takesS)} estimated`;
+	return `Running, ${ran} of about ${clock(takesS)}`;
 }
