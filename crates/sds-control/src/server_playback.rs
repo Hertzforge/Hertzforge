@@ -321,7 +321,10 @@ impl Service {
             }
             let fs = run.drive.file.rate_hz;
             let plan = match inner.stations.selected() {
-                Selection::Sim => sim_plan(fs, &tbl),
+                Selection::Sim => {
+                    inner.stations.no_given_plant("Playback")?;
+                    sim_plan(fs, &tbl)
+                }
                 Selection::Ni { devices } => {
                     let (inputs, outputs) = hertzforge_station::physical_from_table(&tbl);
                     StationPlan::Ni {

@@ -269,6 +269,7 @@ impl Service {
             }
             let (plan, hardware) = match inner.stations.selected() {
                 Selection::Sim => {
+                    inner.stations.no_given_plant("MIMO Shock")?;
                     station::models_unchanged(
                         w.plant.as_deref(),
                         inner.stations.sim_models().shock_plant.as_deref(),

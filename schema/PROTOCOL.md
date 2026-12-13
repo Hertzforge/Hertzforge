@@ -2566,7 +2566,7 @@ by name instead.
 ```
 
 On the simulator `selected` also carries `simulator`: `{"shock_plant","sine_structure"}`, each a
-model's name or null, and `twr_structure` when it is set.
+model's name or null, and `twr_structure` and `plant` when they are set.
 
 The simulator's models are the plants the multiple-drive modules play on the simulator, chosen
 with the station: `shock_plant` is MIMO Shock's plant, `sine_structure` the sine structure of MIMO
@@ -2584,6 +2584,28 @@ name the simulator does not have is refused `bad_params` (`detail.param`
 models are kept while NI is selected and are not used there. A MIMO run configured on other
 models than the station holds when it arms is refused `arm_refused` (`detail`: `configured`,
 `station`): configure it again.
+
+`simulator.plant` gives the simulator a plant of the test article's own in place of the named
+models: `{"path","sha256"}`, a plant file (`docs/plant-file.md`) by its full path on the computer
+that runs the test and the SHA-256 of its bytes, in hex. The service reads the file when it is
+selected and holds the plant until the simulator is selected again; `selected` then states it
+under `simulator.plant`: `{"name","kind","path","sha256","outputs","drives"}`, `kind` `modal` or
+`frf`, and each of `outputs` and `drives` a list of the plant's rows, `{"dof","quantity","unit"}`.
+A file that cannot be read, whose bytes do not have that SHA-256, that is named by a relative
+path or that is not a plant file is refused `bad_params` (`detail.param` `simulator.plant`) with
+the reason, and so is a plant given together with a named model.
+
+Random and MIMO Random play a plant from a file, on the rows of the channel table: each enabled
+row is found on the plant by its `node` and `direction` (a Drive row among the plant's drives,
+any other row among its outputs), and the plant is played in the table's order, without the rows
+the table leaves out. A table with a row the plant cannot place (no node or direction, no plant
+row there, another quantity or another unit) is said by `random.configure` and by
+`mimo_random.setup` as a `plant_unknown` error naming the rows, and refused `arm_refused` when
+the run arms (`detail`: `plant`, `rows`). Every other module refuses to arm while the simulator
+holds a plant from a file (`arm_refused`, `detail.plant`): it plays its own model, and a run on
+it would not be a run on the plant the station names. A run on a plant from a file names it in
+its record (`run.json` `sim`: `model` `plant_file`, and `plant` with the file's `name`, `kind`
+and `sha256`).
 
 `class` is `sim` (the simulator's plant), `ni_simulated` (driver-simulated NI devices: the real
 driver and tasks, no physical signal) or `ni_real` (physical NI devices). `source` follows from

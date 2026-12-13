@@ -306,6 +306,8 @@ pub struct StartContext {
     pub table: Option<hertzforge_channel_table::ChannelTable>,
     /// The NI devices the station selection names (empty on the simulator).
     pub ni_devices: Vec<String>,
+    /// The plant given as a file that the simulator holds, when it holds one.
+    pub plant: Option<std::sync::Arc<crate::sim_plant::PlantFile>>,
     /// The run's id (`m-0001`), for its record's folder and manifest.
     pub run_id: String,
     /// The channel table's revision, and the devices of the last scan (their models

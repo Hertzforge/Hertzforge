@@ -38,6 +38,7 @@ use crate::random::record as rrec;
 use crate::random::view::{End, RecordRef, State};
 use crate::record::tap::{self, Recording};
 use crate::record::{LogHandle, ProblemFn, RecordOptions, RecordStatus, RunRecord};
+use crate::sim_plant::PlantFile;
 use crate::station::{self, NiScanner, StationPlan};
 use crate::table::{Item, Report};
 use crate::views::Role;
@@ -905,9 +906,9 @@ pub struct ServiceDriver {
     handle: Arc<Handle>,
     /// An identification set to load when the run starts.
     pending_ident: Option<PathBuf>,
-    /// On the simulator, the size its table asks, `(inputs, drives)`, for the
-    /// setup's check; `None` on hardware.
-    sim_size: Option<(usize, usize)>,
+    /// On the simulator, the plant given as a file (when the station holds one) and
+    /// the channel table, for the setup's check; `None` on hardware.
+    sim: Option<(Option<Arc<PlantFile>>, ChannelTable)>,
 }
 
 /// The run's [`MimoRunHandle`]: the published state and a sender on the run thread's
@@ -1139,15 +1140,15 @@ impl ServiceDriver {
             shared,
             law,
             pending_ident: None,
-            sim_size: None,
+            sim: None,
         }
     }
 
     /// The driver for a run on the station `ctx` names: on the simulator its
-    /// setup's check says when the table is not a size the simulator plays.
+    /// setup's check says when the table is not one the simulator plays.
     pub fn on_station(mut self, ctx: &StartContext) -> ServiceDriver {
-        self.sim_size = (ctx.kind == "sim")
-            .then(|| ctx.table.as_ref().map(sim_size))
+        self.sim = (ctx.kind == "sim")
+            .then(|| ctx.table.clone().map(|table| (ctx.plant.clone(), table)))
             .flatten();
         self
     }
@@ -1198,15 +1199,25 @@ impl MimoRunDriver for ServiceDriver {
         items: Report,
     ) -> Validation {
         let mut v = super::check::numeric(&setup, items, law.clone());
-        // The simulator plays only its standard plants: a table of another size is
-        // said now, as the arm would refuse it. Hardware is not affected.
-        if let Some((inputs, drives)) = self.sim_size {
-            if sim_plant_for(inputs, drives).is_none() {
-                v.report.errors.push(Item::field(
-                    "plant_unknown",
-                    "setup.channels",
-                    sim_size_words(inputs, drives),
-                ));
+        // The simulator plays the plant its station holds on the rows the plant has,
+        // and with none held a standard plant of the table's size: a table it cannot
+        // play is said now, as the arm would refuse it. Hardware is not affected.
+        if let Some((plant, table)) = &self.sim {
+            let refusal = match plant {
+                Some(p) => station::given_plant_on(p, setup.estimation.fs_hz, table)
+                    .err()
+                    .map(|e| e.message),
+                None => {
+                    let (inputs, drives) = sim_size(table);
+                    sim_plant_for(inputs, drives)
+                        .is_none()
+                        .then(|| sim_size_words(inputs, drives))
+                }
+            };
+            if let Some(words) = refusal {
+                v.report
+                    .errors
+                    .push(Item::field("plant_unknown", "setup.channels", words));
             }
         }
         // A reference file is read and its hash checked now, so a wrong file is
@@ -2156,19 +2167,28 @@ impl Actor {
         let fs = setup.estimation.fs_hz;
         let mut sim_identity = None;
         let built = if ctx.kind == "sim" {
-            let plant = sim_plant_for(inputs, drives)
-                .ok_or_else(|| refused("arm_refused", sim_size_words(inputs, drives)))?;
+            // The plant the station holds, on this table's rows; with none held, the
+            // standard plant of the table's size.
+            let sim =
+                match &ctx.plant {
+                    Some(p) => {
+                        station::sim_spec(fs, Some(&station::given_plant_on(p, fs, &table)?), None)
+                    }
+                    None => SimPlantSpec {
+                        sample_rate_hz: fs,
+                        noise_level: 1e-4,
+                        shared_clock: true,
+                        seed: 0x4D49_4D4F,
+                        max_input_channels: inputs as u32,
+                        max_output_channels: drives as u32,
+                        plant: SimPlant::Modal(sim_plant_for(inputs, drives).ok_or_else(|| {
+                            refused("arm_refused", sim_size_words(inputs, drives))
+                        })?),
+                        ..SimPlantSpec::default()
+                    },
+                };
             let spec = StationSpec {
-                sim: SimPlantSpec {
-                    sample_rate_hz: fs,
-                    noise_level: 1e-4,
-                    shared_clock: true,
-                    seed: 0x4D49_4D4F,
-                    max_input_channels: inputs as u32,
-                    max_output_channels: drives as u32,
-                    plant: SimPlant::Modal(plant),
-                    ..SimPlantSpec::default()
-                },
+                sim,
                 ..StationSpec::default()
             };
             sim_identity = Some(station::sim_identity(&spec.sim));

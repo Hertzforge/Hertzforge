@@ -372,7 +372,10 @@ impl Service {
             let fs_hz = run.wire.fs();
             let (revision, devices) = (inner.table.revision, inner.stations.devices().to_vec());
             let plan = match inner.stations.selected() {
-                Selection::Sim => StationPlan::sim(fs_hz),
+                Selection::Sim => {
+                    inner.stations.no_given_plant("Explorer")?;
+                    StationPlan::sim(fs_hz)
+                }
                 Selection::Ni { devices } => {
                     let (inputs, outputs) =
                         hertzforge_station::physical_from_table(&inner.table.table);
