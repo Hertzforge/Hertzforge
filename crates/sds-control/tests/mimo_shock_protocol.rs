@@ -136,8 +136,14 @@ async fn mimo_shock_a_configuration_is_refused_by_shape_and_by_content() {
     // as in a configure (found by the agent sweep: they were taken and ignored).
     for (path, at) in [
         (&["bogus"][..], "config.bogus"),
-        (&["channels", "drives", "0", "peak_V"], "config.channels.drives[0].peak_V"),
-        (&["target", "pulses", "1", "amplitude"], "config.target.pulses[1].amplitude"),
+        (
+            &["channels", "drives", "0", "peak_V"],
+            "config.channels.drives[0].peak_V",
+        ),
+        (
+            &["target", "pulses", "1", "amplitude"],
+            "config.target.pulses[1].amplitude",
+        ),
         (&["schedule", "rungs"], "config.schedule.rungs"),
         (&["acquisition", "n_pts"], "config.acquisition.n_pts"),
         (&["control", "tracking"], "config.control.tracking"),
@@ -157,7 +163,10 @@ async fn mimo_shock_a_configuration_is_refused_by_shape_and_by_content() {
         o[path[path.len() - 1]] = json!(1);
         for dry in [true, false] {
             let e = c
-                .refused("mimo_shock.configure", json!({"config": cfg, "dry_run": dry}))
+                .refused(
+                    "mimo_shock.configure",
+                    json!({"config": cfg, "dry_run": dry}),
+                )
                 .await;
             assert_eq!(e["reason"], "bad_params", "{at}: {e}");
             assert_eq!(e["detail"]["param"], at, "{e}");
@@ -593,13 +602,19 @@ async fn mimo_shock_a_target_the_band_cannot_pass_is_warned_at_configure() {
     let mut cfg = config("auto");
     cfg["acquisition"] = json!({"fs_hz": 12800});
     let r = c
-        .ok("mimo_shock.configure", json!({"config": cfg, "dry_run": true}))
+        .ok(
+            "mimo_shock.configure",
+            json!({"config": cfg, "dry_run": true}),
+        )
         .await;
     assert!(fails(&r).is_empty(), "{r}");
     cfg["target"]["pulses"][0] = json!({"shape": "terminal_peak_sawtooth", "amplitude_g": 20,
                                         "duration_ms": 6});
     let r = c
-        .ok("mimo_shock.configure", json!({"config": cfg, "dry_run": true}))
+        .ok(
+            "mimo_shock.configure",
+            json!({"config": cfg, "dry_run": true}),
+        )
         .await;
     assert_eq!(fails(&r), ["target.pulses[0]"], "{r}");
 }

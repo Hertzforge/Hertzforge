@@ -260,7 +260,10 @@ async fn mimo_mixed_the_dry_run_refuses_a_member_it_does_not_read_and_a_law_of_t
             }
         }
         let r = c
-            .ok("mimo_mixed.configure", json!({"config": cfg, "dry_run": true}))
+            .ok(
+                "mimo_mixed.configure",
+                json!({"config": cfg, "dry_run": true}),
+            )
             .await;
         let e = errors(&r);
         assert!(
@@ -281,7 +284,10 @@ async fn mimo_mixed_the_dry_run_refuses_a_member_it_does_not_read_and_a_law_of_t
         .expect("a tone");
     cfg["parts"][tone_at]["body"]["phases_stated"] = json!(false);
     let r = c
-        .ok("mimo_mixed.configure", json!({"config": cfg, "dry_run": true}))
+        .ok(
+            "mimo_mixed.configure",
+            json!({"config": cfg, "dry_run": true}),
+        )
         .await;
     assert!(
         errors(&r).iter().any(|i| i["reason"] == "law_refuses_tone"
@@ -292,7 +298,10 @@ async fn mimo_mixed_the_dry_run_refuses_a_member_it_does_not_read_and_a_law_of_t
         let mut cfg = config();
         cfg["law"][role] = json!({"id": id});
         let r = c
-            .ok("mimo_mixed.configure", json!({"config": cfg, "dry_run": true}))
+            .ok(
+                "mimo_mixed.configure",
+                json!({"config": cfg, "dry_run": true}),
+            )
             .await;
         assert!(
             errors(&r)

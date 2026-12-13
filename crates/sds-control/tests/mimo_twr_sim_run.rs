@@ -2255,12 +2255,20 @@ async fn mimo_twr_the_dry_run_names_the_member_at_fault() {
     for (path, value, field) in [
         ("/channels/0/weight", json!(-1), "channels"),
         ("/ladder/rungs_db", json!([0, -6]), "ladder.rungs_db"),
-        ("/ladder/max_plays_per_rung", json!(9), "ladder.max_plays_per_rung"),
+        (
+            "/ladder/max_plays_per_rung",
+            json!(9),
+            "ladder.max_plays_per_rung",
+        ),
         ("/fs_hz", json!(2.0 * s.rate_hz()), "fs_hz"),
     ] {
         let mut cfg = base.clone();
         let (parent, key) = path.rsplit_once('/').unwrap();
-        let o = if parent.is_empty() { &mut cfg } else { cfg.pointer_mut(parent).unwrap() };
+        let o = if parent.is_empty() {
+            &mut cfg
+        } else {
+            cfg.pointer_mut(parent).unwrap()
+        };
         match key.parse::<usize>() {
             Ok(i) => o[i] = value,
             Err(_) => o[key] = value,

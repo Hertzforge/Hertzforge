@@ -396,8 +396,20 @@ fn members_known(setup: &Value) -> Result<(), MethodError> {
     closed(
         s,
         &[
-            "title", "channels", "space", "reference", "law", "estimation", "identification",
-            "control", "schedule", "backend", "operator", "article", "notes", "specification",
+            "title",
+            "channels",
+            "space",
+            "reference",
+            "law",
+            "estimation",
+            "identification",
+            "control",
+            "schedule",
+            "backend",
+            "operator",
+            "article",
+            "notes",
+            "specification",
             "record",
         ],
         p,
@@ -409,7 +421,14 @@ fn members_known(setup: &Value) -> Result<(), MethodError> {
         closed_each(
             ch,
             "drives",
-            &["channel", "ceiling_vrms", "abort_vrms", "peak_v", "shaker", "moving_mass_lb"],
+            &[
+                "channel",
+                "ceiling_vrms",
+                "abort_vrms",
+                "peak_v",
+                "shaker",
+                "moving_mass_lb",
+            ],
             p,
         )?;
         closed_each(ch, "limits", &["channel", "ceiling", "abort_margin_db"], p)?;
@@ -421,7 +440,13 @@ fn members_known(setup: &Value) -> Result<(), MethodError> {
             Some("virtual") => {
                 closed(
                     sp,
-                    &["kind", "dofs", "response_transform", "drive_transform", "dof_bands"],
+                    &[
+                        "kind",
+                        "dofs",
+                        "response_transform",
+                        "drive_transform",
+                        "dof_bands",
+                    ],
                     p,
                 )?;
                 closed_at(sp, "response_transform", TRANSFORM, p)?;
@@ -443,14 +468,26 @@ fn members_known(setup: &Value) -> Result<(), MethodError> {
     closed_at(
         s,
         "estimation",
-        &["fs_hz", "n_pts", "frames_per_loop", "window", "overlap", "memory_loops"],
+        &[
+            "fs_hz",
+            "n_pts",
+            "frames_per_loop",
+            "window",
+            "overlap",
+            "memory_loops",
+        ],
         p,
     )?;
     closed_at(
         s,
         "identification",
         &[
-            "level_db", "frames", "noise_frames", "coherence_floor", "condition_limit", "review",
+            "level_db",
+            "frames",
+            "noise_frames",
+            "coherence_floor",
+            "condition_limit",
+            "review",
             "start_vrms",
         ],
         p,
@@ -459,8 +496,16 @@ fn members_known(setup: &Value) -> Result<(), MethodError> {
         s,
         "control",
         &[
-            "frf", "frf_blend", "level_ramp_s", "shutdown_ramp_s", "max_loops_out", "cap_up_db",
-            "cap_down_db", "law_budget", "law_misses", "soft_start_db",
+            "frf",
+            "frf_blend",
+            "level_ramp_s",
+            "shutdown_ramp_s",
+            "max_loops_out",
+            "cap_up_db",
+            "cap_down_db",
+            "law_budget",
+            "law_misses",
+            "soft_start_db",
         ],
         p,
     )?;

@@ -41,7 +41,10 @@ fn mimo_mixed_identifies_a_lag_longer_than_a_quarter_frame() {
     let s = SineStructure::Linear4x4;
     let delay = 1500;
     let cfg = run_config(s, 0.25, Vec::new(), 2.0);
-    assert!(delay > 2 * (LINES - 1) / 4, "the delay is past a quarter frame");
+    assert!(
+        delay > 2 * (LINES - 1) / 4,
+        "the delay is past a quarter frame"
+    );
     let b: SimBackend = SimConfig::new()
         .sample_rate_hz(FS)
         .plant(s.build().model)
@@ -51,8 +54,14 @@ fn mimo_mixed_identifies_a_lag_longer_than_a_quarter_frame() {
         .transport_delay_samples(delay)
         .build();
     let laws = MimoMixedLaws::builtin(&cfg).expect("built-in laws");
-    let mut svc = MimoMixedService::new(cfg, table(s), Box::new(b), StationClass::HertzforgeSim, laws)
-        .expect("service");
+    let mut svc = MimoMixedService::new(
+        cfg,
+        table(s),
+        Box::new(b),
+        StationClass::HertzforgeSim,
+        laws,
+    )
+    .expect("service");
     svc.arm().expect("arm");
     let id = svc.identify().expect("identify");
     assert!(

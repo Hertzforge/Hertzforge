@@ -1157,7 +1157,7 @@ impl Actor {
                     "override_not_needed",
                     "The identification passed its gate and the prediction is within every \
                      ceiling; proceed instead.",
-                ))
+                ));
             }
             _ => return Err(wrong_state(&self.view, "Overriding")),
         };

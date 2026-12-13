@@ -248,7 +248,10 @@ async fn mimo_sine_every_refusal_of_a_configuration_is_named() {
     });
     long["test"]["end"] = json!({"sweeps": 3});
     let r = c
-        .ok("mimo_sine.configure", json!({"config": long, "dry_run": true}))
+        .ok(
+            "mimo_sine.configure",
+            json!({"config": long, "dry_run": true}),
+        )
         .await;
     assert!(
         !r["errors"]
@@ -262,14 +265,23 @@ async fn mimo_sine_every_refusal_of_a_configuration_is_named() {
     // not taken for its default.
     for (path, at) in [
         (&["bogus"][..], "config.bogus"),
-        (&["channels", "drives", "1", "peak_V"][..], "config.channels.drives[1].peak_V"),
+        (
+            &["channels", "drives", "1", "peak_V"][..],
+            "config.channels.drives[1].peak_V",
+        ),
         (
             &["channels", "controls", "0", "profile", "rows", "0", "abort"][..],
             "config.channels.controls[0].profile.rows[0].abort",
         ),
         (&["test", "seconds"][..], "config.test.seconds"),
-        (&["identification", "resolution"][..], "config.identification.resolution"),
-        (&["control", "tracking_hz"][..], "config.control.tracking_hz"),
+        (
+            &["identification", "resolution"][..],
+            "config.identification.resolution",
+        ),
+        (
+            &["control", "tracking_hz"][..],
+            "config.control.tracking_hz",
+        ),
         (&["control", "law", "param"][..], "config.control.law.param"),
     ] {
         let e = c

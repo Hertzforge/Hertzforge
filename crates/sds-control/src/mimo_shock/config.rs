@@ -212,9 +212,23 @@ fn members_known(config: &Value) -> Result<(), MethodError> {
         c,
         "config",
         &[
-            "title", "channels", "target", "timing", "verdict", "acquisition", "schedule",
-            "spacing", "identification", "control", "capture", "operator", "article", "notes",
-            "specification", "record", "metadata",
+            "title",
+            "channels",
+            "target",
+            "timing",
+            "verdict",
+            "acquisition",
+            "schedule",
+            "spacing",
+            "identification",
+            "control",
+            "capture",
+            "operator",
+            "article",
+            "notes",
+            "specification",
+            "record",
+            "metadata",
             // Taken and not read: the plant is the station's (Stations).
             "simulator",
         ],
@@ -227,7 +241,11 @@ fn members_known(config: &Value) -> Result<(), MethodError> {
         "config.channels.drives",
         &["channel", "ceiling_vpk", "abort_vpk"],
     )?;
-    closed_each(g(ch, "limits"), "config.channels.limits", &["channel", "abort_peak"])?;
+    closed_each(
+        g(ch, "limits"),
+        "config.channels.limits",
+        &["channel", "abort_peak"],
+    )?;
     let t = g(c, "target");
     let kind = g(t, "kind").and_then(Value::as_str);
     closed(
@@ -251,7 +269,12 @@ fn members_known(config: &Value) -> Result<(), MethodError> {
                 Some(p),
                 &at,
                 &[
-                    "shape", "amplitude_g", "duration_ms", "polarity", "rise_frac", "fall_frac",
+                    "shape",
+                    "amplitude_g",
+                    "duration_ms",
+                    "polarity",
+                    "rise_frac",
+                    "fall_frac",
                     "compensation",
                 ],
             )?;
@@ -262,7 +285,11 @@ fn members_known(config: &Value) -> Result<(), MethodError> {
             )?;
         }
     }
-    closed(g(c, "timing"), "config.timing", &["mode", "window_s", "delays_s"])?;
+    closed(
+        g(c, "timing"),
+        "config.timing",
+        &["mode", "window_s", "delays_s"],
+    )?;
     closed(
         g(c, "acquisition"),
         "config.acquisition",
@@ -271,7 +298,12 @@ fn members_known(config: &Value) -> Result<(), MethodError> {
     closed(
         g(c, "schedule"),
         "config.schedule",
-        &["mode", "levels_db", "max_pulses_per_level", "full_level_pulses"],
+        &[
+            "mode",
+            "levels_db",
+            "max_pulses_per_level",
+            "full_level_pulses",
+        ],
     )?;
     closed(
         g(c, "spacing"),
@@ -288,14 +320,28 @@ fn members_known(config: &Value) -> Result<(), MethodError> {
         ctl,
         "config.control",
         &[
-            "law", "law_budget", "seed_budget_s", "law_misses", "max_pulses", "max_growth_db",
-            "max_band_growth_db", "divergence_pulses", "divergence_drive_ratio",
-            "first_drive_ratio", "abort_db", "scaled_aborts", "max_velocity_ips",
+            "law",
+            "law_budget",
+            "seed_budget_s",
+            "law_misses",
+            "max_pulses",
+            "max_growth_db",
+            "max_band_growth_db",
+            "divergence_pulses",
+            "divergence_drive_ratio",
+            "first_drive_ratio",
+            "abort_db",
+            "scaled_aborts",
+            "max_velocity_ips",
             "max_displacement_in",
         ],
     )?;
     closed(g(ctl, "law"), "config.control.law", &["id", "params"])?;
-    closed(g(c, "specification"), "config.specification", &["document", "clause"])?;
+    closed(
+        g(c, "specification"),
+        "config.specification",
+        &["document", "clause"],
+    )?;
     closed(g(c, "record"), "config.record", &["streams"])
 }
 
@@ -1389,7 +1435,7 @@ impl WireMs {
             }
             r.warnings.push(Item::field(
                 "target_fails_in_band",
-                &format!("target.pulses[{c}]"),
+                format!("target.pulses[{c}]"),
                 format!(
                     "Control {}: its target cut to the band from {} to {} Hz is {}, so no \
                      pulse can pass its judge at any level and the review will hold the run \

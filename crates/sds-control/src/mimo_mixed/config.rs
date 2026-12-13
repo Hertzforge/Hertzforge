@@ -738,7 +738,11 @@ pub fn check(
                 format!(
                     "\"{}\" is not a member of {}; check its spelling.",
                     at.rsplit('.').next().unwrap_or(&at),
-                    if parent.is_empty() { "the configuration" } else { &parent }
+                    if parent.is_empty() {
+                        "the configuration"
+                    } else {
+                        &parent
+                    }
                 ),
             ));
             return (r, None);

@@ -275,14 +275,20 @@ impl MimoTwrEngine {
             .validate()
             .map_err(|e| cfg_err(format!("the reference: {}", e.message)))?;
         if reference.sha256 != config.reference.sha256 {
-            return Err(cfg_at("reference.sha256", "the reference is not the one the setup names"));
+            return Err(cfg_at(
+                "reference.sha256",
+                "the reference is not the one the setup names",
+            ));
         }
         let fs = config.fs_hz;
         if !(fs.is_finite() && fs > 0.0) || (reference.fs_hz - fs).abs() > 1e-9 * fs {
-            return Err(cfg_at("fs_hz", format!(
-                "the rate is {fs} Hz and the reference's {} Hz; they must be one stated rate",
-                reference.fs_hz
-            )));
+            return Err(cfg_at(
+                "fs_hz",
+                format!(
+                    "the rate is {fs} Hz and the reference's {} Hz; they must be one stated rate",
+                    reference.fs_hz
+                ),
+            ));
         }
         let of = |role| {
             config
@@ -298,19 +304,22 @@ impl MimoTwrEngine {
             of(ChannelRole::Drive),
         );
         if cs.is_empty() || cs.len() > MAX_CONTROLS {
-            return Err(cfg_at("channels", format!(
-                "{} controls; 1 to {MAX_CONTROLS}",
-                cs.len()
-            )));
+            return Err(cfg_at(
+                "channels",
+                format!("{} controls; 1 to {MAX_CONTROLS}", cs.len()),
+            ));
         }
         if ds.is_empty() || ds.len() > MAX_DRIVES {
-            return Err(cfg_at("channels", format!("{} drives; 1 to {MAX_DRIVES}", ds.len())));
+            return Err(cfg_at(
+                "channels",
+                format!("{} drives; 1 to {MAX_DRIVES}", ds.len()),
+            ));
         }
         if ls.len() > MAX_LIMITS {
-            return Err(cfg_at("channels", format!(
-                "{} limit channels; at most {MAX_LIMITS}",
-                ls.len()
-            )));
+            return Err(cfg_at(
+                "channels",
+                format!("{} limit channels; at most {MAX_LIMITS}", ls.len()),
+            ));
         }
         let mut ids: Vec<&str> = config.channels.iter().map(|c| c.channel.as_str()).collect();
         ids.sort_unstable();
@@ -328,13 +337,12 @@ impl MimoTwrEngine {
         let mut cols: Vec<&[f64]> = Vec::new();
         let mut units = Vec::new();
         for c in &cs {
-            let name = column_of(&c.channel)
-                .ok_or_else(|| {
-                    cfg_at(
-                        "reference.columns",
-                        format!("control {} has no reference column", c.channel),
-                    )
-                })?;
+            let name = column_of(&c.channel).ok_or_else(|| {
+                cfg_at(
+                    "reference.columns",
+                    format!("control {} has no reference column", c.channel),
+                )
+            })?;
             let col = reference
                 .column(&name)
                 .ok_or_else(|| cfg_err(format!("column {name} is not in the reference")))?;
@@ -353,12 +361,16 @@ impl MimoTwrEngine {
                 monitor_cols.push(None);
             }
         }
-        let rec = condition(&cols, fs, &config.conditioning).map_err(|m| cfg_at("conditioning", m))?;
+        let rec =
+            condition(&cols, fs, &config.conditioning).map_err(|m| cfg_at("conditioning", m))?;
         if rec.record_len > MAX_RECORD_LEN {
-            return Err(cfg_at("conditioning", format!(
-                "the record is {} frames; at most {MAX_RECORD_LEN}",
-                rec.record_len
-            )));
+            return Err(cfg_at(
+                "conditioning",
+                format!(
+                    "the record is {} frames; at most {MAX_RECORD_LEN}",
+                    rec.record_len
+                ),
+            ));
         }
         let n = rec.record_len;
         let rest = RestTaper::new(n, rec.section_start, rec.section_len)
@@ -383,12 +395,16 @@ impl MimoTwrEngine {
             .iter()
             .any(|v| !(v.is_finite() && *v > 0.0 && *v <= MAX_DRIVE_VPK))
         {
-            return Err(cfg_at("channels", format!(
-                "a drive ceiling is not above 0 and at most {MAX_DRIVE_VPK} V"
-            )));
+            return Err(cfg_at(
+                "channels",
+                format!("a drive ceiling is not above 0 and at most {MAX_DRIVE_VPK} V"),
+            ));
         }
         if gates.iter().any(|g| !(g.is_finite() && *g > 0.0)) {
-            return Err(cfg_at("tolerances.gate_pct", "a gate is not a number above 0"));
+            return Err(cfg_at(
+                "tolerances.gate_pct",
+                "a gate is not a number above 0",
+            ));
         }
         // A control's weight in the law's error: 0 or more, at least one above 0.
         if weights.iter().any(|w| !(w.is_finite() && *w >= 0.0))
@@ -409,26 +425,34 @@ impl MimoTwrEngine {
             )));
         }
         if !(t.envelope_alarm_frac > 0.0 && t.envelope_alarm_frac <= t.envelope_abort_frac) {
-            return Err(cfg_at("tolerances.envelope_alarm_frac", format!(
+            return Err(cfg_at(
+                "tolerances.envelope_alarm_frac",
+                format!(
                 "the envelope alarm fraction {} is not above 0 and at most the abort fraction {}",
                 t.envelope_alarm_frac, t.envelope_abort_frac
-            )));
+            ),
+            ));
         }
         // With the abort band capped, a large count of points allowed out
         // would be a second way to set the envelope aside.
         if t.envelope_points_out > MAX_ENVELOPE_POINTS_OUT {
-            return Err(cfg_at("tolerances.envelope_points_out", format!(
-                "the envelope's {} points allowed out are more than {MAX_ENVELOPE_POINTS_OUT}",
-                t.envelope_points_out
-            )));
+            return Err(cfg_at(
+                "tolerances.envelope_points_out",
+                format!(
+                    "the envelope's {} points allowed out are more than {MAX_ENVELOPE_POINTS_OUT}",
+                    t.envelope_points_out
+                ),
+            ));
         }
         let limit_bounds: Vec<LimitBound> = ls
             .iter()
             .map(|l| {
-                l.limit
-                    .ok_or_else(|| {
-                        cfg_at("channels", format!("limit channel {} has no bounds", l.channel))
-                    })
+                l.limit.ok_or_else(|| {
+                    cfg_at(
+                        "channels",
+                        format!("limit channel {} has no bounds", l.channel),
+                    )
+                })
             })
             .collect::<Result<_, _>>()?;
         let lad = &config.ladder;
@@ -444,7 +468,10 @@ impl MimoTwrEngine {
             || r.windows(2).any(|w| w[1] <= w[0])
             || *r.last().unwrap_or(&1.0) != 0.0
         {
-            return Err(cfg_at("ladder.rungs_db", "the ladder is not ascending to 0 dB"));
+            return Err(cfg_at(
+                "ladder.rungs_db",
+                "the ladder is not ascending to 0 dB",
+            ));
         }
         let id = &config.identification;
         if !(id.max_drive_vrms.is_finite() && id.max_drive_vrms > 0.0)
@@ -459,10 +486,13 @@ impl MimoTwrEngine {
         // Under either level rule, identification plays no control over the
         // first rung's level.
         if id.level_db > r[0] {
-            return Err(cfg_at("identification.level_db", format!(
-                "identification level_db {} dB is over the first rung's {} dB",
-                id.level_db, r[0]
-            )));
+            return Err(cfg_at(
+                "identification.level_db",
+                format!(
+                    "identification level_db {} dB is over the first rung's {} dB",
+                    id.level_db, r[0]
+                ),
+            ));
         }
         let lim = &config.limits;
         for (name, v, most) in [
@@ -477,7 +507,9 @@ impl MimoTwrEngine {
             if !(v.is_finite() && v > 0.0 && v <= most) {
                 return Err(cfg_at(
                     &format!("limits.{name}"),
-                    format!("drive limit {name} is {v}, not a finite value above 0 and at most {most}"),
+                    format!(
+                        "drive limit {name} is {v}, not a finite value above 0 and at most {most}"
+                    ),
                 ));
             }
         }
@@ -492,20 +524,26 @@ impl MimoTwrEngine {
         for (name, v) in unseen {
             if let Some(v) = v {
                 if !(v.is_finite() && v > 0.0 && v <= MAX_UNSEEN_LIMIT_PCT) {
-                    return Err(cfg_at(&format!("limits.{name}"), format!(
-                        "drive limit {name} is {v}, not off or a finite value above 0 and at \
+                    return Err(cfg_at(
+                        &format!("limits.{name}"),
+                        format!(
+                            "drive limit {name} is {v}, not off or a finite value above 0 and at \
                          most {MAX_UNSEEN_LIMIT_PCT}"
-                    )));
+                        ),
+                    ));
                 }
             }
         }
         for (alarm, stop) in [(unseen[0], unseen[1]), (unseen[2], unseen[3])] {
             if let (Some(a), Some(b)) = (alarm.1, stop.1) {
                 if a > b {
-                    return Err(cfg_at(&format!("limits.{}", alarm.0), format!(
-                        "drive limit {} is {a}, over {} at {b}: the alarm comes first",
-                        alarm.0, stop.0
-                    )));
+                    return Err(cfg_at(
+                        &format!("limits.{}", alarm.0),
+                        format!(
+                            "drive limit {} is {a}, over {} at {b}: the alarm comes first",
+                            alarm.0, stop.0
+                        ),
+                    ));
                 }
             }
         }
@@ -524,9 +562,10 @@ impl MimoTwrEngine {
         let band = match config.band_hz {
             Some([lo, hi]) if lo >= 0.0 && lo < hi && hi <= fs / 2.0 => (lo, hi),
             Some([lo, hi]) => {
-                return Err(cfg_at("band_hz", format!(
-                    "the band {lo} to {hi} Hz is not inside the rate's"
-                )))
+                return Err(cfg_at(
+                    "band_hz",
+                    format!("the band {lo} to {hi} Hz is not inside the rate's"),
+                ))
             }
             None => (config.conditioning.highpass_hz.unwrap_or(0.0), fs / 2.56),
         };

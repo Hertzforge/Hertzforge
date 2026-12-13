@@ -391,7 +391,11 @@ fn members_known(config: &Value) -> Result<(), MethodError> {
     if !test_keys.is_empty() {
         closed(t, "config.test", test_keys)?;
     }
-    closed(g(t, "rate"), "config.test.rate", &["law", "oct_per_min", "hz_per_s"])?;
+    closed(
+        g(t, "rate"),
+        "config.test.rate",
+        &["law", "oct_per_min", "hz_per_s"],
+    )?;
     let end_keys: &[&str] = match g(t, "kind").and_then(Value::as_str) {
         Some("sweep") => &["sweeps", "duration_s"],
         _ => &["seconds", "cycles"],
