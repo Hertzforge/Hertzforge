@@ -720,7 +720,11 @@ impl Actor {
         )
         .map_err(|e| arm_refused(&e).with_detail(json!({"reason": e.name()})))?;
         let (floor_clock, tone_clock) = law_clocks_for(hardware, self.plan.sim_speed);
-        svc = svc.with_law_clocks(floor_clock, tone_clock);
+        // The configuration's rate, asked of the station at arm (a hardware
+        // backend reports only its default before it is configured).
+        svc = svc
+            .with_law_clocks(floor_clock, tone_clock)
+            .with_sample_rate(wire.fs_hz);
         if !hardware {
             svc = svc.with_block_frames(hertzforge_hal::default_block_frames(wire.fs_hz));
         }

@@ -269,6 +269,25 @@ async fn mimo_mixed_the_dry_run_refuses_a_member_it_does_not_read_and_a_law_of_t
             "{at}: {r}"
         );
     }
+    // A tone law that needs the phases stated, with an amplitude-only tone: the
+    // arm would refuse it, so the dry run says so first, on the tone.
+    let mut cfg = config();
+    cfg["law"]["tones"] = json!({"id": "steepest_descent"});
+    let tone_at = cfg["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|p| p["body"]["kind"] == "tone")
+        .expect("a tone");
+    cfg["parts"][tone_at]["body"]["phases_stated"] = json!(false);
+    let r = c
+        .ok("mimo_mixed.configure", json!({"config": cfg, "dry_run": true}))
+        .await;
+    assert!(
+        errors(&r).iter().any(|i| i["reason"] == "law_refuses_tone"
+            && i["field"] == format!("parts[{tone_at}]")),
+        "{r}"
+    );
     for (role, id) in [("floor", "matrix"), ("tones", "pinv_closed")] {
         let mut cfg = config();
         cfg["law"][role] = json!({"id": id});

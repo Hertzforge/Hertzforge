@@ -812,6 +812,17 @@ impl MimoMixedService {
         self
     }
 
+    /// The rate to ask of the station at arm, Hz. Without it the run asks for
+    /// the rate the backend reports before it is configured, which on a
+    /// hardware station is its default (51200 Hz on an NI 9234), not the rate
+    /// the configuration's grid needs.
+    pub fn with_sample_rate(mut self, fs_hz: f64) -> Self {
+        if fs_hz.is_finite() && fs_hz > 0.0 {
+            self.fs = fs_hz;
+        }
+        self
+    }
+
     /// The station's block, frames.
     pub fn with_block_frames(mut self, frames: usize) -> Self {
         self.block_frames = Some(frames);

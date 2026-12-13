@@ -230,6 +230,11 @@ pub struct RoleLaw {
     pub params: Vec<ParamSpec>,
     /// The tone law's test types (`sweep`, `dwell`, `stepped`); empty for the floor's.
     pub test_types: Vec<&'static str>,
+    /// The tone law's shapes; empty for the floor's.
+    pub shapes: Vec<hertzforge_mimo_sine::MimoShape>,
+    /// Whether the tone law takes an amplitude-only tone (`phases_stated`
+    /// false); true for the floor's, which has no tones.
+    pub amplitude_only: bool,
     /// Whether it may drive hardware in its role now.
     pub hardware: bool,
     /// Why it may not, when it may not.
@@ -300,6 +305,8 @@ pub fn floor_law(cat: &LawCatalog, id: &str) -> Result<RoleLaw, (&'static str, S
             builtin: e.builtin,
             params: e.manifest.params.clone(),
             test_types: Vec::new(),
+            shapes: Vec::new(),
+            amplitude_only: true,
             hardware: clear.is_ok(),
             not_cleared: clear.err(),
         });
@@ -315,6 +322,8 @@ pub fn floor_law(cat: &LawCatalog, id: &str) -> Result<RoleLaw, (&'static str, S
             builtin: true,
             params: m.law.params.clone(),
             test_types: Vec::new(),
+            shapes: Vec::new(),
+            amplitude_only: true,
             hardware: true,
             not_cleared: None,
         });
@@ -375,6 +384,8 @@ pub fn tone_law(cat: &LawCatalog, id: &str) -> Result<RoleLaw, (&'static str, St
         builtin: f.builtin,
         params: f.params,
         test_types: f.test_types.iter().map(|t| t.as_str()).collect(),
+        shapes: f.shapes.clone(),
+        amplitude_only: f.amplitude_only,
         hardware: clear.is_ok(),
         not_cleared: clear.err(),
     })
@@ -838,6 +849,32 @@ pub fn check(
                     format!(
                         "The tone law {} does not run a {tt}, which tone \"{}\" asks of it.",
                         t.name, p.id
+                    ),
+                ));
+            }
+            // What the controller checks at arm (`check_law_accepts`), said here
+            // first: an amplitude-only tone, and the run's shape.
+            if !tone.phases_stated && !t.amplitude_only {
+                r.errors.push(Item::field(
+                    "law_refuses_tone",
+                    format!("parts[{i}]"),
+                    format!(
+                        "The tone law {} needs each tone's phases stated; tone \"{}\" states \
+                         amplitudes only.",
+                        t.name, p.id
+                    ),
+                ));
+            }
+            let shape = hertzforge_mimo_sine::MimoShape::of(cfg.n(), cfg.m());
+            if !t.shapes.is_empty() && !t.shapes.contains(&shape) {
+                r.errors.push(Item::field(
+                    "law_refuses_tone",
+                    format!("parts[{i}]"),
+                    format!(
+                        "The tone law {} does not run {} controls on {} drives.",
+                        t.name,
+                        cfg.n(),
+                        cfg.m()
                     ),
                 ));
             }
