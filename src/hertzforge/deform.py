@@ -159,14 +159,18 @@ def parse_dofs(dofs: Sequence[str]) -> tuple[np.ndarray, np.ndarray, np.ndarray]
     0, 1 or 2 for a translation along X, Y or Z and -1 for anything else
     (a rotation, a modal coordinate); `negative` is whether the direction
     ends in '-'. The rule is `core.data.parse_dof`'s: the leading digits
-    are the node, the rest the direction. The strings are parsed in one
-    pass of a regular expression over all of them, so a set of 400,000
-    DOFs takes a fraction of a second; parsed one at a time it took two
-    seconds.
+    are the node, the rest the direction. A model's set holds millions of
+    DOFs, so they are read as bytes in numpy when they are plain ASCII
+    with no white space (`_parse_ascii`), a million in about 0.1 s, and
+    otherwise in one pass of a regular expression over all of them, six
+    times slower.
     """
     if not len(dofs):
         return (np.empty(0, dtype=np.int64), np.empty(0, dtype=np.int64),
                 np.empty(0, dtype=bool))
+    parsed = _parse_ascii(dofs)
+    if parsed is not None:
+        return parsed
     text = '\n'.join(str(dof).strip() for dof in dofs)
     nodes = np.array(_NODE.findall(text))
     rest = np.array(_REST.findall(text))
@@ -178,6 +182,42 @@ def parse_dofs(dofs: Sequence[str]) -> tuple[np.ndarray, np.ndarray, np.ndarray]
     length = np.char.str_len(nodes)
     node = np.where((length > 0) & (length <= 18), nodes, '-1').astype(np.int64)
     return node, axis, np.char.endswith(rest, '-')
+
+
+def _parse_ascii(dofs: Sequence[str]) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+    """`parse_dofs` read from the strings' bytes, one row of a byte matrix per DOF;
+    None when a string is not plain ASCII or holds white space, which the regular
+    expression's path strips. The same rule: the leading digits are the node (-1
+    for none, or for more than 18), the first character after them its axis
+    whatever its case, and a last character '-' after them a negative direction."""
+    try:
+        raw = np.array(dofs, dtype=np.bytes_)
+    except (UnicodeEncodeError, TypeError, ValueError):
+        return None
+    width = raw.dtype.itemsize
+    if raw.ndim != 1 or width == 0:
+        return None
+    count = len(raw)
+    text = raw.view(np.uint8).reshape(count, width)
+    # rows are padded with zero bytes; any other control or space byte is white space
+    if ((text <= 32) & (text != 0)).any() or (text >= 127).any():
+        return None
+    digit = (text >= 48) & (text <= 57)
+    digits = np.where(digit.all(axis=1), width, np.argmin(digit, axis=1))
+    node = np.zeros(count, dtype=np.int64)
+    for j in range(min(width, 18)):
+        node = np.where(j < digits, node * 10 + (text[:, j].astype(np.int64) - 48), node)
+    node[(digits == 0) | (digits > 18)] = -1
+    rows = np.arange(count)
+    # the character after the digits, upper-cased (0xDF clears the case bit of a letter)
+    after = np.where(digits < width, text[rows, np.minimum(digits, width - 1)], 0) & 0xDF
+    axis = np.full(count, -1, dtype=np.int64)
+    for letter, k in AXES.items():
+        axis[after == ord(letter)] = k
+    filled = text != 0
+    length = np.where(filled.any(axis=1), width - np.argmax(filled[:, ::-1], axis=1), 0)
+    negative = (length > digits) & (text[rows, np.maximum(length - 1, 0)] == ord('-'))
+    return node, axis, negative
 
 
 def dof_directions(geometry: Geometry, dofs: Sequence[str], parsed: tuple | None = None

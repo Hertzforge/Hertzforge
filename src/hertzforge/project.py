@@ -12988,10 +12988,14 @@ def _on_solids(project, obj) -> bool:
         return False
     # the first and last solid's nodes stand for the rest: a set at a test's
     # DOFs misses them, and reading every node of a large model each time the
-    # action table asks would hold it up
-    lookup = obj._dof_lookup()
-    return all(f'{int(node)}{axis}' in lookup for row in (rows[0], rows[-1])
-               for node in geometry.elem_conn[row] for axis in 'XYZ')
+    # action table asks would hold it up. They are looked for in the set's parsed
+    # DOFs, which the set keeps and drawing it reads too, not in a lookup by DOF
+    # string, which costs a pass of Python over every DOF the first time
+    wanted = np.unique(np.concatenate([geometry.elem_conn[rows[0]],
+                                       geometry.elem_conn[rows[-1]]]).astype(np.int64))
+    node, axis, _negative = obj._parsed_dofs()
+    held = np.isin(node, wanted) & (axis >= 0)
+    return len(np.unique(node[held] * 3 + axis[held])) == 3 * len(wanted)
 
 
 def _model_digest(shapes, geometry) -> str:

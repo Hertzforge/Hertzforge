@@ -943,6 +943,25 @@ def actions(state: OpenProject | None, params: Mapping[str, Any]) -> dict[str, A
     return acting.actions(state.project, list(objects), picked, part, residual)
 
 
+def read_ahead(state: OpenProject | None) -> None:
+    """Parse every shape set's DOFs once (`ShapeSet._parsed_dofs`) and count the
+    nodes it holds in fewer than three directions (`correlate.partial_nodes`), which
+    the set then keeps: the action table reads both on every pick (which modes a
+    model's elements can be read with, which way a pair is projected), and drawing
+    the set reads the parsed DOFs too. A model's set holds millions of
+    DOFs, which take seconds to parse, so they are parsed as a project comes in and
+    not on the first pick that asks."""
+    if state is None:
+        return
+    from hertzforge.core.correlate import partial_nodes
+    from hertzforge.core.shapes import ShapeSet
+
+    for obj in list(state.project.objects):
+        if isinstance(obj, ShapeSet):
+            obj._parsed_dofs()
+            partial_nodes(obj)
+
+
 def define_units(state: OpenProject | None, params: Mapping[str, Any]) -> list[int]:
     """`project.define_units`: units declared on an object by table and
     row (`service.units.define`); the records converted."""

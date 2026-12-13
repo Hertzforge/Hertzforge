@@ -55,16 +55,31 @@ def partial_nodes(shapes: ShapeSet) -> int:
     kept = getattr(shapes, '_partial_nodes', None)
     if kept is not None and kept[0] is held and kept[1] == len(held):
         return kept[2]
-    axes: dict[str, set[str]] = {}
-    for dof in held:
-        text = str(dof).strip().upper()
-        node = text[:len(text) - len(text.lstrip('0123456789'))]
-        direction = text[len(node):]
-        if node and direction[:1] in ('X', 'Y', 'Z'):
-            axes.setdefault(node, set()).add(direction[0])
-    count = sum(1 for found in axes.values() if len(found) < 3)
+    # counted on the DOFs the set keeps parsed, which drawing it reads too: a pass of
+    # Python over millions of DOF strings took seconds, the first time a selection asked
+    node, axis, _negative = shapes._parsed_dofs()
+    translation = (node >= 0) & (axis >= 0)
+    count = _fewer_than_three(node[translation], axis[translation])
     shapes._partial_nodes = (held, len(held), count)
     return count
+
+
+def _fewer_than_three(nodes: np.ndarray, axes: np.ndarray) -> int:
+    """How many of the nodes named are named along fewer than three of the axes.
+    A model numbers its nodes densely, so the directions each holds are marked in a
+    table of every id up to the largest, one pass over 17 million DOFs; sorting them
+    to find the distinct ones took 7 s. Ids spread far wider than their count are
+    sorted."""
+    if not len(nodes):
+        return 0
+    largest = int(nodes.max())
+    if largest < 4 * len(nodes) + 1024:
+        held = np.zeros((largest + 1, 3), dtype=bool)
+        held[nodes, axes] = True
+        directions = held.sum(axis=1)
+        return int(((directions > 0) & (directions < 3)).sum())
+    _nodes, found = np.unique(np.unique(nodes * 3 + axes) // 3, return_counts=True)
+    return int((found < 3).sum())
 
 
 def projection_order(first: ShapeSet, second: ShapeSet) -> tuple[bool, str]:
