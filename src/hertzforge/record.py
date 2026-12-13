@@ -309,7 +309,10 @@ class _Chrome:
     def __init__(self, executable: str, width: int, height: int) -> None:
         from websockets.sync.client import connect
 
-        self._profile = tempfile.TemporaryDirectory(prefix='hertzforge-record-')
+        # Chrome's helpers can still write to the profile for a moment after Chrome exits, so
+        # the folder is removed by `_remove_profile`, which waits them out, not on its own
+        self._profile = tempfile.TemporaryDirectory(prefix='hertzforge-record-',
+                                                    ignore_cleanup_errors=True)
         self._process = subprocess.Popen(
             chrome_arguments(executable, self._profile.name, width, height),
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -371,7 +374,24 @@ class _Chrome:
                 self._process.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 self._process.kill()
+                self._process.wait(timeout=10)
+        _remove_profile(Path(self._profile.name))
         self._profile.cleanup()
+
+
+def _remove_profile(folder: Path, tries: int = 20, pause: float = 0.1) -> None:
+    """`folder` removed once Chrome's helper processes stop writing to it: on Linux the crash
+    handler can add a file while the tree is being removed, which fails the removal with
+    'Directory not empty' (seen on CI, 2026-12-06). Tried again for about two seconds; what is
+    still there then is left for the system's temporary folder to clear."""
+    for _ in range(tries):
+        try:
+            shutil.rmtree(folder)
+            return
+        except FileNotFoundError:
+            return
+        except OSError:
+            time.sleep(pause)
 
 
 def opened(browser: _Chrome, path: Path) -> None:

@@ -339,6 +339,8 @@ OPERATIONS: dict[str, int | None] = {
     'project.delete_mated_surfaces': PLAN,
     'project.set_view': PLAN,
     'project.tone_readout': PLAN,
+    'project.half_power': PLAN,
+    'project.tracking_band': PLAN,
     'project.transmissibility': PLAN,
     'project.confidence_band': PLAN,
     'project.partial_coherence': PLAN,

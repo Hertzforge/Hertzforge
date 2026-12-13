@@ -768,6 +768,33 @@ class DataArray:
             if dim != UNKNOWN or self.dimension_hint[i] == UNKNOWN:
                 self.dimension_hint[i] = None
 
+    def plot(self, path: str | os.PathLike, **options: Any) -> str:
+        """Draw this data to a PNG with no window open, as a report's figure draws it.
+
+            psd.plot('asd.png', specification=spec, channel='101Z+')
+            history.plot('history.png', channels=['2Z+'])
+
+        The same picture as ``hertzforge.save_figure(path, self, **options)``, which says what
+        each option does.
+
+        Parameters
+        ----------
+        path : str or os.PathLike
+            Where the .png goes.
+        **options : Any
+            `hertzforge.save_figure`'s keywords: `specification`, `channel`, `mode`,
+            `channels`, `component`, `caption`, `theme`, `width`, `height`, `scale`, `grid`
+            and the rest.
+
+        Returns
+        -------
+        str
+            The path written.
+        """
+        from ..figure import save_figure
+
+        return save_figure(path, self, **options)
+
     def known_dim(self, i: int) -> str:
         """What quantity record `i` holds, whether or not its unit is known.
 

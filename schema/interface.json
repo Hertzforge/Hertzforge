@@ -6842,6 +6842,18 @@
         "min_level": 1
       },
       {
+        "id": "project.half_power",
+        "workspace": "modal",
+        "params": [
+          "source",
+          "record",
+          "near",
+          "low",
+          "high"
+        ],
+        "min_level": 1
+      },
+      {
         "id": "project.spec_spectra",
         "workspace": "random",
         "params": [
@@ -8452,6 +8464,19 @@
           "record",
           "tolerance",
           "floor"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.tracking_band",
+        "workspace": "sine",
+        "params": [
+          "history",
+          "specification",
+          "record",
+          "proportional",
+          "fixed",
+          "at"
         ],
         "min_level": 1
       },
