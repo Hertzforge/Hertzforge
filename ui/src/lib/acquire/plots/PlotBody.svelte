@@ -345,6 +345,7 @@
 							xLabel={display.x.label}
 							yLabel={display.y.label}
 							envelope={time && display.timeRender === 'envelope'}
+							lowLine={time}
 							onPick={(x) => pick(x, logX)}
 							{marker}
 							{guides}

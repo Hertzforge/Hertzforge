@@ -122,24 +122,6 @@ export function envelopeOf(s: Series, buckets: number): Series {
 }
 
 /**
- * A decimated series (each point an interval's largest `y` and smallest `y_min`) drawn in waveform
- * mode: the line through the middle of each interval, over the band from its smallest to its
- * largest value (`y_max`), so it sits where the samples sat and shows what they spanned. Drawing
- * the largest alone lifted zero-mean noise off zero (shock bench, 2026-12-13: 0.13 g high); a
- * line through both values of every interval drew right but stroked so many full-height
- * segments that a Recorder screen of four rows fell five times behind the station (bench,
- * 2026-12-13). The band is one fill, as cheap as the line.
- */
-export function waveformOf(s: Series): Series {
-	const lows = s.y_min;
-	if (!lows) return s;
-	const n = Math.min(s.x.length, s.y.length, lows.length);
-	const mid = new Float64Array(n);
-	for (let i = 0; i < n; i++) mid[i] = (s.y[i] + lows[i]) / 2;
-	return { ...s, x: s.x.length === n ? s.x : s.x.slice(0, n), y: mid, y_min: lows.length === n ? lows : lows.slice(0, n), y_max: s.y.length === n ? s.y : s.y.slice(0, n) };
-}
-
-/**
  * Several views on one pane: every series of every view, under the first view's axes (a panel
  * shows one quantity, so they agree). A name that more than one view uses is told apart by its
  * view's channel (`channels`, one per view) or else its title, so the legend, the readout and a
@@ -256,9 +238,6 @@ export function present(
 		const buckets = opts.buckets ?? 600;
 		shown = shown.map((v) => ({ ...v, series: v.series.map((s) => (isData(s) ? envelopeOf(s, buckets) : s)) }));
 	}
-	// A series the service decimated, drawn as a line: through the middle of each interval, over
-	// its band, not along its largest value alone (see `waveformOf`).
-	else shown = shown.map((v) => ({ ...v, series: v.series.map((s) => (s.y_min ? waveformOf(s) : s)) }));
 	// Several views of a plot that takes no channels are its parts (a pulse and the drive that made
 	// it, a gain and its phase), each on its own axes: one pane each.
 	const overlaid = shown.length > 1 && type?.channels !== false && (time ? d.lanes === 'overlay' : spec.arrange === 'overlay');

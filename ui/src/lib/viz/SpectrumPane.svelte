@@ -115,6 +115,8 @@
 		yLabel?: string | null;
 		/** Draw a decimated series from its minimum to its maximum, as a band. */
 		envelope?: boolean;
+		/** Without the band, draw a decimated series' minimum as a second line (a time history). */
+		lowLine?: boolean;
 	}
 
 	let {
@@ -155,7 +157,8 @@
 		yTicks = 'normal',
 		xLabel = null,
 		yLabel = null,
-		envelope = false
+		envelope = false,
+		lowLine = false
 	}: Props = $props();
 
 	/** The view as it was when the pane froze; null while live. */
@@ -257,7 +260,7 @@
 	}
 
 	/** What, beyond the view, changes how the plot is built: a change rebuilds it. */
-	const optionsKey = $derived(JSON.stringify([styles, grid, xTicks, yTicks, xLabel, yLabel, envelope, shownGroup?.label ?? null]));
+	const optionsKey = $derived(JSON.stringify([styles, grid, xTicks, yTicks, xLabel, yLabel, envelope, lowLine, shownGroup?.label ?? null]));
 
 	function keyOf(v: SpectrumView): string {
 		const xs = v.series.map((s) => [s.name, s.role, s.shape ?? 'line', s.x.length, s.x[0], s.x[s.x.length - 1]]);
@@ -293,7 +296,9 @@
 		// a plot that opens on part of its x (`x_home`) is ranged on what that part holds
 		const home = view.x_home;
 		const within = home && xs ? shownCols(cols).map((col) => Array.from(col, (value, i) => (xs[i] >= home[0] && xs[i] <= home[1] ? value : null))) : shownCols(cols);
-		const ext = finiteExtent(within, logY) ?? (logY ? [1e-4, 1] : [0, 1]);
+		// a decimated series drawn with its smallest values (a band or a second line) is ranged on them too
+		const lows = envelope || lowLine ? view.series.filter((sr, i) => sr.y_min && styled[i]?.kept !== false && sr.autoscale !== false).map((sr) => sr.y_min as ArrayLike<number>) : [];
+		const ext = finiteExtent([...within, ...lows], logY) ?? (logY ? [1e-4, 1] : [0, 1]);
 		let target = logY ? logRange(ext[0], ext[1]) : snappedRange(ext[0], ext[1]);
 		// the windows of averaging frames stand on a rail along the top: the curves keep clear of it
 		const rail = logY ? 0 : railShare(shownRegions);
@@ -841,39 +846,57 @@
 		ctx.restore();
 	}
 
-	/** A decimated series' band from its minimum to its maximum, under the lines. */
+	/**
+	 * A decimated series' smallest values (`y_min`). In envelope mode, the band from them to the
+	 * largest, under the lines. Otherwise a second line along them, in the series' color: the line
+	 * along the largest alone lifted zero-mean noise off zero (shock bench, 2026-12-13: 0.13 g
+	 * high). Two lines cost what two lines cost; a band, or a line through both values of every
+	 * interval, covered so much of the canvas that a Recorder screen of four noisy rows fell behind
+	 * the station (bench, 2026-12-13).
+	 */
 	function drawEnvelopes(u: uPlot) {
-		// A band is drawn in envelope mode, and for a series drawn as a line through the middle of
-		// each interval (`y_max` set), whatever the mode.
-		if (!envelope && !styled.some((s) => s.series.y_max)) return;
+		if (!envelope && !lowLine) return;
 		const ctx = u.ctx;
 		const { left, top, width, height } = u.bbox;
 		ctx.save();
 		ctx.beginPath();
 		ctx.rect(left, top, width, height);
 		ctx.clip();
+		const r = devicePixelRatio || 1;
 		for (const s of styled) {
 			const lows = s.series.y_min;
-			if (!s.shown || !lows || (!envelope && !s.series.y_max)) continue;
-			const highs = s.series.y_max ?? s.series.y;
-			const n = Math.min(s.series.x.length, highs.length, lows.length);
-			const keep = (i: number) => Number.isFinite(s.series.x[i]) && (!logX || s.series.x[i] > 0) && Number.isFinite(highs[i]) && Number.isFinite(lows[i]) && (!logY || lows[i] > 0);
+			if (!s.shown || !lows) continue;
+			const n = Math.min(s.series.x.length, s.series.y.length, lows.length);
+			const keep = (i: number) => Number.isFinite(s.series.x[i]) && (!logX || s.series.x[i] > 0) && Number.isFinite(s.series.y[i]) && Number.isFinite(lows[i]) && (!logY || lows[i] > 0);
 			const idx: number[] = [];
 			for (let i = 0; i < n; i++) if (keep(i)) idx.push(i);
 			if (idx.length < 2) continue;
+			const color = s.color ?? cssVar(s.colorVar);
 			ctx.beginPath();
-			idx.forEach((i, k) => {
-				const x = u.valToPos(s.series.x[i], 'x', true);
-				const y = u.valToPos(highs[i], 'y', true);
-				if (k === 0) ctx.moveTo(x, y);
-				else ctx.lineTo(x, y);
-			});
-			for (let k = idx.length - 1; k >= 0; k--) ctx.lineTo(u.valToPos(s.series.x[idx[k]], 'x', true), u.valToPos(lows[idx[k]], 'y', true));
-			ctx.closePath();
-			ctx.globalAlpha = 0.3;
-			ctx.fillStyle = s.color ?? cssVar(s.colorVar);
-			ctx.fill();
-			ctx.globalAlpha = 1;
+			if (envelope) {
+				idx.forEach((i, k) => {
+					const x = u.valToPos(s.series.x[i], 'x', true);
+					const y = u.valToPos(s.series.y[i], 'y', true);
+					if (k === 0) ctx.moveTo(x, y);
+					else ctx.lineTo(x, y);
+				});
+				for (let k = idx.length - 1; k >= 0; k--) ctx.lineTo(u.valToPos(s.series.x[idx[k]], 'x', true), u.valToPos(lows[idx[k]], 'y', true));
+				ctx.closePath();
+				ctx.globalAlpha = 0.3;
+				ctx.fillStyle = color;
+				ctx.fill();
+				ctx.globalAlpha = 1;
+			} else {
+				idx.forEach((i, k) => {
+					const x = u.valToPos(s.series.x[i], 'x', true);
+					const y = u.valToPos(lows[i], 'y', true);
+					if (k === 0) ctx.moveTo(x, y);
+					else ctx.lineTo(x, y);
+				});
+				ctx.lineWidth = r;
+				ctx.strokeStyle = color;
+				ctx.stroke();
+			}
 		}
 		ctx.restore();
 	}
@@ -1381,6 +1404,23 @@
 		};
 	});
 
+	/**
+	 * Live data is drawn at most once a frame, the newest only: a frame that arrives while the last
+	 * is still being drawn replaces it. Drawn on every arrival, a screen whose plots take longer to
+	 * draw than the frames take to come falls further behind the station with every frame, and its
+	 * readings and buttons act on what it showed seconds ago (Recorder bench, 2026-12-13: a
+	 * four-row time history on a large window ran at 75 to 95 % of the station's speed).
+	 */
+	let drawFrame: number | null = null;
+	function updateSoon() {
+		if (typeof requestAnimationFrame !== 'function') return update();
+		if (drawFrame !== null) return;
+		drawFrame = requestAnimationFrame(() => {
+			drawFrame = null;
+			update();
+		});
+	}
+
 	/** The y range last held by the caller, so its release ranges y on the data again. */
 	let heldY: [number, number] | null = null;
 
@@ -1394,7 +1434,7 @@
 		// a caller that holds the zoom lets go of y: range on the data, not on the range let go of
 		if (onZoom && heldY && !yFixed) yRange = null;
 		heldY = yFixed;
-		if (plot) update();
+		if (plot) (live ? updateSoon() : update());
 		bindCursor(view.link);
 		bindPlayhead(view.link ? playheadGroup(view.link, scope) : undefined);
 	});
@@ -1578,6 +1618,7 @@
 
 	onDestroy(() => {
 		if (spanTimer) clearTimeout(spanTimer);
+		if (drawFrame !== null) cancelAnimationFrame(drawFrame);
 		if (view.link) cursors.clear(view.link, paneId);
 		unsubscribeCursor?.();
 		unsubscribePlayhead?.();
