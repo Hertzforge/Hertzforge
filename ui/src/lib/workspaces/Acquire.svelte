@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	/**
 	 * Acquire & Control: the test-type chooser, the chosen test type's own screen, or Configure (the
 	 * station every test type runs on, opened from the upper right of each). Which one is
@@ -36,6 +37,7 @@
 	import ActivityPane from '$lib/agent/ActivityPane.svelte';
 	import AgentGate from '$lib/agent/AgentGate.svelte';
 	import { provideAgentSeatFeed } from '$lib/agent/context';
+	import { provideNextStation, provideStationRestore } from '$lib/acquire/screen/stationContext';
 	import { agentControlsShown } from '$lib/agent/seat';
 
 	interface Props {
@@ -49,6 +51,24 @@
 	// never remounted when the seat turns on or off.
 	// svelte-ignore state_referenced_locally (the shell's one state, never replaced)
 	provideAgentSeatFeed(app.acquire.agent);
+	// The screen headers name the station the next run drives.
+	provideNextStation(() => {
+		const sel = app.acquire.selected;
+		return sel ? { source: sel.source, cls: sel.class } : null;
+	});
+	// The last NI station comes back by itself once this window holds control.
+	$effect(() => {
+		const acq = app.acquire;
+		if (acq.isController && !acq.isLive && acq.lastHardware) untrack(() => void acq.restoreHardwareOnce());
+	});
+	provideStationRestore(() => {
+		const acq = app.acquire;
+		const devices = acq.lastHardware;
+		if (!devices) return null;
+		const chassis = devices.find((d) => d.parent === null) ?? devices[0];
+		const why = !acq.isController ? 'Take control to choose a station.' : acq.isLive ? 'A run is live.' : null;
+		return { label: `Use ${chassis.id} again`, use: () => acq.useLastHardware(), why };
+	});
 	const paneShown = $derived(agentControlsShown(app.acquire.agentSeat) && tests.screen !== null && tests.screen !== 'chooser' && tests.screen !== 'configure');
 	const liveWord = $derived(
 		app.acquire.isLive && app.acquire.run

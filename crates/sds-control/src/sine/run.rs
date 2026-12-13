@@ -1103,11 +1103,14 @@ impl Actor {
     // ---- identification and the gate --------------------------------------------------
 
     fn identify(&mut self) {
+        let sink = self.sysid_preview_sink();
         let Some(svc) = self.svc.as_mut() else {
             self.fault("the run lost its station before identification");
             return;
         };
+        svc.set_sysid_preview(sink);
         let r = svc.run_sysid(0);
+        svc.clear_sysid_preview();
         self.forward_log_now();
         if self.shared.signal.load(Ordering::SeqCst) == ABORT {
             self.abort_now(&self.ender());
@@ -1212,6 +1215,47 @@ impl Actor {
 
     /// The identification as drawn: its grid inside the band (a dwell's an octave
     /// either side, as the gate judges it), at most [`IDENT_POINTS`] points.
+    /// Publishes the identification burst's running gain and coherence while it
+    /// plays, on the identification view, so a person reads the system as it
+    /// emerges (Kevin, 2026-12-12). Each is drawn with the run's trust gate; the
+    /// figures the review reads are replaced by the full estimate once the burst ends.
+    fn sysid_preview_sink(&self) -> hertzforge_sine::service::SysidPreviewSink {
+        let shared = self.shared.clone();
+        let base = self.view.clone();
+        let trust_coherence = self.plan.config.trust_coherence;
+        let floor_frac = self.plan.config.trust_h_floor_frac;
+        let unit = self.view.control_unit.clone();
+        let against_time = matches!(
+            self.plan.config.test,
+            WireTest::Dwell { .. } | WireTest::Rstd { .. }
+        );
+        Box::new(move |p| {
+            let peak = p.gain.iter().copied().fold(0.0f64, f64::max);
+            let floor = floor_frac * peak;
+            let mut figures = base.figures.as_deref().cloned().unwrap_or_else(|| Figures {
+                against_time,
+                ..Figures::default()
+            });
+            figures.identification = Some(IdentFigures {
+                freqs_hz: p.freqs_hz.clone(),
+                gain: p.gain.clone(),
+                coherence: p.coherence.clone(),
+                trusted: p
+                    .coherence
+                    .iter()
+                    .zip(&p.gain)
+                    .map(|(c, g)| *c >= trust_coherence && *g >= floor)
+                    .collect(),
+                floor,
+                trust_coherence,
+                unit: unit.clone(),
+            });
+            let mut view = base.clone();
+            view.figures = Some(Arc::new(figures));
+            shared.publish(view);
+        })
+    }
+
     fn identification_figures(&self) -> Option<IdentFigures> {
         let svc = self.svc.as_ref()?;
         let frf = svc.frf()?;

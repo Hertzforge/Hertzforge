@@ -343,6 +343,7 @@ impl Service {
             let fs_hz = run.wire.fs_hz;
             let (plan, hardware) = match inner.stations.selected() {
                 Selection::Sim => {
+                    inner.stations.no_given_plant("MIMO Mixed")?;
                     station::models_unchanged(
                         run.wire.structure.as_deref(),
                         inner.stations.sim_models().sine_structure.as_deref(),

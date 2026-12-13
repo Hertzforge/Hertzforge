@@ -7,9 +7,12 @@ animation as one page that plays offline (`hertzforge.animation`), and ``hertzfo
 PROJECT -o VIDEO --geometry NAME ...`` records it to an MP4 with no window open
 (`hertzforge.record`), and ``hertzforge still PROJECT -o PICTURE --geometry NAME --dofs ...``
 draws it with DOFs as arrows to a PNG (`hertzforge.still`), or with ``--data``, ``--shapes`` or
-``--strain-stress`` one frame of its animation (`hertzforge.record.picture`)."""
+``--strain-stress`` one frame of its animation (`hertzforge.record.picture`), and ``hertzforge
+figure PROJECT -o PICTURE --data NAME ...`` draws a plot of data to a PNG, as the app draws it
+(`hertzforge.figure`)."""
 
 import argparse
+import json
 from collections.abc import Callable
 
 from hertzforge import __version__
@@ -172,7 +175,49 @@ def main(argv: list[str] | None = None) -> int:
     still.add_argument("--scale", type=float, default=1.0,
                        help="times the app's own amplitude (default 1)")
     _coloring_arguments(still)
+    screens = commands.add_parser(
+        "screens", help="picture the app's own window at each step of a script, with no "
+        "window open (needs Chrome, Chromium or Edge)")
+    screens.add_argument("steps", help="the steps, a JSON list (hertzforge.screens.run_steps)")
+    screens.add_argument("-o", "--output", required=True, help="the folder the pictures go in")
+    screens.add_argument("--size", default="1440x900",
+                         help="the window, WIDTHxHEIGHT in CSS pixels (default 1440x900)")
+    screens.add_argument("--scale", type=float, default=2.0,
+                         help="pixels drawn to each CSS pixel, from 0.5 to 4 (default 2)")
+    screens.add_argument("--theme", default="light", choices=("light", "dark"))
+    figure = commands.add_parser(
+        "figure",
+        help="draw a plot of data, as the app's report draws it, to a PNG with no window open")
+    figure.add_argument("project", help="the project file (.hforge)")
+    figure.add_argument("-o", "--output", required=True, help="the picture to write (.png)")
+    figure.add_argument("--data", required=True, help="the data plotted")
+    figure.add_argument("--specification", help="the specification the data is drawn against")
+    figure.add_argument("--channel", help="the one control channel of a comparison to draw")
+    figure.add_argument("--mode", default="curves",
+                        choices=("curves", "stage", "cmif", "mac", "map"),
+                        help="the plot's reading (default curves)")
+    figure.add_argument("--channels", nargs="+", metavar="DOF",
+                        help="the records of the data to keep, by response DOF (as 101Z+)")
+    figure.add_argument("--component", default="magnitude",
+                        choices=("magnitude", "phase", "real", "imag"),
+                        help="how a plot of complex data reads (default magnitude)")
+    figure.add_argument("--max-points", type=int,
+                        help="the most points a curve keeps, every peak and dip kept")
+    figure.add_argument("--caption", default="", help="a line written under the plot")
+    figure.add_argument("--size", default="1000x600",
+                        help="WIDTHxHEIGHT in CSS pixels (default 1000x600)")
+    figure.add_argument("--scale", type=float, default=2.0,
+                        help="device pixels to a CSS pixel, from 0.5 to 4 (default 2)")
+    figure.add_argument("--theme", default="light", choices=("dark", "light"),
+                        help="the app's dark or light look (default light)")
+    figure.add_argument("--grid", action="store_true",
+                        help="lay every control channel out as a table of plots, a row a node "
+                             "and a column a direction")
     args, rest = parser.parse_known_args(argv)
+    if args.command == "screens":
+        if rest:
+            parser.error(f"unrecognized arguments: {' '.join(rest)}")
+        return _screens(args)
     if args.command == "convert-run":
         if rest:
             parser.error(f"unrecognized arguments: {' '.join(rest)}")
@@ -201,6 +246,10 @@ def main(argv: list[str] | None = None) -> int:
         if rest:
             parser.error(f"unrecognized arguments: {' '.join(rest)}")
         return _still(args)
+    if args.command == "figure":
+        if rest:
+            parser.error(f"unrecognized arguments: {' '.join(rest)}")
+        return _figure(args)
     if args.command == "serve":
         from hertzforge.service.__main__ import main as serve
 
@@ -325,6 +374,40 @@ def _open_app() -> int:
     return 0
 
 
+def _figure(args: argparse.Namespace) -> int:
+    """`hertzforge figure`: the project opened and the plot drawn in headless Chrome."""
+    from hertzforge.figure import FigureError, save_figure
+    from hertzforge.project import Project
+
+    try:
+        width, height = (int(part) for part in args.size.lower().split("x"))
+    except ValueError:
+        print(f"hertzforge figure: the size is WIDTHxHEIGHT, as 1000x600, not {args.size!r}")
+        return 1
+    try:
+        project = Project.open(args.project)
+    except (OSError, ValueError) as error:
+        print(f"hertzforge figure: {error}")
+        return 1
+    missing = [n for n in (args.data, args.specification) if n is not None and n not in project]
+    if missing:
+        print(f"hertzforge figure: the project has no object named {missing[0]!r}")
+        return 1
+    try:
+        out = save_figure(
+            args.output, project[args.data],
+            specification=project[args.specification] if args.specification else None,
+            channel=args.channel, mode=args.mode, name=args.data, caption=args.caption,
+            theme=args.theme, channels=args.channels, max_points=args.max_points,
+            component=args.component, width=width, height=height, scale=args.scale,
+            grid=args.grid)
+    except FigureError as error:
+        print(f"hertzforge figure: {error}")
+        return 1
+    print(f"wrote {out}")
+    return 0
+
+
 def _xyz(text: str | None) -> tuple[float, ...] | None:
     """`X,Y,Z` as numbers; ValueError, in words, when it is not."""
     if text is None:
@@ -422,6 +505,37 @@ def _record(args: argparse.Namespace) -> int:
         print(f"\nhertzforge record: {error}")
         return 1
     print(f"\nwrote {out}")
+    return 0
+
+
+def _screens(args: argparse.Namespace) -> int:
+    """`hertzforge screens`: the steps file run against the app in headless Chrome."""
+    from pathlib import Path
+
+    from hertzforge.screens import ScreensError, run_steps
+
+    try:
+        width, height = (int(part) for part in args.size.lower().split("x"))
+    except ValueError:
+        print(f"hertzforge screens: the size is WIDTHxHEIGHT, as 1440x900, not {args.size!r}")
+        return 1
+    steps_file = Path(args.steps)
+    try:
+        steps = json.loads(steps_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        print(f"hertzforge screens: {steps_file} could not be read as JSON: {error}")
+        return 1
+    if not isinstance(steps, list) or not all(isinstance(s, dict) for s in steps):
+        print("hertzforge screens: the steps file holds a JSON list of steps, each an object")
+        return 1
+    try:
+        written = run_steps(steps, args.output, base=steps_file.resolve().parent, width=width,
+                            height=height, scale=args.scale, theme=args.theme)
+    except ScreensError as error:
+        print(f"hertzforge screens: {error}")
+        return 1
+    for path in written:
+        print(f"wrote {path}")
     return 0
 
 

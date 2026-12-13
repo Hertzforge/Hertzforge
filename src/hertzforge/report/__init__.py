@@ -4023,10 +4023,13 @@ def _figure_payload(data, specification, channel, mode, geometry, shapes,
                     dofs, name, caption, theme, unit_system, fill,
                     channels, max_points,
                     component='magnitude', frame=None,
-                    node_dots=None) -> dict[str, Any]:
+                    node_dots=None, report_only=False) -> Any:
     """The payload of one figure, as `export_html` and `export_figure`
     both write it: built as a report of one block would be, then
-    narrowed to `channels` and thinned to `max_points`."""
+    narrowed to `channels` and thinned to `max_points`. With
+    `report_only`, that report of one block and the project holding
+    what it draws, `(report, project)`, for the shell's viewers to draw
+    it (`hertzforge.figure`)."""
     from ..core.report import Report
     from ..project import Project
 
@@ -4120,6 +4123,8 @@ def _figure_payload(data, specification, channel, mode, geometry, shapes,
         raise ValueError('a figure needs data to plot or a geometry '
                          'to show')
     report = Report('', [block], marking='')
+    if report_only:
+        return report, holder
     payload = _report_payload(report, dict(holder.items()), unit_system,
                               object_groups=holder.object_groups,
                               fill=fill, theme=theme)

@@ -4,7 +4,9 @@
  * is lost on the way back.
  */
 
+import { untrack } from 'svelte';
 import { DisplayState } from '$lib/acquire/display/display.svelte';
+import { syncWithRetry } from '$lib/acquire/syncRetry';
 import { bestCell, pairsText, togglePick } from '$lib/viz/macBars';
 import { setSpanAsker } from '$lib/viz/spanSource';
 import { askToReplace, chooseFiles, chooseObjectFile, chooseSavePath, discardUnsaved, hasNativeFiles, openingOrder, opensOnDrop, pastedFiles, sendFile, startDragOut } from '$lib/project/files';
@@ -135,6 +137,8 @@ class AnalyzeState {
 	reading = $state.raw<{ title: string; views: View[] } | null>(null);
 	/** What the selection can take, as the service last answered; null while nothing is selected. */
 	actions = $state.raw<Actions | null>(null);
+	/** Why the service could not say what the selection can take, so the table says so and does not wait. */
+	actionsError = $state<string | null>(null);
 	/** The operation's form is open in the action column, in place of the table. */
 	formOpen = $state(false);
 	/** The table's row the open form came from; null when it came from elsewhere. */
@@ -506,17 +510,22 @@ class AnalyzeState {
 		const seq = ++this.actionSeq;
 		if (!this.app.project.summary || !this.app.analysis.isOpen) {
 			this.actions = null;
+			this.actionsError = null;
 			return;
 		}
 		const selection = this.app.project.selection;
 		try {
-			const res = await this.app.analysis.request<Actions>('project.actions', {
-				objects: selection.objects,
-				records: selection.records,
-				part: partForService(selection)
-			});
+			// waited for as an operation is: the service answers it beside whatever else runs, but the
+			// first pick of a model's modes can wait on their DOFs being read in, and an answer given up
+			// on at the usual 10 s left the table asking until the next pick
+			const res = await this.app.analysis.request<Actions>(
+				'project.actions',
+				{ objects: selection.objects, records: selection.records, part: partForService(selection) },
+				{ timeoutMs: RUN_TIMEOUT_MS }
+			);
 			if (seq !== this.actionSeq) return;
 			this.actions = res;
+			this.actionsError = null;
 			if (!this.onProject) return;
 			const current = res.table.columns.find((column) => column.current);
 			if (this.joined) {
@@ -542,8 +551,9 @@ class AnalyzeState {
 				if (opens && current && !this.formOpen) void this.perform(opens, current);
 			}
 		} catch (err) {
-			if (seq === this.actionSeq) this.actions = null;
-			void err;
+			if (seq !== this.actionSeq) return;
+			this.actions = null;
+			this.actionsError = message(err);
 		}
 	}
 
@@ -3149,66 +3159,66 @@ export class AppState {
 		const mimoTwr = this.config.popoutTest === 'mimo_twr';
 		$effect.root(() => {
 			$effect(() => {
-				if (this.control.status === 'open') void this.acquire.sync();
+				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.acquire, () => this.control.status === 'open'));
 			});
 			if (mimo) {
 				$effect(() => {
-					if (this.control.status === 'open') void this.mimo.sync();
+					if (this.control.status === 'open') return untrack(() => syncWithRetry(this.mimo, () => this.control.status === 'open'));
 				});
 			}
 			if (shock) {
 				$effect(() => {
-					if (this.control.status === 'open') void this.shock.sync();
+					if (this.control.status === 'open') return untrack(() => syncWithRetry(this.shock, () => this.control.status === 'open'));
 				});
 			}
 			if (srs) {
 				$effect(() => {
-					if (this.control.status === 'open') void this.srs.sync();
+					if (this.control.status === 'open') return untrack(() => syncWithRetry(this.srs, () => this.control.status === 'open'));
 				});
 			}
 			if (sine) {
 				$effect(() => {
-					if (this.control.status === 'open') void this.sine.sync();
+					if (this.control.status === 'open') return untrack(() => syncWithRetry(this.sine, () => this.control.status === 'open'));
 				});
 			}
 			if (mixed) {
 				$effect(() => {
-					if (this.control.status === 'open') void this.mixed.sync();
+					if (this.control.status === 'open') return untrack(() => syncWithRetry(this.mixed, () => this.control.status === 'open'));
 				});
 			}
 			if (twr) {
 				$effect(() => {
-					if (this.control.status === 'open') void this.twr.sync();
+					if (this.control.status === 'open') return untrack(() => syncWithRetry(this.twr, () => this.control.status === 'open'));
 				});
 			}
 			if (explorer) {
 				$effect(() => {
-					if (this.control.status === 'open') void this.explorer.sync();
+					if (this.control.status === 'open') return untrack(() => syncWithRetry(this.explorer, () => this.control.status === 'open'));
 				});
 			}
 			if (recorder) {
 				$effect(() => {
-					if (this.control.status === 'open') void this.recorder.sync();
+					if (this.control.status === 'open') return untrack(() => syncWithRetry(this.recorder, () => this.control.status === 'open'));
 				});
 			}
 			if (mimoShock) {
 				$effect(() => {
-					if (this.control.status === 'open') void this.mimoShock.sync();
+					if (this.control.status === 'open') return untrack(() => syncWithRetry(this.mimoShock, () => this.control.status === 'open'));
 				});
 			}
 			if (mimoSine) {
 				$effect(() => {
-					if (this.control.status === 'open') void this.mimoSine.sync();
+					if (this.control.status === 'open') return untrack(() => syncWithRetry(this.mimoSine, () => this.control.status === 'open'));
 				});
 			}
 			if (mimoMixed) {
 				$effect(() => {
-					if (this.control.status === 'open') void this.mimoMixed.sync();
+					if (this.control.status === 'open') return untrack(() => syncWithRetry(this.mimoMixed, () => this.control.status === 'open'));
 				});
 			}
 			if (mimoTwr) {
 				$effect(() => {
-					if (this.control.status === 'open') void this.mimoTwr.sync();
+					if (this.control.status === 'open') return untrack(() => syncWithRetry(this.mimoTwr, () => this.control.status === 'open'));
 				});
 			}
 		});
@@ -3261,49 +3271,49 @@ export class AppState {
 				if (this.control.status === 'open') void this.sim.sync();
 			});
 			$effect(() => {
-				if (this.control.status === 'open') void this.acquire.sync();
+				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.acquire, () => this.control.status === 'open'));
 			});
 			$effect(() => {
-				if (this.control.status === 'open') void this.mimo.sync();
+				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.mimo, () => this.control.status === 'open'));
 			});
 			$effect(() => {
-				if (this.control.status === 'open') void this.shock.sync();
+				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.shock, () => this.control.status === 'open'));
 			});
 			$effect(() => {
-				if (this.control.status === 'open') void this.srs.sync();
+				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.srs, () => this.control.status === 'open'));
 			});
 			$effect(() => {
-				if (this.control.status === 'open') void this.sine.sync();
+				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.sine, () => this.control.status === 'open'));
 			});
 			$effect(() => {
-				if (this.control.status === 'open') void this.mixed.sync();
+				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.mixed, () => this.control.status === 'open'));
 			});
 			$effect(() => {
-				if (this.control.status === 'open') void this.twr.sync();
+				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.twr, () => this.control.status === 'open'));
 			});
 			$effect(() => {
-				if (this.control.status === 'open') void this.explorer.sync();
+				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.explorer, () => this.control.status === 'open'));
 			});
 			$effect(() => {
-				if (this.control.status === 'open') void this.recorder.sync();
+				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.recorder, () => this.control.status === 'open'));
 			});
 			$effect(() => {
-				if (this.control.status === 'open') void this.mimoShock.sync();
+				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.mimoShock, () => this.control.status === 'open'));
 			});
 			$effect(() => {
-				if (this.control.status === 'open') void this.mimoSine.sync();
+				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.mimoSine, () => this.control.status === 'open'));
 			});
 			$effect(() => {
-				if (this.control.status === 'open') void this.mimoMixed.sync();
+				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.mimoMixed, () => this.control.status === 'open'));
 			});
 			$effect(() => {
-				if (this.control.status === 'open') void this.mimoTwr.sync();
+				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.mimoTwr, () => this.control.status === 'open'));
 			});
 			$effect(() => {
-				if (this.control.status === 'open') void this.playback.sync();
+				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.playback, () => this.control.status === 'open'));
 			});
 			$effect(() => {
-				if (this.control.status === 'open') void this.modalTest.sync();
+				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.modalTest, () => this.control.status === 'open'));
 			});
 			$effect(() => {
 				const ws = this.workspace;

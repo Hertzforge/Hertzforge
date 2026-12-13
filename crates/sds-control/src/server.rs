@@ -3197,7 +3197,14 @@ impl Service {
         }
         match protocol::named_str(params, "kind")? {
             Some("sim") => {
-                let models = station::SimModels::from_params(params.get("simulator"))?;
+                // A plant named by its file is read here, off the runtime: an FRF
+                // matrix is a large file.
+                let simulator = params.get("simulator").cloned();
+                let models = tokio::task::spawn_blocking(move || {
+                    station::SimModels::from_params(simulator.as_ref())
+                })
+                .await
+                .map_err(|e| MethodError::internal(format!("station.select: {e}")))??;
                 let mut inner = self.inner.lock().await;
                 inner.session.require_controller(conn.id)?;
                 inner.run_active()?;
@@ -3361,7 +3368,19 @@ impl Service {
         let cfg = rconfig::parse(config)?;
         let dry_run = protocol::param_bool(params, "dry_run")?.unwrap_or(false);
         let mut inner = self.inner.lock().await;
-        let table_report = table::validate(&inner.table.table, &inner.ctx());
+        let mut table_report = table::validate(&inner.table.table, &inner.ctx());
+        // A plant the simulator holds from a file is played on this table's rows: a
+        // table it cannot play is said now, as the arm would refuse it.
+        if let Some(plant) = inner.stations.given_plant() {
+            let fs_hz = cfg.loop_config().fs_hz;
+            if let Err(e) = station::given_plant_on(plant, fs_hz, &inner.table.table) {
+                table_report.errors.push(table::Item::field(
+                    "plant_unknown",
+                    "channels",
+                    e.message,
+                ));
+            }
+        }
         let (report, derived) = cfg.check(&inner.table.table);
         if dry_run {
             let mut all = table_report.clone();
@@ -3547,7 +3566,7 @@ impl Service {
         }
         let fs_hz = run.view().grid.fs_hz;
         let plan = match inner.stations.selected() {
-            Selection::Sim => StationPlan::sim(fs_hz),
+            Selection::Sim => inner.stations.sim_plan(fs_hz, &inner.table.table)?,
             Selection::Ni { devices } => {
                 let (inputs, outputs) = hertzforge_station::physical_from_table(&inner.table.table);
                 StationPlan::Ni {

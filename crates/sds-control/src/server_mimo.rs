@@ -94,7 +94,7 @@ impl Service {
         ),
         MethodError,
     > {
-        let (table, kind, class, table_report, ni_devices) = {
+        let (table, kind, class, table_report, ni_devices, plant) = {
             let inner = self.inner.lock().await;
             let kind = match inner.stations.selected() {
                 Selection::Sim => "sim",
@@ -106,6 +106,7 @@ impl Service {
                 station::class_name(inner.stations.class()),
                 table::validate(&inner.table.table, &inner.ctx()),
                 ni_devices(inner.stations.selected()),
+                inner.stations.given_plant().cloned(),
             )
         };
         let raw = setup.clone();
@@ -133,6 +134,7 @@ impl Service {
             kind,
             table: Some(table_now),
             ni_devices,
+            plant,
             run_id: String::new(),
             revision: 0,
             devices: Vec::new(),
@@ -303,6 +305,7 @@ impl Service {
                 },
                 table: Some(inner.table.table.clone()),
                 ni_devices: ni_devices(inner.stations.selected()),
+                plant: inner.stations.given_plant().cloned(),
                 run_id: run.id.clone(),
                 revision: inner.table.revision,
                 devices: inner.stations.devices().to_vec(),

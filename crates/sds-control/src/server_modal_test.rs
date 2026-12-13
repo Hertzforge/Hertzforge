@@ -251,7 +251,10 @@ impl Service {
             let s = &run.wire.setup;
             let fs = s.fs_hz;
             let plan = match inner.stations.selected() {
-                Selection::Sim => sim_plan(fs, s.mode, &tbl),
+                Selection::Sim => {
+                    inner.stations.no_given_plant("Modal Test")?;
+                    sim_plan(fs, s.mode, &tbl)
+                }
                 Selection::Ni { devices } => {
                     let (inputs, outputs) =
                         hertzforge_station::physical_from_table(&station_table(s.mode, &tbl));

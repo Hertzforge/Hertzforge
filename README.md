@@ -140,6 +140,7 @@ node tools/e2e-sim/random_sim.mjs --shots <folder for screenshots>
 | [`docs/modal-test.md`](docs/modal-test.md) | Modal Test: FRFs at every point of a structure, by hammer or by shakers, for the modal fit |
 | [`docs/control-laws.md`](docs/control-laws.md), [`docs/control-law-spec.md`](docs/control-law-spec.md) | Writing a control law as a law file, and the interface it is written against |
 | [`docs/reference-file.md`](docs/reference-file.md), [`docs/reference-from-field-data.md`](docs/reference-from-field-data.md) | Reference files, and references from field data |
+| [`docs/plant-file.md`](docs/plant-file.md) | The plant file: a test article's modes or FRFs given to the simulator, and how a channel table's rows are found on it |
 | [`docs/sensor-positions.md`](docs/sensor-positions.md) | Sensor positions from a measuring arm: accelerometers fitted to probed points, and the test geometry and channel table made from them |
 | [`docs/geometry-from-motion.md`](docs/geometry-from-motion.md) | Sensor positions from the data: where each sensor is and how it is turned, from the rigid motion in its time histories |
 | [`docs/rigid-body-check.md`](docs/rigid-body-check.md) | A geometry checked against the motion its sensors measured: each channel scored by TRAC and sTRAC against the rigid motion of the others |

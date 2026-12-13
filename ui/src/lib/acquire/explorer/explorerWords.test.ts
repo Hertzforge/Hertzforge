@@ -23,7 +23,7 @@ describe('the Explorer words', () => {
 		expect(text({ state: 'stopping', phase: 'ramping_down' })).toBe('Stopping: the drive is ramping down');
 		expect(text({ state: 'starting', phase: 'priming' })).toBe('Starting: the station is opening, nothing driven');
 		expect(text({ state: 'configured', phase: 'idle' })).toBe('Set up, ready to start');
-		expect(explorerLevelStatus(null).text).toBe('Not set up');
+		expect(explorerLevelStatus(null).text).toBe('Setup not applied');
 		expect(text({ stall: { stale_s: 3.2, period_s: 0.04, message: 'stalled' } })).toBe("The service's loop has missed its periods for 3.2 s; Abort stays open");
 	});
 

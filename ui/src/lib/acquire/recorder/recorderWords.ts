@@ -24,7 +24,7 @@ import { formatNumber } from '$lib/viz/format';
 import type { LevelStatus } from '../words';
 
 export const RECORDER_STATE_WORDS: Record<RecorderRunState, string> = {
-	unconfigured: 'Not Set Up',
+	unconfigured: 'Setup Not Applied',
 	configured: 'Ready to Start',
 	starting: 'Starting',
 	running: 'Running',
@@ -139,7 +139,7 @@ export function recorderCardStatus(s: RecorderCardRun | null, setup: RecorderCar
 	const state = s?.state ?? 'unconfigured';
 	switch (state) {
 		case 'unconfigured':
-			return { mark: 'idle', text: 'Not set up', tone: 'info' };
+			return { mark: 'idle', text: 'Setup not applied', tone: 'info' };
 		case 'configured':
 			return { mark: 'idle', text: 'Set up, ready to start', tone: 'info' };
 		case 'starting':

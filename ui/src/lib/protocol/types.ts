@@ -1835,7 +1835,7 @@ export interface FeasibilityVerdict {
 }
 
 /** A pre-run check's stable name. */
-export type PreRunCheckCode = 'uncorrected_lines' | 'drive_headroom' | 'target_jump' | 'pulse_coverage' | 'band_coverage' | 'tone_products' | 'none_apply';
+export type PreRunCheckCode = 'uncorrected_lines' | 'drive_headroom' | 'target_jump' | 'pulse_coverage' | 'band_coverage' | 'tone_products' | 'drive_resolution' | 'none_apply';
 
 /**
  * One pre-run check's finding: what the setup and the identified system predict about the run.

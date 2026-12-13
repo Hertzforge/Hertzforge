@@ -144,8 +144,13 @@ def _merge_tables(objects):
 # ---- geometry ---------------------------------------------------------------
 
 def _geometry_refusal(objects):
-    nodes = [{int(n) for n in obj.node_id} for obj in objects]
-    if sum(len(s) for s in nodes) != len(set().union(*nodes)):
+    # each geometry's node ids are unique within it, so a collision is an id two of them
+    # share. The action table asks this of a model of millions of nodes on a pick: a pair
+    # looked up in numpy takes milliseconds, where a Python set of a model's ids or a
+    # sort of them all took a tenth of a second and more
+    nodes = [np.asarray(obj.node_id, dtype=np.int64) for obj in objects]
+    if any(np.isin(nodes[i], nodes[j]).any()
+           for i in range(len(nodes)) for j in range(i + 1, len(nodes))):
         return 'node numbers collide'
     # every geometry carries the global system, so shared ids are the
     # normal case — a collision is one id meaning two different frames
@@ -206,8 +211,15 @@ def _merge_geometry(objects):
 # ---- shapes -----------------------------------------------------------------
 
 def _shapes_refusal(objects):
-    dofs = set(objects[0].coordinate)
-    if any(set(obj.coordinate) != dofs for obj in objects[1:]):
+    # the action table asks this of a model's set against every other set on a pick, and
+    # a set of a model's DOF strings took seconds to build: sets of different counts are
+    # refused on the counts, and sets in the same order on a compare in C. Only the same
+    # DOFs in another order are compared as sets
+    first = objects[0].coordinate
+    if any(len(obj.coordinate) != len(first) for obj in objects[1:]):
+        return 'the shape sets cover different DOFs'
+    others = [obj for obj in objects[1:] if obj.coordinate != first]
+    if others and any(set(obj.coordinate) != set(first) for obj in others):
         return 'the shape sets cover different DOFs'
     defined = [obj.units_defined for obj in objects]
     if any(defined) and not all(defined):

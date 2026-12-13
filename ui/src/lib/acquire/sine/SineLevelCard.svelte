@@ -7,6 +7,7 @@
 	 * and, once the run ends, how and why. Every number is the service's; shape and word carry each
 	 * state, color only follows.
 	 */
+	import { untrack } from 'svelte';
 	import type { SineConfig, SineLiveHead, SineState } from '$lib/protocol/sine';
 	import { formatNumber } from '$lib/viz/format';
 	import { clock, db, levelReadout } from '../words';
@@ -19,10 +20,35 @@
 		live: SineLiveHead | null;
 		config?: SineConfig | null;
 		compact?: boolean;
+		/** How long the identification burst should take, seconds, from the setup check. */
+		identifyS?: number | null;
 	}
-	let { status, live, config = null, compact = false }: Props = $props();
+	let { status, live, config = null, compact = false, identifyS = null }: Props = $props();
 
 	const st = $derived(sineLevelStatus(status, live, config));
+
+	// The burst runs for minutes on a wide band (164 s for 10 Hz to 10 kHz at 50 kHz) and the
+	// screen said only "Identifying" all that while (HMI review, 2026-12-12): count it here, by
+	// this window's clock from the moment the phase was seen.
+	const identifying = $derived((status?.phase ?? live?.phase) === 'sysid');
+	let idSince = $state<number | null>(null);
+	let now = $state(Date.now());
+	$effect(() => {
+		if (!identifying) {
+			idSince = null;
+			return;
+		}
+		if (untrack(() => idSince) === null) idSince = Date.now();
+		now = Date.now();
+		const t = setInterval(() => (now = Date.now()), 1000);
+		return () => clearInterval(t);
+	});
+	const idClock = $derived.by(() => {
+		if (!identifying || idSince === null) return null;
+		const gone = Math.max(0, Math.round((now - idSince) / 1000));
+		const total = identifyS && identifyS > 0 ? Math.round(identifyS) : null;
+		return total ? `${gone} s of about ${total} s` : `${gone} s so far`;
+	});
 	const freq = $derived(live?.frequency_hz ?? status?.frequency_hz ?? null);
 	const dir = $derived(live?.direction ?? status?.direction ?? null);
 	const sweep = $derived(sweepWords(status));
@@ -63,7 +89,7 @@
 				{/if}
 			</svg>
 		</span>
-		<span class="words">{st.text}</span>
+		<span class="words">{st.text}{#if idClock}<span class="idclock num" data-testid="sine-identify-clock">: {idClock}</span>{/if}</span>
 		{#if status?.mode}<span class="mode">{status.mode === 'auto' ? 'Automatic' : 'Manual'}</span>{/if}
 	</div>
 

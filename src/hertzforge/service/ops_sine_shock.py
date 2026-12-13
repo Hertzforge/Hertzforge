@@ -14,6 +14,7 @@ import numpy as np
 
 from hertzforge.units import signed
 
+from . import display_units
 from . import views as v
 from .descriptors import Operation, Option, Param
 from .ops_project import picks_param
@@ -574,7 +575,7 @@ SHAPE = Param('shape', 'Shape', 'enum', default='half-sine', options=(
     Option('half-sine', 'Half-sine'), Option('sawtooth', 'Sawtooth'),
     Option('trapezoid', 'Trapezoid')))
 PEAK = Param('peak', 'Peak, 0 for the record\'s own', 'number', default=0.0, unit='m/s²',
-             step=1.0)
+             step=1.0, quantity='acceleration')
 DURATION = Param('duration', 'Duration, 0 for the record\'s own', 'number', default=0.0,
                  min=0.0, unit='s', step=0.0005)
 EDGE_WORDS = 'Edge, 0 for a twentieth of the duration'
@@ -608,7 +609,6 @@ def pulse_check(project: Any, params: dict[str, Any]) -> list[dict]:
     (`core.classical_pulse.check_pulse`). A peak or duration left at zero
     is the pulse of the shape asked for that the record most resembles,
     rounded to three figures (`core.classical_pulse.suggest_pulse`)."""
-    import hertzforge as hz
     from hertzforge.core import classical_pulse as pulses
     from hertzforge.drawing.plot.classical_pulse import readout
 
@@ -637,10 +637,11 @@ def pulse_check(project: Any, params: dict[str, Any]) -> list[dict]:
             duration_tolerance=params['duration_tolerance'] / 100.0,
             edge_limit=params['edge_limit'] / 100.0,
             velocity_tolerance=params['velocity_tolerance'] / 100.0, quiet=params['quiet'])
-    words = readout(check, hz.SI)
+    # the sentences in the display units, as the plots and the form are
+    words = readout(check, display_units.words_system())
     names = {'peak': 'Peak', 'duration': 'Duration', 'rise': 'Rise', 'fall': 'Fall',
              'velocity': 'Velocity change', 'outside': 'Outside'}
-    rows = [v.row('Pulse', pulse.describe('m/s²', 1.0), None, 'info')]
+    rows = [v.row('Pulse', pulse.describe(*display_units.words_in('acceleration')), None, 'info')]
     for key, text in words.items():
         status = ('pass' if check.envelope_ok else 'fail') if key == 'outside' else (
             'fail' if text.endswith(', out') else 'pass')
@@ -664,7 +665,8 @@ def pulse_check(project: Any, params: dict[str, Any]) -> list[dict]:
     if out.size:
         lines.append(v.series(f'outside the envelope: {check.outside_count} of {check.points} '
                               'points', 'abort', check.time[out], check.acceleration[out]))
-    record_view = v.spectrum(f'{dof}: {pulse.describe(unit, 1.0)}; {check.describe()}',
+    record_view = v.spectrum(f'{dof}: {pulse.describe(*display_units.words_in("acceleration"))}; '
+                             f'{check.describe()}',
                              v.axis('Time', 's', 'linear'), v.axis('Acceleration', unit, 'linear'),
                              lines, link='time',
                              regions=[v.region(*check.window, 'frame', 'velocity window')])
@@ -683,13 +685,17 @@ def pulse_check(project: Any, params: dict[str, Any]) -> list[dict]:
     return [record_view, velocity_view, v.reading(f'Pulse Check of {name}, {dof}', rows)]
 
 
-def _rating(name: str, label: str, unit: str) -> Param:
-    return Param(name, f'{label}, 0 for none', 'number', default=0.0, min=0.0, unit=unit)
+def _rating(name: str, label: str, unit: str, quantity: str) -> Param:
+    # typed in the display units, as the plots beside the form are drawn in them
+    return Param(name, f'{label}, 0 for none', 'number', default=0.0, min=0.0, unit=unit,
+                 quantity=quantity)
 
 
-STROKE_RATINGS = (_rating('stroke', 'Stroke', 'm'), _rating('velocity', 'Velocity', 'm/s'),
-                  _rating('force', 'Force', 'N'), _rating('moving_mass', 'Moving mass', 'kg'),
-                  _rating('body_mass', 'Body mass', 'kg'))
+STROKE_RATINGS = (_rating('stroke', 'Stroke', 'm', 'length'),
+                  _rating('velocity', 'Velocity', 'm/s', 'velocity'),
+                  _rating('force', 'Force', 'N', 'force'),
+                  _rating('moving_mass', 'Moving mass', 'kg', 'mass'),
+                  _rating('body_mass', 'Body mass', 'kg', 'mass'))
 
 
 def stroke(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -698,7 +704,6 @@ def stroke(project: Any, params: dict[str, Any]) -> list[dict]:
     raw to velocity and displacement, and its peak velocity, its travel
     each way and the force it asks for, each against the shaker's shock
     rating where one is given."""
-    import hertzforge as hz
     from hertzforge.core.stroke import amount, read_stroke
 
     name = params['history']
@@ -707,7 +712,7 @@ def stroke(project: Any, params: dict[str, Any]) -> list[dict]:
     ratings = {param.name: params[param.name] or None for param in STROKE_RATINGS}
     with core_refusals():
         reading = read_stroke(history, row, **ratings)
-    us = hz.SI
+    us = display_units.words_system()
     rows = [v.row('Peak', reading.peak_acceleration, unit_text('acceleration'), 'info'),
             v.row('Peak velocity', reading.peak_velocity, unit_text('velocity'), 'info'),
             v.row('Peak to peak', reading.peak_to_peak, 'm', 'info'),
@@ -770,11 +775,15 @@ def stroke(project: Any, params: dict[str, Any]) -> list[dict]:
 #: the starting shaker: 4000 lbf, 2 in of stroke and 70 in/s
 #: carrying 150 lb, in SI; a starting point to be overwritten
 FIT_RATINGS = (
-    Param('force', 'Force', 'number', default=17792.89, min=0.0, unit='N'),
-    Param('stroke', 'Stroke p-p', 'number', default=0.0508, min=0.0, unit='m', step=0.001),
-    Param('velocity', 'Velocity', 'number', default=1.778, min=0.0, unit='m/s', step=0.01),
-    Param('moving_mass', 'Moving mass', 'number', default=68.04, min=0.0, unit='kg'),
-    Param('body_mass', 'Body mass, 0 not counted', 'number', default=0.0, min=0.0, unit='kg'))
+    Param('force', 'Force', 'number', default=17792.89, min=0.0, unit='N', quantity='force'),
+    Param('stroke', 'Stroke p-p', 'number', default=0.0508, min=0.0, unit='m', step=0.001,
+          quantity='length'),
+    Param('velocity', 'Velocity', 'number', default=1.778, min=0.0, unit='m/s', step=0.01,
+          quantity='velocity'),
+    Param('moving_mass', 'Moving mass', 'number', default=68.04, min=0.0, unit='kg',
+          quantity='mass'),
+    Param('body_mass', 'Body mass, 0 not counted', 'number', default=0.0, min=0.0, unit='kg',
+          quantity='mass'))
 CUTOFFS = Param('cutoffs', 'Cutoffs', 'string', default='2, 3, 5, 8', unit='Hz')
 DRAWN = Param('cutoff', 'Drawn at, 0 for the lowest that fits', 'number', default=0.0, min=0.0,
               unit='Hz')
@@ -799,6 +808,9 @@ def replication_fit(project: Any, params: dict[str, Any]) -> list[dict]:
     from hertzforge.core.replication_fit import replication_fit as fit_record
     from hertzforge.core.shaker import ShakerRating
 
+    def said(value: float, dimension: str, figures: int = 4) -> str:
+        return f'{float(us.from_si(value, dimension)):.{figures}g} {us.label_text(dimension)}'
+
     name = params['history']
     history = project[name]
     row = _chosen(history, params['record'], name)
@@ -816,30 +828,35 @@ def replication_fit(project: Any, params: dict[str, Any]) -> list[dict]:
             case = fit.case(params['cutoff'])
         else:
             case = fit.lowest_fitting or fit.cases[0]
-    rows = [v.row('Largest peak', f'{fit.peak_acceleration:.4g} m/s² at {fit.peak_time:.4g} s',
-                  None, 'info'),
-            v.row('Force needed', f'{fit.force:.4g} N, {100.0 * fit.force_share:.0f} %', None,
+    # the sentences in the display units, as the form and the plots are
+    us = display_units.words_system()
+    rows = [v.row('Largest peak', f'{said(fit.peak_acceleration, "acceleration")} at '
+                  f'{fit.peak_time:.4g} s', None, 'info'),
+            v.row('Force needed', f'{said(fit.force, "force")}, '
+                  f'{100.0 * fit.force_share:.0f} %', None,
                   'pass' if fit.fits_force else 'fail'),
             v.row('Crest factor', float(fit.crest_factor), '', 'info')]
     for each in (fit.as_logged, *fit.cases):
         rows.append(v.row('Logged' if each.cutoff is None else f'{each.cutoff:g} Hz',
-                          f'down {each.travel_down:.3g} m, up {each.travel_up:.3g} m, velocity '
-                          f'{each.relative_velocity:.3g} m/s, mean square out '
+                          f'down {said(each.travel_down, "length", 3)}, up '
+                          f'{said(each.travel_up, "length", 3)}, velocity '
+                          f'{said(each.relative_velocity, "velocity", 3)}, mean square out '
                           f'{100.0 * each.mean_square_removed:.2f} %, peak change '
                           f'{100.0 * each.peak_change:+.2f} %'.replace('-', '−'), None,
                           'pass' if each.fits else 'fail'))
     words = fit.describe()
-    if all(params[param.name] == param.default for param in FIT_RATINGS):
+    # typed in other units and taken back to SI, a default comes back a rounding away
+    if all(np.isclose(params[param.name], param.default, rtol=1e-4) for param in FIT_RATINGS):
         words += ' The ratings are a starting point: set them to the shaker\'s own.'
     rows.append(v.row('Reading', words, None, 'info'))
     title = case.describe()
     if case.cutoff is not None:
         past = fit.as_logged.first_past_stroke()
-        title += (f' As logged the travel spans {fit.as_logged.peak_to_peak:.4g} m'
+        title += (f' As logged the travel spans {said(fit.as_logged.peak_to_peak, "length")}'
                   + (f' and leaves the room {past:.3g} s in' if past is not None
                      else ', inside the room')
-                  + f'; the record\'s mean of {fit.offset:.3g} m/s² alone integrates to '
-                  f'{fit.offset_displacement:.4g} m by its end.')
+                  + f'; the record\'s mean of {said(fit.offset, "acceleration", 3)} alone '
+                  f'integrates to {said(fit.offset_displacement, "length")} by its end.')
     t = case.time
     room = rating.room
     counted = 'travel, body counted' if rating.body_share > 0.0 else 'travel'
@@ -1121,6 +1138,88 @@ def remove_shock(project: Any, params: dict[str, Any]) -> list[dict]:
     return _shock_views(name, history, params)
 
 
+PROPORTIONAL = Param('proportional', 'Proportional band, 0 for a fixed one', 'number',
+                     default=50.0, min=0.0, max=199.0, step=5.0, unit='%')
+FIXED = Param('fixed', 'Fixed band', 'number', default=0.0, min=0.0, step=0.5, unit='Hz')
+AT = Param('at', 'Shown as the drive passes, 0 for the middle', 'number', default=0.0,
+           min=0.0, step=1.0, unit='Hz')
+
+
+def tracking_band(project: Any, params: dict[str, Any]) -> list[dict]:
+    """`project.tracking_band`: a tracking filter's band drawn where it is applied
+    (`core.sine_tracking.track_waveform`): the record with the waveform the band passes over
+    it, the band's corridor following the drive with the record's own ridge (its wavelet's
+    largest magnitude, `core.wavelet.ridge`) inside it, and the band's shape as the drive
+    passes `at`. A level read through a band depends on that band, so this is what a level
+    read 'through a 50 % band' means on this record."""
+    from hertzforge.core import wavelet as cwt
+    from hertzforge.core.sine_tracking import SineTracking, track_waveform
+
+    name, spec_name = params['history'], params['specification']
+    history, spec = project[name], project[spec_name]
+    proportional, fixed = float(params['proportional']), float(params['fixed'])
+    if (proportional > 0.0) == (fixed > 0.0):
+        raise refused('a band is proportional or fixed: set one of the two widths and leave '
+                      'the other at 0')
+    setting = (SineTracking(proportional=proportional / 100.0) if proportional > 0.0
+               else SineTracking(fixed=fixed))
+    row = _chosen(history, params['record'], name)
+    with core_refusals():
+        tracked = track_waveform(history, spec, setting,
+                                 channel=None if row is None else str(history.response_dof[row]))
+    t, drive = np.asarray(tracked.time, float), np.asarray(tracked.drive, float)
+    width = setting.bandwidth(drive)
+    low_edge, high_edge = np.maximum(drive - width / 2.0, 1e-9), drive + width / 2.0
+    at = float(params['at']) or float(np.sqrt(drive.min() * drive.max()))
+    with core_refusals():
+        instant = tracked.instant(at)
+    k = int(np.clip(np.searchsorted(t, instant), 0, t.size - 1))
+    unit = unit_text(tracked.dimension)
+    # the record over the band's span, gray, and what the band passes over it
+    full = np.real(np.asarray(history.ordinate[history.response_dof.index(tracked.dof)]))
+    clock = np.asarray(history.abscissa, dtype=float)
+    inside = (clock >= t[0]) & (clock <= t[-1])
+    record = v.spectrum(
+        f'{name}, {tracked.dof}: the record and what {setting.describe()} passes',
+        v.axis('Time', 's', 'linear'), v.axis(str(tracked.dimension).capitalize(), unit,
+                                              'linear'),
+        # gray, lighter than the passed waveform, so the two differ in more than hue
+        [v.series('record', 'other', *_trace(clock[inside], full[inside]), color='#B4BBC4'),
+         v.series('passed', 'measured', *_trace(t, tracked.passed)),
+         v.series('level', 'reference', *_trace(t, tracked.level))],
+        link='time', regions=[v.region(instant, instant, 'span', f'{drive[k]:.4g} Hz')])
+    # the record's own ridge, from its scalogram, so the tone is seen inside the corridor
+    rate = 1.0 / float(np.median(np.diff(clock)))
+    lines = np.geomspace(max(drive.min() / 2.0, 4.0 * 6.0 / (t[-1] - t[0])),
+                         min(drive.max() * 2.0, rate / 2.5), 96)
+    ridge_t, magnitude = cwt.scalogram_peaks(full[inside], rate, lines, 12.0, columns=400)
+    ridge_t = ridge_t + float(clock[inside][0])
+    corridor = v.spectrum(
+        f'The band following the drive, {setting.describe()}', v.axis('Time', 's', 'linear'),
+        v.axis('Frequency', 'Hz', 'log'),
+        [_positive("the record's ridge", 'measured', ridge_t, cwt.ridge(magnitude, lines)),
+         _positive('drive', 'drive', *_trace(t, drive)),
+         _positive('band, -3 dB', 'tolerance', *_trace(t, low_edge)),
+         _positive('band, -3 dB, upper', 'tolerance', *_trace(t, high_edge))],
+        link='time', regions=[v.region(instant, instant, 'span', f'{drive[k]:.4g} Hz')])
+    around = np.geomspace(max(drive[k] - 4.0 * width[k], drive[k] / 8.0, 1e-3),
+                          drive[k] + 4.0 * width[k], 400)
+    shape = v.spectrum(
+        f'The band as the drive passes {drive[k]:.4g} Hz', v.axis('Frequency', 'Hz', 'log'),
+        v.axis('Band', 'dB', 'linear'),
+        [v.series('band', 'measured', around, setting.response(float(drive[k]), around)),
+         _flat('-3 dB', 'tolerance', float(around[0]), float(around[-1]), -3.0)],
+        regions=[v.region(low_edge[k], high_edge[k], 'span', 'the band')])
+    rows = [v.row('Channel', tracked.dof, None, 'info'),
+            v.row('Tone', tracked.tone, None, 'info'),
+            v.row('Band', setting.describe(), None, 'info'),
+            v.row('Drive', f'{drive.min():.4g} to {drive.max():.4g} Hz', None, 'info'),
+            v.row('Shown at', float(drive[k]), 'Hz', 'info'),
+            v.row('Width there', float(width[k]), 'Hz', 'info'),
+            v.row('Level there', float(tracked.level[k]), unit, 'info')]
+    return [record, corridor, shape, v.reading(f'Tracking band on {name}', rows)]
+
+
 OPERATIONS = (
     Operation(
         id='project.sine_extraction', title='Sine Levels', workspace='sine',
@@ -1150,6 +1249,13 @@ OPERATIONS = (
                 'from the levels last extracted from it, at every line of the sweep.',
         params=(HISTORY, SWEEP, TONE, CONTROL, TOLERANCE, AT_LEAST),
         outputs=('spectrum', 'reading'), run=frequency_check),
+    Operation(
+        id='project.tracking_band', title='Tracking Band', workspace='sine',
+        summary='A tracking filter\'s band drawn on the record it reads: the waveform it '
+                'passes, the band following the drive with the record\'s own ridge inside '
+                'it, and the band\'s shape as the drive passes one frequency.',
+        params=(HISTORY, SWEEP, CHOSEN, PROPORTIONAL, FIXED, AT),
+        outputs=('spectrum', 'reading'), run=tracking_band),
     Operation(
         id='project.dwell', title='Dwell', workspace='sine',
         summary='A held tone read against time: the steady level it reached, the cycles '

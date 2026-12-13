@@ -1,0 +1,128 @@
+# The Plant File, Laid Out
+
+The simulator plays standard plants of its own: a resonator bank for the single-drive tests, and
+named or sized structures for the multiple-drive ones. A study of a real test article needs that
+article instead: its modes, or its measured frequency response functions (FRFs), at the test's
+own drives and gauges. A **plant file** carries one such plant to the control service. This page
+is its layout.
+
+A plant file is given with the station: `station.select` with
+`{"kind": "sim", "simulator": {"plant": {"path", "sha256"}}}`, where `path` is the file's full
+path on the computer that runs the test and `sha256` is the SHA-256 of its bytes. The service
+reads the file then, refuses one whose bytes are not the ones named, and holds the plant until
+the simulator is selected again.
+
+Random and MIMO Random play a plant from a file. Every other test type refuses to arm while the
+simulator holds one, with the plant's name.
+
+## The File
+
+One JSON object, UTF-8. A key the reader does not know is refused by name, so a misspelled key is
+not read as a default.
+
+Every plant has these keys:
+
+| Key | Value |
+|---|---|
+| `kind` | `"modal"` or `"frf"` |
+| `name` | The plant's name, as a run's record states it. The file's name without its extension when left out |
+| `outputs` | The plant's outputs, one row each (below). At least one |
+| `drives` | The plant's drives, one row each. At least one |
+| `transport_delay_samples` | A delay common to every path, in whole samples. 0 when left out |
+| `noise_rms` | The standard deviation of the white noise added to every output, in the outputs' units. 0.0001 when left out |
+| `noise_seed` | The noise's seed, a whole number. The standard plants' seed when left out |
+
+### Rows
+
+A row is `{"dof", "quantity", "unit"}`:
+
+- `dof` is the degree of freedom, a node number and a direction written together as the analysis
+  side spells them (`101X+`).
+- `quantity` is what an output reads (`acceleration`, `force`). It may be left out, and a drive
+  needs none.
+- `unit` is the unit the row's values are in: `g` for an output in g, `V` for a drive.
+
+Two outputs may sit at one degree of freedom when they read different quantities. A drive is its
+place alone, so two drives at one degree of freedom are refused.
+
+The simulator reads a plant's outputs in the units the rows name, as they are. It does not apply
+a channel table's sensitivities.
+
+### A Modal Plant
+
+```
+{"kind": "modal", "name": "Bracket",
+ "outputs": [{"dof": "1X+", "quantity": "acceleration", "unit": "g"},
+             {"dof": "2Z+", "quantity": "acceleration", "unit": "g"}],
+ "drives": [{"dof": "5Z+", "unit": "V"}],
+ "modes": [{"f_hz": 120.0, "q": 50.0, "drive_shape": [1.0],
+            "output_shape": [0.5, -0.25], "response": "acceleration"}],
+ "feedthrough": 0.0, "residual": [0.01, 0.02],
+ "discretization": {"kind": "fitted", "band_hz": 2000.0},
+ "noise_rms": 0.002}
+```
+
+| Key | Value |
+|---|---|
+| `modes` | At least one mode: `f_hz` (natural frequency), `q` (quality factor, `1 / (2 zeta)`), `drive_shape` (one value a drive, per volt), `output_shape` (one value an output, in the output's unit), and `response` |
+| `response` | `"acceleration"`: `s^2 / (s^2 + s w / Q + w^2)`, flat at one above the mode. `"bandpass"` (when left out): a peak of `Q` at the mode that falls on both sides |
+| `feedthrough` | Added to every element of the FRF matrix. 0.001 when left out |
+| `residual` | A matrix that does not change with frequency, added to the FRF: outputs by drives, row by row. None when left out |
+| `discretization` | How a mode is made a filter at the sample rate. `{"kind": "biquad"}` (when left out) is the cheapest and bends the frequency axis toward half the sample rate. `{"kind": "fitted", "band_hz", "taps", "delay"}` keeps the mode's exact poles and fits `taps` coefficients (9 when left out) behind `delay` samples (4) on the lines from 0 to `band_hz`; every path is delayed `delay` samples |
+| `softening` | Modes whose natural frequency falls as they respond, when given. It needs the fitted discretization |
+
+The FRF from drive `j` to output `i` is the sum over the modes of
+`output_shape[i] * drive_shape[j] * R(f)`, plus `residual[i][j]` and `feedthrough`, all delayed by
+the transport delay.
+
+`softening` is `{"modes", "reference_rms", "fraction", "smoothing", "read_samples", "log"}`:
+`modes` lists the softening modes by their place in `modes`, from 0, and `reference_rms` gives one
+modal displacement rms for each. After every `read_samples` samples (4096 when left out) a
+softening mode's natural frequency becomes `f0 (1 - fraction r^2 / (1 + r^2))`, where `r` is its
+running rms modal displacement over its reference, smoothed from read to read with the weight
+`smoothing` on the newest read (0.2 when left out). `log` names a CSV file each read's time and
+frequencies are appended to; a relative path is taken beside the plant file.
+
+### An FRF Plant
+
+```
+{"kind": "frf", "name": "Measured",
+ "outputs": [...], "drives": [...],
+ "frf": {"df_hz": 1.0, "re": [...], "im": [...], "block_frames": 256},
+ "noise_rms": 0.01}
+```
+
+`frf.re` and `frf.im` hold the FRF matrix in the outputs' units per volt: line `k` is at
+`k * df_hz` from 0 Hz, and each line is outputs by drives, row by row. There are at least two
+lines. The plant plays the matrix by convolution in blocks of `block_frames` samples (a power of
+two, 256 when left out), which is also the latency it adds. Above the matrix's last line the
+response is zero.
+
+## The Plant on a Channel Table
+
+A test plays the plant on the rows of its channel table. Each enabled row is found on the plant
+by its node and direction: a row with the Drive role among the plant's drives, and every other
+row among its outputs. The plant is played in the table's order, so a table may hold the plant's
+rows in any order, and may leave rows out. An output left out is not read. A drive left out is
+not driven.
+
+A row is refused, by its number (the first three such rows are said, and the rest counted),
+when:
+
+- it has no node or no direction;
+- the plant has no output (or drive) at its place;
+- the plant has two outputs at its place and the row's type does not say which it reads;
+- its type is not the quantity of the plant's output there;
+- its unit is not the plant row's unit;
+- it is a second Drive row at one place.
+
+MIMO Random says so when its setup is checked, Random when it is configured, and both again when
+the run arms. A plant that cannot be played at the run's sample rate (a mode at or above half the
+rate, for one) is refused the same way, with the reason.
+
+## The Record
+
+A run on a plant from a file is a simulated run: its source is `SIM`. Its `run.json` names the
+plant under `sim`: `model` is `plant_file`, `plant` holds the file's `name`, `kind` and `sha256`,
+and `parameters` holds the sample rate, the noise, the transport delay, the inputs and outputs
+played, and the number of modes and softening modes (or the FRF's lines and line spacing).

@@ -77,14 +77,20 @@ PY
   ]
 }
 JSON
+  # Tauri drops the drive from an absolute sidecar path (D:/a/... becomes /a\...) and
+  # hands it to the sign command as is, where signtool reads it as an option. Named
+  # relative to desktop/, where Tauri runs, the path reaches signtool whole.
   python - "$(cygpath -w "$signtool")" "$dlib" "$(cygpath -w "$CLIENT/metadata.json")" \
+    "$(cygpath -w "$STAGE/bin/sds-control")" "$(cygpath -w "$DESKTOP")" \
     > "$CLIENT/tauri.sign.json" <<'PY'
-import json, sys
-signtool, dlib, metadata = sys.argv[1:]
-print(json.dumps({'bundle': {'windows': {'signCommand': {
-    'cmd': signtool,
-    'args': ['sign', '/v', '/fd', 'SHA256', '/tr', 'http://timestamp.acs.microsoft.com',
-             '/td', 'SHA256', '/dlib', dlib, '/dmdf', metadata, '%1']}}}}, indent=2))
+import json, ntpath, sys
+signtool, dlib, metadata, sidecar, desktop = sys.argv[1:]
+print(json.dumps({'bundle': {
+    'externalBin': [ntpath.relpath(sidecar, desktop)],
+    'windows': {'signCommand': {
+        'cmd': signtool,
+        'args': ['sign', '/v', '/fd', 'SHA256', '/tr', 'http://timestamp.acs.microsoft.com',
+                 '/td', 'SHA256', '/dlib', dlib, '/dmdf', metadata, '%1']}}}}, indent=2))
 PY
   args+=(--config "$(cygpath -m "$CLIENT/tauri.sign.json")")
 fi

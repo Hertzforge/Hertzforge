@@ -37,6 +37,29 @@
 	const freq = $derived(sine.frameOfRun?.frequency_hz ?? now?.frequency_hz ?? null);
 	const sweep = $derived(sweepWords(now));
 
+	// The burst brings the identification forward as it starts, so its gain and coherence are
+	// read while they build (Kevin, 2026-12-12), once per run.
+	let watched: string | null = null;
+	$effect(() => {
+		const s = sine.status;
+		if (s?.phase !== 'sysid' || !s.run_id || watched === s.run_id) return;
+		watched = s.run_id;
+		untrack(() => {
+			sine.step = 'run';
+			views.bringForward('identification');
+		});
+	});
+
+	// New Run clears the run: its plots go with it, not left on screen as if they were the next
+	// run's (HMI review, 2026-12-12). The next run's first frame draws them again.
+	$effect(() => {
+		const id = sine.status?.run_id ?? null;
+		if (id !== null) return;
+		untrack(() => {
+			if (views.data) views.data = null;
+		});
+	});
+
 	// The review hold brings the identified system forward, once per hold.
 	let reviewed: string | null = null;
 	$effect(() => {

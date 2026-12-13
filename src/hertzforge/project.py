@@ -11026,6 +11026,42 @@ class Project(dict):
             out.write(html)
         return path
 
+    def export_report_pdf(self, name: str, path: str | os.PathLike,
+                          unit_system: Any = None) -> str:
+        """Print a report to a PDF with no window open, as the app prints it.
+
+        The page `export_report` writes, drawn in headless Chrome and printed with its own
+        margins and running heads. Printing a PDF this way records no issue of the report;
+        the app's Issue does that.
+
+        Parameters
+        ----------
+        name : str
+            The report object to print.
+        path : str or os.PathLike
+            Where to write the PDF.
+        unit_system : UnitSystem, optional
+            Units to print in. Defaults to `units.DEFAULT_SYSTEM`.
+
+        Returns
+        -------
+        str
+            The path written.
+
+        Raises
+        ------
+        ValueError
+            As `export_report` raises it: an issued report that has changed since.
+        hertzforge.figure.FigureError
+            When Chrome cannot be found, or the page does not draw.
+        """
+        from .figure import print_pdf
+
+        name = self.name_of(name)
+        self._verify_index_for(name)
+        page = self._viewer_export(name, unit_system)
+        return str(print_pdf(page, os.path.expanduser(str(path))))
+
     def table(self, name: Any, *, values: bool = False, dofs: Any = None,
               form: str = 'shapes', environment: str | None = None
               ) -> tuple[list[str], list[list[str]]]:
@@ -12988,10 +13024,14 @@ def _on_solids(project, obj) -> bool:
         return False
     # the first and last solid's nodes stand for the rest: a set at a test's
     # DOFs misses them, and reading every node of a large model each time the
-    # action table asks would hold it up
-    lookup = obj._dof_lookup()
-    return all(f'{int(node)}{axis}' in lookup for row in (rows[0], rows[-1])
-               for node in geometry.elem_conn[row] for axis in 'XYZ')
+    # action table asks would hold it up. They are looked for in the set's parsed
+    # DOFs, which the set keeps and drawing it reads too, not in a lookup by DOF
+    # string, which costs a pass of Python over every DOF the first time
+    wanted = np.unique(np.concatenate([geometry.elem_conn[rows[0]],
+                                       geometry.elem_conn[rows[-1]]]).astype(np.int64))
+    node, axis, _negative = obj._parsed_dofs()
+    held = np.isin(node, wanted) & (axis >= 0)
+    return len(np.unique(node[held] * 3 + axis[held])) == 3 * len(wanted)
 
 
 def _model_digest(shapes, geometry) -> str:

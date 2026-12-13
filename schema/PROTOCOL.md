@@ -1419,7 +1419,10 @@ and `choices`, the units offered first; any unit Hertzforge reads is accepted. `
 declares units by `side` and `key`. Every unit is read before anything changes. A record converts
 when each of its channels is named, here or before, and one only half named waits; `converted`
 lists the records converted. Project requests on one connection run one
-at a time, in the order they arrive.
+at a time, in the order they arrive, except `project.actions`, which is answered at once beside
+whatever is running: it changes nothing, and a pick should not wait out a save or a solve. A
+table read while an operation changes the project is the project as it stood then; an operation
+run from it resolves its objects again when it runs.
 
 The project as the shell lists it:
 
@@ -1974,7 +1977,7 @@ path such as `control.damping`) locates the problem. Item reasons:
 | MIMO law | `law_unknown`, `law_wrong_world`, `law_shape_not_supported`, `law_param_unknown`, `law_param_invalid` | |
 | Classical shock | `out_of_range`, `levels_empty`, `levels_not_ascending`, `pulses_length_mismatch`, `band_above_grid`, `record_too_long`, `spacing_below_floor`, `call_budget_too_short`, `limit_unknown_channel`, `monitor_not_measured`, `no_control_channel`, `no_drive_channel`, `extra_drive_channels`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid` | `quiet_window_exceeded` |
 | SRS shock | `out_of_range`, `levels_empty`, `levels_not_ascending`, `pulses_length_mismatch`, `band_above_grid`, `bands_empty`, `target_not_covering`, `target_not_ascending`, `alarm_wider_than_abort`, `per_band_length_mismatch`, `components_engine_mismatch`, `component_invalid`, `record_too_long`, `call_budget_too_short`, `limit_unknown_channel`, `limit_no_frf`, `no_control_channel`, `no_drive_channel`, `extra_drive_channels`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid`; `target_file` and `table_file` from the imports | `synthesis_not_converged`; `target_file` (an ignored column) from the target import |
-| Sine | `out_of_range`, `profile_too_short`, `frequency_not_positive`, `frequency_not_ascending`, `value_not_positive`, `quantity_ambiguous`, `profile_not_covering`, `band_above_grid`, `levels_empty`, `levels_not_ascending`, `start_not_a_level`, `end_before_full_level`, `tick_out_of_range`, `abort_below_ceiling`, `identification_over_ceiling`, `no_control_channel`, `weight_unknown_channel`, `no_drive_channel`, `limit_unknown_channel`, `limit_on_control_channel`, `cola_needs_two_outputs`, `safe_stop_budget`, `tracking_lag`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid`; `profile_file` from the import | `join_discontinuity`, `alarm_wider_than_abort`, `abort_at_ceiling`, `tracking_lag`; `units_column_ignored` from the import |
+| Sine | `out_of_range`, `profile_too_short`, `frequency_not_positive`, `frequency_not_ascending`, `value_not_positive`, `quantity_ambiguous`, `profile_not_covering`, `band_above_grid`, `levels_empty`, `levels_not_ascending`, `start_not_a_level`, `end_before_full_level`, `tick_out_of_range`, `abort_below_ceiling`, `identification_over_ceiling`, `no_control_channel`, `weight_unknown_channel`, `no_drive_channel`, `limit_unknown_channel`, `limit_on_control_channel`, `cola_needs_two_outputs`, `safe_stop_budget`, `tracking_lag`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid`; `profile_file` from the import | `join_discontinuity`, `alarm_wider_than_abort`, `abort_at_ceiling`, `under_identification`, `tracking_lag`; `units_column_ignored` from the import |
 | Mixed Mode | Random's profile, acquisition, schedule and control reasons for the floor and the ladder, `out_of_range`, `no_floor`, `too_many_floors`, `unknown_part_kind`, `duplicate_part_id`, `part_out_of_band`, `parts_too_close`, `too_many_tones`, `too_many_bands`, `follow_unknown_part`, `follow_self`, `follow_loop`, `schedule_unsupported`, `profile_too_short`, `value_not_positive`, `profile_not_covering`, `tick_out_of_range`, `abort_below_ceiling`, `no_control_channel`, `weight_unknown_channel`, `no_drive_channel`, `limit_unknown_channel`, `tracking_lag`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid` | `alarm_wider_than_abort`, `join_discontinuity`, `tracking_lag`, `part_never_plays` (a tone or narrowband whose window opens at or after the automatic schedule's end) |
 | TWR | `out_of_range`, `reference_unknown`, `reference_changed`, `units_mismatch`, `rate_mismatch`, `section_outside_reference`, `record_too_long`, `band_above_grid`, `band_outside_identification`, `coverage_below_floor`, `highpass_above_band`, `identification_too_short`, `levels_empty`, `levels_not_ascending`, `alarm_wider_than_abort`, `no_control_channel`, `no_drive_channel`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid` | `reference_resampled`, `clip_above_ceiling` |
 | Explorer | `out_of_range`, `band_above_grid`, `ceiling_over_range`, `safe_stop_budget`, `no_drive_channel`, `extra_drive_channels`, `no_input_channel` | |
@@ -2563,7 +2566,7 @@ by name instead.
 ```
 
 On the simulator `selected` also carries `simulator`: `{"shock_plant","sine_structure"}`, each a
-model's name or null, and `twr_structure` when it is set.
+model's name or null, and `twr_structure` and `plant` when they are set.
 
 The simulator's models are the plants the multiple-drive modules play on the simulator, chosen
 with the station: `shock_plant` is MIMO Shock's plant, `sine_structure` the sine structure of MIMO
@@ -2581,6 +2584,28 @@ name the simulator does not have is refused `bad_params` (`detail.param`
 models are kept while NI is selected and are not used there. A MIMO run configured on other
 models than the station holds when it arms is refused `arm_refused` (`detail`: `configured`,
 `station`): configure it again.
+
+`simulator.plant` gives the simulator a plant of the test article's own in place of the named
+models: `{"path","sha256"}`, a plant file (`docs/plant-file.md`) by its full path on the computer
+that runs the test and the SHA-256 of its bytes, in hex. The service reads the file when it is
+selected and holds the plant until the simulator is selected again; `selected` then states it
+under `simulator.plant`: `{"name","kind","path","sha256","outputs","drives"}`, `kind` `modal` or
+`frf`, and each of `outputs` and `drives` a list of the plant's rows, `{"dof","quantity","unit"}`.
+A file that cannot be read, whose bytes do not have that SHA-256, that is named by a relative
+path or that is not a plant file is refused `bad_params` (`detail.param` `simulator.plant`) with
+the reason, and so is a plant given together with a named model.
+
+Random and MIMO Random play a plant from a file, on the rows of the channel table: each enabled
+row is found on the plant by its `node` and `direction` (a Drive row among the plant's drives,
+any other row among its outputs), and the plant is played in the table's order, without the rows
+the table leaves out. A table with a row the plant cannot place (no node or direction, no plant
+row there, another quantity or another unit) is said by `random.configure` and by
+`mimo_random.setup` as a `plant_unknown` error naming the rows, and refused `arm_refused` when
+the run arms (`detail`: `plant`, `rows`). Every other module refuses to arm while the simulator
+holds a plant from a file (`arm_refused`, `detail.plant`): it plays its own model, and a run on
+it would not be a run on the plant the station names. A run on a plant from a file names it in
+its record (`run.json` `sim`: `model` `plant_file`, and `plant` with the file's `name`, `kind`
+and `sha256`).
 
 `class` is `sim` (the simulator's plant), `ni_simulated` (driver-simulated NI devices: the real
 driver and tasks, no physical signal) or `ni_real` (physical NI devices). `source` follows from
@@ -3281,6 +3306,7 @@ identification is done.
 | `pulse_coverage` | Classical shock | The share of the reference pulse's energy on lines the controller trusts, against `control.min_band_energy` (under it the run holds). The classical law does not drive those lines at all (its first drive and every correction touch only the trusted lines), so the pulse is missing that energy. A warning when the run holds, or when 5% or more of the energy is on lines it does not trust; the message names the lines that hold the most of it, or the span it is spread over when no line stands out | `coverage`, `min_band_energy`, `uncovered` (the lines that hold the most: `hz`, `share`, `coherence`), `below_band_share`, `above_band_share`, `identification_band_hz`, `line_spacing_hz`, `identification_spacing_hz` |
 | `band_coverage` | SRS shock | Each band centre against the identification: outside its lines, or where its coherence is under the value the identification's mean coherence must reach for the run to go on (the service has no trust value line by line, so that hold is read band by band). The first pulse's drive there rests on a gain the identification did not measure. A warning when any band is so | `bands`, `uncovered_bands`, `bands_hz`, `uncovered` (each `hz`, `coherence`, `why`: `outside` or `coherence`), `mean_coherence_hold` |
 | `tone_products` | Mixed Mode | Every harmonic (`2f`) of a tone that stands still, and every sum, difference and third-order product (`2a - b`) of two that stand still and play together, whose line (line `k` at `k df`) lies inside the floor's band and outside every span left out of its average. Distortion puts energy there that the floor law sees as floor; where it is over the floor's reference the law cannot take it out. Each is taken at an assumed level under the tone it comes from (the weaker of two): 20 dB for a harmonic, sum or difference, 30 dB for a third-order product. A warning when one at that level would put its line past the floor's alarm band (its upper side); otherwise information | `products` (each `hz`, `line_hz`, `of_hz` (the tones; for a third-order product the first is the one doubled), `kind` `harmonic`, `sum`, `difference` or `third_order`, `tone_over_floor_db`: how far the tone stands over the floor's reference on that line, rms against rms, `product_over_floor_db`: the product at its assumed level against the reference, `past_alarm`), `assumed_db` (`second_order`, `third_order`), `alarm_db`, `moving_pairs` (pairs with a sweeping tone, counted, not checked), `line_spacing_hz` |
+| `drive_resolution` | Sine | Each rung of the schedule whose drive, at the identified gain, would be under one step of the drive output somewhere in the band (the lowest drive the rung needs: the target over the identified gain on the lines the controller trusts). The output cannot make it there: a sweep reaching it stops on the abort band and a move down to the rung is refused. A warning when any rung is; reported only then, and never on a station that reports no step (the simulator) | `step`, `levels_db`, `predicted` and `at_hz` (the highest such rung's drive and where), `unit` (`V pk`) |
 | `none_apply` | TWR; classical and SRS shock with no identification to read | No check applies: a replication's drive is predicted only once the law is seeded, and a pulse run without a closed loop has no identification to check against | `{}` |
 
 These `checks` are not TWR's `derived.feasibility.checks`, which configure returns: that list is the
@@ -3406,7 +3432,7 @@ identification and goes to the gates. `{"identification"}` is
 | `channels.limits` | none | Monitored responses the core holds under a ceiling: each an enabled `monitor` row by `index`, with its PSD `ceiling` (above 0, the unit squared per hertz, at full level) and `abort_margin_db` (above 0, default 3): a measured PSD that far above the ceiling aborts. `limit_unknown_channel` otherwise |
 | `channels.article_mass_lb` | 0 | The test article's mass, split equally across the shakers for feasibility |
 | `space` | physical | `{"kind":"physical"}`: control the channels themselves. `{"kind":"virtual","dofs":[names],"response_transform","drive_transform","dof_bands"}`: control the named degrees of freedom; `response_transform` is degrees of freedom by control channels, `drive_transform` (optional) drives by virtual drives. A transformation is `{"rows","cols","values"}`, real, row by row. `dof_bands` (optional) gives one `{"alarm_db","abort_db"}` per degree of freedom, in their order (defaults `[3,3]` and `[6,6]`): under virtual control the reference and its tolerances are in the control space, so the bands are the degrees of freedom's and the control rows' own bands are not used for tolerance |
-| `reference` | (required) | Inline, for a small reference: `{"kind":"inline","freqs_hz","n","re","im"}`, the packed matrices of `n` channels (or degrees of freedom) on the lines `freqs_hz` (at least 8, rising), at most 262,144 values; lines off the run's grid are interpolated onto it, each packed element linearly between the two reference lines around a grid line (a mix of two positive semi-definite matrices stays one), so a programmatic client need not build on the grid. By file, for a large one (which must already be on the run's grid; a file off the grid is refused): `{"kind":"file","path","sha256"}`, a native reference file on the computer that runs the test, named with the SHA-256 of its bytes; the run reads it when it starts and refuses a file whose hash differs |
+| `reference` | (required) | Inline, for a small reference: `{"kind":"inline","freqs_hz","n","re","im"}`, the packed matrices of `n` channels (or degrees of freedom) on the lines `freqs_hz` (at least 8, rising), at most 262,144 values; lines off the run's grid are interpolated onto it, each packed element linearly between the two reference lines around a grid line (a mix of two positive semi-definite matrices stays one), so a programmatic client need not build on the grid. By file, for a large one (which must already be on the run's line spacing, from 0 Hz; it may stop below the top of the run's grid, as the files the reference methods write stop at the analysis bandwidth `fs / 2.56`, and the lines above it then hold nothing; a file on another spacing, or one with lines past the top of the grid, is refused): `{"kind":"file","path","sha256"}`, a native reference file on the computer that runs the test, named with the SHA-256 of its bytes; the run reads it when it starts and refuses a file whose hash differs |
 | `law` | `{"id":"pinv_closed"}` | The control law, by its catalog `id` (see "Control Laws"), and values for the parameters its manifest declares |
 | `estimation` | as shown | The frame (`fs_hz` 256 to 204,800, `n_pts` a power of two from 64), frames per loop (1 to 1024), window (`hann` or `rectangular`), overlap (0 to 0.75) and how many loops the estimate remembers (1 to 64) |
 | `identification` | as shown | The identification level (-60 to 0 dB relative to the reference), its frames and the noise-floor frames, the gates (the smallest multiple coherence over the band, `coherence_floor`, and the largest FRF condition number, `condition_limit`), and whether to hold for review afterwards; `start_vrms`, the rms each drive starts the identification's level search at (default 0.01 V rms; given, it is above 0 and at most every drive's identification limit, a tenth of its ceiling, refused `out_of_range` at `setup.identification.start_vrms` otherwise; a drive ceiling under 0.1 V rms needs it, since the default start is then above the limit and the arm is refused) |
@@ -4966,7 +4992,9 @@ more than one quantity), `profile_not_covering` (the profile does not cover the 
 reach zero inside the service's own stop budget), `tracking_lag` (refused), `law_unknown`,
 `law_wrong_world`, `law_param_unknown`, `law_param_invalid`; `profile_file` from the import;
 warnings `join_discontinuity`, `alarm_wider_than_abort`, `abort_at_ceiling` (the drive abort
-equals the ceiling, so a drive held at the ceiling aborts the run), `tracking_lag` (advisory),
+equals the ceiling, so a drive held at the ceiling aborts the run), `under_identification` (the band
+starts under the identification burst's floor, a thousandth of the rate, so its low end runs on the
+servo alone), `tracking_lag` (advisory),
 `units_column_ignored` (from the import).
 
 ### Running a Sine Test

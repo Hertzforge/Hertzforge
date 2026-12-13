@@ -918,3 +918,59 @@ fn mimo_twr_a_record_clears_a_file_only_at_its_check_in_force() {
     cat.record_check(&now).unwrap();
     assert_eq!(may_arm_on_hardware(&as_twr_mimo(&cat)), Ok(()));
 }
+
+/// A rescan reuses a stored law file it has already loaded while the file is
+/// unchanged, and still sees every change made by hand: a file rewritten in
+/// place, a file removed, a check record added.
+#[test]
+fn a_rescan_still_sees_a_law_file_changed_or_removed_by_hand() {
+    let scratch = Scratch::new("catalog-rescan-reuse");
+    let mut cat = open(scratch.path());
+    let law = cat.import(&law_file(RATIO)).unwrap();
+    let stored = scratch
+        .path()
+        .join(LAWS_DIR)
+        .join(format!("{}.wasm", law.id));
+
+    // Unchanged: still listed, still unchecked, no problem.
+    cat.rescan().unwrap();
+    assert_eq!(cat.entry(&law.id).unwrap().check, CheckStatus::Unchecked);
+    assert!(cat.problems().is_empty(), "{:?}", cat.problems());
+
+    // A check record written beside it by hand is read on the next rescan.
+    let record = CheckRecord::new(
+        law.id.clone(),
+        "0.1.0",
+        "2026-12-12T12:00:00Z",
+        vec![CheckCase {
+            name: "one mode".into(),
+            passed: true,
+            detail: "within 0.5 dB".into(),
+        }],
+    );
+    std::fs::write(
+        CheckRecord::path(cat.laws_dir(), &law.id),
+        serde_json_text(&record),
+    )
+    .unwrap();
+    cat.rescan().unwrap();
+    assert_eq!(
+        cat.entry(&law.id).unwrap().check,
+        CheckStatus::Checked(record)
+    );
+
+    // Rewritten in place with other bytes: no longer the law its name says.
+    std::fs::write(&stored, b"not the law this file is named for").unwrap();
+    cat.rescan().unwrap();
+    assert!(cat.entry(&law.id).is_none());
+    assert_eq!(cat.problems().len(), 1, "{:?}", cat.problems());
+
+    // Put back, it is listed again; removed, it is gone.
+    std::fs::copy(law_file(RATIO), &stored).unwrap();
+    cat.rescan().unwrap();
+    assert!(cat.entry(&law.id).is_some());
+    std::fs::remove_file(&stored).unwrap();
+    cat.rescan().unwrap();
+    assert!(cat.entry(&law.id).is_none());
+    assert!(cat.problems().is_empty(), "{:?}", cat.problems());
+}

@@ -82,6 +82,7 @@ pub mod server;
 pub mod session;
 pub mod shock;
 pub mod sim;
+pub mod sim_plant;
 pub mod sine;
 pub mod srs;
 pub mod station;

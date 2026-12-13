@@ -395,6 +395,7 @@ impl Service {
             }
             let (plan, hardware) = match inner.stations.selected() {
                 Selection::Sim => {
+                    inner.stations.no_given_plant("MIMO TWR")?;
                     station::models_unchanged(
                         w.structure.as_deref(),
                         inner.stations.sim_models().twr_structure.as_deref(),

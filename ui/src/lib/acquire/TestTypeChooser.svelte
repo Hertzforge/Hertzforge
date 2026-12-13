@@ -163,7 +163,7 @@
 		align-items: flex-start;
 		justify-content: space-between;
 		gap: var(--sp-3);
-		max-width: 1180px;
+		max-width: 1640px;
 	}
 
 	h1 {
@@ -192,7 +192,7 @@
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
 		gap: var(--sp-3);
-		max-width: 1180px;
+		max-width: 1640px;
 		margin: 0;
 		padding: 0;
 		list-style: none;

@@ -11,6 +11,7 @@
  * store keeps the operator's edits beside it and sends them when the operator says so.
  */
 
+import { actionable } from '$lib/acquire/table';
 import { regresses } from '../runOrder';
 import { untrack } from 'svelte';
 import type { ServiceClient } from '$lib/protocol/client.svelte';
@@ -282,7 +283,7 @@ export class SineStore {
 	}
 
 	get fieldWarnings(): FieldErrors {
-		return this.check && this.checkedKey === this.key ? sineByKey(this.check.warnings) : {};
+		return this.check && this.checkedKey === this.key ? sineByKey(actionable(this.check.warnings)) : {};
 	}
 
 	/** Errors and warnings per section. */

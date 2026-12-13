@@ -146,3 +146,15 @@ export const CHECK_WORDS: Record<LawEntry['check']['status'], string> = {
 export function shortHash(hash: string | null): string {
 	return hash ? `${hash.slice(0, 12)}...${hash.slice(-6)}` : 'Built in';
 }
+
+/**
+ * The ids of the laws that share their name and version with another law in `laws`: law files
+ * built more than once (a rebuild, a test copy) are listed under one name, and the list must
+ * tell them apart by their file hash.
+ */
+export function sameNamed(laws: Pick<LawEntry, 'id' | 'name' | 'version'>[]): Set<string> {
+	const count = new Map<string, number>();
+	const key = (l: Pick<LawEntry, 'name' | 'version'>) => `${l.name}\u0000${l.version}`;
+	for (const l of laws) count.set(key(l), (count.get(key(l)) ?? 0) + 1);
+	return new Set(laws.filter((l) => (count.get(key(l)) ?? 0) > 1).map((l) => l.id));
+}

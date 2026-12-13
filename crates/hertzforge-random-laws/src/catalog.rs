@@ -389,6 +389,26 @@ impl std::error::Error for CatalogError {}
 pub(crate) struct Imported {
     pub(crate) law: AnyLaw,
     pub(crate) check: CheckStatus,
+    /// The stored file's length and modification time when it was loaded, so
+    /// a rescan reuses the compiled law while the file is unchanged.
+    stamp: Option<FileStamp>,
+}
+
+/// A stored law file's length and modification time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+}
+
+impl FileStamp {
+    fn of(path: &Path) -> Option<FileStamp> {
+        let m = std::fs::metadata(path).ok()?;
+        Some(FileStamp {
+            len: m.len(),
+            modified: m.modified().ok(),
+        })
+    }
 }
 
 /// The built-in laws and the laws imported into one data root.
@@ -444,9 +464,13 @@ impl LawCatalog {
     }
 
     /// Read the laws folder again: law files and check records added, changed
-    /// or removed by hand since the last scan.
+    /// or removed by hand since the last scan. A law file whose length and
+    /// modification time are as they were when it was loaded is not compiled
+    /// again (its check record is still read afresh): compiling every file on
+    /// every `laws.list` took about 1.9 s with 14 files on the Windows bench, and
+    /// the shell's dozen catalog reads at connect then overran their 10 s timeout.
     pub fn rescan(&mut self) -> Result<(), CatalogError> {
-        self.imported.clear();
+        let mut previous = std::mem::take(&mut self.imported);
         self.problems.clear();
         let dir = match std::fs::read_dir(&self.laws_dir) {
             Ok(d) => d,
@@ -463,6 +487,17 @@ impl LawCatalog {
         }
         paths.sort();
         for path in paths {
+            let stamp = FileStamp::of(&path);
+            let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+            let kept = previous.iter().position(|i| {
+                stamp.is_some() && i.stamp == stamp && i.law.identity().sha256 == stem
+            });
+            if let Some(k) = kept {
+                let mut imported = previous.swap_remove(k);
+                imported.check = check_status(&self.laws_dir, stem);
+                self.imported.push(imported);
+                continue;
+            }
             match self.load_stored(&path) {
                 Ok(imported) => self.imported.push(imported),
                 Err(reason) => self.problems.push(CatalogProblem { path, reason }),
@@ -496,6 +531,7 @@ impl LawCatalog {
         Ok(Imported {
             check: check_status(&self.laws_dir, &sha),
             law,
+            stamp: FileStamp::of(path),
         })
     }
 
@@ -741,6 +777,7 @@ impl LawCatalog {
         self.imported.push(Imported {
             check: check_status(&self.laws_dir, &sha),
             law,
+            stamp: FileStamp::of(&stored),
         });
         self.sort();
         let entry =

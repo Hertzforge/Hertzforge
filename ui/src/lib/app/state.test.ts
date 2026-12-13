@@ -2034,3 +2034,46 @@ describe('a row filling a boolean', () => {
 		expect(a.currentValues.residual).toBe(false);
 	});
 });
+
+describe('what the selection can take', () => {
+	function asking() {
+		const app = new AppState(readConfig('?analysis=ws://127.0.0.1:1&control=ws://127.0.0.1:1'));
+		const answers = { refuse: '' };
+		const request = vi.fn(async (method: string) => {
+			if (method === 'project.actions') {
+				if (answers.refuse) throw new RequestError('internal', answers.refuse, method);
+				return { table: { columns: [{ kinds: ['geometry'], current: true, rows: [] }] } };
+			}
+			return {};
+		});
+		(app.analysis as unknown as { request: unknown }).request = request;
+		Object.defineProperty(app.analysis, 'isOpen', { get: () => true });
+		app.project.summary = summary;
+		return { a: app.analyze, answers };
+	}
+
+	it('not answered, says why, where the table would be, instead of asking for ever', async () => {
+		const { a, answers } = asking();
+		answers.refuse = 'project.actions failed inside the service: RuntimeError: broken table';
+		await a.loadActions();
+		expect(a.actions).toBeNull();
+		expect(a.actionsError).toBe(answers.refuse);
+		answers.refuse = '';
+		await a.loadActions();
+		expect(a.actions?.table.columns[0].current).toBe(true);
+		expect(a.actionsError, 'an answer takes the reason down').toBeNull();
+	});
+
+	it('is waited for as long as an operation is, not given up on at the usual 10 s', async () => {
+		const app = new AppState(readConfig('?analysis=ws://127.0.0.1:1&control=ws://127.0.0.1:1'));
+		const asked: { method: string; timeoutMs?: number }[] = [];
+		(app.analysis as unknown as { request: unknown }).request = vi.fn(async (method: string, _params: unknown, options?: { timeoutMs?: number }) => {
+			asked.push({ method, timeoutMs: options?.timeoutMs });
+			return { table: { columns: [] } };
+		});
+		Object.defineProperty(app.analysis, 'isOpen', { get: () => true });
+		app.project.summary = summary;
+		await app.analyze.loadActions();
+		expect(asked.find((r) => r.method === 'project.actions')?.timeoutMs).toBeGreaterThanOrEqual(120_000);
+	});
+});

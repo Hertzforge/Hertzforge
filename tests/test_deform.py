@@ -295,3 +295,28 @@ def test_envelope_combines_axes_on_a_node():
     ordinate = np.array([[9.0], [9.0]])
     envelope = EnvelopeDeflection(geometry, ['2X+', '2Z+'], ordinate)
     assert np.allclose(envelope.offsets(0.0), [[1.0, 0.0, 1.0]])
+
+
+def test_dofs_read_as_bytes_parse_as_the_regular_expression_does(monkeypatch):
+    # a model's set is parsed from its bytes in numpy; anything that path cannot read the
+    # same way (white space, a character beyond ASCII) goes to the regular expression,
+    # which is the rule, so both are run on the same strings and must agree
+    from hertzforge import deform
+
+    rng = np.random.default_rng(3)
+    plain = [f'{node}{direction}' for node in rng.integers(0, 10**7, 400)
+             for direction in ('X+', 'Y-', 'Z+', 'RX+', 'RZ-')]
+    odd = ['101x+', '101X', '0Z-', '7', '', 'M3', 'X+', '1234567890123456789X+',
+           '123456789012345678Y-', '12rx-', 'abc', '101Z+-', '5-', '00012Y+', 'Current',
+           '9' * 18, '9' * 19]
+    for dofs in (plain, odd, plain[:1], ['']):
+        fast = deform._parse_ascii(dofs)
+        assert fast is not None, dofs[:3]
+        monkeypatch.setattr(deform, '_parse_ascii', lambda dofs: None)
+        slow = deform.parse_dofs(dofs)
+        monkeypatch.undo()
+        for name, a, b in zip(('node', 'axis', 'negative'), fast, slow, strict=True):
+            assert a.tolist() == b.tolist(), (name, [d for d, x, y in zip(dofs, a, b) if x != y][:5])
+    for spaced in ([' 101X+'], ['101X+ '], ['101\tX+'], ['101Ẋ+']):
+        assert deform._parse_ascii(spaced) is None
+    assert deform.parse_dofs([' 101X+', '102Y-'])[0].tolist() == [101, 102]

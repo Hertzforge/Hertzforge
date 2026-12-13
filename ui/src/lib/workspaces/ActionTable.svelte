@@ -292,6 +292,8 @@
 				{#each more as m, i (m.module)}{#if i > 0}{', '}{/if}<button class="link" data-testid="action-more-{m.module}" onclick={() => app.go(m.module)}>{workspaceInfo(m.module).title} ({m.count})</button>{/each}
 			</p>
 		{/if}
+	{:else if p.summary && a.actionsError}
+		<p class="error" role="alert" data-testid="actions-error">{a.actionsError}</p>
 	{:else if p.summary}
 		<p class="muted">Asking what the selection can take.</p>
 	{/if}

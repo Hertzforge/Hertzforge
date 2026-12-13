@@ -83,7 +83,7 @@ const config = (over: (d: ReturnType<typeof defaultSineSetup>) => void = () => {
 describe('the Sine words', () => {
 	it('say what the run is doing before and after it drives', () => {
 		const say = (s: Partial<SineState>) => sineLevelStatus(state(s), null).text;
-		expect(sineLevelStatus(null, null).text).toBe('Not set up');
+		expect(sineLevelStatus(null, null).text).toBe('Setup not applied');
 		expect(say({ state: 'configured', phase: 'idle' })).toBe('Set up, ready to arm');
 		expect(say({ state: 'blocked', phase: 'feasibility_blocked' })).toBe("Blocked: the profile exceeds the shaker's ratings");
 		expect(say({ state: 'armed', phase: 'armed' })).toBe('Armed, nothing driven');
