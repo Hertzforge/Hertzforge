@@ -24,3 +24,18 @@ export function headerStation(live: boolean, runSource: StationSource | null, ne
 	if (live || next === undefined) return runSource;
 	return next ?? runSource;
 }
+
+/** The last hardware station, offered back to the person while the service is on the simulator. */
+export type StationRestore = { label: string; use: () => Promise<boolean>; why: string | null };
+
+const RESTORE = Symbol('hertzforge-station-restore');
+
+/** Give the screens below an offer to choose the last hardware station again (or null). */
+export function provideStationRestore(read: () => StationRestore | null): void {
+	setContext(RESTORE, read);
+}
+
+/** The offer, or undefined where no workspace provides one. */
+export function stationRestore(): (() => StationRestore | null) | undefined {
+	return getContext<(() => StationRestore | null) | undefined>(RESTORE);
+}

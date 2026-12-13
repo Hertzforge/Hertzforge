@@ -1838,6 +1838,28 @@ impl WireSine {
                 ),
             ));
         }
+        // The identification burst starts no lower than a thousandth of the rate: under
+        // that the run starts with no identified gain, on the servo alone, and a sweep
+        // beginning there can leave the abort band before the servo arrives (the
+        // simulator aborted at 11 Hz on 10 Hz to 10 kHz at 50 kHz, 2026-12-12).
+        let fs = self.fs_hz();
+        let id_floor = hertzforge_sine::service::sysid_burst_band(band, fs).0;
+        if band_ok && fs > 0.0 && band.0 < id_floor * 0.999 {
+            r.warnings.push(Item::field(
+                "under_identification",
+                "test.band_hz.0",
+                format!(
+                    "The identification covers {} Hz and up at this rate ({} Hz), so from {} to \
+                     {} Hz the run starts with no identified gain and relies on the servo \
+                     alone. Lower the rate to identify lower, or start the band at {} Hz.",
+                    num(round(id_floor, 3)),
+                    num(fs),
+                    num(band.0),
+                    num(round(id_floor, 3)),
+                    num(round(id_floor, 3))
+                ),
+            ));
+        }
         // An abort at the ceiling aborts the run the first time the drive is held there.
         if ceiling_ok && a == c {
             r.warnings.push(Item::field(
