@@ -1,0 +1,364 @@
+//! The output stays fed between segments.
+//!
+//! The defect (MIMO Random on the cDAQ loopback, 2026-12-13): a segment ends
+//! once its record is handed to the device, whose queue then covers about one
+//! output lookahead (about 60 ms on the NI 9263). The caller's work before the
+//! next segment ran with nothing writing the output; a 4 by 4 loop takes 60 to
+//! 400 ms there, and about half the hardware runs faulted with the output clock
+//! stopped.
+//!
+//! The fix: the caller hands the plant loop a continuation of the record
+//! (`keep_fed`) the moment the segment returns; a thread plays it, tick by tick,
+//! through the same engine path until the caller takes it back (`take_fed`) and
+//! fades its unplayed continuation into the next record's head.
+//!
+//! RED-MUTATIONS for this file (each named check reds under one):
+//!  * `keep_fed` does nothing                 -> `the_gap_is_played` reds;
+//!  * the feed drops the carried queue        -> `wire_is_one_stream` reds;
+//!  * the feed's split into played/unplayed is off by any frame
+//!    -> `wire_is_one_stream` reds;
+//!  * the feed runs on HERTZFORGE-SIM by default -> `sim_has_no_feed` reds;
+//!  * the fill ignores the measured gap      -> `the_fill_follows_the_gap` reds.
+//!
+//! The double paces its reads to the wall clock (the Sim alone runs flat out),
+//! declares an output contract, and records every drive write in order.
+
+use hertzforge_channel_table::{Channel, ChannelRole, ChannelTable, Units};
+use hertzforge_hal::{
+    AcquisitionConfig, Backend, BackendStatus, Caps, ConfiguredActual, HalError, InputRead,
+    OutputBufferContract, UnderrunPolicy,
+};
+use hertzforge_hal_sim::{SimBackend, SimConfig};
+use hertzforge_module_abi::StationClass;
+use hertzforge_random::service::engine::{
+    crossfade_head, PlantLoop, GAP_FILL_MAX_S, GAP_FILL_MIN_S,
+};
+use hertzforge_random::LoopConfig;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const LOOKAHEAD_FRAMES: u32 = 64;
+const FS: f64 = 8192.0;
+const BLOCK: usize = 128;
+
+#[derive(Default)]
+struct WriteLog {
+    wire: Vec<f32>,
+}
+
+struct PacedStation {
+    inner: SimBackend,
+    log: Arc<Mutex<WriteLog>>,
+    t0: Option<Instant>,
+    frames_read: u64,
+}
+
+impl PacedStation {
+    fn new(log: Arc<Mutex<WriteLog>>) -> Self {
+        PacedStation {
+            inner: SimConfig::new()
+                .sample_rate_hz(FS)
+                .resonances(vec![(200.0, 2.5)])
+                .noise_level(2e-4)
+                .feedthrough(0.35)
+                .shared_clock(true)
+                .seed(0x6A_9F)
+                .max_input_channels(1)
+                .max_output_channels(1)
+                .build(),
+            log,
+            t0: None,
+            frames_read: 0,
+        }
+    }
+}
+
+impl Backend for PacedStation {
+    fn caps(&self) -> Caps {
+        Caps {
+            abort_latency_bound: Some(Duration::from_millis(20)),
+            output_buffer: Some(OutputBufferContract {
+                min_lookahead_frames: LOOKAHEAD_FRAMES,
+                underrun_policy: UnderrunPolicy::RampDownThenAbort,
+            }),
+            ..self.inner.caps()
+        }
+    }
+    fn open(&mut self) -> Result<(), HalError> {
+        self.inner.open()
+    }
+    fn close(&mut self) -> Result<(), HalError> {
+        self.inner.close()
+    }
+    fn configure(
+        &mut self,
+        table: &ChannelTable,
+        acq: &AcquisitionConfig,
+    ) -> Result<ConfiguredActual, HalError> {
+        self.inner.configure(table, acq)
+    }
+    fn arm(&mut self) -> Result<(), HalError> {
+        self.inner.arm()
+    }
+    fn start(&mut self) -> Result<(), HalError> {
+        self.inner.start()
+    }
+    fn stop(&mut self) -> Result<(), HalError> {
+        self.inner.stop()
+    }
+    fn read_input(&mut self, out: &mut [f32]) -> Result<InputRead, HalError> {
+        let r = self.inner.read_input(out)?;
+        if let InputRead::Frames(n) = r {
+            let t0 = *self.t0.get_or_insert_with(Instant::now);
+            self.frames_read += n as u64;
+            let due = t0 + Duration::from_secs_f64(self.frames_read as f64 / FS);
+            let now = Instant::now();
+            if due > now {
+                std::thread::sleep(due - now);
+            }
+        }
+        Ok(r)
+    }
+    fn write_drive(&mut self, drive: &[f32]) -> Result<usize, HalError> {
+        let accepted = self.inner.write_drive(drive)?;
+        self.log
+            .lock()
+            .unwrap()
+            .wire
+            .extend_from_slice(&drive[..accepted]);
+        Ok(accepted)
+    }
+    fn output_space(&mut self) -> Option<usize> {
+        self.inner.output_space()
+    }
+    fn poll_status(&mut self) -> BackendStatus {
+        self.inner.poll_status()
+    }
+    fn emergency_stop(&mut self) -> Result<(), HalError> {
+        self.inner.emergency_stop()
+    }
+}
+
+fn table() -> ChannelTable {
+    let mut t = ChannelTable::new();
+    let mut ctrl = Channel::new(1);
+    ctrl.role = ChannelRole::Control;
+    ctrl.units = Units::AccelG;
+    ctrl.range_max = 100.0;
+    t.channels.push(ctrl);
+    let mut drv = Channel::new(2);
+    drv.role = ChannelRole::Drive;
+    drv.units = Units::VoltageV;
+    t.channels.push(drv);
+    t
+}
+
+/// Position-identifying, nonzero samples, offset per buffer so each buffer's
+/// span on the wire is recognizable.
+fn marked(len: usize, offset: f64) -> Vec<f64> {
+    (0..len).map(|i| offset + 1e-4 * (i as f64 + 1.0)).collect()
+}
+
+fn open(log: &Arc<Mutex<WriteLog>>) -> (PlantLoop, LoopConfig) {
+    let mut cfg = LoopConfig::demo_default();
+    cfg.block_frames = BLOCK;
+    let backend = Box::new(PacedStation::new(Arc::clone(log)));
+    let plant = PlantLoop::open(backend, StationClass::HertzforgeSim, &mut cfg, table())
+        .expect("open must succeed");
+    (plant, cfg)
+}
+
+#[test]
+fn sim_has_no_feed() {
+    let log = Arc::new(Mutex::new(WriteLog::default()));
+    let (mut plant, cfg) = open(&log);
+    assert!(
+        !plant.gap_feed(),
+        "HERTZFORGE-SIM runs no gap feed by default"
+    );
+    assert_eq!(plant.gap_fill_frames(512), 0, "and asks for no fill");
+    let lead = marked(plant.cold_leadin_frames(), 0.1);
+    let seg = plant.run_segment(lead, marked(cfg.window_len(), 0.2));
+    assert!(seg.faulted.is_none(), "{:?}", seg.faulted);
+    plant.keep_fed(marked(4096, 0.3));
+    assert!(
+        plant.take_fed().is_none(),
+        "keep_fed is a no-op with the feed off"
+    );
+}
+
+#[test]
+fn the_gap_is_played_and_the_wire_is_one_stream() {
+    let log = Arc::new(Mutex::new(WriteLog::default()));
+    let (mut plant, cfg) = open(&log);
+    plant.set_gap_feed(true);
+
+    let a = marked(plant.cold_leadin_frames(), 0.1);
+    let b = marked(cfg.window_len(), 0.2);
+    let seg = plant.run_segment(a.clone(), b.clone());
+    assert!(
+        seg.faulted.is_none(),
+        "segment 1 faulted: {:?}",
+        seg.faulted
+    );
+
+    let c = marked((0.5 * FS) as usize, 0.3);
+    plant.keep_fed(c.clone());
+    // The caller's work between segments; the output keeps playing.
+    std::thread::sleep(Duration::from_millis(150));
+    let g = plant.take_fed().expect("a feed was playing");
+
+    // --- the_gap_is_played ---
+    let p = g.played.len();
+    assert!(
+        p >= (0.08 * FS) as usize,
+        "150 ms of gap must play well over 80 ms of the feed, played {p} frames"
+    );
+    assert_eq!(
+        p + g.remainder.len(),
+        c.len(),
+        "played and unplayed split the feed"
+    );
+    assert_eq!(g.played[..], c[..p], "played is the feed's head");
+    assert_eq!(g.remainder[..], c[p..], "unplayed is its continuation");
+    assert_eq!(g.zero_filled, 0, "the feed outlasted the gap");
+    assert!(
+        g.interleaved.len() >= (0.08 * FS) as usize,
+        "inputs acquired during the gap come back: {}",
+        g.interleaved.len()
+    );
+
+    // --- wire_is_one_stream: [lead-in][record][feed played][next record] ---
+    let mut d = marked(cfg.window_len(), 0.4);
+    let faded = crossfade_head(&mut d, &g.remainder, 1, 1.0, 32, &[f64::INFINITY]);
+    assert_eq!(faded, 32);
+    let seg = plant.run_segment(Vec::new(), d.clone());
+    assert!(
+        seg.faulted.is_none(),
+        "segment 2 faulted: {:?}",
+        seg.faulted
+    );
+
+    let expected: Vec<f32> = a
+        .iter()
+        .chain(&b)
+        .chain(&c[..p])
+        .chain(&d)
+        .map(|&v| v as f32)
+        .collect();
+    let wire = log.lock().unwrap().wire.clone();
+    assert!(
+        wire.len() > a.len() + b.len() + p,
+        "the next record reached the wire ({} written)",
+        wire.len()
+    );
+    for (i, v) in wire.iter().enumerate() {
+        assert_eq!(
+            *v, expected[i],
+            "wire sample {i} diverges from [lead-in][record][feed][record]: a dropped \
+             queue, a gap or a misplaced split shows up exactly here"
+        );
+    }
+}
+
+#[test]
+fn the_fill_follows_the_gap() {
+    let log = Arc::new(Mutex::new(WriteLog::default()));
+    let (mut plant, cfg) = open(&log);
+    plant.set_gap_feed(true);
+    let hop = 512;
+    let first = plant.gap_fill_frames(hop);
+    assert_eq!(first % hop, 0, "whole hops");
+    assert!(first as f64 >= GAP_FILL_MIN_S * FS, "at least the minimum");
+
+    let lead = marked(plant.cold_leadin_frames(), 0.1);
+    let seg = plant.run_segment(lead, marked(cfg.window_len(), 0.2));
+    assert!(seg.faulted.is_none(), "{:?}", seg.faulted);
+    plant.keep_fed(marked((2.0 * FS) as usize, 0.3));
+    std::thread::sleep(Duration::from_millis(400));
+    let g = plant.take_fed().expect("a feed was playing");
+    let next = plant.gap_fill_frames(hop);
+    assert!(
+        next as f64 >= 2.0 * g.seconds * FS,
+        "after a {:.3} s gap the fill must cover twice it: {next} frames",
+        g.seconds
+    );
+    assert!(
+        next as f64 <= GAP_FILL_MAX_S * FS + hop as f64,
+        "and no more than the cap"
+    );
+}
+
+#[test]
+fn a_dry_feed_plays_silence_and_says_so() {
+    let log = Arc::new(Mutex::new(WriteLog::default()));
+    let (mut plant, cfg) = open(&log);
+    plant.set_gap_feed(true);
+    let lead = marked(plant.cold_leadin_frames(), 0.1);
+    let seg = plant.run_segment(lead, marked(cfg.window_len(), 0.2));
+    assert!(seg.faulted.is_none(), "{:?}", seg.faulted);
+    plant.keep_fed(marked(256, 0.3));
+    std::thread::sleep(Duration::from_millis(150));
+    let g = plant.take_fed().expect("a feed was playing");
+    assert_eq!(g.played.len(), 256, "the whole feed played");
+    assert!(g.remainder.is_empty());
+    assert!(
+        g.zero_filled > 0,
+        "the rest of the gap is counted as silence"
+    );
+}
+
+#[test]
+fn suspend_and_drop_take_the_backend_back() {
+    let log = Arc::new(Mutex::new(WriteLog::default()));
+    let (mut plant, cfg) = open(&log);
+    plant.set_gap_feed(true);
+    let lead = marked(plant.cold_leadin_frames(), 0.1);
+    let seg = plant.run_segment(lead, marked(cfg.window_len(), 0.2));
+    assert!(seg.faulted.is_none(), "{:?}", seg.faulted);
+    plant.keep_fed(marked(4096, 0.3));
+    std::thread::sleep(Duration::from_millis(50));
+    plant.suspend();
+    assert!(plant.take_fed().is_none(), "the suspend halted the feed");
+    // Cold again, and the device answers: a fresh segment runs.
+    let lead = marked(plant.cold_leadin_frames(), 0.5);
+    assert!(!lead.is_empty(), "a suspended loop is cold");
+    let seg = plant.run_segment(lead, marked(cfg.window_len(), 0.6));
+    assert!(
+        seg.faulted.is_none(),
+        "after the suspend: {:?}",
+        seg.faulted
+    );
+    plant.keep_fed(marked(4096, 0.7));
+    drop(plant); // must not hang or leak the thread
+}
+
+#[test]
+fn crossfade_is_continuous_and_held_to_the_peak() {
+    let cont = vec![1.0; 64];
+    let mut rec = vec![-1.0; 128];
+    let m = crossfade_head(&mut rec, &cont, 1, 0.5, 64, &[2.0]);
+    assert_eq!(m, 64);
+    // Starts on the (scaled) continuation, ends on the record.
+    assert!((rec[0] - 0.5).abs() < 0.05, "first faded sample {}", rec[0]);
+    assert!(
+        (rec[63] + 1.0).abs() < 0.05,
+        "last faded sample {}",
+        rec[63]
+    );
+    assert!(
+        rec[64..].iter().all(|&v| v == -1.0),
+        "past the fade, untouched"
+    );
+    // Each faded sample is held to its output's peak.
+    let mut rec = vec![-1.0; 128];
+    crossfade_head(&mut rec, &vec![1.0; 64], 1, 1.0, 64, &[0.9]);
+    assert!(
+        rec[..64].iter().all(|&v| v.abs() <= 0.9),
+        "held to the peak"
+    );
+    // Two outputs interleaved, a short continuation bounds the fade.
+    let mut rec2 = vec![0.0; 20];
+    let m = crossfade_head(&mut rec2, &[1.0, 2.0, 1.0, 2.0], 2, 1.0, 8, &[]);
+    assert_eq!(m, 2);
+}

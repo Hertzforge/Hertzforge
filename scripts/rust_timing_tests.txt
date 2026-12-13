@@ -96,6 +96,8 @@ hertzforge-mimo-random  test:timing  a5_compute_per_loop_at_72_by_24_by_1600_lin
 # clock and a 60 ms output buffer that stops for good if a seam outlasts it
 # (release builds only, as above)
 hertzforge-mimo-random  test:output_seams  identification_keeps_a_real_time_output_fed_across_every_seam
+hertzforge-mimo-random  test:output_seams  the_closed_loop_keeps_a_real_time_output_fed_through_slow_loops
+hertzforge-mimo-random  test:output_seams  without_the_gap_feed_a_slow_loop_runs_the_output_dry
 
 # The law host on the real clock: a spinning law stopped within a tick of its
 # budget, and the cost of one call on a 1,000-line grid
