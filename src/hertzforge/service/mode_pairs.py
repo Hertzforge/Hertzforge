@@ -14,13 +14,16 @@ from .mesh import drawn_mesh
 
 
 def translations(geometry: Any, dofs: Any, values: np.ndarray,
-                  rows: np.ndarray) -> np.ndarray:
+                 rows: np.ndarray, modes: Any = None) -> np.ndarray:
     """One value per DOF as a translation per drawn node, [N, 3], or
     [modes, N, 3] for a matrix of `values` with a row per mode, complex
-    when the values are. Nodes with no measured DOF stay where they are.
+    when the values are; `modes` the rows of the matrix to take (all when
+    None). Nodes with no measured DOF stay where they are.
     The DOFs are parsed once for all the modes; `dofs` given as a shape set
     are its own, parsed once for as long as it keeps them
-    (`ShapeSet._parsed_dofs`)."""
+    (`ShapeSet._parsed_dofs`). Only the columns of DOFs on drawn nodes are
+    read, and the modes taken from those, so a model's shape matrix of
+    millions of DOFs is never copied to draw the few nodes its elements use."""
     from scipy.sparse import csr_array
 
     from hertzforge.core.shapes import ShapeSet
@@ -31,19 +34,22 @@ def translations(geometry: Any, dofs: Any, values: np.ndarray,
                                                          parsed=dofs._parsed_dofs())
     else:
         dof_rows, dof_vectors, dof_used = dof_directions(geometry, dofs)
-    values = np.asarray(values)[..., dof_used]
     kept = np.asarray(rows)
-    # [used DOFs, 3 * drawn nodes]: each DOF's unit vector on its node, so one product spreads every mode
     place = np.full(geometry.num_nodes, -1, dtype=np.int64)
     place[kept] = np.arange(len(kept))
     drawn = place[dof_rows]
     on = drawn >= 0
-    entries = dof_vectors[on]
+    taken = np.asarray(values)[..., np.flatnonzero(dof_used)[on]]
+    if modes is not None:
+        taken = taken[modes]
+    # [DOFs on drawn nodes, 3 * drawn nodes]: each DOF's unit vector on its node, so one product
+    # spreads every mode
     columns = (3 * drawn[on][:, None] + np.arange(3)[None, :]).ravel()
-    lines = np.repeat(np.flatnonzero(on), 3)
-    spread = csr_array((entries.ravel(), (lines, columns)), shape=(len(dof_rows), 3 * len(kept)))
-    moved = np.asarray(values @ spread)
-    return moved.reshape(*values.shape[:-1], len(kept), 3)
+    lines = np.repeat(np.arange(np.count_nonzero(on)), 3)
+    spread = csr_array((dof_vectors[on].ravel(), (lines, columns)),
+                       shape=(np.count_nonzero(on), 3 * len(kept)))
+    moved = np.asarray(taken @ spread)
+    return moved.reshape(*taken.shape[:-1], len(kept), 3)
 
 
 def _stage(geometry: Any, title: str, rows: Any, row_modes: list[int], columns: Any,
@@ -67,17 +73,17 @@ def _stage(geometry: Any, title: str, rows: Any, row_modes: list[int], columns: 
 
     drawn, triangles, lines = drawn_mesh(geometry)
     nodes = np.asarray(geometry.node_xyz, dtype=float)[drawn]
-    moved = translations(geometry, rows, rows.shape_matrix[row_modes], drawn)
+    moved = translations(geometry, rows, rows.shape_matrix, drawn, row_modes)
     extra: dict[str, Any] = {}
     defined = geometry.units_defined
     if column_geometry is None:
         over = (moved if columns is rows and column_modes == row_modes else
-                translations(geometry, columns, columns.shape_matrix[column_modes],
-                             drawn))
+                translations(geometry, columns, columns.shape_matrix, drawn,
+                             column_modes))
     else:
         there, its_triangles, its_lines = drawn_mesh(column_geometry)
-        over = translations(column_geometry, columns,
-                            columns.shape_matrix[column_modes], there)
+        over = translations(column_geometry, columns, columns.shape_matrix, there,
+                            column_modes)
         first, second = len(drawn), len(there)
         # each set's shapes on its own nodes, at rest on the other's
         moved = np.concatenate([moved, np.zeros((*moved.shape[:-2], second, 3), moved.dtype)],

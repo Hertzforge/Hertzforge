@@ -2,7 +2,7 @@
 
     python schema/make_interface.py
 
-The analysis service's operations, read from its operation registry
+The analysis service's interface version and its operations, read from its operation registry
 (`hertzforge.service.server.OPERATIONS`, what `catalog.list` sends): each one's id,
 workspace and param names. Every other member of the file is the control part,
 written by `cargo run -p sds-control --example interface` and kept here as it is.
@@ -25,9 +25,12 @@ def analysis_part() -> dict:
     person's alone)."""
     from hertzforge.service.agent_levels import METHODS, NAMES
     from hertzforge.service.agent_levels import OPERATIONS as LEVELS
+    from hertzforge.service.protocol import INTERFACE
     from hertzforge.service.server import OPERATIONS
 
     return {
+        # the analysis service's own: the file's top-level `interface` is the control service's
+        'interface': INTERFACE,
         'operations_called_by': 'op.run',
         'operation': {'$ref': 'protocol.schema.json#/$defs/operation'},
         'operations': [

@@ -1541,16 +1541,6 @@ describe('the key a pane is folded by', () => {
 	});
 });
 
-// A view a click asks for while a long operation runs is queued behind it in the service. RED-MUTATION:
-// leave `busyOn` off the analysis client and the view times out after 10 s while the solve goes on.
-describe('the analysis client', () => {
-	it('waits on every request while an operation says it is running, and the control client does not', () => {
-		const app = new AppState(readConfig('?analysis=ws://127.0.0.1:1&control=ws://127.0.0.1:1'));
-		expect((app.analysis as unknown as { busyOn?: string }).busyOn).toBe('op.progress');
-		expect((app.control as unknown as { busyOn?: string }).busyOn).toBeUndefined();
-	});
-});
-
 // Delete on a history's picked records asked first, in a bar at the top of the action pane, where
 // Delete on an object's row deleted at once. RED-MUTATION: hold the deletion for a confirmation
 // again and nothing is sent.
@@ -2062,18 +2052,5 @@ describe('what the selection can take', () => {
 		await a.loadActions();
 		expect(a.actions?.table.columns[0].current).toBe(true);
 		expect(a.actionsError, 'an answer takes the reason down').toBeNull();
-	});
-
-	it('is waited for as long as an operation is, not given up on at the usual 10 s', async () => {
-		const app = new AppState(readConfig('?analysis=ws://127.0.0.1:1&control=ws://127.0.0.1:1'));
-		const asked: { method: string; timeoutMs?: number }[] = [];
-		(app.analysis as unknown as { request: unknown }).request = vi.fn(async (method: string, _params: unknown, options?: { timeoutMs?: number }) => {
-			asked.push({ method, timeoutMs: options?.timeoutMs });
-			return { table: { columns: [] } };
-		});
-		Object.defineProperty(app.analysis, 'isOpen', { get: () => true });
-		app.project.summary = summary;
-		await app.analyze.loadActions();
-		expect(asked.find((r) => r.method === 'project.actions')?.timeoutMs).toBeGreaterThanOrEqual(120_000);
 	});
 });

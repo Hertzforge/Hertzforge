@@ -12,7 +12,7 @@ PROTOCOL = 'sds/1'
 SERVICE = 'analysis'
 #: the interface version in `hello`, major.minor: the minor raised for an additive change, the
 #: major for a breaking one (`schema/PROTOCOL.md`, "Interface Version")
-INTERFACE = '1.1'
+INTERFACE = '1.2'
 
 try:
     VERSION = _version('hertzforge')
@@ -89,7 +89,11 @@ def refusing(call: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         return call(*args, **kwargs)
 
 
-def hello() -> dict:
-    """The `hello` message the server sends first on every connection."""
-    return {'type': 'hello', 'protocol': PROTOCOL, 'service': SERVICE,
-            'version': VERSION, 'interface': INTERFACE}
+def hello(working_s: float | None = None) -> dict:
+    """The `hello` message the server sends first on every connection, with `working_s`, how
+    often it names the requests it is still working on, when it does."""
+    message = {'type': 'hello', 'protocol': PROTOCOL, 'service': SERVICE,
+               'version': VERSION, 'interface': INTERFACE}
+    if working_s is not None:
+        message['working_s'] = working_s
+    return message

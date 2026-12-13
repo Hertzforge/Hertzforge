@@ -475,6 +475,11 @@ TEXT_GOLDENS = {
         'params': {'path': '/Users/someone/tests/bracket/geometry.unv',
                    'units': {'length_unit': 'mm'}},
     },
+    # the requests the analysis service has not yet answered: an operation, and a view queued
+    # behind it on the project
+    'event_request_working': {
+        'type': 'event', 'topic': 'request.working', 'seq': 12, 'data': {'ids': [31, 32]},
+    },
     'event_project_progress': {
         'type': 'event', 'topic': 'project.progress', 'seq': 4,
         'data': {'done': 3, 'total': 4, 'path': '/Users/someone/tests/bracket/geometry.unv'},
@@ -7097,10 +7102,15 @@ def main() -> None:
         'p': ('u8', [5], [137, 72, 68, 70, 13]),
     })
 
-    # text frames: a hello and an error response, no arrays
+    # text frames: the hello both services send, the analysis service's, and an error response,
+    # no arrays
     (HERE / 'hello.json').write_text(json.dumps(
         {'type': 'hello', 'protocol': 'sds/1', 'service': 'analysis', 'version': '0.1.0',
          'interface': '1.1'}) + '\n')
+    # the analysis service's own: its interface, and how often it names unanswered requests
+    (HERE / 'hello_analysis.json').write_text(json.dumps(
+        {'type': 'hello', 'protocol': 'sds/1', 'service': 'analysis', 'version': '0.1.0',
+         'interface': '1.2', 'working_s': 2.0}) + '\n')
     (HERE / 'response_error.json').write_text(json.dumps(
         {'type': 'response', 'id': 8,
          'error': {'code': 'not_found', 'message': "No operation named 'random.nope'; catalog.list names the ones that exist."}}) + '\n')

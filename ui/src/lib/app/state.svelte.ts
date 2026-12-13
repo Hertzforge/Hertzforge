@@ -373,8 +373,7 @@ class AnalyzeState {
 						averaging: this.draftFor('averaging'),
 						truncation: this.draftFor('truncation')
 					}
-				},
-				{ timeoutMs: RUN_TIMEOUT_MS }
+				}
 			);
 			if (seq !== this.showSeq) return;
 			this.shown = res;
@@ -477,7 +476,7 @@ class AnalyzeState {
 		// a field being typed in keeps its own text; let go of it, so it shows what the drag stores
 		if (typeof document !== 'undefined' && document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
 		try {
-			const res = await this.app.analysis.request<OpResult>('op.run', { op: drag.op, params: { ...drag.params, ...draggedEdges(drag, x0, x1) } }, { timeoutMs: RUN_TIMEOUT_MS });
+			const res = await this.app.analysis.request<OpResult>('op.run', { op: drag.op, params: { ...drag.params, ...draggedEdges(drag, x0, x1) } });
 			// the plot is the same records: only the regions over it are drawn again, below
 			if (res.project) this.app.project.apply(res.project, !this.settingDraft);
 		} catch (err) {
@@ -515,13 +514,9 @@ class AnalyzeState {
 		}
 		const selection = this.app.project.selection;
 		try {
-			// waited for as an operation is: the service answers it beside whatever else runs, but the
-			// first pick of a model's modes can wait on their DOFs being read in, and an answer given up
-			// on at the usual 10 s left the table asking until the next pick
 			const res = await this.app.analysis.request<Actions>(
 				'project.actions',
-				{ objects: selection.objects, records: selection.records, part: partForService(selection) },
-				{ timeoutMs: RUN_TIMEOUT_MS }
+				{ objects: selection.objects, records: selection.records, part: partForService(selection) }
 			);
 			if (seq !== this.actionSeq) return;
 			this.actions = res;
@@ -706,7 +701,7 @@ class AnalyzeState {
 		const before = new Set(ids());
 		this.runError = null;
 		try {
-			const res = await this.app.analysis.request<OpResult>('op.run', { op: row.id, params: row.fill ?? {} }, { timeoutMs: RUN_TIMEOUT_MS });
+			const res = await this.app.analysis.request<OpResult>('op.run', { op: row.id, params: row.fill ?? {} });
 			if (res.project) p.apply(res.project);
 			await p.loadChildren(geometry);
 		} catch (err) {
@@ -1021,7 +1016,7 @@ class AnalyzeState {
 	async pickInReading(pick: { op: string; params: Record<string, unknown> }, patch: Record<string, unknown>): Promise<void> {
 		const title = this.reading?.title ?? '';
 		try {
-			const res = await this.app.analysis.request<OpResult>('op.run', { op: pick.op, params: { ...pick.params, ...patch } }, { timeoutMs: RUN_TIMEOUT_MS });
+			const res = await this.app.analysis.request<OpResult>('op.run', { op: pick.op, params: { ...pick.params, ...patch } });
 			if (res.project) this.app.project.apply(res.project);
 			this.reading = { title, views: res.views };
 			// a form that applies as it goes holds what the gimbal left
@@ -1038,7 +1033,7 @@ class AnalyzeState {
 		const was = this.shown;
 		if (!was) return;
 		try {
-			const res = await this.app.analysis.request<OpResult>('op.run', { op: pick.op, params: { ...pick.params, ...patch } }, { timeoutMs: RUN_TIMEOUT_MS });
+			const res = await this.app.analysis.request<OpResult>('op.run', { op: pick.op, params: { ...pick.params, ...patch } });
 			if (this.shown !== was) return;
 			this.shown = { ...was, views: res.views };
 		} catch (err) {
@@ -1053,7 +1048,7 @@ class AnalyzeState {
 	async dragOnSelection(act: { op: string; params: Record<string, unknown> }, patch: Record<string, unknown>): Promise<void> {
 		this.runError = null;
 		try {
-			const res = await this.app.analysis.request<OpResult>('op.run', { op: act.op, params: { ...act.params, ...patch } }, { timeoutMs: RUN_TIMEOUT_MS });
+			const res = await this.app.analysis.request<OpResult>('op.run', { op: act.op, params: { ...act.params, ...patch } });
 			if (res.project) this.app.project.apply(res.project);
 			const geometry = act.params.geometry;
 			if (typeof geometry === 'string') void this.app.project.loadChildren(geometry);
@@ -1137,7 +1132,7 @@ class AnalyzeState {
 		this.stopPreview();
 		try {
 			const before = new Set(this.app.project.summary?.objects.map((o) => o.name) ?? []);
-			const res = await this.app.analysis.request<OpResult>('op.run', { op: op.id, params }, { timeoutMs: RUN_TIMEOUT_MS });
+			const res = await this.app.analysis.request<OpResult>('op.run', { op: op.id, params });
 			// a setting stored from the history's own plot leaves the plot as it is: only its regions are drawn again
 			const stores = op.id in ON_PLOT && (op.commits ? preview : !preview);
 			const sameplot = stores && !!this.shown && this.app.project.selection.objects.length === 1 && params.source === this.app.project.selection.objects[0];
@@ -1222,7 +1217,7 @@ class AnalyzeState {
 	/** Rows of a table of entities deleted (`edit.remove`): the project, the tree's counts and the tables follow. */
 	async removeShownRows(remove: NonNullable<TableEdit['remove']>, ids: string[]): Promise<string | null> {
 		try {
-			const res = await this.app.analysis.request<OpResult>('op.run', { op: remove.op, params: { ...remove.params, ids: ids.join(', ') } }, { timeoutMs: RUN_TIMEOUT_MS });
+			const res = await this.app.analysis.request<OpResult>('op.run', { op: remove.op, params: { ...remove.params, ids: ids.join(', ') } });
 			if (res.project) this.app.project.apply(res.project);
 			const geometry = remove.params.geometry;
 			if (typeof geometry === 'string') void this.app.project.loadChildren(geometry);
@@ -1244,8 +1239,7 @@ class AnalyzeState {
 		try {
 			const res = await this.app.analysis.request<OpResult>(
 				'op.run',
-				{ op: edit.op, params: { ...edit.params, row: edit.rows ? edit.rows[row] : row + 1, column, value: inSi(edit, column, value) } },
-				{ timeoutMs: RUN_TIMEOUT_MS }
+				{ op: edit.op, params: { ...edit.params, row: edit.rows ? edit.rows[row] : row + 1, column, value: inSi(edit, column, value) } }
 			);
 			if (res.project) this.app.project.apply(res.project);
 			this.reading = { title, views: res.views };
@@ -1262,7 +1256,7 @@ class AnalyzeState {
 	async removeReadingRows(remove: NonNullable<TableEdit['remove']>, ids: string[]): Promise<string | null> {
 		const title = this.reading?.title ?? '';
 		try {
-			const res = await this.app.analysis.request<OpResult>('op.run', { op: remove.op, params: { ...remove.params, ids: ids.join(', ') } }, { timeoutMs: RUN_TIMEOUT_MS });
+			const res = await this.app.analysis.request<OpResult>('op.run', { op: remove.op, params: { ...remove.params, ids: ids.join(', ') } });
 			if (res.project) this.app.project.apply(res.project);
 			// a deletion may answer with a reading of what it kept: the drawn views and the table are what is edited
 			this.reading = { title, views: res.views.filter((v) => v.view !== 'reading') };
@@ -1284,7 +1278,7 @@ class AnalyzeState {
 		if (!was) return;
 		const number = Number(id);
 		try {
-			const res = await this.app.analysis.request<OpResult>('op.run', { op: select.op, params: { ...select.params, ...more, [select.param]: Number.isFinite(number) ? number : id } }, { timeoutMs: RUN_TIMEOUT_MS });
+			const res = await this.app.analysis.request<OpResult>('op.run', { op: select.op, params: { ...select.params, ...more, [select.param]: Number.isFinite(number) ? number : id } });
 			if (this.reading !== was) return;
 			const others = res.views.filter((v) => v.view !== 'table');
 			let k = 0;
@@ -1309,7 +1303,7 @@ class AnalyzeState {
 		if (!was) return;
 		const number = Number(id);
 		try {
-			const res = await this.app.analysis.request<OpResult>('op.run', { op: select.op, params: { ...select.params, ...more, [select.param]: Number.isFinite(number) ? number : id } }, { timeoutMs: RUN_TIMEOUT_MS });
+			const res = await this.app.analysis.request<OpResult>('op.run', { op: select.op, params: { ...select.params, ...more, [select.param]: Number.isFinite(number) ? number : id } });
 			if (this.shown !== was) return;
 			const others = res.views.filter((v) => v.view !== 'table');
 			let k = 0;
@@ -1324,8 +1318,7 @@ class AnalyzeState {
 		try {
 			const res = await this.app.analysis.request<OpResult>(
 				'op.run',
-				{ op: edit.op, params: { ...edit.params, row: edit.rows ? edit.rows[row] : row + 1, column, value: inSi(edit, column, value) } },
-				{ timeoutMs: RUN_TIMEOUT_MS }
+				{ op: edit.op, params: { ...edit.params, row: edit.rows ? edit.rows[row] : row + 1, column, value: inSi(edit, column, value) } }
 			);
 			if (res.project) this.app.project.apply(res.project);
 			const table = res.views.find((v) => v.view === 'table');
@@ -1375,8 +1368,6 @@ const PART_DELETES: Record<string, { op: string; param: string; words: string }>
 	mate: { op: 'project.delete_mated_surfaces', param: 'mates', words: 'mated surface' }
 };
 
-/** How long an operation may take: fitting or computing on a large project is not quick. */
-const RUN_TIMEOUT_MS = 120_000;
 
 /** A setting of a time history that its own plot draws: `project.show`'s pref for it, and the request that answers its regions alone (`project.<pref>`). */
 type PlotSetting = 'averaging' | 'truncation';
@@ -1385,8 +1376,6 @@ const ON_PLOT: Record<string, { pref: PlotSetting; fields: string[] }> = {
 	'project.set_averaging': { pref: 'averaging', fields: ['frame_length', 'overlap', 'window', 'frames', 'start', 'detrend'] },
 	'project.set_truncation': { pref: 'truncation', fields: ['start', 'stop'] }
 };
-/** How long a file dialog the service shows may stay open: it waits on the person, not on work. */
-const DIALOG_TIMEOUT_MS = 3_600_000;
 
 // ---------------------------------------------------------------------------------------------
 
@@ -1530,8 +1519,6 @@ class SimState {
 
 // ---------------------------------------------------------------------------------------------
 
-/** How long opening or importing a file may take before the shell stops waiting. */
-const FILE_TIMEOUT_MS = 600_000;
 
 /**
  * The mode fit under way on the project (`fit.*`): the fitting loop, one mode at a time
@@ -1619,8 +1606,7 @@ export class FitState {
 		try {
 			const res = await this.app.analysis.request<{ name: string; project: ProjectSummary; fit: FitStateView }>(
 				'fit.publish',
-				name ? { name } : {},
-				{ timeoutMs: RUN_TIMEOUT_MS }
+				name ? { name } : {}
 			);
 			this.state = res.fit;
 			this.app.project.apply(res.project);
@@ -1647,7 +1633,7 @@ export class FitState {
 		if (!quiet) this.busy = doing;
 		this.error = null;
 		try {
-			const res = await this.app.analysis.request<{ fit: FitStateView; project?: ProjectSummary }>(method, params, { timeoutMs: RUN_TIMEOUT_MS });
+			const res = await this.app.analysis.request<{ fit: FitStateView; project?: ProjectSummary }>(method, params);
 			this.state = res.fit;
 			// the fit is kept in the project as it goes: the tree shows the set as modes are confirmed
 			if (res.project) this.app.project.apply(res.project);
@@ -1699,8 +1685,7 @@ export class ReportState {
 		await this.act('Generating the report', async () => {
 			const res = await this.app.analysis.request<{ name: string; project: ProjectSummary }>(
 				'report.generate',
-				{ template },
-				{ timeoutMs: RUN_TIMEOUT_MS }
+				{ template }
 			);
 			this.app.project.apply(res.project);
 			await this.load(res.name);
@@ -1719,8 +1704,7 @@ export class ReportState {
 		await this.act('Saving the page', async () => {
 			const res = await this.app.analysis.request<{ path: string | null; owed: string[]; index: { name: string; status: string }[]; note?: string }>(
 				'report.export',
-				{ name, path, ...(anyway ? { anyway } : {}) },
-				{ timeoutMs: RUN_TIMEOUT_MS }
+				{ name, path, ...(anyway ? { anyway } : {}) }
 			);
 			if (res.path === null) this.held = { act: 'export', path, owed: res.owed, index: res.index };
 			else {
@@ -1763,8 +1747,7 @@ export class ReportState {
 		await this.act('Preparing the page to print', async () => {
 			const res = await this.app.analysis.request<{ html: string | null; owed: string[]; index: { name: string; status: string }[] }>(
 				'report.print',
-				{ name, ...(anyway ? { anyway } : {}) },
-				{ timeoutMs: RUN_TIMEOUT_MS }
+				{ name, ...(anyway ? { anyway } : {}) }
 			);
 			if (res.html === null) this.held = { act: 'print', owed: res.owed, index: res.index };
 			else this.printing = res.html;
@@ -1780,8 +1763,7 @@ export class ReportState {
 		await this.act(doing, async () => {
 			const res = await this.app.analysis.request<{ html?: string; opened?: string; status?: string; entry?: Record<string, string>; index?: { name: string; status: string }[]; project: ProjectSummary }>(
 				'report.issue',
-				{ name, step, ...(path ? { path } : {}), ...(anyway ? { anyway } : {}), ...(step === 'begin' && printsInBrowser() ? { browser: true } : {}) },
-				{ timeoutMs: RUN_TIMEOUT_MS }
+				{ name, step, ...(path ? { path } : {}), ...(anyway ? { anyway } : {}), ...(step === 'begin' && printsInBrowser() ? { browser: true } : {}) }
 			);
 			this.app.project.apply(res.project);
 			if (step === 'begin' && res.index) {
@@ -1823,7 +1805,7 @@ export class ReportState {
 	}
 
 	private request(method: string, params: Record<string, unknown>): Promise<ReportEditor> {
-		return this.app.analysis.request<ReportEditor>(method, params, { timeoutMs: RUN_TIMEOUT_MS });
+		return this.app.analysis.request<ReportEditor>(method, params);
 	}
 
 	private async load(name: string): Promise<void> {
@@ -1837,7 +1819,7 @@ export class ReportState {
 
 	/** The report `name` as the shell's own page draws it, in this connection's units. */
 	private async draw(name: string): Promise<void> {
-		this.page = await this.app.analysis.request<ReportPageData>('report.views', { name }, { timeoutMs: RUN_TIMEOUT_MS });
+		this.page = await this.app.analysis.request<ReportPageData>('report.views', { name });
 	}
 
 	private async act(doing: string, work: () => Promise<void>): Promise<void> {
@@ -2180,7 +2162,7 @@ export class ProjectState {
 			upload = await sendFile(
 				file,
 				(piece) =>
-					this.app.analysis.request<{ upload: string; received: number }>('project.upload', piece, { timeoutMs: FILE_TIMEOUT_MS }),
+					this.app.analysis.request<{ upload: string; received: number }>('project.upload', piece),
 				(done, total) => (this.progress = { done, total, path: file.name })
 			);
 		} catch (err) {
@@ -2219,11 +2201,11 @@ export class ProjectState {
 		try {
 			let added: string[];
 			if (fresh) {
-				const res = await this.app.analysis.request<{ project: ProjectSummary }>('project.open', { path }, { timeoutMs: FILE_TIMEOUT_MS });
+				const res = await this.app.analysis.request<{ project: ProjectSummary }>('project.open', { path });
 				this.apply(res.project);
 				added = res.project.objects.map((o) => o.name);
 			} else {
-				const res = await this.app.analysis.request<{ added: string[]; project: ProjectSummary }>('project.import', { path }, { timeoutMs: FILE_TIMEOUT_MS });
+				const res = await this.app.analysis.request<{ added: string[]; project: ProjectSummary }>('project.import', { path });
 				this.apply(res.project);
 				added = res.added;
 			}
@@ -2393,7 +2375,7 @@ export class ProjectState {
 	private async dialogPaths(purpose: 'open' | 'import' | 'save', name: string): Promise<string[] | null> {
 		if (this.noDialogs) return null;
 		try {
-			const res = await this.app.analysis.request<{ paths: string[] }>('files.choose', name ? { purpose, name } : { purpose }, { timeoutMs: DIALOG_TIMEOUT_MS });
+			const res = await this.app.analysis.request<{ paths: string[] }>('files.choose', name ? { purpose, name } : { purpose });
 			return res.paths;
 		} catch (err) {
 			if (err instanceof RequestError && (err.code === 'refused' || err.code === 'unknown_method')) this.noDialogs = true;
@@ -2532,7 +2514,7 @@ export class ProjectState {
 	async dragOut(what: { project: true } | { names: string[] }, stillHeld: () => boolean): Promise<boolean> {
 		const label = 'project' in what ? `${this.summary?.title ?? 'Project'}.hforge` : what.names.length === 1 ? `${what.names[0]}.hforge` : `${what.names.length} objects`;
 		try {
-			const res = await this.app.analysis.request<{ paths: string[] }>('project.drag_out', what, { timeoutMs: RUN_TIMEOUT_MS });
+			const res = await this.app.analysis.request<{ paths: string[] }>('project.drag_out', what);
 			if (!stillHeld()) return false;
 			return await startDragOut(res.paths, label);
 		} catch (err) {
@@ -2715,7 +2697,7 @@ export class ProjectState {
 		this.busy = doing;
 		this.error = null;
 		try {
-			const res = await this.app.analysis.request<{ project?: ProjectSummary }>('op.run', { op, params }, { timeoutMs: FILE_TIMEOUT_MS });
+			const res = await this.app.analysis.request<{ project?: ProjectSummary }>('op.run', { op, params });
 			if (res.project) this.apply(res.project);
 			return true;
 		} catch (err) {
@@ -2757,7 +2739,7 @@ export class ProjectState {
 		this.progress = null;
 		this.error = null;
 		try {
-			const res = await this.app.analysis.request<T>(method, params, { timeoutMs: FILE_TIMEOUT_MS });
+			const res = await this.app.analysis.request<T>(method, params);
 			this.apply(res.project);
 			if (show) {
 				// any other workspace goes to the analysis
@@ -2945,13 +2927,13 @@ export class AppState {
 	constructor(config: ShellConfig) {
 		this.config = config;
 		const analysisFactory = config.mock ? mockSocketFactory(createAnalysisServer(), 80) : undefined;
-		// an operation says it is still running (`op.progress`, at least every 10 s), and every request
-		// queued behind it waits for as long as it does: a modal solve of a large mesh runs for minutes
-		this.analysis = new ServiceClient({ service: 'analysis', url: config.analysisUrl, socketFactory: analysisFactory, busyOn: 'op.progress' });
+		// the analysis service names every request it is still working on every few seconds, so a
+		// request to it times out only once it has gone silent, however long the answer takes
+		this.analysis = new ServiceClient({ service: 'analysis', url: config.analysisUrl, socketFactory: analysisFactory });
 		this.control = new ServiceClient({ service: 'control', url: config.controlUrl, socketFactory: this.controlFactory(config) });
 		// a zoomed plot asks the analysis service again for the request that drew it
 		setSpanAsker(async (source, span) => {
-			const res = await this.analysis.request<{ views?: View[] }>(source.method, { ...source.params, span }, { timeoutMs: RUN_TIMEOUT_MS });
+			const res = await this.analysis.request<{ views?: View[] }>(source.method, { ...source.params, span });
 			const view = res.views?.[source.view];
 			return view?.view === 'spectrum' ? view : null;
 		});
