@@ -121,7 +121,7 @@ describe('MIMO Sine in the chooser', () => {
 		expect(view.whyNot('mimo_sine')).toBeNull();
 		expect(view.choose('mimo_sine')).toBe(true);
 		expect(view.screen).toBe('mimo_sine');
-		expect(new TestTypeView(() => null).whyNot('mimo_twr')).toBe('Coming');
+		expect(new TestTypeView(() => null).whyNot('mimo_twr')).toBeNull();
 		expect('preview' in readConfig('?preview=mimo_sine')).toBe(false);
 	});
 });

@@ -306,6 +306,18 @@ describe('the MIMO TWR store', () => {
 		expect(mt.note?.text ?? '').not.toMatch(/Timing the law file/);
 	});
 
+	it("does not count a drive row's advisory note as a Channels warning", async () => {
+		const { mt } = await screen();
+		await withReference(mt);
+		// The service's check carries the table's warnings; a drive row's is advisory, shown as a note.
+		const note = { reason: 'drive_channel_present', message: 'channel 3 is a drive output (sensitivity/range are advisory)', channel: 3 };
+		mt.check = { errors: [], warnings: [note], derived: null, views: [] } as unknown as typeof mt.check;
+		mt.checkedKey = mt.key;
+		expect(mt.counts.channels.warnings).toBe(0);
+		mt.check = { errors: [], warnings: [{ ...note, reason: 'range_over_input' }], derived: null, views: [] } as unknown as typeof mt.check;
+		expect(mt.counts.channels.warnings).toBe(1);
+	});
+
 	it("refuses to arm a drive with no ceiling on a hardware station, saying why and marking the drive's ceiling", async () => {
 		const { client, acq, mt } = await screen({ niReal: true });
 		await client.request('station.select', { kind: 'ni', devices: ['cDAQ1Mod1', 'cDAQ1Mod2'] });

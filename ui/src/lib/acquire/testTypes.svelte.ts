@@ -92,7 +92,7 @@ export const TEST_TYPES: readonly TestType[] = [
 	{ id: 'mimo_shock', group: 'mimo', title: 'MIMO Shock', summary: 'Shock pulses from several shakers at once, controlled together at every control point.', ready: true },
 	{ id: 'mimo_sine', group: 'mimo', title: 'MIMO Sine', summary: 'A sine from several shakers at once, with the amplitude and phase between them controlled.', ready: true },
 	{ id: 'mimo_mixed', group: 'mimo', title: 'MIMO Mixed Mode', summary: 'Sine tones and narrowband random on a random floor, on several shakers controlled together.', ready: true },
-	{ id: 'mimo_twr', group: 'mimo', title: 'MIMO TWR', summary: 'Recorded signals reproduced at several control points at once, from several shakers.', ready: false },
+	{ id: 'mimo_twr', group: 'mimo', title: 'MIMO TWR', summary: 'Recorded signals reproduced at several control points at once, from several shakers.', ready: true },
 	{ id: 'recorder', group: 'specialized', title: 'Recorder', summary: 'Records the inputs with no drive, continuously or from a level trigger.', ready: true },
 	{ id: 'explorer', group: 'specialized', title: 'Explorer', summary: 'A sine you steer live by hand, to find resonances and watch the response.', ready: true },
 	{ id: 'playback', group: 'specialized', title: 'Playback', summary: 'Plays a drive file you made on every drive, open loop, and records every input.', ready: true },

@@ -3058,7 +3058,7 @@ export class AppState {
 			setupTitle: () => this.mimoTwr.status?.title ?? (config.popout ? null : this.mimoTwr.setup.title),
 			showing: () => mimoTwrPopout || (!config.popout && this.workspace === 'acquire' && this.tests.screen === 'mimo_twr' && this.mimoTwr.step === 'run'),
 			page: mimoTwrPopout ? config.page : null
-		});
+		}, () => (this.mimoTwr.status ? this.mimoTwr.status.run_id : undefined));
 		const srsPopout = config.popout && config.popoutTest === 'srs';
 		this.srsViews = new SrsViewsState(
 			this.control,

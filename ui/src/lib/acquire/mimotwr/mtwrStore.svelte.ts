@@ -41,6 +41,7 @@ import {
 import type { ActionId, ActionState, RunHead, SetupStatus } from '../actions';
 import { lawParamErrors, lawValues } from '../law/lawForm';
 import { canonical } from '../mimo/mimoSetup';
+import { actionable } from '../table';
 import { regresses } from '../runOrder';
 import { errorCount, mergeErrors, type FieldErrors } from '../setup';
 import type { AcquireState } from '../store.svelte';
@@ -267,7 +268,7 @@ export class MimoTwrStore {
 	}
 
 	get fieldWarnings(): FieldErrors {
-		return this.check && this.checkedKey === this.key ? mtwrByKey(this.check.warnings, this.checkedConfig) : {};
+		return this.check && this.checkedKey === this.key ? mtwrByKey(actionable(this.check.warnings), this.checkedConfig) : {};
 	}
 
 	get counts(): Record<MtwrSection, { errors: number; warnings: number }> {
