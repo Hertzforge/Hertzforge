@@ -565,6 +565,14 @@ pub fn drive_headroom(
     }
 }
 
+/// `s` with its first letter in upper case.
+fn capital(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map(|f| f.to_uppercase().chain(c).collect())
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -845,12 +853,4 @@ mod tests {
         assert_eq!(c.severity, Severity::Warning);
         assert!(c.message.contains("not trusted"), "{}", c.message);
     }
-}
-
-/// `s` with its first letter in upper case.
-fn capital(s: &str) -> String {
-    let mut c = s.chars();
-    c.next()
-        .map(|f| f.to_uppercase().chain(c).collect())
-        .unwrap_or_default()
 }

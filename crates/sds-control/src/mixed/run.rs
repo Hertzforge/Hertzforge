@@ -953,7 +953,7 @@ impl Actor {
         svc.set_ident_preview(Box::new(move |frf| {
             let mut v = base.clone();
             let d = hertzforge_mixed::MixedDisplay {
-                grid: grid.clone(),
+                grid,
                 identification: Some(frf),
                 ..Default::default()
             };

@@ -1490,6 +1490,7 @@ pub(crate) fn frf_of(id: &Ident) -> super::display::MixedFrf {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn estimate_plant(
     drive: &[f64],
     resp: &[Vec<f64>],
