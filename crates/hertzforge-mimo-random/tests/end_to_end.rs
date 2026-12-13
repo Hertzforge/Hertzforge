@@ -65,9 +65,14 @@ fn a_whole_run_walks_every_step_and_takes_a_ramped_stop() {
     assert_eq!(svc.state(), MimoState::Engaged);
     let mut levels = Vec::new();
     let mut n = 0;
+    // The reading of the last loop at full level.
+    let mut at_full: Option<Vec<f64>> = None;
     while svc.state().is_running() && n < 30 {
         svc.loop_tick().unwrap();
         levels.push(svc.level_db());
+        if svc.level_db() == 0.0 {
+            at_full = Some(svc.error_db().to_vec());
+        }
         n += 1;
     }
     assert_eq!(svc.state(), MimoState::Stopped, "{:?}", svc.trip());
@@ -104,6 +109,13 @@ fn a_whole_run_walks_every_step_and_takes_a_ramped_stop() {
         "{:?}",
         r.final_error_db
     );
+    // What the run ended at is its last loop judged at full level, not the stop
+    // ramp's loop, which played below full and is read against the full-level
+    // reference (2026-12-13: a loopback run within 0.2 dB reported 1.2 dB).
+    let j = svc.judged().expect("a loop judged at a held level");
+    assert_eq!(j.level_db, 0.0);
+    assert_eq!(r.final_error_db, j.error_db);
+    assert_eq!(Some(r.final_error_db.clone()), at_full);
     let json = serde_json::to_string(&r).unwrap();
     assert!(json.contains("pinv_closed"));
     let status = svc.status();

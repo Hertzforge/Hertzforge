@@ -212,6 +212,43 @@ fn an_unknown_control_channel_is_refused_with_the_whole_report() {
 }
 
 #[test]
+fn a_member_the_setup_does_not_take_is_refused_by_its_path() {
+    let cat = catalog();
+    let lookup = |id: &str| cat.entry(id).map(|e| laws::law_info(&e));
+    let table = two_by_two();
+    let ctx = SetupContext {
+        table: &table,
+        selected_kind: "sim",
+        law: &lookup,
+    };
+    let base = golden("request_mimo_random_setup.json")["params"]["setup"].clone();
+    assert!(setup::parse(&base, &ctx).is_ok());
+    // A misspelled member at every depth is named, never ignored with its default used.
+    let cases: [(&str, fn(&mut Value)); 6] = [
+        ("setup.bogus", |s| s["bogus"] = Value::from(1)),
+        ("setup.channels.drives[1].peak_V", |s| {
+            s["channels"]["drives"][1]["peak_V"] = Value::from(0.5)
+        }),
+        ("setup.channels.controls[0].abort", |s| {
+            s["channels"]["controls"][0]["abort"] = serde_json::json!([6, 6])
+        }),
+        ("setup.estimation.fs", |s| s["estimation"]["fs"] = Value::from(8192)),
+        ("setup.schedule.levels[0].dwell", |s| {
+            s["schedule"]["levels"][0]["dwell"] = Value::from(10)
+        }),
+        ("setup.reference.unit", |s| s["reference"]["unit"] = Value::from("g")),
+    ];
+    for (path, edit) in cases {
+        let mut s = base.clone();
+        edit(&mut s);
+        let e = setup::parse(&s, &ctx).err().unwrap_or_else(|| panic!("{path} accepted"));
+        let j = sds_control::protocol::error_response(1, &e);
+        assert_eq!(j["error"]["reason"], "bad_params", "{path}: {j}");
+        assert_eq!(j["error"]["detail"]["param"], path, "{path}: {j}");
+    }
+}
+
+#[test]
 fn a_running_status_is_the_golden_event() {
     let want = golden("event_mimo_random_status.json");
     let setup_value = golden("request_mimo_random_setup.json")["params"]["setup"].clone();

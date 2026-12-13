@@ -1905,7 +1905,7 @@ plain words: it never names a protocol method.
 
 | `reason` | `code` | Cause | `detail` |
 |---|---|---|---|
-| `bad_params` | `bad_request` | A parameter is missing, of the wrong type, or not one of its stated values; or, on a Random or Sine method whose params the map closes (`additionalProperties: false`), a member the call does not take | `param` |
+| `bad_params` | `bad_request` | A parameter is missing, of the wrong type, or not one of its stated values; or, on a Random, Sine or MIMO Random method whose params the map closes (`additionalProperties: false`), a member the call does not take; and a member a MIMO Random setup's object does not take, at any depth (`param` the member's path, such as `setup.channels.drives[0].peak_V`) | `param` |
 | `not_controller` | `refused` | A method that changes the station, the table or the run (other than `random.stop` and `random.abort`), from a connection that does not hold control | `holder` (null when nobody does) |
 | `controller_held` | `refused` | `session.claim` while another connected client holds control | `holder` |
 | `run_active` | `refused` | The call would change what a live run (armed, running, holding for review or stopping) depends on, or start a second run | `run_id` |
@@ -3593,6 +3593,12 @@ acceleration (`{"verdict","message"}`, `verdict` `pass`, `advisory`, `exceeded` 
  "drives":[{"channel","label","rms_v","ceiling_vrms","min_cap"}],
  "gates","override","end"}
 ```
+
+Each control's `rms` and `error_db` and each drive's `rms_v` are the run's last loop judged at a
+held level: a loop whose level moved (the soft start, a level step, the stop ramp) is not judged
+and never stands for the run. A run that ended before any loop was judged has none (`rms` 0,
+`error_db` and `rms_v` null). The status's `control_error_db` is the last loop's, whatever its
+level, for the screens.
 
 ### MIMO Random Reference
 

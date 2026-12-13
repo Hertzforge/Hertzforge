@@ -3338,20 +3338,27 @@ impl Actor {
                 ((lo..hi).map(|l| g.get(l, i, i).re.max(0.0)).sum::<f64>() * df).sqrt()
             };
             let n = snap.reference().n();
+            // What the run ended at is its last loop judged at a held level, never
+            // the stop ramp's loop (read at full level from 30 dB down) or a level
+            // step's: the bench's 4 by 4 loopback held every control within 0.2 dB
+            // at full level and its report said 1.1 to 1.3 dB off and drives at a
+            // third of their level, from the ramp-down loop (2026-12-13).
+            let judged = svc.judged();
             MimoReport {
                 law: self.law.clone(),
                 end: Some(end.clone()),
                 loops: svc.loop_count(),
                 control_rms: self.on_setup_positions(
                     &(0..n)
-                        .map(|i| snap.response_full().map_or(0.0, |g| rms(g, i)))
+                        .map(|i| judged.map_or(0.0, |j| rms(&j.response_full, i)))
                         .collect::<Vec<_>>(),
                 ),
                 reference_rms: self.on_setup_positions(
                     &(0..n).map(|i| rms(snap.reference(), i)).collect::<Vec<_>>(),
                 ),
-                control_error_db: self.on_setup_positions(svc.error_db()),
-                drive_rms_v: svc.drive_rms().to_vec(),
+                control_error_db: self
+                    .on_setup_positions(judged.map_or(&[][..], |j| j.error_db.as_slice())),
+                drive_rms_v: judged.map_or_else(Vec::new, |j| j.drive_rms.clone()),
                 min_cap: self.min_cap.clone(),
                 gates: self.gates(),
                 override_ack: self.override_ack.clone(),

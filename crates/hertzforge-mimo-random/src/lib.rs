@@ -43,5 +43,5 @@ pub use report::{
     MimoState, MimoStatus, MimoTripKind, MimoTripRecord, Prediction,
 };
 pub use service::{
-    setup_hash_of, IdentificationSet, Kept, KeptLawCall, KeptLoop, MimoError, MimoRandomService,
+    setup_hash_of, IdentificationSet, JudgedLoop, Kept, KeptLawCall, KeptLoop, MimoError, MimoRandomService,
 };
