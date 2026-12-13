@@ -12,6 +12,10 @@ use hertzforge_mimo_random::estimate::{best_lag, SdmEstimator};
 use hertzforge_mimo_random::pool;
 use hertzforge_sdm::linalg::Regularization;
 
+/// The longest lag the identification searches, s (single-output Mixed
+/// Mode's `MAX_LAG_S`).
+const MAX_LAG_S: f64 = 0.25;
+
 /// What the step handed over while identifying: every response channel
 /// (raw, controls then limits) and every drive played.
 #[derive(Debug, Clone, Default)]
@@ -300,7 +304,13 @@ impl MimoMixedService {
         }
         let hop = self.nfft / 2;
         let settle = self.nfft + (RANDOM_RAMP_S * self.fs) as usize;
-        let max_lag = self.nfft / 4;
+        // The lag searched: a quarter frame, or single-output Mixed Mode's quarter
+        // second when that is longer. A hardware station holds its output queue
+        // ahead of the inputs (1321 frames, 103 ms, on the NI 9263 into the 9234 at
+        // 12800 Hz), which a quarter of a 2048 or 4096 frame cannot reach: the
+        // search then picked a wrong lag and the gate read a band coherence of
+        // 0.1 on a loopback.
+        let max_lag = (self.nfft / 4).max((MAX_LAG_S * self.fs) as usize);
         let search_frames = self.cfg.estimation.frames_per_loop.max(16);
         let nfft = self.nfft;
         let seg = |k: usize| nfft + hop * (k.max(1) - 1);
