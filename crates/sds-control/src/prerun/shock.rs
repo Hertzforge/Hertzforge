@@ -138,13 +138,24 @@ pub fn pulse_coverage(
         String::new()
     };
     if coverage < min_band_energy {
+        // What to change: the coherence comes up with a stronger or longer
+        // identification, and a longer block resolves the low lines better (on
+        // the bench, 2026-12-13, 2048 to 8192 points took 25 Hz from coherence
+        // 0.63 to 0.85). The pulse's grid is always finer than the block, so no
+        // block matches its lines.
+        let remedy = format!(
+            " Raise the identification drive, lengthen it, or choose a longer block (now {} \
+             points, lines {} Hz apart) so the low lines are resolved better.",
+            (fs_hz / ident.df_hz).round() as u64,
+            words(ident.df_hz, 2)
+        );
         return Check::new(
             "pulse_coverage",
             Severity::Warning,
             format!(
                 "The lines the identification can be trusted on cover {} % of the pulse's energy, \
                  under the {} % the setup asks for, so the run holds before any pulse.{most}\
-                 {outside}",
+                 {outside}{remedy}",
                 pct(coverage),
                 pct(min_band_energy)
             ),

@@ -640,6 +640,18 @@ impl Actor {
             Err(e) => self.end("fault", None, Some(e.message)),
             Ok(Identified::Held { facts, message }) => {
                 self.view.identification = facts;
+                // The identified system stays on screen, so the person can see the
+                // lines it could not trust.
+                self.data.set_identification(self.engine.identification());
+                // The pre-run check names the lines and what to change; the
+                // controller's own words only say the share.
+                let message = self
+                    .view
+                    .checks
+                    .as_ref()
+                    .and_then(|c| c.iter().find(|c| c.code == "pulse_coverage"))
+                    .filter(|c| c.severity == crate::prerun::Severity::Warning)
+                    .map_or(message, |c| c.message.clone());
                 self.end("held", None, Some(message));
             }
             Ok(Identified::Done { facts, review }) => {

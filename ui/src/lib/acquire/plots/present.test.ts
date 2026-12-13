@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Series, SpectrumView, View } from '$lib/protocol/types';
 import { DASH_STYLES } from '$lib/viz/roles';
-import { axisRange, bandOf, cropWindow, envelopeOf, isShown, overlay, present, traceList, traceOverrides, withoutFamilies, withScales } from './present';
+import { axisRange, bandOf, cropWindow, envelopeOf, waveformOf, isShown, overlay, present, traceList, traceOverrides, withoutFamilies, withScales } from './present';
 import { defaultAxis, newPlotSpec, type PlotType } from './types';
 
 const RESPONSE: PlotType = { id: 'response', words: 'Response Spectra', help: '', group: 'frequency', channels: true, time: false };
@@ -28,6 +28,16 @@ describe('scales and families', () => {
 });
 
 describe('time plots', () => {
+	it('a decimated series drawn as a line visits each interval\'s low and high, so zero-mean noise stays centred on zero', () => {
+		const series: Series = { name: 'Measured', role: 'measured', x: Float64Array.from([0, 1, 2]), y: Float64Array.from([0.2, 0.3, 0.1]), y_min: Float64Array.from([-0.2, -0.1, -0.3]) };
+		const w = waveformOf(series);
+		expect(w.y_min).toBeUndefined();
+		expect(Array.from(w.x)).toEqual([0, 0, 1, 1, 2, 2]);
+		expect(Array.from(w.y)).toEqual([-0.2, 0.2, 0.3, -0.1, -0.3, 0.1]);
+		const mean = Array.from(w.y).reduce((a, b) => a + b, 0) / w.y.length;
+		expect(Math.abs(mean)).toBeLessThan(1e-9);
+	});
+
 	it('crops to the last seconds of the newest sample', () => {
 		const v = wave('Ch', [s('Channel 1', [0, 0.25, 0.5, 0.75, 1], [1, 2, 3, 4, 5])]);
 		const cropped = cropWindow(v, 0.5);

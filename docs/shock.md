@@ -228,11 +228,11 @@ resumes the run; otherwise it ends with a safe stop.
 
 | Outcome | Meaning |
 |---|---|
-| Completed | The schedule finished. If a limit held a full-level pulse under full level, the end says so and the record does not count the test as run at full level throughout |
+| Completed | The schedule finished. If a limit held a full-level pulse under full level, the end says so and the record does not count the test as run at full level throughout. If any full-level pulse failed the tolerance (a schedule set to advance after its pulses finishes whatever they measured), the end says how many passed, and when none did, that the test was not met |
 | Stopped on command | Stop: the pulse in flight finished, nothing more fired |
 | Aborted on command | Abort |
 | Stopped: nobody held control | No screen held control for the timeout, or the service shut down |
 | Aborted by a protection | Tolerance, overshoot, kinematics, drive, peak acceleration, a monitor, or a growing error |
-| Stopped: the pulse did not converge | Too many pulses at one level without a pass, or the run's pulse cap |
-| Held at identification | The coherence, or the trusted lines' share of the reference, was too low |
+| Stopped: the pulse did not converge | Too many pulses at one level without a pass, or the run's pulse cap. When the control channel's noise before the pulse alone leaves that level's tolerance band, the end says so and what to change |
+| Stopped at identification | The coherence, or the trusted lines' share of the reference, was too low. The identified system stays on screen, and the end names the lines it could not trust and what to change |
 | Stopped: no usable drive from the control law | The law missed too many calls in a row, or its first drive was refused |

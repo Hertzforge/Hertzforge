@@ -47,7 +47,7 @@ export const TWR_STATE_WORDS: Record<TwrRunState, string> = {
 	armed: 'Armed',
 	running: 'Running',
 	review: 'Holding for Review',
-	held: 'Held at Identification',
+	held: 'Stopped at Identification',
 	stopping: 'Stopping',
 	finished: 'Finished'
 };
