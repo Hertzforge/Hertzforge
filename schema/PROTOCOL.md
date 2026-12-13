@@ -5932,7 +5932,9 @@ of the report: a channel that is not an enabled control or drive of the table
 tones an `exclusion_hz` under two of the grid's lines (`out_of_range` on `exclusion_hz`), a tone
 the model gives no finite drive for (`tone_model_not_finite`), a budget the schedule cannot fit
 (`budget_cannot_fit`); with any error the configuration is refused `config_invalid` with the
-report, and a configuration that cannot be read at all `config_unreadable`.
+report, and a configuration that cannot be read at all `config_unreadable`, as is a member the
+controller does not read (a misspelt `peak_V` in a drive), located by its path (`drives[0].peak_V`)
+rather than taken for its default; a null member is the default and is taken.
 
 Two members of the controller's configuration are worth naming. Each drive's `abort_vpk` is the
 peak at which the run aborts `drive_vpk`; absent, it is the drive's peak ceiling (`peak_v`) plus
