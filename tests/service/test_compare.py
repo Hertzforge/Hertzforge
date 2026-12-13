@@ -347,15 +347,24 @@ def test_waveform_error_scores_every_playing(transient, validate):
 
 
 def test_segments_are_judged_each_by_its_kind(transient, validate):
-    plot, reading = run(transient, 'project.replication_segments',
-                        segments='0.2 0.8 transient burst')
-    wire_views([plot, reading], validate)
+    plot, difference, reading = run(transient, 'project.replication_segments',
+                                    segments='0.2 0.8 transient burst')
+    wire_views([plot, difference, reading], validate)
     found = rows(reading)
     assert found['Whole-record RMS error']['value'] == pytest.approx(10.0, abs=0.01)
     assert found['burst']['status'] == 'pass'
-    (_p, tight) = run(transient, 'project.replication_segments',
-                      segments='0.2 0.8 transient burst', envelope_db=0.5)
+    # the segment is shaded on the traces and on the difference beneath, named with its verdict
+    (shaded,) = plot['regions']
+    assert shaded == {'x0': 0.2, 'x1': 0.8, 'kind': 'segment', 'label': 'burst, transient: passes',
+                      'level': 0, 'status': 'pass'}
+    assert difference['regions'] == plot['regions'] and difference['link'] == plot['link']
+    (measured, reference) = (np.asarray(s['y']) for s in plot['series'])
+    (gap,) = difference['series']
+    assert np.asarray(gap['y']) == pytest.approx(measured - reference, abs=1e-9)
+    (_p, _d, tight) = run(transient, 'project.replication_segments',
+                          segments='0.2 0.8 transient burst', envelope_db=0.5)
     assert rows(tight)['burst']['status'] == 'fail'
+    assert _d['regions'][0]['status'] == 'fail' and _d['regions'][0]['label'].endswith(': fails')
     with pytest.raises(ProtocolError, match='no segment is marked'):
         run(transient, 'project.replication_segments')
     with pytest.raises(ProtocolError, match='not a kind of segment'):

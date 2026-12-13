@@ -205,8 +205,9 @@
       "properties": {
         "x0": {"type": "number"},
         "x1": {"type": "number"},
-        "kind": {"enum": ["frame", "cut", "span", "over", "under"]},
+        "kind": {"enum": ["frame", "cut", "span", "over", "under", "segment"]},
         "label": {"type": "string"},
+        "status": {"enum": ["pass", "warn", "fail", "info"]},
         "window": {"type": "array", "items": {"type": "number", "minimum": 0, "maximum": 1}},
         "level": {"type": "integer", "minimum": 0},
         "rows": {"type": "integer", "minimum": 1},
