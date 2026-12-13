@@ -53,6 +53,7 @@ from . import (
     fitting,
     frames,
     op_progress,
+    ops_simulate,
     projects,
     reports,
     run_files,
@@ -98,7 +99,7 @@ PROJECT_METHODS = ('project.claim', 'project.new', 'project.open', 'project.impo
                    'project.actions',
                    'project.setups', 'project.save_setup', 'project.open_setup',
                    'project.channel_table', 'project.put_channel_table',
-                   'project.seeds', 'project.seed')
+                   'project.seeds', 'project.seed', 'project.plant_file')
 
 #: the requests that change no geometry, so the drawings the views kept stay good across
 #: them; any other request forgets them as it starts and as it ends
@@ -533,6 +534,21 @@ class Connection:
             self.service.read_ahead(self.project)
         return answer
 
+    def _plant_values(self, params: Mapping[str, Any]) -> tuple[Any, dict[str, Any]]:
+        """The project and the values `project.plant_file` builds its plant from: the
+        params of `project.simulation_plant`, resolved and taken from the display system
+        as `op.run` takes them, so the file is the plant that operation previewed."""
+        if self.project is None:
+            raise refused('project.plant_file works on a project, and none is open')
+        project = self.project.project
+        op = self.service.operations['project.simulation_plant']
+        values = op.resolve(
+            params.get('params', {}),
+            objects={name: projects.kind_of(obj) for name, obj in project.items()},
+            verbs={})
+        return project, display_units.typed_lengths(op.params, values, self.units,
+                                                    _typed_on(project, op, values))
+
     async def actions(self, params: Any) -> dict[str, Any]:
         """`project.actions`, answered beside whatever holds the project's lock.
 
@@ -636,6 +652,9 @@ class Connection:
         if method == 'project.seed':
             _only(params, ('name', 'module', 'channel', 'record', 'units', 'tones'), method)
             return await call(projects.seed, self.project, params)
+        if method == 'project.plant_file':
+            _only(params, ('params',), method)
+            return await call(ops_simulate.plant_file, *self._plant_values(params))
         if method == 'project.journal':
             _only(params, (), method)
             return await call(projects.journal, self.project, params)

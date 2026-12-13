@@ -8879,6 +8879,90 @@ class Project(dict):
         save(model, path)
         return model
 
+    def simulation_plant(self, source: Any, table: Any, *,
+                         force_per_volt: float | Sequence[float],
+                         force_unit: str = 'N',
+                         name: str | None = None,
+                         modes: Sequence[int] | None = None,
+                         maximum_frequency: float | None = None,
+                         rigid_frequency: float = 1.0,
+                         sample_rate: float | None = None,
+                         band_hz: float | None = None,
+                         transport_delay_samples: int = 0,
+                         noise_rms: float = 1e-4,
+                         noise_seed: int | None = None) -> Any:
+        """A shape set at a channel table's rows as a plant the simulator
+        plays (`core.plant`): the table's Drive rows drive it, in volts,
+        and its other rows read it, each in its own unit.
+
+        The plant is built when it is asked for and is not kept in the
+        project. Its `frf` is the FRF matrix the simulator will play,
+        and its `write` makes the plant file a simulated station is
+        selected with (`docs/plant-file.md`).
+
+        Parameters
+        ----------
+        source : str or object
+            The shape set: real, mass-normalized, with a mass unit.
+        table : str or object
+            The test's channel table.
+        force_per_volt : float or sequence of float
+            The force a volt of drive puts on the structure, in
+            `force_unit`: one value for every drive, or one for each in
+            table order. It has no default.
+        force_unit : str, default 'N'
+            The unit `force_per_volt` is in.
+        name : str, optional
+            The plant's name, which a run's record states. The shape
+            set's name when omitted.
+        modes : sequence of int, optional
+            The set's modes to put in the plant, by index from zero,
+            such as the ones picked in the tree. Every mode when omitted.
+        maximum_frequency : float, optional
+            Modes at or above this frequency, in Hz, are left out.
+        rigid_frequency : float, default 1.0
+            Modes below this frequency, in Hz, are moved up to it.
+        sample_rate : float, optional
+            The rate the plant will be played at, in Hz. When given, a
+            kept mode at or above half of it is refused.
+        band_hz : float, optional
+            The top of the band each mode's filter is fitted over, in
+            Hz. The file's plain filter when omitted.
+        transport_delay_samples : int, default 0
+            A delay common to every path, in samples.
+        noise_rms : float, default 1e-4
+            The noise added to every output, in the outputs' units.
+        noise_seed : int, optional
+            The noise's seed. The simulator's own when omitted.
+
+        Returns
+        -------
+        ModalPlant
+            The plant: its rows, its modes at them and its settings.
+
+        Raises
+        ------
+        TypeError
+            If `source` is not a shape set or `table` not a channel table.
+        ValueError
+            As `core.plant.modal_plant`.
+        """
+        from .core.plant import modal_plant
+
+        set_name, table_name = self.name_of(source), self.name_of(table)
+        if not isinstance(self[set_name], ShapeSet):
+            raise TypeError(f'{set_name!r} is not a shape set')
+        if not isinstance(self[table_name], ChannelTable):
+            raise TypeError(f'{table_name!r} is not a channel table')
+        return modal_plant(self[set_name].kept(modes), self[table_name],
+                           force_per_volt=force_per_volt, force_unit=force_unit,
+                           name=set_name if name is None else name,
+                           maximum_frequency=maximum_frequency,
+                           rigid_frequency=rigid_frequency, sample_rate=sample_rate,
+                           band_hz=band_hz,
+                           transport_delay_samples=transport_delay_samples,
+                           noise_rms=noise_rms, noise_seed=noise_seed)
+
     def generate_report(self, template: str = 'modal',
                         name: str = 'Report', marking: str | None = None,
                         marking_color: str | None = None) -> str:

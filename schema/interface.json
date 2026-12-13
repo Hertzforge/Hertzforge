@@ -8417,6 +8417,24 @@
         "min_level": 1
       },
       {
+        "id": "project.simulation_plant",
+        "workspace": "simulate",
+        "params": [
+          "source",
+          "table",
+          "force_per_volt",
+          "maximum",
+          "rigid",
+          "sample_rate",
+          "band",
+          "delay",
+          "noise",
+          "name",
+          "modes"
+        ],
+        "min_level": 1
+      },
+      {
         "id": "project.sine_extraction",
         "workspace": "sine",
         "params": [
@@ -9396,6 +9414,10 @@
       {
         "name": "project.open_setup",
         "min_level": 0
+      },
+      {
+        "name": "project.plant_file",
+        "min_level": 2
       },
       {
         "name": "project.put_channel_table",

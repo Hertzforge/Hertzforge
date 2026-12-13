@@ -935,6 +935,7 @@ projects downloaded from hertzforge.com and opened like any other file.
 | `project.put_channel_table` | `{"name","channels":[row...],"environments"?,"replace"?}` | `{"name","project"}` |
 | `project.seeds` | `{"module"}` | `{"seeds":[...]}`: the objects that could fill part of that module's setup (Seeds below) |
 | `project.seed` | `{"name","module","channel"?,"record"?,"units"?,"tones"?}` | `{"module","sets","protective","imports","notes","origin"}` |
+| `project.plant_file` | `{"params"}` | `{"path","sha256","name","kind","summary"}`: a plant for the simulator, written as a plant file |
 | `tables.save` | `{"kind","table_kind"?,"columns","rows","path","x_unit"?,"y_unit"?}` | `{"path"}` |
 | `tables.load` | `{"path","kind","table_kind"?,"x_unit"?,"y_unit"?}` | `{"kind","table_kind","columns","rows","warnings","x_unit"?,"y_unit"?}` |
 | `units.system` | `{"name"?}` | `{"name","systems","length":{"unit","to_si"},"quantities"}` |
@@ -1088,6 +1089,32 @@ varies on an SRS target, a waveform that is no classical pulse) is refused (`ref
 reason; nothing is adapted. Nothing here reaches the control service: the shell lists every
 member a seed changes before the draft takes it, and the draft goes through that module's
 configure call and checks as one typed in.
+
+**A plant for the simulator.** A simulated test runs on a plant the simulator is given as a file
+(`docs/plant-file.md`), and a project builds one from its own objects: a shape set at the rows of
+the test's channel table. The table's enabled Drive rows are the plant's drives, in volts, and
+its other enabled rows are its outputs, each an acceleration at its DOF, or the force of the drive
+at its DOF, in the row's own unit. The operation `project.simulation_plant` is the preview:
+`source` names the shape set and `table` the channel table, `force_per_volt` is the force a volt of drive puts on
+the structure (required, typed in the display system's force unit), `maximum` leaves out the
+modes at or above it (0 keeps every mode), `rigid` is the frequency a mode below it is moved up
+to, `sample_rate` is the run's (0 when it is not set yet), `band` is the top of the band the
+modes' filters are fitted over (0 for the plain filter), `delay` is a count of samples, `noise`
+is the rms added to every output in its unit, `name` is the plant's (the shape set's when blank)
+and `modes` the modes picked under the set (every mode when blank). It answers a `spectrum` of
+the FRFs the plant plays, each in its output's unit per volt (every element of a plant of 24 or
+fewer, else each drive's drive point), a `table` of the plant's rows by the table's channel
+numbers, and a `reading` of what the plant holds and what was changed in the set to make it. With
+`sample_rate` the FRFs are the ones the simulator plays at that rate; without it they are the
+structure's, and the reading says so. `project.plant_file` takes the same `params`, builds the
+same plant and writes its file in a folder of the service's own, removed when the service stops;
+it answers the file's `path`, the `sha256` of its bytes, and the plant's `name`, `kind`
+(`modal`) and `summary`. The shell gives the path and the checksum to the control service's
+`station.select` (`simulator.plant`). Nothing is added to the project by either. A complex or
+unscaled set, a set with no mass unit, a row with no node or direction, a row the set has no
+coefficient at, an output that is neither an acceleration nor a drive's force, a table with no
+Drive row, and a mode at or above half of `sample_rate` are refused (`refused`), each with its
+cause.
 
 **The console.** `project.journal` gives the session as Python: every verb, settings change and
 import since the project was made or opened, as the line a script would make (`Project.journal`),

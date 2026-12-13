@@ -126,3 +126,40 @@ A run on a plant from a file is a simulated run: its source is `SIM`. Its `run.j
 plant under `sim`: `model` is `plant_file`, `plant` holds the file's `name`, `kind` and `sha256`,
 and `parameters` holds the sample rate, the noise, the transport delay, the inputs and outputs
 played, and the number of modes and softening modes (or the FRF's lines and line spacing).
+
+## A Plant from a Project
+
+A project writes a modal plant file from its own objects: a shape set and the test's channel
+table.
+
+```python
+plant = project.simulation_plant('Modes', 'Channel Table', force_per_volt=100.0,
+                                 force_unit='lbf', maximum_frequency=4400.0,
+                                 sample_rate=16384.0, band_hz=4400.0)
+checksum = plant.write('plant.json')
+```
+
+The table's enabled Drive rows are the plant's drives, in volts, and every other enabled row is
+an output, in the row's own unit: an acceleration at its node and direction, or the force of the
+drive at its node and direction. The rows are written as the control service is sent them, so
+the table the plant was made from is a table the plant can be played on. A displacement or
+velocity row is refused: a mode of the file has one response for every output, and the project
+writes the acceleration's.
+
+`force_per_volt` is the force a volt of drive puts on the structure, one value for every drive or
+one for each in table order. It has no default, since nothing in a project states it. The shape
+set is real and mass-normalized, with a mass unit. A mode at or above `maximum_frequency` is left
+out, and a mode below `rigid_frequency` (1 Hz when left out) is moved up to it, since a
+rigid-body mode at 0 Hz has no filter the simulator can run; a mode moved up that has no damping
+is given 0.707 of critical, which adds no peak there. A mode above the rigid frequency with no
+damping is refused. `band_hz` asks for the fitted filter over that band; without it the file
+names the plain filter.
+
+`plant.frf(frequencies)` is the structure's FRF matrix, each output's unit per volt. With the
+run's sample rate, `plant.frf(frequencies, sample_rate)` is the response the simulator plays at
+that rate: the plain filter's own response, or the fitted plant's response behind its delay, up
+to the top of its band. `plant.summary()` says how many modes were moved up and left out.
+
+In the analysis service, the operation `project.simulation_plant` previews the plant and the
+request `project.plant_file` writes its file and answers the path and the checksum to select the
+station with (`schema/PROTOCOL.md`, "A plant for the simulator").

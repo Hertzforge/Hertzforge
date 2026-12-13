@@ -37,6 +37,8 @@ HIDDEN = frozenset(f'project.{name}' for name in (
     'filter_response',
     # the table's own rows
     'link', 'unlink', 'set_basis', 'name_object_group',
+    # asked by Simulate's Plant panel, with the set and the table picked in the tree
+    'simulation_plant',
 ))
 
 VERBS = {f'project.{name}': verb for name, verb in {
