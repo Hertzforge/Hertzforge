@@ -441,7 +441,7 @@ fn noise_sentence(
         return String::new();
     };
     let tol = 0.5 * (hi - lo);
-    if quiet < QUIET_MIN || !(tol > 0.0) {
+    if quiet < QUIET_MIN || tol.is_nan() || tol <= 0.0 {
         return String::new();
     }
     let q = &measured[..quiet];
