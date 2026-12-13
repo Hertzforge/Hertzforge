@@ -344,8 +344,14 @@ pub struct ServiceOptions {
     pub data_root: PathBuf,
     /// Where run folders go (`None`: the data root); see [`ServiceOptions::records_root`].
     pub capture_root: Option<PathBuf>,
-    /// Simulated seconds per wall second for `random.*` on the simulator.
+    /// Simulated seconds per wall second for a run on the simulator, 0 for a run
+    /// that does not wait for the wall clock. In Simulate mode the client sets the
+    /// speed with the station (`simulator.speed`) and this is not read.
     pub sim_speed: f64,
+    /// Simulate mode (`sds-control --simulate`): the simulator is the only station,
+    /// NI hardware is never scanned, selected or locked, and the client sets the
+    /// simulator's speed. The service keeps the mode for as long as it lives.
+    pub simulate: bool,
     /// What the hardware lock names as this service's address.
     pub bind: String,
     /// Makes the driver of a MIMO run (`None`: the controller's MIMO Random service
@@ -451,6 +457,7 @@ impl Default for ServiceOptions {
             data_root: hertzforge_capture::default_data_root(),
             capture_root: None,
             sim_speed: 1.0,
+            simulate: false,
             bind: format!("ws://{}:{}/", crate::DEFAULT_HOST, crate::DEFAULT_PORT),
             mimo_driver: None,
             shock_engine: None,
@@ -1006,6 +1013,9 @@ impl Inner {
 /// The control service.
 pub struct Service {
     opts: ServiceOptions,
+    /// The speed a run on the simulator starts at, as the bits of an `f64`
+    /// ([`Service::sim_speed`]).
+    sim_speed: AtomicU64,
     inner: Mutex<Inner>,
     events: broadcast::Sender<Arc<Out>>,
     seq: AtomicU64,
@@ -1248,8 +1258,17 @@ impl Service {
         let (playback_notify, playback_notices) = mpsc::unbounded_channel();
         let (modal_test_notify, modal_test_notices) = mpsc::unbounded_channel();
         let stations = Stations::new(opts.scanner.clone());
+        let stations = if opts.simulate {
+            stations.simulate_only()
+        } else {
+            stations
+        };
+        // Simulate mode starts at the station's speed, real time, whatever the
+        // options say: there the speed is the client's.
+        let speed = stations.sim_models().speed.unwrap_or(opts.sim_speed);
         let table = Self::starting_table(&opts, &stations);
         Arc::new(Service {
+            sim_speed: AtomicU64::new(speed.to_bits()),
             inner: Mutex::new(Inner {
                 session: Session::new(opts.heartbeat, opts.timeout),
                 stations,
@@ -3159,6 +3178,30 @@ impl Service {
 
     // ---- stations and the table ---------------------------------------------------
 
+    /// Simulated seconds per wall second for the run about to start on the simulator,
+    /// 0 for one that does not wait for the wall clock: the selected station's speed in
+    /// Simulate mode, and the service's own otherwise.
+    pub(crate) fn sim_speed(&self) -> f64 {
+        f64::from_bits(self.sim_speed.load(Ordering::SeqCst))
+    }
+
+    /// Refuse to start `what`, a test type that keeps its own pace on the simulator,
+    /// at a speed it would not run at.
+    pub(crate) fn own_pace(&self, what: &str) -> Result<(), MethodError> {
+        let speed = self.sim_speed();
+        if !self.opts.simulate || speed == 1.0 {
+            return Ok(());
+        }
+        Err(MethodError::named(
+            ErrorCode::Refused,
+            "simulator_speed",
+            format!(
+                "{what} keeps its own pace on the simulator and does not run at the \
+                 station's speed, {speed}; select the simulator at speed 1 to run it."
+            ),
+        ))
+    }
+
     async fn scan(&self) -> station::Scan {
         let scanner = self.opts.scanner.clone();
         tokio::task::spawn_blocking(move || station::take_scan(&*scanner))
@@ -3175,7 +3218,8 @@ impl Service {
     async fn station_list(&self, params: &Map<String, Value>) -> Result<Value, MethodError> {
         let rescan = protocol::param_bool(params, "rescan")?.unwrap_or(false);
         let never = self.inner.lock().await.stations.last_scan().is_none();
-        if rescan || never {
+        // Simulate mode has no NI station to scan for.
+        if (rescan || never) && !self.opts.simulate {
             let scan = self.scan().await;
             let mut inner = self.inner.lock().await;
             inner.stations.record_scan(scan);
@@ -3205,14 +3249,27 @@ impl Service {
                 })
                 .await
                 .map_err(|e| MethodError::internal(format!("station.select: {e}")))??;
+                if models.speed.is_some() && !self.opts.simulate {
+                    return Err(MethodError::bad_params(
+                        "simulator.speed",
+                        "The simulator's speed is set on a control service started with \
+                         --simulate; this one takes none.",
+                    ));
+                }
                 let mut inner = self.inner.lock().await;
                 inner.session.require_controller(conn.id)?;
                 inner.run_active()?;
                 inner.stations.select_sim(models);
+                if let Some(speed) = inner.stations.sim_models().speed {
+                    self.sim_speed.store(speed.to_bits(), Ordering::SeqCst);
+                }
                 self.station_changed(&inner);
                 Ok(json!({"selected": inner.stations.selected_json()}))
             }
             Some("ni") => {
+                if self.opts.simulate {
+                    return Err(station::no_hardware());
+                }
                 if !matches!(params.get("simulator"), None | Some(Value::Null)) {
                     return Err(MethodError::bad_params(
                         "simulator",
@@ -3523,7 +3580,7 @@ impl Service {
         let plan = RunPlan {
             run_id: run_id.clone(),
             config: cfg,
-            sim_speed: self.opts.sim_speed,
+            sim_speed: self.sim_speed(),
             capture_root: Some(self.opts.records_root()),
             timeout_s: self.opts.timeout.as_secs_f64(),
             record: self.opts.record.clone(),

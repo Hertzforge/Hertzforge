@@ -277,7 +277,7 @@ impl Service {
                 revision: inner.table.revision,
                 devices: inner.stations.devices().to_vec(),
                 record: self.opts.record.clone(),
-                sim_speed: self.opts.sim_speed,
+                sim_speed: self.sim_speed(),
             };
             (run, ctx)
         };

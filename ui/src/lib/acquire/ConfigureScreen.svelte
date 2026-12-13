@@ -10,7 +10,7 @@
 	 * view says so; it can still be read then. Leaving with a draft not in use asks first.
 	 */
 	import type { AppState } from '$lib/app/state.svelte';
-	import type { SimModel, SimulatorChoice } from '$lib/protocol/types';
+	import type { SimModel, SimModels } from '$lib/protocol/types';
 	import DataFolderLine from '$lib/shell/DataFolderLine.svelte';
 	import AgentGate from '$lib/agent/AgentGate.svelte';
 	import AgentAccess from '$lib/agent/AgentAccess.svelte';
@@ -46,13 +46,13 @@
 		if (tests.takeFocus()) heading?.focus();
 	});
 
-	const MODELS: { key: keyof SimulatorChoice; label: string; help: string; words: Record<string, string> }[] = [
+	const MODELS: { key: keyof SimModels; label: string; help: string; words: Record<string, string> }[] = [
 		{ key: 'shock_plant', label: 'MIMO Shock Plant', help: 'The simulated structure a MIMO Shock run is played on. Its inputs count the enabled control and monitor rows.', words: SHOCK_PLANT_WORDS },
 		{ key: 'sine_structure', label: 'MIMO Sine and MIMO Mixed Structure', help: 'The simulated structure a MIMO Sine or MIMO Mixed Mode run is played on. Its inputs count every enabled row that is not a drive.', words: SINE_STRUCTURE_WORDS },
 		{ key: 'twr_structure', label: 'MIMO TWR Structure', help: 'The simulated structure a MIMO TWR run is played on; a run on the simulator needs one. Its inputs count every response it gives: its controls, then its limit channels.', words: TWR_STRUCTURE_WORDS }
 	];
 
-	const optionsOf = (key: keyof SimulatorChoice): SimModel[] => sim?.models?.[key] ?? [];
+	const optionsOf = (key: keyof SimModels): SimModel[] => sim?.models?.[key] ?? [];
 
 	function selectedWords(): string {
 		if (!sel) return 'Waiting for the control service.';

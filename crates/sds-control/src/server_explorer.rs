@@ -315,6 +315,7 @@ impl Service {
         let (run, ctx) = {
             let inner = self.inner.lock().await;
             inner.session.require_controller(conn.id)?;
+            self.own_pace("Explorer")?;
             let run = inner.explorer.clone().ok_or_else(not_configured)?;
             let v = run.view();
             if v.state == State::Finished {

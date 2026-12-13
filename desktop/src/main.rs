@@ -1,10 +1,12 @@
 //! The Hertzforge desktop app: the shell in a window of its own, with the control
 //! and analysis services started beside it on loopback (`services.rs`).
 //!
-//! The window opens once both services listen, at the shell's own address with the
-//! services' addresses in its query (`?analysis=ws://...&control=ws://...`), which is
-//! how the shell already reads them in a browser. A display page opened in a window
-//! of its own inherits the query.
+//! The window opens once the services listen, at the shell's own address with the
+//! services' addresses in its query
+//! (`?analysis=ws://...&control=ws://...&simulate=ws://...`). `analysis` and `control`
+//! are how the shell already reads them in a browser; `simulate` is the control
+//! service that runs simulations only. A display page opened in a window of its own
+//! inherits the query.
 //!
 //! Quitting (closing the main window, or Quit in the menu) never kills the control
 //! service. If a run is live, the operator is asked first; then the app closes the
@@ -158,8 +160,9 @@ fn startup(app: AppHandle) {
     };
     log(&app).open(&services.log_dir);
     log(&app).say(&format!(
-        "control service on {}, analysis service on {}, logs in {}",
+        "control service on {}, Simulate service on {}, analysis service on {}, logs in {}",
         services.control.url(),
+        services.simulate.url(),
         services.analysis.url(),
         services.log_dir.display()
     ));
@@ -174,9 +177,12 @@ fn startup(app: AppHandle) {
         return;
     }
     let query = format!(
-        "?analysis={}&control={}{}",
-        encode(&services.analysis.url()),
-        encode(&services.control.url()),
+        "{}{}",
+        services_query(
+            &services.analysis.url(),
+            &services.control.url(),
+            &services.simulate.url()
+        ),
         run_log_query(std::env::args().skip(1))
     );
     if let Err(e) = main_window(&app, &query) {
@@ -241,6 +247,17 @@ fn from_launch(file: &str) -> String {
     std::path::absolute(file)
         .map(|whole| whole.to_string_lossy().into_owned())
         .unwrap_or_else(|_| file.to_string())
+}
+
+/// The services' addresses as the shell reads them from its query: the analysis
+/// service, the control service, and the control service that runs simulations only.
+fn services_query(analysis: &str, control: &str, simulate: &str) -> String {
+    format!(
+        "?analysis={}&control={}&simulate={}",
+        encode(analysis),
+        encode(control),
+        encode(simulate)
+    )
 }
 
 /// Percent-encode a query value (the services' addresses).
@@ -450,8 +467,7 @@ fn main() {
         }
         RunEvent::Exit => {
             if let Some(r) = app.try_state::<Running>() {
-                r.services.control.close_input();
-                r.services.analysis.close_input();
+                r.services.close_inputs();
             }
         }
         _ => {}
@@ -460,13 +476,26 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::encode;
+    use super::{encode, services_query};
 
     #[test]
     fn service_addresses_travel_whole_in_the_query() {
         assert_eq!(
             encode("ws://127.0.0.1:61234/"),
             "ws%3A%2F%2F127.0.0.1%3A61234%2F"
+        );
+    }
+
+    #[test]
+    fn the_query_names_each_service_by_its_own_key() {
+        assert_eq!(
+            services_query(
+                "ws://127.0.0.1:1/",
+                "ws://127.0.0.1:2/",
+                "ws://127.0.0.1:3/"
+            ),
+            "?analysis=ws%3A%2F%2F127.0.0.1%3A1%2F&control=ws%3A%2F%2F127.0.0.1%3A2%2F\
+             &simulate=ws%3A%2F%2F127.0.0.1%3A3%2F"
         );
     }
 }

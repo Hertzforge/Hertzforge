@@ -65,7 +65,7 @@ impl Service {
                 crate::mimo::adapter::ServiceDriver::new(crate::mimo::adapter::AdapterOptions {
                     data_root: self.opts.data_root.clone(),
                     capture_root: Some(self.opts.records_root()),
-                    sim_speed: self.opts.sim_speed,
+                    sim_speed: self.sim_speed(),
                     scanner: self.opts.scanner.clone(),
                     bind: self.opts.bind.clone(),
                     catalog: Some(self.catalog.clone()),

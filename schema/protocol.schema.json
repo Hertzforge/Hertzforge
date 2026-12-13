@@ -2477,7 +2477,9 @@
         "shock_plant": {"type": ["string", "null"], "minLength": 1},
         "sine_structure": {"type": ["string", "null"], "minLength": 1},
         "twr_structure": {"type": ["string", "null"], "minLength": 1},
-        "plant": {"$ref": "#/$defs/simPlant"}
+        "plant": {"$ref": "#/$defs/simPlant"},
+        "speed": {"type": "number", "minimum": 0, "maximum": 1000,
+                  "description": "Simulated seconds per second, 0 for a run that does not wait for the clock. Stated only by a service in Simulate mode."}
       }
     },
     "simPlant": {
@@ -2554,7 +2556,8 @@
       "type": "object", "required": ["stations", "selected"], "additionalProperties": false,
       "properties": {
         "stations": {
-          "type": "array", "minItems": 2,
+          "type": "array", "minItems": 1,
+          "description": "The simulator, then NI; a service in Simulate mode has the simulator alone.",
           "prefixItems": [{"$ref": "#/$defs/simStation"}, {"$ref": "#/$defs/niStation"}],
           "items": false
         },
@@ -2572,6 +2575,7 @@
             "shock_plant": {"type": ["string", "null"], "minLength": 1},
             "sine_structure": {"type": ["string", "null"], "minLength": 1},
             "twr_structure": {"type": ["string", "null"], "minLength": 1},
+            "speed": {"type": ["number", "null"], "minimum": 0, "maximum": 1000},
             "plant": {
               "type": ["object", "null"], "required": ["path", "sha256"], "additionalProperties": false,
               "properties": {
