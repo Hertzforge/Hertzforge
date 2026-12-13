@@ -36,6 +36,7 @@
 	import ActivityPane from '$lib/agent/ActivityPane.svelte';
 	import AgentGate from '$lib/agent/AgentGate.svelte';
 	import { provideAgentSeatFeed } from '$lib/agent/context';
+	import { provideNextStation } from '$lib/acquire/screen/stationContext';
 	import { agentControlsShown } from '$lib/agent/seat';
 
 	interface Props {
@@ -49,6 +50,11 @@
 	// never remounted when the seat turns on or off.
 	// svelte-ignore state_referenced_locally (the shell's one state, never replaced)
 	provideAgentSeatFeed(app.acquire.agent);
+	// The screen headers name the station the next run drives.
+	provideNextStation(() => {
+		const sel = app.acquire.selected;
+		return sel ? { source: sel.source, cls: sel.class } : null;
+	});
 	const paneShown = $derived(agentControlsShown(app.acquire.agentSeat) && tests.screen !== null && tests.screen !== 'chooser' && tests.screen !== 'configure');
 	const liveWord = $derived(
 		app.acquire.isLive && app.acquire.run

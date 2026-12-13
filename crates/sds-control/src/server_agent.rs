@@ -152,18 +152,37 @@ impl Service {
             return Ok(());
         }
         let live = live.clone();
+        // The text that reached the folder, so the refusal can say which field of the
+        // request it was: "that path" alone left a person nothing to change.
+        let reached = Arc::new(std::sync::Mutex::new(None::<String>));
+        let noted = reached.clone();
         let guarded = guard_limited(&GUARD_SLOTS, GUARD_WAIT, move || {
-            found.iter().any(|t| live.guards(t))
+            let hit = found.into_iter().find(|t| live.guards(t));
+            let reaches = hit.is_some();
+            if let Ok(mut n) = noted.lock() {
+                *n = hit;
+            }
+            reaches
         })
         .await;
         match guarded {
             Guarded::Clear => Ok(()),
-            Guarded::Reaches => Err(MethodError::named(
-                ErrorCode::Refused,
-                "seat_folder",
-                "That path is in the station's seat setting folder, which no method reads or \
-                 writes.",
-            )),
+            Guarded::Reaches => {
+                let which = reached.lock().ok().and_then(|n| n.clone());
+                Err(MethodError::named(
+                    ErrorCode::Refused,
+                    "seat_folder",
+                    match which {
+                        Some(t) => format!(
+                            "\"{t}\" in this request names a path in the station's seat setting \
+                             folder, which no method reads or writes."
+                        ),
+                        None => "That path is in the station's seat setting folder, which no \
+                                 method reads or writes."
+                            .to_owned(),
+                    },
+                ))
+            }
             Guarded::Unchecked => Err(MethodError::named(
                 ErrorCode::Refused,
                 "seat_folder",
