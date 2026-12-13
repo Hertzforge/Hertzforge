@@ -206,6 +206,26 @@ async fn the_auto_ladder_reaches_full_level() {
     .await;
     let full = wait_phase(&mut c, "full_level").await;
     assert_eq!(full["level_db"], 0, "{full}");
+    // The time at full level counts up and what is left counts down, while the
+    // run is at full level.
+    let i = c
+        .wait_for("time at full level", LONG, |e| {
+            e.topic() == "mixed.state"
+                && e.data()["phase"] == "full_level"
+                && e.data()["at_level_s"].as_f64().is_some_and(|t| t >= 2.0)
+        })
+        .await;
+    let at = c.events[i].data().clone();
+    let (done, left) = (
+        at["at_level_s"].as_f64().unwrap(),
+        at["remaining_at_level_s"]
+            .as_f64()
+            .expect("what is left at full level"),
+    );
+    assert!(
+        (done + left - 10.0).abs() < 1e-6,
+        "{done} s done and {left} s left of 10 s"
+    );
     let end = wait_state(&mut c, "finished").await;
     assert_eq!(end["end"]["outcome"], "completed", "{end}");
 }

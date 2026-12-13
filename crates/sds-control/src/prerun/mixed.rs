@@ -232,8 +232,9 @@ pub fn tone_products(
             values,
         );
     }
+    // Said as the assumption it is: the shaker's distortion is not measured.
     let level = format!(
-        "at {} dB under the tone they come from ({} dB for a third-order product)",
+        "if the shaker distorts {} dB under each tone ({} dB for a third-order product)",
         words(SECOND_ORDER_DB, 0),
         words(THIRD_ORDER_DB, 0)
     );
@@ -252,12 +253,13 @@ pub fn tone_products(
             "tone_products",
             Severity::Info,
             format!(
-                "{} product{} of the tones land{} on the floor's controlled lines; {level}, none \
-                 would put its line past the floor's alarm band of +{} dB. The largest, {}, \
+                "{} distortion product{} of the tones land{} on the floor's controlled lines. \
+                 {}, none would pass the floor's alarm band of +{} dB. The largest, {}, \
                  would be {}.{moving}",
                 rows.len(),
                 plural(rows.len(), "", "s"),
                 plural(rows.len(), "s", ""),
+                capital(&level),
                 words(alarm_hi_db, 1),
                 top.words(),
                 against_reference(top.product_over_floor_db),
@@ -296,12 +298,11 @@ pub fn tone_products(
         "tone_products",
         Severity::Warning,
         format!(
-            "{} product{} of the tones, {level}, would put {} line{} past the floor's alarm band \
-             of +{} dB, and the floor law cannot take out what distortion puts there: \
+            "Tone distortion could set off the floor's alarm. {}, {} product{} would pass the \
+             floor's alarm band of +{} dB, and the floor law cannot remove distortion: \
              {list}.{under}{moving}",
+            capital(&level),
             past.len(),
-            plural(past.len(), "", "s"),
-            plural(past.len(), "its", "their"),
             plural(past.len(), "", "s"),
             words(alarm_hi_db, 1),
         ),
@@ -844,4 +845,12 @@ mod tests {
         assert_eq!(c.severity, Severity::Warning);
         assert!(c.message.contains("not trusted"), "{}", c.message);
     }
+}
+
+/// `s` with its first letter in upper case.
+fn capital(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map(|f| f.to_uppercase().chain(c).collect())
+        .unwrap_or_default()
 }
