@@ -429,6 +429,43 @@ pub fn band_velocity_change(
         .collect()
 }
 
+/// Each control's own judgement of a perfect delivery inside the band
+/// `[lo_hz, hi_hz]` (its target cut to the band) at full level, for a classical
+/// target at `fs_hz` and `n`; empty for any other kind. A control whose cut
+/// target fails here cannot pass at any level, whatever the plant: the run's
+/// review would hold it `unreachable_target` after the identification.
+pub fn band_cut_judgements(
+    built: &crate::targets::BuiltTarget,
+    fs_hz: f64,
+    n: usize,
+    lo_hz: f64,
+    hi_hz: f64,
+    window_s: f64,
+) -> Vec<(usize, ControlJudgement)> {
+    let Judging::Classical { controls, .. } = &built.judging else {
+        return Vec::new();
+    };
+    let w = built.target.waveforms();
+    let timing = Timing::Free { window_s };
+    (0..controls.len())
+        .filter_map(|c| {
+            let r = w.get(c * n..(c + 1) * n)?;
+            let mut s = rfft(r).ok()?;
+            for (k, v) in s.iter_mut().enumerate() {
+                let f = k as f64 * fs_hz / n as f64;
+                if f < lo_hz || f > hi_hz {
+                    *v = hertzforge_sdm::C64::new(0.0, 0.0);
+                }
+            }
+            let band = irfft(&s, n).ok()?;
+            Some((
+                c,
+                judge_control(c, &band, 0.0, fs_hz, &built.target, &built.judging, &timing),
+            ))
+        })
+        .collect()
+}
+
 /// The mean of the measured record `y` over its quiet stretch: from the start
 /// of the record to where its target `r` begins (the target's lead), less the
 /// found delay `tau` and a millisecond's guard. Zero when that stretch is under

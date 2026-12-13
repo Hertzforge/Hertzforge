@@ -4558,7 +4558,9 @@ control's synthesis table, as SRS Shock's), `verdict_needs_srs` (`global` with a
 target), `plant_unknown`, `law_unknown`, `law_wrong_world`, `law_wrong_target`,
 `law_param_unknown`, `law_param_invalid`, `band_cuts_velocity_change` (a classical control's
 target cut to the band keeps less than half of its velocity-change margin; the message gives both
-figures).
+figures). Warnings: `target_fails_in_band` at `target.pulses[i]` (a classical control
+whose target, cut to the band, fails its own judge: no pulse can pass at any level, and the review
+would hold the run `unreachable_target`; the message says why and what to change).
 
 ### Running a MIMO Shock Test
 

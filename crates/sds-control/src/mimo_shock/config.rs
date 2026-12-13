@@ -8,7 +8,7 @@ use crate::shock::config::{self as sc, Obj, WirePulse};
 use crate::srs::config::{self as srsc, WireBands, WireSynthesis};
 use crate::table::{At, Item, Report};
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
-use hertzforge_mimo_shock::judge::band_velocity_change;
+use hertzforge_mimo_shock::judge::{band_cut_judgements, band_velocity_change};
 use hertzforge_mimo_shock::{
     ClassicalControl, DriveChannel, GuardPlan, HoldTiming, IdentificationPlan, LadderPlan,
     LimitChannel, MimoShockConfig, SrsSpec, Target, TargetKind, TargetSpec, Timing, VerdictMode,
@@ -1361,6 +1361,50 @@ impl WireMs {
         }
         if !r.errors.is_empty() {
             return (r, None);
+        }
+        // A classical control whose target, cut to the band, fails its own
+        // judge cannot pass at any level on any plant; said now, not after the
+        // identification shot (found on the NI loopback: a 6 ms terminal-peak
+        // saw-tooth held the review `unreachable_target` with a floor of -120 dB).
+        let window_s = match &self.timing {
+            Timing::Free { window_s } => *window_s,
+            Timing::Hold(h) => h.window_s,
+        };
+        for (c, j) in band_cut_judgements(&built, fs, n, lo, hi, window_s) {
+            if j.verdict.passed {
+                continue;
+            }
+            let mut why = Vec::new();
+            if !j.shape_ok {
+                why.push("outside its tolerance");
+            }
+            if !j.timing_ok {
+                why.push("outside its timing window");
+            }
+            if !j.polarity_ok {
+                why.push("upside down");
+            }
+            if !j.duration_ok {
+                why.push("outside its duration window");
+            }
+            r.warnings.push(Item::field(
+                "target_fails_in_band",
+                &format!("target.pulses[{c}]"),
+                format!(
+                    "Control {}: its target cut to the band from {} to {} Hz is {}, so no \
+                     pulse can pass its judge at any level and the review will hold the run \
+                     `unreachable_target`. Widen the band, raise the rate or lengthen the \
+                     pulse.",
+                    self.controls.get(c).copied().unwrap_or_default(),
+                    num(sc::round(lo, 2)),
+                    num(sc::round(hi, 2)),
+                    if why.is_empty() {
+                        "not passed".to_owned()
+                    } else {
+                        why.join(", ")
+                    },
+                ),
+            ));
         }
         let record_s = n as f64 / fs;
         if record_s >= ctx.timeout_s {

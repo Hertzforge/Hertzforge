@@ -571,3 +571,35 @@ async fn mimo_shock_a_band_that_eats_the_velocity_tolerance_is_refused_and_the_d
         .await;
     assert!(errors(&dry).is_empty(), "{dry}");
 }
+
+/// A classical control whose target, cut to the band, fails its own judge is
+/// told at configure (`target_fails_in_band`, a warning at its pulse), not only
+/// after the identification shot when the review holds it `unreachable_target`.
+/// Found on the NI loopback with a 6 ms terminal-peak saw-tooth at 12800 Hz.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_shock_a_target_the_band_cannot_pass_is_warned_at_configure() {
+    let addr = serve(svc()).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let fails = |r: &Value| -> Vec<String> {
+        r["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|w| w["reason"] == "target_fails_in_band")
+            .map(|w| w["field"].as_str().unwrap_or_default().to_owned())
+            .collect()
+    };
+    let mut cfg = config("auto");
+    cfg["acquisition"] = json!({"fs_hz": 12800});
+    let r = c
+        .ok("mimo_shock.configure", json!({"config": cfg, "dry_run": true}))
+        .await;
+    assert!(fails(&r).is_empty(), "{r}");
+    cfg["target"]["pulses"][0] = json!({"shape": "terminal_peak_sawtooth", "amplitude_g": 20,
+                                        "duration_ms": 6});
+    let r = c
+        .ok("mimo_shock.configure", json!({"config": cfg, "dry_run": true}))
+        .await;
+    assert_eq!(fails(&r), ["target.pulses[0]"], "{r}");
+}
