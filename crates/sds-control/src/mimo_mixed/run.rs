@@ -1146,6 +1146,13 @@ impl Actor {
             (State::Review, "gate_failed") => "gate_failed",
             (State::Review, "prediction_exceeded") => "prediction_exceeded",
             (State::Review, _) => {
+                // A forecast that cannot fit holds the run at `awaiting_review`
+                // too, and no override passes it: say that, not that nothing holds.
+                if let Some(Err(e @ MimoMixedError::Config(_))) =
+                    self.svc.as_ref().map(MimoMixedService::predict_setup)
+                {
+                    return Err(engage_refusal(&e, &self.view));
+                }
                 return Err(refuse(
                     "override_not_needed",
                     "The identification passed its gate and the prediction is within every \

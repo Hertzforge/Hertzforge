@@ -5950,7 +5950,10 @@ arm is refused `law_not_checked` with `detail.role` before the station is touche
 the identification's coherence (`coherence_gate`). Every outcome holds for review in state
 `review`: a gate failure at phase `gate_failed`; a pass goes on to the prediction (the state's
 `prediction`), and holds at `awaiting_review` when every drive is within its ceilings, at
-`prediction_exceeded` when one is not. `mimo_mixed.proceed` is accepted at `awaiting_review` only,
+`prediction_exceeded` when one is not. A schedule whose budget forecast cannot fit holds at
+`awaiting_review` as well, since no override passes it: the prediction's `forecast.refused` says
+so, `mimo_mixed.proceed` is refused `budget_cannot_fit`, and the run can only be stopped and
+configured again. `mimo_mixed.proceed` is accepted at `awaiting_review` only,
 and refused `gate_failed` or `prediction_exceeded` at those holds. `mimo_mixed.override` is the
 operator's acknowledgement in words: `ack` (not empty, or `bad_params`) is kept with the client's
 name in the state's `overrides`, in a log entry of kind `override` and in `end.json`; `reason`,
