@@ -477,3 +477,14 @@ def test_a_stated_unit_that_contradicts_the_header_is_refused(tmp_path):
                                 name='spelled.csv')
     history, _notes = _read(spelled, units={'Accel': 'm/s**2'})
     assert np.allclose(history.ordinate[0], a)
+
+
+def test_a_one_column_file_takes_its_header_whole(tmp_path):
+    # A drive written as one column under 'Drive (V)' was read as 'column 1'
+    # with no unit (Playback bench, 2026-12-13): the header was split on its
+    # space and so counted two fields over one column of data.
+    path = tmp_path / 'drive.csv'
+    path.write_text('Drive (V)\n' + ''.join(f'{v:.4f}\n' for v in np.sin(np.arange(64) / 5)))
+    layout = text_layout(path)
+    assert tuple(layout.columns) == ('Drive',)
+    assert tuple(layout.units) == ('V',)

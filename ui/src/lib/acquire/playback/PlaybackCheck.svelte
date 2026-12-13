@@ -87,9 +87,9 @@
 						<figure class="pv">
 							<figcaption class="aq-small">Channel {p.channel}{report.channels[p.channel] ? `, ${report.channels[p.channel].name}` : ''}</figcaption>
 							<div class="three">
-								<ViewRenderer view={envView('Drive', p.drive_v, 'V')} minHeight={110} />
-								<ViewRenderer view={envView('Velocity', p.velocity_v_s, 'V s')} minHeight={110} />
-								<ViewRenderer view={envView('Displacement', p.displacement_v_s2, 'V s²')} minHeight={110} />
+								<ViewRenderer view={envView('Drive', p.drive_v, 'V')} minHeight={110} lowLine />
+								<ViewRenderer view={envView('Velocity', p.velocity_v_s, 'V s')} minHeight={110} lowLine />
+								<ViewRenderer view={envView('Displacement', p.displacement_v_s2, 'V s²')} minHeight={110} lowLine />
 							</div>
 						</figure>
 					{/each}

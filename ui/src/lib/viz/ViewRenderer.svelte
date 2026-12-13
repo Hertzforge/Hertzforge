@@ -21,6 +21,8 @@
 		layout?: 'list' | 'strip';
 		showTitle?: boolean;
 		minHeight?: number;
+		/** A time history: a decimated series' smallest values drawn as a second line. */
+		lowLine?: boolean;
 		/** Selected mode for shape3d views. */
 		mode?: number;
 		/** Run the view's operation again with these params (an `in_view` choice made in the view). */
@@ -69,7 +71,7 @@
 		online?: (x: number) => void;
 	}
 
-	let { view, live = false, layout = 'list', showTitle = true, minHeight = 180, mode = $bindable(0), onparams, selected = null, picks = [], onselect, bars = false, overlay = undefined, scope, scaleToggle = false, scaleOf, onedit, onnested, onremove, onrows, onrowpick, onspan, onspanmove, regions = null, onpick, onhandle, ongizmo, whole = false, line = null, online }: Props = $props();
+	let { view, live = false, layout = 'list', showTitle = true, minHeight = 180, lowLine = false, mode = $bindable(0), onparams, selected = null, picks = [], onselect, bars = false, overlay = undefined, scope, scaleToggle = false, scaleOf, onedit, onnested, onremove, onrows, onrowpick, onspan, onspanmove, regions = null, onpick, onhandle, ongizmo, whole = false, line = null, online }: Props = $props();
 
 	// three.js is most of the bundle; load it only when a shape view first appears.
 	const shape3d = () => import('./Shape3DPane.svelte');
@@ -78,7 +80,7 @@
 </script>
 
 {#if view.view === 'spectrum'}
-	<SpectrumPane {view} {live} {showTitle} {minHeight} {scope} {scaleToggle} {scaleOf} {onspan} {onspanmove} {onhandle} {regions}
+	<SpectrumPane {view} {live} {showTitle} {minHeight} {lowLine} {scope} {scaleToggle} {scaleOf} {onspan} {onspanmove} {onhandle} {regions}
 		marker={online ? line : null}
 		onMarkerDrag={online ? (x, _fraction, moved) => { if (moved.x) online(x); } : undefined}
 		onPick={online} />
