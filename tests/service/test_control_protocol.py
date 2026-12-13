@@ -22,6 +22,7 @@ PAYLOADS = {
     'response_random_subscribe': ('result', 'randomSubscribeResult'),
     'response_random_configure': ('result', 'randomConfigureResult'),
     'response_station_list': ('result', 'stationList'),
+    'response_station_list_simulate': ('result', 'stationList'),
     'response_channels_get': ('result', 'channelTable'),
     'event_random_state': ('data', 'randomState'),
     'event_session_changed': ('data', 'sessionChanged'),
@@ -119,6 +120,28 @@ def test_every_refusal_carries_a_listed_reason(validate):
     bad['error']['reason'] = 'controller_busy'
     _refused(validate, bad, None)
     assert error['error']['detail']['holder'] in error['error']['message']
+
+
+def test_a_simulate_services_station_list_is_the_simulator_alone(validate):
+    result = _text('response_station_list_simulate')['result']
+    assert [station['kind'] for station in result['stations']] == ['sim']
+    assert result['selected']['simulator']['speed'] == 1.0
+    # the simulator is always listed, and nothing but NI after it
+    both = _text('response_station_list')['result']['stations']
+    _refused(validate, {**result, 'stations': []}, 'stationList')
+    _refused(validate, {**result, 'stations': both[1:]}, 'stationList')
+    _refused(validate, {**result, 'stations': [*both, both[0]]}, 'stationList')
+    # a speed is simulated seconds per second, from 0 (no waiting) to 1000
+    selected = result['selected']
+    for speed in (0, 0.25, 1000):
+        validate({**selected, 'simulator': {**selected['simulator'], 'speed': speed}},
+                 'stationSelected')
+        validate({'kind': 'sim', 'simulator': {'speed': speed}}, 'stationSelectParams')
+    for speed in (-0.5, 1000.5, 'fast'):
+        _refused(validate, {**selected, 'simulator': {**selected['simulator'], 'speed': speed}},
+                 'stationSelected')
+        _refused(validate, {'kind': 'sim', 'simulator': {'speed': speed}}, 'stationSelectParams')
+    validate({'kind': 'sim', 'simulator': {'speed': None}}, 'stationSelectParams')
 
 
 def test_hardware_source_needs_physical_devices(validate):

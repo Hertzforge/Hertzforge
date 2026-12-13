@@ -342,6 +342,7 @@ impl Service {
         let run = {
             let inner = self.inner.lock().await;
             inner.session.require_controller(conn.id)?;
+            self.own_pace("MIMO Shock")?;
             let run = inner.mimo_shock.clone().ok_or_else(not_configured)?;
             let v = run.view();
             if v.state == State::Finished {

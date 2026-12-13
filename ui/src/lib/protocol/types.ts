@@ -1474,6 +1474,11 @@ export interface SimulatorChoice {
 	sine_structure: string | null;
 	/** MIMO TWR's structure; the service names it only when it is set. */
 	twr_structure?: string | null;
+	/**
+	 * Simulated seconds per second, 0 for a run that does not wait for the clock. Stated,
+	 * and taken by `station.select`, only by a control service that runs simulations only.
+	 */
+	speed?: number;
 }
 
 export interface NiStation {
@@ -1498,7 +1503,8 @@ export interface StationSelected {
 }
 
 export interface StationList {
-	stations: [SimStation, NiStation];
+	/** The simulator, then NI; a control service that runs simulations only lists the simulator alone. */
+	stations: [SimStation, ...NiStation[]];
 	selected: StationSelected;
 }
 

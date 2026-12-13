@@ -129,6 +129,17 @@ sds-control  test:sim_run  a_paced_run_tracks_wall_time_and_stops_on_request_wit
 sds-control  test:ws_server  hello_methods_errors_and_a_live_display_stream
 sds-control  test:ws_server  malformed_frames_get_bad_request_not_silence
 
+# Simulate mode: runs on the simulator at the client's speed, timed against the
+# wall clock (a run at speed 0 ends sooner than its own length, a run with no
+# speed named takes at least its length), and the built service as a process,
+# its lines and a finished run waited on against wall-clock deadlines
+sds-control  test:simulate_mode  at_speed_zero_a_run_does_not_wait_for_the_clock
+sds-control  test:simulate_mode  with_no_speed_named_a_run_keeps_real_time
+sds-control  test:simulate_mode  the_speed_is_the_stations_when_the_run_starts
+sds-control  test:simulate_mode  mimo_sine_takes_the_stations_speed_too
+sds-control  test:simulate_mode  the_process_in_simulate_mode_keeps_its_table_and_runs_in_a_folder_of_its_own
+sds-control  test:simulate_mode  the_process_not_in_simulate_mode_keeps_them_in_the_data_folder
+
 # The Random service end to end over its socket: runs on the simulator, paced
 # to real time or unpaced, waited on against wall-clock deadlines, with the
 # session heartbeat, the orphan timeout and the abort bounds on the real clock

@@ -98,8 +98,8 @@ scripts/dev.sh
 The first line installs the package with the analysis service into the active
 environment, the second fetches the plate test data the tests read (and
 `scripts/make_examples.py` turns into the example projects on hertzforge.com).
-`scripts/dev.sh` then starts the analysis service on 8791, the control service on 8792 and the shell on
-http://127.0.0.1:5191/. `?mock=1` runs the shell alone, its control side on synthetic data.
+`scripts/dev.sh` then starts the analysis service on 8791, the control service on 8792, a second
+control service that runs simulations only on 8793, and the shell on http://127.0.0.1:5191/. `?mock=1` runs the shell alone, its control side on synthetic data.
 
 `hertzforge` with no command also runs from a checkout once the shell's packages are installed
 (`npm ci --prefix ui`). It serves the Python code as it stands and the shell's last build, so when

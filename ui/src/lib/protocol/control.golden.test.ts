@@ -48,6 +48,7 @@ const TEXT = [
 	'request_random_configure',
 	'response_random_configure',
 	'response_station_list',
+	'response_station_list_simulate',
 	'response_channels_get',
 	'event_random_state',
 	'event_session_changed',
@@ -256,6 +257,14 @@ describe('control text goldens', () => {
 			record: { folder: '/home/operator/Hertzforge_Data/20261101-142233_random_r-0007', streams: 'on', problem: null }
 		};
 		expect((decodeFrame(readFileSync(golden('event_random_state.json'), 'utf-8')) as unknown as Event<RandomState>).data).toEqual(state);
+	});
+
+	it('a service that runs simulations only lists the simulator alone and states its speed', () => {
+		const list = (readJson('response_station_list_simulate.json') as ResponseOk<StationList>).result;
+		expect(list.stations.map((s) => s.kind)).toEqual(['sim']);
+		expect(list.stations[1]).toBeUndefined();
+		expect(list.selected.simulator?.speed).toBe(1);
+		expect(list.selected.source).toBe('SIM');
 	});
 
 	it('the station list, channel table and session change match their types', () => {

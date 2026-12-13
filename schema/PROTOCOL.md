@@ -16,6 +16,7 @@ loopback only (see "Controller and Observers").
 |----------|---------------------------|-----------------------------------------|
 | analysis | `ws://127.0.0.1:8791/`    | `hertzforge serve --port 8791` |
 | control  | `ws://127.0.0.1:8792/`    | `cargo run -p sds-control -- --port 8792` |
+| control, simulations only | `ws://127.0.0.1:8793/` | `cargo run -p sds-control -- --simulate` ("Simulate Mode") |
 | shell    | `http://127.0.0.1:5191/`  | `npm --prefix ui run dev -- --port 5191` |
 
 On connect the **server** sends a `hello` first. The client compares `protocol` for an exact
@@ -2641,9 +2642,40 @@ it. `devices` is empty and `timing_family` null for the simulator.
 `station.select` checks the selection against a fresh scan. Refusals: `bad_params` (an unknown
 kind, or `ni` with no devices), `not_controller`, `run_active`, `ni_driver_unavailable`,
 `no_ni_devices`, `scan_failed`, `devices_absent`, `mixed_simulated_and_real`,
-`mixed_timing_families`, `hardware_busy`. Selecting opens nothing: devices are opened when a run
+`mixed_timing_families`, `hardware_busy`, and `simulate_only` for `ni` on a service in Simulate
+mode. Selecting opens nothing: devices are opened when a run
 arms. `station.changed` (text event, to every connection when the selection or the scan
 changes) carries the `station.list` result.
+
+#### Simulate Mode
+
+`sds-control --simulate` starts a control service that runs simulations only, so that it can run
+beside the service that holds the hardware. It is the same program and the same protocol, with
+these differences:
+
+- The simulator is its only station. `station.list` answers `{"stations":[sim],"selected"}`, NI
+  hardware is never scanned for or locked, and `station.select` with `ni` is refused
+  `simulate_only`. A run there cannot reach an output channel.
+- The client sets how fast the simulator's clock runs: `simulator.speed` of `station.select`, in
+  simulated seconds per second, from 0 to 1000. 1 is real time, the speed a selection that names
+  none gets; 0 is a run that does not wait for the clock at all. `selected.simulator.speed`
+  states it. A run takes the speed when it starts, and the speed is set with the station, so not
+  while a run is live. A number outside the range, or a value that is not a number, is refused
+  `bad_params` (`detail.param` `simulator.speed`). On a service not in Simulate mode the
+  simulator runs at real time, `simulator.speed` is refused `bad_params`, and `selected.simulator`
+  has no `speed`.
+- MIMO Shock, MIMO TWR, Recorder and Explorer keep their own pace on the simulator. At a speed
+  other than 1 their start (`mimo_shock.arm` and `.start`, `mimo_twr.arm` and `.start`,
+  `recorder.start`, `explorer.start`) is refused `simulator_speed`.
+- Its data folder is the folder `simulate` inside the data folder, so the channel table it keeps,
+  the run folders it writes and the instrument list it reads are its own. It starts none of the
+  station's instruments.
+- Its default port is 8793.
+- It has no agent seat: it does not read the station's seat setting, serve the agent listener or
+  send notifications.
+
+Everything else is as on any control service: the same laws, the same abort lines and drive
+ceilings, the same run folder, and every run marked `source` `SIM`.
 
 ### Channel Table
 

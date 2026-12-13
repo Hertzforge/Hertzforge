@@ -20,7 +20,8 @@ TRAVERSAL_NAMED = ('response_spectrum', 'event_random_live', 'event_random_data'
 #: Text goldens of the hardware and Random control messages
 CONTROL_TEXT = ('request_random_configure', 'response_random_configure',
                 'request_random_subscribe', 'response_random_subscribe',
-                'response_station_list', 'response_channels_get', 'event_random_state',
+                'response_station_list', 'response_station_list_simulate',
+                'response_channels_get', 'event_random_state',
                 'event_session_changed', 'response_error_controller_held',
                 'response_error_table_invalid')
 
