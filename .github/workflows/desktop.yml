@@ -130,7 +130,7 @@ jobs:
         shell: bash
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
-      ARTIFACT_SIGNING_ENDPOINT: https://cus.codesigning.azure.net
+      ARTIFACT_SIGNING_ENDPOINT: https://eus.codesigning.azure.net
       ARTIFACT_SIGNING_ACCOUNT: hertzforge
       ARTIFACT_SIGNING_PROFILE: hertzforge-public
     steps:
