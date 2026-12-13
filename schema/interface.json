@@ -6850,7 +6850,8 @@
           "near",
           "low",
           "high"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.spec_spectra",
@@ -8476,7 +8477,8 @@
           "proportional",
           "fixed",
           "at"
-        ]
+        ],
+        "min_level": 1
       },
       {
         "id": "project.dwell",
