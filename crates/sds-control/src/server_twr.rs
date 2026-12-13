@@ -357,7 +357,10 @@ impl Service {
             }
             let fs_hz = run.prepared.grid.fs_hz;
             let (plan, hardware) = match inner.stations.selected() {
-                Selection::Sim => (StationPlan::sim(fs_hz), false),
+                Selection::Sim => {
+                    inner.stations.no_given_plant("TWR")?;
+                    (StationPlan::sim(fs_hz), false)
+                }
                 Selection::Ni { devices } => {
                     let (inputs, outputs) =
                         hertzforge_station::physical_from_table(&inner.table.table);

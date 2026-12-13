@@ -299,6 +299,10 @@ pub enum SimPlant {
     /// each response sees the structure through its own delay, and the softening ones'
     /// resonances fall with level.
     TwrStructure(SimTwrStructure),
+    /// A plant given as data: a test article's own modal model or FRF matrix, on the
+    /// rows of the channel table it is played with. It states its own noise and the
+    /// noise's seed, as a waveform replication structure does.
+    Given(std::sync::Arc<SimGivenPlant>),
     /// A plant that plays this FRF matrix (line `k` at `k * df_hz`), measured or
     /// computed, by block convolution. The convolution's partition, `block_frames`
     /// samples (a power of two), is also the latency it adds; `None` takes the
@@ -309,6 +313,22 @@ pub enum SimPlant {
         df_hz: f64,
         block_frames: Option<usize>,
     },
+}
+
+/// A plant given as data ([`SimPlant::Given`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SimGivenPlant {
+    /// The plant's name, as a run's record states it.
+    pub name: String,
+    /// The SHA-256 of the file the plant was read from, in hex.
+    pub sha256: String,
+    /// The plant: a modal plant or one that plays an FRF matrix. Its inputs are the
+    /// table's measurement rows in the table's order, and its drives the table's
+    /// Drive rows.
+    pub model: hertzforge_hal_sim::PlantModel,
+    /// Standard deviation of the noise added to every input, in the inputs' units.
+    pub noise_rms: f64,
+    pub noise_seed: u64,
 }
 
 impl SimPlantSpec {
@@ -748,6 +768,7 @@ fn build_sim(plant: &SimPlantSpec) -> StationBackend {
         SimPlant::Shock(p) => Some(p.build().model),
         SimPlant::SineStructure(s) => Some(s.build().model),
         SimPlant::TwrStructure(s) => Some(s.build().model),
+        SimPlant::Given(g) => Some(g.model.clone()),
         SimPlant::Frf {
             stack,
             df_hz,

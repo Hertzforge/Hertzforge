@@ -564,3 +564,68 @@ pub fn sim_config(mode: &str, levels: Value, full_level_s: f64) -> Value {
         "feasibility": null
     })
 }
+
+/// The simulator's standard 4 by 4 modal plant written as a plant file in `dir`
+/// (`docs/plant-file.md`): its outputs are accelerations in g at `1X+` to `4X+`, and
+/// its drives are at `5Z+` to `8Z+`. Answers the file's path and the SHA-256 of its
+/// bytes, as `station.select` takes them under `simulator.plant`.
+pub fn plant_file(dir: &std::path::Path) -> (String, String) {
+    use sha2::{Digest, Sha256};
+    let built = hertzforge_hal_sim::plants::StandardPlant::Modal4x4.build();
+    let hertzforge_hal_sim::PlantModel::Modal(plant) = built.model else {
+        panic!("the standard 4 by 4 plant is modal");
+    };
+    assert!(
+        plant.softening.is_none()
+            && plant.discretization == hertzforge_hal_sim::Discretization::Biquad,
+        "the file below writes neither"
+    );
+    let modes: Vec<Value> = plant
+        .modes
+        .iter()
+        .map(|m| {
+            json!({"f_hz": m.f_hz, "q": m.q, "drive_shape": m.input_shape,
+            "output_shape": m.output_shape,
+            "response": match m.response {
+                hertzforge_hal_sim::ModeResponse::Acceleration => "acceleration",
+                _ => "bandpass",
+            }})
+        })
+        .collect();
+    let text = json!({
+        "kind": "modal", "name": "Four by four",
+        "outputs": (1..=4).map(|k| json!({"dof": format!("{k}X+"), "quantity": "acceleration",
+                                          "unit": "g"})).collect::<Vec<_>>(),
+        "drives": (5..=8).map(|k| json!({"dof": format!("{k}Z+"), "unit": "V"}))
+            .collect::<Vec<_>>(),
+        "modes": modes,
+        "feedthrough": plant.feedthrough,
+        "residual": plant.residual,
+        "transport_delay_samples": plant.transport_delay_samples,
+    })
+    .to_string();
+    std::fs::create_dir_all(dir).unwrap();
+    let path = dir.join("four-by-four.json");
+    std::fs::write(&path, &text).unwrap();
+    let sha256 = Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    (path.display().to_string(), sha256)
+}
+
+/// A channel table row at node `node` along `direction`, as the plant of
+/// [`plant_file`] finds it: a drive in V, any other role an acceleration in g.
+pub fn plant_row(index: u32, role: &str, node: u32, direction: &str) -> Value {
+    let drive = role == "drive";
+    json!({
+        "index": index, "enabled": true, "description": format!("{role} {node}{direction}"),
+        "role": role, "physical": null, "interface": "single_ended", "iepe_bias_v": null,
+        "units": if drive { "V" } else { "g" },
+        "sensitivity_mv_per_eu": if drive { 1000 } else { 100 },
+        "range_max": if drive { 10 } else { 100 }, "polarity": "positive",
+        "control_group": null,
+        "abort": {"accel_g": null, "velocity_ips": null, "displacement_mil": null},
+        "node": node, "direction": direction
+    })
+}
