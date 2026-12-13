@@ -113,6 +113,12 @@ export interface Series {
 	 * the band between them.
 	 */
 	y_min?: NumericArray;
+	/**
+	 * Never sent: set on the screen when a decimated series is drawn as a line through the middle
+	 * of each interval, `y` then that middle and this the interval's largest value, the top of the
+	 * band drawn under it.
+	 */
+	y_max?: NumericArray;
 	/** Index of the series this one follows: a model's prediction of that measurement. */
 	follows?: number;
 	/** A color the service gives the curve (#rrggbb), in place of its role's; its line style stays the role's. */

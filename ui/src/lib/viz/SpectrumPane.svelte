@@ -843,7 +843,9 @@
 
 	/** A decimated series' band from its minimum to its maximum, under the lines. */
 	function drawEnvelopes(u: uPlot) {
-		if (!envelope) return;
+		// A band is drawn in envelope mode, and for a series drawn as a line through the middle of
+		// each interval (`y_max` set), whatever the mode.
+		if (!envelope && !styled.some((s) => s.series.y_max)) return;
 		const ctx = u.ctx;
 		const { left, top, width, height } = u.bbox;
 		ctx.save();
@@ -852,16 +854,17 @@
 		ctx.clip();
 		for (const s of styled) {
 			const lows = s.series.y_min;
-			if (!s.shown || !lows) continue;
-			const n = Math.min(s.series.x.length, s.series.y.length, lows.length);
-			const keep = (i: number) => Number.isFinite(s.series.x[i]) && (!logX || s.series.x[i] > 0) && Number.isFinite(s.series.y[i]) && Number.isFinite(lows[i]) && (!logY || lows[i] > 0);
+			if (!s.shown || !lows || (!envelope && !s.series.y_max)) continue;
+			const highs = s.series.y_max ?? s.series.y;
+			const n = Math.min(s.series.x.length, highs.length, lows.length);
+			const keep = (i: number) => Number.isFinite(s.series.x[i]) && (!logX || s.series.x[i] > 0) && Number.isFinite(highs[i]) && Number.isFinite(lows[i]) && (!logY || lows[i] > 0);
 			const idx: number[] = [];
 			for (let i = 0; i < n; i++) if (keep(i)) idx.push(i);
 			if (idx.length < 2) continue;
 			ctx.beginPath();
 			idx.forEach((i, k) => {
 				const x = u.valToPos(s.series.x[i], 'x', true);
-				const y = u.valToPos(s.series.y[i], 'y', true);
+				const y = u.valToPos(highs[i], 'y', true);
 				if (k === 0) ctx.moveTo(x, y);
 				else ctx.lineTo(x, y);
 			});

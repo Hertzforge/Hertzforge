@@ -28,14 +28,15 @@ describe('scales and families', () => {
 });
 
 describe('time plots', () => {
-	it('a decimated series drawn as a line visits each interval\'s low and high, so zero-mean noise stays centred on zero', () => {
+	it('a decimated series drawn as a line runs through the middle of each interval, over its band, so zero-mean noise stays on zero', () => {
 		const series: Series = { name: 'Measured', role: 'measured', x: Float64Array.from([0, 1, 2]), y: Float64Array.from([0.2, 0.3, 0.1]), y_min: Float64Array.from([-0.2, -0.1, -0.3]) };
 		const w = waveformOf(series);
-		expect(w.y_min).toBeUndefined();
-		expect(Array.from(w.x)).toEqual([0, 0, 1, 1, 2, 2]);
-		expect(Array.from(w.y)).toEqual([-0.2, 0.2, 0.3, -0.1, -0.3, 0.1]);
-		const mean = Array.from(w.y).reduce((a, b) => a + b, 0) / w.y.length;
-		expect(Math.abs(mean)).toBeLessThan(1e-9);
+		expect(Array.from(w.x)).toEqual([0, 1, 2]);
+		expect(Array.from(w.y).map((v) => Math.round(v * 1e9) / 1e9)).toEqual([0, 0.1, -0.1]);
+		expect(Array.from(w.y_min!)).toEqual([-0.2, -0.1, -0.3].map((v) => Float64Array.from([v])[0]));
+		expect(Array.from(w.y_max!)).toEqual(Array.from(series.y));
+		// No more points than it came with: the line costs what the largest-only line cost.
+		expect(w.y.length).toBe(series.y.length);
 	});
 
 	it('crops to the last seconds of the newest sample', () => {

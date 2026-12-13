@@ -122,26 +122,21 @@ export function envelopeOf(s: Series, buckets: number): Series {
 }
 
 /**
- * A decimated series (each point an interval's largest `y` and smallest `y_min`) as one line that
- * visits both values of every interval, so it spans what the samples spanned and sits where they
- * sat. The order alternates, low then high then high then low, so the line does not cross itself
- * between intervals.
+ * A decimated series (each point an interval's largest `y` and smallest `y_min`) drawn in waveform
+ * mode: the line through the middle of each interval, over the band from its smallest to its
+ * largest value (`y_max`), so it sits where the samples sat and shows what they spanned. Drawing
+ * the largest alone lifted zero-mean noise off zero (shock bench, 2026-12-13: 0.13 g high); a
+ * line through both values of every interval drew right but stroked so many full-height
+ * segments that a Recorder screen of four rows fell five times behind the station (bench,
+ * 2026-12-13). The band is one fill, as cheap as the line.
  */
 export function waveformOf(s: Series): Series {
 	const lows = s.y_min;
 	if (!lows) return s;
 	const n = Math.min(s.x.length, s.y.length, lows.length);
-	const xs = new Float64Array(2 * n);
-	const ys = new Float64Array(2 * n);
-	for (let i = 0; i < n; i++) {
-		const [a, b] = i % 2 === 0 ? [lows[i], s.y[i]] : [s.y[i], lows[i]];
-		xs[2 * i] = s.x[i];
-		xs[2 * i + 1] = s.x[i];
-		ys[2 * i] = a;
-		ys[2 * i + 1] = b;
-	}
-	const { y_min: _dropped, ...rest } = s;
-	return { ...rest, x: xs, y: ys };
+	const mid = new Float64Array(n);
+	for (let i = 0; i < n; i++) mid[i] = (s.y[i] + lows[i]) / 2;
+	return { ...s, x: s.x.length === n ? s.x : s.x.slice(0, n), y: mid, y_min: lows.length === n ? lows : lows.slice(0, n), y_max: s.y.length === n ? s.y : s.y.slice(0, n) };
 }
 
 /**
@@ -261,9 +256,8 @@ export function present(
 		const buckets = opts.buckets ?? 600;
 		shown = shown.map((v) => ({ ...v, series: v.series.map((s) => (isData(s) ? envelopeOf(s, buckets) : s)) }));
 	}
-	// A series the service decimated, drawn as a line: through each interval's smallest and largest
-	// value, not along its largest alone, which lifted a noisy trace off zero (shock bench,
-	// 2026-12-13: a pulse with no offset drew 0.13 g high).
+	// A series the service decimated, drawn as a line: through the middle of each interval, over
+	// its band, not along its largest value alone (see `waveformOf`).
 	else shown = shown.map((v) => ({ ...v, series: v.series.map((s) => (s.y_min ? waveformOf(s) : s)) }));
 	// Several views of a plot that takes no channels are its parts (a pulse and the drive that made
 	// it, a gain and its phase), each on its own axes: one pane each.
