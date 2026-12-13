@@ -536,6 +536,83 @@ async fn a_setup_with_a_changed_reference_file_or_a_rank_deficient_transform_is_
     );
 }
 
+/// `reachable_reference` written as a reference folder on the lines a reference is
+/// built on, 0 Hz to the analysis bandwidth `FS / 2.56`: what the service writes for a
+/// reference too large to send inline. Answers the SHA-256 of the file, in hex.
+fn reference_folder(dir: &std::path::Path) -> String {
+    let inline = reachable_reference(0.5);
+    let list = |key: &str| -> Vec<f64> {
+        inline[key]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_f64().unwrap())
+            .collect()
+    };
+    let (freqs, re, im) = (list("freqs_hz"), list("re"), list("im"));
+    let df = FS / NPTS as f64;
+    let lines = ((FS / 2.56) / df + 1e-9).floor() as usize + 1;
+    assert!(lines < NPTS / 2 + 1, "the file stops below the run's grid");
+    let n = 4;
+    let per = HermitianStack::packed_len(n);
+    let line_of = |f: f64| (f / df).round() as usize;
+    let mut data = vec![C64::new(0.0, 0.0); lines * per];
+    for (k, f) in freqs.iter().enumerate() {
+        for p in 0..per {
+            data[line_of(*f) * per + p] = C64::new(re[k * per + p], im[k * per + p]);
+        }
+    }
+    let (r, _) = hertzforge_reference::Reference::from_parts(
+        hertzforge_reference::ReferenceParts {
+            sdm: HermitianStack::from_packed(lines, n, data).unwrap(),
+            df_hz: df,
+            band: (line_of(freqs[0]), line_of(freqs[freqs.len() - 1]) + 1),
+            labels: (1..=n).map(|k| format!("Control {k}")).collect(),
+            unit: "g".into(),
+            tolerances: hertzforge_sdm::law::Tolerances::none(lines, n),
+            response_transformation: None,
+            drive_transformation: None,
+            provenance: hertzforge_reference::Provenance::new(
+                hertzforge_reference::Method::Breakpoints,
+                "the wire test's reachable reference",
+            ),
+        },
+        None,
+    )
+    .unwrap();
+    hertzforge_reference::native::write(&r, dir).unwrap();
+    let bytes = std::fs::read(dir.join("reference.bin")).unwrap();
+    hertzforge_reference::native::content_hash(&bytes)
+        .trim_start_matches("sha256:")
+        .to_owned()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_run_takes_a_reference_file_that_stops_at_the_analysis_bandwidth() {
+    let svc = Service::with_options(real_options(
+        0.0,
+        Duration::from_secs(600),
+        Duration::from_secs(5),
+    ));
+    let addr = serve(svc).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let dir = std::env::temp_dir().join(format!("sds-mimo-short-reference-{}", std::process::id()));
+    let sha256 = reference_folder(&dir);
+    let mut s = setup(json!([{"db": 0}]), 600.0, false);
+    s["reference"] = json!({"kind": "file", "path": dir.display().to_string(), "sha256": sha256});
+    let set = c.ok("mimo_random.setup", json!({"setup": s})).await;
+    assert_eq!(set["validation"]["ok"], true, "{set}");
+    // The run controls to it: full level is reached with every control's error stated.
+    c.ok("mimo_random.start", json!({})).await;
+    let full = wait_mimo(&mut c, "full level", |d| d["phase"] == "full_level").await;
+    assert_eq!(full["control_error_db"].as_array().unwrap().len(), 4);
+    c.ok("mimo_random.stop", json!({})).await;
+    let done = wait_mimo(&mut c, "the end", |d| d["state"] == "finished").await;
+    assert_eq!(done["end"]["outcome"], "operator_stop", "{done}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_identification_set_is_saved_loaded_into_a_later_run_and_refused_on_another_setup() {
     let schema = Schema::load();
