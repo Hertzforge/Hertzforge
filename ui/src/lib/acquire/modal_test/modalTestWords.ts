@@ -31,7 +31,7 @@ export function modalStateWords(state: ModalRunState | null | undefined, mode: '
 		case 'finished':
 			return 'Test Ended';
 		default:
-			return 'Not Set Up';
+			return 'Setup Not Applied';
 	}
 }
 
@@ -85,7 +85,7 @@ export function chipState(state: ModalRunState | null | undefined): 'unconfigure
 }
 
 export const MODAL_CHIP_WORDS: Record<string, string> = {
-	unconfigured: 'Not Set Up',
+	unconfigured: 'Setup Not Applied',
 	configured: 'Configured',
 	starting: 'Starting',
 	armed: 'Armed',
@@ -96,7 +96,7 @@ export const MODAL_CHIP_WORDS: Record<string, string> = {
 
 /** The phase line of the run bar: the Modal Test's own state, with the drive's phase in shaker mode. */
 export const MODAL_PHASE_WORDS: Record<string, string> = {
-	none: 'Not set up',
+	none: 'Setup not applied',
 	configured: 'Configured',
 	starting: 'Starting',
 	idle: 'Ready',

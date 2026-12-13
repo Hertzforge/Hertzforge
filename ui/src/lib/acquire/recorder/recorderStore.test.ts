@@ -87,7 +87,8 @@ describe('the Recorder store', () => {
 		expect(recorder.derived).toBeNull();
 		await recorder.checkSetup();
 		expect([recorder.derived?.analysis.fs_hz, recorder.derived?.analysis.span_hz, recorder.derived?.analysis.df_hz]).toEqual([3200, 1250, 1.5625]);
-		expect(recorder.check?.warnings.map((w) => [w.reason, recorder.counts.station.warnings])).toEqual([['drive_channel_present', 1]]);
+		// The table's advisory note arrives with the check but is not counted as a tab warning: the table shows it as a note.
+		expect(recorder.check?.warnings.map((w) => [w.reason, recorder.counts.station.warnings])).toEqual([['drive_channel_present', 0]]);
 	});
 
 	it('lands each Recorder configuration finding on its field and section, by the names the service uses', async () => {

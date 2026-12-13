@@ -133,17 +133,18 @@ def _channel_rows(channel: Any, unit: str | None) -> list[dict]:
     if not channel.has_range:
         return rows + [v.row('No range', channel.reason, None, 'warn')]
     flags = channel.flags()
+    # a channel already on the rail is not judged at the next level (`OverloadChannel.flags`):
+    # its scaled peak predicts nothing, so it reads as information, not as a pass
+    ahead = 'warn' if flags['next'] else ('info' if stats.rail else 'pass')
     rows += [
         v.row('Range', channel.full_scale, unit, 'info'),
         v.row('Headroom', channel.headroom_db if np.isfinite(channel.headroom_db)
               else 'never leaves zero', 'dB', 'fail' if flags['rail'] else 'pass'),
         v.row('On the rail', float(stats.rail), '', 'fail' if flags['rail'] else 'pass'),
         v.row('Rail per second', float(channel.rail_rate), '', 'info'),
-        v.row('Peak at next level', channel.next_peak, unit,
-              'warn' if flags['next'] else 'pass'),
+        v.row('Peak at next level', channel.next_peak, unit, ahead),
         v.row('Headroom there', channel.next_headroom_db
-              if np.isfinite(channel.next_headroom_db) else 'never leaves zero', 'dB',
-              'warn' if flags['next'] else 'pass'),
+              if np.isfinite(channel.next_headroom_db) else 'never leaves zero', 'dB', ahead),
         v.row('Kurtosis', float(stats.kurtosis), '', 'info')]
     if channel.beyond:
         rows.append(v.row('Beyond the range', float(channel.beyond), '', 'fail'))

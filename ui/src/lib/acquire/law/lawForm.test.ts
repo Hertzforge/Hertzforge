@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { LawEntry, LawParam } from '$lib/protocol/mimo';
-import { lawParamDescriptor, lawParamError, lawParamErrors, lawsOfWorld, lawValues, lawWireParams, shortHash } from './lawForm';
+import { lawParamDescriptor, lawParamError, lawParamErrors, lawsOfWorld, lawValues, lawWireParams, sameNamed, shortHash } from './lawForm';
 
 const PARAMS: LawParam[] = [
 	{ key: 'beta', label: 'Correction gain', help: 'How much of the error each pulse corrects.', kind: 'number', unit: '', min: 0.05, max: 1, step: 0.05, default: 0.5 },
@@ -84,5 +84,18 @@ describe('the catalog by world', () => {
 		expect(lawsOfWorld(null, 'mimo')).toEqual([]);
 		expect(shortHash('0123456789abcdef'.repeat(4))).toBe('0123456789ab...abcdef');
 		expect(shortHash(null)).toBe('Built in');
+	});
+});
+
+describe('sameNamed', () => {
+	it('names the laws that share a name and version, and no other', () => {
+		const laws = [
+			{ id: 'servo_blend', name: 'Servo blend', version: '0.1.0' },
+			{ id: 'a'.repeat(64), name: 'Sine PI', version: '0.1.0' },
+			{ id: 'b'.repeat(64), name: 'Sine PI', version: '0.1.0' },
+			{ id: 'c'.repeat(64), name: 'Sine PI', version: '0.2.0' }
+		];
+		expect([...sameNamed(laws)].sort()).toEqual(['a'.repeat(64), 'b'.repeat(64)]);
+		expect(sameNamed(laws.slice(0, 2)).size).toBe(0);
 	});
 });

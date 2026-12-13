@@ -79,6 +79,10 @@ def test_averaging_set_is_stored_read_back_and_listed(state, validate):
     assert (averaging.frame_length, averaging.window, averaging.frames) == (2048, 'flattop', 4)
     rows = {row['label']: row['value'] for row in reading['rows']}
     assert rows['Line spacing'] == pytest.approx(project['Time History'].sample_rate / 2048)
+    # what the frames give the level: two a frame, fewer counted where flat tops overlap
+    dof = averaging.statistical_dof()
+    assert rows['DOF (2n)'] == 8 and rows['Equivalent DOF'] == pytest.approx(dof.equivalent)
+    assert rows['Equivalent DOF'] < 8 and rows['90 % band, low'] < 0 < rows['90 % band, high']
     assert settings(state)['averaging'] == {'frame_length': 2048, 'overlap': 0.5,
                                             'window': 'flattop', 'frames': 4,
                                             'start': 0.5, 'detrend': 'none'}

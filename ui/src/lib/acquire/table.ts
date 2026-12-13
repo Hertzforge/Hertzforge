@@ -113,6 +113,15 @@ const CELL: Partial<Record<ReportItem['reason'], RowCell>> = {
 /** Findings that only inform: nothing to fix (a drive row's sensitivity and range are advisory). */
 const ADVISORY = new Set<ReportItem['reason']>(['drive_channel_present']);
 
+/**
+ * A setup check's warnings without the table's advisory notes: the table shows those as notes,
+ * so a tab's warning count must not count them (the Channels tab showed a warning that the table
+ * called a note; HMI review, 2026-12-12).
+ */
+export function actionable<T extends { reason?: string }>(warnings: T[]): T[] {
+	return warnings.filter((w) => !ADVISORY.has(w.reason as ReportItem['reason']));
+}
+
 export interface RowFinding {
 	level: 'error' | 'warning' | 'note';
 	cell: RowCell;

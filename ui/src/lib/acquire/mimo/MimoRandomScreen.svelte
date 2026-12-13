@@ -9,6 +9,7 @@
 	 */
 	import { onMount } from 'svelte';
 	import '$lib/acquire/acquire.css';
+	import { readyNote } from '$lib/acquire/words';
 	import type { AppState } from '$lib/app/state.svelte';
 	import ChannelTable from '../ChannelTable.svelte';
 	import ConfigureButton from '../ConfigureButton.svelte';
@@ -72,8 +73,7 @@
 		if (!mimo.isController) return { tone: 'info', text: 'Observing: the run the service holds is shown.' };
 		if (proceedWhy) return { tone: 'warn', text: proceedWhy };
 		if (mimo.setupStatus === 'applied') return { tone: 'pass', text: 'The service holds this setup.' };
-		const w = Object.values(mimo.counts).reduce((n, c) => n + c.warnings, 0);
-		return { tone: 'info', text: `The setup checks clean${w ? `, with ${w} ${w === 1 ? 'warning' : 'warnings'}` : ''}. Proceed to Run applies it.` };
+		return { tone: 'info', text: readyNote(tabs) };
 	});
 	let proceeding = $state(false);
 

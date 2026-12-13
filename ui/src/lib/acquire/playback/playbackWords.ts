@@ -8,7 +8,7 @@ import type { PlaybackCheckChannel, PlaybackEnd, PlaybackOutcome, PlaybackPhase,
 import { formatNumber } from '$lib/viz/format';
 
 export const PLAYBACK_STATE_WORDS: Record<PlaybackRunState, string> = {
-	unconfigured: 'Not Set Up',
+	unconfigured: 'Setup Not Applied',
 	configured: 'Ready to Start',
 	starting: 'Starting',
 	running: 'Playing',
@@ -71,7 +71,7 @@ export function progressWords(p: PlaybackProgress | null | undefined, rate: numb
 
 /** What the run is doing, in the card's words. */
 export function playbackStatus(state: PlaybackRunState | null, phase: PlaybackPhase | null, end: PlaybackEnd | null): string {
-	if (!state || state === 'unconfigured') return 'Not set up';
+	if (!state || state === 'unconfigured') return 'Setup not applied';
 	if (state === 'configured') return 'Set up, ready to start';
 	if (state === 'finished') return end ? PLAYBACK_OUTCOME_WORDS[end.outcome] : 'Finished';
 	return phase ? PLAYBACK_PHASE_WORDS[phase] : PLAYBACK_STATE_WORDS[state];

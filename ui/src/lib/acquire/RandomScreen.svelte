@@ -10,6 +10,7 @@
 	 */
 	import { onMount } from 'svelte';
 	import '$lib/acquire/acquire.css';
+	import { readyNote } from '$lib/acquire/words';
 	import type { AppState } from '$lib/app/state.svelte';
 	import ChannelTable from '$lib/acquire/ChannelTable.svelte';
 	import ControlEditor from '$lib/acquire/ControlEditor.svelte';
@@ -64,7 +65,6 @@
 	});
 
 	const setupErrors = $derived(tabs.reduce((n, t) => n + t.errors, 0));
-	const setupWarnings = $derived(tabs.reduce((n, t) => n + t.warnings, 0));
 	/** Why Proceed to Run waits, or null. An observer only looks, so it never waits. */
 	const proceedWhy = $derived.by(() => {
 		if (!acq.isController || acq.isLive) return null;
@@ -78,7 +78,7 @@
 		if (!acq.isController) return { tone: 'info', text: 'Observing: the setup the service holds is shown.' };
 		if (proceedWhy) return { tone: 'warn', text: proceedWhy };
 		if (acq.setupStatus === 'applied') return { tone: 'pass', text: 'The service holds this setup.' };
-		return { tone: 'info', text: `The setup checks clean${setupWarnings ? `, with ${setupWarnings} ${setupWarnings === 1 ? 'warning' : 'warnings'}` : ''}. Proceed to Run applies it.` };
+		return { tone: 'info', text: readyNote(tabs) };
 	});
 	let proceeding = $state(false);
 

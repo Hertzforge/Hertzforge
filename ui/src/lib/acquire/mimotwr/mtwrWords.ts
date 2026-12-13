@@ -59,7 +59,7 @@ export const MTWR_PHASE_WORDS: Record<MimoTwrPhase, string> = {
 };
 
 export const MTWR_STATE_WORDS: Record<MimoTwrRunState, string> = {
-	unconfigured: 'Not set up',
+	unconfigured: 'Setup not applied',
 	configured: 'Set up',
 	blocked: 'Blocked before arming',
 	armed: 'Armed',

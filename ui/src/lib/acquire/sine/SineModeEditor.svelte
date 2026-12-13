@@ -23,6 +23,11 @@
 	const W = $derived(sine.fieldWarnings);
 	const errs = (k: string) => E[k] ?? [];
 	const dry = $derived(sine.check && sine.checkedKey === sine.key ? sine.check.derived : null);
+	/** The band's top in hertz, not as a fraction of a rate the person has to look up. */
+	const toHelp = $derived.by(() => {
+		const fs = dry?.grid.fs_hz ?? acq.fs_hz ?? 16384;
+		return `At most ${formatNumber(0.45 * fs, 5)} Hz at the station rate of ${formatNumber(fs, 6)} Hz (0.45 of it).`;
+	});
 	const KINDS = [
 		{ id: 'sweep' as const, label: 'Sweep', help: 'The frequency moves across the band at a rate, up and down.' },
 		{ id: 'dwell' as const, label: 'Dwell', help: 'The tone holds one frequency.' },
@@ -64,18 +69,18 @@
 		{:else}
 			<div class="aq-fields spaced">
 				<NumberField id="nm-lo" label="From" unit="Hz" step={10} min={0} value={t.band_hz[0]} onchange={(v) => (t.band_hz[0] = v ?? NaN)} errors={errs('test.band_hz.0')} disabled={locked} testid="sine-band-lo" />
-				<NumberField id="nm-hi" label="To" unit="Hz" step={100} min={0} value={t.band_hz[1]} onchange={(v) => (t.band_hz[1] = v ?? NaN)} errors={errs('test.band_hz.1')} disabled={locked} testid="sine-band-hi" help="Under 0.45 times the rate the station runs at." />
+				<NumberField id="nm-hi" label="To" unit="Hz" step={100} min={0} value={t.band_hz[1]} onchange={(v) => (t.band_hz[1] = v ?? NaN)} errors={errs('test.band_hz.1')} disabled={locked} testid="sine-band-hi" help={toHelp} />
 			</div>
 			{#if t.kind === 'sweep'}
 				{@const s = t.sweep}
 				<div class="aq-group sep">
 					<h3>Sweep</h3>
 					<div class="aq-fields">
-						<div class="sel">
-							<span class="lbl" id="nm-law-l">Rate</span>
+						<div class="sel wide">
+							<span class="lbl" id="nm-law-l">Sweep type</span>
 							<div class="aq-seg sm" role="radiogroup" aria-labelledby="nm-law-l">
-								<button type="button" role="radio" aria-checked={s.law === 'log'} disabled={locked} onclick={() => (s.law = 'log')} data-testid="sine-rate-log">Octaves a minute</button>
-								<button type="button" role="radio" aria-checked={s.law === 'linear'} disabled={locked} onclick={() => (s.law = 'linear')} data-testid="sine-rate-linear">Hertz a second</button>
+								<button type="button" role="radio" aria-checked={s.law === 'log'} disabled={locked} onclick={() => (s.law = 'log')} data-testid="sine-rate-log">Logarithmic (oct/min)</button>
+								<button type="button" role="radio" aria-checked={s.law === 'linear'} disabled={locked} onclick={() => (s.law = 'linear')} data-testid="sine-rate-linear">Linear (Hz/s)</button>
 							</div>
 						</div>
 						{#if s.law === 'log'}

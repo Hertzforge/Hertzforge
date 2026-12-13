@@ -135,7 +135,7 @@ export function sineLevelStatus(s: SineState | null, live: SineLiveHead | null, 
 	const f = live && s && live.run_id === s.run_id ? live : null;
 	switch (state) {
 		case 'unconfigured':
-			return { mark: 'idle', text: 'Not set up', tone: 'info' };
+			return { mark: 'idle', text: 'Setup not applied', tone: 'info' };
 		case 'configured':
 			return { mark: 'idle', text: 'Set up, ready to arm', tone: 'info' };
 		case 'blocked':

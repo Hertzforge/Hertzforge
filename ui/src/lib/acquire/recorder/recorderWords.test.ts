@@ -66,7 +66,7 @@ describe('the Recorder words', () => {
 		expect(text(run({ state: 'starting', phase: 'opening' }))).toBe('Starting: the station is opening, nothing is recorded');
 		expect(text(run({ state: 'stopping', phase: 'closing' }))).toBe('Stopping: the recordings are being finished');
 		expect(text(run({ state: 'configured', phase: 'idle' }))).toBe('Set up, ready to start');
-		expect(text(null)).toBe('Not set up');
+		expect(text(null)).toBe('Setup not applied');
 	});
 
 	it('name how a Recorder run ended and where its recordings are, and read only the operator stop as a plain end', () => {

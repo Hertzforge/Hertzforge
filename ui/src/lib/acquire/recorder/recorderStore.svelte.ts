@@ -12,6 +12,7 @@
  * at, the pre-window it holds), never what was asked.
  */
 
+import { actionable } from '$lib/acquire/table';
 import { regresses } from '../runOrder';
 import { untrack } from 'svelte';
 import type { ServiceClient } from '$lib/protocol/client.svelte';
@@ -256,7 +257,7 @@ export class RecorderStore {
 	}
 
 	get fieldWarnings(): FieldErrors {
-		return this.check && this.checkedKey === this.key ? recorderByKey(this.check.warnings) : {};
+		return this.check && this.checkedKey === this.key ? recorderByKey(actionable(this.check.warnings)) : {};
 	}
 
 	/** Errors and warnings per section. */
