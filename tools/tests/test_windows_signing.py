@@ -47,3 +47,28 @@ def test_a_tag_without_the_identity_fails_and_anything_else_builds_unsigned():
 def test_a_release_waits_for_the_signed_installer():
     assert 'needs: [macos, windows, installers]' in job('publish')
     assert 'windows-latest' not in job('installers')
+
+
+def sign_config(*argv: str) -> dict:
+    """The sign config bundle_windows.sh writes, from its own Python, for these paths."""
+    import json
+    import subprocess
+    import sys
+
+    text = (ROOT / 'desktop' / 'packaging' / 'bundle_windows.sh').read_text(encoding='utf-8')
+    start = text.index('\n', text.index('> "$CLIENT/tauri.sign.json"')) + 1
+    source = text[start:text.index('\nPY\n', start)]
+    out = subprocess.run([sys.executable, '-I', '-c', source, *argv],
+                         capture_output=True, text=True, check=True).stdout
+    return json.loads(out)
+
+
+def test_the_sidecar_reaches_signtool_with_its_drive():
+    # Tauri strips the drive from an absolute sidecar path and signtool then reads
+    # what is left (/a\...) as an option, so the path is named relative to desktop/.
+    config = sign_config(
+        r'C:\Kits\signtool.exe', r'D:\a\H\H\target\s\Azure.CodeSigning.Dlib.dll',
+        r'D:\a\H\H\target\s\metadata.json', r'D:\a\H\H\target\desktop-stage\bin\sds-control',
+        r'D:\a\H\H\desktop')
+    assert config['bundle']['externalBin'] == [r'..\target\desktop-stage\bin\sds-control']
+    assert config['bundle']['windows']['signCommand']['args'][-1] == '%1'
