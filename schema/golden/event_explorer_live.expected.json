@@ -92,7 +92,11 @@
       }
      }
     ],
-    "link": "frequency"
+    "link": "frequency",
+    "x_home": [
+     20,
+     2000
+    ]
    },
    {
     "view": "reading",
