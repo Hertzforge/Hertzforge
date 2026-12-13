@@ -6283,6 +6283,7 @@
     ]
   },
   "analysis": {
+    "interface": "1.2",
     "operations_called_by": "op.run",
     "operation": {
       "$ref": "protocol.schema.json#/$defs/operation"

@@ -174,6 +174,11 @@ def test_a_session_imports_saves_and_opens_with_progress_events(tmp_path, valida
     for message in imported + saved + opened + created:
         validate(message)
     *events, response = imported
+    # an import slower than the working interval is also named as still
+    # working, and only that may come between its progress
+    working = [e for e in events if e['topic'] == 'request.working']
+    assert all(e['data']['ids'] == [1] for e in working)
+    events = [e for e in events if e not in working]
     assert events and all(e['topic'] == 'project.progress' for e in events)
     for event in events:
         validate(event['data'], 'projectProgress')

@@ -24,6 +24,7 @@ from hertzforge.service.protocol import ProtocolError
 from hertzforge.service.server import (
     OPERATIONS,
     SWITCH_INTERVAL,
+    WORKING_S,
     Connection,
     Service,
     preload,
@@ -134,7 +135,7 @@ async def _study(client, socket, validate, seen):
     validate(hello)
     assert hello == {'type': 'hello', 'protocol': 'sds/1',
                      'service': 'analysis', 'version': hello['version'],
-                     'interface': '1.1'}
+                     'interface': '1.2', 'working_s': WORKING_S}
 
     catalog, frame = await client.call('catalog.list', raw=True)
     assert isinstance(frame, str)

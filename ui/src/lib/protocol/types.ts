@@ -37,6 +37,9 @@ export interface Hello {
 	/** The interface version, major.minor (PROTOCOL.md, "Interface Version"); absent from a
 	 * service older than it. The shell matches `protocol` only. */
 	interface?: string;
+	/** How often, in seconds, the service names the requests it has not yet answered
+	 * (`request.working`); absent from a service that does not. */
+	working_s?: number;
 }
 
 export interface Request<P = Record<string, unknown>> {

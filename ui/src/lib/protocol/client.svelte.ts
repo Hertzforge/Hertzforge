@@ -68,28 +68,27 @@ export interface ClientOptions {
 	service: ServiceName;
 	url: string;
 	socketFactory?: SocketFactory;
-	/** Per-request default. */
+	/** Per-request default: for a service that names its unanswered requests, the longest silence a request is given. */
 	requestTimeoutMs?: number;
 	/** Time allowed between socket open and the server's hello. */
 	helloTimeoutMs?: number;
 	backoffInitialMs?: number;
 	backoffMaxMs?: number;
-	/**
-	 * The event topic that says the service is still at work on something, such as an operation's
-	 * `op.progress`. Each one starts every pending request's wait again (at least `BUSY_WAIT_MS`),
-	 * since a request may be queued behind that work for as long as it runs.
-	 */
-	busyOn?: string;
-	/** The least a request waits after a `busyOn` event; `BUSY_WAIT_MS` unless a test shortens it. */
-	busyWaitMs?: number;
 }
 
 /**
- * The least a pending request is given after word that the service is busy: three of the analysis
- * service's heartbeats (one every 10 s while an operation runs), so a request whose own timeout is
- * shorter than the gap between two of them does not expire between them.
+ * The event a service that names its unanswered requests sends every `hello.working_s` seconds,
+ * `{"ids": [...]}` (PROTOCOL.md, "Requests Still Working"). Each one starts again the wait of every
+ * request it names, so a request to such a service times out only after a stretch of silence,
+ * however long its answer takes.
  */
-export const BUSY_WAIT_MS = 30_000;
+export const WORKING_TOPIC = 'request.working';
+
+/**
+ * The least silence a request to a reporting service is given, in its report intervals: one
+ * report late, or a frame of the service's own ahead of it on the socket, is not silence.
+ */
+export const WORKING_INTERVALS = 3;
 
 /**
  * How long a request that arms the station may take to answer. Every module's `<module>.arm`
@@ -113,7 +112,7 @@ interface Pending {
 	resolve: (result: unknown) => void;
 	reject: (err: RequestError) => void;
 	timer: ReturnType<typeof setTimeout>;
-	/** Start the wait again from now, for at least `BUSY_WAIT_MS`. */
+	/** Start the wait again from now: the service named it in a `request.working` report. */
 	rearm: () => void;
 }
 
@@ -135,8 +134,6 @@ export class ServiceClient {
 	private readonly helloTimeoutMs: number;
 	private readonly backoffInitialMs: number;
 	private readonly backoffMaxMs: number;
-	private readonly busyOn: string | undefined;
-	private readonly busyWaitMs: number;
 
 	private socket: SocketLike | null = null;
 	private nextId = 1;
@@ -160,8 +157,6 @@ export class ServiceClient {
 		this.helloTimeoutMs = options.helloTimeoutMs ?? 3_000;
 		this.backoffInitialMs = options.backoffInitialMs ?? 500;
 		this.backoffMaxMs = options.backoffMaxMs ?? 8_000;
-		this.busyOn = options.busyOn;
-		this.busyWaitMs = options.busyWaitMs ?? BUSY_WAIT_MS;
 		this.backoffMs = this.backoffInitialMs;
 	}
 
@@ -201,9 +196,11 @@ export class ServiceClient {
 
 	/**
 	 * Send a request and wait for its response. If the service is not connected yet the request
-	 * waits for the connection, within the same timeout. While the service says it is busy (the
-	 * client's `busyOn` events) the wait starts again with each word, so a request queued behind a
-	 * long operation times out only after that long with no word, however long the work takes.
+	 * waits for the connection, within the same timeout. A service whose hello carries `working_s`
+	 * names every request it is still working on that often (`WORKING_TOPIC`), and each report
+	 * starts the request's wait again: the timeout then measures silence, so a slow answer is
+	 * waited for and a service that has stopped is given up on. A service that sends no such
+	 * report (the control service) gives each request the timeout as a whole.
 	 */
 	async request<R = Record<string, unknown>>(
 		method: string,
@@ -235,16 +232,17 @@ export class ServiceClient {
 		}
 		const remaining = Math.max(1, deadline - Date.now());
 		const id = this.nextId++;
+		const workingS = this.hello?.working_s;
+		const reports = typeof workingS === 'number' && workingS > 0;
+		const silenceMs = reports ? Math.max(timeoutMs, WORKING_INTERVALS * workingS * 1000) : timeoutMs;
 		return new Promise<R>((resolve, reject) => {
-			const busyMs = Math.max(timeoutMs, this.busyWaitMs);
-			let heard = false;
 			const expire = () => {
 				this.pending.delete(id);
 				reject(
 					new RequestError(
 						'timeout',
-						heard
-							? `${method} heard nothing from the ${this.service} service for ${Math.round(busyMs / 1000)} s.`
+						reports
+							? `The ${this.service} service went silent: no word of ${method} for ${Math.round(silenceMs / 1000)} s.`
 							: `${method} got no response within ${Math.round(timeoutMs / 1000)} s.`,
 						method
 					)
@@ -254,11 +252,10 @@ export class ServiceClient {
 				method,
 				resolve: resolve as (r: unknown) => void,
 				reject,
-				timer: setTimeout(expire, remaining),
+				timer: setTimeout(expire, reports ? silenceMs : remaining),
 				rearm: () => {
-					heard = true;
 					clearTimeout(entry.timer);
-					entry.timer = setTimeout(expire, busyMs);
+					entry.timer = setTimeout(expire, silenceMs);
 				}
 			};
 			this.pending.set(id, entry);
@@ -373,7 +370,10 @@ export class ServiceClient {
 		}
 
 		if (message.type === 'event') {
-			if (message.topic === this.busyOn) for (const p of this.pending.values()) p.rearm();
+			if (message.topic === WORKING_TOPIC) {
+				const ids = (message.data as { ids?: unknown }).ids;
+				if (Array.isArray(ids)) for (const id of ids) this.pending.get(id as number)?.rearm();
+			}
 			const set = this.handlers.get(message.topic);
 			if (!set) return;
 			for (const handler of [...set]) {
