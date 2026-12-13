@@ -66,11 +66,18 @@ def _reader(printed):
     return printed
 
 
+def _stopped(monkeypatch):
+    """Stop the index's clock. Each page drawn checks the indexed files and says when, to the
+    minute, so two pages drawn either side of a minute's end differ by that time alone."""
+    monkeypatch.setattr(data_index, 'now', lambda: '2030-06-07T08:09:10+00:00')
+
+
 def _later(monkeypatch):
     monkeypatch.setattr(data_index, 'now', lambda: '2031-01-02T03:04:05+00:00')
 
 
-def test_the_exported_page_is_the_printed_page(project, tmp_path):
+def test_the_exported_page_is_the_printed_page(project, tmp_path, monkeypatch):
+    _stopped(monkeypatch)
     name = _identified(project, 'data_index')
     _indexed(project, tmp_path)
     written = reports.export(project, {'name': name, 'path': str(tmp_path / 'out.html')})['path']

@@ -332,6 +332,9 @@ def test_tie_finds_every_elements_faces_without_a_call_per_element(monkeypatch):
         assert {n for tri in mine for n in tri.tolist()} == {n for f in want for n in f}
 
 
+# A bound on the wall clock: the call takes about 0.15 s alone, and took 3.4 s once on a
+# hosted macOS runner with the suite's other workers on its three cores.
+@pytest.mark.timing
 def test_a_large_mesh_answers_a_click_in_time():
     import time
 
