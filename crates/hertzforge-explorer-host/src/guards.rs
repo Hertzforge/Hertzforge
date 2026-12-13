@@ -344,8 +344,7 @@ mod tests {
         };
         t.channels.push(ch5);
         let mut mon = AbortMonitor::with_frame(&t, &[1, 3, 4, 5], 65536.0, 5.0, 1, 5.0)
-            .ok()
-            .expect("channel 5 is carried");
+            .unwrap_or_else(|_| panic!("channel 5 is carried"));
         assert_eq!(mon.stride(), 4);
         let mut quiet = vec![0.0f32; 4 * 64];
         // Over the limit in channel 4's slot (2): no trip, channel 4 has no limit.
