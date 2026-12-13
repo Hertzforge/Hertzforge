@@ -71,6 +71,25 @@ pub fn stopped_check_clocks() -> hertzforge_mimo_mixed_laws::MimoMixedCheckClock
     }
 }
 
+/// A port for a listener a test names by number, given to no other test in
+/// this process. It is taken from below the ranges the systems give out for
+/// port 0: a port asked for that way and let go is given out again, on Windows
+/// often at once, to the next listener that asks, and two tests running
+/// together then reach each other's service.
+pub fn free_port() -> u16 {
+    use std::sync::atomic::{AtomicU16, Ordering};
+    static NEXT: AtomicU16 = AtomicU16::new(0);
+    // Test binaries run at the same time start in different places.
+    let start = (std::process::id() as u16).wrapping_mul(131);
+    loop {
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let port = 20_000 + start.wrapping_add(n) % 10_000;
+        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
+}
+
 /// Test options: a fixed NI scan, a scratch data directory, the simulator `speed`
 /// times real time, and the given orphan timeout and heartbeat.
 pub fn options(

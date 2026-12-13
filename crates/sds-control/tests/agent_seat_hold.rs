@@ -174,9 +174,16 @@ async fn with_the_handing_person_gone_the_held_run_stops_with_its_controlled_sto
     );
     obs.events.clear();
     a.ws.close(None).await.unwrap();
-    let st = obs.ok("session.state", json!({})).await;
+    // The service takes the agent's goodbye on that connection's own task, so the
+    // change is waited for: a state asked for at once can still name the agent.
+    let i = obs
+        .wait_for("the seat is empty", LONG, |e| {
+            e.topic() == "session.changed" && e.data()["controller"].is_null()
+        })
+        .await;
+    let st = obs.events[i].data().clone();
     assert!(
-        st["controller"].is_null() && st["orphan_s"].is_number(),
+        st["orphan_s"].is_number(),
         "nobody holds control and the orphan clock runs: {st}"
     );
     let i = obs

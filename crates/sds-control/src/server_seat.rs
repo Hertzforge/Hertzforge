@@ -461,6 +461,12 @@ impl Service {
         }
     }
 
+    /// The run the seat's closing note is kept for has ended: the note stays for
+    /// that run's record, which may close after the service sees the end.
+    pub(super) fn seat_note_run_ended(&self) {
+        self.opts.record.closing.mark_ended(SEAT_NOTE);
+    }
+
     /// Keep the run scope's closing note for `module`'s run, while an agent holds
     /// the seat for a run scope: set before an agent's start is carried out, so a
     /// run that ends at once still has it.

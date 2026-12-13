@@ -39,12 +39,19 @@ fn no_driver() -> FixedScanner {
 }
 
 async fn service() -> (Arc<Service>, SocketAddr, SocketAddr) {
-    let opts = options(
+    service_writing(Duration::ZERO).await
+}
+
+/// The service, its records written with `write_delay` before each write: a disk
+/// slow enough that a record closes after the service has seen its run end.
+async fn service_writing(write_delay: Duration) -> (Arc<Service>, SocketAddr, SocketAddr) {
+    let mut opts = options(
         no_driver(),
         4.0,
         Duration::from_secs(30),
         Duration::from_secs(5),
     );
+    opts.record.write_delay = write_delay;
     std::fs::create_dir_all(&opts.data_root).unwrap();
     let svc = Service::with_options(opts);
     svc.set_site_ceiling(Arc::new(FixedCeiling(Level::Run)));
@@ -916,4 +923,47 @@ async fn a_series_scopes_seat_returns_note_is_in_the_last_run_folder() {
         assert!(Instant::now() < until, "the seat never returned: {s}");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+}
+
+/// The note is kept for a record that closes after the service has seen the run
+/// end, as on a slow disk: the orphan clock's tick then comes first, and the note
+/// must still be there when the record closes. One run, so that no earlier record
+/// of the series is still closing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_series_scopes_seat_returns_note_waits_for_a_record_that_closes_late() {
+    let (_svc, people, agents) = service_writing(Duration::from_millis(10)).await;
+    let mut p = Client::connect(people).await;
+    let mut a = Client::connect(agents).await;
+    configured(&mut p, &short(1.0)).await;
+    connected(&mut p).await;
+    hand_off(&mut p, "series", json!([])).await;
+    let seq = sequence("late record", json!([run_step(&short(1.0))]));
+    approved_sequence(&mut p, &mut a, &seq).await;
+    a.ok("sequence.start", json!({})).await;
+    let done = status_until(&mut p, ended).await;
+    assert_eq!(done["state"], "completed", "{done}");
+    // The seat is back before the record has closed: the tick came first.
+    let until = Instant::now() + LONG;
+    loop {
+        let s = p.ok("session.state", json!({})).await;
+        if s["role"] == "controller" {
+            break;
+        }
+        assert!(Instant::now() < until, "the seat never returned: {s}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let out = p.ok("run.outcome", json!({"module": "random"})).await;
+    assert_eq!(out["complete"], false, "the record is still closing: {out}");
+    let folder = last_folder(&mut p).await;
+    let log = folder_log(&folder);
+    let notes: Vec<&Value> = log
+        .iter()
+        .filter(|e| e["data"]["action"] == "series_scope_ended")
+        .collect();
+    assert_eq!(
+        notes.len(),
+        1,
+        "the folder's log has the note once: {log:?}"
+    );
+    assert_eq!(notes[0]["kind"], "note", "{}", notes[0]);
 }

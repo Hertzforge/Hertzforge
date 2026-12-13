@@ -82,14 +82,6 @@ fn dispatched() -> BTreeSet<String> {
     out
 }
 
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
-
 fn snapshot(path: &Path) -> Option<(Vec<u8>, std::time::SystemTime)> {
     let bytes = std::fs::read(path).ok()?;
     let mtime = std::fs::metadata(path).ok()?.modified().ok()?;
@@ -184,7 +176,7 @@ async fn no_protocol_method_changes_the_seat_setting() {
     std::fs::write(paths.key(), made.key_pair.serialize_pem()).unwrap();
     let station_fp = seat::fingerprint(made.cert.der());
     let bench = identity("bench box");
-    let port = free_port();
+    let port = support::free_port();
     let hash = seat::hash_password("a long admin password").unwrap();
     let setting = Setting {
         enabled: false,

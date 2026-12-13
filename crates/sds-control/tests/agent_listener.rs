@@ -41,14 +41,6 @@ struct Station {
     person: SocketAddr,
 }
 
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
-
 impl Station {
     /// The station, or `None` (the test skipped, and why said) where its seat folder
     /// cannot be given a station folder's rules (Windows, not elevated).
@@ -192,7 +184,7 @@ async fn an_installed_client_connects_and_gets_the_same_hello_as_a_person() {
         return;
     };
     let bench = identity("bench box");
-    let port = free_port();
+    let port = support::free_port();
     st.set(st.on(port, &[("bench box", &bench, 1)])).await;
     let (mut ws, hello) = agent(&st, port, Some(&bench)).await.expect("connects");
     assert_eq!(hello, person_hello(st.person).await);
@@ -225,7 +217,7 @@ async fn a_certificate_not_installed_no_certificate_and_plain_websocket_are_refu
     };
     let bench = identity("bench box");
     let stranger = identity("bench box");
-    let port = free_port();
+    let port = support::free_port();
     st.set(st.on(port, &[("bench box", &bench, 1)])).await;
     assert!(listening(port).await, "the agent listener is open");
     let e = agent(&st, port, Some(&stranger)).await.err();
@@ -254,7 +246,7 @@ async fn turning_the_seat_off_drops_the_connection_and_closes_the_port() {
         return;
     };
     let bench = identity("bench box");
-    let port = free_port();
+    let port = support::free_port();
     let on = st.on(port, &[("bench box", &bench, 1)]);
     st.set(on.clone()).await;
     let (mut ws, _) = agent(&st, port, Some(&bench)).await.expect("connects");
@@ -292,7 +284,7 @@ async fn removing_a_client_drops_only_its_connection() {
     };
     let a = identity("a");
     let b = identity("b");
-    let port = free_port();
+    let port = support::free_port();
     st.set(st.on(port, &[("a", &a, 1), ("b", &b, 3)])).await;
     let (mut wa, _) = agent(&st, port, Some(&a)).await.expect("a connects");
     let (mut wb, _) = agent(&st, port, Some(&b)).await.expect("b connects");
@@ -320,7 +312,7 @@ async fn while_the_setting_is_off_the_agent_port_is_not_listening() {
         return;
     };
     let bench = identity("bench box");
-    let port = free_port();
+    let port = support::free_port();
     // No file.
     tokio::time::sleep(POLL * 5).await;
     assert!(!listening(port).await, "no file: not listening");
@@ -360,11 +352,14 @@ async fn a_new_listen_address_rebinds() {
         return;
     };
     let bench = identity("bench box");
-    let (p1, p2) = (free_port(), free_port());
+    let (p1, p2) = (support::free_port(), support::free_port());
     st.set(st.on(p1, &[("bench box", &bench, 1)])).await;
-    assert!(listening(p1).await);
+    assert!(listening(p1).await, "listening on {p1}");
     st.set(st.on(p2, &[("bench box", &bench, 1)])).await;
-    assert!(!listening(p1).await, "the old address is closed");
+    assert!(
+        !listening(p1).await,
+        "the old address {p1} is closed (the new one is {p2})"
+    );
     agent(&st, p2, Some(&bench))
         .await
         .expect("connects on the new address");
@@ -402,7 +397,7 @@ async fn every_run_log_names_the_seat_setting_at_the_start() {
         return;
     };
     let bench = identity("bench box");
-    let port = free_port();
+    let port = support::free_port();
     st.set(st.on(port, &[("bench box", &bench, 1)])).await;
     let mut c = Client::connect(st.person).await;
     c.ok("session.claim", json!({"name": "Shell"})).await;
@@ -450,7 +445,7 @@ async fn a_change_during_a_run_is_in_its_log() {
         return;
     };
     let bench = identity("bench box");
-    let port = free_port();
+    let port = support::free_port();
     st.set(st.on(port, &[("bench box", &bench, 1)])).await;
     let mut c = Client::connect(st.person).await;
     c.ok("session.claim", json!({"name": "Shell"})).await;
@@ -517,7 +512,7 @@ async fn idle_sockets_from_one_address_cannot_hold_more_than_its_cap() {
         return;
     };
     let bench = identity("bench box");
-    let port = free_port();
+    let port = support::free_port();
     st.set(st.on(port, &[("bench box", &bench, 1)])).await;
     let mut idle = Vec::new();
     for _ in 0..agent_seat::MAX_HANDSHAKES_PER_PEER {
@@ -566,7 +561,7 @@ fn the_setting_is_read_while_the_blocking_pool_is_full() {
             return;
         };
         let bench = identity("bench box");
-        st.set(st.on(free_port(), &[("bench box", &bench, 1)]))
+        st.set(st.on(support::free_port(), &[("bench box", &bench, 1)]))
             .await;
         assert!(st.service.seat_summary().enabled, "the seat came on");
         drop(hold);
