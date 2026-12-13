@@ -15,11 +15,6 @@ five built-in control laws and when to pick which, what the verdict checks, what
 ladder, imported laws, what a run saves, and the limits of what has been shown. It shares its
 channel table, run bar, setup bar and control-law panel with the other test types.
 
-**Not offered yet.** The control service runs MIMO TWR tests, on the simulator and on an NI
-station, and records each run as this guide describes; the screens are built and work with it.
-The MIMO TWR card is still shown as coming, and cannot be chosen from the test list, until the
-module's tests on hardware and its review are accepted.
-
 ## What a MIMO TWR Test Holds
 
 - **Each control's own record, together.** A reference set is one record per column, at one rate,
@@ -501,10 +496,13 @@ work on the finished run.
 
 - **The laws are young.** No MIMO TWR law has run on a shaker. Their stated limits come from
   synthetic setups and the laws' own test vectors, and the check every law file must pass before
-  hardware is written but has not yet been run.
+  hardware has passed a law file only on the wire loopback.
 - **The simulator's structures are models.** Coupling between shakers, a setup with more controls
   than drives, a nearly singular setup and a structure that softens with level are shown on the
   simulator's structures only; a real test article can do more, and less.
-- **There is no hardware evidence yet.** The first will be a wire loopback, which shows the timing
-  and the drive path (the record's alignment, the ceilings, the guards, stop and abort, a law file
-  arming), not a structure.
+- **The hardware evidence is a wire loopback.** On an NI cDAQ with four outputs wired to four
+  inputs, the bench rows (the record's alignment, the ladder, the ceilings, every guard, stop,
+  abort, a dropped controller, the output's cover, a law file arming only once checked, and the
+  run record's conversion) passed, and a four by four run from this screen identified, held for
+  review, passed every rung and opened in Analysis. Wires show the timing and the drive path, not a
+  structure: nothing has yet been controlled through a shaker.

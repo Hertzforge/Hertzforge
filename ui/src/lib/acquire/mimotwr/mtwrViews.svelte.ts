@@ -6,6 +6,7 @@
  */
 
 import type { ServiceClient } from '$lib/protocol/client.svelte';
+import type { View } from '$lib/protocol/types';
 import { MIMO_TWR_TOPICS, type MimoTwrData, type MimoTwrSubscribeResult } from '$lib/protocol/mimoTwr';
 import { pulseHooks } from '../pulse/pulseScreen';
 import { PulseScreenState } from '../pulse/pulseScreenState.svelte';
@@ -21,8 +22,25 @@ export const MTWR_HOOKS: ScreenHooks = {
 	feed: { method: 'mimo_twr.subscribe', topic: MIMO_TWR_TOPICS.data, params: (plots, rate) => mtwrSubscription(plots, rate) }
 };
 
+/**
+ * The run whose data a plot may draw: the run the service reports now. A frame of another run is
+ * not drawn, so New Run does not leave the last run's plots on screen until the next run sends
+ * its first frame (the loopback bench, 2026-12-13: the Convergence plot showed the finished run's
+ * errors through the next run's identification). `undefined` until the run state has been read.
+ */
+export type CurrentRun = () => string | null | undefined;
+
 export class MtwrViewsState extends PulseScreenState<MimoTwrData, MimoTwrSubscribeResult> {
-	constructor(control: ServiceClient, opts: ScreenOptions) {
+	private readonly currentRun: CurrentRun;
+
+	constructor(control: ServiceClient, opts: ScreenOptions, currentRun: CurrentRun = () => undefined) {
 		super(control, MTWR_HOOKS, opts, null);
+		this.currentRun = currentRun;
+	}
+
+	override views(id: string): View[] {
+		const run = this.currentRun();
+		if (run !== undefined && this.data && this.data.run_id !== run) return [];
+		return super.views(id);
 	}
 }
