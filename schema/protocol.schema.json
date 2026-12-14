@@ -354,6 +354,7 @@
         "overlay_phase": {"$ref": "#/$defs/arrayRef"},
         "overlay_triangles": {"$ref": "#/$defs/arrayRef"},
         "overlay_lines": {"$ref": "#/$defs/arrayRef"},
+        "overlay_from": {"type": "integer", "minimum": 0},
         "element_values": {
           "type": "object",
           "required": ["quantity", "label", "unit", "scalar", "elements", "triangles", "owner", "shapes", "max"],
@@ -480,7 +481,8 @@
         "value_label": {"type": "string"},
         "value_range": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
         "selects": {"const": "shape3d"},
-        "matched": {"type": "array", "items": {"type": "array", "items": {"type": "integer", "minimum": 0}, "minItems": 2, "maxItems": 2}}
+        "matched": {"type": "array", "items": {"type": "array", "items": {"type": "integer", "minimum": 0}, "minItems": 2, "maxItems": 2}},
+        "opens": {"type": "array", "items": {"type": "integer", "minimum": 0}, "minItems": 2, "maxItems": 2}
       }
     },
     "matrixAxis": {

@@ -12,6 +12,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from hertzforge.core.matches import LOWEST_MAC
+
 from . import views as v
 from .descriptors import Operation, Option, Param
 from .mode_pairs import FIRST_MODES, SECOND_MODES
@@ -23,7 +25,7 @@ TABLED = Param('object', 'Object', 'enum',
 SHAPES = Param('shapes', 'Shape set', 'enum', options_from='objects:shape_set')
 FIRST = Param('first', 'Basis', 'enum', options_from='objects:shape_set')
 SECOND = Param('second', 'Compared', 'enum', options_from='objects:shape_set')
-THRESHOLD = Param('threshold', 'Lowest MAC', 'number', default=0.7, min=0.0, max=1.0,
+THRESHOLD = Param('threshold', 'Lowest MAC', 'number', default=LOWEST_MAC, min=0.0, max=1.0,
                   step=0.05)
 NAME = Param('name', 'Name', 'string', default='Matched Modes')
 #: the MAC squares to keep, row and column numbered from 1 as the grid

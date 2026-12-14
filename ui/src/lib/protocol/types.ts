@@ -359,6 +359,11 @@ export interface Shape3DView {
 	 */
 	overlay_triangles?: Uint32Array;
 	overlay_lines?: Uint32Array;
+	/**
+	 * With `overlay_triangles` and `overlay_lines`, the row in `nodes` where the second geometry's
+	 * nodes begin: its nodes no overlay face or line uses are dots the overlay moves.
+	 */
+	overlay_from?: number;
 	/** Overlay k goes with mode k, and stepping the modes steps the pairs (Matched Modes). */
 	paired?: boolean;
 	/** Ties playback to a spectrum of the same result with this link, which marks its time. */
@@ -563,6 +568,8 @@ export interface MatrixView {
 	selects?: 'shape3d';
 	/** [row, column] pairs already kept as matched modes, marked in red. */
 	matched?: [number, number][];
+	/** The [row, column] cell the shape view shows before any is clicked (two sets on two geometries). */
+	opens?: [number, number];
 }
 
 /** Rows of values against frequency, such as MIMO Random's error per control (`heatmap`). */

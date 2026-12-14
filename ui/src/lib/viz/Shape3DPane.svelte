@@ -95,7 +95,7 @@
 	import { formatCount, formatFixed, formatNumber } from './format';
 	import { amplitudeUnit, linearColors, span as pointSpan } from './points';
 	import { sphereSprite } from './sphere';
-	import { looseRows, splitOnFaces } from './edges';
+	import { shapeDots, splitOnFaces } from './edges';
 	import { homeFit, homePose as poseOf } from './fit';
 	import { StageCamera, isSquare, lookAtFace, turnView } from './projection';
 
@@ -632,6 +632,8 @@
 	let dots: Points | null = null;
 	/** The nodes no element draws, as dots that move with a mode or a motion. */
 	let looseDots: Points | null = null;
+	/** The second geometry's nodes no overlay face or line uses, moved by the overlay. */
+	let overlayDots: Points | null = null;
 	let leftOut: Points | null = null;
 	/** A second set of places, drawn in their own color and not clicked (`pick.others`): a mate's other side, held and not. */
 	let otherOn: Points | null = null;
@@ -863,6 +865,7 @@
 		overlaySurface.visible = visible;
 		if (overlayOutline) overlayOutline.visible = visible;
 		if (overlayEdges) overlayEdges.visible = visible;
+		if (overlayDots) overlayDots.visible = visible;
 		dirty = true;
 		if (!o || !current) return;
 		const columns = view.overlays!.length;
@@ -1085,6 +1088,21 @@
 					scene.add(overlayEdges);
 				}
 			}
+			const loose = shapeDots(view).overlay;
+			if (loose?.length) {
+				// a test geometry of bare points: no face or line carries the overlay's motion, so
+				// each node is a dot the overlay moves
+				const g = new BufferGeometry();
+				g.setAttribute('position', position);
+				g.setAttribute('shape', overlayAttr);
+				g.setAttribute('shapeImag', overlayImagAttr);
+				g.setIndex(new BufferAttribute(loose, 1));
+				overlayDots = new Points(g, displaced(new PointsMaterial({ color: OVERLAY_COLOR, size: 7, sizeAttenuation: false })));
+				overlayDots.frustumCulled = false;
+				overlayDots.renderOrder = 3;
+				overlayDots.visible = false;
+				scene.add(overlayDots);
+			}
 		}
 
 		if (view.arrows && view.arrows.axes.length) {
@@ -1193,7 +1211,8 @@
 				scene.add(mutedSurface);
 			}
 		}
-		const loose = view.modes.length || view.motion ? looseRows(view.nodes.length / 3, view.triangles, view.lines) : null;
+		// a second geometry's nodes are the overlay's to move, not the mode's
+		const loose = shapeDots(view).mode;
 		if (loose?.length && !view.pick) {
 			// a measured point beside a few elements: no face or line carries its motion, so it
 			// is a dot, deformed and colored as the faces are
@@ -1806,6 +1825,7 @@
 		mutedSurface?.geometry.dispose();
 		dots?.geometry.dispose();
 		looseDots?.geometry.dispose();
+		overlayDots?.geometry.dispose();
 		leftOut?.geometry.dispose();
 		otherOn?.geometry.dispose();
 		otherOff?.geometry.dispose();
