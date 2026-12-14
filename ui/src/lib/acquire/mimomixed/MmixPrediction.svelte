@@ -8,15 +8,17 @@
 	 * by its channel. Shapes and words carry every state; the color only repeats them.
 	 */
 	import type { MimoMixedPrediction } from '$lib/protocol/mimoMixed';
-	import { MMIX_REFUSAL_WORDS, needWords, volts } from './mmixWords';
+	import { asDrive, MMIX_REFUSAL_WORDS, needWords, volts } from './mmixWords';
 
 	interface Props {
 		prediction: MimoMixedPrediction;
 		/** A channel's name. */
 		names: (channel: number) => string;
+		/** A control's unit, from the channel table; g where the table does not say. */
+		unitOf?: (channel: number) => string;
 		testid?: string;
 	}
-	let { prediction, names, testid = 'mmix-prediction' }: Props = $props();
+	let { prediction, names, unitOf = () => 'g', testid = 'mmix-prediction' }: Props = $props();
 
 	const name = (c: number) => names(c) || `Channel ${c}`;
 	const share = (need: number, ceiling: number) => (ceiling > 0 ? Math.min(1.25, need / ceiling) : 0);
@@ -31,7 +33,7 @@
 		<p class="aq-notice warn aq-small" role="alert" data-testid="{testid}-refused">{MMIX_REFUSAL_WORDS[refused as keyof typeof MMIX_REFUSAL_WORDS] ?? refused}: the run cannot engage on this setup, and no override passes it.</p>
 	{/if}
 	{#if fit}
-		<p class="aq-notice warn aq-small" data-testid="{testid}-cannot-fit">The budget cannot fit: drive {name(fit.drive)} needs {volts(fit.need_v)} against its {volts(fit.ceiling_v)} peak ceiling at {fit.time_s ?? '-'} s into the schedule.</p>
+		<p class="aq-notice warn aq-small" data-testid="{testid}-cannot-fit">The budget cannot fit: {asDrive(name(fit.drive))} needs {volts(fit.need_v)} against its {volts(fit.ceiling_v)} peak ceiling at {fit.time_s ?? '-'} s into the schedule.</p>
 	{/if}
 	{#if worst && worst.need_v !== null && worst.ceiling_v !== null}
 		{@const s = share(worst.need_v, worst.ceiling_v)}
@@ -39,7 +41,7 @@
 		<h3>The Forecast's Nearest Approach to a Ceiling</h3>
 		<ul class="bars" data-testid="{testid}-forecast">
 			<li data-testid="{testid}-drive-{worst.drive}" data-over={over}>
-				<span class="nm">Drive {name(worst.drive)}</span>
+				<span class="nm">{asDrive(name(worst.drive))}</span>
 				<span class="bar" aria-hidden="true"><span class="fill" class:over style:width="{(s * 80).toFixed(1)}%"></span><span class="ceil" style:left="80%"></span></span>
 				<span class="words aq-small">{over ? 'Over: ' : ''}{needWords(worst.need_v, worst.ceiling_v)}{worst.time_s ? ` at ${worst.time_s} s` : ''}</span>
 			</li>
@@ -72,7 +74,7 @@
 				<thead><tr><th>Control</th><th class="num">Random rms</th><th class="num">Tones rms</th><th class="num">Total rms</th></tr></thead>
 				<tbody>
 					{#each prediction.controls as c (c.control)}
-						<tr><td>{name(c.control)}</td><td class="num">{num(c.random_rms)}</td><td class="num">{num(c.tone_rms)}</td><td class="num">{num(c.total_rms)}</td></tr>
+						<tr><td>{name(c.control)}</td><td class="num">{num(c.random_rms, unitOf(c.control))}</td><td class="num">{num(c.tone_rms, unitOf(c.control))}</td><td class="num">{num(c.total_rms, unitOf(c.control))}</td></tr>
 					{/each}
 				</tbody>
 			</table>

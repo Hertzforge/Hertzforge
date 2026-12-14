@@ -21,6 +21,8 @@ export interface MixedVerbContext {
 	setupErrors: number;
 	busy: string | null;
 	pending: string | null;
+	/** The service holds a channel table it restored across a restart; Arm and Start wait on it. */
+	tableRestored?: boolean;
 }
 
 export type MixedVerbId = 'hold' | 'resume';
@@ -39,7 +41,8 @@ function runContext(ctx: MixedVerbContext) {
 		setup: ctx.setup,
 		setupErrors: ctx.setupErrors,
 		busy: ctx.busy,
-		pending: ctx.pending
+		pending: ctx.pending,
+		tableRestored: ctx.tableRestored
 	};
 }
 
