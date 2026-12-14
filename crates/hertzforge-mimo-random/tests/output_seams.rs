@@ -272,3 +272,72 @@ fn identification_keeps_a_real_time_output_fed_across_every_seam() {
     );
     assert!(s.ran_dry.is_none(), "{:?}", s.ran_dry);
 }
+
+/// Run the closed loop on the real-time station with `host_ms` of extra work
+/// between loops (the bench laptop's 4 by 4 loop took 60 to 400 ms there), and
+/// say what the output did.
+fn closed_loop_with_slow_host(feed: bool, host_ms: u64) -> (MimoRandomService, Seen) {
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    let mut svc = bench_service(seen.clone());
+    svc.set_gap_feed(Some(feed));
+    svc.start().expect("feasibility and arm");
+    svc.run_noise_floor().expect("the noise floor");
+    svc.run_identification().expect("the identification");
+    assert_eq!(svc.state(), MimoState::Gate, "{:?}", svc.trip());
+    svc.proceed().expect("past the gate");
+    assert_eq!(svc.state(), MimoState::Predict, "{:?}", svc.trip());
+    svc.proceed().expect("past the prediction");
+    let mut loops = 0;
+    while svc.state().is_running() && loops < 6 {
+        if svc.loop_tick().is_err() {
+            break;
+        }
+        loops += 1;
+        std::thread::sleep(Duration::from_millis(host_ms));
+    }
+    let s = seen.lock().unwrap().clone();
+    (svc, s)
+}
+
+/// The defect this guards (cDAQ loopback, 2026-12-13): the work between two
+/// control loops outlasts the output buffer and the generation stops. With the
+/// gap feed the output is written through the whole of that work.
+#[test]
+#[cfg_attr(debug_assertions, ignore)]
+fn the_closed_loop_keeps_a_real_time_output_fed_through_slow_loops() {
+    let (svc, s) = closed_loop_with_slow_host(true, 250);
+    eprintln!(
+        "fed: longest host gap between accepted drive writes {:.1} ms; ran dry: {:?}; \
+         {} loops",
+        s.longest_gap_ms,
+        s.ran_dry,
+        svc.loop_count()
+    );
+    assert!(svc.trip().is_none(), "{:?}", svc.trip());
+    assert!(svc.loop_count() >= 6, "six loops ran: {}", svc.loop_count());
+    assert!(s.ran_dry.is_none(), "the output ran dry: {:?}", s.ran_dry);
+    let coverage_ms = (BLOCK * (LOOKAHEAD_BLOCKS + 1)) as f64 / FS_HZ * 1e3;
+    assert!(
+        s.longest_gap_ms < coverage_ms,
+        "no write gap reaches the {coverage_ms:.0} ms buffer: {:.1} ms",
+        s.longest_gap_ms
+    );
+    assert!(
+        !svc.log()
+            .events()
+            .iter()
+            .any(|e| format!("{e:?}").contains("outlasted the drive fed")),
+        "no silence was played between loops"
+    );
+}
+
+/// The same run without the feed runs the output dry: the test above can fail.
+#[test]
+#[cfg_attr(debug_assertions, ignore)]
+fn without_the_gap_feed_a_slow_loop_runs_the_output_dry() {
+    let (_svc, s) = closed_loop_with_slow_host(false, 250);
+    assert!(
+        s.ran_dry.is_some(),
+        "250 ms between loops with nothing feeding a 60 ms buffer must run it dry"
+    );
+}
