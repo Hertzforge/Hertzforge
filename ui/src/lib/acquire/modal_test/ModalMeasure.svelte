@@ -311,7 +311,7 @@
 				<h2 class="outcome">{MODAL_OUTCOME_WORDS[end.outcome] ?? end.outcome}</h2>
 				{#if MODAL_OUTCOME_HELP[end.outcome]}<p class="help" data-testid="mt-end-help">{MODAL_OUTCOME_HELP[end.outcome]}</p>{/if}
 				<p class="hint">{end.message}</p>
-				{#if record}<RunRecordLine {record} ended />{/if}
+				{#if record}<RunRecordLine {record} ended actions={!opener} />{/if}
 				{#if record && opener}<RunOpenActions {record} {opener} />{/if}
 			</section>
 		{/if}
