@@ -190,7 +190,9 @@ def test_frfs_that_start_above_zero_play_nothing_below_their_first_line():
     plant = _plant(_frfs(lines=lines))
     assert plant.first_line == 2 and plant.matrix.shape[0] == 33 and plant.last_hz == 1024.0
     assert not plant.matrix[:2, :2].any()
-    assert np.array_equal(plant.matrix[2:], _plant().matrix[2:33])
+    # the two sets are synthesized on arrays of different lengths, so their values agree to
+    # rounding and not bit for bit
+    assert np.allclose(plant.matrix[2:], _plant().matrix[2:33], rtol=1e-12, atol=0.0)
     # the gauge at the drive reads the drive at every line
     assert np.allclose(plant.matrix[:, 2, 0], -100.0)
     assert plant.summary() == ('33 lines to 1024 Hz, 2 drives, 3 outputs; no response '
