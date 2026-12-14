@@ -980,3 +980,58 @@ def test_a_virtual_points_rows_open_in_the_sheet():
         SpecificationDraft(channels=['1', ''], dims=['acceleration'] * 2,
                            frequencies=[20.0, 2000.0],
                            levels=[[1e-3, 1e-3], [1e-3, 1e-3]])
+
+
+def _measured_specification():
+    """Two channels on even lines whose cross term changes its coherence
+    and its phase from line to line, as a measured cross-spectral matrix
+    does, with a 0 Hz line of no level."""
+    f = np.arange(0.0, 201.0, 2.0)
+    saa = np.where(f > 0, 0.02, 0.0)
+    sbb = np.where(f > 0, 0.01 * (1.0 + f / 100.0), 0.0)
+    coherence = 0.2 + 0.6 * f / f[-1]
+    sab = np.sqrt(coherence * saa * sbb) * np.exp(1j * np.radians(30.0 + 90.0 * f / f[-1]))
+    rows = np.array([saa, sab, np.conj(sab), sbb], dtype=complex)
+    blank = np.full(len(f), np.nan)
+    spec = hertzforge.Specification(
+        f, rows, response_dof=['1X+', '1X+', '2X+', '2X+'],
+        reference_dof=['1X+', '2X+', '1X+', '2X+'],
+        ordinate_dim='acceleration**2/frequency',
+        abort_upper=np.array([saa * 10 ** 0.6, blank, blank, sbb * 10 ** 0.6]),
+        abort_lower=np.array([saa * 10 ** -0.6, blank, blank, sbb * 10 ** -0.6]))
+    spec.interpolation = 'bin'
+    return spec
+
+
+def test_a_band_edit_of_every_channel_keeps_the_cross_terms_a_sheet_cannot_state():
+    """A measured cross term varies over frequency, and a sheet holds a
+    cross term as one coherence and phase, so it leaves that pair
+    unstated. Written back whole, the sheet used to replace the
+    specification with what it stated, and an edit of the abort band
+    alone dropped every cross term."""
+    project = hertzforge.Project('t')
+    measured = _measured_specification()
+    project.add('Measured', measured)
+    draft = SpecificationDraft.from_specification(measured)
+    assert draft.form == 'lines' and draft.pairs[(0, 1)] is None
+    project.author_specification('Measured', draft.with_band('abort', -30.0, 30.0),
+                                 replace=True)
+    out = project['Measured']
+    assert list(zip(out.response_dof, out.reference_dof)) == \
+        list(zip(measured.response_dof, measured.reference_dof))
+    assert np.array_equal(out.abscissa, measured.abscissa), 'its own lines, 0 Hz with them'
+    assert np.abs(measured.ordinate[1][1:]).min() > 0 and np.ptp(np.angle(measured.ordinate[1][1:])) > 1
+    assert np.allclose(out.ordinate, measured.ordinate, rtol=1e-12, atol=0)
+    lit = measured.abscissa > 0
+    for record in (0, 3):
+        level = np.real(out.ordinate[record])[lit]
+        assert np.allclose(out.limits['abort_upper'][record][lit], level * 1e3)
+        assert np.allclose(out.limits['abort_lower'][record][lit], level * 1e-3)
+    # every pair stated, or the sheet in another form: the specification is the sheet's
+    stated = SpecificationDraft.from_specification(out).with_all_pairs(0.0)
+    project.author_specification('Measured', stated, replace=True)
+    assert not np.abs(project['Measured'].ordinate[1]).any(), 'the stated pair is written'
+    project['Measured'] = _measured_specification()
+    folded = SpecificationDraft.from_specification(project['Measured']).to_breakpoints()
+    project.author_specification('Measured', folded, replace=True)
+    assert project['Measured'].num_records == 2 and project['Measured'].interpolation == 'log_log'
