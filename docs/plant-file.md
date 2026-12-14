@@ -129,8 +129,8 @@ played, and the number of modes and softening modes (or the FRF's lines and line
 
 ## A Plant from a Project
 
-A project writes a modal plant file from its own objects: a shape set and the test's channel
-table.
+A project writes a plant file from its own objects: a shape set or a set of FRFs, and the
+test's channel table. A shape set makes a modal plant:
 
 ```python
 plant = project.simulation_plant('Modes', 'Channel Table', force_per_volt=100.0,
@@ -160,6 +160,29 @@ run's sample rate, `plant.frf(frequencies, sample_rate)` is the response the sim
 that rate: the plain filter's own response, or the fitted plant's response behind its delay, up
 to the top of its band. `plant.summary()` says how many modes were moved up and left out.
 
-In the analysis service, the operation `project.simulation_plant` previews the plant and the
-request `project.plant_file` writes its file and answers the path and the checksum to select the
-station with (`schema/PROTOCOL.md`, "A plant for the simulator").
+A set of FRFs makes an FRF plant file the same way:
+
+```python
+plant = project.simulation_plant('FRFs', 'Channel Table', force_per_volt=100.0,
+                                 force_unit='lbf', sample_rate=16384.0)
+```
+
+Each output row reads the FRF of its own quantity at its node and direction for the reference at
+every drive's node and direction, in the row's unit; a row along the other direction of a
+record's axis has its sign turned. The FRFs have declared units. FRFs per unit force are scaled
+by `force_per_volt`, and FRFs per volt of drive are played as they are, with no `force_per_volt`.
+A force row at a drive, when the FRFs are per unit force and hold no record for it, reads the
+force the drive makes. `records` picks the records to read from. The file's line `k` is at
+`k * df_hz`, so the FRFs' lines are evenly spaced and start a whole number of spacings from
+0 Hz; the lines below their first are written as zero. `block_frames` is the file's.
+
+`plant.frf(frequencies)` is the matrix read line to line. With the run's sample rate it is the
+response the simulator plays: at the FRFs' own lines it is the matrix, behind the delay, when
+the lines' period is a power of two samples and no more than the 8192 samples the simulator
+plays. A longer period is cut to 8192 samples with a tapered tail, which plays a narrow peak
+wider and lower than the FRFs hold it; `plant.played_samples(sample_rate)` gives both lengths.
+
+In the analysis service, the operations `project.simulation_plant` (from a shape set) and
+`project.simulation_plant_frf` (from FRFs) preview the plant, and the request
+`project.plant_file` writes its file and answers the path and the checksum to select the station
+with (`schema/PROTOCOL.md`, "A plant for the simulator").

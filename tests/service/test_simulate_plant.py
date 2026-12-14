@@ -15,6 +15,7 @@ import pytest
 
 import hertzforge
 from hertzforge.core.channel_table import ChannelTable
+from hertzforge.core.data import Frf
 from hertzforge.service import projects, verbs
 from hertzforge.service.ops_simulate import OPERATIONS, PREVIEW_ELEMENTS, plant_file
 from hertzforge.service.protocol import ProtocolError
@@ -217,3 +218,176 @@ def test_over_the_socket_the_force_is_typed_in_the_display_system(project, tmp_p
     assert np.allclose(spectrum['series'][0]['y'], np.abs(plant.frf(lines))[:, 0, 0], rtol=1e-6)
     assert spectrum['y']['unit'] == 'g/V', 'a plant is read in its own units'
     assert 'result' not in unknown and 'path' in unknown['error']['message']
+
+
+# ---- a plant from FRFs -------------------------------------------------------------
+
+FRF_OP = OPERATIONS[1]
+#: every output of the fixture's table against both of its drives
+PAIRS = [(response, reference) for response in ('2X+', '3X+', '4X+')
+         for reference in ('1X+', '2X+')]
+
+
+def _frfs(shapes, lines, units=('m/s^2', 'N'), scale=1.0):
+    """The elastic modes' accelerations per unit force at `PAIRS`, declared in `units`."""
+    response, reference = [p[0] for p in PAIRS], [p[1] for p in PAIRS]
+    si = shapes.kept([1, 2, 3]).synthesize_frf(lines, response, reference, power=2) * scale
+    frf = Frf(lines, si * si_factor(units[1]) / si_factor(units[0]),
+              response_dof=response, reference_dof=reference)
+    frf.define_units(*units)
+    return frf
+
+
+@pytest.fixture
+def measured(project):
+    """The fixture project with FRFs to 1024 Hz, 2 Hz apart, per unit force; the same per
+    volt of a drive that makes 40 N a volt; and lines too fine to play whole."""
+    shapes = project['Modes']
+    project.add('Measured', _frfs(shapes, np.arange(0.0, 1025.0, 2.0)))
+    project.add('Per volt', _frfs(shapes, np.arange(0.0, 1025.0, 2.0), ('g', 'V'), 40.0))
+    project.add('Fine', _frfs(shapes, np.arange(0.0, 60.01, 0.25)))
+    return project
+
+
+def frf_values(project, **given):
+    given = {'source': 'Measured', 'table': 'Channels', 'force_per_volt': 100.0 * LBF, **given}
+    return FRF_OP.resolve(given, objects={name: projects.kind_of(obj)
+                                          for name, obj in project.items()}, verbs={})
+
+
+def frf_run(project, **given):
+    return FRF_OP.run(project, frf_values(project, **given))
+
+
+def test_the_preview_of_a_plant_from_frfs_is_its_rows_and_the_frfs_it_holds(measured, validate):
+    views = frf_run(measured)
+    wire_views(views, validate)
+    spectrum, table, reading = views
+    plant = measured.simulation_plant('Measured', 'Channels', force_per_volt=100.0,
+                                      force_unit='lbf')
+    assert plant.kind == 'frf'
+    assert table['rows'] == [['4', 'Drive', '1X+', '', 'V'], ['5', 'Drive', '2X+', '', 'V'],
+                             ['1', 'Output', '2X+', 'acceleration', 'g'],
+                             ['2', 'Output', '3X-', 'acceleration', 'g'],
+                             ['3', 'Output', '4X+', 'acceleration', 'g']]
+    assert [line['name'] for line in spectrum['series']] == [
+        '2X+ / 1X+', '3X- / 1X+', '4X+ / 1X+', '2X+ / 2X+', '3X- / 2X+', '4X+ / 2X+']
+    assert spectrum['y']['unit'] == 'g/V' and spectrum['title'].endswith('of the structure')
+    # drawn at the FRFs' own lines above 0 Hz
+    lines = np.asarray(spectrum['series'][0]['x'])
+    assert np.array_equal(lines, np.arange(2.0, 1025.0, 2.0))
+    assert np.allclose(spectrum['series'][1]['y'], np.abs(plant.matrix[1:, 1, 0]))
+    assert np.allclose(spectrum['series'][5]['y'], np.abs(plant.matrix[1:, 2, 1]))
+    rows = {row['label']: row['value'] for row in reading['rows']}
+    assert rows['Lines'] == '513, 2 Hz apart, to 1024 Hz'
+    assert rows['Per'] == 'unit force, scaled by the force per volt'
+    assert (rows['Drives'], rows['Outputs'], rows['Units']) == (2.0, 3.0, 'g')
+    assert rows['Delay'] == 256.0 and rows['Drawn'] == 'all 6 FRFs'
+    assert 'above 1024 Hz is nothing' in rows['Note'] and 'Below' not in rows
+    assert 'Measured' in measured and len(list(measured)) == 5, 'a preview keeps nothing'
+
+
+def test_with_the_runs_sample_rate_the_frf_preview_says_what_the_simulator_plays(measured):
+    spectrum, _table_view, reading = frf_run(measured, sample_rate=4096.0, delay=3, block=64)
+    plant = measured.simulation_plant('Measured', 'Channels', force_per_volt=100.0,
+                                      force_unit='lbf', block_frames=64,
+                                      transport_delay_samples=3)
+    lines = np.asarray(spectrum['series'][0]['x'])
+    assert spectrum['title'].endswith('as played')
+    assert np.allclose(spectrum['series'][4]['y'], np.abs(plant.frf(lines, 4096.0))[:, 1, 1])
+    rows = {row['label']: (row['value'], row['status']) for row in reading['rows']}
+    assert rows['Delay'][0] == 67.0 and 'Note' not in rows
+    assert rows['Above'] == (('no response above 1024 Hz, the last line of the FRFs; the run '
+                             'reaches 2048 Hz'), 'warn')
+    # 2 Hz lines are half a second, 2048 samples: all of it is played
+    assert rows['Played'] == ('all 0.5 s the lines hold', 'info')
+    # at a rate the FRFs reach half of, nothing is missing above them
+    _spectrum, _table_view, reading = frf_run(measured, sample_rate=2048.0)
+    assert 'Above' not in {row['label'] for row in reading['rows']}
+
+
+def test_lines_finer_than_the_simulator_plays_are_said_on_the_reading(measured):
+    spectrum, _table_view, reading = frf_run(measured, source='Fine', sample_rate=4096.0)
+    rows = {row['label']: (row['value'], row['status']) for row in reading['rows']}
+    assert rows['Played'] == (('2 s of the 4 s the lines hold: a peak narrower than 0.5 Hz is '
+                              'played wider and lower than the FRFs have it'), 'warn')
+    # the peak at 50 Hz is drawn as it is played, lower than the FRFs hold it
+    plant = measured.simulation_plant('Fine', 'Channels', force_per_volt=100.0, force_unit='lbf')
+    lines = np.asarray(spectrum['series'][0]['x'])
+    at = int(np.argmin(np.abs(lines - 50.0)))
+    assert lines[at] == 50.0
+    assert spectrum['series'][0]['y'][at] < 0.99 * np.abs(plant.frf([50.0])[0, 0, 0])
+    with pytest.raises(ProtocolError, match='more than 16777216 points') as refused:
+        frf_run(measured, source='Fine', sample_rate=5e6)
+    assert refused.value.code == 'refused'
+
+
+def test_frfs_per_volt_are_played_as_they_are_and_take_no_force(measured):
+    spectrum, _table_view, reading = frf_run(measured, source='Per volt', force_per_volt=0.0)
+    rows = {row['label']: row['value'] for row in reading['rows']}
+    assert rows['Per'] == 'volt of drive'
+    same = measured.simulation_plant('Measured', 'Channels', force_per_volt=40.0)
+    assert np.allclose(spectrum['series'][2]['y'], np.abs(same.matrix[1:, 2, 0]))
+    with pytest.raises(ProtocolError, match='per volt of drive already'):
+        frf_run(measured, source='Per volt')
+    with pytest.raises(ProtocolError, match='per unit force, so the plant needs the force'):
+        frf_run(measured, force_per_volt=0.0)
+
+
+@pytest.mark.parametrize('given, message', [
+    ({'records': '1, 2, 3'}, 'no acceleration at 3X for the reference at 2X'),
+    ({'records': '9'}, 'record'),
+    ({'block': 100}, 'a power of two samples; 100 is not'),
+    ({'table': 'Modes'}, 'table'),
+    ({'source': 'Modes'}, 'source'),
+])
+def test_what_a_plant_from_frfs_refuses_the_preview_and_the_file_refuse(
+        measured, given, message):
+    with pytest.raises(ProtocolError, match=message):
+        frf_run(measured, **given)
+    with pytest.raises(ProtocolError, match=message):
+        plant_file(measured, frf_values(measured, **given))
+
+
+def test_the_plant_file_of_frfs_is_the_previewed_plant(measured):
+    said = plant_file(measured, frf_values(measured, block=128, noise=0.002,
+                                           records='1, 2, 3, 4, 5, 6'))
+    path = Path(said['path'])
+    assert said['sha256'] == hashlib.sha256(path.read_bytes()).hexdigest()
+    assert (said['name'], said['kind']) == ('Measured', 'frf')
+    assert said['summary'] == ('513 lines to 1024 Hz, 2 drives, 3 outputs; outputs in g per volt')
+    plant = measured.simulation_plant('Measured', 'Channels', force_per_volt=100.0,
+                                      force_unit='lbf', block_frames=128, noise_rms=0.002)
+    assert json.loads(path.read_text(encoding='utf-8')) == plant.as_file()
+
+
+def test_the_frf_operation_has_no_row_until_the_plant_panel_asks_it():
+    assert FRF_OP.id == 'project.simulation_plant_frf'
+    assert FRF_OP.id in verbs.HIDDEN and verbs.modules_of(FRF_OP) == ('simulate',)
+    # each operation asks for the settings of its own kind of source, and no others
+    assert {p.name for p in FRF_OP.params} & {'maximum', 'rigid', 'band', 'modes'} == set()
+    assert {p.name for p in OP.params} & {'records', 'block'} == set()
+
+
+def test_over_the_socket_the_file_of_frfs_is_built_from_the_frf_operations_values(
+        measured, tmp_path, validate):
+    """`project.plant_file` reads its values as the operation for its source does: FRFs
+    take 100 typed in pounds as 100 lbf a volt, and no setting of a plant from modes."""
+    saved = str(tmp_path / 'plant.hforge')
+    measured.save(saved)
+    given = {'source': 'Measured', 'table': 'Channels', 'force_per_volt': 100.0, 'block': 64}
+    opened, previewed, written, other = (got[-1] for got in asyncio.run(_exchange([
+        ('project.open', {'path': saved}),
+        ('op.run', {'op': 'project.simulation_plant_frf', 'params': given}),
+        ('project.plant_file', {'params': given}),
+        ('project.plant_file', {'params': {**given, 'maximum': 500.0}})])))
+    assert 'result' in opened and 'result' in previewed and 'result' in written
+    validate(written['result'], 'projectPlantFileResult')
+    assert written['result']['kind'] == 'frf'
+    plant = measured.simulation_plant('Measured', 'Channels', force_per_volt=100.0,
+                                      force_unit='lbf', block_frames=64)
+    held = json.loads(Path(written['result']['path']).read_text(encoding='utf-8'))
+    assert held == plant.as_file()
+    spectrum = previewed['result']['views'][0]
+    assert np.allclose(spectrum['series'][0]['y'], np.abs(plant.matrix[1:, 0, 0]), rtol=1e-6)
+    assert 'result' not in other and 'maximum' in other['error']['message']

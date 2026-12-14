@@ -285,6 +285,7 @@ OPERATIONS: dict[str, int | None] = {
     'project.amend_report': PLAN,
     'project.rigid_body_check': PLAN,
     'project.simulation_plant': PLAN,
+    'project.simulation_plant_frf': PLAN,
     'project.create_sensors': PLAN,
     'project.set_sensor': PLAN,
     'project.set_scan_set': PLAN,

@@ -1138,12 +1138,29 @@ numbers, and a `reading` of what the plant holds and what was changed in the set
 structure's, and the reading says so. `project.plant_file` takes the same `params`, builds the
 same plant and writes its file in a folder of the service's own, removed when the service stops;
 it answers the file's `path`, the `sha256` of its bytes, and the plant's `name`, `kind`
-(`modal`) and `summary`. The shell gives the path and the checksum to the control service's
+(`modal`, or `frf` for a plant from FRFs) and `summary`. The shell gives the path and the checksum to the control service's
 `station.select` (`simulator.plant`). Nothing is added to the project by either. A complex or
 unscaled set, a set with no mass unit, a row with no node or direction, a row the set has no
 coefficient at, an output that is neither an acceleration nor a drive's force, a table with no
 Drive row, and a mode at or above half of `sample_rate` are refused (`refused`), each with its
 cause.
+
+A plant is made from a set of FRFs the same way, with the operation
+`project.simulation_plant_frf`, and `project.plant_file` builds that plant when its `source` is
+FRFs. The plant plays the FRFs' matrix by convolution. Each output row reads the FRF of its own
+quantity at its DOF for the reference at every drive's DOF, in the row's unit, so it may be a
+displacement, a velocity or a strain as well as an acceleration or a force. `source` names the
+FRFs and `records` the records picked under them (every record when blank). `force_per_volt`
+scales FRFs per unit force and is refused when it is 0 for them; FRFs per volt of drive are
+played as they are, and it stays 0. `block` is the count of samples the simulator convolves at a
+time, a power of two, which is also the delay it adds; `table`, `sample_rate`, `delay`, `noise`
+and `name` are as above. The `reading` says how many lines the FRFs hold and to what frequency,
+where the plant has no response (below the FRFs' first line and above their last), and, with
+`sample_rate`, how much of the impulse response the simulator plays. FRFs with no declared
+units, lines that are not evenly spaced on a grid from 0 Hz, a drive the FRFs have no reference
+at, references that are forces at some drives and voltages at others, an output row the FRFs
+do not hold for a drive or hold twice, and a value that is not finite are refused, each with
+its cause.
 
 **The console.** `project.journal` gives the session as Python: every verb, settings change and
 import since the project was made or opened, as the line a script would make (`Project.journal`),

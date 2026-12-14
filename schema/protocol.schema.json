@@ -1374,7 +1374,7 @@
         "path": {"type": "string", "minLength": 1},
         "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
         "name": {"type": "string", "minLength": 1},
-        "kind": {"enum": ["modal"]},
+        "kind": {"enum": ["modal", "frf"]},
         "summary": {"type": "string"}
       }
     },

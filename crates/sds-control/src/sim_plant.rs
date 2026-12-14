@@ -797,13 +797,20 @@ mod tests {
             }
             let (held_re, held_im) = (numbers("re"), numbers("im"));
             assert_eq!(held_re.len(), re.len(), "{name}");
+            // A line the plant plays nothing on (below an FRF's first line, above its
+            // last) holds only what rounding leaves of the largest response, and that
+            // differs from one processor to the next: such a line is held to a
+            // thousandth of the largest response, every other line to its own size.
+            let peak = (0..re.len())
+                .map(|e| re[e].hypot(im[e]))
+                .fold(0.0, f64::max);
             for k in 0..n {
                 let at = k * outputs * drives..(k + 1) * outputs * drives;
                 let scale = at.clone().map(|e| re[e].hypot(im[e])).fold(0.0, f64::max);
                 for e in at {
                     let off = (re[e] - held_re[e]).hypot(im[e] - held_im[e]);
                     assert!(
-                        off <= 1e-12 * scale,
+                        off <= 1e-12 * scale.max(1e-3 * peak),
                         "{name}: line {k} element {e} is off by {off}"
                     );
                 }
