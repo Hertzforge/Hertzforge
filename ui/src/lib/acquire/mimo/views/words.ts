@@ -29,6 +29,10 @@ export interface MimoLevelStatus {
 export function mimoLevelStatus(s: MimoStatus | null): MimoLevelStatus {
 	if (!s) return { mark: 'idle', text: 'Waiting for the run', tone: 'info' };
 	const words = MIMO_PHASE_WORDS[s.phase] ?? s.phase;
+	// Idle is also the phase of an applied setup waiting for Start: say which (the card said
+	// "Setup not applied" beside the service's "The service holds this setup"; HMI pass, 2026-12-14).
+	if (s.phase === 'idle' && s.state === 'configured') return { mark: 'idle', text: 'Setup applied, ready to start', tone: 'info' };
+	if (s.phase === 'idle' && s.state === 'finished') return { mark: 'ended', text: s.end?.message ?? 'Finished', tone: 'info' };
 	switch (s.phase) {
 		case 'sysid_noise':
 		case 'sysid':

@@ -3236,8 +3236,23 @@ impl Actor {
         drop(p);
         let snapshot = Arc::new(svc.quantity_snapshot());
         let mut p = lock(&self.shared.published);
+        // While the stop ramp runs, the readouts and plots keep the last loop at level: a
+        // finished run shows what it ran, not the ramp's last frame (HMI pass, 2026-12-14: a
+        // run held within 0.2 dB at full level ended reading +1.08 dB and drives at a third of
+        // their level). The report already takes the last judged loop.
+        let held = phase == "ramping_down"
+            && matches!(p.status.phase, "engaged" | "full_level" | "ramping_down");
+        let mut st = st;
+        if held {
+            st.control_error_db = p.status.control_error_db.clone();
+            st.drive_rms_v = p.status.drive_rms_v.clone();
+            st.caps = p.status.caps.clone();
+            st.alarm = p.status.alarm;
+        }
         p.status = st;
-        p.snapshot = Some(snapshot);
+        if !held {
+            p.snapshot = Some(snapshot);
+        }
         p.kept = self.kept.clone();
         if ident.is_some() {
             p.ident = ident;

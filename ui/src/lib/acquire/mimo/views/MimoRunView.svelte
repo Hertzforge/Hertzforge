@@ -62,7 +62,7 @@
 			<section class="card"><MimoLevelCard {status} {bands} {compact} /></section>
 			{#if record}
 				<section class="card rec" aria-label="Run record" data-testid="mimo-record">
-					<RunRecordLine {record} {ended} />
+					<RunRecordLine {record} {ended} actions={!(ended && opener && !compact)} />
 					{#if ended && opener && !compact}<RunOpenActions {record} {opener} />{/if}
 				</section>
 			{/if}

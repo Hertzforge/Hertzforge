@@ -284,6 +284,31 @@ async fn a_real_run_goes_from_setup_to_full_level_and_a_ramped_stop() {
     let done = wait_mimo(&mut obs, "the end", |d| d["state"] == "finished").await;
     assert_eq!(done["end"]["outcome"], "operator_stop", "{done}");
     assert_eq!(done["phase"], "stopped");
+    // The finished run shows the last loop at level, not the stop ramp's last frame: its
+    // drives read what they ran at full level (HMI pass, 2026-12-14).
+    let at_level: Vec<f64> = obs
+        .of_topic("mimo_random.status")
+        .into_iter()
+        .rfind(|e| e.data()["phase"] == "full_level")
+        .map(|e| {
+            e.data()["drive_rms_v"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_f64().unwrap())
+                .collect()
+        })
+        .expect("a status at full level");
+    let ended: Vec<f64> = done["drive_rms_v"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_f64().unwrap())
+        .collect();
+    assert_eq!(
+        ended, at_level,
+        "the end shows the last loop at level: {done}"
+    );
     // No text words the sender of the stop or the abort as the operator.
     let log = record_log(&done).await;
     support::names_no_operator(&support::texts_of(&log, &done));

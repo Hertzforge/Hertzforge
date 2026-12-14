@@ -41,6 +41,10 @@
 	let heading = $state<HTMLElement | null>(null);
 	/** Back was asked for with a draft not in use: the view asks before leaving. */
 	let leaving = $state(false);
+	/** The question goes once the choice matches the station in use again (it stayed up after the boxes were ticked back). */
+	$effect(() => {
+		if (leaving && !acq.stationDirty) leaving = false;
+	});
 
 	onMount(() => {
 		if (tests.takeFocus()) heading?.focus();
