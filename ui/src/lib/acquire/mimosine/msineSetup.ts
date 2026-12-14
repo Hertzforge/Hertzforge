@@ -166,7 +166,7 @@ export function defaultMsineSetup(): MsineDraft {
 		test: {
 			kind: 'sweep',
 			band_hz: [20, 2000],
-			sweep: { law: 'log', oct_per_min: 2, hz_per_s: 5, start_hz: null, direction: 'up', end_by: 'sweeps', sweeps: 2, duration_s: 900 },
+			sweep: { law: 'log', oct_per_min: 2, hz_per_s: 5, start_hz: null, direction: 'up', end_by: 'sweeps', sweeps: 4, duration_s: 900 },
 			dwell: { freq_hz: 100, by: 'seconds', seconds: 60, cycles: 6000 },
 			stepped: { on: 'grid', steps_per_octave: 3, spacing: 'log', frequencies_hz: [50, 100, 200], by: 'computed', seconds: 10, cycles: 1000 }
 		},

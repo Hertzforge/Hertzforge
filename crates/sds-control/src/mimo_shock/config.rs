@@ -8,7 +8,7 @@ use crate::shock::config::{self as sc, Obj, WirePulse};
 use crate::srs::config::{self as srsc, WireBands, WireSynthesis};
 use crate::table::{At, Item, Report};
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
-use hertzforge_mimo_shock::judge::band_velocity_change;
+use hertzforge_mimo_shock::judge::{band_cut_judgements, band_velocity_change};
 use hertzforge_mimo_shock::{
     ClassicalControl, DriveChannel, GuardPlan, HoldTiming, IdentificationPlan, LadderPlan,
     LimitChannel, MimoShockConfig, SrsSpec, Target, TargetKind, TargetSpec, Timing, VerdictMode,
@@ -165,6 +165,184 @@ fn channel_of(v: &Value, path: &str) -> Result<u32, MethodError> {
 fn list<'a>(o: &Obj<'a>, k: &str) -> Result<&'a Vec<Value>, MethodError> {
     o.array(k)?
         .ok_or_else(|| bad(&o.at(k), format!("\"{}\" is a list", o.at(k))))
+}
+
+/// `Err` naming the first member of the object at `path` that is not one of
+/// `keys` (a value that is not an object is left to the parser).
+fn closed(v: Option<&Value>, path: &str, keys: &[&str]) -> Result<(), MethodError> {
+    let Some(Value::Object(m)) = v else {
+        return Ok(());
+    };
+    match m.keys().find(|k| !keys.contains(&k.as_str())) {
+        None => Ok(()),
+        Some(k) => Err(bad(
+            &format!("{path}.{k}"),
+            format!(
+                "\"{k}\" is not a member of {path}; it takes {}",
+                keys.iter()
+                    .map(|k| format!("\"{k}\""))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        )),
+    }
+}
+
+/// `closed` on each object of the list at `path`.
+fn closed_each(v: Option<&Value>, path: &str, keys: &[&str]) -> Result<(), MethodError> {
+    if let Some(Value::Array(list)) = v {
+        for (i, x) in list.iter().enumerate() {
+            closed(Some(x), &format!("{path}[{i}]"), keys)?;
+        }
+    }
+    Ok(())
+}
+
+/// Every object the configuration owns takes only the members PROTOCOL.md's "MIMO
+/// Shock Configuration" gives it: a member the controller does not read is refused
+/// at its path, not left to look as if it were in force. A law's `params` are the
+/// law's own (`law_param_unknown`); `simulator` is taken and not read; an SRS control's `target` and `synthesis`, and
+/// the `bands`, are SRS Shock's and checked there.
+fn members_known(config: &Value) -> Result<(), MethodError> {
+    fn g<'a>(v: Option<&'a Value>, k: &str) -> Option<&'a Value> {
+        v.and_then(|o| o.get(k))
+    }
+    let c = Some(config);
+    closed(
+        c,
+        "config",
+        &[
+            "title",
+            "channels",
+            "target",
+            "timing",
+            "verdict",
+            "acquisition",
+            "schedule",
+            "spacing",
+            "identification",
+            "control",
+            "capture",
+            "operator",
+            "article",
+            "notes",
+            "specification",
+            "record",
+            "metadata",
+            // Taken and not read: the plant is the station's (Stations).
+            "simulator",
+        ],
+    )?;
+    let ch = g(c, "channels");
+    closed(ch, "config.channels", &["controls", "drives", "limits"])?;
+    closed_each(g(ch, "controls"), "config.channels.controls", &["channel"])?;
+    closed_each(
+        g(ch, "drives"),
+        "config.channels.drives",
+        &["channel", "ceiling_vpk", "abort_vpk"],
+    )?;
+    closed_each(
+        g(ch, "limits"),
+        "config.channels.limits",
+        &["channel", "abort_peak"],
+    )?;
+    let t = g(c, "target");
+    let kind = g(t, "kind").and_then(Value::as_str);
+    closed(
+        t,
+        "config.target",
+        match kind {
+            Some("srs") => &["kind", "bands", "tolerance_db", "controls"],
+            _ => &["kind", "standard", "pulses"],
+        },
+    )?;
+    if kind == Some("srs") {
+        closed_each(
+            g(t, "controls"),
+            "config.target.controls",
+            &["target", "synthesis", "polarity"],
+        )?;
+    } else if let Some(Value::Array(pulses)) = g(t, "pulses") {
+        for (i, p) in pulses.iter().enumerate() {
+            let at = format!("config.target.pulses[{i}]");
+            closed(
+                Some(p),
+                &at,
+                &[
+                    "shape",
+                    "amplitude_g",
+                    "duration_ms",
+                    "polarity",
+                    "rise_frac",
+                    "fall_frac",
+                    "compensation",
+                ],
+            )?;
+            closed(
+                p.get("compensation"),
+                &format!("{at}.compensation"),
+                &["shape", "pre_frac", "post_frac", "symmetric"],
+            )?;
+        }
+    }
+    closed(
+        g(c, "timing"),
+        "config.timing",
+        &["mode", "window_s", "delays_s"],
+    )?;
+    closed(
+        g(c, "acquisition"),
+        "config.acquisition",
+        &["fs_hz", "record_len", "band_hz", "lead_s"],
+    )?;
+    closed(
+        g(c, "schedule"),
+        "config.schedule",
+        &[
+            "mode",
+            "levels_db",
+            "max_pulses_per_level",
+            "full_level_pulses",
+        ],
+    )?;
+    closed(
+        g(c, "spacing"),
+        "config.spacing",
+        &["cooling_s", "settling_s", "compute_s"],
+    )?;
+    closed(
+        g(c, "identification"),
+        "config.identification",
+        &["drive_vrms", "frames", "coherence_floor", "review"],
+    )?;
+    let ctl = g(c, "control");
+    closed(
+        ctl,
+        "config.control",
+        &[
+            "law",
+            "law_budget",
+            "seed_budget_s",
+            "law_misses",
+            "max_pulses",
+            "max_growth_db",
+            "max_band_growth_db",
+            "divergence_pulses",
+            "divergence_drive_ratio",
+            "first_drive_ratio",
+            "abort_db",
+            "scaled_aborts",
+            "max_velocity_ips",
+            "max_displacement_in",
+        ],
+    )?;
+    closed(g(ctl, "law"), "config.control.law", &["id", "params"])?;
+    closed(
+        g(c, "specification"),
+        "config.specification",
+        &["document", "clause"],
+    )?;
+    closed(g(c, "record"), "config.record", &["streams"])
 }
 
 /// Parse `params.config`: its shape and types. Content is checked by [`WireMs::check`].
@@ -436,6 +614,7 @@ pub fn parse(config: &Value) -> Result<WireMs, MethodError> {
              taken. Use \"record\" to keep or leave out the streams.",
         ));
     }
+    members_known(config)?;
     let words =
         |k: &str| -> Result<String, MethodError> { Ok(c.opt_str(k)?.unwrap_or("").to_owned()) };
     (w.operator, w.article, w.notes) = (words("operator")?, words("article")?, words("notes")?);
@@ -1228,6 +1407,50 @@ impl WireMs {
         }
         if !r.errors.is_empty() {
             return (r, None);
+        }
+        // A classical control whose target, cut to the band, fails its own
+        // judge cannot pass at any level on any plant; said now, not after the
+        // identification shot (found on the NI loopback: a 6 ms terminal-peak
+        // saw-tooth held the review `unreachable_target` with a floor of -120 dB).
+        let window_s = match &self.timing {
+            Timing::Free { window_s } => *window_s,
+            Timing::Hold(h) => h.window_s,
+        };
+        for (c, j) in band_cut_judgements(&built, fs, n, lo, hi, window_s) {
+            if j.verdict.passed {
+                continue;
+            }
+            let mut why = Vec::new();
+            if !j.shape_ok {
+                why.push("outside its tolerance");
+            }
+            if !j.timing_ok {
+                why.push("outside its timing window");
+            }
+            if !j.polarity_ok {
+                why.push("upside down");
+            }
+            if !j.duration_ok {
+                why.push("outside its duration window");
+            }
+            r.warnings.push(Item::field(
+                "target_fails_in_band",
+                format!("target.pulses[{c}]"),
+                format!(
+                    "Control {}: its target cut to the band from {} to {} Hz is {}, so no \
+                     pulse can pass its judge at any level and the review will hold the run \
+                     `unreachable_target`. Widen the band, raise the rate or lengthen the \
+                     pulse.",
+                    self.controls.get(c).copied().unwrap_or_default(),
+                    num(sc::round(lo, 2)),
+                    num(sc::round(hi, 2)),
+                    if why.is_empty() {
+                        "not passed".to_owned()
+                    } else {
+                        why.join(", ")
+                    },
+                ),
+            ));
         }
         let record_s = n as f64 / fs;
         if record_s >= ctx.timeout_s {

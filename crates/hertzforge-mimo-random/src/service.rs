@@ -162,6 +162,23 @@ struct LoopState {
     caps: Option<DriveFactors>,
     diagnostics: Vec<DiagnosticValue>,
     drive_rms: Vec<f64>,
+    /// The last loop judged at a held level.
+    judged: Option<JudgedLoop>,
+}
+
+/// A loop judged at a held level (see [`MimoRandomService::judged`]).
+#[derive(Debug, Clone)]
+pub struct JudgedLoop {
+    /// Per control, the in-band rms error at full level, dB.
+    pub error_db: Vec<f64>,
+    /// Per control, the worst in-band line error, dB.
+    pub worst_db: Vec<f64>,
+    /// The control-space response at full level.
+    pub response_full: HermitianStack,
+    /// Each drive's realized rms that loop, volts.
+    pub drive_rms: Vec<f64>,
+    /// The level it was judged at, dB.
+    pub level_db: f64,
 }
 
 /// The multiple-output Random run service.
@@ -454,6 +471,7 @@ impl MimoRandomService {
             caps: None,
             diagnostics: Vec::new(),
             drive_rms: vec![0.0; n_d],
+            judged: None,
         };
         let tolerances_shared = Arc::new(cfg.reference.tolerances.clone());
         Ok(MimoRandomService {
@@ -649,17 +667,28 @@ impl MimoRandomService {
     pub fn drive_rms(&self) -> &[f64] {
         &self.ls.drive_rms
     }
-    /// The in-band rms error per control (control space), dB, last judged loop.
+    /// The in-band rms error per control (control space), dB, last loop: a loop
+    /// whose level moved (the soft start, a level step, the stop ramp) included,
+    /// referred to full level. What the run ended at is [`Self::judged`].
     pub fn error_db(&self) -> &[f64] {
         &self.ls.error_db
     }
-    /// The worst in-band line error per control, dB, last judged loop.
+    /// The worst in-band line error per control, dB, last loop (as
+    /// [`Self::error_db`]).
     pub fn worst_error_db(&self) -> &[f64] {
         &self.ls.worst_db
     }
-    /// The control-space response at full level, last judged loop.
+    /// The control-space response at full level, last loop (as
+    /// [`Self::error_db`]).
     pub fn response_full_level(&self) -> Option<&HermitianStack> {
         self.ls.response_full.as_ref()
+    }
+    /// The last loop judged at a held level: what a run's report says it ended at.
+    /// A loop whose level moved is not judged, so the stop ramp's loop, read
+    /// against the reference at full level from 30 dB down, never stands for the
+    /// run. `None` when no loop was judged.
+    pub fn judged(&self) -> Option<&JudgedLoop> {
+        self.ls.judged.as_ref()
     }
     /// The reference in the control space.
     /// The achievable reference `P G_ref P^H` with `P = H H^+` (full level, control
@@ -2921,6 +2950,13 @@ impl MimoRandomService {
             self.after_loop();
             return Ok(self.state.is_running());
         }
+        self.ls.judged = Some(JudgedLoop {
+            error_db: self.ls.error_db.clone(),
+            worst_db: self.ls.worst_db.clone(),
+            response_full: resp.clone(),
+            drive_rms: self.ls.drive_rms.clone(),
+            level_db: self.schedule_level_db,
+        });
         // 5. Run-level judgement.
         if !self.check_envelope(&resp, dof) {
             return Ok(false);
@@ -3195,8 +3231,16 @@ impl MimoRandomService {
             gate: self.gate.clone(),
             prediction: self.prediction.clone(),
             feasibility: self.feasibility.clone(),
-            final_error_db: self.ls.error_db.clone(),
-            final_worst_db: self.ls.worst_db.clone(),
+            final_error_db: self
+                .ls
+                .judged
+                .as_ref()
+                .map_or_else(Vec::new, |j| j.error_db.clone()),
+            final_worst_db: self
+                .ls
+                .judged
+                .as_ref()
+                .map_or_else(Vec::new, |j| j.worst_db.clone()),
             loops: self.loop_count,
             loops_at_full_level: self.full_level_loops,
             trip: self.trip.clone(),

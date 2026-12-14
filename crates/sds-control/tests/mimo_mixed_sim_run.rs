@@ -346,6 +346,7 @@ async fn mimo_mixed_a_prediction_over_a_ceiling_holds_until_the_operator_overrid
         assert!(d["random_peak_factor"].as_f64().unwrap() > 1.0, "{d}");
     }
     let total0 = drives[0]["total_rms_v"].as_f64().unwrap();
+    let tones0 = drives[0]["tone_peak_sum_v"].as_f64().unwrap();
     // A review that passed has nothing to override.
     mmix::refused_as(
         &mut c,
@@ -396,4 +397,31 @@ async fn mimo_mixed_a_prediction_over_a_ceiling_holds_until_the_operator_overrid
         ended["overrides"][0]["reason"], "prediction_exceeded",
         "{ended}"
     );
+    c.events.clear();
+
+    // A peak ceiling under the first drive's tones alone cannot fit: the review
+    // waits, and both proceed and override are refused by that name (found on
+    // the NI loopback: the override said the prediction was within).
+    let mut cfg = mmix::floor_tones_band();
+    cfg["drives"][0]["peak_v"] = json!(0.5 * tones0);
+    cfg["drives"][0]["abort_vpk"] = json!(0.6 * tones0);
+    c.ok("mimo_mixed.configure", json!({"config": cfg})).await;
+    c.ok("mimo_mixed.start", json!({})).await;
+    let s = mmix::phase(&mut c, "awaiting_review").await;
+    assert_eq!(s["prediction"]["within"], false, "{}", s["prediction"]);
+    assert_eq!(
+        s["prediction"]["forecast"]["refused"], "budget_cannot_fit",
+        "{}",
+        s["prediction"]
+    );
+    mmix::refused_as(&mut c, "mimo_mixed.proceed", json!({}), "budget_cannot_fit").await;
+    mmix::refused_as(
+        &mut c,
+        "mimo_mixed.override",
+        json!({"ack": "seen"}),
+        "budget_cannot_fit",
+    )
+    .await;
+    c.ok("mimo_mixed.abort", json!({})).await;
+    mmix::state(&mut c, "finished").await;
 }

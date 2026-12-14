@@ -35,14 +35,14 @@
   "direction": "up",
   "sweeps": {
    "done": 1,
-   "of": 2
+   "of": 4
   },
   "steps": null,
   "held": false,
   "request_held": false,
   "elapsed_s": 81.25,
   "at_level_s": 12,
-  "remaining_s": 178.1,
+  "remaining_s": 437.4,
   "alarm": false,
   "notch": true,
   "notch_scale": 0.75,

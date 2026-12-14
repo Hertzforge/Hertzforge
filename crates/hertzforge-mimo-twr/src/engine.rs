@@ -847,6 +847,8 @@ pub enum EngineError {
     NotBuilt(&'static str),
     /// The configuration, the reference or the channel table was refused.
     Config(String),
+    /// The configuration was refused at one key (its path, `ladder.rungs_db`).
+    ConfigAt(String, String),
     /// The call does not fit the run's state.
     WrongState(RunState, Phase),
     /// The station refused or failed.
@@ -868,7 +870,7 @@ impl EngineError {
     pub fn reason(&self) -> &'static str {
         match self {
             EngineError::NotBuilt(_) => "not_built",
-            EngineError::Config(_) => "config_invalid",
+            EngineError::Config(_) | EngineError::ConfigAt(..) => "config_invalid",
             EngineError::WrongState(..) => "wrong_state",
             EngineError::Station(_) => "station",
             EngineError::Hold(_) => "hold_answer",
@@ -887,7 +889,9 @@ impl fmt::Display for EngineError {
                 f,
                 "the MIMO TWR engine's {what} is not built in this version of the controller"
             ),
-            EngineError::Config(m) => write!(f, "the run's setup was refused: {m}"),
+            EngineError::Config(m) | EngineError::ConfigAt(_, m) => {
+                write!(f, "the run's setup was refused: {m}")
+            }
             EngineError::WrongState(s, p) => write!(f, "not possible in state {s:?}, {p:?}"),
             EngineError::Station(m) => write!(f, "the station: {m}"),
             EngineError::Hold(m) => write!(f, "the hold answer was refused: {m}"),

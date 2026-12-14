@@ -230,6 +230,88 @@ async fn mimo_mixed_the_dry_run_refuses_an_exclusion_narrower_than_two_lines() {
     assert_eq!(r["errors"], json!([]), "{r}");
 }
 
+/// A member the controller does not read is refused on its path, not taken for
+/// its default; and a law of the other role's world, built in, is named as the
+/// wrong world rather than unknown.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_mixed_the_dry_run_refuses_a_member_it_does_not_read_and_a_law_of_the_other_role() {
+    let (_, mut c) = client().await;
+    controller(&mut c).await;
+    let errors = |r: &Value| r["errors"].as_array().cloned().unwrap_or_default();
+    for (edit, at) in [
+        (json!({"bogus": 1}), "bogus"),
+        (json!({"drives": 0}), "drives[0].peak_V"),
+        (json!({"estimation": {"fs": 1}}), "estimation.fs"),
+        (json!({"parts": 1}), "parts[1].body.g_peak"),
+    ] {
+        let mut cfg = config();
+        match (edit.get("drives"), edit.get("parts")) {
+            (Some(_), _) => cfg["drives"][0]["peak_V"] = json!(1),
+            (_, Some(_)) => cfg["parts"][1]["body"]["g_peak"] = json!(1),
+            _ => {
+                for (k, v) in edit.as_object().unwrap() {
+                    match (cfg.get_mut(k), v) {
+                        (Some(Value::Object(o)), Value::Object(add)) => {
+                            o.extend(add.clone());
+                        }
+                        _ => cfg[k] = v.clone(),
+                    }
+                }
+            }
+        }
+        let r = c
+            .ok(
+                "mimo_mixed.configure",
+                json!({"config": cfg, "dry_run": true}),
+            )
+            .await;
+        let e = errors(&r);
+        assert!(
+            e.iter()
+                .any(|i| i["reason"] == "config_unreadable" && i["field"] == at),
+            "{at}: {r}"
+        );
+    }
+    // A tone law that needs the phases stated, with an amplitude-only tone: the
+    // arm would refuse it, so the dry run says so first, on the tone.
+    let mut cfg = config();
+    cfg["law"]["tones"] = json!({"id": "steepest_descent"});
+    let tone_at = cfg["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|p| p["body"]["kind"] == "tone")
+        .expect("a tone");
+    cfg["parts"][tone_at]["body"]["phases_stated"] = json!(false);
+    let r = c
+        .ok(
+            "mimo_mixed.configure",
+            json!({"config": cfg, "dry_run": true}),
+        )
+        .await;
+    assert!(
+        errors(&r).iter().any(|i| i["reason"] == "law_refuses_tone"
+            && i["field"] == format!("parts[{tone_at}]")),
+        "{r}"
+    );
+    for (role, id) in [("floor", "matrix"), ("tones", "pinv_closed")] {
+        let mut cfg = config();
+        cfg["law"][role] = json!({"id": id});
+        let r = c
+            .ok(
+                "mimo_mixed.configure",
+                json!({"config": cfg, "dry_run": true}),
+            )
+            .await;
+        assert!(
+            errors(&r)
+                .iter()
+                .any(|i| i["reason"] == "law_wrong_world" && i["field"] == format!("law.{role}.id")),
+            "{role} {id}: {r}"
+        );
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn mimo_mixed_refuses_bad_parameters_the_wrong_state_and_a_screen_without_control() {
     let (_, addr, mut c) = client_with(opts(Duration::from_secs(600))).await;

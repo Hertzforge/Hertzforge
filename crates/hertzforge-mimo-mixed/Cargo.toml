@@ -77,6 +77,10 @@ name = "mimo_mixed_service"
 required-features = ["service"]
 
 [[test]]
+name = "mimo_mixed_rate"
+required-features = ["service"]
+
+[[test]]
 name = "mimo_mixed_step_cost"
 required-features = ["service"]
 

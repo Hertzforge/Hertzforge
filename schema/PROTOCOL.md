@@ -1979,7 +1979,7 @@ plain words: it never names a protocol method.
 
 | `reason` | `code` | Cause | `detail` |
 |---|---|---|---|
-| `bad_params` | `bad_request` | A parameter is missing, of the wrong type, or not one of its stated values; or, on a Random or Sine method whose params the map closes (`additionalProperties: false`), a member the call does not take | `param` |
+| `bad_params` | `bad_request` | A parameter is missing, of the wrong type, or not one of its stated values; or, on a Random, Sine or MIMO Random method whose params the map closes (`additionalProperties: false`), a member the call does not take; and a member a MIMO Random setup's object does not take, at any depth (`param` the member's path, such as `setup.channels.drives[0].peak_V`) | `param` |
 | `not_controller` | `refused` | A method that changes the station, the table or the run (other than `random.stop` and `random.abort`), from a connection that does not hold control | `holder` (null when nobody does) |
 | `controller_held` | `refused` | `session.claim` while another connected client holds control | `holder` |
 | `run_active` | `refused` | The call would change what a live run (armed, running, holding for review or stopping) depends on, or start a second run | `run_id` |
@@ -3699,6 +3699,12 @@ acceleration (`{"verdict","message"}`, `verdict` `pass`, `advisory`, `exceeded` 
  "gates","override","end"}
 ```
 
+Each control's `rms` and `error_db` and each drive's `rms_v` are the run's last loop judged at a
+held level: a loop whose level moved (the soft start, a level step, the stop ramp) is not judged
+and never stands for the run. A run that ended before any loop was judged has none (`rms` 0,
+`error_db` and `rms_v` null). The status's `control_error_db` is the last loop's, whatever its
+level, for the screens.
+
 ### MIMO Random Reference
 
 The reference is built, read and checked by the service, so a client shows what the controller
@@ -4625,7 +4631,11 @@ An SRS target replaces `target`:
 A configuration whose shape is wrong is refused `bad_params` naming the field; its content errors
 are refused `config_invalid` with the items, located by `field` or `channel`. A configuration
 that gives `capture` is refused `bad_params` at `config.capture`: every MIMO Shock run is
-recorded in its run folder (see "Run Folders"), and the module has no capture of its own.
+recorded in its run folder (see "Run Folders"), and the module has no capture of its own. A member the
+controller does not read is refused `bad_params` at its path (`config.schedule.rungs`), in a dry
+run as in a configure; a law's `params` are checked by its catalog entry (`law_param_unknown`), an
+SRS control's `target` and `synthesis` and the `bands` as SRS Shock's, and `simulator` is taken
+and not read (the plant is the station's).
 
 **Result.** `state` (`configured`), `derived` and `warnings`. `derived`:
 
@@ -4653,7 +4663,9 @@ control's synthesis table, as SRS Shock's), `verdict_needs_srs` (`global` with a
 target), `plant_unknown`, `law_unknown`, `law_wrong_world`, `law_wrong_target`,
 `law_param_unknown`, `law_param_invalid`, `band_cuts_velocity_change` (a classical control's
 target cut to the band keeps less than half of its velocity-change margin; the message gives both
-figures).
+figures). Warnings: `target_fails_in_band` at `target.pulses[i]` (a classical control
+whose target, cut to the band, fails its own judge: no pulse can pass at any level, and the review
+would hold the run `unreachable_target`; the message says why and what to change).
 
 ### Running a MIMO Shock Test
 
@@ -5538,7 +5550,11 @@ law.
 | `operator`, `article`, `notes`, `specification`, `record`, `metadata` | as Sine's | Sine's, for the run's record. None of them changes how the run drives |
 
 MIMO Sine takes no `capture` and no `cola`: a configuration that gives either is refused
-`bad_params` at `config.capture` or `config.cola`. A configuration whose shape is wrong is refused
+`bad_params` at `config.capture` or `config.cola`. A member the table above does not give, at any
+depth (a misspelt `peak_V` in a drive), is refused `bad_params` at its path
+(`config.channels.drives[0].peak_V`), not taken for its default; a law's `params` are checked
+against its catalog entry instead (`law_param_unknown`), and a `simulator` member, written before
+the structure became the station's, is taken and not read. A configuration whose shape is wrong is refused
 `bad_params` naming the field in `detail.param` as the request's own path; its content errors are
 refused `config_invalid` with the items, located by `field` (the path inside the configuration,
 `channels.drives[1].abort_vpk`, with no `config.` before it).
@@ -6027,7 +6043,9 @@ of the report: a channel that is not an enabled control or drive of the table
 tones an `exclusion_hz` under two of the grid's lines (`out_of_range` on `exclusion_hz`), a tone
 the model gives no finite drive for (`tone_model_not_finite`), a budget the schedule cannot fit
 (`budget_cannot_fit`); with any error the configuration is refused `config_invalid` with the
-report, and a configuration that cannot be read at all `config_unreadable`.
+report, and a configuration that cannot be read at all `config_unreadable`, as is a member the
+controller does not read (a misspelt `peak_V` in a drive), located by its path (`drives[0].peak_V`)
+rather than taken for its default; a null member is the default and is taken.
 
 Two members of the controller's configuration are worth naming. Each drive's `abort_vpk` is the
 peak at which the run aborts `drive_vpk`; absent, it is the drive's peak ceiling (`peak_v`) plus
@@ -6043,7 +6061,10 @@ arm is refused `law_not_checked` with `detail.role` before the station is touche
 the identification's coherence (`coherence_gate`). Every outcome holds for review in state
 `review`: a gate failure at phase `gate_failed`; a pass goes on to the prediction (the state's
 `prediction`), and holds at `awaiting_review` when every drive is within its ceilings, at
-`prediction_exceeded` when one is not. `mimo_mixed.proceed` is accepted at `awaiting_review` only,
+`prediction_exceeded` when one is not. A schedule whose budget forecast cannot fit holds at
+`awaiting_review` as well, since no override passes it: the prediction's `forecast.refused` says
+so, `mimo_mixed.proceed` is refused `budget_cannot_fit`, and the run can only be stopped and
+configured again. `mimo_mixed.proceed` is accepted at `awaiting_review` only,
 and refused `gate_failed` or `prediction_exceeded` at those holds. `mimo_mixed.override` is the
 operator's acknowledgement in words: `ack` (not empty, or `bad_params`) is kept with the client's
 name in the state's `overrides`, in a log entry of kind `override` and in `end.json`; `reason`,
@@ -6176,7 +6197,11 @@ down; one still live twice its stop ramp later (at least ten seconds) is aborted
   `tone_abort`, `tone_abort_at_ceiling`, `tone_unreadable`, `band_abort`, `limit_abort` or
   `station_stop`; `law_fault` for a law fault (its `part` the floor, a tone or a band); `run_error`
   or `run_thread_failure` for a fault. `part`, `control` and `drive` are what the end names.
-  `ramp_s` is the ramp down's length, null for an end that did not ramp.
+  `ramp_s` is the ramp down's length, null for an end that did not ramp. A band ends the run
+  `band_abort` after 3 floor loops in a row outside its abort band on a control. A band folded
+  into the floor's reference is the floor law's to raise: over its abort band counts from its
+  first judged loop, under it only once it has been read inside its abort band on that control
+  or after 10 judged loops, so a law that limits its step per loop has the loops to bring it up.
 - `record` appears once a run folder is claimed (Run Folders).
 
 ### MIMO Mixed Mode Run Folders
@@ -7688,8 +7713,12 @@ the whole record within (controls + monitors with a reference + limit channels +
 at most 16777216. `derived` states the grid (`fs_hz`, `record_len`, `df_hz`, `record_s`,
 `section_start`, `section_len`), the identification grid (`grid_points`, `grid_df_hz`), the
 segments a law file would be called in (`segmenting`: `{"segment_len","overlap","count"}` or null)
-and the time the identification is expected to take. Refusals are `bad_params` naming the key;
-content errors are `config_invalid` with the items, located by `field` (the envelope's bounds
+and the time the identification is expected to take. Refusals are `bad_params` naming the key,
+at any depth (a member the controller does not read, `ladder.levels_db` or `channels[4].peak_V`,
+is refused at its path);
+content errors are `config_invalid` with the items, located by `field` at the key the rule
+reads (`ladder.rungs_db`, `fs_hz`, `channels` for a control's weight under 0 or none above 0;
+`config` only for a rule of the whole) (the envelope's bounds
 under their own keys, as the `tolerances` row states); the law's are `law_shape_not_accepted`, `law_record_too_long`, `law_segmenting_not_accepted` and
 `law_file_over_cap`.
 

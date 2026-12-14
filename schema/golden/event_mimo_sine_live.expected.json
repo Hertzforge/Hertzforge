@@ -17,7 +17,7 @@
   "sweep_rate_oct_per_min": 2,
   "sweeps": {
    "done": 1,
-   "of": 2
+   "of": 4
   },
   "steps": null,
   "held": false,
@@ -519,7 +519,7 @@
      },
      {
       "label": "Sweeps",
-      "value": "1 of 2",
+      "value": "1 of 4",
       "unit": null,
       "status": "info"
      },
@@ -531,7 +531,7 @@
      },
      {
       "label": "Remaining",
-      "value": 178.1,
+      "value": 437.4,
       "unit": "s",
       "status": "info"
      }

@@ -475,6 +475,11 @@ pub(crate) struct BandCtl {
     pub(crate) drawn_hz: f64,
     /// Loops in a row outside its abort band, per control.
     pub(crate) over_loops: Vec<u32>,
+    /// A folded band's judged loops so far, and whether it has been read
+    /// inside its abort band once, per control: its under-test is judged from
+    /// then, or from `BAND_SETTLE_LOOPS` judged loops (see `judge_folded_bands`).
+    pub(crate) judged_loops: u32,
+    pub(crate) settled: Vec<bool>,
 }
 
 /// The MIMO Mixed Mode run service.
@@ -809,6 +814,17 @@ impl MimoMixedService {
     /// count), whatever its class says.
     pub fn with_real_time(mut self, on: bool) -> Self {
         self.real_time = on;
+        self
+    }
+
+    /// The rate to ask of the station at arm, Hz. Without it the run asks for
+    /// the rate the backend reports before it is configured, which on a
+    /// hardware station is its default (51200 Hz on an NI 9234), not the rate
+    /// the configuration's grid needs.
+    pub fn with_sample_rate(mut self, fs_hz: f64) -> Self {
+        if fs_hz.is_finite() && fs_hz > 0.0 {
+            self.fs = fs_hz;
+        }
         self
     }
 
@@ -2580,6 +2596,8 @@ impl MimoMixedService {
                 ahead_s: 0.0,
                 drawn_hz: center,
                 over_loops: vec![0; n],
+                judged_loops: 0,
+                settled: vec![false; n],
             });
         }
         let _ = m;

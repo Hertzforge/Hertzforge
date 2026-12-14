@@ -2736,12 +2736,24 @@ impl Service {
                 self.random_subscribe(conn, params).await
             }
 
-            "mimo_random.setup" => self.mimo_setup(conn, params).await,
-            "mimo_random.validate" => self.mimo_validate(params).await,
+            "mimo_random.setup" => {
+                MethodError::only_params(params, &["setup", "dry_run"])?;
+                self.mimo_setup(conn, params).await
+            }
+            "mimo_random.validate" => {
+                MethodError::only_params(params, &["setup"])?;
+                self.mimo_validate(params).await
+            }
             "mimo_random.start" => self.mimo_start(conn).await,
             "mimo_random.proceed" => self.mimo_proceed(conn).await,
-            "mimo_random.override" => self.mimo_override(conn, params).await,
-            "mimo_random.exclude" => self.mimo_exclude(conn, params).await,
+            "mimo_random.override" => {
+                MethodError::only_params(params, &["ack", "reason"])?;
+                self.mimo_override(conn, params).await
+            }
+            "mimo_random.exclude" => {
+                MethodError::only_params(params, &["controls", "ack"])?;
+                self.mimo_exclude(conn, params).await
+            }
             "mimo_random.iterate_prediction" => self.mimo_iterate(conn, params).await,
             "mimo_random.stop" => self.mimo_end(conn, false).await,
             "mimo_random.abort" => self.mimo_end(conn, true).await,

@@ -155,8 +155,8 @@
    },
    "end": {
     "outcome": "completed",
-    "message": "Test complete: the schedule ran its 259.3 s of test time and every drive ramped down with the controlled stop.",
-    "at_s": 259.3,
+    "message": "Test complete: the schedule ran its 518.6 s of test time and every drive ramped down with the controlled stop.",
+    "at_s": 518.6,
     "level_db": 0,
     "at_hz": 400,
     "ramp_s": 1,
