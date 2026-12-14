@@ -1066,11 +1066,11 @@ impl MimoRandomService {
         if (self.loop_cfg.df() - before.1).abs() > 1e-9 * before.1 {
             return Err(MimoError::Plant(format!(
                 "the station runs at {} Hz, not the {} Hz this setup asks for, and the reference \
-                 is built on the setup's rate; set the sample rate (Control, Estimation) to {} Hz, \
-                 or another rate the station runs at, and apply the setup again",
+                 is built on the setup's rate; set the sample rate (Control, Estimation) to one \
+                 the station runs exactly (on an NI 9234, 51200 Hz over a whole number, such as \
+                 12800 or 6400 Hz) and apply the setup again",
                 round_rate(self.loop_cfg.fs_hz),
-                round_rate(before.0),
-                round_rate(self.loop_cfg.fs_hz)
+                round_rate(before.0)
             )));
         }
         if plant.n_outputs() != self.n_d {
