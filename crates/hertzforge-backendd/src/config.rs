@@ -238,7 +238,11 @@ impl DaemonConfig {
     pub fn backend_kind(&self) -> hertzforge_station::BackendKind {
         match self.station.as_str() {
             "ni" => hertzforge_station::BackendKind::Ni,
-            _ => hertzforge_station::BackendKind::Sim,
+            "sim" => hertzforge_station::BackendKind::Sim,
+            // `validate` refuses every other name at load, so this arm is never
+            // reached. It does not default to the simulator: a station name added to
+            // `validate` but not here stops the daemon instead of running it as SIM.
+            other => unreachable!("station {other:?} passed validation but has no backend kind"),
         }
     }
 }
