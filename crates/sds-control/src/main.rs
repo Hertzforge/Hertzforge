@@ -1,5 +1,12 @@
-//! `sds-control [--host 127.0.0.1] [--port 8792] [--watch-stdin]`: serve the control
-//! protocol.
+//! `sds-control [--host 127.0.0.1] [--port 8792] [--watch-stdin] [--analysis <url>]
+//! [--simulate]`: serve the control protocol.
+//!
+//! With `--simulate` the service runs simulations only, so it can run beside the
+//! service that holds the hardware: the simulator is its only station, and it never
+//! scans for, selects or locks NI hardware; the client sets the simulator's speed
+//! with the station; its data folder is `simulate` inside the data folder, so its
+//! channel table and runs are its own; its port is 8793 unless one is given; and it
+//! neither reads the station's agent seat setting nor serves the agent listener.
 //!
 //! The process does not end with a run live. Told to stop (Ctrl-C, SIGTERM or SIGHUP
 //! on Unix; Ctrl-C, Ctrl-Break or a closed console on Windows; and with
@@ -9,13 +16,28 @@
 //! so a parent that starts this service (the desktop app) stops it by closing the pipe
 //! on its standard input, never by killing it, and the operating system closes that
 //! pipe for the parent if the parent dies.
+//!
+//! `sds-control seat <command>` changes the station's agent seat setting instead
+//! (`sds_control::seat_admin`, docs/agent-seat.md). While the setting is on, the
+//! service also serves agent clients on the agent listener (`sds_control::agent_seat`).
+//!
+//! A sequence's confirm steps are the analysis service's recipes, asked of it on this
+//! computer at `--analysis` (default `ws://127.0.0.1:8791/`;
+//! `sds_control::confirm_recipes`).
 
-use sds_control::{protocol, server, DEFAULT_HOST, DEFAULT_PORT};
+use sds_control::confirm_recipes::{AnalysisRecipes, ANALYSIS_URL};
+use sds_control::seat_setting::{SeatLive, SeatPaths};
+use sds_control::{
+    agent_seat, protocol, server, DEFAULT_HOST, DEFAULT_PORT, DEFAULT_SIMULATE_PORT,
+    SIMULATE_DATA_DIR,
+};
 use std::io::{Read, Write};
 use std::time::Duration;
 use tokio::sync::oneshot;
 
 const USAGE: &str = "usage: sds-control [--host <addr>] [--port <port>] [--watch-stdin]\n\
+                         [--analysis <ws://127.0.0.1:port/>] [--simulate]\n\
+       sds-control seat <command>   (the agent seat setting; sds-control seat --help)\n\
 \n\
 Serves the sds/1 control protocol over WebSocket (default ws://127.0.0.1:8792/), on\n\
 loopback only. Runs closed-loop Random on the simulator or on NI-DAQmx hardware.\n\
@@ -23,7 +45,19 @@ loopback only. Runs closed-loop Random on the simulator or on NI-DAQmx hardware.
 Interrupted or terminated, it stops any live run with its controlled stop and exits\n\
 once the run has ended. --watch-stdin does the same when standard input closes, for\n\
 a parent process that starts the service: it closes the pipe to stop it, and the\n\
-pipe closes by itself if the parent dies.";
+pipe closes by itself if the parent dies.\n\
+\n\
+While the station's agent seat setting is on, agent clients with an installed\n\
+certificate are also served on the agent listener (TLS 1.3), at the address the\n\
+setting names.\n\
+\n\
+A sequence's confirm steps run the analysis service's recipes, asked of it on this\n\
+computer (--analysis, default ws://127.0.0.1:8791/).\n\
+\n\
+--simulate serves simulations only, beside the service that holds the hardware: the\n\
+simulator is the only station, at a speed the client sets; the default port is 8793;\n\
+the channel table and the runs are kept in the folder simulate inside the data\n\
+folder; and the agent seat is not served.";
 
 /// How long the last events have to reach the screens before the process ends.
 const FLUSH: Duration = Duration::from_millis(300);
@@ -38,15 +72,31 @@ struct Args {
     host: String,
     port: u16,
     watch_stdin: bool,
+    analysis: String,
+    simulate: bool,
+}
+
+/// The station's agent seat setting as this process watches it, read now and every
+/// two seconds; every run's log names it at the start. A service in Simulate mode
+/// has none: it reads no setting, sends no notifications and serves no agent
+/// listener.
+fn seat_of(simulate: bool) -> Option<SeatLive> {
+    (!simulate).then(SeatLive::new)
 }
 
 fn parse_args() -> Result<Args, String> {
+    read_args(std::env::args().skip(1))
+}
+
+fn read_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut out = Args {
         host: DEFAULT_HOST.to_owned(),
         port: DEFAULT_PORT,
         watch_stdin: false,
+        analysis: ANALYSIS_URL.to_owned(),
+        simulate: false,
     };
-    let mut args = std::env::args().skip(1);
+    let mut port = None;
     while let Some(arg) = args.next() {
         let (flag, inline) = match arg.split_once('=') {
             Some((f, v)) => (f.to_owned(), Some(v.to_owned())),
@@ -62,11 +112,14 @@ fn parse_args() -> Result<Args, String> {
             "--host" => out.host = value("--host")?,
             "--port" => {
                 let v = value("--port")?;
-                out.port = v
-                    .parse()
-                    .map_err(|_| format!("--port {v} is not a port number\n\n{USAGE}"))?;
+                port = Some(
+                    v.parse()
+                        .map_err(|_| format!("--port {v} is not a port number\n\n{USAGE}"))?,
+                );
             }
             "--watch-stdin" if inline.is_none() => out.watch_stdin = true,
+            "--simulate" if inline.is_none() => out.simulate = true,
+            "--analysis" => out.analysis = value("--analysis")?,
             "-h" | "--help" => {
                 println!("{USAGE}");
                 std::process::exit(0);
@@ -74,6 +127,12 @@ fn parse_args() -> Result<Args, String> {
             other => return Err(format!("unknown argument {other}\n\n{USAGE}")),
         }
     }
+    // The mode's own port unless one was given, wherever on the line it was given.
+    out.port = port.unwrap_or(if out.simulate {
+        DEFAULT_SIMULATE_PORT
+    } else {
+        DEFAULT_PORT
+    });
     Ok(out)
 }
 
@@ -157,6 +216,10 @@ impl Signals {
 
 #[tokio::main]
 async fn main() {
+    let argv: Vec<String> = std::env::args().collect();
+    if argv.get(1).map(String::as_str) == Some("seat") {
+        std::process::exit(sds_control::seat_admin::main(&argv[2..]));
+    }
     let args = match parse_args() {
         Ok(v) => v,
         Err(e) => {
@@ -210,15 +273,52 @@ async fn main() {
         }
     };
     say(&format!(
-        "sds-control {} listening on ws://{local}/ (protocol {})",
+        "sds-control {} listening on ws://{local}/ (protocol {}){}",
         protocol::VERSION,
-        protocol::PROTOCOL
+        protocol::PROTOCOL,
+        if args.simulate {
+            ", simulations only"
+        } else {
+            ""
+        }
     ));
-    let options = server::ServiceOptions {
+    let mut options = server::ServiceOptions {
         bind: format!("ws://{local}/"),
+        // The service keeps its last channel table across restarts.
+        keep_table: true,
+        simulate: args.simulate,
         ..server::ServiceOptions::default()
     };
+    let seat = seat_of(args.simulate);
+    if let Some(seat) = &seat {
+        options.record.seat = Some(seat.clone());
+        // Notifications go to the channels the setting names, from a queue of their own.
+        options.record.notify =
+            sds_control::notify::Notifier::start(SeatPaths::system(), seat.clone());
+    }
+    if args.simulate {
+        // A folder of its own: the table it keeps and the runs it writes never mix
+        // with those of the service that holds the hardware.
+        options.data_root = options.data_root.join(SIMULATE_DATA_DIR);
+    }
     let service = server::Service::with_options(options);
+    let confirm = match AnalysisRecipes::new(&args.analysis) {
+        Ok(p) => std::sync::Arc::new(p),
+        Err(e) => {
+            say(&format!("sds-control: --analysis {e}"));
+            std::process::exit(2);
+        }
+    };
+    // The confirm provider, then the station's instruments, from the list in its
+    // data folder (none without one); both stay set.
+    match service.start_sequence_providers(confirm) {
+        Ok(0) => {}
+        Ok(n) => say(&format!("sds-control: {n} instrument(s) started")),
+        Err(e) => say(&format!("sds-control: instruments: {e}")),
+    }
+    let _seat_watch = seat.map(|seat| {
+        agent_seat::spawn(SeatPaths::system(), seat, service.clone(), agent_seat::POLL)
+    });
     // The service goes on serving through the shutdown below, so every screen sees
     // the run end and keeps Stop and Abort.
     let mut serving = tokio::spawn(server::serve(listener, service.clone()));
@@ -257,4 +357,49 @@ async fn main() {
     }
     tokio::time::sleep(FLUSH).await;
     say("sds-control: stopped");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(line: &[&str]) -> Result<Args, String> {
+        read_args(line.iter().map(|a| a.to_string()))
+    }
+
+    #[test]
+    fn each_mode_has_its_own_port_unless_one_is_given() {
+        let plain = read(&[]).ok().unwrap();
+        assert!(!plain.simulate);
+        assert_eq!(plain.port, 8792);
+        let simulate = read(&["--simulate"]).ok().unwrap();
+        assert!(simulate.simulate);
+        assert_eq!(simulate.port, 8793);
+        // A given port is kept, wherever on the line it is given.
+        for line in [
+            &["--simulate", "--port", "9000"][..],
+            &["--port", "9000", "--simulate"],
+            &["--port=9000", "--simulate", "--watch-stdin"],
+        ] {
+            let a = read(line).ok().unwrap();
+            assert!(a.simulate, "{line:?}");
+            assert_eq!(a.port, 9000, "{line:?}");
+        }
+        assert_eq!(read(&["--port", "0", "--simulate"]).ok().unwrap().port, 0);
+        assert_eq!(read(&["--port", "9000"]).ok().unwrap().port, 9000);
+    }
+
+    #[test]
+    fn simulate_mode_watches_no_agent_seat() {
+        assert!(seat_of(true).is_none());
+        assert!(seat_of(false).is_some());
+    }
+
+    #[test]
+    fn simulate_is_a_flag_with_no_value() {
+        let said = read(&["--simulate=1"]).err().unwrap();
+        assert!(said.starts_with("unknown argument --simulate\n"), "{said}");
+        let said = read(&["--simulated"]).err().unwrap();
+        assert!(said.starts_with("unknown argument --simulated\n"), "{said}");
+    }
 }

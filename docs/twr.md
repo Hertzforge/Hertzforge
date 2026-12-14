@@ -8,9 +8,9 @@ is judged against, the playback schedule and every abort are the controller's, n
 drive is in volts throughout, held under a drive ceiling that the operator gives.
 
 This guide is written for the test engineer running the test. It follows the order of a run: the
-station and channels, the reference, identification, control, the schedule, limits and capture,
-then the run itself. TWR shares its run bar, station panel, channel table and control-law panel with
-the other test types.
+channels, the reference, identification, control, the schedule, limits and the run's
+record, then the run itself. TWR shares its run bar, channel table and control-law
+panel with the other test types.
 
 ## What the Test Does
 
@@ -29,7 +29,8 @@ A run goes through these steps in order:
    response's lag behind the drive, which aligns every play after it. A mean coherence under the one
    asked for holds the run: nothing drives until a new run.
 4. **Review.** With the review hold on, the run waits with the identified system on screen. Nothing
-   plays until the operator proceeds.
+   plays until the operator proceeds. No pre-run check applies to time waveform replication yet, and
+   the review says so rather than showing nothing.
 5. **Seed.** The control law is built and gives the first drive. On the automatic ladder, a
    full-level drive the controller predicts over the drive ceiling ends the run here, before any
    play.
@@ -50,7 +51,7 @@ The controller holds every law to the same checks, whichever law it is.
 ## Opening the Test
 
 In Acquire & Control, choose **TWR** from the test types. The screen has two steps, **Setup** and
-**Run**. The run bar (where the data comes from, the run's state, station time, level, the plays
+**Run**. The run bar (the run's state, station time, level, the plays
 judged and the playback under way, who holds control, and Stop and Abort once a run is live) stays
 in view on both. The setup's sections are tabs; the summary beside every section says what the setup
 holds, what the control service worked out from it, and what is still missing, each a click from its
@@ -60,9 +61,10 @@ section.
 **Start** arms if needed, then runs identification. The setup is checked as it is edited: every
 problem shows in the section it belongs to, and a setup with errors is never accepted.
 
-## Station and Channels
+## Channels
 
-The station panel chooses the simulator or the NI hardware, as for Random. The run controls on the
+The station, the simulator or the NI hardware, is set for every test type in the Configure view,
+opened from **Configure** at the upper right of Acquire & Control. The run controls on the
 channel table's first enabled **control** row and drives on its first enabled **drive** row. The
 reference is in the control row's unit (g unless the row says otherwise); a reference in any other
 unit is refused.
@@ -162,7 +164,7 @@ are the correction share, the growth limit, and a backoff for the first drive.
   run.
 - **Envelope:** the alarm and abort bands around the target at the level, a share of the target's
   peak. Outside the alarm band raises the alarm. Outside the abort band for the samples in a row
-  given, during a play or after it, the play is cancelled with the station's own stop and the run
+  given, during a play or after it, the play is canceled with the station's own stop and the run
   aborts.
 - **Divergence:** correction plays in a row at one level, above the gate, each with its error up by
   more than the share given, end the run.
@@ -171,11 +173,35 @@ are the correction share, the growth limit, and a backoff for the first drive.
   is blocked until the operator acknowledges it in words, which the run log keeps. A ceiling left off
   is not checked.
 
-## Capture
+## The Run's Record
 
-Whether capture starts with the run, and the run folder's name under the program's local data
-folder; each play's target, response and drive records go there either way. Fields kept with the run
-(a run number, an operator) are listed here.
+Every run is recorded in its run folder under the program's local data folder
+(`docs/run-folder.md`, "What a TWR Run Saves"); there is no separate capture to
+switch on. The Run Record panel takes who ran it, the article, notes and the
+document and clause it is run to, and whether the folder keeps the time
+histories. Fields kept with the run (a run number, a serial number) are listed
+here too, and travel in the controller's own report.
+
+From the moment the run arms, the folder holds the setup, the channel table,
+the law and the run's log. It then holds, written as the run goes:
+
+- every enabled input and the drive as played, as one shot for the
+  identification and one for every play: each play's record and the rest after
+  it, the play a protection ended the run on and one a stop cut short included,
+  as far as the station took them;
+- the reference as imported and the target it was prepared into at full level;
+- the identification's transfer function and coherence;
+- each play's level, its rms, peak and spectral error, whether it met the gate
+  and how it ended, written as the play is judged, the last play included;
+- every call of the control law and the drive it returned. The law is called
+  at the seed, after an iteration play that misses its gate, and after a
+  playback play only when **Keep correcting during playback** is on, and never
+  while corrections are frozen, so a play that met its gate leaves no call.
+
+With the time histories left out, the folder keeps everything but the shots.
+The **Records** on the Plays page come from the control service's memory, for
+the most recent eight plays; a finished run opens in Analysis from
+the run card with **Open in Analysis**.
 
 ## The Run
 
@@ -191,7 +217,8 @@ Beside them:
   table. On the automatic ladder the level verbs are offered only at a level held for its gate; a
   move there releases the hold and the run goes on from the new level.
 - **Freeze** holds the law's corrections off from the next play (a play in flight is corrected as
-  it would have been): the drive in force plays again until **Resume Corrections**.
+  it would have been): the drive in force plays again until **Resume Corrections**. The verb is
+  taken at once and applied when the play in flight ends, so the run's state shows `frozen` from then.
 
 A verb that cannot run says why when it is focused or hovered: "A play is in flight", "Once a play
 at this level meets the gate", "At the last level of the table", "Take control to iterate".
@@ -220,8 +247,8 @@ The pages, each drawn from the control service's views:
   it met the gate, the drive and response peaks, how far its lag drifted from the identification's
   (shown as not yet measured until the alignment check has measured it), the law call that made its
   drive and the values the law reported. **Records** opens a play's target, response, error and drive
-  from the control service; the records of the most recent plays are held, and an older play keeps
-  its row. A play that a stop, an abort or the in-play envelope check cut short has no row; its frames
+  from the control service's memory; the records of the most recent eight plays are held, and an
+  older play keeps its row. A play that a stop, an abort or the in-play envelope check cut short has no row; its frames
   still count in station time, and the run's end names it.
 
 **Target**, **Drive**, **Envelope** (the response inside the alarm and abort bands) and **Scope** (the
@@ -234,7 +261,7 @@ the station clocked over every play and pad since the run armed, so the clock st
 plays.
 
 When nobody holds control, no new play starts and the play in flight finishes; a screen that takes
-control within the timeout resumes the run, and otherwise a play still in flight is cancelled with
+control within the timeout resumes the run, and otherwise a play still in flight is canceled with
 the stop's taper and the run ends. The same holds at the review hold and at the coherence hold.
 
 ## How a Run Ends
@@ -242,8 +269,8 @@ the stop's taper and the run ends. The same holds at the review hold and at the 
 | Outcome | Meaning |
 |---|---|
 | Completed | The playback schedule finished |
-| Stopped by the operator | Stop |
-| Aborted by the operator | Abort |
+| Stopped on command | Stop |
+| Aborted on command | Abort |
 | Stopped: nobody held control | No screen held control for the timeout, or the service shut down |
 | Aborted by a protection | The envelope's abort band, the drive ceiling (on a play, or predicted at full level before any play), the drive or response rms limit, a play's lag drifting past its allowance, the trusted bins covering too little of the reference, or a diverging error |
 | Stopped: a level did not meet its gate | A level spent its correction plays without meeting the gate, under the policy that ends the run |

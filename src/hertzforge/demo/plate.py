@@ -23,7 +23,7 @@ against the classical table:
 The plate is defined in inches and pounds, as the drawing for a machine
 shop would give it, and converted exactly to SI once, below, because
 `fem.Model` works in SI like the rest of the package. The units shown
-are set in the app's status bar.
+are the display units chosen in the app's top bar.
 
 The frequencies agree with the tables to about a percent, for two
 reasons. One is the mesh: the frequencies converge from above as h^2,

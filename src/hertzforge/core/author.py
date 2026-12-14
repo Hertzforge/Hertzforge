@@ -416,7 +416,7 @@ class SpecificationDraft:
             has no autospectrum, a channel's units are not declared, or
             fewer than two lines have every autospectrum positive.
         """
-        from .data import autospectrum, channel_quantities
+        from .data import autospectrum, channel_quantities, ordinary_coherence
 
         references = spec.reference_dof or list(spec.response_dof)
         autos = [i for i in range(spec.num_records) if autospectrum(spec, i)]
@@ -462,20 +462,27 @@ class SpecificationDraft:
         levels = [[float(v) for v in row] for row in target]
         n = len(autos)
         pairs: dict[tuple[int, int], tuple[float, float] | None] = {}
-        by_pair = {(spec.response_dof[i], references[i]): i
-                   for i in range(spec.num_records)}
+        # a cross term pairs two channels by DOF and quantity on each
+        # side: a drive point's force and acceleration share a DOF, and
+        # keyed by DOF alone their cross term and the two autospectra
+        # would all claim the same pair
+        by_pair = {}
+        for i in range(spec.num_records):
+            first, second = channel_quantities(spec.known_dim(i))
+            by_pair.setdefault(((spec.response_dof[i], first),
+                                (references[i], second)), i)
+        sides = list(zip(channels, dims, strict=True))
         varying = []
         for a in range(n):
             for b in range(a + 1, n):
-                i = by_pair.get((channels[a], channels[b]))
-                j = by_pair.get((channels[b], channels[a]))
+                i = by_pair.get((sides[a], sides[b]))
+                j = by_pair.get((sides[b], sides[a]))
                 if i is None and j is None:
                     pairs[(a, b)] = None
                     continue
                 cross = (spec.ordinate[i] if i is not None
                          else np.conj(spec.ordinate[j]))[lit]
-                with np.errstate(divide='ignore', invalid='ignore'):
-                    coherence = np.abs(cross) ** 2 / (target[a] * target[b])
+                coherence = ordinary_coherence(target[a], target[b], cross)
                 phase = np.degrees(np.angle(cross))
                 if not np.isfinite(coherence).any():
                     pairs[(a, b)] = (0.0, 0.0)
@@ -483,8 +490,7 @@ class SpecificationDraft:
                 c, p = coherence, phase
                 if np.allclose(c, c[0], atol=CONSTANT_TOLERANCE) and (
                         c[0] == 0.0 or np.allclose(p, p[0], atol=1e-6)):
-                    pairs[(a, b)] = (float(min(max(c[0], 0.0), 1.0)),
-                                     float(p[0]) if c[0] else 0.0)
+                    pairs[(a, b)] = (float(c[0]), float(p[0]) if c[0] else 0.0)
                 else:
                     pairs[(a, b)] = None
                     varying.append(f'{channels[a]}–{channels[b]}')

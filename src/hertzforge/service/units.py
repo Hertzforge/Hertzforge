@@ -28,7 +28,7 @@ from hertzforge.core.unit_choices import (
 from hertzforge.io.stated_units import unit_problem
 from hertzforge.units import dimension_of, normalize_unit
 
-from .protocol import bad_request, not_found, refused
+from .protocol import bad_request, core_refusals, not_found, refused
 
 
 def _quantities(data: DataArray, record: int) -> tuple[str | None, str | None]:
@@ -167,15 +167,13 @@ def define(project: Any, name: str, given: Any) -> list[int]:
             raise refused(f'{unit!r} {problem}')
         named[where] = unit
     obj = project[name]
-    try:
+    with core_refusals():
         if isinstance(obj, (Geometry, ShapeSet)):
             unit = named[('object', 'length' if isinstance(obj, Geometry) else 'mass')]
             obj.define_units(unit)
             project.record_call(name, 'define_units', unit)
             return []
         return _define_records(project, name, obj, named)
-    except ValueError as error:
-        raise refused(str(error)) from None
 
 
 def _define_records(project: Any, name: str, data: DataArray,

@@ -45,3 +45,34 @@ def test_a_band_with_no_line_under_it_says_nothing():
     got = octave.resample([10.0, 11.0], [[2.0, 2.0]], np.array([9.5, 11.5, 13.0]))
     assert got[0, 0] == pytest.approx(2.0)
     assert np.isnan(got[0, 1])
+
+
+def test_resample_takes_plain_lists_of_bounds_and_bins():
+    lines = np.arange(0.0, 101.0)
+    _centers, _widths, bounds = octave.bands(10.0, 100.0, 3)
+    as_array = octave.resample(lines, np.ones(lines.size), bounds)
+    left, right = octave.bin_bounds(lines)
+    as_lists = octave.resample(lines, np.ones(lines.size), bounds.tolist(),
+                               source=(left.tolist(), right.tolist()))
+    np.testing.assert_array_equal(as_lists, as_array)
+
+
+def test_a_band_holding_only_lines_that_are_not_a_number_is_nan():
+    """No data under a band, NaN lines being none, says NaN rather than
+    zero; the band beside it, only partly read, holds what it has."""
+    lines = np.arange(0.0, 101.0)
+    values = np.ones(lines.size)
+    values[40:60] = np.nan
+    centers, _widths, bounds = octave.bands(10.0, 100.0, 3)
+    banded = octave.resample(lines, values, bounds)[0]
+    at = {round(float(c)): float(v) for c, v in zip(centers, banded, strict=True)}
+    assert np.isnan(at[50])
+    assert 0.0 < at[40] < 1.0 and at[63] < 1.0
+    assert at[20] == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize('call', [lambda: octave.edges(10.0, 100.0, 0),
+                                  lambda: octave.bands(10.0, 100.0, 0)])
+def test_no_bands_to_an_octave_is_refused(call):
+    with pytest.raises(ValueError, match='there is at least one band to an octave'):
+        call()

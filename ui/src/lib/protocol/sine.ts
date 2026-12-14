@@ -21,6 +21,7 @@ import type {
 	ReadingView,
 	RefusalReason,
 	ReportItem,
+	RunRecordRef,
 	SpectrumView,
 	StationClass,
 	StationRef,
@@ -226,7 +227,14 @@ export interface SineConfig {
 	limits: SineLimits;
 	cola?: SineCola;
 	feasibility?: SineFeasibility | null;
-	capture?: SineCapture;
+	/** The operator's words, kept in the run's record (Random's). */
+	operator?: string;
+	article?: string;
+	notes?: string;
+	/** The document and clause the test is run to. */
+	specification?: { document: string; clause: string } | null;
+	/** `streams: false` keeps the record without the inputs and drive streams. */
+	record?: { streams?: boolean } | null;
 	/** Random's fields; `label` is the key when absent. */
 	metadata?: { key: string; label?: string; value: string }[];
 }
@@ -246,6 +254,9 @@ export type SineItemReason =
 	| 'end_before_full_level'
 	| 'tick_out_of_range'
 	| 'abort_below_ceiling'
+	| 'identification_over_ceiling'
+	| 'abort_at_ceiling'
+	| 'under_identification'
 	| 'limit_on_control_channel'
 	| 'cola_needs_two_outputs'
 	| 'safe_stop_budget'
@@ -451,7 +462,16 @@ export type SineLawFaultReason =
 	| 'undeclared_value'
 	| 'too_many_values';
 
-export type SineTrip = { at_hz: number; at_level_db: number; at_tick: number } & (
+export type SineTrip = {
+	at_hz: number;
+	at_level_db: number;
+	at_tick: number;
+	/** Set when the drive was held at its ceiling on the trip's tick. */
+	drive_ceiling_vpk?: number;
+	/** Set, with `output_step_v`, when the drive in force was under one step of the output. */
+	drive_vpk_under_step?: number;
+	output_step_v?: number;
+} & (
 	| { kind: 'abort_band'; side: 'high' | 'low'; measured_g: number; limit_g: number }
 	| { kind: 'kinematic'; axis: 'velocity' | 'displacement'; value: number; limit: number }
 	| { kind: 'limit_channel'; channel: number; measured: number; limit: number }
@@ -535,6 +555,8 @@ export interface SineState {
 	law: SineLawRef | null;
 	feasibility: FeasibilityVerdict | null;
 	end: SineEnd | null;
+	/** The run's record, from arm on (Random's). */
+	record?: RunRecordRef;
 }
 
 export interface SineLogResult {

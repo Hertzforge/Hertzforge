@@ -124,6 +124,8 @@ pub struct Steered {
     pub clamped_hz: bool,
     /// The level part was clamped (false when none was sent).
     pub clamped_vpk: bool,
+    /// The steer's intent record's [`IntentRecord::seq`].
+    pub seq: u64,
     pub frame: u64,
     pub input_frame: u64,
 }

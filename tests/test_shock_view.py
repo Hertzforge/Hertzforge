@@ -8,11 +8,9 @@ calculator uses whatever is there when it runs.
 from __future__ import annotations
 
 import numpy as np
-import pytest
 
 import hertzforge
 from hertzforge.core.data import Srs, TimeHistory
-from hertzforge.core.shocks import Shock
 
 
 def _history_with_shocks():
@@ -145,40 +143,3 @@ def test_the_page_draws_the_response_list():
     from hertzforge.report.page import _JS
 
     assert 'ch.responses' in _JS
-
-
-def test_with_added_places_a_window_in_the_largest_gap():
-    from hertzforge.core.shocks import with_added
-
-    grown = with_added((Shock(1.0, 0.5), Shock(4.0, 0.5)), 10.0)
-    assert len(grown) == 3
-    new = next(s for s in grown if s.start not in (1.0, 4.0))
-    assert new.duration == pytest.approx(0.5), "the series' own length"
-    assert 4.5 < new.start and new.stop < 10.0, \
-        'in the stretch after the last window — the largest gap'
-    assert new.start == pytest.approx(4.5 + (5.5 - 0.5) / 2), 'centered'
-
-
-def test_with_added_serves_the_empty_list():
-    from hertzforge.core.shocks import with_added
-
-    (only,) = with_added((), 20.0)
-    assert only.duration == pytest.approx(2.0), 'a tenth of the record'
-    assert (only.start + only.stop) / 2 == pytest.approx(10.0), 'centered'
-
-
-def test_with_added_shrinks_into_a_tight_gap():
-    from hertzforge.core.shocks import with_added
-
-    grown = with_added((Shock(0.0, 4.0), Shock(5.0, 5.0)), 10.0)
-    new = [s for s in grown if s.duration != 4.0 and s.duration != 5.0]
-    assert len(new) == 1 and new[0].duration == pytest.approx(0.9), \
-        'shrunk to nine tenths of the only gap'
-    assert new[0].start >= 4.0 and new[0].stop <= 5.0
-
-
-def test_with_added_refuses_a_wall_to_wall_record():
-    from hertzforge.core.shocks import with_added
-
-    packed = (Shock(0.0, 5.0), Shock(5.0, 5.0))
-    assert with_added(packed, 10.0) == packed

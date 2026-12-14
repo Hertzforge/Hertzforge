@@ -68,3 +68,39 @@ def test_a_script_reads_the_same_table():
     assert headers[-5:] == [title_of(n) for n in DERIVED_COLUMNS]
     assert rows[0][-5:] == ['+0.866', '+0.500', '+0.000', 'X+', '30.0']
     assert rows[3][-5:] == [''] * 5
+
+
+def _read_sheet(path):
+    from openpyxl import load_workbook
+
+    sheet = load_workbook(str(path)).active
+    return [list(row) for row in sheet.iter_rows(values_only=True)]
+
+
+def test_an_excel_export_carries_the_direction_columns_its_window_shows(tmp_path):
+    project = hertzforge.Project()
+    project.add('frame', _framed_geometry())
+    project.add('table', _table())
+    path = project.export('table', tmp_path / 'table.xlsx')
+    sheet = _read_sheet(path)
+    assert sheet[0][-5:] == [title_of(n) for n in DERIVED_COLUMNS]
+    assert sheet[1][-5:] == [0.866, 0.5, 0.0, 'X+', 30.0]
+    assert sheet[2][-5:] == [0.5, -0.866, 0.0, 'Y-', 30.0]
+    assert sheet[4][-5:] == [None] * 5, 'a channel the geometry does not hold'
+
+
+def test_the_direction_columns_are_dropped_when_the_sheet_is_read_back(tmp_path):
+    project = hertzforge.Project()
+    project.add('frame', _framed_geometry())
+    project.add('table', _table())
+    path = project.export('table', tmp_path / 'table.xlsx')
+    back = hertzforge.import_file(path)
+    assert back.column_names == project['table'].column_names
+    assert back == project['table']
+
+
+def test_without_a_geometry_the_sheet_holds_the_table_alone(tmp_path):
+    project = hertzforge.Project()
+    project.add('table', _table())
+    sheet = _read_sheet(project.export('table', tmp_path / 'table.xlsx'))
+    assert sheet[0] == [title_of(n) for n in project['table'].column_names]

@@ -50,11 +50,16 @@ fn config(spec: ClassicalPulseSpec) -> ClassicalTestConfig {
 }
 
 fn service(cfg: ClassicalTestConfig, plant: SimConfig, tag: &str) -> Svc {
+    noisy_service(cfg, plant, tag, 0.0)
+}
+
+/// [`service`] with `noise` EU rms per sample on the measured response.
+fn noisy_service(cfg: ClassicalTestConfig, plant: SimConfig, tag: &str, noise: f64) -> Svc {
     #[allow(deprecated)]
     let table = ChannelTable::nonuniform_default_8ch();
     let backend = plant
         .sample_rate_hz(FS)
-        .noise_level(0.0)
+        .noise_level(noise)
         .shared_clock(true)
         .build();
     let firer = BackendPulseFirer::new(
@@ -192,6 +197,61 @@ fn an_identification_error_is_corrected_within_the_first_rung() {
     assert_eq!(s.state(), RunState::Stopped, "{:?}", s.trip());
 }
 
+/// The first pulse on a wire through `noise` EU rms of response noise, the
+/// identification 32 s long: the identification's band-mean coherence, and the
+/// first pulse's drive peak (V) and measured over commanded peak.
+fn first_pulse_through_noise(noise: f64) -> (f64, f64, f64) {
+    let mut cfg = config(spec(ClassicalShape::HalfSine, 11.0));
+    cfg.control.as_mut().unwrap().sysid.duration_s = 32.0;
+    let s = run(noisy_service(
+        cfg,
+        SimConfig::new()
+            .resonances(Vec::new())
+            .feedthrough(1.0)
+            .seed(0x5E_ED_0C_0E),
+        &format!("noise-{noise}"),
+        noise,
+    ));
+    let data = s.report_data();
+    let coherence = data.identification.as_ref().unwrap().coherence_mean;
+    let first = &data.pulses[0];
+    (
+        coherence,
+        first.drive_vpk.unwrap(),
+        first.peak_ratio.unwrap(),
+    )
+}
+
+/// The seed's drive is the pulse through the inverse of the identified gain.
+/// Read as `sqrt(Gyy/Gxx)`, response noise puts that gain high by
+/// `1/sqrt(coherence)`, which the 0.9 per-bin floor lets through, and the first
+/// pulse plays that much low: at band coherence 0.9155 the drive was -0.445 dB
+/// and the measured peak -0.400 dB from the clean run's. The H1 estimate
+/// `|Gxy|/Gxx` is not biased by it (-0.070 and -0.027 dB).
+#[test]
+fn response_noise_does_not_lower_the_first_pulse() {
+    let (_, clean_drive, clean_peak) = first_pulse_through_noise(1e-4);
+    let (coh, drive, peak) = first_pulse_through_noise(0.017);
+    let drive_db = 20.0 * (drive / clean_drive).log10();
+    let peak_db = 20.0 * (peak / clean_peak).log10();
+    eprintln!(
+        "coherence {coh:.4}: drive {drive:.4} V pk ({drive_db:+.3} dB), \
+         peak ratio {peak:.4} ({peak_db:+.3} dB) against the clean run's"
+    );
+    assert!(
+        (0.9..0.95).contains(&coh),
+        "band coherence {coh:.4}: the case needs it over the floor and under 0.95"
+    );
+    assert!(
+        drive_db.abs() < 0.15,
+        "the first pulse's drive is {drive_db:+.3} dB from the clean run's"
+    );
+    assert!(
+        peak_db.abs() < 0.15,
+        "the first pulse's peak is {peak_db:+.3} dB from the clean run's"
+    );
+}
+
 #[test]
 fn a_negative_pulse_is_driven_negative_and_judged_sign_corrected() {
     let mut cfg = config(spec(ClassicalShape::HalfSine, 11.0));
@@ -324,4 +384,80 @@ fn the_bench_pulse_is_predicted_at_0_4_volts_and_its_stroke_is_stated() {
         p.displacement_pk_pk_in, p.drive_vpk
     );
     s.stop().unwrap();
+}
+
+/// The first drive does not depend on bins the identification did not excite.
+/// On a shaker bench (2026-12-02) the identification covered 10 Hz to 2 kHz
+/// and the correction band ran to 5 kHz: above 2 kHz the identified gain was
+/// noise over nothing (8,800 to 68,000 g/V against a real 133 g/V peak), and
+/// the inverse's regularization, set from that peak, seeded a full-level drive
+/// about fifty times too small. Here the same shape on a wire with a little
+/// noise: the seed must match the one identified over the whole band.
+#[test]
+fn bins_the_identification_did_not_excite_do_not_shrink_the_seed() {
+    let seed = |sysid_hi_hz: f64| {
+        let mut cfg = config(spec(ClassicalShape::HalfSine, 11.0));
+        let c = cfg.control.as_mut().unwrap();
+        c.sysid.f_lo_hz = 10.0;
+        c.sysid.f_hi_hz = sysid_hi_hz;
+        c.band_lo_hz = 10.0;
+        c.band_hi_hz = 2000.0;
+        c.min_band_energy = 0.5;
+        c.review_hold = false;
+        #[allow(deprecated)]
+        let table = ChannelTable::nonuniform_default_8ch();
+        let backend = SimConfig::new()
+            .resonances(Vec::new())
+            .feedthrough(1.0)
+            .sample_rate_hz(FS)
+            .noise_level(1e-4)
+            .shared_clock(true)
+            .build();
+        let firer = BackendPulseFirer::new(
+            backend,
+            table.clone(),
+            hertzforge_module_abi::StationClass::HertzforgeSim,
+        )
+        .unwrap();
+        let mut s = ClassicalShockService::new(
+            cfg,
+            table,
+            firer,
+            Some(std::env::temp_dir().join(format!(
+                "hertzforge-shock-closed-band-{sysid_hi_hz}-{}",
+                std::process::id()
+            ))),
+        )
+        .unwrap();
+        s.set_pacer(Box::new(VirtualPacer::new(0.010)));
+        s.assess_feasibility().unwrap();
+        s.arm().unwrap();
+        s.identify().unwrap();
+        let p = s.status().prediction.unwrap();
+        s.stop().ok();
+        (p.drive_vpk, p.velocity_pk_ips, p.displacement_pk_pk_in)
+    };
+    let whole = seed(2000.0);
+    let part = seed(800.0);
+    eprintln!("identified to 2 kHz: {whole:?}; to 800 Hz: {part:?} (drive V pk, velocity in/s, displacement in)");
+    assert!(
+        (part.0 / whole.0 - 1.0).abs() < 0.1,
+        "identified to 800 Hz of a 2 kHz band, the seed is {:.4} V pk against {:.4}",
+        part.0,
+        whole.0
+    );
+    // The kinematics predicted for that drive do not run through the unexcited
+    // bins either (on the bench: 96 in/s predicted for a pulse of about 11).
+    assert!(
+        (part.1 / whole.1 - 1.0).abs() < 0.1,
+        "predicted velocity {:.3} in/s against {:.3}",
+        part.1,
+        whole.1
+    );
+    assert!(
+        (part.2 / whole.2 - 1.0).abs() < 0.1,
+        "predicted displacement {:.5} in against {:.5}",
+        part.2,
+        whole.2
+    );
 }

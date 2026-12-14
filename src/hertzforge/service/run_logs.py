@@ -64,11 +64,11 @@ from hertzforge.core.run_log_model import (
     project,
 )
 
-from .protocol import bad_request, refused
+from .protocol import bad_request, core_refusals, refused
 
 RUN_LOG_METHODS = ('runlog.new', 'runlog.open', 'runlog.close', 'runlog.reload',
                    'runlog.state', 'runlog.form', 'runlog.preview', 'runlog.write',
-                   'runlog.export')
+                   'runlog.export', 'runlog.run_events', 'runlog.accept_event')
 
 #: what a prediction field reads when none is drawn
 NO_PREDICTION = 'no prediction in a project'
@@ -346,8 +346,13 @@ def _whole(text: str, what: str) -> int | None:
 
 
 def _numbers(text: str, what: str) -> list[float] | None:
-    items = [item for item in text.replace(';', ',').split(',') if item.strip()]
-    return [_number(item, what) for item in items] or None  # type: ignore[misc]
+    """The list `core.lists.parse_numbers` reads, every form's; None for a blank."""
+    from hertzforge.core.lists import parse_numbers
+
+    try:
+        return parse_numbers(text) or None
+    except ValueError as error:
+        raise RunLogError(f'{what}: {error}') from None
 
 
 def _texts(text: str) -> list[str] | None:
@@ -1155,10 +1160,8 @@ class Keeper:
         """Start a log at `path` and hold it open for writing."""
         self.close()
         path = os.path.expanduser(path)
-        try:
+        with core_refusals():
             self.log = RunLog.create(path, title=title, mirror=mirror or None)
-        except (RunLogError, OSError) as error:
-            raise refused(str(error)) from None
         return self.state()
 
     def open(self, path: str, mirror: str | None = None) -> dict[str, Any]:
@@ -1167,23 +1170,19 @@ class Keeper:
         read-only, saying why."""
         self.close()
         path = os.path.expanduser(path)
-        try:
+        with core_refusals():
             try:
                 self.log = RunLog.open(path, mirror=mirror or None)
             except RunLogError as why:
                 self.log, self.read_only = RunLog.read(path), str(why)
-        except (RunLogError, OSError) as error:
-            raise refused(str(error)) from None
         return self.state()
 
     def reload(self) -> dict[str, Any]:
         """Read the log again: one read-only shows what its writer has
         added since."""
         if self.log is not None and not self.log.writable:
-            try:
+            with core_refusals():
                 self.log = RunLog.read(self.log.path)
-            except (RunLogError, OSError) as error:
-                raise refused(str(error)) from None
         return self.state()
 
     def export(self, path: str, view: str, test: Any) -> dict[str, Any]:
@@ -1192,7 +1191,6 @@ class Keeper:
         corrections included) or 'machine' (the trips and machine events for
         the lab's own log), the whole log ('all') or one test the log holds
         by number; `{'path'}` written."""
-        from hertzforge.core.run_log import RunLogError
         from hertzforge.core.run_log_export import VIEWS, export
 
         if self.log is None:
@@ -1212,10 +1210,8 @@ class Keeper:
             holds = (f'test{"s" * (len(held) != 1)} {", ".join(map(str, held))}'
                      if held else 'no test')
             raise refused(f'the log has no test {which}; it holds {holds}')
-        try:
+        with core_refusals():
             written = export(self.log, os.path.expanduser(path.strip()), view, test=which)
-        except (RunLogError, OSError) as error:
-            raise refused(str(error)) from None
         return {'path': written}
 
     def form(self, name: str, axis: str | None, target: Any) -> dict[str, Any]:
@@ -1224,10 +1220,8 @@ class Keeper:
         seen = snapshot(self.log, self.read_only) if self.log is not None else None
         if name != 'new log' and seen is None:
             raise refused('No log is open: start one with New Log, or open one.')
-        try:
+        with core_refusals():
             spec = form_spec(name, seen, self.log, axis, target)
-        except RunLogError as error:
-            raise refused(str(error)) from None
         now = _now()
         return {**spec, 'taken': now.isoformat(), 'time': _clock(now),
                 'preview': preview(name, spec, {f['field']: f.get('value', '')
@@ -1238,10 +1232,8 @@ class Keeper:
                 target: Any) -> dict[str, Any]:
         """What form `name` computes from `texts` as typed."""
         seen = self._seen()
-        try:
+        with core_refusals():
             spec = form_spec(name, seen, self.log, axis, target)
-        except RunLogError as error:
-            raise refused(str(error)) from None
         return {'text': preview(name, spec, texts, seen, axis, self.predictions, self.system)}
 
     def write(self, name: str, texts: Mapping[str, Any], text: str, when: str, taken: str,
@@ -1250,10 +1242,8 @@ class Keeper:
         stands with what the window says after (`said_after`)."""
         if name == 'new log':
             spec = form_spec('new log', None)
-            try:
+            with core_refusals():
                 values = Reader(spec, texts).values()
-            except RunLogError as error:
-                raise refused(str(error)) from None
             return self.new(values['path'], values.get('title', ''), values.get('mirror'))
         seen = self._seen()
         log = self.log
@@ -1278,6 +1268,86 @@ class Keeper:
             raise refused(f'the log could not be written: {error}') from None
         after = snapshot(log, self.read_only)
         return {'log': shown(after), 'said': said_after(name, written, after)}
+
+
+# ---- a recorded run's events, offered to the log --------------------------
+
+def _record(project: Any, params: Mapping[str, Any], method: str) -> Any:
+    """The run record `params['record']` names in the connection's project."""
+    from hertzforge.core.run_record import RunRecord
+
+    name = params.get('record')
+    if not isinstance(name, str) or not name:
+        raise bad_request(f'{method} needs "record", a run record\'s name')
+    if project is None or name not in project:
+        raise refused(f'the project has no object named {name!r}')
+    if not isinstance(project[name], RunRecord):
+        raise refused(f'{name} is not a run record')
+    return project[name]
+
+
+def run_events(keeper: Keeper, project: Any, params: Mapping[str, Any]) -> dict[str, Any]:
+    """`runlog.run_events`: every event of a run record offered as a run log
+    entry (`core.run_log_events.offer`), each with its index, kind, label,
+    fields, words and time, and whether the open log holds it already.
+    Nothing is written."""
+    from hertzforge.core import run_log_events
+
+    record = _record(project, params, 'runlog.run_events')
+    texts = [entry.text for entry in self_entries(keeper)]
+    events = []
+    for index, proposal in enumerate(run_log_events.offer(record)):
+        events.append({
+            'index': index, 'kind': proposal.kind, 'label': KINDS[proposal.kind].label,
+            'fields': _plain(dict(proposal.fields)), 'text': proposal.text,
+            'time': _iso(proposal.event_time),
+            'accepted': any(proposal.marker in text for text in texts)})
+    return {'record': params['record'], 'events': events}
+
+
+def self_entries(keeper: Keeper) -> tuple[Entry, ...]:
+    """The open log's entries, or none when no log is open."""
+    return () if keeper.log is None else keeper.log.entries
+
+
+def accept_event(keeper: Keeper, project: Any, params: Mapping[str, Any]) -> dict[str, Any]:
+    """`runlog.accept_event`: write the run record's event `index` into the
+    open log, as `author` confirms it, at the controller's time (or `time`
+    for an event the record has none for), in `test` and `run` when given.
+    Refused with no log open for writing, without initials, and for an
+    event the log holds already."""
+    from hertzforge.core import run_log_events
+
+    method = 'runlog.accept_event'
+    record = _record(project, params, method)
+    if keeper.log is None:
+        raise refused('No log is open: start one with New Log, or open one.')
+    if not keeper.log.writable:
+        raise refused('This log is open read-only. ' + keeper.read_only)
+    author = _text(params, 'author', method).strip()
+    if not author:
+        raise refused('Type your initials first: every entry records its author.')
+    offered = run_log_events.offer(record)
+    index = params.get('index')
+    if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < len(offered):
+        raise bad_request(f'{method} "index" is one of the record\'s events, 0 to '
+                          f'{len(offered) - 1}')
+    place = {}
+    for key in ('test', 'run'):
+        value = params.get(key)
+        if value is not None and (isinstance(value, bool) or not isinstance(value, int)):
+            raise bad_request(f'{method} "{key}" is a whole number')
+        place[key] = value
+    when = _text(params, 'time', method)
+    try:
+        at = datetime.fromisoformat(when) if when else None
+    except ValueError:
+        raise bad_request(f'{method} "time" is not a time: {when!r}') from None
+    with core_refusals():
+        entry = run_log_events.accept(keeper.log, offered[index], author=author,
+                                      axis=_text(params, 'axis', method).strip() or None,
+                                      event_time=at, **place)
+    return {'log': shown(snapshot(keeper.log, keeper.read_only)), 'entry': entry.id}
 
 
 def _text(params: Mapping[str, Any], key: str, method: str, default: str = '') -> str:
@@ -1311,6 +1381,10 @@ def request(keeper: Keeper, method: str, params: Any, project: Any = None,
         return keeper.state()
     if method == 'runlog.reload':
         return keeper.reload()
+    if method == 'runlog.run_events':
+        return run_events(keeper, project, params)
+    if method == 'runlog.accept_event':
+        return accept_event(keeper, project, params)
     if method == 'runlog.export':
         return keeper.export(_text(params, 'path', method), _text(params, 'view', method),
                              params.get('test', 'all'))

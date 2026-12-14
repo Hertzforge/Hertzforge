@@ -13,7 +13,6 @@ from hertzforge.core.sine import (
     SineSweepSpecification,
     SineTone,
     extract_sine,
-    find_tone,
 )
 
 FS = 4096.0
@@ -169,14 +168,6 @@ def test_an_onset_override_skips_the_search():
     levels = extract_sine(history, spec, tones=['Up'],
                           onsets={'Up': 1.0})
     assert levels.tone('Up').onset == 1.0
-
-
-def test_find_tone_bounds_its_search_when_told():
-    spec = _spec()
-    history = _recording(spec)
-    onset = find_tone(np.asarray(history.ordinate), 1.0 / FS,
-                      spec.tone('Up'), search=(0.5, 1.5))
-    assert onset == pytest.approx(1.0, abs=2e-3)
 
 
 def test_the_level_set_round_trips_through_native(tmp_path):

@@ -12,7 +12,7 @@
 //!   samples, and pushes the produced drive back through the output-buffer contract with
 //!   `write_drive`.
 //! - **Layer 1 - the control DSP.** [`RandomController`] is the control law. It runs a
-//!   pre-test system-ID ([`hertzforge_dsp::frf::h_estimate_hv`]), inverts the plant
+//!   pre-test system-ID ([`hertzforge_dsp::frf::h_estimate_h1_with_coherence`]), inverts the plant
 //!   ([`hertzforge_dsp::frf::h_inverse_regularized`]) to pre-shape a target so the RESPONSE
 //!   (not the drive) matches the profile, synthesizes the drive with
 //!   [`hertzforge_dsp::cola::ColaSynth`], ramps the overall level with
@@ -69,7 +69,7 @@
 
 use hertzforge_channel_table::{Channel, ChannelRole, ChannelTable, Units};
 use hertzforge_dsp::cola::ColaSynth;
-use hertzforge_dsp::frf::{h_estimate_hv, h_inverse_regularized, suggest_epsilon};
+use hertzforge_dsp::frf::{h_estimate_h1_with_coherence, h_inverse_regularized, suggest_epsilon};
 use hertzforge_dsp::sine::AmplitudeServo;
 use hertzforge_dsp::spectrum::psd_welch;
 use hertzforge_engine::{Engine, EngineConfig, ProcessStep, VecCaptureSink};
@@ -411,10 +411,13 @@ impl RandomController {
     /// the target: `drive_psd = target * |Hinv|^2` makes `response = |H|^2 * drive_psd`
     /// approximately flat.
     pub fn system_id(&mut self, drive: &[f64], response: &[f64]) {
-        let h = h_estimate_hv(drive, response, self.cfg.fs_hz, self.cfg.nfft);
+        // H1, `Gxy/Gxx`: response noise averages out of the cross spectrum, where
+        // `sqrt(Gyy/Gxx)` reads high by 1/sqrt(coherence) and would seed the drive
+        // shape low by 1/coherence wherever the response SNR is poor.
+        let (h, _) = h_estimate_h1_with_coherence(drive, response, self.cfg.fs_hz, self.cfg.nfft);
         let (lo, hi) = self.cfg.band_bins();
         // Regularize using the IN-BAND peak gain only; out-of-band bins carry no pre-test
-        // drive so their Hv is noise-dominated and huge, which would blow up a
+        // drive so their estimate is noise-dominated and erratic, which would blow up a
         // whole-spectrum epsilon and collapse the inverse.
         let band_h: Vec<(f64, f64)> = h[lo..hi].to_vec();
         let eps = suggest_epsilon(&band_h, 0.05).max(1e-12);
@@ -771,5 +774,79 @@ fn record_abnormal(rep: &hertzforge_engine::RunReport, out: &mut Option<String>)
     // else is a real fault worth surfacing.
     if !matches!(rep.reason, StopReason::InputEnded) {
         *out = Some(format!("{:?}", rep.reason));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The drive shape seeded from a pre-test identified through response noise,
+    /// on a flat plant of gain `g`: per in-band bin, `shape * g^2 / target` in dB
+    /// (0 dB puts the response PSD on target), and the coherence of each bin. The
+    /// noise is white, its rms `noise_ratio` times the response's.
+    fn seeded_shape_error_db(noise_ratio: f64) -> (Vec<f64>, Vec<f64>) {
+        let cfg = DemoConfig::default();
+        let g = 2.0;
+        let mut c = RandomController::new(cfg.clone());
+        let mut drive = Vec::new();
+        for _ in 0..8 {
+            drive.extend(c.synthesize_pretest());
+        }
+        let x_rms = (drive.iter().map(|x| x * x).sum::<f64>() / drive.len() as f64).sqrt();
+        let noise_rms = noise_ratio * g * x_rms;
+        // Uniform white response noise from a fixed xorshift.
+        let mut rng: u64 = 0x0DE0_5EED_1234_5678;
+        let response: Vec<f64> = drive
+            .iter()
+            .map(|&x| {
+                rng ^= rng << 13;
+                rng ^= rng >> 7;
+                rng ^= rng << 17;
+                let u = (rng >> 11) as f64 / (1u64 << 53) as f64 - 0.5;
+                g * x + u * 12f64.sqrt() * noise_rms
+            })
+            .collect();
+        c.system_id(&drive, &response);
+        let (_, coh) = hertzforge_dsp::frf::h_estimate_h1_with_coherence(
+            &drive, &response, cfg.fs_hz, cfg.nfft,
+        );
+        let (lo, hi) = cfg.band_bins();
+        let err = (lo..hi)
+            .map(|k| 10.0 * (c.shape[k] * g * g / c.target[k]).log10())
+            .collect();
+        (err, coh[lo..hi].to_vec())
+    }
+
+    fn mean(v: &[f64]) -> f64 {
+        v.iter().sum::<f64>() / v.len().max(1) as f64
+    }
+
+    #[test]
+    fn a_clean_pretest_seeds_the_shape_on_target() {
+        let (err, coh) = seeded_shape_error_db(0.0);
+        eprintln!(
+            "clean: coherence {:.3}, shape {:+.2} dB",
+            mean(&coh),
+            mean(&err)
+        );
+        assert!(mean(&err).abs() < 0.1, "clean shape {:+.2} dB", mean(&err));
+    }
+
+    #[test]
+    fn response_noise_does_not_seed_the_shape_low() {
+        // White response noise at 1.56 times the response rms puts as much noise
+        // power in the band as 0.43 of the response's (the band is 720 Hz of the
+        // 4096 Hz Nyquist), so the band identifies at coherence about 0.7, where
+        // `Gyy/Gxx` reads the plant 1.5 dB high and seeds the shape that much low.
+        let (err, coh) = seeded_shape_error_db(1.56);
+        let m = mean(&coh);
+        eprintln!("noisy: coherence {m:.3}, shape {:+.2} dB", mean(&err));
+        assert!((0.6..=0.8).contains(&m), "band coherence {m:.3}");
+        assert!(
+            mean(&err).abs() < 0.3,
+            "the seeded shape puts the response {:+.2} dB from the target",
+            mean(&err)
+        );
     }
 }

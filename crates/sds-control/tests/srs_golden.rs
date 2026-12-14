@@ -281,9 +281,11 @@ fn running() -> SrsView {
         law: Some(law_ref()),
         misses: 0,
         feasibility: Some(("pass", "The pulse is within the shaker's ratings.".into())),
+        checks: None,
         end: None,
         fire: None,
         streaming: true,
+        record: None,
     }
 }
 

@@ -6,6 +6,7 @@
  */
 
 import { chooseOpenFile, chooseSaveFile, type DialogFilter } from '$lib/project/files';
+import type { ChannelRow } from '$lib/protocol/types';
 
 export type TableKind = 'channels' | 'breakpoints';
 export type TableForm = 'hforge' | 'csv' | 'tsv' | 'xlsx';
@@ -29,12 +30,28 @@ export const TABLE_FORMATS: TableFormat[] = [
 	{ form: 'xlsx', label: 'Excel Workbook', suffix: '.xlsx', extensions: ['xlsx'] }
 ];
 
-/** What a table writes: its columns by name and its rows; a breakpoint table's units. */
+/** A channel table's control loop, as the analysis side holds it: channel numbers in the controller's order, its transformations, and the kind of test it ran ('' when unknown). */
+export interface ChannelEnvironment {
+	controls: number[];
+	drives: number[];
+	response_transformation: number[][] | null;
+	reference_transformation: number[][] | null;
+	kind?: string;
+}
+
+/**
+ * What a table writes: its columns by name and its rows; a breakpoint table's units. A channel
+ * table is written as the control service's rows instead (`channels`) with its control loops, and
+ * the analysis service maps them onto the file's columns: the shell holds no second copy of that
+ * mapping.
+ */
 export interface TableData {
 	columns: string[];
 	rows: TableCell[][];
 	x_unit?: string;
 	y_unit?: string;
+	channels?: ChannelRow[];
+	environments?: Record<string, ChannelEnvironment>;
 }
 
 /** A table read from a file, with what the read left out or added. */
@@ -55,9 +72,6 @@ export interface TableFileClient {
 	readonly isOpen: boolean;
 	request<R = Record<string, unknown>>(method: string, params?: Record<string, unknown>, options?: { timeoutMs?: number }): Promise<R>;
 }
-
-/** Long enough for a workbook of several hundred channels on a slow disk. */
-const FILE_TIMEOUT_MS = 60_000;
 
 /** The form a path's suffix names, or null for a suffix no table file has. */
 export function formOf(path: string): TableForm | null {
@@ -85,11 +99,11 @@ export const pathName = (path: string) => path.split(/[\\/]/).filter(Boolean).po
 
 /** Write a table to `path`, in the form its suffix names; the path written. */
 export async function saveTable(client: TableFileClient, kind: TableKind, tableKind: string | null, data: TableData, path: string): Promise<string> {
-	const params: Record<string, unknown> = { kind, path, columns: data.columns, rows: data.rows };
+	const params: Record<string, unknown> = data.channels ? { kind, path, channels: data.channels, environments: data.environments ?? {} } : { kind, path, columns: data.columns, rows: data.rows };
 	if (tableKind) params.table_kind = tableKind;
 	if (data.x_unit !== undefined) params.x_unit = data.x_unit;
 	if (data.y_unit !== undefined) params.y_unit = data.y_unit;
-	const res = await client.request<{ path: string }>('tables.save', params, { timeoutMs: FILE_TIMEOUT_MS });
+	const res = await client.request<{ path: string }>('tables.save', params);
 	return res.path;
 }
 
@@ -102,7 +116,7 @@ export async function loadTable(client: TableFileClient, kind: TableKind, tableK
 	if (tableKind) params.table_kind = tableKind;
 	if (units.x_unit !== undefined) params.x_unit = units.x_unit;
 	if (units.y_unit !== undefined) params.y_unit = units.y_unit;
-	return client.request<LoadedTable>('tables.load', params, { timeoutMs: FILE_TIMEOUT_MS });
+	return client.request<LoadedTable>('tables.load', params);
 }
 
 const filterOf = (f: TableFormat): DialogFilter => ({ name: f.label, extensions: f.extensions });

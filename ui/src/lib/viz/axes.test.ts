@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { along, labeledEdges, niceTicks, type Point } from './axes';
+import { along, labeledEdges, niceStep, niceTicks, rangedColumns, snappedRange, type Point } from './axes';
+import { logRange } from './logTicks';
 
 describe('niceTicks', () => {
 	it('steps by 1, 2 or 5 times a power of ten and writes the decimals the step needs', () => {
@@ -14,6 +15,25 @@ describe('niceTicks', () => {
 		expect(values[0]).toBeGreaterThanOrEqual(0.13);
 		expect(values.at(-1)).toBeLessThanOrEqual(0.47);
 		expect(niceTicks(2, 2)).toEqual({ values: [2], decimals: 0 });
+	});
+});
+
+describe('snappedRange', () => {
+	it('pads the data and snaps outward to the step of the linear ticks', () => {
+		const [a, b] = snappedRange(0, 1);
+		expect(a).toBe(0);
+		// about seven parts of one is a step of 0.1, so 1.04 snaps to 1.1
+		expect(b).toBeCloseTo(1.1, 12);
+		expect(snappedRange(-8, 8)).toEqual([-10, 10]);
+		expect(snappedRange(0.3, 9.6)).toEqual([0, 10]);
+		for (const [lo, hi] of [[0, 1], [-8, 8], [0.3, 9.6], [12, 4100]]) {
+			const step = niceStep(lo, hi, 7);
+			for (const end of snappedRange(lo, hi)) expect(Math.abs(end / step - Math.round(end / step))).toBeLessThan(1e-9);
+		}
+	});
+	it('pads a single value by a tenth of itself, or by one at zero', () => {
+		expect(snappedRange(5, 5)).toEqual([4.5, 5.5]);
+		expect(snappedRange(0, 0)).toEqual([-1, 1]);
 	});
 });
 
@@ -38,5 +58,30 @@ describe('along', () => {
 	it('places a value on the edge in proportion', () => {
 		expect(along({ x: 0, y: 0 }, { x: 10, y: 20 }, -1, 1, 0)).toEqual({ x: 5, y: 10 });
 		expect(along({ x: 0, y: 0 }, { x: 10, y: 20 }, 2, 2, 2)).toEqual({ x: 5, y: 10 });
+	});
+});
+
+describe('rangedColumns', () => {
+	// a CMIF measured from 1e-3 to 1, and its synthesis from modes with no rigid-body modes, which
+	// falls to 1e-12 at the low end
+	const measured = [1e-3, 0.5, 1];
+	const synthesized = [1e-12, 0.4, 1.2];
+	const extent = (cols: number[][]): [number, number] => [Math.min(...cols.flat()), Math.max(...cols.flat())];
+
+	it('leaves a series the service sends with autoscale false out of the range, on a log axis and a linear one', () => {
+		const series = [{}, { autoscale: false as const }];
+		const cols = rangedColumns(series, [measured, synthesized]);
+		expect(cols).toEqual([measured]);
+		expect(logRange(...extent(cols))).toEqual([1e-3, 1]);
+		expect(snappedRange(...extent(cols))[1]).toBeLessThan(1.2);
+	});
+
+	it('ranges on every series kept on the plot when none is marked', () => {
+		const cols = rangedColumns([{}, {}], [measured, synthesized]);
+		expect(logRange(...extent(cols))).toEqual([1e-12, 10]);
+	});
+
+	it('leaves out a series hidden from the plot as well', () => {
+		expect(rangedColumns([{}, {}], [measured, synthesized], (i) => i !== 0)).toEqual([synthesized]);
 	});
 });

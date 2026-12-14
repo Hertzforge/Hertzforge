@@ -4,7 +4,8 @@ import type { MimoPhase, MimoStatus } from '$lib/protocol/mimo';
 import { formatDb } from '$lib/viz/format';
 
 export const MIMO_PHASE_WORDS: Record<MimoPhase, string> = {
-	idle: 'Not set up',
+	idle: 'Setup not applied',
+	starting: 'Building the station, nothing driving',
 	armed: 'Armed, nothing driving',
 	sysid_noise: 'Measuring the noise floor',
 	sysid: 'Identifying the plant',

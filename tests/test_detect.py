@@ -39,6 +39,15 @@ def test_a_record_of_nothing_at_all_is_taken_whole():
     assert detect.suggest(data).frames >= 1
 
 
+@pytest.mark.parametrize('samples, words', [(0, '0 samples'), (1, '1 sample;')])
+def test_a_record_too_short_to_hold_a_stretch_is_refused(samples, words):
+    data = TimeHistory(abscissa=np.arange(samples) / RATE, ordinate=np.zeros((2, samples)),
+                       response_dof=['101Z+', '102Z+'], ordinate_dim=['acceleration'] * 2)
+    for frame in (None, 256):
+        with pytest.raises(ValueError, match=f'^the history holds {words}'):
+            detect.analysis_window(data, frame_length=frame)
+
+
 def test_the_settled_middle_is_what_is_kept():
     """Closed-loop control does not arrive at a level at once — under
     match-trace it walks in over several frames — so the front of a
@@ -97,7 +106,8 @@ def test_a_stepped_run_lands_on_its_full_level_stretch():
 def test_most_of_a_wandering_full_level_stretch_is_found():
     """What the smoothing buys: a full-level stretch that wanders by as much
     as the step to the next level, read hop by hop, breaks into fragments.
-    Median-filtered over a few seconds it comes out nearly whole."""
+    Grown from its own median and re-centered (`_grow`), it comes out
+    nearly whole."""
     data = _stepped_run(wander=0.15)
     first, last = detect.analysis_window(data, keep=(0.0, 1.0))
     rate = data.sample_rate

@@ -135,10 +135,7 @@ impl Service {
 
     /// The local data root the run folders go under.
     fn recorder_root(&self) -> std::path::PathBuf {
-        self.opts
-            .capture_root
-            .clone()
-            .unwrap_or_else(|| self.opts.data_root.clone())
+        self.opts.records_root()
     }
 
     /// Parse and check `config` against the present table and station.
@@ -276,6 +273,7 @@ impl Service {
         let (run, ctx) = {
             let inner = self.inner.lock().await;
             inner.session.require_controller(conn.id)?;
+            self.own_pace("Recorder")?;
             let run = inner.recorder.clone().ok_or_else(not_configured)?;
             let v = run.view();
             if v.state == State::Finished {
@@ -297,6 +295,7 @@ impl Service {
                     "A simulation is running; stop it first.",
                 ));
             }
+            inner.table.arm_gate()?;
             let report = table::validate(&inner.table.table, &inner.ctx());
             if !report.errors.is_empty() {
                 return Err(super::table_invalid(
@@ -332,7 +331,10 @@ impl Service {
             }
             let fs_hz = run.wire.fs_hz;
             let plan = match inner.stations.selected() {
-                Selection::Sim => StationPlan::Sim { fs_hz },
+                Selection::Sim => {
+                    inner.stations.no_given_plant("Recorder")?;
+                    StationPlan::sim(fs_hz)
+                }
                 Selection::Ni { devices } => {
                     let (inputs, _) = hertzforge_station::physical_from_table(&inner.table.table);
                     StationPlan::Ni {
@@ -345,11 +347,16 @@ impl Service {
                 }
             };
             run.mark_starting();
-            let signal = match self.recorder_signal.lock() {
+            let installed = match self.recorder_signal.lock() {
                 Ok(g) => g.clone(),
                 Err(p) => p.into_inner().clone(),
-            }
-            .unwrap_or_else(sim_signal::stated);
+            };
+            let signal_words = match &installed {
+                None => sim_signal::stated_json(),
+                Some(_) => json!({"stated": false,
+                                  "words": "a signal installed by a test, not the stated source"}),
+            };
+            let signal = installed.unwrap_or_else(sim_signal::stated);
             let ctx = StartContext {
                 table: inner.table.table.clone(),
                 station: plan,
@@ -358,6 +365,11 @@ impl Service {
                 records_root: self.recorder_root(),
                 bind: self.opts.bind.clone(),
                 signal: Some(signal),
+                signal_words: Some(signal_words),
+                revision: inner.table.revision,
+                devices: inner.stations.devices().to_vec(),
+                record: self.opts.record.clone(),
+                by: inner.session.client_name(conn.id, &conn.peer),
             };
             (run, ctx)
         };
@@ -376,12 +388,13 @@ impl Service {
         conn: &Conn,
         params: &Map<String, Value>,
         verb: &'static str,
-        f: fn(&RecorderRun) -> Result<Value, MethodError>,
+        f: fn(&RecorderRun, &str) -> Result<Value, MethodError>,
     ) -> Result<Value, MethodError> {
         no_params(params, verb)?;
         let run = self.controlled_recorder(conn).await?;
+        let by = self.sender(conn).await;
         let r = run.clone();
-        let answer = blocking(VERB_WAIT, move || f(&r)).await??;
+        let answer = blocking(VERB_WAIT, move || f(&r, &by)).await??;
         Ok(if answer.is_null() {
             view::state_json(Some(&run.view()))
         } else {

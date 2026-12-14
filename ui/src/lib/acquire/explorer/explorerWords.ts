@@ -22,7 +22,7 @@ import { formatNumber } from '$lib/viz/format';
 import type { LevelStatus } from '../words';
 
 export const EXPLORER_STATE_WORDS: Record<ExplorerRunState, string> = {
-	unconfigured: 'Not Set Up',
+	unconfigured: 'Setup Not Applied',
 	configured: 'Ready to Start',
 	starting: 'Starting',
 	running: 'Running',
@@ -45,10 +45,10 @@ export const EXPLORER_PHASE_WORDS: Record<ExplorerPhase, string> = {
 };
 
 export const EXPLORER_OUTCOME_WORDS: Record<ExplorerOutcome, string> = {
-	operator_stop: 'Stopped by the Operator',
+	operator_stop: 'Stopped on Command',
 	safe_stop: 'Stopped: Nobody Held Control',
 	limit_stop: 'Stopped: Motion Limit',
-	operator_abort: 'Aborted by the Operator',
+	operator_abort: 'Aborted on Command',
 	aborted: 'Aborted by a Protection',
 	fault: 'Stopped on a Fault',
 	arm_refused: 'The Station Refused to Arm'
@@ -60,7 +60,7 @@ export function explorerOutcomeTone(outcome: ExplorerOutcome): Status {
 }
 
 export const EXPLORER_STOP_WORDS: Record<ExplorerStopCause, string> = {
-	operator: 'The operator stopped the run',
+	operator: 'A stop command stopped the run',
 	safe_stop: 'Nobody held control',
 	shutdown: 'The control service is shutting down',
 	limit: 'The derived motion passed its limit'
@@ -123,7 +123,7 @@ export function explorerLevelStatus(s: ExplorerCardRun | null): LevelStatus {
 	const state = s?.state ?? 'unconfigured';
 	switch (state) {
 		case 'unconfigured':
-			return { mark: 'idle', text: 'Not set up', tone: 'info' };
+			return { mark: 'idle', text: 'Setup not applied', tone: 'info' };
 		case 'configured':
 			return { mark: 'idle', text: 'Set up, ready to start', tone: 'info' };
 		case 'starting':

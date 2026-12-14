@@ -88,6 +88,16 @@ def test_ties_refuse_a_block_that_is_not_rigid():
                  group='floor')
 
 
+def test_ties_refuse_a_block_given_no_material_by_saying_so():
+    """A group given a thickness before its material has no material to
+    name: the refusal says it has none rather than failing on it."""
+    geometry = _floor_and_foot()
+    geometry.group_properties[1] = fem.GroupProperties(thickness=0.01)
+    with pytest.raises(ValueError, match="'floor' is without a material, not rigid"):
+        mesh.tie(geometry, geometry.elements_in('foot')[:1], 'floor',
+                 group='floor')
+
+
 def test_the_tied_model_solves_as_one_piece():
     geometry = _floor_and_foot()
     with pytest.raises(ValueError, match='2 disconnected pieces'):

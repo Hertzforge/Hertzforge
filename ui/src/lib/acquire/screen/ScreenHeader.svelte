@@ -1,15 +1,19 @@
 <script lang="ts">
 	/**
 	 * A test screen's one header line: the way back to the test types, the test's name, its Setup
-	 * and Run steps, the run's state (its reason on hover), the clock and the level, where the data
-	 * comes from, and who holds control. Stop and Abort join it only while a run is live and the
+	 * and Run steps, the run's state (its reason on hover), the clock and the level, who holds
+	 * control, and the way to Configure (the station). Stop and Abort join it only while a run is live and the
 	 * Run card is out of view, so they are always in reach.
 	 */
-	import ProvenanceBadge from '$lib/shell/ProvenanceBadge.svelte';
 	import type { Snippet } from 'svelte';
 	import type { RunBarHost } from '../actions';
+	import ConfigureButton from '../ConfigureButton.svelte';
+	import AgentGate from '$lib/agent/AgentGate.svelte';
+	import SeatControls from '$lib/agent/SeatControls.svelte';
+	import { agentSeatFeed } from '$lib/agent/context';
 	import StateChip from '../StateChip.svelte';
-	import { clock, db, phaseWord } from '../words';
+	import { headerStation, nextStation, stationRestore } from './stationContext';
+	import { clock, db, phaseWord, stationWords } from '../words';
 
 	interface Props {
 		acq: RunBarHost;
@@ -23,6 +27,8 @@
 		runWhy?: string | null;
 		/** Back to the test types; absent while the screen cannot be left. */
 		onleave?: (() => void) | null;
+		/** Open Configure; absent in a window on another monitor. */
+		onconfigure?: (() => void) | null;
 		/** What the state chip says on hover, before the phase and the run's name. */
 		reason?: string | null;
 		/** Stop and Abort in the header: a run is live and the Run card is out of view. */
@@ -35,8 +41,15 @@
 		/** The test's name, for the keyboard to land on. */
 		heading?: HTMLElement | null;
 	}
-	let { acq, name, step = null, onsetup, onrun, runWhy = null, onleave = null, reason = null, ends = false, abortKeys, compact = false, nums, heading = $bindable(null) }: Props = $props();
+	let { acq, name, step = null, onsetup, onrun, runWhy = null, onleave = null, onconfigure = null, reason = null, ends = false, abortKeys, compact = false, nums, heading = $bindable(null) }: Props = $props();
 
+	/** Which station a run here drives, always in view: after a service restart the station is the
+	 * simulator again, and nothing on a test screen said so (2026-12-12). */
+	const next = nextStation();
+	const restoreOf = stationRestore();
+	const restore = $derived(restoreOf?.() ?? null);
+	const shownSource = $derived(headerStation(acq.isLive, acq.source, next?.()));
+	const where = $derived(stationWords(shownSource));
 	const run = $derived(acq.run);
 	const frame = $derived(acq.frame);
 	const levelNow = $derived(frame?.level_db ?? null);
@@ -63,6 +76,8 @@
 	const seat = $derived(acq.session?.controller ?? null);
 	const canClaim = $derived(acq.connected && !acq.isController && (!seat || !seat.present));
 	const a = $derived(acq.actions);
+	/** The workspace's agent seat feed, if any: the seat controls show only through its gate. */
+	const seatFeed = agentSeatFeed();
 </script>
 
 <header class="head" data-testid="screen-header">
@@ -75,6 +90,12 @@
 			<span class="sep" aria-hidden="true">/</span>
 		{/if}
 		<h1 class="here" tabindex="-1" bind:this={heading}>{name}</h1>
+		{#if where}
+			<span class="where-chip" class:sim={where.sim} data-testid="screen-station" data-station={shownSource?.cls} title={where.sim ? 'Runs on this screen drive the simulator, not hardware. Choose a station in Configure.' : 'Runs on this screen drive the hardware station.'}>{where.text}</span>
+			{#if where.sim && restore}
+				<button type="button" class="restore" data-testid="screen-station-restore" aria-disabled={!!restore.why} title={restore.why ?? 'Choose the NI station this computer used last, as Configure would.'} onclick={() => { if (!restore.why) void restore.use(); }}>{restore.label}</button>
+			{/if}
+		{/if}
 		{#if step}
 			<ol class="flow" aria-label="Steps">
 				<li>
@@ -123,7 +144,6 @@
 	</div>
 
 	<div class="seat" data-testid="session">
-		{#if acq.source}<ProvenanceBadge source={acq.source.source} cls={acq.source.cls} compact measured={acq.frame !== null} />{/if}
 		{#if orphanLeft !== null}
 			<span class="orphan" role="alert" data-testid="orphan" title="Nobody holds control. The run stops with its ramp when the time runs out.">
 				<svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true"><path d="M7 1.6l5.6 10H1.4z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" /><path d="M7 5.4v3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
@@ -144,7 +164,7 @@
 			{#if !compact}<button class="btn sm primary" data-testid="claim" onclick={() => acq.claim()} disabled={!canClaim || acq.busy === 'Take Control'} title={canClaim ? 'Take control of the station and the run.' : seat?.present ? `${seat.name} has control. Control passes when it is released.` : 'The control service is not connected.'}>
 				Take Control
 			</button>{/if}
-		{/if}
+		{/if}{#if !compact}<AgentGate seat={seatFeed?.seat}><SeatControls connected={acq.connected} live={acq.isLive} /></AgentGate>{/if}
 		{#if ends}
 			<span class="ends" role="group" aria-label="Stop the run">
 				{#if a.stop.visible}
@@ -161,6 +181,7 @@
 				{/if}
 			</span>
 		{/if}
+		{#if onconfigure}<ConfigureButton onclick={onconfigure} />{/if}
 	</div>
 </header>
 
@@ -209,6 +230,44 @@
 		font-weight: var(--weight-strong);
 		color: var(--text-1);
 		white-space: nowrap;
+	}
+
+	.where-chip {
+		margin-left: var(--sp-2);
+		padding: 1px 8px;
+		font-size: var(--text-2xs);
+		font-weight: var(--weight-strong);
+		letter-spacing: 0.04em;
+		text-transform: uppercase;
+		color: var(--text-2);
+		border: 1px solid var(--line-2);
+		border-radius: 10px;
+		white-space: nowrap;
+	}
+
+	/* The simulator is the case to notice: dashed, filled, and named, not told by hue alone. */
+	.where-chip.sim {
+		color: var(--amber-1);
+		background: var(--amber-weak);
+		border: 1px dashed var(--amber-line);
+	}
+
+	.restore {
+		margin-left: 6px;
+		padding: 1px 8px;
+		border: 1px solid var(--blue-line, var(--line-2));
+		border-radius: 999px;
+		background: transparent;
+		color: var(--blue-1);
+		font-size: var(--text-xs);
+		font-weight: var(--weight-medium);
+		cursor: pointer;
+		white-space: nowrap;
+	}
+
+	.restore[aria-disabled='true'] {
+		opacity: 0.55;
+		cursor: default;
 	}
 
 	.here:focus {

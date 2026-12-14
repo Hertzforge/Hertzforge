@@ -25,3 +25,19 @@ def test_the_ratio_is_over_an_ambient_that_recorded_something():
     assert np.isnan(got[0]), 'nothing to divide by'
     assert got[1] == 2.0
     assert np.isnan(got[2]), 'no signal above the floor'
+
+
+def test_channels_are_paired_by_their_whole_key_hint_and_all():
+    """Two channels of undefined units at one DOF are told apart by their
+    hints alone; keyed by DOF and dimension, the ambient's second channel
+    overwrote its first and the driven acceleration was divided by the
+    ambient force."""
+    from hertzforge.core.data import paired_channels
+
+    hints = ['acceleration**2/frequency', 'force**2/frequency']
+    driven = Psd(FREQ, np.array([np.full(100, 4e-4), np.full(100, 9.0)]),
+                 response_dof=['1X+', '1X+'], dimension_hint=hints)
+    ambient = Psd(FREQ, np.array([np.full(100, 1e-4), np.full(100, 1.0)]),
+                  response_dof=['1X+', '1X+'], dimension_hint=hints)
+    assert [pair[:2] for pair in paired_channels(driven, ambient)] == [
+        (0, 0), (1, 1)]

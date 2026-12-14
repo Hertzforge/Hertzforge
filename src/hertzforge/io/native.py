@@ -21,6 +21,11 @@ A project can hold an object by reference to another `.hforge` file
 instead of a copy (schema 2): the object's group names the file and the
 object, with the file's size and SHA-256, and the reader reads the
 object from there (`Reference`).
+
+A converted control run holds a run record (schema 3), the control
+service's own record of the run (`core.run_record`), and its streams are
+written block by block (`StreamedHistory`), so a run larger than memory
+converts.
 """
 
 from __future__ import annotations
@@ -32,7 +37,8 @@ import mmap
 import os
 import uuid
 import warnings
-from collections.abc import Callable, Iterator, Mapping, Sequence
+import weakref
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -51,24 +57,57 @@ if TYPE_CHECKING:                                    # pragma: no cover
     from ..core.prediction import Predictions
     from ..core.report import Report
     from ..core.run_log_extract import RunLogExtract
+    from ..core.run_record import RunRecord
     from ..core.shapes import ShapeSet
     from ..core.sine import SineLevelSet, SineSweepSpecification
+    from ..core.test_setup import TestSetup
 
 #: the root attribute every file written here is stamped with
 STAMP = 'hertzforge_schema'
 
 #: the newest .hforge schema this build reads. Schema 1 holds everything
 #: `.vdyn` schema 3 held; schema 2 adds objects held by reference to
-#: another file. The schema grows by addition, and a file is stamped
+#: another file; schema 3 adds the run record; schema 4 adds the test
+#: setup; schema 5 adds measured points: elements of a geometry
+#: (`MEASURED_POINT`), and for a few days a `scan/` group, which is
+#: still read (as a geometry) and no longer written; schema 6 adds the
+#: element shape set; schema 7 adds the time comparison. The schema grows by addition, and a file is stamped
 #: with the earliest version that holds everything in it, so an older
 #: build opens every file that does not need a later one.
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 7
 
 #: the stamp of a file with no object held by reference
 BASE_SCHEMA = 1
 
 #: the stamp of a file with one or more objects held by reference
 REFERENCE_SCHEMA = 2
+
+#: the stamp of a file holding a run record (`core.run_record`), the
+#: control service's own record of a run, whether held or referred to
+RUN_RECORD_SCHEMA = 3
+
+#: the stamp of a file holding a test setup (`core.test_setup`), one test
+#: module's configuration as the control service accepts it
+TEST_SETUP_SCHEMA = 4
+
+#: the stamp of a file holding a `scan/` group, which no build writes any
+#: more: measured points are a geometry (`load_scan`)
+SCAN_SCHEMA = 5
+
+#: the stamp of a file holding a geometry with measured points, an
+#: element type a build that reads up to schema 4 does not know
+MEASURED_POINT_SCHEMA = 5
+
+#: the stamp of a file holding an element shape set
+#: (`core.element_shapes`), strain and stress per mode element by element
+ELEMENT_SHAPES_SCHEMA = 6
+
+#: the stamp of a file holding a time comparison (`core.time_compare`),
+#: two sets of time responses paired on one clock. Its records are saved
+#: as any data object's, under a kind of its own, so a build that reads
+#: only up to schema 6 refuses it by name rather than opening it as a time
+#: history and losing its pairs
+TIME_COMPARISON_SCHEMA = 7
 
 #: the smallest object, in bytes stored, that a project imported from
 #: another `.hforge` holds by reference rather than copying: the size a
@@ -140,20 +179,77 @@ def _read_array(dataset: h5py.Dataset) -> np.ndarray:
     copy-on-write: an edit in memory never reaches the file. Mapping
     needs the bytes laid out plainly in a file on disk, so an array that
     is compressed or chunked (a compressed save), one in a file held in
-    memory (the `.mat` and ESCDF readers), and every array on Windows,
-    where a mapped file cannot be replaced by the next save, are read
-    as before. `save` and `save_test` replace a file whole
-    (`_replaced`), so saving over a file an open project maps leaves
-    the mapping on the bytes it had."""
-    if (os.name != 'nt' and dataset.nbytes >= MAP_FROM_BYTES
+    memory (the `.mat` and ESCDF readers), are read as before. On
+    Windows, where a mapped file cannot be replaced by the next save
+    (`REPLACE_WHILE_MAPPED`), only a run's converted file is mapped
+    (`is_run_file`): it is never saved over in place while it is mapped,
+    so a save goes to a new name. `save` and `save_test` replace a file
+    whole (`_replaced`), so saving over a file an open project maps
+    leaves the mapping on the bytes it had."""
+    if (dataset.nbytes >= MAP_FROM_BYTES
             and dataset.chunks is None and dataset.compression is None
             and dataset.dtype.kind in 'biufc'
-            and dataset.file.driver == 'sec2'):
+            and dataset.file.driver == 'sec2'
+            and (REPLACE_WHILE_MAPPED or is_run_file(dataset.file.filename))):
         offset = dataset.id.get_offset()
         if offset is not None:
-            return np.memmap(dataset.file.filename, dtype=dataset.dtype,
-                             mode='c', offset=offset, shape=dataset.shape)
+            mapped = np.memmap(dataset.file.filename, dtype=dataset.dtype,
+                               mode='c', offset=offset, shape=dataset.shape)
+            _mapped.setdefault(_file_key(dataset.file.filename), []).append(
+                weakref.ref(mapped))
+            return mapped
     return dataset[()]
+
+
+#: whether the operating system lets a save replace a file an open
+#: project has mapped: everywhere but Windows, where a mapped file is held
+#: open and the rename that ends a save fails
+REPLACE_WHILE_MAPPED = os.name != 'nt'
+
+#: the arrays mapped from each file, by `_file_key`, for as long as any
+#: of them (or a view of one) is held
+_mapped: dict[str, list[weakref.ref[np.memmap]]] = {}
+
+
+def _file_key(path: str | os.PathLike) -> str:
+    return os.path.normcase(os.path.realpath(os.fspath(path)))
+
+
+def mapped_files() -> list[str]:
+    """The files arrays are mapped from now, by their real paths: what an
+    open project still holds open."""
+    for key in list(_mapped):
+        _mapped[key] = [ref for ref in _mapped[key] if ref() is not None]
+        if not _mapped[key]:
+            del _mapped[key]
+    return sorted(_mapped)
+
+
+def is_run_file(path: str | os.PathLike) -> bool:
+    """Whether `path` is a control run's converted project file: the
+    `<run name>.hforge` inside its own run folder, beside the folder's
+    `run.json` (`run_convert.default_output`). Nothing replaces it in
+    place while it is mapped, so it can be mapped on Windows too."""
+    path = os.path.abspath(os.fspath(path))
+    folder = os.path.dirname(path)
+    if os.path.basename(path) != os.path.basename(folder) + SUFFIX:
+        return False
+    from .run_folder import folder_of
+    return folder_of(folder) is not None
+
+
+class MappedFileError(PermissionError):
+    """A save over a file an open project has mapped, where the operating
+    system cannot replace a mapped file (Windows): the file is left as it
+    was, and the save is made under a new name instead."""
+
+
+def _refuse_mapped(path: str) -> None:
+    if REPLACE_WHILE_MAPPED or _file_key(path) not in mapped_files():
+        return
+    raise MappedFileError(
+        f'{os.path.basename(path)} is open read-only, mapped from the disk, so it '
+        'is never saved over in place; save the project under a new name')
 
 
 @contextlib.contextmanager
@@ -162,7 +258,10 @@ def _replaced(path: str) -> Iterator[str]:
     `path` in one rename, and on failure it is removed and `path` is left
     as it was. A crash mid-save therefore never costs the last saved
     file, and an open project whose arrays are mapped from `path` keeps
-    reading the bytes it mapped, which the rename does not touch."""
+    reading the bytes it mapped, which the rename does not touch. Where a
+    mapped file cannot be replaced (Windows), a save over one is refused
+    before anything is written (`MappedFileError`)."""
+    _refuse_mapped(path)
     folder, name = os.path.split(os.path.abspath(path))
     partial = os.path.join(folder, f'.{name}.{os.getpid()}.partial')
     try:
@@ -299,6 +398,13 @@ def save_geometry(geom: Geometry, group: h5py.Group) -> None:
         import json
 
         group.attrs['mates'] = json.dumps([m.as_record() for m in mates])
+    # what was chosen for the accelerometers its measured points locate;
+    # absent when nothing was, so a file from before it reads back the same
+    choices = getattr(geom, 'sensor_choices', None) or {}
+    if choices:
+        import json
+
+        group.attrs['sensor_choices'] = json.dumps(choices)
     # which solids each element group was meshed from; absent when there are
     # none, so a file from before it reads back the same
     tied = getattr(geom, 'group_solids', None) or {}
@@ -306,6 +412,13 @@ def save_geometry(geom: Geometry, group: h5py.Group) -> None:
         import json
 
         group.attrs['group_solids'] = json.dumps({str(k): list(v) for k, v in tied.items()})
+    # the family each element group was made for, which places an empty one; absent when
+    # none was, so a file from before it reads back the same
+    families = getattr(geom, 'group_family', None) or {}
+    if families:
+        import json
+
+        group.attrs['group_family'] = json.dumps({str(k): v for k, v in families.items()})
     # what each element group is made of, one subgroup per element group that has it:
     # the material's numbers, and a thickness or a section — the model
     # a geometry can build of itself (2026-09-25) — or, for an element group of
@@ -425,7 +538,7 @@ def load_geometry(group: h5py.Group) -> Geometry:
     element group of two-node lines, and element groups are split by
     family.
     """
-    from ..core.geometry import Geometry
+    from ..core.geometry import ELEMENT_TYPES, Geometry
 
     data = {name: group[_on_disk(group, name)][()] for name in (
         'node_id', 'node_xyz', 'node_def_cs', 'node_disp_cs', 'node_color',
@@ -438,6 +551,14 @@ def load_geometry(group: h5py.Group) -> Geometry:
     data['group_properties'] = _load_group_properties(group)
     data['from_deck'] = bool(group.attrs.get('from_deck', False))
     data['mass_unit'] = group.attrs.get('mass_unit', '') or None
+    unknown = sorted({int(code) for code in data['elem_type']} - set(ELEMENT_TYPES))
+    if unknown:
+        # an element type this build does not know was added by a newer one
+        raise ValueError(
+            'The geometry holds elements of type '
+            f'{", ".join(str(code) for code in unknown)}, which this build '
+            'does not read: it was written by a newer Hertzforge. Update '
+            'Hertzforge to open it.')
     geometry = Geometry(**data)
     if 'traceline_conn' in group:
         # a file from before 2026-09-30 carried tracelines apart from
@@ -474,11 +595,21 @@ def load_geometry(group: h5py.Group) -> Geometry:
 
         geometry.mates = [MatedSet.from_record(r)
                           for r in json.loads(group.attrs['mates'])]
+    if 'sensor_choices' in group.attrs:
+        import json
+
+        geometry.sensor_choices = {str(sensor): dict(choice) for sensor, choice
+                                   in json.loads(group.attrs['sensor_choices']).items()}
     if 'group_solids' in group.attrs:
         import json
 
         geometry.group_solids = {int(k): tuple(v)
                                  for k, v in json.loads(group.attrs['group_solids']).items()}
+    if 'group_family' in group.attrs:
+        import json
+
+        geometry.group_family = {int(k): str(v)
+                                 for k, v in json.loads(group.attrs['group_family']).items()}
     return geometry
 
 
@@ -494,9 +625,15 @@ def save_data(data: DataArray, group: h5py.Group) -> None:
     """
     from ..core.data import DataArray  # noqa: F401 (documented schema owner)
 
-    group.attrs['function_type'] = data.function_type
     _write_array(group, 'abscissa', data.abscissa)
     _write_array(group, 'ordinate', data.ordinate)
+    _save_data_fields(data, group)
+
+
+def _save_data_fields(data: DataArray, group: h5py.Group) -> None:
+    """Everything `save_data` writes but the abscissa and the ordinate,
+    which `save_streamed_history` writes in blocks instead."""
+    group.attrs['function_type'] = data.function_type
     _write_strings(group, 'response_dof', data.response_dof)
     if data.reference_dof is not None:
         _write_strings(group, 'reference_dof', data.reference_dof)
@@ -518,6 +655,14 @@ def save_data(data: DataArray, group: h5py.Group) -> None:
     # the concrete class: a Specification shares the PSD function type, so
     # the code alone cannot say which to rebuild
     group.attrs['data_class'] = type(data).__name__
+    # a time comparison's pairs, sources and scoring window: JSON, since a
+    # pair is two names and two record numbers
+    if getattr(data, 'pairs', None) is not None:
+        import json
+
+        group.attrs['time_comparison'] = json.dumps({
+            'pairs': data.pairs, 'sources': data.sources,
+            'start': data.start, 'stop': data.stop})
     # what an SRS was worked out at. Two numbers that change what the
     # curve means, so they travel with it rather than being assumed
     if getattr(data, 'q', None) is not None:
@@ -575,7 +720,7 @@ def save_data(data: DataArray, group: h5py.Group) -> None:
     if getattr(data, 'tone_exclusion', None) is not None:
         group.attrs['tone_exclusion'] = float(data.tone_exclusion)
     for name, values in getattr(data, 'limits', {}).items():
-        group.create_dataset(f'limit_{name}', data=values)
+        _write_array(group, f'limit_{name}', values)
     # how a time history is to be cut into frames, when something has
     # said — from the file it was imported from, or from the averaging
     # view. Five attributes rather than a group: it is five numbers.
@@ -737,6 +882,17 @@ def load_data(group: h5py.Group) -> DataArray:
             limits['floor'] = group['sine_floor'][()]
         if 'sine_below_floor' in group:
             limits['below_floor'] = group['sine_below_floor'][()].astype(bool)
+    if 'time_comparison' in group.attrs:
+        import json
+
+        from ..core.data import TimeComparison
+
+        # a .vdyn wrote its comparison as a time history with the pairs beside it,
+        # in the same JSON: it opens as the comparison it is
+        cls = TimeComparison
+        stored = group.attrs['time_comparison']
+        limits.update(json.loads(stored.decode('utf-8') if isinstance(stored, bytes)
+                                 else stored))
     data = cls(
         **limits,
         abscissa=_read_array(group['abscissa']),
@@ -847,6 +1003,8 @@ def save_channel_table(table: ChannelTable, group: h5py.Group) -> None:
     for k, (name, environment) in enumerate(table.environments.items()):
         sub = loops.create_group(str(k))
         sub.attrs['name'] = name
+        if environment.kind:
+            sub.attrs['kind'] = environment.kind
         sub.create_dataset('controls', data=np.asarray(environment.controls,
                                                       dtype=np.int64))
         sub.create_dataset('drives', data=np.asarray(environment.drives,
@@ -886,14 +1044,17 @@ def load_channel_table(group: h5py.Group) -> ChannelTable:
                     if 'response_transformation' in sub else None),
                 reference_transformation=(
                     sub['reference_transformation'][()]
-                    if 'reference_transformation' in sub else None))
+                    if 'reference_transformation' in sub else None),
+                # a table saved before the kind was kept has none
+                kind=str(sub.attrs.get('kind', '')))
     return ChannelTable(columns, environments=environments)
 
 
 def save_shapes(shapes: ShapeSet, group: h5py.Group) -> None:
     """Write a shape set into `group`: frequencies, damping, shape matrix
     and modal mass as datasets with its strings, mass unit and unscaled
-    flag; modal damping only when the set has it."""
+    flag; modal damping, the reference-only DOFs and the references the
+    modes were scaled from only when the set has them."""
     group.attrs['mass_unit'] = shapes.mass_unit or ''
     group.attrs['unscaled'] = bool(getattr(shapes, 'unscaled', False))
     group.create_dataset('frequency', data=shapes.frequency)
@@ -907,6 +1068,10 @@ def save_shapes(shapes: ShapeSet, group: h5py.Group) -> None:
     _write_strings(group, 'coordinate', shapes.coordinate)
     _write_strings(group, 'comment', shapes.comment)
     _write_strings(group, 'description', shapes.description)
+    if getattr(shapes, 'reference_only', None):
+        _write_strings(group, 'reference_only', shapes.reference_only)
+    if any(getattr(shapes, 'scale_reference', ())):
+        _write_strings(group, 'scale_reference', shapes.scale_reference)
 
 
 def load_shapes(group: h5py.Group) -> ShapeSet:
@@ -926,7 +1091,43 @@ def load_shapes(group: h5py.Group) -> ShapeSet:
         unscaled=bool(group.attrs['unscaled']),
         modal_damping=(group['modal_damping'][()]
                        if 'modal_damping' in group else None),
+        reference_only=(_read_strings(group, 'reference_only')
+                        if 'reference_only' in group else None),
+        scale_reference=(_read_strings(group, 'scale_reference')
+                         if 'scale_reference' in group else None),
     )
+
+
+def save_element_shapes(shapes: Any, group: h5py.Group) -> None:
+    """Write an element shape set into `group`: the modes' frequencies and
+    damping, each stress point's element, point, position and weight,
+    and the strain and stress (modes x points x 6), with its units."""
+    group.attrs['mass_unit'] = shapes.mass_unit or ''
+    group.attrs['length_unit'] = shapes.length_unit or ''
+    group.attrs['comment'] = shapes.comment
+    group.create_dataset('frequency', data=shapes.frequency)
+    group.create_dataset('damping', data=shapes.damping)
+    group.create_dataset('element', data=shapes.element)
+    group.create_dataset('point', data=shapes.point)
+    _write_array(group, 'xyz', shapes.xyz)
+    _write_array(group, 'weight', shapes.weight)
+    _write_array(group, 'strain', shapes.strain)
+    _write_array(group, 'stress', shapes.stress)
+
+
+def load_element_shapes(group: h5py.Group) -> Any:
+    """Read an element shape set written by `save_element_shapes`; an
+    empty unit reads back as None."""
+    from ..core.element_shapes import ElementShapeSet
+
+    return ElementShapeSet(
+        frequency=group['frequency'][()], damping=group['damping'][()],
+        element=group['element'][()], point=group['point'][()],
+        xyz=_read_array(group['xyz']), weight=_read_array(group['weight']),
+        strain=_read_array(group['strain']), stress=_read_array(group['stress']),
+        mass_unit=group.attrs['mass_unit'] or None,
+        length_unit=group.attrs['length_unit'] or None,
+        comment=str(group.attrs.get('comment', '')))
 
 
 def save_report(report: Report, group: h5py.Group) -> None:
@@ -1196,24 +1397,243 @@ def load_sine_levels(group: h5py.Group) -> SineLevelSet:
                                 if 'sine_cycles' in group.attrs else None))
 
 
+#: the most bytes of samples `save_streamed_history` asks for at once
+STREAM_BLOCK_BYTES = 16 * 2**20
+
+#: a block of samples: the ordinate's rows it fills (a slice, or row
+#: numbers in increasing order), the first column, and the values,
+#: those rows by as many columns as it holds
+StreamBlock = tuple[slice | Sequence[int], int, np.ndarray]
+
+
+class StreamedHistory:
+    """A time history to be saved from blocks of samples, so it is never
+    whole in memory.
+
+    A converted run's streams can be larger than the memory of the
+    machine converting them. `header` carries everything a time history
+    saves but its samples (DOFs, units, roles, averaging, run identity,
+    source), with an ordinate of no columns; `blocks()` yields the samples
+    a block at a time (`StreamBlock`), and the abscissa is written from
+    its first instant and rate. It saves as the `data` kind, and reads
+    back as the `TimeHistory` it describes.
+
+    Parameters
+    ----------
+    header : TimeHistory
+        The history's fields, with as many records as the ordinate has
+        rows and no samples.
+    samples : int
+        Columns of the ordinate.
+    first : float
+        The first instant, seconds.
+    rate : float
+        Samples per second.
+    blocks : callable
+        Called once, while saving; returns an iterable of `StreamBlock`
+        that fills every row and column between them.
+    dtype : numpy dtype, optional
+        What the ordinate is stored as: float32 by default, the precision
+        the control service records.
+    """
+
+    def __init__(self, header: Any, samples: int, first: float, rate: float,
+                 blocks: Callable[[], Iterable[StreamBlock]],
+                 dtype: Any = np.float32) -> None:
+        self.header: Any = header
+        self.samples: int = int(samples)
+        self.first: float = float(first)
+        self.rate: float = float(rate)
+        self.blocks: Callable[[], Iterable[StreamBlock]] = blocks
+        self.dtype: np.dtype = np.dtype(dtype)
+
+
+def save_streamed_history(history: StreamedHistory, group: h5py.Group) -> None:
+    """Write a `StreamedHistory` into `group` in the layout `save_data`
+    writes, the abscissa and ordinate filled block by block, so memory
+    holds one block at a time. The arrays are written plainly
+    (uncompressed, unchunked) whatever the save asks, so a large one is
+    mapped when it is read (`_read_array`)."""
+    records = history.header.num_records
+    abscissa = group.create_dataset('abscissa', shape=(history.samples,),
+                                    dtype=np.float64)
+    step = max(1, STREAM_BLOCK_BYTES // 8)
+    for start in range(0, history.samples, step):
+        stop = min(history.samples, start + step)
+        abscissa[start:stop] = (history.first
+                                + np.arange(start, stop, dtype=np.float64) / history.rate)
+    ordinate = group.create_dataset('ordinate', shape=(records, history.samples),
+                                    dtype=history.dtype)
+    for rows, column, values in history.blocks():
+        values = np.asarray(values, dtype=history.dtype)
+        where = rows if isinstance(rows, slice) else list(rows)
+        ordinate[where, column:column + values.shape[1]] = values
+    _save_data_fields(history.header, group)
+
+
+def save_run_record(record: RunRecord, group: h5py.Group) -> None:
+    """Write a `RunRecord` into `group`: its identity as attributes, each
+    JSON member as one UTF-8 string dataset (they pass the 64 KiB an
+    attribute holds), the log as JSON Lines, the law file's bytes
+    verbatim, and the arrays of results no analysis class holds in
+    numbered subgroups, since a result's name is free text."""
+    import json
+
+    import h5py
+
+    group.attrs['test'] = record.test
+    group.attrs['run_uid'] = record.run_uid
+    group.attrs['run_id'] = record.run_id
+    group.attrs['title'] = record.title
+    group.attrs['complete'] = record.complete
+    group.attrs['outcome'] = record.outcome
+    if record.source is not None:
+        group.attrs['source'] = record.source
+
+    def text(name: str, value: str) -> None:
+        group.create_dataset(name, data=value, dtype=h5py.string_dtype('utf-8'))
+
+    for name in ('manifest', 'table', 'setup', 'streams', 'results', 'missing'):
+        text(name, json.dumps(getattr(record, name)))
+    text('log', ''.join(json.dumps(entry) + '\n' for entry in record.log))
+    if record.end is not None:
+        text('end', json.dumps(record.end))
+    if record.law is not None:
+        text('law', json.dumps(record.law))
+    if record.law_file is not None:
+        held = group.create_dataset(
+            'law_file', data=np.frombuffer(record.law_file[1], dtype=np.uint8))
+        held.attrs['name'] = record.law_file[0]
+    if record.arrays:
+        arrays = group.create_group('arrays')
+        for k, (result, held_arrays) in enumerate(record.arrays.items()):
+            sub = arrays.create_group(f'{k:04d}')
+            sub.attrs['result'] = result
+            for j, (name, values) in enumerate(held_arrays.items()):
+                sub.create_dataset(f'{j:04d}', data=values).attrs['name'] = name
+
+
+def load_run_record(group: h5py.Group) -> RunRecord:
+    """Read a `RunRecord` written by `save_run_record`."""
+    import json
+
+    from ..core.run_record import RunRecord
+
+    def text(name: str) -> Any:
+        if name not in group:
+            return None
+        raw = group[name][()]
+        return json.loads(raw.decode('utf-8') if isinstance(raw, bytes) else raw)
+
+    raw = group['log'][()]
+    lines = (raw.decode('utf-8') if isinstance(raw, bytes) else raw).splitlines()
+    law_file = None
+    if 'law_file' in group:
+        law_file = (str(group['law_file'].attrs['name']),
+                    group['law_file'][()].tobytes())
+    arrays: dict[str, dict[str, np.ndarray]] = {}
+    for key in sorted(group.get('arrays', {})):
+        sub = group['arrays'][key]
+        arrays[str(sub.attrs['result'])] = {
+            str(sub[name].attrs['name']): sub[name][()] for name in sorted(sub)}
+    return RunRecord(text('manifest'), text('table'), text('setup'),
+                     log=[json.loads(line) for line in lines if line],
+                     end=text('end'), law=text('law'), law_file=law_file,
+                     streams=text('streams'), results=text('results'),
+                     arrays=arrays, missing=text('missing'))
+
+
+def save_test_setup(setup: TestSetup, group: h5py.Group) -> None:
+    """Write a `TestSetup` into `group`: its module, protocol, title and
+    origin kind as attributes, and its configuration, channel table,
+    origin and notes each as one UTF-8 string dataset, the first three
+    as JSON."""
+    import json
+
+    import h5py
+
+    group.attrs['module'] = setup.module
+    group.attrs['protocol'] = setup.protocol
+    group.attrs['title'] = setup.title
+    group.attrs['origin_kind'] = setup.origin['kind']
+
+    def text(name: str, value: str) -> None:
+        group.create_dataset(name, data=value, dtype=h5py.string_dtype('utf-8'))
+
+    text('config', json.dumps(setup.config))
+    text('table', json.dumps(setup.table))
+    text('origin', json.dumps(setup.origin))
+    text('notes', setup.notes)
+
+
+def load_test_setup(group: h5py.Group) -> TestSetup:
+    """Read a `TestSetup` written by `save_test_setup`."""
+    import json
+
+    from ..core.test_setup import PROTOCOL, TestSetup
+
+    def text(name: str) -> str | None:
+        if name not in group:
+            return None
+        raw = group[name][()]
+        return raw.decode('utf-8') if isinstance(raw, bytes) else str(raw)
+
+    def attr(name: str, default: str) -> str:
+        value = group.attrs.get(name, default)
+        return value.decode('utf-8') if isinstance(value, bytes) else str(value)
+
+    table, held_origin = text('table'), text('origin')
+    return TestSetup(attr('module', ''), json.loads(text('config') or '{}'),
+                     protocol=attr('protocol', PROTOCOL),
+                     table=json.loads(table) if table else None, title=attr('title', ''),
+                     notes=text('notes') or '',
+                     origin=json.loads(held_origin) if held_origin else None)
+
+
+def load_scan(group: h5py.Group) -> Geometry:
+    """Read a `scan/` group as a geometry. Schema 5 stored measured points
+    as an object of their own for a few days in November 2026; they are a
+    geometry now (`io.point_files.points_geometry`), and a file that holds
+    the old group opens as one. Nothing writes the group."""
+    from .point_files import points_geometry
+
+    unit = group.attrs.get('length_unit', '')
+    unit = unit.decode('utf-8') if isinstance(unit, bytes) else str(unit)
+    geometry = points_geometry(
+        group['points'][()].T,
+        features=_read_strings(group, 'features') if 'features' in group else None,
+        feature_of=group['feature_of'][()] if 'feature_of' in group else None)
+    # the points were stored in meters once a unit was declared
+    geometry.length_unit = unit or None
+    return geometry
+
+
 def _savers():
     from ..core.channel_table import ChannelTable
-    from ..core.data import DataArray
+    from ..core.data import DataArray, TimeComparison
+    from ..core.element_shapes import ElementShapeSet
     from ..core.geometry import Geometry
     from ..core.matches import MatchedModes
     from ..core.photos import Photos
     from ..core.prediction import Predictions
     from ..core.report import Report
     from ..core.run_log_extract import RunLogExtract
+    from ..core.run_record import RunRecord
     from ..core.shapes import ShapeSet
     from ..core.sine import SineLevelSet, SineSweepSpecification
+    from ..core.test_setup import TestSetup
 
     return [(Geometry, 'geometry', save_geometry),
+            (StreamedHistory, 'data', save_streamed_history),
+            (RunRecord, 'run_record', save_run_record),
+            (TestSetup, 'test_setup', save_test_setup),
             (SineSweepSpecification, 'sine_specification',
              save_sine_specification),
             (SineLevelSet, 'sine_levels', save_sine_levels),
+            (TimeComparison, 'time_comparison', save_data),
             (DataArray, 'data', save_data),
             (ShapeSet, 'shapes', save_shapes),
+            (ElementShapeSet, 'element_shapes', save_element_shapes),
             (Report, 'report', save_report),
             (Photos, 'photos', save_photos),
             (MatchedModes, 'matches', save_matches),
@@ -1226,13 +1646,76 @@ _LOADERS = {'geometry': load_geometry,
             'sine_specification': load_sine_specification,
             'sine_levels': load_sine_levels,
             'data': load_data,
+            'time_comparison': load_data,
             'shapes': load_shapes,
+            'element_shapes': load_element_shapes,
             'report': load_report,
             'photos': load_photos,
+            'scan': load_scan,
             'matches': load_matches,
             'channel_table': load_channel_table,
             'predictions': load_predictions,
-            'run_log_extract': load_run_log_extract}
+            'run_log_extract': load_run_log_extract,
+            'run_record': load_run_record,
+            'test_setup': load_test_setup}
+
+
+def _loader(kind: str, name: str, path: str) -> Callable[[h5py.Group], Any]:
+    """The loader of objects of `kind`. A kind this build does not know
+    was added by a newer Hertzforge, so it is refused saying so, by the
+    object's name, rather than half loading the project."""
+    loader = _LOADERS.get(kind)
+    if loader is None:
+        raise ValueError(
+            f'{path or "The file"}: the object {name!r} is of kind {kind!r}, '
+            'which this build does not read: it was written by a newer '
+            'Hertzforge. Update Hertzforge to open it.')
+    return loader
+
+
+def _has_measured_points(obj: Any) -> bool:
+    from ..core.geometry import MEASURED_POINT, Geometry
+
+    return isinstance(obj, Geometry) and bool(np.any(obj.elem_type == MEASURED_POINT))
+
+
+def schema_for(kinds: Iterable[str], references: bool = False,
+               measured_points: bool = False) -> int:
+    """The schema a file holding objects of `kinds` is stamped with: the
+    earliest that holds everything in it.
+
+    Parameters
+    ----------
+    kinds : iterable of str
+        The kinds of the objects in the file, held or referred to.
+    references : bool, optional
+        Whether any object is held by reference to another file.
+    measured_points : bool, optional
+        Whether any geometry in the file holds measured points.
+
+    Returns
+    -------
+    int
+        `TIME_COMPARISON_SCHEMA` when any is a time comparison, otherwise
+        `ELEMENT_SHAPES_SCHEMA` when any is an element shape set,
+        otherwise `MEASURED_POINT_SCHEMA` when a geometry holds measured points,
+        otherwise `TEST_SETUP_SCHEMA` when any is a test setup, otherwise
+        `RUN_RECORD_SCHEMA` when any is a run record, otherwise
+        `REFERENCE_SCHEMA` for a file with references, otherwise
+        `BASE_SCHEMA`.
+    """
+    kinds = set(kinds)
+    if 'time_comparison' in kinds:
+        return TIME_COMPARISON_SCHEMA
+    if 'element_shapes' in kinds:
+        return ELEMENT_SHAPES_SCHEMA
+    if measured_points:
+        return MEASURED_POINT_SCHEMA
+    if 'test_setup' in kinds:
+        return TEST_SETUP_SCHEMA
+    if 'run_record' in kinds:
+        return RUN_RECORD_SCHEMA
+    return REFERENCE_SCHEMA if references else BASE_SCHEMA
 
 
 #: the root groups of the single-table files `io.tables` writes that hold
@@ -1292,7 +1775,7 @@ def save_into(obj: Any, f: h5py.File) -> None:
     memory and store it inside their own files.
     """
     group_name, saver = _saver_for(obj)
-    f.attrs[STAMP] = BASE_SCHEMA
+    f.attrs[STAMP] = schema_for([group_name], measured_points=_has_measured_points(obj))
     saver(obj, f.create_group(group_name))
 
 
@@ -1448,7 +1931,7 @@ def _follow(group: h5py.Group, folder: str, depth: int = 0
                 return _follow(target, os.path.dirname(where), depth + 1)
             reference = Reference(where, expected.object, expected.kind,
                                   size, expected.sha256, modified)
-            return _LOADERS[expected.kind](target), reference
+            return _loader(expected.kind, expected.object, where)(target), reference
     reason = CHANGED if found else NOT_FOUND
     return None, Reference(expected.path, expected.object, expected.kind,
                            expected.size, expected.sha256,
@@ -1471,6 +1954,7 @@ def save_test(path: str | os.PathLike, name: str,
               provenance: Mapping[str, Any] | None = None,
               data_index: Sequence[Mapping[str, Any]] | None = None,
               compress: bool = False,
+              projections: Sequence[Mapping[str, Any]] | None = None,
               references: Mapping[str, Reference] | None = None) -> None:
     """Save a whole test, every named object, to one .hforge file.
 
@@ -1498,7 +1982,7 @@ def save_test(path: str | os.PathLike, name: str,
     with (_replaced(hforge_path(path)) as partial,
           h5py.File(partial, 'w') as f, compressed(compress)):
         save_test_into(f, name, objects, active_geometry, project_type,
-                       object_groups, provenance, data_index, references)
+                       object_groups, provenance, data_index, references, projections)
 
 
 def save_test_into(f: h5py.File, name: str, objects: Mapping[str, Any],
@@ -1507,12 +1991,18 @@ def save_test_into(f: h5py.File, name: str, objects: Mapping[str, Any],
                    object_groups: Sequence[Mapping[str, Any]] | None = None,
                    provenance: Mapping[str, Any] | None = None,
                    data_index: Sequence[Mapping[str, Any]] | None = None,
-                   references: Mapping[str, Reference] | None = None
+                   references: Mapping[str, Reference] | None = None,
+                   projections: Sequence[Mapping[str, Any]] | None = None
                    ) -> None:
     """`save_test` into an open, empty HDF5 file (see `save_into`).
     References are written relative to the folder the file is in."""
     references = dict(references or {})
-    f.attrs[STAMP] = REFERENCE_SCHEMA if references else BASE_SCHEMA
+    f.attrs[STAMP] = schema_for(
+        [*(_saver_for(obj)[0] for name, obj in objects.items() if name not in references),
+         *(reference.kind for reference in references.values())],
+        bool(references),
+        any(_has_measured_points(obj) for name, obj in objects.items()
+            if name not in references))
     f.attrs['test_name'] = name
     f.attrs['active_geometry'] = active_geometry or ''
     f.attrs['project_type'] = project_type or ''
@@ -1521,6 +2011,11 @@ def save_test_into(f: h5py.File, name: str, objects: Mapping[str, Any],
     # how each derived object was computed, for the staleness
     # badges — settings fingerprints, so they survive the file
     f.attrs['provenance'] = json.dumps(provenance or {})
+    if projections:
+        # how each pair of shape sets on two geometries is projected when compared, set by
+        # Project; written only when one is set, so a project with none is stored as it
+        # always was
+        f.attrs['projections'] = json.dumps(list(projections))
     if data_index:
         # the files the project rests on, by name, size and SHA-256. A
         # dataset, not an attribute: an attached settings list rides in
@@ -1546,6 +2041,65 @@ def save_test_into(f: h5py.File, name: str, objects: Mapping[str, Any],
         kind, saver = _saver_for(objects[obj_name])
         group.attrs['kind'] = kind
         saver(objects[obj_name], group)
+
+
+def _group_histories_by_origin(project: Project, order: list[str]) -> None:
+    """Put a `.vdyn` project's time histories in the groups Hertzforge makes
+    for them: one per imported file, named for the file, one per Filter
+    batch and one for the rescaled copies, each named as `Project`'s own
+    batches are, and one for the histories with no recorded origin.
+
+    A `.vdyn` kept two things apart that a `.hforge` keeps as one. Its links
+    joined each filtered copy to its source, a pair at a time, and its tree
+    sorted the histories into sets by where they came from, read when it was
+    drawn from the data index and each object's provenance. Read as they
+    were, the links made a folder of every pair. The pair links are dropped
+    here and the sets of two or more become the groups. A history in a group
+    with a role (the Basis) stays in it, and so does one alone in its set. A
+    link that still holds two objects once its histories have gone (a
+    geometry and a time comparison) is kept.
+    `order` is the objects' order in the file, which each group keeps.
+    """
+    from ..core.data import TimeHistory
+
+    held = {name for group in project.object_groups if group['role']
+            for name in group['members']}
+    present = set(project.names)
+    histories = [name for name in order if name in present and name not in held
+                 and isinstance(project[name], TimeHistory)]
+    if len(histories) < 2:
+        return
+    imported = {name: entry.name for entry in project.data_index
+                if entry.source == 'import' for name in entry.objects}
+
+    def origin(name: str) -> tuple[str, Any]:
+        recipe = project.provenance.get(name) or {}
+        verb = recipe.get('verb')
+        if verb == 'filter_data':
+            return 'Filtered', (recipe.get('params') or {}).get('tree_batch')
+        if verb in ('scale_time_histories', 'rescale'):
+            return 'Rescaled', None
+        return '', imported.get(name)
+
+    batches: dict[tuple[str, Any], list[str]] = {}
+    for name in histories:
+        batches.setdefault(origin(name), []).append(name)
+    # A history alone in its set stays in its link: there is no group to move it to.
+    batches = {key: names for key, names in batches.items() if len(names) >= 2}
+    moved = {name for names in batches.values() for name in names}
+    kept = [group if group['role'] else
+            {**group, 'members': [m for m in group['members'] if m not in moved]}
+            for group in project.object_groups]
+    project.object_groups = [group for group in kept if len(group['members']) >= 2]
+    # Files first, so a batch made from one file's histories is named for it.
+    for (word, which), names in sorted(batches.items(), key=lambda kv: kv[0][0] != ''):
+        if word:
+            sources = [(project.provenance.get(name) or {}).get('source') for name in names]
+            title = project._batch_group_name(
+                [source for source in sources if source in present], word)
+        else:
+            title = which or ''
+        project.object_groups.append({'members': names, 'role': None, 'name': title})
 
 
 def load(path: str | os.PathLike,
@@ -1628,7 +2182,7 @@ def load_from(f: h5py.File, progress: Callable[[int, int], None] | None = None,
                     objects[name] = obj
                     followed[name] = reference
             else:
-                objects[name] = _LOADERS[group.attrs['kind']](group)
+                objects[name] = _loader(str(group.attrs['kind']), name, path)(group)
             if progress is not None:
                 progress(done, len(keys))
         import json
@@ -1643,7 +2197,10 @@ def load_from(f: h5py.File, progress: Callable[[int, int], None] | None = None,
                           json.loads(f.attrs['links' if VDYN_STAMP in f.attrs
                                              else 'object_groups']),
                           provenance=json.loads(f.attrs['provenance']),
-                          data_index=indexed)
+                          data_index=indexed,
+                          projections=json.loads(f.attrs.get('projections', '[]')))
+        if VDYN_STAMP in f.attrs:
+            _group_histories_by_origin(project, list(objects))
         for name, reference in followed.items():
             project.hold_by_reference(name, reference)
         project.unresolved = unresolved

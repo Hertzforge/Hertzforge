@@ -98,24 +98,45 @@ async fn poll_state(c: &mut Client, wait: Duration, pred: impl Fn(&Value) -> boo
     }
 }
 
+/// A station frame the run had reached by the time this is called, or later: the
+/// count in a state published two updates after the call's first read (the first
+/// update may have been taken before the call).
+async fn frames_stated_after_now(c: &mut Client) -> u64 {
+    let frames = |s: &Value| s["station_frames"].as_u64();
+    let mut seen = frames(&c.ok("recorder.state", json!({})).await);
+    for _ in 0..2 {
+        let s = poll_state(c, LONG, |s| frames(s).is_some() && frames(s) != seen).await;
+        seen = frames(&s);
+    }
+    seen.unwrap()
+}
+
 fn read_json(p: &Path) -> Value {
     serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap()
 }
 
 /// A recording's samples: `(rows, interleaved values)`.
 fn samples(dir: &Path) -> (usize, Vec<f32>) {
-    let rec = read_json(&dir.join("recorder.json"));
+    let rec = read_json(&dir.join("stream.json"));
     let rows = rec["rows"].as_array().unwrap().len();
     let raw = std::fs::read(dir.join("telemetry.f32")).unwrap();
     let v = raw
-        .chunks_exact(4)
-        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
         .collect();
     (rows, v)
 }
 
-/// The folder a run names in its log ("records in <path>").
+/// The folder the run's state names (`record.folder`), which its log names at start
+/// too ("records in <path>").
 async fn records_folder(c: &mut Client) -> PathBuf {
+    let state = c.ok("recorder.state", json!({})).await;
+    let folder = state["record"]["folder"]
+        .as_str()
+        .expect("the state names the run folder")
+        .to_owned();
     let log = c.ok("recorder.log", json!({})).await;
     let line = log["entries"]
         .as_array()
@@ -128,7 +149,8 @@ async fn records_folder(c: &mut Client) -> PathBuf {
                 .map(str::to_owned)
         })
         .expect("the log names the run folder");
-    PathBuf::from(line)
+    assert_eq!(line, folder, "the log and the state name one folder");
+    PathBuf::from(folder)
 }
 
 /// A least-squares fit of `a sin(2 pi f t) + b cos(2 pi f t) + c` at a known `f`: the
@@ -260,14 +282,46 @@ async fn recorder_sim_manual_recordings_carry_their_pre_windows() {
     let s = r.c.ok("recorder.state", json!({})).await;
     assert_eq!(s["phase"], "monitoring");
     r.c.ok("recorder.arm", json!({})).await;
-    r.c.pump(Duration::from_millis(300)).await;
+    // The second arm's station frame lies between the cut's next frame and a frame
+    // count the run states after the arm: the pre-window is the frames between it
+    // and the record, however many the wall clock let the run read.
+    let arm_after = last + 1;
+    let arm_before = frames_stated_after_now(&mut r.c).await;
+    r.c.pump(Duration::from_millis(100)).await;
     let rec2 = r.c.ok("recorder.record", json!({})).await;
     r.c.pump(Duration::from_millis(500)).await;
     r.c.ok("recorder.cut", json!({})).await;
+    r.c.ok("recorder.arm", json!({})).await;
+    r.c.ok("recorder.disarm", json!({})).await;
     r.c.ok("recorder.stop", json!({})).await;
     state_where(&mut r.c, "finished", LONG, |s| s["state"] == "finished").await;
 
     let folder = records_folder(&mut r.c).await;
+    // The start and every arm, disarm, record and cut name the seat holder that
+    // sent them.
+    let log: Vec<Value> = std::fs::read_to_string(folder.join("log.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    support::assert_sent_by(
+        &log,
+        &[
+            ("action", "start"),
+            ("action", "arm"),
+            ("action", "disarm"),
+            ("action", "record"),
+            ("action", "cut"),
+        ],
+        "Shell (controller)",
+    );
+    // A command's entry carries the station frame it took effect at, not the frame
+    // when the entry reached the record.
+    let first = log
+        .iter()
+        .find(|e| e["data"]["action"] == "record")
+        .unwrap();
+    assert_eq!(first["frame"], record_frame, "{first}");
     let list = r.c.ok("recorder.recordings", json!({})).await;
     let one = &list["recordings"][0];
     assert_eq!(one["pre_frames"], 12_800);
@@ -287,9 +341,22 @@ async fn recorder_sim_manual_recordings_carry_their_pre_windows() {
     let two = &list["recordings"][1];
     let short = two["pre_frames"].as_u64().unwrap();
     assert_eq!(two["pre_frames_asked"], 12_800);
+    let record2 = rec2["station_frame"].as_u64().unwrap();
+    let (lo, hi) = (
+        record2.saturating_sub(arm_before).min(12_800),
+        (record2 - arm_after).min(12_800),
+    );
     assert!(
-        (3840 - 512..=3840 + 1024).contains(&short),
-        "0.3 s of pre-window, give or take a batch: {short}"
+        (lo..=hi).contains(&short),
+        "the frames from the second arm to its record: {short} outside {lo}..={hi}"
+    );
+    assert!(
+        short < 12_800,
+        "a short pre-window, under the 1 s asked: {short}"
+    );
+    assert_eq!(
+        two["first_station_frame"].as_u64().unwrap(),
+        record2 - short
     );
     assert_eq!(rec2["pre_frames"].as_u64().unwrap(), short);
 }

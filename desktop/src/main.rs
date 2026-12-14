@@ -1,10 +1,12 @@
 //! The Hertzforge desktop app: the shell in a window of its own, with the control
 //! and analysis services started beside it on loopback (`services.rs`).
 //!
-//! The window opens once both services listen, at the shell's own address with the
-//! services' addresses in its query (`?analysis=ws://...&control=ws://...`), which is
-//! how the shell already reads them in a browser. A display page opened in a window
-//! of its own inherits the query.
+//! The window opens once the services listen, at the shell's own address with the
+//! services' addresses in its query
+//! (`?analysis=ws://...&control=ws://...&simulate=ws://...`). `analysis` and `control`
+//! are how the shell already reads them in a browser; `simulate` is the control
+//! service that runs simulations only. A display page opened in a window of its own
+//! inherits the query.
 //!
 //! Quitting (closing the main window, or Quit in the menu) never kills the control
 //! service. If a run is live, the operator is asked first; then the app closes the
@@ -17,6 +19,7 @@
 #[cfg(target_os = "macos")]
 mod pasted_files;
 mod probe;
+mod run_files;
 mod save_file;
 #[cfg(target_os = "macos")]
 mod save_panel;
@@ -42,8 +45,8 @@ const QUIT_ID: &str = "quit";
 const UPDATE_ID: &str = "check-for-updates";
 
 /// The app's state once the services have started.
-struct Running {
-    services: Arc<Services>,
+pub(crate) struct Running {
+    pub(crate) services: Arc<Services>,
 }
 
 /// Where the quit stands.
@@ -149,14 +152,17 @@ fn startup(app: AppHandle) {
             .unwrap_or_else(|| Layout::installed(exe.parent().unwrap_or(&exe), &res, logs)),
         _ => return fail(&app, "The app's own folders could not be found."),
     };
-    let services = match Services::start(&layout) {
+    let (data_root, source) = app.state::<run_files::DataFolder>().for_start();
+    log(&app).say(&format!("data folder {} ({source:?})", data_root.display()));
+    let services = match Services::start(&layout, &data_root) {
         Ok(s) => Arc::new(s),
         Err(e) => return fail(&app, &e),
     };
     log(&app).open(&services.log_dir);
     log(&app).say(&format!(
-        "control service on {}, analysis service on {}, logs in {}",
+        "control service on {}, Simulate service on {}, analysis service on {}, logs in {}",
         services.control.url(),
+        services.simulate.url(),
         services.analysis.url(),
         services.log_dir.display()
     ));
@@ -171,9 +177,12 @@ fn startup(app: AppHandle) {
         return;
     }
     let query = format!(
-        "?analysis={}&control={}{}",
-        encode(&services.analysis.url()),
-        encode(&services.control.url()),
+        "{}{}",
+        services_query(
+            &services.analysis.url(),
+            &services.control.url(),
+            &services.simulate.url()
+        ),
         run_log_query(std::env::args().skip(1))
     );
     if let Err(e) = main_window(&app, &query) {
@@ -187,6 +196,9 @@ fn main_window(app: &AppHandle, query: &str) -> tauri::Result<()> {
         .title("Hertzforge")
         .inner_size(1440.0, 900.0)
         .min_inner_size(960.0, 600.0)
+        // A test station's screen: open filling it, not a window to enlarge on every
+        // launch (HMI review, 2026-12-12). Un-maximizing restores the size above.
+        .maximized(true)
         // A display page opened from the shell, for another monitor: a window of
         // the app's own, in the same webview context so the page can be its opener.
         .on_new_window(move |_url, features| {
@@ -235,6 +247,17 @@ fn from_launch(file: &str) -> String {
     std::path::absolute(file)
         .map(|whole| whole.to_string_lossy().into_owned())
         .unwrap_or_else(|_| file.to_string())
+}
+
+/// The services' addresses as the shell reads them from its query: the analysis
+/// service, the control service, and the control service that runs simulations only.
+fn services_query(analysis: &str, control: &str, simulate: &str) -> String {
+    format!(
+        "?analysis={}&control={}&simulate={}",
+        encode(analysis),
+        encode(control),
+        encode(simulate)
+    )
 }
 
 /// Percent-encode a query value (the services' addresses).
@@ -323,6 +346,18 @@ fn menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     Menu::with_items(app, &[&app_menu, &file, &edit, &view, &window])
 }
 
+/// Files the operating system asked the app to open: queued for the shell, which takes them
+/// (`opened_files`) when it starts and each time it is told more have come.
+#[cfg(target_os = "macos")]
+fn opened(app: &AppHandle, paths: Vec<String>) {
+    if paths.is_empty() {
+        return;
+    }
+    log(app).say(&format!("asked to open {paths:?}"));
+    app.state::<run_files::Opened>().push(paths);
+    let _ = tauri::Emitter::emit(app, "opened-files", ());
+}
+
 fn main() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -331,9 +366,18 @@ fn main() {
         // tauri.conf.json, installs it, and the process plugin relaunches.
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_drag::init())
         .manage(AppLog::new())
         .manage(Quit::default())
+        .manage(run_files::Opened::default())
         .setup(|app| {
+            app.manage(run_files::DataFolder::new(app.path().app_config_dir().ok()));
+            // on Windows and Linux a file opened from the file manager is an argument
+            app.state::<run_files::Opened>()
+                .push(run_files::launch_paths(
+                    std::env::args().skip(1),
+                    from_launch,
+                ));
             #[cfg(target_os = "macos")]
             app.set_menu(menu(app.handle())?)?;
             let handle = app.handle().clone();
@@ -363,7 +407,11 @@ fn main() {
     let builder = builder.invoke_handler(tauri::generate_handler![
         pasted_files::pasted_files,
         save_panel::save_with_file_types,
-        save_file::save_file
+        save_file::save_file,
+        run_files::data_folder,
+        run_files::set_data_folder,
+        run_files::show_folder,
+        run_files::opened_files
     ]);
     #[cfg(all(target_os = "macos", feature = "e2e"))]
     let builder = builder.invoke_handler(tauri::generate_handler![
@@ -371,16 +419,30 @@ fn main() {
         e2e::e2e_quit,
         pasted_files::pasted_files,
         save_panel::save_with_file_types,
-        save_file::save_file
+        save_file::save_file,
+        run_files::data_folder,
+        run_files::set_data_folder,
+        run_files::show_folder,
+        run_files::opened_files
     ]);
     #[cfg(all(not(target_os = "macos"), feature = "e2e"))]
     let builder = builder.invoke_handler(tauri::generate_handler![
         e2e::e2e_log,
         e2e::e2e_quit,
-        save_file::save_file
+        save_file::save_file,
+        run_files::data_folder,
+        run_files::set_data_folder,
+        run_files::show_folder,
+        run_files::opened_files
     ]);
     #[cfg(all(not(target_os = "macos"), not(feature = "e2e")))]
-    let builder = builder.invoke_handler(tauri::generate_handler![save_file::save_file]);
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        save_file::save_file,
+        run_files::data_folder,
+        run_files::set_data_folder,
+        run_files::show_folder,
+        run_files::opened_files
+    ]);
     let app = builder
         .build(tauri::generate_context!())
         .expect("the app could not be built");
@@ -393,10 +455,19 @@ fn main() {
         // Ended without the quit (the operating system ending the app): close the
         // services' inputs so each stops by itself, the control service with its
         // controlled stop.
+        // a file opened from the Finder, the app running or not
+        #[cfg(target_os = "macos")]
+        RunEvent::Opened { urls } => {
+            let paths = urls
+                .iter()
+                .filter_map(|u| u.to_file_path().ok())
+                .map(|p| p.to_string_lossy().into_owned())
+                .collect();
+            opened(app, paths);
+        }
         RunEvent::Exit => {
             if let Some(r) = app.try_state::<Running>() {
-                r.services.control.close_input();
-                r.services.analysis.close_input();
+                r.services.close_inputs();
             }
         }
         _ => {}
@@ -405,13 +476,26 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::encode;
+    use super::{encode, services_query};
 
     #[test]
     fn service_addresses_travel_whole_in_the_query() {
         assert_eq!(
             encode("ws://127.0.0.1:61234/"),
             "ws%3A%2F%2F127.0.0.1%3A61234%2F"
+        );
+    }
+
+    #[test]
+    fn the_query_names_each_service_by_its_own_key() {
+        assert_eq!(
+            services_query(
+                "ws://127.0.0.1:1/",
+                "ws://127.0.0.1:2/",
+                "ws://127.0.0.1:3/"
+            ),
+            "?analysis=ws%3A%2F%2F127.0.0.1%3A1%2F&control=ws%3A%2F%2F127.0.0.1%3A2%2F\
+             &simulate=ws%3A%2F%2F127.0.0.1%3A3%2F"
         );
     }
 }

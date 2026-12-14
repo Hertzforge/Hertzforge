@@ -8,6 +8,7 @@ use crate::codec::{self, Arrays};
 use crate::laws;
 use crate::protocol::{self, num, ErrorCode, MethodError};
 use crate::pulse::rails::{Jobs, Shared};
+use crate::session::Signed;
 use crate::shock::config::LawFacts;
 use crate::station::{self, Selection, StationPlan};
 use crate::table;
@@ -248,8 +249,10 @@ impl Service {
                 .twr_engine
                 .clone()
                 .unwrap_or_else(engine::service_engine_factory),
-            sim_speed: self.opts.sim_speed,
+            sim_speed: self.sim_speed(),
             timeout_s: self.opts.timeout.as_secs_f64(),
+            derived: derived.to_json(),
+            record: self.opts.record.clone(),
         };
         let (tx, rx) = std::sync::mpsc::channel();
         trun::spawn(plan, initial.clone(), shared.clone(), data.clone(), rx)
@@ -341,9 +344,10 @@ impl Service {
     }
 
     /// What a run arms on now: the table, the selected station and its law.
-    async fn twr_arm_context(&self, run: &TwrRun) -> Result<ArmContext, MethodError> {
-        let (tbl, station_plan, hardware) = {
+    async fn twr_arm_context(&self, run: &TwrRun, by: String) -> Result<ArmContext, MethodError> {
+        let (tbl, station_plan, hardware, revision, devices) = {
             let inner = self.inner.lock().await;
+            inner.table.arm_gate()?;
             let report = table::validate(&inner.table.table, &inner.ctx());
             if !report.errors.is_empty() {
                 return Err(super::table_invalid(
@@ -353,7 +357,10 @@ impl Service {
             }
             let fs_hz = run.prepared.grid.fs_hz;
             let (plan, hardware) = match inner.stations.selected() {
-                Selection::Sim => (StationPlan::Sim { fs_hz }, false),
+                Selection::Sim => {
+                    inner.stations.no_given_plant("TWR")?;
+                    (StationPlan::sim(fs_hz), false)
+                }
                 Selection::Ni { devices } => {
                     let (inputs, outputs) =
                         hertzforge_station::physical_from_table(&inner.table.table);
@@ -368,7 +375,13 @@ impl Service {
                     )
                 }
             };
-            (inner.table.table.clone(), plan, hardware)
+            (
+                inner.table.table.clone(),
+                plan,
+                hardware,
+                inner.table.revision,
+                inner.stations.devices().to_vec(),
+            )
         };
         let id = run.wire.law.id.clone();
         let wire = run.wire.clone();
@@ -436,11 +449,14 @@ impl Service {
             station: station_plan,
             scanner: self.opts.scanner.clone(),
             data_root: self.opts.data_root.clone(),
-            capture_root: self.opts.capture_root.clone(),
+            records_root: self.opts.records_root(),
             bind: self.opts.bind.clone(),
             stored: run.stored.clone(),
             facts,
             law,
+            revision,
+            devices,
+            by,
         })
     }
 
@@ -485,6 +501,11 @@ impl Service {
                 || inner.mixed_live()
                 || inner.explorer_live()
                 || inner.recorder_live()
+                || inner.playback_live()
+                || inner.modal_test_live()
+                || inner.mimo_twr_live()
+                || inner.mimo_shock_live()
+                || inner.mimo_sine_live()
             {
                 inner.run_active()?;
             }
@@ -500,12 +521,19 @@ impl Service {
             }
             run
         };
-        let ctx = self.twr_arm_context(&run).await?;
+        let ctx = self.twr_arm_context(&run, self.sender(conn).await).await?;
         if start {
             run.jobs
                 .ask(|reply| Cmd::Start { ctx, reply }, ARM_WAIT)
                 .await?;
         } else {
+            let ack = match ack {
+                Some(words) => Some(Signed {
+                    words,
+                    by: self.sender(conn).await,
+                }),
+                None => None,
+            };
             run.jobs
                 .ask(|reply| Cmd::Arm { ack, ctx, reply }, ARM_WAIT)
                 .await?;
@@ -516,8 +544,9 @@ impl Service {
 
     pub(super) async fn twr_proceed(&self, conn: &Conn) -> Result<Value, MethodError> {
         let run = self.controlled_twr(conn).await?;
+        let by = self.sender(conn).await;
         run.jobs
-            .ask(|reply| Cmd::Proceed { reply }, wait_for(&run))
+            .ask(|reply| Cmd::Proceed { by, reply }, wait_for(&run))
             .await?;
         Ok(view::state_json(Some(&run.view())))
     }
@@ -539,8 +568,9 @@ impl Service {
     pub(super) async fn twr_iterate(&self, conn: &Conn) -> Result<Value, MethodError> {
         let run = self.controlled_twr(conn).await?;
         Self::pre_verb(&run, "An iteration", false)?;
+        let by = self.sender(conn).await;
         run.jobs
-            .ask(|reply| Cmd::Iterate { reply }, wait_for(&run))
+            .ask(|reply| Cmd::Iterate { by, reply }, wait_for(&run))
             .await?;
         Ok(view::state_json(Some(&run.view())))
     }
@@ -548,8 +578,9 @@ impl Service {
     pub(super) async fn twr_play(&self, conn: &Conn) -> Result<Value, MethodError> {
         let run = self.controlled_twr(conn).await?;
         Self::pre_verb(&run, "Playback", false)?;
+        let by = self.sender(conn).await;
         run.jobs
-            .ask(|reply| Cmd::Play { reply }, wait_for(&run))
+            .ask(|reply| Cmd::Play { by, reply }, wait_for(&run))
             .await?;
         Ok(view::state_json(Some(&run.view())))
     }
@@ -579,9 +610,10 @@ impl Service {
         };
         let run = self.controlled_twr(conn).await?;
         Self::pre_verb(&run, "A level change", true)?;
+        let by = self.sender(conn).await;
         let level = run
             .jobs
-            .ask(|reply| Cmd::Level { to, reply }, wait_for(&run))
+            .ask(|reply| Cmd::Level { to, by, reply }, wait_for(&run))
             .await?;
         Ok(json!({"level_db": num(crate::shock::config::round(level, 2))}))
     }
@@ -598,7 +630,8 @@ impl Service {
         if !matches!(v.state, State::Running | State::Review) {
             return Err(trun::wrong_state(&v, "Freezing the law"));
         }
-        run.jobs.send(Cmd::Freeze { frozen })?;
+        let by = self.sender(conn).await;
+        run.jobs.send(Cmd::Freeze { frozen, by })?;
         Ok(json!({"frozen": frozen}))
     }
 

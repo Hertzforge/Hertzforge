@@ -174,3 +174,58 @@ def test_geometry_membership_helpers():
     assert np.array_equal(geometry.contains_nodes([101, 999999]),
                           [True, False])
     assert geometry.missing_dofs(['101X+', '999999Z+']) == ['999999Z+']
+
+
+def _small_shapes(coordinate):
+    return hertzforge.ShapeSet(frequency=[10.0], damping=[0.01], coordinate=coordinate,
+                               shape_matrix=np.ones((1, len(coordinate))))
+
+
+def test_a_shape_sets_dofs_are_parsed_once_however_often_it_is_checked(monkeypatch):
+    """The service checks every object on each answer that lists the project,
+    and a model's shape set holds millions of DOFs: parsed one string at a time
+    on each check, a 5 GB model's took longer than the shell waits for any
+    answer. The set's own kept parse answers every check after the first."""
+    import hertzforge.core.data
+    import hertzforge.deform
+
+    def refused(_text):
+        raise AssertionError('a shape set is checked from its kept parse')
+
+    calls = []
+    parse_dofs = hertzforge.deform.parse_dofs
+
+    def counted(dofs):
+        calls.append(len(dofs))
+        return parse_dofs(dofs)
+
+    monkeypatch.setattr(hertzforge.core.data, 'parse_dof', refused)
+    monkeypatch.setattr(hertzforge.deform, 'parse_dofs', counted)
+    objects = {'foreign geometry': foreign_geometry(),
+               'model shapes': _small_shapes(['9001X+', '9002Y-', '77Z+', '9003RX+'])}
+    for _ in range(3):
+        issue = hertzforge.check_compatibility(
+            objects, 'foreign geometry').issue_for('model shapes')
+        assert issue.missing_dofs == ['77Z+']
+        assert '1 of 4 shape DOFs' in issue.message
+    assert calls == [4]
+
+
+def test_a_shape_set_given_new_dofs_is_checked_on_them():
+    objects = {'foreign geometry': foreign_geometry(),
+               'model shapes': _small_shapes(['9001X+', '9002Y-'])}
+    assert hertzforge.check_compatibility(objects, 'foreign geometry').is_compatible(
+        'model shapes')
+    objects['model shapes'].coordinate = ['9001X+', '12Y-']
+    issue = hertzforge.check_compatibility(
+        objects, 'foreign geometry').issue_for('model shapes')
+    assert issue.missing_dofs == ['12Y-']
+
+
+def test_a_dof_naming_no_node_is_missing_from_every_geometry():
+    geometry = foreign_geometry()
+    dofs = ['9001X+', 'Current', '9004Z-']
+    assert geometry.missing_dofs(dofs) == ['Current']
+    from hertzforge.deform import parse_dofs
+
+    assert geometry.missing_dofs(dofs, nodes=parse_dofs(dofs)[0]) == ['Current']

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { RequestError, ServiceClient, type SocketLike } from './client.svelte';
+import { ARM_REQUEST_TIMEOUT_MS, RequestError, ServiceClient, WORKING_INTERVALS, WORKING_TOPIC, requestTimeoutFor, type SocketLike } from './client.svelte';
 import { createAnalysisServer } from './mock/analysis';
 import { createControlServer } from './mock/control';
 import { MockError, MockSocket, mockSocketFactory, type MockServer } from './mock/socket';
@@ -75,6 +75,125 @@ describe('ServiceClient over the mock transport', () => {
 		c.close();
 	});
 
+	// The analysis service names every request it has not yet answered every `working_s` (hello),
+	// wherever it waits: behind the project's lock, on the reader thread, on a worker. The shell's
+	// wait on a request is its silence, not its length: a show of a large model's modes that takes
+	// longer than the timeout is answered, and a service that stops naming it is given up on.
+	// RED-MUTATION: start a wait again on a report that does not name the request, or not at all,
+	// or give a reporting service's request the timeout as a whole, and a case below ends wrong.
+	describe('a service that names the requests it is still working on', () => {
+		/** A socket to a service whose hello says it reports every `workingS`, the test sending its frames. */
+		function reporting(workingS: number | undefined) {
+			const sent: { id: number; method: string }[] = [];
+			const socket: SocketLike & { from: (message: Record<string, unknown>) => void } = {
+				binaryType: 'arraybuffer',
+				readyState: 1,
+				send(data) {
+					const message = JSON.parse(data as string);
+					sent.push({ id: message.id, method: message.method });
+				},
+				close() {},
+				onopen: null,
+				onmessage: null,
+				onclose: null,
+				onerror: null,
+				from(message) {
+					this.onmessage?.({ data: JSON.stringify(message) });
+				}
+			};
+			const hello: Record<string, unknown> = { type: 'hello', protocol: 'sds/1', service: 'analysis', version: 't' };
+			if (workingS !== undefined) hello.working_s = workingS;
+			const c = new ServiceClient({ service: 'analysis', url: 'ws://t/', socketFactory: () => socket, requestTimeoutMs: 60 });
+			c.connect();
+			socket.onopen?.({});
+			socket.from(hello);
+			let seq = 0;
+			const working = (ids: number[]) => socket.from({ type: 'event', topic: WORKING_TOPIC, seq: seq++, data: { ids } });
+			const answer = (id: number, result: Record<string, unknown>) => socket.from({ type: 'response', id, result });
+			return { c, sent, working, answer };
+		}
+		const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+		it('answers a request that takes many timeouts while it is named, and gives up on one that is not', async () => {
+			const { c, sent, working, answer } = reporting(0.01);
+			const slow = c.request('project.show', {});
+			let otherEnded = false;
+			const other = c.request('project.children', {}).catch((e) => {
+				otherEnded = true;
+				return e;
+			});
+			const [show, children] = sent;
+			// 400 ms of work, against 60 ms of silence allowed, named every 20 ms
+			for (let t = 0; t < 20; t++) {
+				await sleep(20);
+				working([show.id]);
+			}
+			expect(otherEnded, 'a request no report names is given up on while the other is still named').toBe(true);
+			answer(show.id, { views: ['drawn'] });
+			expect(await slow).toEqual({ views: ['drawn'] });
+			const err = await other;
+			expect(children.method).toBe('project.children');
+			expect(err).toBeInstanceOf(RequestError);
+			expect(err.code).toBe('timeout');
+		});
+
+		it('says the service went silent when the reports stop, within the timeout', async () => {
+			const { c, sent, working } = reporting(0.01);
+			const started = Date.now();
+			const asked = c.request('project.actions', {}).catch((e) => e);
+			for (let t = 0; t < 5; t++) {
+				await sleep(20);
+				working([sent[0].id]);
+			}
+			const stopped = Date.now();
+			const err = await asked;
+			const waited = Date.now() - stopped;
+			expect(err.code).toBe('timeout');
+			expect(err.message).toBe('The analysis service went silent: no word of project.actions for 0 s.');
+			expect(waited).toBeGreaterThanOrEqual(50);
+			expect(waited).toBeLessThan(400);
+			expect(stopped - started).toBeGreaterThan(90);
+		});
+
+		it('gives at least a few report intervals of silence, whatever the timeout asked', async () => {
+			const { c, sent, working, answer } = reporting(0.05);
+			// 60 ms timeout, but reports every 50 ms: one late report is not silence
+			const asked = c.request('project.show', {}, { timeoutMs: 20 });
+			await sleep(100);
+			working([sent[0].id]);
+			await sleep(100);
+			answer(sent[0].id, { views: [] });
+			expect(await asked).toEqual({ views: [] });
+			expect(WORKING_INTERVALS).toBeGreaterThanOrEqual(2);
+		});
+
+		it('gives a request to a service that sends no reports the timeout as a whole, as the control service is', async () => {
+			const { c, sent, working } = reporting(undefined);
+			const asked = c.request('random.status', {}).catch((e) => e);
+			for (let t = 0; t < 6; t++) {
+				await sleep(20);
+				working([sent[0].id]);
+			}
+			const err = await asked;
+			expect(err.code).toBe('timeout');
+			expect(err.message).toBe('random.status got no response within 0 s.');
+		});
+	});
+
+	// A request that arms the station waits for the station's arm, which on hardware settles
+	// every IEPE input first. RED-MUTATION: give `.arm` and `.start` the ordinary timeout and a
+	// 15 s settle refusal reads as "no response within 10 s".
+	it('gives the requests that arm the station a minute, and every other request its own default', () => {
+		for (const m of ['random.arm', 'random.start', 'explorer.start', 'mimo_random.start', 'shock.arm', 'mimo_mixed.start']) {
+			expect(requestTimeoutFor(m, 10_000), m).toBe(ARM_REQUEST_TIMEOUT_MS);
+		}
+		for (const m of ['random.stop', 'random.level', 'channels.get', 'explorer.steer', 'random.start_over', 'started']) {
+			expect(requestTimeoutFor(m, 10_000), m).toBe(10_000);
+		}
+		expect(ARM_REQUEST_TIMEOUT_MS).toBeGreaterThanOrEqual(30_000);
+		expect(requestTimeoutFor('random.start', 90_000)).toBe(90_000);
+	});
+
 	it('refuses a service that speaks another protocol', async () => {
 		const server: MockServer = { hello: { type: 'hello', protocol: 'sds/2', service: 'analysis', version: 'x' }, methods: {} };
 		const c = new ServiceClient({ service: 'analysis', url: 'ws://t/', socketFactory: mockSocketFactory(server, 1) });
@@ -83,6 +202,22 @@ describe('ServiceClient over the mock transport', () => {
 		expect(c.detail).toMatch(/sds\/2/);
 		expect(c.hello).toBeNull();
 		c.close();
+	});
+
+	it('opens on a hello with an interface version, and on one without', async () => {
+		for (const hello of [
+			{ type: 'hello', protocol: 'sds/1', service: 'analysis', version: 'x', interface: '1.1' },
+			{ type: 'hello', protocol: 'sds/1', service: 'analysis', version: 'x', interface: '2.7', later: true },
+			{ type: 'hello', protocol: 'sds/1', service: 'analysis', version: 'x' }
+		] as const) {
+			const server = { hello, methods: {} } as unknown as MockServer;
+			const c = new ServiceClient({ service: 'analysis', url: 'ws://t/', socketFactory: mockSocketFactory(server, 1) });
+			c.connect();
+			await c.whenOpen();
+			expect(c.status).toBe('open');
+			expect(c.hello?.interface).toBe('interface' in hello ? hello.interface : undefined);
+			c.close();
+		}
 	});
 
 	it('reconnects with backoff after the connection drops', async () => {

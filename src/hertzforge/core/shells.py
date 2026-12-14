@@ -125,7 +125,13 @@ def _reach(geometry: Any, part: int) -> float:
 
     first = next(solid(geometry, i) for i in _tree(geometry, part)
                  if solid(geometry, i).kind in FLAT)
-    return max(max(first.widths), 2.0 * first.radius)
+    return _across(first)
+
+
+def _across(item: Any) -> float:
+    """How far across one plate or disk is: its widest side, or its
+    diameter."""
+    return max(max(item.widths), 2.0 * item.radius)
 
 
 def _tree(geometry: Any, part: int) -> list[int]:
@@ -183,8 +189,7 @@ def flat_scratch(geometry: Any, part: int, thickness: float) -> tuple[Any, np.nd
     first = next(item for item in items if item.kind in FLAT)
     rotation = np.array(_frame(first))
     origin = np.asarray(first.center, dtype=float)
-    reach = max(max(first.widths), first.radius)
-    snug = 1e-9 * reach
+    snug = 1e-9 * _across(first)
 
     def local(item):
         return (np.array(_frame(item)) @ rotation.T,

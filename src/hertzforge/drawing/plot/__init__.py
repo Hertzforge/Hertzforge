@@ -94,18 +94,26 @@ CURVE_COLORS_LIGHT = [
 
 def axis_label(dimension: str, unit_system: UnitSystem,
                 hint: str | None = None) -> str:
-    """Axis label for a dimension, or a note when units are undefined.
+    """Axis label for a dimension as 'name [unit]', such as
+    'acceleration [g]', or a note when units are undefined.
 
-    The unit is written as HTML, which pyqtgraph renders, so a quotient
-    dimension is shown as a stacked fraction and not as '(in/s**2)/lbf'.
+    The name is the dimension's response quantity in the interface's
+    words, and the unit is plain text with superscript exponents
+    (`UnitSystem.label_text`): the report reads the label as
+    "name [unit]" (`report.views.axis_of`) and the shell draws it as
+    text, so HTML markup would show as written.
 
     A `hint` is the quantity the source named without giving its units.
     The label includes it, as in 'acceleration [units undefined]',
     because that is more useful than an axis with no name at all.
     """
+    from ...core.data import channel_quantities
+    from ...core.unit_choices import shown_dimension
+
     if dimension == UNKNOWN:
         return f'{hint} [units undefined]' if hint else 'units undefined'
-    return unit_system.label_html(dimension) or '-'
+    name = shown_dimension(channel_quantities(dimension)[0])
+    return f'{name} [{unit_system.label_text(dimension) or "-"}]'
 
 
 #: points per decade a breakpoint specification is filled in to, so the
@@ -123,9 +131,14 @@ def pair_label(pair: tuple[str, str]) -> str:
 
 
 def cmif_curves(data: Any, records: Sequence[int] | None = None,
-                unit_system: UnitSystem | None = None
+                unit_system: UnitSystem | None = None, indicator: str = 'cmif'
                 ) -> tuple[np.ndarray, np.ndarray]:
-    """The CMIF's singular values (k, frequencies) and display abscissa.
+    """The CMIF's singular values (k, frequencies) and display abscissa,
+    or with `indicator` 'qmif' the QMIF's: those of the matrix's
+    quadrature part (`core.modal_fit.quadrature`), the imaginary part of
+    receptance and accelerance and the real part of mobility. Records of
+    more than one of those quantities have no one quadrature part, and
+    a ValueError says so.
 
     The records are assembled into the response-by-reference matrix they
     belong to, with a missing pair set to zero (the usual practical
@@ -138,7 +151,10 @@ def cmif_curves(data: Any, records: Sequence[int] | None = None,
     unjudged.
     """
     from ...core.matrix_checks import frf_matrix
+    from ...core.modal_fit import INDICATORS, measured_power, mixed_quantities, quadrature
 
+    if indicator not in INDICATORS:
+        raise ValueError(f'the indicator is one of {", ".join(INDICATORS)}; not {indicator!r}')
     us = unit_system or DEFAULT_SYSTEM
     wanted = (list(range(data.num_records)) if records is None
               else [int(i) for i in records])
@@ -146,6 +162,12 @@ def cmif_curves(data: Any, records: Sequence[int] | None = None,
     # missing pair stays zero here, where the reading refuses it
     _rows, _columns, matrix, _filled = frf_matrix(
         data, wanted, data.display_ordinate(us, wanted))
+    if indicator == 'qmif':
+        mixed = mixed_quantities(data, wanted)
+        if mixed:
+            raise ValueError(mixed.partition(':')[0] + ': the QMIF takes the quadrature part '
+                             'of one quantity, so pick the records of one')
+        matrix = quadrature(matrix, measured_power(data, wanted))
     # a record with one sample that is not a number makes every line of
     # its FRF one, and the decomposition of such a line does not converge
     finite = np.isfinite(matrix).all(axis=(-2, -1))
@@ -190,8 +212,8 @@ def drawing_shape(data: Any, tagged: bool = False) -> str:
     a banded cross term, is one number for its band and not a sample at
     its center. Data that is not on a frequency axis is always a line.
 
-    There is one implementation, used by `build_plots` and by
-    `viz.waterfall`, because a curve that disagrees with `Psd.area()`
+    There is one implementation, used by the service's plots, by
+    `viz.waterfall` and by the report, because a curve that disagrees with `Psd.area()`
     shows a number nobody computed. `tagged` says a signed component
     (real, imag or phase) is being drawn, which is never a density,
     though for a banded array it is still a band's value.
@@ -200,7 +222,9 @@ def drawing_shape(data: Any, tagged: bool = False) -> str:
     # is drawn flat across it, whatever component is read.
     if data.abscissa_dim != 'frequency':
         return 'line'
-    banded = getattr(data, 'bandwidth', None) is not None
+    from ...core.report import is_banded
+
+    banded = is_banded(data)
     if tagged:
         return 'steps' if banded else 'line'
     shape = {'bin': 'steps', 'log_log': 'law'}.get(
@@ -215,9 +239,8 @@ def step_outline(centers: ArrayLike, values: ArrayLike,
                  ) -> tuple[np.ndarray, np.ndarray]:
     """The flat-across-each-bin trace as explicit points.
 
-    This is what `stepMode='center'` has pyqtgraph draw in the 2-D plot,
-    written out for a renderer that only takes polylines, the 3-D
-    waterfall. There are two points per bin, on the bin's edges (from
+    The trace written out for a renderer that only takes polylines: the
+    3-D waterfall and the service's stages (`service.ops_stages`). There are two points per bin, on the bin's edges (from
     `bin_edges`), with the value repeated, so the area under the trace
     is exactly `sum(value * width)` and the RMS is the area drawn.
     `values` may be (records, lines), in which case each row is
@@ -295,8 +318,7 @@ def as_power_law(frequencies: ArrayLike, values: ArrayLike,
     Only the band the specification is written for is returned. A
     controller writes zero outside it, and zero cannot be drawn on a log
     axis (it maps to -inf), while interpolating across it gives NaN.
-    Either way the curve would have gaps, and pyqtgraph cannot safely
-    build a path from an array with gaps (see `gapless`). With fewer
+    Either way the curve would have gaps. With fewer
     than two points that can be drawn, the input is returned unchanged.
     """
     from ...core.compliance import log_interpolate
@@ -365,8 +387,7 @@ def zone_key(zones: set, exceeded: set, found: Mapping[str, Any]
     'warning band (±3 dB)'. `found` is the decibel values gathered by
     `_zone_decibels`.
 
-    The app's plots (`build_plots`) and the report's both use this, so
-    their legends match.
+    The report's legends are named by this.
 
     Returns
     -------

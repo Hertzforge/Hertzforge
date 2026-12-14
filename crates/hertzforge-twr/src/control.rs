@@ -93,7 +93,8 @@ pub struct TwrPlant<'a> {
     /// Bins the core trusts: in the correction band, coherence at or over its
     /// floor, reference within its dynamic-range floor.
     pub trusted: &'a [bool],
-    /// The Tikhonov epsilon behind `inverse`, (EU/V)^2.
+    /// The gain floor behind `inverse`, (EU/V)^2: `inverse` is exact on the
+    /// lines whose `|H|^2` is at or over it and holds `|H|^2` at it below.
     pub epsilon: f64,
 }
 

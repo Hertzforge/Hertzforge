@@ -49,6 +49,8 @@ export interface ControlDraft {
 	/** null: no drive abort. */
 	drive_abort_vrms: number | null;
 	coherence_floor: number;
+	trust_coherence: number;
+	trust_h_floor_frac: number;
 	review_after_sysid: boolean;
 	/** level_db: the control response identification steps up to, dB relative to the reference. */
 	pretest: { averages: number; level_db: number; max_vrms: number | null; start_vrms: number; shaped: boolean };
@@ -68,6 +70,21 @@ export interface FeasibilityDraft {
 	crest_factor: number;
 }
 
+/**
+ * The run's record: the operator's words kept in the run folder (who ran it, on what, to which
+ * document and clause, and notes), and whether the folder keeps the time histories. None of them
+ * changes how the run drives.
+ */
+export interface RecordDraft {
+	operator: string;
+	article: string;
+	notes: string;
+	document: string;
+	clause: string;
+	/** Keep every enabled input and the drive as time histories. */
+	streams: boolean;
+}
+
 export interface SetupDraft {
 	title: string;
 	breakpoints: BreakpointDraft[];
@@ -78,6 +95,33 @@ export interface SetupDraft {
 	control: ControlDraft;
 	limits: LimitProfile[];
 	feasibility: FeasibilityDraft;
+	record: RecordDraft;
+}
+
+/**
+ * A test's title that follows its setup: an empty draft title means "the title the setup gives",
+ * which the screen shows as the field's placeholder and the configuration carries, until the
+ * operator types one. A title a draft holds that is the one its setup gives (a saved setup, a
+ * run's, a cached draft) is taken back to following; so is `stale`, a default an older shell
+ * wrote into drafts.
+ */
+export function followTitle<D extends { title: string }>(d: D, auto: (d: D) => string, stale: string[] = []): D {
+	const t = d.title.trim();
+	return t && (t === auto(d) || stale.includes(t)) ? { ...d, title: '' } : d;
+}
+
+/** A number as a title says it: four significant digits at most, no trailing zeros. */
+export function titleNumber(v: number): string {
+	return String(Number(v.toPrecision(4)));
+}
+
+/** "Half-sine" as a title says it: "Half-Sine". */
+export function titleCase(words: string): string {
+	return words.replace(/(^|[ -])(\p{L})/gu, (_m, sep: string, c: string) => sep + c.toUpperCase());
+}
+
+export function defaultRecord(): RecordDraft {
+	return { operator: '', article: '', notes: '', document: '', clause: '', streams: true };
 }
 
 /** The protocol's control defaults (PROTOCOL.md, "Random Test Configuration"). */
@@ -93,6 +137,8 @@ export function defaultControl(): ControlDraft {
 		drive_ceiling_vrms: 10,
 		drive_abort_vrms: null,
 		coherence_floor: 0.5,
+		trust_coherence: 0.5,
+		trust_h_floor_frac: 0,
 		review_after_sysid: true,
 		pretest: { averages: 4, level_db: -20, max_vrms: 1, start_vrms: 0.01, shaped: false },
 		soft_start_db: 9,
@@ -138,7 +184,8 @@ export function defaultSetup(): SetupDraft {
 			shaker_source: null,
 			moving_mass_lb: { armature: 0, slip_table: 0, drive_adapter: 0, fixturing: 0, test_article: 0 },
 			crest_factor: 3
-		}
+		},
+		record: defaultRecord()
 	};
 }
 
@@ -180,6 +227,8 @@ export function toConfig(d: SetupDraft): RandomConfig {
 		drive_ceiling_vrms: c.drive_ceiling_vrms,
 		drive_abort_vrms: finiteOrNull(c.drive_abort_vrms),
 		coherence_floor: c.coherence_floor,
+		trust_coherence: c.trust_coherence,
+		trust_h_floor_frac: c.trust_h_floor_frac,
 		review_after_sysid: c.review_after_sysid,
 		pretest: { averages: c.pretest.averages, level_db: c.pretest.level_db, max_vrms: finiteOrNull(c.pretest.max_vrms), start_vrms: c.pretest.start_vrms, shaped: c.pretest.shaped },
 		soft_start_db: c.soft_start_db,
@@ -189,8 +238,15 @@ export function toConfig(d: SetupDraft): RandomConfig {
 	};
 	const f = d.feasibility;
 	const shaker = f.enabled ? shakerRecord(f.shaker_text) : null;
+	const r = d.record;
+	const [document, clause] = [r.document.trim(), r.clause.trim()];
 	return {
 		title: d.title.trim(),
+		operator: r.operator.trim(),
+		article: r.article.trim(),
+		notes: r.notes.trim(),
+		specification: document || clause ? { document, clause } : null,
+		record: { streams: r.streams },
 		profile: { breakpoints, alarm_db: [d.alarm_db[0], d.alarm_db[1]], abort_db: [d.abort_db[0], d.abort_db[1]] },
 		acquisition: { fs_hz: d.acquisition.fs_hz, n_pts: d.acquisition.n_pts, n_avg: d.acquisition.n_avg },
 		schedule: {
@@ -264,7 +320,15 @@ export function fromConfig(config: RandomConfig): SetupDraft {
 					moving_mass_lb: { ...config.feasibility.moving_mass_lb },
 					crest_factor: config.feasibility.crest_factor ?? 3
 				}
-			: base.feasibility
+			: base.feasibility,
+		record: {
+			operator: config.operator ?? '',
+			article: config.article ?? '',
+			notes: config.notes ?? '',
+			document: config.specification?.document ?? '',
+			clause: config.specification?.clause ?? '',
+			streams: config.record?.streams ?? true
+		}
 	};
 }
 
@@ -291,6 +355,8 @@ const BREAKPOINT_COLUMN: Partial<Record<ReportItem['reason'], string>> = {
 	frequency_not_positive: 'freq_hz',
 	frequency_not_ascending: 'freq_hz',
 	psd_negative: 'value',
+	psd_zero: 'value',
+	band_zero: 'bands',
 	alarm_wider_than_abort: 'bands'
 };
 
@@ -299,11 +365,13 @@ export function itemKey(item: ReportItem): FieldKey | null {
 	if (item.row !== undefined && item.row !== null) {
 		return `profile.breakpoints.${item.row}.${BREAKPOINT_COLUMN[item.reason] ?? 'row'}`;
 	}
+	// A negative weight names its entry; the weights are edited as one field.
+	if (item.reason === 'weight_negative') return 'control.weights';
 	if (item.field) return item.field;
 	if (item.channel !== undefined && item.channel !== null) {
 		// Weights and limits name the channel they refer to.
 		if (item.reason === 'weight_unknown_channel') return 'control.weights';
-		if (item.reason === 'limit_unknown_channel') return 'limits';
+		if (item.reason === 'limit_unknown_channel' || item.reason === 'limit_on_control_channel') return 'limits';
 		return null;
 	}
 	return null;
@@ -372,7 +440,7 @@ export function localErrors(d: SetupDraft): FieldErrors {
 	});
 	needNumber(out, 'schedule.full_level_s', d.schedule.full_level_s);
 	const c = d.control;
-	for (const key of ['control_dof', 'damping', 'drive_ceiling_vrms', 'coherence_floor', 'soft_start_db', 'soft_start_relax_db', 'level_ramp_s', 'shutdown_ramp_s'] as const) {
+	for (const key of ['control_dof', 'damping', 'drive_ceiling_vrms', 'coherence_floor', 'trust_coherence', 'trust_h_floor_frac', 'soft_start_db', 'soft_start_relax_db', 'level_ramp_s', 'shutdown_ramp_s'] as const) {
 		needNumber(out, `control.${key}`, c[key]);
 	}
 	needNumber(out, 'control.max_lines_out', c.max_lines_out, true);
@@ -397,7 +465,34 @@ export function localErrors(d: SetupDraft): FieldErrors {
 		for (const [k, v] of Object.entries(f.moving_mass_lb)) needNumber(out, `feasibility.moving_mass_lb.${k}`, v);
 		needNumber(out, 'feasibility.crest_factor', f.crest_factor);
 	}
+	if (d.record.clause.trim() && !d.record.document.trim()) add(out, 'specification.document', 'Name the document this clause is from.');
 	return out;
+}
+
+/** Bytes in one float32 sample of one channel, as a run folder's streams hold them. */
+const SAMPLE_BYTES = 4;
+
+/**
+ * What an hour of time histories takes on disk: every enabled input and drive, at the sample
+ * rate, four bytes a sample. Null when the rate holds no number.
+ */
+export function recordBytesPerHour(channels: number, fs_hz: number): number | null {
+	if (!Number.isFinite(fs_hz) || fs_hz <= 0 || !Number.isFinite(channels) || channels < 0) return null;
+	return channels * fs_hz * SAMPLE_BYTES * 3600;
+}
+
+/** A size in words: "830 MB", "1.18 GB". Decimal units, three figures. */
+export function sizeWords(bytes: number): string {
+	const units: [number, string][] = [
+		[1e12, 'TB'],
+		[1e9, 'GB'],
+		[1e6, 'MB'],
+		[1e3, 'kB']
+	];
+	for (const [scale, unit] of units) {
+		if (bytes >= scale) return `${Number((bytes / scale).toPrecision(3))} ${unit}`;
+	}
+	return `${Math.round(bytes)} bytes`;
 }
 
 export function errorCount(map: FieldErrors): number {
@@ -421,6 +516,17 @@ export interface ProfileHost {
 	fieldErrors: FieldErrors;
 	fieldWarnings: FieldErrors;
 	readonly tableFiles?: TableFileClient | null;
+}
+
+/** What the run record editor reads and edits: the record fields, the sample rate, and the channels a stream would hold. */
+export interface RecordHost {
+	setup: { record: RecordDraft };
+	locked: boolean;
+	fieldErrors: FieldErrors;
+	/** Enabled inputs plus drives in the channel table being edited. */
+	readonly recordChannels: number;
+	/** The sample rate the run asks for, Hz. */
+	readonly recordRateHz: number;
 }
 
 /** What the schedule editor reads and edits: the level schedule and the findings on it. */

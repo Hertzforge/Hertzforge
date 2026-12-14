@@ -9,9 +9,8 @@
 	import type { AppState } from '$lib/app/state.svelte';
 	import ChannelTable from '../ChannelTable.svelte';
 	import OverrideDialog from '../OverrideDialog.svelte';
-	import StationPanel from '../StationPanel.svelte';
 	import PulseScreen from '../pulse/PulseScreen.svelte';
-	import SineCapture from './SineCapture.svelte';
+	import SineRecord from './SineRecord.svelte';
 	import SineControl from './SineControl.svelte';
 	import SineLimits from './SineLimits.svelte';
 	import SineModeEditor from './SineModeEditor.svelte';
@@ -21,6 +20,7 @@
 	import SineSummary from './SineSummary.svelte';
 	import { runChannels, SINE_SECTIONS, type SineSection } from './sineSetup';
 	import { hz, sweepWords } from './sineWords';
+	import SetupFileBar from '../setupFiles/SetupFileBar.svelte';
 
 	interface Props {
 		app: AppState;
@@ -36,6 +36,29 @@
 	const channels = $derived(runChannels(sine.rows));
 	const freq = $derived(sine.frameOfRun?.frequency_hz ?? now?.frequency_hz ?? null);
 	const sweep = $derived(sweepWords(now));
+
+	// The burst brings the identification forward as it starts, so its gain and coherence are
+	// read while they build (Kevin, 2026-12-12), once per run.
+	let watched: string | null = null;
+	$effect(() => {
+		const s = sine.status;
+		if (s?.phase !== 'sysid' || !s.run_id || watched === s.run_id) return;
+		watched = s.run_id;
+		untrack(() => {
+			sine.step = 'run';
+			views.bringForward('identification');
+		});
+	});
+
+	// New Run clears the run: its plots go with it, not left on screen as if they were the next
+	// run's (HMI review, 2026-12-12). The next run's first frame draws them again.
+	$effect(() => {
+		const id = sine.status?.run_id ?? null;
+		if (id !== null) return;
+		untrack(() => {
+			if (views.data) views.data = null;
+		});
+	});
 
 	// The review hold brings the identified system forward, once per hold.
 	let reviewed: string | null = null;
@@ -69,7 +92,6 @@
 {#snippet setup(section: string)}
 	{#if section === 'station'}
 		<div class="stack">
-			<StationPanel acq={sine.acq} />
 			<p class="aq-small aq-muted" data-testid="sine-run-channels">The run controls on the table's enabled control rows ({channels.control ? `the first is channel ${channels.control.index}` : 'none yet'}) and drives on its first enabled drive row ({channels.drive ? `channel ${channels.drive.index}` : 'none yet'}).</p>
 			<ChannelTable acq={sine.acq} />
 		</div>
@@ -84,18 +106,17 @@
 	{:else if section === 'limits'}
 		<SineLimits {sine} />
 	{:else}
-		<SineCapture {sine} />
+		<SineRecord {sine} />
 	{/if}
 {/snippet}
 
 {#snippet summary(open: (id: string) => void)}
+	<SetupFileBar {app} module="sine" />
 	<SineSummary {sine} onopen={(s: SineSection) => open(s)} />
 {/snippet}
 
-{#snippet station()}<StationPanel acq={sine.acq} />{/snippet}
-
 {#snippet run()}
-	<SineRunView {sine} {views} {station} {abortKeys} onoverride={() => (overrideOpen = true)} onpopout={(id) => app.openDisplayWindow(id, 'sine')} />
+	<SineRunView {sine} {views} {abortKeys} onoverride={() => (overrideOpen = true)} onpopout={(id) => app.openDisplayWindow(id, 'sine')} opener={app.sineRunOpen} />
 {/snippet}
 
 <PulseScreen
@@ -110,6 +131,7 @@
 	{run}
 	{nums}
 	onleave={tests.canLeave ? () => tests.toChooser() : null}
+	onconfigure={() => tests.toConfigure()}
 	takeFocus={() => app.tests.takeFocus()}
 	proceedTitle="Apply the setup and show the run: start identification from there."
 	{abortKeys}

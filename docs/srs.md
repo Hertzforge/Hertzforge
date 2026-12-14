@@ -7,9 +7,9 @@ builds the next drive from them and checks it before it plays. The drive is in v
 held under a drive ceiling and an abort that the operator gives.
 
 This guide is written for the test engineer running the test. It follows the order of a run: the
-station and channels, the target, the synthesis, the envelope, the schedule, identification,
-control, limits and limit channels, then the run itself. SRS shock shares its run bar, station
-panel, channel table, control-law panel and manual ladder with classical shock, so an engineer who
+channels, the target, the synthesis, the envelope, the schedule, identification,
+control, limits and limit channels, then the run itself. SRS shock shares its run bar,
+channel table, control-law panel and manual ladder with classical shock, so an engineer who
 has run one will find the other familiar.
 
 ## What the Test Does
@@ -26,7 +26,11 @@ A run goes through these steps in order:
    how the control channel answers at each component (and every limit channel whose gain was not
    supplied). A mean coherence under the hold stops the run before any pulse.
 4. **Review.** With the review hold on, the run waits with the identified gain on screen. Nothing
-   fires until the operator proceeds.
+   fires until the operator proceeds. The pre-run check is listed there too: the SRS bands whose centre lies
+   outside the identification's lines or where its coherence is under the value the
+   identification's mean coherence must reach for the run to go on, so that the first pulse's
+   drive there starts from a gain nobody measured. A warning does not hold the run on its
+   own; it is in the log and the record either way.
 5. **Seed.** The control law gives the first gains from the identified gain. With limit channels,
    the controller then plans a notch at full level where a limit channel's prediction would pass
    its bound. A full-level drive predicted over the drive abort ends the run before anything fires.
@@ -42,7 +46,7 @@ The controller holds every law to the same checks, whichever law it is.
 ## Opening the Test
 
 In Acquire & Control, choose **SRS** from the test types. The screen has two steps, **Setup** and
-**Run**. The run bar (where the data comes from, the run's state, elapsed time, level, the pulses
+**Run**. The run bar (the run's state, elapsed time, level, the pulses
 fired and passed, who holds control, and Stop and Abort once a run is live) stays in view on both.
 The setup's sections are tabs; the summary beside every section says what the setup holds, what
 the control service worked out from it, and what is still missing, each a click from its section.
@@ -51,9 +55,10 @@ the control service worked out from it, and what is still missing, each a click 
 **Start** arms if needed, then runs identification. The setup is checked as it is edited: every
 problem shows in the section it belongs to, and a setup with errors is never accepted.
 
-## Station and Channels
+## Channels
 
-The station panel chooses the simulator or the NI hardware, as for Random. The run controls on the
+The station, the simulator or the NI hardware, is set for every test type in the Configure view,
+opened from **Configure** at the upper right of Acquire & Control. The run controls on the
 channel table's first enabled **control** row and drives its first enabled **drive** row; the
 section names both. Other enabled inputs can be monitored (Limits) or held under a bound (Limit
 Channels).
@@ -66,10 +71,12 @@ Channels).
   file on the computer that runs the test: two columns, frequency and SRS, separated by tabs,
   commas or spaces, with a header row and comment lines allowed. The control service reads the file
   and says what it found; a row it cannot read is named, and the setup keeps its target.
-- **Band grid:** from the first band's centre to the first centre at or above the top, below half
+- **Band grid:** from the first band's center to the first center at or above the top, below half
   the sample rate, in whole, 1/3, 1/6 or 1/12 octaves, and the quality factor every SRS of the test
   is computed at (usually 10). Because the last band sits at or just above the top, the target's
-  breakpoints run to that band or past it.
+  breakpoints run to that band or past it. The lowest band sets the pulse's length (a wavelet
+  lasts several of its cycles), so a grid starting far under a hertz is refused at once, as a record
+  longer than the controller timeout.
 
 Beside the target, the control service draws it on its grid with the alarm and abort bands, and the
 offline synthesis against it.
@@ -78,8 +85,10 @@ offline synthesis against it.
 
 - **Engine:** wavelets (odd half-cycle wavelets, at rest at both ends by construction) or damped
   sines (with the terms that bring the pulse to rest).
-- **Components:** one per band (the service places one at each band's centre), or a table: typed
-  here, or read from a file by **Read Table** (the engine's columns named in a header row).
+- **Components:** one per band (the service places one at each band's center), or a table: typed
+  here, or read from a file by **Read Table** (the engine's columns named in a header row). A row
+  at or over half the sample rate, or of 0 g, is refused: the fit only scales components, so a 0 g
+  one never comes up.
 - **Offline fit:** at most so many passes, done when every band is within a tolerance, each pass
   moving a component at most so far. This does not set the run's control law; the law refines from
   where the fit ends. A fit that does not reach the tolerance is a warning: the test may run.
@@ -153,8 +162,8 @@ component, a number above zero; anything else is a miss.
   ceiling aborts instead of scaling.
 - **Kinematic ceilings:** peak acceleration, peak velocity and peak-to-peak displacement. A pulse
   predicted past one never fires; a measured pulse past one aborts the run.
-- **Monitored channels:** any enabled input with a peak ceiling, checked after each pulse or
-  predicted before it.
+- **Monitored channels:** any enabled input, the control row included, with a peak ceiling,
+  checked after each pulse or predicted before it.
 - **Shaker and moving mass:** the shaker record, the moving masses and the residual velocity and
   displacement the synthesis may leave. Checked at arm. Without them, feasibility is not evaluated
   and the run says so.
@@ -177,10 +186,20 @@ reads under the target is held there on purpose: it still alarms, but it does no
 passing. A band over the target, or outside the abort band, still does. Once planned, the notch shows here and on the run: how many bands
 it notched and the worst prediction before and after.
 
-## Capture
+## The Run Record
 
-The capture can start when the run arms; fields kept with the run (a run number, an operator) are
-listed here.
+Fields kept with the run (a run number, an operator) are listed here. Every run is recorded in a
+run folder from the moment it arms, as a Random run is (`docs/run-folder.md`, "What an SRS Run
+Saves"). The **Run Record** panel takes the operator, the test article, the specification document
+and clause, and notes, and whether the folder keeps the time histories: every enabled input and the
+drive, a shot for identification and one for each pulse. With them off, the setup, the table, the
+log, the target with its envelope, the synthesis, the identification and every pulse's results are
+still kept. A run whose folder cannot be written does not arm, and says which folder and why. Once
+armed, the run card names the folder; when recording has a problem the card says so and the run
+goes on. A finished run's end line offers **Open in Analysis**, which converts the folder and opens
+its data in the Shock workspace (each pulse's time history and SRS, the target and its alarm and
+abort bands, the identification), and **Copy Folder Path**. The run has no capture of its own:
+the run folder is the one record.
 
 ## The Run
 
@@ -227,9 +246,9 @@ resumes the run; otherwise it ends with a safe stop.
 
 | Outcome | Meaning |
 |---|---|
-| Completed | The schedule finished |
-| Stopped by the operator | Stop: the pulse in flight finished, nothing more fired |
-| Aborted by the operator | Abort |
+| Completed | The schedule finished. If a limit held a full-level pulse under full level, the end says so and the record does not count the test as run at full level throughout |
+| Stopped on command | Stop: the pulse in flight finished, nothing more fired |
+| Aborted on command | Abort |
 | Stopped: nobody held control | No screen held control for the timeout, or the service shut down |
 | Aborted by a protection | A band outside the abort envelope, kinematics, drive, peak acceleration, or a monitor |
 | Stopped: the spectrum did not converge | Too many pulses at one level without a pass, or the run's pulse cap |

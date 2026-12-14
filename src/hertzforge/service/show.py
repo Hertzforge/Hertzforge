@@ -15,22 +15,22 @@ a time history played back sample by sample; an FRF's or a spectrum's
 operating deflection shape at its loudest line; a PSD's envelope); a
 channel table on a geometry marks its channels; two shape sets give their
 MAC; a measurement beside its requirement gives the comparison's spectra;
-two PSDs overlay. Anything else shows each object on its own, and the note
-says what was left out.
+two PSDs overlay. Data objects on one abscissa (frequency, time) are drawn
+together to be compared, the records picked in each when any are. Anything
+else shows each object on its own, and the note says what was left out.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 import numpy as np
 
 from . import views as v
-from .mesh import drawn_mesh
-from .protocol import ProtocolError, refused
-
-#: how the shell numbers records when it asks an operation for some
-FIRST_RECORD = 1
+from .mesh import drawn_mesh, shown_mesh
+from .parsing import picks_text
+from .protocol import ProtocolError, core_refusals, refused
 
 
 def _run(project: Any, op_id: str, **params: Any) -> list[dict]:
@@ -44,21 +44,6 @@ def _run(project: Any, op_id: str, **params: Any) -> list[dict]:
                                          for name, obj in project.items()},
                         verbs={name: projects.verbs_of(project, name) for name in project})
     return op.run(project, values)
-
-
-def _runs(indices: list[int]) -> str:
-    """'1-3, 7' for 0-based `indices`, as Plot Records takes them."""
-    out: list[str] = []
-    for i in sorted(set(indices)):
-        n = i + FIRST_RECORD
-        if out and out[-1].endswith(f'-{n - 1}'):
-            out[-1] = out[-1].rsplit('-', 1)[0] + f'-{n}'
-        elif out and out[-1] == str(n - 1):
-            out[-1] = f'{n - 1}-{n}'
-        else:
-            out.append(str(n))
-    return ', '.join(out)
-
 
 def _kind(obj: Any) -> str:
     from . import projects
@@ -79,13 +64,17 @@ def _geometry_for(project: Any, name: str) -> str | None:
     return found[0] if found else None
 
 
-#: how the window reads data, kept across selections: the stage or the flat plot,
-#: decades on the frequency axis, and the
-#: component of complex data
-PREFS = {'flat': False, 'log_frequency': False, 'component': 'magnitude', 'line': None,
-         'projection': False, 'shape_view': None,
-         'values_dofs': 'all', 'values_form': 'shapes', 'arrows': False, 'sensors': True,
-         'environment': None, 'table_view': 'channels', 'tone': None, 'sine_reading': 'curves'}
+#: how the window reads data, kept across selections: the stage or the flat plot, the
+#: component of complex data, and what is drawn with it (a specification's limits, a
+#: table's arrows and sensors). The axes' scales are chosen on the plot, not here.
+PREFS = {'flat': False, 'component': 'magnitude', 'line': None,
+         'projection': False, 'shape_view': None, 'limits': True,
+         'values_dofs': 'all', 'values_form': 'shapes', 'arrows': False, 'arrow_role': 'all',
+         'drive': None,
+         'sensors': True,
+         'averaging': None, 'truncation': None,
+         'environment': None, 'table_view': 'channels', 'tone': None, 'sine_reading': 'curves',
+         'quantity': None, 'coherence_reading': 'curves'}
 
 TABLE_VIEWS = ('channels', 'response', 'reference')
 
@@ -138,6 +127,19 @@ def _table_on(project: Any, geometry_name: str) -> tuple[str, Any] | None:
     return None
 
 
+def _home(project: Any, views: list[dict], objects: list[str]) -> None:
+    """The stage geometry's own view (`Geometry.view`) as `home` on every `shape3d` the
+    selection shows, so a model built with Y up opens upright; none when it has no view."""
+    stages = [view for view in views if view.get('view') == 'shape3d' and 'home' not in view]
+    name = _stage_geometry(project, objects) if stages else None
+    own = getattr(project[name], 'view', None) if name is not None else None
+    if own is None:
+        return
+    home = {'eye': [float(v) for v in own.eye], 'up': [float(v) for v in own.up]}
+    for view in stages:
+        view['home'] = home
+
+
 def _stage_geometry(project: Any, objects: list[str]) -> str | None:
     """The geometry the selection's stage is drawn on: the geometry
     selected, else the first object's."""
@@ -174,18 +176,52 @@ def _values_view(project: Any, name: str, shapes: Any, prefs: dict[str, Any]
     return v.table(title, headers, rows), notes
 
 
-def _arrow_dofs(project: Any, objects: list[str], table: tuple[str, Any] | None
+def _marked_table(project: Any, objects: list[str], geometry_name: str
+                  ) -> tuple[tuple[str, Any] | None, bool]:
+    """(the channel table whose channels are marked on the stage, whether it was picked
+    with the geometry): a table selected beside the geometry, linked with it or not, whose
+    arrows are then always drawn; else the table drawn on the geometry (`_table_on`)."""
+    from hertzforge.core.channel_table import ChannelTable
+
+    if len(objects) == 2 and geometry_name in objects:
+        other = objects[1] if objects[0] == geometry_name else objects[0]
+        if isinstance(project[other], ChannelTable):
+            return (other, project[other]), True
+    return _table_on(project, geometry_name), False
+
+
+def _arrow_role(table: Any, prefs: dict[str, Any]) -> str:
+    """The channel choice the arrows are drawn for: `prefs.arrow_role` while the table
+    holds such channels, else every channel."""
+    role = prefs.get('arrow_role', 'all')
+    return role if role in table.choices() else 'all'
+
+
+def _picked_channels(objects: list[str], records: dict[str, list[int]],
+                     table: tuple[str, Any] | None) -> list[int] | None:
+    """The rows of the channels picked inside a selected channel table, or None when
+    the table is whole: only their arrows are drawn."""
+    if table is None or table[0] not in objects:
+        return None
+    rows = sorted({int(i) for i in records.get(table[0], [])
+                   if 0 <= int(i) < table[1].num_channels})
+    return rows or None
+
+
+def _arrow_dofs(project: Any, objects: list[str], table: tuple[str, Any] | None,
+                role: str = 'all', only: list[int] | None = None
                 ) -> tuple[list[str], list[bool]]:
     """The DOFs the arrows mark and whether each points in: the channel
-    table's channels, a force or a drive pointing in, else a lone shape
-    set's DOFs when it has no more than `ARROW_DOF_LIMIT` of them."""
+    table's channels in `role` (`ChannelTable.chosen`), or the rows `only` when channels
+    are picked inside it, a force or a drive pointing in,
+    else a lone shape set's DOFs when it has no more than `ARROW_DOF_LIMIT` of them."""
     from hertzforge.core.report import EXCITATION_QUANTITIES
     from hertzforge.core.shapes import ShapeSet
 
     if table is not None:
         _name, obj = table
         strings, types = obj.dof_strings(), obj.types()
-        rows = [i for i in range(len(strings))
+        rows = [i for i in (obj.chosen(role) if only is None else only)
                 if str(obj['node'][i]).strip() and str(obj['direction'][i]).strip()]
         return [strings[i] for i in rows], [types[i] in EXCITATION_QUANTITIES for i in rows]
     if len(objects) == 1 and isinstance(project[objects[0]], ShapeSet):
@@ -195,45 +231,54 @@ def _arrow_dofs(project: Any, objects: list[str], table: tuple[str, Any] | None
     return [], []
 
 
-def _marks(project: Any, views: list[dict], objects: list[str], prefs: dict[str, Any]
-           ) -> list[str]:
+def _marks(project: Any, views: list[dict], objects: list[str], prefs: dict[str, Any],
+           records: dict[str, list[int]] | None = None) -> list[str]:
     """DOF arrows and sensors over every stage the selection shows, in the
-    geometry's coordinates: the arrows as static line work (`marks` on the
+    geometry's coordinates: the arrows as solids that stay put (`arrows` on the
     `shape3d`) as `project.dof_arrows` draws them, the sensors as solids
     that move with their nodes (`bodies`) as `project.sensors` draws
-    them. Returns the notes."""
+    them. A channel table picked with a geometry always has its arrows drawn, for
+    the channels `prefs.arrow_role` chooses, or for the channels picked inside the table
+    when some are. Returns the notes."""
     stages = [view for view in views if view.get('view') == 'shape3d']
-    if not stages or not (prefs['arrows'] or prefs['sensors']):
-        return []
-    geometry_name = _stage_geometry(project, objects)
+    geometry_name = _stage_geometry(project, objects) if stages else None
     if geometry_name is None:
         return []
-    from hertzforge.drawing.viz.geometry import dof_arrow_length, dof_arrow_vectors
+    table, picked = _marked_table(project, objects, geometry_name)
+    if not (prefs['arrows'] or picked or prefs['sensors']):
+        return []
+    from hertzforge.core.geometry import point_extent
+    from hertzforge.drawing.viz.geometry import (
+        dof_arrow_length,
+        dof_arrow_solids,
+        dof_arrow_vectors,
+    )
     from hertzforge.drawing.viz.sensors import rows_of, sensor_bodies
 
-    from .ops_geometry import _arrow, _extent
-
     geometry = project[geometry_name]
-    table = _table_on(project, geometry_name)
     xyz = np.asarray(geometry.node_xyz, dtype=float).reshape(-1, 3)
-    nodes: list = []
-    lines: list = []
     notes: list[str] = []
-    if prefs['arrows']:
-        dofs, into = _arrow_dofs(project, objects, table)
+    if prefs['arrows'] or picked:
+        only = _picked_channels(objects, records or {}, table)
+        role = _arrow_role(table[1], prefs) if table is not None and only is None else 'all'
+        dofs, into = _arrow_dofs(project, objects, table, role, only)
         into = into or [False] * len(dofs)
-        if dofs:
+        if dofs or picked:
             hits = dof_arrow_vectors(geometry, dofs)
             drawn = [(i, hit) for i, hit in zip(into, hits, strict=True) if hit is not None]
+            labels = [dof for dof, hit in zip(dofs, hits, strict=True) if hit is not None]
             if drawn:
-                length = dof_arrow_length(xyz[[hit[0] for _i, hit in drawn]], _extent(xyz))
-                for inward, (row, vector, _axis) in drawn:
-                    at = xyz[row]
-                    if inward:
-                        _arrow(at - length * vector, at, nodes, lines)
-                    else:
-                        _arrow(at, at + length * vector, nodes, lines)
-            said = f'{len(drawn)} DOF arrows'
+                length = dof_arrow_length(xyz[[hit[0] for _i, hit in drawn]], point_extent(xyz))
+                for stage in stages:
+                    # each its own, since converting a stage's units writes into it; a
+                    # stage that draws a force of its own keeps that arrow alone
+                    if 'arrows' not in stage:
+                        stage['arrows'] = dof_arrow_solids(xyz, drawn, length, labels)
+            said = f'{len(drawn)} DOF arrow{"s" * (len(drawn) != 1)}'
+            if only is not None:
+                said += f' ({len(only)} channel{"s" * (len(only) != 1)} picked)'
+            elif role != 'all':
+                said += f' ({VALUES_CHOICES[role].lower()})'
             if len(drawn) < len(dofs):
                 said += f', {len(dofs) - len(drawn)} with no node or direction on {geometry_name}'
             notes.append(said)
@@ -248,13 +293,127 @@ def _marks(project: Any, views: list[dict], objects: list[str], prefs: dict[str,
                 stage['bodies'] = sensor_bodies(
                     placed, geometry, rows_of(geometry.node_id if ids is None else ids))[0]
             notes.append(f'{len(placed)} sensors')
-    if nodes:
-        marks = {'nodes': np.asarray(nodes, dtype=np.float32).reshape(-1, 3),
-                 'lines': np.asarray(lines, dtype=np.uint32).reshape(-1, 2)}
-        for stage in stages:
-            # each its own, since converting a stage's units writes into it
-            stage['marks'] = dict(marks)
     return notes
+
+
+#: what `prefs.averaging` may hold: the Averaging form's fields
+AVERAGING_FIELDS = ('frame_length', 'overlap', 'window', 'frames', 'start', 'detrend')
+
+
+def statistics_said(averaging: Any) -> str:
+    """What an averaging gives a spectrum's level, in words: the degrees of freedom shown as
+    two a frame, the count discounted for the overlap (Welch's, `statistical_dof`) when the
+    frames share samples, and the 90 % band about the estimate at that count, such as
+    '238 DOF, 225.9 with the overlap; 90 % band -0.6 / +0.7 dB'. The overlap is what makes the
+    two counts differ, so it is the setting the band turns on."""
+    from hertzforge.core.averaging import chi_square_factors, dof_text
+
+    dof = averaging.statistical_dof()
+    low, high = chi_square_factors(dof.equivalent, 0.90)
+    counted = f'{dof.nominal} DOF'
+    if abs(dof.equivalent - dof.nominal) > 0.05:
+        counted += f', {dof_text(dof.equivalent)} with the overlap'
+    return (f'{counted}; 90 % band {10 * np.log10(low):+.1f} / {10 * np.log10(high):+.1f} dB')
+
+
+def averaging_drawn(project: Any, name: str, draft: dict[str, Any]
+                    ) -> tuple[list[dict] | None, str]:
+    """(regions, note) for an averaging drawn on the time history `name`: what
+    `draft` holds of the Averaging form's fields, the history's own for the rest
+    (`ops_settings.averaging_regions`: each frame with its window and its row,
+    then the span that drags them). No regions, and why, when it cannot be drawn."""
+    from hertzforge.core.averaging import Averaging
+
+    from .ops_settings import averaging_regions
+
+    history = project[name]
+    held = history.averaging
+    stored = {} if held is None else {field: getattr(held, field) for field in AVERAGING_FIELDS}
+    fields = {'frame_length': 4096, 'overlap': 0.5, 'window': 'hann', 'frames': 1,
+              'start': 0.0, 'detrend': 'none', **stored, **draft}
+    try:
+        averaging = Averaging(int(fields['frame_length']), float(fields['overlap']),
+                              fields['window'], int(fields['frames']), float(fields['start']),
+                              fields['detrend'], start_set=True)
+        rate = float(history.sample_rate)
+    except (TypeError, ValueError) as error:
+        return None, f'averaging not drawn: {error}'
+    most = averaging.most_frames(len(history.abscissa), rate)
+    # the line spacing is what the frame length is chosen for, and nothing else on the form
+    # says it before the averaging is stored
+    said = (f'{averaging.frames} frame{"s" * (averaging.frames != 1)} of '
+            f'{averaging.frame_length / rate:g} s, lines {rate / averaging.frame_length:.4g} Hz '
+            f'apart; {statistics_said(averaging)}')
+    if averaging.frames > most:
+        said += f'; only {most} fit from {averaging.start:g} s'
+    return averaging_regions(name, history, averaging), said
+
+
+def _averaging(project: Any, views: list[dict], objects: list[str], prefs: dict[str, Any]
+               ) -> list[str]:
+    """The averaging drawn on a lone time history's own plot, the stage or
+    the flat one, while its form is open: `prefs.averaging` holds what the
+    form holds, typed or stored, and the frames come as `regions`
+    (`averaging_drawn`). Returns the notes."""
+    from hertzforge.core.data import TimeHistory
+
+    draft = prefs.get('averaging')
+    if draft is None or len(objects) != 1 or not isinstance(project[objects[0]], TimeHistory):
+        return []
+    regions, said = averaging_drawn(project, objects[0], draft)
+    if regions is not None:
+        for view in views:
+            if view.get('view') in ('spectrum', 'waterfall'):
+                view['regions'] = [dict(region) for region in regions]
+    return [said]
+
+
+#: what `prefs.truncation` may hold: the Truncation form's fields
+TRUNCATION_FIELDS = ('start', 'stop')
+
+
+def truncation_drawn(project: Any, name: str, draft: dict[str, Any]
+                     ) -> tuple[list[dict] | None, str]:
+    """(regions, note) for a truncation drawn on the time history `name`:
+    what `draft` holds of the Truncation form's fields, the history's own
+    span for the rest, or the whole record when it has none
+    (`ops_settings.truncation_regions`: the ends it cuts, then the span it
+    keeps, which is dragged). No regions, and why, when it cannot be drawn."""
+    from hertzforge.core.truncate import Truncation
+
+    from .ops_settings import truncation_regions, truncation_said
+
+    history = project[name]
+    held = history.truncation or history.suggest_truncation()
+    first, last = float(history.abscissa[0]), float(history.abscissa[-1])
+    try:
+        truncation = Truncation(float(draft.get('start', held.start)),
+                                float(draft.get('stop', held.stop)))
+    except (TypeError, ValueError) as error:
+        return None, f'truncation not drawn: {error}'
+    if truncation.start < first or truncation.stop > last:
+        return None, (f'truncation not drawn: {name} runs from {first:g} s to {last:g} s, and '
+                      f'the span {truncation.start:g} to {truncation.stop:g} s is not inside it')
+    return truncation_regions(name, history, truncation), truncation_said(history, truncation)
+
+
+def _truncation(project: Any, views: list[dict], objects: list[str], prefs: dict[str, Any]
+                ) -> list[str]:
+    """The truncation drawn on a lone time history's own plot, the stage or
+    the flat one, while its form is open: `prefs.truncation` holds what the
+    form holds, typed or stored, and the cut ends and the kept span come as
+    `regions` (`truncation_drawn`). Returns the notes."""
+    from hertzforge.core.data import TimeHistory
+
+    draft = prefs.get('truncation')
+    if draft is None or len(objects) != 1 or not isinstance(project[objects[0]], TimeHistory):
+        return []
+    regions, said = truncation_drawn(project, objects[0], draft)
+    if regions is not None:
+        for view in views:
+            if view.get('view') in ('spectrum', 'waterfall'):
+                view['regions'] = [dict(region) for region in regions]
+    return [said]
 
 
 def _alone(project: Any, name: str, picks: list[int],
@@ -336,7 +495,37 @@ def _alone(project: Any, name: str, picks: list[int],
         headers, rows = transformation_table(obj, environment, form)
         return [v.table(f'{name}: {environment}, {form} transformation', headers, rows)], notes
     if isinstance(obj, MatchedModes):
-        return _run(project, 'project.table', object=name), []
+        # the pairs overlaid on the first set's geometry, each second-set mode over its
+        # first-set mode, and the table of pairs beside them (Brandon, 2026-11-14); pairs
+        # picked in the tree are the ones drawn and listed
+        from .mode_pairs import matched_stage
+
+        picked = sorted({int(i) for i in picks if 0 <= int(i) < len(obj.pairs)})
+        table = _run(project, 'project.table', object=name)
+        if picked and table and len(table[0]['rows']) == len(obj.pairs):
+            table[0]['rows'] = [table[0]['rows'][k] for k in picked]
+            if 'edit' in table[0]:
+                table[0]['edit']['rows'] = [k + 1 for k in picked]
+        notes = [f'pair {picked[0] + 1} picked' if len(picked) == 1 else
+                 f'{len(picked)} pairs picked'] if picked else []
+        pairs = [obj.pairs[k] for k in picked] if picked else list(obj.pairs)
+        sets = [project.get(obj.first), project.get(obj.second)]
+        if not all(isinstance(found, ShapeSet) for found in sets) or not pairs:
+            return table, notes
+        geometry = _geometry_for(project, obj.first)
+        if geometry is None:
+            return table, [*notes, f'{obj.first} is on no geometry, so the pairs are not drawn']
+        # a second set on a geometry of its own is drawn there, laid over the first's
+        other = project.geometry_for(obj.second)
+        apart = other is not None and other[1] is not project[geometry]
+        try:
+            compared = project.compared_sets(obj.first, obj.second)[:2] if apart else None
+        except ValueError:
+            compared = None
+        stage = matched_stage(project[geometry], f'{obj.first} and {obj.second} matched',
+                              sets[0], sets[1], pairs, obj.second,
+                              column_geometry=other[1] if apart else None, compared=compared)
+        return [stage, *table], notes
     from hertzforge.core.photos import Photos
     from hertzforge.core.sine import SineLevelSet, SineSweepSpecification
 
@@ -350,22 +539,53 @@ def _alone(project: Any, name: str, picks: list[int],
         return _sine(project, name, None, {name: picks}, {**PREFS, **(prefs or {})})
     if isinstance(obj, SineLevelSet):
         return _sine(project, None, name, {name: picks}, {**PREFS, **(prefs or {})})
+    from hertzforge.core.data import TimeComparison
+
+    if isinstance(obj, TimeComparison):
+        # its scores on its geometry, the stations picked under it in the tree drawn over each
+        # other, and every station on the stage
+        return _run(project, 'project.time_comparison', comparison=name,
+                    records=picks_text(sorted(set(picks))) if picks else ''), []
     if _is_data(obj):
         prefs = {**PREFS, **(prefs or {})}
         component = prefs['component']
+        if prefs['flat'] and prefs['coherence_reading'] == 'map' and _is_coherence(obj):
+            return [_coherence_map(name, obj, picks)], []
+        if picks and prefs['flat']:
+            return _run(project, 'project.plot', data=name, records=picks_text(picks),
+                        component=component, limits=bool(prefs['limits'])), _drive_notes(obj, picks)
         if picks:
-            return _run(project, 'project.plot', data=name, records=_runs(picks),
-                        component=component), []
+            from .waterfalls import waterfall_view
+
+            # the sub-items picked on the stage, as the whole object is: 3D is the choice
+            # the bar shows, picks or none (Brandon, 2026-11-14)
+            view = waterfall_view(name, obj, component=component,
+                                  quantity=prefs['quantity'] or '', records=sorted(set(picks)))
+            _faced([view], obj)
+            return [view], _drive_notes(obj, picks)
         if prefs['flat']:
             # the flat plot draws every record
             return _run(project, 'project.plot', data=name,
-                        records=_runs(list(range(int(obj.num_records)))),
-                        component=component), []
-        views = _run(project, 'project.waterfall', data=name, component=component)
+                        records=picks_text(list(range(int(obj.num_records)))),
+                        component=component, limits=bool(prefs['limits'])), []
+        views = _run(project, 'project.waterfall', data=name, component=component,
+                     quantity=prefs['quantity'] or '')
         _faced(views, obj)
         return views, []
+    from hertzforge.core.element_shapes import ElementShapeSet
     from hertzforge.core.report import Report
 
+    if isinstance(obj, ElementShapeSet):
+        # on its model, colored by its stress's largest component until Color
+        # By picks another; the modes picked in the tree are the ones drawn
+        from .ops_element_shapes import element_view
+
+        if _geometry_for(project, name) is None:
+            return [], [f'{name} has no geometry to be drawn on: link it with its model']
+        picked = sorted({int(i) for i in picks if 0 <= int(i) < obj.num_shapes})
+        notes = [f'mode {picked[0] + 1} picked' if len(picked) == 1 else
+                 f'{len(picked)} modes picked'] if picked else []
+        return [element_view(project, name, picked or None)], notes
     if isinstance(obj, Report):
         blocks = len(getattr(obj, 'blocks', ()) or ())
         return [v.reading(name, [
@@ -467,6 +687,39 @@ def _sine_pair(project: Any, first: str, second: str) -> tuple[str, str] | None:
     return None
 
 
+def _is_coherence(obj: Any) -> bool:
+    from hertzforge.core.data import Coherence, MultipleCoherence
+
+    return isinstance(obj, (Coherence, MultipleCoherence))
+
+
+def _coherence_map(name: str, obj: Any, picks: list[int]) -> dict:
+    """A coherence on the flat plot as a map (`prefs['coherence_reading']`
+    'map'): frequency across, a row per record (those picked, or every one),
+    the coherence as color on 0 to 1, every line sent with the edges of its
+    bin (`views.drawn_edges`, the object's own bands when it has them), so
+    the shell draws each across its own bin on a linear or log axis. A
+    single line has no bin and is sent without edges. What the report's coherence
+    figure shows. A value outside 0 to 1 is estimation scatter and is held
+    to the scale's ends; a NaN is left for the shell to leave blank."""
+    import hertzforge as hz
+    from hertzforge.drawing.viz.waterfall import waterfall_arrays
+
+    from .waterfalls import axes
+
+    rows = _picked_records(obj, picks)
+    values = np.asarray(obj.ordinate, dtype=float)[rows].real
+    # the frequency axis opens as the same records' curves do, and the Lin/Log choice made on
+    # either is kept for both
+    arrays = waterfall_arrays(obj, rows, unit_system=hz.SI, exponents=False,
+                              component='magnitude')
+    x_axis, _ = axes(obj, rows[0], 'magnitude', arrays)
+    lines = np.asarray(obj.abscissa, dtype=float)
+    return v.heatmap(name, 'Channel', [obj.record_label(i) for i in rows], x_axis,
+                     lines, np.clip(values, 0.0, 1.0), 'Coherence', None,
+                     edges=v.drawn_edges(obj, lines))
+
+
 def _faced(views: list[dict], obj: Any) -> None:
     """A coherence opens on the map, the stage seen from above with the
     channels down and frequency across; the bar's
@@ -479,73 +732,119 @@ def _faced(views: list[dict], obj: Any) -> None:
                 view['facing'] = 'top'
 
 
-#: how many records a cross-object stage stacks before standing down: the
-#: stack copies the rows drawn, and two whole surveys would be gigabytes
+#: how many records a cross-object view draws before standing down: two whole
+#: surveys together are thousands of curves, and each object is then shown alone
 STACK_LIMIT = 500
 
 
-def _stacked(project: Any, names: list[str], prefs: dict[str, Any]
-             ) -> tuple[list[dict], list[str]] | None:
-    """Several data objects of one type on one stage: the same concrete type and the same abscissa,
-    their records stacked into one object for the drawing only. Nothing
-    is merged or stored, so the merge rules' refusals (duplicate pairs,
-    mixed capture counts) do not apply: they protect stored objects from
-    telling false stories, and a drawing tells none. None otherwise, and
-    the caller shows each on its own."""
-    from .waterfalls import waterfall_view
+def _drive_notes(data: Any, picks: list[int]) -> list[str]:
+    """What is wrong with the sign of the drive points among the FRFs picked."""
+    from hertzforge.core.data import Frf
+    from hertzforge.core.modal_fit import drive_point_signs, drive_point_warnings
+
+    if not isinstance(data, Frf) or data.reference_dof is None:
+        return []
+    return drive_point_warnings(drive_point_signs(data, sorted(set(picks))))
+
+
+def _picked_records(data: Any, picks: list[int]) -> list[int]:
+    """The records of `data` picked in the tree, or all of them when none is."""
+    picked = sorted({int(i) for i in picks if 0 <= int(i) < int(data.num_records)})
+    return picked or list(range(int(data.num_records)))
+
+
+def _picked_data(project: Any, names: list[str], records: dict[str, list[int]]) -> bool:
+    """Whether records are picked in a selection of several objects, all of them data:
+    what `_together` compares."""
+    return (len(names) > 1 and all(_is_data(project[name]) for name in names)
+            and any(records.get(name) for name in names))
+
+
+def _together(project: Any, names: list[str], records: dict[str, list[int]],
+              prefs: dict[str, Any]) -> tuple[list[dict], list[str]] | None:
+    """Data objects on one abscissa drawn together to be compared: the
+    records picked in each (all of an object picked whole) on one stage, or
+    on one flat plot with `prefs['flat']`, each curve named by its object.
+    The objects need not be one type or share their abscissa values, only
+    its quantity (frequency, time). An object whose values do not share the
+    first's axis (another quantity or unit) is left out, and the note says
+    so. Nothing is merged or stored. None when fewer than two of the objects
+    can be drawn this way, or they hold more than `STACK_LIMIT` records
+    together, and the caller shows each on its own."""
+    import hertzforge as hz
+    from hertzforge.drawing.viz.waterfall import drawn_span, waterfall_arrays
+
+    from .ops_project import _curve, _limit_lines
+    from .waterfalls import axes
 
     objects = [project[name] for name in names]
     if len(objects) < 2 or not all(_is_data(obj) for obj in objects):
         return None
-    first = objects[0]
-    if any(type(obj) is not type(first) for obj in objects):
+    if len({obj.abscissa_dim for obj in objects}) != 1:
         return None
-    if any(not np.array_equal(obj.abscissa, first.abscissa) for obj in objects[1:]):
+    chosen = [_picked_records(obj, records.get(name, [])) for name, obj in zip(names, objects,
+                                                                                 strict=True)]
+    if sum(len(picks) for picks in chosen) > STACK_LIMIT:
         return None
-    if sum(int(obj.num_records) for obj in objects) > STACK_LIMIT:
+    component, flat = prefs['component'], bool(prefs['flat'])
+    first: Any = None
+    x_axis: dict = {}
+    z_axis: dict = {}
+    z_labels: list[str] = []
+    drawn_from: list[str] = []
+    apart: list[str] = []
+    other = paged = 0
+    lines: list[dict] = []
+    labels: list[str] = []
+    curves: list[tuple[Any, Any]] = []
+    for name, data, picks in zip(names, objects, chosen, strict=True):
+        arrays = waterfall_arrays(data, picks, unit_system=hz.SI, exponents=False,
+                                  component=component)
+        if not arrays['drawn']:
+            apart.append(name)
+            continue
+        x, z = axes(data, arrays['drawn'][0], component, arrays)
+        if first is None:
+            first, x_axis, z_axis = data, x, z
+        elif (x['label'], x['unit'], z['unit']) != (x_axis['label'], x_axis['unit'],
+                                                    z_axis['unit']):
+            apart.append(name)
+            continue
+        drawn_from.append(name)
+        if z['label'] not in z_labels:
+            z_labels.append(z['label'])
+        other += len(arrays['left_out'])
+        paged += len(picks) - len(arrays['left_out']) - len(arrays['drawn'])
+        for record, (cx, cz) in zip(arrays['drawn'], arrays['curves'], strict=True):
+            label = f'{name}: {data.record_label(record)}'
+            if flat:
+                lines.append(_curve(label, 'measured', data, cx, cz, component))
+            else:
+                labels.append(label)
+                curves.append((cx, cz))
+        if flat and prefs['limits'] and component == 'magnitude':
+            lines += [{**line, 'name': f'{name}: {line["name"]}'}
+                      for line in _limit_lines(data, arrays['drawn'])]
+    if len(drawn_from) < 2:
         return None
-    referenced = first.reference_dof is not None
-    rows: list[Any] = []
-    resp: list[str] = []
-    ref: list[str] = []
-    dims: list[str] = []
-    units: list[Any] = []
-    runits: list[Any] = []
-    hints: list[Any] = []
-    for data in objects:
-        ordinate = np.asarray(data.ordinate)
-        n = int(data.num_records)
-        for i in range(n):
-            rows.append(ordinate[i])
-            resp.append(data.response_dof[i])
-            if referenced:
-                ref.append(data.reference_dof[i])
-            dims.append(data.ordinate_dim[i])
-            units.append((data.ordinate_unit or [None] * n)[i])
-            runits.append((data.reference_unit or [None] * n)[i])
-            hints.append((data.dimension_hint or [None] * n)[i])
-    stacked = type(first)(first.abscissa, np.asarray(rows), response_dof=resp,
-                          reference_dof=ref if referenced else None, ordinate_dim=dims,
-                          ordinate_unit=units, reference_unit=runits, dimension_hint=hints)
-    title = ' + '.join(dict.fromkeys(names))
-    note = f'{len(objects)} objects on one stage'
-    if prefs['flat']:
-        import hertzforge as hz
-        from hertzforge.drawing.viz.waterfall import waterfall_arrays
-
-        from .waterfalls import axes
-
-        records = list(range(int(stacked.num_records)))
-        arrays = waterfall_arrays(stacked, records, unit_system=hz.SI, exponents=False,
-                                  component=prefs['component'])
-        lines = [v.series(stacked.record_label(r), 'measured', x, y)
-                 for r, (x, y) in zip(arrays['drawn'], arrays['curves'], strict=True)]
-        return [v.spectrum(title, *axes(stacked, arrays['drawn'][0], prefs['component'], arrays),
-                           lines)], [note]
-    view = waterfall_view(title, stacked, component=prefs['component'])
+    z_axis = {**z_axis, 'label': ' / '.join(z_labels)}
+    title = ' + '.join(dict.fromkeys(drawn_from))
+    notes = [f'{len(drawn_from)} objects on one {"plot" if flat else "stage"}']
+    if apart:
+        notes.append(f'{", ".join(apart)} left out: not on the axis of {drawn_from[0]}')
+    if other:
+        notes.append(f'{other} record{"s" * (other != 1)} of another quantity left out')
+    if paged:
+        notes.append(f'{paged} record{"s" * (paged != 1)} past the first page left out')
+    if flat:
+        return [v.spectrum(title, x_axis, z_axis, lines)], notes
+    limits = getattr(first, 'ordinate_limits', None)
+    signed = component != 'magnitude' and any(obj.ordinate.dtype.kind == 'c' for obj in objects)
+    view = v.waterfall(title, x_axis, z_axis, labels, curves, drawn_span(curves),
+                       z_range=None if limits is None or z_axis['scale'] == 'log' or signed
+                       else limits)
     _faced([view], first)
-    return [view], [note]
-
+    return [view], notes
 
 def _column(data: Any, picks: list[int]) -> list[int] | None:
     """The picked records as one CPSD reference column, or None: a column
@@ -577,9 +876,24 @@ def _matched(project: Any, first: str, second: str) -> tuple[str, Any] | None:
                  and obj.second == second), None)
 
 
+def _none_matched(first: str, second: str, homes: Any, error: Any
+                  ) -> tuple[list[dict], list[str]]:
+    """Two sets whose geometries share no node within the tolerance: how far off they
+    are, said in the window and not refused. The tolerance is set beside what is shown,
+    and a refusal shows nothing to set it beside."""
+    from .ops_modal_plan import _report_rows
+
+    both = homes[0][1].units_defined and homes[1][1].units_defined
+    return ([v.reading(f'No node of {first} and {second} matched',
+                       _report_rows(error.report, both))],
+            [f'{error}. Project sets the node match tolerance'])
+
+
 def _mac(project: Any, first: str, second: str, geometry: str | None,
-         prefs: dict[str, Any]) -> tuple[list[dict], list[str]]:
-    """Two shape sets: their MAC, each axis ticked by its own frequencies,
+         prefs: dict[str, Any], records: dict[str, list[int]] | None = None
+         ) -> tuple[list[dict], list[str]]:
+    """Two shape sets: their MAC, of the modes picked under each (every mode
+    of a set picked whole), each axis ticked by its own frequencies,
     and on a geometry the stage the matrix selects a pair on, the column
     mode overlaid on the row mode (`mode_pairs.paired`). Sets on two
     geometries compare after projection onto the first's DOFs
@@ -587,39 +901,73 @@ def _mac(project: Any, first: str, second: str, geometry: str | None,
     projection on the basis geometry instead of both sets by DOF name.
     Pairs already committed to a Matched Modes object ride on the matrix
     as `matched`."""
-    from .mode_pairs import paired
+    from hertzforge.core.correlate import NoNodeMatched
 
+    from .mode_pairs import matched_cells, mode_axis, paired, picked_modes
+
+    records = records or {}
     rows, columns = project[first], project[second]
     if not rows.num_shapes or not columns.num_shapes:
         raise refused(f'{first if not rows.num_shapes else second} has no modes')
+    row_modes = picked_modes(rows, records.get(first))
+    column_modes = picked_modes(columns, records.get(second))
     homes = project.geometry_for(first), project.geometry_for(second)
     apart = all(home is not None for home in homes) and homes[0][1] is not homes[1][1]
     notes: list[str] = []
+    # how the pair is projected, and how far a node may be from its match, are Project's
+    # (`Project.set_projection`): the MAC is drawn the way Project sets it
     if apart and prefs.get('projection'):
-        views = _run(project, 'project.projection_overlay', first=first, second=second,
-                     tolerance=2.0)
-    else:
         try:
-            values = (rows.auto_mac() if first == second
-                      else project.comparison_mac(first, second))
-        except ValueError as error:
-            raise refused(str(error)) from None
+            views = _run(project, 'project.projection_overlay', first=first, second=second,
+                         first_modes=picks_text(records.get(first) or []),
+                         second_modes=picks_text(records.get(second) or []))
+        except ProtocolError as error:
+            if not isinstance(error.__cause__, NoNodeMatched):
+                raise
+            # nothing to animate: answered as the comparison answers it, with how far off
+            return _mac(project, first, second, geometry, {**prefs, 'projection': False},
+                        records)
+    else:
+        from hertzforge.core.shapes import cross_mac
 
-        def axis(name: str, shapes: Any) -> dict:
-            return {'label': name, 'ticks': [f'{f:.1f} Hz' for f in shapes.frequency]}
-
+        with core_refusals():
+            try:
+                # the two sets as they are compared: one projected onto the other's DOFs
+                # when they are on two geometries, for the MAC and for each pair's alignment
+                ours, theirs, said, report = ((rows, columns, '', None) if first == second
+                                              else project.compared_sets(first, second))
+                values = rows.auto_mac() if first == second else cross_mac(ours, theirs)
+            except NoNodeMatched as error:
+                return _none_matched(first, second, homes, error)
+        # the whole matrix is computed and the picked rows and columns read from it: a
+        # pair's MAC does not depend on which other modes are compared
+        values = np.asarray(values)[np.ix_(row_modes, column_modes)]
         title = (f'Auto-MAC of {first}' if first == second
                  else f'MAC of {first} Against {second}')
-        matrix = v.matrix(title, axis(first, rows), axis(second, columns), values, 'MAC',
-                          (0.0, 1.0))
-        views = paired(None if geometry is None else project[geometry], matrix, rows,
-                       range(rows.num_shapes), columns, range(columns.num_shapes))
+        matrix = v.matrix(title, mode_axis(first, rows, row_modes),
+                          mode_axis(second, columns, column_modes), values, 'MAC', (0.0, 1.0))
         if apart:
-            notes.append(f'the MAC after projecting {second} onto {first}; both drawn on '
-                         f'{geometry} by DOF name, Projection animates the projection')
+            # each set on its own geometry, the second's laid over the first's
+            views = paired(homes[0][1], matrix, rows, row_modes, columns, column_modes,
+                           column_geometry=homes[1][1], compared=(ours, theirs))
+            notes.append(f'the MAC with {said}; {first} drawn on '
+                         f'{homes[0][0]} and {second} on {homes[1][0]}, Projection animates '
+                         'the projection')
+            if report is not None:
+                # the projection behind the MAC is made whether or not it is animated: what
+                # it matched is shown with it, as beside the Projection view
+                from .ops_modal_plan import _report_rows
+                views.append(v.reading(said, _report_rows(
+                    report, homes[0][1].units_defined and homes[1][1].units_defined)))
+        else:
+            views = paired(None if geometry is None else project[geometry], matrix, rows,
+                           row_modes, columns, column_modes)
+    for name, shapes, modes in ((first, rows, row_modes), (second, columns, column_modes)):
+        if len(modes) < shapes.num_shapes and not (name == second and first == second):
+            notes.append(f'{len(modes)} of the {shapes.num_shapes} modes of {name}')
     found = _matched(project, first, second)
     if found is not None:
-        views[0]['matched'] = [[int(a), int(b)] for a, b in found[1].pairs]
+        views[0]['matched'] = matched_cells(found[1].pairs, row_modes, column_modes)
         notes.append(f'{len(found[1].pairs)} pairs matched in {found[0]}')
     return views, notes
 
@@ -627,7 +975,7 @@ def _mac(project: Any, first: str, second: str, geometry: str | None,
 def _drawn_rows(geometry: Any) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """The mesh as the shape view draws it, and each geometry node's drawn
     index (-1 when it is not drawn)."""
-    drawn_rows, triangles, lines = drawn_mesh(geometry)
+    drawn_rows, triangles, lines = shown_mesh(geometry)
     drawn = np.full(geometry.num_nodes, -1, dtype=np.int64)
     drawn[drawn_rows] = np.arange(drawn_rows.size)
     return drawn_rows, triangles, lines, drawn
@@ -648,11 +996,70 @@ def _played(data: Any, picks: list[int]) -> tuple[list[int], str, list[str]]:
     return records, quantity, notes
 
 
+def _enveloped(data: Any, picks: list[int]) -> tuple[list[int], list[str]]:
+    """The records a PSD envelope shows (`deform.envelope_records`, then
+    `deform.animation_records`): autospectra of one quantity, one per DOF;
+    the notes say what was left out."""
+    from hertzforge.deform import animation_records, envelope_records
+
+    records, _quantity, crossed, other = envelope_records(data, picks or None)
+    records, repeated = animation_records(data, records)
+    notes = []
+    if crossed:
+        notes.append(f'{crossed} cross records are not part of an envelope')
+    if other:
+        notes.append(f'{other} records of another quantity are not shown')
+    if repeated:
+        notes.append(repeated.lstrip(' —'))
+    return records, notes
+
+
+#: points each record's trace under an animation is drawn with, its peaks kept
+MOTION_TRACE_POINTS = 4000
+#: points the traces under an animation share when the records are many
+MOTION_PLOT_POINTS = 240_000
+#: the most values an animation is sent (32 MB as f32). A page played 18 million, a
+#: 5-minute record of 12 channels, and died on 74 million, the same record at 20 minutes
+MOTION_VALUES = 8_000_000
+
+
+def _played_traces(data: Any, played: Any, abscissa: np.ndarray, values: np.ndarray) -> list[dict]:
+    """The records an animation plays as the curves of the plot under it: each thinned to
+    the points a plot draws, every peak kept, and inside a zoomed plot's span the samples
+    themselves (`hertzforge.decimate`). Sent whole, a long record was hundreds of megabytes
+    in one message and millions of points a curve, which a page cannot draw."""
+    from hertzforge.decimate import peak_decimate_rows
+
+    budget = max(64, min(MOTION_TRACE_POINTS, MOTION_PLOT_POINTS // max(1, len(played))))
+    return [v.series(data.record_label(i), 'measured', x, y)
+            for i, (x, y) in zip(played, peak_decimate_rows(abscissa, values, budget))]
+
+
+def _frames(data_name: str, abscissa: np.ndarray, values: np.ndarray
+            ) -> tuple[float, np.ndarray, list[str]]:
+    """What an animation is sent of `values` (records, samples): (the time between the
+    samples sent, the samples as f32, what to say about it). A clip of more than
+    `MOTION_VALUES` values is sent as one sample in every few, evenly, so each frame is
+    still the record at an instant, and the note says how many are left out."""
+    step = float(abscissa[1] - abscissa[0]) if abscissa.size > 1 else 0.0
+    every = -(-values.size // MOTION_VALUES)
+    if every <= 1:
+        return step, np.ascontiguousarray(values, np.float32), []
+    return (step * every, np.ascontiguousarray(values[:, ::every], np.float32),
+            [(f'the animation plays 1 sample in {every}: {data_name} has {values.shape[1]:,} '
+              f'samples of {values.shape[0]} records, more than an animation is sent. The plot '
+              'under it draws every sample where it is zoomed in, and a part of the record '
+              'cut out with Truncation plays sample by sample')])
+
+
 def _three_played(project: Any, objects: list[str], records: dict[str, list[int]]
                   ) -> tuple[list[dict], list[str]] | None:
     """A geometry, a shape set and modal coordinates selected together: the coordinates
-    played through that set. None for any other three."""
+    played through that set, with the elements of an element shape set selected as well
+    colored by the von Mises stress of their tensor summed each frame, on the clip's largest
+    value (Play Strain/Stress chooses otherwise). None for any other three or four."""
     from hertzforge.core.data import TimeHistory
+    from hertzforge.core.element_shapes import ElementShapeSet
     from hertzforge.core.geometry import Geometry
     from hertzforge.core.shapes import ShapeSet
 
@@ -663,19 +1070,53 @@ def _three_played(project: Any, objects: list[str], records: dict[str, list[int]
     geometry, shapes, history = only(Geometry), only(ShapeSet), only(TimeHistory)
     if not (geometry and shapes and history):
         return None
-    return _modal_motion(project, geometry, history, records.get(history, []), shapes)
+    coloring = None
+    if len(objects) == 4:
+        held = only(ElementShapeSet)
+        if held is None:
+            return None
+        coloring = element_coloring(held)
+    return modal_motion_of(project, geometry, history, records.get(history, []), shapes,
+                           coloring)
+
+
+def element_coloring(name: str, quantity: str = 'stress', component: str = 'von_mises',
+                     groups: str = '', color_max: float = 0.0) -> dict[str, Any]:
+    """How a modal motion colors the elements of the element shape set `name`: by
+    `component` of its `quantity` (`ops_element_shapes.color_scalar`), the elements of
+    the element groups `groups` (all for blank), on a scale up to `color_max` in SI (the
+    clip's largest value for 0)."""
+    return {'name': name, 'quantity': quantity, 'component': component, 'groups': groups,
+            'color_max': float(color_max)}
+
+
+def modal_motion_of(project: Any, geometry_name: str, data_name: str, picks: list[int],
+                    shapes_name: str | None = None, coloring: dict[str, Any] | None = None
+                    ) -> tuple[list[dict], list[str]] | None:
+    """`_modal_motion`, with the elements colored as `coloring` (`element_coloring`) says, and
+    the geometry's own view as its camera, as `show` gives it."""
+    played = _modal_motion(project, geometry_name, data_name, picks, shapes_name, coloring)
+    if played is not None:
+        _home(project, played[0], [geometry_name])
+    return played
 
 
 def _modal_motion(project: Any, geometry_name: str, data_name: str, picks: list[int],
-                  shapes_name: str | None = None) -> tuple[list[dict], list[str]] | None:
+                  shapes_name: str | None = None, coloring: dict[str, Any] | None = None
+                  ) -> tuple[list[dict], list[str]] | None:
     """Modal coordinates played on a geometry through their shape set: the set selected
     with them, or the one they came from
     (`Project.modal_basis`). Each frame is the modes' shapes scaled by their values at that
     sample and summed, by the shell, so the physical response is never formed
-    (`deform.modal_deflection`). None when the records are not modal coordinates."""
+    (`deform.modal_deflection`). With `coloring` (`element_coloring`), an element shape
+    set's elements are colored the same way: each mode's tensor is sent once, and the shell
+    sums them and forms the scalar each frame (`element_values`). None when the records are
+    not modal coordinates."""
     from hertzforge.core.validate import modal_coordinate
+    from hertzforge.decimate import drawing_span
     from hertzforge.deform import modal_deflection
 
+    from .ops_element_shapes import with_rows
     from .waterfalls import unit_text
 
     geometry, data = project[geometry_name], project[data_name]
@@ -692,36 +1133,80 @@ def _modal_motion(project: Any, geometry_name: str, data_name: str, picks: list[
         deflection = modal_deflection(geometry, project[basis], data, modal)
     except ValueError as error:
         return [], [f'{data_name}: {error}']
+    played = [i for i in modal if modal_coordinate(data.response_dof[i]) <= project[basis].num_shapes]
+    values = np.asarray(data.ordinate)[played].real
+    # the modal factors cancel: a mass-normalized shape times its coordinate is the motion
+    dim = data.known_dim(played[0]).removeprefix('modal_')
     drawn_rows, triangles, lines, drawn = _drawn_rows(geometry)
+    field = None
+    # a zoomed plot asks for its samples again and takes the plot alone from the answer
+    spanned = drawing_span() is not None
+    if coloring is not None and not spanned:
+        try:
+            field = _element_field(project, geometry, basis, data_name, played, dim, values,
+                                   coloring)
+        except ValueError as error:
+            return [], [f'{coloring["name"]}: {error}']
+        drawn_rows, triangles, lines, drawn = with_rows(
+            drawn_rows, triangles, lines, field['triangles'], geometry.num_nodes)
+        field['triangles'] = np.ascontiguousarray(drawn[field['triangles']], np.uint32)
     shown = drawn[deflection.rows] >= 0
     if not shown.any():
         return [], [f'{basis} has no DOF on {geometry_name}']
-    played = [i for i in modal if modal_coordinate(data.response_dof[i]) <= project[basis].num_shapes]
     fields = deflection.fields.reshape(len(played), -1, 3)[:, shown, :]
-    values = np.asarray(data.ordinate)[played].real
     abscissa = np.asarray(data.abscissa, dtype=float)
-    # the modal factors cancel: a mass-normalized shape times its coordinate is the motion
-    dim = data.known_dim(played[0]).removeprefix('modal_')
     title = f'{data_name} on {geometry_name}'
     plot = v.spectrum(title, v.axis('Time', 's', 'linear'),
                       v.axis(f'Modal {quantity}', unit_text(data.known_dim(played[0])) or None,
                              'linear'),
-                      [v.series(data.record_label(i), 'measured', abscissa, values[d])
-                       for d, i in enumerate(played)], link='time')
+                      _played_traces(data, played, abscissa, values), link='time')
+    if spanned:
+        return [_mesh_alone(title, geometry, drawn_rows, triangles, lines), plot], notes
+    step, sent, said = _frames(data_name, abscissa, values)
     stage = v.shape3d(
         title, 'm' if geometry.units_defined else 'undefined',
         np.asarray(geometry.node_xyz, dtype=float)[drawn_rows], [], triangles=triangles,
         lines=lines, node_ids=np.asarray(geometry.node_id)[drawn_rows], link='time',
-        motion={'label': 'Time', 'unit': 's', 'start': float(abscissa[0]),
-                'step': float(abscissa[1] - abscissa[0]) if abscissa.size > 1 else 0.0,
+        motion={'label': 'Time', 'unit': 's', 'start': float(abscissa[0]), 'step': step,
                 'quantity': dim.capitalize(), 'value_unit': unit_text(dim) or '',
                 'node': drawn[deflection.rows[shown]].astype(np.uint32),
                 'direction': np.empty((0, 3), dtype=np.float32),
                 'modes': np.ascontiguousarray(fields, np.float32),
-                'values': np.ascontiguousarray(values, np.float32),
+                'values': sent,
                 'peak': deflection.peak_magnitude})
     notes.append(f'{len(played)} mode shapes of {basis} scaled by the record and summed')
+    notes += said
+    if field is not None:
+        stage['element_values'] = field
+        scale = 'stated' if field.get('stated') else "the clip's largest"
+        notes.append(f'{field["elements"]:,} elements of {coloring["name"]} colored by '
+                     f'{field["label"][0].lower()}{field["label"][1:]}, summed over the modes '
+                     f'at each instant, on {scale} value')
+        if not field.get('stated') and not field['max'][0] > 0:
+            notes.append(f'{data_name} never strains these elements: they are drawn at zero')
     return [stage, plot], notes
+
+
+def _element_field(project: Any, geometry: Any, basis: str, data_name: str, played: list[int],
+                   dim: str, values: Any, coloring: dict[str, Any]) -> dict:
+    """The `element_values` of a modal motion (`ops_element_shapes.element_field`): the
+    element shape set's tensors for the modes the records play, in their order, scaled by the
+    clip. ValueError saying why the set cannot color this clip."""
+    from hertzforge.core.validate import modal_coordinate
+
+    from .ops_element_shapes import colored_elements, element_field, played_rows
+
+    name = coloring['name']
+    held = project[name]
+    if dim not in ('length', 'displacement'):
+        raise ValueError(f'strain and stress follow modal displacement, and {data_name} holds '
+                         f'modal {dim or "values of no stated quantity"}')
+    data = project[data_name]
+    sources = [modal_coordinate(data.response_dof[i]) - 1 for i in played]
+    rows = played_rows(project, name, basis, sources)
+    mask = colored_elements(geometry, name, held, coloring.get('groups', ''))
+    return element_field(geometry, name, held, rows, coloring['quantity'],
+                         coloring['component'], mask, coloring.get('color_max', 0.0), values)
 
 
 def _motion(project: Any, geometry_name: str, data_name: str, picks: list[int]
@@ -729,6 +1214,7 @@ def _motion(project: Any, geometry_name: str, data_name: str, picks: list[int]
     """A time history played back on a geometry, sample by sample, with
     the records it plays as a plot under it, the two sharing the `time`
     link (as `modal_run.motion` plays a survey's capture)."""
+    from hertzforge.decimate import drawing_span
     from hertzforge.deform import TimeDeflection, dof_directions
 
     from .waterfalls import unit_text
@@ -748,24 +1234,261 @@ def _motion(project: Any, geometry_name: str, data_name: str, picks: list[int]
     abscissa = np.asarray(data.abscissa, dtype=float)
     value_unit = unit_text(data.known_dim(records[0])) or ''
     title = f'{data_name} on {geometry_name}'
+    plot = v.spectrum(title, v.axis('Time', 's', 'linear'),
+                      v.axis(quantity.capitalize(), value_unit or None, 'linear'),
+                      _played_traces(data, played, abscissa, values), link='time')
+    if drawing_span() is not None:
+        # a zoomed plot asks for its samples again and takes the plot alone from the answer
+        return [_mesh_alone(title, geometry, drawn_rows, triangles, lines), plot], notes
+    step, sent, said = _frames(data_name, abscissa, values)
     extra: dict[str, Any] = {'link': 'time', 'motion': {
-        'label': 'Time', 'unit': 's', 'start': float(abscissa[0]),
-        'step': float(abscissa[1] - abscissa[0]) if abscissa.size > 1 else 0.0,
+        'label': 'Time', 'unit': 's', 'start': float(abscissa[0]), 'step': step,
         'quantity': quantity.capitalize(), 'value_unit': value_unit,
         'node': drawn[rows[shown]].astype(np.uint32),
         'direction': np.asarray(directions, dtype=np.float32)[shown],
-        'values': np.ascontiguousarray(values, np.float32),
+        'values': sent,
         'peak': TimeDeflection(geometry, list(np.asarray(dofs)[used][shown]),
                                values).peak_magnitude}}
-    plot = v.spectrum(title, v.axis('Time', 's', 'linear'),
-                      v.axis(quantity.capitalize(), value_unit or None, 'linear'),
-                      [v.series(data.record_label(i), 'measured', abscissa, values[d])
-                       for d, i in enumerate(played)], link='time')
     stage = v.shape3d(title, 'm' if geometry.units_defined else 'undefined',
                       np.asarray(geometry.node_xyz, dtype=float)[drawn_rows], [],
                       triangles=triangles, lines=lines,
                       node_ids=np.asarray(geometry.node_id)[drawn_rows], **extra)
-    return [stage, plot], notes
+    return [stage, plot], notes + said
+
+
+def _mesh_alone(title: str, geometry: Any, drawn_rows: Any, triangles: Any, lines: Any) -> dict:
+    """The stage of an animation with nothing to play, which stands in its place in the
+    answer to a zoomed plot's request: the shell takes the plot from that answer and keeps
+    the stage it has, so the record's samples are not sent again with every zoom."""
+    return v.shape3d(title, 'm' if geometry.units_defined else 'undefined',
+                     np.asarray(geometry.node_xyz, dtype=float)[drawn_rows], [],
+                     triangles=triangles, lines=lines,
+                     node_ids=np.asarray(geometry.node_id)[drawn_rows])
+
+
+def _swept(deflection: Any) -> np.ndarray:
+    """A swept pattern as one complex shape, nodes × 3: its offsets at phase zero and a
+    quarter turn on. `offsets` answers in one buffer it writes again on every call, so
+    the first answer is copied before the second is asked for; read in one expression,
+    both were the quarter-turn offsets and the pattern at phase zero was lost."""
+    at_zero = deflection.offsets(0.0).copy()
+    return at_zero - 1j * deflection.offsets(np.pi / 2)
+
+
+def _true_shape(dimension: str) -> dict[str, Any]:
+    """A `shape3d` view's `true_shape` for shapes whose values are of `dimension`, in SI:
+    their unit, what they are (`label`, as the color legend names them), and `length` when they are lengths (per a unit of their reference, as a
+    displacement per unit force), drawn as they are at a magnification of 1."""
+    import hertzforge as hz
+
+    quantity = dimension.split('/')[0]
+    out: dict[str, Any] = {'unit': hz.SI.label_text(dimension),
+                           'label': 'Displacement' if quantity == 'length' else quantity.capitalize()}
+    if quantity == 'length':
+        out['length'] = True
+    return out
+
+
+#: what a modal coordinate per unit force answers in, as the dimension of the response it gives
+_PER_FORCE = {'length': 'length/force', 'velocity': 'velocity/force',
+              'acceleration': 'acceleration/force'}
+
+
+def _modal_frf_records(data: Any, picks: list[int]) -> list[int] | None:
+    """The records of modal FRFs a selection reads, every one when none is picked; None
+    when `data` is not an FRF or a record read is not a mode against a mode."""
+    from hertzforge.core.data import Frf
+    from hertzforge.core.validate import modal_coordinate
+
+    if not isinstance(data, Frf) or data.reference_dof is None:
+        return None
+    records = list(picks) or list(range(int(data.num_records)))
+    if not records or any(modal_coordinate(data.response_dof[i]) is None
+                          or modal_coordinate(data.reference_dof[i]) is None for i in records):
+        return None
+    return records
+
+
+def _linked_geometry(project: Any, name: str) -> str | None:
+    """The geometry an object is linked to (the one in its object group), by name."""
+    from hertzforge.core.geometry import Geometry
+
+    for member in project.object_group_of(name) or ():
+        if isinstance(project.get(member), Geometry):
+            return member
+    return None
+
+
+def _driven_selection(project: Any, objects: list[str], records: dict[str, list[int]]
+                      ) -> tuple[str, str, str, list[int]] | None:
+    """(geometry, modal FRFs, channel table, the records read) when the selection is one
+    geometry, modal FRFs and one channel table, with or without the shape set the modal
+    FRFs are of: what shows the response to a force at the table's force reference. None
+    for anything else."""
+    from hertzforge.core.channel_table import ChannelTable
+    from hertzforge.core.data import Frf
+    from hertzforge.core.geometry import Geometry
+    from hertzforge.core.shapes import ShapeSet
+
+    def only(cls: Any) -> str | None:
+        found = [name for name in objects if isinstance(project[name], cls)]
+        return found[0] if len(found) == 1 else None
+
+    geometry, modal, table = only(Geometry), only(Frf), only(ChannelTable)
+    if not (geometry and modal and table) or len(objects) not in (3, 4):
+        return None
+    read = _modal_frf_records(project[modal], records.get(modal, []))
+    if read is None:
+        return None
+    if len(objects) == 4:
+        shapes = only(ShapeSet)
+        if shapes is None or shapes != project.modal_basis(modal, read):
+            return None
+    return geometry, modal, table, read
+
+
+def _driven(project: Any, objects: list[str], records: dict[str, list[int]],
+            prefs: dict[str, Any], residual: Iterable[str] = ()
+            ) -> tuple[list[dict], list[str]] | None:
+    """Modal FRFs, a channel table with a force reference and a geometry: the operating
+    deflection shape of a force at that reference. At the line the plot's frequency line stands on, each
+    mode's shape scaled by its modal FRF and its shape value at the drive, summed
+    (`Project.driven_modes`), at every DOF the shape set has on the geometry, so no FRF
+    is made for any of them (`deform.ModalOdsDeflection`). The records picked are the
+    modes included: without the rigid-body modes, displacement at 0 Hz is the elastic
+    static deflection of the modes kept. Modal FRFs that carry their set's residual add it,
+    picked whole or with their Residual (`residual` names those whose Residual is picked):
+    one more row of the deflection, the residual column at the drive, whose coordinate is
+    (i omega)^p in the modal FRFs' quantity, so at 0 Hz in displacement the shape is the
+    whole model's static deflection. `prefs.drive` picks among several force references.
+    None for any other selection."""
+    from hertzforge.core.geometry import point_extent
+    from hertzforge.core.modal_frf import MOTION_POWERS
+    from hertzforge.deform import ModalOdsDeflection, modal_ods_deflection
+    from hertzforge.drawing.viz.geometry import (
+        dof_arrow_length,
+        dof_arrow_solids,
+        dof_arrow_vectors,
+    )
+
+    chosen = _driven_selection(project, objects, records)
+    if chosen is None:
+        return None
+    geometry_name, modal, table, read = chosen
+    points = project.drive_points(table)
+    if not points:
+        return [], [(f'{table} has no reference channel measuring force: the response of '
+                    f'{modal} to a force needs one')]
+    drive = prefs.get('drive') if prefs.get('drive') in points else points[0]
+    geometry, data = project[geometry_name], project[modal]
+    picked = records.get(modal) or None
+    try:
+        basis, driven = project.driven_modes(modal, drive, table=table, records=picked)
+        deflection = modal_ods_deflection(geometry, project[basis], driven)
+    except (TypeError, ValueError) as refusal:
+        return [], [f'{modal}: {refusal}']
+    with_residual = (project.modal_residual(modal) == basis
+                     and (picked is None or modal in set(residual)))
+    left_out = ''
+    if with_residual:
+        try:
+            kept, column = project._residual_columns(basis, table, [drive])
+        except ValueError as refusal:
+            kept, left_out = [], f'the residual is not added: {refusal}'
+        if kept:
+            shapes = project[basis]
+            turn = (2j * np.pi * np.asarray(driven.lines, dtype=float)) ** MOTION_POWERS[
+                driven.quantity]
+            deflection = ModalOdsDeflection(
+                geometry, shapes.coordinate,
+                np.vstack([np.real(np.asarray(shapes.shape_matrix))[driven.modes],
+                           column[:, 0][np.newaxis, :]]),
+                np.vstack([driven.coordinates, turn[np.newaxis, :]]))
+        elif not left_out:
+            left_out = f'the residual is not added: {drive} matched no node of the model'
+        with_residual = bool(kept)
+    if not len(deflection.rows):
+        return [], [f'{modal}: {basis} has no DOF on {geometry_name}']
+    if deflection.peak == 0.0:
+        return [], [f'{modal}: a force at {drive} moves none of its modes']
+    abscissa = np.asarray(data.abscissa, dtype=float)
+    if prefs.get('line') is not None:
+        line = int(np.argmin(np.abs(abscissa - float(prefs['line']))))
+    else:
+        line = deflection.strongest_line
+    deflection.line = line
+    frequency = float(abscissa[line])
+    drawn_rows, triangles, lines, drawn = _drawn_rows(geometry)
+    shape = np.zeros((drawn_rows.size, 3), dtype=complex)
+    at = drawn[deflection.rows]
+    kept = at >= 0
+    # the true response per unit force: the drawing is scaled on the view, the values are not
+    true = (driven.known and geometry.units_defined and deflection.line_defined
+            and driven.quantity in _PER_FORCE)
+    shape[at[kept]] = _swept(deflection)[kept] * (deflection.scale if true else 1.0)
+    label = f'ODS at {frequency:.4g} Hz'
+    count = len(driven.modes)
+    notes = [(f'the response to a force at {drive}: {count} mode shape{"s" * (count != 1)} of '
+             f'{basis} scaled by their modal FRFs and summed'
+             + (', with the residual of the modes it does not hold' if with_residual else ''))]
+    if left_out:
+        notes.append(left_out)
+    if not deflection.line_defined:
+        # displacement at 0 Hz with a rigid-body mode among the modes is unbounded
+        label += ': no shape, a mode is unbounded here'
+        notes.append(f'no shape at {frequency:.4g} Hz: a mode is unbounded there')
+    elif true and frequency == 0.0 and driven.quantity == 'length' and with_residual:
+        notes.append(f'the static deflection of the whole model: the {count} '
+                     f'mode{"s" * (count != 1)} kept and the residual of the modes not solved')
+    elif true and frequency == 0.0 and driven.quantity == 'length':
+        # each mode left out adds φ_k²/(m ω²) ≥ 0 at the force's own DOF
+        notes.append(f'the static deflection of the {count} mode{"s" * (count != 1)} kept: a '
+                     f'mode left out would add to it, and at {drive} itself only make it larger')
+    if not np.all(kept):
+        notes.append(f'{int((~kept).sum())} moving nodes are not drawn')
+    title = f'{modal} on {geometry_name}'
+    stage = v.shape3d(title, 'm' if geometry.units_defined else 'undefined',
+                      np.asarray(geometry.node_xyz, dtype=float)[drawn_rows],
+                      [v.mode(1, frequency, None, shape, label=label)],
+                      triangles=triangles, lines=lines, normalization='unscaled',
+                      node_ids=np.asarray(geometry.node_id)[drawn_rows],
+                      cursor='frequency')
+    if true:
+        stage['true_shape'] = _true_shape(_PER_FORCE[driven.quantity])
+    # the one arrow is the force: modal coordinates are at no node. The drive is a DOF of
+    # the table's geometry: when the table is linked to one, the shapes were read at its
+    # node's place (`Project.channel_shapes`), so the arrow is that node's place and
+    # coordinate system, not the node with the same number on the geometry drawn (a table
+    # on a sparse test geometry over a finite element model put it at the model's node of
+    # that number, or nowhere). It is drawn at the drawn node nearest that place and
+    # rides it (`follow`).
+    home = _linked_geometry(project, table)
+    on = geometry if home is None else project[home]
+    hit = dof_arrow_vectors(on, [drive])[0]
+    xyz = np.asarray(geometry.node_xyz, dtype=float).reshape(-1, 3)
+    if hit is not None and drawn_rows.size:
+        place = np.asarray(on.node_xyz, dtype=float).reshape(-1, 3)[hit[0]]
+        row = int(np.argmin(np.linalg.norm(xyz[drawn_rows] - place, axis=1)))
+        at_node = xyz[drawn_rows][[row]]
+        stage['arrows'] = dof_arrow_solids(at_node, [(True, (0, hit[1], hit[2]))],
+                                 dof_arrow_length(at_node, point_extent(xyz)), [drive])
+        stage['arrows']['follow'] = np.array([row], dtype=np.uint32)
+    else:
+        notes.append(f'{drive} is not a node of {geometry_name if home is None else home}: '
+                     'the force is not drawn')
+    curves = _run(project, 'project.plot', data=modal, records=picks_text(read),
+                  component=prefs['component'])
+    for curve in curves:
+        if curve.get('view') == 'spectrum':
+            curve['link'] = 'frequency'
+    return [stage, *curves], notes
+
+
+def _drives(project: Any, objects: list[str], records: dict[str, list[int]] | None
+            ) -> list[str]:
+    """The force references a driven selection (`_driven`) can be driven at."""
+    chosen = _driven_selection(project, objects, records or {})
+    return project.drive_points(chosen[2]) if chosen is not None else []
 
 
 def _pattern(project: Any, geometry_name: str, data_name: str, picks: list[int],
@@ -774,15 +1497,17 @@ def _pattern(project: Any, geometry_name: str, data_name: str, picks: list[int],
     complex data (`deform.OdsDeflection`); a CPSD's principal shape, the
     cross-spectral matrix's dominant eigenvector per line, or, with one
     reference column picked, the shape relative to that reference; a PSD's
-    envelope (`deform.EnvelopeDeflection`). At the line the plot's cursor
-    asks for (`prefs['line']`, Hz), else the loudest. One shape the view
-    sweeps, beside the records as curves, the two sharing the frequency
-    cursor."""
+    envelope (`deform.EnvelopeDeflection`). At the line the plot's frequency
+    line is dragged or clicked to (`prefs['line']`, Hz), else the loudest. One shape the
+    view sweeps, beside the records as curves, drawn at that line."""
     from hertzforge.core.data import Psd, autospectrum
     from hertzforge.deform import EnvelopeDeflection, OdsDeflection
 
     prefs = {**PREFS, **(prefs or {})}
     geometry, data = project[geometry_name], project[data_name]
+    if _modal_frf_records(data, picks) is not None:
+        return [], [(f'{data_name}: its records are modal FRFs; select a channel table with a '
+                    'force reference too, to see the response to that force')]
     notes: list[str] = []
     flavor = 'ODS'
     envelope = False
@@ -798,7 +1523,7 @@ def _pattern(project: Any, geometry_name: str, data_name: str, picks: list[int],
             records = [i for i in range(int(data.num_records)) if autospectrum(data, i)]
             flavor = f'Principal {used} shape'
         except ValueError as why:
-            records, _quantity, notes = _played(data, picks)
+            records, notes = _enveloped(data, picks)
             dofs = [data.response_dof[i] for i in records]
             ordinate = np.asarray(data.ordinate)[records]
             envelope = True
@@ -822,11 +1547,17 @@ def _pattern(project: Any, geometry_name: str, data_name: str, picks: list[int],
     shape = np.zeros((drawn_rows.size, 3), dtype=complex)
     at = drawn[deflection.rows]
     kept = at >= 0
+    # an ODS of one quantity, in units, is sent at its true values: the drawing is scaled
+    # on the view. An envelope, a principal shape or a shape relative to a reference has no
+    # one true scale, and stays a picture
+    dimensions = {str(data.ordinate_dim[i]) for i in records}
+    true = (not envelope and flavor == 'ODS' and column is None and geometry.units_defined
+            and len(dimensions) == 1 and 'unknown' not in dimensions)
     if envelope:
         shape[at[kept]] = deflection.offsets(0.0)[kept]
         label = f'Envelope at {frequency:.4g} Hz'
     else:
-        shape[at[kept]] = (deflection.offsets(0.0) - 1j * deflection.offsets(np.pi / 2))[kept]
+        shape[at[kept]] = _swept(deflection)[kept] * (deflection.scale if true else 1.0)
         label = f'{flavor} at {frequency:.4g} Hz'
     if not np.all(kept):
         notes.append(f'{int((~kept).sum())} moving nodes are not drawn')
@@ -837,7 +1568,9 @@ def _pattern(project: Any, geometry_name: str, data_name: str, picks: list[int],
                       triangles=triangles, lines=lines, normalization='unscaled',
                       node_ids=np.asarray(geometry.node_id)[drawn_rows],
                       cursor='frequency')
-    curves = _run(project, 'project.plot', data=data_name, records=_runs(records),
+    if true:
+        stage['true_shape'] = _true_shape(dimensions.pop())
+    curves = _run(project, 'project.plot', data=data_name, records=picks_text(records),
                   component=prefs['component'])
     for curve in curves:
         if curve.get('view') == 'spectrum':
@@ -863,12 +1596,18 @@ def _overlaid(project: Any, first: str, second: str) -> dict:
                  if t is not None and len(t)]
     lines = [t for t in (lines_a, None if lines_b is None or not len(lines_b) else lines_b + offset)
              if t is not None and len(t)]
+    from . import scans
+
+    # the nodes neither geometry draws a line or a face through, as points: measured points
+    # laid over a scan of the same part, or over the model
+    points = [layer for name in (first, second) for layer in scans.layers(project[name])[0]]
     return v.shape3d(f'{second} over {first}',
                      'm' if defined_a and defined_b else 'undefined',
                      np.vstack([nodes_a, nodes_b]), [],
                      triangles=np.vstack(triangles) if triangles else None,
                      lines=np.vstack(lines) if lines else None,
-                     node_ids=np.concatenate(ids))
+                     node_ids=np.concatenate(ids),
+                     **({'points': points} if points else {}))
 
 
 def _pair(project: Any, first: str, second: str, records: dict[str, list[int]],
@@ -907,9 +1646,23 @@ def _pair(project: Any, first: str, second: str, records: dict[str, list[int]],
         obj = project[other]
         picks = records.get(other, [])
         if isinstance(obj, ShapeSet):
+            from hertzforge.project import drawn_elsewhere
+
+            if drawn_elsewhere(project, other, geometry):
+                # not where the set's DOFs are: the projection onto it, not a drawing by number
+                from .ops_project import projection_views
+
+                return projection_views(project, other, geometry), []
             return _run(project, 'project.mode_shapes', shapes=other, geometry=geometry), []
+        from hertzforge.core.data import TimeComparison
+
+        if isinstance(obj, TimeComparison):
+            # its scores on the test's geometry, a point at each station (Score Map)
+            return _run(project, 'project.time_comparison_map', comparison=other,
+                        geometry=geometry), []
         if isinstance(obj, ChannelTable):
-            return _run(project, 'project.dof_arrows', source=other), []
+            # the geometry alone; `_marks` draws the table's arrows over it
+            return _run(project, 'project.view_geometry', geometry=geometry), []
         if isinstance(obj, TimeHistory):
             return (_modal_motion(project, geometry, other, picks)
                     or _motion(project, geometry, other, picks))
@@ -921,7 +1674,7 @@ def _pair(project: Any, first: str, second: str, records: dict[str, list[int]],
         return None
     if isinstance(a, ShapeSet) and isinstance(b, ShapeSet):
         return _mac(project, first, second, _geometry_for(project, first),
-                    {**PREFS, **(prefs or {})})
+                    {**PREFS, **(prefs or {})}, records)
     frf_name, set_name = of(Frf), of(ShapeSet)
     if frf_name is not None and set_name is not None:
         return _resynthesis(project, frf_name, set_name, records, {**PREFS, **(prefs or {})})
@@ -942,8 +1695,13 @@ def _pair(project: Any, first: str, second: str, records: dict[str, list[int]],
             return _run(project, 'project.replication_waveforms', history=measured,
                         reference=transient), []
     if all(type(o) is Psd for o in (a, b)):
-        return _run(project, 'project.psd_overlay', first=first, second=second), []
-    return _stacked(project, [first, second], {**PREFS, **(prefs or {})})
+        try:
+            return _run(project, 'project.psd_overlay', first=first, second=second), []
+        except ProtocolError:
+            # two densities on different lines, or with no channel in common, have no
+            # channel-by-channel overlay; they are still drawn together
+            pass
+    return _together(project, [first, second], records, {**PREFS, **(prefs or {})})
 
 
 def _compared(project: Any, objects: list[str], prefs: dict[str, Any]
@@ -963,27 +1721,32 @@ def _compared(project: Any, objects: list[str], prefs: dict[str, Any]
 def _resynthesis(project: Any, frf_name: str, set_name: str, records: dict[str, list[int]],
                  prefs: dict[str, Any]) -> tuple[list[dict], list[str]]:
     """An FRF beside a shape set: the modal model's prediction of the
-    picked records (the first few when none are picked), each synthesis
-    following its measurement dashed in its colour
+    picked records (every record when the FRF is picked whole)
     (`core.shapes.synthesize_overlay`, the Resynthesis reading); picked
-    modes limit the synthesis to them. Edit Fit is the act beside it."""
+    modes limit the synthesis to them. On the flat plot each synthesis
+    follows its measurement dashed in its color; on the stage each record
+    is a station, the measurement colored by level and the synthesis in
+    the reference gray at the same depth. The measurements set the level
+    range on both, and a synthesis below it (no rigid-body modes) is
+    clipped. Edit Fit is the act beside it."""
     import hertzforge as hz
     from hertzforge.core.shapes import synthesize_overlay
     from hertzforge.drawing.viz.waterfall import waterfall_arrays
 
-    from .ops_project import FIRST_RECORDS
     from .waterfalls import axes
 
     frf, shapes = project[frf_name], project[set_name]
-    picks = records.get(frf_name, []) or list(range(min(int(frf.num_records), FIRST_RECORDS)))
+    # an object picked whole stands for all of it, as on every other plot
+    picks = records.get(frf_name, []) or list(range(int(frf.num_records)))
     modes = records.get(set_name) or None
-    try:
+    with core_refusals():
         synth = synthesize_overlay(shapes, frf, records=picks, modes=modes)
-    except ValueError as why:
-        raise refused(str(why)) from None
     if synth is None:
         raise refused(f'no picked record of {frf_name} is at a DOF {set_name} has')
     component = prefs['component']
+    used = shapes.num_shapes if modes is None else len(modes)
+    if not prefs['flat']:
+        return _resynthesis_stage(frf_name, set_name, frf, synth, picks, component, used)
     arrays = waterfall_arrays(frf, picks, unit_system=hz.SI, exponents=False,
                               component=component)
     lines = []
@@ -1001,26 +1764,82 @@ def _resynthesis(project: Any, frf_name: str, set_name: str, records: dict[str, 
             continue
         kept = np.isfinite(x) & np.isfinite(y)
         lines.append(v.series(f'{lines[k]["name"]}, synthesized', 'measured', x[kept], y[kept],
-                              follows=k))
+                              follows=k, autoscale=False))
         followed += 1
     view = v.spectrum(f'{frf_name} with {set_name} resynthesized',
                       *axes(frf, arrays['drawn'][0], component, arrays), lines)
-    used = shapes.num_shapes if modes is None else len(modes)
-    note = (f'{followed} of {len(arrays["drawn"])} records resynthesized from {used} '
-            f'mode{"s" * (used != 1)}')
-    return [view], [note]
+    return [view], [_resynthesis_note(followed, len(arrays['drawn']), used, set_name)]
 
 
-def _offers(project: Any, objects: list[str], prefs: dict[str, Any]) -> dict[str, Any]:
+def _resynthesis_note(followed: int, drawn: int, used: int, set_name: str) -> str:
+    note = f'{followed} of {drawn} records resynthesized from {used} mode{"s" * (used != 1)}'
+    if followed < drawn:
+        note += f'; the others are at a DOF {set_name} has no shape for'
+    return note
+
+
+def _resynthesis_stage(frf_name: str, set_name: str, frf: Any, synth: Any, picks: list[int],
+                       component: str, used: int) -> tuple[list[dict], list[str]]:
+    """The Resynthesis reading on the 3-D stage: one station a record, its
+    synthesis beside it at the same depth. A record at a DOF the set has no
+    shape for stands alone at its station. The page holds half the records
+    a stage of one curve a record would, since each station draws two."""
+    import hertzforge as hz
+    from hertzforge.drawing.viz.waterfall import SCENE_BUDGET, drawn_span, waterfall_arrays
+
+    from .ops_stages import _pages
+    from .waterfalls import axes
+
+    arrays = waterfall_arrays(frf, picks, unit_system=hz.SI, exponents=False,
+                              component=component, scene_budget=SCENE_BUDGET // 2)
+    index = {(synth.response_dof[k], synth.reference_dof[k]): k
+             for k in range(int(synth.num_records))}
+    wanted = [index.get((frf.response_dof[r], frf.reference_dof[r])) for r in arrays['drawn']]
+    found = [k for k in wanted if k is not None]
+    synth_arrays = (waterfall_arrays(synth, found, unit_system=hz.SI, exponents=False,
+                                     component=component, scene_budget=SCENE_BUDGET // 2)
+                    if found else {'drawn': [], 'curves': []})
+    synthesized = dict(zip(synth_arrays['drawn'], synth_arrays['curves'], strict=True))
+    stations, labels, curves, depths, roles = [], [], [], [], []
+    for depth, (record, curve, k) in enumerate(zip(arrays['drawn'], arrays['curves'], wanted,
+                                                   strict=True)):
+        label = frf.record_label(record)
+        stations.append(label)
+        if k in synthesized:
+            labels.append(f'{label}, synthesized')
+            curves.append(synthesized[k])
+            depths.append(depth)
+            roles.append('reference')
+        labels.append(label)
+        curves.append(curve)
+        depths.append(depth)
+        roles.append('measured')
+    x, z = axes(frf, arrays['drawn'][0], component, arrays)
+    view = v.waterfall(f'{frf_name} with {set_name} resynthesized', x, z, labels, curves,
+                       drawn_span(curves), page=_pages(arrays))
+    return ([v.staged(view, stations, depths, roles,
+                      autoscale=[role == 'measured' for role in roles])],
+            [_resynthesis_note(roles.count('reference'), len(arrays['drawn']), used, set_name)])
+
+
+def _offers(project: Any, objects: list[str], prefs: dict[str, Any],
+            records: dict[str, list[int]] | None = None) -> dict[str, Any]:
     """Which of the bar's choices the selection can take: the stage or the
-    flat plot for a data object, a component for complex frequency data,
-    decades for anything on a frequency axis."""
+    flat plot for a data object, a component for complex frequency data.
+    A frequency axis is made linear or log on the plot itself."""
+    from hertzforge.core.data import TimeComparison
     from hertzforge.core.shapes import ShapeSet
 
-    data = [project[name] for name in objects if _is_data(project[name])]
+    # a time comparison draws its overlay and its stage together, so it takes neither the bar's
+    # 3D and 2D nor a component
+    data = [project[name] for name in objects if _is_data(project[name])
+            and not isinstance(project[name], TimeComparison)]
     sets = [name for name in objects if isinstance(project[name], ShapeSet)]
     homes = [project.geometry_for(name) for name in sets]
+    apart = (len(sets) == 2 and all(home is not None for home in homes)
+             and homes[0][1] is not homes[1][1])
     alone = len(objects) == 1 and len(sets) == 1
+    drives = _drives(project, objects, records)
     choices = ['all']
     if alone:
         found = project.channel_table_for(sets[0])
@@ -1033,7 +1852,8 @@ def _offers(project: Any, objects: list[str], prefs: dict[str, Any]) -> dict[str
     if len(objects) == 1 and isinstance(project[objects[0]], ChannelTable):
         loops, _environment, forms, _form = _table_views(project[objects[0]], prefs)
     stage = _stage_geometry(project, objects)
-    table = _table_on(project, stage) if stage is not None else None
+    table, picked = _marked_table(project, objects, stage) if stage is not None else (None, False)
+    marked = stage is not None and bool(_arrow_dofs(project, objects, table)[0])
     placed: list = []
     if table is not None:
         try:
@@ -1054,54 +1874,64 @@ def _offers(project: Any, objects: list[str], prefs: dict[str, Any]) -> dict[str
                  else list(level_sets[0].tone_names))
     return {
         'tones': tones,
+        # a coherence alone reads on the flat plot as curves or as a map
+        'coherence_map': len(objects) == 1 and _is_coherence(project[objects[0]]),
         'sine_readings': bool(sine and specs and level_sets and any(
             level.tone in tones for level in level_sets[0].levels)),
         'shapes': alone,
         'values_dofs': choices,
         'environments': loops,
         'table_views': forms,
-        'arrows': stage is not None and bool(_arrow_dofs(project, objects, table)[0]),
+        # modal FRFs driven at a force draw that force alone
+        'arrows': marked and not picked and not drives,
+        # the force references modal FRFs can be driven at (`prefs.drive`)
+        'drives': drives,
+        # channels picked inside the table are the choice, so no role is offered
+        'arrow_roles': (table[1].choices() if table is not None and (marked or picked)
+                        and not drives
+                        and _picked_channels(objects, records or {}, table) is None else []),
         'sensors': bool(placed),
-        'projection': (len(sets) == 2 and all(home is not None for home in homes)
-                       and homes[0][1] is not homes[1][1]),
+        'projection': apart,
         'flat': bool(data),
+        # an object with warning and abort limits to draw on the 2-D plot, or leave off
+        'limits': any(bool(getattr(obj, 'limits', None)) for obj in data),
         'complex': any(getattr(obj, 'abscissa_dim', '') == 'frequency'
                        and np.iscomplexobj(obj.ordinate) for obj in data),
-        'frequency': any(getattr(obj, 'abscissa_dim', '') == 'frequency' for obj in data),
     }
 
 
-def _decades(views: list[dict]) -> None:
-    """Every frequency axis in log."""
-    for view in views:
-        for key in ('x', 'z'):
-            axis = view.get(key)
-            if isinstance(axis, dict) and axis.get('unit') == 'Hz':
-                axis['scale'] = 'log'
-
-
 def show(project: Any, objects: list[str], records: dict[str, list[int]],
-         part: dict[str, Any] | None, prefs: dict[str, Any] | None = None) -> dict[str, Any]:
+         part: dict[str, Any] | None, prefs: dict[str, Any] | None = None,
+         residual: Iterable[str] = ()) -> dict[str, Any]:
     """What `objects` show together: `{'title', 'views', 'note', 'offers'}`,
-    read as `prefs` ask (`PREFS`)."""
+    read as `prefs` ask (`PREFS`). `residual` names the objects whose Residual item is
+    picked, taken out of `records` (`tree.residual_picks`)."""
     prefs = {**PREFS, **(prefs or {})}
     notes: list[str] = []
     views: list[dict] = []
+    picked_data = _picked_data(project, objects, records)
     try:
-        if len(objects) == 2:
+        if picked_data:
+            # records picked across data objects are what is compared: no reading of the
+            # whole objects (an overlay of every shared channel, a check against a
+            # specification) stands in for them
+            views, notes = _together(project, objects, records, prefs) or ([], [])
+        elif len(objects) == 2:
             paired = _pair(project, objects[0], objects[1], records, prefs)
             if paired is not None:
                 views, notes = paired
-        elif len(objects) == 3 and (played := _three_played(project, objects, records)):
+        elif len(objects) in (3, 4) and (played := _three_played(project, objects, records)):
             views, notes = played
+        elif (driven := _driven(project, objects, records, prefs, residual)) is not None:
+            views, notes = driven
         elif len(objects) == 3:
             compared = _compared(project, objects, prefs)
             if compared is not None:
                 views, notes = compared
-        if len(objects) > 2 and not views:
-            stacked = _stacked(project, objects, prefs)
-            if stacked is not None:
-                views, notes = stacked
+        if len(objects) > 2 and not views and not picked_data:
+            together = _together(project, objects, records, prefs)
+            if together is not None:
+                views, notes = together
         if not views:
             for name in objects:
                 more, said = _alone(project, name, records.get(name, []), prefs)
@@ -1111,9 +1941,10 @@ def show(project: Any, objects: list[str], records: dict[str, list[int]],
                 notes.append('each object on its own')
     except ProtocolError as error:
         raise refused(str(error)) from None
-    notes += _marks(project, views, objects, prefs)
-    if prefs['log_frequency']:
-        _decades(views)
+    notes += _marks(project, views, objects, prefs, records)
+    notes += _averaging(project, views, objects, prefs)
+    notes += _truncation(project, views, objects, prefs)
+    _home(project, views, objects)
     if part and part.get('kind') and len(objects) == 1:
         from .ops_geometry import part_entities
         from .ops_solids import part_solids
@@ -1130,4 +1961,4 @@ def show(project: Any, objects: list[str], records: dict[str, list[int]],
             notes.append(f'{part["kind"]} {part.get("id", "")} picked; the whole geometry is drawn'.strip())
     title = ' and '.join(objects) if len(objects) <= 3 else f'{objects[0]} and {len(objects) - 1} more'
     return {'title': title, 'views': views, 'note': '; '.join(n for n in notes if n),
-            'offers': _offers(project, objects, prefs)}
+            'offers': _offers(project, objects, prefs, records)}

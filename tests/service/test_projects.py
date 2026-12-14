@@ -44,8 +44,9 @@ def test_importing_a_run_lists_its_objects_and_reports_progress(validate):
     history = next(o for o in summary['objects'] if o['kind'] == 'time_history')
     assert history['records'] == state.project[history['name']].num_records
     assert history['source'] == 'SIM' and history['units_defined']
-    # the reader's objects are linked into one group with its channel table
-    assert all(o['groups'] == ['Group 1'] for o in summary['objects'])
+    # the reader's objects are linked into one group with its channel table,
+    # named for the file
+    assert all(o['groups'] == ['modal.nc4'] for o in summary['objects'])
     assert seen and seen[-1][0] == seen[-1][1]
     # journaled as the call a script makes, with no progress callable in it
     assert state.project.journal[-1] == f"project.import_file({str(PLATE / 'modal.nc4')!r})"
@@ -173,6 +174,11 @@ def test_a_session_imports_saves_and_opens_with_progress_events(tmp_path, valida
     for message in imported + saved + opened + created:
         validate(message)
     *events, response = imported
+    # an import slower than the working interval is also named as still
+    # working, and only that may come between its progress
+    working = [e for e in events if e['topic'] == 'request.working']
+    assert all(e['data']['ids'] == [1] for e in working)
+    events = [e for e in events if e not in working]
     assert events and all(e['topic'] == 'project.progress' for e in events)
     for event in events:
         validate(event['data'], 'projectProgress')
@@ -352,10 +358,6 @@ def test_a_picture_imports_into_photos_renamed_and_deleted_by_index(tmp_path, va
         projects.rename(state, {'name': 'Photos', 'to': 'x', 'index': 5})
     assert error.value.code == 'not_found'
 
-    with pytest.raises(ProtocolError) as error:
-        projects.delete_parts(state, {'parts': {'Photos': [0, 1]}})
-    assert error.value.code == 'refused' and 'delete the object' in error.value.message
-    assert photos.num_photos == 2, 'a refused delete deletes nothing'
     projects.delete_parts(state, {'parts': {'Photos': [0]}})
     assert photos.names == ['instrumentation']
     lines = list(state.project.journal)
@@ -363,9 +365,13 @@ def test_a_picture_imports_into_photos_renamed_and_deleted_by_index(tmp_path, va
     assert any(line.startswith("project['Photos'].add_file(") for line in lines)
     assert "project['Photos'].rename(1, 'instrumentation')" in lines
     assert "project['Photos'].delete_photos([0])" in lines
+    # the last photo takes the object with it (Brandon, 2026-11-13: it was refused)
+    projects.delete_parts(state, {'parts': {'Photos': [0]}})
+    assert 'Photos' not in state.project
+    assert state.project.journal[-1] == "project.remove('Photos')"
 
 
-def test_parts_of_data_are_deleted_and_every_record_is_refused():
+def test_parts_of_data_are_deleted_and_every_record_deletes_the_object():
     state, _ = projects.import_file(None, {'path': str(PLATE / 'modal.nc4')})
     history = next(name for name, obj in state.project.items()
                    if projects.kind_of(obj) == 'time_history')
@@ -374,14 +380,21 @@ def test_parts_of_data_are_deleted_and_every_record_is_refused():
     assert state.project[history].num_records == count - 2
     assert f"project['{history}'].delete_records([0, 2])" in state.project.journal
     with pytest.raises(ProtocolError) as error:
-        projects.delete_parts(state, {'parts': {history: list(range(count - 2))}})
-    assert error.value.code == 'refused'
-    with pytest.raises(ProtocolError) as error:
         projects.delete_parts(state, {'parts': {history: [count + 3]}})
     assert error.value.code == 'not_found'
     with pytest.raises(ProtocolError) as error:
         projects.delete_parts(state, {'parts': {}})
     assert error.value.code == 'bad_request'
+    table = next(name for name, obj in state.project.items()
+                 if projects.kind_of(obj) == 'channel_table')
+    with pytest.raises(ProtocolError) as error:
+        projects.delete_parts(state, {'parts': {history: list(range(count - 2)),
+                                                table: [10 ** 6]}})
+    assert error.value.code == 'not_found'
+    assert history in state.project, 'nothing is deleted when any part is refused'
+    projects.delete_parts(state, {'parts': {history: list(range(count - 2))}})
+    assert history not in state.project
+    assert state.project.journal[-1] == f"project.remove({history!r})"
 
 
 def test_the_journal_is_the_session_as_python(tmp_path):

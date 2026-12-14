@@ -29,12 +29,22 @@ export function safeFileName(name: string, fallback = 'plot'): string {
 	return cleaned.replace(/^[.\s-]+/, '') || fallback;
 }
 
-function download(name: string, blob: Blob): void {
+/** The file name `stem.suffix`, the stem made safe (`safeFileName`, `fallback` when nothing of it is left). */
+export function fileName(stem: string, suffix: string, fallback: string): string {
+	return `${safeFileName(stem, fallback)}.${suffix}`;
+}
+
+/**
+ * Download `blob` in a browser as `name`, a name `safeFileName` or `fileName` made. The link's
+ * address is let go a few seconds later, long enough for a recording of several megabytes to be
+ * handed over.
+ */
+export function download(name: string, blob: Blob): void {
 	const link = document.createElement('a');
 	link.href = URL.createObjectURL(blob);
 	link.download = name;
 	link.click();
-	setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+	setTimeout(() => URL.revokeObjectURL(link.href), 5000);
 }
 
 /**

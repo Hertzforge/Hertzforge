@@ -17,11 +17,11 @@ use hertzforge_sine::law::{LawGuards, MAX_STEP_DB_RANGE, MIN_TICK_S_BUILTIN, MIN
 use hertzforge_sine::service::config::TrackingLagVerdict;
 use hertzforge_sine::service::engine::SineProcessStep;
 use hertzforge_sine::{
-    BandwidthMode, BidirSweepConfig, CaptureConfig, CaptureRule, ColaConfig, ColaWaveform,
-    CompositeMode, CompressionPreset, ControlChannel, ControlSet, DwellFor, DwellPlan,
-    FeedforwardConfig, LadderConfig, LimitProfile, MetaField, NotchGovernorConfig, RstdConfig,
-    RstdDwellMode, RunMode, RungFor, SineMode, SineProfile, SineTestConfig, StepSine,
-    StepSineConfig, StepSpacing, SweepDirection, SweepRate, SweepTarget,
+    BandwidthMode, BidirSweepConfig, CaptureConfig, ColaConfig, ColaWaveform, CompositeMode,
+    CompressionPreset, ControlChannel, ControlSet, DwellFor, DwellPlan, FeedforwardConfig,
+    LadderConfig, LimitProfile, MetaField, NotchGovernorConfig, RstdConfig, RstdDwellMode, RunMode,
+    RungFor, SineMode, SineProfile, SineTestConfig, StepSine, StepSineConfig, StepSpacing,
+    SweepDirection, SweepRate, SweepTarget,
 };
 use serde_json::{json, Map, Value};
 
@@ -36,7 +36,7 @@ pub const DEFAULT_TICK_MS: f64 = 10.0;
 pub const MAX_TICK_MS: f64 = 1000.0;
 /// Accepted schedule levels, dB.
 pub const LEVEL_DB_RANGE: (f64, f64) = (-60.0, 12.0);
-/// Accepted identification levels, dB under full level.
+/// Accepted identification levels, dB under the drive ceiling.
 pub const IDENT_LEVEL_DB_RANGE: (f64, f64) = (-60.0, 0.0);
 /// The largest drive ceiling, abort and COLA amplitude, V pk.
 pub const MAX_DRIVE_V: f64 = 10.0;
@@ -132,16 +132,6 @@ pub struct WireFeasibility {
     pub moving_mass: MovingMass,
 }
 
-/// The capture settings as sent.
-#[derive(Debug, Clone, PartialEq)]
-pub struct WireCapture {
-    pub rule: &'static str,
-    pub first_s: Option<f64>,
-    pub level_settle_s: f64,
-    pub periodic_save_s: Option<f64>,
-    pub run_name: String,
-}
-
 /// A parsed Sine configuration, every default filled in.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WireSine {
@@ -178,8 +168,15 @@ pub struct WireSine {
     pub notch: NotchGovernorConfig,
     pub cola: ColaConfig,
     pub feasibility: Option<WireFeasibility>,
-    pub capture: WireCapture,
     pub metadata: Vec<WireMeta>,
+    /// The operator's words for the run's record: who ran it, on what, and notes.
+    pub operator: String,
+    pub article: String,
+    pub notes: String,
+    /// The document and clause the test is run to, when given.
+    pub specification: Option<(String, String)>,
+    /// Whether the run's record holds its streams (`record.streams`, default true).
+    pub record_streams: bool,
     /// The configuration as sent, for `sine.config` and `sine.reset`.
     pub raw: Value,
 }
@@ -390,12 +387,12 @@ fn bad(path: &str, message: impl Into<String>) -> MethodError {
     MethodError::bad_params(path, message)
 }
 
-fn band_hz(o: &Obj<'_>, k: &str) -> Result<(f64, f64), MethodError> {
+pub(crate) fn band_hz(o: &Obj<'_>, k: &str) -> Result<(f64, f64), MethodError> {
     o.band(k)?
         .ok_or_else(|| bad(&o.at(k), format!("\"{}\" is [low, high] in Hz", o.at(k))))
 }
 
-fn parse_rate(o: &Obj<'_>, k: &str) -> Result<SweepRate, MethodError> {
+pub(crate) fn parse_rate(o: &Obj<'_>, k: &str) -> Result<SweepRate, MethodError> {
     let r = o.obj(k)?;
     match r.opt_str("law")? {
         Some("log") => Ok(SweepRate::LogOctPerMin(r.f64("oct_per_min")?)),
@@ -411,7 +408,7 @@ fn parse_rate(o: &Obj<'_>, k: &str) -> Result<SweepRate, MethodError> {
 }
 
 /// `{"seconds"}` or `{"cycles"}`, exactly one.
-fn parse_dwell_for(v: &Value, path: &str) -> Result<DwellFor, MethodError> {
+pub(crate) fn parse_dwell_for(v: &Value, path: &str) -> Result<DwellFor, MethodError> {
     let o = Obj::of(v, path)?;
     match (o.opt_f64("seconds")?, o.opt_count("cycles")?) {
         (Some(s), None) => Ok(DwellFor::Seconds(s)),
@@ -424,7 +421,7 @@ fn parse_dwell_for(v: &Value, path: &str) -> Result<DwellFor, MethodError> {
 }
 
 /// `{"sweeps"}` or `{"seconds"}`, exactly one.
-fn parse_rung_for(o: &Obj<'_>, k: &str) -> Result<Option<RungFor>, MethodError> {
+pub(crate) fn parse_rung_for(o: &Obj<'_>, k: &str) -> Result<Option<RungFor>, MethodError> {
     let Some(r) = o.opt_obj(k)? else {
         return Ok(None);
     };
@@ -445,15 +442,16 @@ fn clip32(n: u64) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
 
-const DIRECTIONS: [(&str, SweepDirection); 2] =
+pub(crate) const DIRECTIONS: [(&str, SweepDirection); 2] =
     [("up", SweepDirection::Up), ("down", SweepDirection::Down)];
-const SPACINGS: [(&str, StepSpacing); 2] =
+pub(crate) const SPACINGS: [(&str, StepSpacing); 2] =
     [("log", StepSpacing::Log), ("linear", StepSpacing::Linear)];
 const DWELL_MODES: [(&str, RstdDwellMode); 2] = [
     ("fixed", RstdDwellMode::Fixed),
     ("phase_tracked", RstdDwellMode::PhaseTracked),
 ];
-const MODES: [(&str, RunMode); 2] = [("auto", RunMode::Auto), ("manual", RunMode::Manual)];
+pub(crate) const MODES: [(&str, RunMode); 2] =
+    [("auto", RunMode::Auto), ("manual", RunMode::Manual)];
 const COMPOSITES: [(&str, CompositeMode); 3] = [
     ("weighted_avg", CompositeMode::WeightedAvg),
     ("min", CompositeMode::Min),
@@ -463,12 +461,6 @@ const WAVEFORMS: [(&str, ColaWaveform); 3] = [
     ("sine", ColaWaveform::Sine),
     ("square", ColaWaveform::Square),
     ("dc", ColaWaveform::DcRef),
-];
-const CAPTURE_RULES: [(&str, &str); 4] = [
-    ("off", "off"),
-    ("entire_test", "entire_test"),
-    ("manual", "manual"),
-    ("first_seconds", "first_seconds"),
 ];
 
 pub fn direction_name(d: SweepDirection) -> &'static str {
@@ -573,7 +565,7 @@ pub(crate) fn parse_feasibility(o: &Obj<'_>) -> Result<WireFeasibility, MethodEr
 }
 
 /// A channel index at `k`.
-fn channel_index(o: &Obj<'_>, k: &str) -> Result<u32, MethodError> {
+pub(crate) fn channel_index(o: &Obj<'_>, k: &str) -> Result<u32, MethodError> {
     o.opt_count(k)?
         .and_then(|n| u32::try_from(n).ok())
         .ok_or_else(|| {
@@ -585,6 +577,9 @@ fn channel_index(o: &Obj<'_>, k: &str) -> Result<u32, MethodError> {
 }
 
 /// Parse `params.config`.
+/// A dwell or step test's default time at each level before the last, seconds.
+const DEFAULT_LEVEL_S: f64 = 10.0;
+
 pub fn parse(config: &Value) -> Result<WireSine, MethodError> {
     let c = Obj::of(config, "config")?;
     let title = c.opt_str("title")?.unwrap_or("").to_owned();
@@ -604,6 +599,7 @@ pub fn parse(config: &Value) -> Result<WireSine, MethodError> {
     let ladder = LadderConfig::default();
     let (mut mode, mut levels_db, mut start_db) = (RunMode::Auto, ladder.table_db.clone(), None);
     let (mut per_level, mut full_level) = (ladder.per_rung, ladder.full_for);
+    let (mut per_given, mut full_given) = (false, false);
     if let Some(s) = c.opt_obj("schedule")? {
         mode = s.choice("mode", &MODES, Some(RunMode::Auto))?;
         if let Some(list) = s.array("levels_db")? {
@@ -623,9 +619,11 @@ pub fn parse(config: &Value) -> Result<WireSine, MethodError> {
         start_db = s.opt_f64("start_db")?;
         if let Some(r) = parse_rung_for(&s, "per_level")? {
             per_level = r;
+            per_given = true;
         }
         if let Some(r) = parse_rung_for(&s, "full_level")? {
             full_level = r;
+            full_given = true;
         }
     }
 
@@ -746,22 +744,33 @@ pub fn parse(config: &Value) -> Result<WireSine, MethodError> {
         Some(o) => Some(parse_feasibility(&o)?),
     };
 
-    let cd = CaptureConfig::default();
-    let capture = match c.opt_obj("capture")? {
-        None => WireCapture {
-            rule: "off",
-            first_s: None,
-            level_settle_s: cd.level_settle_s,
-            periodic_save_s: None,
-            run_name: "sine".into(),
-        },
-        Some(o) => WireCapture {
-            rule: o.choice("rule", &CAPTURE_RULES, Some("off"))?,
-            first_s: o.opt_f64("first_s")?,
-            level_settle_s: o.f64_or("level_settle_s", cd.level_settle_s)?,
-            periodic_save_s: o.opt_f64("periodic_save_s")?,
-            run_name: o.opt_str("run_name")?.unwrap_or("sine").to_owned(),
-        },
+    // The module's own capture is gone: every run is recorded in its run folder.
+    if !matches!(c.m.get("capture"), None | Some(Value::Null)) {
+        return Err(bad(
+            "config.capture",
+            "Sine takes no \"capture\": every run is recorded in its run folder, and \
+             \"record.streams\" says whether the record keeps its time histories."
+                .to_owned(),
+        ));
+    }
+    let words =
+        |k: &str| -> Result<String, MethodError> { Ok(c.opt_str(k)?.unwrap_or("").to_owned()) };
+    let (operator, article, notes) = (words("operator")?, words("article")?, words("notes")?);
+    let specification = match c.m.get("specification") {
+        None | Some(Value::Null) => None,
+        Some(v) => {
+            let o = Obj::of(v, "config.specification")?;
+            Some((
+                o.opt_str("document")?.unwrap_or("").to_owned(),
+                o.opt_str("clause")?.unwrap_or("").to_owned(),
+            ))
+        }
+    };
+    let record_streams = match c.m.get("record") {
+        None | Some(Value::Null) => true,
+        Some(v) => Obj::of(v, "config.record")?
+            .opt_bool("streams")?
+            .unwrap_or(true),
     };
 
     let metadata = match c.array("metadata")? {
@@ -783,7 +792,7 @@ pub fn parse(config: &Value) -> Result<WireSine, MethodError> {
         }
     };
 
-    Ok(WireSine {
+    let mut w = WireSine {
         title,
         profile,
         test,
@@ -816,10 +825,33 @@ pub fn parse(config: &Value) -> Result<WireSine, MethodError> {
         notch,
         cola,
         feasibility,
-        capture,
         metadata,
+        operator,
+        article,
+        notes,
+        specification,
+        record_streams,
         raw: config.clone(),
-    })
+    };
+    // A test that is not a sweep counts no sweeps: by default it holds each
+    // level before the last for 10 s and full level for the rest of the test,
+    // as Mixed's tones do. Before, both defaulted to one sweep, which every
+    // dwell and step test then refused (bench, 2026-12-04).
+    if !w.test.is_sweep() {
+        if !per_given {
+            w.per_level = RungFor::Seconds(DEFAULT_LEVEL_S);
+        }
+        if !full_given {
+            w.full_level = RungFor::Seconds(DEFAULT_LEVEL_S);
+            if let (Some(end), Some(before)) = (w.end_s(), w.ladder_s()) {
+                let rest = end - (before - DEFAULT_LEVEL_S);
+                if rest > 0.0 {
+                    w.full_level = RungFor::Seconds(rest);
+                }
+            }
+        }
+    }
+    Ok(w)
 }
 
 // ---------------------------------------------------------------------------------
@@ -867,10 +899,6 @@ pub fn field_words(field: &str) -> String {
         "smoothing_ticks" => "The notch's smoothing",
         "release_ramp_db_per_s" => "The notch's release rate",
         "volts_pk" => "The reference output's amplitude",
-        "first_s" => "The seconds captured at each level",
-        "level_settle_s" => "The settle time before a capture",
-        "periodic_save_s" => "The periodic save interval",
-        "run_name" => "The run folder's name",
         other => return format!("\"{other}\""),
     };
     words.to_owned()
@@ -1233,18 +1261,9 @@ impl WireSine {
             drive_vpk_abort: self.drive_vpk_abort,
             fault_debounce_ticks: u32::try_from(self.fault_debounce_ticks).unwrap_or(u32::MAX),
             kinematic_monitor: self.kinematic_monitor,
-            capture: CaptureConfig {
-                rule: match self.capture.rule {
-                    "entire_test" => CaptureRule::EntireTest,
-                    "manual" => CaptureRule::Manual,
-                    "first_seconds" => CaptureRule::AutoFirstSeconds {
-                        n_s: self.capture.first_s.unwrap_or(0.0),
-                    },
-                    _ => CaptureRule::Off,
-                },
-                level_settle_s: self.capture.level_settle_s,
-                periodic_save_s: self.capture.periodic_save_s,
-            },
+            // The run's record is the service's (`crate::record`); the
+            // controller's own capture stays off.
+            capture: CaptureConfig::default(),
             cola: self.cola,
             shaker,
             moving_mass,
@@ -1371,7 +1390,6 @@ impl WireSine {
         self.check_control(&mut r, ctx);
         self.check_limits(&mut r, ctx, band, band_ok);
         self.check_cola(&mut r, ctx);
-        self.check_capture(&mut r);
 
         // The controlled stop inside the service's own stop budget.
         let safe_stop_s = SineProcessStep::safe_stop_seconds(self.drive_vpk_ceiling.max(0.0));
@@ -1799,6 +1817,61 @@ impl WireSine {
                 &format!("it is above 0 and at most {} V.", num(MAX_DRIVE_V)),
             );
         }
+        // The identification burst plays before the loop engages and the drive ceiling
+        // does not clamp it, so a burst whose peak is over the ceiling would drive past
+        // it (a -3 dB burst under a 0.03 V ceiling peaks at 0.035 V). Refused by name.
+        let burst = hertzforge_sine::service::sysid_burst_peak_vpk(self.ident_level_db, c);
+        // Over by more than rounding: 0.05 V at -20 dB is 0.005000000000000001 V,
+        // and a burst at a 0.005 V ceiling was refused as over it (bench S4c,
+        // 2026-12-04). With the level under the ceiling alone (Kevin, 2026-12-05)
+        // only a level over 0 dB is refused; the check stays as the backstop.
+        if ceiling_ok && burst > c * (1.0 + 1e-9) {
+            r.errors.push(Item::field(
+                "identification_over_ceiling",
+                "identification.level_db",
+                format!(
+                    "The identification burst at {} dB peaks at {} V, over the drive ceiling of \
+                     {} V; lower identification.level_db to 0 dB or less.",
+                    num(self.ident_level_db),
+                    num(round(burst, 5)),
+                    num(c),
+                ),
+            ));
+        }
+        // The identification burst starts no lower than a thousandth of the rate: under
+        // that the run starts with no identified gain, on the servo alone, and a sweep
+        // beginning there can leave the abort band before the servo arrives (the
+        // simulator aborted at 11 Hz on 10 Hz to 10 kHz at 50 kHz, 2026-12-12).
+        let fs = self.fs_hz();
+        let id_floor = hertzforge_sine::service::sysid_burst_band(band, fs).0;
+        if band_ok && fs > 0.0 && band.0 < id_floor * 0.999 {
+            r.warnings.push(Item::field(
+                "under_identification",
+                "test.band_hz.0",
+                format!(
+                    "The identification covers {} Hz and up at this rate ({} Hz), so from {} to \
+                     {} Hz the run starts with no identified gain and relies on the servo \
+                     alone. Lower the rate to identify lower, or start the band at {} Hz.",
+                    num(round(id_floor, 3)),
+                    num(fs),
+                    num(band.0),
+                    num(round(id_floor, 3)),
+                    num(round(id_floor, 3))
+                ),
+            ));
+        }
+        // An abort at the ceiling aborts the run the first time the drive is held there.
+        if ceiling_ok && a == c {
+            r.warnings.push(Item::field(
+                "abort_at_ceiling",
+                "limits.drive_vpk_abort",
+                format!(
+                    "The drive abort equals the drive ceiling ({} V): a drive held at the ceiling \
+                     aborts the run, so the ceiling can never hold it.",
+                    num(c)
+                ),
+            ));
+        }
         if Self::drive_channels(ctx.table).is_empty() {
             r.errors.push(Item::field(
                 "no_drive_channel",
@@ -1886,48 +1959,6 @@ impl WireSine {
                     if drives == 1 { "" } else { "s" },
                     ctx.station_outputs,
                     if ctx.station_outputs == 1 { "" } else { "s" }
-                ),
-            ));
-        }
-    }
-
-    fn check_capture(&self, r: &mut Report) {
-        let c = &self.capture;
-        // The controller records the whole test from engage; it has no verbs for a
-        // recording the operator starts and stops, and no first-seconds rule.
-        if matches!(c.rule, "manual" | "first_seconds") {
-            r.errors.push(Item::field(
-                "out_of_range",
-                "capture.rule",
-                format!(
-                    "Recording \"{}\" is not offered: the service records the entire test \
-                     (\"entire_test\") or nothing (\"off\").",
-                    c.rule
-                ),
-            ));
-        }
-        out_of_range(
-            r,
-            "capture.level_settle_s",
-            c.level_settle_s,
-            c.level_settle_s >= 0.0,
-            "it is 0 or more.",
-        );
-        if let Some(p) = c.periodic_save_s {
-            positive(r, "capture.periodic_save_s", p);
-        }
-        let plain = !c.run_name.is_empty()
-            && !c.run_name.contains(['/', '\\', ':'])
-            && c.run_name != "."
-            && c.run_name != "..";
-        if !plain {
-            r.errors.push(Item::field(
-                "out_of_range",
-                "capture.run_name",
-                format!(
-                    "The run folder's name is \"{}\"; it is a plain folder name, with no path in \
-                     it.",
-                    c.run_name
                 ),
             ));
         }

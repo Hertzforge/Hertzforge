@@ -66,6 +66,24 @@ export function haloText(ctx: CanvasRenderingContext2D, text: string, x: number,
 	ctx.fillText(text, x, y);
 }
 
+/**
+ * The row each label sits in, 0 at the top, so labels that would overlap step down: from the
+ * left, each takes the first row whose last label ends `gap` before it starts. Close modes on a
+ * fit's CMIF label their lines side by side this way. Positions and widths in pixels.
+ */
+export function labelRows(lefts: readonly number[], widths: readonly number[], gap: number): number[] {
+	const order = lefts.map((_, i) => i).sort((a, b) => lefts[a] - lefts[b]);
+	const ends: number[] = [];
+	const rows: number[] = new Array(lefts.length);
+	for (const i of order) {
+		let row = ends.findIndex((end) => end + gap <= lefts[i]);
+		if (row < 0) row = ends.push(0) - 1;
+		ends[row] = lefts[i] + widths[i];
+		rows[i] = row;
+	}
+	return rows;
+}
+
 /** One row of a box: a swatch (a line in a style) before the text, or text alone. */
 export interface BoxRow {
 	text: string;

@@ -1,0 +1,44 @@
+/** The pre-run checks as the review hold lists them. */
+import { describe, expect, it } from 'vitest';
+import type { PreRunCheck } from '$lib/protocol/types';
+import { checksLogText, mockChecks, withChecks } from '$lib/protocol/mock/prerun';
+import { checksHeading, checksOf, ordered } from './prerunChecks';
+
+const check = (code: PreRunCheck['code'], severity: PreRunCheck['severity']): PreRunCheck => ({ code, severity, message: code, values: {} });
+
+describe('the pre-run checks list', () => {
+	it('draws nothing before the identification is done', () => {
+		expect(checksOf(null)).toEqual([]);
+		expect(checksOf({ verdict: 'pass', message: 'fine' })).toEqual([]);
+		expect(checksOf({ verdict: 'pass', message: 'fine', checks: null })).toEqual([]);
+	});
+
+	it('lists warnings first and keeps the controller order otherwise', () => {
+		const list = [check('drive_headroom', 'info'), check('uncorrected_lines', 'warning'), check('target_jump', 'info'), check('tone_products', 'warning')];
+		expect(ordered(list).map((c) => c.code)).toEqual(['uncorrected_lines', 'tone_products', 'drive_headroom', 'target_jump']);
+	});
+
+	it('counts the warnings in its heading', () => {
+		expect(checksHeading([check('none_apply', 'info')])).toBe('Pre-Run Checks: No Warnings');
+		expect(checksHeading([check('uncorrected_lines', 'warning')])).toBe('Pre-Run Checks: 1 Warning');
+		expect(checksHeading([check('uncorrected_lines', 'warning'), check('drive_headroom', 'warning')])).toBe('Pre-Run Checks: 2 Warnings');
+	});
+});
+
+describe('the mock services pre-run checks', () => {
+	it('give every module at least one check, and a module with none says so', () => {
+		for (const m of ['random', 'sine', 'shock', 'srs', 'mixed', 'twr'] as const) expect(mockChecks(m).length).toBeGreaterThan(0);
+		expect(mockChecks('twr')).toEqual([expect.objectContaining({ code: 'none_apply', severity: 'info' })]);
+	});
+
+	it('sit beside the verdict from arm, and only once the run is armed', () => {
+		const checks = mockChecks('shock');
+		expect(withChecks(null, checks)).toBeNull();
+		expect(withChecks({ verdict: 'pass', message: 'fine' }, checks)).toEqual({ verdict: 'pass', message: 'fine', checks });
+	});
+
+	it('word the log line as the controller does', () => {
+		expect(checksLogText(mockChecks('random'))).toBe('pre-run checks: no warnings');
+		expect(checksLogText(mockChecks('mixed'))).toMatch(/^pre-run checks: 1 warning\. 4 products of the tones/);
+	});
+});

@@ -1,0 +1,3 @@
+# Methods and members the protocol description lists under no definition today.
+# This list may only shrink: a method added to the control service must have its params and
+# result defined in protocol.schema.json. When a definition is added, remove its line here.

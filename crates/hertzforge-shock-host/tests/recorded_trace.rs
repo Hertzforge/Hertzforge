@@ -548,3 +548,53 @@ fn the_rounding_comparison_still_sees_a_real_change() {
     let flipped = "a pulse=0 sched_db=-12.0 peak_g=5.0237728630191 env=false drive_sha=00";
     assert!(same_within_rounding(a, flipped).is_err());
 }
+
+/// Each classical shot goes out with four blocks of zeros behind its record,
+/// and the service keeps only the record.
+///
+/// On the NI chassis the third start of the output task faulted with an
+/// underflow before its record was through unless a full output buffer plus
+/// one block of zeros was committed behind the record (four blocks: the
+/// buffer is three). The simulator cannot fault that way, so this pins the
+/// mechanism instead: what the station accepted is the record and then
+/// exactly that many zeros, and the measured record is no longer for it.
+#[test]
+fn each_shot_carries_four_blocks_of_zeros_that_the_record_does_not_keep() {
+    let mut cfg = ClassicalTestConfig::new(spec_20g_11ms());
+    cfg.shaker = Some(big_shaker());
+    cfg.moving_mass = MovingMass {
+        armature_lb: 100.0,
+        test_article_lb: 50.0,
+        ..MovingMass::default()
+    };
+    let (mut s, fires) = service(cfg, 1.0, "tail");
+    s.assess_feasibility().unwrap();
+    s.arm().unwrap();
+    assert!(s.fire_next_pulse().unwrap());
+    assert!(s.fire_next_pulse().unwrap());
+
+    let block = hertzforge_hal::default_block_frames(FS);
+    let tail = 4 * block;
+    let records = s.pulse_store().records().to_vec();
+    let fires = fires.lock().unwrap();
+    let played: Vec<&Vec<f32>> = fires.iter().filter(|f| !f.is_empty()).collect();
+    assert_eq!(played.len(), records.len(), "one played record per pulse");
+    for (shot, rec) in played.iter().zip(&records) {
+        let kept = rec.time_history.len();
+        assert_eq!(
+            shot.len(),
+            kept + tail,
+            "the station accepted {} frames for a {kept}-frame record; \
+             it should carry {tail} zeros (four {block}-frame blocks) behind it",
+            shot.len()
+        );
+        assert!(
+            shot[kept..].iter().all(|&v| v == 0.0),
+            "the tail behind the record is silence"
+        );
+        assert!(
+            shot[..kept].iter().any(|&v| v != 0.0),
+            "the record itself is the pulse"
+        );
+    }
+}

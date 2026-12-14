@@ -15,6 +15,7 @@
 //! | product, serial | degrade to `""` | cosmetic identity |
 //! | chassis, slot | degrade to `None` | a non-cDAQ card legitimately has neither |
 //! | AI/AO channel lists | degrade to empty | a chassis has no channels of its own |
+//! | input voltage ranges | degrade to `None` | the limit is checked again at arm |
 //!
 //! `simulated` is a hard error because [`hertzforge_hal::DiscoveredDevice::simulated`]
 //! is a `bool` with no "unknown" state, and BOTH lies are worse than a failed
@@ -25,6 +26,7 @@
 //! simulated flag for cDAQ1Mod1" is honest; a device row with a guessed badge is
 //! not.
 
+use crate::config::AiDeviceLimit;
 use crate::error::NiError;
 use crate::ffi::{self, Driver};
 use hertzforge_hal::discovery::{DiscoveredChannel, DiscoveredDevice};
@@ -43,6 +45,12 @@ pub trait SysQuery {
     fn dev_slot_num(&self, dev: &str) -> Result<u32, NiError>;
     fn dev_ai_physical_chans(&self, dev: &str) -> Result<String, NiError>;
     fn dev_ao_physical_chans(&self, dev: &str) -> Result<String, NiError>;
+    /// The device's analog-input voltage ranges as `(min, max)` pairs. A source
+    /// that cannot read them reports none, and the device's input limit is then
+    /// unknown.
+    fn dev_ai_voltage_rngs(&self, _dev: &str) -> Result<Vec<(f64, f64)>, NiError> {
+        Ok(Vec::new())
+    }
 }
 
 impl SysQuery for Driver {
@@ -69,6 +77,9 @@ impl SysQuery for Driver {
     }
     fn dev_ao_physical_chans(&self, dev: &str) -> Result<String, NiError> {
         Driver::dev_ao_physical_chans(self, dev)
+    }
+    fn dev_ai_voltage_rngs(&self, dev: &str) -> Result<Vec<(f64, f64)>, NiError> {
+        Driver::dev_ai_voltage_rngs(self, dev)
     }
 }
 
@@ -121,6 +132,16 @@ pub fn enumerate_with<Q: SysQuery + ?Sized>(q: &Q) -> Result<Vec<DiscoveredDevic
 
         let inputs = channels_from_list(&q.dev_ai_physical_chans(&name).unwrap_or_default());
         let outputs = channels_from_list(&q.dev_ao_physical_chans(&name).unwrap_or_default());
+        // The input limit lets a channel table be checked before arm; a device
+        // whose ranges cannot be read is left unchecked until arm.
+        let ai_max_mv = if inputs.is_empty() {
+            None
+        } else {
+            q.dev_ai_voltage_rngs(&name)
+                .ok()
+                .and_then(|r| AiDeviceLimit::from_ranges(&name, &product, &r))
+                .map(|l| (l.max_volts * 1000.0).round() as u32)
+        };
 
         out.push(DiscoveredDevice {
             id: name,
@@ -129,6 +150,7 @@ pub fn enumerate_with<Q: SysQuery + ?Sized>(q: &Q) -> Result<Vec<DiscoveredDevic
             simulated,
             parent,
             slot,
+            ai_max_mv,
             inputs,
             outputs,
         });
@@ -172,6 +194,7 @@ mod tests {
         slot: HashMap<&'static str, u32>,
         ai: HashMap<&'static str, &'static str>,
         ao: HashMap<&'static str, &'static str>,
+        ai_ranges: HashMap<&'static str, Vec<(f64, f64)>>,
     }
 
     fn absent(what: &str, dev: &str) -> NiError {
@@ -230,6 +253,12 @@ mod tests {
                 .map(|s| s.to_string())
                 .ok_or_else(|| absent("AOPhysicalChans", dev))
         }
+        fn dev_ai_voltage_rngs(&self, dev: &str) -> Result<Vec<(f64, f64)>, NiError> {
+            self.ai_ranges
+                .get(dev)
+                .cloned()
+                .ok_or_else(|| absent("AIVoltageRngs", dev))
+        }
     }
 
     /// A chassis + two modules, the shape the simulated rig reports.
@@ -266,6 +295,7 @@ mod tests {
                 ("ChassisAMod1", ""),
                 ("ChassisAMod2", "ChassisAMod2/ao0, ChassisAMod2/ao1"),
             ]),
+            ai_ranges: HashMap::from([("ChassisAMod1", vec![(-5.0, 5.0)])]),
         }
     }
 
@@ -296,6 +326,27 @@ mod tests {
         assert_eq!(ao_mod.outputs.len(), 2);
         assert_eq!(ao_mod.outputs[1].id, "ChassisAMod2/ao1");
         assert_eq!(ao_mod.outputs[1].label, "ao1");
+    }
+
+    #[test]
+    fn an_input_device_carries_its_largest_input_range() {
+        // The input module reports +/-5 V; a device with no inputs has no limit.
+        let devs = enumerate_with(&cdaq_rig()).unwrap();
+        assert_eq!(devs[0].ai_max_mv, None);
+        assert_eq!(devs[1].ai_max_mv, Some(5000));
+        assert_eq!(devs[2].ai_max_mv, None);
+
+        // Several ranges: the widest symmetric one is the limit.
+        let mut rig = cdaq_rig();
+        rig.ai_ranges.insert(
+            "ChassisAMod1",
+            vec![(-0.2, 0.2), (-10.0, 10.0), (-1.0, 1.0)],
+        );
+        assert_eq!(enumerate_with(&rig).unwrap()[1].ai_max_mv, Some(10000));
+
+        // Ranges the driver cannot read leave the limit unknown, not the scan failed.
+        rig.ai_ranges.clear();
+        assert_eq!(enumerate_with(&rig).unwrap()[1].ai_max_mv, None);
     }
 
     #[test]
@@ -340,6 +391,7 @@ mod tests {
             slot: HashMap::new(),
             ai: HashMap::from([("Dev1", "Dev1/ai0, Dev1/ai1")]),
             ao: HashMap::from([("Dev1", "Dev1/ao0")]),
+            ai_ranges: HashMap::new(),
         };
         let devs = enumerate_with(&fake).unwrap();
         assert_eq!(devs.len(), 1, "the scan must NOT fail");

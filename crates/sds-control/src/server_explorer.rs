@@ -315,6 +315,7 @@ impl Service {
         let (run, ctx) = {
             let inner = self.inner.lock().await;
             inner.session.require_controller(conn.id)?;
+            self.own_pace("Explorer")?;
             let run = inner.explorer.clone().ok_or_else(not_configured)?;
             let v = run.view();
             if v.state == State::Finished {
@@ -336,6 +337,11 @@ impl Service {
                 || inner.mixed_live()
                 || inner.twr_live()
                 || inner.recorder_live()
+                || inner.playback_live()
+                || inner.modal_test_live()
+                || inner.mimo_twr_live()
+                || inner.mimo_shock_live()
+                || inner.mimo_sine_live()
             {
                 inner.run_active()?;
             }
@@ -346,6 +352,7 @@ impl Service {
                     "A simulation is running; stop it first.",
                 ));
             }
+            inner.table.arm_gate()?;
             let report = table::validate(&inner.table.table, &inner.ctx());
             if !report.errors.is_empty() {
                 return Err(super::table_invalid(
@@ -364,8 +371,12 @@ impl Service {
                 return Err(config::config_invalid(&r));
             }
             let fs_hz = run.wire.fs();
+            let (revision, devices) = (inner.table.revision, inner.stations.devices().to_vec());
             let plan = match inner.stations.selected() {
-                Selection::Sim => StationPlan::Sim { fs_hz },
+                Selection::Sim => {
+                    inner.stations.no_given_plant("Explorer")?;
+                    StationPlan::sim(fs_hz)
+                }
                 Selection::Ni { devices } => {
                     let (inputs, outputs) =
                         hertzforge_station::physical_from_table(&inner.table.table);
@@ -383,12 +394,12 @@ impl Service {
                 station: plan,
                 scanner: self.opts.scanner.clone(),
                 data_root: self.opts.data_root.clone(),
-                records_root: self
-                    .opts
-                    .capture_root
-                    .clone()
-                    .unwrap_or_else(|| self.opts.data_root.clone()),
+                records_root: self.opts.records_root(),
                 bind: self.opts.bind.clone(),
+                revision,
+                devices,
+                record: self.opts.record.clone(),
+                by: inner.session.client_name(conn.id, &conn.peer),
             };
             (run, ctx)
         };
@@ -423,9 +434,13 @@ impl Service {
         let (freq, level) = steer_parts(params)?;
         let run = self.running_explorer(conn, "explorer.steer").await?;
         let host = run.host.clone();
-        let s = blocking(VERB_WAIT, move || host.steer(freq, level))
-            .await?
-            .map_err(|e| host_refusal(&run, "explorer.steer", e))?;
+        let ask = run.data.intent_asked(self.sender(conn).await);
+        let r = blocking(VERB_WAIT, move || host.steer(freq, level)).await;
+        match &r {
+            Ok(Ok(a)) => run.data.intent_answered(ask, a.seq),
+            _ => run.data.intent_refused(ask),
+        }
+        let s = r?.map_err(|e| host_refusal(&run, "explorer.steer", e))?;
         Ok(json!({
             "hz": num(s.hz), "vpk": num(s.vpk),
             "clamped": {"hz": s.clamped_hz, "vpk": s.clamped_vpk},
@@ -467,9 +482,13 @@ impl Service {
             })?;
         let run = self.running_explorer(conn, "explorer.sweep").await?;
         let host = run.host.clone();
-        let rec = blocking(VERB_WAIT, move || host.sweep(direction, rate))
-            .await?
-            .map_err(|e| host_refusal(&run, "explorer.sweep", e))?;
+        let ask = run.data.intent_asked(self.sender(conn).await);
+        let r = blocking(VERB_WAIT, move || host.sweep(direction, rate)).await;
+        match &r {
+            Ok(Ok(a)) => run.data.intent_answered(ask, a.seq),
+            _ => run.data.intent_refused(ask),
+        }
+        let rec = r?.map_err(|e| host_refusal(&run, "explorer.sweep", e))?;
         let (rate, clamped) = match rec.kind {
             hertzforge_explorer_host::IntentKind::Sweep {
                 rate_oct_per_min, ..
@@ -486,9 +505,13 @@ impl Service {
     pub(super) async fn explorer_hold(&self, conn: &Conn) -> Result<Value, MethodError> {
         let run = self.running_explorer(conn, "explorer.hold").await?;
         let host = run.host.clone();
-        let rec = blocking(VERB_WAIT, move || host.hold())
-            .await?
-            .map_err(|e| host_refusal(&run, "explorer.hold", e))?;
+        let ask = run.data.intent_asked(self.sender(conn).await);
+        let r = blocking(VERB_WAIT, move || host.hold()).await;
+        match &r {
+            Ok(Ok(a)) => run.data.intent_answered(ask, a.seq),
+            _ => run.data.intent_refused(ask),
+        }
+        let rec = r?.map_err(|e| host_refusal(&run, "explorer.hold", e))?;
         let hz = match rec.kind {
             hertzforge_explorer_host::IntentKind::Hold { hz } => hz,
             _ => run.view().target_hz.unwrap_or(0.0),
@@ -785,5 +808,6 @@ pub(super) async fn abort_explorer(run: &ExplorerRun, by: String) {
     run.shared.set_ended_by(&by);
     run.note_operator_abort();
     let host = run.host.clone();
-    let _ = blocking(VERB_WAIT, move || host.abort("operator abort")).await;
+    let reason = format!("aborted by {by}");
+    let _ = blocking(VERB_WAIT, move || host.abort(&reason)).await;
 }

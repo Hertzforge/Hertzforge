@@ -2,18 +2,26 @@
 //! the run arms on; a sink that keeps what the pump hands on (each block's control
 //! samples with their input frame, each display window, the survey line, the intents,
 //! the pump's notes); and the run's own thread, which composes the view from the host's
-//! snapshot ten times a second, publishes it, logs, and writes the records. Nothing
-//! here writes a file on the pump: the pump is the station's reading thread.
+//! snapshot ten times a second, publishes it and logs. The run's record
+//! ([`crate::record`]) is written on its own writer thread: the run's thread hands it
+//! entries and results with sends that never wait, and the streams are taken where the
+//! station's blocks pass ([`crate::record::tap`]), into buffers made before the run.
+//! Nothing here writes a file on the pump: the pump is the station's reading thread
+//! and plays the output.
 //!
 //! The verbs reach the host directly. Each takes the service lock, which the pump holds
 //! for one batch and one analysis pass, so the server runs them on the blocking pool
 //! with a bounded wait.
 
 use super::config::{round, Derived, WireExplorer};
-use super::records::Records;
-use super::view::{ControlMotion, End, ExplorerView, Health, Stall, State, Sweep, Trip};
+use super::records::{self, StartFacts};
+use super::view::{ControlMotion, End, ExplorerView, Health, RecordRef, Stall, State, Sweep, Trip};
 use crate::protocol::{ErrorCode, MethodError};
-use crate::pulse::rails::Shared;
+use crate::pulse::rails::{now_unix, Shared};
+use crate::random::record as rrec;
+use crate::record::tap::{self, Recording};
+use crate::record::{ProblemFn, RecordOptions, RecordStatus, RunRecord};
+use crate::session::UNNAMED_SENDER;
 use crate::sine::profile::sig;
 use crate::station::{self, NiScanner, StationPlan};
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
@@ -23,7 +31,7 @@ use hertzforge_explorer_host::{
     ExplorerHostService, ExplorerStatus, IntentKind, IntentRecord, RunState, StopCause,
     SweepDirection,
 };
-use serde_json::json;
+use serde_json::{json, Map, Value};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -71,12 +79,25 @@ struct Data {
     /// The input frame after the last control sample kept.
     time_end: u64,
     intents: Vec<IntentRecord>,
+    /// The steers, sweeps and holds asked of the host whose intents are not logged
+    /// yet, oldest first.
+    intent_by: Vec<IntentAsk>,
+    /// The ticket of the next ask.
+    next_ask: u64,
     notes: Vec<(&'static str, String)>,
     /// The input frames acquired when the stop began.
     stop_input_frame: Option<u64>,
     /// The stop intent's generated frame: where the ramp began.
     stop_frame: Option<u64>,
     pump_done: bool,
+}
+
+/// A steer, a sweep or a hold asked of the host: who asked, and the seq of the
+/// intent the host answered with (`None` while the ask waits for its answer).
+struct IntentAsk {
+    ticket: u64,
+    seq: Option<u64>,
+    by: String,
 }
 
 /// The pump's hand-ons, shared with the run's thread and the server.
@@ -111,6 +132,54 @@ impl RunData {
 
     fn take_intents(&self) -> Vec<IntentRecord> {
         std::mem::take(&mut lock(&self.data).intents)
+    }
+
+    /// `by` asks the host for a steer, a sweep or a hold: the ask's ticket, which
+    /// its answer or refusal names.
+    pub fn intent_asked(&self, by: String) -> u64 {
+        let mut d = lock(&self.data);
+        let ticket = d.next_ask;
+        d.next_ask += 1;
+        d.intent_by.push(IntentAsk {
+            ticket,
+            seq: None,
+            by,
+        });
+        ticket
+    }
+
+    /// The host answered the ask with the intent `seq`: that intent's log entry
+    /// names its sender.
+    pub fn intent_answered(&self, ticket: u64, seq: u64) {
+        if let Some(a) = lock(&self.data)
+            .intent_by
+            .iter_mut()
+            .find(|a| a.ticket == ticket)
+        {
+            a.seq = Some(seq);
+        }
+    }
+
+    /// The host refused the ask, or did not answer in time: it names no intent,
+    /// and one it makes later is logged with no sender.
+    pub fn intent_refused(&self, ticket: u64) {
+        lock(&self.data).intent_by.retain(|a| a.ticket != ticket);
+    }
+
+    /// Who asked for the intent `seq`: `None` while an ask waits for its answer
+    /// and may be this intent's; `Some(None)` when nobody asked for it.
+    fn intent_sender(&self, seq: u64) -> Option<Option<String>> {
+        let mut d = lock(&self.data);
+        // Intents come in their order: an ask answered with an earlier one whose
+        // intent was not logged lost it to the host's ring.
+        d.intent_by.retain(|a| a.seq.is_none_or(|s| s >= seq));
+        if let Some(i) = d.intent_by.iter().position(|a| a.seq == Some(seq)) {
+            return Some(Some(d.intent_by.remove(i).by));
+        }
+        if d.intent_by.iter().any(|a| a.seq.is_none()) {
+            return None;
+        }
+        Some(None)
     }
 
     fn take_notes(&self) -> Vec<(&'static str, String)> {
@@ -226,6 +295,14 @@ pub struct StartContext {
     /// Where the run's folder is made.
     pub records_root: PathBuf,
     pub bind: String,
+    /// The table's revision, for the run's record.
+    pub revision: u64,
+    /// The devices of the last scan, for the record's models and serial numbers.
+    pub devices: Vec<hertzforge_hal::DiscoveredDevice>,
+    /// How the run's record is written.
+    pub record: RecordOptions,
+    /// Who sent the start.
+    pub by: String,
 }
 
 /// The service's handle on one configured run.
@@ -331,13 +408,49 @@ impl ExplorerRun {
             };
             let cfg = self.wire.build();
             let fs = cfg.fs_hz;
-            let svc =
-                ExplorerHostService::new(cfg, ctx.table.clone(), station.backend, station.station)
-                    .map_err(|e| refuse("arm_refused", format!("The station refused to arm: {e}")))?
-                    .with_block_frames(hertzforge_hal::default_block_frames(fs));
-            Ok::<_, MethodError>((svc, guard, lookahead, clock, hardware))
+            // The streams are taken where the station's blocks pass: the inputs as read
+            // and the drive as the device accepted it. Their buffers are made here,
+            // before anything runs, and the taps never wait.
+            let streams_off = self.streams_off(&ctx);
+            let buffers = if streams_off.is_none() {
+                rrec::tap_buffers(fs, ctx.record.stream_buffer_s)
+            } else {
+                1
+            };
+            let (inputs_tap, inputs_link) = tap::pair(
+                rrec::input_rows(&ctx.table).len(),
+                rrec::TAP_BLOCK_FRAMES,
+                buffers,
+            );
+            let (drives_tap, drives_link) = tap::pair(
+                rrec::drive_rows(&ctx.table).len(),
+                rrec::TAP_BLOCK_FRAMES,
+                buffers,
+            );
+            let class = station.station;
+            let provenance = station.provenance.clone();
+            let backend = Recording::wrap(
+                station.backend,
+                inputs_tap,
+                drives_tap,
+                self.shared.station_frame.clone(),
+            );
+            let svc = ExplorerHostService::new(cfg, ctx.table.clone(), backend, class)
+                .map_err(|e| refuse("arm_refused", format!("The station refused to arm: {e}")))?
+                .with_block_frames(hertzforge_hal::default_block_frames(fs));
+            // The run's record, before the station is opened: refused here, the start
+            // is refused and nothing has been driven.
+            let kept = self.open_record(
+                &ctx,
+                class,
+                &provenance,
+                &caps,
+                streams_off,
+                (inputs_link, drives_link),
+            )?;
+            Ok::<_, MethodError>((svc, guard, lookahead, clock, hardware, kept))
         })();
-        let (svc, guard, lookahead, clock, hardware) = match built {
+        let (svc, guard, lookahead, clock, hardware, kept) = match built {
             Ok(b) => b,
             Err(e) => {
                 self.end_before_start(&e);
@@ -364,14 +477,25 @@ impl ExplorerRun {
         if let Err(e) = self.host.start(sink) {
             let e = refuse("arm_refused", format!("The run could not start: {e:?}"));
             self.end_before_start(&e);
+            self.shared.detach_record();
+            let at = now_unix();
+            kept.record
+                .finish(records::end_map(&kept.run_uid, &self.view(), at, None));
             return Err(e);
         }
-        let records = Records::open(&ctx.records_root, &self.wire.run_name);
+        self.shared.add_log_data(
+            "state",
+            format!("started: a start command from {}", ctx.by),
+            Some(json!({"action": "start", "by": ctx.by})),
+        );
         let run = self.clone();
         let facts = Facts {
             lookahead,
             clock,
-            records,
+            status: kept.record.status(),
+            record: Some(kept.record),
+            run_uid: kept.run_uid,
+            table: ctx.table.clone(),
             _guard: guard,
         };
         std::thread::Builder::new()
@@ -403,6 +527,103 @@ impl ExplorerRun {
         }
     }
 
+    /// Why the run's streams are not recorded, or `None` when they are: switched off in
+    /// the setup, or the disk under the free-space floor at start (the run goes on
+    /// without them, as a control run does).
+    fn streams_off(&self, ctx: &StartContext) -> Option<String> {
+        if !self.wire.record_streams {
+            return Some("switched off in the setup".to_owned());
+        }
+        match hertzforge_capture::free_space_bytes_for(&ctx.records_root) {
+            Ok(free) if free < ctx.record.free_space_floor_bytes => Some(format!(
+                "the disk had {} MB free, under the {} MB kept free",
+                free / 1_000_000,
+                ctx.record.free_space_floor_bytes / 1_000_000
+            )),
+            _ => None,
+        }
+    }
+
+    /// Open the run's record: `run.json`, `table.json`, `setup.json` and the log so
+    /// far, on the record's own thread, waiting for them. `record_unwritable` when they
+    /// cannot be written. From here on every log entry is appended to it as it is made,
+    /// and the state names its folder.
+    fn open_record(
+        &self,
+        ctx: &StartContext,
+        class: hertzforge_module_abi::StationClass,
+        provenance: &hertzforge_station::ProvenanceBasis,
+        caps: &hertzforge_hal::Caps,
+        streams_off: Option<String>,
+        links: (tap::TapLink, tap::TapLink),
+    ) -> Result<Kept, MethodError> {
+        let started_unix = now_unix();
+        let run_uid = rrec::run_uid(started_unix, &self.id);
+        let facts = StartFacts {
+            run_id: &self.id,
+            run_uid: &run_uid,
+            wire: &self.wire,
+            table: &ctx.table,
+            revision: ctx.revision,
+            plan: &ctx.station,
+            class,
+            provenance,
+            devices: &ctx.devices,
+            caps,
+            derived: &self.derived_figures,
+            started_unix,
+            utc_offset_s: rrec::utc_offset_s(),
+            streams_off: streams_off.clone(),
+        };
+        let begin = records::begin(&facts, ctx.records_root.clone(), links);
+        let shared = self.shared.clone();
+        // A write that fails is a `record` entry in the log, and the state's
+        // `record.problem` (copied from the record's status by the run's thread); the
+        // run goes on.
+        let problem: ProblemFn = Box::new(move |words: String, data: Value| {
+            shared.add_log_data("record", words, Some(data));
+        });
+        let record = RunRecord::open(begin, &ctx.record, problem).map_err(|e| {
+            refuse(
+                "record_unwritable",
+                format!(
+                    "The run's record could not be written, so the run did not start: {} ({}). \
+                     Choose a data folder that can be written.",
+                    e.path.display(),
+                    e.reason
+                ),
+            )
+            .with_detail(json!({"path": e.path.display().to_string(), "reason": e.reason}))
+        })?;
+        self.shared.attach_record(record.log());
+        // The station's agent seat setting at the start, and each change while the
+        // record is open (docs/agent-seat.md).
+        if let Some((words, facts)) = ctx.record.seat_entry() {
+            self.shared.add_log_data("seat", words, Some(facts));
+        }
+        let seat_log = self.shared.clone();
+        record.on_seat_change(move |words, facts| {
+            seat_log.add_log_data("seat", words, Some(facts));
+        });
+        let folder = record.folder().display().to_string();
+        if let Some(why) = &streams_off {
+            self.shared.add_log_data(
+                "record",
+                format!("the run's streams are not recorded: {why}"),
+                Some(json!({"stream": null, "failed": why})),
+            );
+        }
+        self.shared.add_log("note", format!("records in {folder}"));
+        let mut v = (*self.view()).clone();
+        v.record = Some(RecordRef {
+            folder,
+            streams: streams_off.is_none(),
+            problem: None,
+        });
+        self.shared.publish(&self.id, v);
+        Ok(Kept { record, run_uid })
+    }
+
     /// A start refused before the core was installed: the run ends `arm_refused`.
     fn end_before_start(&self, e: &MethodError) {
         let mut v = (*self.view()).clone();
@@ -423,18 +644,39 @@ impl ExplorerRun {
     }
 
     /// The run's own thread: compose and publish the view, log, write the records.
-    fn watch(self: Arc<Self>, facts: Facts) {
+    fn watch(self: Arc<Self>, mut facts: Facts) {
         let mut track = Track::default();
         let mut wrote_head = false;
         let mut finished_at: Option<Instant> = None;
+        // Intents taken whose ask waits for its answer, and those after them.
+        let mut waiting: Vec<IntentRecord> = Vec::new();
         loop {
             std::thread::sleep(PUBLISH_PERIOD);
             let snap = self.host.snapshot();
             let prev = self.view();
-            let v = self.compose(&snap, &prev, &facts, &mut track);
+            let mut v = self.compose(&snap, &prev, &facts, &mut track);
+            if let Some(r) = v.record.as_mut() {
+                r.problem = facts.status.problem();
+            }
             if !wrote_head && v.grid.actual {
                 wrote_head = true;
-                facts.records.write_head(&self.config, &self.derived, &v);
+                // The station has programmed its rate: the manifest's grid and the
+                // streams' rate become the station's own.
+                if let Some(record) = &facts.record {
+                    let mut grid = Map::new();
+                    grid.insert("grid".into(), records::grid_json(&v));
+                    record.patch_manifest(grid);
+                    let streams = if v.record.as_ref().is_some_and(|r| r.streams) {
+                        2
+                    } else {
+                        0
+                    };
+                    for k in 0..streams {
+                        let mut patch = Map::new();
+                        patch.insert("fs_hz".into(), crate::protocol::num(v.grid.fs_hz));
+                        record.patch_stream(k, patch);
+                    }
+                }
                 self.shared.add_log(
                     "station",
                     format!(
@@ -445,43 +687,118 @@ impl ExplorerRun {
                         crate::protocol::num(v.band_hz.1)
                     ),
                 );
-                if let Some(p) = facts.records.folder() {
-                    self.shared
-                        .add_log("note", format!("records in {}", p.display()));
-                }
             }
             let fs = v.grid.fs_hz.max(1.0);
-            for i in self.data.take_intents() {
-                facts.records.intent(&i, fs);
+            waiting.extend(self.data.take_intents());
+            let mut taken = std::mem::take(&mut waiting).into_iter();
+            while let Some(i) = taken.next() {
+                // A steer, a sweep or a hold names its sender; a stop names the
+                // stop's sender, or nobody when a limit or the service stopped.
+                let by = match i.kind {
+                    IntentKind::Stop {
+                        cause: StopCause::Operator,
+                    } => self.shared.ended_by(),
+                    IntentKind::Stop { .. } => None,
+                    _ => match self.data.intent_sender(i.seq) {
+                        Some(by) => by,
+                        // Its ask may be the one not answered yet: it and the rest
+                        // wait for the answer, unless the run has ended.
+                        None if v.state != State::Finished => {
+                            waiting.push(i);
+                            waiting.extend(taken.by_ref());
+                            break;
+                        }
+                        None => None,
+                    },
+                };
+                let mut data = records::intent_json(&i, fs);
+                if let Value::Object(m) = &mut data {
+                    m.insert("by".into(), json!(by));
+                }
+                self.shared
+                    .add_log_data("intent", records::intent_words(&i), Some(data));
             }
             for (kind, text) in self.data.take_notes() {
                 self.shared.add_log(kind, text);
             }
             if v.stop.is_some() && prev.stop.is_none() {
-                self.shared.add_log(
+                // A stop sent by someone names them; the service's own stop names
+                // its cause.
+                let cause = v.stop.unwrap_or("operator");
+                let by = self.shared.ended_by();
+                let text = if cause == "operator" {
+                    format!(
+                        "stop began: a stop command from {}",
+                        by.as_deref().unwrap_or(UNNAMED_SENDER)
+                    )
+                } else {
+                    format!("stop began: {cause}")
+                };
+                self.shared.add_log_data(
                     "state",
-                    format!("stop began: {}", v.stop.unwrap_or("operator")),
+                    text,
+                    Some(json!({"action": "stop", "cause": cause, "by": by})),
                 );
             }
             let done = v.state == State::Finished;
             if done && prev.state != State::Finished {
                 if let Some(e) = &v.end {
-                    self.shared
-                        .add_log("state", format!("ended {}: {}", e.outcome, e.message));
+                    // Only a stop, an abort or the service's own safe stop was sent by
+                    // someone: a limit, a protection or a fault has no sender.
+                    let by = matches!(e.outcome, "operator_stop" | "operator_abort" | "safe_stop")
+                        .then(|| {
+                            self.shared
+                                .ended_by()
+                                .unwrap_or_else(|| UNNAMED_SENDER.into())
+                        });
+                    self.shared.add_log_data(
+                        "state",
+                        format!("ended {}: {}", e.outcome, e.message),
+                        Some(json!({"outcome": e.outcome, "by": by})),
+                    );
                 }
             }
             self.shared.publish(&self.id, v.clone());
             if done {
                 let at = *finished_at.get_or_insert_with(Instant::now);
-                if self.data.pump_done() || at.elapsed() > Duration::from_secs(5) {
-                    let (_, points) = self.data.survey();
-                    facts.records.finish(&points, v.peak, &v);
+                let pump_done = self.data.pump_done();
+                if pump_done || at.elapsed() > Duration::from_secs(5) {
+                    // The pump has gone: the service goes with the station, and the
+                    // streams' taps hand the writer their last frames. A pump that has
+                    // not gone is left alone (a stuck driver is not waited on).
+                    if pump_done {
+                        self.host.release_idle();
+                    }
+                    self.finish_record(&mut facts, &v);
                     // One last publish, so the final view has every log entry.
                     self.shared.publish(&self.id, v);
                     break;
                 }
             }
         }
+    }
+
+    /// The run's results and its end, to the record: the survey line and each
+    /// channel's last display spectrum, then `end.json`. Sends only; the writer
+    /// finishes on its own.
+    fn finish_record(&self, facts: &mut Facts, v: &ExplorerView) {
+        let Some(record) = facts.record.take() else {
+            return;
+        };
+        let (revision, points) = self.data.survey();
+        let channel = self.base.control.as_ref().map(|c| c.index);
+        let table = &facts.table;
+        for (name, d, arrays) in
+            records::survey_result(revision, channel, &self.base.control_unit, &points)
+                .into_iter()
+                .chain(records::spectra_result(&self.data.spectra(), table))
+        {
+            record.put_result(&name, d, arrays, None);
+        }
+        self.shared.detach_record();
+        let frames = self.shared.station_frame.load(Ordering::Relaxed);
+        let frames = (frames != crate::random::run::NO_FRAME).then_some(frames);
+        record.finish(records::end_map(&facts.run_uid, v, now_unix(), frames));
     }
 
     fn compose(
@@ -668,7 +985,7 @@ impl ExplorerRun {
         let by = self
             .shared
             .ended_by()
-            .unwrap_or_else(|| "the operator".into());
+            .unwrap_or_else(|| UNNAMED_SENDER.into());
         // The core's axis, in the wire's word.
         let axis = |a: &dyn std::fmt::Debug| match format!("{a:?}").as_str() {
             "Velocity" => "velocity",
@@ -695,6 +1012,10 @@ impl ExplorerRun {
                 StopCause::Operator => {
                     end.outcome = "operator_stop";
                     end.message = format!("Stopped by {by}: {tail}.");
+                }
+                StopCause::SafeStop if by == crate::session::LIMIT_BY => {
+                    end.outcome = "safe_stop";
+                    end.message = format!("{}: {tail}.", crate::session::LIMIT_WORDS);
                 }
                 StopCause::SafeStop => {
                     end.outcome = "safe_stop";
@@ -771,8 +1092,19 @@ impl ExplorerRun {
 struct Facts {
     lookahead: u32,
     clock: &'static str,
-    records: Records,
+    /// The run's record until its end is sent.
+    record: Option<RunRecord>,
+    status: Arc<RecordStatus>,
+    run_uid: String,
+    /// The table the run started on, for the results' units.
+    table: ChannelTable,
     _guard: Option<hertzforge_station::lock::LockGuard>,
+}
+
+/// The record opened at start, and the run's identity in it.
+struct Kept {
+    record: RunRecord,
+    run_uid: String,
 }
 
 /// What the view composer carries from one snapshot to the next.
@@ -782,4 +1114,59 @@ struct Track {
     measured: Option<(f64, f64)>,
     /// The tone at the last running snapshot: where the end began.
     tone: (Option<f64>, Option<f64>),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RunData;
+
+    fn named(by: &str) -> Option<Option<String>> {
+        Some(Some(by.into()))
+    }
+
+    #[test]
+    fn an_intent_landing_after_its_ask_timed_out_names_nobody_and_shifts_no_one() {
+        let d = RunData::default();
+        // A's ask times out; its intent (0) lands later, while B's ask is in flight.
+        let a = d.intent_asked("A".into());
+        d.intent_refused(a);
+        let b = d.intent_asked("B".into());
+        assert_eq!(
+            d.intent_sender(0),
+            None,
+            "B's ask may be intent 0's: it waits"
+        );
+        d.intent_answered(b, 1);
+        assert_eq!(d.intent_sender(0), Some(None));
+        assert_eq!(d.intent_sender(1), named("B"));
+    }
+
+    #[test]
+    fn an_intent_the_ring_dropped_shifts_no_one() {
+        let d = RunData::default();
+        let a = d.intent_asked("A".into());
+        d.intent_answered(a, 0);
+        let b = d.intent_asked("B".into());
+        d.intent_answered(b, 1);
+        // Intent 0 was dropped by the host's ring: 1 comes first.
+        assert_eq!(d.intent_sender(1), named("B"));
+        let c = d.intent_asked("C".into());
+        d.intent_answered(c, 2);
+        assert_eq!(d.intent_sender(2), named("C"));
+    }
+
+    #[test]
+    fn a_refused_ask_and_an_intent_nobody_asked_for_name_nobody() {
+        let d = RunData::default();
+        let a = d.intent_asked("A".into());
+        d.intent_refused(a);
+        assert_eq!(d.intent_sender(0), Some(None));
+        // Two asks answered out of their order each keep their own name.
+        let b = d.intent_asked("B".into());
+        let c = d.intent_asked("C".into());
+        d.intent_answered(c, 1);
+        d.intent_answered(b, 2);
+        assert_eq!(d.intent_sender(1), named("C"));
+        assert_eq!(d.intent_sender(2), named("B"));
+    }
 }

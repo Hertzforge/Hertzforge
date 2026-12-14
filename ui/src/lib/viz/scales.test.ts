@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bandClass, DEFAULT_BAND, errorPosition, errorRgb, lightness, oklchToRgb, sequentialRgb, type RowBand, type ThemeKind } from './scales';
+import { bandClass, bandWords, errorPosition, errorRgb, lightness, oklchToRgb, sequentialRgb, type RowBand, type ThemeKind } from './scales';
 
 const band: RowBand = { alarm_db: [3, 3], abort_db: [6, 6] };
 const L = (db: number, theme: ThemeKind, b = band) => {
@@ -89,8 +89,23 @@ describe('the error scale is ordered by lightness (colorblind-safe)', () => {
 		expect(bandClass(-2.5, lopsided)).toBe(2);
 		expect(bandClass(5, lopsided)).toBe(1);
 		expect(errorPosition(-1, lopsided)).toEqual({ side: 0, cls: 0, t: 1 });
-		expect(bandClass(3, DEFAULT_BAND)).toBe(0);
-		expect(bandClass(3.0001, DEFAULT_BAND)).toBe(1);
+		// on the edge is inside, as the core judges a limit (`compliance.beyond`)
+		expect(bandClass(3, band)).toBe(0);
+		expect(bandClass(3.0001, band)).toBe(1);
+		expect(bandClass(-6, band)).toBe(1);
+	});
+
+	it('judges nothing that is not a number, nor a row the service sent no band for', () => {
+		for (const v of [NaN, Infinity, -Infinity]) {
+			expect(bandClass(v, band), `${v}`).toBeNull();
+			expect(bandWords(v, band), `${v}`).toBe('not judged');
+		}
+		expect(bandClass(9, undefined)).toBeNull();
+		expect(bandWords(9, undefined)).toBe('not judged');
+		expect(bandWords(9, band)).toBe('beyond abort');
+		const c = [9, 9, 9];
+		expect(errorRgb(9, undefined, 'light', c)).toBe(false);
+		expect(lightness(c)).toBeGreaterThan(95);
 	});
 
 	it('a missing value is reported and drawn neutral', () => {

@@ -3,11 +3,9 @@
 The reading sums the lines a tone leaks into, less the floor beside
 them, times the spacing: the tone's mean square whatever the spacing and
 window, where the spike's height moves with both. Pinned against hand
-values (Harris's noise bandwidths and scalloping losses), against a
-composite of four tones on a 1 grms floor read at 1 Hz and 4 Hz lines,
-and against single tones of known amplitude in a known floor, under
-every window the averaging offers. Then the plot, the project's record
-of the window, and the reading in the window.
+values (Harris's noise bandwidths and scalloping losses), against single
+tones of known amplitude in a known floor, under every window the
+averaging offers.
 """
 
 from __future__ import annotations
@@ -15,41 +13,13 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from hertzforge.core.data import Psd, TimeHistory
+from hertzforge.core.data import Psd
 from hertzforge.core.tone_readout import (
     leakage,
     read_tone,
-    spike_height,
 )
 
 G = 9.80665
-
-FS = 2048.0
-
-#: four tones of a rotor test, Hz and g peak: one small at the floor's
-#: lower edge, three standing well clear of it
-TONES = ((4.86, 0.12), (19.44, 1.944), (38.88, 2.50), (58.32, 1.50))
-
-
-def _floor(seconds, low=5.0, high=500.0, grms=1.0, seed=3304):
-    """Gaussian noise flat from `low` to `high` Hz at `grms`, in g."""
-    rng = np.random.default_rng(seed)
-    n = int(seconds * FS)
-    spectrum = np.fft.rfft(rng.standard_normal(n))
-    f = np.fft.rfftfreq(n, 1.0 / FS)
-    spectrum[(f < low) | (f > high)] = 0.0
-    x = np.fft.irfft(spectrum, n)
-    return x * grms / np.sqrt(np.mean(x ** 2))
-
-
-def _history(tones=TONES, seconds=60.0, seed=3304):
-    """A floor of 1 grms with `tones` added, stored in m/s^2."""
-    x = _floor(seconds, seed=seed)
-    t = np.arange(len(x)) / FS
-    for f, amplitude in tones:
-        x = x + amplitude * np.sin(2.0 * np.pi * f * t + f)
-    return TimeHistory(t, x[None] * G, response_dof=['1Z+'],
-                       ordinate_dim=['acceleration'], ordinate_unit=['g'])
 
 
 @pytest.mark.parametrize('beta,half', [(0.0, 1), (14.0, 5), (40.0, 13)])
@@ -65,21 +35,6 @@ def test_the_lines_of_any_placement_hold_the_whole_tone():
     for offset in (0.0, 0.17, 0.5):
         shares = kernel.share(np.arange(256) - 128 - offset)
         assert shares.sum() == pytest.approx(1.0, rel=1e-9)
-
-
-def test_the_spike_height_goes_as_one_over_the_spacing():
-    """The guide's arithmetic: 1.944 g peak is 1.89 g², which stands
-    at 1.26 g²/Hz at 1 Hz lines under Hann and a quarter of that at
-    4 Hz."""
-    assert spike_height(1.944, 1.0) == pytest.approx(1.2598, abs=1e-4)
-    assert spike_height(1.944, 4.0) == pytest.approx(1.2598 / 4, abs=1e-4)
-    assert spike_height(1.944, 1.0, 'boxcar') == pytest.approx(1.8896,
-                                                              abs=1e-4)
-    # and between lines it reads short, by the scalloping
-    assert spike_height(1.944, 1.0, offset=0.5) == pytest.approx(
-        1.944 ** 2 / 2 / 1.5 * leakage('hann').scallop(0.5), rel=1e-9)
-    with pytest.raises(ValueError, match='positive'):
-        spike_height(1.0, 0.0)
 
 
 def test_read_tone_works_on_bare_arrays():

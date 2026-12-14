@@ -90,13 +90,8 @@ lag. The peak is still the peak of the samples, because that is how a
 sampled controller reads it.
 
 The waveform, the band's shape and its weighting all come from the same
-filter. A controller reports a level; the view that explains it draws
-the record through the band, the band's magnitude about the drive, and
-the band's weighting of the record before any instant
-(`plot.tracking_filter`). All three come from here, so the plot cannot
-describe a different filter from the one that read the level.
-`track_waveform` runs `track_sine`'s own band over every sample of the
-span, and `SineTracking.response` and `SineTracking.weighting` are the
+filter. `track_waveform` runs `track_sine`'s own band over every sample
+of the span, and `SineTracking.response` and `SineTracking.weighting` are the
 frequency and impulse responses of the same Butterworth modes the band
 is integrated with, at the corner a given drive frequency has, since a
 proportional band has a different corner at every instant.

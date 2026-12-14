@@ -1,7 +1,7 @@
 """Editing a geometry and what is drawn on it, and the project's own
 structure: the entity tables, the coordinate system gizmo,
 the DOF arrows and sensors of the 3-D view,
-Work Up, channel roles and DOF names, a channel table's
+Auto Compute, channel roles and DOF names, a channel table's
 control loops, and the object groups.
 
 A geometry's nodes, coordinate systems, elements and element groups are
@@ -22,14 +22,19 @@ from typing import Any
 
 import numpy as np
 
-from . import group_cells
+from hertzforge.core.geometry import point_extent
+from hertzforge.drawing.viz.geometry import dof_arrow_solids
+
+from . import display_units, group_cells
 from . import views as v
-from .descriptors import Operation, Option, Param, Workspace
-from .mesh import drawn_mesh
+from .descriptors import TREE_PICKS, Operation, Option, Param, Workspace
+from .mesh import drawn_mesh, element_colors
 from .ops_files import SAVED_KINDS
 from .ops_project import DATA_KINDS
-from .parsing import parse_id_runs
-from .protocol import refused
+from .ops_project import MORE as MORE_HISTORIES
+from .ops_project import MORE_RECORDS as MORE_PICKS
+from .parsing import each_picked, parse_id_runs, parse_optional_picks
+from .protocol import core_refusals, refused, refusing
 
 ANY = 'objects:' + '|'.join(SAVED_KINDS)
 
@@ -45,15 +50,6 @@ ID_ARRAYS = {'nodes': 'node_id', 'coordinate_systems': 'cs_id', 'elements': 'ele
 
 
 # ---- drawing ------------------------------------------------------------------------
-
-def _extent(points: np.ndarray) -> float:
-    """How far the farthest point is from their center: the size an
-    arrow or an axis is drawn against."""
-    if not len(points):
-        return 1.0
-    return float(np.sqrt(((points - points.mean(axis=0)) ** 2).sum(axis=1).max())) or 1.0
-
-
 def _drawn(title: str, geometry: Any, extra_nodes: Any = None,
            extra_lines: Any = None) -> dict:
     """The geometry with every node, its faces and lines, and `extra_nodes`
@@ -74,8 +70,17 @@ def _drawn(title: str, geometry: Any, extra_nodes: Any = None,
     if len(soup):
         triangles = np.vstack([triangles, len(nodes) + np.arange(len(soup)).reshape(-1, 3)])
         nodes = np.vstack([nodes, soup])
+    from . import scans
+
+    # the nodes no line or face is drawn through, as points, so a geometry of measured
+    # points shows while its coordinate system is moved or one of its groups is picked
+    points, _note = scans.layers(geometry)
+    # the first rows are the geometry's own nodes, so their ids caption and number them;
+    # every element in its own color, as the plot of the geometry draws it
     return v.shape3d(title, 'm' if geometry.units_defined else 'undefined', nodes, [],
-                     triangles=triangles, lines=lines)
+                     triangles=triangles, lines=lines, node_ids=np.asarray(geometry.node_id),
+                     element_colors=element_colors(geometry),
+                     **({'points': points} if points else {}))
 
 
 def _solid_surfaces(geometry: Any) -> np.ndarray:
@@ -100,25 +105,10 @@ def frames(geometry: Any, drawn: Any = None) -> list[dict[str, Any]]:
     matrices = np.asarray(geometry.cs_matrix, dtype=float).reshape(-1, 4, 3)
     model = np.asarray(geometry.node_xyz if drawn is None else drawn, dtype=float).reshape(-1, 3)
     points = np.vstack([model, matrices[:, 3]])
-    length = 0.25 * _extent(points)
+    length = 0.25 * point_extent(points)
     return [{'origin': [float(c) for c in matrix[3]],
              'axes': [[float(c) for c in matrix[axis]] for axis in range(3)],
              'length': float(length)} for matrix in matrices]
-
-
-def _arrow(start: np.ndarray, end: np.ndarray, nodes: list, lines: list) -> None:
-    """A shaft from `start` to `end` and a head of two barbs at `end`."""
-    along = end - start
-    length = float(np.linalg.norm(along))
-    if not length > 0:
-        return
-    unit = along / length
-    side = np.cross(unit, (0.0, 0.0, 1.0) if abs(unit[2]) < 0.9 else (1.0, 0.0, 0.0))
-    side /= np.linalg.norm(side)
-    base = len(nodes)
-    nodes += [start, end, end - 0.25 * length * unit + 0.12 * length * side,
-              end - 0.25 * length * unit - 0.12 * length * side]
-    lines += [(base, base + 1), (base + 1, base + 2), (base + 1, base + 3)]
 
 
 # ---- tables -------------------------------------------------------------------------
@@ -156,6 +146,26 @@ def _number(value: Any) -> str:
 PAGE_ROWS = 1000
 
 
+def part_link(kind: str, name: str) -> str:
+    """What ties the views of one kind of a geometry's entities: one marked in one view
+    (a row of the node table, a click in the 3-D view, a row of the tree) is marked in the
+    others. The shell's tree builds the same words for its rows.
+
+    Parameters
+    ----------
+    kind : str
+        'nodes', 'systems' or 'elements'.
+    name : str
+        The geometry's name in the project.
+
+    Returns
+    -------
+    str
+        The link the views carry, as `marks.link` or a `mark_sets` entry's `link`.
+    """
+    return f'{kind}:{name}'
+
+
 def picked_rows(geometry: Any, kind: str, family: str = '', groups: str = '') -> np.ndarray | None:
     """The rows, by index, of the part an entity table is about: a family's elements, or
     element groups' elements or the groups themselves. None for every row."""
@@ -182,7 +192,7 @@ def entity_columns(geometry: Any, kind: str) -> list[str]:
         return ['CS', 'Name', 'Type', *(f'Origin {a} [{unit}]' for a in 'XYZ'),
                 *(f'Rotation {a} [°]' for a in 'XYZ')]
     if kind == 'elements':
-        return ['Element', 'Type', 'Element group', 'Nodes']
+        return ['Element', 'Type', 'Element group', 'Nodes', 'Color']
     return ['Element group', 'Name', 'Elements', 'Elements are', 'Count',
             *group_cells.titles(geometry)]
 
@@ -191,6 +201,7 @@ def entity_rows(geometry: Any, kind: str, indices: Any) -> list[list[str]]:
     """The cells of the entities at `indices`, and of no others: a page of a long table
     is written without writing the rest."""
     from hertzforge.core.geometry import CS_TYPES, ELEMENT_TYPES
+    from hertzforge.drawing.viz.geometry import color_text
     from hertzforge.rotate import angles_of
 
     indices = [int(k) for k in indices]
@@ -212,7 +223,8 @@ def entity_rows(geometry: Any, kind: str, indices: Any) -> list[list[str]]:
         return [[str(int(geometry.elem_id[k])),
                  ELEMENT_TYPES.get(int(geometry.elem_type[k]), ('unknown',))[0],
                  labels.get(int(geometry.elem_group[k]), ''),
-                 ' '.join(str(int(n)) for n in geometry.elem_conn[k])] for k in indices]
+                 ' '.join(str(int(n)) for n in geometry.elem_conn[k]),
+                 color_text(int(geometry.elem_color[k]))] for k in indices]
     elem_group = np.asarray(geometry.elem_group)
     rows = []
     for k in indices:
@@ -222,6 +234,26 @@ def entity_rows(geometry: Any, kind: str, indices: Any) -> list[list[str]]:
                      group_cells.family(geometry, group) or 'empty', str(len(members)),
                      *group_cells.cells(geometry, group)])
     return rows
+
+
+def _element_choices(geometry: Any, picked: Any) -> dict[str, list[str]]:
+    """What an element table's Type and Color cells offer: the types of the families its
+    rows hold (every family when it has none), and the palette's colors."""
+    from hertzforge.core.geometry import ELEMENT_TYPES, element_family
+    from hertzforge.drawing.viz.geometry import PALETTE, color_text
+
+    codes = np.asarray(geometry.elem_type, dtype=int)
+    shown = codes if picked is None else codes[picked]
+    families = {element_family(int(c)) for c in np.unique(shown)} or set(FAMILY_ADD_TYPES)
+    return {'type': [word for c, (word, _n, _r) in ELEMENT_TYPES.items()
+                     if element_family(c) in families],
+            'color': [color_text(k) for k in range(len(PALETTE))]}
+
+
+def _hex(index: int) -> str:
+    from hertzforge.drawing.viz.geometry import color_rgb
+
+    return '#' + ''.join(f'{round(255 * c):02x}' for c in color_rgb(index))
 
 
 def entity_table(geometry: Any, kind: str, title: str, name: str | None = None,
@@ -234,21 +266,41 @@ def entity_table(geometry: Any, kind: str, title: str, name: str | None = None,
     it sends its first and its count, the rest asked for as they are
     scrolled to. `family` or `groups` keeps a part's rows (`picked_rows`),
     and its edits and pages say the same part, so a row is the part's."""
+    from hertzforge.drawing.viz.geometry import color_index
+
     picked = picked_rows(geometry, kind, family, groups)
     count = len(getattr(geometry, ID_ARRAYS[kind])) if picked is None else len(picked)
     sent = min(count, PAGE_ROWS) if name is not None else count
     indices = np.arange(sent) if picked is None else picked[:sent]
     rows = entity_rows(geometry, kind, indices)
     part = {key: value for key, value in (('family', family), ('groups', groups)) if value}
+    choices, kinds = (group_cells.choices(), None) if kind == 'groups' else (None, None)
+    if kind == 'elements':
+        choices, kinds = _element_choices(geometry, picked), {'type': 'choice', 'color': 'choice'}
     edit = None if name is None else v.editing(
         'project.set_entity_cell', {'geometry': name, 'kind': kind, **part}, FIELDS[kind],
-        group_cells.choices() if kind == 'groups' else None)
+        choices, kinds)
+    if edit is not None and kind == 'elements':
+        # each color's cell shows its swatch
+        edit['swatches'] = {'color': {choice: _hex(color_index(choice))
+                                      for choice in choices['color']}}
     if edit is not None:
         # the rows are the entities, so Delete takes rows, not cells: each by its id,
         # the first column
         edit['remove'] = {'op': 'project.delete_entities',
-                          'params': {'geometry': name, 'kind': kind}, 'column': 0}
+                          'params': {'geometry': name, 'kind': kind, **part}, 'column': 0}
     table = v.table(title, entity_columns(geometry, kind), rows, edit)
+    if name is not None and kind in ('nodes', 'elements'):
+        # its rows and the nodes or elements of the view beside it are marked together
+        table['marks'] = {'link': part_link(kind, name), 'column': 0}
+    if name is not None and kind == 'coordinate_systems':
+        # the row picked is the system the arrows and rings in the view are on
+        # and the rows added to it with Cmd or Shift move with it, or the whole geometry
+        table['select'] = {'op': 'project.view_entities',
+                           'params': {'geometry': name, 'kind': kind}, 'param': 'cs',
+                           'column': 0, 'with': 'together', 'legend': list(PIVOT_LEGEND),
+                           'toggle': {'param': 'whole', 'label': 'Whole geometry',
+                                      'on': False}}
     if name is not None and count > sent:
         table['total'] = count
         table['more'] = {'method': 'project.entity_rows',
@@ -264,27 +316,64 @@ def _pick(name: str, geometry: Any, kind: str, element: dict[str, Any] | None) -
     ids = [int(n) for n in geometry.node_id]
     if kind == 'nodes':
         return v.picking('project.add_node', {'geometry': name}, 'point',
-                         'Click in the view to place a node', ids=ids)
+                         'Click in the view to place a node', ids=ids, in_display=True)
     if kind == 'coordinate_systems':
         return v.picking('project.add_coordinate_system', {'geometry': name}, 'point',
-                         'Click in the view to place a coordinate system', ids=ids)
+                         'Click in the view to place a coordinate system', ids=ids, in_display=True)
     if kind != 'elements':
         return None
-    from hertzforge.core.geometry import ELEMENT_TYPES
+    from hertzforge.core.geometry import ELEMENT_TYPES, element_family
 
     element = element or {'family': FAMILY.default, 'type': '', 'group': 0}
     family = element['family']
-    code, count = FAMILY_ADD_TYPES[family]
-    chained = ELEMENT_TYPES[code][2] == 'line'
-    hint = (f'Click nodes in order, then press Enter for the line of {family}' if chained
-            else f'Click {count} node{"s" * (count != 1)} to make one of the {family}')
-    return v.picking('project.add_element', {'geometry': name, **element}, 'nodes', hint,
-                     ids=ids, count=0 if chained else count,
-                     param='nodes')
+    # the type Add mode makes: the one picked in its Type list, or the family's own
+    wanted = str(element.get('type') or '').strip().lower()
+    code = next((c for c, (word, _n, _r) in ELEMENT_TYPES.items()
+                 if word == wanted and element_family(c) == family), FAMILY_ADD_TYPES[family][0])
+    word = ELEMENT_TYPES[code][0]
+    count, hint = _clicks(code)
+    pick = v.picking('project.add_element', {'geometry': name, **element, 'type': word},
+                     'nodes', hint, ids=ids, count=count, param='nodes')
+    pick['settings'] = _add_settings(geometry, family)
+    return pick
+
+
+def _clicks(code: int) -> tuple[int, str]:
+    """How many clicked nodes make an element of this type (0: a line through as many as
+    are clicked, then Enter), and the hint that says so."""
+    from hertzforge.core.geometry import ELEMENT_TYPES
+
+    word, count, render = ELEMENT_TYPES[code]
+    if render == 'line':
+        return 0, f'Click nodes in order, then press Enter for the line of {word} elements'
+    return count, f'Click {count} node{"s" * (count != 1)} to make a {word}'
+
+
+def _add_settings(geometry: Any, family: str) -> list[dict[str, Any]]:
+    """What Add mode asks beside the clicks: the type of the family to make, and the
+    element group it goes in, of the groups that hold that family, or hold nothing yet and
+    were made for it or for no family (`Geometry.group_family`)."""
+    from hertzforge.core.geometry import ELEMENT_TYPES, element_family
+
+    held: dict[int, set[str]] = {int(g): set() for g in geometry.group_id}
+    for code, group in zip(geometry.elem_type, geometry.elem_group, strict=True):
+        held.setdefault(int(group), set()).add(element_family(int(code)))
+    made_for = geometry.group_family
+    groups = [{'value': int(g), 'label': _group_label(geometry, k)}
+              for k, g in enumerate(geometry.group_id)
+              if held[int(g)] == {family}
+              or (not held[int(g)] and made_for.get(int(g), family) == family)]
+    return [
+        {'param': 'type', 'label': 'Type',
+         # each type says how many clicks make one, so the view counts them as it is picked
+         'options': [{'value': word, 'label': word, 'count': _clicks(c)[0], 'hint': _clicks(c)[1]}
+                     for c, (word, _n, _r) in ELEMENT_TYPES.items() if element_family(c) == family]},
+        {'param': 'group', 'label': 'Element group',
+         'options': [{'value': 0, 'label': 'First or new'}, *groups]}]
 
 
 def _shown(name: str, geometry: Any, kind: str, said: str = '',
-           element: dict[str, Any] | None = None, **part: str) -> list[dict]:
+           element: dict[str, Any] | None = None, adds: bool = True, **part: str) -> list[dict]:
     """The geometry drawn, with its coordinate systems' axes when they are
     the entities in hand and what a click in it adds (`_pick`), and the
     table of `kind` (of a part's rows, when `family` or `groups` names one)."""
@@ -295,46 +384,156 @@ def _shown(name: str, geometry: Any, kind: str, said: str = '',
     if kind == 'coordinate_systems':
         drawn['frames'] = frames(geometry, drawn['nodes'])
     pick = _pick(name, geometry, kind, element)
-    if pick is not None:
+    # a node or a coordinate system is placed by a click only while one is being added
+    # (`adds`): a click while their table was edited placed one nobody asked for
+    # (Brandon, 2026-11-17)
+    if pick is not None and (adds or kind not in ('nodes', 'coordinate_systems')):
         drawn['pick'] = pick
+    if kind == 'nodes':
+        drawn['marks'] = {'link': part_link('nodes', name)}
+    if kind == 'elements':
+        # in Select mode a click in the view marks the element under it, as its row does
+        # and Delete there removes the elements marked, as it does in the table
+        drawn['mark_sets'] = [{**_table_element_marks(name, geometry, **part), 'clicks': True,
+                               'remove': {'op': 'project.delete_entities',
+                                          'params': {'geometry': name, 'kind': 'elements', **part}}}]
+        if len(drawn['mark_sets'][0]['ids']) == MARKED_ELEMENTS:
+            drawn['note'] = (f'Rows after the first {MARKED_ELEMENTS} are not highlighted '
+                             'in the view.')
     return [drawn, entity_table(geometry, kind, title, name, **part)]
 
 
-def part_entities(name: str, geometry: Any, part: dict[str, Any]) -> list[dict] | None:
-    """What a part of a geometry picked in the tree shows: its entities as a table
-    beside the geometry, cells typed over and rows deleted in place, as the earlier
-    toolset's edit mode had them (Brandon, 2026-11-10). The nodes or coordinate
-    systems; a family's elements; element groups and their elements. None for a part
-    with no table of its own (solids, mated surfaces)."""
-    from hertzforge.core.geometry import FAMILY_LABELS
+#: the most elements of an element table the 3-D view beside it highlights
+MARKED_ELEMENTS = 10_000
 
+
+def _table_element_marks(name: str, geometry: Any, family: str = '', groups: str = ''
+                         ) -> dict[str, Any]:
+    """The elements of an element table as the view beside it highlights the ones whose
+    rows are selected: each element's id, the rows of its nodes (ringed), and its faces and
+    edges (`mesh.element_highlights`), for the table's first `MARKED_ELEMENTS` rows."""
+    from .mesh import element_highlights
+
+    picked = picked_rows(geometry, 'elements', family, groups)
+    elements = np.arange(len(geometry.elem_id)) if picked is None else picked
+    elements = elements[:MARKED_ELEMENTS]
+    rows = {int(node): row for row, node in enumerate(geometry.node_id)}
+    faces, edges = element_highlights(geometry, elements)
+    return {'link': part_link('elements', name),
+            'ids': [int(geometry.elem_id[element]) for element in elements],
+            'rows': [[rows[int(node)] for node in geometry.elem_conn[element]
+                      if int(node) in rows] for element in elements],
+            'faces': faces, 'edges': edges}
+
+
+def part_entities(name: str, geometry: Any, part: dict[str, Any]) -> list[dict] | None:
+    """What a part of a geometry picked in the tree shows: the geometry drawn, with the
+    coordinate systems' axes when they are the part, and no table: a part's table is its
+    Edit verb (`view_entities`), not its plot (Brandon, 2026-11-13). None for a part
+    drawn another way (solids, mated surfaces)."""
     from .verbs import part_key, picked_ids
 
     where = part_key(part)
-    if where in ('part:nodes', 'part:coordinate_systems'):
-        return _shown(name, geometry, where.removeprefix('part:'))
-    if where == 'family':
-        family = str(part['id'])
-        element = {'family': family, 'type': '', 'group': 0} if family in FAMILY_ADD_TYPES else None
-        return _shown(name, geometry, 'elements', FAMILY_LABELS.get(family, family).lower(),
-                      element, family=family)
-    if where == 'group':
-        groups = [int(g) for g in picked_ids(part)]
-        runs = id_runs_text(groups)
-        said = ('element group ' if len(groups) == 1 else 'element groups ') + runs
-        drawn, elements = _shown(name, geometry, 'elements', said, groups=runs)
-        return [drawn, entity_table(geometry, 'groups', f'Element groups of {name}: ' + runs,
-                                    name, groups=runs), elements]
-    return None
+    if where not in ('part:nodes', 'part:coordinate_systems', 'family', 'group'):
+        return None
+    drawn = _drawn(name, geometry)
+    if where == 'part:nodes':
+        drawn['marks'] = {'link': part_link('nodes', name)}
+    elif where == 'part:coordinate_systems':
+        drawn['frames'] = frames(geometry, drawn['nodes'])
+        # a system's row in the tree marks its origin among the frames drawn
+        drawn['mark_sets'] = [{'link': part_link('systems', name), 'frames': True,
+                               'ids': [int(cs) for cs in geometry.cs_id]}]
+    elif where == 'group':
+        _mark_points(drawn, geometry, picked_ids(part))
+        drawn['mark_sets'] = [_element_marks(name, geometry, picked_ids(part))]
+    return [drawn]
+
+
+def _element_marks(name: str, geometry: Any, groups: Any) -> dict[str, Any]:
+    """The elements of the groups picked, as the view marks them one at a time: each
+    element's id and the rows of its nodes, which an element's row in the tree rings. The
+    first of a large group's, the ones the tree lists (`tree.listed_elements`)."""
+    from .tree import listed_elements
+
+    rows = {int(node): row for row, node in enumerate(geometry.node_id)}
+    listed = listed_elements(geometry)
+    # in the geometry's order, as the tree lists them group by group
+    elements = sorted(element for group in {int(group) for group in groups}
+                      for element in listed.get(group, ()))
+    return {'link': part_link('elements', name),
+            'ids': [int(geometry.elem_id[element]) for element in elements],
+            'rows': [[rows[int(node)] for node in geometry.elem_conn[element]
+                      if int(node) in rows] for element in elements]}
+
+
+def _mark_points(drawn: dict, geometry: Any, groups: Any) -> None:
+    """The points of the element groups picked, drawn over the rest in their own color."""
+    from . import scans
+
+    layer = scans.picked_layer(geometry, [int(g) for g in groups])
+    if layer is not None:
+        drawn['points'] = [*drawn.get('points', ()), layer]
 
 
 # ---- View Entities and the edits ----------------------------------------------------
 
 def view_entities(project: Any, params: dict[str, Any]) -> list[dict]:
-    """`project.view_entities`: one kind of a geometry's entities as its
-    table, beside the geometry drawn."""
+    """`project.view_entities`, a part's Edit: its entities as a table beside the geometry
+    drawn, cells typed over and rows deleted in place (Brandon, 2026-11-13: the table is
+    editing's, not the plot's). The nodes or coordinate systems; a family's elements
+    (`family`), a click on its nodes adding one; element groups and their elements, with
+    their connections (`groups`). The coordinate system on the row picked (`cs`), or the
+    only one, has the arrows and rings on it: dragging them slides and turns it, as typing
+    in its row does (Brandon, 2026-11-17)."""
+    from hertzforge.core.geometry import FAMILY_LABELS
+
     name = params['geometry']
-    return _shown(name, project[name], params['kind'])
+    geometry = project[name]
+    family, runs = params['family'].strip(), params['groups'].strip()
+    if runs:
+        groups = parse_id_runs(runs)
+        runs = id_runs_text(groups)
+        return _group_views(name, geometry, groups,
+                            ('element group ' if len(groups) == 1 else 'element groups ') + runs)
+    if family:
+        return _shown(name, geometry, 'elements', FAMILY_LABELS.get(family, family).lower(),
+                      _family_element(family), family=family)
+    views = _shown(name, geometry, params['kind'], adds=False)
+    if params['kind'] == 'coordinate_systems':
+        ids = [int(c) for c in geometry.cs_id]
+        # -1 is none: a system may be numbered 0, and its row puts the arrows and rings on it
+        cs = params['cs'] if params['cs'] >= 0 else (ids[0] if len(ids) == 1 else None)
+        if cs is not None:
+            cs = _system(geometry, cs)
+            views = _with_gizmo(views, name, geometry, cs, _riders(geometry, cs, params),
+                                bool(params.get('whole')))
+    return views
+
+
+def _group_views(name: str, geometry: Any, groups: list[int], said: str) -> list[dict]:
+    """Element groups' Edit: the geometry drawn, the groups' table and their elements'
+    table. Add mode makes an element of the groups' family, in the group when one is
+    picked, and shows the groups again."""
+    from hertzforge.core.geometry import element_family
+
+    runs = id_runs_text(groups)
+    rows = picked_rows(geometry, 'elements', groups=runs)
+    families = {element_family(int(geometry.elem_type[r])) for r in rows}
+    family = families.pop() if len(families) == 1 else ''
+    element = None
+    if family in FAMILY_ADD_TYPES:
+        element = {'family': family, 'type': '', 'group': groups[0] if len(groups) == 1 else 0,
+                   'groups': runs}
+    drawn, elements = _shown(name, geometry, 'elements', said, element, groups=runs)
+    _mark_points(drawn, geometry, groups)
+    return [drawn, entity_table(geometry, 'groups', f'Element groups of {name}: ' + runs,
+                                name, groups=runs), elements]
+
+
+def _family_element(family: str) -> dict[str, Any] | None:
+    """What a click adds while a family's table is open: an element of that family."""
+    return {'family': family, 'type': '', 'group': 0} if family in FAMILY_ADD_TYPES else None
 
 
 def _optional_id(value: int) -> int | None:
@@ -342,24 +541,26 @@ def _optional_id(value: int) -> int | None:
 
 
 def _system(geometry: Any, cs: int) -> int:
-    """`cs` when the geometry has it, its first system for 0."""
-    if not cs:
+    """`cs` when the geometry has it; for 0, its first system, unless it has a
+    system numbered 0."""
+    held = {int(c) for c in geometry.cs_id}
+    if not cs and 0 not in held:
         return int(geometry.cs_id[0]) if len(geometry.cs_id) else 1
-    if cs not in {int(c) for c in geometry.cs_id}:
+    if cs not in held:
         raise refused(f'no coordinate system {cs}; the geometry has '
                       + ', '.join(str(int(c)) for c in geometry.cs_id))
     return cs
 
 
-X = Param('x', 'X', 'number', default=0.0, unit='m', step=0.001)
-Y = Param('y', 'Y', 'number', default=0.0, unit='m', step=0.001)
-Z = Param('z', 'Z', 'number', default=0.0, unit='m', step=0.001)
+X = Param('x', 'X', 'number', default=0.0, unit='m', step=0.001, length=True)
+Y = Param('y', 'Y', 'number', default=0.0, unit='m', step=0.001, length=True)
+Z = Param('z', 'Z', 'number', default=0.0, unit='m', step=0.001, length=True)
 NODE_ID = Param('id', 'Id (0: one more than the highest)', 'integer', default=0, min=0,
                 step=1)
-PLACEMENT_CS = Param('placement_cs', 'Placement CS (0: the first)', 'integer', default=0,
-                     min=0, step=1)
-DISPLACEMENT_CS = Param('displacement_cs', 'Displacement CS (0: the first)', 'integer',
-                        default=0, min=0, step=1)
+PLACEMENT_CS = Param('placement_cs', 'Placement CS (0: the first, if none is 0)', 'integer',
+                     default=0, min=0, step=1)
+DISPLACEMENT_CS = Param('displacement_cs', 'Displacement CS (0: the first, if none is 0)',
+                        'integer', default=0, min=0, step=1)
 
 
 def add_node(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -370,12 +571,10 @@ def add_node(project: Any, params: dict[str, Any]) -> list[dict]:
     geometry = project[name]
     placed = _system(geometry, params['placement_cs'])
     moved = _system(geometry, params['displacement_cs'])
-    try:
+    with core_refusals():
         node = geometry.add_node((params['x'], params['y'], params['z']),
                                  node_id=_optional_id(params['id']), def_cs=placed,
                                  disp_cs=moved)
-    except ValueError as error:
-        raise refused(str(error)) from None
     project.record_call(name, 'add_node', (params['x'], params['y'], params['z']),
                         node_id=int(node), def_cs=placed, disp_cs=moved)
     return _shown(name, geometry, 'nodes', f'added node {node}')
@@ -402,12 +601,10 @@ def add_coordinate_system(project: Any, params: dict[str, Any]) -> list[dict]:
     geometry = project[name]
     code = next(c for c, word in CS_TYPES.items() if word == params['type'])
     frame = frame_from_angles((params['rx'], params['ry'], params['rz']))
-    try:
+    with core_refusals():
         cs = geometry.add_coordinate_system(
             origin=(params['x'], params['y'], params['z']), rotation=frame[:3],
             cs_id=_optional_id(params['id']), name=params['name'], cs_type=code)
-    except ValueError as error:
-        raise refused(str(error)) from None
     project.record_call(name, 'add_coordinate_system',
                         origin=(params['x'], params['y'], params['z']),
                         rotation=np.asarray(frame[:3]).tolist(), cs_id=int(cs),
@@ -466,7 +663,7 @@ def add_element(project: Any, params: dict[str, Any]) -> list[dict]:
         raise refused(f'name the nodes the element joins, in order: {least} at least')
     code = _element_code(family, params['type'], len(nodes))
     group = params['group'] or None
-    try:
+    with core_refusals():
         if ELEMENT_TYPES[code or FAMILY_ADD_TYPES[family][0]][2] == 'line':
             held = geometry.add_beams(nodes, group=group,
                                       elem_type=code or FAMILY_ADD_TYPES[family][0])
@@ -479,10 +676,12 @@ def add_element(project: Any, params: dict[str, Any]) -> list[dict]:
             project.record_call(name, 'add_element', nodes, elem_type=code, group=group)
             said = (f'added {ELEMENT_TYPES[int(geometry.elem_type[row])][0]} element '
                     f'{int(geometry.elem_id[row])}')
-    except ValueError as error:
-        raise refused(str(error)) from None
+    if params['groups'].strip():
+        # added from element groups' Edit: those groups again
+        return _group_views(name, geometry, parse_id_runs(params['groups']), said)
+    # the family's own table again, as its Edit opened it, not every element
     return _shown(name, geometry, 'elements', said,
-                  {key: params[key] for key in ('family', 'type', 'group')})
+                  {key: params[key] for key in ('family', 'type', 'group')}, family=family)
 
 
 GROUP_NAME = Param('name', 'Name', 'string', default='')
@@ -491,15 +690,34 @@ GROUP_NAME = Param('name', 'Name', 'string', default='')
 def add_element_group(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.add_element_group`: an empty element group
     (`Geometry.add_group`), added outright since
-    an element group is not placed in space."""
+    an element group is not placed in space. With `family` it is that family's, listed
+    under it in the tree while it is empty and offered in its Edit's Add mode."""
     name = params['geometry']
     geometry = project[name]
-    try:
-        group = geometry.add_group(params['name'], _optional_id(params['id']))
-    except ValueError as error:
-        raise refused(str(error)) from None
-    project.record_call(name, 'add_group', params['name'], int(group))
-    return _shown(name, geometry, 'groups', f'added element group {group}')
+    family = params['family'].strip()
+    with core_refusals():
+        group = geometry.add_group(params['name'], _optional_id(params['id']), family=family)
+    project.record_call(name, 'add_group', params['name'], int(group), family=family)
+    return _shown(name, geometry, 'groups', f'added element group {group}'
+                  + (f' for the {family}' if family else ''))
+
+
+def move_elements(project: Any, params: dict[str, Any]) -> list[dict]:
+    """`project.move_elements`: elements put in another element group
+    (`Geometry.move_elements`), as dragging them onto it in the tree does; the group's
+    Edit views show after."""
+    name = params['geometry']
+    geometry = project[name]
+    ids = parse_id_runs(params['elements'])
+    if not ids:
+        raise refused('name the elements to move, such as 1-3, 7')
+    with core_refusals():
+        moved = geometry.move_elements(ids, params['group'])
+    project.record_call(name, 'move_elements', ids, int(params['group']))
+    views = view_entities(project, {'geometry': name, 'kind': 'elements', 'family': '',
+                                    'groups': str(params['group']), 'cs': -1})
+    views[-1]['title'] += f' ({moved} element{"s" * (moved != 1)} moved in)'
+    return views
 
 
 ENTITY = Param('entity', 'Id', 'integer', default=0, min=0, step=1)
@@ -507,7 +725,7 @@ FIELDS = {
     'nodes': ('id', 'x', 'y', 'z', 'placement_cs', 'displacement_cs'),
     'coordinate_systems': ('id', 'name', 'type', 'origin_x', 'origin_y', 'origin_z',
                            'rotation_x', 'rotation_y', 'rotation_z'),
-    'elements': ('id', 'type', 'group', 'nodes'),
+    'elements': ('id', 'type', 'group', 'nodes', 'color'),
     'groups': ('id', 'name', 'elements', None, None, *group_cells.KEYS),
 }
 FIELD = Param('field', 'Field', 'enum', default='id', options=tuple(
@@ -517,7 +735,8 @@ FIELD = Param('field', 'Field', 'enum', default='id', options=tuple(
         ('name', 'Name'), ('type', 'Type'), ('origin_x', 'Origin X'),
         ('origin_y', 'Origin Y'), ('origin_z', 'Origin Z'), ('rotation_x', 'Rotation X (°)'),
         ('rotation_y', 'Rotation Y (°)'), ('rotation_z', 'Rotation Z (°)'),
-        ('group', 'Element group'), ('nodes', 'Nodes'), ('elements', 'Elements'),
+        ('group', 'Element group'), ('nodes', 'Nodes'), ('color', 'Color'),
+        ('elements', 'Elements'),
         *((key, title) for key, title, *_rest in group_cells.COLUMNS))))
 VALUE = Param('value', 'Value', 'string', default='')
 
@@ -567,7 +786,9 @@ def _set_field(geometry: Any, kind: str, row: int, field: str, text: str) -> Non
         return
     if kind == 'nodes':
         if field == 'id':
-            geometry.renumber_node(row, _whole(text, 1))
+            # node 0 is a node like any other; a format that cannot hold it refuses it when
+            # it is written
+            geometry.renumber_node(row, _whole(text, 0))
         elif field in ('x', 'y', 'z'):
             # in the node's placement system (Brandon, 2026-11-11)
             local = geometry.node_local_xyz([row])[0]
@@ -583,7 +804,9 @@ def _set_field(geometry: Any, kind: str, row: int, field: str, text: str) -> Non
             geometry.node_disp_cs[row] = cs
     elif kind == 'coordinate_systems':
         if field == 'id':
-            geometry.renumber_coordinate_system(row, _whole(text, 1))
+            # system 0 is one like any other here; a Nastran deck, which reads 0 as its basic
+            # system, refuses it when it is written
+            geometry.renumber_coordinate_system(row, _whole(text, 0))
         elif field == 'name':
             geometry.cs_name[row] = text
         elif field == 'type':
@@ -620,13 +843,17 @@ def _set_field(geometry: Any, kind: str, row: int, field: str, text: str) -> Non
                     geometry.elem_group[row] = int(group)
                     return
             raise ValueError(f'no element group {wanted!r}; add it first')
-        else:
+        elif field == 'nodes':
             nodes = parse_id_runs(text, 'a node id')
             missing = set(nodes) - set(geometry.node_id.tolist())
             if missing:
                 raise ValueError(f'unknown nodes {sorted(missing)}')
             _check_nodes(int(geometry.elem_type[row]), nodes)
             geometry.elem_conn[row] = np.asarray(nodes, dtype=np.int64)
+        elif field == 'color':
+            from hertzforge.drawing.viz.geometry import color_index
+
+            geometry.elem_color[row] = color_index(text)
     else:
         if field == 'id':
             geometry.renumber_group(row, _whole(text, 1))
@@ -686,9 +913,11 @@ def set_entity(project: Any, params: dict[str, Any]) -> list[dict]:
                        params['field'], params['value'])
 
 
-def _set_at_row(project: Any, name: str, kind: str, row: int, field: str, value: str
-                ) -> list[dict]:
-    """One field of the entity on `row` written; ids may repeat, so the row says which."""
+def _set_at_row(project: Any, name: str, kind: str, row: int, field: str, value: str,
+                part: dict[str, str] | None = None) -> list[dict]:
+    """One field of the entity on `row` written; ids may repeat, so the row says which.
+    The table shown after is the `part`'s (`family` or `groups`) when one is named."""
+    part = part or {}
     geometry = project[name]
     if field not in FIELDS[kind]:
         raise refused(f'a {LABELS[kind]} has the fields {", ".join(filter(None, FIELDS[kind]))}; '
@@ -707,7 +936,12 @@ def _set_at_row(project: Any, name: str, kind: str, row: int, field: str, value:
         if said.startswith(('could not convert', 'invalid literal')):
             said = f'{value!r} is not a number'
         raise refused(f'{LABELS[kind]} {entity}, {field}: {said}') from None
-    return _shown(name, geometry, kind, f'{LABELS[kind]} {entity}, {field} set')
+    views = _shown(name, geometry, kind, f'{LABELS[kind]} {entity}, {field} set',
+                   _family_element(part.get('family', '')), adds=False, **part)
+    if kind == 'coordinate_systems':
+        # the arrows and rings stay on the system just typed into
+        views = _with_gizmo(views, name, geometry, int(geometry.cs_id[row]))
+    return views
 
 
 def set_entity_cell(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -723,13 +957,9 @@ def set_entity_cell(project: Any, params: dict[str, Any]) -> list[dict]:
         raise refused(f'the {LABELS[kind]} table has {count} rows; there is no row '
                       f'{params["row"]}')
     at = params['row'] - 1 if picked is None else int(picked[params['row'] - 1])
-    views = _set_at_row(project, params['geometry'], kind, at, params['column'],
-                        params['value'])
-    part = {key: value for key, value in part.items() if value}
-    if part:
-        # the part's own table again, not every row of the kind
-        views[-1] = entity_table(geometry, kind, views[-1]['title'], params['geometry'], **part)
-    return views
+    # the part's own table again, not every row of the kind
+    return _set_at_row(project, params['geometry'], kind, at, params['column'],
+                       params['value'], {key: value for key, value in part.items() if value})
 
 
 IDS = Param('ids', 'Ids, as 1-3, 7', 'string', default='')
@@ -755,7 +985,7 @@ def delete_entities(project: Any, params: dict[str, Any]) -> list[dict]:
     unknown = sorted(set(ids) - known)
     if unknown:
         raise refused(f'{name} has no {LABELS[kind]} {id_runs_text(unknown)}')
-    try:
+    with core_refusals():
         if kind == 'nodes':
             measured = sorted(set(ids) & project._data_nodes())
             if measured:
@@ -769,31 +999,27 @@ def delete_entities(project: Any, params: dict[str, Any]) -> list[dict]:
             report = project.delete_elements(name, ids)
         else:
             report = project.delete_element_groups(name, ids)
-    except ValueError as error:
-        raise refused(str(error)) from None
-    words = {'nodes': 'Nodes', 'elements': 'Elements', 'groups': 'Element groups',
-             'coordinate_systems': 'Coordinate systems',
-             'nodes_reassigned': 'Node references moved to the first system'}
-    rows = [v.row(words.get(key, key.replace('_', ' ').capitalize()), float(count), '',
-                  'info')
-            for key, count in report.items()]
     singular = {'nodes': 'node', 'elements': 'element', 'groups': 'element group',
                 'coordinate_systems': 'coordinate system'}
     removed = ', '.join(f'{count} {singular[key]}{"s" * (count != 1)}'
                         for key, count in report.items() if count and key in singular)
-    return [*_shown(name, geometry, kind, f'removed {removed}' if removed else ''),
-            v.reading(f'Deleted from {name}', rows)]
+    # the table the rows were deleted from: a family's or element groups' own
+    part = {key: params[key] for key in ('family', 'groups') if params[key]}
+    return _shown(name, geometry, kind, f'removed {removed}' if removed else '',
+                  _family_element(part.get('family', '')), adds=False, **part)
 
 
 # ---- turning and sliding a coordinate system ----------------------------------------
 
-CS = Param('cs', 'Coordinate system (0: the first)', 'integer', default=0, min=0, step=1)
+CS = Param('cs', 'Coordinate system (0: the first, if none is 0)', 'integer', default=0, min=0,
+           step=1)
 AXIS = Param('axis', 'About its own axis', 'enum', default='z', options=(
     Option('x', 'X'), Option('y', 'Y'), Option('z', 'Z')))
 SLIDE_AXIS = Param('axis', 'Along its own axis', 'enum', default='x', options=(
     Option('x', 'X'), Option('y', 'Y'), Option('z', 'Z')))
 ANGLE = Param('angle', 'Angle', 'number', default=0.0, unit='°', step=1.0)
-DISTANCE = Param('distance', 'Distance', 'number', default=0.0, unit='m', step=0.001)
+DISTANCE = Param('distance', 'Distance', 'number', default=0.0, unit='m', step=0.001,
+                 length=True)
 
 
 def _frame(geometry: Any, cs: int) -> tuple[int, np.ndarray]:
@@ -802,55 +1028,133 @@ def _frame(geometry: Any, cs: int) -> tuple[int, np.ndarray]:
     return cs, np.asarray(geometry.cs_matrix[row], dtype=float)
 
 
-def _with_gizmo(views: list[dict], name: str, geometry: Any, cs: int) -> list[dict]:
+TOGETHER = Param('together', 'Systems that move with it, as 1-3, 7', 'string', default='')
+WHOLE = Param('whole', 'The whole geometry moves with it', 'boolean', default=False)
+
+#: what the two highlights of the coordinate-system table mean, pivot first
+PIVOT_LEGEND = ('Pivot: dragged about its own axes', 'Moves with the pivot')
+
+
+def _riders(geometry: Any, cs: int, params: dict[str, Any]) -> list[int]:
+    """The systems named in `together` to ride with system `cs`, without `cs`; the table
+    keeps them under Whole geometry, so turning it off leaves them riding."""
+    named = parse_id_runs(params.get('together', ''), 'a coordinate system id')
+    unknown = sorted(set(named) - {int(c) for c in geometry.cs_id})
+    if unknown:
+        raise refused(f'{params["geometry"]} has no coordinate system {id_runs_text(unknown)}')
+    return [c for c in dict.fromkeys(named) if c != cs]
+
+
+def _moving(geometry: Any, cs: int, params: dict[str, Any]) -> tuple[list[int], bool]:
+    """The systems a drag on system `cs` moves, `cs` first, and whether the nodes placed in
+    no system move too: every system and those nodes for the whole geometry, else `cs` and
+    the systems named in `together`."""
+    riders = _riders(geometry, cs, params)
+    if params.get('whole'):
+        return [cs, *(int(c) for c in geometry.cs_id if int(c) != cs)], True
+    return [cs, *riders], False
+
+
+def _moved_words(cs: int, ids: list[int], loose: bool) -> str:
+    """Which systems a drag moved, for the status line."""
+    if loose:
+        return 'the whole geometry'
+    return str(cs) if len(ids) == 1 else ', '.join(map(str, ids))
+
+
+def _whose(cs: int, ids: list[int], loose: bool) -> str:
+    """Whose axis a drag was along, for the status line: its own, or the pivot's."""
+    return 'its' if len(ids) == 1 and not loose else f"{cs}'s"
+
+
+def _with_gizmo(views: list[dict], name: str, geometry: Any, cs: int,
+                together: list[int] | None = None, whole: bool = False) -> list[dict]:
     """The drawn geometry with the arrows and rings on coordinate system `cs`, along its
-    own axes: dragging them runs Slide or Rotate."""
+    own axes: dragging them runs Slide or Rotate, moving the systems in `together` (or the
+    whole geometry) with it. The table's pivot row is `cs` and the rows moving with it are
+    `together`'s; with `together` None (a row typed into, which does not know them) the table
+    names the pivot alone, and the shell sends the rows riding with it again."""
     _cs, matrix = _frame(geometry, cs)
-    held = {'geometry': name, 'cs': cs}
+    riders = [c for c in (together or []) if c != cs]
+    held = {'geometry': name, 'cs': cs, 'together': id_runs_text(riders), 'whole': whole}
     views[0]['gizmo'] = v.gizmo(
         matrix[3], matrix[:3],
-        {'op': 'project.slide_coordinate_system', 'params': held,
+        {'op': 'project.slide_coordinate_system', 'params': held, 'in_display': True,
          'values': dict.fromkeys('xyz', 'distance'), 'adds': {a: {'axis': a} for a in 'xyz'}},
         {'op': 'project.rotate_coordinate_system', 'params': held,
          'values': dict.fromkeys('xyz', 'angle'), 'adds': {a: {'axis': a} for a in 'xyz'}})
+    for view in views[1:]:
+        if view.get('view') == 'table' and 'select' in view:
+            view['select'] = {**view['select'], 'current': str(cs)}
+            if together is not None:
+                view['select']['current_with'] = [str(c) for c in riders]
+                view['select']['toggle'] = {**view['select']['toggle'], 'on': bool(whole)}
     return views
 
 
 def rotate_coordinate_system(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.rotate_coordinate_system`: a coordinate system turned by
     a typed angle about one of its own axes (`rotate.rotate_frame`) and
-    placed there (`Geometry.place_coordinate_system`)."""
-    from hertzforge.rotate import angles_of, rotate_frame
+    placed there (`Geometry.place_coordinate_system`). The systems named in
+    `together`, or with `whole` every system and the nodes placed in none,
+    turn with it as one rigid body about its origin
+    (`Geometry.move_coordinate_systems`)."""
+    from hertzforge.rotate import angles_of, rotate_frame, rotation_about
 
     name = params['geometry']
     geometry = project[name]
     cs, matrix = _frame(geometry, params['cs'])
-    turned = rotate_frame(matrix, 'xyz'.index(params['axis']), np.radians(params['angle']))
-    geometry.place_coordinate_system(cs, angles=angles_of(turned))
-    project.record_call(name, 'place_coordinate_system', cs,
-                        angles=[float(a) for a in angles_of(turned)])
-    return _with_gizmo(_shown(name, geometry, 'coordinate_systems',
-                              f'turned {cs} {params["angle"]:+g}° about its '
-                              f'{params["axis"].upper()}'), name, geometry, cs)
+    ids, loose = _moving(geometry, cs, params)
+    axis = 'xyz'.index(params['axis'])
+    if len(ids) == 1 and not loose:
+        turned = rotate_frame(matrix, axis, np.radians(params['angle']))
+        geometry.place_coordinate_system(cs, angles=angles_of(turned))
+        project.record_call(name, 'place_coordinate_system', cs,
+                            angles=[float(a) for a in angles_of(turned)])
+    else:
+        turn = rotation_about(matrix[axis], np.radians(params['angle']))
+        with core_refusals():
+            geometry.move_coordinate_systems(ids, rotation=turn, about=matrix[3], loose=loose)
+        project.record_call(name, 'move_coordinate_systems', ids,
+                            rotation=[[float(x) for x in row] for row in turn],
+                            about=[float(x) for x in matrix[3]], loose=loose)
+    said = (f'turned {_moved_words(cs, ids, loose)} {params["angle"]:+g}° about '
+            f'{_whose(cs, ids, loose)} {params["axis"].upper()}')
+    return _with_gizmo(_shown(name, geometry, 'coordinate_systems', said, adds=False),
+                       name, geometry, cs, _riders(geometry, cs, params), bool(params.get('whole')))
 
 
 def slide_coordinate_system(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.slide_coordinate_system`: a coordinate system's origin
     moved a typed distance along one of its own axes
-    (`rotate.translate_frame`, `Geometry.place_coordinate_system`). The distance is in the
-    geometry's stored length unit, meters once its units are declared."""
+    (`rotate.translate_frame`, `Geometry.place_coordinate_system`). The distance is typed
+    in the display system's length unit and arrives here in meters; a geometry whose units are
+    not defined takes it in its file's own numbers. The systems named in `together`, or with
+    `whole` every system and the nodes placed in none, move with it
+    (`Geometry.move_coordinate_systems`)."""
     from hertzforge.rotate import translate_frame
 
     name = params['geometry']
     geometry = project[name]
     cs, matrix = _frame(geometry, params['cs'])
+    ids, loose = _moving(geometry, cs, params)
     moved = translate_frame(matrix, 'xyz'.index(params['axis']), params['distance'])
-    geometry.place_coordinate_system(cs, origin=moved[3])
-    project.record_call(name, 'place_coordinate_system', cs,
-                        origin=[float(x) for x in moved[3]])
-    return _with_gizmo(_shown(name, geometry, 'coordinate_systems',
-                              f'moved {cs} {params["distance"]:+g} along its '
-                              f'{params["axis"].upper()}'), name, geometry, cs)
+    if len(ids) == 1 and not loose:
+        geometry.place_coordinate_system(cs, origin=moved[3])
+        project.record_call(name, 'place_coordinate_system', cs,
+                            origin=[float(x) for x in moved[3]])
+    else:
+        offset = moved[3] - matrix[3]
+        with core_refusals():
+            geometry.move_coordinate_systems(ids, offset=offset, loose=loose)
+        project.record_call(name, 'move_coordinate_systems', ids,
+                            offset=[float(x) for x in offset], loose=loose)
+    unit, scale = display_units.words_in('length') if geometry.units_defined else ('', 1.0)
+    moved_by = f'{params["distance"] * scale:+.6g}{" " + unit if unit else ""}'
+    said = (f'moved {_moved_words(cs, ids, loose)} {moved_by} along '
+            f'{_whose(cs, ids, loose)} {params["axis"].upper()}')
+    return _with_gizmo(_shown(name, geometry, 'coordinate_systems', said, adds=False),
+                       name, geometry, cs, _riders(geometry, cs, params), bool(params.get('whole')))
 
 
 def reset_rotation(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -865,7 +1169,8 @@ def reset_rotation(project: Any, params: dict[str, Any]) -> list[dict]:
     angles = [float(a) for a in angles_of(identity_frame(matrix))]
     geometry.place_coordinate_system(cs, angles=angles)
     project.record_call(name, 'place_coordinate_system', cs, angles=angles)
-    return _shown(name, geometry, 'coordinate_systems', f'rotation of {cs} reset')
+    return _with_gizmo(_shown(name, geometry, 'coordinate_systems', f'rotation of {cs} reset',
+                              adds=False), name, geometry, cs)
 
 
 # ---- DOF arrows and sensors ---------------------------------------------------------
@@ -893,7 +1198,7 @@ def _home(project: Any, name: str) -> tuple[str, Any]:
     return found
 
 
-def _marked_dofs(project: Any, name: str, params: dict[str, Any], geometry: Any
+def _marked_dofs(project: Any, name: str, params: dict[str, Any]
                  ) -> tuple[list[str], list[bool], str]:
     """The DOFs to mark, whether each points in, and what they are:
     a geometry's every node X, Y and Z; a channel table's channels in a
@@ -916,10 +1221,8 @@ def _marked_dofs(project: Any, name: str, params: dict[str, Any], geometry: Any
         dofs = [f'{int(node)}{axis}' for node in obj.node_id for axis in ('X+', 'Y+', 'Z+')]
         return dofs, [False] * len(dofs), 'every node\'s X, Y and Z'
     if isinstance(obj, ChannelTable):
-        try:
+        with core_refusals():
             rows = obj.chosen(params['role'])
-        except ValueError as error:
-            raise refused(str(error)) from None
         dofs, types = obj.dof_strings(), obj.types()
         return ([dofs[i] for i in rows], [types[i] in EXCITATION_QUANTITIES for i in rows],
                 {o.value: o.label for o in ROLE.options}[params['role']].lower())
@@ -940,44 +1243,37 @@ def dof_arrows(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.dof_arrows`: an arrow at each DOF on the geometry the
     source is linked with, along that axis of the node's displacement
     coordinate system (`drawing.viz.geometry.dof_arrow_vectors`), all
-    one length (`dof_arrow_length`); a force points in and ends on its node. The arrows are extra
-    nodes and lines of the mesh, a shaft and a head of two barbs, since
-    a `shape3d` has no markers, and their table lists each DOF and where
-    it points."""
+    one length (`dof_arrow_length`); a force points in and ends on its node. The arrows are
+    the view's `arrows`, and their table lists each DOF and where it points."""
     from hertzforge.drawing.viz.geometry import dof_arrow_length, dof_arrow_vectors
 
     name = params['source']
     home, geometry = _home(project, name)
-    dofs, incoming, what = _marked_dofs(project, name, params, geometry)
+    dofs, incoming, what = _marked_dofs(project, name, params)
     if not dofs:
         raise refused(f'{name} has no {what} to mark')
     found = dof_arrow_vectors(geometry, dofs)
     xyz = np.asarray(geometry.node_xyz, dtype=float).reshape(-1, 3)
     drawn = [(dof, into, hit) for dof, into, hit in zip(dofs, incoming, found, strict=True)
              if hit is not None]
-    nodes: list = []
-    lines: list = []
+    view = _drawn(f'{home}, DOFs of {name}', geometry)
     if drawn:
-        length = dof_arrow_length(xyz[[hit[0] for _d, _i, hit in drawn]], _extent(xyz))
-        for _dof, into, (row, vector, _axis) in drawn:
-            at = xyz[row]
-            if into:
-                _arrow(at - length * vector, at, nodes, lines)
-            else:
-                _arrow(at, at + length * vector, nodes, lines)
+        length = dof_arrow_length(xyz[[hit[0] for _d, _i, hit in drawn]], point_extent(xyz))
+        view['arrows'] = dof_arrow_solids(xyz, [(into, hit) for _d, into, hit in drawn], length,
+                                [dof for dof, _i, _h in drawn])
     rows = []
     for dof, into, hit in zip(dofs, incoming, found, strict=True):
         if hit is None:
             rows.append([dof, '', 'not drawn: no such node or direction on ' + home])
             continue
-        row, vector, _axis = hit
+        _row, vector, _axis = hit
         rows.append([dof, ' '.join(f'{c:+.3f}' for c in vector),
                      'in, ending on the node' if into else 'out from the node'])
     missing = len(dofs) - len(drawn)
     title = (f'DOFs of {name} on {home}: {what}, {len(drawn)} arrow'
              f'{"s" * (len(drawn) != 1)}'
              + (f'; {missing} of {len(dofs)} have none' if missing else ''))
-    return [_drawn(f'{home}, DOFs of {name}', geometry, nodes, lines),
+    return [view,
             v.table(title, ['DOF', 'Direction (global)', 'Arrow'], rows)]
 
 
@@ -998,10 +1294,8 @@ def sensors(project: Any, params: dict[str, Any]) -> list[dict]:
     from hertzforge.drawing.viz.sensors import rows_of, sensor_bodies
 
     name = params['table']
-    try:
+    with core_refusals():
         placed, notes = project.sensors(name)
-    except (TypeError, ValueError) as error:
-        raise refused(str(error)) from None
     if not placed:
         raise refused(f'{name} names no sensor model at a node of its geometry'
                       + (f': {notes[0]}' if notes else ''))
@@ -1024,7 +1318,7 @@ def sensors(project: Any, params: dict[str, Any]) -> list[dict]:
             v.reading(f'Sensors of {name}', readings)]
 
 
-# ---- Work Up ------------------------------------------------------------------------
+# ---- Auto Compute (the ids keep `work_up`) ------------------------------------------------------------------------
 
 def _still_missing(project: Any) -> list[dict]:
     """What the reports are still without: the slots required, those left
@@ -1112,7 +1406,7 @@ def _place_basis(project: Any, test: str) -> list[str]:
 
 
 def _srs_bands(project: Any, added: list[str]) -> list[dict]:
-    """Where a low-pass stopped an SRS Work Up made, since nothing else in
+    """Where a low-pass stopped an SRS Auto Compute made, since nothing else in
     its reading would say the top of the band was left off."""
     rows = []
     for name in added:
@@ -1128,25 +1422,25 @@ def _srs_bands(project: Any, added: list[str]) -> list[dict]:
 
 def _work_up(test: str) -> Any:
     def run(project: Any, params: dict[str, Any]) -> list[dict]:
-        """Work Up in one module, which says the kind of test: the objects
-        that fill its Basis placed there, then every missing object it
-        expects computed from what is loaded, the report last
+        """Auto Compute in one module, which says the kind of test: the objects
+        that fill its Basis placed there, anything out of date recomputed,
+        then every missing object it expects computed from what is loaded, the report last
         (`Project.work_up`), and what is still missing after it."""
         if not project.names:
-            raise refused('Nothing is loaded to work up')
+            raise refused('Nothing is loaded to compute from')
         moved = _place_basis(project, test)
-        try:
+        with core_refusals():
             added = project.work_up(test)
-        except ValueError as error:
-            raise refused(str(error)) from None
-        rows = ([v.row('Added', name, None, 'pass') for name in added]
-                or [v.row('Added', 'nothing to compute', None, 'info')])
+        rows = [v.row('Recomputed', name, None, 'pass')
+                for name in project.last_work_up_refreshed]
+        rows += ([v.row('Added', name, None, 'pass') for name in added]
+                 or [v.row('Added', 'nothing to compute', None, 'info')])
         if moved:
             rows.append(v.row('Placed in the Basis', ', '.join(moved), None, 'info'))
         rows += _srs_bands(project, added)
         rows += [v.row('Not computed', f'{slot}: {why}', None, 'warn')
                  for slot, why in dict.fromkeys(project.last_work_up_skipped)]
-        return [v.reading(f'Work Up, {test}', rows + _still_missing(project))]
+        return [v.reading(f'Auto Compute, {test}', rows + _still_missing(project))]
     return run
 
 
@@ -1235,11 +1529,29 @@ def rename_dof(project: Any, params: dict[str, Any]) -> list[dict]:
     and on every object derived from it (`Project.rename_dof`), the
     channel and not the point: with a quantity, only that channel at the
     DOF moves."""
+    from hertzforge.core.channel_table import ChannelTable
+
     name = params['source']
     old, new = params['old'].strip(), params['new'].strip()
+    quantity = params['measured'].strip().lower().replace(' ', '_') or None
+    obj = project[name]
+    count = len(obj.dof_strings()) if isinstance(obj, ChannelTable) else obj.num_records
+    picked = parse_optional_picks(params.get('source_records', ''), count, 'channel')
+    if picked is not None:
+        # the channel picked is the one renamed, the quantity it measures with it
+        if len(picked) > 1:
+            raise refused('one DOF is renamed at a time: pick one channel under '
+                          f'{name}')
+        if isinstance(obj, ChannelTable):
+            old = obj.dof_strings()[picked[0]]
+        else:
+            from hertzforge.core.data import channel_quantities
+
+            # the quantity its response channel measures, a density's or an FRF's included
+            old = str(obj.response_dof[picked[0]])
+            quantity = channel_quantities(obj.known_dim(picked[0]))[0]
     if not old or not new:
         raise refused('name the DOF as it is and the DOF to give it, such as 101Z+')
-    quantity = params['measured'].strip().lower().replace(' ', '_') or None
     try:
         changed = project.rename_dof(name, old, new, quantity)
     except (ValueError, TypeError) as error:
@@ -1248,6 +1560,99 @@ def rename_dof(project: Any, params: dict[str, Any]) -> list[dict]:
     return [channels_table(project, name, f'{what} is now {new} on {", ".join(changed)}'),
             v.reading(f'Renamed {old}', [v.row('Changed', changed_name, None, 'info')
                                          for changed_name in changed])]
+
+
+DOF_LABELS = Param('dofs', 'DOF labels, top to bottom (one a line, or comma separated)',
+                   'string', default='')
+PASTE_RECORDS = Param('records', 'Channels (blank: all)', 'string', default='')
+
+
+def dof_labels(text: str) -> list[str]:
+    """DOF labels pasted or typed: one a line, or separated by commas, semicolons, tabs or
+    spaces, as a column copied from a spreadsheet or the tree gives them; each refused by
+    its place when it is not a DOF."""
+    import re
+
+    from hertzforge.core.validate import dofs
+
+    labels = [part for part in re.split(r'[,;\s]+', str(text).strip()) if part]
+    if not labels:
+        raise refused('no DOF labels: copy the DOFs of the channels picked under another '
+                      'object (Cmd-C), or a column of them, then paste (Cmd-V)')
+    for place, label in enumerate(labels, start=1):
+        try:
+            dofs([label], 'DOF')
+        except ValueError:
+            raise refused(f'label {place}, {label!r}, is not a DOF such as 101Z+') from None
+    return labels
+
+
+def paste_channels(obj: Any, records: list[int] | None) -> list[tuple[str, str]]:
+    """The channels a paste relabels, as (DOF, quantity) in the order the project tree lists
+    them: a data object's rows (`tree.grid`) holding a record picked, every row when none
+    is, or a channel table's rows picked. Two channels the tree tells apart only by their
+    order (the same DOF and quantity) are refused, since a DOF names one of them."""
+    from hertzforge.core.channel_table import ChannelTable
+
+    from .tree import grid
+
+    if isinstance(obj, ChannelTable):
+        quantities = obj.row_quantities()
+        rows = range(len(quantities)) if records is None else sorted(set(records))
+        channels = [(obj.dof_strings()[i], quantities[i]) for i in rows]
+    else:
+        held = grid(obj)
+        picked = None if records is None else set(records)
+        channels = [(row['dof'], row['quantity'])
+                    for row, cells in zip(held['rows'], held['cells'], strict=True)
+                    if picked is None or picked & {i for i in cells if i >= 0}]
+    seen: set[tuple[str, str]] = set()
+    for channel in channels:
+        if channel in seen:
+            raise refused(f'two {channel[1]} channels are at {channel[0]}, which a DOF cannot '
+                          'tell apart: rename one of them alone first')
+        seen.add(channel)
+    return channels
+
+
+def rename_dofs(project: Any, params: dict[str, Any]) -> list[dict]:
+    """`project.rename_dofs`: DOF labels pasted onto the channels picked under one or more
+    objects, the first label on the first channel the tree lists and so on, every object
+    and what derives from it at once (`Project.rename_dofs`). Each object must have as many
+    channels picked as there are labels."""
+    from hertzforge.core.channel_table import ChannelTable
+
+    from .ops_project import _more_picks, more_histories
+
+    labels = dof_labels(params['dofs'])
+    first = params['source']
+    more = more_histories(params)
+    count = (len(project[first].dof_strings()) if isinstance(project[first], ChannelTable)
+             else project[first].num_records)
+    picked = parse_optional_picks(params.get('records', ''), count, 'channel')
+    picks = _more_picks(project, first, picked, more, params.get('more_records', ''))
+    plans = []
+    for name in [first, *more]:
+        if name not in project:
+            raise refused(f'there is no object named {name}')
+        channels = paste_channels(project[name], picks.get(name))
+        if len(channels) != len(labels):
+            raise refused(f'{len(labels)} DOF label{"s" * (len(labels) != 1)} to paste and '
+                          f'{len(channels)} channel{"s" * (len(channels) != 1)} picked under '
+                          f'{name}: pick as many channels as there are labels')
+        plans.append((name, [(dof, new, quantity or None)
+                             for (dof, quantity), new in zip(channels, labels, strict=True)]))
+    # every object is checked before any is changed
+    with core_refusals():
+        for name, changes in plans:
+            project.rename_dofs(name, changes, check=True)
+        changed = [other for name, changes in plans
+                   for other in project.rename_dofs(name, changes)]
+    said = (f'{len(labels)} DOF label{"s" * (len(labels) != 1)} pasted onto '
+            f'{", ".join(name for name, _c in plans)}')
+    return [channels_table(project, first, said),
+            v.reading('DOF labels pasted', [v.row('Changed', name, None, 'info')
+                                            for name in dict.fromkeys(changed)])]
 
 
 # ---- a channel table's control loops ------------------------------------------------
@@ -1291,10 +1696,8 @@ def channel_table_view(project: Any, params: dict[str, Any]) -> list[dict]:
         return [v.table(title, headers, rows)]
     if environment is None:
         raise refused(f'{name} has no control loops, so no transformation')
-    try:
+    with core_refusals():
         headers, rows = transformation_table(table, environment, form)
-    except ValueError as error:
-        raise refused(str(error)) from None
     return [v.table(f'{name}, {environment}, {form} transformation', headers, rows)]
 
 
@@ -1311,15 +1714,13 @@ def set_control(project: Any, params: dict[str, Any]) -> list[dict]:
                       f'{params["record"]}')
     environment = _environment(table, params['environment'])
     row = params['record'] - 1
-    try:
+    with core_refusals():
         if environment is None:
             table.set_cell('control', row, params['control'])
             project.record_call(name, 'set_cell', 'control', row, params['control'])
         else:
             table.set_control(environment, row, params['control'])
             project.record_call(name, 'set_control', environment, row, params['control'])
-    except ValueError as error:
-        raise refused(str(error)) from None
     return channel_table_view(project, {**params, 'form': 'channels'})
 
 
@@ -1346,14 +1747,6 @@ def groups_table(project: Any, said: str = '') -> dict:
     return v.table('Object groups' + (f': {said}' if said else ''),
                    ['Group', 'Name', 'Role', 'Members', 'Basis'], rows)
 
-
-def _grouped(call: Any, *args: Any, **kwargs: Any) -> Any:
-    try:
-        return call(*args, **kwargs)
-    except (ValueError, KeyError) as error:
-        raise refused(str(error).strip("'")) from None
-
-
 def link(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.link`: objects linked into one group, merging the groups
     they are in (`Project.link`), which refuses a second geometry and a
@@ -1362,7 +1755,7 @@ def link(project: Any, params: dict[str, Any]) -> list[dict]:
              *(n.strip() for n in params['more'].split(',') if n.strip())]
     if len(set(names)) < 2:
         raise refused('linking takes two or more different objects')
-    members = _grouped(project.link, *dict.fromkeys(names), name=params['name'].strip() or None)
+    members = refusing(project.link, *dict.fromkeys(names), name=params['name'].strip() or None)
     return [groups_table(project, 'linked ' + ', '.join(members))]
 
 
@@ -1381,7 +1774,7 @@ def set_basis(project: Any, params: dict[str, Any]) -> list[dict]:
     comparisons are made against (`Project.set_basis`); the Basis is
     unique, so any other group loses it."""
     name = params['object']
-    _grouped(project.set_basis, name)
+    refusing(project.set_basis, name)
     return [groups_table(project, f'the group of {name} is the Basis')]
 
 
@@ -1391,7 +1784,7 @@ def set_role(project: Any, params: dict[str, Any]) -> list[dict]:
     checked or not."""
     name = params['object']
     role = None if params['role'] == 'none' else params['role']
-    _grouped(project.set_role, name, role)
+    refusing(project.set_role, name, role)
     return [groups_table(project, f'the group of {name} has role {role or "none"}')]
 
 
@@ -1401,7 +1794,7 @@ def place(project: Any, params: dict[str, Any]) -> list[dict]:
     drop on a gray slot of the tree does."""
     name = params['object']
     role = None if params['side'] == 'other' else params['side']
-    _grouped(project.place, name, role)
+    refusing(project.place, name, role)
     return [groups_table(project, f'placed {name} in '
                          + ('the Basis' if role else 'the other group'))]
 
@@ -1411,18 +1804,20 @@ def name_object_group(project: Any, params: dict[str, Any]) -> list[dict]:
     its name removed when blank (`Project.name_object_group`); a named
     group exports as an activity of that name."""
     name, given = params['object'], params['name'].strip()
-    _grouped(project.name_object_group, name, given or None)
+    refusing(project.name_object_group, name, given or None)
     return [groups_table(project, f'group named {given!r}' if given else 'group name removed')]
 
 
 # ---- descriptors --------------------------------------------------------------------
 
 def _model(id_: str, title: str, summary: str, params: tuple, outputs: tuple, run: Any,
-           edits: bool = True, workspace: Workspace = 'geometry') -> Operation:
+           edits: bool = True, workspace: Workspace = 'geometry',
+           previews: bool = False) -> Operation:
     """An act on a geometry: in the Geometry module unless it is the finite
     element model's (element groups, solving)."""
     return Operation(id=id_, title=title, workspace=workspace,
-                     summary=summary, params=params, outputs=outputs, run=run, edits=edits)
+                     summary=summary, params=params, outputs=outputs, run=run, edits=edits,
+                     previews=previews)
 
 
 def _shared(id_: str, title: str, summary: str, params: tuple, outputs: tuple, run: Any,
@@ -1438,25 +1833,40 @@ DRAWN = ('shape3d', 'table')
 GROUPS = ('table',)
 
 OPERATIONS = (
-    _model('project.view_entities', 'View Entities',
-           'A geometry\'s nodes, coordinate systems, elements or element groups as a '
-           'table, beside the geometry drawn.',
-           (GEOMETRY, KIND), DRAWN, view_entities, edits=False),
+    _model('project.view_entities', 'Edit',
+           'A geometry\'s nodes, coordinate systems, a family\'s elements or element groups '
+           'as a table to edit, beside the geometry drawn.',
+           (GEOMETRY, KIND, Param('family', 'Family whose elements the table shows', 'string',
+                                  default=''),
+            Param('groups', 'Element groups the table shows', 'string', default=''),
+            Param('cs', 'Coordinate system with the arrows and rings (-1: none)', 'integer',
+                  default=-1, min=-1, step=1), TOGETHER, WHOLE),
+           DRAWN, view_entities, edits=False),
     _model('project.add_node', 'Add Node',
-           'A node at typed coordinates, in meters once the geometry\'s units are '
-           'declared.',
-           (GEOMETRY, X, Y, Z, NODE_ID, PLACEMENT_CS, DISPLACEMENT_CS), DRAWN, add_node),
+           'A node at typed coordinates, or where the view is clicked.',
+           (GEOMETRY, X, Y, Z, NODE_ID, PLACEMENT_CS, DISPLACEMENT_CS), DRAWN, add_node,
+           previews=True),
     _model('project.add_coordinate_system', 'Add Coordinate System',
            'A coordinate system at a typed origin, turned about the fixed X, then Y, then '
            'Z axes.',
            (GEOMETRY, X, Y, Z, RX, RY, RZ, CS_NAME, CS_TYPE, NODE_ID), DRAWN,
-           add_coordinate_system),
+           add_coordinate_system, previews=True),
     _model('project.add_element', 'Add Element',
            'An element of a family on the nodes named, in order; for beams, the chain of '
            'elements through every node named.',
-           (GEOMETRY, FAMILY, NODES, ELEMENT_TYPE, GROUP), DRAWN, add_element),
+           (GEOMETRY, FAMILY, NODES, ELEMENT_TYPE, GROUP,
+            Param('groups', 'Element groups whose Edit shows after', 'string', default='')),
+           DRAWN, add_element),
+    _model('project.move_elements', 'Move Elements',
+           'Elements put in another element group of the same element family, as dragging '
+           'them onto it in the tree does.',
+           (GEOMETRY, Param('elements', 'Elements, as 1-3, 7', 'string', default=''),
+            Param('group', 'Element group', 'integer', default=1, min=1, step=1)),
+           DRAWN, move_elements),
     _model('project.add_element_group', 'Add Element Group', 'An empty element group.',
-           (GEOMETRY, GROUP_NAME, NODE_ID), DRAWN, add_element_group, workspace='geometry'),
+           (GEOMETRY, GROUP_NAME, NODE_ID,
+            Param('family', 'Element family (blank: none yet)', 'string', default='')),
+           DRAWN, add_element_group, workspace='geometry'),
     _model('project.set_entity', 'Set Entity',
            'One field of a node, coordinate system, element or element group, as a cell '
            'of its table is typed over.',
@@ -1464,14 +1874,18 @@ OPERATIONS = (
     _model('project.delete_entities', 'Delete Entities',
            'Nodes, coordinate systems, elements or element groups deleted by id; nodes '
            'data is measured at, and the last coordinate system, are kept.',
-           (GEOMETRY, KIND, IDS), (*DRAWN, 'reading'), delete_entities),
+           (GEOMETRY, KIND, IDS,
+            Param('family', 'Family whose elements the table shows', 'string', default=''),
+            Param('groups', 'Element groups the table shows', 'string', default='')),
+           (*DRAWN, 'reading'), delete_entities),
     _model('project.rotate_coordinate_system', 'Rotate Coordinate System',
            'A coordinate system turned by a typed angle about one of its own axes.',
-           (GEOMETRY, CS, AXIS, ANGLE), DRAWN, rotate_coordinate_system),
+           (GEOMETRY, CS, AXIS, ANGLE, TOGETHER, WHOLE), DRAWN, rotate_coordinate_system),
     _model('project.slide_coordinate_system', 'Slide Coordinate System',
            'A coordinate system\'s origin moved a typed distance along one of its own '
            'axes.',
-           (GEOMETRY, CS, SLIDE_AXIS, DISTANCE), DRAWN, slide_coordinate_system),
+           (GEOMETRY, CS, SLIDE_AXIS, DISTANCE, TOGETHER, WHOLE), DRAWN,
+           slide_coordinate_system),
     _model('project.reset_rotation', 'Reset Rotation',
            'A coordinate system set back to no rotation, keeping its origin.',
            (GEOMETRY, CS), DRAWN, reset_rotation),
@@ -1486,11 +1900,20 @@ OPERATIONS = (
     _shared('project.set_channel_role', 'Set Channel Role',
              'One channel made a reference, a response or a monitor, on a time history or '
              'channel table and on what is linked with it.',
-             (ROLE_SOURCE, RECORD, CHANNEL_ROLE), ('table',), set_channel_role),
+             (ROLE_SOURCE, RECORD, CHANNEL_ROLE, TREE_PICKS), ('table',),
+             each_picked(set_channel_role)),
     _shared('project.rename_dof', 'Rename DOF',
              'A channel\'s DOF corrected on an object and on everything derived from it; '
              'with a quantity, only that channel at the DOF.',
-             (RENAME_SOURCE, OLD, RENAME_QUANTITY, NEW), ('table', 'reading'), rename_dof),
+             (RENAME_SOURCE, OLD, RENAME_QUANTITY, NEW,
+              Param('source_records', 'Records (blank: all)', 'string', default='')),
+             ('table', 'reading'), rename_dof),
+    _shared('project.rename_dofs', 'Paste Labels',
+             'DOF labels, copied from the channels picked under another object or from a '
+             'column of a spreadsheet, given to the channels picked, in the order the tree '
+             'lists them, on each object picked and on everything derived from it.',
+             (RENAME_SOURCE, PASTE_RECORDS, MORE_HISTORIES, MORE_PICKS, DOF_LABELS),
+             ('table', 'reading'), rename_dofs),
     _shared('project.channel_table_view', 'Channel Table View',
              'A channel table in one control loop: its channels with that loop\'s Control '
              'column, or the loop\'s response or reference transformation.',
@@ -1498,8 +1921,8 @@ OPERATIONS = (
              workspace='geometry'),
     _shared('project.set_control', 'Set Control',
              'Control checked or cleared on one channel of one control loop.',
-             (TABLE, ENVIRONMENT, RECORD, CONTROL), ('table',), set_control,
-             workspace='geometry'),
+             (TABLE, ENVIRONMENT, RECORD, CONTROL, TREE_PICKS), ('table',),
+             each_picked(set_control, source='table'), workspace='geometry'),
     _shared('project.link', 'Link', 'Objects linked into one group, merging the groups '
              'they are in.', (FIRST, SECOND, MORE, LINK_NAME), GROUPS, link),
     _shared('project.unlink', 'Unlink', 'An object taken out of its group.',
@@ -1527,7 +1950,7 @@ OPERATIONS = (
                 Param('groups', 'Element groups the table shows', 'string', default='')),
         outputs=('shape3d', 'table'), run=set_entity_cell, edits=True),
     *(Operation(
-        id=f'project.work_up_{module}', title=f'Work Up {test}', workspace=module,
+        id=f'project.work_up_{module}', title=f'Auto Compute {test}', workspace=module,
         summary=f'Every object a {test} test expects computed from what is loaded, the report '
                 'last.',
         params=(), outputs=('reading',), run=_work_up(test))

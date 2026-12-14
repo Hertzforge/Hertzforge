@@ -19,10 +19,12 @@
 //!
 //! This file states it, two independent ways:
 //!
-//! 1. **The service's own reporting.** A watcher thread polls the live
-//!    `ControlSnapshot` while the engine runs and latches whether `notch_binding` was
-//!    ever observed true. That is the governor saying, in its own words and during the
-//!    run, that it was holding the drive down.
+//! 1. **The service's own reporting.** The step's tick observer counts the control
+//!    ticks whose `notch_binding` is true (the same value each tick publishes to the
+//!    `ControlSnapshot`), and the snapshot published last must still report it. That
+//!    is the governor saying, in its own words and during the run, that it was holding
+//!    the drive down. The count is exact and frame-paced, so the result does not depend
+//!    on the speed of the machine or on thread scheduling.
 //! 2. **A no-notch COUNTERFACTUAL.** The identical fixture is run with
 //!    `notch: None`, and the achieved control level is compared. With the governor the
 //!    control point is held far below its target (the drive is capped to protect the
@@ -34,11 +36,12 @@
 //!
 //! # Red-mutation (the falsifiability rule)
 //!
-//! **Disable the notch** - pass `notch: None` in [`notch_step`], or make
-//! `NotchGovernor::ceiling` return `f64::INFINITY` so it never binds - and BOTH tests
-//! red: `notch_engages_at_least_once_under_a_limiting_profile` sees `notch_binding`
-//! never set, and `the_notch_measurably_reduces_the_drive_versus_no_notch` sees the two
-//! runs converge to the same control level.
+//! **Disable the notch** and BOTH tests red. Pass `notch: None` in [`notch_step`] and
+//! both see `notch_binding` never set. Make `NotchGovernor::apply` never clamp and the
+//! governed run trips on the limit channel, which both tests assert it must not.
+//! (Making `NotchGovernor::ceiling` return `f64::INFINITY` does NOT disable the
+//! governor: `apply` clamps against the stored ceiling, not that accessor, so the
+//! tests rightly stay green under it.)
 //!
 //! # Scope
 //!
@@ -47,9 +50,8 @@
 //! rebuilt locally (that file's helpers are private to it), which also means this test
 //! cannot be broken by a change to a fixture written for a different claim.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Barrier};
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 use hertzforge_channel_table::{Channel, ChannelRole, ChannelTable, Units};
 use hertzforge_dsp::sine::AmplitudeServo;
@@ -327,7 +329,15 @@ fn notch_step(with_notch: bool) -> StepBuild {
         max_displacement_in_pp: None,
         fault_debounce_ticks: 25,
         fault_fraction: 1e-2,
-        settle_ticks: 20,
+        // The settle window must outlast the start transient in BOTH arms. The start
+        // level (0.3) puts the limit channel 11.5 dB over its limit; the governor pulls
+        // the drive below its 0.08 equilibrium while the tracked reading lags, releases,
+        // and binds again only once the servo has climbed back, about 35 control ticks
+        // after engage. A window that ends during that climb trips the low-side scalar
+        // abort on a legitimately low, momentarily un-notched control point (20 ticks
+        // did, at tick 22). 60 ticks covers the climb with margin, and the no-notch arm
+        // still over-tests the limit channel well past its abort edge when it ends.
+        settle_ticks: 60,
         scalar_abort_debounce: 3,
         start_f_hz: DWELL_HZ,
         start_level_scale: 0.3,
@@ -342,13 +352,17 @@ fn notch_step(with_notch: bool) -> StepBuild {
 
 /// What one fixture run observed.
 struct RunOutcome {
-    /// Was `notch_binding` EVER seen true by the watcher during the run? The
-    /// service's own reporting of the governor engaging.
+    /// Did any control tick report `notch_binding`? The core's own per-tick report
+    /// of the governor engaging.
     ever_bound: bool,
-    /// How many watcher samples saw it binding (0 when it never engaged).
-    binding_samples: u64,
+    /// How many control ticks reported binding (0 when it never engaged).
+    binding_ticks: u64,
+    /// Control ticks that ran control (each one reported to the observer).
+    control_ticks: u64,
+    /// `notch_binding` in the status snapshot the service published last.
+    final_status_binding: bool,
     /// Peak |commanded drive| over the whole run, straight off the backend's
-    /// `write_drive`. THE measurement the counterfactual compares.
+    /// `write_drive`.
     peak_drive: f32,
     /// The control channel's achieved level at the end of the run, g pk.
     final_measured_g: f64,
@@ -356,46 +370,35 @@ struct RunOutcome {
     final_target_g: f64,
     /// The trip the run ended on, if any.
     trip: Option<TripKind>,
-    /// Ticks the engine actually executed.
+    /// Engine ticks (frames) the engine actually executed.
     ticks: u64,
 }
 
-/// Run the fixture once, with a watcher thread sampling the live status while the
-/// engine runs.
+/// Run the fixture once, counting the control ticks that report the notch binding.
 ///
-/// The watcher is what makes the liveness claim a LIVE observation rather than an
-/// end-state inference: `notch_binding` is a per-tick condition, and reading it only
-/// after the run would confuse "never engaged" with "engaged and then released".
+/// The count comes from the step's tick observer, which the core calls on the
+/// control thread at the end of every control tick with the same `notch_binding`
+/// it publishes to the status cell. That makes the liveness claim a per-tick
+/// observation rather than an end-state inference (`notch_binding` is a per-tick
+/// condition, and reading it only after the run would confuse "never engaged" with
+/// "engaged and then released"), and it is exact: no tick is missed, whatever the
+/// speed of the machine or the scheduling of threads.
 fn run_fixture(with_notch: bool) -> RunOutcome {
-    let (step, handles) = SineProcessStep::new(notch_step(with_notch));
+    let (mut step, handles) = SineProcessStep::new(notch_step(with_notch));
     let StepHandles { status, .. } = handles.clone();
 
-    let stop_watch = Arc::new(AtomicBool::new(false));
-    let ever_bound = Arc::new(AtomicBool::new(false));
-    let binding_samples = Arc::new(AtomicU64::new(0));
-    // Both threads meet here so the watcher is definitely sampling before the first
-    // engine tick - otherwise a fast run could finish before the watcher starts and
-    // the test would read "never engaged" for a scheduling reason.
-    let gate = Arc::new(Barrier::new(2));
-
-    let watcher = {
-        let status = Arc::clone(&status);
-        let stop_watch = Arc::clone(&stop_watch);
-        let ever_bound = Arc::clone(&ever_bound);
-        let binding_samples = Arc::clone(&binding_samples);
-        let gate = Arc::clone(&gate);
-        std::thread::spawn(move || {
-            gate.wait();
-            let deadline = Instant::now() + Duration::from_secs(60);
-            while !stop_watch.load(Ordering::Relaxed) && Instant::now() < deadline {
-                if status.read().notch_binding {
-                    ever_bound.store(true, Ordering::Relaxed);
-                    binding_samples.fetch_add(1, Ordering::Relaxed);
-                }
-                std::thread::sleep(Duration::from_micros(200));
+    let binding_ticks = Arc::new(AtomicU64::new(0));
+    let control_ticks = Arc::new(AtomicU64::new(0));
+    {
+        let binding_ticks = Arc::clone(&binding_ticks);
+        let control_ticks = Arc::clone(&control_ticks);
+        step.observe_ticks(Box::new(move |o| {
+            control_ticks.fetch_add(1, Ordering::Relaxed);
+            if o.notch_binding {
+                binding_ticks.fetch_add(1, Ordering::Relaxed);
             }
-        })
-    };
+        }));
+    }
 
     let mut backend = TwoChannelBackend::new();
     backend.open().unwrap();
@@ -412,35 +415,29 @@ fn run_fixture(with_notch: bool) -> RunOutcome {
     let mut engine = Engine::new(ecfg, &table_ctrl_and_limit(), &backend);
     let mut sink = VecCaptureSink::new();
 
-    gate.wait();
-    let mut step = step;
-    let mut attempts = 0;
-    let mut ticks = 0u64;
-    loop {
-        let report = engine.run(&mut backend, &mut step, &mut sink, RUN_TICKS);
-        ticks += report.ticks;
-        match report.reason {
-            StopReason::SchedulingFault(_) if attempts < 8 => {
-                attempts += 1;
-                let _ = backend.arm();
-                let _ = backend.start();
-            }
-            _ => break,
-        }
-    }
-
-    stop_watch.store(true, Ordering::Relaxed);
-    watcher.join().expect("watcher thread");
+    let report = engine.run(&mut backend, &mut step, &mut sink, RUN_TICKS);
+    // With the jitter guard disabled and the compute budget relaxed, nothing in this
+    // harness can raise a scheduling fault; a run that stops for any reason other
+    // than its input ending is a harness failure, not a result.
+    assert!(
+        matches!(report.reason, StopReason::InputEnded),
+        "the engine stopped early: {:?} after {} ticks",
+        report.reason,
+        report.ticks
+    );
 
     let snap = status.read();
+    let binding_ticks = binding_ticks.load(Ordering::Relaxed);
     RunOutcome {
-        ever_bound: ever_bound.load(Ordering::Relaxed),
-        binding_samples: binding_samples.load(Ordering::Relaxed),
+        ever_bound: binding_ticks > 0,
+        binding_ticks,
+        control_ticks: control_ticks.load(Ordering::Relaxed),
+        final_status_binding: snap.notch_binding,
         peak_drive: backend.peak_drive,
         final_measured_g: snap.measured_g,
         final_target_g: snap.target_g,
         trip: handles.abort.take_record().map(|r| r.kind),
-        ticks,
+        ticks: report.ticks,
     }
 }
 
@@ -450,14 +447,20 @@ fn run_fixture(with_notch: bool) -> RunOutcome {
 
 /// **The liveness claim.** Under a profile whose control target necessarily drives the
 /// (10x more sensitive) limit channel past its bound, the notch governor ENGAGES - and
-/// says so, live, through the service's own status surface.
+/// says so through the service's own reporting: per tick through the tick observer,
+/// and on the status surface the service publishes.
+///
+/// The run must also reach its end untripped. A governed run that stopped on an
+/// abort (the low-side scalar abort, say) would let a binding seen only in the
+/// start transient pass for a governor that held the line.
 ///
 /// The setup-validity assertion is what stops this from passing vacuously: the control
 /// point must end up held far below its target. If it reached target, the limit was
 /// never approached and `notch_binding` would have had nothing to be true about.
 ///
-/// Red-mutation: build the step with `notch: None` (or make the governor's ceiling
-/// unbounded) and `ever_bound` is false - the test reds on its first assertion.
+/// Red-mutation: build the step with `notch: None` and `ever_bound` is false - the test
+/// reds on its first assertion. Make `NotchGovernor::apply` never clamp and the run
+/// trips on the limit channel - the test reds on the untripped assertion.
 #[test]
 fn notch_engages_at_least_once_under_a_limiting_profile() {
     let out = run_fixture(true);
@@ -465,16 +468,28 @@ fn notch_engages_at_least_once_under_a_limiting_profile() {
     assert!(
         out.ever_bound,
         "the notch governor never reported binding during a run whose control target \
-         (%{CTRL_TARGET_G} g at gain {CTRL_GAIN}) requires a drive that puts the limit \
+         ({CTRL_TARGET_G} g at gain {CTRL_GAIN}) requires a drive that puts the limit \
          channel (gain {LIMIT_GAIN}) at {:.2} g, well past its {LIMIT_G} g bound - \
          either the governor did not engage, or it is not reporting that it did \
-         (binding samples: {})",
+         (binding ticks: {} of {}; trip: {:?})",
         CTRL_TARGET_G / CTRL_GAIN as f64 * LIMIT_GAIN as f64,
-        out.binding_samples,
+        out.binding_ticks,
+        out.control_ticks,
+        out.trip,
     );
     assert!(
-        out.binding_samples > 0,
-        "ever_bound and binding_samples must agree"
+        out.trip.is_none(),
+        "the governed run must run to its end untripped; it tripped on {:?} \
+         (binding ticks: {} of {})",
+        out.trip,
+        out.binding_ticks,
+        out.control_ticks,
+    );
+    assert!(
+        out.final_status_binding,
+        "the status surface must report the governor holding at the end of the run \
+         (binding ticks: {} of {})",
+        out.binding_ticks, out.control_ticks,
     );
 
     // Setup validity: the governor held the control point far below its target. A run
@@ -516,8 +531,8 @@ fn notch_engages_at_least_once_under_a_limiting_profile() {
 /// does not trip at all.
 ///
 /// Red-mutation: disable the notch in the notched arm - pass `notch: None` in
-/// [`notch_step`] regardless of `with_notch`, or make `NotchGovernor::ceiling` return
-/// `f64::INFINITY` - and the notched arm trips on the limit channel like the other.
+/// [`notch_step`] regardless of `with_notch`, or make `NotchGovernor::apply` never
+/// clamp - and the notched arm fails: unbound, or tripped on the limit channel.
 #[test]
 fn the_notch_measurably_reduces_the_drive_versus_no_notch() {
     let notched = run_fixture(true);
@@ -533,11 +548,12 @@ fn the_notch_measurably_reduces_the_drive_versus_no_notch() {
         "the no-notch arm must not report binding - it has no governor"
     );
 
-    // The governed arm never reached the protected channel's abort edge.
+    // The governed arm never reached the protected channel's abort edge, and ran to its
+    // end on no other trip either.
     assert!(
-        limit_excursion(&notched.trip).is_none(),
-        "the governed arm tripped on the limit channel: {:?} (peak commanded drive {:.4}, \
-         against {:.4} ungoverned)",
+        notched.trip.is_none(),
+        "the governed arm tripped: {:?} (peak commanded drive {:.4}, against {:.4} \
+         ungoverned)",
         notched.trip,
         notched.peak_drive,
         free.peak_drive,

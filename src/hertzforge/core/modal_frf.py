@@ -29,18 +29,28 @@ response channel against each reference channel, each row in what its
 channel measures. Modal FRFs that hold each mode against itself are a
 diagonal matrix; a transform of a measured FRF holds every mode against
 every mode, and both expand the same way.
+
+`driven_modes` is the same sum stopped half way: a force at one DOF is
+a modal force on each mode, its shape value there, and the modal FRFs
+turn those into each modal coordinate's response. The shapes then give
+the motion at every DOF the set covers (`deform.modal_ods_deflection`),
+which is the operating deflection shape for that drive point with no
+FRF made for any of them.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 
 from ..units import UNKNOWN
+from .channel_table import record_quantity
 from .data import Frf, channel_quantities
 from .modal_response import POWERS, QUANTITIES
-from .shapes import ShapeSet
+from .shapes import ShapeSet, picked_modes
 from .transform import TransformReport, _columns, _modal_dim, _physical_quantity, modal_dofs
 from .validate import modal_coordinate
 
@@ -77,30 +87,6 @@ def frequency_lines(sample_rate: float, frame_length: int) -> np.ndarray:
         raise ValueError('a frame needs two samples or more, '
                          f'not {frame_length}')
     return np.fft.rfftfreq(int(frame_length), 1.0 / float(sample_rate))
-
-
-def picked_modes(shapes: ShapeSet, modes: Sequence[int] | None) -> list[int]:
-    """The modes asked for, by index from zero, sorted and once each;
-    every mode when `modes` is None.
-
-    Raises
-    ------
-    ValueError
-        If the set has no modes, a mode is not in it, or none is asked
-        for.
-    """
-    if shapes.num_shapes == 0:
-        raise ValueError('the set has no modes')
-    if modes is None:
-        return list(range(shapes.num_shapes))
-    chosen = sorted({int(k) for k in modes})
-    outside = [k + 1 for k in chosen if not 0 <= k < shapes.num_shapes]
-    if outside:
-        raise ValueError(f'the set has {shapes.num_shapes} modes; mode '
-                         f'{outside[0]} is not one of them')
-    if not chosen:
-        raise ValueError('no modes are picked')
-    return chosen
 
 
 def synthesize_modal_frfs(shapes: ShapeSet, sample_rate: float,
@@ -250,9 +236,92 @@ def modal_matrix(modal: Frf, records: Sequence[int] | None = None
     return modes, matrix, quantities.pop(), known
 
 
+@dataclass(frozen=True)
+class DrivenModes:
+    """Each mode's modal coordinate per unit force at one DOF.
+
+    Attributes
+    ----------
+    drive : str
+        The DOF the force is at.
+    modes : list of int
+        The modes, by index from zero into the shape set.
+    coordinates : numpy.ndarray
+        The modal coordinates, complex, modes × lines.
+    lines : numpy.ndarray
+        The frequency lines, in Hz.
+    quantity : str
+        What the coordinates answer in: 'acceleration', 'velocity' or
+        'length'.
+    known : bool
+        Whether the modal FRFs' units are defined.
+    """
+
+    drive: str
+    modes: list[int]
+    coordinates: np.ndarray
+    lines: np.ndarray
+    quantity: str
+    known: bool
+
+
+def driven_modes(modal: Frf, shapes: ShapeSet, drive: str,
+                 records: Sequence[int] | None = None) -> DrivenModes:
+    """Each modal coordinate's response to a unit force at `drive`:
+
+        q_r(f) = sum_s H_rs(f) phi_ks,
+
+    with k the drive DOF. A mode's shape may be scaled or turned over
+    freely: its modal FRF carries the modal mass and its shape value
+    appears here and again when the coordinates are turned into motion,
+    so the motion does not change.
+
+    Parameters
+    ----------
+    modal : Frf
+        Modal FRFs (`modal_matrix`).
+    shapes : ShapeSet
+        The real set the modal FRFs are of, or that set at the drive's
+        DOF: its mode `r` is the modal coordinate `M{r+1}`.
+    drive : str
+        The DOF the force is at, such as '101Z+'.
+    records : sequence of int, optional
+        Which modal records; all of them when omitted. Leaving a mode's
+        record out leaves the mode out of the response.
+
+    Returns
+    -------
+    DrivenModes
+        The modal coordinates per unit force.
+
+    Raises
+    ------
+    ValueError
+        As `modal_matrix`; if the set is complex; if a modal coordinate
+        is past the set's last mode; or if the set does not cover the
+        drive DOF.
+    """
+    if shapes.is_complex:
+        raise ValueError('a complex shape set has no real motion to drive')
+    modes, matrix, quantity, known = modal_matrix(modal, records)
+    if modes[-1] >= shapes.num_shapes:
+        raise ValueError(f'the set has {shapes.num_shapes} modes, and the '
+                         f'modal FRFs reach M{modes[-1] + 1}')
+    kept, phi = _columns(shapes, [drive], TransformReport())
+    if not kept:
+        raise ValueError(f'the shape set has no DOF {drive}')
+    force = np.real(np.asarray(phi))[0, modes]             # modal forces
+    coordinates = (matrix @ force).T                       # modes × lines
+    return DrivenModes(drive, modes, coordinates,
+                       np.asarray(modal.abscissa, dtype=float), quantity,
+                       known)
+
+
 def frfs_at_channels(modal: Frf, shapes: ShapeSet, references: Sequence[str],
                      responses: Sequence[tuple[str, str]],
-                     records: Sequence[int] | None = None
+                     records: Sequence[int] | None = None,
+                     strains: Mapping[str, Any] | None = None,
+                     residual: ShapeSet | None = None
                      ) -> tuple[Frf, TransformReport]:
     """Physical FRFs between channels, from modal FRFs and the shapes at
     those channels:
@@ -274,11 +343,28 @@ def frfs_at_channels(modal: Frf, shapes: ShapeSet, references: Sequence[str],
         The force channels' DOFs, the columns.
     responses : sequence of tuple of (str, str)
         Each response channel's DOF and what it measures:
-        'acceleration', 'velocity' or 'length'. Each row is turned from
-        the modal FRFs' quantity into its own by (iw)^p; where that
-        divides by zero frequency, the line is nan.
+        'acceleration', 'velocity', 'length' or 'strain'. The channels
+        give the DOFs, not the quantity: a motion channel's row is in the
+        modal FRFs' own quantity, so modal displacement FRFs give
+        displacement FRFs at an accelerometer and modal acceleration
+        FRFs give acceleration FRFs. A strain channel's row is strain per
+        force whatever the modal FRFs are in, turned from their quantity
+        by (iw)^-p as a displacement would be; where that divides by zero
+        frequency, the line is nan.
     records : sequence of int, optional
         Which modal records; all of them when omitted.
+    strains : mapping of str to array, optional
+        For each strain channel's DOF, the strain a gauge there reads in
+        each of the set's modes (`Project.gauge_strains`), which takes
+        the place of the shape's row. A strain channel with none is
+        dropped and reported.
+    residual : ShapeSet, optional
+        The set's residual flexibility at the same DOFs as `shapes`
+        (`Project.residual_flexibility`): shape k the deflection under a
+        unit force at the reference its description names. Each FRF then
+        gains it, turned into the modal FRFs' quantity: G in
+        displacement, i omega G in velocity, -omega^2 G in acceleration.
+        Not read at a strain channel.
 
     Returns
     -------
@@ -290,22 +376,43 @@ def frfs_at_channels(modal: Frf, shapes: ShapeSet, references: Sequence[str],
     ------
     ValueError
         As `modal_matrix`; if a modal coordinate is past the set's last
-        mode; if a response measures something other than a motion; or
-        if no response or no reference is on a DOF the set covers.
+        mode; if a response measures something other than a motion; if
+        no response or no reference is on a DOF the set covers; or, with
+        a residual, if a response is a strain or a reference has no
+        residual column.
     """
     modes, matrix, quantity, known = modal_matrix(modal, records)
     if modes[-1] >= shapes.num_shapes:
         raise ValueError(f'the set has {shapes.num_shapes} modes, and the '
                          f'modal FRFs reach M{modes[-1] + 1}')
     outside = [measured for _dof, measured in responses
-               if measured not in MOTION_POWERS]
+               if measured not in MOTION_POWERS and measured != 'strain']
     if outside:
-        raise ValueError(f'a response measures {outside[0]}, not a motion')
+        raise ValueError(f'a response measures {outside[0]}, not a motion or a strain')
+    if residual is not None and any(measured == 'strain' for _dof, measured in responses):
+        raise ValueError('the residual is not read at a strain gauge: leave the Residual out, '
+                         'or the strain channels')
     report = TransformReport()
     columns, phi_f = _columns(shapes, list(references), report)
-    kinds = dict(responses)
-    rows, phi_u = _columns(shapes, [dof for dof, _measured in responses],
-                           report)
+    # a strain channel reads its gauge's strain per mode, not a shape's DOF:
+    # a strain and an acceleration can share a node and direction
+    gauges = dict(strains or {})
+    rows, phi_rows = [], []
+    for dof, measured in responses:
+        if measured == 'strain':
+            held = gauges.get(dof)
+            if held is None:
+                if dof not in report.dropped:
+                    report.dropped.append(dof)
+                continue
+            rows.append((dof, measured))
+            phi_rows.append(np.real(np.asarray(held, dtype=complex)).reshape(-1))
+        else:
+            kept, phi = _columns(shapes, [dof], report)
+            if kept:
+                rows.append((dof, measured))
+                phi_rows.append(phi[0])
+    phi_u = np.asarray(phi_rows) if phi_rows else np.empty((0, shapes.num_shapes))
     if not columns:
         raise ValueError('no reference is on a DOF the set covers')
     if not rows:
@@ -314,15 +421,30 @@ def frfs_at_channels(modal: Frf, shapes: ShapeSet, references: Sequence[str],
     phi_f = np.real(np.asarray(phi_f))[:, modes]
     physical = phi_u @ matrix @ phi_f.T                    # lines × nu × nf
     omega = 2.0 * np.pi * modal.abscissa
+    if residual is not None:
+        # nearly flat below the modes it stands for: constant in displacement, and turned
+        # into a rate as the modal FRFs are
+        turn = (1j * omega) ** MOTION_POWERS[quantity]
+        which = {str(dof): k for k, dof in enumerate(residual.description)}
+        missing = [reference for reference in columns if reference not in which]
+        if missing:
+            raise ValueError(f'the residual has no column for a force at {missing[0]}')
+        at = [which[reference] for reference in columns]
+        for a, (dof, _measured) in enumerate(rows):
+            _kept, flexibility = _columns(residual, [dof], TransformReport())
+            physical[:, a, :] += turn[:, np.newaxis] * np.real(flexibility[0])[at]
     values, response_dof, reference_dof, dims, hints = [], [], [], [], []
-    for a, dof in enumerate(rows):
-        measured = kinds[dof]
-        step = MOTION_POWERS[measured] - MOTION_POWERS[quantity]
+    for a, (dof, measured) in enumerate(rows):
+        # a gauge reads a strain, which has no rate to keep: its shape row is a
+        # displacement's, so modal FRFs of a rate are turned back down to it
+        gauge = measured == 'strain'
+        step = -MOTION_POWERS[quantity] if gauge else 0
         with np.errstate(divide='ignore', invalid='ignore'):
             factor = (1j * omega) ** step
         if step < 0:
             factor[omega == 0.0] = np.nan
-        dim = f'{measured}/force'
+        # a record never says strain: a strain has no dimension
+        dim = f'{record_quantity(measured if gauge else quantity)}/force'
         for b, reference in enumerate(columns):
             values.append(physical[:, a, b] * factor)
             response_dof.append(dof)

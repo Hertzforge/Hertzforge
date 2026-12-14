@@ -1,11 +1,15 @@
-//! The two services the shell talks to, started by the app as child processes on
+//! The services the shell talks to, started by the app as child processes on
 //! loopback, each on a port the operating system picks (`--port 0`).
 //!
 //! - The control service (`sds-control`), shipped beside the app's own executable.
+//! - The same program a second time with `--simulate`: a control service that runs
+//!   simulations only, for the Simulate workspace. It never builds a hardware
+//!   station, and it keeps its table and its runs in a folder of its own inside the
+//!   data folder, so a simulation changes nothing the first one holds.
 //! - The analysis service, `python -I -B -m hertzforge serve`, from the Python runtime
 //!   shipped in the app's resources.
 //!
-//! A development build started by `scripts/dev_app.sh` takes both from the checkout instead
+//! A development build started by `scripts/dev_app.sh` takes them from the checkout instead
 //! ([`Layout::development`]), so a change is tried without packaging the app.
 //!
 //! Each child's standard output and error go to a log file of this launch, never to a
@@ -15,7 +19,8 @@
 //! dies the operating system closes it, so a service never outlives the app. The app
 //! never kills the control service: a killed control service can leave an NI output
 //! holding its last sample. It stops any run with its controlled stop when its input
-//! closes, and exits once the run has ended.
+//! closes, and exits once the run has ended. The Simulate instance is the same
+//! program and is stopped the same way, never killed either.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -33,6 +38,10 @@ const START_WAIT: Duration = Duration::from_secs(180);
 pub const CONTROL_STOP_WAIT: Duration = Duration::from_secs(300);
 /// How long the analysis service has to exit before it is ended. It drives nothing.
 const ANALYSIS_STOP_WAIT: Duration = Duration::from_secs(10);
+/// How long the app waits for the Simulate instance to stop its simulated run and
+/// exit, once the wait for the control service is over. Past it the instance is left
+/// to finish its stop, as the control service is.
+const SIMULATE_STOP_WAIT: Duration = Duration::from_secs(30);
 /// How many launches' logs are kept.
 const LOGS_KEPT: usize = 10;
 
@@ -139,16 +148,24 @@ impl Service {
     }
 }
 
-/// Both services, and this launch's log folder.
+/// The services, and this launch's log folder.
 pub struct Services {
     pub control: Service,
+    /// The control service's program in Simulate mode.
+    pub simulate: Service,
     pub analysis: Service,
     pub log_dir: PathBuf,
 }
 
+/// The arguments the Simulate instance is started with.
+pub const SIMULATE_ARGS: [&str; 4] = ["--simulate", "--port", "0", "--watch-stdin"];
+
 impl Services {
-    /// Start both services and wait until each says where it listens.
-    pub fn start(layout: &Layout) -> Result<Services, String> {
+    /// Start the services and wait until each says where it listens. All are told the data
+    /// folder in `HERTZFORGE_DATA_ROOT`: the control service keeps its runs there, the
+    /// Simulate instance keeps its own in the folder `simulate` inside it, and the
+    /// analysis service names the same folder (`run_files.rs`).
+    pub fn start(layout: &Layout, data_root: &Path) -> Result<Services, String> {
         let log_dir = new_log_dir(&layout.log_root)?;
         for (what, path) in [
             ("the control service", &layout.control_exe),
@@ -162,34 +179,60 @@ impl Services {
             }
         }
         let mut control = Command::new(&layout.control_exe);
-        control.args(["--port", "0", "--watch-stdin"]);
+        control
+            .args(["--port", "0", "--watch-stdin"])
+            .env(crate::run_files::DATA_ROOT_ENV, data_root);
         let control = spawn("control", control, &log_dir)?;
+
+        let mut simulate = Command::new(&layout.control_exe);
+        simulate
+            .args(SIMULATE_ARGS)
+            .env(crate::run_files::DATA_ROOT_ENV, data_root);
+        let simulate = match spawn("simulate", simulate, &log_dir) {
+            Ok(s) => s,
+            Err(e) => {
+                control.close_input();
+                return Err(e);
+            }
+        };
 
         let mut analysis = Command::new(&layout.python_exe);
         // -I: this runtime's own packages only, whatever PYTHONPATH or a user's
         // site folder says; -B: never write bytecode into the installed app.
         analysis
             .args(["-I", "-B", "-m", "hertzforge", "serve"])
-            .args(["--port", "0", "--watch-stdin"]);
+            .args(["--port", "0", "--watch-stdin"])
+            .env(crate::run_files::DATA_ROOT_ENV, data_root);
         let analysis = match spawn("analysis", analysis, &log_dir) {
             Ok(a) => a,
             Err(e) => {
                 control.close_input();
+                simulate.close_input();
                 return Err(e);
             }
         };
         let services = Services {
             control,
+            simulate,
             analysis,
             log_dir,
         };
-        let ready = wait_listening(&services.control)
-            .and_then(|p| Ok((p, wait_listening(&services.analysis)?)));
+        let ready = wait_listening(&services.control).and_then(|c| {
+            Ok((
+                c,
+                wait_listening(&services.simulate)?,
+                wait_listening(&services.analysis)?,
+            ))
+        });
         match ready {
-            Ok((c, a)) => Ok(Services {
+            Ok((c, s, a)) => Ok(Services {
                 control: Service {
                     port: c,
                     ..services.control
+                },
+                simulate: Service {
+                    port: s,
+                    ..services.simulate
                 },
                 analysis: Service {
                     port: a,
@@ -204,18 +247,32 @@ impl Services {
         }
     }
 
-    /// Stop both: close their inputs, wait for the control service to stop any run
-    /// and exit (never killing it), and give the analysis service a moment before
-    /// ending it. `say` hears what happens, for the app's log.
-    pub fn stop(&self, say: impl Fn(&str)) {
+    /// Close every service's input: each stops, the control services with their
+    /// controlled stop of any run.
+    pub fn close_inputs(&self) {
         self.control.close_input();
+        self.simulate.close_input();
         self.analysis.close_input();
+    }
+
+    /// Stop them all: close their inputs, wait for the control service and then the
+    /// Simulate instance to stop any run and exit (never killing either), and give the
+    /// analysis service a moment before ending it. `say` hears what happens, for the
+    /// app's log.
+    pub fn stop(&self, say: impl Fn(&str)) {
+        self.close_inputs();
         if self.control.wait_exit(CONTROL_STOP_WAIT) {
             say("the control service has exited");
         } else {
             say(&format!(
                 "the control service had not exited after {} s; leaving it to finish its stop",
                 CONTROL_STOP_WAIT.as_secs()
+            ));
+        }
+        if !self.simulate.wait_exit(SIMULATE_STOP_WAIT) {
+            say(&format!(
+                "the Simulate service had not exited after {} s; leaving it to finish its stop",
+                SIMULATE_STOP_WAIT.as_secs()
             ));
         }
         if !self.analysis.wait_exit(ANALYSIS_STOP_WAIT) {
@@ -383,6 +440,9 @@ mod tests {
     fn the_port_is_read_from_either_services_line() {
         let control = "sds-control 1 listening on ws://127.0.0.1:61234/ (protocol sds/1)\n";
         assert_eq!(listening_port(control), Some(61234));
+        let simulate = "sds-control 1 listening on ws://127.0.0.1:61240/ (protocol sds/1), \
+                        simulations only\n";
+        assert_eq!(listening_port(simulate), Some(61240));
         let analysis = "2026-11-02 INFO x\nhertzforge analysis service listening on \
                         ws://127.0.0.1:55001/\n";
         assert_eq!(listening_port(analysis), Some(55001));

@@ -66,6 +66,7 @@ from typing import Any
 import numpy as np
 
 from hertzforge import View, fem, mesh
+from hertzforge.demo import color_groups
 
 # The plate model follows the steps a person takes in the app (Brandon,
 # 2026-09-26), and the bolts are tied over patches the way the app's Tie
@@ -151,6 +152,12 @@ def _planes(size: float) -> list:
 #: so the model keeps its frame and opens upright everywhere: from the
 #: front, above and to the right, y up.
 VIEW = View(eye=(1.0, 1.0, -1.0), up=(0.0, 1.0, 0.0))
+#: each element group's color (`drawing.viz.geometry.PALETTE`): the box,
+#: or the RC plate's plate, blue, each channel and the beam a color of its
+#: own, and the bolts red at the feet and cyan at the beam, so every part
+#: reads apart in 3-D
+COLORS = {'box': 1, 'plate': 1, 'right channel': 2, 'left channel': 3, 'beam': 5,
+          'bolts': 4, 'foot bolts': 4, 'top bolts': 9}
 
 
 def geometry(size: float = SIZE) -> Any:
@@ -179,6 +186,7 @@ def geometry(size: float = SIZE) -> Any:
     for bolt in BOLTS:
         patch, below = bolt_patch(whole, bolt)
         mesh.tie(whole, patch, below, group='bolts')
+    color_groups(whole, COLORS)
     return whole
 
 
@@ -426,6 +434,7 @@ def solid_geometry(part: str = 'BARC', size: float = SIZE) -> Any:
         whole.add_elements(nodes, [161] * len(nodes), [group] * len(nodes))
         whole.group_properties[group] = fem.GroupProperties(
             mass=BOLT_MASS[kind] * POUND)
+    color_groups(whole, COLORS)
     return whole
 
 
@@ -527,6 +536,11 @@ FORCE_LEVEL = 0.001
 FORCE_DF = 1.0
 FORCE_TOP = 4096.0
 LBF = 4.4482216152605      # N
+#: the study's specification limits about each ASD, dB (`specification`)
+WARNING_DB = 3.0
+ABORT_DB = 6.0
+#: the test geometry's trace line around the box's bottom through the drives
+BOX_TRACES = [[201, 202, 204, 203, 201]]
 
 
 def inward(point: tuple[float, float, float]) -> list[str]:
@@ -615,7 +629,9 @@ def solid_project(size: float = SIZE, solved: bool = False) -> Any:
 
     out = Project('BARC')
     out.add('BARC', model)
-    out.add('BARC Test Geometry', rc_plate.test_geometry(model, ids, fe_nodes, frames))
+    geometry = rc_plate.test_geometry(model, ids, fe_nodes, frames)
+    rc_plate.draw(geometry, {'Component': rc_plate.COMPONENT_TRACES, 'Box': BOX_TRACES})
+    out.add('BARC Test Geometry', geometry)
     out.add('BARC Channels', ChannelTable(columns))
     drives = [f"{row['node']}{row['direction']}" for row in rows if row['role'] == 'reference']
     out.add('BARC Force CPSD', force_cpsd(drives))
@@ -629,6 +645,32 @@ def solid_project(size: float = SIZE, solved: bool = False) -> Any:
         out.project_onto_basis(modes, onto='BARC Channels', channels=accel_rows,
                                name='BARC Modes @ Response DOFs')
     return out
+
+
+def specification(project: Any) -> str:
+    """The band-average study's specification, made in `project` (a solved
+    `solid_project`) the way a person makes it in the app: Compute Modal
+    Responses from the force CPSD through the modes at the drives, Expand them
+    through the modes at the accelerometers, and Convert to Specification,
+    with warning and abort limits `WARNING_DB` and `ABORT_DB` about each ASD
+    and none on the cross terms. The modal responses are left in the project.
+
+    Returns
+    -------
+    str
+        The specification's name, 'BARC Response Specification'.
+    """
+    modal = project.compute_modal_responses('BARC Force CPSD', 'BARC Modes @ Force DOFs')
+    response = project.expand(modal, 'BARC Modes @ Response DOFs', name='BARC Response CPSD')
+    project.convert_to_specification(response)
+    name = project.rename(response, 'BARC Response Specification')
+    spec = project[name]
+    auto = np.array([a == b for a, b in zip(spec.response_dof, spec.reference_dof, strict=True)])
+    asd = np.where(auto[:, None], np.real(spec.ordinate), np.nan)
+    spec.limits = {f'{kind}_{side}': asd * 10 ** (sign * db / 10)
+                   for kind, db in (('warning', WARNING_DB), ('abort', ABORT_DB))
+                   for side, sign in (('lower', -1), ('upper', 1))}
+    return name
 
 
 def describe(size: float = SIZE, modes: int = 10) -> None:

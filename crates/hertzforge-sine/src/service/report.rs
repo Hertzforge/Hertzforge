@@ -182,6 +182,21 @@ pub struct TripRecord {
     pub at_level_db: f64,
     /// The control-tick index at which the trip fired.
     pub at_tick: u64,
+    /// The drive ceiling, volts peak, when the drive guard was holding the drive
+    /// at it on the trip's tick; `None` otherwise. A low-side band abort with the
+    /// drive at its ceiling is a test the drive could not reach, and the record
+    /// said only "outside its abort band" (bench S3a, 2026-12-04).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drive_ceiling_vpk: Option<f64>,
+    /// The drive in force, volts peak, and one step of the station's output,
+    /// volts, when that drive was under one step on the trip's tick; `None`
+    /// otherwise. The output cannot make a drive under one step, so a low-side
+    /// abort there is a level the station cannot produce (bench S6a, 2026-12-04,
+    /// said only "outside its abort band").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drive_vpk_under_step: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_step_v: Option<f64>,
 }
 
 /// A single event in the run log with a monotonic index + coarse wall-clock

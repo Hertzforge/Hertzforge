@@ -20,11 +20,15 @@ def test_two_samples_are_enough_and_a_constant_has_no_shape():
     assert math.isnan(kurtosis([4.0, 4.0, 4.0]))
 
 
-def test_shock_windows_shorter_than_a_sample_are_passed_over():
-    """At 100 samples a second, 3 ms from 0.501 s is sample 50 to 50."""
+def test_the_shock_windows_are_the_samples_the_srs_reads():
+    """At 100 samples a second, 0.57 s is sample 57 by rounding, where
+    truncation read 56; and a window under a sample is the two samples
+    the SRS reads, not passed over. The kurtosis and the SRS beside it
+    read the same samples."""
     t = np.arange(100) / 100.0
     history = TimeHistory(t, np.zeros((1, 100)), response_dof=['1X+'])
-    history.shocks = [Shock(0.2, 0.1), Shock(0.501, 0.003)]
-    assert analyzed_span(history) == ([(20, 30)], 'over the shock windows')
-    history.shocks = [Shock(0.501, 0.003)]
-    assert analyzed_span(history) == ([(0, 100)], 'over the record')
+    history.shocks = [Shock(0.2, 0.1), Shock(0.57, 0.1), Shock(0.801, 0.003)]
+    spans, phrase = analyzed_span(history)
+    assert phrase == 'over the shock windows'
+    assert spans == [(20, 30), (57, 67), (80, 82)]
+    assert spans == [w.bounds(100.0) for w in history.srs_windows()]

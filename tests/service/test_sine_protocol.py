@@ -40,8 +40,10 @@ BINARY = {
 
 def test_every_sine_golden_is_checked_here():
     # The Rust, TypeScript and Python suites read the same files in schema/golden/.
+    # MIMO Sine's goldens are its own module's, checked in test_mimo_sine_protocol.py.
     names = {p.name.split('.')[0] for p in GOLDEN.iterdir()
              if ('_sine_' in p.name or p.name.split('.')[0].endswith('_sine'))
+             and '_mimo_sine' not in p.name
              and not p.name.endswith('.expected.json')}
     assert names == set(TEXT) | set(BINARY), sorted(names ^ (set(TEXT) | set(BINARY)))
 
@@ -107,7 +109,8 @@ def test_a_configuration_carries_every_field_and_the_drive_limits_are_required(v
     config = _text('request_sine_configure')['params']['config']
     assert set(config) == {'title', 'profile', 'test', 'acquisition', 'schedule',
                            'identification', 'control', 'limits', 'cola', 'feasibility',
-                           'capture', 'metadata'}
+                           'operator', 'article', 'notes', 'specification', 'record',
+                           'metadata'}
     for missing in ('drive_vpk_ceiling', 'drive_vpk_abort'):
         bad = copy.deepcopy(config)
         del bad['limits'][missing]
@@ -280,7 +283,7 @@ def test_a_sine_law_entry_alone_carries_live_and_its_check_says_which_world(vali
     _refused(validate, {**other, 'live': []}, 'lawEntry')
     validate({'world': 'sine'}, 'lawsListParams')
     report = _text('response_laws_check_sine')['result']['report']
-    assert report['tool_version'] == 'sine-check 2' and not report['recorded']
+    assert report['tool_version'] == 'sine-check 3' and not report['recorded']
     assert [c['name'] for c in report['cases']] == [
         'slow sweep', 'fast sweep', 'close modes', 'anti-resonance', 'measurement noise',
         'level ladder', 'limit channel', 'transport delay']

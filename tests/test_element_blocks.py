@@ -44,7 +44,7 @@ def test_an_element_says_which_block_it_is_in(two_blocks):
     assert two_blocks.elements_in(9) == [11], 'by id as well as by name'
 
 
-def test_a_mesh_with_no_blocks_is_one_block(two_blocks):
+def test_a_mesh_with_no_blocks_is_one_block():
     """Most formats do not record the question, and nothing may invent an
     answer: everything lands in one element group with no name."""
     plain = Geometry(node_id=[1, 2, 3],
@@ -55,7 +55,7 @@ def test_a_mesh_with_no_blocks_is_one_block(two_blocks):
     assert plain.elements_in(1) == list(plain.elem_id)
 
 
-def test_a_block_no_element_belongs_to_is_refused(two_blocks):
+def test_a_block_no_element_belongs_to_is_refused():
     """An element in element group 3 with no element group 3 declared is a file saying
     two things that cannot both be true, and it is refused where it is
     written rather than found later by whatever reads it."""
@@ -172,7 +172,7 @@ def test_blocks_of_one_kind_merge_into_the_first(two_blocks):
     two_blocks.validate()
 
 
-def test_blocks_that_differ_are_not_merged(two_blocks, mixed_block):
+def test_blocks_that_differ_are_not_merged(two_blocks):
     """Different element types, or different properties, are different
     parts: one material and thickness for both would change the model."""
     from hertzforge import fem
@@ -230,16 +230,3 @@ def test_a_block_of_two_element_types_splits_into_distinct_blocks(
         'the second piece says which type it is, since names must differ')
     assert len(back.elem_id) == 2
     assert back.group_of(back.elem_id[0]) == 'canopy'
-
-
-def _category(item, label):
-    return next(item.child(i) for i in range(item.childCount())
-                if item.child(i).text(0).startswith(label))
-
-
-def _refusal(model):
-    """A refused edit says why on `edit_rejected` — the cell reverts,
-    and the window puts the reason in the status bar."""
-    said = []
-    model.edit_rejected.connect(said.append)
-    return said

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from hertzforge.service import projects
@@ -40,7 +41,24 @@ def test_a_computed_psd_reads_its_records_rms(project, validate):
     wire_views([reading], validate)
     found = rows(reading)
     assert found['Gap']['status'] == 'pass' and abs(found['Gap']['value']) < 0.5
+    assert found['Verdict']['value'].startswith('Agree within')
+    assert found['Verdict']['status'] == 'pass'
     assert found['Spectrum RMS']['unit'] == found['Record RMS']['unit'] == 'm/s²'
+
+
+def test_a_gap_that_could_not_be_read_is_not_a_failure(project, validate):
+    """A record of zeros leaves no gap to judge: the reading says so in the core's words
+    (`RmsCheck.verdict`) and warns, rather than reporting a failed check."""
+    project['Time History'].ordinate[0] = 0.0
+    project.compute_psds('Time History')
+    (reading,) = run(project, 'project.rms_check')
+    wire_views([reading], validate)
+    found = rows(reading)
+    assert found['Gap']['value'] == 'not read' and found['Gap']['status'] == 'warn'
+    assert found['Verdict']['value'] == ('No gap to judge: the record is zero over the '
+                                         'span read')
+    assert found['Verdict']['status'] == 'warn'
+    assert found['Gap to the frames averaged']['value'] == 'not read'
 
 
 def test_a_psd_with_no_history_is_refused_in_the_cores_words(project):
@@ -55,13 +73,41 @@ def test_a_psd_with_no_history_is_refused_in_the_cores_words(project):
 
 
 def test_a_channels_statistics_are_judged_against_their_bands(project, validate):
-    (reading,) = run(project, 'project.time_statistics', record=1)
-    wire_views([reading], validate)
+    trace, shape, by_frame, reading = run(project, 'project.time_statistics', record=1)
+    wire_views([trace, shape, by_frame, reading], validate)
     found = rows(reading)
     assert found['Kurtosis']['status'] == 'pass', 'a random record is Gaussian'
     assert found['Reading']['value'] == 'Every statistic is inside its band.'
-    (force,) = run(project, 'project.time_statistics', record=9)
+    assert found['Beyond 3 σ']['value'].endswith('against 0.270%')
+    # no table gives this channel a range: no rail counted, none drawn
+    assert not any(label.startswith('On the rail') for label in found)
+    assert [s['role'] for s in trace['series']] == ['measured']
+    # the histogram's area is one, in sigmas, beside the unit bell
+    (bars, bell) = shape['series']
+    assert bars['shape'] == 'steps' and bell['role'] == 'reference'
+    assert float(np.sum(np.diff(bars['edges']) * bars['y'])) == pytest.approx(1.0)
+    assert max(bell['y']) == pytest.approx(1 / np.sqrt(2 * np.pi), rel=1e-3)
+    assert trace['link'] == by_frame['link'] == 'time'
+    (_t, _s, _f, force) = run(project, 'project.time_statistics', record=9)
     assert rows(force)['Crest factor']['status'] == 'warn'
+
+
+def test_a_channel_with_a_range_counts_its_samples_on_the_rail(ranged, validate):
+    """The table linked gives each channel its range: the clipped channel's
+    samples on the rail are counted and its range drawn either way on the trace;
+    the same record unlinked reads no rail."""
+    trace, shape, _f, reading = run(ranged, 'project.time_statistics', history='Run', record=2)
+    wire_views([trace, shape, reading], validate)
+    found = rows(reading)
+    rail = found['On the rail, range from Channels']
+    assert rail['status'] == 'fail' and int(rail['value'].split()[0]) > 0
+    limits = [s for s in trace['series'] if s['role'] == 'limit']
+    assert [float(s['y'][0]) for s in limits] == pytest.approx([25 * G, -25 * G], rel=1e-3)
+    # the rail's samples stand in the outermost bars
+    (bars, _bell) = shape['series']
+    assert bars['y'][0] > bars['y'][1] and bars['y'][-1] > bars['y'][-2]
+    (_t, _s, _f, plain) = run(ranged, 'project.time_statistics', history='Unlinked', record=2)
+    assert not any(label.startswith('On the rail') for label in rows(plain))
 
 
 def test_a_record_past_the_objects_is_refused(project):
@@ -142,6 +188,16 @@ def test_overload_draws_the_clipped_channel_and_judges_each(ranged, validate):
     assert found['3Z+']['status'] == 'pass'
     assert found['Judgment']['status'] == 'fail'
     assert rows(numbers)['On the rail']['value'] == 287
+
+
+def test_a_clipped_channel_is_not_judged_at_the_next_level(ranged):
+    """2Z+ is on the rail already: its scaled peak predicts nothing, so the next-level rows are
+    information, never a pass; 1Z+, under its range, is judged there."""
+    *_, clipped = overload(ranged, record=2)
+    assert rows(clipped)['Peak at next level']['status'] == 'info'
+    assert rows(clipped)['Headroom there']['status'] == 'info'
+    *_, under = overload(ranged, record=3)
+    assert rows(under)['Peak at next level']['status'] in ('pass', 'warn')
 
 
 def test_overload_draws_a_chosen_channel_with_its_next_level(ranged):

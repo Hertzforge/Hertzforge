@@ -24,8 +24,8 @@ import { db, type LevelStatus } from '../words';
 
 export const TWR_OUTCOME_WORDS: Record<TwrOutcome, string> = {
 	completed: 'Completed',
-	operator_stop: 'Stopped by the Operator',
-	operator_abort: 'Aborted by the Operator',
+	operator_stop: 'Stopped on Command',
+	operator_abort: 'Aborted on Command',
 	safe_stop: 'Stopped: Nobody Held Control',
 	aborted: 'Aborted by a Protection',
 	not_converged: 'Stopped: A Level Did Not Meet Its Gate',
@@ -41,7 +41,7 @@ export function twrOutcomeTone(outcome: TwrOutcome): Status {
 
 /** The run's state in the run bar's chip: the shared words, and the coherence hold's own. */
 export const TWR_STATE_WORDS: Record<TwrRunState, string> = {
-	unconfigured: 'Not Set Up',
+	unconfigured: 'Setup Not Applied',
 	configured: 'Ready to Arm',
 	blocked: 'Blocked',
 	armed: 'Armed',
@@ -125,7 +125,7 @@ export function twrLevelStatus(s: TwrRunNow | null, excitation: 'random' | 'log_
 	const state = s?.state ?? 'unconfigured';
 	switch (state) {
 		case 'unconfigured':
-			return { mark: 'idle', text: 'Not set up', tone: 'info' };
+			return { mark: 'idle', text: 'Setup not applied', tone: 'info' };
 		case 'configured':
 			return { mark: 'idle', text: 'Set up, ready to arm', tone: 'info' };
 		case 'blocked':

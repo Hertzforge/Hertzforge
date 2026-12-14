@@ -227,6 +227,32 @@ def test_it_refuses_a_complex_record():
         w.scalogram(np.zeros(64, dtype=complex), RATE, [100.0])
 
 
+@pytest.mark.parametrize('bad', [np.nan, np.inf])
+def test_a_sample_that_is_not_a_number_is_refused_by_its_place(bad):
+    """One such sample would reach every coefficient through the FFT;
+    the record is refused, the sample named, by both readings."""
+    record = tone(100.0)
+    record[300] = bad
+    for read in (w.scalogram, w.scalogram_peaks):
+        with pytest.raises(ValueError, match=r'^sample 301 is not a number, which the '
+                                             r'transform would spread over the whole scalogram$'):
+            read(record, RATE, [50.0, 100.0])
+
+
+def test_the_reading_names_the_channel_and_time_of_a_sample_that_is_not_a_number():
+    from hertzforge.core.data import TimeHistory
+
+    rows = np.vstack([tone(100.0), tone(200.0)])
+    rows[1, 300] = np.nan
+    history = TimeHistory(seconds(), rows, response_dof=['1Z+', '2Z+'],
+                          ordinate_dim=['acceleration'] * 2)
+    with pytest.raises(ValueError, match=r'^record 2 \(2Z\+\) has a sample that is not a '
+                                         r'number \(sample 301, at 0\.146484 s\), which the '
+                                         r'transform would spread over the whole scalogram$'):
+        w.reading(history, 1)
+    assert np.isfinite(w.reading(history, 0)[1]).all()
+
+
 def test_the_frequency_grid_refuses_a_backwards_range():
     with pytest.raises(ValueError, match='positive low'):
         w.log_frequencies(500.0, 50.0)

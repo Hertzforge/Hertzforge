@@ -10,6 +10,7 @@
 	import PulseRunView from '../pulse/PulseRunView.svelte';
 	import type { PlotPanel } from '../screen/screen.svelte';
 	import type { CardKind } from '../screen/types';
+	import type { RunOpen } from '../runOpen.svelte';
 	import SineLiveParams from '../sine/SineLiveParams.svelte';
 	import MixedLevelCard from './MixedLevelCard.svelte';
 	import MixedLogCard from './MixedLogCard.svelte';
@@ -22,13 +23,14 @@
 	interface Props {
 		mixed: MixedStore;
 		views: MixedViewsState;
-		station?: Snippet;
 		onpopout?: (pageId: string) => boolean;
 		onoverride?: () => void;
 		abortKeys: string;
 		compact?: boolean;
+		/** A finished run's way to its data on the analysis side; absent in a window that only watches. */
+		opener?: RunOpen | null;
 	}
-	let { mixed, views, station, onpopout, onoverride, abortKeys, compact = false }: Props = $props();
+	let { mixed, views, onpopout, onoverride, abortKeys, compact = false, opener = null }: Props = $props();
 
 	const status = $derived(mixed.now);
 	const live = $derived(mixed.frameOfRun);
@@ -87,8 +89,6 @@
 		<MixedInputsCard {live} />
 	{:else if kind === 'log'}
 		<MixedLogCard log={mixed.log} />
-	{:else if kind === 'station' && station}
-		{@render station()}
 	{/if}
 {/snippet}
 
@@ -105,6 +105,7 @@
 		'data-level': live?.level_db ?? ''
 	}}
 	{verbs}
+	feasibility={status?.feasibility ?? null}
 	review="The identified gain and its coherence are drawn; nothing plays until you proceed."
 	{cards}
 	{channels}
@@ -114,4 +115,6 @@
 	{onoverride}
 	{abortKeys}
 	{compact}
+	record={status?.record ?? null}
+	{opener}
 />

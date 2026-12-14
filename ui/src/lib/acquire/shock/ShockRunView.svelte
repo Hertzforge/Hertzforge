@@ -3,12 +3,13 @@
 	 * The classical shock run as it happens, on the test screen's frame: the pages of plots, and the
 	 * dock with the Run card (the shared verbs and the shock's own: Fire, the burst, the level moves),
 	 * the level card with the law, the pulse table and the station. The Pulse and SRS plots lay the
-	 * pulses picked in the pulse table over the latest one. The window on another monitor shows the
-	 * same, compact.
+	 * pulses picked in the pulse table over the latest one. From arm on the Run card names the run's
+	 * folder, and a finished run's end line opens it in the Shock workspace. The window on another
+	 * monitor shows the same, compact.
 	 */
-	import type { Snippet } from 'svelte';
 	import LawLine from '../pulse/LawLine.svelte';
 	import PulseRunView from '../pulse/PulseRunView.svelte';
+	import type { RunOpen } from '../runOpen.svelte';
 	import type { PlotPanel } from '../screen/screen.svelte';
 	import type { CardKind } from '../screen/types';
 	import ShockLevelCard from './ShockLevelCard.svelte';
@@ -20,14 +21,14 @@
 	interface Props {
 		shock: ShockStore;
 		views: ShockViewsState;
-		/** The station panel. */
-		station?: Snippet;
 		onpopout?: (pageId: string) => boolean;
 		onoverride?: () => void;
 		abortKeys: string;
 		compact?: boolean;
+		/** A finished run's way to its data on the analysis side; absent in a window that only watches. */
+		opener?: RunOpen | null;
 	}
-	let { shock, views, station, onpopout, onoverride, abortKeys, compact = false }: Props = $props();
+	let { shock, views, onpopout, onoverride, abortKeys, compact = false, opener = null }: Props = $props();
 
 	const status = $derived(shock.now);
 	const state = $derived(shock.run?.state ?? null);
@@ -64,8 +65,6 @@
 		<ShockLevelCard {status} planned={shock.planned} {compact} />
 	{:else if kind === 'pulses'}
 		<ShockPulseTable pulses={shock.pulses} picked={shock.overlay} ontoggle={(i) => void shock.toggleOverlay(i)} />
-	{:else if kind === 'station' && station}
-		{@render station()}
 	{/if}
 {/snippet}
 
@@ -75,6 +74,7 @@
 	prefix="shock"
 	attrs={{ 'data-state': status?.state ?? '', 'data-phase': status?.phase ?? '', 'data-pulses': status?.pulses.fired ?? 0 }}
 	{verbs}
+	feasibility={status?.feasibility ?? null}
 	review="The identified system and its coherence are drawn; nothing fires until you proceed."
 	{cards}
 	{channels}
@@ -84,4 +84,5 @@
 	{onoverride}
 	{abortKeys}
 	{compact}
+	{opener}
 />

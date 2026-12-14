@@ -1,0 +1,18 @@
+[package]
+name = "hertzforge-law-twr-mimo-tempered"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+publish = false
+
+# The built-in MIMO TWR law `tempered` as a law file: matrix's correction with its gain tempered line by line and a step back where a band's error grew.
+# It is the controller's own law from `hertzforge-mimo-twr-law-math`, built by the
+# SDK's `twr_mimo::builtin` constructor and declared by `twr_mimo::builtin::TEMPERED`,
+# so the native law and the law file are one implementation. Built to a law file by
+# `scripts/build_laws.sh`; its parity with the native law is tested in
+# `crates/hertzforge-mimo-twr-laws`.
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+hertzforge-law-sdk = { path = "../../crates/hertzforge-law-sdk" }

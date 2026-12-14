@@ -351,6 +351,10 @@ def test_the_shock_windows_drag_on_the_record_and_on_its_stage(validate):
     drag = span['drag']
     assert drag['op'] == 'project.set_shock' and (drag['low'], drag['high']) == ('start', 'stop')
     assert drag['params'] == {'history': 'Time History', 'shock': 1, 'record': 2}
+    assert 'within' not in span, 'a window is not what is kept of the record: nothing is cut'
+    assert (span['between']['low'], span['between']['high']) == (
+        pytest.approx(origin), pytest.approx(float(data.abscissa[-1]))), \
+        'alone on the record, it has the whole record to be dragged in'
     trace, stage, _reading = run(project, drag['op'], **drag['params'], start=origin + 0.3,
                                  stop=origin + 0.6)
     assert data.shocks[0].start == pytest.approx(0.3) and data.shocks[0].stop == pytest.approx(0.6)

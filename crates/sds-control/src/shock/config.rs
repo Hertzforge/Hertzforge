@@ -25,6 +25,10 @@ use hertzforge_shock_host::{
 };
 use serde_json::{json, Map, Value};
 
+/// The shortest time a control law call may be given, s: under it every call misses
+/// and a run ends before its first pulse (a 1 ms spacing gave a 0.25 ms budget).
+pub const MIN_CALL_BUDGET_S: f64 = 0.010;
+
 /// The rate a configuration asks for when it gives none, Hz.
 pub const DEFAULT_FS_HZ: f64 = 51_200.0;
 /// Accepted requested rates, Hz.
@@ -64,6 +68,7 @@ impl Advance {
 
 /// A monitored channel as sent.
 #[derive(Debug, Clone, PartialEq)]
+
 pub struct WireMonitor {
     pub channel: u32,
     pub unit: String,
@@ -167,8 +172,15 @@ pub struct WireShock {
     pub train_count: u32,
     pub train_spacing_s: f64,
     pub gunfire: Option<GunfireSpec>,
-    pub capture: CaptureRules,
     pub metadata: Vec<MetaField>,
+    /// The operator's words for the run's record: who ran it, on what, and notes.
+    pub operator: String,
+    pub article: String,
+    pub notes: String,
+    /// What the test is run to: the document and its clause.
+    pub specification: Option<(String, String)>,
+    /// Whether the record holds the inputs and the drive as streams.
+    pub record_streams: bool,
     /// The configuration as accepted, kept with the run.
     pub raw: Value,
 }
@@ -876,15 +888,34 @@ pub fn parse(config: &Value) -> Result<WireShock, MethodError> {
                 })?,
         }),
     };
-    let capture = match c.opt_obj("capture")? {
-        None => CaptureRules::default(),
-        Some(o) => {
-            let d = CaptureRules::default();
-            CaptureRules {
-                auto_start: o.opt_bool("auto_start")?.unwrap_or(d.auto_start),
-                run_name: o.opt_str("run_name")?.map_or(d.run_name, str::to_owned),
-            }
+    // Every run is recorded in its run folder (`record`); the module's own
+    // capture is gone, and a configuration that still asks for it is told so
+    // rather than left to believe it is capturing.
+    if !matches!(c.m.get("capture"), None | Some(Value::Null)) {
+        return Err(MethodError::bad_params(
+            "config.capture",
+            "A classical shock run is always recorded in its run folder; \"capture\" is no \
+             longer taken. Use \"record\" to keep or leave out the streams.",
+        ));
+    }
+    let words =
+        |k: &str| -> Result<String, MethodError> { Ok(c.opt_str(k)?.unwrap_or("").to_owned()) };
+    let (operator, article, notes) = (words("operator")?, words("article")?, words("notes")?);
+    let specification = match c.m.get("specification") {
+        None | Some(Value::Null) => None,
+        Some(v) => {
+            let o = Obj::of(v, "config.specification")?;
+            Some((
+                o.opt_str("document")?.unwrap_or("").to_owned(),
+                o.opt_str("clause")?.unwrap_or("").to_owned(),
+            ))
         }
+    };
+    let record_streams = match c.m.get("record") {
+        None | Some(Value::Null) => true,
+        Some(v) => Obj::of(v, "config.record")?
+            .opt_bool("streams")?
+            .unwrap_or(true),
     };
     let metadata = match c.array("metadata")? {
         None => MetaField::defaults(),
@@ -956,8 +987,12 @@ pub fn parse(config: &Value) -> Result<WireShock, MethodError> {
         train_count: clip32(train_count),
         train_spacing_s,
         gunfire,
-        capture,
         metadata,
+        operator,
+        article,
+        notes,
+        specification,
+        record_streams,
         raw: config.clone(),
     })
 }
@@ -1140,8 +1175,35 @@ impl WireShock {
         // Every failed pulse aborts in the open loop; the closed loop's own rule
         // (`control.tolerance_abort`) says when a failure aborts instead.
         cfg.abort_on_tolerance_failure = self.tolerance_abort == ToleranceAbort::EveryLevel;
-        cfg.capture = self.capture.clone();
+        // The run's record is the one way a classical shock run records: the
+        // controller's own capture stays off.
+        cfg.capture = CaptureRules {
+            auto_start: false,
+            ..CaptureRules::default()
+        };
         cfg.metadata = self.metadata.clone();
+        // The operator's words travel with the controller's configuration too, so
+        // its own report carries them.
+        for field in cfg.metadata.iter_mut() {
+            match field.key.as_str() {
+                "operator" if !self.operator.is_empty() => field.value = self.operator.clone(),
+                "test_article" if !self.article.is_empty() => field.value = self.article.clone(),
+                _ => {}
+            }
+        }
+        if !self.notes.is_empty() {
+            cfg.metadata
+                .push(MetaField::new("notes", "Notes", self.notes.clone()));
+        }
+        if let Some((document, clause)) = &self.specification {
+            cfg.metadata.push(MetaField::new(
+                "specification",
+                "Specification",
+                document.clone(),
+            ));
+            cfg.metadata
+                .push(MetaField::new("clause", "Clause", clause.clone()));
+        }
         cfg.control = Some(self.control());
         cfg
     }
@@ -1570,6 +1632,12 @@ impl WireShock {
             .filter(|c| c.enabled && c.role != ChannelRole::Drive)
             .map(|c| c.index)
             .collect();
+        let control_row = ctx
+            .table
+            .channels
+            .iter()
+            .find(|c| c.enabled && c.role == ChannelRole::Control)
+            .map(|c| c.index);
         for (i, m) in self.monitors.iter().enumerate() {
             if !inputs.contains(&m.channel) {
                 r.errors.push(Item::field(
@@ -1578,6 +1646,20 @@ impl WireShock {
                     format!(
                         "Channel {} is not an enabled input of the channel table; monitor an \
                          enabled input, or remove the monitor.",
+                        m.channel
+                    ),
+                ));
+            } else if control_row.is_some_and(|c| c != m.channel) {
+                // The judge measures and predicts each pulse on the control row only:
+                // a monitor on any other row would be accepted and never checked.
+                r.errors.push(Item::field(
+                    "monitor_not_measured",
+                    format!("limits.monitors[{i}].channel"),
+                    format!(
+                        "Classical Shock measures and predicts each pulse on the control row \
+                         ({}) only, so a monitor on channel {} would never be checked. Monitor \
+                         the control row, or run SRS Shock, which measures every monitored row.",
+                        control_row.unwrap_or_default(),
                         m.channel
                     ),
                 ));
@@ -1612,6 +1694,23 @@ impl WireShock {
                 None,
                 "The channel table has no enabled drive row; the pulse is played on the first \
                  one.",
+            ));
+        }
+        let drives = ctx
+            .table
+            .channels
+            .iter()
+            .filter(|c| c.enabled && c.role == ChannelRole::Drive)
+            .count();
+        if drives > 1 {
+            r.errors.push(Item::channel(
+                "extra_drive_channels",
+                None,
+                format!(
+                    "The channel table has {drives} enabled drive rows; Classical Shock plays one pulse \
+                     on one output, and a station opens every drive row as an output. Disable \
+                     all but one, or run MIMO Shock."
+                ),
             ));
         }
 
@@ -1689,7 +1788,12 @@ impl WireShock {
         if !pulse_sound {
             return (r, None);
         }
-        let figures = preview::reference(&self.pulse(), self.standard, self.fs_hz);
+        let figures = preview::reference(
+            &self.pulse(),
+            self.standard,
+            self.fs_hz,
+            Some((self.band_hz.0, self.sysid_nfft as usize)),
+        );
         let record_s = figures.record_len as f64 / self.fs_hz;
         if record_s >= ctx.timeout_s {
             r.errors.push(Item::field(
@@ -1701,6 +1805,22 @@ impl WireShock {
                      compensation.",
                     num(round(record_s, 3)),
                     num(round(ctx.timeout_s, 1))
+                ),
+            ));
+        }
+        let call_budget_s = self.law_budget * spacing_s;
+        if spacing_s > 0.0 && call_budget_s < MIN_CALL_BUDGET_S {
+            r.errors.push(Item::field(
+                "call_budget_too_short",
+                "control.law_budget",
+                format!(
+                    "One control law call may take {} ms ({} of the {} s between pulses), \
+                     under the {} ms any law needs: every call would miss and nothing would \
+                     fire. Raise the time between pulses or the law's share of it.",
+                    num(round(1000.0 * call_budget_s, 3)),
+                    num(self.law_budget),
+                    num(round(spacing_s, 4)),
+                    num(1000.0 * MIN_CALL_BUDGET_S)
                 ),
             ));
         }

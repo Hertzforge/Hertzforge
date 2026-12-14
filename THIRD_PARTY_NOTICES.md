@@ -14,7 +14,6 @@ binaries.
 | libloading | ISC | NI-DAQmx dynamic loading |
 | tracing family | MIT | logging |
 | tokio / tokio-tungstenite / futures-util | MIT | hertzforge-backendd daemon and the control service |
-| hound | Apache-2.0 | WAV read/write (hertzforge-formats, Insight). NOTICE: Apache-2.0 only, not dual |
 | num-complex | MIT OR Apache-2.0 | complex numbers in the spectral density matrix stacks (hertzforge-sdm) |
 | faer, faer-traits | MIT | per-line dense linear algebra (Hermitian eigendecomposition, SVD, Cholesky, matrix products) in hertzforge-sdm |
 | faer's kernels and helpers: gemm, gemm-common, gemm-c32, gemm-c64, gemm-f32, gemm-f64, nano-gemm, nano-gemm-core, nano-gemm-c32, nano-gemm-c64, nano-gemm-f32, nano-gemm-f64, private-gemm-x86, pulp, pulp-wasm-simd-flag, dyn-stack, dyn-stack-macros, equator, equator-macro, reborrow, qd, raw-cpuid, sysctl | MIT | matrix-multiply kernels, SIMD dispatch, workspace and CPU detection under faer |
@@ -48,9 +47,12 @@ its own license. `tools/check_licenses.py` reads every installed package's licen
 | Package | License | Use |
 |---|---|---|
 | numpy, scipy, h5py, pandas, pint, threadpoolctl | BSD-3-Clause | arrays, signal processing, HDF5 files, tables, units, BLAS threads |
-| netCDF4, openpyxl | MIT | Rattlesnake `.nc4` files, Excel channel tables |
+| netCDF4, openpyxl, pyamg | MIT | Rattlesnake `.nc4` files, Excel channel tables, multigrid for the iterative modal solve |
+| websockets | BSD-3-Clause | the analysis service's server and the client library's connections |
+| mcp, the official MCP Python SDK (only with the optional `mcp` extra, whose own dependencies each carry their own permissive license) | MIT | the MCP adapter |
 | certifi (netCDF4's dependency) | MPL-2.0 | used unmodified; source at github.com/certifi/python-certifi |
 | cadquery-ocp-novtk (the `OCP` bindings) | Apache-2.0 | solids, booleans and STEP/IGES import |
+| pyOpenSSL, with cryptography (Apache-2.0 or BSD-3-Clause, carrying OpenSSL, Apache-2.0), cffi (MIT-0) and pycparser (BSD-3-Clause) | Apache-2.0 | the analysis service's agent listener: TLS 1.3 with a client certificate pinned by its fingerprint |
 | OpenCASCADE Technology 8.0.1, inside that wheel | LGPL-2.1 with the Open CASCADE exception | shipped as shared libraries, unmodified and replaceable; source at github.com/Open-Cascade-SAS/OCCT, tag `V8_0_1` |
 
 Hertzforge makes use of facilities provided by the Open CASCADE Technology software
@@ -74,6 +76,7 @@ Python runtime with the packages above installed as their published wheels.
 | tauri, tauri-build, tao, wry, muda and the rest of the Tauri family | Apache-2.0 OR MIT | the window, the menu, serving the shell |
 | tauri-plugin-dialog, rfd | Apache-2.0 OR MIT, MIT | the quit question and error messages |
 | tungstenite | MIT OR Apache-2.0 | asking the control service whether a run is live |
+| tauri-plugin-drag, drag | Apache-2.0 OR MIT | dragging the project or an object out of the window |
 
 `cargo deny --manifest-path desktop/Cargo.toml --config desktop/deny.toml check` checks every
 crate in the app's own lockfile against the same license policy as the controller's. On Linux the
@@ -121,11 +124,7 @@ and their `LICENSE` is kept beside them, unmodified, as that license requires.
 
 ## Format specifications and reference material (consulted, not linked)
 
-Parsers in `hertzforge-formats` are written from public format specifications: UFF/UNV (UC-SDRL
-publications), MATLAB MAT-File Format (MathWorks, R2026a), MTS RPC-3 specification (MTS
-Systems), Abaqus `.fil` documentation (Dassault Systemes public documentation), ASAM ODS base
-model (highQSoft public publication), NI TDMS internal-structure documentation (National
-Instruments). The specifications themselves are not part of this repository. No third-party
+The format specifications consulted are not part of this repository. No third-party
 source code was ported into this repository. Behavioral-oracle projects consulted as
 documentation only: pyuff (MIT), pyNastran (BSD-3-Clause), MYSTRAN (MIT).
 

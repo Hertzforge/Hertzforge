@@ -54,7 +54,7 @@ something rarely looked at.
 The reader does not write `.nc4` files. A `.nc4` records a controller
 run, including hardware settings and environments, that this
 package does not hold, so a file written from here would describe a
-test that never happened (see docs/export.md). The one exception adds
+test that never happened. The one exception adds
 nothing of its own: `save_window` copies a run with its streams cut to
 a time window, and every other attribute, dimension and variable as
 the file has it.
@@ -113,37 +113,17 @@ LARGE_STREAM_SHARE = 0.25
 PREVIEW_POINTS = 4096
 
 
-def machine_memory() -> int:
-    """The machine's physical memory in bytes, or 0 when it cannot be
-    found.
+def _machine_memory() -> int | None:
+    """The machine's physical memory in bytes (`core.sparse_solve.
+    physical_memory`), or None when it could not be read: a summary is
+    still a summary without it, and the import window says it could not
+    be read."""
+    from ..core.sparse_solve import physical_memory
 
-    This is the one query of the operating system this package makes,
-    used to tell whether a stream about to be imported would take a
-    large share of memory. POSIX systems are read through `sysconf`,
-    Windows through `GlobalMemoryStatusEx`.
-    """
     try:
-        if hasattr(os, 'sysconf'):
-            return int(os.sysconf('SC_PAGE_SIZE')) * int(os.sysconf('SC_PHYS_PAGES'))
-        import ctypes
-
-        class Status(ctypes.Structure):
-            _fields_ = [('dwLength', ctypes.c_ulong),
-                        ('dwMemoryLoad', ctypes.c_ulong),
-                        ('ullTotalPhys', ctypes.c_ulonglong),
-                        ('ullAvailPhys', ctypes.c_ulonglong),
-                        ('ullTotalPageFile', ctypes.c_ulonglong),
-                        ('ullAvailPageFile', ctypes.c_ulonglong),
-                        ('ullTotalVirtual', ctypes.c_ulonglong),
-                        ('ullAvailVirtual', ctypes.c_ulonglong),
-                        ('ullAvailExtendedVirtual', ctypes.c_ulonglong)]
-
-        status = Status()
-        status.dwLength = ctypes.sizeof(Status)
-        ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status))  # type: ignore[attr-defined]
-        return int(status.ullTotalPhys)
-    except Exception:  # noqa: BLE001 - an unanswerable question is 0, not a crash
-        return 0
+        return physical_memory()
+    except OSError:
+        return None
 
 
 def _sample_window(start, stop, samples: int, sample_rate: float):
@@ -198,7 +178,8 @@ def _channel_rows(channels, dofs: list[str]) -> list[int]:
 
 def _read_stream(variable, rows=None, first: int = 0,
                  last: int | None = None, ticker: Any = None) -> np.ndarray:
-    """A (channels, samples) stream variable, read into one array.
+    """A (channels, samples) stream variable, netCDF or h5py, read into
+    one array.
 
     `rows` picks channels, in the order given; `first` and `last` a
     sample range [first, last) — the import window, read as a slice of
@@ -215,7 +196,9 @@ def _read_stream(variable, rows=None, first: int = 0,
     the old whole read handed back too, and a masked array of this size
     would be a second one.
     """
-    variable.set_auto_maskandscale(False)
+    if hasattr(variable, 'set_auto_maskandscale'):
+        # an h5py dataset (a SignalCalc export's TimeData) has no masking
+        variable.set_auto_maskandscale(False)
     last = variable.shape[1] if last is None else int(last)
     rows = list(range(variable.shape[0])) if rows is None else list(rows)
     # netCDF reads an integer sequence along an axis in sorted order;
@@ -260,11 +243,45 @@ def _channel_table(ds):
     columns['daq_range'] = _input_ranges(columns.get('minimum_value'),
                                      columns.get('maximum_value'),
                                      num_channels)
-    columns['role'] = ['reference' if str(value).strip() else 'response'
-                       for value in columns.get(
-                           'feedback_device', [''] * num_channels)]
+    # and a channel an environment names as its reference is one too: a
+    # modal hammer's force has no feedback device, so the rule above
+    # alone made it a response, and a hammer run offered no FRFs
+    # (Brandon, 2026-11-13)
+    feedback = columns.get('feedback_device', [''] * num_channels)
+    references = ({i for i, value in enumerate(feedback) if str(value).strip()}
+                  | _stated_references(ds, num_channels))
+    columns['role'] = ['reference' if i in references else 'response'
+                       for i in range(num_channels)]
     table = ChannelTable(columns)
     return table, table.dof_strings(), units, columns
+
+
+def _stated_references(ds, num_channels: int) -> set[int]:
+    """The channels an environment states as its references
+    (`reference_channel_indices`, a Modal environment's hammer or shaker
+    force), as rows of the file's channel table.
+
+    An environment counts its channels among the ones
+    `environment_active_channels` marks for it, in the file's order, as
+    Rattlesnake loads them; a file without the mask has every channel in
+    every environment.
+    """
+    names = (_strings(ds.variables['environment_names'])
+             if 'environment_names' in ds.variables
+             else [name for name in ds.groups if name != 'channels'])
+    mask = (np.asarray(ds.variables['environment_active_channels'][:], dtype=bool)
+            if 'environment_active_channels' in ds.variables else None)
+    found: set[int] = set()
+    for index, name in enumerate(names):
+        group = ds.groups.get(name)
+        if group is None or 'reference_channel_indices' not in group.variables:
+            continue
+        rows = (np.arange(num_channels) if mask is None
+                else np.flatnonzero(mask[:, index]))
+        stated = np.asarray(group.variables['reference_channel_indices'][()],
+                            dtype=int).ravel()
+        found.update(int(rows[i]) for i in stated if 0 <= i < len(rows))
+    return found
 
 
 def _streams(ds) -> list[tuple[str, str, str]]:
@@ -510,16 +527,17 @@ def stream_summary(path: str | os.PathLike) -> dict[str, Any]:
         'streams', one dict per stream with 'key' (the name the
         import gives it), 'variable', 'channels', 'samples',
         'seconds' and 'bytes' (as float64, the size the import holds);
-        'memory', `machine_memory()`. A file with no channel table (a
-        system-ID package) gives a 'sample_rate' of None and empty
-        lists.
+        'memory', the machine's physical memory in bytes, or None when it
+        could not be read (`core.sparse_solve.physical_memory`). A file
+        with no channel table (a system-ID package) gives a
+        'sample_rate' of None and empty lists.
     """
     import netCDF4
 
     with netCDF4.Dataset(path) as ds:
         if 'channels' not in ds.groups:
             return {'sample_rate': None, 'channels': [], 'units': [],
-                    'streams': [], 'memory': machine_memory()}
+                    'streams': [], 'memory': _machine_memory()}
         _table, dofs, units, _columns = _channel_table(ds)
         rate = float(ds.sample_rate)
         streams = []
@@ -530,7 +548,7 @@ def stream_summary(path: str | os.PathLike) -> dict[str, Any]:
                             'seconds': (samples - 1) / rate,
                             'bytes': int(channels) * int(samples) * 8})
     return {'sample_rate': rate, 'channels': dofs, 'units': units,
-            'streams': streams, 'memory': machine_memory()}
+            'streams': streams, 'memory': _machine_memory()}
 
 
 def stream_preview(path: str | os.PathLike, channel: int | str = 0,
@@ -1423,8 +1441,9 @@ def load(path: str | os.PathLike, full_cpsd: bool = False,
     channels : iterable of int or str, optional
         Which channels of the streams to import, by table row or by
         coordinate ('101Z+'). All of them when omitted. An
-        environment's virtual responses are included only when every
-        control channel they are computed from is selected.
+        environment's virtual responses are made from the selection
+        afterward (`Project.transform_responses`) only when every
+        control channel they are computed from is in it.
     progress : callable, optional
         Called with `(done, total)` samples as the streams are read.
 
@@ -1489,41 +1508,15 @@ def load(path: str | os.PathLike, full_cpsd: bool = False,
                     f'{first / sample_rate:g} to {(last - 1) / sample_rate:g} s '
                     f'of {base}')
             rows_comment = [note] * len(rows)
-            # the virtual responses an environment controlled, as more
-            # records of the same history: the controller's own matrix
-            # over the raw channels, so they share the frames, the
-            # averaging and every act the raw channels get — processed
-            # once, beside them, not twice (Brandon, 2026-09-18: "all the
-            # time data can be processed identically"). Taken from the
-            # raw values, before the scaling below rewrites them
-            virtual = []
-            for env_name, group in ds.groups.items():
-                if 'control_channel_indices' not in group.variables:
-                    continue
-                indices = np.asarray(
-                    group.variables['control_channel_indices'][()], dtype=int)
-                found = _response_transformation(group, indices, scales_dims)
-                if found is None or any(int(i) not in rows for i in indices):
-                    # a subset missing a control channel cannot compute
-                    # the virtual row; it is left out, not made up
-                    continue
-                matrix, labels, (scale, dim, unit) = found
-                positions = [rows.index(int(i)) for i in indices]
-                virtual.append((matrix @ time_data[positions]) * scale)
-                rows_dof += labels
-                rows_dim += [dim] * len(labels)
-                rows_unit += [unit] * len(labels)
-                rows_comment += [
-                    (f'{note}; ' if note else '')
-                    + f'row {label} of the {env_name} response transformation '
-                    f'over {len(indices)} control channels' for label in labels]
             # scaled in place: the array is the file's read and nobody
             # else holds it, and a scaled copy beside it was the second
             # of the two whole copies an import cost (2026-09-18)
             time_data *= scales[:, np.newaxis]
             time_data += offsets[:, np.newaxis]
-            values = (np.vstack([time_data, *virtual]) if virtual
-                      else time_data)
+            # a response transformation's rows are a history of their own,
+            # made beside this one (`Project.transform_responses`): two
+            # environments both number their rows from 1
+            values = time_data
             frames = 0 if partial else _frame_count(ds, time_data.shape[1])
             if frames:
                 # (channels, frames * samples) -> one record per capture.
@@ -1563,13 +1556,10 @@ def load(path: str | os.PathLike, full_cpsd: bool = False,
             # each channel's role, from the table read beside it — the
             # file's own statement (a feedback device makes a
             # reference), so FRFs start from the channels the
-            # controller drove; the virtual rows are the controlled
-            # responses they are
+            # controller drove
             table_roles = table.roles()
             roles = {(dof, dim): (table_roles[i] or 'response')
                      for i, dof, dim in zip(rows, rows_dof, rows_dim)}
-            for dof, dim in zip(rows_dof[len(rows):], rows_dim[len(rows):]):
-                roles[(dof, dim)] = 'response'
             history.roles = roles
             out[key] = history
 
@@ -1777,8 +1767,11 @@ def _record_environments(ds, table, drive_channels, scales_dims):
     names them (modal), else the table's drives, which is how the
     spectra find them too. A reference transformation whose columns do
     not fit those drives cannot be labeled and is left out with a
-    warning rather than imported over the wrong channels.
+    warning rather than imported over the wrong channels. Each loop
+    keeps the kind of test the file says it ran (`_environment_kinds`),
+    so a report on one kind shows that loop's transformations only.
     """
+    kinds = _environment_kinds(ds)
     for env_name, group in ds.groups.items():
         if 'control_channel_indices' not in group.variables:
             continue
@@ -1806,7 +1799,8 @@ def _record_environments(ds, table, drive_channels, scales_dims):
             controls=[int(i) + 1 for i in indices],
             drives=[d + 1 for d in drives],
             response_transformation=None if found is None else found[0],
-            reference_transformation=reference))
+            reference_transformation=reference,
+            kind=kinds.get(env_name) or ''))
 
 
 def _environment_rate(group, ds):

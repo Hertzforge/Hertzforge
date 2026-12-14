@@ -21,7 +21,7 @@ use crate::bindings::hertzforge::control_law::types as wit_types;
 use crate::convert;
 use crate::error::{LawError, SineOutputRule};
 use crate::host::LawHost;
-use crate::sandbox::{HostState, Sandbox};
+use crate::sandbox::{DeadlineClock, HostState, Sandbox};
 use crate::ticker::Ticker;
 use crate::types::{DiagnosticValue, GuestOutput, LawIdentity, Manifest, Param, ParamKind};
 use crate::validate;
@@ -489,7 +489,8 @@ enum SineCall {
 }
 
 /// One Sine law built for one run, with its own sandbox. Every call takes a
-/// wall-clock budget; a call that traps, runs past its budget or exceeds the
+/// budget, wall-clock time unless [`SineLawInstance::set_deadline_clock`] says
+/// otherwise; a call that traps, runs past its budget or exceeds the
 /// memory cap leaves the instance unusable ([`LawError::Poisoned`] from then
 /// on).
 pub struct SineLawInstance {
@@ -525,6 +526,18 @@ impl SineLawInstance {
     /// order.
     pub fn params(&self) -> &[Param] {
         &self.params
+    }
+
+    /// Measure every later call's budget on `clock`. A new instance measures
+    /// on [`DeadlineClock::Wall`]; only the law check, run as fast as the host
+    /// goes, sets [`DeadlineClock::ThreadCpu`] (decided by Kevin, 2026-12-05).
+    pub fn set_deadline_clock(&mut self, clock: DeadlineClock) {
+        self.sandbox.set_clock(clock);
+    }
+
+    /// The clock calls' budgets are measured on.
+    pub fn deadline_clock(&self) -> DeadlineClock {
+        self.sandbox.clock()
     }
 
     /// Whether an earlier failure left this instance unusable.

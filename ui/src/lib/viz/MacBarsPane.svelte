@@ -1,3 +1,4 @@
+
 <script lang="ts">
 	/**
 	 * A `matrix` view as 3-D bars, height and color the value: one instanced mesh whatever the mode
@@ -25,14 +26,14 @@
 		MeshLambertMaterial,
 		NearestFilter,
 		Object3D,
-		PerspectiveCamera,
 		Raycaster,
 		Scene,
 		Vector2,
 		Vector3,
 		WebGLRenderer
 	} from 'three';
-	import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+	import { TrackballControls } from './trackball';
+	import { StageCamera } from './projection';
 	import type { MatrixView } from '$lib/protocol/types';
 	import { theme } from '$lib/theme/theme.svelte';
 	import { colormap, colormapGradient } from './colormap';
@@ -78,8 +79,8 @@
 	let overlay: HTMLDivElement;
 	let renderer: WebGLRenderer | null = null;
 	let scene: Scene;
-	let camera: PerspectiveCamera;
-	let controls: OrbitControls;
+	let camera: StageCamera;
+	let controls: TrackballControls;
 	let bars: InstancedMesh | null = null;
 	let barGeometry: BoxGeometry | null = null;
 	let barMaterial: MeshLambertMaterial;
@@ -250,17 +251,14 @@
 			failure = 'The graphics context was lost. Switch workspaces and back to rebuild the view.';
 		});
 		scene = new Scene();
-		camera = new PerspectiveCamera(30, 1, 0.05, 1000);
+		camera = new StageCamera(30, 1, 0.05, 1000);
 		camera.up.set(0, 0, 1);
 		scene.add(new AmbientLight(0xffffff, 0.8));
 		const sun = new DirectionalLight(0xffffff, 1.1);
 		sun.position.set(-3, -5, 8);
 		scene.add(sun);
 		barMaterial = new MeshLambertMaterial();
-		controls = new OrbitControls(camera, renderer.domElement);
-		controls.enableDamping = true;
-		controls.dampingFactor = 0.12;
-		controls.rotateSpeed = 0.8;
+		controls = new TrackballControls(camera, renderer.domElement);
 		controls.zoomSpeed = 0.9;
 		controls.addEventListener('change', () => (dirty = true));
 		resizeObs = new ResizeObserver(resize);
@@ -485,6 +483,7 @@
 		pointer-events: none;
 		white-space: nowrap;
 	}
+
 	.failure {
 		position: absolute;
 		inset: 0;

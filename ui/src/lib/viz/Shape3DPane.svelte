@@ -7,6 +7,12 @@
 	 * block's widths typed, a larger geometry picked) is fitted again (Brandon, 2026-11-10).
 	 */
 	let kept: { position: number[]; target: number[]; up: number[]; radius: number } | null = null;
+	/**
+	 * Whether the person paused the animation. A view is drawn again whenever what it shows
+	 * changes (the frequency line dragged beside it, another object picked), and a shape paused
+	 * to be read stays paused, at its fullest deflection, until Play is pressed.
+	 */
+	let paused = false;
 
 </script>
 
@@ -14,6 +20,7 @@
 
 <script lang="ts">
 	import { copyCanvas, plotBackground } from './copyImage';
+	import { download, fileName } from './saveFile';
 	/**
 	 * Mode shape view, drawn with three.js.
 	 *
@@ -32,15 +39,21 @@
 	 * release in one place places a point, picks a node, or leaves a surface out or puts it back, and
 	 * a drag still turns the view.
 	 */
-	import { onDestroy, onMount, type Snippet } from 'svelte';
+	import { onDestroy, onMount, untrack, type Snippet } from 'svelte';
 	import {
 		AmbientLight,
 		BufferAttribute,
 		BufferGeometry,
 		Color,
 		ConeGeometry,
+		DataTexture,
 		Group,
+		InstancedMesh,
 		DirectionalLight,
+		LinearFilter,
+		RGBAFormat,
+		SRGBColorSpace,
+		UnsignedByteType,
 		DoubleSide,
 		LineBasicMaterial,
 		Box3,
@@ -51,10 +64,8 @@
 		MeshLambertMaterial,
 		Matrix4,
 		Object3D,
-		PerspectiveCamera,
 		Points,
 		PointsMaterial,
-		Quaternion,
 		Raycaster,
 		Scene,
 		Vector2,
@@ -62,25 +73,40 @@
 		WebGLRenderer,
 		type Material
 	} from 'three';
-	import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+	import { TrackballControls } from './trackball';
 	import { TransformControls } from 'three/addons/controls/TransformControls.js';
 	import type { Shape3DView } from '$lib/protocol/types';
 	import { AXIS_COLORS, AXIS_HEX } from './pick';
+	import { arrowMatrices, arrowMesh, arrowPicked, cubeFaceUnder, drawViewCube, labelPlaces, labelPoints, moveArrows, nodeNow, placeCubeLetters, riddenOffsets, triadScene, turnArrowPaths, turnArrowUnder } from './arrows';
+	import type { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
+	import type { LineMaterial } from 'three/addons/lines/LineMaterial.js';
+	import { fixedWideLines, wideLines } from './wideLines';
 	import { cssVar, theme } from '$lib/theme/theme.svelte';
 	import { along, labeledEdges, niceTicks, type Point } from './axes';
-	import { colormap, colormapGradient } from './colormap';
+	import { colormap, colormapBytes, colormapGradient } from './colormap';
 	import { coincidentGroups, nodeCaption } from './coincident';
 	import { playheadGroup, playheads } from './cursor';
 	import { advance, movedNodes, NORMAL_SPEED, sampleAt, sampleCount, SPEEDS, writeFrame } from './motion';
-	import { alignedShape, followed, nodeTravel } from './shape';
-	import { gizmoReading, gridStep, stillFramed, idList, modelPlane, nearestNode, placedPoint, toggledSurface } from './pick';
+	import { alignedShape, followed, furthest, magnification, nodeTravel, PEAK_PHASE, sweep } from './shape';
+	import { COMPONENTS, legendValues, modeTensors, motionTensors, scalars, scaleAt, signed } from './stress';
+	import { gizmoAxes, gizmoReading, gridStep, stillFramed, idList, markedBy, markedShapes, modelPlane, nearestEdge, nearestNode, numbered, pickClicks, placedPoint, setTriangles, toggledSurface } from './pick';
+	import { isAdding, setAdding } from './editMode.svelte';
+	import { mark, marked } from './marks.svelte';
 	import { formatCount, formatFixed, formatNumber } from './format';
+	import { amplitudeUnit, linearColors, span as pointSpan } from './points';
+	import { sphereSprite } from './sphere';
+	import { looseRows, splitOnFaces } from './edges';
+	import { homeFit, homePose as poseOf } from './fit';
+	import { StageCamera, isSquare, lookAtFace, turnView } from './projection';
 
 	interface Props {
 		view: Shape3DView;
 		/** Index into `view.modes`. */
 		mode?: number;
-		/** Index into `view.overlays`, drawn over the mode; none when null. */
+		/**
+		 * Index into `view.overlays`, drawn over the mode; none when null. A `paired` view draws the
+		 * overlay paired with the mode unless this is null (the Overlay toggle off).
+		 */
 		overlay?: number | null;
 		/**
 		 * Each node's own color, sRGB 0 to 1, f32 [N, 3], in place of the travel colormap: a view
@@ -95,9 +121,11 @@
 		onpick?: (patch: Record<string, unknown>) => void;
 		/** A gizmo let go: the operation to run, with what the drag adds. */
 		ongizmo?: (act: { op: string; params: Record<string, unknown> }, patch: Record<string, unknown>) => void;
+		/** The amplitude the view opens at, a multiple of the app's own (an exported animation's `--scale`). */
+		startAmplitude?: number;
 	}
 
-	let { view, mode = $bindable(0), overlay = null, colors = null, legend, scope, onpick, ongizmo }: Props = $props();
+	let { view, mode = $bindable(0), overlay = undefined, colors = null, legend, scope, onpick, ongizmo, startAmplitude = 1 }: Props = $props();
 
 	// kept across the view each drag answers with
 	let gizmoMode = $state<'translate' | 'rotate'>(lastGizmoMode);
@@ -123,7 +151,9 @@
 		gizmoAnchor = anchor;
 		const tc = new TransformControls(camera, renderer.domElement);
 		tc.setSpace('local');
-		tc.setMode(gizmoMode);
+		// a gizmo with nothing to turn is arrows alone, whatever mode the last one was left in
+		tc.setMode(g.turn ? gizmoMode : 'translate');
+		offerAxes(tc);
 		tc.setTranslationSnap(gridStep(view.unit));
 		tc.setRotationSnap(DEGREE);
 		tc.attach(anchor);
@@ -149,15 +179,29 @@
 			if (tc.mode === 'translate') {
 				const d = anchor.position.clone().sub(new Vector3().fromArray(g.origin)).dot(new Vector3().fromArray(along));
 				if (Math.abs(d) < 1e-12) return;
-				ongizmo!({ op: g.slide.op, params: g.slide.params }, { ...g.slide.adds?.[axis], [g.slide.values[axis]]: d * (g.to_si ?? 1) });
-			} else {
+				const into = g.slide.values[axis];
+				if (!into) return void resetGizmo();
+				ongizmo!({ op: g.slide.op, params: g.slide.params }, { ...g.slide.adds?.[axis], [into]: d * (g.to_si ?? 1) });
+			} else if (g.turn) {
 				const degrees = ((tc as unknown as { rotationAngle: number }).rotationAngle * 180) / Math.PI;
 				if (Math.abs(degrees) < 1e-9) return;
-				ongizmo!({ op: g.turn.op, params: g.turn.params }, { ...g.turn.adds?.[axis], [g.turn.values[axis]]: degrees });
+				const into = g.turn.values[axis];
+				if (!into) return void resetGizmo();
+				ongizmo!({ op: g.turn.op, params: g.turn.params }, { ...g.turn.adds?.[axis], [into]: degrees });
 			}
 		});
 		scene.add(tc.getHelper());
 		handles = tc;
+	}
+
+	/** Only the arrows or rings the gizmo's act takes are drawn; the planes and the free handle go with an axis that is not. */
+	function offerAxes(tc: TransformControls) {
+		const g = view.gizmo;
+		if (!g) return;
+		const offered = gizmoAxes(g, tc.mode === 'rotate' ? 'rotate' : 'translate');
+		tc.showX = offered.x;
+		tc.showY = offered.y;
+		tc.showZ = offered.z;
 	}
 
 	/** A drag that said nothing to run (a plane or the free handle) goes back. */
@@ -174,15 +218,26 @@
 		gizmoMode = mode3;
 		lastGizmoMode = mode3;
 		handles?.setMode(mode3);
+		if (handles) offerAxes(handles);
 		dirty = true;
 	}
 
+	/** The elements a click in the view selects in Select mode (`mark_sets` with `clicks`). */
+	const elementSet = $derived(view.mark_sets?.find((set) => set.clicks) ?? null);
+	/** A view that both selects elements and adds them has Select and Add modes, Select first. */
+	const twoModes = $derived(!!(onpick && view.pick && elementSet));
 	/** The click the view takes, when it takes one and there is somewhere to send it. */
-	const pick = $derived(onpick ? view.pick : undefined);
+	const pick = $derived(onpick && (!twoModes || isAdding()) ? view.pick : undefined);
+	/** What Add mode's settings (`pick.settings`) are set to here, sent with the next element made. */
+	let chosen = $state<Record<string, unknown>>({});
+	/** How many clicks make one, and what the bar says: the type chosen decides both. */
+	const clicks = $derived(pick ? pickClicks(pick, chosen) : { count: 0, hint: '' });
 	/** Nodes picked so far toward one element, as rows of `view.nodes`. */
 	let picked = $state<number[]>([]);
 	/** The pickable node under the cursor. */
 	let hoverNode = $state<number | null>(null);
+	/** Whether the pointer is over a DOF arrow an `arrows` pick takes. */
+	let overArrow = $state(false);
 	/** How far a press may move and still be a click, in CSS pixels. */
 	const CLICK_SLOP = 4;
 
@@ -190,12 +245,40 @@
 	/** The playhead group playback is shared through, when the view links one. */
 	const playhead = $derived(view.motion && view.link ? playheadGroup(view.link, scope) : null);
 
+	/**
+	 * A press on a face of the cube at the orientation axes turns the view to look straight at
+	 * that face, and one on a quarter-turn arrow over it (shown while the view is square) turns
+	 * the view about the line of sight. Either goes no further: the camera does not start a drag
+	 * on it and nothing is picked.
+	 */
+	function pressCube(e: PointerEvent) {
+		if (e.button !== 0 || !triad || !orientation || !renderer) return;
+		const box = triad.getBoundingClientRect();
+		const turn = isSquare(camera.position, controls.target) ? turnArrowUnder(box, e.clientX, e.clientY) : null;
+		const face = turn ? null : cubeFaceUnder(orientation, box, camera.quaternion, e.clientX, e.clientY);
+		if (!turn && !face) return;
+		e.stopPropagation();
+		e.preventDefault();
+		if (turn) turnView(camera, controls.target, turn);
+		else if (face) lookAtFace(camera, controls.target, face.axis, face.sign);
+		controls.update();
+		dirty = true;
+	}
+
+	/** Whether the view looks squarely along an axis, when the quarter-turn arrows show. */
+	let square = $state(false);
+	const TURNS = [1, -1] as const;
+
 	let copiedImage = $state<'copied' | 'saved' | null>(null);
 	/** The view as it stands, as an image on the clipboard: drawn and copied in one task. */
 	async function copyImage() {
 		const drawer = renderer;
 		if (!drawer) return;
-		copiedImage = await copyCanvas(drawer.domElement, plotBackground(drawer.domElement), () => drawer.render(scene, camera), view.title);
+		const pane = drawer.domElement.closest('[data-testid="view-shape3d"]');
+		// the axes' tick labels, node numbers, DOF labels, the mode's caption and the color legend are
+		// page elements over the canvas: drawn into the copy too
+		const over = pane ? { roots: [...pane.querySelectorAll('.canvas svg.axes, .modetag, .note, .legend')], within: pane } : undefined;
+		copiedImage = await copyCanvas(drawer.domElement, plotBackground(drawer.domElement), () => drawer.render(scene, camera), view.title, over);
 		if (copiedImage) setTimeout(() => (copiedImage = null), 1500);
 	}
 
@@ -204,11 +287,11 @@
 
 	/** Okabe-Ito orange: apart from every viridis color, and for every color vision. */
 	const OVERLAY_COLOR = 0xe69f00;
+	/** The elements' edges over the surface: dark, so they read on a gray or colored face in either theme. */
+	const EDGE_COLOR = 0x000000;
 
 	/** Seconds per animation cycle. Visual only; not the mode's period. */
 	const CYCLE_S = 1.6;
-	/** An amplitude of 1, as a fraction of the model's diagonal: the slider's default position, and its scale. */
-	const AMP_UNIT = 0.075;
 	/** The most nodes the hover caption projects on every pointer move. */
 	const HOVER_LIMIT = 60_000;
 
@@ -243,32 +326,120 @@
 		stream.getTracks().forEach((t) => t.stop());
 		drawer.setClearAlpha(before);
 		recording = false;
-		const link = document.createElement('a');
-		link.href = URL.createObjectURL(new Blob(pieces, { type }));
-		link.download = `${view.title.replace(/[^\w .-]+/g, '_').slice(0, 80) || 'animation'}.${type.startsWith('video/mp4') ? 'mp4' : 'webm'}`;
-		link.click();
-		setTimeout(() => URL.revokeObjectURL(link.href), 5000);
+		download(fileName(view.title, type.startsWith('video/mp4') ? 'mp4' : 'webm', 'animation'), new Blob(pieces, { type }));
 	}
 
-	let host: HTMLDivElement;
 	let canvasHost: HTMLDivElement;
 	let triad: SVGSVGElement;
 	/** The labeled axes over the canvas: ticks, values and a titled edge per axis, redrawn each frame the view moves. */
 	let axesSvg: SVGSVGElement;
 
-	let playing = $state(true);
+	let playing = $state(!paused);
 	/** The deflection amplitude, a multiple of `AMP_UNIT`: the slider runs from 0 to `amplitudeMax`, which the field beside it sets. */
-	let amplitude = $state(1);
-	let amplitudeMax = $state(4);
+	let amplitude = $state(untrack(() => startAmplitude));
+	let amplitudeMax = $state(untrack(() => Math.max(4, 2 * startAmplitude)));
 	let wireframe = $state(false);
 	/** The surface's opacity, 1 for solid: below it the surface is drawn translucent without writing depth, as the ghost is, so a brick model's inner faces show through without draw-order speckle. */
 	let opacity = $state(1);
+	/** The click a view's own opacity was taken for: a view that asks to be seen through (`opacity`) opens so, and the slider is the user's after. */
+	let seeThroughFor: string | null = null;
+	$effect.pre(() => {
+		const key = view.opacity === undefined ? null : (view.pick?.op ?? view.title);
+		if (key !== null && key !== seeThroughFor) opacity = view.opacity!;
+		seeThroughFor = key;
+	});
 	let ghost = $state(false);
 	/** Color by deflection, or one color for the surface (the colormap toggle). */
 	let colored = $state(true);
+	/** Elements colored by strain or stress (`view.element_values`): with the colormap on, they color the elements named and the rest of the surface is gray. */
+	const stress = $derived(view.element_values);
+	const stressShown = $derived(colored && !!stress?.triangles.length && !colors);
 	/** The labeled axes about the model (the Plot axes): a box at the model's bounds, one edge per
 	 * axis ticked with values and titled with the unit. */
 	let bounds = $state(false);
+	/** Each DOF arrow's label written at its free end; kept across views and launches. */
+	const LABELS_KEY = 'hertzforge.shape3d.dofLabels';
+	let dofLabels = $state(readDofLabels());
+	/** A recording's frames carry the DOF labels drawn into them (`recordSetup`). */
+	let recordLabels = false;
+	function readDofLabels(): boolean {
+		try {
+			return localStorage.getItem(LABELS_KEY) === '1';
+		} catch {
+			return false;
+		}
+	}
+	function toggleDofLabels() {
+		dofLabels = !dofLabels;
+		dirty = true;
+		try {
+			localStorage.setItem(LABELS_KEY, dofLabels ? '1' : '0');
+		} catch {
+			// no storage: the choice lasts as long as the pane
+		}
+	}
+	/** Each node's number written beside it; kept across views and launches. */
+	const NUMBERS_KEY = 'hertzforge.shape3d.nodeNumbers';
+	let nodeNumbers = $state(readNodeNumbers());
+	function readNodeNumbers(): boolean {
+		try {
+			return localStorage.getItem(NUMBERS_KEY) === '1';
+		} catch {
+			return false;
+		}
+	}
+	/** The numbers turned off on a view of the nodes themselves, where they are written unasked. */
+	let numbersHidden = $state(false);
+	/** Written on the nodes' own views (the Nodes row picked, their table open) without being asked for; elsewhere when turned on. */
+	const numbersShown = $derived(view.marks ? !numbersHidden : nodeNumbers);
+	function toggleNodeNumbers() {
+		dirty = true;
+		if (view.marks) {
+			numbersHidden = !numbersHidden;
+			return;
+		}
+		nodeNumbers = !nodeNumbers;
+		try {
+			localStorage.setItem(NUMBERS_KEY, nodeNumbers ? '1' : '0');
+		} catch {
+			// no storage: the choice lasts as long as the pane
+		}
+	}
+	/** The node numbers over the canvas, redrawn each frame the view moves. */
+	let numbersSvg: SVGSVGElement;
+	/** More nodes are in the picture than numbers can be read on: said in place of them. */
+	let tooManyNumbers = $state(false);
+	/** The nodes a click marks, with the table and the tree of the same link: the link, or null. */
+	const marking = $derived(view.marks && view.node_ids ? view.marks.link : null);
+	/** Each marked node's row in `view.nodes`. */
+	const markedRows = $derived.by(() => {
+		const ids = marking ? marked(marking) : [];
+		if (!ids.length || !view.node_ids) return [];
+		const wanted = new Set(ids);
+		const rows: number[] = [];
+		for (let r = 0; r < view.node_ids.length; r++) if (wanted.has(view.node_ids[r])) rows.push(r);
+		return rows;
+	});
+	/** Where the things marked from the tree are ringed (`view.mark_sets`): an element's nodes, a coordinate system's origin. */
+	const setPlaces = $derived.by(() => {
+		const places: number[] = [];
+		for (const set of view.mark_sets ?? []) {
+			const wanted = new Set(marked(set.link));
+			if (!wanted.size) continue;
+			set.ids.forEach((id, k) => {
+				if (!wanted.has(id)) return;
+				if (set.frames) places.push(...(view.frames?.[k]?.origin ?? []));
+				for (const row of set.rows?.[k] ?? []) places.push(view.nodes[3 * row], view.nodes[3 * row + 1], view.nodes[3 * row + 2]);
+			});
+		}
+		return places;
+	});
+	/** The triangles and edges, as rows of `view.nodes`, of the elements marked with a table's rows or the tree. */
+	const setShapes = $derived(markedShapes(view.mark_sets ?? [], marked));
+	/** The DOF labels over the canvas, redrawn each frame the view moves. */
+	let labelsSvg: SVGSVGElement;
+	/** Where each label sits in the model: its arrow's free end, a little past it. */
+	let labelAt: Float32Array | null = null;
 	/** The node under the pointer, captioned when the view is not picking. */
 	let hovered = $state<number | null>(null);
 	let hoverPending = false;
@@ -286,10 +457,47 @@
 	 */
 	function setAmplitudeMax(text: string) {
 		const value = Number(text);
-		const perUnit = AMP_UNIT * diagonal * display.factor;
+		const perUnit = perAmplitude * display.factor;
 		if (!Number.isFinite(value) || !(perUnit > 0)) return;
 		amplitudeMax = Math.min(1000, Math.max(0.1, value / perUnit));
 		if (amplitude > amplitudeMax) amplitude = amplitudeMax;
+	}
+	/**
+	 * A true shape's farthest travel, the node it is at and every node's travel, in
+	 * `view.true_shape.unit`: what the readout, the hover caption and the legend say, whatever the
+	 * drawing's magnification.
+	 */
+	let truth = $state<{ peak: number; node: number; travel: Float32Array } | null>(null);
+	/** The farthest true travel in the view's length, when the true shape is lengths: the slider then magnifies it. */
+	const trueLength = $derived(view.true_shape?.length && truth && truth.peak > 0 ? truth.peak : null);
+	/** The slider's top typed as a magnification; held as a multiple of `AMP_UNIT` up to 1000, as a length is. */
+	function setMagnificationMax(text: string) {
+		const value = Number(text);
+		if (!Number.isFinite(value) || !(value > 0) || !trueLength) return;
+		amplitudeMax = Math.min(1000, (value * trueLength) / perAmplitude);
+		if (amplitude > amplitudeMax) amplitude = amplitudeMax;
+	}
+	/** Draw the shape as it truly moves, a magnification of 1, on a slider that runs to 2. */
+	function trueSize() {
+		if (!trueLength) return;
+		amplitude = trueLength / perAmplitude;
+		amplitudeMax = Math.min(1000, 2 * amplitude);
+	}
+	/** A node's true travel and its real part's components (the paused frame), for the hover caption. */
+	function trueAt(n: number): string {
+		if (!truth || !view.true_shape || !current || n >= truth.travel.length) return '';
+		const r = current.shape;
+		const parts = ['x', 'y', 'z'].map((axis, k) => `${axis} ${formatNumber(r[3 * n + k], 3)}`).join(', ');
+		return `: ${formatNumber(truth.travel[n], 4)} ${view.true_shape.unit} (${parts})`;
+	}
+	/** Play, or pause: a swept shape paused stops at its fullest deflection (`PEAK_PHASE`), the frame it is paused to be read at. */
+	function togglePlay() {
+		playing = !playing;
+		paused = !playing;
+		if (!playing && !motion) {
+			phase = PEAK_PHASE;
+			dirty = true;
+		}
 	}
 	let fps = $state<number | null>(null);
 	let failure = $state<string | null>(null);
@@ -300,44 +508,35 @@
 	const motion = $derived(view.motion);
 	/** Whether anything moves: a geometry on its own has no play, amplitude, ghost or legend to offer. */
 	const moves = $derived(view.modes.length > 0 || !!motion);
-	const shown = $derived(overlay !== null && view.overlays ? view.overlays[overlay] : undefined);
+	/**
+	 * The overlay drawn: the one the matrix picked, or with `view.paired` the one paired with the
+	 * mode shown, as a Matched Modes object's pairs step together (Brandon, 2026-11-14).
+	 */
+	const overlaid = $derived(
+		view.paired && view.overlays?.length
+			? overlay === null
+				? null
+				: Math.min(Math.max(0, mode), view.overlays.length - 1)
+			: (overlay ?? null)
+	);
+	const shown = $derived(overlaid !== null && view.overlays ? view.overlays[overlaid] : undefined);
 	const samples = $derived(motion ? sampleCount(motion) : 0);
 	let speedIndex = $state(NORMAL_SPEED);
 	/** The sample shown, for the scrubber and the time readout. */
 	let sample = $state(0);
 
-	/** Model diagonal, from the undeformed nodes. */
-	const diagonal = $derived.by(() => {
-		const n = view.nodes;
-		const lo = [Infinity, Infinity, Infinity];
-		const hi = [-Infinity, -Infinity, -Infinity];
-		for (let i = 0; i < n.length; i += 3) {
-			for (let k = 0; k < 3; k++) {
-				if (n[i + k] < lo[k]) lo[k] = n[i + k];
-				if (n[i + k] > hi[k]) hi[k] = n[i + k];
-			}
-		}
-		// no nodes (only bodies drawn) gives an infinite diagonal, and Infinity × 0 a NaN
-		// that puts every point nowhere
-		const across = Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
-		return Number.isFinite(across) && across > 0 ? across : 1;
-	});
+	/** The lowest and highest coordinate along each axis of the undeformed nodes and of any point layers. */
+	function span(): { lo: number[]; hi: number[] } {
+		return pointSpan([view.nodes, ...(view.points ?? []).map((layer) => layer.xyz), ...(view.segments ?? []).map((layer) => layer.xyz)]);
+	}
 
-	const peak = $derived(amplitude * AMP_UNIT * diagonal);
+	/** The deflection an amplitude of 1 draws: a share of the whole model's diagonal (`amplitudeUnit`), whatever the view is framed on. */
+	const perAmplitude = $derived(amplitudeUnit(view));
+
+	const peak = $derived(amplitude * perAmplitude);
 
 	/** The model's extents along each axis, for the bounds box and its labels. */
-	const extents = $derived.by(() => {
-		const n = view.nodes;
-		const lo = [Infinity, Infinity, Infinity];
-		const hi = [-Infinity, -Infinity, -Infinity];
-		for (let i = 0; i < n.length; i += 3) {
-			for (let k = 0; k < 3; k++) {
-				if (n[i + k] < lo[k]) lo[k] = n[i + k];
-				if (n[i + k] > hi[k]) hi[k] = n[i + k];
-			}
-		}
-		return { lo, hi };
-	});
+	const extents = $derived.by(() => span());
 
 	/** Display scaling of the model unit: meters shown as millimeters below one meter. */
 	const display = $derived.by(() => {
@@ -345,25 +544,35 @@
 		return { factor: 1, unit: view.unit };
 	});
 	/** The slider's top as the peak deflection there, in the display units. */
-	const topPeak = $derived(amplitudeMax * AMP_UNIT * diagonal * display.factor);
+	const topPeak = $derived(amplitudeMax * perAmplitude * display.factor);
 
 	// three.js objects (not reactive)
 	let renderer: WebGLRenderer | null = null;
 	let scene: Scene;
 	let boundsBox: Box3Helper | null = null;
-	let camera: PerspectiveCamera;
-	let controls: OrbitControls;
+	let camera: StageCamera;
+	let controls: TrackballControls;
 	let geometry: BufferGeometry;
 	let lineGeometry: BufferGeometry | null = null;
+	/** The lines that lie on a face (the elements' edges), drawn dark over the surface. */
+	let edgeGeometry: BufferGeometry | null = null;
 	let shapeAttr: BufferAttribute;
 	let shapeImagAttr: BufferAttribute;
 	let colorAttr: BufferAttribute;
 	let surface: Mesh;
-	let outline: LineSegments | null = null;
+	/** The tracelines and bar elements, the lines off the faces, drawn `LINE_WIDTH` wide. */
+	let outline: LineSegments2 | null = null;
+	let edges: LineSegments | null = null;
 	let ghostSurface: Mesh;
 	let ghostOutline: LineSegments | null = null;
-	/** The view's `marks`: DOF arrows and sensors, drawn still. */
-	let markLines: LineSegments | null = null;
+	/** The view's `arrows`: a solid arrow at each DOF, in its axis's color, drawn still unless they `follow` nodes. */
+	let dofArrows: InstancedMesh | null = null;
+	/** Arrows that follow nodes: each one's place and its label's at rest, and how far each has gone. */
+	let arrowRest: Matrix4[] | null = null;
+	let labelRest: Float32Array | null = null;
+	let arrowGone: Float32Array | null = null;
+	/** The orientation axes, drawn in the corner of the canvas after the model. */
+	let orientation: ReturnType<typeof triadScene> | null = null;
 	/** The view's coordinate systems (`frames`), drawn as the gimbal is: X red, Y green, Z blue arrows. */
 	let frameGroup: Group | null = null;
 	function buildFrames() {
@@ -393,59 +602,136 @@
 
 	/** The view's `bodies`: sensor solids, each point taking its node's motion. */
 	let bodies: Mesh | null = null;
+	/** The view's `points` layers: the nodes no line or face is drawn through, which stay put. */
+	let pointLayers: Points[] = [];
+	/** The sprite a layer of `shape: 'sphere'` draws its points with, made on first use. */
+	let ball: DataTexture | null = null;
+	function ballTexture(): DataTexture {
+		if (!ball) {
+			ball = new DataTexture(sphereSprite(), 64, 64, RGBAFormat, UnsignedByteType);
+			ball.magFilter = ball.minFilter = LinearFilter;
+			ball.needsUpdate = true;
+		}
+		return ball;
+	}
+	/** The view's `segments` layers: free line segments, each layer in its own color, which stay put. */
+	let segmentLayers: LineSegments2[] = [];
 	let bodyShapeAttr: BufferAttribute | null = null;
 	let bodyShapeImagAttr: BufferAttribute | null = null;
 	let overlayGeometry: BufferGeometry | null = null;
-	let overlayLineGeometry: BufferGeometry | null = null;
 	let overlayAttr: BufferAttribute;
 	let overlayImagAttr: BufferAttribute;
 	let overlaySurface: Mesh | null = null;
-	let overlayOutline: LineSegments | null = null;
+	let overlayOutline: LineSegments2 | null = null;
+	let overlayEdges: LineSegments | null = null;
 	/** The surfaces not in use, drawn muted over the model, when clicks leave surfaces out. */
 	let mutedSurface: Mesh | null = null;
 	/** The nodes picked and the one under the cursor. */
 	let marks: Points | null = null;
 	/** Every node as a dot, while clicks place points or pick nodes, so a node with no element still shows. */
 	let dots: Points | null = null;
+	/** The nodes no element draws, as dots that move with a mode or a motion. */
+	let looseDots: Points | null = null;
 	let leftOut: Points | null = null;
+	/** A second set of places, drawn in their own color and not clicked (`pick.others`): a mate's other side, held and not. */
+	let otherOn: Points | null = null;
+	let otherOff: Points | null = null;
 	let markGeometry: BufferGeometry | null = null;
+	/** The elements in their own colors (`element_colors`), over the gray surface. */
+	let elementColors: Mesh | null = null;
+	let coloredLines: LineSegments | null = null;
+	/** The faces of the elements colored by stress, a corner per vertex so each face keeps its element's color, moving with their nodes. */
+	let stressMesh: Mesh | null = null;
+	let stressShape: BufferAttribute | null = null;
+	let stressShapeImag: BufferAttribute | null = null;
+	let stressColor: BufferAttribute | null = null;
+	/** Each element's summed tensor and its scalar at the instant drawn. */
+	let stressTensors = new Float32Array(0);
+	let stressValues = new Float32Array(0);
+	/** The mode and point of its cycle the stress colors were last formed at, so a still frame forms them once. */
+	let stressAt = '';
+	/** The selectable elements' faces, not drawn, that a click in Select mode is matched against, and each triangle's element. */
+	let elementPick: Mesh | null = null;
+	let elementOwner: number[] = [];
+	/** The faces and edges of the elements marked (`mark_sets` with `faces` and `edges`), drawn over the model. */
+	let lit: Mesh | null = null;
+	let litEdges: LineSegments | null = null;
 	const materials: Material[] = [];
-	const uniforms = { uRe: { value: 0 }, uIm: { value: 0 } };
+	/**
+	 * The deflection's two parts, and for the surface's colors: the largest travel at the scale
+	 * drawn (`uPeak`), the colormap as a texture (`uMap`), and whether to color by deflection at
+	 * all (`uScalar`). Each node's color is its offset at this instant over the largest any node
+	 * reaches, looked up per pixel, as the earlier toolset colored a mode: the whole colormap runs
+	 * across a face, not a blend of its corners' colors, and the colors swing with the shape
+	 * (Brandon, 2026-11-14).
+	 */
+	const uniforms = {
+		uRe: { value: 0 },
+		uIm: { value: 0 },
+		uPeak: { value: 1 },
+		uMap: { value: colormapTexture() },
+		uScalar: { value: 0 }
+	};
 	let maxMag = 1;
 	let raf = 0;
-	let phase = 0;
+	let phase = paused ? PEAK_PHASE : 0;
 	let lastTime = 0;
 	let dirty = true;
 	let frames = 0;
 	let fpsWindowStart = 0;
 	let resizeObs: ResizeObserver | null = null;
-	let homeDistance = 1;
-	/** How far off the camera stands to frame the model: by the narrower of the two fields of
-	 * view, so a long block in a tall pane is not cut off at its ends. */
-	function fitDistance(): number {
-		const vertical = (camera.fov * Math.PI) / 180;
-		const horizontal = 2 * Math.atan(Math.tan(vertical / 2) * (camera.aspect || 1));
-		const narrower = Math.min(vertical, horizontal);
-		return narrower >= vertical ? homeDistance : (Math.max(framedRadius, 1e-6) / Math.sin(narrower / 2)) * 0.9;
+	/** The box the model is framed by: the drawn nodes with the bodies and frames around them. */
+	let fitBox = new Box3();
+	/** The way the view opens looking from, and which way is up: `view.home`'s (the geometry's own, or the one a recording asked for), else from the front right, Z up. */
+	function homePose(): { dir: Vector3; up: Vector3 } {
+		return poseOf(view.home);
 	}
 	/** Playback position in samples, fractional so a slow speed still advances. */
 	let position = 0;
 	let shownSample = -1;
 	let moved = new Uint32Array(0);
 
-	/** Inject the deformation into a built-in material's vertex shader. */
-	function displaced<M extends Material>(material: M): M {
+	/** The colormap as a 256-step texture, read in sRGB so the shader gets linear colors. */
+	function colormapTexture(): DataTexture {
+		const texture = new DataTexture(colormapBytes(256), 256, 1, RGBAFormat, UnsignedByteType);
+		texture.colorSpace = SRGBColorSpace;
+		texture.magFilter = LinearFilter;
+		texture.minFilter = LinearFilter;
+		texture.needsUpdate = true;
+		return texture;
+	}
+
+	/**
+	 * Inject the deformation into a built-in material's vertex shader; with `scalar`, color the
+	 * fragments by the deflection at this instant (`uniforms`) in place of the vertex colors.
+	 */
+	function displaced<M extends Material>(material: M, scalar = false): M {
 		material.onBeforeCompile = (shader) => {
 			shader.uniforms.uRe = uniforms.uRe;
 			shader.uniforms.uIm = uniforms.uIm;
 			shader.vertexShader = shader.vertexShader
 				.replace(
 					'#include <common>',
-					'#include <common>\nattribute vec3 shape;\nattribute vec3 shapeImag;\nuniform float uRe;\nuniform float uIm;'
+					'#include <common>\nattribute vec3 shape;\nattribute vec3 shapeImag;\nuniform float uRe;\nuniform float uIm;' +
+						(scalar ? '\nuniform float uPeak;\nvarying float vTravel;' : '')
 				)
-				.replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed += shape * uRe + shapeImag * uIm;');
+				.replace(
+					'#include <begin_vertex>',
+					'#include <begin_vertex>\nvec3 offsetNow = shape * uRe + shapeImag * uIm;\ntransformed += offsetNow;' +
+						(scalar ? '\nvTravel = length(offsetNow) / uPeak;' : '')
+				);
+			if (!scalar) return;
+			shader.uniforms.uPeak = uniforms.uPeak;
+			shader.uniforms.uMap = uniforms.uMap;
+			shader.uniforms.uScalar = uniforms.uScalar;
+			shader.fragmentShader = shader.fragmentShader
+				.replace('#include <common>', '#include <common>\nuniform sampler2D uMap;\nuniform float uScalar;\nvarying float vTravel;')
+				.replace(
+					'#include <color_fragment>',
+					'#include <color_fragment>\nif (uScalar > 0.5) diffuseColor.rgb = texture2D(uMap, vec2(clamp(vTravel, 0.0, 1.0), 0.5)).rgb;'
+				);
 		};
-		material.customProgramCacheKey = () => 'sds-displaced';
+		material.customProgramCacheKey = () => (scalar ? 'sds-displaced-scalar' : 'sds-displaced');
 		materials.push(material);
 		return material;
 	}
@@ -461,7 +747,7 @@
 
 	/** The color of a node at `t` of the scale, or the surface's one color when coloring is off. */
 	function paint(colors: Float32Array, n: number, t: number, rgb: [number, number, number]) {
-		if (colored) colormap(t, rgb);
+		if (colored && !stressShown) colormap(t, rgb);
 		else {
 			rgb[0] = 0.62;
 			rgb[1] = 0.66;
@@ -492,6 +778,8 @@
 		else (shapeImagAttr.array as Float32Array).fill(0);
 		const travel = new Float32Array(re.length / 3);
 		maxMag = nodeTravel(re, im, travel) || 1;
+		const far = furthest(travel);
+		truth = view.true_shape && far >= 0 ? { peak: travel[far], node: far, travel } : null;
 		const colors = colorAttr.array as Float32Array;
 		const rgb: [number, number, number] = [0, 0, 0];
 		for (let n = 0; n < travel.length; n++) paint(colors, n, travel[n] / maxMag, rgb);
@@ -499,8 +787,58 @@
 		shapeImagAttr.needsUpdate = true;
 		colorAttr.needsUpdate = true;
 		followBodies(true);
+		followStress(true);
+		stressAt = '';
 		dirty = true;
 		paintColors();
+	}
+
+	/** Give the stress faces' corners their nodes' offsets: the real part, and the imaginary too when `both`. */
+	function followStress(both: boolean) {
+		if (!stress || !stressShape || !stressShapeImag) return;
+		followed(shapeAttr.array as Float32Array, stress.triangles, stressShape.array as Float32Array);
+		stressShape.needsUpdate = true;
+		if (both) {
+			followed(shapeImagAttr.array as Float32Array, stress.triangles, stressShapeImag.array as Float32Array);
+			stressShapeImag.needsUpdate = true;
+		}
+	}
+
+	/** The top of the color scale: the motion's, or the mode's shown. */
+	function stressMax(): number {
+		if (!stress) return 1;
+		return motion ? stress.max[0] : (stress.max[Math.min(Math.max(0, mode), stress.max.length - 1)] ?? stress.max[0]);
+	}
+
+	/** Color each stress face by its element's scalar now (`stressValues`), on the scale stated or found. */
+	function paintStress() {
+		if (!stress || !stressColor) return;
+		const out = stressColor.array as Float32Array;
+		const max = stressMax();
+		const isSigned = signed(stress.scalar);
+		const rgb: [number, number, number] = [0, 0, 0];
+		for (let f = 0; f < stress.owner.length; f++) {
+			colormap(scaleAt(stressValues[stress.owner[f]], max, isSigned), rgb);
+			const r = srgbToLinear(rgb[0]);
+			const g = srgbToLinear(rgb[1]);
+			const b = srgbToLinear(rgb[2]);
+			for (let c = 0; c < 3; c++) {
+				out[9 * f + 3 * c] = r;
+				out[9 * f + 3 * c + 1] = g;
+				out[9 * f + 3 * c + 2] = b;
+			}
+		}
+		stressColor.needsUpdate = true;
+		dirty = true;
+	}
+
+	/** Carry the arrows that follow nodes, and their labels, to where those nodes are now. */
+	function rideArrows() {
+		const follow = view.arrows?.follow;
+		if (!follow || !dofArrows || !arrowRest || !labelRest || !labelAt || !arrowGone) return;
+		riddenOffsets(follow, shapeAttr.array, shapeImagAttr.array, uniforms.uRe.value, uniforms.uIm.value, arrowGone);
+		moveArrows(dofArrows, arrowRest, arrowGone);
+		for (let i = 0; i < labelAt.length; i++) labelAt[i] = labelRest[i] + arrowGone[i];
 	}
 
 	/** Give the bodies their nodes' offsets: the real part, and the imaginary too when `both`. */
@@ -524,10 +862,11 @@
 		const visible = !!o && !!current;
 		overlaySurface.visible = visible;
 		if (overlayOutline) overlayOutline.visible = visible;
+		if (overlayEdges) overlayEdges.visible = visible;
 		dirty = true;
 		if (!o || !current) return;
 		const columns = view.overlays!.length;
-		const phi = view.overlay_phase ? view.overlay_phase[Math.min(mode, view.modes.length - 1) * columns + overlay!] : 0;
+		const phi = view.overlay_phase ? view.overlay_phase[Math.min(mode, view.modes.length - 1) * columns + overlaid!] : 0;
 		alignedShape(o.shape, o.shape_imag, phi, maxMag, overlayAttr.array as Float32Array, overlayImagAttr.array as Float32Array);
 		overlayAttr.needsUpdate = true;
 		overlayImagAttr.needsUpdate = true;
@@ -560,6 +899,12 @@
 		shapeAttr.needsUpdate = true;
 		colorAttr.needsUpdate = true;
 		followBodies(false);
+		if (stressMesh && stress && motion.modes) {
+			followStress(false);
+			motionTensors(stress, motion.values, samples, k, stressTensors);
+			scalars(stressTensors, stress.scalar, stressValues);
+			paintStress();
+		}
 		shownSample = k;
 		sample = k;
 		dirty = true;
@@ -577,21 +922,29 @@
 		const lineColor = new Color(cssVar('--text-2'));
 		(ghostSurface.material as MeshBasicMaterial).color = ghostColor;
 		if (ghostOutline) (ghostOutline.material as LineBasicMaterial).color = ghostColor;
-		if (outline) (outline.material as LineBasicMaterial).color = lineColor;
+		if (outline) (outline.material as LineMaterial).color = lineColor;
 		if (mutedSurface) (mutedSurface.material as MeshBasicMaterial).color = new Color(cssVar('--bg-4'));
 		if (marks) (marks.material as PointsMaterial).color = new Color(cssVar('--blue-2'));
-		if (dots) (dots.material as PointsMaterial).color = new Color(cssVar('--text-2'));
+		// the theme's text color, which stands out on an element of any palette color
+		if (lit) (lit.material as MeshBasicMaterial).color = new Color(cssVar('--text-1'));
+		if (litEdges) (litEdges.material as LineBasicMaterial).color = new Color(cssVar('--text-1'));
+		// beside a second set of places, the ones a click picks wear the accent
+		if (dots) (dots.material as PointsMaterial).color = new Color(cssVar(view.pick?.others ? '--accent' : '--text-2'));
 		if (leftOut) (leftOut.material as PointsMaterial).color = new Color(cssVar('--text-2'));
-		if (markLines) (markLines.material as LineBasicMaterial).color = new Color(cssVar('--text-1'));
+		// the colormap starts further in on the dark theme: the shader's copy is made again
+		uniforms.uMap.value.dispose();
+		uniforms.uMap.value = colormapTexture();
+		if (stressMesh) paintStress();
 		dirty = true;
 	}
 
 	function resetView() {
 		if (!renderer) return;
-		const dir = new Vector3(0.55, -1.2, 0.58).normalize();
-		controls.target.set(centre.x, centre.y, centre.z);
-		camera.position.copy(centre).addScaledVector(dir, fitDistance());
-		camera.up.set(0, 0, 1);
+		const { dir, up } = homePose();
+		const { target, distance } = homeFit(view.home, fitBox, centre, dir, up, camera.fov, camera.aspect);
+		controls.target.copy(target);
+		camera.position.copy(target).addScaledVector(dir, distance);
+		camera.up.copy(up);
 		controls.update();
 		dirty = true;
 	}
@@ -617,8 +970,8 @@
 		});
 
 		scene = new Scene();
-		camera = new PerspectiveCamera(32, 1, 0.001, 1000);
-		camera.up.set(0, 0, 1);
+		camera = new StageCamera(32, 1, 0.001, 1000);
+		camera.up.copy(homePose().up);
 
 		// Geometry: one position buffer shared by the surface, outline and ghosts.
 		geometry = new BufferGeometry();
@@ -642,32 +995,41 @@
 			// bodies drawn in their own color (a solid being edited) are framed too, alone or not
 			others.push(new Box3().setFromBufferAttribute(new BufferAttribute(view.bodies.nodes, 3)));
 		}
+		for (const layer of view.points ?? []) {
+			// points are framed with the model, or alone when nothing else is drawn
+			if (layer.xyz.length) others.push(new Box3().setFromBufferAttribute(new BufferAttribute(layer.xyz, 3)));
+		}
+		for (const layer of view.segments ?? []) {
+			if (layer.xyz.length) others.push(new Box3().setFromBufferAttribute(new BufferAttribute(layer.xyz, 3)));
+		}
 		for (const frame of view.frames ?? []) {
 			// a coordinate system's arrows, framed with the model
 			const box = new Box3().setFromCenterAndSize(new Vector3().fromArray(frame.origin), new Vector3(0, 0, 0));
 			for (const axis of frame.axes) box.expandByPoint(new Vector3().fromArray(axis).multiplyScalar(frame.length).add(new Vector3().fromArray(frame.origin)));
 			others.push(box);
 		}
-		if (others.length) {
-			const box = view.nodes.length ? new Box3().setFromBufferAttribute(position) : others.shift()!;
-			for (const other of others) box.union(other);
-			box.getBoundingSphere(sphere);
+		fitBox = view.nodes.length ? new Box3().setFromBufferAttribute(position) : (others.shift() ?? new Box3(new Vector3(), new Vector3()));
+		if (others.length || !view.nodes.length) {
+			// with no nodes the box is the first of the others, and the sphere is that box's
+			for (const other of others) fitBox.union(other);
+			fitBox.getBoundingSphere(sphere);
 		}
 		centre.copy(sphere.center);
 		const radius = Math.max(sphere.radius, 1e-6);
 		framedRadius = radius;
-		homeDistance = (radius / Math.sin((camera.fov * Math.PI) / 360)) * 0.82;
 		camera.near = radius / 100;
 		camera.far = radius * 100;
 		camera.updateProjectionMatrix();
 
-		boundsBox = new Box3Helper(new Box3().setFromBufferAttribute(position), 0x8b949e);
+		const { lo: spanLo, hi: spanHi } = span();
+		boundsBox = new Box3Helper(new Box3(new Vector3().fromArray(spanLo), new Vector3().fromArray(spanHi)), 0x8b949e);
 		boundsBox.visible = bounds;
 		scene.add(boundsBox);
 
+		// the faces a little back, so the elements' edges drawn on them win the depth test
 		surface = new Mesh(
 			geometry,
-			displaced(new MeshLambertMaterial({ vertexColors: true, side: DoubleSide, flatShading: true }))
+			displaced(new MeshLambertMaterial({ vertexColors: true, side: DoubleSide, flatShading: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }), true)
 		);
 		surface.frustumCulled = false;
 		scene.add(surface);
@@ -681,14 +1043,19 @@
 		scene.add(ghostSurface);
 
 		if (view.overlays?.length) {
-			// the same nodes and faces, moved by the overlay's own shape attributes
+			// the same nodes and faces, moved by the overlay's own shape attributes; or, when the
+			// overlays are a second geometry's shapes, that geometry's own faces and lines
+			const own = view.overlay_triangles !== undefined || view.overlay_lines !== undefined;
+			const faces = own ? view.overlay_triangles : view.triangles;
+			const edges = own ? view.overlay_lines : view.lines;
 			overlayAttr = new BufferAttribute(new Float32Array(view.nodes.length), 3);
 			overlayImagAttr = new BufferAttribute(new Float32Array(view.nodes.length), 3);
 			overlayGeometry = new BufferGeometry();
 			overlayGeometry.setAttribute('position', position);
 			overlayGeometry.setAttribute('shape', overlayAttr);
 			overlayGeometry.setAttribute('shapeImag', overlayImagAttr);
-			if (view.triangles) overlayGeometry.setIndex(new BufferAttribute(view.triangles, 1));
+			// with no faces there is nothing for the surface to draw: an empty index, not every third node
+			overlayGeometry.setIndex(new BufferAttribute(faces ?? new Uint32Array(0), 1));
 			overlaySurface = new Mesh(
 				overlayGeometry,
 				displaced(new MeshBasicMaterial({ color: OVERLAY_COLOR, transparent: true, opacity: 0.45, depthWrite: false, side: DoubleSide }))
@@ -697,35 +1064,42 @@
 			overlaySurface.renderOrder = 3;
 			overlaySurface.visible = false;
 			scene.add(overlaySurface);
-			if (view.lines && view.lines.length) {
-				overlayLineGeometry = new BufferGeometry();
-				overlayLineGeometry.setAttribute('position', position);
-				overlayLineGeometry.setAttribute('shape', overlayAttr);
-				overlayLineGeometry.setAttribute('shapeImag', overlayImagAttr);
-				overlayLineGeometry.setIndex(new BufferAttribute(view.lines, 1));
-				overlayOutline = new LineSegments(overlayLineGeometry, displaced(new LineBasicMaterial({ color: OVERLAY_COLOR })));
-				overlayOutline.frustumCulled = false;
-				overlayOutline.visible = false;
-				scene.add(overlayOutline);
+			if (edges && edges.length) {
+				// its tracelines and bars as wide as the mode's; the edges on its faces stay thin
+				const { onFaces, apart } = splitOnFaces(edges, faces);
+				if (apart.length) {
+					overlayOutline = wideLines(apart, view.nodes, overlayAttr, overlayImagAttr, uniforms, { color: OVERLAY_COLOR });
+					materials.push(overlayOutline.material);
+					overlayOutline.visible = false;
+					scene.add(overlayOutline);
+				}
+				if (onFaces.length) {
+					const g = new BufferGeometry();
+					g.setAttribute('position', position);
+					g.setAttribute('shape', overlayAttr);
+					g.setAttribute('shapeImag', overlayImagAttr);
+					g.setIndex(new BufferAttribute(onFaces, 1));
+					overlayEdges = new LineSegments(g, displaced(new LineBasicMaterial({ color: OVERLAY_COLOR })));
+					overlayEdges.frustumCulled = false;
+					overlayEdges.visible = false;
+					scene.add(overlayEdges);
+				}
 			}
 		}
 
-		if (view.marks && view.marks.lines.length) {
-			// DOF arrows and sensor bodies: line work that stays put while the model moves
-			const g = new BufferGeometry();
-			const { nodes: mn, lines: ml } = view.marks;
-			const segs = new Float32Array(ml.length * 3);
-			for (let i = 0; i < ml.length; i++) {
-				const n = ml[i] * 3;
-				segs[i * 3] = mn[n];
-				segs[i * 3 + 1] = mn[n + 1];
-				segs[i * 3 + 2] = mn[n + 2];
+		if (view.arrows && view.arrows.axes.length) {
+			// DOF arrows: solids that stay put while the model moves, each in its axis's color
+			dofArrows = arrowMesh(view.arrows);
+			scene.add(dofArrows);
+			labelAt = labelPoints(view.arrows);
+			if (view.arrows.follow) {
+				// arrows that ride their nodes (a force on the node it pushes): where each rests
+				arrowRest = arrowMatrices(view.arrows.tails, view.arrows.directions, view.arrows.lengths ?? view.arrows.length);
+				labelRest = labelAt.slice();
+				arrowGone = new Float32Array(labelAt.length);
 			}
-			g.setAttribute('position', new BufferAttribute(segs, 3));
-			markLines = new LineSegments(g, new LineBasicMaterial({ color: new Color(cssVar('--text-1')), transparent: true, opacity: 0.95 }));
-			markLines.frustumCulled = false;
-			scene.add(markLines);
 		}
+		orientation = triadScene();
 
 		if (view.bodies && view.bodies.triangles.length) {
 			// sensor bodies: solids in their own colors, each point moving with its node
@@ -745,15 +1119,54 @@
 			scene.add(bodies);
 		}
 
+		for (const layer of view.points ?? []) {
+			// free points, each in its own color, at one size on screen however far away
+			const g = new BufferGeometry();
+			g.setAttribute('position', new BufferAttribute(layer.xyz, 3));
+			g.setAttribute('color', new BufferAttribute(linearColors(layer.colors), 3));
+			const sphere = layer.shape === 'sphere' ? { map: ballTexture(), alphaTest: 0.5 } : {};
+			const cloud = new Points(g, plain(new PointsMaterial({ size: layer.size, sizeAttenuation: false, vertexColors: true, ...sphere })));
+			cloud.frustumCulled = false;
+			pointLayers.push(cloud);
+			scene.add(cloud);
+		}
+
+		for (const layer of view.segments ?? []) {
+			// free segments, a projection's node pairs: drawn over the surface, so a pair inside a
+			// shell or under a face still shows
+			const [r, gr, b] = layer.color.map((c) => srgbToLinear(c / 255));
+			const drawn = fixedWideLines(layer.xyz, new Color(r, gr, b));
+			plain(drawn.material as Material);
+			segmentLayers.push(drawn);
+			scene.add(drawn);
+		}
+
 		if (view.lines && view.lines.length) {
-			lineGeometry = new BufferGeometry();
-			lineGeometry.setAttribute('position', position);
-			lineGeometry.setAttribute('shape', shapeAttr);
-			lineGeometry.setAttribute('shapeImag', shapeImagAttr);
-			lineGeometry.setIndex(new BufferAttribute(view.lines, 1));
-			outline = new LineSegments(lineGeometry, displaced(new LineBasicMaterial({ transparent: true, opacity: 0.9 })));
-			outline.frustumCulled = false;
-			scene.add(outline);
+			// a line along a face's side is an element's edge, drawn dark on the surface as the
+			// earlier toolset drew them; a beam or a marker keeps the line color, which reads
+			// against the background (Brandon, 2026-11-11)
+			const { onFaces, apart } = splitOnFaces(view.lines, view.triangles);
+			const linked = (index: Uint32Array) => {
+				const g = new BufferGeometry();
+				g.setAttribute('position', position);
+				g.setAttribute('shape', shapeAttr);
+				g.setAttribute('shapeImag', shapeImagAttr);
+				g.setIndex(new BufferAttribute(index, 1));
+				return g;
+			};
+			lineGeometry = linked(view.lines);
+			if (apart.length) {
+				// colored by deflection as the faces are, so a geometry of tracelines alone shows a mode's colors
+				outline = wideLines(apart, view.nodes, shapeAttr, shapeImagAttr, uniforms, { transparent: true, opacity: 0.9, scalar: uniforms });
+				materials.push(outline.material);
+				scene.add(outline);
+			}
+			if (onFaces.length) {
+				edgeGeometry = linked(onFaces);
+				edges = new LineSegments(edgeGeometry, displaced(new LineBasicMaterial({ color: EDGE_COLOR, transparent: true, opacity: 0.55 })));
+				edges.frustumCulled = false;
+				scene.add(edges);
+			}
 			ghostOutline = new LineSegments(
 				lineGeometry,
 				plain(new LineBasicMaterial({ transparent: true, opacity: 0.55, depthWrite: false }))
@@ -780,6 +1193,20 @@
 				scene.add(mutedSurface);
 			}
 		}
+		const loose = view.modes.length || view.motion ? looseRows(view.nodes.length / 3, view.triangles, view.lines) : null;
+		if (loose?.length && !view.pick) {
+			// a measured point beside a few elements: no face or line carries its motion, so it
+			// is a dot, deformed and colored as the faces are
+			const g = new BufferGeometry();
+			g.setAttribute('position', position);
+			g.setAttribute('shape', shapeAttr);
+			g.setAttribute('shapeImag', shapeImagAttr);
+			g.setAttribute('color', colorAttr);
+			g.setIndex(new BufferAttribute(loose, 1));
+			looseDots = new Points(g, displaced(new PointsMaterial({ size: 6, sizeAttenuation: false, vertexColors: true })));
+			looseDots.frustumCulled = false;
+			scene.add(looseDots);
+		}
 		if (view.pick && view.pick.target !== 'faces') {
 			const g = new BufferGeometry();
 			g.setAttribute('position', position);
@@ -787,7 +1214,8 @@
 			g.setDrawRange(0, (view.pick.ids?.length ?? view.nodes.length / 3) - off);
 			// marked places show through the model, since a seam runs inside a solid
 			const places = view.pick.off !== undefined;
-			dots = new Points(g, plain(new PointsMaterial({ size: places ? 7 : 4, sizeAttenuation: false, depthTest: !places })));
+			// marked places are drawn with the transparent layers, so render order alone puts them over a second set
+			dots = new Points(g, plain(new PointsMaterial({ size: places ? 7 : 4, sizeAttenuation: false, depthTest: !places, transparent: places })));
 			if (places) dots.renderOrder = 4;
 			dots.frustumCulled = false;
 			scene.add(dots);
@@ -801,14 +1229,116 @@
 				leftOut.frustumCulled = false;
 				scene.add(leftOut);
 			}
+			const [held, notHeld] = view.pick.others ?? [0, 0];
+			const start = view.pick.ids?.length ?? 0;
+			const layer = (from: number, count: number, size: number, alpha: number): Points | null => {
+				if (!count) return null;
+				const g2 = new BufferGeometry();
+				g2.setAttribute('position', position);
+				g2.setDrawRange(from, count);
+				const points = new Points(g2, plain(new PointsMaterial({ color: OVERLAY_COLOR, size, sizeAttenuation: false, transparent: true, opacity: alpha, depthTest: false })));
+				// under the places a click picks, which sit on them where the two sides coincide
+				points.renderOrder = 3;
+				points.frustumCulled = false;
+				scene.add(points);
+				return points;
+			};
+			otherOn = layer(start, held, 9, 0.9);
+			otherOff = layer(start + held, notHeld, 8, 0.3);
 		}
-		if (view.pick?.target === 'nodes') {
+		if (view.pick?.target === 'nodes' || (view.marks && view.node_ids) || view.mark_sets?.length) {
 			markGeometry = new BufferGeometry();
 			markGeometry.setAttribute('position', new BufferAttribute(new Float32Array(0), 3));
 			marks = new Points(markGeometry, plain(new PointsMaterial({ size: 9, sizeAttenuation: false, depthTest: false })));
 			marks.renderOrder = 5;
 			marks.frustumCulled = false;
 			scene.add(marks);
+		}
+		if (view.element_colors?.triangles.length) {
+			const { triangles, triangle_colors } = view.element_colors;
+			// a triangle a color: each corner its own vertex, so neighbors of another color keep theirs
+			const xyz = new Float32Array(3 * triangles.length);
+			const rgb = new Float32Array(3 * triangles.length);
+			for (let v = 0; v < triangles.length; v++) {
+				xyz.set(view.nodes.subarray(3 * triangles[v], 3 * triangles[v] + 3), 3 * v);
+				const t = Math.floor(v / 3);
+				for (let c = 0; c < 3; c++) rgb[3 * v + c] = srgbToLinear(triangle_colors[3 * t + c] / 255);
+			}
+			const g = new BufferGeometry();
+			g.setAttribute('position', new BufferAttribute(xyz, 3));
+			g.setAttribute('color', new BufferAttribute(rgb, 3));
+			elementColors = new Mesh(g, plain(new MeshLambertMaterial({ vertexColors: true, side: DoubleSide, flatShading: true })));
+			elementColors.frustumCulled = false;
+			scene.add(elementColors);
+		}
+		if (view.element_colors?.lines.length) {
+			const { lines, line_colors } = view.element_colors;
+			const xyz = new Float32Array(3 * lines.length);
+			const rgb = new Float32Array(3 * lines.length);
+			for (let v = 0; v < lines.length; v++) {
+				xyz.set(view.nodes.subarray(3 * lines[v], 3 * lines[v] + 3), 3 * v);
+				const l = Math.floor(v / 2);
+				for (let c = 0; c < 3; c++) rgb[3 * v + c] = srgbToLinear(line_colors[3 * l + c] / 255);
+			}
+			const g = new BufferGeometry();
+			g.setAttribute('position', new BufferAttribute(xyz, 3));
+			g.setAttribute('color', new BufferAttribute(rgb, 3));
+			coloredLines = new LineSegments(g, plain(new LineBasicMaterial({ vertexColors: true })));
+			coloredLines.frustumCulled = false;
+			scene.add(coloredLines);
+		}
+		if (stress?.triangles.length) {
+			// each face its element's color: every corner its own vertex, riding its node's offset
+			const { triangles } = stress;
+			const xyz = new Float32Array(3 * triangles.length);
+			for (let v = 0; v < triangles.length; v++) xyz.set(view.nodes.subarray(3 * triangles[v], 3 * triangles[v] + 3), 3 * v);
+			const g = new BufferGeometry();
+			g.setAttribute('position', new BufferAttribute(xyz, 3));
+			stressShape = new BufferAttribute(new Float32Array(xyz.length), 3);
+			stressShapeImag = new BufferAttribute(new Float32Array(xyz.length), 3);
+			stressColor = new BufferAttribute(new Float32Array(xyz.length).fill(srgbToLinear(REST_GRAY)), 3);
+			g.setAttribute('shape', stressShape);
+			g.setAttribute('shapeImag', stressShapeImag);
+			g.setAttribute('color', stressColor);
+			// drawn just in front of the surface they lie on, so the two never fight over a pixel
+			stressMesh = new Mesh(
+				g,
+				displaced(
+					new MeshLambertMaterial({ vertexColors: true, side: DoubleSide, flatShading: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 })
+				)
+			);
+			stressMesh.frustumCulled = false;
+			scene.add(stressMesh);
+			stressTensors = new Float32Array(stress.elements * COMPONENTS);
+			stressValues = new Float32Array(stress.elements);
+		}
+		const selectable = view.mark_sets?.find((set) => set.clicks);
+		if (selectable?.faces) {
+			const { index, owner } = setTriangles(selectable);
+			const g = new BufferGeometry();
+			g.setAttribute('position', new BufferAttribute(view.nodes, 3));
+			g.setIndex(index);
+			elementPick = new Mesh(g, plain(new MeshBasicMaterial({ side: DoubleSide })));
+			elementPick.visible = false;
+			elementOwner = owner;
+		}
+		if (view.mark_sets?.some((set) => set.faces || set.edges)) {
+			// over the model and through it, so an element inside a solid shows when its row is selected
+			const at = new BufferAttribute(view.nodes, 3);
+			const faces = new BufferGeometry();
+			faces.setAttribute('position', at);
+			faces.setIndex([]);
+			lit = new Mesh(faces, plain(new MeshBasicMaterial({ side: DoubleSide, transparent: true, opacity: 0.6, depthTest: false, depthWrite: false })));
+			lit.renderOrder = 4;
+			lit.frustumCulled = false;
+			scene.add(lit);
+			const lines = new BufferGeometry();
+			lines.setAttribute('position', at);
+			lines.setIndex([]);
+			litEdges = new LineSegments(lines, plain(new LineBasicMaterial({ depthTest: false })));
+			litEdges.renderOrder = 4;
+			litEdges.frustumCulled = false;
+			scene.add(litEdges);
 		}
 
 		// A headlight that follows the camera keeps shading even while orbiting.
@@ -818,10 +1348,9 @@
 		camera.add(head);
 		scene.add(camera);
 
-		controls = new OrbitControls(camera, renderer.domElement);
-		controls.enableDamping = true;
-		controls.dampingFactor = 0.12;
-		controls.rotateSpeed = 0.8;
+		controls = new TrackballControls(camera, renderer.domElement);
+		// ahead of the camera's own listener and of every click the view takes
+		canvasHost.addEventListener('pointerdown', pressCube, { capture: true });
 		controls.zoomSpeed = 0.9;
 		controls.addEventListener('change', () => (dirty = true));
 
@@ -870,30 +1399,78 @@
 	}
 
 	const tmp = new Vector3();
-	const inv = new Quaternion();
-	function updateTriad() {
-		if (!triad) return;
-		inv.copy(camera.quaternion).invert();
-		const axes: [string, Vector3][] = [
-			['x', new Vector3(1, 0, 0)],
-			['y', new Vector3(0, 1, 0)],
-			['z', new Vector3(0, 0, 1)]
-		];
-		for (const [name, v] of axes) {
-			tmp.copy(v).applyQuaternion(inv);
-			const line = triad.querySelector<SVGLineElement>(`line.${name}`);
-			const label = triad.querySelector<SVGTextElement>(`text.${name}`);
-			const x = 24 + tmp.x * 15;
-			const y = 24 - tmp.y * 15;
-			line?.setAttribute('x2', x.toFixed(1));
-			line?.setAttribute('y2', y.toFixed(1));
-			label?.setAttribute('x', (24 + tmp.x * 21).toFixed(1));
-			label?.setAttribute('y', (24 - tmp.y * 21 + 3.5).toFixed(1));
-		}
-	}
-
 	const corner = new Vector3();
 	/** Place the box's ticks, values and titles on the picture, on the edge of each axis that lies outermost; nothing while the axes are off. */
+	/** Past this many arrows the labels are not written: they would cover the model. */
+	const LABEL_LIMIT = 600;
+	/** Write each DOF arrow's label at its free end; nothing while the labels are off. */
+	function updateLabels() {
+		if (!labelsSvg) return;
+		const labels = view.arrows?.labels;
+		if (!dofLabels || !labelAt || !labels || labels.length > LABEL_LIMIT) {
+			if (labelsSvg.firstChild) labelsSvg.replaceChildren();
+			return;
+		}
+		const w = Math.max(1, canvasHost.clientWidth);
+		const h = Math.max(1, canvasHost.clientHeight);
+		labelsSvg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+		let drawn = '';
+		for (const { x, y, text } of labelPlaces(labelAt, labels, toScreen, w, h)) {
+			drawn += `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}">${escapeText(text)}</text>`;
+		}
+		labelsSvg.innerHTML = drawn;
+	}
+	/** A point of the model in normalized device coordinates, through the camera. */
+	function toScreen(x: number, y: number, z: number): [number, number, number] {
+		corner.set(x, y, z).project(camera);
+		return [corner.x, corner.y, corner.z];
+	}
+	/** Past this many nodes the numbers are not offered: every node is projected on each frame the view moves. */
+	const NUMBERED_MODEL = 300_000;
+	/** Write each node's number beside it, on the nodes in the picture; nothing while they are off or too many. */
+	function updateNumbers() {
+		if (!numbersSvg) return;
+		const ids = view.node_ids;
+		const all = numbersShown && !!ids && ids.length <= NUMBERED_MODEL;
+		const under = marking && hoverNode !== null && ids && hoverNode < ids.length ? hoverNode : null;
+		if (!ids || (!all && under === null)) {
+			if (numbersSvg.firstChild) numbersSvg.replaceChildren();
+			if (tooManyNumbers) tooManyNumbers = false;
+			return;
+		}
+		const w = Math.max(1, canvasHost.clientWidth);
+		const h = Math.max(1, canvasHost.clientHeight);
+		// each number rides its node as the shape moves it, as a following arrow does
+		const real = shapeAttr?.array ?? [];
+		const imag = shapeImagAttr?.array ?? [];
+		const re = uniforms.uRe.value;
+		const im = uniforms.uIm.value;
+		const place = (n: number): [number, number, boolean] => {
+			const [x, y, z] = nodeNow(view.nodes, real, imag, re, im, n);
+			corner.set(x, y, z).project(camera);
+			return [((corner.x + 1) / 2) * w, ((1 - corner.y) / 2) * h, corner.z > -1 && corner.z < 1];
+		};
+		let drawn = '';
+		let rows: number[] | null = [];
+		if (all) {
+			const count = ids.length;
+			const screen = new Float32Array(2 * count);
+			const visible = new Array<boolean>(count);
+			for (let n = 0; n < count; n++) [screen[2 * n], screen[2 * n + 1], visible[n]] = place(n);
+			rows = numbered(screen, visible, count, w, h);
+			for (const n of rows ?? []) if (n !== under) drawn += `<text x="${(screen[2 * n] + 5).toFixed(1)}" y="${(screen[2 * n + 1] - 5).toFixed(1)}">${ids[n]}</text>`;
+		}
+		if (tooManyNumbers !== (rows === null)) tooManyNumbers = rows === null;
+		if (under !== null) {
+			// the node under the pointer, whatever else is written
+			const [x, y] = place(under);
+			drawn += `<text class="under" x="${(x + 6).toFixed(1)}" y="${(y - 6).toFixed(1)}">${ids[under]}</text>`;
+		}
+		numbersSvg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+		numbersSvg.innerHTML = drawn;
+	}
+	const escapeText = (text: string) => text.replace(/[&<>]/g, (c) => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : '&gt;'));
+
 	function updateAxes() {
 		if (!axesSvg) return;
 		if (!bounds || !boundsBox) {
@@ -947,30 +1524,13 @@
 		const dt = Math.min(0.1, (now - lastTime) / 1000);
 		lastTime = now;
 		const moved = controls.update();
-		let re: number;
-		let im: number;
 		if (motion) {
 			if (playing && samples) position = (position + advance(samples, dt, SPEEDS[speedIndex])) % samples;
-			const k = Math.floor(position);
-			if (k !== shownSample) showSample(k);
-			re = peak / maxMag;
-			im = 0;
-		} else {
-			if (playing) {
-				phase = (phase + dt / CYCLE_S) % 1;
-				dirty = true;
-			}
-			// Re(shape exp(i (theta - pi/2))): a real shape starts at rest and swings as sin(theta)
-			const scale = peak / maxMag;
-			const theta = 2 * Math.PI * phase;
-			re = scale * Math.sin(theta);
-			im = scale * Math.cos(theta);
-		}
-		if (uniforms.uRe.value !== re || uniforms.uIm.value !== im) {
-			uniforms.uRe.value = re;
-			uniforms.uIm.value = im;
+		} else if (playing) {
+			phase = (phase + dt / CYCLE_S) % 1;
 			dirty = true;
 		}
+		deflect();
 		if (!dirty && !moved) {
 			fpsWindowStart = now;
 			frames = 0;
@@ -978,14 +1538,169 @@
 		}
 		dirty = false;
 		renderer.render(scene, camera);
-		updateTriad();
+		if (triad && orientation) {
+			drawViewCube(renderer, orientation, triad, camera.quaternion);
+			placeCubeLetters(triad, camera.quaternion);
+		}
+		const nowSquare = isSquare(camera.position, controls.target);
+		if (nowSquare !== square) square = nowSquare;
 		updateAxes();
+		updateLabels();
+		updateNumbers();
 		frames++;
 		if (now - fpsWindowStart >= 500) {
 			fps = playing ? Math.round((frames * 1000) / (now - fpsWindowStart)) : fps;
 			frames = 0;
 			fpsWindowStart = now;
 		}
+	}
+
+	/** The deflection and its colors at the playback position or phase now, into the uniforms. */
+	function deflect() {
+		let re: number;
+		let im: number;
+		if (motion) {
+			const k = Math.floor(position);
+			if (k !== shownSample) showSample(k);
+			re = peak / maxMag;
+			im = 0;
+		} else {
+			// Re(shape exp(i (theta - pi/2))): a real shape starts at rest and swings as sin(theta)
+			const scale = peak / maxMag;
+			const theta = 2 * Math.PI * phase;
+			const [s, c] = sweep(phase);
+			re = scale * s;
+			im = scale * c;
+			if (stressMesh && stress && current) {
+				// the stress is the mode's own, at this point of its cycle: the amplitude only magnifies the drawing
+				const at = `${mode}:${theta}`;
+				if (at !== stressAt) {
+					modeTensors(stress, Math.min(Math.max(0, mode), view.modes.length - 1), Math.sin(theta), Math.cos(theta), stressTensors);
+					scalars(stressTensors, stress.scalar, stressValues);
+					paintStress();
+					stressAt = at;
+				}
+			}
+		}
+		if (uniforms.uRe.value !== re || uniforms.uIm.value !== im) {
+			uniforms.uRe.value = re;
+			uniforms.uIm.value = im;
+			dirty = true;
+		}
+		// a node's color is its offset now over the farthest any node goes: `peak` at this scale
+		const byDeflection = colored && !colors && !stressShown && (!!motion || !!current) ? 1 : 0;
+		if (uniforms.uScalar.value !== byDeflection || uniforms.uPeak.value !== (peak || 1)) {
+			uniforms.uScalar.value = byDeflection;
+			uniforms.uPeak.value = peak || 1;
+			dirty = true;
+		}
+		if (dirty) rideArrows();
+	}
+
+	/**
+	 * A recording made frame by frame with no window (`hertzforge record`): the frames `width` by
+	 * `height` pixels, the amplitude `scale` times the pane's own, the camera looking along `eye`
+	 * at the model's centre with `up` up (the pane's own view when absent), the mode `modeAt` for a
+	 * shape set, playback paused, and the plot's own background painted in as Record paints it.
+	 */
+	export function recordSetup(o: { width: number; height: number; scale?: number; modeAt?: number; labels?: boolean }) {
+		if (!renderer) throw new Error('the 3-D view is not drawn yet');
+		playing = false;
+		recordLabels = !!o.labels;
+		resizeObs?.disconnect();
+		renderer.setPixelRatio(1);
+		renderer.setSize(o.width, o.height, false);
+		camera.aspect = o.width / o.height;
+		camera.updateProjectionMatrix();
+		if (o.scale !== undefined) amplitude = o.scale;
+		if (o.modeAt !== undefined) mode = Math.min(Math.max(0, o.modeAt), view.modes.length - 1);
+		// the view's own opening camera (`home`), fitted to the video's frame: the whole model, or
+		// the part `home.frame` names
+		resetView();
+		renderer.setClearColor(plotBackground(renderer.domElement), 1);
+		dirty = true;
+	}
+
+	/** What a recording steps through: the samples of measured motion, or a mode's cycle. */
+	export function recordInfo(): { motion: boolean; samples: number; start: number; step: number; unit: string } {
+		return motion
+			? { motion: true, samples, start: motion.start, step: motion.step, unit: motion.unit }
+			: { motion: false, samples: 0, start: 0, step: 0, unit: '' };
+	}
+
+	/**
+	 * One frame of a recording as a PNG data URL: measured motion at sample `at` (taken down to a
+	 * whole sample, as playback shows it), or a mode at `at` of its cycle.
+	 */
+	export function recordFrame(at: number): string {
+		if (!renderer) throw new Error('the 3-D view is not drawn yet');
+		if (motion) position = Math.min(Math.max(0, at), Math.max(0, samples - 1));
+		else phase = ((at % 1) + 1) % 1;
+		deflect();
+		renderer.render(scene, camera);
+		const labels = view.arrows?.labels;
+		const writeLabels = recordLabels && !!labelAt && !!labels?.length;
+		// the legend of an element coloring belongs in the frame: without it the colors read as nothing
+		const writeLegend = stressShown && !!stress;
+		if (!writeLabels && !writeLegend) return renderer.domElement.toDataURL('image/png');
+		// the labels and the legend are written over the canvas in the pane, so a frame draws them
+		// in itself, as the pane writes them: bold, in the text color, edged in the background's
+		const picture = renderer.domElement;
+		const out = document.createElement('canvas');
+		out.width = picture.width;
+		out.height = picture.height;
+		const g = out.getContext('2d')!;
+		g.drawImage(picture, 0, 0);
+		const css = getComputedStyle(canvasHost);
+		const size = Math.max(11, Math.round(out.height / 60));
+		const ink = css.getPropertyValue('--text-1').trim() || css.color;
+		g.lineJoin = 'round';
+		g.lineWidth = Math.max(3, size / 4);
+		g.strokeStyle = plotBackground(picture);
+		g.fillStyle = ink;
+		if (writeLabels) {
+			g.font = `600 ${size}px ${css.fontFamily}`;
+			g.textAlign = 'center';
+			g.textBaseline = 'middle';
+			for (const { x, y, text } of labelPlaces(labelAt!, labels!, toScreen, out.width, out.height)) {
+				g.strokeText(text, x, y);
+				g.fillText(text, x, y);
+			}
+		}
+		if (writeLegend) drawLegend(g, size, css.fontFamily, out.height, ink);
+		return out.toDataURL('image/png');
+	}
+
+	/**
+	 * The color legend drawn into a recorded frame, at its bottom left as the pane shows it: the
+	 * scalar and its unit, the colormap as a bar, and the scale's ends and middle under it.
+	 */
+	function drawLegend(g: CanvasRenderingContext2D, size: number, family: string, height: number, ink: string) {
+		const width = 18 * size;
+		const bar = Math.round(0.9 * size);
+		const left = 1.5 * size;
+		const bottom = height - 1.5 * size;
+		const top = bottom - size - bar;
+		g.textBaseline = 'alphabetic';
+		g.font = `600 ${size}px ${family}`;
+		g.textAlign = 'left';
+		g.strokeText(legendTitle, left, top - 0.4 * size);
+		g.fillText(legendTitle, left, top - 0.4 * size);
+		const rgb: [number, number, number] = [0, 0, 0];
+		const steps = 128;
+		for (let i = 0; i < steps; i++) {
+			colormap((i + 0.5) / steps, rgb);
+			g.fillStyle = `rgb(${Math.round(rgb[0] * 255)} ${Math.round(rgb[1] * 255)} ${Math.round(rgb[2] * 255)})`;
+			g.fillRect(left + (i * width) / steps, top, width / steps + 1, bar);
+		}
+		g.fillStyle = ink;
+		g.font = `500 ${Math.round(0.9 * size)}px ${family}`;
+		legendTicks.forEach((text, i) => {
+			g.textAlign = i === 0 ? 'left' : i === legendTicks.length - 1 ? 'right' : 'center';
+			const x = left + (i * width) / (legendTicks.length - 1);
+			g.strokeText(text, x, bottom);
+			g.fillText(text, x, bottom);
+		});
 	}
 
 	onMount(init);
@@ -1032,6 +1747,26 @@
 		}
 		ghostSurface.visible = ghost;
 		if (ghostOutline) ghostOutline.visible = ghost;
+		// the colors are the surface's: a wireframe shows the gray mesh, and a see-through model
+		// keeps its colors at the surface's opacity, so the parts still read apart. The gray
+		// surface is not drawn under them then: two see-through layers mix the colors to gray.
+		if (elementColors) {
+			const m = elementColors.material as MeshLambertMaterial;
+			m.transparent = opacity < 1;
+			m.opacity = opacity;
+			m.depthWrite = opacity >= 1;
+			m.needsUpdate = true;
+			elementColors.visible = !wireframe;
+		}
+		surface.visible = !(elementColors && !wireframe && opacity < 1);
+		if (stressMesh) stressMesh.visible = stressShown && !wireframe && opacity >= 1;
+		dirty = true;
+	});
+	// every node shows as a dot only while clicks make elements of them (Add mode)
+	$effect(() => {
+		const on = !!pick;
+		if (!renderer || !dots) return;
+		dots.visible = on;
 		dirty = true;
 	});
 
@@ -1041,11 +1776,15 @@
 	});
 
 	onDestroy(() => {
-		if (markLines) {
-			markLines.geometry.dispose();
-			(markLines.material as Material).dispose();
+		if (dofArrows) {
+			dofArrows.geometry.dispose();
+			(dofArrows.material as Material).dispose();
 		}
+		orientation?.dispose();
 		bodies?.geometry.dispose();
+		for (const cloud of pointLayers) cloud.geometry.dispose();
+		ball?.dispose();
+		for (const drawn of segmentLayers) drawn.geometry.dispose();
 		frameGroup?.traverse((o) => {
 			if (o instanceof Mesh || o instanceof LineSegments) {
 				o.geometry.dispose();
@@ -1062,12 +1801,24 @@
 		controls.dispose();
 		geometry.dispose();
 		lineGeometry?.dispose();
+		edgeGeometry?.dispose();
+		outline?.geometry.dispose();
 		mutedSurface?.geometry.dispose();
 		dots?.geometry.dispose();
+		looseDots?.geometry.dispose();
 		leftOut?.geometry.dispose();
+		otherOn?.geometry.dispose();
+		otherOff?.geometry.dispose();
 		markGeometry?.dispose();
+		lit?.geometry.dispose();
+		litEdges?.geometry.dispose();
+		elementColors?.geometry.dispose();
+		stressMesh?.geometry.dispose();
+		coloredLines?.geometry.dispose();
+		elementPick?.geometry.dispose();
 		overlayGeometry?.dispose();
-		overlayLineGeometry?.dispose();
+		overlayOutline?.geometry.dispose();
+		overlayEdges?.geometry.dispose();
 		for (const m of materials) m.dispose();
 		renderer.dispose();
 		renderer.forceContextLoss();
@@ -1075,13 +1826,21 @@
 		renderer = null;
 	});
 
-	// The picked nodes and the one under the cursor, as marks on the model.
+	// What is marked on the model: the nodes picked toward an element, the nodes and the places marked with the table and the tree, and the node under the cursor.
 	$effect(() => {
 		if (!renderer || !markGeometry) return;
-		const rows = hoverNode !== null && !picked.includes(hoverNode) ? [...picked, hoverNode] : picked;
-		const xyz = new Float32Array(3 * rows.length);
+		const rows = [...new Set([...markedRows, ...picked, ...(hoverNode !== null ? [hoverNode] : [])])];
+		const xyz = new Float32Array(3 * rows.length + setPlaces.length);
 		rows.forEach((r, k) => xyz.set(view.nodes.subarray(3 * r, 3 * r + 3), 3 * k));
+		xyz.set(setPlaces, 3 * rows.length);
 		markGeometry.setAttribute('position', new BufferAttribute(xyz, 3));
+		dirty = true;
+	});
+	$effect(() => {
+		const { faces, edges } = setShapes;
+		if (!renderer || !lit || !litEdges) return;
+		lit.geometry.setIndex(faces);
+		litEdges.geometry.setIndex(edges);
 		dirty = true;
 	});
 
@@ -1111,6 +1870,38 @@
 		return nearestNode(screen, visible, count, x, y);
 	}
 
+	/** The element under (x, y), as its place in the selectable set: the face hit nearest the camera, else the side nearest on screen. */
+	function elementAt(x: number, y: number): number | null {
+		const set = elementSet;
+		if (!set) return null;
+		if (elementPick) {
+			pointer.set((x / canvasHost.clientWidth) * 2 - 1, -(y / canvasHost.clientHeight) * 2 + 1);
+			raycaster.setFromCamera(pointer, camera);
+			const hit = raycaster.intersectObject(elementPick, false)[0];
+			if (hit?.faceIndex != null) return elementOwner[hit.faceIndex] ?? null;
+		}
+		const count = view.nodes.length / 3;
+		const w = canvasHost.clientWidth;
+		const h = canvasHost.clientHeight;
+		const screen = new Float32Array(2 * count);
+		const visible: boolean[] = [];
+		for (let n = 0; n < count; n++) {
+			tmp.set(view.nodes[3 * n], view.nodes[3 * n + 1], view.nodes[3 * n + 2]).project(camera);
+			screen[2 * n] = ((tmp.x + 1) / 2) * w;
+			screen[2 * n + 1] = ((1 - tmp.y) / 2) * h;
+			visible.push(tmp.z < 1);
+		}
+		return nearestEdge(set, screen, visible, x, y);
+	}
+
+	/** The value an `arrows` pick sends for the DOF arrow under (x, y), or null where no arrow there picks anything. */
+	function arrowValue(x: number, y: number): number | null {
+		if (!dofArrows) return null;
+		pointer.set((x / canvasHost.clientWidth) * 2 - 1, -(y / canvasHost.clientHeight) * 2 + 1);
+		raycaster.setFromCamera(pointer, camera);
+		return arrowPicked(dofArrows, raycaster, pick?.values);
+	}
+
 	/** Aim the raycaster through (x, y) and return what it meets on the model's faces. */
 	function aim(x: number, y: number) {
 		pointer.set((x / canvasHost.clientWidth) * 2 - 1, -(y / canvasHost.clientHeight) * 2 + 1);
@@ -1120,19 +1911,38 @@
 
 	function commitNodes() {
 		const p = pick;
-		if (!p?.ids || !p.param || picked.length < (p.count === 1 ? 1 : 2)) return;
-		onpick?.({ [p.param]: idList(picked.map((r) => p.ids![r])) });
+		if (!p?.ids || !p.param || picked.length < (clicks.count === 1 ? 1 : 2)) return;
+		onpick?.({ ...chosen, [p.param]: idList(picked.map((r) => p.ids![r])) });
 		picked = [];
 	}
 
-	function click(x: number, y: number) {
+	function click(x: number, y: number, add = false) {
 		const p = pick;
-		if (!p || !renderer) return;
+		if (!renderer) return;
+		if (!p) {
+			if (elementSet) {
+				// Select mode: the element under the cursor is marked, with its row in the table
+				const k = elementAt(x, y);
+				mark(elementSet.link, markedBy(marked(elementSet.link), k === null ? null : elementSet.ids[k], add));
+				return;
+			}
+			// no click of the view's own: it marks the node, with the table and the tree
+			if (!marking || !view.node_ids) return;
+			const row = nodeAt(x, y, view.node_ids.length);
+			const ids = markedBy(marked(marking), row === null ? null : view.node_ids[row], add);
+			mark(marking, ids, row !== null && ids.length === 1 ? row : undefined);
+			return;
+		}
 		if (p.target === 'nodes') {
 			const row = nodeAt(x, y);
 			if (row === null) return;
 			picked = picked.includes(row) ? picked.filter((r) => r !== row) : [...picked, row];
-			if (p.count && picked.length === p.count) commitNodes();
+			if (clicks.count && picked.length === clicks.count) commitNodes();
+			return;
+		}
+		if (p.target === 'arrows') {
+			const value = arrowValue(x, y);
+			if (value !== null && p.param) onpick?.({ [p.param]: value });
 			return;
 		}
 		const hit = aim(x, y);
@@ -1175,13 +1985,17 @@
 		pressedAt = null;
 		if (!start || e.button !== 0) return;
 		const [x, y] = at(e);
-		if (Math.hypot(x - start[0], y - start[1]) <= CLICK_SLOP) click(x, y);
+		if (Math.hypot(x - start[0], y - start[1]) <= CLICK_SLOP) click(x, y, e.metaKey || e.ctrlKey || e.shiftKey);
 	}
 
 	function onPointerMove(e: PointerEvent) {
 		if (e.buttons) return;
 		if (pick?.target === 'nodes') {
 			hoverNode = nodeAt(...at(e));
+			return;
+		}
+		if (pick?.target === 'arrows') {
+			overArrow = arrowValue(...at(e)) !== null;
 			return;
 		}
 		// the caption outside picking: once a frame, and only on a model small enough to project
@@ -1191,7 +2005,9 @@
 		const [x, y] = at(e);
 		requestAnimationFrame(() => {
 			hoverPending = false;
-			hovered = nodeAt(x, y, nodeCount);
+			hovered = nodeAt(x, y, Math.min(nodeCount, view.node_ids?.length ?? nodeCount));
+			// on the nodes' own views the one a click would mark is ringed and numbered
+			if (marking) hoverNode = hovered;
 		});
 	}
 
@@ -1216,7 +2032,7 @@
 	function onKey(e: KeyboardEvent) {
 		if (e.target instanceof HTMLInputElement || e.metaKey || e.ctrlKey || e.altKey) return;
 		const k = e.key.toLowerCase();
-		if (k === ' ') playing = !playing;
+		if (k === ' ') togglePlay();
 		else if (k === 'w') wireframe = !wireframe;
 		else if (k === 'g') ghost = !ghost;
 		else if (k === 'r') resetView();
@@ -1224,12 +2040,28 @@
 		else if (e.key === 'ArrowUp' && view.modes.length > 1) step(-1);
 		else if (e.key === 'Enter' && pick?.target === 'nodes') commitNodes();
 		else if (e.key === 'Escape' && picked.length) picked = [];
+		else if (e.key === 'Escape' && marking && marked(marking).length) mark(marking, []);
+		else if (e.key === 'Escape' && !pick && elementSet && marked(elementSet.link).length) mark(elementSet.link, []);
+		else if ((e.key === 'Delete' || e.key === 'Backspace') && !pick && elementSet?.remove && ongizmo && marked(elementSet.link).length)
+			ongizmo(elementSet.remove, { ids: idList([...marked(elementSet.link)]) });
 		else return;
 		e.preventDefault();
 	}
 
+	const legendTitle = $derived(
+		stressShown && stress
+			? `${stress.label}${stress.unit ? ` (${stress.unit})` : ''}${stress.stated ? ', stated scale' : ''}`
+			: motion
+				? `${motion.quantity}${motion.value_unit ? ` (${motion.value_unit})` : ''}`
+				: view.true_shape
+					? `${view.true_shape.label} (${view.true_shape.unit})`
+					: `Displacement (${display.unit})`
+	);
+
 	const legendTicks = $derived(
-		[0, 0.5, 1].map((t) => formatNumber(motion ? t * motion.peak : t * peak * display.factor, 3))
+		stressShown && stress
+			? legendValues(stress.max[motion ? 0 : Math.min(Math.max(0, mode), stress.max.length - 1)] ?? stress.max[0], signed(stress.scalar)).map((v) => formatNumber(v, 3))
+			: [0, 0.5, 1].map((t) => formatNumber(motion ? t * motion.peak : truth && view.true_shape ? t * truth.peak : t * peak * display.factor, 3))
 	);
 </script>
 
@@ -1237,7 +2069,6 @@
 <div
 	class="shape3d"
 	data-testid="view-shape3d"
-	bind:this={host}
 	tabindex="0"
 	role="group"
 	aria-label="{view.title}. Space plays or pauses, W toggles wireframe, G toggles the undeformed ghost, R resets the view, Up and Down step through the modes."
@@ -1246,7 +2077,8 @@
 	<!-- svelte-ignore a11y_no_static_element_interactions (clicks are also the keyboard's: Enter commits, Escape clears) -->
 	<div
 		class="canvas"
-		class:picking={!!pick}
+		class:picking={!!pick && pick.target !== 'arrows'}
+		class:over-arrow={overArrow}
 		data-testid="shape3d-canvas"
 		bind:this={canvasHost}
 		onpointerdown={onPointerDown}
@@ -1255,22 +2087,46 @@
 		onpointerleave={() => (hoverNode = null)}
 	>
 		<svg class="axes" bind:this={axesSvg} data-testid="shape3d-axes" aria-hidden="true"></svg>
+		<svg class="axes doflabels" bind:this={labelsSvg} data-testid="shape3d-dof-labels" aria-hidden="true"></svg>
+		<svg class="axes doflabels numbers" bind:this={numbersSvg} data-testid="shape3d-node-numbers" aria-hidden="true"></svg>
+		{#if tooManyNumbers}<span class="toomany" data-testid="shape3d-numbers-zoom">Zoom in to read the node numbers</span>{/if}
 	</div>
 
 	{#if view.gizmo && ongizmo}
 		<div class="pickbar gizmobar" data-testid="shape3d-gizmo" role="toolbar" aria-label="What the handles do">
-			<button class="btn sm" class:primary={gizmoMode === 'translate'} data-testid="gizmo-move" onclick={() => setGizmoMode('translate')}>Move</button>
-			<button class="btn sm" class:primary={gizmoMode === 'rotate'} data-testid="gizmo-turn" onclick={() => setGizmoMode('rotate')}>Turn</button>
-			<span class:num={!!gizmoSaid} data-testid="gizmo-said">{gizmoSaid ?? (gizmoMode === 'rotate' ? 'Drag a ring: whole degrees, or 15° steps with Shift' : 'Drag an arrow or a ring')}</span>
+			{#if view.gizmo.turn}
+				<button class="btn sm" class:primary={gizmoMode === 'translate'} data-testid="gizmo-move" onclick={() => setGizmoMode('translate')}>Move</button>
+				<button class="btn sm" class:primary={gizmoMode === 'rotate'} data-testid="gizmo-turn" onclick={() => setGizmoMode('rotate')}>Turn</button>
+				<span class:num={!!gizmoSaid} data-testid="gizmo-said">{gizmoSaid ?? (gizmoMode === 'rotate' ? 'Drag a ring: whole degrees, or 15° steps with Shift' : 'Drag an arrow or a ring')}</span>
+			{:else}
+				<span class:num={!!gizmoSaid} data-testid="gizmo-said">{gizmoSaid ?? 'Drag the arrow'}</span>
+			{/if}
 		</div>
 	{/if}
 
-	{#if pick}
+	{#if twoModes || pick}
 		<div class="pickbar" data-testid="shape3d-pick" role="status">
-			<span>{pick.hint}</span>
-			{#if picked.length}
+			{#if twoModes}
+				<span class="seg" role="radiogroup" aria-label="What a click does">
+					<button role="radio" data-testid="shape3d-select-mode" aria-checked={!pick} class:on={!pick} onclick={() => { setAdding(false); picked = []; }} title="Click elements to select them">Select</button>
+					<button role="radio" data-testid="shape3d-add-mode" aria-checked={!!pick} class:on={!!pick} onclick={() => setAdding(true)} title="Click nodes to make elements">Add</button>
+				</span>
+			{/if}
+			{#if pick}
+				{#each pick.settings ?? [] as setting (setting.param)}
+					<label class="setting">{setting.label}
+						<select data-testid="shape3d-setting-{setting.param}" value={String(chosen[setting.param] ?? pick.params[setting.param] ?? '')} onchange={(e) => { chosen = { ...chosen, [setting.param]: typeof setting.options[0]?.value === 'number' ? Number(e.currentTarget.value) : e.currentTarget.value }; picked = []; }}>
+							{#each setting.options as option (option.value)}<option value={String(option.value)}>{option.label}</option>{/each}
+						</select>
+					</label>
+				{/each}
+				<span data-testid="shape3d-pick-hint">{clicks.hint}</span>
+			{:else}
+				<span data-testid="shape3d-pick-hint">Click an element to select it, Cmd-click to add more; Delete removes them</span>
+			{/if}
+			{#if pick && picked.length}
 				<span class="num" data-testid="shape3d-picked">Picked {idList(picked.map((r) => pick.ids?.[r] ?? r))}</span>
-				{#if !pick.count}<button class="btn sm" data-testid="shape3d-pick-done" onclick={commitNodes} title="Make the elements (Enter)">Done</button>{/if}
+				{#if !clicks.count}<button class="btn sm" data-testid="shape3d-pick-done" onclick={commitNodes} title="Make the elements (Enter)">Done</button>{/if}
 				<button class="btn ghost sm" onclick={() => (picked = [])} title="Clear the picks (Escape)">Clear</button>
 			{/if}
 		</div>
@@ -1286,7 +2142,7 @@
 			<button
 				class="btn icon sm"
 				data-testid="shape3d-play"
-				onclick={() => (playing = !playing)}
+				onclick={togglePlay}
 				aria-pressed={playing}
 				title={playing ? 'Pause (Space)' : 'Play (Space)'}
 				aria-label={playing ? 'Pause' : 'Play'}
@@ -1297,16 +2153,30 @@
 					<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M5 3.2v9.6L12.6 8z" fill="currentColor" /></svg>
 				{/if}
 			</button>
-			<label class="amp">
-				<span class="lbl">Amplitude</span>
-				<input type="range" data-testid="shape3d-amplitude" min="0" max={amplitudeMax} step="any" bind:value={amplitude} aria-valuetext="Amplitude {formatFixed(amplitude, 3)}, peak {formatFixed(peak * display.factor, 3)} {display.unit}" />
-				<span class="ampval num">{formatFixed(peak * display.factor, 3)} {display.unit}</span>
-			</label>
-			<label class="scale" title="The slider's top: the peak deflection at its right end">
-				<span class="lbl">to</span>
-				<input class="field mono num" data-testid="shape3d-amplitude-max" type="number" min="0" step="any" value={Number(topPeak.toPrecision(3))} onchange={(e) => setAmplitudeMax(e.currentTarget.value)} aria-label="The slider's top, the peak deflection at its right end" />
-				<span class="lbl">{display.unit}</span>
-			</label>
+			{#if trueLength}
+				<!-- a true shape in lengths: the slider magnifies it, 1 drawing it as it truly moves -->
+				<label class="amp">
+					<span class="lbl">Magnify</span>
+					<input type="range" data-testid="shape3d-amplitude" min="0" max={amplitudeMax} step="any" bind:value={amplitude} aria-valuetext="Magnified {formatFixed(magnification(peak, trueLength), 3)} times" />
+					<span class="ampval num" data-testid="shape3d-magnification">×{formatFixed(magnification(peak, trueLength), 3)}</span>
+				</label>
+				<label class="scale" title="The slider's top: the magnification at its right end">
+					<span class="lbl">to ×</span>
+					<input class="field mono num" data-testid="shape3d-magnify-max" type="number" min="0" step="any" value={Number(magnification(amplitudeMax * perAmplitude, trueLength).toPrecision(3))} onchange={(e) => setMagnificationMax(e.currentTarget.value)} aria-label="The slider's top, the magnification at its right end" />
+				</label>
+				<button class="btn ghost sm" data-testid="shape3d-true-size" title="Draw the shape as it truly moves: a magnification of 1" onclick={trueSize}>1×</button>
+			{:else}
+				<label class="amp">
+					<span class="lbl">Amplitude</span>
+					<input type="range" data-testid="shape3d-amplitude" min="0" max={amplitudeMax} step="any" bind:value={amplitude} aria-valuetext="Amplitude {formatFixed(amplitude, 3)}, peak {formatFixed(peak * display.factor, 3)} {display.unit}" />
+					<span class="ampval num">{formatFixed(peak * display.factor, 3)} {display.unit}</span>
+				</label>
+				<label class="scale" title="The slider's top: the peak deflection at its right end">
+					<span class="lbl">to</span>
+					<input class="field mono num" data-testid="shape3d-amplitude-max" type="number" min="0" step="any" value={Number(topPeak.toPrecision(3))} onchange={(e) => setAmplitudeMax(e.currentTarget.value)} aria-label="The slider's top, the peak deflection at its right end" />
+					<span class="lbl">{display.unit}</span>
+				</label>
+			{/if}
 			{/if}
 			<div class="seg" role="radiogroup" aria-label="Surface style">
 				<button role="radio" data-testid="shape3d-surface" aria-checked={!wireframe} class:on={!wireframe} onclick={() => (wireframe = false)} title="Surface (W)">Surface</button>
@@ -1325,9 +2195,15 @@
 			</button>
 			{/if}
 			{#if moves}
-			<button class="btn sm toggle" data-testid="shape3d-color" class:on={colored} aria-pressed={colored} onclick={() => (colored = !colored)} title="Color by deflection">Color</button>
+			<button class="btn sm toggle" data-testid="shape3d-color" class:on={colored} aria-pressed={colored} onclick={() => (colored = !colored)} title={stress ? `Color the elements by ${stress.quantity}` : 'Color by deflection'}>Color</button>
 			{/if}
 			<button class="btn sm toggle" data-testid="shape3d-bounds" class:on={bounds} aria-pressed={bounds} onclick={() => (bounds = !bounds)} title="Plot axes: a box at the model's bounds, one edge per axis ticked and titled">Axes</button>
+			{#if view.node_ids && view.node_ids.length <= NUMBERED_MODEL}
+				<button class="btn sm toggle" data-testid="shape3d-node-numbers-toggle" class:on={numbersShown} aria-pressed={numbersShown} onclick={toggleNodeNumbers} title="Node numbers: each node's number beside it, once few enough are in the picture to read">Node Numbers</button>
+			{/if}
+			{#if view.arrows?.labels.length}
+				<button class="btn sm toggle" data-testid="shape3d-dof-labels-toggle" class:on={dofLabels} aria-pressed={dofLabels} onclick={toggleDofLabels} title="DOF labels: each arrow's DOF written at its free end">DOF Labels</button>
+			{/if}
 {#if moves}<button class="btn ghost sm copyimg" data-testid="shape3d-record" onclick={record} disabled={recording}
 				title="Record {RECORD_S.toFixed(1)} s of the animation as a video">{recording ? 'Recording' : 'Record'}</button>{/if}
 			<button class="btn ghost sm copyimg" data-testid="shape3d-copy-image" onclick={copyImage} title="Copy the 3-D view as an image">{copiedImage === 'copied' ? 'Copied' : copiedImage === 'saved' ? 'Saved as PNG' : 'Copy Image'}</button>
@@ -1362,13 +2238,16 @@
 				/>
 				<span class="num">{motion.label} {formatFixed(motion.start + sample * motion.step, 4)} {motion.unit}</span>
 			</div>
-			{#if view.note}<div class="note">{view.note}</div>{/if}
 		{/if}
+		<!-- what the view says about itself (a score map's mean, the elements past those drawn), with or
+		     without a motion: it was drawn only under a motion's scrub bar, so a still view's said nothing -->
+		{#if view.note}<div class="note" data-testid="shape3d-note">{view.note}</div>{/if}
 
 		{#if current}
 			<div class="modetag">
-				{#if view.modes.length > 1 && !view.overlays}
-					<!-- a view shown outside a workspace with a mode table steps here; a MAC pair is chosen in its matrix -->
+				{#if view.modes.length > 1 && (!view.overlays || view.paired)}
+					<!-- a view shown outside a workspace with a mode table steps here, and paired modes step
+					     with their overlays; a MAC pair is chosen in its matrix -->
 					<span class="stepper">
 						<button class="btn icon sm" data-testid="shape3d-previous" disabled={mode <= 0} onclick={() => step(-1)} title="Previous mode (Up)" aria-label="Previous mode">
 							<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M10 3.5L5.5 8l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
@@ -1380,6 +2259,7 @@
 				{/if}
 				<span class="m">{current.label ?? `Mode ${current.index}`}</span>
 				<span class="num">{formatFixed(current.frequency_hz, 4)} Hz</span>
+				{#if truth && view.true_shape}<span class="num" data-testid="shape3d-true-peak">peak {formatNumber(truth.peak, 4)} {view.true_shape.unit} at {caption(truth.node)}</span>{/if}
 				{#if current.damping != null}<span class="num dim">{formatFixed(current.damping * 100, 3)} % damping</span>{/if}
 				{#if shown}
 					<span class="ov" data-testid="shape3d-overlay"
@@ -1394,39 +2274,43 @@
 	<div class="bottom">
 		{#if colors && legend}
 			<div class="legend" aria-label="Color legend">{@render legend()}</div>
-		{:else if moves && colored}
-		<div class="legend" aria-label="Color legend">
-			<div class="ltitle">
-				{motion ? `${motion.quantity}${motion.value_unit ? ` (${motion.value_unit})` : ''}` : `Peak displacement (${display.unit})`}
+		{:else if view.legend}
+			<!-- the scale the service colored the view on (a comparison's scores), through the colors it used -->
+			<div class="legend" aria-label="Color legend">
+				<div class="ltitle" data-testid="shape3d-legend-title">{view.legend.title}</div>
+				<div class="bar" data-testid="shape3d-legend-bar" style:background="linear-gradient(to right, {view.legend.colors.join(', ')})"></div>
+				<div class="ticks num" data-testid="shape3d-legend-ticks">
+					{#each [view.legend.low, (view.legend.low + view.legend.high) / 2, view.legend.high] as t, i (i)}<span>{formatNumber(t, 3)}</span>{/each}
+				</div>
 			</div>
+		{:else if (moves || stressShown) && colored}
+		<div class="legend" aria-label="Color legend">
+			<div class="ltitle" data-testid="shape3d-legend-title">{legendTitle}</div>
 			<div class="bar" style:background={colormapGradient()}></div>
-			<div class="ticks num">
+			<div class="ticks num" data-testid="shape3d-legend-ticks">
 				{#each legendTicks as t, i (i)}<span>{t}</span>{/each}
 			</div>
 		</div>
 		{/if}
 
 		<div class="corner">
-			<svg class="triad" bind:this={triad} viewBox="0 0 48 48" width="48" height="48" aria-hidden="true">
-				<!-- the gimbal's colors and arrowheads: X red, Y green, Z blue -->
-				<defs>
-					{#each ['x', 'y', 'z'] as axis, k (axis)}
-						<marker id="triad-{axis}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="4.5" markerHeight="4.5" orient="auto-start-reverse">
-							<path d="M0,0 L10,5 L0,10 z" fill={AXIS_HEX[k]} />
-						</marker>
-					{/each}
-				</defs>
-				<line class="x" x1="24" y1="24" x2="39" y2="24" stroke={AXIS_HEX[0]} marker-end="url(#triad-x)" />
-				<line class="y" x1="24" y1="24" x2="24" y2="9" stroke={AXIS_HEX[1]} marker-end="url(#triad-y)" />
-				<line class="z" x1="24" y1="24" x2="30" y2="30" stroke={AXIS_HEX[2]} marker-end="url(#triad-z)" />
+			<svg class="triad" bind:this={triad} viewBox="0 0 48 48" width="72" height="72" aria-hidden="true" data-testid="shape3d-triad">
+				<!-- the letters and the quarter-turn arrows only: the axes' arrows are solids drawn into the canvas behind them (`drawViewCube`), in the gimbal's colors: X red, Y green, Z blue -->
 				<text class="x" x="45" y="27" fill={AXIS_HEX[0]}>X</text>
 				<text class="y" x="24" y="6" fill={AXIS_HEX[1]}>Y</text>
 				<text class="z" x="33" y="36" fill={AXIS_HEX[2]}>Z</text>
+				{#if square}
+					<!-- the quarter turns about the line of sight: clockwise at the top right, counterclockwise at the top left (`turnArrowUnder` takes the press) -->
+					{#each TURNS as turn (turn)}
+						{@const paths = turnArrowPaths(turn)}
+						<g class="turn" data-testid="shape3d-turn-{turn > 0 ? 'clockwise' : 'counterclockwise'}"><path class="band" d={paths.band} /><path class="head" d={paths.head} /></g>
+					{/each}
+				{/if}
 			</svg>
 
 			<div class="stats num" aria-live="off">
 				{#if hovered !== null && !pick}
-					<span class="hovercap" data-testid="shape3d-hover">{caption(hovered)}</span>
+					<span class="hovercap" data-testid="shape3d-hover">{caption(hovered)}{trueAt(hovered)}</span>
 				{/if}
 				<span class="fps" data-testid="shape3d-fps" class:paused={!playing}>{playing ? (fps === null ? '-- fps' : `${fps} fps`) : 'Paused'}</span>
 				<span>{formatCount(nodeCount)} nodes</span>
@@ -1472,6 +2356,10 @@
 		cursor: crosshair;
 	}
 
+	.canvas.over-arrow {
+		cursor: pointer;
+	}
+
 	.axes {
 		position: absolute;
 		inset: 0;
@@ -1490,6 +2378,43 @@
 		font-family: var(--font-mono);
 		font-size: 11px;
 		fill: var(--text-2);
+	}
+
+	/* a DOF's label, outlined in the plot's background so it reads over the model */
+	.doflabels :global(text) {
+		fill: var(--text-1);
+		font-size: 11px;
+		font-weight: 600;
+		text-anchor: middle;
+		dominant-baseline: middle;
+		paint-order: stroke;
+		stroke: var(--bg-1);
+		stroke-width: 3px;
+		stroke-linejoin: round;
+	}
+
+	.toomany {
+		position: absolute;
+		bottom: 8px;
+		left: 50%;
+		transform: translateX(-50%);
+		padding: 2px 8px;
+		border-radius: 4px;
+		background: var(--bg-1);
+		color: var(--text-2);
+		font-size: 11px;
+		pointer-events: none;
+	}
+
+	.numbers :global(text) {
+		font-weight: 500;
+		text-anchor: start;
+	}
+
+	.numbers :global(text.under) {
+		fill: var(--blue-2);
+		font-size: 13px;
+		font-weight: 700;
 	}
 
 	.axes :global(text.title) {
@@ -1513,6 +2438,29 @@
 		background: color-mix(in srgb, var(--bg-1) 88%, transparent);
 		border: 1px solid var(--line-1);
 		border-radius: var(--radius-md);
+	}
+	/* where the view takes a click as well, the handle's bar sits over the click's, not behind it */
+	.gizmobar:has(~ .pickbar) {
+		bottom: 62px;
+	}
+	.pickbar:has(.setting) {
+		/* Add mode's settings and hint wrap rather than run past the view */
+		flex-wrap: wrap;
+		justify-content: center;
+		row-gap: 4px;
+	}
+	.pickbar .setting {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+	}
+	.pickbar select {
+		font: inherit;
+		color: var(--text-1);
+		background: var(--bg-2);
+		border: 1px solid var(--line-1);
+		border-radius: var(--radius-sm);
+		padding: 1px 4px;
 	}
 
 	.top,
@@ -1732,14 +2680,19 @@
 		margin-right: -6px;
 	}
 
-	.triad line {
+	.triad .turn .band {
+		fill: none;
+		stroke: var(--text-2);
 		stroke-width: 1.6;
-		stroke-linecap: round;
+	}
+
+	.triad .turn .head {
+		fill: var(--text-2);
 	}
 
 	.triad text {
 		font-family: var(--font-mono);
-		font-size: 8.5px;
+		font-size: 6.5px;
 		font-weight: 600;
 		text-anchor: middle;
 	}

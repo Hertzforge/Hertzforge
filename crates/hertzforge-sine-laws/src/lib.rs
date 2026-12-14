@@ -44,6 +44,7 @@ pub use check::{
     SINE_CHECK_TARGET_G, SINE_CHECK_TICK_S, SINE_CHECK_TRANSPORT_DELAY_S, SINE_CHECK_VERSION,
 };
 pub use choice::{
-    builtin_sine_params, default_sine_choice, resolve_sine, BuiltinSineFactory, DEFAULT_SINE_LAW_ID,
+    builtin_sine_params, default_sine_choice, resolve_sine, resolve_sine_for_check,
+    BuiltinSineFactory, DEFAULT_SINE_LAW_ID,
 };
-pub use wasm::{sine_law_fault, WasmSineLaw, WasmSineLawFactory};
+pub use wasm::{sine_law_fault, WasmSineLaw, WasmSineLawFactory, CHECK_WALL_BACKSTOP};

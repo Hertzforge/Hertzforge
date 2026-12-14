@@ -26,7 +26,7 @@ def test_it_is_pearson_and_agrees_with_scipy():
     """Pearson's kurtosis is 3 for a Gaussian; Fisher's excess form is
     that minus three. The two differ by exactly the number a report
     would be claiming, so this pins which one we compute."""
-    scipy_stats = pytest.importorskip('scipy.stats')
+    import scipy.stats as scipy_stats
 
     rng = np.random.default_rng(4)
     for values in (rng.standard_normal(20000),

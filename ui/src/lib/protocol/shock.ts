@@ -13,6 +13,7 @@ import type {
 	LogEntry,
 	RefusalReason,
 	ReportItem,
+	RunRecordRef,
 	StationRef,
 	View
 } from './types';
@@ -164,7 +165,12 @@ export interface ShockConfig {
 	feasibility?: ShockFeasibility | null;
 	train?: { count: number; spacing_s: number };
 	gunfire?: { rounds_per_min: number; rounds: number } | null;
-	capture?: { auto_start: boolean; run_name: string };
+	/** The run's record, as Random's: the operator's words, what the test is run to, and whether the folder keeps the time histories. */
+	operator?: string;
+	article?: string;
+	notes?: string;
+	specification?: { document: string; clause: string } | null;
+	record?: { streams?: boolean } | null;
 	metadata?: { key: string; label: string; value: string }[];
 }
 
@@ -178,6 +184,8 @@ export type ShockItemReason =
 	| 'pulses_length_mismatch'
 	| 'record_too_long'
 	| 'spacing_below_floor'
+	| 'monitor_not_measured'
+	| 'call_budget_too_short'
 	| 'quiet_window_exceeded';
 
 export type ShockReportItem = Omit<ReportItem, 'reason'> & { reason: ShockItemReason };
@@ -424,6 +432,8 @@ export interface ShockState {
 	law: ShockLawRef | null;
 	feasibility: FeasibilityVerdict | null;
 	end: ShockEnd | null;
+	/** The run's record, from arm on: its folder, whether it keeps the time histories, the latest problem. */
+	record?: RunRecordRef;
 }
 
 export interface ShockLogResult {

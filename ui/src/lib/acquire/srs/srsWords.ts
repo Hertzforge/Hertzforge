@@ -16,8 +16,8 @@ export { nextPulseWords, plannedPulses, pulseNumber, pulseWords };
 
 export const SRS_OUTCOME_WORDS: Record<SrsOutcome, string> = {
 	completed: 'Completed',
-	operator_stop: 'Stopped by the Operator',
-	operator_abort: 'Aborted by the Operator',
+	operator_stop: 'Stopped on Command',
+	operator_abort: 'Aborted on Command',
 	safe_stop: 'Stopped: Nobody Held Control',
 	aborted: 'Aborted by a Protection',
 	not_converged: 'Stopped: The Spectrum Did Not Converge',
@@ -127,7 +127,7 @@ export function srsLevelStatus(s: SrsState | null): LevelStatus {
 	const state = s?.state ?? 'unconfigured';
 	switch (state) {
 		case 'unconfigured':
-			return { mark: 'idle', text: 'Not set up', tone: 'info' };
+			return { mark: 'idle', text: 'Setup not applied', tone: 'info' };
 		case 'configured':
 			return { mark: 'idle', text: 'Set up, ready to arm', tone: 'info' };
 		case 'blocked':

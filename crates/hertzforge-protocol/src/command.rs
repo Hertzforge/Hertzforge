@@ -1018,13 +1018,15 @@ pub struct ControlProps {
     /// Per-bin trust gate: coherence floor below which a bin's trim is held.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trust_coherence_floor: Option<f64>,
-    /// Per-bin trust gate: |H| floor as a fraction of the in-band peak.
+    /// Per-bin trust gate: optional |H| floor as a fraction of the in-band peak
+    /// (0, the default, is off: the gate holds for low coherence only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trust_h_floor_frac: Option<f64>,
     /// Maximum per-bin shape-trim step, dB per control loop.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_correction_db_per_iter: Option<f64>,
-    /// Tikhonov epsilon for the H-inverse seed; absent = the suggest policy.
+    /// Tikhonov epsilon for the H-inverse seed; absent = the exact inverse, held
+    /// at the trust gain floor below it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lambda: Option<f64>,
     /// Consecutive same-direction clamps before a bin counts as divergent.

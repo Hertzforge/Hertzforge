@@ -200,6 +200,10 @@ pub struct TwrService<P: ReferencePlayer> {
     alarm_latched: bool,
     /// Clipped fraction of the last realized drive record (status surface).
     last_clipped_frac: f64,
+    /// The most the clip held of any drive this run (identification included):
+    /// a clipped drive becomes the drive in force, so the replays that follow
+    /// clip nothing while the law still asks for more than the clip allows.
+    most_clipped_frac: f64,
     abort_reason: Option<String>,
     adapt_frozen: bool,
     player_armed: bool,
@@ -334,6 +338,7 @@ impl<P: ReferencePlayer> TwrService<P> {
             plays_completed: 0,
             alarm_latched: false,
             last_clipped_frac: 0.0,
+            most_clipped_frac: 0.0,
             abort_reason: None,
             adapt_frozen: false,
             player_armed: false,
@@ -538,7 +543,7 @@ impl<P: ReferencePlayer> TwrService<P> {
                 let _ = self.player.stop();
                 self.player_armed = false;
                 self.log(&format!(
-                    "operator stop: play cancelled after {frames_done} of {frames_expected} \
+                    "stop command: play cancelled after {frames_done} of {frames_expected} \
                      frames; what the device had already committed played out under the \
                      stop taper"
                 ));
@@ -565,6 +570,7 @@ impl<P: ReferencePlayer> TwrService<P> {
         } else {
             clipped as f64 / excitation.len() as f64
         };
+        self.most_clipped_frac = self.most_clipped_frac.max(self.last_clipped_frac);
         // The ranging excitation is DRIVE: the ceiling binds it too.
         if let Some(t) = self.config.limits.drive_peak_trip(&excitation) {
             return self.trip_with(t, None);
@@ -752,6 +758,7 @@ impl<P: ReferencePlayer> TwrService<P> {
         } else {
             clipped as f64 / drive.len() as f64
         };
+        self.most_clipped_frac = self.most_clipped_frac.max(self.last_clipped_frac);
         if clipped > 0 {
             // Clip-then-measure: the law corrects the REALIZED drive.
             match self.closed.as_mut().and_then(|c| c.run.as_mut()) {
@@ -1057,7 +1064,7 @@ impl<P: ReferencePlayer> TwrService<P> {
                 crate::schedule::GateFailPolicy::Hold => {
                     self.state = TwrState::Holding;
                     self.log(&format!(
-                        "level {level_db} dB failed to gate; holding for the operator"
+                        "level {level_db} dB failed to gate; holding for a command"
                     ));
                     Ok(Advanced::Iteration(record))
                 }
@@ -1173,12 +1180,34 @@ impl<P: ReferencePlayer> TwrService<P> {
     /// End the run on a trip the core found: the trip is recorded with the play
     /// it judged and the level now, and the sentence becomes the abort reason.
     fn trip_with(&mut self, t: LimitTrip, play: Option<u64>) -> Result<Advanced, TwrError> {
+        let mut message = t.message;
+        // A drive the clip holds plays short, so the response falls short: the
+        // run then ends not converged, or on a law whose larger asks are
+        // refused. Said plainly, or the end reads as the law's fault alone.
+        let clip_shaped = matches!(
+            t.kind,
+            TripKind::NotConverged { .. }
+                | TripKind::LawFault {
+                    reason: LawFault::BadOutput(_),
+                    ..
+                }
+        );
+        if clip_shaped && self.most_clipped_frac > 0.0 {
+            if !message.ends_with('.') {
+                message.push('.');
+            }
+            message.push_str(&format!(
+                " The drive clip held up to {:.1} % of a drive's samples: the drive the \
+                 response needs is over the clip.",
+                100.0 * self.most_clipped_frac
+            ));
+        }
         let trip = TwrTrip {
             kind: t.kind,
             play,
             at_level_db: self.ladder.current_level_db(),
         };
-        self.end_with(Some(trip), t.message)
+        self.end_with(Some(trip), message)
     }
 
     /// End the run with no trip: the operator's abort.
@@ -1310,7 +1339,7 @@ impl<P: ReferencePlayer> TwrService<P> {
         }
         self.state = TwrState::Playing;
         self.plays_completed = 0;
-        self.log("operator started the run schedule");
+        self.log("the run schedule started on a play command");
         Ok(())
     }
 
@@ -1800,7 +1829,7 @@ impl<P: ReferencePlayer> TwrService<P> {
             return Ok(());
         }
         self.state = TwrState::Stopped;
-        self.log("operator stop");
+        self.log("stop command");
         let _ = self.player.stop();
         self.player_armed = false;
         Ok(())
@@ -1815,7 +1844,7 @@ impl<P: ReferencePlayer> TwrService<P> {
     pub fn abort(&mut self, reason: &str) {
         self.player.request_cancel();
         let _ = self.player.emergency_stop();
-        let _ = self.abort_with(format!("operator abort: {reason}"));
+        let _ = self.abort_with(format!("abort command: {reason}"));
     }
 
     fn require_live(&self) -> Result<(), TwrError> {
@@ -1871,6 +1900,7 @@ impl<P: ReferencePlayer> TwrService<P> {
         self.abort_reason = None;
         self.adapt_frozen = false;
         self.last_clipped_frac = 0.0;
+        self.most_clipped_frac = 0.0;
         self.plays.clear();
         self.station_frames = 0;
         self.trip = None;
@@ -1888,23 +1918,47 @@ impl<P: ReferencePlayer> TwrService<P> {
 
     // ---- capture / snapshot ----
 
-    /// Start streaming achieved records to disk under `data_root`.
+    /// Start streaming achieved records to disk under `data_root`, in the
+    /// folder `capture.run_name` (or the first free `<run_name>-<n>`).
+    ///
+    /// The sidecar carries the player's channel table and the run's
+    /// configuration. The reference's samples are written once, beside the
+    /// stream, as the binary record `reference.bin` (little-endian `f64`, the
+    /// samples as imported) described by `reference.json`; the configuration
+    /// in the sidecar names that file and carries the reference's length,
+    /// rate, unit and content hash in place of the samples, so the sidecar
+    /// rewritten through the run stays small whatever the reference's length.
     pub fn start_capture(&mut self, data_root: &Path) -> Result<PathBuf, TwrError> {
         if self.capture.is_some() {
             return Err(TwrError::State("capture already running".into()));
         }
         let cfg = CaptureConfig::at_rate(1, self.player.fs_hz());
-        let run_json = serde_json::to_string(&self.config)
+        let table = self
+            .player
+            .channel_table()
+            .cloned()
+            .unwrap_or_else(hertzforge_channel_table::ChannelTable::new);
+        let (description, payload) = reference_record(&self.config.reference);
+        let mut run_config = serde_json::to_value(&self.config)
             .map_err(|e| TwrError::Config(format!("config serialize: {e}")))?;
+        run_config["reference"] = description.clone();
         let sink = CaptureSink::start(
             data_root,
             &self.config.capture.run_name,
             cfg,
-            hertzforge_channel_table::ChannelTable::new(),
-            run_json,
+            table,
+            run_config.to_string(),
         )
         .map_err(|e| TwrError::Play(format!("capture start: {e}")))?;
         let dir = sink.run_dir().to_path_buf();
+        if let Err(e) =
+            hertzforge_capture::write_binary_record(&dir, REFERENCE_RECORD, &description, &payload)
+        {
+            let _ = sink.finish();
+            return Err(TwrError::Play(format!(
+                "capture start: the reference could not be written: {e}"
+            )));
+        }
         self.capture = Some(sink);
         self.log("capture started");
         Ok(dir)
@@ -2350,6 +2404,42 @@ struct Played {
 struct StepRefused {
     kind: TripKind,
     error: TwrError,
+}
+
+/// The name of the run folder's reference record (`reference.bin` and
+/// `reference.json`).
+pub const REFERENCE_RECORD: &str = "reference";
+
+/// The format name in `reference.json`.
+pub const REFERENCE_FORMAT: &str = "hertzforge.twr.reference.v1";
+
+/// The reference's record: its description (what `reference.json` holds and
+/// what the capture sidecar's configuration carries in place of the samples)
+/// and its payload, the samples as little-endian `f64`.
+fn reference_record(r: &crate::reference::ReferenceWaveform) -> (serde_json::Value, Vec<u8>) {
+    let mut payload = Vec::with_capacity(8 * r.samples.len());
+    for v in &r.samples {
+        payload.extend_from_slice(&v.to_le_bytes());
+    }
+    let description = serde_json::json!({
+        "format": REFERENCE_FORMAT,
+        "file": format!("{REFERENCE_RECORD}.bin"),
+        "sample_type": "f64le",
+        "len": r.samples.len(),
+        "fs_hz": r.fs_hz,
+        "eu": r.eu,
+        "label": r.label,
+        "source": r.source,
+        "fnv1a64": format!("{:016x}", fnv1a64(&payload)),
+    });
+    (description, payload)
+}
+
+/// FNV-1a, 64 bits: the reference record's content hash.
+fn fnv1a64(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
+    })
 }
 
 #[cfg(test)]

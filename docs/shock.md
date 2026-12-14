@@ -6,8 +6,8 @@ control law proposes the next drive and the controller checks it before it plays
 volts throughout, held under a drive ceiling and an abort that the operator gives.
 
 This guide is written for the test engineer running the test. It follows the order of a run: the
-station and channels, the pulse, the standard, the schedule, identification, control and limits,
-trains and capture, then the run itself. Classical shock shares its run bar, station panel,
+channels, the pulse, the standard, the schedule, identification, control and limits,
+trains and the run's record, then the run itself. Classical shock shares its run bar,
 channel table and control-law panel with Random and MIMO Random, so an engineer who has run one
 will find the others familiar.
 
@@ -23,7 +23,10 @@ A run goes through these steps in order:
    coherence) on the pulse's own grid, and marks the lines it trusts. A mean coherence under the
    floor, or trusted lines that cover too little of the reference, holds the run before any pulse.
 3. **Review.** With the review hold on, the run waits with the identified system on screen. Nothing
-   fires until the operator proceeds.
+   fires until the operator proceeds. The pre-run check is listed there too: how much of the
+   pulse's energy lies on lines the identification trusts, and where the rest lies. The controller
+   does not drive the other lines at all, so the pulse is missing that energy for the whole run. A warning does not hold the run on its own; it is in the log and the record
+   either way.
 4. **Seed.** The control law builds the first drive from the identified system. The controller
    predicts the full-level drive and its response; a drive predicted over the drive abort ends the
    run before anything fires.
@@ -40,7 +43,7 @@ whichever law it is.
 ## Opening the Test
 
 In Acquire & Control, choose **Classical Shock** from the test types. The screen has two steps,
-**Setup** and **Run**. The run bar (where the data comes from, the run's state, elapsed time,
+**Setup** and **Run**. The run bar (the run's state, elapsed time,
 level, the pulses fired and passed, who holds control, and Stop and Abort once a run is live)
 stays in view on both. The setup's sections are tabs; the summary beside every section says what
 the setup holds, what the control service worked out from it, and what is still missing, each a
@@ -50,11 +53,13 @@ click from its section.
 **Start** arms if needed, then runs identification. The setup is checked as it is edited: every
 problem shows in the section it belongs to, and a setup with errors is never accepted.
 
-## Station and Channels
+## Channels
 
-The station panel chooses the simulator or the NI hardware, as for Random. The run controls on the
+The station, the simulator or the NI hardware, is set for every test type in the Configure view,
+opened from **Configure** at the upper right of Acquire & Control. The run controls on the
 channel table's first enabled **control** row and drives its first enabled **drive** row; the
-section names both. Any other enabled row can be monitored (Limits).
+section names both. The control row can be monitored (Limits); the run measures no other row, so a
+monitor on another row is refused (SRS Shock monitors any enabled input).
 
 ## The Pulse
 
@@ -92,12 +97,34 @@ a warning, not an error: the test may run, and longer, lower shoulders bring it 
   operator steps the level, goes to a level of the table, and fires trains and bursts. The mode is
   fixed for the run.
 - **Levels:** from the first level to full level, 0 dB, the last, each with its pulses.
+- **Time between pulses:** a control law call gets its share of it, which must come to at least 10 ms;
+  less is refused, since every call would miss.
 - **When a level is done:** on passing pulses (the usual choice: the law keeps correcting until a
   level's pulses pass, and too many tries at one level end the run as not converged), or after its
   pulses, passed or not.
 - **Time between pulses:** at least the largest of the cooling, settling and computing times,
   from the moment the station starts one pulse to the moment it starts the next. It also sets the
   control law's time budget, a share of it.
+
+Each pulse's record holds the compensated pulse with a quiet margin on either side: the standard's
+quiet surround or half a period of the control band's low edge, whichever is longer (50 ms at a
+10 Hz edge). Below the shaker's suspension the drive needs slow content to make the compensation,
+and it runs into the margins; the controller brings the drive to rest over the outer half of each
+margin, and a margin shorter than that slow content cut it off in a few milliseconds and rang the
+shaker ahead of the pulse.
+
+The margins never make the record longer than twice the identification's block size, and never
+go under the quiet surround. A longer record has lines between DC and the identification's first
+line that no identification line vouches for; the law holds them, and whatever slow content of the
+pulse falls on them stays uncorrected. On a 51.2 kHz station identified in 2048-sample blocks, a
+6 ms haversine's velocity change stayed 10% short for that reason. To give a low band edge its
+full margin at a high rate, raise the identification's block size (`identification.nfft`).
+
+Each pulse goes out with four blocks of silence behind it (one output buffer plus one block on the
+NI chassis); the measured record does not include them. Without that silence, the second pulse of
+a run on the NI chassis stopped on an output underflow before its record was through. The cause
+inside the driver is not known; the silence is what was shown on the bench to let every pulse of a
+train play in full.
 
 ## Identification
 
@@ -131,19 +158,35 @@ the pulses in a row with a growing error that end the run.
   and the run says so. A drive predicted over the abort is never played: the run aborts first.
 - **Peak acceleration ceiling:** a predicted response peak over it scales the pulse down before it
   fires.
-- **Monitored channels:** any enabled row with a peak ceiling, checked after each pulse or predicted
-  before it. A monitor over its ceiling aborts the run.
+- **Monitored channels:** the control row with a peak ceiling, predicted before each pulse or
+  measured after it. A predicted peak over the ceiling scales that pulse down to it; a measured one
+  scales the next. A monitor on any other row is refused, since the run measures the control row only.
+- **A pulse a limit holds under its level** (the drive ceiling, the peak acceleration ceiling or a
+  monitor) is judged at the level it fired, but it never counts as a pass of its level: the
+  schedule moves on only on pulses that fired at their level.
 - **Shaker and moving mass:** the shaker record, the moving masses and the residual velocity and
   displacement the pulse may leave. Checked at arm; the shaker's ratings are also the run's
   kinematic aborts. Without them, feasibility is not evaluated and the run says so.
 
-## Trains and Capture
+## Trains and the Run Record
 
 On the manual ladder, a **train** fires a count of pulses at the present level, at least the time
 between pulses apart (its first pulse too, from the pulse before it), and a **gunfire burst** fires
 rounds at a rate. Each fires the drive in force,
-with no law call inside it, and every pulse is judged. The capture can start when the run arms;
-fields kept with the run (a run number, an operator) are listed here.
+with no law call inside it, and every pulse is judged. Fields kept with the run (a run number, an
+operator) are listed here.
+
+Every run is recorded in a run folder from the moment it arms, as a Random run is
+(`docs/run-folder.md`, "What a Classical Shock Run Saves"). The **Run Record** panel takes the
+operator, the test article, the specification document and clause, and notes, and whether the
+folder keeps the time histories: every enabled input and the drive, a shot for identification and
+one for each pulse. With them off, the setup, the table, the log and every pulse's results are
+still kept. A run whose folder cannot be written does not arm, and says which folder and why.
+Once armed, the Run card names the folder; when recording has a problem the card says so and the
+run goes on. A finished run's end line offers **Open in Analysis**, which converts the folder and
+opens its data in the Shock workspace (each pulse's time history and SRS, the reference SRS and its
+band, the identification), and **Copy Folder Path**. The run has no capture of its own:
+the run folder is the one record.
 
 ## The Run
 
@@ -185,9 +228,9 @@ resumes the run; otherwise it ends with a safe stop.
 
 | Outcome | Meaning |
 |---|---|
-| Completed | The schedule finished |
-| Stopped by the operator | Stop: the pulse in flight finished, nothing more fired |
-| Aborted by the operator | Abort |
+| Completed | The schedule finished. If a limit held a full-level pulse under full level, the end says so and the record does not count the test as run at full level throughout |
+| Stopped on command | Stop: the pulse in flight finished, nothing more fired |
+| Aborted on command | Abort |
 | Stopped: nobody held control | No screen held control for the timeout, or the service shut down |
 | Aborted by a protection | Tolerance, overshoot, kinematics, drive, peak acceleration, a monitor, or a growing error |
 | Stopped: the pulse did not converge | Too many pulses at one level without a pass, or the run's pulse cap |

@@ -23,8 +23,9 @@ import numpy as np
 
 from . import views as v
 from .descriptors import Operation, Option, Param
+from .parsing import parse_optional_picks
 from .projects import kind_of
-from .protocol import not_found, refused
+from .protocol import core_refusals, not_found, refused
 from .waterfalls import unit_text
 
 GB = 2 ** 30
@@ -41,7 +42,7 @@ SAVED_KINDS = ('geometry', 'time_history', 'spectrum', 'frf', 'psd', 'coherence'
                'shock_specification', 'sine_target', 'sine_level', 'shape_set',
                'channel_table', 'report', 'photos', 'matched_modes',
                'sine_sweep_specification', 'sine_level_set', 'predictions',
-               'run_log_extract')
+               'run_log_extract', 'element_shape_set')
 
 NATIVE = Option('hforge', 'Hertzforge object (.hforge)')
 
@@ -121,10 +122,8 @@ def _noted(call: Callable[[], Any]) -> tuple[Any, list[str]]:
 
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter('always')
-        try:
+        with core_refusals():
             out = call()
-        except (ValueError, OSError) as error:
-            raise refused(str(error)) from None
     return out, [str(w.message) for w in caught if issubclass(w.category, ImportNote)]
 
 
@@ -206,6 +205,16 @@ def save_as(project: Any, params: dict[str, Any]) -> list[dict]:
 
     name, chosen = params['object'], params['format']
     obj = project[name]
+    # the records or modes picked under the object are the ones written, every one of an
+    # object picked whole
+    picked = None
+    if params.get('object_records', '').strip():
+        if not hasattr(obj, 'kept'):
+            raise refused(f'{name} is written whole: what is picked under it is not records '
+                          'or modes')
+        count = obj.num_shapes if kind_of(obj) == 'shape_set' else obj.num_records
+        picked = parse_optional_picks(params['object_records'], count, 'record')
+        obj = obj.kept(picked)
     if not params['path'].strip():
         raise refused('Save As needs a path to write to, on the analysis service\'s machine')
     path = os.path.abspath(os.path.expanduser(params['path'].strip()))
@@ -214,10 +223,8 @@ def save_as(project: Any, params: dict[str, Any]) -> list[dict]:
     rows = [v.row('Object', f'{name}, a {kind_of(obj).replace("_", " ")}', None, 'info'),
             v.row('Format', labels[chosen], None, 'info')]
     if chosen == NATIVE.value:
-        try:
+        with core_refusals():
             save_object(obj, path)
-        except (ValueError, TypeError, OSError) as error:
-            raise refused(str(error)) from None
         written = hforge_path(path)
         units = 'SI, as stored'
     else:
@@ -233,15 +240,19 @@ def save_as(project: Any, params: dict[str, Any]) -> list[dict]:
         if chosen == 'exodus' and kind_of(obj) != 'geometry':
             geometry_name, extras['geometry'] = _exodus_geometry(project, name, obj)
             rows.append(v.row('On geometry', geometry_name, None, 'info'))
+        if chosen == 'excel':
+            found = project.geometry_for(name)
+            rows.append(v.row('Directions from', 'no geometry: the direction columns are left out'
+                              if found is None else found[0], None,
+                              'info' if found is not None else 'warn'))
         if chosen == 'escdf':
             extras['created_by'] = params['creator'].strip() or None
             rows.append(v.row('Creator', params['creator'].strip() or 'the login name',
                               None, 'info'))
         system = _export_system(params.get('units'))
-        try:
-            project.export(name, path, unit_system=system, format=chosen, **extras)
-        except (ValueError, OSError) as error:
-            raise refused(str(error)) from None
+        with core_refusals():
+            project.export(name, path, unit_system=system, format=chosen, records=picked,
+                           **extras)
         written = path
         units = units_written(chosen, system)
     declared = getattr(obj, 'units_defined', True)
@@ -294,10 +305,8 @@ def _samples(stream: dict[str, Any], rate: float, start: float | None,
     rule (`rattlesnake._sample_window`); (0, 0) when it misses it."""
     from hertzforge.io import rattlesnake
 
-    try:
+    with core_refusals():
         found = rattlesnake._sample_window(start, stop, int(stream['samples']), rate)
-    except ValueError as error:
-        raise refused(str(error)) from None
     return found if found is not None else (0, 0)
 
 
@@ -338,12 +347,10 @@ def rattlesnake_preview(project: Any, params: dict[str, Any]) -> list[dict]:
     start, stop = _window(params, seconds)
     first, last = _samples(stream, rate, start, stop)
     chosen = _channels(params['channels'], dofs)
-    try:
+    with core_refusals():
         kept = len(dofs) if chosen is None else len(rattlesnake._channel_rows(chosen, dofs))
         preview = rattlesnake.stream_preview(path, params['record'] - 1,
                                              stream=stream['variable'])
-    except ValueError as error:
-        raise refused(str(error)) from None
 
     scale = si_factor(preview['unit']) if preview['unit'] else 1.0
     times = np.repeat(preview['times'], 2)
@@ -363,7 +370,7 @@ def rattlesnake_preview(project: Any, params: dict[str, Any]) -> list[dict]:
                       [v.series(preview['dof'], 'measured', times[keep], values[keep])],
                       regions=regions)
 
-    memory = int(summary.get('memory') or 0)
+    memory = summary.get('memory')
     total = sum(s['bytes'] for s in streams)
     samples = last - first
     size = samples * kept * 8
@@ -372,6 +379,9 @@ def rattlesnake_preview(project: Any, params: dict[str, Any]) -> list[dict]:
             v.row('Time data', total / GB, 'GB', 'info')]
     if memory:
         rows.append(v.row('Machine memory', memory / GB, 'GB', 'info'))
+    else:
+        rows.append(v.row('Machine memory', 'could not be read, so the import is not '
+                          'checked against it', None, 'warn'))
     rows += [v.row('Stream', f'{s["key"]}: {s["samples"]:,} samples, {s["seconds"]:.4g} s',
                    None, 'info') for s in streams]
     rows += [v.row('Window', f'{begin:.4g} to {end:.4g} s', None, 'info'),
@@ -443,10 +453,8 @@ def truncate_rattlesnake_file(project: Any, params: dict[str, Any]) -> list[dict
         raise refused('the window is the whole run; a copy of it would be the run itself')
     target = (os.path.abspath(os.path.expanduser(params['target'].strip()))
               if params['target'].strip() else rattlesnake.window_name(path, start, stop))
-    try:
+    with core_refusals():
         kept = rattlesnake.save_window(path, target, start, stop)
-    except (ValueError, OSError) as error:
-        raise refused(str(error)) from None
     project.journal.append(f'hertzforge.io.rattlesnake.save_window({path!r}, {target!r}, '
                            f'{start!r}, {stop!r})')
     begin = 0.0 if start is None else float(start)
@@ -492,14 +500,12 @@ def _text_options(path: str, params: dict[str, Any]) -> tuple[Any, dict[str, Any
     from hertzforge.io import delimited
 
     names = {name: mark for mark, name in delimited.DELIMITER_NAMES.items()}
-    try:
+    with core_refusals():
         found = delimited.text_layout(path)
         delimiter = (found.delimiter if params['delimiter'] == 'found'
                      else names[params['delimiter']])
         decimal = found.decimal if params['decimal'] == 'found' else params['decimal']
         layout = delimited.text_layout(path, delimiter=delimiter, decimal=decimal)
-    except ValueError as error:
-        raise refused(str(error)) from None
     out: dict[str, Any] = {}
     if layout.delimiter != found.delimiter:
         out['delimiter'] = layout.delimiter
@@ -623,7 +629,9 @@ OPERATIONS = (
         summary='Write one object to a file on the service\'s machine, as a Hertzforge object '
                 'or in a format another tool reads; a format that cannot hold the object is '
                 'refused, naming those that can.',
-        params=(OBJECT, FORMAT, PATH, WRITTEN_IN, CREATOR), outputs=('reading',), run=save_as),
+        params=(OBJECT, FORMAT, PATH, WRITTEN_IN, CREATOR,
+                Param('object_records', 'Records (blank: all)', 'string', default='')),
+        outputs=('reading',), run=save_as),
     Operation(
         id='project.rattlesnake_preview', title='Preview a Rattlesnake Run',
         workspace='signals', everywhere=True,

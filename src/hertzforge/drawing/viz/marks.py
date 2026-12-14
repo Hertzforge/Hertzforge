@@ -59,14 +59,12 @@ def _mapper(extents):
 def averaging_stage_geometry(averaging: Averaging, sample_rate: float,
                              extents: Sequence[float],
                              origin: float = 0.0) -> dict[str, Any]:
-    """The averaging as plain stage geometry, with no VTK and no Qt.
+    """The averaging as plain stage geometry.
 
-    These are the numbers that `add_averaging_marks` puts into a plotter
-    and that the report's canvas figure draws for itself: the analyzed
+    These are the numbers the report's canvas figure draws: the analyzed
     span, and for each frame the rail's baseline, the stage x of the
     window's sampled points, their weights, the glyph height at each,
-    and the x of the two end caps. They are computed in one place so the
-    two views cannot disagree about where a frame is.
+    and the x of the two end caps.
 
     `extents` are the stage's real ranges (x0, x1, z0, z1), and
     `origin` is the record's start time in seconds, since frames are

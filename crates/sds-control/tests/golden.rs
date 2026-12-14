@@ -278,6 +278,7 @@ fn data_run() -> RunView {
         remaining_at_level_s: Some(287.5),
         alarm: true,
         feasibility: None,
+        checks: None,
         end: None,
         loops: 118,
         control_rms_g: Some(6.02),
@@ -321,6 +322,7 @@ fn data_run() -> RunView {
         }]),
         level_s: Some(300.0),
         streaming: true,
+        record: None,
     }
 }
 
@@ -342,7 +344,12 @@ fn event_random_data() -> (Value, Arrays) {
 }
 
 /// The text goldens of the hardware and Random control messages.
-const CONTROL_TEXT: [&str; 24] = [
+const CONTROL_TEXT: [&str; 30] = [
+    "request_channels_set_restored",
+    "response_channels_get_restored",
+    "response_error_table_not_applied",
+    "request_channels_apply",
+    "response_channels_apply",
     "request_mimo_random_setup",
     "response_mimo_random_setup",
     "response_error_setup_invalid",
@@ -361,6 +368,7 @@ const CONTROL_TEXT: [&str; 24] = [
     "request_random_configure",
     "response_random_configure",
     "response_station_list",
+    "response_station_list_simulate",
     "response_channels_get",
     "event_random_state",
     "event_session_changed",
@@ -402,6 +410,7 @@ fn decoding_matches_the_expected_json() {
         "response_waterfall",
         "response_matrix",
         "response_motion",
+        "request_upload",
     ] {
         let decoded = codec::decode(&read_bin(&format!("{name}.bin"))).unwrap();
         assert!(
@@ -438,6 +447,7 @@ fn decode_then_encode_round_trips_byte_for_byte() {
         "response_waterfall",
         "response_matrix",
         "response_motion",
+        "request_upload",
     ] {
         let bytes = read_bin(&format!("{name}.bin"));
         let order = codec::header_array_order(&bytes).unwrap();

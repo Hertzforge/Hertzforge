@@ -1,0 +1,103 @@
+{
+ "type": "request",
+ "id": 1,
+ "method": "mimo_twr.configure",
+ "params": {
+  "config": {
+   "title": "Golden MIMO TWR",
+   "operator": "Operator",
+   "article": "Bracket",
+   "notes": "the golden run folder",
+   "specification": {
+    "document": "Example procedure",
+    "clause": "4.2"
+   },
+   "fs_hz": 8192.0,
+   "channels": [
+    {
+     "channel": "1",
+     "role": "control"
+    },
+    {
+     "channel": "2",
+     "role": "control"
+    },
+    {
+     "channel": "3",
+     "role": "control"
+    },
+    {
+     "channel": "4",
+     "role": "control"
+    },
+    {
+     "channel": "5",
+     "role": "drive",
+     "ceiling_vpk": 10
+    },
+    {
+     "channel": "6",
+     "role": "drive",
+     "ceiling_vpk": 10
+    },
+    {
+     "channel": "7",
+     "role": "drive",
+     "ceiling_vpk": 10
+    },
+    {
+     "channel": "8",
+     "role": "drive",
+     "ceiling_vpk": 10
+    }
+   ],
+   "reference": {
+    "sha256": "468607aaa3a4a5d597fa01da8ba1d969a0aa44db75fc5add187d17310a33dd6c",
+    "columns": [
+     {
+      "column": "c0",
+      "channel": "1"
+     },
+     {
+      "column": "c1",
+      "channel": "2"
+     },
+     {
+      "column": "c2",
+      "channel": "3"
+     },
+     {
+      "column": "c3",
+      "channel": "4"
+     }
+    ]
+   },
+   "conditioning": {
+    "highpass_hz": 5.0,
+    "lead_in_s": 0.05,
+    "lead_out_s": 0.05
+   },
+   "identification": {
+    "grid_points": 128,
+    "coherence_floor": 0.1,
+    "max_drive_vrms": 2.0
+   },
+   "ladder": {
+    "rungs_db": [
+     0
+    ],
+    "max_plays_per_rung": 3
+   },
+   "limits": {
+    "first_drive_ratio": 2.0
+   },
+   "tolerances": {
+    "gate_pct": 25.0
+   },
+   "band_hz": [
+    10.0,
+    2000.0
+   ]
+  }
+ }
+}

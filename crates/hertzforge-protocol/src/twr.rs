@@ -302,8 +302,8 @@ pub enum TwrExcitation {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TwrInverseSpec {
-    /// Tikhonov floor as a fraction of the in-band peak `|H|`, in `(0, 1)`. Plant gain
-    /// below `beta_floor * Hmax` is treated as un-driveable.
+    /// Gain floor as a fraction of the in-band peak `|H|`, in `(0, 1)`. The inverse is
+    /// exact at or above `beta_floor * Hmax` and holds the gain at the floor below it.
     pub tikhonov_beta_floor: f64,
     /// Per-bin coherence floor for the trust mask, in `[0, 1]`. Bins identified below
     /// it get NO correction updates - held, never amplified.

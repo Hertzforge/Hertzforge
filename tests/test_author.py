@@ -199,6 +199,28 @@ def test_from_specification_opens_what_the_sheet_can_hold():
         SpecificationDraft.from_specification(one)
 
 
+def test_a_cross_term_pairs_its_channels_by_dof_and_quantity():
+    """A cross term between a force at 1Z+ and the acceleration at 2Z+ is
+    not the acceleration pair's cross term: the pair takes the coherence
+    of the record whose two quantities are its own. Keyed by DOF alone,
+    the force term, listed last, stood in for it (and read a coherence
+    of 2500 held at one)."""
+    f = np.array([20.0, 100.0, 2000.0])
+    g11, g22 = 0.01, 0.02
+    cross = np.sqrt(0.25 * g11 * g22) * np.exp(1j * np.radians(30.0))
+    rows = [np.full(3, g11), np.full(3, g22), np.full(3, cross), np.full(3, np.conj(cross)),
+            np.full(3, 0.5 + 0.5j)]
+    spec = hertzforge.Specification(
+        f, np.array(rows), response_dof=['1Z+', '2Z+', '2Z+', '1Z+', '1Z+'],
+        reference_dof=['1Z+', '2Z+', '1Z+', '2Z+', '2Z+'],
+        ordinate_dim=['acceleration**2/frequency'] * 4 + ['force*acceleration/frequency'],
+        ordinate_unit=['m**2/s**4/Hz'] * 4 + ['N*m/s**2/Hz'])
+    back = SpecificationDraft.from_specification(spec)
+    assert back.channels == ['1Z+', '2Z+']
+    assert back.pairs[(0, 1)] == pytest.approx((0.25, -30.0))
+    assert back.notes == []
+
+
 def test_the_specification_is_what_was_stated():
     draft = _draft()
     draft.pairs[(0, 5)] = (0.25, 30.0)

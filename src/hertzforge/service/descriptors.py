@@ -26,7 +26,7 @@ ParamType = Literal['number', 'integer', 'enum', 'boolean', 'string']
 #: Records, Save As, the averaging settings) says `everywhere`.
 Workspace = Literal['acquire', 'simulate', 'signals', 'sysid', 'random', 'shock', 'transient',
                     'sine', 'modal', 'geometry', 'specify', 'report']
-ViewKind = Literal['spectrum', 'reading', 'shape3d', 'waterfall', 'matrix', 'table']
+ViewKind = Literal['spectrum', 'reading', 'shape3d', 'waterfall', 'matrix', 'table', 'bars']
 
 #: marks a param with no default: the request must give it
 REQUIRED = object()
@@ -77,6 +77,11 @@ class Param:
     #: system: the service takes it to meters before the operation runs, and the shell shows
     #: the system's length unit for `unit`, and for '[m]' in the label
     length: bool = False
+    #: a number of this dimension ('force/length' for a stiffness) typed in the connection's
+    #: display system: the service takes it to SI before the operation runs, and the shell
+    #: shows the system's unit for `unit` and its default in that unit (`units.system`'s
+    #: `quantities`)
+    quantity: str | None = None
     #: a request the panel asks for this field's value, with the form's values, when the
     #: button beside it is pressed (Mesh's element size, detected for the parts and the
     #: element type chosen): `{'value'}` comes back, in the display units
@@ -137,6 +142,8 @@ class Param:
             out['setting'] = self.setting
         if self.length:
             out['length'] = True
+        if self.quantity is not None:
+            out['quantity'] = self.quantity
         if self.suggest is not None:
             out['suggest'] = self.suggest
         if self.shown_with is not None:
@@ -168,6 +175,9 @@ class Param:
                                   f'{self.max:g}{_unit(self.unit)}')
             return value
         if self.type == 'boolean':
+            # a row of the action table fills its params as text: a boolean as 'true' or 'false'
+            if value in ('true', 'false'):
+                value = value == 'true'
             if not isinstance(value, bool):
                 raise bad_request(f'{what} must be true or false, not '
                                   f'{json_type(value)}')
@@ -237,9 +247,20 @@ class Operation:
     #: offered in every analysis module, not only its own: an act any
     #: study needs (Plot Records, Save As, a table's cell edit)
     everywhere: bool = False
-    #: the form can show this while it is typed: `op.run` with `preview` runs it on a
-    #: copy of its geometry, so nothing in the project changes
+    #: the form can show this while it is typed: `op.run` with `preview` runs it on
+    #: copies of the objects it takes, so nothing in the project changes
     previews: bool = False
+    #: with `previews`: its preview changes nothing in the project (it edits only when
+    #: `edits_when` says so, which a preview never asks), so the preview runs on the project
+    #: itself. A copy of a long time history for every change typed would take seconds
+    previews_in_place: bool = False
+    #: the boolean param that says go ahead, for an operation that shows what it would do
+    #: until told to (Mesh Solids, Merge Coincident Nodes): the form does not ask it, and sets
+    #: it false for its Preview button and true for Apply (Brandon, 2026-11-11)
+    commits: str | None = None
+    #: for an operation that `commits`: the form runs its preview as soon as it opens and has
+    #: no Preview button, only Apply, when the preview is quick and asks nothing (Fit Sensors)
+    opens_previewed: bool = False
     #: its readings and refusals say lengths in words, '0.2 m', which go to the display system
     says_lengths: bool = False
 
@@ -253,6 +274,10 @@ class Operation:
         out['modules'] = list(modules_of(self))
         if self.previews:
             out['previews'] = True
+        if self.commits:
+            out['commits'] = self.commits
+        if self.opens_previewed:
+            out['opens_previewed'] = True
         return out
 
     def resolve(self, given: Any, objects: Mapping[str, str] | None = None,
@@ -296,3 +321,8 @@ class Operation:
                 raise bad_request(f'{self.id} needs param "{param.name}" '
                                   f'({param.label})')
         return out
+
+
+#: the channels picked in the tree, sent to an operation that acts on one channel so that
+#: it acts on each of them; a form does not ask for it (`parsing.each_picked`)
+TREE_PICKS = Param('picked', 'Channels picked in the tree', 'string', default='')

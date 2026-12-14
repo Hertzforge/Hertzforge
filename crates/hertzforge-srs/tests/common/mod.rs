@@ -30,6 +30,8 @@ pub type Fired = Arc<Mutex<Vec<Vec<f64>>>>;
 pub struct Linear {
     pub gain: f64,
     pub noise: f64,
+    /// A constant added to every measured sample, g: a sensor's DC offset.
+    pub offset: f64,
     /// The rate, Hz ([`FS`] unless set).
     pub fs: f64,
     state: u64,
@@ -41,6 +43,7 @@ impl Linear {
         Linear {
             gain,
             noise: 0.0,
+            offset: 0.0,
             fs: FS,
             state: 0x2545_f491_4f6c_dd1d,
             fired: Arc::new(Mutex::new(Vec::new())),
@@ -89,6 +92,9 @@ impl PulsePlant for Linear {
             for v in control.iter_mut() {
                 *v += self.noise * self.next();
             }
+        }
+        for v in control.iter_mut() {
+            *v += self.offset;
         }
         Ok(FiredResponses {
             control_g: control,

@@ -63,15 +63,19 @@ DECADE_FRACTION = 3.0 / 10.0
 #: follow the shape of a response and coarse enough to be worth doing.
 PER_OCTAVE = 6
 
+def _fraction(per_octave: int) -> int:
+    per_octave = int(per_octave)
+    if per_octave < 1:
+        raise ValueError('there is at least one band to an octave')
+    return per_octave
+
+
 def ratio(per_octave: int = PER_OCTAVE) -> float:
     """The ratio of each band's center to the center of the band below it.
 
     Raises `ValueError` when `per_octave` is less than one.
     """
-    per_octave = int(per_octave)
-    if per_octave < 1:
-        raise ValueError('there is at least one band to an octave')
-    return 10.0 ** (DECADE_FRACTION / per_octave)
+    return 10.0 ** (DECADE_FRACTION / _fraction(per_octave))
 
 
 def edges(low: float, high: float,
@@ -82,12 +86,12 @@ def edges(low: float, high: float,
     The edges are taken from the fixed grid instead of starting at
     `low`, so two spectra covering different ranges land on the same
     bands and can be compared. Raises `ValueError` unless
-    `0 < low < high`.
+    `0 < low < high`, or when `per_octave` is less than one.
     """
     low, high = float(low), float(high)
     if not (low > 0.0 and high > low):
         raise ValueError(f'band range {low} to {high} is not a range')
-    per_octave = int(per_octave)
+    per_octave = _fraction(per_octave)
     step = DECADE_FRACTION / per_octave
     # odd fractions put the centers on the grid, so their edges fall
     # half a step off it; even fractions put the edges on it
@@ -183,7 +187,8 @@ def resample(frequencies: ArrayLike, values: ArrayLike, bounds: ArrayLike,
     A band that the data only partly covers holds that content over its
     whole width, so it reads lower than its neighbors. The bands are
     fixed frequency bands and are never cut down to the part that has
-    data. A band with no data under it at all is NaN. Raises
+    data. A band with no data under it at all, no line or only lines
+    that are not a number, is NaN. Raises
     `ValueError` with fewer than two lines.
     """
     # Bands are whole, never cut or read over part of themselves
@@ -198,7 +203,9 @@ def resample(frequencies: ArrayLike, values: ArrayLike, bounds: ArrayLike,
     # already banded — the guess runs a fraction of a percent wide
     # through the middle and six percent wide at the first band, which
     # smears content into its neighbors every time one is re-banded.
-    left, right = source if source is not None else bin_bounds(frequencies)
+    left, right = ((np.asarray(side, dtype=float) for side in source)
+                   if source is not None else bin_bounds(frequencies))
+    bounds = np.asarray(bounds, dtype=float)
     lower, upper = bounds[:-1], bounds[1:]
 
     # (bands, lines): how much of each line's bin lies in each band
@@ -210,6 +217,7 @@ def resample(frequencies: ArrayLike, values: ArrayLike, bounds: ArrayLike,
     widths = (upper - lower) if widths is None else np.asarray(widths)
     with np.errstate(divide='ignore', invalid='ignore'):
         banded = np.where(widths > 0.0, content / widths, 0.0)
-    # a band with no data under it says nothing rather than nothing-much
-    covered = overlap.sum(axis=1)
+    # a band with no data under it says nothing rather than nothing-much;
+    # a line that is not a number is no data, record by record
+    covered = np.isfinite(values).astype(float) @ overlap.T
     return np.where(covered > 0.0, banded, np.nan)

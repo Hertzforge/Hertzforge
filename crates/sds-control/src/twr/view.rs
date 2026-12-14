@@ -490,6 +490,8 @@ pub struct TwrView {
     pub last_play: Option<PlayRow>,
     pub law: Option<LawState>,
     pub feasibility: Option<(&'static str, String)>,
+    /// The pre-run checks, once the identification is done.
+    pub checks: Option<std::sync::Arc<Vec<crate::prerun::Check>>>,
     pub end: Option<End>,
     /// The play in flight; set as the view is read, from the run's progress.
     pub play: Option<InFlight>,
@@ -501,7 +503,13 @@ pub struct TwrView {
     pub drive_vpk_ceiling: f64,
     /// The gate, for the readings and the convergence view.
     pub gate_pct: f64,
+    /// The run's record, once it is armed.
+    pub record: Option<RecordRef>,
 }
+
+/// The run's record, from arm on: its folder, whether it holds the streams, and
+/// the latest problem in words.
+pub use crate::random::view::RecordRef;
 
 fn station_json(s: &StationRef) -> Value {
     json!({
@@ -523,7 +531,7 @@ pub fn state_json(v: Option<&TwrView>) -> Value {
             "feasibility": null, "end": null,
         });
     };
-    json!({
+    let mut out = json!({
         "run_id": v.run_id,
         "state": v.state.name(),
         "phase": v.phase,
@@ -554,11 +562,16 @@ pub fn state_json(v: Option<&TwrView>) -> Value {
             "sha256": if l.sha256.is_empty() { Value::Null } else { Value::from(l.sha256.as_str()) },
             "misses": l.misses,
         })),
-        "feasibility": v.feasibility.as_ref().map_or(Value::Null, |(verdict, message)| {
-            json!({"verdict": verdict, "message": message})
-        }),
+        "feasibility": crate::prerun::feasibility_json(
+            v.feasibility.as_ref(),
+            v.checks.as_deref().map(Vec::as_slice),
+        ),
         "end": v.end.as_ref().map_or(Value::Null, End::to_json),
-    })
+    });
+    if let (Some(r), Value::Object(m)) = (&v.record, &mut out) {
+        m.insert("record".into(), r.to_json());
+    }
+    out
 }
 
 /// What decides whether a `twr.state` event is due: everything but the clock.
@@ -1217,12 +1230,14 @@ pub fn configured_view(
             misses: 0,
         }),
         feasibility: None,
+        checks: None,
         end: None,
         play: None,
         streaming: false,
         units: units.to_owned(),
         drive_vpk_ceiling: cfg.drive_vpk_ceiling,
         gate_pct: cfg.gate_pct,
+        record: None,
     }
 }
 

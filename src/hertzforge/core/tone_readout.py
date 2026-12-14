@@ -263,47 +263,10 @@ def noise_bandwidth(window: Any = 'hann', length: int | None = None,
     The width of the ideal filter that passes the same noise as one line
     of the analysis does, and so the factor between a tone's mean square
     and the height its spike stands on an autospectrum
-    (`spike_height`). `window`, `length` and `parameter` are as for
+    (`ToneReading.on_line`). `window`, `length` and `parameter` are as for
     `leakage`.
     """
     return leakage(window, length, parameter).noise_bandwidth
-
-
-def spike_height(amplitude: float, spacing: float, window: Any = 'hann', *,
-                 offset: float = 0.0, length: int | None = None,
-                 parameter: float | None = None) -> float:
-    """The height a tone's spike stands above the floor on an averaged
-    autospectrum: (A²/2)/(B_w·Δf) on a line, less between lines.
-
-    This is what a controller that draws its tone references as spikes
-    on the ASD scales them to, and what the tone markers of
-    `plot.tone_readout` are drawn at.
-
-    Parameters
-    ----------
-    amplitude : float
-        The tone's amplitude (peak), in the units whose square per hertz
-        the autospectrum is in.
-    spacing : float
-        The line spacing in Hz.
-    window : str or Averaging, default 'hann'
-        As for `leakage`.
-    offset : float, default 0
-        Where the tone sits, in lines from its nearest line (-0.5 to
-        0.5).
-    length, parameter
-        As for `leakage`.
-
-    Returns
-    -------
-    float
-        The spike's height in the autospectrum's units, floor excluded.
-    """
-    if not spacing > 0.0:
-        raise ValueError('the line spacing must be positive')
-    kernel = leakage(window, length, parameter)
-    return float(amplitude) ** 2 / 2.0 / float(spacing) \
-        * kernel.peak_share(float(offset))
 
 
 @dataclass(frozen=True)

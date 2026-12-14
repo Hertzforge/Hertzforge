@@ -184,8 +184,8 @@ RAIL_GAP = 0.04
 RAIL_CAP = 0.016
 
 #: how solid a band gets where its window peaks, and how solid the
-#: fill under a window in the rail is — as fractions, so a canvas and
-#: a QColor can each say them their own way
+#: fill under a window in the rail is — as fractions, so each drawing
+#: can state them in its own form
 BAND_PEAK_ALPHA = 64 / 255
 GLYPH_ALPHA = 110 / 255
 
@@ -752,15 +752,15 @@ class ConfidenceBand:
         """The band in words, as the app and the plots state it: the
         confidence, the degrees of freedom it was worked out at
         (`dof_text`) and its two edges in decibels from the estimate
-        (`edges_text`), such as '90 % band at 225.9 DOF: -0.8 / +0.9
+        (`edges_text`), such as '90 % band at 225.9 DOF: -0.6 / +0.7
         dB'."""
         return (f'{round(self.level * 100)} % band at {dof_text(self.dof)} '
                 f'DOF: {self.edges_text()}')
 
     def edges_text(self) -> str:
-        """The two edges in decibels from the estimate, as every view
-        shows them: to a tenth of a decibel, such as '-0.8 / +0.9 dB'
-        (`db_text` gives one edge)."""
+        """The two edges in decibels from the estimate, as the
+        confidence plot's title shows them: to a tenth of a decibel,
+        such as '-0.8 / +0.9 dB' (`db_text` gives one edge)."""
         return f'{self.lower_db:+.1f} / {self.upper_db:+.1f} dB'
 
 
@@ -768,8 +768,7 @@ def db_text(db: float) -> str:
     """One edge of a band in decibels, signed, to a tenth of a decibel:
     '-0.8 dB'. A band's edge is known to far better, but a hundredth of
     a decibel is not a difference anyone reads off a spectrum, and the
-    Averaging view, the confidence reading and the status line all show
-    this one figure."""
+    confidence reading shows this one figure."""
     return f'{float(db):+.1f} dB'
 
 
@@ -778,7 +777,7 @@ def dof_text(dof: float) -> str:
     significant figures, so an equivalent count reads 225.9 and a whole
     one 120, and a whole number from the point four figures would
     round to 10,000 up, 12500 rather than 1.25e+04; the same figure in
-    the Averaging view, the confidence reading and a plot's legend."""
+    the confidence reading and its plot's title."""
     dof = float(dof)
     # 9999.5 and above round to 1e+04 at four figures, so the whole
     # number takes over there rather than at 10,000 itself

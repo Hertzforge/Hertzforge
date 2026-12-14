@@ -243,6 +243,17 @@ async fn an_auto_run_goes_from_configure_through_review_to_completed() {
         .map(|e| e["kind"].as_str().unwrap())
         .collect();
     assert_eq!(kinds.iter().filter(|k| **k == "pulse").count(), 7);
+    // The proceed past the review hold names the seat holder who sent it.
+    let texts: Vec<&str> = log["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["text"].as_str().unwrap())
+        .collect();
+    assert!(
+        texts.contains(&"Shell (controller) reviewed identification and proceeded"),
+        "{texts:?}"
+    );
 
     // A finished run arms again only after a reset; clear forgets it.
     assert_eq!(
@@ -413,6 +424,16 @@ async fn manual_firing_and_its_refusals_then_the_stop() {
         "wrong_state",
         "a fire after the end"
     );
+    // Each fire names the seat holder who sent it.
+    let log = obs.ok("shock.log", json!({})).await;
+    let fires: Vec<&str> = log["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["text"].as_str().unwrap())
+        .filter(|t| t.ends_with("fired a pulse"))
+        .collect();
+    assert_eq!(fires, ["Shell (controller) fired a pulse"; 2], "{log}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

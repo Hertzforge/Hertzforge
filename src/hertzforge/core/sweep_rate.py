@@ -83,6 +83,7 @@ from typing import Any
 import numpy as np
 
 from .sine import LINEAR, LOG, SineSweepSpecification, SineTone
+from .validate import NotFound
 
 #: 60 / ln 2, the seconds a log sweep at one octave per minute takes to
 #: cross a band one Q-th of its frequency wide, times Q: the 86.6 in
@@ -564,7 +565,7 @@ def _modes(modes: Any) -> list[tuple[float, float]]:
 def _tones(specification: Any, tone: str | None) -> list[SineTone]:
     if isinstance(specification, SineTone):
         if tone is not None and tone != specification.name:
-            raise KeyError(f'the tone given is {specification.name!r}, '
+            raise NotFound(f'the tone given is {specification.name!r}, '
                            f'not {tone!r}')
         return [specification]
     if not isinstance(specification, SineSweepSpecification):

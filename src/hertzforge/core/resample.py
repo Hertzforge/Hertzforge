@@ -71,7 +71,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from .filters import Filtering, _filter_pool, design, response
+from .filters import Filtering, design, refuse_non_finite, response, threaded_sosfiltfilt
 
 if TYPE_CHECKING:                                    # pragma: no cover
     from .data import TimeHistory
@@ -231,43 +231,6 @@ def anti_alias_filter(rate: float, order: int = ORDER,
     return Filtering(high=corner, order=order)
 
 
-def _filtered_every(sos: Any, rows: np.ndarray, factor: int) -> np.ndarray:
-    """Each row of `rows` through `sos` at zero phase, every
-    `factor`-th sample of it kept, a row at a time.
-
-    Filtering the whole record and then decimating holds the record
-    filtered at the full rate beside it, twice the record at the peak
-    (2.06 times). Here only the rows being filtered
-    are held at the full rate: `scipy.signal.sosfiltfilt` takes about
-    three rows of working space for each, and the rows run on the
-    filter threads (`filters.threaded_sosfiltfilt`) a few at a time, at
-    most a quarter as many as the record has rows, so for a record of
-    four rows or more the working space stays under the record's own
-    size; a single row still takes the filter's own working space of
-    about three rows. The values are the
-    filter-then-decimate ones to the bit, since each row is the same
-    call.
-    """
-    from scipy.signal import sosfiltfilt
-
-    count, samples = rows.shape
-    kept = np.empty((count, len(range(0, samples, factor))),
-                    dtype=np.result_type(rows.dtype, np.float64))
-
-    def one(i: int) -> None:
-        kept[i] = sosfiltfilt(sos, rows[i])[::factor]
-
-    at_once = min(8, max(1, count // 4))
-    if at_once == 1 or rows.size < 1_000_000:
-        for i in range(count):
-            one(i)
-        return kept
-    pool = _filter_pool()
-    for start in range(0, count, at_once):
-        list(pool.map(one, range(start, min(start + at_once, count))))
-    return kept
-
-
 def resample(data: TimeHistory, rate: float, *, anti_alias: bool = True,
              order: int = ORDER) -> TimeHistory:
     """`data` at the lower sample rate `rate`, every channel: filtered
@@ -325,9 +288,11 @@ def resample(data: TimeHistory, rate: float, *, anti_alias: bool = True,
     new_rate = source / factor
     rows = np.real(np.asarray(data.ordinate))
     if anti_alias:
-        _refuse_not_finite(data, rows)
+        refuse_non_finite(data, rows, list(range(len(rows))),
+                          'the anti-alias filter would spread over the whole channel, '
+                          'so the record is not resampled')
         sos = design(anti_alias_filter(new_rate, order), source)
-        kept = _filtered_every(sos, rows, factor)
+        kept = threaded_sosfiltfilt(sos, rows, every=factor)
     else:
         kept = np.ascontiguousarray(rows[:, ::factor])
         warnings.warn(AliasWarning(
@@ -343,24 +308,6 @@ def resample(data: TimeHistory, rate: float, *, anti_alias: bool = True,
     # tuple, as `filters.carrying_marks` copies them
     result.shocks = tuple(data.shocks) if data.shocks else data.shocks
     return result
-
-
-def _refuse_not_finite(data: TimeHistory, rows: np.ndarray) -> None:
-    """ValueError naming the channels holding samples that are not
-    finite and how many: the anti-alias filter's recursion carries one
-    such sample forward and backward over its whole channel, so every
-    sample of the result would be one."""
-    bad = ~np.isfinite(rows)
-    if not bad.any():
-        return
-    channels = [data.record_label(i) for i in np.flatnonzero(bad.any(axis=1))]
-    count = int(bad.sum())
-    raise ValueError(
-        f'{", ".join(channels)} {"holds" if len(channels) == 1 else "hold"} '
-        f'{count} sample{"" if count == 1 else "s"} that '
-        f'{"is" if count == 1 else "are"} not finite; the anti-alias filter '
-        'would carry each over its whole channel, so the record is not '
-        'resampled')
 
 
 @dataclass(frozen=True)
@@ -654,8 +601,8 @@ def read_resample(data: TimeHistory, rate: float, record: int = 0, *,
     new_rate = source_rate / factor
     # the low-pass after the decimation runs forward and backward on
     # the decimated record, which needs more samples than the filter's
-    # padding (three per pole and one more per section, as
-    # `scipy.signal.sosfiltfilt` pads)
+    # padding (three per pole and three more, as
+    # `scipy.signal.sosfiltfilt` pads, and one sample past that)
     samples = len(one.abscissa[::factor])
     needed = max(SHORTEST, 3 * (2 * ((int(order) + 1) // 2) + 1) + 1)
     if samples < needed:

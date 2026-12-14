@@ -196,6 +196,37 @@ impl Schema {
                         }
                     }
                 }
+                "exclusiveMaximum" => {
+                    if let Some(x) = inst.as_f64() {
+                        if x >= v.as_f64().unwrap() {
+                            errs.push(format!("{path}: {x} not below {v}"));
+                        }
+                    }
+                }
+                "minProperties" => {
+                    if let Value::Object(o) = inst {
+                        if (o.len() as u64) < v.as_u64().unwrap() {
+                            errs.push(format!("{path}: fewer than {v} members"));
+                        }
+                    }
+                }
+                "maxProperties" => {
+                    if let Value::Object(o) = inst {
+                        if (o.len() as u64) > v.as_u64().unwrap() {
+                            errs.push(format!("{path}: more than {v} members"));
+                        }
+                    }
+                }
+                "not" => {
+                    if self.ok(v, inst) {
+                        errs.push(format!("{path}: matches what it must not"));
+                    }
+                }
+                "anyOf" => {
+                    if !v.as_array().unwrap().iter().any(|sub| self.ok(sub, inst)) {
+                        errs.push(format!("{path}: no choice of anyOf matches"));
+                    }
+                }
                 "multipleOf" => {
                     if let Some(x) = inst.as_f64() {
                         let m = v.as_f64().unwrap();
@@ -291,6 +322,53 @@ fn pattern_matches(pattern: &str, text: &str) -> bool {
             parts.len() >= 2 && parts.iter().all(|p| word(p))
         }
         "\\S" => text.chars().any(|c| !c.is_whitespace()),
+        "^[0-9a-fA-F]{64}$" => text.len() == 64 && text.bytes().all(|b| b.is_ascii_hexdigit()),
+        "^#[0-9a-f]{6}$" => {
+            text.len() == 7
+                && text.starts_with('#')
+                && text[1..]
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        }
+        "^[A-Za-z0-9_-]+$" => {
+            !text.is_empty()
+                && text
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        }
+        "^[XYZ][+-]$" | "^[XYZxyz][+-]$" => {
+            let b = text.as_bytes();
+            let axes: &[u8] = if pattern.contains("xyz") {
+                b"XYZxyz"
+            } else {
+                b"XYZ"
+            };
+            b.len() == 2 && axes.contains(&b[0]) && (b[1] == b'+' || b[1] == b'-')
+        }
+        "^(full|rotating|decimated:[1-9][0-9]*)$" => {
+            text == "full"
+                || text == "rotating"
+                || text.strip_prefix("decimated:").is_some_and(|n| {
+                    n.bytes().next().is_some_and(|c| (b'1'..=b'9').contains(&c))
+                        && n.bytes().all(|c| c.is_ascii_digit())
+                })
+        }
+        "^[a-z][a-z_]*\\.[a-z][a-z_]*$" => {
+            let lower = |p: &str| {
+                p.bytes().next().is_some_and(|c| c.is_ascii_lowercase())
+                    && p.bytes().all(|c| c.is_ascii_lowercase() || c == b'_')
+            };
+            matches!(text.split_once('.'), Some((a, b)) if lower(a) && lower(b))
+        }
+        "^(objects:[a-z][a-z0-9_]*(\\|[a-z][a-z0-9_]*)*|verb:[a-z][a-z0-9_]*)$" => {
+            let name =
+                |p: &str| p.bytes().next().is_some_and(|c| c.is_ascii_lowercase()) && word(p);
+            if let Some(list) = text.strip_prefix("objects:") {
+                list.split('|').all(name)
+            } else {
+                text.strip_prefix("verb:").is_some_and(name)
+            }
+        }
         other => panic!("the schema checker does not implement the pattern {other}"),
     }
 }

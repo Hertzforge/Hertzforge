@@ -68,12 +68,41 @@ export interface ClientOptions {
 	service: ServiceName;
 	url: string;
 	socketFactory?: SocketFactory;
-	/** Per-request default. */
+	/** Per-request default: for a service that names its unanswered requests, the longest silence a request is given. */
 	requestTimeoutMs?: number;
 	/** Time allowed between socket open and the server's hello. */
 	helloTimeoutMs?: number;
 	backoffInitialMs?: number;
 	backoffMaxMs?: number;
+}
+
+/**
+ * The event a service that names its unanswered requests sends every `hello.working_s` seconds,
+ * `{"ids": [...]}` (PROTOCOL.md, "Requests Still Working"). Each one starts again the wait of every
+ * request it names, so a request to such a service times out only after a stretch of silence,
+ * however long its answer takes.
+ */
+export const WORKING_TOPIC = 'request.working';
+
+/**
+ * The least silence a request to a reporting service is given, in its report intervals: one
+ * report late, or a frame of the service's own ahead of it on the socket, is not silence.
+ */
+export const WORKING_INTERVALS = 3;
+
+/**
+ * How long a request that arms the station may take to answer. Every module's `<module>.arm`
+ * and `<module>.start` answers only once the station's arm has returned, and on hardware the
+ * arm settles each IEPE input first, with nothing driving: until its offset stops moving, about
+ * 8 s for a 10 mV/g accelerometer on the NI 9234, and up to the settle's limit (45 s, plus 5 s
+ * of margin) before it refuses and names the channel. The ordinary request
+ * timeout would report that refusal, or a slow settle, as "no response".
+ */
+export const ARM_REQUEST_TIMEOUT_MS = 60_000;
+
+/** The timeout a request gets when its caller states none. */
+export function requestTimeoutFor(method: string, ordinaryMs: number): number {
+	return /\.(arm|start)$/.test(method) ? Math.max(ordinaryMs, ARM_REQUEST_TIMEOUT_MS) : ordinaryMs;
 }
 
 type EventHandler = (data: Record<string, unknown>, event: Event) => void;
@@ -83,6 +112,8 @@ interface Pending {
 	resolve: (result: unknown) => void;
 	reject: (err: RequestError) => void;
 	timer: ReturnType<typeof setTimeout>;
+	/** Start the wait again from now: the service named it in a `request.working` report. */
+	rearm: () => void;
 }
 
 export class ServiceClient {
@@ -115,6 +146,8 @@ export class ServiceClient {
 	private backoffMs: number;
 	private wanted = false;
 	private everOpened = false;
+	/** How many connections have opened (said hello) so far: each one is a new connection's, whose state on the service starts afresh. */
+	opens = 0;
 
 	constructor(options: ClientOptions) {
 		this.service = options.service;
@@ -163,14 +196,18 @@ export class ServiceClient {
 
 	/**
 	 * Send a request and wait for its response. If the service is not connected yet the request
-	 * waits for the connection, within the same timeout.
+	 * waits for the connection, within the same timeout. A service whose hello carries `working_s`
+	 * names every request it is still working on that often (`WORKING_TOPIC`), and each report
+	 * starts the request's wait again: the timeout then measures silence, so a slow answer is
+	 * waited for and a service that has stopped is given up on. A service that sends no such
+	 * report (the control service) gives each request the timeout as a whole.
 	 */
 	async request<R = Record<string, unknown>>(
 		method: string,
 		params: Record<string, unknown> = {},
 		options: { timeoutMs?: number } = {}
 	): Promise<R> {
-		const timeoutMs = options.timeoutMs ?? this.requestTimeoutMs;
+		const timeoutMs = options.timeoutMs ?? requestTimeoutFor(method, this.requestTimeoutMs);
 		const deadline = Date.now() + timeoutMs;
 		if (!this.isOpen) {
 			if (!this.wanted) throw new RequestError('offline', `The ${this.service} service is not connected.`, method);
@@ -195,16 +232,37 @@ export class ServiceClient {
 		}
 		const remaining = Math.max(1, deadline - Date.now());
 		const id = this.nextId++;
+		const workingS = this.hello?.working_s;
+		const reports = typeof workingS === 'number' && workingS > 0;
+		const silenceMs = reports ? Math.max(timeoutMs, WORKING_INTERVALS * workingS * 1000) : timeoutMs;
 		return new Promise<R>((resolve, reject) => {
-			const timer = setTimeout(() => {
+			const expire = () => {
 				this.pending.delete(id);
-				reject(new RequestError('timeout', `${method} got no response within ${Math.round(timeoutMs / 1000)} s.`, method));
-			}, remaining);
-			this.pending.set(id, { method, resolve: resolve as (r: unknown) => void, reject, timer });
+				reject(
+					new RequestError(
+						'timeout',
+						reports
+							? `The ${this.service} service went silent: no word of ${method} for ${Math.round(silenceMs / 1000)} s.`
+							: `${method} got no response within ${Math.round(timeoutMs / 1000)} s.`,
+						method
+					)
+				);
+			};
+			const entry: Pending = {
+				method,
+				resolve: resolve as (r: unknown) => void,
+				reject,
+				timer: setTimeout(expire, reports ? silenceMs : remaining),
+				rearm: () => {
+					clearTimeout(entry.timer);
+					entry.timer = setTimeout(expire, silenceMs);
+				}
+			};
+			this.pending.set(id, entry);
 			try {
 				this.socket!.send(encodeFrame({ type: 'request', id, method, params }) as string);
 			} catch (err) {
-				clearTimeout(timer);
+				clearTimeout(entry.timer);
 				this.pending.delete(id);
 				reject(new RequestError('disconnected', `Could not send ${method}: ${(err as Error).message}`, method));
 			}
@@ -288,6 +346,7 @@ export class ServiceClient {
 			this.detail = null;
 			this.retryInMs = 0;
 			this.everOpened = true;
+			this.opens += 1;
 			this.backoffMs = this.backoffInitialMs;
 			const waiters = [...this.openWaiters];
 			this.openWaiters.clear();
@@ -311,6 +370,10 @@ export class ServiceClient {
 		}
 
 		if (message.type === 'event') {
+			if (message.topic === WORKING_TOPIC) {
+				const ids = (message.data as { ids?: unknown }).ids;
+				if (Array.isArray(ids)) for (const id of ids) this.pending.get(id as number)?.rearm();
+			}
 			const set = this.handlers.get(message.topic);
 			if (!set) return;
 			for (const handler of [...set]) {

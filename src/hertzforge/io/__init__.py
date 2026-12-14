@@ -30,14 +30,18 @@ from . import (
     nastran,
     native,
     photo_files,
+    point_files,
     punch,
     rattlesnake,
     rattlesnake_sine,
     rattlesnake_specification,
     report_template,
+    run_convert,
+    run_folder,
     sdynpy_data,
     sdynpy_npz,
     sdynpy_shapes,
+    signalcalc_mat,
     step,
     stl,
     threemf,
@@ -259,14 +263,17 @@ def import_file(path: str | os.PathLike, format: str | None = None,
     imports without units, holding the file's values as they are until
     `define_units()` is called. `format` chooses an importer by name
     instead of by recognizing the file; a `.hforge` or `.vdyn` file is
-    always read by the native loader. `progress` is a (done, total) callable, used
+    always read by the native loader, and a control run's folder (or the
+    `run.json` in it) is read as the project file it converts to,
+    converting it first when it has none or the run has changed since
+    (`run_convert.converted`). `progress` is a (done, total) callable, used
     where the reader can count (a project file's objects, a Rattlesnake
     run's samples) and ignored where it cannot: a UFF file is read in
     one parse with no partial progress to report. A leading `~` in the
     path is expanded.
 
     Raises FileNotFoundError when there is no file at `path`,
-    IsADirectoryError for a folder, and ValueError for an unknown
+    IsADirectoryError for a folder that is not a run folder, and ValueError for an unknown
     `format` or a file no importer recognizes (the message says what
     the file appears to be, where that can be told).
 
@@ -308,9 +315,13 @@ def import_file(path: str | os.PathLike, format: str | None = None,
     path = os.path.expanduser(str(path))
     if not os.path.exists(path):
         raise FileNotFoundError(f'no file at {path}')
+    # a control run's folder, or its manifest, is read as the project
+    # file it converts to (`run_convert.converted`)
+    if run_folder.folder_of(path) is not None:
+        return load(run_convert.converted(path), progress=progress)
     if os.path.isdir(path):
         raise IsADirectoryError(f'{path} is a folder, not a file')
-    if path.endswith(('.hforge', '.vdyn')):
+    if os.path.splitext(path)[1].lower() in ('.hforge', '.vdyn'):
         return load(path, progress=progress)
     if format is not None:
         for imp in _IMPORTERS:
@@ -371,10 +382,21 @@ register_importer('step',
                   step.sniff, step.load)
 register_importer('stl', 'CAD triangle mesh (.stl)',
                   stl.sniff, stl.load)
+# ahead of the project layout, whose sniff takes every .mat by its
+# suffix: an HDF5 .mat holding SignalCalc's channel variables is SignalCalc's
+register_importer('signalcalc_mat', 'SignalCalc time history export (.mat)',
+                  signalcalc_mat.sniff, signalcalc_mat.load)
 register_importer('matlab', 'MATLAB file, the project layout (.mat)',
                   matlab.sniff, matlab.load)
 register_importer('escdf', 'Engineering Sciences Common Data Format (.h5)',
                   escdf_objects.sniff, escdf_objects.load)
+register_importer('measured_points',
+                  'Measuring arm feature points table (.csv)',
+                  point_files.sniff_table, point_files.load_table)
+# ahead of delimited text, which reads any columns of numbers: three
+# numbers a row whose first does not rise are points in space
+register_importer('points', 'Points in space, x y z (.txt/.csv/.xyz)',
+                  point_files.sniff_points, point_files.load_points)
 # last on purpose: a text file another importer recognizes by its
 # content is that importer's, and only numbers in columns are left here
 register_importer('delimited',
@@ -443,6 +465,9 @@ register_exporter('report_template', 'Report template (.hftemplate)',
 # are in that system's units (matlab's module docstring)
 register_exporter('matlab', 'MATLAB file (.mat)', matlab.SUFFIX,
                   matlab.handles, matlab.save)
+# after the project layout, which stays the one picked by the .mat suffix
+register_exporter('signalcalc_mat', 'SignalCalc time history export (.mat)',
+                  signalcalc_mat.SUFFIX, signalcalc_mat.handles, signalcalc_mat.save)
 register_exporter('escdf', 'Engineering Sciences Common Data Format (.h5)',
                   escdf_objects.SUFFIX, escdf_objects.handles, escdf_objects.save)
 # a time history back out as the text it most often arrives as, read

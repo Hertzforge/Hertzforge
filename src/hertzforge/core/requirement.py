@@ -1087,7 +1087,7 @@ def evaluate(requirement: TestRequirement, specification: Specification,
         How long the run was at level, seconds: the controller's
         counter. Without it the duration row is not judged.
     spec_record : int, optional
-        The reference record.
+        The reference record: an autospectrum, never a cross term.
     scale_db : float, optional
         The comparison's scale; resolved as above when omitted.
     profiles : mapping of str to Psd, optional
@@ -1106,7 +1106,8 @@ def evaluate(requirement: TestRequirement, specification: Specification,
     ValueError
         With the reason, for a run the requirement cannot be read
         against at all: control channels not found, ambiguous or a cross
-        term, channels of different quantities, a weight per channel
+        term, a reference record that is a cross term, channels of
+        different quantities, a weight per channel
         that does not fit them, or a duration that is not a positive
         number. A criterion that cannot be judged is a row saying why,
         not a refusal.
@@ -1290,8 +1291,8 @@ def _cross_axis_row(limit: CrossAxisLimit, cross: str, in_axis: str,
     inside = (x >= low) & (x <= high)
     if not inside.any():
         return unjudged(f'the measurement has no line {_range_text(low, high)}')
-    held = np.real(np.asarray(measured.ordinate[c], dtype=float))[inside]
-    under = np.real(np.asarray(measured.ordinate[i], dtype=float))[inside]
+    held = np.asarray(measured.ordinate[c]).real[inside]
+    under = np.asarray(measured.ordinate[i]).real[inside]
     with np.errstate(divide='ignore', invalid='ignore'):
         read = (np.isfinite(held) & (held >= 0.0) & np.isfinite(under)
                 & (under > 0.0))
@@ -1368,8 +1369,7 @@ def limit_rows(requirement: TestRequirement, specification: Specification,
     left, right = target.bin_bounds()
     reference = _density(specification, j, left, right)
     factor = 10.0 ** (scale_db / 10.0)
-    control = factor * np.real(np.asarray(target.ordinate[target_record],
-                                          dtype=float))
+    control = factor * np.asarray(target.ordinate[target_record]).real
     for channel in requirement.limit_channels:
         rows.append(_limit_row(channel, specification, measured, reference,
                                control, factor, left, right,
@@ -1415,8 +1415,7 @@ def _limit_row(channel: LimitChannel, specification: Specification,
     if refused is not None:
         return unjudged(refused)
     profile = _density(source, found, left, right)
-    limited = factor * np.real(np.asarray(measured.ordinate[record],
-                                          dtype=float))
+    limited = factor * np.asarray(measured.ordinate[record]).real
     read = (np.isfinite(reference) & np.isfinite(profile)
             & np.isfinite(limited) & (limited >= 0.0) & np.isfinite(control))
     if not read.any():
@@ -1581,7 +1580,7 @@ def within(specification: Specification, record: int, low: float | None,
     from .data import Specification
 
     x = np.asarray(specification.abscissa, dtype=float)
-    values = np.real(np.asarray(specification.ordinate[record], dtype=float))
+    values = np.asarray(specification.ordinate[record]).real
     written = coverage(specification, record)
     start = min(a for a, _b in written) if written else math.nan
     stop = max(b for _a, b in written) if written else math.nan
@@ -1663,7 +1662,7 @@ def _lines(band: Specification, target: Psd, record: int,
         return NOT_JUDGED, f'not judged: {result["refused"]}', []
     # a line that is not a finite, non-negative density is no reading: a
     # cell holding one is counted not judged (`unread`), never a miss
-    values = np.real(np.asarray(target.ordinate[record], dtype=float))
+    values = np.asarray(target.ordinate[record]).real
     with np.errstate(invalid='ignore'):
         bad = ~(np.isfinite(values) & (values >= 0.0))
     left, right = target.bin_bounds()
@@ -1743,7 +1742,7 @@ def unread(band: Specification, target: Psd, record: int) -> int:
     not a finite density, and so were not judged: a sample that is not a
     number, or a line of a composite not formed."""
     x = np.asarray(target.abscissa, dtype=float)
-    values = np.real(np.asarray(target.ordinate[record], dtype=float))
+    values = np.asarray(target.ordinate[record]).real
     low, high = coverage_reach(band)
     inside = (x >= low) & (x <= high)
     with np.errstate(invalid='ignore'):

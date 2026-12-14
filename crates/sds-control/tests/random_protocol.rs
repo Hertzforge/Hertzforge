@@ -383,7 +383,15 @@ async fn manual_levels_mode_and_the_controlled_stop() {
     assert_eq!(e["reason"], "wrong_state", "no level before the run drives");
     c.ok("random.start", json!({})).await;
     c.wait_phase("engaged", LONG).await;
-    // A step is taken from the level the loop runs at, so let the soft start arrive.
+    // A step in the soft start's climb is taken from the level commanded (the
+    // start level), not from the level the climb has reached; a second step
+    // before the first has arrived adds to it.
+    let r = c.ok("random.level", json!({"delta_db": 1})).await;
+    assert_eq!(r["level_db"], -8, "{r}");
+    let r = c.ok("random.level", json!({"delta_db": 1})).await;
+    assert_eq!(r["level_db"], -7, "{r}");
+    let r = c.ok("random.level", json!({"to_db": -9})).await;
+    assert_eq!(r["level_db"], -9, "{r}");
     c.wait_for("the soft start at -9 dB", LONG, |e| {
         e.topic() == "random.live"
             && e.data()["level_db"]
@@ -422,6 +430,28 @@ async fn manual_levels_mode_and_the_controlled_stop() {
                 .is_some_and(|l| (l + 6.0).abs() < 0.05)
     })
     .await;
+    // Each manual level change names the seat holder that sent it.
+    let log = c.ok("random.log", json!({})).await;
+    let levels: Vec<&str> = log["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "level")
+        .map(|e| e["text"].as_str().unwrap())
+        .filter(|t| !t.ends_with("(schedule)"))
+        .collect();
+    assert!(!levels.is_empty(), "{log}");
+    // The switch to manual is a mode command, not the operator's takeover.
+    let texts: Vec<&str> = log["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["text"].as_str())
+        .collect();
+    support::names_no_operator(&texts);
+    for t in &levels {
+        assert!(t.ends_with(", from Shell (controller)"), "{levels:?}");
+    }
 
     // The controlled stop ramps down, then ends operator_stop.
     let stopped = c.ok("random.stop", json!({})).await;
@@ -450,9 +480,9 @@ async fn manual_levels_mode_and_the_controlled_stop() {
 
 /// The controlled stop starts at the next output block, not the next control
 /// loop, and walks down smoothly (2026-11-01, bench finding 2). In real time,
-/// with a one-second control loop and a 2 s, 40 dB ramp, the live level is
-/// below the stop level within 0.6 s of the request and falls in many small
-/// steps. Red before the fix: the level held for the rest of the loop in
+/// with a one-second control loop and a 2 s, 40 dB ramp, a stop sent just after
+/// a loop has ended takes the live level below the stop level within 0.6 s of
+/// the request, and it falls in many small steps. Red before the fix: the level held for the rest of the loop in
 /// progress and the next one, then fell 26 dB per loop.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_controlled_stop_starts_at_once_and_walks_down_smoothly() {
@@ -471,31 +501,37 @@ async fn the_controlled_stop_starts_at_once_and_walks_down_smoothly() {
     configured(&mut c, config).await;
     c.ok("random.start", json!({})).await;
     c.wait_phase("engaged", LONG).await;
-    c.pump(Duration::from_millis(2300)).await; // two loops at -6 dB, then mid-loop
+    c.pump(Duration::from_millis(1500)).await; // a loop or more at -6 dB
+                                               // Stop just after a control loop has ended, the worst place for it: the run
+                                               // thread takes the request only between loops, most of a second later, so
+                                               // the drive is down within 0.6 s only if the stop starts at the next block.
+    let done = |e: &support::Event| {
+        (e.topic() == "random.live").then(|| e.data()["loop"].as_u64().unwrap_or(0))
+    };
+    let loops = c.events.iter().filter_map(done).max().unwrap_or(0);
+    c.wait_for("the end of a control loop", LONG, |e| {
+        done(e).is_some_and(|n| n > loops)
+    })
+    .await;
 
     let t0 = Instant::now();
     let stopping = c.ok("random.stop", json!({})).await;
     assert_eq!(stopping["state"], "stopping", "{stopping}");
-    let mut seen: Vec<(f64, f64)> = Vec::new();
-    let deadline = t0 + LONG;
-    loop {
-        let left = deadline.saturating_duration_since(Instant::now());
-        let Some(m) = c.read(left).await else {
-            panic!("the stop did not finish");
-        };
-        if m["type"] == "event" && m["topic"] == "random.state" && m["data"]["state"] == "finished"
-        {
-            break;
-        }
-        if let Some(e) = c.events.last() {
-            if e.topic() == "random.live" && e.data()["state"] == "stopping" {
-                if let Some(l) = e.data()["level_db"].as_f64() {
-                    seen.push((t0.elapsed().as_secs_f64(), l));
-                }
-            }
-        }
-    }
-    println!("live levels while stopping: {seen:?}");
+    let end = c.wait_state("finished", LONG).await;
+    assert_eq!(end["end"]["outcome"], "operator_stop", "{end}");
+    // Every live frame after the request, whenever it was read. The run thread
+    // takes the stop between control loops, so the answer, and the state
+    // `stopping`, can come most of a loop after the drive has started down; the
+    // frames before it are read inside the request's call and say `running`.
+    let seen: Vec<(f64, f64)> = c
+        .of_topic("random.live")
+        .into_iter()
+        .filter(|e| {
+            e.at >= t0 && matches!(e.data()["state"].as_str(), Some("running" | "stopping"))
+        })
+        .filter_map(|e| Some(((e.at - t0).as_secs_f64(), e.data()["level_db"].as_f64()?)))
+        .collect();
+    println!("live levels after the stop: {seen:?}");
     let first_down = seen.iter().find(|(_, l)| *l < -6.5).map(|(t, _)| *t);
     assert!(
         first_down.is_some_and(|t| t < 0.6),
@@ -513,8 +549,6 @@ async fn the_controlled_stop_starts_at_once_and_walks_down_smoothly() {
         .map(|w| w[0] - w[1])
         .fold(0.0f64, f64::max);
     assert!(worst < 10.0, "a {worst:.1} dB step between two live frames");
-    let end = c.wait_state("finished", LONG).await;
-    assert_eq!(end["end"]["outcome"], "operator_stop", "{end}");
 }
 
 /// The end of an AUTO schedule takes the shutdown ramp, as Stop does
@@ -612,6 +646,107 @@ async fn the_end_gives_the_level_where_the_stop_began() {
         let at = if safe { "from -6.0 dB" } else { "at -6.0 dB" };
         assert!(message.contains(at), "{message}");
     }
+}
+
+/// The stop is shown as soon as the drive starts down: from the request on, the
+/// live frames and `random.state` say `stopping` / `ramping_down`, though the run
+/// thread takes the request only when the control loop in progress ends. With a
+/// one-second loop and the stop sent just after a loop has ended, the answer
+/// comes most of a second later. Red before the fix: the live frames of that
+/// second said `running` / `engaged` with the level already falling, and
+/// `random.state` said `stopping` only with the answer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_stop_is_shown_from_the_request_not_the_end_of_the_loop() {
+    let svc = Service::with_options(options(
+        no_driver(),
+        1.0,
+        Duration::from_secs(30),
+        Duration::from_secs(5),
+    ));
+    let addr = serve(svc).await;
+    let mut c = Client::connect(addr).await;
+    let mut config = sim_config("manual", json!([{"db": -6, "dwell_s": 1}, {"db": 0}]), 60.0);
+    config["acquisition"]["n_avg"] = json!(16); // a one-second control loop
+    config["control"]["shutdown_ramp_s"] = json!(2.0);
+    config["control"]["soft_start_db"] = json!(0);
+    configured(&mut c, config).await;
+    c.ok("random.start", json!({})).await;
+    c.wait_phase("engaged", LONG).await;
+    c.pump(Duration::from_millis(1500)).await;
+    let done = |e: &support::Event| {
+        (e.topic() == "random.live").then(|| e.data()["loop"].as_u64().unwrap_or(0))
+    };
+    let loops = c.events.iter().filter_map(done).max().unwrap_or(0);
+    c.wait_for("the end of a control loop", LONG, |e| {
+        done(e).is_some_and(|n| n > loops)
+    })
+    .await;
+
+    let t0 = Instant::now();
+    let answer = c.ok("random.stop", json!({})).await;
+    let answered = Instant::now();
+    assert_eq!(answer["state"], "stopping", "{answer}");
+    let end = c.wait_state("finished", LONG).await;
+    assert_eq!(end["end"]["outcome"], "operator_stop", "{end}");
+
+    let after = |e: &&support::Event| e.at >= t0 && e.data()["state"] != "finished";
+    let live: Vec<_> = c
+        .of_topic("random.live")
+        .into_iter()
+        .filter(after)
+        .collect();
+    let said = |e: &support::Event| {
+        format!(
+            "+{:.2} s {} / {} at {}",
+            (e.at - t0).as_secs_f64(),
+            e.data()["state"],
+            e.data()["phase"],
+            e.data()["level_db"]
+        )
+    };
+    println!(
+        "live frames after the stop: {:?}",
+        live.iter().map(|e| said(e)).collect::<Vec<_>>()
+    );
+    // A frame read in the first 0.3 s may have left before the request arrived.
+    let settled = t0 + Duration::from_millis(300);
+    let before_answer = live
+        .iter()
+        .filter(|e| e.at >= settled && e.at < answered)
+        .count();
+    assert!(
+        before_answer >= 2,
+        "the stop was answered {:.2} s after the request, leaving {before_answer} live frames \
+         to judge",
+        (answered - t0).as_secs_f64()
+    );
+    for e in &live {
+        let falling = e.data()["level_db"].as_f64().is_some_and(|l| l < -6.2);
+        if e.at >= settled || falling {
+            assert!(
+                e.data()["state"] == "stopping" && e.data()["phase"] == "ramping_down",
+                "a live frame after the stop: {}",
+                said(e)
+            );
+        }
+    }
+    let states: Vec<_> = c
+        .of_topic("random.state")
+        .into_iter()
+        .filter(|e| e.at >= t0)
+        .collect();
+    let first = states.first().expect("no random.state after the stop");
+    assert!(
+        first.data()["state"] == "stopping" && first.at < settled,
+        "the first random.state after the stop: {}, the answer at +{:.2} s",
+        said(first),
+        (answered - t0).as_secs_f64()
+    );
+    assert!(
+        states.iter().all(|e| e.data()["state"] != "running"),
+        "random.state went back to running: {:?}",
+        states.iter().map(|e| said(e)).collect::<Vec<_>>()
+    );
 }
 
 /// A table whose drive row comes FIRST is handed to the controller as it stands,
@@ -743,7 +878,7 @@ async fn an_observer_aborts_and_the_answer_comes_when_the_loop_has_ended() {
         r["state"], "finished",
         "abort answers when the loop has ended: {r}"
     );
-    assert_eq!(r["phase"], "stopped");
+    assert_eq!(r["phase"], "aborted");
     assert_eq!(r["end"]["outcome"], "operator_abort");
     assert!(
         r["end"]["message"].as_str().unwrap().contains("observer"),
@@ -862,7 +997,7 @@ async fn an_identification_level_the_ceiling_cannot_reach_ends_the_run_by_name()
     assert_eq!(end["end"]["trip"], Value::Null);
     let message = end["end"]["message"].as_str().unwrap();
     assert!(
-        message.contains("could not reach its level") && message.contains("0.002 V rms"),
+        message.contains("could not reach its level") && message.contains("2.00 mV rms"),
         "{message}"
     );
     assert!(message.contains("never drove at test level"), "{message}");
@@ -1610,4 +1745,55 @@ fn a_law_fault_end_carries_its_trip_and_validates() {
     let mut bad_reason = end.clone();
     bad_reason["trip"]["reason"] = json!("tired");
     assert!(schema.check(&bad_reason, Some("runEnd")).is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_member_the_call_does_not_take_is_refused_not_ignored() {
+    let svc = Service::with_options(options(
+        no_driver(),
+        2.0,
+        Duration::from_secs(30),
+        Duration::from_secs(5),
+    ));
+    let addr = serve(svc).await;
+    let mut c = Client::connect(addr).await;
+    let config = sim_config("manual", json!([{"db": -6, "dwell_s": 1}, {"db": 0}]), 60.0);
+    configured(&mut c, config.clone()).await;
+
+    // A misspelled dry_run must not configure for real.
+    let mut other = config.clone();
+    other["acquisition"]["n_avg"] = json!(8);
+    let e = c
+        .refused("random.configure", json!({"config": other, "dryrun": true}))
+        .await;
+    assert_eq!(e["reason"], "bad_params", "{e}");
+    assert_eq!(e["detail"]["param"], "dryrun", "{e}");
+    let held = c.ok("random.config", json!({})).await;
+    assert_eq!(
+        held["config"]["acquisition"]["n_avg"],
+        config["acquisition"]["n_avg"]
+    );
+
+    // A misspelled acknowledgement must not arm as if none was sent.
+    let e = c.refused("random.arm", json!({"override_ak": "x"})).await;
+    assert_eq!(e["reason"], "bad_params", "{e}");
+    assert_eq!(e["detail"]["param"], "override_ak", "{e}");
+
+    for (method, params) in [
+        ("random.level", json!({"delta_db": 1, "step": 1})),
+        ("random.mode", json!({"mode": "auto", "now": true})),
+        ("random.log", json!({"since": 0, "limit": 5})),
+        ("random.subscribe", json!({"default": true, "rate": 5})),
+        ("sine.jog", json!({"delta": 1})),
+        ("sine.goto", json!({"hz": 100, "now": true})),
+        ("sine.mode", json!({"mode": "manual", "x": 1})),
+        ("sine.level", json!({"delta_db": 1, "step": 1})),
+        ("sine.arm", json!({"override_ak": "x"})),
+        ("sine.profile.import", json!({"text": "", "units": "g"})),
+    ] {
+        let e = c.refused(method, params).await;
+        assert_eq!(e["reason"], "bad_params", "{method}: {e}");
+    }
+    // The members a call does take still go through.
+    c.ok("random.log", json!({"since": 0})).await;
 }

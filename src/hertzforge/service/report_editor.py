@@ -1,13 +1,11 @@
 """Editing a report on the connection's project.
 
-The page is the core's edit page (`render_html(edit=True)`): every block
-tagged with its index, the selected one framed, and a click saying which
-block was clicked. The page says so over Qt's web channel, which it was
-written for; `CHANNEL_JS` stands in for that channel and posts the same
-message to the shell, which frames the page. Every act (insert, move, delete, a field,
-the text, the title and the marking) is on the shell's bar and pane, and each is one
-`report.operate`. Inserting binds the new block to the first object in the project
-it can show.
+The shell draws the report's page itself (`report.views`); a click on a
+block there selects it, and `report.editor` answers with the pane for
+it. Every act (insert, move, delete, a field, the text, the title and
+the marking) is on the shell's bar and pane, and each is one
+`report.operate`. Inserting binds the new block to the first object in
+the project it can show.
 """
 
 from __future__ import annotations
@@ -16,25 +14,6 @@ from collections.abc import Mapping
 from typing import Any
 
 from .protocol import bad_request, refused
-
-#: the edit page's channel to the shell: Qt's QWebChannel answered with a
-#: bridge whose `apply` posts the page's message to the frame's parent, and
-#: the page's scroll posted as it rests. No `copy_image` or `copy_table`, so
-#: a figure's copy button uses the view's own clipboard.
-CHANNEL_JS = """
-window.qt = window.qt || { webChannelTransport: {} };
-window.QWebChannel = function (_transport, ready) {
-  ready({ objects: { bridge: {
-    apply: payload => window.parent.postMessage({ hforgeReport: JSON.parse(payload) }, '*')
-  } } });
-};
-// how far the page is scrolled, so a re-render after an edit opens there
-let hforgeScrolled = null;
-addEventListener('scroll', () => {
-  clearTimeout(hforgeScrolled);
-  hforgeScrolled = setTimeout(() => window.parent.postMessage({ hforgeScroll: scrollY }, '*'), 120);
-});
-"""
 
 # The Insert menu: Markdown, plus the Result drop-down's options. Each
 # template's '_bind' fields are pointed at the first compatible object in
@@ -303,24 +282,13 @@ def _field(field: str, label: str, value: Any, options: list[tuple[str, str]]
             'options': [[v, lab] for v, lab in seen]}
 
 
-def editor(project: Any, name: str, selected: int | None, theme: str | None,
-           page: bool = True, units: Any = None) -> dict[str, Any]:
-    """`report.editor`: the edit page with `selected` framed, the pane for
-    it, and the labels a text block may reference (`{{figure:...}}`).
-    Without `page` the pane alone, and no labels, since nothing was
-    rendered: a click on the page frames the block there, so selecting
-    re-renders nothing."""
-    from hertzforge.report import render_html
-
+def editor(project: Any, name: str, selected: int | None) -> dict[str, Any]:
+    """`report.editor`: the pane for the block at `selected` (the report
+    itself when None or out of range). Nothing is rendered: the page and
+    the labels a text block may reference come with `report.views`."""
     report = project[name]
     if selected is not None and not 0 <= selected < report.num_blocks:
         selected = None
     out = pane(project, name, selected)
     out['selected'] = selected
-    if page:
-        labels: list[tuple[str, str]] = []
-        out['html'] = render_html(report, project, units, edit=True, channel_js=CHANNEL_JS,
-                                  object_groups=project.object_groups, selected=selected,
-                                  labels=labels, theme=theme)
-        out['references'] = [[label, caption] for label, caption in labels]
     return out

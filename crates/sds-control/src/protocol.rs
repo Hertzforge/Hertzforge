@@ -11,6 +11,9 @@ pub const PROTOCOL: &str = "sds/1";
 pub const SERVICE: &str = "control";
 /// This service's version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The interface version in `hello` (schema/PROTOCOL.md, "Interface Version"):
+/// major.minor, the minor raised for an additive change, the major for a breaking one.
+pub const INTERFACE: &str = "1.1";
 
 /// The request id used when a request is too malformed to carry a readable one.
 /// The contract gives no rule for this case; `-1` cannot collide with a client id
@@ -84,6 +87,31 @@ impl MethodError {
             .with_detail(json!({"param": param}))
     }
 
+    /// `bad_params` for the first member of `params` that is not in `allowed`.
+    /// Used by the methods whose map gives a closed params object, so a
+    /// misspelled member (`dryrun`, `override_ak`) is refused rather than
+    /// silently ignored and the call carried out as if it were absent.
+    pub fn only_params(params: &Map<String, Value>, allowed: &[&str]) -> Result<(), MethodError> {
+        match params.keys().find(|k| !allowed.contains(&k.as_str())) {
+            None => Ok(()),
+            Some(k) => Err(MethodError::bad_params(
+                k,
+                format!(
+                    "\"{k}\" is not a parameter of this call; it takes {}",
+                    if allowed.is_empty() {
+                        "none".to_string()
+                    } else {
+                        allowed
+                            .iter()
+                            .map(|a| format!("\"{a}\""))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    }
+                ),
+            )),
+        }
+    }
+
     pub fn bad_request(message: impl Into<String>) -> MethodError {
         MethodError::new(ErrorCode::BadRequest, message)
     }
@@ -103,7 +131,8 @@ impl MethodError {
 
 /// The greeting the server sends first on every connection.
 pub fn hello() -> Value {
-    json!({"type": "hello", "protocol": PROTOCOL, "service": SERVICE, "version": VERSION})
+    json!({"type": "hello", "protocol": PROTOCOL, "service": SERVICE, "version": VERSION,
+           "interface": INTERFACE})
 }
 
 /// A success response.
@@ -272,7 +301,7 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&hello()).unwrap(),
             format!(
-                r#"{{"type":"hello","protocol":"sds/1","service":"control","version":"{VERSION}"}}"#
+                r#"{{"type":"hello","protocol":"sds/1","service":"control","version":"{VERSION}","interface":"1.1"}}"#
             )
         );
     }

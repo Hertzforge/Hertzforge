@@ -9,8 +9,8 @@ controlled to its own target and judged against its own alarm and abort bands; o
 moves every part by the same dB.
 
 This guide is written for the test engineer running the test. It follows the order of a run: the
-station and channels, the floor, the tones and narrowbands, the schedule and identification,
-control, limits and capture, then the run itself. Mixed Mode shares its run bar, station panel,
+channels, the floor, the tones and narrowbands, the schedule and identification,
+control, limits and the run record, then the run itself. Mixed Mode shares its run bar,
 channel table and control-law panel with the other test types, its floor, ladder and identification
 with Random, and its tone tracking and tone law with Sine.
 
@@ -28,7 +28,14 @@ A run goes through these steps in order:
    feed-forward at the tone's frequency. A band coherence under the one asked for holds the run
    before anything plays at test level.
 3. **Review.** With the review hold on, the run waits with the identified gain and its coherence on
-   screen. Nothing drives until the operator proceeds.
+   screen. Nothing drives until the operator proceeds. The pre-run check is listed there too: each
+   harmonic of a fixed tone, and each sum, difference and third-order product (`2a - b`) of two
+   fixed tones that play together, that lands on one of the floor's controlled lines outside the
+   exclusion spans. Distortion there sits on the floor's lines, and where it is over the floor's
+   reference the floor law cannot take it out. The check takes each product at 20 dB under the
+   tone it comes from (30 dB for a third-order product) and warns when that would put its line past
+   the floor's alarm band. A warning does not hold the run on
+   its own; it is in the log and the record either way.
 4. **The floor alone.** Both laws are built, and the floor engages alone at the schedule's first
    level, with Random's soft start. It plays alone until it has equalized (its estimate holds the
    control degrees of freedom and its rms is within 1 dB of its reference), or until the most time
@@ -51,13 +58,15 @@ A run goes through these steps in order:
 
 Mixed Mode is in the Single Output group of the test types. Its screen has two steps, Setup and Run,
 under one header line that carries the run's state, the level, parts time and how many parts are on,
-where the data comes from (SIM or the hardware) and who holds control. Setup is in sections, with a
+and who holds control. Setup is in sections, with a
 summary beside every one; a section with something left to fix says how many. **Proceed to Run**
 applies the setup and shows the run.
 
-## Station and Channels
+## Channels
 
-The station and the channel table are shared with every test type. The run controls on the table's
+The station, the simulator or the NI hardware, is set for every test type in the Configure view,
+opened from **Configure** at the upper right of Acquire & Control. The channel table
+is shared with every test type. The run controls on the table's
 enabled control rows and drives on its first enabled drive row. Rows are picked by their number, and
 an edit to one picked row is made to every picked row.
 
@@ -97,7 +106,8 @@ Each part is a row of its table: up to 12 tones and up to 12 narrowbands. A row 
   tone's row state how long. A tone too close to the floor for even 8 seconds to settle its reading is
   judged against tolerances widened to that scatter, and its row says so.
 - **On at and off at,** in parts time: when the part ramps in and out. Parts time is 0 when the floor
-  has equalized, counts on the station's clock, and stops on a hold.
+  has equalized, counts on the station's clock, and stops on a hold. With the automatic ladder, a part
+  whose window opens at or after the schedule's end never plays, and the setup warns of it.
 
 The service checks every part's motion against the floor's band and keeps two tones at least two
 tracking widths apart through the whole of both motions (two tones that follow one leader are
@@ -116,8 +126,14 @@ the run moves only when the level is stepped. Every part moves by the same dB, t
 level ramp.
 
 Identification steps up to its level under the floor's reference over a number of averages, from a
-starting drive and at most a capped drive, and must reach the coherence floor; with the review hold
-on, nothing plays until the operator proceeds.
+starting drive and at most a capped drive, and must reach the coherence floor. Its level is a level
+of the response, not of the drive: short probes, each a few seconds, read the article's gain and
+step the drive up (at most 20 dB a probe) until the response is at its level, and the log names each
+probe. The station starts when identification begins, not when the run arms; with the review hold
+on, nothing plays until the operator proceeds. The review states the pre-run checks: the tones'
+distortion products that would land on the floor's lines, and the summed drive's headroom (the
+drive peak the identification predicts at full level, the random part at its crest factor plus every
+tone, against the drive ceiling, and a warning when it reaches the abort, where the run would end).
 
 ## Control
 
@@ -157,10 +173,27 @@ on, nothing plays until the operator proceeds.
   channel too hard is caught by that channel's abort, the kinematic monitor and the drive ceiling.
 - **Shaker ratings:** the predicted peak of the sum, checked at configure and at arm.
 
-## Capture
+## The Run Record
 
-What the run records beyond its report, the run folder's name under the local data folder, and the
-words kept with the run.
+Every run is recorded, from the moment it arms, in a run folder of its own under the local data
+folder, named for the time it armed and the run (`<YYYYMMDD-HHMMSS>_mixed_<run id>`); no run writes
+over another. The Run Record panel on the setup takes the words kept with the run (the operator,
+the article, notes, and the document and clause the test is run to) and whether the record keeps
+the time histories. The run's screen shows the folder and its recording line while the run goes,
+and once it has ended opens the run in Analysis or copies the folder's path.
+
+The folder holds the channel table the run armed with, the setup as applied and what it resolved
+to (the floor's breakpoints, every tone and narrowband with its sweep, dwell or follow and its
+level, the schedule, the limits and the control settings), both control laws with their guards, the
+run's log as it was made, every enabled input and the drive as the device accepted it from the
+identification on, the identification's transfer function and coherence, the floor's spectra at each
+level change and at the end, each tone's tracked level, phase and frequency, each narrowband's and
+the floor's level as the run went, every call made to the floor's law and each tone's law, and how
+the run ended. `docs/run-folder.md` ("What a Mixed Mode Run Saves") lists it file by file.
+
+The record is written on its own thread, as the run goes: a slow or full disk never slows or stops
+the run. When the data folder cannot be written the run does not arm, and says why. When the disk
+holds less than the space kept free, the run goes on without its time histories and says so.
 
 ## The Run
 
@@ -222,8 +255,8 @@ with the controlled stop.
 | Outcome | Meaning |
 |---|---|
 | Completed | The ladder finished; every part ramped down |
-| Stopped by the operator | Stop: every part ramped down |
-| Aborted by the operator | Abort |
+| Stopped on command | Stop: every part ramped down |
+| Aborted on command | Abort |
 | Stopped: nobody held control | No screen held control for the timeout, or the service shut down; every part ramped down |
 | Aborted by a protection | A part outside its abort band (the run-end names it: "Tone 3 abort"), the floor's envelope, divergence, a lost control point, a frequency the station cannot play, the shaker's kinematics, the summed drive's abort, the random part's drive abort, or an input's watchdog |
 | Held at the coherence check | The identification's coherence was too low |

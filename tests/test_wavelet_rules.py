@@ -51,12 +51,43 @@ def test_a_reading_opens_on_the_default_range_at_twelve_lines_an_octave():
 
 
 def test_a_reading_drops_the_lines_at_or_over_nyquist():
-    # one line an octave: 128, 256, 512, 1024 — Nyquist itself is dropped
+    # one line an octave: 128, 256, 512 — the high is held to 0.98 of
+    # Nyquist, and the line at Nyquist itself is dropped
     _clock, _m, frequencies, _w = w.reading(_history(), low=128.0, high=600.0,
                                             per_octave=1)
     assert frequencies.tolist() == [128.0, 256.0]
-    with pytest.raises(ValueError, match='it reaches 512 Hz'):
-        w.reading(_history(), low=256.0, high=600.0, per_octave=1)
+
+
+def test_a_range_past_the_record_is_brought_to_it_wherever_it_is_read():
+    """One rule for the range (`lines_for`): a high past 0.98 of Nyquist
+    is held there and a low past half the high is held there, an octave
+    under it, in the reading, the service's reading and the report
+    alike. Typed past Nyquist it is brought in, not refused, and the
+    report draws it rather than leaving the figure out."""
+    from hertzforge.project import Project
+    from hertzforge.report import _scalogram_figure
+    from hertzforge.service import server
+    from hertzforge.units import SI
+
+    history = _history()
+    low, high, frequencies = w.lines_for(1024.0, 2.0, 256.0, 600.0, 1)
+    assert (low, high) == pytest.approx((250.88, 501.76))
+    assert frequencies.tolist() == pytest.approx([250.88, 501.76])
+    _clock, _m, read, _w = w.reading(history, low=256.0, high=600.0, per_octave=1)
+    assert read.tolist() == pytest.approx(frequencies.tolist())
+    project = Project()
+    project.add('H', history)
+    op = next(o for o in server.OPERATIONS if o.id == 'project.wavelet')
+    values = op.resolve({'history': 'H', 'record': 1, 'low': 256.0, 'high': 600.0,
+                         'per_octave': 1}, objects={'H': 'time_history'})
+    *_views, shown = op.run(project, values)
+    rows = {row['label']: row['value'] for row in shown['rows']}
+    assert (rows['From'], rows['To']) == pytest.approx((low, high))
+    _low, _high, drawn = w.lines_for(1024.0, 2.0)
+    assert np.array_equal(drawn, w.lines_for(1024.0, 2.0, *w.default_range(1024.0, 2.0))[2])
+    figure = _scalogram_figure({'mode': 'scalogram'}, history, SI, 'Scalogram')
+    assert len(figure['stations']) == drawn.size
+    assert f'{drawn[0]:.3g} to {drawn[-1]:.3g} Hz' in figure['caption']
 
 
 def test_the_grid_needs_a_range_and_a_line_an_octave():

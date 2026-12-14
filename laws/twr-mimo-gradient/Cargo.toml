@@ -1,0 +1,18 @@
+[package]
+name = "hertzforge-law-twr-mimo-gradient"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+publish = false
+
+# The built-in MIMO TWR law `gradient` as a law file: the correction along the identification's adjoint, with no inverse formed.
+# It is the controller's own law from `hertzforge-mimo-twr-law-math`, built by the
+# SDK's `twr_mimo::builtin` constructor and declared by `twr_mimo::builtin::GRADIENT`,
+# so the native law and the law file are one implementation. Built to a law file by
+# `scripts/build_laws.sh`; its parity with the native law is tested in
+# `crates/hertzforge-mimo-twr-laws`.
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+hertzforge-law-sdk = { path = "../../crates/hertzforge-law-sdk" }

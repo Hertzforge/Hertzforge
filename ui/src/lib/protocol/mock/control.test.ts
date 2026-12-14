@@ -210,6 +210,17 @@ describe('channel table', () => {
 		const dry = await c.request<ChannelsSetResult>('channels.set', { revision: 1, channels: broken, dry_run: true });
 		expect([dry.revision, dry.report.errors.length]).toEqual([1, 1]);
 
+		// decided by the project's owner: a negative sensitivity is refused, the row, the column and
+		// the value in the words; polarity is the row's own column. Falsified by dropping the check.
+		const inverted = rows.map((r) => (r.index === 1 ? { ...r, sensitivity_mv_per_eu: -100 } : r));
+		const negative = await refusal(c.request('channels.set', { revision: 1, channels: inverted }));
+		expect(negative.reason).toBe('table_invalid');
+		const said = negative.detail?.errors as { reason: string; channel: number; message: string }[];
+		expect(said.map((e) => [e.reason, e.channel])).toEqual([['negative_sensitivity', 1]]);
+		expect(said[0].message).toContain('channel 1');
+		expect(said[0].message).toContain('sensitivity_mv_per_eu');
+		expect(said[0].message).toContain('-100');
+
 		const monitor = { ...rows[0], index: 3, role: 'monitor' as const, description: 'Fixture corner' };
 		const written = await c.request<ChannelsSetResult>('channels.set', { revision: 1, channels: [...rows, monitor] });
 		expect(written.revision).toBe(2);
@@ -290,6 +301,14 @@ describe('a Random run', () => {
 		const started = await c.request<RandomState>('random.start');
 		expect([started.state, started.phase]).toEqual(['running', 'sysid']);
 		await until(() => states.at(-1)?.state === 'review');
+		// The review hold carries the pre-run checks beside the verdict, and the log has them.
+		const held = states.at(-1) as RandomState;
+		expect(held.feasibility?.verdict).toBe('not_evaluated');
+		expect(held.feasibility?.checks?.map((k) => [k.code, k.severity])).toEqual([
+			['uncorrected_lines', 'info'],
+			['drive_headroom', 'info']
+		]);
+		expect(logs.filter((l) => l.kind === 'feasibility').map((l) => l.text)).toContain('pre-run checks: no warnings');
 		expect((await refusal(c.request('random.level', { delta_db: 1 }))).reason).toBe('manual_mode_required');
 		await c.request('random.proceed');
 		await until(() => states.at(-1)?.state === 'finished');
@@ -318,6 +337,8 @@ describe('a Random run', () => {
 		const log = await c.request<{ entries: LogEntry[]; next: number }>('random.log');
 		expect(log.entries).toEqual(logs);
 		expect(log.entries.map((e) => e.kind)).toContain('level');
+		// the proceed names the seat holder that sent it
+		expect(log.entries.map((e) => e.text)).toContain('Shell on bench-pc (controller) reviewed system identification and proceeded');
 		expect((await refusal(c.request('random.start'))).reason).toBe('run_finished');
 		expect((await c.request<RandomState>('random.reset')).state).toBe('configured');
 		c.close();
@@ -383,7 +404,7 @@ describe('a Random run', () => {
 		expect((await refusal(c.request('random.arm', { override_ack: '  ' }))).reason).toBe('bad_params');
 		const armed = await c.request<RandomState>('random.arm', { override_ack: 'Fixture mass checked by hand; proceed.' });
 		expect([armed.state, armed.feasibility?.verdict]).toEqual(['armed', 'exceeded']);
-		expect(logs.some((e) => e.kind === 'override' && e.text.includes('Fixture mass checked by hand; proceed.'))).toBe(true);
+		expect(logs.filter((e) => e.kind === 'override').map((e) => e.text)).toEqual(['acknowledgement from Shell on bench-pc (controller): Fixture mass checked by hand; proceed.']);
 		c.close();
 	});
 

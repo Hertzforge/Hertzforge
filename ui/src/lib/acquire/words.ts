@@ -29,6 +29,16 @@ export function db(v: number | null | undefined, digits = 1): string {
 	return `${sign}${s} dB`;
 }
 
+/**
+ * The level a run's readout shows. While the run lives, the level the drive is at and the level
+ * commanded. Once it has ended, the last level in force (the end's) and nothing commanded: the last
+ * frame and state hold the stop ramp's tail, which is never shown as the run's level.
+ */
+export function levelReadout(level: number | null, commanded: number | null, end: { level_db: number | null } | null | undefined): { level: number | null; commanded: number | null; ended: boolean } {
+	if (end) return { level: end.level_db, commanded: null, ended: true };
+	return { level, commanded, ended: false };
+}
+
 /** Run clock: "42.0 s" under a minute, "12:05" from a minute, "1:02:05" from an hour. */
 export function clock(seconds: number | null | undefined): string {
 	if (seconds === null || seconds === undefined || !Number.isFinite(seconds)) return '-';
@@ -41,7 +51,7 @@ export function clock(seconds: number | null | undefined): string {
 }
 
 export const STATE_WORDS: Record<RandomRunState, string> = {
-	unconfigured: 'Not Set Up',
+	unconfigured: 'Setup Not Applied',
 	configured: 'Ready to Arm',
 	blocked: 'Blocked',
 	armed: 'Armed',
@@ -74,20 +84,27 @@ export function phaseWord(phase: string | null | undefined): string {
 
 export const OUTCOME_WORDS: Record<RandomOutcome, string> = {
 	completed: 'Completed',
-	operator_stop: 'Stopped by the Operator',
-	operator_abort: 'Aborted by the Operator',
+	operator_stop: 'Stopped on Command',
+	operator_abort: 'Aborted on Command',
 	safe_stop: 'Stopped: Nobody Held Control',
 	aborted: 'Aborted by a Protection',
 	held: 'Held at the Coherence Check',
 	sysid_level_unreachable: 'Stopped: Identification Level Not Reached',
 	fault: 'Stopped on a Fault',
-	law_fault: 'Stopped: No Usable Drive From the Control Law'
+	law_fault: 'Stopped: No Usable Drive From the Control Law',
+	reset: 'Reset Before Start',
+	cleared: 'Cleared Before Start',
+	start_withdrawn: 'Start Withdrawn: Station Not Ready'
 };
 
-/** Every outcome but a completed schedule and the operator's own stop is shown as an abort. */
-export function outcomeTone(outcome: RandomOutcome): Status {
+/** Every outcome but a completed schedule, the operator's own stop and a reset or clear before start is shown as an abort. */
+export function outcomeTone(outcome: RandomOutcome | (string & {})): Status {
 	if (outcome === 'completed') return 'pass';
-	if (outcome === 'operator_stop') return 'info';
+	// Playback's controlled stop is the operator's, as `operator_stop` is everywhere else
+	// a Modal Test's End Test is the operator's too
+	if (outcome === 'operator_stop' || outcome === 'stopped' || outcome === 'ended') return 'info';
+	// an armed Random run reset or cleared before it drove
+	if (outcome === 'reset' || outcome === 'cleared') return 'info';
 	return 'fail';
 }
 
@@ -123,7 +140,12 @@ export function tripFacts(trip: Trip): { label: string; value: string }[] {
 	];
 	switch (trip.kind) {
 		case 'envelope':
-			return [{ label: 'Lines outside the abort band', value: String(trip.abort_lines) }, { label: 'Worst line', value: db(trip.worst_db) }, ...common];
+			return [
+				{ label: 'Lines outside the abort band', value: String(trip.abort_lines) },
+				{ label: 'Worst line', value: db(trip.worst_db) },
+				...(trip.drive_ceiling_vrms === undefined ? [] : [{ label: 'Drive held at ceiling', value: `${formatNumber(trip.drive_ceiling_vrms, 4)} V rms` }]),
+				...common
+			];
 		case 'kinematic':
 			return [
 				{ label: 'Axis', value: AXIS_WORDS[trip.axis] ?? trip.axis },
@@ -176,7 +198,7 @@ export function levelStatus(run: RandomState | null, frame: RandomLiveHead | nul
 	const f = frame && run && frame.run_id === run.run_id ? frame : null;
 	switch (state) {
 		case 'unconfigured':
-			return { mark: 'idle', text: 'Not set up', tone: 'info' };
+			return { mark: 'idle', text: 'Setup not applied', tone: 'info' };
 		case 'configured':
 			return { mark: 'idle', text: 'Set up, ready to arm', tone: 'info' };
 		case 'blocked':
@@ -216,8 +238,29 @@ export const LOG_WORDS: Record<LogKind, string> = {
 	trip: 'Trip',
 	note: 'Note',
 	pulse: 'Pulse',
-	law: 'Control Law'
+	law: 'Control Law',
+	record: 'Recording'
 };
+
+// ---------------------------------------------------------------------------------------------
+// The run's record
+
+/** The last part of a folder's path, whichever separator the service's machine uses. */
+export function folderName(path: string): string {
+	const parts = path.split(/[\\/]+/).filter(Boolean);
+	return parts.at(-1) ?? path;
+}
+
+/**
+ * The notice while the run's record has a problem: the run goes on. Once the run has ended, what
+ * went wrong stays said, in the past. Null when there is no problem.
+ */
+export function recordProblem(record: { problem: string | null } | null | undefined, ended = false): { title: string; text: string } | null {
+	const problem = record?.problem?.trim();
+	if (!problem) return null;
+	const said = `${problem.replace(/^./, (c) => c.toUpperCase())}${/[.!?]$/.test(problem) ? '' : '.'}`;
+	return ended ? { title: 'Recording Had a Problem', text: said } : { title: 'Recording Has a Problem', text: `The run goes on. ${said}` };
+}
 
 // ---------------------------------------------------------------------------------------------
 // Refusals
@@ -227,7 +270,7 @@ const REFUSAL_TITLES: Record<RefusalReason, string> = {
 	not_controller: 'This Screen Is Observing',
 	controller_held: 'Another Screen Has Control',
 	run_active: 'A Run Is Live',
-	not_configured: 'Not Set Up',
+	not_configured: 'Setup Not Applied',
 	run_finished: 'The Run Has Finished',
 	wrong_state: 'Not Available Now',
 	manual_mode_required: 'Manual Mode Needed',
@@ -245,6 +288,8 @@ const REFUSAL_TITLES: Record<RefusalReason, string> = {
 	hardware_busy: 'The Hardware Is In Use',
 	stale_revision: 'The Channel Table Changed',
 	table_invalid: 'The Channel Table Has Errors',
+	table_not_applied: 'The Channel Table Is Not Applied',
+	nothing_to_apply: 'The Channel Table Is Already Applied',
 	config_invalid: 'The Setup Has Errors',
 	shaker_record_invalid: 'The Shaker Record Does Not Read',
 	setup_invalid: 'The Setup Has Errors',
@@ -258,7 +303,9 @@ const REFUSAL_TITLES: Record<RefusalReason, string> = {
 	law_check_running: 'A Law Check Is Already Running',
 	law_check_not_recorded: 'The Check Was Not Recorded',
 	law_not_checked: 'The Law Has Not Passed Its Check',
-	shutting_down: 'The Control Service Is Shutting Down'
+	shutting_down: 'The Control Service Is Shutting Down',
+	record_unwritable: "The Run's Record Cannot Be Written",
+	start_withdrawn: 'The Station Was Not Ready in Time'
 };
 
 /** Refusals of one test type's own methods (classical shock's, Sine's, TWR's, Explorer's), beside the shared ones. */
@@ -380,6 +427,10 @@ export function refusalFacts(reason: string | null | undefined, detail: Record<s
 		case 'out_of_band':
 			if (Array.isArray(detail.band_hz)) out.push(`Band: ${String(detail.band_hz[0])} to ${String(detail.band_hz[1])} Hz`);
 			break;
+		case 'record_unwritable':
+			if (has('path')) out.push(`Path: ${String(detail.path)}`);
+			if (has('reason')) out.push(`Reason: ${String(detail.reason)}`);
+			break;
 		case 'adjust_refused':
 			if (has('key')) out.push(`Parameter: ${String(detail.key)}`);
 			if (has('why')) out.push(ADJUST_WHY[String(detail.why)] ?? String(detail.why));
@@ -416,4 +467,27 @@ export function toRefusal(verb: string, err: unknown): Refusal {
 	}
 	const message = err instanceof Error ? err.message : String(err);
 	return { verb, reason: null, code: 'internal', title: refusalTitle(null, 'internal'), message, facts: [], detail: undefined };
+}
+
+/** The station a test screen's runs drive, for its header: the simulator is named as such. */
+export function stationWords(source: { source: 'SIM' | 'HARDWARE'; cls: 'sim' | 'ni_simulated' | 'ni_real' } | null): { text: string; sim: boolean } | null {
+	if (!source) return null;
+	if (source.cls === 'sim') return { text: 'Simulator', sim: true };
+	if (source.cls === 'ni_simulated') return { text: 'NI simulated device', sim: true };
+	return { text: 'NI hardware', sim: false };
+}
+
+/**
+ * The setup footer's sentence once nothing is missing: how many warnings are left
+ * to read, and on which tabs. "The setup checks clean, with 1 warning" read as a
+ * contradiction to a new user (HMI review, 2026-12-12), and did not say where the
+ * warning was.
+ */
+export function readyNote(tabs: { label: string; warnings: number }[]): string {
+	const warned = tabs.filter((t) => t.warnings > 0);
+	const n = warned.reduce((s, t) => s + t.warnings, 0);
+	if (n === 0) return 'Nothing is missing. Proceed to Run applies the setup.';
+	const where = warned.map((t) => t.label);
+	const on = where.length === 1 ? where[0] : `${where.slice(0, -1).join(', ')} and ${where[where.length - 1]}`;
+	return `Nothing is missing; ${n === 1 ? '1 warning' : `${n} warnings`} to read on ${on}. Proceed to Run applies the setup.`;
 }

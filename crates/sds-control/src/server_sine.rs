@@ -7,6 +7,7 @@ use crate::codec::{self, Arrays};
 use crate::laws;
 use crate::protocol::{self, num, ErrorCode, MethodError};
 use crate::random::run::LevelTarget;
+use crate::session::Signed;
 use crate::sine::config::{self, CheckContext, LawFacts, WireSine};
 use crate::sine::run::{self as srun, ArmContext, Cmd, RunPlan, RunShared};
 use crate::sine::subscribe::{self, Subscription};
@@ -235,9 +236,11 @@ impl Service {
             run_id: run_id.clone(),
             config: wire.clone(),
             law: facts.clone(),
-            sim_speed: self.opts.sim_speed,
-            capture_root: self.opts.capture_root.clone(),
+            sim_speed: self.sim_speed(),
+            capture_root: Some(self.opts.records_root()),
             timeout_s: self.opts.timeout.as_secs_f64(),
+            record: self.opts.record.clone(),
+            derived: derived.to_json(),
         };
         let (tx, rx) = std::sync::mpsc::channel();
         srun::spawn(plan, initial.clone(), shared.clone(), rx)
@@ -321,9 +324,14 @@ impl Service {
     }
 
     /// What a run arms on now: the table, the selected station and its law.
-    async fn sine_arm_context(&self, run: &SineRun) -> Result<ArmContext, MethodError> {
+    async fn sine_arm_context(&self, run: &SineRun, by: String) -> Result<ArmContext, MethodError> {
+        let (revision, devices) = {
+            let inner = self.inner.lock().await;
+            (inner.table.revision, inner.stations.devices().to_vec())
+        };
         let (tbl, station_plan, hardware) = {
             let inner = self.inner.lock().await;
+            inner.table.arm_gate()?;
             let report = table::validate(&inner.table.table, &inner.ctx());
             if !report.errors.is_empty() {
                 return Err(super::table_invalid(
@@ -333,7 +341,10 @@ impl Service {
             }
             let fs_hz = run.wire.fs_hz();
             let (plan, hardware) = match inner.stations.selected() {
-                Selection::Sim => (StationPlan::Sim { fs_hz }, false),
+                Selection::Sim => {
+                    inner.stations.no_given_plant("Sine")?;
+                    (StationPlan::sim(fs_hz), false)
+                }
                 Selection::Ni { devices } => {
                     let (inputs, outputs) =
                         hertzforge_station::physical_from_table(&inner.table.table);
@@ -387,6 +398,9 @@ impl Service {
             data_root: self.opts.data_root.clone(),
             bind: self.opts.bind.clone(),
             law,
+            revision,
+            devices,
+            by,
         })
     }
 
@@ -431,6 +445,11 @@ impl Service {
                 || inner.twr_live()
                 || inner.explorer_live()
                 || inner.recorder_live()
+                || inner.playback_live()
+                || inner.modal_test_live()
+                || inner.mimo_twr_live()
+                || inner.mimo_shock_live()
+                || inner.mimo_sine_live()
             {
                 inner.run_active()?;
             }
@@ -446,10 +465,17 @@ impl Service {
             }
             run
         };
-        let ctx = self.sine_arm_context(&run).await?;
+        let ctx = self.sine_arm_context(&run, self.sender(conn).await).await?;
         if start {
             run.ask(|reply| Cmd::Start { ctx, reply }, ARM_WAIT).await?;
         } else {
+            let ack = match ack {
+                Some(words) => Some(Signed {
+                    words,
+                    by: self.sender(conn).await,
+                }),
+                None => None,
+            };
             run.ask(|reply| Cmd::Arm { ack, ctx, reply }, ARM_WAIT)
                 .await?;
         }
@@ -463,7 +489,8 @@ impl Service {
         if v.state != State::Review {
             return Err(srun::wrong_state(&v, "Proceeding"));
         }
-        run.ask(|reply| Cmd::Proceed { reply }, wait_for(&run))
+        let by = self.sender(conn).await;
+        run.ask(|reply| Cmd::Proceed { by, reply }, wait_for(&run))
             .await?;
         Ok(view::state_json(Some(&run.view())))
     }
@@ -487,8 +514,9 @@ impl Service {
             }
         };
         let run = self.controlled_sine(conn).await?;
+        let by = self.sender(conn).await;
         let level = run
-            .ask(|reply| Cmd::Level { target, reply }, wait_for(&run))
+            .ask(|reply| Cmd::Level { target, by, reply }, wait_for(&run))
             .await?;
         Ok(json!({"level_db": num(config::round(level, 2))}))
     }
@@ -509,14 +537,16 @@ impl Service {
             }
         };
         let run = self.controlled_sine(conn).await?;
-        run.ask(|reply| Cmd::Mode { mode, reply }, wait_for(&run))
+        let by = self.sender(conn).await;
+        run.ask(|reply| Cmd::Mode { mode, by, reply }, wait_for(&run))
             .await?;
         Ok(json!({"mode": config::mode_name(mode)}))
     }
 
     pub(super) async fn sine_hold(&self, conn: &Conn, on: bool) -> Result<Value, MethodError> {
         let run = self.controlled_sine(conn).await?;
-        run.ask(|reply| Cmd::Hold { on, reply }, wait_for(&run))
+        let by = self.sender(conn).await;
+        run.ask(|reply| Cmd::Hold { on, by, reply }, wait_for(&run))
             .await?;
         Ok(view::state_json(Some(&run.view())))
     }
@@ -533,7 +563,8 @@ impl Service {
     pub(super) async fn sine_reverse(&self, conn: &Conn) -> Result<Value, MethodError> {
         let run = self.controlled_sine(conn).await?;
         Self::sine_sweep_only(&run, "Reversing the sweep")?;
-        run.ask(|reply| Cmd::Reverse { reply }, wait_for(&run))
+        let by = self.sender(conn).await;
+        run.ask(|reply| Cmd::Reverse { by, reply }, wait_for(&run))
             .await?;
         Ok(view::state_json(Some(&run.view())))
     }
@@ -548,8 +579,16 @@ impl Service {
         })?;
         let run = self.controlled_sine(conn).await?;
         Self::sine_sweep_only(&run, "A jog")?;
+        let by = self.sender(conn).await;
         let f = run
-            .ask(|reply| Cmd::Jog { delta_hz, reply }, wait_for(&run))
+            .ask(
+                |reply| Cmd::Jog {
+                    delta_hz,
+                    by,
+                    reply,
+                },
+                wait_for(&run),
+            )
             .await?;
         Ok(json!({"frequency_hz": num(config::round(f, 3))}))
     }
@@ -578,8 +617,9 @@ impl Service {
             )
             .with_detail(json!({"band_hz": [num(band.0), num(band.1)]})));
         }
+        let by = self.sender(conn).await;
         let f = run
-            .ask(|reply| Cmd::GoTo { hz, reply }, wait_for(&run))
+            .ask(|reply| Cmd::GoTo { hz, by, reply }, wait_for(&run))
             .await?;
         Ok(json!({"frequency_hz": num(config::round(f, 3))}))
     }
@@ -604,11 +644,13 @@ impl Service {
         let run = self.controlled_sine(conn).await?;
         Self::sine_adjust_check(&run.law, &key, value)?;
         let k = key.clone();
+        let by = self.sender(conn).await;
         let v = run
             .ask(
                 |reply| Cmd::Adjust {
                     key: k,
                     value,
+                    by,
                     reply,
                 },
                 wait_for(&run),
@@ -1017,13 +1059,16 @@ impl Service {
                     law_id.clone(),
                     crate::mimo::adapter::params_of(&facts.params, &given),
                 );
-                let factory = hertzforge_sine_laws::resolve_sine(cat, &choice).map_err(|e| {
-                    MethodError::named(
-                        ErrorCode::Refused,
-                        "law_check_unsupported",
-                        format!("The Sine check cannot run \"{law_id}\": {e}."),
-                    )
-                })?;
+                // The check times a law file's calls on their thread's CPU time
+                // (decided by Kevin, 2026-12-05); a run never does.
+                let factory =
+                    hertzforge_sine_laws::resolve_sine_for_check(cat, &choice).map_err(|e| {
+                        MethodError::named(
+                            ErrorCode::Refused,
+                            "law_check_unsupported",
+                            format!("The Sine check cannot run \"{law_id}\": {e}."),
+                        )
+                    })?;
                 Ok((facts, factory))
             })
             .await?;

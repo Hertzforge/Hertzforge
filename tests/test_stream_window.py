@@ -19,6 +19,7 @@ from test_large_records import _stream
 from test_rattlesnake_transformation import CONTROL, MATRIX, MEASURED, write_run
 
 import hertzforge
+from hertzforge.core import sparse_solve
 from hertzforge.io import rattlesnake
 
 MB = 2 ** 20
@@ -100,14 +101,18 @@ def test_a_windowed_subset_reads_only_what_it_keeps(tmp_path, monkeypatch):
 
 def test_virtual_rows_follow_only_when_every_control_channel_does(tmp_path):
     path, raw = write_run(str(tmp_path / 'run.nc4'))
-    whole = hertzforge.import_file(
-        path, channels=[f'{101 + i}Z+' for i in range(MEASURED)])['time_data']
-    assert whole.num_records == MEASURED + 2, 'the controls, and the rows over them'
-    assert np.allclose(whole.ordinate[-2:].real, MATRIX @ raw[CONTROL])
-    part = hertzforge.import_file(path, channels=['101Z+', '102Z+'])['time_data']
-    assert part.num_records == 2, 'a row over a missing channel is left out, not made up'
-    windowed = hertzforge.import_file(path, start=0.5, stop=1.0)['time_data']
-    assert windowed.comment[-1].startswith('0.5 to 1 s of run.nc4; row 2 of the Random')
+    whole = hertzforge.Project()
+    whole.import_file(path, channels=[f'{101 + i}Z+' for i in range(MEASURED)])
+    assert whole['Time History'].num_records == MEASURED, 'the controls'
+    assert np.allclose(whole['Time History Transformed'].ordinate.real, MATRIX @ raw[CONTROL])
+    part = hertzforge.Project()
+    names = part.import_file(path, channels=['101Z+', '102Z+'])
+    assert 'Time History Transformed' not in names, \
+        'a row over a missing channel is left out, not made up'
+    windowed = hertzforge.Project()
+    windowed.import_file(path, start=0.5, stop=1.0)
+    assert windowed['Time History Transformed'].comment[-1].startswith(
+        '0.5 to 1 s of run.nc4; row 2 of the Random')
 
 
 def test_the_summary_costs_nothing_to_read(tmp_path):
@@ -125,7 +130,7 @@ def test_the_summary_costs_nothing_to_read(tmp_path):
     assert [s['key'] for s in summary['streams']] == ['time_data', 'time_data_2']
     assert summary['streams'][0]['bytes'] == 8 * (1 << 20) * 8
     assert summary['streams'][0]['seconds'] == ((1 << 20) - 1) / 4096.0
-    assert summary['memory'] == rattlesnake.machine_memory() > 0
+    assert summary['memory'] == sparse_solve.physical_memory() > 0
 
 
 def test_a_package_has_no_streams_to_summarize(tmp_path):
@@ -192,8 +197,36 @@ def test_a_stream_shorter_than_the_points_previews_whole(tmp_path):
 
 
 def test_the_machine_answers_its_memory():
-    assert rattlesnake.machine_memory() > 2 ** 30
     assert 0 < rattlesnake.LARGE_STREAM_SHARE < 1
+
+
+def test_memory_that_cannot_be_read_is_said_by_every_guard_on_it(monkeypatch, tmp_path):
+    """One query of the machine's memory (`sparse_solve.physical_memory`),
+    and it raises when the system does not answer, in place of a size of
+    zero: the stream summary carries None, and the factorization's and
+    the iterative solve's guards refuse, saying the memory could not be
+    read and what went unchecked."""
+    from types import SimpleNamespace
+
+    from hertzforge.core import iterative_modes
+
+    def unanswered(name):
+        raise ValueError(f'unrecognized configuration name {name!r}')
+
+    monkeypatch.setattr(sparse_solve.os, 'sysconf', unanswered)
+    monkeypatch.setattr(sparse_solve.sys, 'platform', 'linux')
+    with pytest.raises(OSError, match="^the machine's physical memory could not be read: "
+                                      'unrecognized configuration name'):
+        sparse_solve.physical_memory()
+    assert rattlesnake.stream_summary(_stream(str(tmp_path / 'run.nc4'), samples=100)
+                                      )['memory'] is None
+    with pytest.raises(ValueError, match="could not be read: .*, so the factor's size cannot "
+                                         'be checked against it$'):
+        sparse_solve._refuse_beyond_memory(2**20, 'superlu', 100)
+    held = SimpleNamespace(deflated=np.zeros((10, 0)))
+    with pytest.raises(ValueError, match="could not be read: .*, so the solve's size cannot "
+                                         'be checked against it$'):
+        iterative_modes.IterativeSolver.check_memory(held, 4)
 
 
 def test_the_last_window_rule():

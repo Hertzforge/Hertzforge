@@ -494,6 +494,25 @@ def test_a_correctly_controlled_floor_passes_on_short_records():
     assert outside > 0, 'the rule that failed them would fail some'
 
 
+def test_the_floor_takes_what_chance_puts_outside_from_the_chance_module(monkeypatch):
+    """The share of lines outside the tolerance by chance is
+    `chance.chance_outside`, the one statement of the chi-square tails,
+    which refuses a count of degrees of freedom at or under zero; the
+    floor's expected count is the judged lines times that share."""
+    from hertzforge.core import chance
+
+    asked = []
+
+    def held(dof, lower_db=None, upper_db=None):
+        asked.append((dof, lower_db, upper_db))
+        return chance.ChanceShare(0.25, 0.25)
+
+    monkeypatch.setattr(chance, 'chance_outside', held)
+    floor = judge_mixed(_record(seconds=10.0, seed=100), _spec(), onset=0.0).floor
+    assert asked == [(pytest.approx(floor.dof), -floor.db, floor.db)]
+    assert floor.expected == pytest.approx(0.5 * floor.judged)
+
+
 def test_the_floor_s_rms_fails_alone_where_its_lines_do_not():
     """A floor written 1 dB low reads 12 percent high in rms, past the
     10 percent tolerance, while its lines, 1 dB over the reference, are

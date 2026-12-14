@@ -278,7 +278,7 @@ class RmsCheck:
                 'read')
 
     def describe(self, unit: str = '', scale: float = 1.0) -> str:
-        """One line for a status bar: both rms, the gap and the verdict.
+        """One line: both rms, the gap and the verdict.
         `scale` converts the rms from SI into `unit`."""
         def rms(value: float) -> str:
             return f'{value * scale:.4g} {unit} rms'.replace('  ', ' ')

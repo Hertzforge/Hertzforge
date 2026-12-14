@@ -273,8 +273,7 @@ def test_a_high_pass_does_not_cap_the_srs():
     fs, t, x = ringdown()
     project = Project()
     project.add('Time Data', history(t, x))
-    run(project, 'project.set_filter', source='Time Data', kind='high-pass', low=20.0)
-    run(project, 'project.filter_data', source='Time Data')
+    run(project, 'project.set_filter', source='Time Data', kind='high-pass', low=20.0, keep=True)
     project.compute_srs('Time Data Filtered')
     assert project['Time Data Filtered SRS'].abscissa[-1] == pytest.approx(fs / 5.0, rel=0.03)
 

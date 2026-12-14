@@ -68,16 +68,32 @@ fn composite_weighted_avg_is_the_weighted_mean() {
 }
 
 #[test]
+fn composite_min_max_with_equal_weights_equal_the_true_min_and_max() {
+    // Two equally weighted controls: `max` is the louder channel and `min` the
+    // quieter one, line by line, with no 1/N scaling.
+    let a = vec![1.0, 4.0, 3.0];
+    let b = vec![2.0, 2.0, 3.0];
+    let cmax = composite_psd(&[a.clone(), b.clone()], &[1.0, 1.0], CompositeMode::Max).unwrap();
+    assert_eq!(cmax, vec![2.0, 4.0, 3.0]);
+    let cmin = composite_psd(&[a, b], &[1.0, 1.0], CompositeMode::Min).unwrap();
+    assert_eq!(cmin, vec![1.0, 2.0, 3.0]);
+    // Any common scale of the weights gives the same composite.
+    let c3 = composite_psd(&[vec![5.0], vec![7.0]], &[0.25, 0.25], CompositeMode::Max).unwrap();
+    assert_eq!(c3, vec![7.0]);
+}
+
+#[test]
 fn composite_min_and_max_operate_on_weighted_psds() {
     let a = vec![1.0, 4.0];
     let b = vec![2.0, 2.0];
-    // equal (normalized 0.5) weights: weighted PSDs are a/2 and b/2.
-    // min: bin0 min(0.5, 1.0)=0.5 ; bin1 min(2.0,1.0)=1.0
-    let cmin = composite_psd(&[a.clone(), b.clone()], &[1.0, 1.0], CompositeMode::Min).unwrap();
+    // weights 1 and 2: relative to the largest weight, a is scaled by 0.5 and b
+    // is unscaled. Weighted PSDs are a/2 and b.
+    // min: bin0 min(0.5, 2.0)=0.5 ; bin1 min(2.0, 2.0)=2.0
+    let cmin = composite_psd(&[a.clone(), b.clone()], &[1.0, 2.0], CompositeMode::Min).unwrap();
     assert!((cmin[0] - 0.5).abs() < 1e-12);
-    assert!((cmin[1] - 1.0).abs() < 1e-12);
-    // max: bin0 max(0.5,1.0)=1.0 ; bin1 max(2.0,1.0)=2.0
-    let cmax = composite_psd(&[a, b], &[1.0, 1.0], CompositeMode::Max).unwrap();
+    assert!((cmin[1] - 2.0).abs() < 1e-12);
+    // max: bin0 max(0.5, 2.0)=2.0 ; bin1 max(2.0, 2.0)=2.0
+    let cmax = composite_psd(&[a, vec![1.0, 1.0]], &[1.0, 2.0], CompositeMode::Max).unwrap();
     assert!((cmax[0] - 1.0).abs() < 1e-12);
     assert!((cmax[1] - 2.0).abs() < 1e-12);
 }
@@ -89,10 +105,10 @@ fn composite_weighting_shifts_min_and_max_binding_channel() {
     let a = vec![1.0];
     let b = vec![1.0];
     let cmax = composite_psd(&[a.clone(), b.clone()], &[9.0, 1.0], CompositeMode::Max).unwrap();
-    // weights normalize to 0.9/0.1: max(0.9,0.1)=0.9 -> a binds the max.
-    assert!((cmax[0] - 0.9).abs() < 1e-12);
+    // weights relative to the largest are 1 and 1/9: max(1, 1/9)=1 -> a binds the max.
+    assert!((cmax[0] - 1.0).abs() < 1e-12);
     let cmin = composite_psd(&[a, b], &[9.0, 1.0], CompositeMode::Min).unwrap();
-    assert!((cmin[0] - 0.1).abs() < 1e-12); // b binds the min
+    assert!((cmin[0] - 1.0 / 9.0).abs() < 1e-12); // b binds the min
 }
 
 #[test]
@@ -193,14 +209,6 @@ fn config_rejects_every_bad_knob() {
     let bad = [
         HinvConfig {
             lambda: Some(-1.0),
-            ..Default::default()
-        },
-        HinvConfig {
-            suggest_beta: 0.0,
-            ..Default::default()
-        },
-        HinvConfig {
-            suggest_beta: 1.0,
             ..Default::default()
         },
         HinvConfig {
@@ -316,10 +324,8 @@ fn init_seed_matches_target_over_flat_unit_plant() {
         band,
     };
     let out = law.init(&fx.inputs()).expect("valid inputs");
-    // In-band bins ~ target. Not EXACT: the Tikhonov seed softens the divide, so with
-    // the default beta=0.05 on a unit plant the drive is target/(1+eps)^2 with
-    // eps=(0.05)^2, i.e. ~0.5% low. That softening is intended Tikhonov behavior, not error;
-    // allow ~1.5%. The point is the flat unit plant reproduces the flat target shape.
+    // In-band bins equal the target: every line is at the peak gain, far above the
+    // trust gain floor, so the seed is the exact inverse.
     for (k, (&d, &t)) in out
         .drive_psd
         .iter()
@@ -329,7 +335,7 @@ fn init_seed_matches_target_over_flat_unit_plant() {
         .skip(band.0)
     {
         assert!(
-            (d - t).abs() < 1.5e-2 * t.max(1e-9),
+            (d - t).abs() < 1e-12 * t.max(1e-9),
             "bin {k}: seed drive {d} != target {t}"
         );
     }
@@ -338,18 +344,190 @@ fn init_seed_matches_target_over_flat_unit_plant() {
     assert_eq!(out.drive_psd[n - 1], 0.0);
 }
 
+/// A plant that rolls off toward the low end of the band, as an electrodynamic
+/// shaker's acceleration gain does: a line at 0.03 of the in-band peak (under
+/// the 0.05 trust gain floor), then lines at 0.08, 0.15 and 0.2, and the peak
+/// gain 1 over the rest.
+fn low_end_rolloff_fixture() -> (Fixture, Vec<f64>) {
+    let n = 40;
+    let band = (4, 36);
+    let target = flat_target(n, band.0, band.1, 0.01);
+    let mut h = vec![1.0f64; n];
+    for (k, v) in h.iter_mut().enumerate().take(band.1).skip(band.0) {
+        *v = match k {
+            4 => 0.03,
+            5..=6 => 0.08,
+            7..=8 => 0.15,
+            9..=12 => 0.2,
+            _ => 1.0,
+        };
+    }
+    let h_mag2: Vec<f64> = h.iter().map(|&x| x * x).collect();
+    let fx = Fixture {
+        target: target.clone(),
+        measured: target.clone(),
+        h_mag2,
+        coherence: vec![1.0; n],
+        notched: vec![],
+        level_db: 0.0,
+        df_hz: 1.0,
+        band,
+    };
+    (fx, target)
+}
+
 #[test]
-fn trust_gate_holds_low_coherence_and_low_h_bins() {
+fn seed_is_the_exact_inverse_on_lines_above_the_trust_gain_floor() {
+    // Lines at 0.08, 0.15 and 0.2 of the peak gain are above a 0.05 trust
+    // floor, so the seed is target/|H|^2 there. A (0.05*Hmax)^2 Tikhonov seed
+    // is short by (1 + eps/|H|^2)^2: -2.9 dB at 0.08, -0.9 dB at 0.15, -0.5 dB
+    // at 0.2.
+    let (fx, target) = low_end_rolloff_fixture();
+    let cfg = HinvConfig {
+        trust_h_floor_frac: 0.05,
+        ..Default::default()
+    };
+    let mut law = HinvLaw::new(cfg, &target, fx.band, 1.0).unwrap();
+    let out = law.init(&fx.inputs()).expect("valid inputs");
+    let mut worst = 0.0f64;
+    for k in 5..=12 {
+        let want = target[k] / fx.h_mag2[k];
+        let err_db = 10.0 * (out.drive_psd[k] / want).log10();
+        eprintln!(
+            "line {k}: |H| {:.2} seed {err_db:+.3} dB",
+            fx.h_mag2[k].sqrt()
+        );
+        worst = worst.max(err_db.abs());
+    }
+    assert!(worst < 0.1, "seed off target/|H|^2 by {worst:.3} dB");
+    // The peak-gain lines are exact as well.
+    for k in 13..36 {
+        let err_db = 10.0 * (out.drive_psd[k] / target[k]).log10();
+        assert!(err_db.abs() < 0.1, "line {k}: {err_db:+.3} dB");
+    }
+}
+
+#[test]
+fn seed_is_the_exact_inverse_on_every_line_with_the_default_gate() {
+    // The gain floor is off by default: the line at 0.03 of the peak, which a
+    // 0.05 floor seeds 4.4 dB short, is seeded at target/|H|^2 like the rest.
+    let (fx, target) = low_end_rolloff_fixture();
+    let cfg = HinvConfig::default();
+    assert_eq!(
+        cfg.trust_h_floor_frac, 0.0,
+        "the gain floor is off by default"
+    );
+    let mut law = HinvLaw::new(cfg, &target, fx.band, 1.0).unwrap();
+    let out = law.init(&fx.inputs()).expect("valid inputs");
+    for k in fx.band.0..fx.band.1 {
+        let err_db = 10.0 * (out.drive_psd[k] * fx.h_mag2[k] / target[k]).log10();
+        assert!(
+            err_db.abs() < 1e-9,
+            "line {k}: |H| {:.2}, seed {err_db:+.3} dB off target/|H|^2",
+            fx.h_mag2[k].sqrt()
+        );
+    }
+}
+
+#[test]
+fn a_line_with_no_usable_gain_gets_no_drive_and_is_held() {
+    // With the floor off, nothing bounds the inverse but the gain itself: a line
+    // whose |H|^2 is 0, NaN or infinite gets no drive, and so does one whose
+    // inverse overflows. None of them reaches the drive as a non-finite value,
+    // and the gate holds the three with no usable gain.
+    let (mut fx, target) = low_end_rolloff_fixture();
+    fx.h_mag2[4] = 0.0;
+    fx.h_mag2[5] = f64::NAN;
+    fx.h_mag2[6] = f64::INFINITY;
+    fx.h_mag2[7] = 1e-320;
+    let mut law = HinvLaw::new(HinvConfig::default(), &target, fx.band, 1.0).unwrap();
+    let out = law.init(&fx.inputs()).expect("valid inputs");
+    for k in 4..=7 {
+        assert_eq!(out.drive_psd[k], 0.0, "line {k} (|H|^2 {})", fx.h_mag2[k]);
+    }
+    assert!(out.drive_psd.iter().all(|d| d.is_finite()));
+    let out = law.iterate(&fx.inputs()).expect("valid inputs");
+    for k in [4, 5, 6] {
+        assert!(
+            out.diagnostics.untrusted_bins.contains(&k),
+            "line {k} (|H|^2 {}) is not held",
+            fx.h_mag2[k]
+        );
+    }
+    assert!(out.drive_psd.iter().all(|d| d.is_finite()));
+}
+
+#[test]
+fn seed_holds_a_line_under_the_trust_gain_floor_at_the_floor() {
+    // With a 0.05 floor set, a line at 0.03 of the peak is under it: its seed is
+    // target over the floor's |H|^2, (0.05 * 1)^2, not target/0.03^2.
+    let (fx, target) = low_end_rolloff_fixture();
+    let cfg = HinvConfig {
+        trust_h_floor_frac: 0.05,
+        ..Default::default()
+    };
+    let floor2 = (cfg.trust_h_floor_frac * 1.0f64).powi(2);
+    let mut law = HinvLaw::new(cfg, &target, fx.band, 1.0).unwrap();
+    let out = law.init(&fx.inputs()).expect("valid inputs");
+    let d = out.drive_psd[4];
+    let want = target[4] / floor2;
+    let err_db = 10.0 * (d / want).log10();
+    eprintln!("gated line: seed {d:.4e}, target/floor {want:.4e}, {err_db:+.3} dB");
+    assert!(d.is_finite() && d > 0.0, "gated seed {d}");
+    assert!(
+        err_db.abs() < 0.01,
+        "gated seed off target/floor by {err_db:+.3} dB"
+    );
+    // And a line with no measured gain at all gets no drive.
+    let mut fx0 = fx;
+    fx0.h_mag2[4] = 0.0;
+    let cfg0 = HinvConfig {
+        trust_h_floor_frac: 0.05,
+        ..Default::default()
+    };
+    let mut law0 = HinvLaw::new(cfg0, &target, fx0.band, 1.0).unwrap();
+    let out0 = law0.init(&fx0.inputs()).expect("valid inputs");
+    assert_eq!(out0.drive_psd[4], 0.0);
+}
+
+#[test]
+fn an_explicit_lambda_is_still_tikhonov() {
+    // The operator's lambda keeps its meaning: |Hinv|^2 = |H|^2/(|H|^2+lambda)^2.
+    let (fx, target) = low_end_rolloff_fixture();
+    let lambda = 1e-2;
+    let cfg = HinvConfig {
+        lambda: Some(lambda),
+        ..Default::default()
+    };
+    let mut law = HinvLaw::new(cfg, &target, fx.band, 1.0).unwrap();
+    let out = law.init(&fx.inputs()).expect("valid inputs");
+    for k in fx.band.0..fx.band.1 {
+        let h2 = fx.h_mag2[k];
+        let want = target[k] * h2 / (h2 + lambda).powi(2);
+        assert!(
+            (out.drive_psd[k] - want).abs() <= 1e-12 * want,
+            "line {k}: {} vs {want}",
+            out.drive_psd[k]
+        );
+    }
+}
+
+/// One trim of a 16-line band with a low-coherence line (5, coherence 0.2), a
+/// coherent low-gain line (9, `|H|` 0.001 of the peak) and line 3 4x high,
+/// under `cfg`. Returns the lines held and the shape before and after.
+fn trim_with_a_low_coherence_and_a_low_gain_line(
+    cfg: HinvConfig,
+) -> (Vec<usize>, Vec<f64>, Vec<f64>) {
     let n = 20;
     let band = (2, 18);
     let target = flat_target(n, band.0, band.1, 1.0);
-    let mut law = HinvLaw::new(HinvConfig::default(), &target, band, 1.0).unwrap();
+    let mut law = HinvLaw::new(cfg, &target, band, 1.0).unwrap();
 
     let mut h_mag2 = vec![1.0; n];
     let mut coherence = vec![1.0; n];
     // Bin 5: low coherence (below 0.5 default floor).
     coherence[5] = 0.2;
-    // Bin 9: low |H| (below 0.05 * peak |H|; peak |H| = 1 so |H|^2 floor = 0.0025).
+    // Bin 9: low |H| (0.001 of the peak), fully coherent.
     h_mag2[9] = 1e-6;
     let fx0 = Fixture {
         target: target.clone(),
@@ -364,12 +542,14 @@ fn trust_gate_holds_low_coherence_and_low_h_bins() {
     law.init(&fx0.inputs()).expect("valid inputs");
     let shape_before = law.shape().to_vec();
 
-    // Measure a NON-UNIFORM error (bin 3 is 4x high, others on target). A uniform
-    // error is a level error the servo owns and the mean-preserving renorm cancels;
-    // a differential error is a SHAPE error the trim must correct at bin 3. The two
-    // untrusted bins (5 low-coherence, 9 low-|H|) must be held regardless.
+    // Measure a NON-UNIFORM error (bin 3 is 4x high, bins 5 and 9 4x low, the
+    // others on target). A uniform error is a level error the servo owns and
+    // the mean-preserving renorm cancels; a differential error is a SHAPE error
+    // the trim must correct at every trusted bin.
     let mut measured = target.clone();
     measured[3] = target[3] * 4.0;
+    measured[5] = target[5] * 0.25;
+    measured[9] = target[9] * 0.25;
     let fx = Fixture {
         target,
         measured,
@@ -381,19 +561,51 @@ fn trust_gate_holds_low_coherence_and_low_h_bins() {
         band,
     };
     let out = law.iterate(&fx.inputs()).expect("valid inputs");
-    assert!(out.diagnostics.untrusted_bins.contains(&5));
-    assert!(out.diagnostics.untrusted_bins.contains(&9));
-    // Held bins' shape is unchanged; the differentially-errored trusted bin moved.
+    (
+        out.diagnostics.untrusted_bins,
+        shape_before,
+        law.shape().to_vec(),
+    )
+}
+
+#[test]
+fn trust_gate_holds_low_coherence_bins_and_corrects_coherent_low_gain_bins() {
+    let (held, before, after) =
+        trim_with_a_low_coherence_and_a_low_gain_line(HinvConfig::default());
+    assert_eq!(
+        held,
+        vec![5],
+        "the default gate holds the low-coherence line only"
+    );
+    assert!((after[5] - before[5]).abs() < 1e-12, "held bin 5 moved");
+    // The trim is a shape: bin 9 against an on-target trusted bin. (Bin 9's
+    // seed carries most of the shape's sum, so the mean-preserving renorm
+    // moves the other lines down rather than bin 9 up; the servo owns level.)
+    let up_db = 10.0 * ((after[9] / after[10]) / (before[9] / before[10])).log10();
+    eprintln!("coherent low-gain bin 9: trimmed {up_db:+.3} dB against bin 10");
     assert!(
-        (law.shape()[5] - shape_before[5]).abs() < 1e-12,
-        "held bin 5 moved"
+        up_db > 1.0,
+        "coherent low-gain bin 9 was not raised: {up_db:+.3} dB"
     );
     assert!(
-        (law.shape()[9] - shape_before[9]).abs() < 1e-12,
-        "held bin 9 moved"
+        (after[3] - before[3]).abs() > 1e-9,
+        "trusted bin 3 did not move"
     );
+}
+
+#[test]
+fn an_operator_gain_floor_still_holds_low_gain_bins() {
+    let cfg = HinvConfig {
+        trust_h_floor_frac: 0.05,
+        ..Default::default()
+    };
+    let (held, before, after) = trim_with_a_low_coherence_and_a_low_gain_line(cfg);
+    assert_eq!(held, vec![5, 9]);
+    for k in [5, 9] {
+        assert!((after[k] - before[k]).abs() < 1e-12, "held bin {k} moved");
+    }
     assert!(
-        (law.shape()[3] - shape_before[3]).abs() > 1e-9,
+        (after[3] - before[3]).abs() > 1e-9,
         "trusted bin 3 did not move"
     );
 }
@@ -736,6 +948,18 @@ fn config_round_trips_through_json() {
 }
 
 #[test]
+fn a_config_saved_with_the_retired_suggest_beta_still_loads() {
+    // Configs and reports written before the seed took its floor from the trust
+    // gate carry `suggest_beta`; it is ignored, not refused.
+    let mut v = serde_json::to_value(HinvConfig::default()).unwrap();
+    v.as_object_mut()
+        .unwrap()
+        .insert("suggest_beta".into(), serde_json::json!(0.05));
+    let back: HinvConfig = serde_json::from_value(v).unwrap();
+    assert_eq!(back, HinvConfig::default());
+}
+
+#[test]
 fn every_operator_knob_reads_and_sets_its_own_field() {
     let d = HinvConfig::default();
     assert!(d.validate().is_ok());
@@ -771,7 +995,7 @@ fn every_operator_knob_reads_and_sets_its_own_field() {
             );
         }
     }
-    assert_eq!(d.knob("suggest_beta"), None, "not a knob");
+    assert_eq!(d.knob("servo_rate_db_per_s"), None, "not a knob");
 }
 
 #[test]
@@ -785,15 +1009,82 @@ fn a_knob_refuses_what_is_outside_its_declaration() {
         ("max_correction_db_per_iter", 0.0),
         ("divergence_n", 2.5),
         ("divergence_n", 0.0),
-        ("suggest_beta", 0.1),
+        ("servo_rate_db_per_s", 0.5),
     ] {
         assert!(c.set_knob(key, v).is_err(), "{key} = {v} was accepted");
     }
     assert_eq!(c, HinvConfig::default(), "a refused value changes nothing");
     c.set_knob("lambda", 0.0).unwrap();
-    assert_eq!(c.lambda, None, "0 is the suggest policy");
+    assert_eq!(c.lambda, None, "0 is the floored exact inverse");
     c.set_knob("lambda", 2.5e-3).unwrap();
     assert_eq!(c.lambda, Some(2.5e-3));
     c.set_knob("divergence_n", 12.0).unwrap();
     assert_eq!(c.divergence_n, 12);
+}
+
+/// A held line handed a new gain once it is trusted moves to the inverse of
+/// that gain at the clamp rate; a held line whose coherence recovers with its
+/// gain unchanged is trimmed as before, not seeded again.
+#[test]
+fn a_released_line_with_a_new_gain_moves_to_its_inverse_at_the_clamp_rate() {
+    let n = 20;
+    let band = (2, 18);
+    let target = flat_target(n, band.0, band.1, 1.0);
+    let cfg = HinvConfig::default();
+    let clamp_db = cfg.max_correction_db_per_iter;
+    let mut law = HinvLaw::new(cfg, &target, band, 1.0).unwrap();
+    // Lines 4 and 6 identify at coherence 0.1; line 4's gain read 8 dB high
+    // (so its seed is 8 dB low), line 6's is right.
+    let mut h_mag2 = vec![1.0; n];
+    let mut coherence = vec![1.0; n];
+    coherence[4] = 0.1;
+    coherence[6] = 0.1;
+    h_mag2[4] = 10f64.powf(0.8);
+    let mut fx = Fixture {
+        target: target.clone(),
+        measured: target.clone(),
+        h_mag2,
+        coherence,
+        notched: vec![],
+        level_db: 0.0,
+        df_hz: 1.0,
+        band,
+    };
+    law.init(&fx.inputs()).expect("seed");
+    let seed4 = law.shape()[4];
+    assert!((10.0 * seed4.log10() + 8.0).abs() < 1e-9, "seed {seed4}");
+    // Held: the plant's true gain is 1, so line 4 measures 8 dB low.
+    fx.measured[4] = seed4;
+    let out = law.iterate(&fx.inputs()).expect("held loop");
+    assert_eq!(out.diagnostics.untrusted_bins, vec![4, 6]);
+    assert_eq!(law.shape()[4], seed4, "a held line moved");
+
+    // Released: coherent, line 4 with its true gain, line 6 with its own.
+    fx.coherence[4] = 0.9;
+    fx.coherence[6] = 0.9;
+    fx.h_mag2[4] = 1.0;
+    let mut steps = Vec::new();
+    for _ in 0..6 {
+        let before = law.shape().to_vec();
+        // The measurement follows the drive on a unit plant.
+        fx.measured = law.drive_psd();
+        let out = law.iterate(&fx.inputs()).expect("loop");
+        assert!(out.diagnostics.untrusted_bins.is_empty());
+        let after = law.shape();
+        steps.push(10.0 * (after[4] / before[4]).log10());
+        // Line 6 (gain unchanged, on target) is trimmed, not seeded again.
+        assert!((10.0 * (after[6] / before[6]).log10()).abs() < 0.2);
+    }
+    eprintln!("released line 4 steps (dB) {steps:+.2?}");
+    // At most the clamp a loop (the renorm adds a hair), the first ones at it.
+    assert!(steps.iter().all(|s| *s <= clamp_db + 0.05), "{steps:?}");
+    assert!(
+        steps[0] > clamp_db - 0.1 && steps[1] > clamp_db - 0.1,
+        "{steps:?}"
+    );
+    let end_db = 10.0 * law.shape()[4].log10();
+    assert!(
+        end_db.abs() < 0.3,
+        "line 4 ends {end_db:+.2} dB off its inverse"
+    );
 }

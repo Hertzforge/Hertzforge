@@ -41,6 +41,7 @@ def test_every_twr_golden_is_checked_here():
     # The Rust, TypeScript and Python suites read the same files in schema/golden/.
     names = {p.name.split('.')[0] for p in GOLDEN.iterdir()
              if ('_twr_' in p.name or p.name.split('.')[0].endswith('_twr'))
+             and '_mimo_twr_' not in p.name
              and not p.name.endswith('.expected.json')}
     assert names == set(TEXT) | set(BINARY), sorted(names ^ (set(TEXT) | set(BINARY)))
 
@@ -106,7 +107,12 @@ def test_a_configuration_carries_every_field_and_the_ceiling_is_required(validat
     config = _text('request_twr_configure')['params']['config']
     assert set(config) == {'title', 'reference', 'prep', 'section', 'pads', 'acquisition',
                            'identification', 'inverse', 'correction', 'control', 'schedule',
-                           'run', 'adaptation', 'limits', 'feasibility', 'capture', 'metadata'}
+                           'run', 'adaptation', 'limits', 'feasibility', 'operator', 'article',
+                           'notes', 'specification', 'record', 'metadata'}
+    # one way to record: the module's own capture is not a member any more
+    bad = copy.deepcopy(config)
+    bad['capture'] = {'auto_start': True, 'run_name': 'twr_run'}
+    _refused(validate, bad, 'twrConfig')
     bad = copy.deepcopy(config)
     del bad['limits']['drive_vpk_ceiling']
     _refused(validate, bad, 'twrConfig')

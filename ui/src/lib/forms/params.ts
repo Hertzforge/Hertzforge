@@ -82,7 +82,8 @@ export function defaultFor(p: ParamDescriptor): ParamValue {
 /**
  * Every param's starting value. A project-object param filled from the same objects as an earlier
  * one starts on an object the earlier ones have not taken, when there is one: two shape sets to
- * match or compare start as two sets, not one set twice.
+ * match or compare start as two sets, not one set twice. An optional param that starts on (none)
+ * takes no object: a second optional one starts on (none) too, not on the first object.
  */
 export function defaultValues(params: ParamDescriptor[]): ParamValues {
 	const taken = new Map<string, Set<ParamValue>>();
@@ -90,7 +91,7 @@ export function defaultValues(params: ParamDescriptor[]): ParamValues {
 		params.map((p) => {
 			let value = defaultFor(p);
 			const source = objectKinds(p).length || objectVerb(p) ? p.options_from : undefined;
-			if (source) {
+			if (source && value !== '') {
 				const used = taken.get(source) ?? new Set();
 				if (used.has(value)) value = optionsFor(p).find((o) => !used.has(o.value))?.value ?? value;
 				used.add(value);
@@ -181,6 +182,37 @@ export function withDisplayLengths(params: ParamDescriptor[], unit: string | nul
 	return params.map((p) =>
 		p.length ? { ...p, unit: p.unit && unit ? unit : undefined, label: p.label.replace(' [m]', unit ? ` [${unit}]` : '') } : p
 	);
+}
+
+/** A unit system's unit for a quantity, and what takes it to SI. */
+export interface DisplayUnit {
+	unit: string;
+	to_si: number;
+}
+
+/**
+ * The params as the display system shows them: a `quantity` param in the system's unit for it,
+ * its default the same amount in that unit.
+ */
+export function withDisplayQuantities(params: ParamDescriptor[], units: Record<string, DisplayUnit>): ParamDescriptor[] {
+	return params.map((p) => {
+		const shown = p.quantity ? units[p.quantity] : undefined;
+		if (!shown) return p;
+		// a default is a round number in its new unit too
+		const held = typeof p.default === 'number' ? Number((p.default / shown.to_si).toPrecision(4)) : p.default;
+		return { ...p, unit: shown.unit, default: held };
+	});
+}
+
+/** What a form holds after the display system changed: each `quantity` param the same amount in the new unit (`ratios`: old unit in the new). */
+export function rescaledQuantities(params: ParamDescriptor[], values: ParamValues, ratios: Record<string, number>): ParamValues {
+	const out = { ...values };
+	for (const p of params) {
+		const ratio = p.quantity ? ratios[p.quantity] : undefined;
+		const held = out[p.name];
+		if (ratio !== undefined && typeof held === 'number' && Number.isFinite(held)) out[p.name] = roundedLength(held * ratio);
+	}
+	return out;
 }
 
 function roundedLength(value: number): number {

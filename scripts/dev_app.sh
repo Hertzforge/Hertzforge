@@ -18,6 +18,15 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 PORT=5191
 
+# The window framework takes the app for a development build only when it runs from a
+# folder named target (target/debug); from any other build folder it looks for an
+# installed app's resources and stops at start ("The app's own folders could not be found").
+if [[ -n "${CARGO_TARGET_DIR:-}" && "$(basename "$CARGO_TARGET_DIR")" != target ]]; then
+  echo "dev_app.sh: CARGO_TARGET_DIR is $CARGO_TARGET_DIR; the app starts only from a build folder named target." >&2
+  echo "dev_app.sh: use ${CARGO_TARGET_DIR%/}/target, or leave CARGO_TARGET_DIR unset." >&2
+  exit 1
+fi
+
 # rustup from Homebrew puts no cargo on the PATH
 if ! command -v cargo >/dev/null && command -v rustup >/dev/null; then
   PATH="$(dirname "$(rustup which cargo)"):$PATH"

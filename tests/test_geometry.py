@@ -212,6 +212,129 @@ def test_a_run_of_beams_chains_back_into_its_line():
     assert not geo.is_drawn_line(group) and not geo.drawn_lines()
 
 
+def test_a_rigid_element_on_four_nodes_is_not_a_drawn_line(tmp_path):
+    """A rigid element (122) joins however many nodes it was given, though
+    its type entry says two: on four nodes it is not a line, and a UNV
+    round trip keeps all four rather than writing the first two as a
+    beam."""
+    from hertzforge import io
+
+    geo = hertzforge.Geometry(node_id=[1, 2, 3, 4],
+                              node_xyz=[[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]],
+                              length_unit='m')
+    geo.add_element([1, 2, 3, 4], elem_type=122)
+    assert not geo.is_drawn_line(int(geo.elem_group[0]))
+    assert geo.drawn_lines() == []
+    path = tmp_path / 'rigid.unv'
+    io.export_file(geo, path, format='unv')
+    back = hertzforge.import_file(str(path))
+    assert back.elem_type.tolist() == [122]
+    assert [list(map(int, c)) for c in back.elem_conn] == [[1, 2, 3, 4]]
+
+
+def test_the_delete_methods_take_one_id_as_their_docstrings_say():
+    """Each says 'int or sequence of int': a lone id deletes as a list of
+    one does."""
+    geo = hertzforge.import_file(PLATE_EXO, length_unit='m')
+    node = int(geo.node_id[0])
+    assert geo.delete_nodes(node)['nodes'] == 1
+    element = int(geo.elem_id[0])
+    assert geo.delete_elements(element) == {'elements': 1}
+    assert geo.delete_elements(np.int64(geo.elem_id[0]), nodes=True)['elements'] == 1
+    group = geo.add_group('spare')
+    assert geo.delete_groups(group)['groups'] == 1
+    cs = geo.add_coordinate_system(origin=[1.0, 0.0, 0.0], name='spare')
+    assert geo.delete_coordinate_systems(cs)['coordinate_systems'] == 1
+    geo.validate()
+
+
+def test_an_element_is_not_put_in_an_empty_group_made_for_another_family():
+    """An empty element group made for quads holds quads, as
+    `move_elements` reads it: a beam is neither put in it by default nor
+    accepted in it by name."""
+    geo = hertzforge.Geometry(node_id=[1, 2, 3, 4], node_xyz=np.eye(4, 3),
+                              length_unit='m')
+    quads = geo.add_group('skin', family='quads')
+    row = geo.add_element([1, 2])
+    assert int(geo.elem_group[row]) != quads, 'the beam went in its own group'
+    with pytest.raises(ValueError, match=f'element group {quads} holds quads'):
+        geo.add_element([2, 3], group=quads)
+    row = geo.add_element([1, 2, 3, 4])
+    assert int(geo.elem_group[row]) == quads, 'a quad goes in the group made for it'
+
+
+def test_many_elements_are_not_put_in_an_empty_group_made_for_another_family():
+    """`add_elements` keeps the rule `add_element` keeps, and a refused call
+    adds nothing."""
+    geo = hertzforge.Geometry(node_id=[1, 2, 3, 4], node_xyz=np.eye(4, 3),
+                              length_unit='m')
+    quads = geo.add_group('skin', family='quads')
+    with pytest.raises(ValueError, match=f'element group {quads} would hold beams and quads'):
+        geo.add_elements([[1, 2], [2, 3]], [21, 21], [quads, quads])
+    assert len(geo.elem_conn) == 0
+    geo.add_elements([[1, 2, 3, 4]], [44], [quads])
+    assert geo.elem_group.tolist() == [quads]
+
+
+def test_a_quad8s_mesh_size_is_its_shortest_edge_not_a_bricks():
+    """Align Meshes' reach reads a brick's middle edge from its first
+    corner; a quad8 has eight nodes too, and is read by its shortest
+    edge as every other element is."""
+    xyz = [[0, 0, 0], [1, 0, 0], [2, 0, 0], [2, 1, 0], [2, 2, 0], [1, 2, 0], [0, 2, 0],
+           [0, 1, 0]]
+    geo = hertzforge.Geometry(node_id=range(1, 9), node_xyz=xyz, length_unit='m')
+    geo.add_element(range(1, 9), elem_type=45)
+    assert geo.node_spacing() == pytest.approx(1.0)
+    assert geo.align_reach() == pytest.approx(0.5)
+
+
+def test_equality_reads_what_a_native_save_keeps(tmp_path):
+    """Two geometries alike but for an element group's name, properties
+    or family, a part's solids, a mate, the view, a sensor's choice or
+    the mass properties are not equal; one carrying all of those reads
+    back equal from a native save."""
+    import copy
+
+    from hertzforge.core import mates, solids
+    from hertzforge.core.fem import GroupProperties, Material, Section
+    from hertzforge.core.geometry import View
+    from hertzforge.core.rigid import MassProperties
+
+    geo = hertzforge.import_file(PLATE_EXO, length_unit='m')
+    group = int(geo.group_id[0])
+    geo.group_name[0] = 'plate'
+    geo.group_properties[group] = GroupProperties(
+        Material('al', 70e9, 2700.0, 0.33), thickness=0.003)
+    beams = geo.add_group('frame', family='beams')
+    geo.group_properties[beams] = GroupProperties(
+        Material('al', 70e9, 2700.0, 0.33), section=Section('rod', 1e-4, 1e-9, 1e-9, 2e-9))
+    block = solids.add_block(geo, (0, 0, 0), (0.1, 0.1, 0.1), name='block')
+    geo.group_solids[group] = (block,)
+    nodes = geo.node_id.tolist()
+    mates.add(geo, (group, group), nodes[:2], nodes[2:4], name='seam')
+    geo.view = View(eye=(0, -1, 0))
+    geo.sensor_choices = {'A1': {'node': nodes[0]}}
+    geo.mass_properties = MassProperties((0.0, 0.0, 0.1))
+
+    changes = [lambda g: g.group_name.__setitem__(0, 'other'),
+               lambda g: g.group_properties.pop(group),
+               lambda g: g.group_family.clear(),
+               lambda g: g.group_solids.clear(),
+               lambda g: g.solids.clear(),
+               lambda g: g.mates.clear(),
+               lambda g: setattr(g, 'view', None),
+               lambda g: g.sensor_choices.clear(),
+               lambda g: setattr(g, 'mass_properties', None)]
+    for change in changes:
+        other = copy.deepcopy(geo)
+        change(other)
+        assert other != geo
+
+    path = str(tmp_path / 'kept.hforge')
+    geo.save(path)
+    assert hertzforge.Geometry.load(path) == geo
+
+
 def test_delete_coordinate_system_reassigns_its_nodes():
     identity = np.vstack([np.eye(3), np.zeros(3)])
     geo = hertzforge.Geometry(node_id=[1, 2], node_xyz=[[0, 0, 0], [1, 0, 0]],
@@ -465,3 +588,13 @@ def test_a_geometry_with_drawn_lines_saves_and_reads_back(tmp_path, fmt):
         assert sum(len(line['chains']) for line in back.drawn_lines()) == \
             sum(len(line['chains']) for line in geo.drawn_lines()), \
             'every run of every drawn line comes back'
+
+
+def test_a_set_of_points_has_the_extent_of_its_farthest_from_the_mean():
+    from hertzforge.core.geometry import point_extent
+
+    assert point_extent([[0, 0, 0], [2, 0, 0]]) == pytest.approx(1.0)
+    assert point_extent([[0, 0, 0], [0, 6, 0], [0, 0, 0]]) == pytest.approx(4.0)
+    # none, or all at one place, is 1, so a length scaled by it is never zero
+    assert point_extent(np.zeros((0, 3))) == 1.0
+    assert point_extent([[3, 4, 5]]) == 1.0

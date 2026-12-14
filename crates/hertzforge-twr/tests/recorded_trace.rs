@@ -20,12 +20,18 @@
 //!
 //! The trace was recorded once, before the seam changed anything, into
 //! `tests/data/twr_trace.txt`. On the platform it was recorded on (its first
-//! line says which) the trace must match byte for byte. On another platform
-//! the floating-point library may round a last bit differently, so the drive
-//! hashes are not compared there and every number is held to a relative 1e-9;
-//! everything discrete must still match.
+//! line says which: the OS, its release and the architecture) the trace must
+//! match byte for byte. On another platform the floating-point library may
+//! round a last bit differently, so the drive hashes are not compared there and
+//! every number is held to a relative 1e-9; everything discrete must still
+//! match. Another release of the same OS counts as another platform: the
+//! system math library is the OS's, and macOS 26 and 27 round the drive's last
+//! bits apart.
 //!
-//! `HERTZFORGE_RECORD_TRACE=1` rewrites the file. Only do that when the run
+//! Windows has a trace of its own, `tests/data/twr_trace_windows.txt`, recorded
+//! there and held byte for byte (see `windows_golden_path`).
+//!
+//! `HERTZFORGE_RECORD_TRACE=1` rewrites this platform's file. Only do that when the run
 //! without the seam is meant to change, and say so in the commit.
 //!
 //! Re-recorded once, when the rms and peak errors came to be taken about the
@@ -33,6 +39,22 @@
 //! one `not_converged` trip's `error_pct` moved (at most 0.034 and 0.29
 //! points, and 0.0045), and every drive hash, gate, clamp, clip, state, level
 //! and end held.
+//!
+//! Re-recorded once more, when the identification noise's Box-Muller sine came
+//! to be the plain `sin` of its angle in every build (`hertzforge-dsp`'s
+//! `GaussRng`): before, an incremental and a non-incremental build drew noise
+//! a last bit apart on macOS, and only one of them matched this file. Every
+//! drive hash moved and `drive_rms` by at most 3.1e-16 relative; every other
+//! number, gate, clamp, clip, state, level and end held.
+//!
+//! Re-recorded when the identification came to estimate the plant gain with
+//! H1 (`|Gxy|/Gxx`) instead of `sqrt(Gyy/Gxx)`. At the fixtures' coherence
+//! (band mean 0.998) the identified gain falls slightly, so every first drive
+//! rose: `drive_rms` by 0.26% (0.42% at most, in the sign flip), the plays'
+//! `rms_pct` by at most 0.20 points outside the two aborting fixtures (2.57
+//! points in the sign flip's last diverging play), and the clip fixture's
+//! clipped counts by one to three samples. Every gate, state, level, iteration
+//! and end held, and both trips are of the same kind at the same play.
 
 mod common;
 
@@ -230,17 +252,58 @@ fn record_all() -> String {
 
 fn platform() -> String {
     format!(
-        "# recorded on {} {}",
+        "# recorded on {} {} {}",
         std::env::consts::OS,
+        os_release(),
         std::env::consts::ARCH
     )
 }
 
+/// The OS release, where the trace is recorded byte for byte; elsewhere a
+/// placeholder, as no golden is held to those platforms' bits.
+fn os_release() -> String {
+    #[cfg(target_os = "macos")]
+    {
+        let out = std::process::Command::new("sw_vers")
+            .arg("-productVersion")
+            .output()
+            .expect("sw_vers runs on macOS");
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        "any".to_owned()
+    }
+}
+
 fn golden_path() -> PathBuf {
+    data_dir().join("twr_trace.txt")
+}
+
+/// The Windows recording. Windows' math library rounds the drive's last bits
+/// apart from macOS', and in the clip fixture eight plays at full level grow
+/// that to a relative 1.4e-8 in a play's spectral error, past the 1e-9 the
+/// comparison across platforms allows, with every gate, clip count, state and
+/// end the same. So Windows is held byte for byte to a trace of its own,
+/// recorded there, and every other platform to the macOS trace.
+fn windows_golden_path() -> PathBuf {
+    data_dir().join("twr_trace_windows.txt")
+}
+
+fn data_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
         .join("data")
-        .join("twr_trace.txt")
+}
+
+/// The trace this platform is held to: its own recording where it has one,
+/// otherwise the macOS trace.
+fn golden_for_here() -> PathBuf {
+    if cfg!(target_os = "windows") {
+        windows_golden_path()
+    } else {
+        golden_path()
+    }
 }
 
 /// Two lines agree when every token does: words exactly, numbers to a
@@ -283,7 +346,7 @@ fn same_within_rounding(want: &str, got: &str) -> Result<(), String> {
 #[test]
 fn the_run_without_the_seam_is_unchanged() {
     let got = format!("{}\n{}", platform(), record_all());
-    let path = golden_path();
+    let path = golden_for_here();
     if std::env::var_os("HERTZFORGE_RECORD_TRACE").is_some() {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, &got).unwrap();
@@ -296,38 +359,87 @@ fn the_run_without_the_seam_is_unchanged() {
             path.display()
         )
     });
-    if want.lines().next() == Some(platform().as_str()) {
+    if let Err(e) = compare_trace(&want, &got, &platform()) {
+        panic!("{e}");
+    }
+}
+
+/// `want` against `got`, run where `here` is the platform line: byte for
+/// byte when `want` was recorded here (the same OS release), otherwise line
+/// by line with `same_within_rounding`.
+fn compare_trace(want: &str, got: &str, here: &str) -> Result<(), String> {
+    if want.lines().next() == Some(here) {
         if want != got {
             for (i, (w, g)) in want.lines().zip(got.lines()).enumerate() {
                 if w != g {
-                    panic!("the trace moved at line {}:\n  was {w}\n  now {g}", i + 1);
+                    return Err(format!(
+                        "the trace moved at line {}:\n  was {w}\n  now {g}",
+                        i + 1
+                    ));
                 }
             }
-            panic!(
+            return Err(format!(
                 "the trace moved: {} lines recorded, {} now",
                 want.lines().count(),
                 got.lines().count()
-            );
+            ));
         }
-        return;
+        return Ok(());
     }
     let (wl, gl): (Vec<&str>, Vec<&str>) = (
         want.lines().skip(1).collect(),
         got.lines().skip(1).collect(),
     );
-    assert_eq!(
-        wl.len(),
-        gl.len(),
-        "the trace has a different number of lines"
-    );
+    if wl.len() != gl.len() {
+        return Err(format!(
+            "the trace has a different number of lines: {} recorded, {} now",
+            wl.len(),
+            gl.len()
+        ));
+    }
     for (i, (w, g)) in wl.iter().zip(&gl).enumerate() {
-        if let Err(e) = same_within_rounding(w, g) {
-            panic!(
+        same_within_rounding(w, g).map_err(|e| {
+            format!(
                 "the trace moved at line {}: {e}\n  was {w}\n  now {g}",
                 i + 2
-            );
-        }
+            )
+        })?;
     }
+    Ok(())
+}
+
+#[test]
+fn only_the_recording_release_is_held_to_the_bits() {
+    let here = platform();
+    // The platform line names the release as its own token, between the OS
+    // and the architecture.
+    let tokens: Vec<&str> = here.split(' ').collect();
+    assert_eq!(tokens.len(), 6, "{here}");
+    assert_eq!(tokens[3], std::env::consts::OS, "{here}");
+    assert_eq!(tokens[5], std::env::consts::ARCH, "{here}");
+    if cfg!(target_os = "macos") {
+        assert!(
+            tokens[4].starts_with(|c: char| c.is_ascii_digit()) && tokens[4].contains('.'),
+            "the macOS release, as sw_vers gives it: {here}"
+        );
+    }
+    let play = "a play=0 rms_pct=5.0237728630191 gated=true drive_sha=00";
+    let rehashed = "a play=0 rms_pct=5.023772863019105 gated=true drive_sha=ff";
+    let ungated = "a play=0 rms_pct=5.0237728630191 gated=false drive_sha=00";
+    let now = |line: &str| format!("{here}\n{line}");
+    // Recorded on this release: another last bit or hash is a move.
+    assert!(compare_trace(&now(play), &now(rehashed), &here).is_err());
+    assert!(compare_trace(&now(play), &now(play), &here).is_ok());
+    // Recorded on another release of this OS: hashes are skipped and numbers
+    // held to 1e-9, but a discrete value must still match.
+    let elsewhere = format!(
+        "# recorded on {} 0.0-another {}\n",
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    );
+    assert!(compare_trace(&format!("{elsewhere}{play}"), &now(rehashed), &here).is_ok());
+    let e = compare_trace(&format!("{elsewhere}{play}"), &now(ungated), &here).unwrap_err();
+    assert!(e.contains("gated=true against gated=false"), "{e}");
 }
 
 #[test]

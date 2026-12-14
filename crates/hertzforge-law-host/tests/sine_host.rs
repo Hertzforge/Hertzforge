@@ -4,8 +4,8 @@
 //! a late one stopped within its budget plus two epoch ticks (1 ms each).
 
 use hertzforge_law_host::{
-    AnyLaw, HostConfig, LawError, LawHost, Param, ParamValue, SineHold, SineIdentification,
-    SineInputs, SineLawInstance, SineOutputRule, SineSetup,
+    AnyLaw, DeadlineClock, HostConfig, LawError, LawHost, Param, ParamValue, SineHold,
+    SineIdentification, SineInputs, SineLawInstance, SineOutputRule, SineSetup,
 };
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 fn law_bytes(name: &str) -> Vec<u8> {
     let file = format!("{name}.wasm");
     let exe = std::env::current_exe().expect("the test binary knows its own path");
-    for dir in exe.ancestors().skip(1).take(4) {
+    for dir in exe.ancestors().skip(1) {
         let p: PathBuf = dir.join("wasm32-wasip2").join("release").join(&file);
         if p.is_file() {
             return std::fs::read(&p).unwrap();
@@ -294,4 +294,282 @@ fn a_spinning_sine_law_is_stopped_within_two_epoch_ticks_of_its_budget() {
         worst <= 2 * HostConfig::default().epoch_tick,
         "overshoot {worst:?}"
     );
+}
+
+/// The law check's clock: the thread's CPU time, with the check's 1 s
+/// real-time backstop.
+const CHECK_CLOCK: DeadlineClock = DeadlineClock::ThreadCpu {
+    wall_backstop: Duration::from_secs(1),
+};
+
+/// On the thread CPU clock (the law check's, decided by Kevin, 2026-12-05) a
+/// law that works past its budget is still stopped at the budget, not at the
+/// real-time backstop, and stays stopped.
+#[test]
+fn on_the_thread_cpu_clock_a_busy_sine_law_is_still_stopped_at_its_budget() {
+    let host = LawHost::new(HostConfig::default()).unwrap();
+    let mut law = instance(&host, "spin", 1);
+    assert_eq!(
+        law.deadline_clock(),
+        DeadlineClock::Wall,
+        "a new instance is on real time"
+    );
+    law.set_deadline_clock(CHECK_CLOCK);
+    let (law, r, took) = tick_once(law, TICK_BUDGET);
+    assert_eq!(
+        r,
+        Err(LawError::Deadline {
+            budget: TICK_BUDGET
+        }),
+        "stopped on its CPU budget, not the backstop"
+    );
+    assert!(
+        took >= TICK_BUDGET && took < Duration::from_secs(1),
+        "{took:?}"
+    );
+    assert!(law.is_poisoned());
+}
+
+#[cfg(unix)]
+mod paused {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::sync::Arc;
+
+    /// How long each pause holds the law's thread off the CPU.
+    const PAUSE: Duration = Duration::from_millis(3);
+    /// How long the thread runs between pauses, from the end of one (however
+    /// late the sleep wakes) to the next.
+    const RUN: Duration = Duration::from_micros(400);
+    /// Whether the thread is held in a pause.
+    static HELD: AtomicBool = AtomicBool::new(false);
+    /// The pauses the thread has taken.
+    static TAKEN: AtomicU32 = AtomicU32::new(0);
+    /// The CPU time the law's tick works for: half its 2.5 ms budget, and three
+    /// times what the thread runs between pauses, so several land in it.
+    const WORK_CPU_S: f64 = 1.2e-3;
+    /// The pauses one tick is given. Delivering a pause costs the thread CPU
+    /// time of its own, which the thread clock is right to charge, so the
+    /// count is bounded: four hold the tick for 12 ms of real time against its
+    /// 2.5 ms budget, and their delivery stays well inside the half of the
+    /// budget the work leaves. Unbounded, a tick a busy host stretched took a
+    /// fifth pause, and the work with five deliveries reached the budget.
+    const PAUSES: u32 = 4;
+    /// The pauses that must land in a tick for it to show the thread clock
+    /// leaving a hold uncharged. One can land before the call's deadline is
+    /// set, so a tick with one pause may never have been held inside the call.
+    const LANDED: u32 = 2;
+    /// How long ticks are taken on one clock before the test gives up on a
+    /// host that yields none it can judge.
+    const TRY_FOR: Duration = Duration::from_secs(20);
+    /// A tick held longer than this is not judged: the thread clock's own
+    /// real-time backstop (`CHECK_CLOCK`, 1 s) would be near.
+    const TOO_LONG: Duration = Duration::from_millis(500);
+
+    extern "C" fn hold(_: libc::c_int) {
+        let ts = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: PAUSE.as_nanos() as libc::c_long,
+        };
+        // SAFETY: nanosleep is async-signal-safe; `ts` is valid.
+        unsafe { libc::nanosleep(&ts, std::ptr::null_mut()) };
+        TAKEN.fetch_add(1, Ordering::SeqCst);
+        HELD.store(false, Ordering::SeqCst);
+    }
+
+    fn thread_cpu_s() -> f64 {
+        let mut ts = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        // SAFETY: `ts` is a valid, writable timespec.
+        unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) };
+        ts.tv_sec as f64 + ts.tv_nsec as f64 * 1e-9
+    }
+
+    struct Thread(libc::pthread_t);
+    // SAFETY: a pthread_t is an id; it is only passed to pthread_kill.
+    unsafe impl Send for Thread {}
+
+    /// One paused tick: its result, its real time, the pauses that landed in
+    /// it and the CPU time the thread clock charged the calling thread for it.
+    struct Paused {
+        law: SineLawInstance,
+        r: Result<f64, LawError>,
+        took: Duration,
+        pauses: u32,
+        cpu_s: f64,
+    }
+
+    /// Engage `law`, then one tick against a response 1 dB low with the
+    /// calling thread paused for `PAUSE`, then let run for `RUN`, `PAUSES`
+    /// times from the moment the tick is called.
+    fn paused_tick(mut law: SineLawInstance, budget: Duration) -> Paused {
+        // SAFETY: installs a handler that only sleeps; SA_RESTART so a pause
+        // does not fail an interrupted system call.
+        unsafe {
+            let mut sa: libc::sigaction = std::mem::zeroed();
+            sa.sa_sigaction = hold as extern "C" fn(libc::c_int) as libc::sighandler_t;
+            sa.sa_flags = libc::SA_RESTART;
+            libc::sigemptyset(&mut sa.sa_mask);
+            libc::sigaction(libc::SIGUSR1, &sa, std::ptr::null_mut());
+        }
+        let e = law.engage(&inputs(0, 0.0, 0.0), BUDGET).unwrap();
+        // SAFETY: pthread_self has no preconditions.
+        let me = Thread(unsafe { libc::pthread_self() });
+        let ready = Arc::new(AtomicBool::new(false));
+        let go = Arc::new(AtomicBool::new(false));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (up, g, s) = (ready.clone(), go.clone(), stop.clone());
+        let pauser = std::thread::spawn(move || {
+            let me = me;
+            up.store(true, Ordering::SeqCst);
+            while !g.load(Ordering::SeqCst) {
+                std::hint::spin_loop();
+            }
+            // Each pause is sent once the last has ended and the thread has run
+            // for `RUN`, timed by spinning: a sleep on a busy host wakes late.
+            for _ in 0..PAUSES {
+                if s.load(Ordering::SeqCst) {
+                    break;
+                }
+                HELD.store(true, Ordering::SeqCst);
+                // SAFETY: the target thread is alive until this thread is joined.
+                unsafe { libc::pthread_kill(me.0, libc::SIGUSR1) };
+                while HELD.load(Ordering::SeqCst) && !s.load(Ordering::SeqCst) {
+                    std::hint::spin_loop();
+                }
+                let t = Instant::now();
+                while t.elapsed() < RUN && !s.load(Ordering::SeqCst) {
+                    std::hint::spin_loop();
+                }
+            }
+        });
+        // The tick starts once the pausing thread runs: on a busy host a thread
+        // just made may not get a CPU before a tick of a millisecond is over.
+        while !ready.load(Ordering::SeqCst) {
+            std::thread::yield_now();
+        }
+        let (taken, cpu0) = (TAKEN.load(Ordering::SeqCst), thread_cpu_s());
+        let t0 = Instant::now();
+        go.store(true, Ordering::SeqCst);
+        let r = law
+            .tick(&inputs(1, 10f64.powf(-1.0 / 20.0), e.drive), budget)
+            .map(|o| o.drive);
+        let took = t0.elapsed();
+        let cpu_s = thread_cpu_s() - cpu0;
+        let pauses = TAKEN.load(Ordering::SeqCst) - taken;
+        stop.store(true, Ordering::SeqCst);
+        pauser.join().unwrap();
+        Paused {
+            law,
+            r,
+            took,
+            pauses,
+            cpu_s,
+        }
+    }
+
+    /// The fixture's `work` count whose tick takes about `WORK_CPU_S` of CPU
+    /// time on this machine (median of five, unpaused).
+    fn work_for(host: &LawHost) -> i64 {
+        let mut law = instance(host, "work", 1000);
+        let e = law.engage(&inputs(0, 0.0, 0.0), BUDGET).unwrap();
+        let mut each: Vec<f64> = (1..=5)
+            .map(|k| {
+                let t0 = thread_cpu_s();
+                law.tick(&inputs(k, 1.0, e.drive), BUDGET).unwrap();
+                thread_cpu_s() - t0
+            })
+            .collect();
+        each.sort_by(f64::total_cmp);
+        ((1000.0 * WORK_CPU_S / each[2]).round() as i64).clamp(1, 100_000)
+    }
+
+    /// What one paused tick did, for a failure's message.
+    fn said(p: &Paused) -> String {
+        format!(
+            "{:?} after {:?}, {} pauses, {:.2} ms of CPU time",
+            p.r,
+            p.took,
+            p.pauses,
+            p.cpu_s * 1e3
+        )
+    }
+
+    /// Give up when `start` is `TRY_FOR` ago, naming the last ticks taken.
+    fn still_trying(start: Instant, seen: &mut Vec<String>, p: &Paused, what: &str) {
+        seen.push(said(p));
+        if seen.len() > 8 {
+            seen.remove(0);
+        }
+        assert!(
+            start.elapsed() < TRY_FOR,
+            "{what} in {TRY_FOR:?}; the last ticks: {seen:#?}"
+        );
+    }
+
+    /// On the thread CPU clock a law held off the CPU by its host is not
+    /// charged for the hold: its tick, about 1.2 ms of work against a 2.5 ms
+    /// budget, answers though 3 ms pauses after every 0.4 ms it runs stretch
+    /// it well past 2.5 ms of real time. The same law, paused the same way on
+    /// the real-time clock, is stopped: the premise that the pauses land in
+    /// the call.
+    ///
+    /// The pauses come from another thread, and the host shares its CPUs with
+    /// whatever else runs (a hosted CI runner has three cores), so one tick may
+    /// say nothing about a clock: the pauses can miss the call, and the host
+    /// can give the work more CPU time than the budget, which the thread clock
+    /// is right to stop it for. Ticks are taken until one can be judged, for
+    /// up to `TRY_FOR`, and every tick whose CPU time the thread clock itself
+    /// reads below the budget must answer.
+    #[test]
+    fn on_the_thread_cpu_clock_a_paused_sine_law_is_not_charged_for_the_pause() {
+        let host = LawHost::new(HostConfig::default()).unwrap();
+        let n = work_for(&host);
+        let budget_s = TICK_BUDGET.as_secs_f64();
+        let late = Err(LawError::Deadline {
+            budget: TICK_BUDGET,
+        });
+
+        // The premise: on real time a tick is stopped though a pause landed in
+        // it and its work stayed inside the budget of CPU time.
+        let (start, mut seen) = (Instant::now(), Vec::new());
+        loop {
+            let p = paused_tick(instance(&host, "work", n), TICK_BUDGET);
+            if p.r == late && p.pauses >= 1 && p.cpu_s < budget_s {
+                break;
+            }
+            still_trying(
+                start,
+                &mut seen,
+                &p,
+                "premise: no tick paused on real time ran late with its work inside the budget",
+            );
+        }
+
+        let (start, mut seen) = (Instant::now(), Vec::new());
+        let law = loop {
+            let mut cpu = instance(&host, "work", n);
+            cpu.set_deadline_clock(CHECK_CLOCK);
+            let p = paused_tick(cpu, TICK_BUDGET);
+            if p.cpu_s < budget_s && p.took < TOO_LONG {
+                assert!(p.r.is_ok(), "charged for the pauses: {}", said(&p));
+                // At most one pause can land before the call's deadline is set,
+                // so with `LANDED` of them the call itself was held, and it ran
+                // for more than its budget of real time.
+                if p.pauses >= LANDED && p.took > TICK_BUDGET + PAUSE {
+                    break p.law;
+                }
+            }
+            still_trying(
+                start,
+                &mut seen,
+                &p,
+                "no tick on the thread CPU clock was held past its budget of real time with its \
+                 work inside the budget",
+            );
+        };
+        assert!(!law.is_poisoned());
+    }
 }

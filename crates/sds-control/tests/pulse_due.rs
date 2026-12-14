@@ -108,19 +108,25 @@ impl Seen {
 
     /// An ask, the bring-up, the wait if any, then the device's start.
     fn ask_then_start(&self) -> Instant {
-        self.asked.lock().unwrap().push(Instant::now());
-        std::thread::sleep(self.bring_up);
+        let asked = Instant::now();
+        self.asked.lock().unwrap().push(asked);
+        on_time(asked + self.bring_up);
         let last = self.started.lock().unwrap().last().copied();
         if let (Some(floor), Some(last)) = (self.floor, last) {
-            let due = last + floor;
-            let now = Instant::now();
-            if due > now {
-                std::thread::sleep(due - now);
-            }
+            on_time(last + floor);
         }
         let t = Instant::now();
         self.started.lock().unwrap().push(t);
         t
+    }
+}
+
+/// Wait until `t`, to the clock: the modelled device keeps its own time. A sleep
+/// does not: on a Mac whose timers are coalesced a 120 ms sleep took 225 to 270 ms
+/// at a load of 1, which made the device late and the test measure the host.
+fn on_time(t: Instant) {
+    while Instant::now() < t {
+        std::thread::yield_now();
     }
 }
 
@@ -196,8 +202,17 @@ mod srs_late {
         fn misses(&self) -> u32 {
             self.inner.misses()
         }
-        fn take_log(&mut self) -> Vec<(&'static str, String)> {
+        fn take_log(&mut self) -> Vec<sds_control::srs::engine::LogLine> {
             self.inner.take_log()
+        }
+        fn release(&mut self) {
+            self.inner.release()
+        }
+        fn take_station_facts(&mut self) -> Option<sds_control::srs::engine::StationFacts> {
+            self.inner.take_station_facts()
+        }
+        fn ident_record(&self) -> Option<sds_control::srs::record::IdentRecord> {
+            self.inner.ident_record()
         }
         fn last_pulse_start(&self) -> Option<Instant> {
             self.last
@@ -287,8 +302,29 @@ mod shock_late {
         fn misses(&self) -> u32 {
             self.inner.misses()
         }
-        fn take_log(&mut self) -> Vec<(&'static str, String)> {
+        fn take_log(&mut self) -> Vec<sds_control::shock::engine::LogLine> {
             self.inner.take_log()
+        }
+        fn release(&mut self) {
+            self.inner.release()
+        }
+        fn take_station_facts(&mut self) -> Option<sds_control::shock::record::StationFacts> {
+            self.inner.take_station_facts()
+        }
+        fn ident_record(&self) -> Option<sds_control::shock::record::IdentRecord> {
+            self.inner.ident_record()
+        }
+        fn pulse_kinematics(
+            &self,
+            index: u64,
+        ) -> Option<sds_control::shock::record::PulseKinematics> {
+            self.inner.pulse_kinematics(index)
+        }
+        fn reference_srs(&self) -> Option<(Vec<f64>, Vec<f64>)> {
+            self.inner.reference_srs()
+        }
+        fn shot_pre_frames(&self) -> usize {
+            self.inner.shot_pre_frames()
         }
         fn last_pulse_start(&self) -> Option<Instant> {
             self.last

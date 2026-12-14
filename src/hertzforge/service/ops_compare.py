@@ -21,8 +21,9 @@ import numpy as np
 from . import display_units
 from . import views as v
 from .descriptors import Operation, Option, Param
+from .ops_project import narrowed, picks_param
 from .parsing import parse_numbers
-from .protocol import refused
+from .protocol import refused, refusing
 from .spec_lines import FREQUENCY, NAMES, ROLES, positive, quantity_of, sig, spec_line
 from .waterfalls import unit_text
 
@@ -32,21 +33,14 @@ SPECIFICATION = Param('specification', 'Specification', 'enum',
 RECORD = Param('record', 'Specification record', 'integer', default=1, min=1, step=1)
 FIRST = Param('first', 'First PSD', 'enum', options_from='objects:psd')
 SECOND = Param('second', 'Second PSD', 'enum', options_from='objects:psd')
-SCALE = Param('scale', 'Scaling (blank detects it)', 'string', default='', unit='dB')
+# the level the run was at, as the report states it: -6 for a run at -6 dB, which
+# the comparison lifts by 6 dB. The field took that 6 and a -6 typed there sank the
+# run 6 dB further (Brandon, 2026-11-18)
+LEVEL = Param('level', 'Test level (blank detects it)', 'string', default='', unit='dB')
 
 TIME = v.axis('Time', 's', 'linear')
 #: the points a time trace is drawn with, every extreme kept
 TRACE_POINTS = 8000
-
-
-def _refusing(call: Any, *args: Any, **kwargs: Any) -> Any:
-    """`call(*args, **kwargs)`, a ValueError from the core refused in its
-    own words."""
-    try:
-        return call(*args, **kwargs)
-    except ValueError as error:
-        raise refused(str(error)) from None
-
 
 def _two(params: dict[str, Any], first: str, second: str) -> None:
     if params[first] == params[second]:
@@ -104,9 +98,10 @@ def _compared(project: Any, params: dict[str, Any]) -> tuple[Any, Any, list, int
     from hertzforge.core.compliance import compare_all
 
     spec_name, name = params['specification'], params['spectrum']
-    spec, psd = project[spec_name], project[name]
+    # the records picked under each, every record of one picked whole
+    spec, psd = narrowed(project, params, 'specification'), narrowed(project, params, 'spectrum')
     scale, source = _scale(project, spec_name, name)
-    rows = _refusing(compare_all, spec, psd, scale_db=scale)
+    rows = refusing(compare_all, spec, psd, scale_db=scale)
     if not rows:
         raise refused(f'{name} and {spec_name} have no channel in common to compare')
     return spec, psd, rows, scale, source
@@ -290,7 +285,7 @@ def spec_chance(project: Any, params: dict[str, Any]) -> list[dict]:
     label, r, m = _matched(spec, psd, params['record'], spec_name, name)
     scale, source = _scale(project, spec_name, name)
     dof = params['dof'] or None
-    result = _refusing(compare_chance, spec, psd, r, m, dof=dof, combine=params['combine'],
+    result = refusing(compare_chance, spec, psd, r, m, dof=dof, combine=params['combine'],
                        scale_db=scale)
     if 'refused' in result:
         raise refused(result['refused'])
@@ -380,14 +375,14 @@ def spec_composite(project: Any, params: dict[str, Any]) -> list[dict]:
     from hertzforge.core.multi_point import control_channels, multi_point
 
     spec_name, name = params['specification'], params['spectrum']
-    spec, psd = project[spec_name], project[name]
+    spec, psd = narrowed(project, params, 'specification'), narrowed(project, params, 'spectrum')
     found = project.channel_table_for(name)
-    channels = _refusing(control_channels, spec, psd, None,
+    channels = refusing(control_channels, spec, psd, None,
                          found[1] if found is not None else None)
     weights = (_numbers(params['weights'], 'a list of weights, one per channel')
                if params['strategy'] == 'weighted' else None)
     scale, source = _scale(project, spec_name, name)
-    reading = _refusing(multi_point, spec, psd, channels, strategy=params['strategy'],
+    reading = refusing(multi_point, spec, psd, channels, strategy=params['strategy'],
                         weights=weights, composite_band=_band(params, 'composite'),
                         individual_band=_band(params, 'individual'), scale_db=scale)
     factor = 10.0 ** (reading.scale_db / 10.0)
@@ -425,8 +420,7 @@ def spec_composite(project: Any, params: dict[str, Any]) -> list[dict]:
 
 
 def _composite_row(reading: Any) -> dict:
-    """The composite's line, as `plot.multi_point.describe_composite`
-    words it."""
+    """The composite's line in the reading."""
     head = f'{reading.strategy} of {len(reading.channels)}'
     if not reading.judged_lines:
         return v.row('Composite', f'{head}: not judged, since it was formed at no line', None,
@@ -438,8 +432,7 @@ def _composite_row(reading: Any) -> dict:
 
 
 def _channel_row(channel: Any, reading: Any) -> dict:
-    """One channel's line, as `plot.multi_point.describe_channel` words
-    it."""
+    """One channel's line in the reading."""
     if not channel.judged_lines:
         return v.row(channel.label, 'not judged, since it has no finite line', None, 'warn')
     count = channel.outside_lines
@@ -450,20 +443,23 @@ def _channel_row(channel: Any, reading: Any) -> dict:
 
 
 def comparison_scale(project: Any, params: dict[str, Any]) -> list[dict]:
-    """`project.comparison_scale`: hold the decibels a measured PSD is
-    scaled by when it is compared with a specification, on it and its
-    whole family (`Project.set_comparison_scale`), or with the field
-    blank go back to detecting it (`Project.comparison_scale`). The data is never changed."""
+    """`project.comparison_scale`: hold the level a measured PSD's run was
+    at, against full, so it is lifted by as much when it is compared with
+    a specification, on it and its whole family
+    (`Project.set_comparison_scale`, which takes the decibels added: the
+    level's negative), or with the field blank go back to detecting it
+    (`Project.comparison_scale`). The data is never changed."""
     spec_name, name = params['specification'], params['spectrum']
-    raw = params['scale'].strip().lower().removesuffix('db').strip()
+    raw = params['level'].strip().lower().removesuffix('db').strip()
     try:
-        value = int(raw) if raw else None
+        value = -int(raw) + 0 if raw else None
     except ValueError:
-        raise refused('Scaling is whole decibels — "+6", "-3", 0, or blank to detect it '
-                      'from the data') from None
-    family = _refusing(project.set_comparison_scale, name, value)
+        raise refused('The test level is whole decibels against full — "-6", "-3", 0, or '
+                      'blank to detect it from the data') from None
+    family = refusing(project.set_comparison_scale, name, value)
     scale = project.comparison_scale(spec_name, name)
-    rows = [v.row('Comparison scale', float(scale), 'dB', 'info'),
+    rows = [v.row('Test level', float(-scale + 0), 'dB', 'info'),
+            v.row('Comparison scale', float(scale), 'dB', 'info'),
             v.row('Scaled', 'detected from the data' if value is None
                   else 'held: the data itself is unchanged', None, 'info'),
             v.row('Held on' if value is not None else 'Detected for', ', '.join(family), None,
@@ -480,7 +476,7 @@ def spec_rms(project: Any, params: dict[str, Any]) -> list[dict]:
     from hertzforge.drawing.plot import pair_label
 
     name = params['specification']
-    spec = project[name]
+    spec = narrowed(project, params, 'specification')
     references = spec.reference_dof
     wanted = [i for i in range(spec.num_records) if autospectrum(spec, i)]
     if not wanted:
@@ -512,7 +508,7 @@ def _loud_quiet(project: Any, params: dict[str, Any]) -> tuple[tuple[str, Any], 
     """The two densities, louder first: the signal and the noise, by the
     rule the pair is read by (the higher mean density)."""
     _two(params, 'first', 'second')
-    a, b = ((params[key], project[params[key]]) for key in ('first', 'second'))
+    a, b = ((params[key], narrowed(project, params, key)) for key in ('first', 'second'))
     level = [float(np.nanmean(np.real(np.asarray(data.ordinate)))) for _n, data in (a, b)]
     return (a, b) if level[0] >= level[1] else (b, a)
 
@@ -524,7 +520,7 @@ def psd_overlay(project: Any, params: dict[str, Any]) -> list[dict]:
     from hertzforge.core.data import paired_channels
 
     (loud_name, loud), (quiet_name, quiet) = _loud_quiet(project, params)
-    pairs = _refusing(paired_channels, loud, quiet)
+    pairs = refusing(paired_channels, loud, quiet)
     if not pairs:
         raise refused(f'{loud_name} and {quiet_name} share no channel')
     x = np.asarray(loud.abscissa, dtype=float)
@@ -550,7 +546,7 @@ def signal_to_noise(project: Any, params: dict[str, Any]) -> list[dict]:
     from hertzforge.core.snr import signal_to_noise as ratio
 
     (loud_name, loud), (quiet_name, quiet) = _loud_quiet(project, params)
-    x, rows, dofs, _dims = _refusing(ratio, loud, quiet)
+    x, rows, dofs, _dims = refusing(ratio, loud, quiet)
     if not dofs:
         raise refused(f'{loud_name} and {quiet_name} share no channel')
     with np.errstate(divide='ignore', invalid='ignore'):
@@ -587,7 +583,7 @@ def rms_signal_to_noise(project: Any, params: dict[str, Any]) -> list[dict]:
     from hertzforge.core.snr import rms_signal_to_noise as rms
 
     (loud_name, loud), (quiet_name, quiet) = _loud_quiet(project, params)
-    found, silent = _refusing(rms, loud, quiet)
+    found, silent = refusing(rms, loud, quiet)
     if not found and not silent:
         raise refused(f'{loud_name} and {quiet_name} share no channel')
     low = params['floor']
@@ -665,7 +661,7 @@ def signature(project: Any, params: dict[str, Any]) -> list[dict]:
         modes = find_modes(before, record, params['find'])
         if not modes:
             raise refused(f'{before_name} has no peak to compare')
-    comparison = _refusing(compare_signatures, before, after, modes, record=record,
+    comparison = refusing(compare_signatures, before, after, modes, record=record,
                            frequency_limit=params['frequency_limit'],
                            amplitude_limit=params['amplitude_limit'])
     other = matching_record(before, record, after)
@@ -673,10 +669,8 @@ def signature(project: Any, params: dict[str, Any]) -> list[dict]:
     unit = unit_text(dimension)
     lines = []
     for name, data, i in ((before_name, before, record), (after_name, after, other)):
-        x = np.asarray(data.abscissa, dtype=float)
-        y = np.abs(np.atleast_2d(data.ordinate)[i]).astype(float)
-        keep = np.isfinite(y) & (y > 0.0)
-        lines.append(v.series(name, 'measured', x[keep], y[keep]))
+        lines.append(v.drawable(name, 'measured', data.abscissa,
+                                np.abs(np.atleast_2d(data.ordinate)[i]), positive=True))
     rows = []
     for shift in comparison.shifts:
         f_low, f_high, h_low, h_high = shift.box()
@@ -729,9 +723,9 @@ def matrix_comparison(project: Any, params: dict[str, Any]) -> list[dict]:
     from hertzforge.core.matrix_comparison import compare_matrix
 
     spec_name, name = params['specification'], params['cpsd']
-    spec, measured = project[spec_name], project[name]
+    spec, measured = narrowed(project, params, 'specification'), narrowed(project, params, 'cpsd')
     scale, source = _scale(project, spec_name, name)
-    comparison = _refusing(compare_matrix, spec, measured,
+    comparison = refusing(compare_matrix, spec, measured,
                            coherence_tolerance=params['coherence_tolerance'],
                            phase_tolerance=params['phase_tolerance'],
                            coherence_floor=params['coherence_floor'], scale_db=scale)
@@ -792,11 +786,10 @@ def srs_spectra(project: Any, params: dict[str, Any]) -> list[dict]:
         raise refused(f'{name} has no spectrum at {dof}')
     lines = []
     for i in keep:
-        x = np.asarray(measured.abscissa, dtype=float)
-        y = np.real(np.asarray(measured.ordinate[i]))
-        good = (x > 0.0) & np.isfinite(y) & (y > 0.0)
+        x, y = v.drawable_points(measured.abscissa, np.real(np.asarray(measured.ordinate[i])),
+                                 positive=True, x_above_zero=True)
         event = '' if measured.block is None else f', {measured.block[i]}'
-        lines.append(v.shaped(f'{dof}{event}', 'measured', measured, x[good], y[good]))
+        lines.append(v.shaped(f'{dof}{event}', 'measured', measured, x, y))
     x = np.asarray(spec.abscissa, dtype=float)
     lines.append(v.shaped('Required', 'reference', spec, x, positive(np.real(spec.ordinate[j]))))
     for key in getattr(spec, 'LIMITS', ()):
@@ -833,7 +826,7 @@ def srs_error(project: Any, params: dict[str, Any]) -> list[dict]:
     if not low < high:
         raise refused(f'the band runs from its low edge up; {low:g} to {high:g} dB does not')
     spec_name, name = params['requirement'], params['srs']
-    found = _srs_rows(project[spec_name], project[name])
+    found = _srs_rows(narrowed(project, params, 'requirement'), narrowed(project, params, 'srs'))
     if not found:
         raise refused(f'{name} and {spec_name} have no channel in common to compare')
     events = sorted({row.event for row in found if row.event}, key=lambda b: (len(b), b))
@@ -910,7 +903,7 @@ def srs_points(project: Any, params: dict[str, Any]) -> list[dict]:
     inner_limits, outer_limits = (band is not None for band in srs_limit_bands(spec, j))
     use = params['limits']
     from_inner, from_outer = use and inner_limits, use and outer_limits
-    result = _refusing(
+    result = refusing(
         srs_tolerance, spec, measured, j, i,
         inner=None if from_inner else (params['inner_low'], params['inner_high']),
         outer=((params['outer_low'], params['outer_high'])
@@ -1001,7 +994,7 @@ def replication_waveforms(project: Any, params: dict[str, Any]) -> list[dict]:
     run, reference = project[run_name], project[ref_name]
     dof = _reference_dof(project, params)
     playing = params['playing'] - 1
-    time, target, control, dof, lag = _refusing(aligned_traces, run, reference, dof,
+    time, target, control, dof, lag = refusing(aligned_traces, run, reference, dof,
                                                 playing=playing)
     found = rep.playings(run, reference)
     unit = unit_text(str(reference.ordinate_dim[params['record'] - 1]))
@@ -1044,7 +1037,7 @@ def waveform_error(project: Any, params: dict[str, Any]) -> list[dict]:
     from hertzforge.core.compliance import comparison_note
 
     run_name, ref_name = params['history'], params['reference']
-    run, reference = project[run_name], project[ref_name]
+    run, reference = narrowed(project, params, 'history'), narrowed(project, params, 'reference')
     if rep.averaging_for(run, reference) is None:
         raise refused('the record is shorter than one playing of the specification')
     found = rep.compare(run, reference, metrics=('waveform',))
@@ -1127,7 +1120,7 @@ def replication_segments(project: Any, params: dict[str, Any]) -> list[dict]:
     if not marks:
         raise refused(f'no segment is marked on {ref_name}; type them, as '
                       '"6 30 stationary; 31.9 32.7 shock pothole"')
-    marks = _refusing(as_segments, marks)
+    marks = refusing(as_segments, marks)
     low, high = params['band_low'], params['band_high']
     if high and not low < high:
         raise refused(f'the test band runs from its low edge up; {low:g} to {high:g} Hz does not')
@@ -1140,12 +1133,23 @@ def replication_segments(project: Any, params: dict[str, Any]) -> list[dict]:
                 'srs_db': (params['srs_low'], params['srs_high']),
                 'peak_percent': params['peak_percent']}
     playing = params['playing'] - 1
-    result = _refusing(judge, run, reference, marks, channel=dof, playing=playing, **settings)
+    result = refusing(judge, run, reference, marks, channel=dof, playing=playing, **settings)
     time, target, control, _dof, _lag = aligned_traces(run, reference, dof, result.lag, playing)
     unit = unit_text(str(reference.ordinate_dim[params['record'] - 1]))
+    # each segment shaded on the traces and named with its kind and verdict, captions on two rows
+    # so a short segment's name does not run into the next one's
+    regions = [v.region(seg.segment.start, seg.segment.end, 'segment',
+                        f'{seg.label}, {seg.segment.kind}: {_SEGMENT_WORDS[seg.passed]}',
+                        level=k % 2, status=_SEGMENT_STATUS[seg.passed])
+               for k, seg in enumerate(result.segments)]
     plot = v.spectrum(f'{dof}: {result.describe()}', TIME, v.axis('Amplitude', unit, 'linear'),
                       [_trace(f'{run_name}, event {playing + 1}', 'measured', time, control),
-                       _trace(ref_name, 'reference', time, target)], link='time')
+                       _trace(ref_name, 'reference', time, target)], link='time',
+                      regions=regions)
+    difference = v.spectrum('Difference, control less reference', TIME,
+                            v.axis('Difference', unit, 'linear'),
+                            [_trace('difference', 'measured', time, control - target)],
+                            link='time', regions=regions)
     words, status = _verdict(result.passed)
     rows = [v.row('Verdict', f'{words}: {result.describe()}', None, status),
             v.row('Whole-record RMS error', _db(result.rms_error), '%', 'info')]
@@ -1159,12 +1163,20 @@ def replication_segments(project: Any, params: dict[str, Any]) -> list[dict]:
         for check in segment.checks:
             rows.append(v.row(f'{segment.label}: {check.reading}', check.describe(), None,
                               {True: 'pass', False: 'fail', None: 'warn'}[check.passed]))
-    return [plot, v.reading(f'Segments of {dof}, {run_name} against {ref_name}', rows)]
+    return [plot, difference,
+            v.reading(f'Segments of {dof}, {run_name} against {ref_name}', rows)]
+
+
+_SEGMENT_WORDS = {True: 'passes', False: 'fails', None: 'not judged'}
+_SEGMENT_STATUS: dict[bool | None, Any] = {True: 'pass', False: 'fail', None: 'warn'}
 
 
 # ---- the operations ------------------------------------------------------------
 
 PAIR = (SPECTRUM, SPECIFICATION)
+#: the records picked under each of the pair, filled from the tree
+PAIR_PICKS = (picks_param('spectrum'), picks_param('specification'))
+TWO_PICKS = (picks_param('first'), picks_param('second'))
 
 OPERATIONS = (
     Operation(
@@ -1176,12 +1188,13 @@ OPERATIONS = (
         id='project.spec_rms_error', title='RMS Error', workspace='random',
         summary='How far each channel\'s RMS sits from the level its specification asks for, '
                 'in dB, against a floor and a ceiling.',
-        params=(*PAIR, ERROR_LOW, ERROR_HIGH), outputs=('reading',), run=spec_rms_error),
+        params=(*PAIR, ERROR_LOW, ERROR_HIGH, *PAIR_PICKS), outputs=('reading',),
+        run=spec_rms_error),
     Operation(
         id='project.spec_lines_out', title='Lines Out', workspace='random',
         summary='How much of each channel\'s band fell outside its abort limits, against a '
                 'ceiling.',
-        params=(*PAIR, LINES_CEILING), outputs=('reading',), run=spec_lines_out),
+        params=(*PAIR, LINES_CEILING, *PAIR_PICKS), outputs=('reading',), run=spec_lines_out),
     Operation(
         id='project.spec_chance', title='Chance', workspace='random',
         summary='One channel\'s miss from its target in dB, and the lines outside each band '
@@ -1192,33 +1205,38 @@ OPERATIONS = (
         id='project.spec_composite', title='Composite', workspace='random',
         summary='The control channels combined as the controller held them: the composite '
                 'against its band and each channel against its own.',
-        params=(*PAIR, STRATEGY, WEIGHTS, COMPOSITE_BAND, COMPOSITE_LOW, COMPOSITE_HIGH,
+        params=(*PAIR, *PAIR_PICKS, STRATEGY, WEIGHTS, COMPOSITE_BAND, COMPOSITE_LOW,
+                COMPOSITE_HIGH,
                 INDIVIDUAL_BAND, INDIVIDUAL_LOW, INDIVIDUAL_HIGH),
         outputs=('spectrum', 'reading'), run=spec_composite),
     Operation(
         id='project.comparison_scale', title='Comparison Scaling', workspace='random',
-        summary='Hold the decibels a measured PSD is scaled by when it is compared with a '
-                'specification, or leave it blank to detect them; the data is not changed.',
-        params=(*PAIR, SCALE), outputs=('reading',), run=comparison_scale, edits=True),
+        summary='Hold the level a measured PSD\'s run was at, -6 for a run at -6 dB, so it is '
+                'lifted by as much against the specification, or leave it blank to detect it; '
+                'the data is not changed.',
+        params=(*PAIR, LEVEL), outputs=('reading',), run=comparison_scale, edits=True),
     Operation(
         id='project.spec_rms', title='Specification RMS', workspace='random',
         summary='The RMS level each channel of a specification asks for.',
-        params=(SPECIFICATION,), outputs=('reading',), run=spec_rms),
+        params=(SPECIFICATION, picks_param('specification')), outputs=('reading',),
+        run=spec_rms),
     Operation(
         id='project.psd_overlay', title='Overlaid', workspace='random',
         summary='Two densities drawn over each other, channel by channel, the louder solid '
                 'and the quieter dashed.',
-        params=(FIRST, SECOND), outputs=('spectrum',), run=psd_overlay),
+        params=(FIRST, SECOND, *TWO_PICKS), outputs=('spectrum',), run=psd_overlay),
     Operation(
         id='project.signal_to_noise', title='Signal to Noise (dB)', workspace='random',
         summary='The louder density over the quieter, line by line in dB: the louder less '
                 'the quieter, over the quieter.',
-        params=(FIRST, SECOND), outputs=('spectrum', 'reading'), run=signal_to_noise),
+        params=(FIRST, SECOND, *TWO_PICKS), outputs=('spectrum', 'reading'),
+        run=signal_to_noise),
     Operation(
         id='project.rms_signal_to_noise', title='RMS Signal to Noise', workspace='random',
         summary='Each channel\'s signal over its noise across the whole band, from the RMS '
                 'of the two densities, against a floor.',
-        params=(FIRST, SECOND, FLOOR), outputs=('reading',), run=rms_signal_to_noise),
+        params=(FIRST, SECOND, FLOOR, *TWO_PICKS), outputs=('reading',),
+        run=rms_signal_to_noise),
     Operation(
         id='project.signature', title='Signature', workspace='modal',
         summary='Two signatures of one article, before and after a test, compared mode by '
@@ -1229,7 +1247,8 @@ OPERATIONS = (
         id='project.matrix_comparison', title='Matrix', workspace='random',
         summary='A cross-spectral matrix judged whole against its specification: the levels '
                 'on the diagonal, each cross term\'s coherence above it and phase below it.',
-        params=(SPECIFICATION, CPSD, COHERENCE_TOLERANCE, PHASE_TOLERANCE, COHERENCE_FLOOR),
+        params=(SPECIFICATION, CPSD, COHERENCE_TOLERANCE, PHASE_TOLERANCE, COHERENCE_FLOOR,
+                picks_param('specification'), picks_param('cpsd')),
         outputs=('matrix', 'reading'), run=matrix_comparison),
     Operation(
         id='project.srs_spectra', title='Shock Spectra', workspace='shock',
@@ -1241,7 +1260,8 @@ OPERATIONS = (
         id='project.srs_error', title='SRS Error', workspace='shock',
         summary='How far each channel\'s shock spectrum sits from the one it had to meet, '
                 'RMS across the band in dB, against a floor and a ceiling.',
-        params=(SRS, REQUIREMENT, SRS_LOW, SRS_HIGH), outputs=('reading',), run=srs_error),
+        params=(SRS, REQUIREMENT, SRS_LOW, SRS_HIGH, picks_param('srs'),
+                picks_param('requirement')), outputs=('reading',), run=srs_error),
     Operation(
         id='project.srs_points', title='Points Rule', workspace='shock',
         summary='One shock spectrum against its requirement\'s tolerance band point by point: '
@@ -1259,7 +1279,8 @@ OPERATIONS = (
         id='project.waveform_error', title='Waveform Error', workspace='transient',
         summary='Every control channel\'s waveform error at every playing of the reference, '
                 'against a ceiling.',
-        params=(HISTORY, REFERENCE, WAVEFORM_CEILING), outputs=('reading',),
+        params=(HISTORY, REFERENCE, WAVEFORM_CEILING, picks_param('history'),
+                picks_param('reference')), outputs=('reading',),
         run=waveform_error),
     Operation(
         id='project.replication_segments', title='Segments', workspace='transient',

@@ -12,19 +12,12 @@ from __future__ import annotations
 import numpy as np
 
 import hertzforge
-from hertzforge.deform import EnvelopeDeflection, OdsDeflection, _passes, model_size
+from hertzforge.deform import EnvelopeDeflection, OdsDeflection, _passes
 
 
 def _line(offset=(0.0, 0.0, 0.0)):
     return hertzforge.Geometry([1, 2, 3], np.array([[0, 0, 0], [1, 0, 0], [2, 0, 0]])
                                    + np.asarray(offset), length_unit='m')
-
-
-def test_the_yardstick_is_the_bounding_boxs_diagonal_wherever_the_box_is():
-    box = hertzforge.Geometry([1, 2], [[10.0, 10.0, 10.0], [13.0, 14.0, 10.0]])
-    assert model_size(box) == 5.0
-    assert model_size(hertzforge.Geometry([1], [[3.0, 3.0, 3.0]])) == 1.0, (
-        'a single point is measured against one')
 
 
 def test_a_line_past_either_end_is_held_at_the_end():

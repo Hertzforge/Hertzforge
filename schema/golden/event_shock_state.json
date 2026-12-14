@@ -93,7 +93,8 @@
   },
   "feasibility": {
    "verdict": "pass",
-   "message": "The pulse is within the shaker's ratings."
+   "message": "The pulse is within the shaker's ratings.",
+   "checks": null
   },
   "end": null
  }

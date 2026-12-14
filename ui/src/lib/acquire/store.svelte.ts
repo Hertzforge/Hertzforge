@@ -14,7 +14,10 @@
 import { regresses } from './runOrder';
 import { untrack } from 'svelte';
 import type { ServiceClient } from '$lib/protocol/client.svelte';
+import { SEAT_OFF, agentSeatOf } from '$lib/agent/seat';
+import { AgentSeatFeed } from '$lib/agent/feed.svelte';
 import type {
+	AgentSeatState,
 	ChannelRole,
 	ChannelRow,
 	ChannelsSetResult,
@@ -38,6 +41,8 @@ import type {
 	SessionReleaseResult,
 	SessionState,
 	SpectrumView,
+	SimModels,
+	SimulatorChoice,
 	StationList,
 	StationSelected,
 	ValidationReport
@@ -46,9 +51,10 @@ import { CONTROL_TOPICS as T } from '$lib/protocol/types';
 import { isLive, runActions, primaryAction, type ActionId, type ActionState, type RunContext, type SetupStatus } from './actions';
 import { byField, configKey, defaultSetup, errorCount, fromConfig, localErrors, mergeErrors, toConfig, type FieldErrors, type SetupDraft } from './setup';
 import { bindUnbound, bulkEdit, fitToHardware, hardwareKey, hardwareOf, materialize, moveOnto, nextIndex, newRow, rowFindings, sameRows, sizeTable, tableChanges, type Hardware, type RowEdit } from './table';
-import { channelFile, channelRowsFrom, renumbered, type ChannelExtras } from './channelFile';
-import type { TableData, TableFileClient } from '$lib/tables/tableFiles';
+import type { ChannelEnvironment, TableData, TableFileClient } from '$lib/tables/tableFiles';
 import { toRefusal, type Refusal } from './words';
+import type { ChannelsApplyResult, ProjectChannelTable, ProjectSummary, RestoredTable, TableSource } from '$lib/protocol/types';
+import { fileSource, whatChanges } from './tableHome';
 
 const LEASE_KEY = 'hertzforge.acquire.lease';
 const SETUP_KEY = 'hertzforge.acquire.setup.v1';
@@ -58,6 +64,27 @@ const BASE_KEY = 'hertzforge.acquire.setup.base.v1';
 const LOG_LIMIT = 500;
 
 export type AcquireTab = 'station' | 'test' | 'control' | 'live';
+
+/** The station as Configure drafts it: the kind, the NI devices, and the simulator's models. */
+export interface StationDraft {
+	kind: 'sim' | 'ni';
+	devices: string[];
+	/** Kept while NI is drafted, so going back to the simulator keeps the models chosen. */
+	simulator: SimulatorChoice;
+}
+
+const NO_MODELS: SimulatorChoice = { shock_plant: null, sine_structure: null };
+
+function sameModels(a: SimulatorChoice, b: SimulatorChoice | undefined): boolean {
+	const o = b ?? NO_MODELS;
+	return a.shock_plant === o.shock_plant && a.sine_structure === o.sine_structure && (a.twr_structure ?? null) === (o.twr_structure ?? null);
+}
+
+/** The draft for a selected station; on NI the simulator's models already drafted are kept. */
+function draftOf(sel: StationSelected, before: StationDraft): StationDraft {
+	const simulator = sel.kind === 'sim' ? { ...NO_MODELS, ...(sel.simulator ?? {}) } : { ...before.simulator };
+	return { kind: sel.kind, devices: [...sel.devices], simulator };
+}
 
 export interface Note {
 	tone: 'info' | 'pass' | 'warn';
@@ -95,6 +122,37 @@ export interface AcquireOptions {
 	drafts?: boolean;
 	/** The analysis service, which reads and writes the channel table's files. */
 	tables?: TableFileClient | null;
+	/** Told the project's summary after a table is sent to the project. */
+	onProject?: (summary: ProjectSummary) => void;
+}
+
+/** A table on its way between the project and the control service, shown before it is taken. */
+export interface TableHomeReview {
+	/** `use`: the project's table to the service; `send`: the service's table to the project. */
+	direction: 'use' | 'send';
+	/** The project table's name. */
+	name: string;
+	/** The rows that would be taken. */
+	rows: ChannelRow[];
+	/** The control loops that go with them. */
+	environments: Record<string, ChannelEnvironment>;
+	/** What would change, one line per channel. */
+	changes: string[];
+	/** The project's channel tables, when it holds several. */
+	tables: string[];
+	/** The analysis side's words about the table read. */
+	warnings: string[];
+	/** The control service's check of the rows (`use` only): its errors refuse the table. */
+	report: ValidationReport | null;
+	/** `send`: the project already holds a table by this name, and sending replaces it. */
+	replaces: boolean;
+}
+
+let latestAcquire: AcquireState | null = null;
+
+/** The window's channel table state, for the notes beside every test's Arm. */
+export function acquireTable(): AcquireState | null {
+	return latestAcquire;
 }
 
 function storageOf(kind: 'sessionStorage' | 'localStorage'): Storage | null {
@@ -143,6 +201,7 @@ function loadSetup(storage: Storage | null): SetupDraft {
 		merged.control = { ...base.control, ...(saved.control ?? {}) };
 		merged.control.pretest = { ...base.control.pretest, ...(saved.control?.pretest ?? {}) };
 		merged.feasibility = { ...base.feasibility, ...(saved.feasibility ?? {}) };
+		merged.record = { ...base.record, ...(saved.record ?? {}) };
 		if (!Array.isArray(merged.breakpoints) || !Array.isArray(merged.schedule?.levels)) return base;
 		return merged;
 	} catch {
@@ -160,14 +219,18 @@ export class AcquireState {
 
 	// ---- session ----------------------------------------------------------------------------
 	session = $state.raw<SessionState | null>(null);
+	/** The station's agent seat; every agent control is shown through `$lib/agent/seat`'s gate. */
+	agentSeat = $state.raw<AgentSeatState>(SEAT_OFF);
+	/** Who holds the agent seat, the agent's requests and Gate 2, and the seat's events. */
+	readonly agent: AgentSeatFeed;
 	/** When the unattended run will be stopped (ms since the epoch), or null. */
 	orphanDeadline = $state<number | null>(null);
 	lease = $state<string | null>(null);
 
 	// ---- station ----------------------------------------------------------------------------
 	stations = $state.raw<StationList | null>(null);
-	/** The station the operator is choosing in the panel, before it is sent. */
-	stationDraft = $state<{ kind: 'sim' | 'ni'; devices: string[] }>({ kind: 'sim', devices: [] });
+	/** The station the operator is choosing in Configure, before it is sent: its kind, NI devices and the simulator's models. */
+	stationDraft = $state<StationDraft>({ kind: 'sim', devices: [], simulator: { ...NO_MODELS } });
 	scanning = $state(false);
 
 	// ---- channel table ----------------------------------------------------------------------
@@ -180,16 +243,28 @@ export class AcquireState {
 	tableChange = $state.raw<TableChange | null>(null);
 	/** Where the channel table's files are read and written; null when no analysis service is there. */
 	readonly tableFiles: TableFileClient | null;
-	/** The columns of each channel a file brought that the control table does not edit, by channel number. */
-	tableExtras = $state.raw<ChannelExtras>({});
-	/** The column order of the file last opened, kept for the next save. */
-	tableOrder = $state.raw<string[]>([]);
+	/**
+	 * The control loops (environments) of the file last opened, written back with the table. The
+	 * analysis columns travel in the rows themselves and are held by the control service.
+	 */
+	tableEnvironments = $state.raw<Record<string, ChannelEnvironment>>({});
 	/** The file the table was last opened from or saved to. */
 	tableFile = $state<string | null>(null);
+	/**
+	 * Where the draft came from when it was read from a file or the project: it is sent with that
+	 * source, and the service holds it restored until the operator applies it. Null for a table
+	 * typed here.
+	 */
+	draftSource = $state.raw<TableSource | null>(null);
+	/** A table between the project and the service, shown before it is taken. */
+	homeReview = $state.raw<TableHomeReview | null>(null);
+	/** Why the last move between the project and the service did not happen, in the service's words. */
+	homeProblem = $state<string | null>(null);
+	private readonly onProject: ((summary: ProjectSummary) => void) | null;
 	/** The hardware the draft was last fitted to (`hardwareKey`); null until the service first says. */
 	private fittedFor: string | null = null;
-	/** The carried columns as they were when this screen last applied the table. */
-	private appliedExtras: { extras: ChannelExtras; order: string[] } = { extras: {}, order: [] };
+	/** The control loops as they were when this screen last applied the table. */
+	private appliedEnvironments: Record<string, ChannelEnvironment> = {};
 
 	// ---- setup ------------------------------------------------------------------------------
 	setup = $state<SetupDraft>(defaultSetup());
@@ -253,10 +328,23 @@ export class AcquireState {
 		this.checkDelayMs = options.checkDelayMs ?? 250;
 		this.drafts = options.drafts ?? true;
 		this.tableFiles = options.tables ?? null;
+		this.onProject = options.onProject ?? null;
+		latestAcquire = this;
 		this.lease = read(this.sessionStore, LEASE_KEY);
 		this.setup = loadSetup(this.localStore);
 		this.baseKey = read(this.localStore, BASE_KEY) ?? configKey(toConfig(defaultSetup()));
 
+		this.agent = new AgentSeatFeed(control, {
+			name: this.name,
+			adoptClaim: (res) => {
+				this.setLease(res.lease);
+				this.holdSeat(res);
+				this.note = { tone: 'pass', text: 'Seat taken back. A live run goes on under this screen.' };
+			},
+			// The seat is the agent's now. The lease is kept: the seat comes back to this screen
+			// under it, and a reconnect reads the session before it would present it.
+			adoptSession: (s) => this.setSession(s)
+		});
 		control.on(T.session, (d) => this.onSession(d as unknown as SessionChanged));
 		control.on(T.station, (d) => this.onStations(d as unknown as StationList));
 		control.on(T.channels, (d) => this.onTable(d as unknown as ChannelTable));
@@ -293,7 +381,7 @@ export class AcquireState {
 		const sel = this.selected;
 		if (!sel) return false;
 		if (this.stationDraft.kind !== sel.kind) return true;
-		if (sel.kind === 'sim') return false;
+		if (sel.kind === 'sim') return !sameModels(this.stationDraft.simulator, sel.simulator);
 		const a = [...this.stationDraft.devices].sort();
 		const b = [...sel.devices].sort();
 		return a.length !== b.length || a.some((x, i) => x !== b[i]);
@@ -332,6 +420,26 @@ export class AcquireState {
 	/** Errors that block applying: the editor's, the setup dry run's, and the service's table. */
 	get setupErrorCount(): number {
 		return errorCount(this.local) + (this.setupCheck?.errors.length ?? 0);
+	}
+
+	/** The channels a run's streams would hold: every enabled input and drive of the table being edited. */
+	get recordChannels(): number {
+		return this.rows.filter((r) => r.enabled).length;
+	}
+
+	/** The sample rate the run asks for, for the size its streams take. */
+	get recordRateHz(): number {
+		return this.setup.acquisition.fs_hz;
+	}
+
+	/** The service's table came from the kept file, a project or a file and is not applied. */
+	get restored(): RestoredTable | null {
+		return this.server?.restored ?? null;
+	}
+
+	/** Why the service did not use, or could not write, the table it keeps across restarts. */
+	get keptProblem(): string | null {
+		return this.server?.kept_problem ?? null;
 	}
 
 	get tableErrorCount(): number {
@@ -376,7 +484,6 @@ export class AcquireState {
 
 	/** Why Apply, Arm and Start wait on this screen, or null. */
 	get pending(): string | null {
-		if (this.stationDirty) return 'Use the chosen station, or put the choice back, first.';
 		if (this.tableDirty) return 'Apply the channel table edits, or discard them, first.';
 		return null;
 	}
@@ -471,7 +578,12 @@ export class AcquireState {
 			this.syncError = toRefusal('Read the control service', err).message;
 			return;
 		}
-		if (this.lease && this.role !== 'controller') await this.resume();
+		// An agent holds the seat: presenting the lease now would be a person's claim, which takes
+		// the seat back. The lease waits for the seat to come back.
+		if (this.lease && this.role !== 'controller') {
+			if (this.session?.holder_kind === 'agent') this.handedAway = true;
+			else await this.resume();
+		}
 		if (!this.drafts) return;
 		this.scheduleTableCheck(0);
 		this.scheduleSetupCheck(0);
@@ -481,7 +593,10 @@ export class AcquireState {
 	// Session
 
 	private setSession(s: SessionState) {
+		this.handedAway = this.handedAwayAfter(this.role, s.role, s.holder_kind);
 		this.session = s;
+		this.agentSeat = agentSeatOf(s.agent_seat);
+		this.agent.onSession(s);
 		this.orphanDeadline = s.orphan_s === null ? null : Date.now() + s.orphan_s * 1000;
 	}
 
@@ -489,12 +604,30 @@ export class AcquireState {
 	private onSession(d: SessionChanged) {
 		const was = this.role;
 		if (this.session) this.session = { ...this.session, role: d.role, controller: d.controller, orphan_s: d.orphan_s };
+		// Absent: no setting file (or a service from before the seat), so the seat is off.
+		this.agentSeat = agentSeatOf(d.agent_seat);
+		this.agent.onSession(d);
 		this.orphanDeadline = d.orphan_s === null ? null : Date.now() + d.orphan_s * 1000;
-		// A screen that let go on purpose dropped its lease first; any other loss is news.
-		if (was === 'controller' && d.role !== 'controller' && this.lease !== null) {
+		// A screen that let go on purpose dropped its lease first; any other loss is news. A
+		// hand-off to an agent is on purpose too (its answer can come after this event): the
+		// lease is kept, and the seat comes back under it. A person taking the seat back from the
+		// agent instead is a loss.
+		const handed = this.handedAway;
+		this.handedAway = this.handedAwayAfter(was, d.role, d.holder_kind);
+		if (d.role === 'controller' && handed) {
+			this.note = { tone: 'pass', text: 'The seat is back with this screen.' };
+		} else if ((was === 'controller' || handed) && d.role !== 'controller' && this.lease !== null && d.holder_kind !== 'agent') {
 			this.setLease(null);
-			this.note = { tone: 'warn', text: 'This screen no longer holds control.' };
+			this.note = { tone: 'warn', text: d.controller ? `${d.controller.name} holds control now. The seat will not come back to this screen.` : 'This screen no longer holds control.' };
 		}
+	}
+
+	/** Whether this screen handed the seat to an agent and keeps its lease for the seat's return. */
+	private handedAway = false;
+
+	private handedAwayAfter(was: string, role: string, holder: SessionState['holder_kind']): boolean {
+		if (role === 'controller' || this.lease === null || holder !== 'agent') return false;
+		return was === 'controller' || this.handedAway;
 	}
 
 	private setLease(lease: string | null) {
@@ -516,15 +649,27 @@ export class AcquireState {
 		this.session = { ...(this.session ?? { controller: null, orphan_s: null }), heartbeat_s: res.heartbeat_s, timeout_s: res.timeout_s, role: 'controller' };
 	}
 
+	/** A note that clears itself after `ms` unless something else has replaced it. */
+	private fleetingNote(n: NonNullable<typeof this.note>, ms = 8000) {
+		this.note = n;
+		setTimeout(() => {
+			if (this.note === n) this.note = null;
+		}, ms);
+	}
+
 	/** After a drop: present the lease. The seat comes back if it was kept for this screen. */
 	private async resume(): Promise<void> {
 		try {
 			const res = await this.control.request<SessionClaimResult>('session.claim', { name: this.name, lease: this.lease });
 			this.setLease(res.lease);
 			this.holdSeat(res);
-			this.note = res.resumed
-				? { tone: 'pass', text: 'The connection dropped and came back. This screen still holds control.' }
-				: { tone: 'warn', text: 'The connection dropped for longer than the service keeps a seat. This screen has taken control again.' };
+			// Both end well: control is held. Said for a few seconds, then gone, not left on top of
+			// the screen until dismissed (HMI review, 2026-12-12).
+			this.fleetingNote(
+				res.resumed
+					? { tone: 'pass', text: 'The connection dropped and came back. This screen still holds control.' }
+					: { tone: 'info', text: 'The connection dropped for longer than the service keeps a seat. This screen has taken control again.' }
+			);
 		} catch (err) {
 			this.setLease(null);
 			const r = toRefusal('Resume Control', err);
@@ -564,8 +709,10 @@ export class AcquireState {
 		const followed =
 			force ||
 			!before ||
-			(this.stationDraft.kind === before.kind && JSON.stringify([...this.stationDraft.devices].sort()) === JSON.stringify([...before.devices].sort()));
-		if (followed) this.stationDraft = { kind: list.selected.kind, devices: [...list.selected.devices] };
+			(this.stationDraft.kind === before.kind &&
+				JSON.stringify([...this.stationDraft.devices].sort()) === JSON.stringify([...before.devices].sort()) &&
+				(before.kind !== 'sim' || sameModels(this.stationDraft.simulator, before.simulator)));
+		if (followed) this.stationDraft = draftOf(list.selected, this.stationDraft);
 		this.refit();
 		this.scheduleSetupCheck();
 	}
@@ -589,7 +736,12 @@ export class AcquireState {
 
 	chooseStation(kind: 'sim' | 'ni') {
 		const sel = this.selected;
-		this.stationDraft = { kind, devices: kind === 'ni' ? (sel?.kind === 'ni' ? [...sel.devices] : [...this.stationDraft.devices]) : [] };
+		this.stationDraft = { kind, devices: kind === 'ni' ? (sel?.kind === 'ni' ? [...sel.devices] : [...this.stationDraft.devices]) : [], simulator: { ...this.stationDraft.simulator } };
+	}
+
+	/** Choose a simulator model for the draft: a name from `station.list`, or null for the one of the table's size. */
+	chooseModel(key: keyof SimModels, name: string | null) {
+		this.stationDraft.simulator = { ...this.stationDraft.simulator, [key]: name };
 	}
 
 	toggleDevice(id: string, on?: boolean) {
@@ -601,7 +753,7 @@ export class AcquireState {
 
 	revertStation() {
 		const sel = this.selected;
-		if (sel) this.stationDraft = { kind: sel.kind, devices: [...sel.devices] };
+		if (sel) this.stationDraft = draftOf(sel, this.stationDraft);
 	}
 
 	async rescan(): Promise<void> {
@@ -616,13 +768,52 @@ export class AcquireState {
 
 	async useStation(): Promise<boolean> {
 		const d = this.stationDraft;
-		const params = d.kind === 'sim' ? { kind: 'sim' } : { kind: 'ni', devices: [...d.devices] };
+		const params = d.kind === 'sim' ? { kind: 'sim', simulator: { ...d.simulator } } : { kind: 'ni', devices: [...d.devices] };
 		const res = await this.act<{ selected: StationSelected }>('Use Station', 'station.select', params);
 		if (!res) return false;
 		if (this.stations) this.stations = { ...this.stations, selected: res.selected };
-		this.stationDraft = { kind: res.selected.kind, devices: [...res.selected.devices] };
+		this.stationDraft = draftOf(res.selected, this.stationDraft);
 		this.refit();
+		if (res.selected.kind === 'ni') rememberHardware(res.selected.devices);
 		return true;
+	}
+
+	/**
+	 * The NI devices this computer last chose, when the service is on the simulator now and every
+	 * one of them is present: the service starts on the simulator after each restart (it never
+	 * drives hardware unasked), and choosing the chassis again took four clicks in Configure every
+	 * launch (HMI review, 2026-12-12). Null otherwise.
+	 */
+	get lastHardware(): NiDevice[] | null {
+		const sel = this.selected;
+		if (!sel || sel.kind === 'ni') return null;
+		const ids = recalledHardware();
+		if (!ids.length) return null;
+		const found = ids.map((id) => this.niDevices.find((d) => d.id === id));
+		return found.every((d): d is NiDevice => !!d) ? found : null;
+	}
+
+	/** Whether this window has already put the remembered station back since it opened. */
+	private restoredOnce = false;
+
+	/**
+	 * Put the remembered NI station back once, when this window holds control, no run is live and
+	 * the service is on the simulator (Kevin, 2026-12-12: choosing it again every launch was "very
+	 * annoying"). Choosing a station drives nothing: a run still needs its channel table applied
+	 * and an Arm or Start. Once only, so a person who then picks the simulator keeps it.
+	 */
+	async restoreHardwareOnce(): Promise<boolean> {
+		if (this.restoredOnce || !this.isController || this.isLive || !this.lastHardware) return false;
+		this.restoredOnce = true;
+		return this.useLastHardware();
+	}
+
+	/** Choose the remembered NI devices again. */
+	async useLastHardware(): Promise<boolean> {
+		const devices = this.lastHardware;
+		if (!devices) return false;
+		this.stationDraft = { ...this.stationDraft, kind: 'ni', devices: devices.map((d) => d.id) };
+		return this.useStation();
 	}
 
 	// =========================================================================================
@@ -661,12 +852,7 @@ export class AcquireState {
 	}
 
 	removeRow(position: number) {
-		const [gone] = this.rows.splice(position, 1);
-		if (gone && !this.rows.some((r) => r.index === gone.index)) {
-			const kept = { ...this.tableExtras };
-			delete kept[gone.index];
-			this.tableExtras = kept;
-		}
+		this.rows.splice(position, 1);
 	}
 
 	/**
@@ -674,12 +860,7 @@ export class AcquireState {
 	 * Returns how many rows took it and how many could not (an output asked to be a control).
 	 */
 	editRows(positions: number[], edit: RowEdit): { changed: number; skipped: number } {
-		const before = this.sized;
 		const { rows, changed, skipped } = bulkEdit($state.snapshot(this.rows) as ChannelRow[], this.hardware, positions, edit);
-		if (edit.field === 'index' && changed) {
-			const was = before[positions[0]]?.row.index;
-			if (was !== undefined) this.tableExtras = renumbered(this.tableExtras, was, edit.value);
-		}
 		if (changed) this.rows = rows;
 		return { changed, skipped };
 	}
@@ -694,25 +875,26 @@ export class AcquireState {
 		this.rows = moveOnto($state.snapshot(this.rows) as ChannelRow[], this.hardware, position, key);
 	}
 
-	/** The table as a file holds it: every row shown, with the columns each channel's file brought. */
+	/**
+	 * The table as a file is written from it: every row shown, each with every member it carries
+	 * (the analysis columns included), and the control loops the file had. The analysis service
+	 * maps the rows onto the file's columns.
+	 */
 	tableData(): TableData {
-		return channelFile(
-			this.sized.map((s) => s.row),
-			this.tableExtras,
-			this.tableOrder
-		);
+		return { columns: [], rows: [], channels: structuredClone(this.sized.map((s) => $state.snapshot(s.row) as ChannelRow)), environments: this.tableEnvironments };
 	}
 
 	/**
-	 * A table read from a file in place of the draft. Its rows meet the hardware by their physical
-	 * channels; a row on a channel the station does not have is shown missing. Apply checks it.
+	 * A table read from a file in place of the draft: the control rows the analysis service read
+	 * it as. Its rows meet the hardware by their physical channels; a row on a channel the station
+	 * does not have is shown missing. Apply checks it.
 	 */
 	openTable(table: TableData, path: string | null = null) {
-		const { rows, extras, order } = channelRowsFrom(table);
-		this.rows = rows;
-		this.tableExtras = extras;
-		this.tableOrder = order;
+		if (!table.channels) throw new Error('The analysis service sent no channel rows for this file.');
+		this.rows = structuredClone($state.snapshot(table.channels) as ChannelRow[]);
+		this.tableEnvironments = table.environments ?? {};
 		if (path !== null) this.tableFile = path;
+		this.draftSource = fileSource(path ?? 'a table file');
 	}
 
 	/** Bind the unbound rows to the selected devices' free channels, in order. */
@@ -728,20 +910,21 @@ export class AcquireState {
 	discardTable() {
 		if (!this.server) return;
 		this.adoptTable(this.server);
-		this.restoreExtras();
+		this.restoreEnvironments();
+		this.draftSource = null;
 	}
 
 	/** Drop this screen's edits and load the service's table (after it changed underneath). */
 	takeServerTable() {
 		if (!this.server) return;
 		this.adoptTable(this.server);
-		this.restoreExtras();
+		this.restoreEnvironments();
+		this.draftSource = null;
 	}
 
-	/** The carried columns that go with the table this screen last applied, not with a file's edits since dropped. */
-	private restoreExtras() {
-		this.tableExtras = this.appliedExtras.extras;
-		this.tableOrder = this.appliedExtras.order;
+	/** The control loops that go with the table this screen last applied, not with a file since dropped. */
+	private restoreEnvironments() {
+		this.tableEnvironments = this.appliedEnvironments;
 	}
 
 	/** Keep this screen's edits, now based on the service's present revision. The operator has seen what changed. */
@@ -756,7 +939,8 @@ export class AcquireState {
 
 	async applyTable(): Promise<boolean> {
 		const rows = $state.snapshot(this.rows) as ChannelRow[];
-		const res = await this.act<ChannelsSetResult>('Apply Table', 'channels.set', { revision: this.base, channels: rows });
+		const source = this.draftSource;
+		const res = await this.act<ChannelsSetResult>('Apply Table', 'channels.set', { revision: this.base, channels: rows, ...(source ? { source } : {}) });
 		if (!res) {
 			const r = this.refusal;
 			if (r?.reason === 'stale_revision') await this.showServerChange();
@@ -768,9 +952,150 @@ export class AcquireState {
 		this.server = { revision: res.revision, channels: rows, report: res.report };
 		this.tableCheck = res.report;
 		this.tableChange = null;
-		this.appliedExtras = { extras: this.tableExtras, order: this.tableOrder };
-		this.note = { tone: 'pass', text: `Channel table applied (revision ${res.revision}).` };
+		this.appliedEnvironments = this.tableEnvironments;
+		this.draftSource = null;
+		this.note = source
+			? { tone: 'warn', text: `Channel table sent (revision ${res.revision}). It came from ${source.kind === 'project' ? 'the project' : 'a file'}, so it is restored until you review and apply it; no run arms on it before then.` }
+			: { tone: 'pass', text: `Channel table applied (revision ${res.revision}).` };
+		// the service's own word on what it now holds, restored or not
+		void this.showServerTable();
 		return true;
+	}
+
+	private async showServerTable() {
+		try {
+			const t = await this.control.request<ChannelTable>('channels.get');
+			if (t.revision === this.base) this.server = t;
+		} catch {
+			/* the next channels.changed says the same */
+		}
+	}
+
+	/**
+	 * The operator applies the restored table they reviewed, at the revision shown. Applying
+	 * changes no value; it lets runs arm on the table.
+	 */
+	async applyRestored(): Promise<boolean> {
+		const t = this.server;
+		if (!t?.restored) return false;
+		const res = await this.act<ChannelsApplyResult>('Apply Restored Table', 'channels.apply', { revision: t.revision });
+		if (!res) {
+			if (this.refusal?.reason === 'stale_revision') await this.showServerChange();
+			return false;
+		}
+		this.server = { ...t, restored: undefined, report: res.report };
+		this.note = { tone: 'pass', text: `Channel table revision ${res.revision} applied; runs may arm on it.` };
+		return true;
+	}
+
+	// ---- the project as the table's home ---------------------------------------------------
+
+	private async projectTable(name: string | null): Promise<ProjectChannelTable> {
+		if (!this.tableFiles) throw new Error('No analysis service is connected, so there is no project to read.');
+		return this.tableFiles.request<ProjectChannelTable>('project.channel_table', name ? { name } : {});
+	}
+
+	/** Read the project's channel table and show what taking it would change; nothing is taken yet. */
+	async reviewProjectTable(name: string | null = null): Promise<boolean> {
+		this.homeProblem = null;
+		this.homeReview = null;
+		try {
+			const t = await this.projectTable(name);
+			const rows = t.channels;
+			const check = await this.control.request<ChannelsSetResult>('channels.set', { revision: this.base, channels: rows, dry_run: true });
+			this.homeReview = {
+				direction: 'use',
+				name: t.name,
+				rows,
+				environments: t.environments as Record<string, ChannelEnvironment>,
+				changes: whatChanges(this.server?.channels ?? null, rows),
+				tables: t.tables,
+				warnings: t.warnings,
+				report: check.report,
+				replaces: false
+			};
+			return true;
+		} catch (err) {
+			this.homeProblem = `The project's channel table was not read: ${toRefusal('Use the Project\'s Channel Table', err).message}`;
+			return false;
+		}
+	}
+
+	/**
+	 * Take the reviewed project table: it replaces the draft and is sent with the project as its
+	 * source, so the service holds it restored until the operator applies it.
+	 */
+	async takeProjectTable(): Promise<boolean> {
+		const r = this.homeReview;
+		if (!r || r.direction !== 'use') return false;
+		if (r.report && r.report.errors.length > 0) {
+			this.homeProblem = `The control service refuses this table: ${r.report.errors.map((e) => e.message).join('; ')}`;
+			return false;
+		}
+		this.rows = structuredClone(r.rows);
+		this.tableEnvironments = r.environments;
+		this.draftSource = { kind: 'project', name: r.name };
+		this.homeReview = null;
+		const ok = await this.applyTable();
+		if (!ok && this.refusal) this.homeProblem = this.refusal.message;
+		return ok;
+	}
+
+	/** Show what sending the service's table to the project would change; nothing is sent yet. */
+	async reviewSendToProject(name: string | null = null): Promise<boolean> {
+		this.homeProblem = null;
+		this.homeReview = null;
+		const t = this.server;
+		if (!t) return false;
+		let present: ProjectChannelTable | null = null;
+		try {
+			present = await this.projectTable(name);
+		} catch (err) {
+			const r = toRefusal('Send Table to Project', err);
+			if (r.code !== 'not_found') {
+				this.homeProblem = `The project's channel table was not read: ${r.message}`;
+				return false;
+			}
+		}
+		const target = present?.name ?? name ?? 'Channel Table';
+		this.homeReview = {
+			direction: 'send',
+			name: target,
+			rows: structuredClone(t.channels),
+			environments: (present?.environments as Record<string, ChannelEnvironment> | undefined) ?? this.tableEnvironments,
+			changes: whatChanges(present?.channels ?? null, t.channels),
+			tables: present?.tables ?? [],
+			warnings: present?.warnings ?? [],
+			report: null,
+			replaces: present !== null
+		};
+		return true;
+	}
+
+	/** Send the reviewed table, every analysis column with it, to the project. */
+	async sendToProject(): Promise<boolean> {
+		const r = this.homeReview;
+		if (!r || r.direction !== 'send' || !this.tableFiles) return false;
+		try {
+			const res = await this.tableFiles.request<{ name: string; project: ProjectSummary }>('project.put_channel_table', {
+				name: r.name,
+				channels: r.rows,
+				environments: r.environments,
+				...(r.replaces ? { replace: true } : {})
+			});
+			if (res.project) this.onProject?.(res.project);
+			this.homeReview = null;
+			this.note = { tone: 'pass', text: `The channel table is in the project as "${res.name}". Save the project to keep it.` };
+			return true;
+		} catch (err) {
+			this.homeProblem = `The table was not sent to the project: ${toRefusal('Send Table to Project', err).message}`;
+			return false;
+		}
+	}
+
+	cancelHome() {
+		this.homeReview = null;
+		this.homeProblem = null;
 	}
 
 	/** Read the table again and show what changed; never retried on the operator's behalf. */
@@ -949,6 +1274,7 @@ export class AcquireState {
 			this.logNext = 0;
 		}
 		if (!fresh.length) return;
+		this.agent.onLog(fresh);
 		this.log = [...this.log, ...fresh].slice(-LOG_LIMIT);
 		this.logNext = fresh[fresh.length - 1].seq + 1;
 	}
@@ -1041,5 +1367,24 @@ export class AcquireState {
 		} finally {
 			if (exclusive && this.busy === verb) this.busy = null;
 		}
+	}
+}
+
+const LAST_HARDWARE = 'hertzforge.lastHardware';
+
+function rememberHardware(devices: string[]): void {
+	try {
+		localStorage.setItem(LAST_HARDWARE, JSON.stringify(devices));
+	} catch {
+		/* nowhere to keep it: the person chooses in Configure next time */
+	}
+}
+
+function recalledHardware(): string[] {
+	try {
+		const v = JSON.parse(localStorage.getItem(LAST_HARDWARE) ?? '[]');
+		return Array.isArray(v) ? v.filter((d): d is string => typeof d === 'string') : [];
+	} catch {
+		return [];
 	}
 }

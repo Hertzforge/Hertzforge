@@ -9,6 +9,8 @@
 	 */
 	import { onMount, type Snippet } from 'svelte';
 	import '$lib/acquire/acquire.css';
+	import { readyNote } from '$lib/acquire/words';
+	import { setupHelp } from '$lib/acquire/helpText.svelte';
 	import Notices from '../Notices.svelte';
 	import ScreenHeader from '../screen/ScreenHeader.svelte';
 	import type { ScreenState } from '../screen/screen.svelte';
@@ -35,6 +37,8 @@
 		nums?: Snippet;
 		/** Back to the test types; absent while the screen cannot be left. */
 		onleave?: (() => void) | null;
+		/** Open Configure (the station). */
+		onconfigure?: (() => void) | null;
 		/** True when the keyboard should land on the test's name on arrival. */
 		takeFocus?: () => boolean;
 		/** The footer's words while the run is live. */
@@ -43,7 +47,7 @@
 		proceedTitle?: string;
 		abortKeys: string;
 	}
-	let { host, screen, name, testid, ids, sections, setup, summary, run, nums, onleave = null, takeFocus, liveNote = 'The run is live; the setup is locked until it ends.', proceedTitle = 'Apply the setup and show the run.', abortKeys }: Props = $props();
+	let { host, screen, name, testid, ids, sections, setup, summary, run, nums, onleave = null, onconfigure = null, takeFocus, liveNote = 'The run is live; the setup is locked until it ends.', proceedTitle = 'Apply the setup and show the run.', abortKeys }: Props = $props();
 
 	let heading = $state<HTMLElement | null>(null);
 	onMount(() => {
@@ -66,8 +70,7 @@
 		if (!host.isController) return { tone: 'info', text: 'Observing: the run the service holds is shown.' };
 		if (proceedWhy) return { tone: 'warn', text: proceedWhy };
 		if (host.setupStatus === 'applied') return { tone: 'pass', text: 'The service holds this setup.' };
-		const w = Object.values(host.counts).reduce((n, c) => n + c.warnings, 0);
-		return { tone: 'info', text: `The setup checks clean${w ? `, with ${w} ${w === 1 ? 'warning' : 'warnings'}` : ''}. Proceed to Run applies it.` };
+		return { tone: 'info', text: readyNote(tabs) };
 	});
 	let proceeding = $state(false);
 
@@ -133,11 +136,12 @@
 </script>
 
 <div class="acquire" data-testid={testid}>
-	<ScreenHeader acq={host} {name} {step} onsetup={() => (host.step = 'setup')} onrun={proceed} runWhy={proceedWhy} {onleave} {reason} ends={endsInHeader} {abortKeys} {nums} bind:heading />
+	<ScreenHeader acq={host} {name} {step} onsetup={() => (host.step = 'setup')} onrun={proceed} runWhy={proceedWhy} {onleave} {onconfigure} {reason} ends={endsInHeader} {abortKeys} {nums} bind:heading />
 	<!-- Notices float over the top of the page, so one never pushes the plots down. -->
 	<div class="notices"><div class="stack"><Notices acq={host} /></div></div>
 
 	{#if step === 'setup'}
+		<div class="tabrow">
 		<div class="tabs" role="tablist" aria-label="{name} setup sections" bind:this={tablist} tabindex="-1" onkeydown={onTabKey}>
 			{#each tabs as t (t.id)}
 				<button role="tab" id="{ids}-tab-{t.id}" data-tab={t.id} data-testid="tab-{t.id}" aria-selected={section === t.id} aria-controls="{ids}-panel" tabindex={section === t.id ? 0 : -1} class:on={section === t.id} onclick={() => open(t.id)}>
@@ -162,11 +166,18 @@
 				</span>
 			{/if}
 		</div>
+		<button type="button" class="helptoggle" aria-pressed={setupHelp.shown} data-testid="setup-help-toggle" title="Show or hide the explanation under each heading" onclick={() => setupHelp.toggle()}>
+			{setupHelp.shown ? 'Hide Explanations' : 'Show Explanations'}
+		</button>
+		</div>
 
-		<div class="body" bind:this={body} id="{ids}-panel" role="tabpanel" aria-labelledby="{ids}-tab-{section}" tabindex="-1">
+		<div class="body" class:quiet={!setupHelp.shown} bind:this={body} id="{ids}-panel" role="tabpanel" aria-labelledby="{ids}-tab-{section}" tabindex="-1">
 			<div class="withsum">
 				<div class="main">{@render setup(section)}</div>
-				{@render summary(open)}
+				<!-- One column: the summary snippet renders the setup file bar and the summary, and as
+				     two grid items the summary wrapped under the section, half a screen down (HMI
+				     review, 2026-12-12). -->
+				<div class="side">{@render summary(open)}</div>
 			</div>
 		</div>
 
@@ -235,12 +246,20 @@
 		background: linear-gradient(var(--blue-weak), var(--blue-weak)), var(--bg-2);
 	}
 
-	.tabs {
+	.tabrow {
 		display: flex;
 		align-items: flex-end;
-		gap: 2px;
+		gap: var(--sp-3);
 		margin: var(--sp-3) var(--sp-5) 0;
 		border-bottom: 1px solid var(--line-2);
+	}
+
+	.tabs {
+		display: flex;
+		flex: 1;
+		min-width: 0;
+		align-items: flex-end;
+		gap: 2px;
 		overflow-x: auto;
 		scrollbar-width: none;
 	}
@@ -319,6 +338,28 @@
 		outline: none;
 	}
 
+	/* Explanations hidden: a section opens on its fields. */
+	.body.quiet :global(.aq-lead) {
+		display: none;
+	}
+
+	.helptoggle {
+		flex: none;
+		margin-bottom: 4px;
+		padding: 2px 8px;
+		border: 1px solid var(--line-1);
+		border-radius: var(--radius-sm, 4px);
+		background: transparent;
+		color: var(--text-2);
+		font-size: var(--text-xs);
+		cursor: pointer;
+	}
+
+	.helptoggle[aria-pressed='true'] {
+		color: var(--text-1);
+		border-color: var(--line-2, var(--line-1));
+	}
+
 	.withsum {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr) 300px;
@@ -328,6 +369,18 @@
 
 	.main {
 		min-width: 0;
+	}
+
+	/* The summary stays in view while a long section scrolls. */
+	.side {
+		display: flex;
+		flex-direction: column;
+		gap: var(--sp-3);
+		min-width: 0;
+		position: sticky;
+		top: 0;
+		max-height: calc(100vh - 220px);
+		overflow-y: auto;
 	}
 
 	.flowbar {
@@ -384,6 +437,10 @@
 		.withsum {
 			grid-template-columns: minmax(0, 1fr);
 		}
+		.side {
+			position: static;
+			max-height: none;
+		}
 	}
 
 	@media (max-width: 760px) {
@@ -391,7 +448,7 @@
 			padding-left: var(--sp-3);
 			padding-right: var(--sp-3);
 		}
-		.tabs {
+		.tabrow {
 			margin-left: var(--sp-3);
 			margin-right: var(--sp-3);
 		}

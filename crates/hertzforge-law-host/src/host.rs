@@ -8,10 +8,13 @@ use crate::mimo::LoadedMimoLaw;
 use crate::mimo_bindings::RandomMimoPre;
 use crate::sandbox::{self, HostState, Sandbox};
 use crate::shock_classical::{LoadedClassicalLaw, ShockClassicalPre};
+use crate::shock_mimo::{LoadedShockMimoLaw, ShockMimoPre};
 use crate::shock_srs::{LoadedSrsLaw, ShockSrsPre};
 use crate::sine::{LoadedSineLaw, SineSinglePre};
+use crate::sine_mimo::{LoadedSineMimoLaw, SineMimoPre};
 use crate::ticker::Ticker;
 use crate::twr::{LoadedTwrLaw, TwrSinglePre};
+use crate::twr_mimo::{LoadedTwrMimoLaw, TwrMimoPre};
 use crate::types::{
     DiagnosticSpec, GuestOutput, LawIdentity, LoopInputs, LoopOutputs, Manifest, Param, Setup,
 };
@@ -121,6 +124,12 @@ pub enum AnyLaw {
     Sine(LoadedSineLaw),
     /// A time waveform replication law (the `twr-single` world).
     Twr(LoadedTwrLaw),
+    /// A MIMO Shock law (the `shock-mimo` world).
+    ShockMimo(LoadedShockMimoLaw),
+    /// A MIMO Sine law (the `sine-mimo` world).
+    SineMimo(LoadedSineMimoLaw),
+    /// A MIMO time waveform replication law (the `twr-mimo` world).
+    TwrMimo(LoadedTwrMimoLaw),
 }
 
 impl AnyLaw {
@@ -133,11 +142,15 @@ impl AnyLaw {
             AnyLaw::ShockSrs(l) => l.identity(),
             AnyLaw::Sine(l) => l.identity(),
             AnyLaw::Twr(l) => l.identity(),
+            AnyLaw::ShockMimo(l) => l.identity(),
+            AnyLaw::SineMimo(l) => l.identity(),
+            AnyLaw::TwrMimo(l) => l.identity(),
         }
     }
 
     /// The world the file implements: `random-single`, `random-mimo`,
-    /// `shock-classical` or `shock-srs`.
+    /// `shock-classical`, `shock-srs`, `sine-single`, `twr-single`,
+    /// `shock-mimo`, `sine-mimo` or `twr-mimo`.
     pub fn world(&self) -> &'static str {
         match self {
             AnyLaw::Single(_) => crate::WORLD,
@@ -146,6 +159,9 @@ impl AnyLaw {
             AnyLaw::ShockSrs(_) => crate::SRS_WORLD,
             AnyLaw::Sine(_) => crate::SINE_WORLD,
             AnyLaw::Twr(_) => crate::TWR_WORLD,
+            AnyLaw::ShockMimo(_) => crate::SHOCK_MIMO_WORLD,
+            AnyLaw::SineMimo(_) => crate::SINE_MIMO_WORLD,
+            AnyLaw::TwrMimo(_) => crate::TWR_MIMO_WORLD,
         }
     }
 }
@@ -290,14 +306,118 @@ impl LawHost {
             Ok(c) => return LoadedSineLaw::read(self, sha256, c).map(AnyLaw::Sine),
             Err(e) => chain(&e),
         };
-        match TwrSinglePre::new(pre) {
-            Ok(c) => LoadedTwrLaw::read(self, sha256, c).map(AnyLaw::Twr),
+        let twr_err = match TwrSinglePre::new(pre.clone()) {
+            Ok(c) => return LoadedTwrLaw::read(self, sha256, c).map(AnyLaw::Twr),
+            Err(e) => chain(&e),
+        };
+        let shock_mimo_err = match ShockMimoPre::new(pre.clone()) {
+            Ok(c) => return LoadedShockMimoLaw::read(self, sha256, c).map(AnyLaw::ShockMimo),
+            Err(e) => chain(&e),
+        };
+        let sine_mimo_err = match SineMimoPre::new(pre.clone()) {
+            Ok(c) => return LoadedSineMimoLaw::read(self, sha256, c).map(AnyLaw::SineMimo),
+            Err(e) => chain(&e),
+        };
+        match TwrMimoPre::new(pre) {
+            Ok(c) => LoadedTwrMimoLaw::read(self, sha256, c).map(AnyLaw::TwrMimo),
             Err(e) => Err(LawError::NotALaw(format!(
                 "not a single-output law ({single_err}), not a multiple-output law ({mimo_err}), \
                  not a classical shock law ({classical_err}), not an SRS shock law ({srs_err}), \
-                 not a Sine law ({sine_err}) and not a time waveform replication law ({})",
+                 not a Sine law ({sine_err}), not a time waveform replication law \
+                 ({twr_err}), not a MIMO Shock law ({shock_mimo_err}), not a MIMO Sine law \
+                 ({sine_mimo_err}) and not a MIMO TWR law ({})",
                 chain(&e)
             ))),
+        }
+    }
+
+    /// Compile a MIMO time waveform replication law file and read its
+    /// manifest: as [`Self::load`], for the `twr-mimo` world. Fails with
+    /// [`LawError::NotALaw`] when the component is not a `twr-mimo` law, and
+    /// [`LawError::ManifestInvalid`] when the manifest breaks a rule
+    /// (including no shape, a shape twice, or more values than eight).
+    pub fn load_twr_mimo(&self, bytes: &[u8]) -> Result<LoadedTwrMimoLaw, LawError> {
+        let (sha256, pre) = self.compile(bytes)?;
+        match TwrMimoPre::new(pre) {
+            Ok(c) => LoadedTwrMimoLaw::read(self, sha256, c),
+            Err(e) => Err(LawError::NotALaw(format!(
+                "not a MIMO TWR law (the twr-mimo world): {}",
+                chain(&e)
+            ))),
+        }
+    }
+
+    /// Compile a MIMO Shock law file and read its manifest: as [`Self::load`],
+    /// for the `shock-mimo` world. Fails with [`LawError::NotALaw`] when the
+    /// component is not a `shock-mimo` law (naming the world it is, when it is
+    /// another law), and [`LawError::ManifestInvalid`] when the manifest breaks
+    /// a rule (including no target kind, or more values than eight).
+    pub fn load_shock_mimo(&self, bytes: &[u8]) -> Result<LoadedShockMimoLaw, LawError> {
+        let (sha256, pre) = self.compile(bytes)?;
+        match ShockMimoPre::new(pre.clone()) {
+            Ok(c) => LoadedShockMimoLaw::read(self, sha256, c),
+            Err(e) => Err(LawError::NotALaw(
+                if RandomMimoPre::new(pre.clone()).is_ok() {
+                    "it is a multiple-output Random law, not a MIMO Shock law (the shock-mimo \
+                     world)"
+                        .into()
+                } else if ShockClassicalPre::new(pre.clone()).is_ok()
+                    || ShockSrsPre::new(pre.clone()).is_ok()
+                {
+                    "it is a single-output shock law, not a MIMO Shock law (the shock-mimo \
+                     world)"
+                        .into()
+                } else if SineMimoPre::new(pre.clone()).is_ok() {
+                    "it is a MIMO Sine law (the sine-mimo world), not a MIMO Shock law (the \
+                     shock-mimo world)"
+                        .into()
+                } else if RandomSinglePre::new(pre.clone()).is_ok()
+                    || SineSinglePre::new(pre.clone()).is_ok()
+                    || TwrSinglePre::new(pre).is_ok()
+                {
+                    "it is a law of another test type, not a MIMO Shock law (the shock-mimo \
+                     world)"
+                        .into()
+                } else {
+                    chain(&e)
+                },
+            )),
+        }
+    }
+
+    /// Compile a MIMO Sine law file and read its manifest: as [`Self::load`],
+    /// for the `sine-mimo` world. Fails with [`LawError::NotALaw`] when the
+    /// component is not a `sine-mimo` law, naming the world it is when it is
+    /// another law, and [`LawError::ManifestInvalid`] when the manifest breaks
+    /// a rule (including no shape or no test type, or more values than eight).
+    pub fn load_sine_mimo(&self, bytes: &[u8]) -> Result<LoadedSineMimoLaw, LawError> {
+        let (sha256, pre) = self.compile(bytes)?;
+        match SineMimoPre::new(pre.clone()) {
+            Ok(c) => LoadedSineMimoLaw::read(self, sha256, c),
+            Err(e) => Err(LawError::NotALaw(
+                if SineSinglePre::new(pre.clone()).is_ok() {
+                    "it is a single-output Sine law (the sine-single world), not a MIMO Sine law \
+                     (the sine-mimo world)"
+                        .into()
+                } else if ShockMimoPre::new(pre.clone()).is_ok() {
+                    "it is a MIMO Shock law (the shock-mimo world), not a MIMO Sine law (the \
+                     sine-mimo world)"
+                        .into()
+                } else if RandomMimoPre::new(pre.clone()).is_ok() {
+                    "it is a multiple-output Random law (the random-mimo world), not a MIMO Sine \
+                     law (the sine-mimo world)"
+                        .into()
+                } else if RandomSinglePre::new(pre.clone()).is_ok()
+                    || ShockClassicalPre::new(pre.clone()).is_ok()
+                    || ShockSrsPre::new(pre.clone()).is_ok()
+                    || TwrSinglePre::new(pre).is_ok()
+                {
+                    "it is a law of another test type, not a MIMO Sine law (the sine-mimo world)"
+                        .into()
+                } else {
+                    chain(&e)
+                },
+            )),
         }
     }
 
@@ -341,9 +461,13 @@ impl LawHost {
                 {
                     "it is a Random law, not a Sine law (the sine-single world)".into()
                 } else if ShockClassicalPre::new(pre.clone()).is_ok()
-                    || ShockSrsPre::new(pre).is_ok()
+                    || ShockSrsPre::new(pre.clone()).is_ok()
                 {
                     "it is a shock law, not a Sine law (the sine-single world)".into()
+                } else if SineMimoPre::new(pre).is_ok() {
+                    "it is a MIMO Sine law (the sine-mimo world), not a single-output Sine law \
+                     (the sine-single world)"
+                        .into()
                 } else {
                     chain(&e)
                 },

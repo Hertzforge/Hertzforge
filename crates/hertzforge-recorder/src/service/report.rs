@@ -207,6 +207,18 @@ pub enum Mark {
     },
 }
 
+/// A recording as it began: kept for every recording, so one that begins and is
+/// saved between two reads of the status is still known to have begun.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RecordingBegun {
+    /// Its name, `rec_NNNN`.
+    pub name: String,
+    /// The station frame of its trigger (t = 0).
+    pub trigger_station_frame: u64,
+    /// The pre-window it holds.
+    pub pre_frames: u64,
+}
+
 /// The recording in progress, as the status states it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RecordingNow {

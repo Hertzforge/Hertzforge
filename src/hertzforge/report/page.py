@@ -335,8 +335,7 @@ function sized(canvas, height) {
   return [g, width, height];
 }
 /* the one color scale, handed over rather than carried: DATA.viridis
-   is `theme.VIRIDIS`, the very stops the app paints a moving model by
-   and draws its MAC grids on */
+   is `theme.VIRIDIS`, the very stops the shell paints with */
 const viridis = t => {
   const stops = DATA.viridis;
   t = Math.max(0, Math.min(1, t)) * (stops.length - 1);
@@ -1458,11 +1457,19 @@ function sceneBlock(block) {
   const view = orbitView(canvas, block.home,
                          () => { if (!playing) draw(); });
   resetView.onclick = () => { view.home(); draw(); };
+  /* a scene framed on part of the model (`export_html`'s frame) looks
+     at the middle of that box and fits it, the rest still drawn around
+     it; the shapes still swing by the whole model's extent */
+  const F = block.frame;
+  const looked = F ? [0, 1, 2].map(a => (F.lo[a] + F.hi[a]) / 2) : center;
+  const fitted = F ? [0, 1, 2, 3, 4, 5, 6, 7].map(k =>
+    [k & 1 ? F.hi[0] : F.lo[0], k & 2 ? F.hi[1] : F.lo[1],
+     k & 4 ? F.hi[2] : F.lo[2]]) : P;
   // fit to what the home view actually projects, not the bounding
   // sphere — a flat model would otherwise open far too small
   let fitX = 0, fitY = 0;
-  P.forEach(p => {
-    const d = [p[0] - center[0], p[1] - center[1], p[2] - center[2]];
+  fitted.forEach(p => {
+    const d = [p[0] - looked[0], p[1] - looked[1], p[2] - looked[2]];
     fitX = Math.max(fitX, Math.abs(d[0] * view.basis[0][0]
       + d[1] * view.basis[0][1] + d[2] * view.basis[0][2]));
     fitY = Math.max(fitY, Math.abs(d[0] * view.basis[1][0]
@@ -1497,8 +1504,8 @@ function sceneBlock(block) {
       if (m) p = [0, 1, 2].map(a => p[a]
         + amplitude * (m.real[i][a] * cos - m.imag[i][a] * sin));
       world.push(p);
-      const dx = p[0] - center[0], dy = p[1] - center[1],
-            dz = p[2] - center[2];
+      const dx = p[0] - looked[0], dy = p[1] - looked[1],
+            dz = p[2] - looked[2];
       deformed.push([
         width / 2 + scale * (dx * view.basis[0][0] + dy * view.basis[0][1]
                              + dz * view.basis[0][2]),
@@ -1527,8 +1534,11 @@ function sceneBlock(block) {
        than an element, so it cannot lift a dot through anything in
        front of it. */
     const bias = extent * 0.005;
-    for (let i = 0; i < deformed.length; i++)
-      items.push({ node: i, z: depth[i] + bias });
+    // a model of thousands of nodes is drawn without them: the squares
+    // tile its surface and read as speckle (`node_dots`)
+    if (block.node_dots !== false)
+      for (let i = 0; i < deformed.length; i++)
+        items.push({ node: i, z: depth[i] + bias });
     // deflection colormap, exactly the GUI's reading: |offset| per node
     // on viridis, the top of the scale pinned to this mode's own peak.
     // A flat scene (the matched-pair overlay) keeps its own colors:
@@ -1653,8 +1663,8 @@ function sceneBlock(block) {
     // thicken with zoom, and never read as pasted-on sprites
     const named = (block.arrows || []).length <= 40;
     const project = p => {
-      const dx = p[0] - center[0], dy = p[1] - center[1],
-            dz = p[2] - center[2];
+      const dx = p[0] - looked[0], dy = p[1] - looked[1],
+            dz = p[2] - looked[2];
       return [width / 2 + scale * (dx * view.basis[0][0] + dy * view.basis[0][1]
                                    + dz * view.basis[0][2]),
               height / 2 - scale * (dx * view.basis[1][0] + dy * view.basis[1][1]
@@ -2507,56 +2517,6 @@ HOST.querySelectorAll('section .tablewrap').forEach(
 _JS = _JS_PAGE + _JS_BODY
 
 
-_EDIT_CSS = """
-.unbound { border: 1px dashed var(--faint); border-radius: 6px;
-           padding: .8rem; color: var(--faint); }
-/* the one piece of chrome the editor's page keeps: which block the
-   bar and the pane are acting on. A state of the view, not an act. */
-section { border-radius: 6px; }
-section.selected { outline: 2px solid var(--accent); outline-offset: 8px; }
-"""
-
-_EDIT_JS = r"""
-/* The editor's page does two things the export's does not: it frames
-   the selected block, and it says which block was clicked. Every act
-   — insert, move, delete, a caption, the text — is on the application's
-   bar and pane (Brandon, 2026-09-08), so nothing else crosses the
-   channel and the exported file never carried any of this. */
-new QWebChannel(qt.webChannelTransport, channel => {
-  const bridge = channel.objects.bridge;
-  // the figures' copy buttons send their image through here rather
-  // than the view's own clipboard (`copyCanvas`)
-  window.__bridge = bridge;
-  const sections = Array.from(document.querySelectorAll('section'));
-  window.__select = index => {
-    sections.forEach((s, position) => {
-      const block = DATA.blocks[position];
-      s.classList.toggle('selected', !!block && block.index === index);
-    });
-  };
-  sections.forEach((s, position) => {
-    s.addEventListener('click', () => {
-      const block = DATA.blocks[position];
-      if (!block || block.index === undefined) return;
-      window.__select(block.index);
-      bridge.apply(JSON.stringify({ op: 'select', at: block.index,
-                                    scroll: window.scrollY }));
-    });
-  });
-  // a click on the page outside every block clears the selection —
-  // the bar and the pane go back to the report's own (Brandon,
-  // 2026-09-08: "I am not able to de-select it")
-  document.addEventListener('click', event => {
-    if (event.target.closest('section')) return;
-    window.__select(-1);
-    bridge.apply(JSON.stringify({ op: 'select', at: null,
-                                  scroll: window.scrollY }));
-  });
-  window.__select(DATA.selected === undefined ? -1 : DATA.selected);
-});
-"""
-
-
 # ---- the figure renderer: the page's viewers as a script of their own ----
 #
 # A host page with a strict Content-Security-Policy runs no inline
@@ -2594,7 +2554,7 @@ _MOUNT_CSS = """
 #: LICENSE, word for word; a test holds the two together).
 _LICENSE_NOTICE = """MIT License
 
-Copyright (c) 2026 Brandon Zwink and Kevin Cross
+Copyright (c) 2026 Brandon Zwink, Kevin Cross and the Hertzforge contributors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

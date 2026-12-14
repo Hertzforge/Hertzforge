@@ -16,7 +16,8 @@ import numpy as np
 from . import display_units
 from . import views as v
 from .descriptors import Operation, Option, Param
-from .ops_project import COMPONENT
+from .op_progress import hook
+from .ops_project import COMPONENT, picked_records, picks_param
 from .ops_sine_shock import _record
 from .ops_specify import (
     BREAKPOINTS,
@@ -30,7 +31,8 @@ from .ops_specify import (
     K,
     limit_settings,
 )
-from .protocol import refused
+from .parsing import parse_optional_picks
+from .protocol import core_refusals, refused
 from .waterfalls import unit_text
 
 PSD = Param('spectrum', 'Spectrum', 'enum', options_from='objects:psd')
@@ -71,10 +73,9 @@ LOG_FREQUENCY = v.axis('Frequency', 'Hz', 'log')
 def _shaped(name: str, role: Any, data: Any, record: int) -> dict:
     """One record of a density drawn, lines
     off the log axis left out."""
-    f = np.asarray(data.abscissa, dtype=float)
-    y = np.abs(np.asarray(data.ordinate[record]))
-    keep = np.isfinite(y) & (y > 0.0) & (f > 0.0)
-    return v.shaped(name, role, data, f[keep], y[keep])
+    f, y = v.drawable_points(data.abscissa, np.abs(np.asarray(data.ordinate[record])),
+                             positive=True, x_above_zero=True)
+    return v.shaped(name, role, data, f, y)
 
 
 def _amplitude_quantity(dimension: str) -> str | None:
@@ -114,11 +115,9 @@ def tone_readout(project: Any, params: dict[str, Any]) -> list[dict]:
         finite = np.isfinite(values)
         frequency = (float(f[1 + int(np.argmax(np.where(finite, values, -np.inf)))])
                      if finite.any() else float(f[len(f) // 2]))
-    try:
+    with core_refusals():
         reading = psd.read_tone(frequency, record, window=window, parameter=parameter,
                                 warn=False)
-    except ValueError as error:
-        raise refused(str(error)) from None
     channel = str(psd.response_dof[record])
     quantity = _amplitude_quantity(str(psd.ordinate_dim[record]))
     unit = None if quantity is None else unit_text(quantity)
@@ -163,10 +162,8 @@ def transmissibility(project: Any, params: dict[str, Any]) -> list[dict]:
     name = params['frf']
     frf = project[name]
     record = _record(frf, params['record'], name)
-    try:
+    with core_refusals():
         reading = project.read_transmissibility(name, record)
-    except ValueError as error:
-        raise refused(str(error)) from None
     estimator = str(project.provenance.get(name, {}).get('params', {}).get('method', ''))
     f = np.asarray(reading.frequency, dtype=float)
     # blank, or 0 as the shell sends a number left empty: where the cursor starts
@@ -250,11 +247,9 @@ def confidence_band(project: Any, params: dict[str, Any]) -> list[dict]:
     if typed is None and psd.statistical_dof is None:
         raise refused(f'{name} does not say what it was averaged over; give the degrees '
                       'of freedom it was averaged to, from the system that computed it')
-    try:
+    with core_refusals():
         lower, upper = psd.confidence_band(level, typed)
         band = psd.confidence_reading(level, typed)[record]
-    except ValueError as error:
-        raise refused(str(error)) from None
     values = np.real(np.asarray(psd.ordinate[record]))
     if not np.any(np.isfinite(values) & (values > 0.0)):
         raise refused(f'no line of {psd.record_label(record)} is finite and above zero, so '
@@ -310,10 +305,8 @@ def partial_coherence(project: Any, params: dict[str, Any]) -> list[dict]:
     name = params['coherence']
     coherence = project[name]
     record = _record(coherence, params['record'], name)
-    try:
-        reading = project.read_partial_coherence(name)
-    except ValueError as error:
-        raise refused(str(error)) from None
+    with core_refusals():
+        reading = project.read_partial_coherence(name, progress=hook())
     k = _coherence_channel(project, name, record, reading)
     x = np.asarray(reading.frequency, dtype=float)
     references = reading.references
@@ -397,10 +390,8 @@ def rigid_body_residual(project: Any, params: dict[str, Any]) -> list[dict]:
     from hertzforge.core.transformation import MAX_CONDITION
 
     name = params['density']
-    try:
-        reading = project.read_transformation(name)
-    except ValueError as error:
-        raise refused(str(error)) from None
+    with core_refusals():
+        reading = project.read_transformation(name, progress=hook())
     t = reading.transformation
     condition = float(t.condition)
     singular = t.singular_values
@@ -472,10 +463,8 @@ def field_limit(project: Any, params: dict[str, Any]) -> list[dict]:
     records, _left = waterfall_group(data, named)
     if not records:
         raise refused(f'{name} has no records to take a limit over')
-    try:
-        fit = project.field_limit(name, records, **limit_settings(params))
-    except (ValueError, TypeError) as error:
-        raise refused(str(error)) from None
+    with core_refusals():
+        fit = project.field_limit(name, records, **limit_settings(params), progress=hook())
     limit = fit.limit
     fieldset = limit.fieldset
     margin = params['margin_db']
@@ -534,10 +523,8 @@ def octave_bands(project: Any, params: dict[str, Any]) -> list[dict]:
     psd = project[name]
     record = _record(psd, params['record'], name)
     per_octave = int(params['per_octave'])
-    try:
+    with core_refusals():
         banded = psd.to_octave(per_octave)
-    except ValueError as error:
-        raise refused(str(error)) from None
     values = np.abs(np.asarray(banded.ordinate[record], dtype=complex)).real
     spacing = 'full octave' if per_octave == 1 else f'1/{per_octave} octave'
     rows = [v.row('Spacing', spacing, None, 'info'),
@@ -564,16 +551,23 @@ def sine_profile(project: Any, params: dict[str, Any]) -> list[dict]:
     crossover and maximum read out."""
     from hertzforge.core.sine_profile import convert, interpolated, read_profile
 
+    from .ops_sine_shock import picked_dofs, sine_dofs
+
     name = params['specification']
     spec = project[name]
     tone = params['tone'].strip() or None
     control = params['control'].strip() or None
-    try:
+    dofs = picked_dofs(spec, params.get('specification_records', ''))
+    if dofs is not None:
+        # the control channel picked under the specification is the one read
+        if len(dofs) > 1:
+            raise refused('a profile is read at one control channel: pick one under '
+                          f'{name}')
+        control = next(dof for dof in sine_dofs(spec) if dof in dofs)
+    with core_refusals():
         profile = read_profile(spec, tone, control,
                                slope_tolerance=params['slope_tolerance'])
         level = interpolated(spec, tone, control) if params['interpolated'] else None
-    except ValueError as error:
-        raise refused(str(error)) from None
     tone_name = tone or spec.tones[0].name
     low, high = profile.band
     f = np.unique(np.concatenate([np.geomspace(low, high, 400), profile.bounds]))
@@ -620,8 +614,15 @@ def cmif(project: Any, params: dict[str, Any]) -> list[dict]:
     outside a fit: the singular values of the response-by-reference
     matrix at every line, a missing pair taken as zero
     (`drawing.plot.cmif_curves`, the matrix of
-    `core.matrix_checks.frf_matrix`), one curve per singular value. Values numerically zero are
-    left out. Records "1-8"; blank for every record."""
+    `core.matrix_checks.frf_matrix`), one curve per singular value; or with `indicator` "qmif"
+    those of its quadrature part, the QMIF, whose peaks stand sharper where modes are nearly
+    real. Values numerically zero are left out. Records "1-8"; blank for every record. With a
+    shape set (`shapes`, picked with the FRF), the set's resynthesis of each singular value
+    follows it dashed (`fitting.resynthesized_indicators`): with `resynthesis` "set" the
+    set alone, as it resynthesizes wherever it is exported to, and with "fitted" each
+    mode's shape and participation fitted to the FRFs, as Edit Fit opens it. The modes
+    picked under the set limit the synthesis. "fitted" without a shape set is refused:
+    there is nothing to fit."""
     import hertzforge as hz
     from hertzforge.drawing.plot import cmif_curves
 
@@ -631,27 +632,40 @@ def cmif(project: Any, params: dict[str, Any]) -> list[dict]:
     frf = project[name]
     records = (chosen_records(params['records'], frf.num_records)
                if params['records'].strip() else None)
-    try:
-        singular, x = cmif_curves(frf, records, hz.SI)
-    except ValueError as error:
-        raise refused(str(error)) from None
+    indicator = params.get('indicator', 'cmif')
+    resynthesis = params.get('resynthesis', 'set')
+    if resynthesis == 'fitted' and not params.get('shapes'):
+        raise refused('a resynthesis fitted to the FRFs needs a shape set picked with the FRF')
+    if params.get('shapes'):
+        from .fitting import resynthesized_indicators
+
+        modes = parse_optional_picks(params.get('modes', ''),
+                                     project[params['shapes']].num_shapes, 'mode')
+        return [resynthesized_indicators(project, name, records, params['shapes'], modes,
+                                         indicator, resynthesis)]
+    label = indicator.upper()
+    with core_refusals():
+        singular, x = cmif_curves(frf, records, hz.SI, indicator)
     if not np.isfinite(singular).any():
         raise refused(f'no line of {name} is a finite matrix to decompose')
     floor = np.nanmax(singular) * 1e-10
-    lines = [v.drawable(f'CMIF {k + 1}', 'measured', x, singular[k], True)
+    lines = [v.drawable(f'{label} {k + 1}', 'measured', x, singular[k], True)
              for k in range(singular.shape[0]) if np.nanmax(singular[k]) > floor]
     unit = unit_text(str(frf.ordinate_dim[0]))
-    return [v.spectrum(f'CMIF of {name}: {len(lines)} singular value '
+    return [v.spectrum(f'{label} of {name}: {len(lines)} singular value '
                        f'curve{"s" * (len(lines) != 1)}', FREQUENCY,
-                       v.axis('CMIF', unit, 'log'), lines, link='frequency')]
+                       v.axis(label, unit, 'log'), lines, link='frequency')]
 
 
 def drive_points(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.drive_points`: only the records of an FRF set whose
-    response and reference are one DOF, its drive points, or the
-    autospectra of a cross-spectral matrix, drawn."""
+    response and reference are one node and axis, either sign, its
+    drive points, or the autospectra of a cross-spectral matrix, drawn. With
+    the drive points, the sign of each at its resonances, where a negative one
+    is a reversed sensor (`drive_point_signs`)."""
     import hertzforge as hz
-    from hertzforge.core.data import Psd, autospectrum
+    from hertzforge.core.data import Psd, drive_point_records
+    from hertzforge.core.modal_fit import drive_point_signs, drive_point_warnings
     from hertzforge.drawing.viz.waterfall import waterfall_arrays
 
     from .waterfalls import axes
@@ -659,16 +673,14 @@ def drive_points(project: Any, params: dict[str, Any]) -> list[dict]:
     name = params['data']
     data = project[name]
     what = 'autospectra' if isinstance(data, Psd) else 'drive points'
+    # among the records picked, every record when none is
+    picked = picked_records(project, name, params.get('records', ''))
     if data.reference_dof is None:
         raise refused(f'{name} has no references: every record is an autospectrum')
-    # a drive point of an FRF is a ratio of two quantities at one DOF; in a
-    # density, the same two are a cross term
-    records = [i for i in range(data.num_records)
-               if (autospectrum(data, i) if isinstance(data, Psd)
-                   else data.response_dof[i] == data.reference_dof[i])]
+    records = drive_point_records(data, picked)
     if not records:
         raise refused(f'{name} has no {what}: no record has its response and reference '
-                      'at one DOF')
+                      'at one node and axis')
     arrays = waterfall_arrays(data, records, unit_system=hz.SI, exponents=False,
                               component=params['component'])
     lines = []
@@ -679,8 +691,88 @@ def drive_points(project: Any, params: dict[str, Any]) -> list[dict]:
     title = f'{what.capitalize()} of {name}: {len(records)} of {data.num_records} records'
     if left:
         title += f' ({left} of another quantity left out)'
-    return [v.spectrum(title, *axes(data, arrays['drawn'][0], params['component'], arrays),
+    views = [v.spectrum(title, *axes(data, arrays['drawn'][0], params['component'], arrays),
+                        lines, link='frequency')]
+    if isinstance(data, Psd):
+        return views
+    signs = drive_point_signs(data, records)
+    rows = [v.row(sign.name, f'negative at {sign.count}' if sign.negative else
+                  f'positive at {sign.judged} {"peak" if sign.judged == 1 else "peaks"}'
+                  if sign.judged else 'no clear resonance to read the sign at',
+                  None, 'warn' if sign.negative else 'pass' if sign.judged else 'info')
+            for sign in signs]
+    return [*views, v.reading('Drive Point Sign',
+                              [*rows, *v.notes(drive_point_warnings(signs), 'warn')])]
+
+
+def reciprocal_pairs(project: Any, params: dict[str, Any]) -> list[dict]:
+    """`project.reciprocal_pairs`: the records of an FRF set measured both
+    ways round, H_jk and H_kj (`core.data.reciprocal_pairs`), drawn together
+    with the reverse following the first: one pair in the comparison's two
+    colors, several each in a color with its reverse dashed. Where the test is
+    not reciprocal shows as the two curves parting. The reverse is drawn in the
+    first record's directions: a pair written with one direction flipped is
+    turned to match, and the first record's label, the one the legend names,
+    says so. Records "1-8"; blank for every record."""
+    import hertzforge as hz
+    from hertzforge.core.data import reciprocal_pairs as pairs_of
+    from hertzforge.drawing.viz.waterfall import waterfall_arrays
+
+    from .waterfalls import axes
+
+    name = params['frf']
+    frf = project[name]
+    picked = picked_records(project, name, params.get('records', ''))
+    with core_refusals():
+        pairs = pairs_of(frf, picked)
+    if not pairs:
+        among = ' among the records picked' if picked is not None else ''
+        raise refused(f'{name} has no reciprocal pairs{among}: no record has its response and '
+                      'reference swapped in another record of the same quantity')
+    # a copy of the pairs' records alone (in the object's order), each reverse turned into
+    # its first record's directions before any component is read
+    turned = frf.kept([record for a, b, _sign in pairs for record in (a, b)])
+    at = {record: k for k, record in enumerate(sorted({r for a, b, _s in pairs for r in (a, b)}))}
+    rows = np.array(turned.ordinate)
+    for _a, b, sign in pairs:
+        rows[at[b]] *= sign
+    turned.ordinate = rows
+    arrays = waterfall_arrays(turned, unit_system=hz.SI, exponents=False,
+                              component=params['component'])
+    curves = dict(zip(arrays['drawn'], arrays['curves'], strict=True))
+    lines: list[dict] = []
+    for a, b, sign in pairs:
+        if at[a] not in curves or at[b] not in curves:
+            continue
+        # where several pairs are drawn the legend names the first of each alone (its
+        # reverse is dashed in its color), so a reverse turned to match says so there
+        for record, follows in ((a, None), (b, len(lines))):
+            x, y = curves[at[record]]
+            kept = np.isfinite(x) & np.isfinite(y)
+            label = frf.record_label(record)
+            if follows is None and sign < 0:
+                label += ', reverse sign turned'
+            lines.append(v.series(label, 'measured', x[kept], y[kept], follows=follows))
+    count = len(lines) // 2
+    # one pair is two lines alone, which the shell draws in the comparison's two colors;
+    # several, each a color with its reverse dashed in it, which the title says
+    title = f'Reciprocal pairs of {name}: {count} pair{"s" * (count != 1)}'
+    if count > 1:
+        title += ', each reverse dashed in its color'
+    if count < len(pairs):
+        title += f' ({len(pairs) - count} of another quantity left out)'
+    return [v.spectrum(title, *axes(turned, arrays['drawn'][0], params['component'], arrays),
                        lines, link='frequency')]
+
+
+RESYNTHESIZED = Param('shapes', 'Resynthesized from', 'enum', options_from='objects:shape_set',
+                      default='')
+RESYNTHESIZED_MODES = Param('modes', 'Modes, blank for all', 'string', default='')
+INDICATOR = Param('indicator', 'Indicator', 'enum', default='cmif',
+                  options=(Option('cmif', 'CMIF'), Option('qmif', 'QMIF')))
+RESYNTHESIS = Param('resynthesis', 'Resynthesis', 'enum', default='set',
+                    options=(Option('set', 'From the set alone'),
+                             Option('fitted', 'Fitted to the FRFs')))
 
 
 OPERATIONS = (
@@ -731,16 +823,30 @@ OPERATIONS = (
         summary='A sine tone read back as segments of constant displacement, velocity and '
                 'acceleration, every crossover checked. Blank tone and channel take the '
                 'first.',
-        params=(SINE, TONE, CONTROL, SLOPE, OWN_LEVEL), outputs=('spectrum', 'reading'),
+        params=(SINE, TONE, CONTROL, SLOPE, OWN_LEVEL, picks_param('specification')),
+        outputs=('spectrum', 'reading'),
         run=sine_profile),
     Operation(
-        id='project.cmif', title='CMIF', workspace='modal',
+        id='project.cmif', title='Mode Indicators', workspace='modal',
         summary='The singular values of an FRF matrix at every line; peaks mark the '
-                'modes. Records "1-8"; blank for every record.',
-        params=(FRF, RECORDS), outputs=('spectrum',), run=cmif),
+                'modes. QMIF takes the quadrature part alone, whose peaks stand sharper '
+                'where modes are nearly real. Records "1-8"; blank for every record. '
+                'Picked with a shape set, the set\'s resynthesis follows each curve: '
+                'from the set alone, as it resynthesizes wherever it is exported to, or '
+                'fitted to the FRFs, as Edit Fit opens it.',
+        params=(FRF, RECORDS, RESYNTHESIZED, RESYNTHESIZED_MODES, INDICATOR, RESYNTHESIS),
+        outputs=('spectrum',), run=cmif),
     Operation(
         id='project.drive_points', title='Drive Points', workspace='modal',
-        summary='Only the FRFs whose response and reference are one DOF, or the '
-                'autospectra of a cross-spectral matrix.',
-        params=(DIAGONAL, COMPONENT), outputs=('spectrum',), run=drive_points),
+        summary='Only the drive-point FRFs, response and reference at one node and '
+                'axis, either sign, or the autospectra of a cross-spectral matrix. In the '
+                'project tree it picks them.',
+        params=(DIAGONAL, COMPONENT, RECORDS), outputs=('spectrum', 'reading'),
+        run=drive_points),
+    Operation(
+        id='project.reciprocal_pairs', title='Reciprocal Pairs', workspace='modal',
+        summary='The FRFs measured both ways round, H_jk beside H_kj on one plot, so '
+                'where the test is not reciprocal the two part. In the project tree it '
+                'picks them.',
+        params=(FRF, COMPONENT, RECORDS), outputs=('spectrum',), run=reciprocal_pairs),
 )

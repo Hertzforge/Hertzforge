@@ -65,11 +65,25 @@ pub enum LawWorld {
     /// Time waveform replication (`twr-single`). Listed with no entries until
     /// its built-in law and its law files are served.
     Twr,
+    /// MIMO Shock (`shock-mimo`): classical pulses and SRS at several controls
+    /// with several drives. Its built-in laws are listed by
+    /// `hertzforge-mimo-shock-laws`; the catalog holds its imported law files.
+    ShockMimo,
+    /// MIMO Sine (`sine-mimo`): sweeps, dwells and steps at several controls
+    /// with several drives. The catalog holds the imported law files of this
+    /// world; it has no built-in law yet, so a catalog without such a file
+    /// lists none.
+    SineMimo,
+    /// MIMO TWR (`twr-mimo`): time waveform replication at several controls
+    /// with several drives. Its built-in laws are resolved by
+    /// `hertzforge-mimo-twr-laws`, never by this catalog; the catalog holds
+    /// the imported law files of this world.
+    TwrMimo,
 }
 
 impl LawWorld {
     /// The stable wire name: `single`, `mimo`, `shock_classical`,
-    /// `shock_srs`, `sine` or `twr`.
+    /// `shock_srs`, `sine`, `twr`, `shock_mimo`, `sine_mimo` or `twr_mimo`.
     pub fn as_str(self) -> &'static str {
         match self {
             LawWorld::Single => "single",
@@ -78,12 +92,15 @@ impl LawWorld {
             LawWorld::ShockSrs => "shock_srs",
             LawWorld::Sine => "sine",
             LawWorld::Twr => "twr",
+            LawWorld::ShockMimo => "shock_mimo",
+            LawWorld::SineMimo => "sine_mimo",
+            LawWorld::TwrMimo => "twr_mimo",
         }
     }
 
     /// The test type, in words, for a refusal: "single-output Random",
-    /// "multiple-output Random", "classical shock", "SRS shock", "Sine" or
-    /// "TWR".
+    /// "multiple-output Random", "classical shock", "SRS shock", "Sine", "TWR",
+    /// "MIMO Shock", "MIMO Sine" or "MIMO TWR".
     pub fn test_type(self) -> &'static str {
         match self {
             LawWorld::Single => "single-output Random",
@@ -92,6 +109,9 @@ impl LawWorld {
             LawWorld::ShockSrs => "SRS shock",
             LawWorld::Sine => "Sine",
             LawWorld::Twr => "TWR",
+            LawWorld::ShockMimo => "MIMO Shock",
+            LawWorld::SineMimo => "MIMO Sine",
+            LawWorld::TwrMimo => "MIMO TWR",
         }
     }
 }
@@ -369,6 +389,26 @@ impl std::error::Error for CatalogError {}
 pub(crate) struct Imported {
     pub(crate) law: AnyLaw,
     pub(crate) check: CheckStatus,
+    /// The stored file's length and modification time when it was loaded, so
+    /// a rescan reuses the compiled law while the file is unchanged.
+    stamp: Option<FileStamp>,
+}
+
+/// A stored law file's length and modification time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+}
+
+impl FileStamp {
+    fn of(path: &Path) -> Option<FileStamp> {
+        let m = std::fs::metadata(path).ok()?;
+        Some(FileStamp {
+            len: m.len(),
+            modified: m.modified().ok(),
+        })
+    }
 }
 
 /// The built-in laws and the laws imported into one data root.
@@ -424,9 +464,13 @@ impl LawCatalog {
     }
 
     /// Read the laws folder again: law files and check records added, changed
-    /// or removed by hand since the last scan.
+    /// or removed by hand since the last scan. A law file whose length and
+    /// modification time are as they were when it was loaded is not compiled
+    /// again (its check record is still read afresh): compiling every file on
+    /// every `laws.list` took about 1.9 s with 14 files on the Windows bench, and
+    /// the shell's dozen catalog reads at connect then overran their 10 s timeout.
     pub fn rescan(&mut self) -> Result<(), CatalogError> {
-        self.imported.clear();
+        let mut previous = std::mem::take(&mut self.imported);
         self.problems.clear();
         let dir = match std::fs::read_dir(&self.laws_dir) {
             Ok(d) => d,
@@ -443,6 +487,17 @@ impl LawCatalog {
         }
         paths.sort();
         for path in paths {
+            let stamp = FileStamp::of(&path);
+            let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+            let kept = previous.iter().position(|i| {
+                stamp.is_some() && i.stamp == stamp && i.law.identity().sha256 == stem
+            });
+            if let Some(k) = kept {
+                let mut imported = previous.swap_remove(k);
+                imported.check = check_status(&self.laws_dir, stem);
+                self.imported.push(imported);
+                continue;
+            }
             match self.load_stored(&path) {
                 Ok(imported) => self.imported.push(imported),
                 Err(reason) => self.problems.push(CatalogProblem { path, reason }),
@@ -476,6 +531,7 @@ impl LawCatalog {
         Ok(Imported {
             check: check_status(&self.laws_dir, &sha),
             law,
+            stamp: FileStamp::of(path),
         })
     }
 
@@ -588,6 +644,66 @@ impl LawCatalog {
             LawWorld::ShockSrs => self.shock_srs_entries(),
             LawWorld::Sine => self.sine_entries(),
             LawWorld::Twr => self.twr_entries(),
+            LawWorld::ShockMimo => self.shock_mimo_entries(),
+            LawWorld::SineMimo => self.sine_mimo_entries(),
+            LawWorld::TwrMimo => self.twr_mimo_entries(),
+        }
+    }
+
+    /// The imported MIMO Shock (`shock-mimo`) law files by name, version and
+    /// hash. The built-in MIMO Shock laws are listed with these by
+    /// `hertzforge-mimo-shock-laws`, which holds their declarations.
+    pub fn shock_mimo_entries(&self) -> Vec<CatalogEntry> {
+        self.imported
+            .iter()
+            .filter(|i| matches!(i.law, AnyLaw::ShockMimo(_)))
+            .map(imported_entry)
+            .collect()
+    }
+
+    /// The imported MIMO Shock law file with `id` (its SHA-256).
+    pub fn shock_mimo_law(&self, id: &str) -> Option<&hertzforge_law_host::LoadedShockMimoLaw> {
+        match self.imported_law(id).map(|i| &i.law) {
+            Some(AnyLaw::ShockMimo(l)) => Some(l),
+            _ => None,
+        }
+    }
+
+    /// The imported MIMO Sine (`sine-mimo`) law files by name, version and
+    /// hash. MIMO Sine has no built-in law in the catalog yet.
+    pub fn sine_mimo_entries(&self) -> Vec<CatalogEntry> {
+        self.imported
+            .iter()
+            .filter(|i| matches!(i.law, AnyLaw::SineMimo(_)))
+            .map(imported_entry)
+            .collect()
+    }
+
+    /// The imported MIMO Sine law file with `id` (its SHA-256).
+    pub fn sine_mimo_law(&self, id: &str) -> Option<&hertzforge_law_host::LoadedSineMimoLaw> {
+        match self.imported_law(id).map(|i| &i.law) {
+            Some(AnyLaw::SineMimo(l)) => Some(l),
+            _ => None,
+        }
+    }
+
+    /// The imported MIMO TWR (`twr-mimo`) law files by name, version and
+    /// hash. The built-in MIMO TWR laws are listed with these by
+    /// `hertzforge-mimo-twr-laws`, which holds their declarations; no
+    /// `twr-mimo` built-in is in this catalog's lookup by id.
+    pub fn twr_mimo_entries(&self) -> Vec<CatalogEntry> {
+        self.imported
+            .iter()
+            .filter(|i| matches!(i.law, AnyLaw::TwrMimo(_)))
+            .map(imported_entry)
+            .collect()
+    }
+
+    /// The imported MIMO TWR law file with `id` (its SHA-256).
+    pub fn twr_mimo_law(&self, id: &str) -> Option<&hertzforge_law_host::LoadedTwrMimoLaw> {
+        match self.imported_law(id).map(|i| &i.law) {
+            Some(AnyLaw::TwrMimo(l)) => Some(l),
+            _ => None,
         }
     }
 
@@ -661,6 +777,7 @@ impl LawCatalog {
         self.imported.push(Imported {
             check: check_status(&self.laws_dir, &sha),
             law,
+            stamp: FileStamp::of(&stored),
         });
         self.sort();
         let entry =
@@ -758,6 +875,9 @@ fn imported_entry(i: &Imported) -> CatalogEntry {
         AnyLaw::ShockSrs(l) => (l.manifest().clone(), LawWorld::ShockSrs, None),
         AnyLaw::Sine(l) => (l.manifest().clone(), LawWorld::Sine, None),
         AnyLaw::Twr(l) => (l.manifest().clone(), LawWorld::Twr, None),
+        AnyLaw::ShockMimo(l) => (l.manifest().law.clone(), LawWorld::ShockMimo, None),
+        AnyLaw::SineMimo(l) => (l.manifest().law.clone(), LawWorld::SineMimo, None),
+        AnyLaw::TwrMimo(l) => (l.manifest().law.clone(), LawWorld::TwrMimo, None),
     };
     CatalogEntry {
         id: i.law.identity().sha256.clone(),

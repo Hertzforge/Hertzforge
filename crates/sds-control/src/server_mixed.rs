@@ -12,6 +12,7 @@ use crate::mixed::view::{self, LawState, RoleState, State, StationRef};
 use crate::mixed::{refuse, wrong_state, MixedRun};
 use crate::protocol::{self, num, MethodError};
 use crate::random::run::LevelTarget;
+use crate::session::Signed;
 use crate::station::{self, Selection, StationPlan};
 use crate::table;
 use crate::views::{self, Axis, Role, Scale, Series};
@@ -246,9 +247,11 @@ impl Service {
             wire: wire.clone(),
             core: core.clone(),
             law: facts.clone(),
-            sim_speed: self.opts.sim_speed,
-            capture_root: self.opts.capture_root.clone(),
+            sim_speed: self.sim_speed(),
+            capture_root: Some(self.opts.records_root()),
             timeout_s: self.opts.timeout.as_secs_f64(),
+            record: self.opts.record.clone(),
+            derived: derived.to_json(),
         };
         let (tx, rx) = std::sync::mpsc::channel();
         mrun::spawn(plan, initial.clone(), shared.clone(), rx)
@@ -339,7 +342,7 @@ impl Service {
                 }
             }
         }
-        let (run, plan, hardware, tbl) = {
+        let (run, plan, hardware, tbl, revision, devices) = {
             let inner = self.inner.lock().await;
             inner.session.require_controller(conn.id)?;
             let run = inner.mixed.clone().ok_or_else(not_configured)?;
@@ -360,6 +363,7 @@ impl Service {
             if !(v.state == State::Configured || (v.state == State::Blocked && !start)) {
                 return Err(wrong_state(&v, if start { "Starting" } else { "Arming" }));
             }
+            inner.table.arm_gate()?;
             let report = table::validate(&inner.table.table, &inner.ctx());
             if !report.errors.is_empty() {
                 return Err(super::table_invalid(
@@ -369,7 +373,10 @@ impl Service {
             }
             let fs_hz = run.wire.fs_hz();
             let (plan, hardware) = match inner.stations.selected() {
-                Selection::Sim => (StationPlan::Sim { fs_hz }, false),
+                Selection::Sim => {
+                    inner.stations.no_given_plant("Mixed Mode")?;
+                    (StationPlan::sim(fs_hz), false)
+                }
                 Selection::Ni { devices } => {
                     let (inputs, outputs) =
                         hertzforge_station::physical_from_table(&inner.table.table);
@@ -384,7 +391,14 @@ impl Service {
                     )
                 }
             };
-            (run, plan, hardware, inner.table.table.clone())
+            (
+                run,
+                plan,
+                hardware,
+                inner.table.table.clone(),
+                inner.table.revision,
+                inner.stations.devices().to_vec(),
+            )
         };
         Self::mixed_law_gate(&run.law, hardware)?;
         let choice = run.core.law.clone();
@@ -412,6 +426,9 @@ impl Service {
             data_root: self.opts.data_root.clone(),
             bind: self.opts.bind.clone(),
             laws,
+            revision,
+            devices,
+            by: self.sender(conn).await,
         };
         if start {
             run.ask(|reply| Cmd::Start { ctx, reply }, ARM_WAIT).await?;
@@ -420,6 +437,13 @@ impl Service {
                 .get("override_ack")
                 .and_then(Value::as_str)
                 .map(str::to_owned);
+            let ack = match ack {
+                Some(words) => Some(Signed {
+                    words,
+                    by: self.sender(conn).await,
+                }),
+                None => None,
+            };
             run.ask(|reply| Cmd::Arm { ack, ctx, reply }, ARM_WAIT)
                 .await?;
         }
@@ -518,7 +542,8 @@ impl Service {
                 if v.state != State::Review {
                     return Err(wrong_state(&v, "Proceeding"));
                 }
-                run.ask(|reply| Cmd::Proceed { reply }, w).await?;
+                let by = self.sender(conn).await;
+                run.ask(|reply| Cmd::Proceed { by, reply }, w).await?;
                 Ok(state())
             }
             "mixed.level" => {
@@ -530,7 +555,8 @@ impl Service {
                     (_, Some(t)) => LevelTarget::To(t),
                     _ => unreachable!("checked above"),
                 };
-                let level = run.ask(|reply| Cmd::Level { target, reply }, w).await?;
+                let by = self.sender(conn).await;
+                let level = run.ask(|reply| Cmd::Level { target, by, reply }, w).await?;
                 Ok(json!({"level_db": num(config::round(level, 2))}))
             }
             "mixed.mode" => {
@@ -538,12 +564,14 @@ impl Service {
                     Some("manual") => RunMode::Manual,
                     _ => RunMode::Auto,
                 };
-                run.ask(|reply| Cmd::Mode { mode, reply }, w).await?;
+                let by = self.sender(conn).await;
+                run.ask(|reply| Cmd::Mode { mode, by, reply }, w).await?;
                 Ok(json!({"mode": crate::random::view::mode_name(mode)}))
             }
             "mixed.hold" | "mixed.resume" => {
                 let on = method == "mixed.hold";
-                run.ask(|reply| Cmd::Hold { on, reply }, w).await?;
+                let by = self.sender(conn).await;
+                run.ask(|reply| Cmd::Hold { on, by, reply }, w).await?;
                 Ok(state())
             }
             "mixed.part" => {
@@ -580,11 +608,13 @@ impl Service {
                 let value = protocol::named_f64(params, "value")?.unwrap_or(0.0);
                 Self::mixed_adjust_check(&run.law.tones, &key, value)?;
                 let k = key.clone();
+                let by = self.sender(conn).await;
                 let got = run
                     .ask(
                         |reply| Cmd::Adjust {
                             key: k,
                             value,
+                            by,
                             reply,
                         },
                         w,

@@ -70,3 +70,41 @@ export function followed(source: Float32Array, follow: Uint32Array, out: Float32
 		}
 	}
 }
+
+/**
+ * The phase, in cycles, a swept shape is paused at: where `sweep` draws the shape's real part whole,
+ * its fullest deflection once the service has turned it real (an ODS), and a real mode at full
+ * swing. A paused shape is read for its size, so it stops there and not wherever it was.
+ */
+export const PEAK_PHASE = 0.25;
+
+/**
+ * What the shape's real and imaginary parts are multiplied by at `phase` (cycles) as it is swept,
+ * Re(shape exp(i (θ − π/2))): a real shape starts at rest and swings as sin θ.
+ */
+export function sweep(phase: number): [number, number] {
+	const theta = 2 * Math.PI * phase;
+	return [Math.sin(theta), Math.cos(theta)];
+}
+
+/** The node that travels furthest (`nodeTravel`), or -1 when none moves. */
+export function furthest(travel: Float32Array): number {
+	let at = -1;
+	let largest = 0;
+	for (let n = 0; n < travel.length; n++) {
+		if (travel[n] > largest) {
+			largest = travel[n];
+			at = n;
+		}
+	}
+	return at;
+}
+
+/**
+ * A drawing of a shape at its true values, which are lengths: the magnification `drawn` (the
+ * farthest the drawing moves a node, in the view's length) gives a node whose true travel is `peak`.
+ * At 1 the drawing moves each node as far as it truly goes.
+ */
+export function magnification(drawn: number, peak: number): number {
+	return drawn / peak;
+}

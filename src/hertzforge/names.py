@@ -7,8 +7,7 @@ spaces, each capitalized, and the acronyms of the field (FRF, CPSD, PSD,
 ASD, SRS, DOF, RMS) in capitals.
 
 The name is the key: renaming an item renames the object, so these
-names are what `MainWindow.objects` is keyed by. Nothing here parses
-them back.
+names are what a `Project` is keyed by. Nothing here parses them back.
 """
 
 from __future__ import annotations

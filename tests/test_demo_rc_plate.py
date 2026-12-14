@@ -17,6 +17,16 @@ from hertzforge.demo import barc, rc_plate
 INCH = 0.0254
 
 
+def _one_color_each(geometry):
+    """Each element group's color: one per group, none shared, so the parts
+    of the model read apart in 3-D."""
+    colors = {name: sorted(set(geometry.elem_color[geometry.elem_group == group].tolist()))
+              for group, name in zip(geometry.group_id, geometry.group_name)}
+    assert all(len(c) == 1 for c in colors.values()), colors
+    assert len({c[0] for c in colors.values()}) == len(colors), colors
+    return {name: c[0] for name, c in colors.items()}
+
+
 @pytest.fixture(scope='module')
 def built():
     return rc_plate.project()
@@ -72,6 +82,47 @@ def test_the_channels_are_the_drives_and_the_accelerometers_in_their_frames(buil
         assert frame[2] == pytest.approx(normal, abs=1e-12)
     assert built.object_groups == [{'members': ['RC Plate Test Geometry', 'RC Plate Channels'],
                                     'role': 'Basis'}]
+
+
+def test_the_test_geometry_draws_its_traces_and_every_node(built):
+    """The app draws elements, not bare nodes: trace lines through the
+    component and around the plate, and a point at every channel location."""
+    geometry = built['RC Plate Test Geometry']
+    assert list(geometry.group_name) == ['Component', 'Plate', 'Nodes']
+    points = geometry.elements_in('Nodes')
+    assert sorted(int(geometry.elem_conn[int(np.flatnonzero(geometry.elem_id == e)[0])][0])
+                  for e in points) == sorted(geometry.node_id.tolist())
+    traced = {int(n) for name in ('Component', 'Plate') for e in geometry.elements_in(name)
+              for n in geometry.elem_conn[int(np.flatnonzero(geometry.elem_id == e)[0])]}
+    assert traced == set(geometry.node_id.tolist())
+
+
+def test_every_part_has_a_color_of_its_own_in_the_saved_file(built, tmp_path):
+    """The plate blue, each channel, the beam and each kind of bolt a color of
+    its own, and the test geometry's traces apart from its nodes, as the
+    downloaded file opens."""
+    import hertzforge
+
+    built.save(tmp_path / 'rc-plate.hforge')
+    opened = hertzforge.load(tmp_path / 'rc-plate.hforge')
+    assert _one_color_each(opened['RC Plate']) == {
+        'plate': 1, 'right channel': 2, 'left channel': 3, 'beam': 5,
+        'foot bolts': 4, 'top bolts': 9}
+    assert _one_color_each(opened['RC Plate Test Geometry']) == {
+        'Component': 1, 'Plate': 2, 'Nodes': 0}
+
+
+def test_drive_points_add_an_accelerometer_at_every_force(built):
+    table = rc_plate.with_drive_points(built['RC Plate Channels'])
+    frame = table.frame
+    assert len(frame) == 72 and list(frame['channel']) == list(range(1, 73))
+    forces = frame[frame['role'] == 'reference']
+    points = frame.iloc[60:]
+    assert list(points['role']) == ['response'] * 12 and set(points['unit']) == {'g'}
+    assert set(points['control']) == {'False'}
+    # same node and direction as each force, in the forces' order
+    assert list(zip(points['node'], points['direction'])) == list(
+        zip(forces['node'], forces['direction']))
 
 
 def test_a_place_with_no_node_is_refused_in_words(built):

@@ -209,7 +209,13 @@ fn a_paced_run_tracks_wall_time_and_stops_on_request_with_a_reason() {
     check_display(&data, &arrays);
     assert_eq!(data["state"], "stopped");
     assert_eq!(data["outcome"], Outcome::OperatorStop.as_str());
-    assert!(data["reason"].as_str().unwrap().contains("operator"));
+    assert!(
+        data["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("stopped on command"),
+        "{data}"
+    );
 }
 
 #[test]

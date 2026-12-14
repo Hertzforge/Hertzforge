@@ -63,7 +63,7 @@ pub const DEFAULT_BAND_HI_HZ: f64 = 5000.0;
 pub const DEFAULT_BAND_HI_FRACTION_OF_FS: f64 = 0.4;
 /// Default mean in-band coherence under which identification holds the run.
 pub const DEFAULT_SYSID_MIN_MEAN_COHERENCE: f64 = 0.8;
-/// Default Tikhonov floor of the classical inverse, as a fraction of the
+/// Default gain floor of the classical inverse, as a fraction of the
 /// identified plant's in-band peak gain.
 ///
 /// Time waveform replication's own default is 0.05. A classical pulse puts most
@@ -114,7 +114,8 @@ pub struct ClassicalPlant<'a> {
     /// Bins the core trusts: in the correction band, coherence at or over its
     /// floor, reference within its dynamic-range floor.
     pub trusted: &'a [bool],
-    /// The Tikhonov epsilon behind `inverse`, (EU/V)^2.
+    /// The gain floor behind `inverse`, (EU/V)^2: `inverse` is exact on the
+    /// lines whose `|H|^2` is at or over it and holds `|H|^2` at it below.
     pub epsilon: f64,
 }
 
@@ -348,7 +349,7 @@ pub struct ClassicalControl {
     pub band_lo_hz: f64,
     /// The correction band's high edge, Hz.
     pub band_hi_hz: f64,
-    /// The inverse's Tikhonov floor and the trust mask's coherence floor.
+    /// The inverse's gain floor and the trust mask's coherence floor.
     pub inverse: InverseConfig,
     /// Reference dynamic-range floor, dB below its in-band spectral peak.
     pub ref_floor_db: f64,
@@ -387,7 +388,7 @@ pub struct ClassicalControl {
 impl ClassicalControl {
     /// The defaults at `fs_hz`, with the drive ceiling and abort the run must
     /// state: identification 0.05 V rms for 4 s over 5 Hz to
-    /// min(5 kHz, 0.4 fs), the correction band the same, a Tikhonov floor of
+    /// min(5 kHz, 0.4 fs), the correction band the same, a gain floor of
     /// [`DEFAULT_TIKHONOV_FLOOR`] and a coherence floor of
     /// [`DEFAULT_COHERENCE_FLOOR`], the guards' defaults, review hold on,
     /// tolerance failures aborting at full level, positive polarity.

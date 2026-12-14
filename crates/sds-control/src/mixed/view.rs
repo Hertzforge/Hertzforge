@@ -184,12 +184,16 @@ pub struct MixedView {
     pub identification: Option<IdentFacts>,
     pub law: Option<LawState>,
     pub feasibility: Option<(&'static str, String)>,
+    /// The pre-run checks, once the identification is done.
+    pub checks: Option<std::sync::Arc<Vec<crate::prerun::Check>>>,
     pub end: Option<End>,
     pub channels: Vec<LiveChannel>,
     /// Whether the run has started streaming (`mixed.live` from identification on).
     pub streaming: bool,
     /// The spectra the views are drawn from, as of the last publish.
     pub display: Option<Arc<MixedDisplay>>,
+    /// The run's record, once it is armed.
+    pub record: Option<crate::random::view::RecordRef>,
 }
 
 fn rows(v: &MixedView) -> Vec<Option<&PartRow>> {
@@ -389,7 +393,7 @@ fn role_json(r: &RoleState) -> Value {
     })
 }
 
-fn end_json(e: &End) -> Value {
+pub fn end_json(e: &End) -> Value {
     json!({
         "outcome": e.outcome,
         "message": e.message,
@@ -424,7 +428,7 @@ pub fn state_json(v: Option<&MixedView>) -> Value {
             "feasibility": null, "end": null,
         });
     };
-    json!({
+    let mut m = json!({
         "run_id": v.run_id,
         "state": v.state.name(),
         "phase": v.phase,
@@ -452,11 +456,16 @@ pub fn state_json(v: Option<&MixedView>) -> Value {
             "floor": role_json(&l.floor),
             "tones": role_json(&l.tones),
         })),
-        "feasibility": v.feasibility.as_ref().map_or(Value::Null, |(verdict, message)| {
-            json!({"verdict": verdict, "message": message})
-        }),
+        "feasibility": crate::prerun::feasibility_json(
+            v.feasibility.as_ref(),
+            v.checks.as_deref().map(Vec::as_slice),
+        ),
         "end": v.end.as_ref().map_or(Value::Null, end_json),
-    })
+    });
+    if let (Some(r), Value::Object(o)) = (&v.record, &mut m) {
+        o.insert("record".into(), r.to_json());
+    }
+    m
 }
 
 /// Any part outside its alarm band.
@@ -486,7 +495,7 @@ pub fn state_key(v: Option<&MixedView>) -> String {
                 })
                 .collect();
             format!(
-                "{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{}",
+                "{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{}|{}",
                 v.run_id,
                 v.state.name(),
                 v.phase,
@@ -497,6 +506,7 @@ pub fn state_key(v: Option<&MixedView>) -> String {
                 limiting(v),
                 v.end.is_some(),
                 parts,
+                v.record.as_ref().map_or(Value::Null, |r| r.to_json()),
             )
         }
     }
@@ -1132,10 +1142,12 @@ pub fn configured_view(
         identification: None,
         law,
         feasibility,
+        checks: None,
         end: None,
         channels: Vec::new(),
         streaming: false,
         display: None,
+        record: None,
     }
 }
 

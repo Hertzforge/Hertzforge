@@ -97,11 +97,8 @@ hertzforge-mimo-random  test:timing  a5_compute_per_loop_at_72_by_24_by_1600_lin
 # (release builds only, as above)
 hertzforge-mimo-random  test:output_seams  identification_keeps_a_real_time_output_fed_across_every_seam
 hertzforge-mimo-random  test:output_seams  the_output_is_stopped_from_the_end_of_identification_until_the_loop_engages
-
-# A job that must still be running when the second start arrives, and a cancel
-# inside a real-time window
-hertzforge-insight  lib  jobs::tests::single_job_policy_and_lifecycle
-hertzforge-insight  lib  jobs::tests::cancel_reaches_the_worker_and_marks_failed
+hertzforge-mimo-random  test:output_seams  the_closed_loop_keeps_a_real_time_output_fed_through_slow_loops
+hertzforge-mimo-random  test:output_seams  without_the_gap_feed_a_slow_loop_runs_the_output_dry
 
 # The law host on the real clock: a spinning law stopped within a tick of its
 # budget, and the cost of one call on a 1,000-line grid
@@ -113,10 +110,6 @@ hertzforge-shock-host  lib  service::pacer::tests::the_real_pacer_treats_pulse_s
 hertzforge-shock-host  test:service_sim  g_the_default_pacer_is_the_real_clock
 hertzforge-shock-host  test:service_sim  h_the_auto_ladder_paces_on_the_real_clock
 
-# A watcher thread sampling the notch state every 200 us
-hertzforge-sine  test:notch_liveness  notch_engages_at_least_once_under_a_limiting_profile
-hertzforge-sine  test:notch_liveness  the_notch_measurably_reduces_the_drive_versus_no_notch
-
 # The sine service on a hardware station class: the tick-period compute budget
 # and the period-jitter check are armed
 hertzforge-sine  test:stop_paths  an_operator_stop_stops_the_backend
@@ -125,14 +118,30 @@ hertzforge-sine  test:stop_paths  a_control_tick_trip_reaches_the_backend
 hertzforge-sine  test:stop_paths  a_batch_budget_exit_continues_the_run
 hertzforge-sine  test:stop_paths  the_raw_ring_carries_acquired_blocks_to_the_tap
 hertzforge-sine  test:stop_paths  periodic_save_honors_its_interval
+hertzforge-sine  test:stop_paths  a_fault_takes_the_abort_path_and_is_recorded_as_a_fault
+hertzforge-sine  test:stop_paths  an_operator_abort_is_still_recorded_as_one
+hertzforge-sine  test:stop_paths  a_read_refused_on_the_runs_abort_signal_is_not_a_backend_error
+hertzforge-sine  test:stop_paths  a_real_read_failure_is_still_a_backend_error
 hertzforge-sine  test:stop_ramp_protections  a_commanded_ramp_down_on_a_unity_plant_lands_stopped_with_no_trip
 hertzforge-sine  test:stop_ramp_protections  the_ramp_walks_the_drive_down_rather_than_cliffing_it
 hertzforge-sine  test:stop_ramp_protections  a_genuine_hazard_during_the_ramp_still_aborts
+hertzforge-sine  test:law_run  every_call_is_recorded_in_the_capture_folder
 
 # The control service: a run paced to real time, and the server streaming it
 sds-control  test:sim_run  a_paced_run_tracks_wall_time_and_stops_on_request_with_a_reason
 sds-control  test:ws_server  hello_methods_errors_and_a_live_display_stream
 sds-control  test:ws_server  malformed_frames_get_bad_request_not_silence
+
+# Simulate mode: runs on the simulator at the client's speed, timed against the
+# wall clock (a run at speed 0 ends sooner than its own length, a run with no
+# speed named takes at least its length), and the built service as a process,
+# its lines and a finished run waited on against wall-clock deadlines
+sds-control  test:simulate_mode  at_speed_zero_a_run_does_not_wait_for_the_clock
+sds-control  test:simulate_mode  with_no_speed_named_a_run_keeps_real_time
+sds-control  test:simulate_mode  the_speed_is_the_stations_when_the_run_starts
+sds-control  test:simulate_mode  mimo_sine_takes_the_stations_speed_too
+sds-control  test:simulate_mode  the_process_in_simulate_mode_keeps_its_table_and_runs_in_a_folder_of_its_own
+sds-control  test:simulate_mode  the_process_not_in_simulate_mode_keeps_them_in_the_data_folder
 
 # The Random service end to end over its socket: runs on the simulator, paced
 # to real time or unpaced, waited on against wall-clock deadlines, with the
@@ -141,6 +150,7 @@ sds-control  test:random_protocol  random_on_the_simulator_runs_end_to_end_throu
 sds-control  test:random_protocol  manual_levels_mode_and_the_controlled_stop
 sds-control  test:random_protocol  the_controlled_stop_starts_at_once_and_walks_down_smoothly
 sds-control  test:random_protocol  the_end_gives_the_level_where_the_stop_began
+sds-control  test:random_protocol  the_stop_is_shown_from_the_request_not_the_end_of_the_loop
 sds-control  test:random_protocol  a_table_with_the_drive_row_first_controls_the_control_row
 sds-control  test:random_protocol  two_averages_run_the_ladder_without_an_envelope_trip
 sds-control  test:random_protocol  an_observer_aborts_and_the_answer_comes_when_the_loop_has_ended
@@ -157,12 +167,72 @@ sds-control  test:random_protocol  ni_selection_binding_and_arm_are_refused_by_n
 sds-control  test:random_protocol  driver_simulated_ni_is_never_hardware
 sds-control  test:random_protocol  each_screen_receives_only_the_plots_it_subscribed_to
 sds-control  test:random_protocol  full_level_waits_for_the_level_to_arrive
+sds-control  test:random_record  a_writer_stalled_on_every_write_leaves_the_loop_and_the_outcome_unchanged
+sds-control  test:random_record  a_random_run_leaves_a_complete_self_describing_folder
+sds-control  test:random_record  a_data_folder_that_cannot_be_written_refuses_the_arm
+sds-control  test:random_record  record_streams_false_writes_the_record_without_streams
+sds-control  test:random_record  below_the_free_space_floor_the_run_goes_on_without_streams
+sds-control  test:random_golden_run  todays_code_writes_the_golden_random_run_folder
+sds-control  test:random_golden_run  the_golden_run_repeats_exactly
+sds-control  test:sine_record  a_writer_stalled_on_every_write_leaves_the_sine_loop_and_the_outcome_unchanged
+sds-control  test:sine_record  a_sine_run_leaves_a_complete_self_describing_folder
+sds-control  test:sine_record  a_data_folder_that_cannot_be_written_refuses_the_sine_arm
+sds-control  test:sine_record  sine_record_streams_false_writes_the_record_without_streams
+sds-control  test:sine_record  below_the_free_space_floor_the_sine_run_goes_on_without_streams
+sds-control  test:sine_golden_run  todays_code_writes_the_golden_sine_run_folder
+sds-control  test:sine_golden_run  the_golden_sine_run_repeats_exactly
+sds-control  test:run_end_attribution  a_sine_schedule_completion_is_credited_to_nobody
+sds-control  test:run_end_attribution  a_sine_protection_abort_is_credited_to_nobody
+sds-control  test:run_end_attribution  a_sine_proceed_names_the_agent_that_sent_it
+sds-control  test:run_end_attribution  a_random_completion_is_credited_to_nobody
+sds-control  test:run_end_attribution  a_random_protection_abort_is_credited_to_nobody
+sds-control  test:run_end_attribution  a_random_proceed_and_stop_name_the_agent_that_sent_them
+sds-control  test:mixed_record  a_writer_stalled_on_every_write_leaves_the_mixed_loop_and_the_outcome_unchanged
+sds-control  test:mixed_record  a_mixed_run_leaves_a_complete_self_describing_folder
+sds-control  test:mixed_record  a_data_folder_that_cannot_be_written_refuses_the_mixed_arm
+sds-control  test:mixed_record  mixed_record_streams_false_writes_the_record_without_streams
+sds-control  test:mixed_golden_run  todays_code_writes_the_golden_mixed_run_folder
+sds-control  test:mixed_golden_run  the_golden_mixed_run_repeats_exactly
+sds-control  test:mimo_random_record  a_writer_stalled_on_every_write_leaves_the_mimo_random_loop_and_the_outcome_unchanged
+sds-control  test:mimo_random_record  a_mimo_random_run_leaves_a_complete_self_describing_folder
+sds-control  test:mimo_random_record  a_data_folder_that_cannot_be_written_refuses_the_mimo_random_arm
+sds-control  test:mimo_random_record  mimo_random_record_streams_false_writes_the_record_without_streams
+sds-control  test:mimo_random_record  the_mimo_random_log_is_on_disk_before_the_run_ends
+sds-control  test:mimo_random_golden_run  todays_code_writes_the_golden_mimo_random_run_folder
+sds-control  test:mimo_random_golden_run  the_golden_mimo_random_run_repeats_exactly
+sds-control  test:classical_shock_record  a_writer_stalled_on_every_write_leaves_the_firing_and_the_outcome_unchanged
+sds-control  test:classical_shock_record  a_classical_shock_run_leaves_a_complete_self_describing_folder
+sds-control  test:classical_shock_record  a_classical_shock_withheld_pulse_keeps_the_inputs_and_the_drive_in_step
+sds-control  test:classical_shock_record  a_data_folder_that_cannot_be_written_refuses_the_shock_arm
+sds-control  test:classical_shock_record  shock_record_streams_false_writes_the_record_without_streams
+sds-control  test:classical_shock_golden_run  todays_code_writes_the_golden_classical_shock_run_folder
+sds-control  test:classical_shock_golden_run  the_golden_classical_shock_run_repeats_exactly
+sds-control  test:srs_record  a_writer_stalled_on_every_write_leaves_the_srs_firing_and_the_outcome_unchanged
+sds-control  test:srs_record  an_srs_run_leaves_a_complete_self_describing_folder
+sds-control  test:srs_record  a_data_folder_that_cannot_be_written_refuses_the_srs_arm
+sds-control  test:srs_record  srs_record_streams_false_writes_the_record_without_streams
+sds-control  test:srs_golden_run  todays_code_writes_the_golden_srs_run_folder
+sds-control  test:srs_golden_run  the_golden_srs_run_repeats_exactly
+sds-control  test:twr_record  a_writer_stalled_on_every_write_leaves_the_twr_plays_and_the_outcome_unchanged
+sds-control  test:twr_record  a_twr_run_leaves_a_complete_self_describing_folder
+sds-control  test:twr_record  a_data_folder_that_cannot_be_written_refuses_the_twr_arm
+sds-control  test:twr_record  twr_record_streams_false_writes_the_record_without_streams
+sds-control  test:twr_record  a_twr_play_cut_by_a_protection_is_recorded_as_far_as_it_went
+sds-control  test:twr_record  a_twr_play_a_stop_cuts_short_is_recorded_as_cancelled
+sds-control  test:twr_golden_run  todays_code_writes_the_golden_twr_run_folder
+sds-control  test:twr_golden_run  the_golden_twr_run_repeats_exactly
+sds-control  lib  record::tests::a_tap_never_waits_for_a_stalled_writer_and_keeps_the_gap_in_place
+sds-control  lib  record::tests::crossing_the_free_space_floor_stops_the_stream_and_tells_the_run
 
 # MIMO Random's soft start on the controller's service: the status is published on
 # a wall-clock cadence, so the first engaged level it shows depends on how many
 # loops ran between two publishes (seen at -10.95 dB, against the test's -11, under
 # the parallel pass; it passes alone)
 sds-control  test:mimo_setup_fields  the_loop_soft_starts_below_the_first_rung_and_climbs_to_it
+
+# MIMO Random's setup check on the controller's service: a socket session against the
+# service, as every service test is
+sds-control  test:mimo_service  mimo_random_a_table_the_simulator_cannot_play_is_said_by_the_setup_check
 
 # Classical shock laws: the host's deadline on a classical law file, and a law
 # file call's time against its budget
@@ -224,6 +294,7 @@ sds-control  test:srs_sim_run  the_template_meets_the_default_and_the_built_in_l
 sds-control  test:srs_sim_run  exclusion_and_shutting_down
 sds-control  test:srs_sim_run  a_law_that_does_not_correct_ends_not_converged
 sds-control  test:srs_sim_run  the_drive_abort_under_the_prediction_ends_the_run_before_a_pulse
+sds-control  test:srs_sim_run  an_srs_run_records_under_the_data_root_at_the_station_rate
 sds-control  test:srs_sim_run  auto_pulses_are_spaced_at_the_time_between_pulses
 
 # The run threads' pulse timing against fake engines that sleep real time
@@ -261,7 +332,7 @@ sds-control  lib  sine::run::tests::a_dwell_refuses_the_sweep_verbs_by_name
 sds-control  lib  sine::run::tests::a_run_goes_from_start_to_completed_with_the_ramp_on_the_stations_clock
 sds-control  lib  sine::run::tests::a_stop_ramps_down_and_ends_operator_stop_at_the_level_it_was_asked
 sds-control  lib  sine::run::tests::an_abort_ends_without_the_ramp
-sds-control  lib  sine::run::tests::the_capture_run_name_reaches_the_controllers_capture
+sds-control  lib  sine::run::tests::capture_is_refused_and_every_run_leaves_its_run_folder
 sds-control  lib  sine::run::tests::the_identification_is_drawn_at_the_review_hold
 sds-control  lib  sine::run::tests::the_review_hold_waits_for_proceed_and_the_sweep_verbs_act
 sds-control  test:sine_protocol  a_live_srs_run_refuses_a_sine_configure_and_start
@@ -278,6 +349,10 @@ sds-control  test:sine_sim_run  sim_5_a_lost_controller_and_a_shutdown_each_safe
 sds-control  test:sine_sim_run  sim_6_a_law_that_runs_late_three_times_ends_law_fault_with_the_drive_held_then_ramped
 sds-control  test:sine_sim_run  sim_7_the_template_law_passes_sim_1_and_the_built_in_matches_its_law_file
 sds-control  test:sine_sim_run  sim_8_a_live_sine_run_excludes_the_others_and_the_shutdown_refuses_its_verbs
+sds-control  test:sine_sim_run  a_stop_from_review_reads_before_the_loop_engaged
+sds-control  test:sine_sim_run  an_operator_level_change_is_logged_once_as_the_operators
+sds-control  test:sine_sim_run  a_lost_controller_is_logged_when_it_is_lost
+sds-control  test:sine_sim_run  a_drive_held_at_its_ceiling_is_named_in_the_log_and_the_abort
 # The Random and MIMO law check: each built-in and a passing law file must pass, and every seed and
 # call is judged against its budget on the wall clock; on a macOS runner in the parallel pass the
 # minimum-drive law's seed took 9.4 s and 14.0 s against 8.5 s
@@ -340,4 +415,301 @@ sds-control  test:recorder_sim_run  recorder_sim_runs_exclude_each_other_and_shu
 sds-control  test:recorder_protocol  recorder_verbs_are_refused_by_name_in_every_state_and_mode
 sds-control  test:recorder_protocol  recorder_log_reaches_every_connection_and_names_the_folder
 sds-control  test:recorder_records  recorder_run_folder_holds_its_records
+sds-control  test:recorder_records  recorder_an_unwritable_data_folder_refuses_the_start_record_unwritable
+sds-control  test:recorder_golden_run  todays_code_writes_the_golden_recorder_run_folder
+sds-control  test:recorder_golden_run  the_golden_recorder_run_repeats_exactly
+sds-control  test:explorer_record  explorer_run_leaves_a_complete_self_describing_folder
+sds-control  test:explorer_record  explorer_a_data_folder_that_cannot_be_written_refuses_the_start
+sds-control  test:explorer_record  explorer_record_streams_false_writes_the_record_without_streams
+sds-control  test:explorer_record  explorer_below_the_free_space_floor_the_run_goes_on_without_streams
+sds-control  test:explorer_record  explorer_a_failed_write_is_a_problem_and_the_run_goes_on
+sds-control  test:explorer_record  explorer_a_stalled_writer_leaves_the_output_unchanged
+sds-control  test:explorer_golden_run  todays_code_writes_the_golden_explorer_run_folder
+sds-control  test:explorer_golden_run  the_golden_explorer_run_repeats_exactly
 sds-control  test:mixed_law_record  an_imported_tone_law_needs_its_own_check_and_the_tones_record
+hertzforge-law-host  test:shock_mimo_host  mimo_shock_a_late_law_is_stopped_at_its_budget_and_stays_stopped
+hertzforge-mimo-shock-laws  test:law_files  mimo_shock_a_late_law_file_is_over_budget_for_the_core
+sds-control  test:mimo_shock_sim_run  mimo_shock_classical_on_the_linear_plant_completes_with_three_full_level_passes
+sds-control  test:mimo_shock_sim_run  mimo_shock_srs_on_the_linear_plant_reaches_full_level_passes
+sds-control  test:mimo_shock_sim_run  mimo_shock_the_severe_jointed_plant_ends_in_a_judged_or_controlled_stop
+sds-control  test:mimo_shock_sim_run  mimo_shock_stop_and_abort_mid_ladder_fire_nothing_after
+sds-control  test:mimo_shock_sim_run  mimo_shock_a_dropped_controller_ends_in_the_safe_stop
+sds-control  test:mimo_shock_sim_run  mimo_shock_a_law_that_panics_ends_the_run_by_name
+sds-control  test:mimo_shock_sim_run  mimo_shock_a_law_files_refusal_is_named_by_the_hosts_rule
+sds-control  test:mimo_shock_sim_run  mimo_shock_the_unreachable_hold_and_its_acknowledgement
+sds-control  test:mimo_shock_sim_run  mimo_shock_the_global_verdict_does_not_hold_and_judges_the_global_error
+sds-control  test:mimo_shock_protocol  mimo_shock_refusals_follow_the_run_through_its_states
+sds-control  test:mimo_shock_protocol  mimo_shock_auto_refuses_the_manual_fire_and_shutdown_refuses_the_drive
+sds-control  test:mimo_shock_law_check  mimo_shock_laws_check_runs_every_case_and_records_a_law_file
+sds-control  test:mimo_shock_record  a_mimo_shock_run_leaves_a_complete_self_describing_folder
+sds-control  test:mimo_shock_record  a_mimo_shock_waveform_run_records_its_target_as_a_transient_reference
+sds-control  test:mimo_shock_record  a_data_folder_that_cannot_be_written_refuses_the_mimo_shock_arm
+sds-control  test:mimo_shock_record  mimo_shock_record_streams_false_writes_the_record_without_streams
+sds-control  test:mimo_shock_record  a_mimo_shock_configuration_with_capture_is_refused_by_name
+sds-control  test:mimo_shock_record  a_writer_stalled_on_every_write_leaves_the_mimo_shock_firing_and_the_outcome_unchanged
+sds-control  test:mimo_shock_golden_run  todays_code_writes_the_golden_mimo_shock_run_folder
+sds-control  test:mimo_shock_golden_run  the_golden_mimo_shock_run_repeats_exactly
+hertzforge-mimo-shock-law-math  test:research_fit  mimo_shock_rf3_fit_cost
+hertzforge-mimo-shock-law-math  test:research_warp  mimo_shock_w5_warp_cost_per_pulse
+
+# Mixed Mode: a live band switch waited on against a wall-clock deadline, and the tone law file's
+# check, which runs each case with the law's time budget armed
+sds-control  test:mixed_sim_run  a_band_switched_off_live_ramps_out_and_back
+sds-control  test:mixed_sim_run  mixed_identification_views_carry_their_curves_at_the_hold_and_after_the_run
+hertzforge-mixed-laws  test:tone_law_file  a_tone_law_file_passes_the_mixed_check_from_the_role_s_start_values
+# The channel table through a loopback service: set, get and a second connection
+sds-control  test:channel_table_protocol  channel_table_analysis_columns_survive_set_get_and_a_new_connection
+# A restored channel table through a loopback service: refused at every module's arm until
+# applied, and the table the service keeps across a restart
+sds-control  test:table_restored  random_arm_refuses_a_restored_table_until_it_is_applied
+sds-control  test:table_restored  mimo_random_start_refuses_a_restored_table_until_it_is_applied
+sds-control  test:table_restored  classical_shock_arm_refuses_a_restored_table_until_it_is_applied
+sds-control  test:table_restored  srs_arm_refuses_a_restored_table_until_it_is_applied
+sds-control  test:table_restored  mimo_shock_arm_refuses_a_restored_table_until_it_is_applied
+sds-control  test:table_restored  sine_arm_refuses_a_restored_table_until_it_is_applied
+sds-control  test:table_restored  mixed_arm_refuses_a_restored_table_until_it_is_applied
+sds-control  test:table_restored  twr_arm_refuses_a_restored_table_until_it_is_applied
+sds-control  test:table_restored  explorer_start_refuses_a_restored_table_until_it_is_applied
+sds-control  test:table_restored  recorder_start_refuses_a_restored_table_until_it_is_applied
+sds-control  test:table_restored  kept_table_a_restart_restores_it_whole_and_unapplied
+sds-control  test:table_restored  kept_table_a_damaged_file_is_refused_and_named
+sds-control  test:table_restored  kept_table_a_failed_write_is_reported_and_the_run_still_runs
+sds-control  test:table_restored  restored_table_source_and_apply_are_checked_by_name
+sds-control  test:table_restored  project_table_rows_survive_restore_apply_and_a_restart
+hertzforge-law-host  test:sine_mimo_host  mimo_sine_a_late_law_is_stopped_at_its_budget_and_stays_stopped
+
+# MIMO Sine through the control service on the paced simulator: holds, stops, the orphan
+# clock, shutdown and the run folder while it drives, each against real time
+sds-control  test:mimo_sine_sim_run  mimo_sine_hold_resume_and_a_manual_frequency_act_on_a_sweep
+sds-control  test:mimo_sine_sim_run  mimo_sine_a_stop_ramps_every_drive_down_and_an_abort_ends_at_once
+sds-control  test:mimo_sine_protocol  mimo_sine_control_is_needed_and_one_run_at_a_time
+sds-control  test:mimo_sine_protocol  mimo_sine_a_run_nobody_holds_control_of_ends_in_the_safe_stop
+sds-control  test:mimo_sine_protocol  mimo_sine_the_shutdown_ends_a_driving_run_with_its_ramp
+sds-control  test:mimo_sine_record  mimo_sine_the_folder_is_valid_while_the_run_drives
+# The MIMO Sine law check of matrix, whose law file's build is held to a wall-clock budget
+hertzforge-mimo-sine-laws  test:check_law_files  mimo_sine_check_matrix_as_a_law_file
+# The same check of every MIMO Sine built-in, natively and as law files, through the service
+sds-control  test:mimo_sine_law_check  mimo_sine_check_every_builtin_passes_through_the_service
+sds-control  test:mimo_sine_law_check  mimo_sine_check_every_law_file_passes_through_the_service_and_may_arm
+sds-control  test:mimo_sine_sim_run  mimo_sine_a_sweep_stopped_part_way_counts_no_sweep_done
+hertzforge-mimo-sine-laws  test:check_wrong_laws  mimo_sine_check_a_late_law_is_held_to_the_real_budget
+sds-control  test:mimo_sine_golden_run  mimo_sine_todays_code_writes_the_golden_run_folder
+sds-control  test:mimo_sine_golden_run  mimo_sine_the_golden_run_repeats_exactly
+sds-control  test:mimo_sine_law_check  mimo_sine_a_law_file_arms_and_runs_a_dwell
+
+# Modal Test: the host's drive loop on its own threads, each run waited on against a wall-clock
+# deadline (a drive start, an abort, a trip, an underrun or a panic, then the end); and the
+# service's simulated runs paced to the wall clock, whose golden folders rely on where the drive
+# start lands in a real-time block, and the record, safety and run checks waited on against
+# polling deadlines
+hertzforge-modal-test  test:host  modal_test_impact_host_writes_no_drive_sample
+hertzforge-modal-test  test:host  modal_test_shaker_host_abort_leaves_the_phase_zeroed_every_time
+hertzforge-modal-test  test:host  modal_test_shaker_host_abort_zeroes_at_once
+hertzforge-modal-test  test:host  modal_test_shaker_host_ceiling_trips_the_emergency_stop
+hertzforge-modal-test  test:host  modal_test_shaker_host_loop_panic_outside_the_ticks_ends_in_the_emergency_stop
+hertzforge-modal-test  test:host  modal_test_shaker_host_ramps_on_a_frame_start_and_stops_by_the_shared_ramp
+hertzforge-modal-test  test:host  modal_test_shaker_host_response_abort_zeroes_at_once
+hertzforge-modal-test  test:host  modal_test_shaker_host_run_thread_panic_ends_in_the_emergency_stop
+hertzforge-modal-test  test:host  modal_test_shaker_host_source_thread_failure_ends_in_the_emergency_stop
+hertzforge-modal-test  test:host  modal_test_shaker_host_source_underrun_zeroes_at_once
+hertzforge-modal-test  test:host  modal_test_shaker_host_takes_no_drive_start_after_the_end
+sds-control  test:modal_test_golden_run  modal_test_todays_code_writes_the_golden_impact_run_folder
+sds-control  test:modal_test_golden_run  modal_test_todays_code_writes_the_golden_shaker_run_folder
+sds-control  test:modal_test_golden_run  modal_test_the_golden_runs_repeat_exactly
+sds-control  test:modal_test_record  modal_test_record_holds_every_item_of_a_roving_hammer_test
+sds-control  test:modal_test_record  modal_test_a_test_cut_off_part_way_leaves_its_finished_points_on_disk
+sds-control  test:modal_test_record  modal_test_a_stalled_writer_leaves_the_hits_as_they_were
+sds-control  test:modal_test_safety  modal_test_start_refuses_a_restored_table_until_it_is_applied
+sds-control  test:modal_test_safety  modal_test_no_drive_starts_after_an_end_or_an_abort
+sds-control  test:modal_test_sim_run  modal_test_three_point_roving_hammer_matches_the_structure
+sds-control  test:modal_test_sim_run  modal_test_hits_carry_their_status_and_the_counts_follow
+sds-control  test:modal_test_sim_run  modal_test_impact_mode_writes_no_drive_sample
+sds-control  test:modal_test_sim_run  modal_test_live_frame_names_its_channels_and_shows_the_latest_hit
+sds-control  test:modal_test_sim_run  modal_test_refusals_are_named
+sds-control  test:modal_test_sim_run  modal_test_two_shaker_burst_random_matrix_h1_matches_the_structure
+sds-control  test:modal_test_sim_run  modal_test_shaker_live_frame_names_the_drives_and_shows_the_reference_spectra
+sds-control  test:modal_test_sim_run  modal_test_shaker_live_frame_spans_the_whole_frame_and_the_burst_ends_where_the_source_says
+sds-control  test:modal_test_sim_run  modal_test_shaker_pause_keeps_the_frames_and_reject_undo_take_the_latest_only
+sds-control  test:modal_test_sim_run  modal_test_shaker_stop_ramps_down_and_abort_zeroes_at_once
+sds-control  test:modal_test_sim_run  modal_test_a_short_burst_block_warns_response_not_decayed_and_a_long_one_does_not
+
+# MIMO Mixed Mode: Sim runs whose floor law calls are held to the loop's 250 ms budget on the
+# wall clock, and the step's cost against the frame period
+hertzforge-mimo-mixed  lib  service::tests::mimo_mixed_drive_vpk_trips_and_ramps_to_zero
+hertzforge-mimo-mixed  lib  service::tests::mimo_mixed_the_clamp_holds_each_drive_at_its_own_peak
+hertzforge-mimo-mixed  test:mimo_mixed_safety  mimo_mixed_tone_abort_names_its_part_and_ramps_to_zero
+hertzforge-mimo-mixed  test:mimo_mixed_safety  mimo_mixed_floor_envelope_names_the_floor_and_ramps_to_zero
+hertzforge-mimo-mixed  test:mimo_mixed_safety  mimo_mixed_floor_not_equalized_names_the_floor_and_ramps_to_zero
+hertzforge-mimo-mixed  test:mimo_mixed_safety  mimo_mixed_band_abort_names_its_part_and_ramps_to_zero
+hertzforge-mimo-mixed  test:mimo_mixed_safety  mimo_mixed_input_overload_names_the_control_and_ramps_to_zero
+hertzforge-mimo-mixed  test:mimo_mixed_safety  mimo_mixed_stop_ramps_the_drive_down
+hertzforge-mimo-mixed  test:mimo_mixed_safety  mimo_mixed_abort_takes_the_drive_to_zero
+hertzforge-mimo-mixed  test:mimo_mixed_safety  mimo_mixed_law_faults_in_either_role_give_the_controlled_stop
+hertzforge-mimo-mixed  test:mimo_mixed_safety  mimo_mixed_real_time_start_is_refused_short_of_the_lookahead
+hertzforge-mimo-mixed  test:mimo_mixed_safety  mimo_mixed_a_budget_that_cannot_fit_is_refused_at_proceed
+hertzforge-mimo-mixed  test:mimo_mixed_safety  mimo_mixed_each_drive_reaches_its_own_shaker_in_any_order_or_subset
+hertzforge-mimo-mixed  test:mimo_mixed_service  mimo_mixed_floor_equalizes_with_two_dwelling_tones
+hertzforge-mimo-mixed  test:mimo_mixed_service  mimo_mixed_laws_work_by_configuration_alone
+hertzforge-mimo-mixed  test:mimo_mixed_service  mimo_mixed_fill_no_error_against_a_stale_average
+hertzforge-mimo-mixed  test:mimo_mixed_service  mimo_mixed_mv8_shared_ceiling_common_scale_in_the_run
+hertzforge-mimo-mixed  test:mimo_mixed_service  mimo_mixed_the_law_call_record_is_written_to_the_run_folder
+hertzforge-mimo-mixed  test:mimo_mixed_step_cost  mimo_mixed_step_does_not_allocate
+hertzforge-mimo-mixed  test:mimo_mixed_step_cost  mimo_mixed_step_cost_at_twelve_tones_is_under_the_frame_period
+hertzforge-mimo-mixed  test:mimo_mixed_safety  mimo_mixed_an_abort_during_a_stop_takes_over_at_the_abort_ramp
+hertzforge-mimo-mixed  test:mimo_mixed_safety  mimo_mixed_a_trip_during_a_stop_is_the_end_and_ramps_at_once
+hertzforge-mimo-mixed  lib  service::tests::mimo_mixed_the_clamp_is_a_backstop_under_the_peak_abort
+hertzforge-mimo-mixed  lib  service::tests::mimo_mixed_a_level_step_between_ticks_stays_inside_the_budget
+hertzforge-mimo-mixed  lib  service::tests::mimo_mixed_a_tone_switched_on_under_a_bound_rule_stays_inside_the_budget
+hertzforge-mimo-mixed  test:mimo_mixed_safety  mimo_mixed_each_drive_aborts_above_its_peak_ceiling
+hertzforge-mimo-mixed  test:mimo_mixed_safety  mimo_mixed_a_tone_over_a_limit_ceiling_ends_the_run
+hertzforge-mimo-mixed  test:mimo_mixed_safety  mimo_mixed_a_drive_at_its_rms_abort_ends_the_run
+hertzforge-mimo-mixed  test:mimo_mixed_safety  mimo_mixed_the_identification_aborts_on_drive_rms_and_limits
+hertzforge-mimo-mixed  test:mimo_mixed_safety  mimo_mixed_a_band_is_held_by_the_drive_ceilings_and_the_change_cap
+hertzforge-mimo-mixed  test:mimo_mixed_cases  mimo_mixed_the_scalar_band_servo_holds_its_gain_bound
+hertzforge-mimo-mixed  lib  service::tests::mimo_mixed_a_tone_held_at_zero_by_the_ceiling_rises_no_faster_than_its_cap
+hertzforge-mimo-mixed  lib  service::tests::mimo_mixed_a_tone_unread_is_carried_for_a_bounded_time_then_held_then_ends
+hertzforge-mimo-mixed  lib  service::tests::mimo_mixed_a_law_running_away_behind_the_ceiling_ends_in_divergence
+hertzforge-mimo-mixed  test:mimo_mixed_safety  mimo_mixed_an_error_mid_run_stops_the_station_and_names_the_end
+hertzforge-mimo-mixed  test:mimo_mixed_safety  mimo_mixed_the_identification_level_steps_ramp_out_and_in
+hertzforge-mimo-mixed  lib  service::tests::mimo_mixed_a_drive_frame_not_finite_trips_and_plays_zero
+hertzforge-mimo-mixed  test:mimo_mixed_config  mimo_mixed_forecast_refuses_a_tone_the_model_cannot_drive
+hertzforge-mimo-mixed  lib  service::tests::mimo_mixed_a_dry_ring_is_recorded_at_gain_zero_then_trips
+hertzforge-mimo-mixed  test:mimo_mixed_service  mimo_mixed_a_band_servo_does_not_wind_up_while_it_ramps_in
+hertzforge-mimo-mixed  lib  service::tests::mimo_mixed_the_kinematic_monitor_judges_a_block_past_its_scratch
+hertzforge-mimo-mixed  lib  service::tests::mimo_mixed_a_band_drive_that_cannot_play_is_named
+hertzforge-mimo-mixed  lib  service::tests::mimo_mixed_a_tone_is_judged_at_the_line_it_is_at
+hertzforge-mimo-mixed  lib  service::records::tests::mimo_mixed_a_record_writer_that_cannot_start_says_so
+hertzforge-mimo-mixed  test:mimo_mixed_service  mimo_mixed_folded_and_swept_servoed_bands_reach_level
+hertzforge-mimo-mixed  test:mimo_mixed_service  mimo_mixed_folded_and_swept_servoed_bands_reach_level_other_seeds
+hertzforge-mimo-mixed-laws  test:mimo_mixed_check  mimo_mixed_check_floor_only
+hertzforge-mimo-mixed-laws  test:mimo_mixed_check  mimo_mixed_check_fixed_tones_on_floor
+hertzforge-mimo-mixed-laws  test:mimo_mixed_check  mimo_mixed_check_narrowband_fixed
+hertzforge-mimo-mixed-laws  test:mimo_mixed_check  mimo_mixed_check_narrowband_swept
+hertzforge-mimo-mixed-laws  test:mimo_mixed_check  mimo_mixed_check_level_ladder
+hertzforge-mimo-mixed-laws  test:mimo_mixed_check  mimo_mixed_check_shared_ceiling
+hertzforge-mimo-mixed-laws  test:mimo_mixed_check  mimo_mixed_check_more_drives_than_controls
+hertzforge-mimo-mixed-laws  test:mimo_mixed_check  mimo_mixed_check_transport_delay
+hertzforge-mimo-mixed-laws  test:mimo_mixed_check  mimo_mixed_a_tone_law_that_misses_its_level_fails_the_check
+hertzforge-mimo-mixed-laws  test:mimo_mixed_check  mimo_mixed_check_limit_channel
+hertzforge-mimo-mixed-laws  test:mimo_mixed_check  mimo_mixed_a_floor_law_that_overdrives_fails_the_check
+
+# MIMO Mixed Mode through the control service with imported laws: a Sim run whose law
+# files run as WebAssembly on their wall-clock budgets (an imported tone law went over its
+# budget in the parallel pass on a shared runner and the run ended law_fault)
+sds-control  test:mimo_mixed_protocol  mimo_mixed_imported_laws_for_each_role_run_on_the_simulator
+
+# MIMO TWR: engine runs on the simulator whose law calls are held to the engine's
+# real-clock budget (a quarter of the record per call, four times that for the first
+# solve), native and as law files, each play under a watch with its own wall-clock budget
+hertzforge-mimo-twr  test:mimo_twr_runs  mimo_twr_a_linear_4x4_run_passes_full_level_under_the_matrix_law
+hertzforge-mimo-twr  test:mimo_twr_runs  mimo_twr_each_built_in_on_the_linear_4x4_under_each_rung_rule_reports_how_far_it_got
+hertzforge-mimo-twr  test:mimo_twr_runs  mimo_twr_the_softening_plates_under_each_level_rule_and_each_rung_rule_are_reported
+hertzforge-mimo-twr  test:mimo_twr_runs  mimo_twr_a_tall_6x3_is_held_before_the_first_play_then_runs_under_each_way_on
+hertzforge-mimo-twr  test:mimo_twr_runs  mimo_twr_a_wide_3x6_run_passes_full_level_under_the_matrix_law
+hertzforge-mimo-twr  test:mimo_twr_runs  mimo_twr_the_near_singular_4x4_reports_its_conditioning_and_ends_under_a_named_outcome
+hertzforge-mimo-twr  test:mimo_twr_runs  mimo_twr_repeats_hold_the_passed_drive_unless_the_switch_keeps_the_law_correcting
+hertzforge-mimo-twr  test:mimo_twr_runs  mimo_twr_a_law_file_and_its_native_form_give_the_same_run
+hertzforge-mimo-twr  test:mimo_twr_runs  mimo_twr_a_record_too_long_for_one_law_file_call_is_played_in_segments
+hertzforge-mimo-twr  test:mimo_twr_runs  mimo_twr_a_refused_hold_answer_changes_no_gate
+hertzforge-mimo-twr  test:mimo_twr_followed_runs  mimo_twr_followed_runs_on_the_linear_4x4_and_the_softening_plates_natively_and_as_a_law_file
+hertzforge-mimo-twr  test:mimo_twr_runs  mimo_twr_a_segmented_drive_carries_nothing_outside_the_band_but_its_rest_taper_over_a_full_ladder
+hertzforge-mimo-twr  test:mimo_twr_runs  mimo_twr_a_segmented_law_file_run_and_its_native_twin_agree
+hertzforge-mimo-twr  test:mimo_twr_tempered_runs  mimo_twr_tempered_runs_on_the_linear_4x4_and_the_softening_plates_natively_and_as_a_law_file
+hertzforge-mimo-twr  test:mimo_twr_guards  mimo_twr_a_limit_channel_on_the_article_trips_the_run_and_names_itself
+hertzforge-mimo-twr  test:mimo_twr_guards  mimo_twr_an_envelope_abort_mid_play_ends_every_drive_at_zero_inside_the_stated_frames
+hertzforge-mimo-twr  test:mimo_twr_guards  mimo_twr_an_input_overload_mid_play_stops_the_run_and_names_the_input
+hertzforge-mimo-twr  test:mimo_twr_guards  mimo_twr_a_control_that_stops_responding_mid_play_stops_the_run_by_name
+hertzforge-mimo-twr  test:mimo_twr_guards  mimo_twr_an_operator_abort_mid_play_ends_every_drive_at_zero_inside_the_stated_frames
+hertzforge-mimo-twr  test:mimo_twr_guards  mimo_twr_an_operator_stop_mid_play_lets_the_record_end_at_rest_then_parks
+hertzforge-mimo-twr  test:mimo_twr_guards  mimo_twr_a_dropped_controller_takes_every_drive_to_zero
+hertzforge-mimo-twr  test:mimo_twr_guards  mimo_twr_a_law_that_traps_or_answers_wrongly_misses_by_name_and_ends_the_run
+hertzforge-mimo-twr  test:mimo_twr_guards  mimo_twr_the_station_is_released_before_the_run_says_it_is_finished
+hertzforge-mimo-twr  test:mimo_twr_guards  mimo_twr_a_trip_in_the_last_blocks_of_a_play_gets_its_one_emergency_stop
+hertzforge-mimo-twr  test:mimo_twr_guards  mimo_twr_an_operator_abort_seen_by_the_watch_alone_stops_hard_first
+hertzforge-mimo-twr  test:mimo_twr_guards  mimo_twr_an_operator_abort_seen_by_the_cancel_alone_parks_then_stops_hard
+hertzforge-mimo-twr  test:mimo_twr_guards  mimo_twr_a_tripped_plays_report_keeps_its_alarms
+hertzforge-mimo-twr  test:mimo_twr_guards  mimo_twr_a_limit_channels_running_rms_trips_the_run_by_name
+hertzforge-mimo-twr  test:mimo_twr_guards  mimo_twr_a_widened_tall_run_is_not_aborted_by_the_envelope_on_a_widened_control
+hertzforge-mimo-twr  test:mimo_twr_guards  mimo_twr_a_control_not_widened_keeps_its_band_and_a_widened_one_still_aborts_past_its_grown_band
+hertzforge-mimo-twr  test:mimo_twr_guards  mimo_twr_a_late_or_failed_watch_mid_play_ends_the_run_on_a_station_fault
+hertzforge-mimo-twr  test:mimo_twr_guards  mimo_twr_a_late_watch_in_the_identification_names_itself_in_the_error
+hertzforge-mimo-twr  test:mimo_twr_drive_guards  mimo_twr_a_drive_that_rises_too_far_from_one_play_to_the_next_is_held_to_its_rise
+hertzforge-mimo-twr  test:mimo_twr_drive_guards  mimo_twr_a_drive_over_its_ceiling_is_refused_and_never_played
+hertzforge-mimo-twr  test:mimo_twr_drive_guards  mimo_twr_no_line_of_a_played_drive_rises_over_the_line_cap_and_its_ends_stay_at_rest
+hertzforge-mimo-twr  test:mimo_twr_drive_rest  mimo_twr_every_play_starts_and_ends_at_rest_and_the_law_is_handed_back_the_drive_played
+hertzforge-mimo-twr  test:mimo_twr_drive_rest  mimo_twr_a_law_file_s_drive_with_loud_ends_is_played_and_recorded_tapered
+hertzforge-mimo-twr  test:mimo_twr_drive_guards  mimo_twr_a_first_drive_predicted_far_over_the_first_rung_is_refused_before_it_plays
+hertzforge-mimo-twr  test:mimo_twr_drive_guards  mimo_twr_a_run_whose_error_keeps_growing_is_stopped_for_divergence
+hertzforge-mimo-twr  test:mimo_twr_drive_guards  mimo_twr_a_response_that_no_longer_lines_up_with_the_model_stops_the_run
+hertzforge-mimo-twr  test:mimo_twr_drive_guards  mimo_twr_a_non_finite_drive_sample_is_refused_by_the_engine_whatever_the_call_path
+hertzforge-mimo-twr  test:mimo_twr_drive_guards  mimo_twr_a_drive_rising_2_db_a_play_ends_as_diverged_at_the_rung_where_growth_starts
+hertzforge-mimo-twr  test:mimo_twr_drive_guards  mimo_twr_a_plateau_below_the_gate_steps_up_from_the_rungs_best_drive
+hertzforge-mimo-twr  test:mimo_twr_drive_guards  mimo_twr_one_bad_play_followed_by_a_recovery_does_not_end_the_run
+hertzforge-mimo-twr  test:mimo_twr_drive_guards  mimo_twr_a_flat_error_at_full_level_uses_its_plays_and_keeps_the_best_drive
+hertzforge-mimo-twr  test:mimo_twr_drive_guards  mimo_twr_an_error_doubling_at_each_rung_stops_at_the_first_rung_over_the_leave_bound
+hertzforge-mimo-twr  test:mimo_twr_drive_guards  mimo_twr_an_error_growing_1_3_times_a_rung_bypasses_no_guard
+hertzforge-mimo-twr  test:mimo_twr_guards  mimo_twr_a_law_over_its_budget_misses_and_the_first_solve_has_its_own
+hertzforge-mimo-twr  test:mimo_twr_identification  mimo_twr_neither_level_rule_plays_the_structure_over_the_first_rung_before_the_run
+hertzforge-mimo-twr  test:mimo_twr_service_seams  mimo_twr_each_play_hands_over_its_responses_and_drives_and_the_engine_holds_one
+hertzforge-mimo-twr  test:mimo_twr_service_seams  mimo_twr_a_play_record_not_taken_is_dropped_and_counted_not_held
+hertzforge-mimo-twr  test:mimo_twr_service_seams  mimo_twr_a_manual_ladder_goes_down_to_any_rung_and_up_only_as_the_automatic_step_does
+hertzforge-mimo-twr  test:mimo_twr_service_seams  mimo_twr_an_automatic_ladder_takes_a_rung_down_between_plays
+hertzforge-mimo-twr  test:mimo_twr_service_seams  mimo_twr_the_check_s_model_error_reaches_the_law_and_not_the_engine_s_own_model
+hertzforge-mimo-twr  test:mimo_twr_service_seams  mimo_twr_the_check_s_delay_delays_every_play_s_drive_and_nothing_before
+hertzforge-mimo-twr  test:mimo_twr_unseen_drive  mimo_twr_the_probe_s_unseen_drive_is_stopped_before_it_is_sent_and_the_run_holds
+hertzforge-mimo-twr  test:mimo_twr_unseen_drive  mimo_twr_the_probe_on_the_automatic_ladder_ends_the_run_safe_at_its_rung
+hertzforge-mimo-twr  test:mimo_twr_unseen_drive  mimo_twr_a_narrow_band_of_unseen_drive_trips_the_peak_stop_under_the_share_stop
+hertzforge-mimo-twr  test:mimo_twr_unseen_drive  mimo_twr_drive_at_dc_and_just_above_the_band_is_stopped_before_it_is_sent
+hertzforge-mimo-twr  test:mimo_twr_unseen_drive  mimo_twr_an_unseen_drive_alarm_is_raised_recorded_and_changes_nothing
+hertzforge-mimo-twr  test:mimo_twr_unseen_drive  mimo_twr_the_unseen_drive_judges_drive_outside_the_band_on_every_setup_and_in_band_only_when_wide
+hertzforge-mimo-twr  test:mimo_twr_unseen_drive  mimo_twr_drive_outside_the_band_is_stopped_before_it_is_sent_on_square_and_tall_setups
+hertzforge-mimo-twr  test:mimo_twr_unseen_drive  mimo_twr_square_and_tall_setups_read_no_unseen_drive_and_never_trip
+hertzforge-mimo-twr  test:mimo_twr_unseen_drive  mimo_twr_the_unseen_drive_guard_reads_a_known_tone_outside_the_band_at_its_computed_share_and_peak
+hertzforge-mimo-twr  test:mimo_twr_unseen_drive  mimo_twr_the_unseen_drive_hold_replays_the_last_drive_goes_down_a_rung_or_ends
+hertzforge-mimo-twr  test:mimo_twr_unseen_drive  mimo_twr_no_answer_to_the_unseen_drive_hold_raises_the_level
+hertzforge-mimo-twr  test:mimo_twr_unseen_drive  mimo_twr_a_choice_the_unseen_drive_hold_does_not_offer_is_refused_and_changes_nothing
+
+# The MIMO TWR law check through the service: every case a whole engine run on the
+# simulator with its law calls held to the engine's real-clock budget
+sds-control  lib  mimo_twr::law_check::tests::mimo_twr_no_built_in_law_raises_the_unseen_drive_alarm_on_any_row
+sds-control  test:mimo_twr_law_check  mimo_twr_check_every_builtin_through_the_service
+sds-control  test:mimo_twr_law_check  mimo_twr_a_misbehaving_law_fails_and_the_hardware_gate_follows_each_law_file_s_record
+sds-control  test:mimo_twr_law_check  mimo_twr_the_unseen_drive_probe_row_is_stopped_by_the_guard_natively_and_as_a_law_file
+sds-control  test:mimo_twr_law_check  mimo_twr_a_wide_band_probe_through_the_check_ends_on_the_unseen_peak_stop
+sds-control  test:mimo_twr_law_check  mimo_twr_every_built_in_law_s_drive_on_every_check_row_starts_and_ends_at_rest
+
+# A law file timed on the run's record when the run arms, on the wall clock: the
+# refusal rests on the iterate being over its budget on this machine
+sds-control  test:mimo_twr_sim_run  mimo_twr_a_law_file_over_its_budget_on_the_record_is_refused_at_arm_and_a_built_in_arms
+
+# The play watch: watched plays whose verdict rests on the watch's wall-clock budget,
+# or on watches that cost a real millisecond a block
+hertzforge-shock-host  test:mimo_twr_play_watch  mimo_twr_a_watch_stop_mid_play_ends_two_drives_at_zero_within_the_stated_frames
+hertzforge-shock-host  test:mimo_twr_play_watch  mimo_twr_a_watch_stop_mid_play_ends_twelve_drives_at_zero_within_the_stated_frames
+hertzforge-shock-host  test:mimo_twr_play_watch  mimo_twr_a_slow_watch_ends_the_play_late_holding_the_output_no_longer_than_its_budget
+hertzforge-shock-host  test:mimo_twr_play_watch  mimo_twr_a_watch_late_after_the_record_has_played_is_reported_and_not_waited_out
+hertzforge-shock-host  test:mimo_twr_play_watch  mimo_twr_a_late_watch_is_not_called_again_once_the_fire_has_returned
+hertzforge-shock-host  test:mimo_twr_play_watch  mimo_twr_a_slow_answer_on_a_small_cover_ends_late_and_at_zero_without_starving_the_output
+hertzforge-shock-host  test:mimo_twr_play_watch  mimo_twr_the_stop_bound_holds_with_the_effective_budget_on_a_small_cover
+hertzforge-shock-host  test:mimo_twr_play_watch  mimo_twr_an_operator_cancel_ends_the_wait_for_answers_after_a_whole_play
+hertzforge-shock-host  test:mimo_twr_play_watch  mimo_twr_a_watch_is_not_called_after_a_fire_its_station_failed_has_returned
+
+# Tests that failed at random on the hosted runners between 2026-11-22 and 2026-12-06, in
+# merge-queue runs, on pushes to main or on more than one branch, each time on the wall clock
+# under the runner's load: a law call over its 2.5 ms budget or a seed over its 250 ms one
+# (law_fault, over_budget), a simulated station's play cut short as Late, or a check that took
+# longer than its bound. The failure that removed a pull request from the merge queue is the
+# cost; the verdicts are not loosened.
+sds-control  test:mimo_mixed_protocol  mimo_mixed_the_check_in_each_role_clears_that_role_on_a_hardware_station
+sds-control  test:mimo_mixed_protocol  mimo_mixed_a_dropped_controller_ends_in_the_safe_stop
+sds-control  test:mimo_mixed_protocol  mimo_mixed_the_shutdown_ends_a_driving_run_with_its_ramp
+sds-control  test:mimo_mixed_sim_run  mimo_mixed_runs_its_schedule_to_completion_at_full_level
+sds-control  test:mimo_mixed_sim_run  mimo_mixed_runs_by_hand_through_the_wire_to_a_complete_folder
+sds-control  test:mimo_twr_sim_run  mimo_twr_a_law_fault_a_station_fault_and_an_engine_error_each_end_the_run_by_name
+sds-control  test:mimo_twr_sim_run  mimo_twr_a_panic_on_the_run_thread_ends_the_run_by_name_and_the_next_run_completes
+sds-control  test:mimo_twr_sim_run  mimo_twr_the_default_subscription_brings_the_live_frame_back
+sds-control  test:mimo_twr_sim_run  mimo_twr_the_operator_steps_the_manual_ladder_down_up_and_to_a_rung
+sds-control  test:mimo_sine_law_check  mimo_sine_a_case_line_carries_the_law_call_times
+sds-control  test:mimo_sine_law_check  mimo_sine_check_followed_poles_through_the_service
+sds-control  test:mimo_sine_sim_run  mimo_sine_a_dwell_on_the_linear_four_by_four_completes_under_matrix
+hertzforge-sine-laws  test:law_file_check  on_the_checks_cpu_clock_a_busy_law_file_still_fails_and_the_same_file_behaving_passes

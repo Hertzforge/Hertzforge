@@ -464,15 +464,41 @@ fn every_wire_field_reaches_the_controllers_configuration() {
             json!("Other shaker"),
         ),
         (
-            "capture.auto_start",
-            json!(true),
-            |k, _| json!(k.capture.trigger == ShockCaptureTrigger::EveryPulse),
-            json!(true),
+            "operator",
+            json!("Tester"),
+            |k, _| json!(meta(k, "operator")),
+            json!("Tester"),
+        ),
+        (
+            "article",
+            json!("Housing"),
+            |k, _| json!(meta(k, "test_article")),
+            json!("Housing"),
+        ),
+        (
+            "notes",
+            json!("bolted at four corners"),
+            |k, _| json!(meta(k, "notes")),
+            json!("bolted at four corners"),
+        ),
+        (
+            "specification",
+            json!({"document": "Procedure", "clause": "2.3"}),
+            |k, _| json!([meta(k, "specification"), meta(k, "clause")]),
+            json!(["Procedure", "2.3"]),
         ),
         (
             "metadata",
             json!([{"key": "run_number", "label": "Run Number", "value": "12"}]),
-            |k, _| json!([k.metadata.len(), k.metadata[0].value]),
+            // the run record's words (the specification here) are added after the fields given
+            |k, _| {
+                let given: Vec<_> = k
+                    .metadata
+                    .iter()
+                    .filter(|m| !matches!(m.key.as_str(), "notes" | "specification" | "clause"))
+                    .collect();
+                json!([given.len(), given[0].value])
+            },
             json!([1, "12"]),
         ),
     ];
@@ -492,13 +518,43 @@ fn every_wire_field_reaches_the_controllers_configuration() {
     }
 }
 
+fn meta(k: &SrsTestConfig, key: &str) -> Option<String> {
+    k.metadata
+        .iter()
+        .find(|m| m.key == key)
+        .map(|m| m.value.clone())
+}
+
+/// One way to record: a configuration that still asks for the module's own
+/// capture (a run name or a start at arm) is refused at the field, and the
+/// controller's capture never starts, whatever the configuration. Red if
+/// `capture` were taken again, or if the controller were handed a capture that
+/// starts.
 #[test]
-#[ignore = "needs the SRS core: a run name for the capture folder (capture.run_name)"]
-fn the_capture_run_name_reaches_the_controllers_configuration() {
-    let w = parse_with("capture.run_name", json!("bracket_x"));
+fn an_srs_capture_is_refused_and_the_controllers_capture_stays_off() {
+    for capture in [
+        json!({"auto_start": true}),
+        json!({"run_name": "bracket_x"}),
+    ] {
+        let mut c = golden_config();
+        c["capture"] = capture;
+        let e = config::parse(&c).expect_err("a capture is refused");
+        assert_eq!(e.reason, Some("bad_params"), "{}", e.message);
+        assert_eq!(
+            e.detail.as_deref().map(|d| d["param"].clone()),
+            Some(json!("config.capture")),
+            "{}",
+            e.message
+        );
+    }
+    let mut c = golden_config();
+    c.as_object_mut().unwrap().remove("capture");
+    c["record"] = json!({"streams": false});
+    let w = config::parse(&c).unwrap();
+    assert!(!w.record_streams);
     let k = built(&w);
-    let text = serde_json::to_string(&k.capture).unwrap();
-    assert!(text.contains("bracket_x"), "{text}");
+    assert_eq!(k.capture.trigger, ShockCaptureTrigger::Off);
+    assert!(!k.capture.snapshot_on_stop);
 }
 
 fn errors_of(c: &Value) -> Vec<(String, String)> {
@@ -982,4 +1038,121 @@ fn an_envelope_pair_is_under_then_over_the_target_as_the_controller_judges_it() 
         "8 dB under alarms only"
     );
     assert!(at(-10.0).aborted(), "10 dB under is past the 9 dB under");
+}
+
+#[test]
+fn mimo_shock_srs_refuses_a_second_drive_row() {
+    // Single-output SRS plays one drive record. With two enabled drive rows a station opens
+    // both as outputs and the one record would be split across them as interleaved frames.
+    let w = config::parse(&golden_config()).unwrap();
+    let mut t = table();
+    let mut second = table::new_row(9);
+    second.role = ChannelRole::Drive;
+    second.units = Units::VoltageV;
+    t.channels.push(second);
+    let (r, _) = w.check(&CheckContext {
+        table: &t,
+        law: &law,
+        timeout_s: 30.0,
+    });
+    assert!(
+        r.errors.iter().any(|i| i.reason == "extra_drive_channels"),
+        "{:?}",
+        r.errors
+    );
+    t.channels.last_mut().unwrap().enabled = false;
+    let (r, _) = w.check(&CheckContext {
+        table: &t,
+        law: &law,
+        timeout_s: 30.0,
+    });
+    assert!(
+        !r.errors.iter().any(|i| i.reason == "extra_drive_channels"),
+        "{:?}",
+        r.errors
+    );
+}
+
+/// Reports of `c` at a 30 s controller timeout, and how long the check took.
+fn report_of(c: &Value) -> (sds_control::table::Report, std::time::Duration) {
+    let w = config::parse(c).unwrap();
+    let t = table();
+    let start = std::time::Instant::now();
+    let (r, _) = w.check(&CheckContext {
+        table: &t,
+        law: &law,
+        timeout_s: 30.0,
+    });
+    (r, start.elapsed())
+}
+
+fn has(items: &[sds_control::table::Item], reason: &str, field: &str) -> bool {
+    items
+        .iter()
+        .any(|i| i.reason == reason && matches!(&i.at, table::At::Field(f) if f == field))
+}
+
+/// Components the synthesis cannot use are refused by row: one at or over half the
+/// sample rate (it cannot be played, and its band is aliased) and one of 0 g (the
+/// synthesis only scales amplitudes, so it never comes up to the target).
+#[test]
+fn a_component_over_half_the_rate_or_of_zero_amplitude_is_refused() {
+    for row in [
+        json!({"freq_hz": 25600, "amplitude_g": 1, "half_cycles": 5}),
+        json!({"freq_hz": 30000, "amplitude_g": 1, "half_cycles": 5}),
+        json!({"freq_hz": 150, "amplitude_g": 0, "half_cycles": 5}),
+    ] {
+        let mut c = golden_config();
+        set(
+            &mut c,
+            "synthesis.components",
+            json!({"engine": "wavsyn", "rows": [row.clone()]}),
+        );
+        let (r, _) = report_of(&c);
+        assert!(
+            has(
+                &r.errors,
+                "component_invalid",
+                "synthesis.components.rows[0]"
+            ),
+            "{row}: {:?}",
+            r.errors
+        );
+    }
+}
+
+/// A band grid whose low edge is far under a hertz asks for hours of record. The check
+/// refuses it from the table's length, before any synthesis is run: it used to
+/// synthesize first, for minutes and gigabytes, even on a dry run.
+#[test]
+fn a_record_too_long_is_refused_before_it_is_synthesized() {
+    let mut c = golden_config();
+    set(&mut c, "bands.f_lo_hz", json!(0.001));
+    set(&mut c, "target", json!({"kind": "flat", "accel_g": 50}));
+    set(&mut c, "limit_channels", Value::Null);
+    let (r, took) = report_of(&c);
+    assert!(
+        has(&r.errors, "record_too_long", "bands.f_lo_hz"),
+        "{:?}",
+        r.errors
+    );
+    assert!(took.as_secs_f64() < 2.0, "the check took {took:?}");
+}
+
+/// A time between pulses that leaves a law call under 10 ms is refused: every call
+/// would miss and the run would end before its first pulse.
+#[test]
+fn a_time_between_pulses_too_short_for_a_law_call_is_refused() {
+    let mut c = golden_config();
+    set(
+        &mut c,
+        "spacing",
+        json!({"cooling_s": 0.001, "settling_s": 0, "compute_s": 0}),
+    );
+    let (r, _) = report_of(&c);
+    assert!(
+        has(&r.errors, "call_budget_too_short", "control.law_budget"),
+        "{:?}",
+        r.errors
+    );
 }

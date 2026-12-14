@@ -20,9 +20,11 @@ typed into (`edit`) too when each of its cells is one number, its `to_si`
 taking a value typed back to SI, and otherwise it stays in SI. A `shape3d`'s coordinates are put in the system's
 length unit, and a
 measured motion's values in their own; its shapes are a picture and stay as
-they are, and a click that places a point (`pick`) says how to take its
+they are, unless they are sent at their true values (`true_shape`), which are put in
+the system's unit, and a click that places a point (`pick`) says how to take its
 coordinates back to SI. A geometry whose units are undefined is drawn in
-its file's own numbers. A `matrix` carries its own words.
+its file's own numbers. A `matrix` whose `value_label` ends in "[<SI unit>]" (a scalogram's
+level) has its values, its color range and that unit converted; any other carries its own words.
 """
 
 from __future__ import annotations
@@ -175,6 +177,10 @@ def _number(text: str) -> bool:
 
 
 def _table(view: dict, system: Any) -> None:
+    for under in view.get('nested') or ():
+        # the table under an opened row is a table like any other
+        if under is not None:
+            _table(under, system)
     edit = view.get('edit') or {}
     edited = edit.get('columns') or []
     for k, heading in enumerate(view['columns']):
@@ -206,12 +212,22 @@ def length_of(name: str) -> dict[str, Any]:
 _TYPED = re.compile(r'(\d+\s*:)|([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)')
 
 
+def quantities_of(name: str, quantities: set[str]) -> dict[str, dict[str, Any]]:
+    """What the shell labels and converts a typed number of each of `quantities` (a param's
+    `quantity`, 'force/length') by in the system `name`."""
+    system = _system(name)
+    return {q: {'unit': system.label_text(q), 'to_si': float(system.transform(q)[0])}
+            for q in sorted(quantities)}
+
+
 def typed_lengths(params: Any, values: dict[str, Any], name: str, geometry: Any) -> dict[str, Any]:
-    """`values` with each `length` param taken from the system `name` to meters. An
-    undefined geometry's numbers are its own, and pass as they are."""
-    if not geometry.units_defined or name == DEFAULT:
+    """`values` with each `length` param taken from the system `name` to meters, and each
+    `quantity` param to SI. An undefined geometry's numbers are its own, and pass as they are;
+    with no geometry (None) they are taken as the system's."""
+    if (geometry is not None and not geometry.units_defined) or name == DEFAULT:
         return values
-    scale = float(_system(name).transform('length')[0])
+    system = _system(name)
+    scale = float(system.transform('length')[0])
 
     def scaled(found: re.Match) -> str:
         return found.group(1) or repr(float(found.group(2)) * scale)
@@ -221,24 +237,31 @@ def typed_lengths(params: Any, values: dict[str, Any], name: str, geometry: Any)
         if param.length:
             held = out[param.name]
             out[param.name] = _TYPED.sub(scaled, held) if isinstance(held, str) else held * scale
+        elif param.quantity:
+            out[param.name] = out[param.name] * float(system.transform(param.quantity)[0])
     return out
 
 
 #: a length said in words: '0.2 m', not '0.2 m²' or '1e+06 N/m'
 _SAID = re.compile(r'(?<![\w.])(-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?) m\b')
+#: a stiffness said in words: '1e+06 N/m'
+_SAID_STIFFNESS = re.compile(r'(?<![\w.])(-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?) N/m\b')
 
 
 def lengths_in_words(text: str, name: str) -> str:
-    """`text` with each length said in meters said in the system `name`."""
-    if name == DEFAULT:
-        return text
-    length = length_of(name)
-    return _SAID.sub(lambda found: f'{float(found.group(1)) / length["to_si"]:.4g} {length["unit"]}',
-                     text)
+    """`text` with each length said in meters, and each stiffness in N/m, said in the system
+    `name`, to four figures; a stiffness is said at its full precision, and rounded once here."""
+    stiffness = quantities_of(name, {'force/length'})['force/length']
+    if name != DEFAULT:
+        length = length_of(name)
+        text = _SAID.sub(
+            lambda found: f'{float(found.group(1)) / length["to_si"]:.4g} {length["unit"]}', text)
+    return _SAID_STIFFNESS.sub(
+        lambda found: f'{float(found.group(1)) / stiffness["to_si"]:.4g} {stiffness["unit"]}', text)
 
 
 def say_lengths(views: list[dict], name: str) -> None:
-    """The lengths in a reading's words and in a solids table's cells, in the system `name`."""
+    """The lengths in a reading's words and in a table's length cells, in the system `name`."""
     for view in views:
         if view.get('view') == 'reading':
             for row in view['rows']:
@@ -246,7 +269,7 @@ def say_lengths(views: list[dict], name: str) -> None:
                     row['value'] = lengths_in_words(row['value'], name)
         elif view.get('view') == 'table':
             spoken = [k for k, heading in enumerate(view['columns'])
-                      if heading in ('Dimensions', 'Center')]
+                      if heading == 'Held']
             for row in view['rows']:
                 for k in spoken:
                     row[k] = lengths_in_words(row[k], name)
@@ -257,13 +280,22 @@ def _shape(view: dict, system: Any) -> None:
     if change is not None:
         view['nodes'] = _values(view['nodes'], change)
         view['unit'] = change[2]
-        marks = view.get('marks')
-        if marks is not None:
+        arrows = view.get('arrows')
+        if arrows is not None:
             # the arrows over the model, in its coordinates
-            marks['nodes'] = np.asarray(_values(marks['nodes'], change), dtype=np.float32)
+            arrows['tails'] = np.asarray(_values(arrows['tails'], change), dtype=np.float32)
+            arrows['length'] = float(arrows['length'] / change[0])
+            if arrows.get('lengths') is not None:
+                arrows['lengths'] = np.asarray(arrows['lengths'] / change[0], dtype=np.float32)
         bodies = view.get('bodies')
         if bodies is not None:
             bodies['nodes'] = np.asarray(_values(bodies['nodes'], change), dtype=np.float32)
+        for layer in view.get('points', ()):
+            # free points over the model, in its coordinates
+            layer['xyz'] = np.asarray(_values(layer['xyz'], change), dtype=np.float32)
+        for layer in view.get('segments', ()):
+            # free line segments over the model, in its coordinates
+            layer['xyz'] = np.asarray(_values(layer['xyz'], change), dtype=np.float32)
         for frame in view.get('frames', ()):
             frame['origin'] = [float((v - change[1]) / change[0]) for v in frame['origin']]
             frame['length'] = float(frame['length'] / change[0])
@@ -273,8 +305,21 @@ def _shape(view: dict, system: Any) -> None:
             if not gizmo['slide'].get('in_display'):
                 gizmo['to_si'] = change[0]
         pick = view.get('pick')
-        if pick is not None and pick.get('target') == 'point':
+        if pick is not None and pick.get('target') == 'point' and not pick.get('in_display'):
             pick['to_si'] = [change[0], change[1]]
+    _element_values(view, system)
+    true = view.get('true_shape')
+    if true is not None:
+        # shapes at their true values, in the system's unit: a length per force in its length
+        # per its force, so a magnification of 1 still draws them as they are over the nodes
+        change = _change(true.get('unit'), system)
+        if change is not None:
+            for mode in view.get('modes', ()):
+                mode['shape'] = np.asarray(_values(mode['shape'], change), dtype=np.float32)
+                if 'shape_imag' in mode:
+                    mode['shape_imag'] = np.asarray(_values(mode['shape_imag'], change),
+                                                    dtype=np.float32)
+            true['unit'] = change[2]
     motion = view.get('motion')
     if motion is not None:
         values = _change(motion.get('value_unit'), system)
@@ -282,6 +327,42 @@ def _shape(view: dict, system: Any) -> None:
             motion['values'] = _values(motion['values'], values)
             motion['peak'] = abs(float(_values(motion['peak'], values)))
             motion['value_unit'] = values[2]
+            held = view.get('element_values')
+            if held is not None:
+                # the shell sums each element's tensors times these modal coordinates, now
+                # in the system's length: the tensors take the length's scale back, so the
+                # sum is the same stress
+                held['shapes'] = (np.asarray(held['shapes']) * values[0]).astype(np.float32)
+
+
+def _element_values(view: dict, system: Any) -> None:
+    held = view.get('element_values')
+    if held is None:
+        return
+    # each element's stress tensors and the top of their color scale, in the system's
+    # pressure; strain has no unit
+    values = _change(held.get('unit'), system)
+    if values is not None:
+        held['shapes'] = np.asarray(_values(held['shapes'], values), dtype=np.float32)
+        if 'shapes_imag' in held:
+            held['shapes_imag'] = np.asarray(_values(held['shapes_imag'], values),
+                                             dtype=np.float32)
+        held['max'] = [abs(float(_values(m, values))) for m in held['max']]
+        held['unit'] = values[2]
+
+
+def element_values_in(view: dict, name: str) -> dict:
+    """A `shape3d` view's `element_values` put into the system `name`, in place, and
+    nothing else of it: a recording draws the model in meters and says its stress in the
+    system chosen. Returned for chaining."""
+    if name != DEFAULT:
+        _element_values(view, _system(name))
+    return view
+
+
+def pressure_to_si(value: float, name: str) -> float:
+    """A stress typed in the system `name`, in pascals."""
+    return float(value) * float(_system(name).transform('pressure')[0])
 
 
 def convert(views: list[dict], name: str) -> list[dict]:
@@ -317,6 +398,13 @@ def convert(views: list[dict], name: str) -> list[dict]:
                 row['value'] = float(_values(float(row['value']), change))
         elif kind == 'table':
             _table(view, system)
+        elif kind == 'matrix':
+            found = HEADING.match(view.get('value_label') or '')
+            change = _change(found.group(2), system) if found else None
+            if found and change is not None:
+                view['value_label'] = f'{found.group(1)} [{change[2]}]'
+                view['values'] = _values(view['values'], change)
+                view['value_range'] = [float(_values(v, change)) for v in view['value_range']]
         elif kind == 'shape3d':
             _shape(view, system)
         elif kind == 'waterfall':

@@ -1,0 +1,9 @@
+<script lang="ts">
+	// The hand-off button belongs inside an <AgentGate>; agentControlsShown( is not called here.
+	import { acquire } from '$lib/acquire/store.svelte';
+	const acq = acquire();
+	/* AgentGate */
+</script>
+
+<!-- <AgentGate seat={acq.agentSeat}> -->
+<button onclick={() => acq.call('seat.hand_off', { to: 'bench box', level: 1 })}>Hand off</button>

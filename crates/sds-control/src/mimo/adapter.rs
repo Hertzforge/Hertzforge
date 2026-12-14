@@ -27,13 +27,18 @@
 use super::check::Validation;
 use super::driver::{
     Curve, DriveVerdict, Fault, Gates, IdentificationInfo, LawRef, MimoReport, MimoRunDriver,
-    MimoStatus, OverrideAck, OverrideReason, PackedBlock, Prediction, QuantitySelector, Series,
-    StartContext, StopOutcome,
+    MimoRunHandle, MimoStatus, OverrideAck, OverrideReason, PackedBlock, Prediction,
+    QuantitySelector, Series, StartContext, StartWait, StopOutcome,
 };
+use super::record::{self as mrec, Names};
 use super::setup::{ControlSpace, MimoSetup, RealMatrix, Reference};
 use crate::protocol::{ErrorCode, MethodError};
 use crate::random::backend::{Interruptible, ABORT, STOP};
-use crate::random::view::{End, State};
+use crate::random::record as rrec;
+use crate::random::view::{End, RecordRef, State};
+use crate::record::tap::{self, Recording};
+use crate::record::{LogHandle, ProblemFn, RecordOptions, RecordStatus, RunRecord};
+use crate::sim_plant::PlantFile;
 use crate::station::{self, NiScanner, StationPlan};
 use crate::table::{Item, Report};
 use crate::views::Role;
@@ -68,7 +73,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// How long a driver call waits for the run thread to answer a command.
-const ANSWER_WAIT: Duration = Duration::from_secs(60);
+pub const ANSWER_WAIT: Duration = Duration::from_secs(60);
 
 /// The law catalog the control service keeps, shared with the driver so a law file
 /// chosen in the setup is resolved through the law host.
@@ -91,6 +96,19 @@ pub struct AdapterOptions {
     /// A law to run in place of the one the catalog resolves (a law built
     /// elsewhere, such as a law file resolved by the caller). `None` in service.
     pub law_factory: Option<Arc<dyn MimoLawFactory>>,
+    /// How the run's record is written (`docs/run-folder.md`).
+    pub record: RecordOptions,
+    /// How long a driver call waits for the run thread to answer. [`ANSWER_WAIT`] in
+    /// service; a test of a start that is not answered in time sets a shorter one.
+    pub answer_wait: Duration,
+    /// Called on the run thread once the station is built, before it is locked or
+    /// armed. Tests stand in for a slow hardware build with it; `None` in service.
+    pub station_built: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// Called on the run thread once the run service has armed the station (its
+    /// tasks made and reserved), before the record opens or any block runs. On NI
+    /// hardware this arm is the slow part of a start. Tests stand in for a slow arm
+    /// with it; `None` in service.
+    pub station_armed: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl AdapterOptions {
@@ -104,13 +122,17 @@ impl AdapterOptions {
             bind: "ws://127.0.0.1:0/".into(),
             catalog: None,
             law_factory: None,
+            record: RecordOptions::default(),
+            answer_wait: ANSWER_WAIT,
+            station_built: None,
+            station_armed: None,
         }
     }
 }
 
 /// A driver factory that runs every MIMO setup on the controller's service.
 pub fn factory(opts: AdapterOptions) -> super::driver::DriverFactory {
-    Arc::new(move |_ctx: &StartContext| Box::new(ServiceDriver::new(opts.clone())))
+    Arc::new(move |ctx: &StartContext| Box::new(ServiceDriver::new(opts.clone()).on_station(ctx)))
 }
 
 // ---- the reference on the run's grid ------------------------------------------------
@@ -244,34 +266,71 @@ pub fn file_on_grid(setup: &MimoSetup, path: &str, sha256: &str) -> Result<GridR
         ));
     }
     let r = hertzforge_reference::native::read(&dir).map_err(|e| e.to_string())?;
-    let (lines, df) = grid_of(setup);
-    if (r.df_hz - df).abs() > 1e-9 * df || r.lines() != lines {
+    Ok(GridReference {
+        spec: file_reference_on_frame(
+            r,
+            setup.estimation.fs_hz,
+            setup.estimation.n_pts,
+            setup.controlled(),
+        )?,
+        source: format!("file {} ({})", dir.display(), hash),
+    })
+}
+
+/// A reference read from a file, on the lines of a run whose frame is `n_pts` points
+/// at `fs_hz` and which controls `controlled` quantities.
+///
+/// The run's grid goes up to half the sample rate. A reference is built on the lines
+/// up to the analysis bandwidth, `fs / 2.56`, the lines a setup's reference may use,
+/// so the file the service itself writes for a large reference stops below the top of
+/// the grid. A file on the grid's spacing that stops short is taken as it stands: the
+/// lines it holds keep their values, their alarm and abort lines and the band, and
+/// the lines above it hold nothing, as the lines outside an inline reference do. A
+/// file on another spacing, or one that goes on past the grid, is refused.
+pub fn file_reference_on_frame(
+    r: hertzforge_reference::Reference,
+    fs_hz: f64,
+    n_pts: usize,
+    controlled: usize,
+) -> Result<ReferenceSpec, String> {
+    let (lines, df) = (n_pts / 2 + 1, fs_hz / n_pts as f64);
+    if (r.df_hz - df).abs() > 1e-9 * df || r.lines() > lines {
         return Err(format!(
             "the reference file has {} lines of {} Hz and the setup's grid has {lines} lines of \
-             {df} Hz; build the reference on the setup's grid (sample rate {} Hz, {} points)",
+             {df} Hz; build the reference on the setup's grid (sample rate {fs_hz} Hz, {n_pts} \
+             points)",
             r.lines(),
             r.df_hz,
-            setup.estimation.fs_hz,
-            setup.estimation.n_pts
         ));
     }
-    if r.n() != setup.controlled() {
+    if r.n() != controlled {
         return Err(format!(
-            "the reference file is {} by {} and the setup controls {} quantities; choose a \
-             reference written for these controls",
+            "the reference file is {} by {} and the setup controls {controlled} quantities; \
+             choose a reference written for these controls",
             r.n(),
             r.n(),
-            setup.controlled()
         ));
     }
-    Ok(GridReference {
-        spec: ReferenceSpec {
-            sdm: r.sdm,
-            tolerances: r.tolerances,
-            band: r.band,
-            df_hz: r.df_hz,
-        },
-        source: format!("file {} ({})", dir.display(), hash),
+    let n = r.n();
+    let (mut sdm, mut tolerances) = (r.sdm, r.tolerances);
+    if sdm.lines() < lines {
+        let mut data = sdm.data().to_vec();
+        data.resize(lines * HermitianStack::packed_len(n), C64::new(0.0, 0.0));
+        sdm = HermitianStack::from_packed(lines, n, data).map_err(|e| e.0)?;
+        for limit in [
+            &mut tolerances.alarm_upper,
+            &mut tolerances.alarm_lower,
+            &mut tolerances.abort_upper,
+            &mut tolerances.abort_lower,
+        ] {
+            limit.resize(lines * n, f64::NAN);
+        }
+    }
+    Ok(ReferenceSpec {
+        sdm,
+        tolerances,
+        band: r.band,
+        df_hz: df,
     })
 }
 
@@ -501,6 +560,7 @@ pub fn config_of(
     cfg.identification.below_reference_db = -setup.identification.level_db;
     cfg.identification.frames = setup.identification.frames.max(2 * n_d);
     cfg.identification.noise_frames = setup.identification.noise_frames.max(1);
+    cfg.identification.start_vrms = setup.identification.start_vrms;
     cfg.gates.coherence_threshold = setup.identification.coherence_floor;
     cfg.gates.condition_threshold = setup.identification.condition_limit;
     let levels: Vec<f64> = setup.schedule.levels.iter().map(|l| l.0).collect();
@@ -537,6 +597,44 @@ pub fn sim_plant_for(inputs: usize, drives: usize) -> Option<SimStandardPlant> {
     SimStandardPlant::ALL
         .into_iter()
         .find(|p| p.dims() == (inputs, drives))
+}
+
+/// The size a table asks of the simulator, `(inputs, drives)`: its enabled input
+/// rows (every role but drive) and its enabled drive rows.
+pub fn sim_size(table: &ChannelTable) -> (usize, usize) {
+    let enabled = |drive: bool| {
+        table
+            .channels
+            .iter()
+            .filter(|c| c.enabled && (c.role == ChannelRole::Drive) == drive)
+            .count()
+    };
+    (enabled(false), enabled(true))
+}
+
+/// The sizes the simulator plays, inputs by drives: "4 by 4, 12 by 6, ... or 72 by 24".
+pub fn sim_sizes_words() -> String {
+    let mut dims: Vec<(usize, usize)> = Vec::new();
+    for p in SimStandardPlant::ALL {
+        if !dims.contains(&p.dims()) {
+            dims.push(p.dims());
+        }
+    }
+    let words: Vec<String> = dims.iter().map(|(i, d)| format!("{i} by {d}")).collect();
+    match words.split_last() {
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
+        None => String::new(),
+    }
+}
+
+/// Why the simulator cannot play a table of `inputs` by `drives`, naming the sizes it plays.
+pub fn sim_size_words(inputs: usize, drives: usize) -> String {
+    format!(
+        "The simulator plays a standard plant of {} (inputs by drives), and this table has \
+         {inputs} inputs and {drives} drives; enable that many rows to run on the simulator.",
+        sim_sizes_words()
+    )
 }
 
 /// The station wrapper the run drives through: paced on the simulator, and the
@@ -653,8 +751,8 @@ struct Published {
     /// gate); `None`: every one.
     kept: Option<Vec<usize>>,
     report: Option<MimoReport>,
-    /// The identification set's record folder, once the run has written one.
-    ident_dir: Option<PathBuf>,
+    /// The run's identification set, once measured or loaded, for saving.
+    ident: Option<Arc<hertzforge_mimo_random::IdentificationSet>>,
 }
 
 /// How the operator asked the run to end (the first ask wins).
@@ -672,6 +770,89 @@ struct Shared {
     started: Mutex<Option<Instant>>,
     end_request: Mutex<Option<EndRequest>>,
     log: Mutex<Vec<String>>,
+    /// The run's record from arm on: every log entry is appended to it as it is made.
+    record_log: Mutex<Option<LogHandle>>,
+    /// The record's folder and status, for the run state.
+    record: Mutex<Option<(RecordRef, Arc<RecordStatus>)>>,
+    /// The record's log entries so far.
+    record_seq: AtomicU64,
+    /// Input frames the station has read since it started (the station frame).
+    station_frame: Arc<AtomicU64>,
+    /// Where the start stands ([`START_PENDING`] and the rest): decided once between
+    /// the run thread, going on to arm, and the start's caller, giving up on it.
+    start_gate: AtomicU8,
+}
+
+/// No start asked yet.
+const START_NONE: u8 = 0;
+/// The start is handed to the run thread, which is building the station.
+const START_PENDING: u8 = 1;
+/// The station is built and armed and the run thread goes on to run: the answer
+/// follows.
+const START_COMMITTED: u8 = 2;
+/// Nobody waits for the start any more (its answer timed out): the run thread ends
+/// the run without arming.
+const START_WITHDRAWN: u8 = 3;
+
+impl Shared {
+    /// The run thread, with the station built and armed and nothing run: go on,
+    /// unless the start was withdrawn meanwhile.
+    fn commit_start(&self) -> bool {
+        match self.start_gate.compare_exchange(
+            START_PENDING,
+            START_COMMITTED,
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        ) {
+            Ok(_) => true,
+            Err(now) => now != START_WITHDRAWN,
+        }
+    }
+
+    fn start_pending(&self) -> bool {
+        self.start_gate.load(Ordering::SeqCst) == START_PENDING
+    }
+
+    fn start_withdrawn(&self) -> bool {
+        self.start_gate.load(Ordering::SeqCst) == START_WITHDRAWN
+    }
+
+    /// One line of the run's operator log, also appended to the record as `kind`.
+    fn log_line(&self, kind: &str, text: String) {
+        self.log_line_data(kind, text, None);
+    }
+
+    /// [`Shared::log_line`], with the entry's facts for the record.
+    fn log_line_data(&self, kind: &str, text: String, data: Option<Value>) {
+        self.record_entry(kind, text.clone(), data);
+        lock(&self.log).push(text);
+    }
+
+    /// An entry of the record's log, made now: its order, the wall time, the station
+    /// frame, its kind, its words and its facts.
+    fn record_entry(&self, kind: &str, text: String, data: Option<Value>) {
+        let handle = lock(&self.record_log).clone();
+        if let Some(h) = handle {
+            h.append(self.entry_json(kind, text, data));
+        }
+    }
+
+    fn entry_json(&self, kind: &str, text: String, data: Option<Value>) -> Value {
+        let seq = self.record_seq.fetch_add(1, Ordering::SeqCst);
+        let frame = self.station_frame.load(Ordering::Relaxed);
+        let mut e = json!({"seq": seq, "at_unix": now_unix(), "frame": frame,
+                           "kind": kind, "text": text});
+        if let Some(d) = data.filter(|d| !d.is_null()) {
+            e["data"] = d;
+        }
+        e
+    }
+}
+
+fn now_unix() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64())
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -689,6 +870,7 @@ enum Cmd {
         reply: Reply<()>,
     },
     Proceed {
+        by: String,
         reply: Reply<()>,
     },
     Override {
@@ -699,6 +881,7 @@ enum Cmd {
     },
     Iterate {
         law: Option<(LawRef, Map<String, Value>)>,
+        by: String,
         reply: Reply<Prediction>,
     },
     Exclude {
@@ -719,9 +902,180 @@ pub struct ServiceDriver {
     setup: Option<Arc<MimoSetup>>,
     law: LawRef,
     shared: Arc<Shared>,
-    tx: Option<Sender<Cmd>>,
+    /// The run thread's channel (set when the run starts) and the published state.
+    handle: Arc<Handle>,
     /// An identification set to load when the run starts.
     pending_ident: Option<PathBuf>,
+    /// On the simulator, the plant given as a file (when the station holds one) and
+    /// the channel table, for the setup's check; `None` on hardware.
+    sim: Option<(Option<Arc<PlantFile>>, ChannelTable)>,
+}
+
+/// The run's [`MimoRunHandle`]: the published state and a sender on the run thread's
+/// channel, with no lock on the driver. A stop or an abort sets the end request and
+/// the station signal and queues its command, so it reaches a run whose start is
+/// still waiting on the station.
+struct Handle {
+    shared: Arc<Shared>,
+    tx: Mutex<Option<Sender<Cmd>>>,
+}
+
+impl Handle {
+    fn sender(&self) -> Option<Sender<Cmd>> {
+        lock(&self.tx).clone()
+    }
+
+    fn request_end(&self, outcome: &'static str, by: &str) {
+        let level = {
+            let p = lock(&self.shared.published);
+            p.status.level_db
+        };
+        let mut r = lock(&self.shared.end_request);
+        if r.is_none() {
+            *r = Some(EndRequest {
+                outcome,
+                by: by.to_owned(),
+                level_db: level,
+            });
+        }
+    }
+}
+
+impl MimoRunHandle for Handle {
+    fn status(&self) -> MimoStatus {
+        let mut s = lock(&self.shared.published).status.clone();
+        if let Some(t0) = *lock(&self.shared.started) {
+            if s.end.is_none() {
+                s.elapsed_s = Some(t0.elapsed().as_secs_f64());
+            }
+        }
+        if let Some((r, status)) = lock(&self.shared.record).as_ref() {
+            let mut r = r.clone();
+            r.problem = status.problem();
+            s.record = Some(r);
+        }
+        let asked = lock(&self.shared.end_request).is_some();
+        if s.state.is_live() && asked && matches!(s.phase, "engaged" | "full_level") {
+            s.state = State::Stopping;
+            s.phase = "ramping_down";
+        }
+        if matches!(s.phase, "engaged" | "full_level" | "ramping_down") {
+            if let Some(r) = lock(&self.shared.ramp).as_ref() {
+                let now = r.level_db();
+                if now.is_finite() {
+                    s.level_db = Some(now.max(-60.0));
+                }
+            }
+        }
+        s
+    }
+
+    fn state(&self) -> State {
+        lock(&self.shared.published).status.state
+    }
+
+    fn stop(&self, outcome: StopOutcome, by: &str) {
+        self.request_end(outcome.name(), by);
+        self.shared.log_line_data(
+            "operator",
+            match outcome {
+                StopOutcome::OperatorStop => format!("stop requested by {by}"),
+                _ => format!("{} by {by}", outcome.name()),
+            },
+            Some(json!({"action": "stop", "outcome": outcome.name(), "by": by})),
+        );
+        let phase = lock(&self.shared.published).status.phase;
+        let ramp = lock(&self.shared.ramp).clone();
+        let ramped = matches!(phase, "engaged" | "full_level" | "ramping_down")
+            && ramp.is_some_and(|r| r.request_stop().is_some());
+        if !ramped && matches!(phase, "sysid_noise" | "sysid" | "engaged" | "full_level") {
+            // Inside a blocking call: end it at the next engine block with the
+            // station's controlled stop.
+            let _ = self.shared.signal.fetch_max(STOP, Ordering::SeqCst);
+        }
+        if let Some(tx) = self.sender() {
+            let _ = tx.send(Cmd::Stop);
+        }
+    }
+
+    fn abort(&self, by: &str) {
+        self.request_end("operator_abort", by);
+        self.shared.log_line_data(
+            "operator",
+            format!("abort requested by {by}"),
+            Some(json!({"action": "abort", "by": by})),
+        );
+        if let Some(tx) = self.sender() {
+            let _ = self.shared.signal.fetch_max(ABORT, Ordering::SeqCst);
+            let _ = tx.send(Cmd::Abort { by: by.to_owned() });
+        }
+    }
+
+    fn controller_lost(&self, name: &str) {
+        self.shared
+            .log_line("operator", format!("controller lost: {name}"));
+    }
+
+    fn controller_back(&self, name: &str) {
+        self.shared
+            .log_line("operator", format!("controller back: {name}"));
+    }
+
+    fn note(&self, text: &str, data: &Value) {
+        self.shared
+            .log_line_data("note", text.to_owned(), Some(data.clone()));
+    }
+
+    fn note_as(&self, kind: &'static str, text: &str, data: &Value) {
+        self.shared
+            .log_line_data(kind, text.to_owned(), Some(data.clone()));
+    }
+}
+
+/// Wait up to `wait` for the run thread's answer to the start. When it does not
+/// come in time the start is withdrawn, so the run never arms with nobody behind
+/// it: the run thread ends the run as soon as the station is built. If the thread
+/// has already gone on to arm, its answer is moments away and is waited for.
+fn wait_for_start(
+    shared: &Shared,
+    answer: &Receiver<Result<(), MethodError>>,
+    wait: Duration,
+) -> Result<(), MethodError> {
+    let ended = || MethodError::internal("the MIMO run ended before it answered");
+    match answer.recv_timeout(wait) {
+        Ok(r) => r,
+        Err(RecvTimeoutError::Timeout) => {
+            let withdrawn = shared
+                .start_gate
+                .compare_exchange(
+                    START_PENDING,
+                    START_WITHDRAWN,
+                    Ordering::SeqCst,
+                    Ordering::SeqCst,
+                )
+                .is_ok();
+            if !withdrawn {
+                return answer.recv().unwrap_or_else(|_| Err(ended()));
+            }
+            shared.log_line(
+                "operator",
+                format!(
+                    "start withdrawn: the station was not ready within {} s",
+                    wait.as_secs()
+                ),
+            );
+            Err(refused(
+                "start_withdrawn",
+                format!(
+                    "The station was not ready within {} s, so the start was withdrawn and \
+                     nothing was driven. The run ends once the station is released; send the \
+                     setup again to run.",
+                    wait.as_secs()
+                ),
+            ))
+        }
+        Err(RecvTimeoutError::Disconnected) => Err(ended()),
+    }
 }
 
 fn idle_status(law: LawRef) -> MimoStatus {
@@ -745,6 +1099,7 @@ fn idle_status(law: LawRef) -> MimoStatus {
         excluded: Vec::new(),
         end: None,
         streaming: false,
+        record: None,
     }
 }
 
@@ -756,27 +1111,46 @@ impl ServiceDriver {
             version: String::new(),
             sha256: String::new(),
         };
+        let shared = Arc::new(Shared {
+            published: Mutex::new(Published {
+                status: idle_status(law.clone()),
+                snapshot: None,
+                kept: None,
+                report: None,
+                ident: None,
+            }),
+            signal: Arc::new(AtomicU8::new(0)),
+            ramp: Mutex::new(None),
+            started: Mutex::new(None),
+            end_request: Mutex::new(None),
+            log: Mutex::new(Vec::new()),
+            record_log: Mutex::new(None),
+            record: Mutex::new(None),
+            record_seq: AtomicU64::new(0),
+            station_frame: Arc::new(AtomicU64::new(0)),
+            start_gate: AtomicU8::new(START_NONE),
+        });
         ServiceDriver {
             opts,
             setup: None,
-            shared: Arc::new(Shared {
-                published: Mutex::new(Published {
-                    status: idle_status(law.clone()),
-                    snapshot: None,
-                    kept: None,
-                    report: None,
-                    ident_dir: None,
-                }),
-                signal: Arc::new(AtomicU8::new(0)),
-                ramp: Mutex::new(None),
-                started: Mutex::new(None),
-                end_request: Mutex::new(None),
-                log: Mutex::new(Vec::new()),
+            handle: Arc::new(Handle {
+                shared: shared.clone(),
+                tx: Mutex::new(None),
             }),
+            shared,
             law,
-            tx: None,
             pending_ident: None,
+            sim: None,
         }
+    }
+
+    /// The driver for a run on the station `ctx` names: on the simulator its
+    /// setup's check says when the table is not one the simulator plays.
+    pub fn on_station(mut self, ctx: &StartContext) -> ServiceDriver {
+        self.sim = (ctx.kind == "sim")
+            .then(|| ctx.table.clone().map(|table| (ctx.plant.clone(), table)))
+            .flatten();
+        self
     }
 
     /// The run's log of operator events (who stopped it, a lost controller), oldest
@@ -785,44 +1159,34 @@ impl ServiceDriver {
         lock(&self.shared.log).clone()
     }
 
-    /// The run's record folder holding its identification set, once identification
-    /// has been measured or loaded.
-    pub fn identification_dir(&self) -> Option<PathBuf> {
-        lock(&self.shared.published).ident_dir.clone()
+    /// The run's identification set, once identification has been measured or loaded.
+    pub fn identification(&self) -> Option<Arc<hertzforge_mimo_random::IdentificationSet>> {
+        lock(&self.shared.published).ident.clone()
     }
 
     fn ask<T>(&self, make: impl FnOnce(Reply<T>) -> Cmd, verb: &str) -> Result<T, MethodError> {
-        let Some(tx) = self.tx.as_ref() else {
+        // While the station is built the run thread answers nothing else, and a
+        // request queued behind the start would hold the lock on the driver.
+        let tx = self
+            .handle
+            .sender()
+            .filter(|_| !self.shared.start_pending());
+        let Some(tx) = tx else {
             let phase = lock(&self.shared.published).status.phase;
             return Err(wrong_state(verb, phase));
         };
         let (rtx, rrx) = mpsc::channel();
         tx.send(make(rtx))
             .map_err(|_| MethodError::internal("the MIMO run thread has ended"))?;
-        match rrx.recv_timeout(ANSWER_WAIT) {
+        match rrx.recv_timeout(self.opts.answer_wait) {
             Ok(r) => r,
             Err(RecvTimeoutError::Timeout) => Err(MethodError::internal(format!(
                 "the MIMO run did not answer within {} s; the request stands",
-                ANSWER_WAIT.as_secs()
+                self.opts.answer_wait.as_secs()
             ))),
             Err(RecvTimeoutError::Disconnected) => Err(MethodError::internal(
                 "the MIMO run ended before it answered",
             )),
-        }
-    }
-
-    fn request_end(&self, outcome: &'static str, by: &str) {
-        let level = {
-            let p = lock(&self.shared.published);
-            p.status.level_db
-        };
-        let mut r = lock(&self.shared.end_request);
-        if r.is_none() {
-            *r = Some(EndRequest {
-                outcome,
-                by: by.to_owned(),
-                level_db: level,
-            });
         }
     }
 }
@@ -835,6 +1199,27 @@ impl MimoRunDriver for ServiceDriver {
         items: Report,
     ) -> Validation {
         let mut v = super::check::numeric(&setup, items, law.clone());
+        // The simulator plays the plant its station holds on the rows the plant has,
+        // and with none held a standard plant of the table's size: a table it cannot
+        // play is said now, as the arm would refuse it. Hardware is not affected.
+        if let Some((plant, table)) = &self.sim {
+            let refusal = match plant {
+                Some(p) => station::given_plant_on(p, setup.estimation.fs_hz, table)
+                    .err()
+                    .map(|e| e.message),
+                None => {
+                    let (inputs, drives) = sim_size(table);
+                    sim_plant_for(inputs, drives)
+                        .is_none()
+                        .then(|| sim_size_words(inputs, drives))
+                }
+            };
+            if let Some(words) = refusal {
+                v.report
+                    .errors
+                    .push(Item::field("plant_unknown", "setup.channels", words));
+            }
+        }
         // A reference file is read and its hash checked now, so a wrong file is
         // refused with the setup rather than when the run starts.
         if matches!(setup.reference, Reference::File { .. }) {
@@ -858,13 +1243,17 @@ impl MimoRunDriver for ServiceDriver {
     }
 
     fn start(&mut self, ctx: &StartContext) -> Result<(), MethodError> {
+        self.begin_start(ctx)?()
+    }
+
+    fn begin_start(&mut self, ctx: &StartContext) -> Result<StartWait, MethodError> {
         let Some(setup) = self.setup.clone() else {
             return Err(refused(
                 "not_configured",
                 "MIMO Random is not set up; send a setup first.",
             ));
         };
-        if self.tx.is_some() {
+        if self.handle.sender().is_some() {
             let phase = lock(&self.shared.published).status.phase;
             return Err(wrong_state("Starting", phase));
         }
@@ -884,6 +1273,7 @@ impl MimoRunDriver for ServiceDriver {
             report: None,
             pending_ident: self.pending_ident.clone(),
             kept: None,
+            keep: None,
         };
         std::thread::Builder::new()
             .name("mimo-random".into())
@@ -891,13 +1281,33 @@ impl MimoRunDriver for ServiceDriver {
             .map_err(|e| {
                 MethodError::internal(format!("the MIMO run thread did not start: {e}"))
             })?;
-        self.tx = Some(tx);
+        // Starting until the run thread publishes what the start came to: the
+        // station is being built, which can take a minute on NI hardware.
+        self.shared
+            .start_gate
+            .store(START_PENDING, Ordering::SeqCst);
+        {
+            let mut p = lock(&self.shared.published);
+            p.status.state = State::Armed;
+            p.status.phase = "starting";
+        }
+        let (reply, answer) = mpsc::channel();
         let ctx = Box::new(ctx.clone());
-        self.ask(|reply| Cmd::Start { ctx, reply }, "Starting")
+        tx.send(Cmd::Start { ctx, reply })
+            .map_err(|_| MethodError::internal("the MIMO run thread has ended"))?;
+        *lock(&self.handle.tx) = Some(tx);
+        let shared = self.shared.clone();
+        let wait = self.opts.answer_wait;
+        Ok(Box::new(move || wait_for_start(&shared, &answer, wait)))
     }
 
-    fn proceed(&mut self) -> Result<(), MethodError> {
-        self.ask(|reply| Cmd::Proceed { reply }, "Proceeding")
+    fn handle(&self) -> Option<Arc<dyn MimoRunHandle>> {
+        Some(self.handle.clone())
+    }
+
+    fn proceed(&mut self, by: &str) -> Result<(), MethodError> {
+        let by = by.to_owned();
+        self.ask(|reply| Cmd::Proceed { by, reply }, "Proceeding")
     }
 
     fn override_gate(
@@ -939,65 +1349,28 @@ impl MimoRunDriver for ServiceDriver {
     fn iterate_prediction(
         &mut self,
         law: Option<(LawRef, Map<String, Value>)>,
+        by: &str,
     ) -> Result<Prediction, MethodError> {
-        let p = self.ask(|reply| Cmd::Iterate { law, reply }, "A new prediction")?;
+        let by = by.to_owned();
+        let p = self.ask(|reply| Cmd::Iterate { law, by, reply }, "A new prediction")?;
         self.law = p.law.clone();
         Ok(p)
     }
 
     fn stop(&mut self, outcome: StopOutcome, by: &str) {
-        self.request_end(outcome.name(), by);
-        lock(&self.shared.log).push(format!("{} by {by}", outcome.name()));
-        let phase = lock(&self.shared.published).status.phase;
-        let ramp = lock(&self.shared.ramp).clone();
-        let ramped = matches!(phase, "engaged" | "full_level" | "ramping_down")
-            && ramp.is_some_and(|r| r.request_stop().is_some());
-        if !ramped && matches!(phase, "sysid_noise" | "sysid" | "engaged" | "full_level") {
-            // Inside a blocking call: end it at the next engine block with the
-            // station's controlled stop.
-            let _ = self.shared.signal.fetch_max(STOP, Ordering::SeqCst);
-        }
-        if let Some(tx) = self.tx.as_ref() {
-            let _ = tx.send(Cmd::Stop);
-        }
+        self.handle.stop(outcome, by);
     }
 
     fn abort(&mut self, by: &str) {
-        self.request_end("operator_abort", by);
-        lock(&self.shared.log).push(format!("operator_abort by {by}"));
-        if self.tx.is_some() {
-            let _ = self.shared.signal.fetch_max(ABORT, Ordering::SeqCst);
-        }
-        if let Some(tx) = self.tx.as_ref() {
-            let _ = tx.send(Cmd::Abort { by: by.to_owned() });
-        }
+        self.handle.abort(by);
     }
 
     fn status(&mut self) -> MimoStatus {
-        let mut s = lock(&self.shared.published).status.clone();
-        if let Some(t0) = *lock(&self.shared.started) {
-            if s.end.is_none() {
-                s.elapsed_s = Some(t0.elapsed().as_secs_f64());
-            }
-        }
-        let asked = lock(&self.shared.end_request).is_some();
-        if s.state.is_live() && asked && matches!(s.phase, "engaged" | "full_level") {
-            s.state = State::Stopping;
-            s.phase = "ramping_down";
-        }
-        if matches!(s.phase, "engaged" | "full_level" | "ramping_down") {
-            if let Some(r) = lock(&self.shared.ramp).as_ref() {
-                let now = r.level_db();
-                if now.is_finite() {
-                    s.level_db = Some(now.max(-60.0));
-                }
-            }
-        }
-        s
+        self.handle.status()
     }
 
     fn state(&mut self) -> State {
-        lock(&self.shared.published).status.state
+        self.handle.state()
     }
 
     fn quantity(&mut self, q: &QuantitySelector) -> Option<Series> {
@@ -1017,17 +1390,26 @@ impl MimoRunDriver for ServiceDriver {
     }
 
     fn controller_lost(&mut self, name: &str) {
-        lock(&self.shared.log).push(format!("controller lost: {name}"));
+        self.handle.controller_lost(name);
     }
 
     fn controller_back(&mut self, name: &str) {
-        lock(&self.shared.log).push(format!("controller back: {name}"));
+        self.handle.controller_back(name);
+    }
+
+    fn note(&mut self, text: &str, data: &Value) {
+        self.handle.note(text, data);
+    }
+
+    fn note_as(&mut self, kind: &'static str, text: &str, data: &Value) {
+        self.handle.note_as(kind, text, data);
     }
 
     fn load_identification(
         &mut self,
         path: &Path,
         table: &ChannelTable,
+        by: &str,
     ) -> Result<IdentificationInfo, MethodError> {
         let Some(setup) = self.setup.clone() else {
             return Err(refused(
@@ -1035,7 +1417,7 @@ impl MimoRunDriver for ServiceDriver {
                 "MIMO Random is not set up; send a setup first.",
             ));
         };
-        if self.tx.is_some() {
+        if self.handle.sender().is_some() {
             let phase = lock(&self.shared.published).status.phase;
             return Err(wrong_state(
                 "Loading an identification set (it is loaded before the run starts)",
@@ -1081,19 +1463,27 @@ impl MimoRunDriver for ServiceDriver {
             .with_detail(json!({"setup_hash": want, "identification_hash": set.setup_hash})));
         }
         self.pending_ident = Some(path.to_path_buf());
-        lock(&self.shared.log).push(format!("identification to load from {}", path.display()));
+        self.shared.log_line_data(
+            "operator",
+            format!("identification to load from {}", path.display()),
+            Some(json!({"action": "load_identification", "by": by})),
+        );
         Ok(info_of(path, &set))
     }
 
     fn save_identification(&mut self, path: &Path) -> Result<IdentificationInfo, MethodError> {
-        let Some(dir) = self.identification_dir() else {
+        let Some(set) = self.identification() else {
             let phase = lock(&self.shared.published).status.phase;
             return Err(wrong_state(
                 "Saving the identification set (none has been measured in this run yet)",
                 phase,
             ));
         };
-        hertzforge_mimo_random::records::copy_identification(&dir, path)
+        // The set the run holds in memory, written in the identification set's own
+        // form; the run's record keeps the same numbers as results.
+        std::fs::create_dir_all(path)
+            .map_err(|e| e.to_string())
+            .and_then(|()| hertzforge_mimo_random::records::write_identification(path, &set))
             .map_err(|e| MethodError::bad_params("path", format!("The set was not saved: {e}.")))?;
         let set = hertzforge_mimo_random::records::read_identification(path)
             .map_err(|e| MethodError::internal(format!("the saved set does not read back: {e}")))?;
@@ -1114,8 +1504,9 @@ fn info_of(path: &Path, set: &hertzforge_mimo_random::IdentificationSet) -> Iden
 impl Drop for ServiceDriver {
     fn drop(&mut self) {
         // The service dropped the run: anything still driving goes to zero at the
-        // next engine block, and the thread ends when the channel closes.
-        if self.tx.is_some()
+        // next engine block, and the thread ends when the channel closes (the
+        // handle's sender is let go here, so it closes).
+        if lock(&self.handle.tx).take().is_some()
             && !matches!(
                 lock(&self.shared.published).status.state,
                 State::Finished | State::Configured
@@ -1448,6 +1839,39 @@ struct Actor {
     /// The setup's control positions the run still controls, after some were
     /// excluded at the gate (`None`: every one).
     kept: Option<Vec<usize>>,
+    /// The run's record, from arm until the run ends.
+    keep: Option<Keeping>,
+}
+
+/// What the record is kept with while the run goes. Everything here only copies and
+/// sends to the record's writer: no file is opened, written or synced on this thread.
+struct Keeping {
+    record: RunRecord,
+    status: Arc<RecordStatus>,
+    run_uid: String,
+    table: ChannelTable,
+    band: (usize, usize),
+    df: f64,
+    /// The controller's events already in the record's log.
+    events_sent: usize,
+    ident_sent: bool,
+    law_seq: u64,
+    /// Whether `law_calls` holds the response-to-drive cross spectrum (decided by the
+    /// first call).
+    with_csd: Option<bool>,
+    loops: u64,
+    snapshots: Vec<u64>,
+    snapshot_every_s: f64,
+    since_snapshot_s: f64,
+    first_full_written: bool,
+    last_full: Option<(u64, HermitianStack, HermitianStack)>,
+    /// For the outcome: the reference and tolerances in force, and the time held
+    /// at full level.
+    judge_ref: Option<(HermitianStack, hertzforge_sdm::law::Tolerances)>,
+    full_level_s: Option<f64>,
+    /// The loop's rate: the station's frames over it are the test time, the
+    /// clock `full_level_s` is on.
+    loop_fs_hz: f64,
 }
 
 /// A service call that panicked: the run ends with the drive at zero.
@@ -1459,18 +1883,25 @@ impl Actor {
             if self.has_work() {
                 loop {
                     match rx.try_recv() {
-                        Ok(cmd) => self.handle(cmd),
+                        Ok(cmd) => {
+                            self.handle(cmd);
+                            self.record_tick();
+                        }
                         Err(TryRecvError::Empty) => break,
                         Err(TryRecvError::Disconnected) => return self.abandon(),
                     }
                 }
                 if self.has_work() {
                     self.step();
+                    self.record_tick();
                     self.publish();
                 }
             } else {
                 match rx.recv() {
-                    Ok(cmd) => self.handle(cmd),
+                    Ok(cmd) => {
+                        self.handle(cmd);
+                        self.record_tick();
+                    }
                     Err(_) => return self.abandon(),
                 }
             }
@@ -1600,11 +2031,38 @@ impl Actor {
         match cmd {
             Cmd::Start { ctx, reply } => {
                 let r = self.start(&ctx);
+                if self.shared.start_withdrawn() && !self.ended {
+                    // Nobody waits for this start any more: whatever it came to, the
+                    // run ends here, the station released and nothing driven.
+                    self.finish_now(
+                        "start_withdrawn",
+                        format!(
+                            "The station was not ready within {} s, so the start was \
+                             withdrawn; the run ended without driving and the station was \
+                             released.",
+                            self.opts.answer_wait.as_secs()
+                        ),
+                        None,
+                    );
+                }
                 self.publish();
+                if self.svc.is_none() && !self.ended {
+                    // Refused: set up as before, no longer starting.
+                    let mut p = lock(&self.shared.published);
+                    p.status.state = State::Configured;
+                    p.status.phase = "idle";
+                }
                 let _ = reply.send(r);
             }
-            Cmd::Proceed { reply } => {
+            Cmd::Proceed { by, reply } => {
                 let r = self.proceed_cmd();
+                if r.is_ok() {
+                    self.shared.log_line_data(
+                        "operator",
+                        format!("proceed asked by {by}"),
+                        Some(json!({"action": "proceed", "by": by})),
+                    );
+                }
                 self.publish();
                 let _ = reply.send(r);
             }
@@ -1628,8 +2086,16 @@ impl Actor {
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Iterate { law, reply } => {
+            Cmd::Iterate { law, by, reply } => {
                 let r = self.iterate_cmd(law);
+                if let Ok(p) = &r {
+                    self.shared.log_line_data(
+                        "operator",
+                        format!("a new prediction asked by {by} (law {})", p.law.id),
+                        Some(json!({"action": "iterate_prediction", "law": p.law.id,
+                                    "iteration": p.iteration, "by": by})),
+                    );
+                }
                 self.publish();
                 let _ = reply.send(r);
             }
@@ -1688,47 +2154,44 @@ impl Actor {
             catalog_entry(&setup.law.id, &self.opts)
         };
         hardware_law_gate(ctx.kind, &setup.law.id, entry.as_ref())?;
-        let (cfg, loop_cfg) = config_of(&setup, &reference, choice)
+        let (mut cfg, loop_cfg) = config_of(&setup, &reference, choice)
             .map_err(|e| refused("arm_refused", format!("The setup could not be used: {e}.")))?;
+        // The run is recorded in its run folder through the record's own writer
+        // (`docs/run-folder.md`); the controller's own records stay off.
+        cfg.records.enabled = false;
         let table = ctx.table.clone().ok_or_else(|| {
             MethodError::internal("the MIMO run was started without the channel table")
         })?;
         // The station.
-        let inputs = table
-            .channels
-            .iter()
-            .filter(|c| c.enabled && c.role != ChannelRole::Drive)
-            .count();
-        let drives = table
-            .channels
-            .iter()
-            .filter(|c| c.enabled && c.role == ChannelRole::Drive)
-            .count();
+        let (inputs, drives) = sim_size(&table);
         let fs = setup.estimation.fs_hz;
+        let mut sim_identity = None;
         let built = if ctx.kind == "sim" {
-            let plant = sim_plant_for(inputs, drives).ok_or_else(|| {
-                refused(
-                    "arm_refused",
-                    format!(
-                        "The simulator plays a standard plant of 4 by 4, 12 by 6, 24 by 24 or \
-                         72 by 24 (inputs by drives), and this table has {inputs} inputs and \
-                         {drives} drives; enable that many rows to run on the simulator."
-                    ),
-                )
-            })?;
+            // The plant the station holds, on this table's rows; with none held, the
+            // standard plant of the table's size.
+            let sim =
+                match &ctx.plant {
+                    Some(p) => {
+                        station::sim_spec(fs, Some(&station::given_plant_on(p, fs, &table)?), None)
+                    }
+                    None => SimPlantSpec {
+                        sample_rate_hz: fs,
+                        noise_level: 1e-4,
+                        shared_clock: true,
+                        seed: 0x4D49_4D4F,
+                        max_input_channels: inputs as u32,
+                        max_output_channels: drives as u32,
+                        plant: SimPlant::Modal(sim_plant_for(inputs, drives).ok_or_else(|| {
+                            refused("arm_refused", sim_size_words(inputs, drives))
+                        })?),
+                        ..SimPlantSpec::default()
+                    },
+                };
             let spec = StationSpec {
-                sim: SimPlantSpec {
-                    sample_rate_hz: fs,
-                    noise_level: 1e-4,
-                    shared_clock: true,
-                    seed: 0x4D49_4D4F,
-                    max_input_channels: inputs as u32,
-                    max_output_channels: drives as u32,
-                    plant: SimPlant::Modal(plant),
-                    ..SimPlantSpec::default()
-                },
+                sim,
                 ..StationSpec::default()
             };
+            sim_identity = Some(station::sim_identity(&spec.sim));
             hertzforge_station::try_build_station_backend(BackendKind::Sim, &spec)
                 .map_err(station::build_refusal)?
         } else {
@@ -1741,6 +2204,9 @@ impl Actor {
             };
             station::build(&plan, &*self.opts.scanner)?
         };
+        if let Some(f) = &self.opts.station_built {
+            f();
+        }
         let hardware = built.station.is_hardware();
         if hardware {
             self.lock = Some(
@@ -1760,11 +2226,54 @@ impl Actor {
                 })?,
             );
         }
+        // The station is built and locked, and nothing is armed. A start withdrawn
+        // while it was built (its answer timed out), or a stop or an abort asked
+        // meanwhile, ends the run here: the station released, nothing driven. The
+        // start is not committed yet: the service still arms the station, and on NI
+        // that is the slow part (see the check after the arm).
+        if self.shared.start_withdrawn() {
+            self.lock = None;
+            return Err(refused(
+                "start_withdrawn",
+                "The start was withdrawn while the station was built.",
+            ));
+        }
+        let request = lock(&self.shared.end_request).clone();
+        if let Some(r) = request {
+            drop(built);
+            self.lock = None;
+            self.finish_now(r.outcome, request_words(&r), None);
+            return Ok(());
+        }
         let pace = (!hardware && self.opts.sim_speed > 0.0).then_some((fs, self.opts.sim_speed));
+        // The streams are taken where the station's blocks pass (record::tap): every
+        // enabled input as read and every drive as the device accepted it, the noise
+        // floor and the identification included. Their buffers are made here, before
+        // anything runs.
+        let caps = built.backend.caps();
+        let buffers = if setup.record.streams {
+            rrec::tap_buffers(fs, self.opts.record.stream_buffer_s)
+        } else {
+            1
+        };
+        let (inputs_tap, inputs_link) =
+            tap::pair(mrec::input_width(&table), rrec::TAP_BLOCK_FRAMES, buffers);
+        let (drives_tap, drives_link) =
+            tap::pair(mrec::drive_width(&table), rrec::TAP_BLOCK_FRAMES, buffers);
+        self.shared.station_frame.store(0, Ordering::SeqCst);
+        let recorded = Recording::wrap(
+            built.backend,
+            inputs_tap,
+            drives_tap,
+            self.shared.station_frame.clone(),
+        );
         let backend = RunStation::wrap(
-            Interruptible::wrap(built.backend, self.shared.signal.clone()),
+            Interruptible::wrap(recorded, self.shared.signal.clone()),
             pace,
         );
+        let class = built.station;
+        let provenance = built.provenance.clone();
+        let table_armed = table.clone();
         let mut loop_cfg = loop_cfg;
         if !hardware {
             loop_cfg.block_frames = 256;
@@ -1782,9 +2291,16 @@ impl Actor {
         if let Some(f) = self.opts.law_factory.clone().or(factory) {
             svc = svc.with_law_factory(f);
         }
+        let law_file_kept = if self.opts.law_factory.is_none() {
+            law_file.clone()
+        } else {
+            None
+        };
         if self.opts.law_factory.is_none() {
             svc.set_law_file(law_file);
         }
+        // Each loop and law call is kept for the record, taken between calls.
+        svc.keep_for_record(true);
         self.review = setup.identification.review;
         *lock(&self.shared.ramp) = Some(svc.drive_ramp());
         *lock(&self.shared.started) = Some(Instant::now());
@@ -1792,7 +2308,59 @@ impl Actor {
         let pending = self.pending_ident.clone();
         match self.call(|s| s.start()) {
             Ok(Some(Ok(()))) => {
-                lock(&self.shared.log).push(format!("started: {}", reference.source));
+                if let Some(f) = &self.opts.station_armed {
+                    f();
+                }
+                // The station is armed (its tasks made and reserved) and nothing has
+                // run: no block read or written, no record opened. The start commits
+                // here, once: a start withdrawn while the station was built or armed,
+                // or a stop or an abort asked meanwhile, ends the run now, the station
+                // released, nothing run and no run folder.
+                let committed = self.shared.commit_start();
+                let request = lock(&self.shared.end_request).clone();
+                if !committed || request.is_some() {
+                    let _ = self.call(|s| s.stop());
+                    self.svc = None;
+                    self.lock = None;
+                    *lock(&self.shared.started) = None;
+                    *lock(&self.shared.ramp) = None;
+                    if !committed {
+                        return Err(refused(
+                            "start_withdrawn",
+                            "The start was withdrawn while the station was armed.",
+                        ));
+                    }
+                    if let Some(r) = request {
+                        self.finish_now(r.outcome, request_words(&r), None);
+                    }
+                    return Ok(());
+                }
+                // The run's record, before any sample is driven: refused here, the arm
+                // is refused and the station released.
+                let arm = ArmContext {
+                    ctx,
+                    table: &table_armed,
+                    class,
+                    sim: sim_identity,
+                    provenance: &provenance,
+                    caps: &caps,
+                    reference_source: &reference.source,
+                    links: (inputs_link, drives_link),
+                    law_file: law_file_kept,
+                };
+                if let Err(e) = self.open_record(arm) {
+                    let _ = self.call(|s| s.stop());
+                    self.svc = None;
+                    self.lock = None;
+                    *lock(&self.shared.started) = None;
+                    *lock(&self.shared.ramp) = None;
+                    return Err(e);
+                }
+                self.shared.log_line_data(
+                    "operator",
+                    format!("started: {}", reference.source),
+                    Some(json!({"action": "start", "by": ctx.by})),
+                );
                 if let Some(dir) = pending {
                     let loaded = self.load_cmd(&dir).and_then(|()| {
                         // Straight on to the prediction when the loaded set passes
@@ -1813,7 +2381,13 @@ impl Actor {
                     });
                     if let Err(e) = loaded {
                         let _ = self.call(|s| s.stop());
+                        self.record_tick();
                         self.svc = None;
+                        self.finish_record(
+                            json!({"outcome": "not_started",
+                                   "message": format!("The run did not start: {}", e.message)}),
+                            None,
+                        );
                         self.lock = None;
                         *lock(&self.shared.started) = None;
                         *lock(&self.shared.ramp) = None;
@@ -1857,6 +2431,352 @@ impl Actor {
             }
             _ => Err(MethodError::internal("the run failed while arming")),
         }
+    }
+
+    // ---- the record ---------------------------------------------------------------
+
+    /// Open the run's record: the manifest, the table and the setup, the law, the
+    /// log so far and the streams. `record_unwritable` when it cannot be written.
+    fn open_record(&mut self, a: ArmContext<'_>) -> Result<(), MethodError> {
+        let Some(svc) = self.svc.as_ref() else {
+            return Err(MethodError::internal("the run has no service to record"));
+        };
+        let setup = self.setup.clone();
+        let armed_unix = now_unix();
+        let utc_offset_s = rrec::utc_offset_s();
+        let run_id = if a.ctx.run_id.is_empty() {
+            "m-0000"
+        } else {
+            a.ctx.run_id.as_str()
+        };
+        let run_uid = rrec::run_uid(armed_unix, run_id);
+        let root = self
+            .opts
+            .capture_root
+            .clone()
+            .unwrap_or_else(hertzforge_capture::default_data_root);
+        let streams_off = if !setup.record.streams {
+            Some("switched off in the setup".to_owned())
+        } else {
+            match hertzforge_capture::free_space_bytes_for(&root) {
+                Ok(free) if free < self.opts.record.free_space_floor_bytes => Some(format!(
+                    "the disk had {} MB free, under the {} MB kept free",
+                    free / 1_000_000,
+                    self.opts.record.free_space_floor_bytes / 1_000_000
+                )),
+                _ => None,
+            }
+        };
+        let lc = svc.loop_config();
+        let law = json!({
+            "id": self.law.id, "name": self.law.name,
+            "version": if self.law.version.is_empty() { Value::Null } else { Value::from(self.law.version.as_str()) },
+            "sha256": if self.law.sha256.is_empty() { Value::Null } else { Value::from(self.law.sha256.as_str()) },
+            "builtin": self.law.sha256.is_empty(),
+            "params": setup.law.params,
+            "values": law_values(svc),
+            "guards": {"budget_fraction": svc.config().law_guards.budget_fraction,
+                       "max_misses": svc.config().law_guards.max_misses},
+        });
+        let facts = mrec::ArmFacts {
+            run_id,
+            run_uid: &run_uid,
+            setup: &setup,
+            table: a.table,
+            revision: a.ctx.revision,
+            class: a.class,
+            sim: a.sim,
+            provenance: a.provenance,
+            devices: &a.ctx.devices,
+            caps: a.caps,
+            reference: svc.reference(),
+            tolerances: &svc.config().reference.tolerances,
+            band: svc.band(),
+            df_hz: svc.df_hz(),
+            reference_source: a.reference_source,
+            controller: svc.config_json(),
+            setup_hash: svc.setup_hash(),
+            seed: svc.config().seed,
+            fs_hz: lc.fs_hz,
+            n_pts: lc.nfft,
+            segment_s: lc.segment_seconds(),
+            block_frames: lc.block_frames,
+            law,
+            armed_unix,
+            utc_offset_s,
+            streams_off: streams_off.clone(),
+        };
+        // The entries made before the record opened (an identification to load).
+        let early: Vec<Value> = lock(&self.shared.log)
+            .iter()
+            .map(|t| self.shared.entry_json("operator", t.clone(), None))
+            .collect();
+        let mut begin = mrec::begin(&facts, root, a.links, early);
+        // A law that is a file: its bytes beside its record, read now, before anything
+        // is driven.
+        if let (Some(path), Some((law_json, file))) = (a.law_file.as_ref(), begin.law.as_mut()) {
+            let bytes = std::fs::read(path).map_err(|e| {
+                refused(
+                    "record_unwritable",
+                    format!(
+                        "The law file {} could not be read for the run's record, so the run did \
+                         not arm: {e}.",
+                        path.display()
+                    ),
+                )
+            })?;
+            let name = path
+                .file_name()
+                .map_or_else(|| "law.wasm".into(), |n| n.to_string_lossy().into_owned());
+            law_json["file"] = Value::from(name.as_str());
+            *file = Some((name, bytes));
+        }
+        let shared = self.shared.clone();
+        let problem: ProblemFn = Box::new(move |words: String, data: Value| {
+            shared.record_entry("record", words, Some(data));
+        });
+        let record = RunRecord::open(begin, &self.opts.record, problem).map_err(|e| {
+            refused(
+                "record_unwritable",
+                format!(
+                    "The run's record could not be written, so the run did not arm: {} ({}).                      Choose a data folder that can be written.",
+                    e.path.display(),
+                    e.reason
+                ),
+            )
+            .with_detail(json!({"path": e.path.display().to_string(), "reason": e.reason}))
+        })?;
+        *lock(&self.shared.record_log) = Some(record.log());
+        // The station's agent seat setting at the start, and each change while the
+        // record is open (docs/agent-seat.md).
+        if let Some((words, facts)) = self.opts.record.seat_entry() {
+            self.shared.record_entry("seat", words, Some(facts));
+        }
+        let seat_log = self.shared.clone();
+        record.on_seat_change(move |words, facts| {
+            seat_log.record_entry("seat", words, Some(facts));
+        });
+        if let Some(why) = &streams_off {
+            self.shared.record_entry(
+                "record",
+                format!("the run's streams are not recorded: {why}"),
+                Some(json!({"stream": null, "failed": why})),
+            );
+        }
+        let names = Names::of(&setup, a.table, None);
+        let (name, d, arrays) = mrec::reference_result(
+            svc.reference(),
+            &svc.config().reference.tolerances,
+            svc.band(),
+            svc.df_hz(),
+            &names,
+            a.reference_source,
+        );
+        record.put_result(&name, d, arrays, None);
+        let status = record.status();
+        *lock(&self.shared.record) = Some((
+            RecordRef {
+                folder: record.folder().display().to_string(),
+                streams: streams_off.is_none(),
+                problem: None,
+            },
+            status.clone(),
+        ));
+        self.keep = Some(Keeping {
+            record,
+            status,
+            run_uid,
+            table: a.table.clone(),
+            band: svc.band(),
+            df: svc.df_hz(),
+            events_sent: 0,
+            ident_sent: false,
+            law_seq: 0,
+            with_csd: None,
+            loops: 0,
+            snapshots: Vec::new(),
+            snapshot_every_s: svc.config().records.snapshot_every_s,
+            since_snapshot_s: 0.0,
+            first_full_written: false,
+            last_full: None,
+            judge_ref: Some((
+                svc.reference().clone(),
+                svc.config().reference.tolerances.clone(),
+            )),
+            full_level_s: None,
+            loop_fs_hz: svc.loop_config().fs_hz,
+        });
+        Ok(())
+    }
+
+    /// Hand the record what the run has made since the last call: the controller's
+    /// new events, the identification once there is one, each loop and each law call.
+    /// Only copies and sends.
+    fn record_tick(&mut self) {
+        let (Some(k), Some(svc)) = (self.keep.as_mut(), self.svc.as_mut()) else {
+            return;
+        };
+        let events = svc.log().events();
+        for e in events.iter().skip(k.events_sent) {
+            let (kind, text, data) = mrec::event_entry(e);
+            self.shared.record_entry(kind, text, Some(data));
+        }
+        k.events_sent = events.len();
+        let names = Names::of(&self.setup, &k.table, self.kept.as_deref());
+        if !k.ident_sent {
+            if let Some(set) = svc.identification() {
+                k.ident_sent = true;
+                for (name, d, arrays) in mrec::identification_results(
+                    set,
+                    svc.identification_loaded(),
+                    k.band,
+                    k.df,
+                    &names,
+                ) {
+                    k.record.put_result(&name, d, arrays, None);
+                }
+            }
+        }
+        let kept = svc.take_kept();
+        for c in &kept.law_calls {
+            let with = *k.with_csd.get_or_insert(c.response_drive_csd.is_some());
+            let law = c
+                .seed
+                .then(|| json!({"id": svc.law_choice().id, "values": law_values(svc)}));
+            let ((name, d, arrays), line) =
+                mrec::law_call_result(k.law_seq, c, k.band, k.df, &names, with, law);
+            k.law_seq += 1;
+            k.record.put_result(&name, d, arrays, Some(line));
+        }
+        for l in &kept.loops {
+            for ((name, d, arrays), line) in mrec::loop_results(l, k.band, k.df, &names) {
+                k.record.put_result(&name, d, arrays, Some(line));
+            }
+            k.loops += 1;
+            // The full matrices: the first loop at full level, the cadence, and the
+            // last loop at full level (at the end).
+            let Some(resp) = l.response_full.as_ref() else {
+                continue;
+            };
+            k.since_snapshot_s += l.segment_s;
+            if l.at_full_level {
+                k.full_level_s = Some(k.full_level_s.unwrap_or(0.0) + l.segment_s);
+            }
+            let idx = l.summary.loop_index;
+            let why = if l.at_full_level && !k.first_full_written {
+                k.first_full_written = true;
+                Some("first loop at full level")
+            } else if k.since_snapshot_s >= k.snapshot_every_s {
+                Some("cadence")
+            } else {
+                None
+            };
+            if let Some(why) = why {
+                k.since_snapshot_s = 0.0;
+                k.snapshots.push(idx);
+                for ((name, d, arrays), line) in
+                    mrec::snapshot_results(idx, why, resp, &l.drive_full, k.band, k.df, &names)
+                {
+                    k.record.put_result(&name, d, arrays, Some(line));
+                }
+            }
+            if l.at_full_level {
+                k.last_full = Some((idx, resp.clone(), l.drive_full.clone()));
+            }
+        }
+    }
+
+    /// The reference as the run holds it after controls were taken out of control.
+    fn record_reduced_reference(&mut self) {
+        let (Some(k), Some(svc)) = (self.keep.as_mut(), self.svc.as_ref()) else {
+            return;
+        };
+        k.judge_ref = Some((
+            svc.reference().clone(),
+            svc.config().reference.tolerances.clone(),
+        ));
+        let names = Names::of(&self.setup, &k.table, self.kept.as_deref());
+        let (_, mut d, arrays) = mrec::reference_result(
+            svc.reference(),
+            &svc.config().reference.tolerances,
+            k.band,
+            k.df,
+            &names,
+            "the reference reduced to the controls kept at the gate",
+        );
+        d.insert(
+            "description".into(),
+            Value::from(
+                "the reference spectral density matrix after controls were taken out of                  control at the gate: the controls kept, at full level, with their alarm and                  abort lines",
+            ),
+        );
+        k.record
+            .put_result("reference_after_exclusion", d, arrays, None);
+    }
+
+    /// End the record: the last loop at full level if not yet taken, then `end.json`
+    /// with how the run ended and what it recorded. Called once the station is
+    /// released, so the streams hold every block.
+    fn finish_record(&mut self, end: Value, report: Option<&MimoReport>) {
+        let Some(mut k) = self.keep.take() else {
+            return;
+        };
+        *lock(&self.shared.record_log) = None;
+        let last_full = k.last_full.take();
+        if let Some((idx, resp, drive)) = last_full.as_ref().map(|(i, r, d)| (*i, r, d)) {
+            if !k.snapshots.contains(&idx) {
+                let names = Names::of(&self.setup, &k.table, self.kept.as_deref());
+                k.snapshots.push(idx);
+                for ((name, d, arrays), line) in mrec::snapshot_results(
+                    idx,
+                    "last loop at full level",
+                    resp,
+                    drive,
+                    k.band,
+                    k.df,
+                    &names,
+                ) {
+                    k.record.put_result(&name, d, arrays, Some(line));
+                }
+            }
+        }
+        let mut m = Map::new();
+        m.insert("run_uid".into(), Value::from(k.run_uid.as_str()));
+        let end_value = end.clone();
+        m.insert("end".into(), end);
+        m.insert("at_unix".into(), json!(now_unix()));
+        m.insert(
+            "summary".into(),
+            json!({"loops": k.loops, "law_calls": k.law_seq, "snapshots": k.snapshots,
+                   "identification": k.ident_sent}),
+        );
+        if let Some(r) = report {
+            m.insert("report".into(), report_record(r));
+        }
+        crate::record::outcome::insert(&mut m, || {
+            let by = lock(&self.shared.end_request)
+                .as_ref()
+                .map(|r| r.by.clone());
+            let names = Names::of(&self.setup, &k.table, self.kept.as_deref());
+            // The station counts from zero as the run starts.
+            let frames = self.shared.station_frame.load(Ordering::Relaxed);
+            let test_s = (k.loop_fs_hz > 0.0).then(|| frames as f64 / k.loop_fs_hz);
+            mrec::outcome(
+                &end_value,
+                test_s,
+                by.as_deref(),
+                last_full.as_ref().map(|(i, r, _)| (r, *i)),
+                k.judge_ref.as_ref(),
+                k.band,
+                k.df,
+                &names,
+                k.full_level_s,
+            )
+        });
+        if let Some((r, _)) = lock(&self.shared.record).as_mut() {
+            r.problem = k.status.problem();
+        }
+        k.record.finish(m);
     }
 
     fn review_phase(&self) -> &'static str {
@@ -1962,7 +2882,11 @@ impl Actor {
             text: ack.to_owned(),
             reason: holds,
         });
-        lock(&self.shared.log).push(format!("override ({}) by {by}: {ack}", holds.name()));
+        self.shared.log_line_data(
+            "override",
+            format!("override ({}) by {by}: {ack}", holds.name()),
+            Some(json!({"what": holds.name(), "acknowledgement": ack, "by": by})),
+        );
         match r {
             Ok(Some(Ok(()))) => Ok(()),
             Ok(Some(Err(e))) => Err(refused(
@@ -2058,10 +2982,16 @@ impl Actor {
                     .unwrap_or_else(|| format!("control {i}"))
             })
             .collect();
-        lock(&self.shared.log).push(format!(
-            "excluded at the gate by {by}: {} ({ack})",
-            names.join(", ")
-        ));
+        self.shared.log_line_data(
+            "override",
+            format!("excluded at the gate by {by}: {} ({ack})", names.join(", ")),
+            Some(
+                json!({"what": "exclude", "controls": names, "acknowledgement": ack,
+                        "by": by}),
+            ),
+        );
+        self.record_tick();
+        self.record_reduced_reference();
         Ok(())
     }
 
@@ -2120,8 +3050,10 @@ impl Actor {
         })?;
         match self.call(move |s| s.load_identification(set)) {
             Ok(Some(Ok(()))) => {
-                lock(&self.shared.log)
-                    .push(format!("identification loaded from {}", dir.display()));
+                self.shared.log_line(
+                    "operator",
+                    format!("identification loaded from {}", dir.display()),
+                );
                 Ok(())
             }
             Ok(Some(Err(e))) => Err(refused(
@@ -2294,16 +3226,21 @@ impl Actor {
             excluded: self.excluded_positions(),
             end: None,
             streaming: true,
+            record: None,
         };
-        let ident_dir = svc.identification().and(svc.records_dir());
+        let ident = if p.ident.is_none() {
+            svc.identification().cloned().map(Arc::new)
+        } else {
+            None
+        };
         drop(p);
         let snapshot = Arc::new(svc.quantity_snapshot());
         let mut p = lock(&self.shared.published);
         p.status = st;
         p.snapshot = Some(snapshot);
         p.kept = self.kept.clone();
-        if ident_dir.is_some() {
-            p.ident_dir = ident_dir;
+        if ident.is_some() {
+            p.ident = ident;
         }
     }
 
@@ -2326,18 +3263,7 @@ impl Actor {
                 Some(trip_json(t, &self.setup)),
                 Some(t.at_level_db).filter(|x| x.is_finite()),
             ),
-            (_, Some(r)) => (
-                r.outcome,
-                match r.outcome {
-                    "operator_abort" => format!("Aborted by {}.", r.by),
-                    "safe_stop" => "Nobody held control for the timeout, so the service stopped \
-                                    the run."
-                        .to_owned(),
-                    _ => format!("Stopped by {}.", r.by),
-                },
-                None,
-                r.level_db,
-            ),
+            (_, Some(r)) => (r.outcome, request_words(r), None, r.level_db),
             (Some(t), None) => match &t.kind {
                 MimoTripKind::Plant { message } => (
                     "fault",
@@ -2431,6 +3357,8 @@ impl Actor {
                 override_ack: self.override_ack.clone(),
             }
         });
+        // What the run made last, into the record.
+        self.record_tick();
         // Release: the service (its station wrapper takes the drive to zero), then
         // the hardware lock.
         let svc = self.svc.take();
@@ -2438,6 +3366,11 @@ impl Actor {
         self.lock = None;
         *lock(&self.shared.ramp) = None;
         self.ended = true;
+        // The station is released, so its streams have every block: the record ends.
+        let end_json = json!({
+            "outcome": end.outcome, "message": end.message, "at_s": end.at_s,
+            "level_db": end.level_db, "trip": end.trip.clone().unwrap_or(Value::Null),
+        });
         self.report = report.or_else(|| {
             Some(MimoReport {
                 law: self.law.clone(),
@@ -2461,8 +3394,85 @@ impl Actor {
             p.status.remaining_at_level_s = None;
         }
         p.report = self.report.clone();
-        lock(&self.shared.log).push(format!("finished: {outcome}"));
+        drop(p);
+        // Only a stop, an abort or the service's own safe stop was sent by someone:
+        // a completion, a protection, a law's end or a fault has no sender.
+        let by = matches!(outcome, "operator_stop" | "operator_abort" | "safe_stop")
+            .then(|| {
+                lock(&self.shared.end_request)
+                    .as_ref()
+                    .map(|r| r.by.clone())
+            })
+            .flatten();
+        self.shared.log_line_data(
+            "operator",
+            format!("finished: {outcome}"),
+            Some(json!({"outcome": outcome, "by": by})),
+        );
+        let report = self.report.clone();
+        self.finish_record(end_json, report.as_ref());
     }
+}
+
+/// How the operator's (or the service's) request ended the run, in words.
+fn request_words(r: &EndRequest) -> String {
+    match r.outcome {
+        "operator_abort" => format!("Aborted by {}.", r.by),
+        "safe_stop" if r.by == crate::session::LIMIT_BY => format!(
+            "{}, so the service stopped the run.",
+            crate::session::LIMIT_WORDS
+        ),
+        "safe_stop" => {
+            "Nobody held control for the timeout, so the service stopped the run.".to_owned()
+        }
+        _ => format!("Stopped by {}.", r.by),
+    }
+}
+
+/// What the arm hands the record besides the run itself.
+struct ArmContext<'a> {
+    ctx: &'a StartContext,
+    table: &'a ChannelTable,
+    class: hertzforge_module_abi::StationClass,
+    sim: Option<Value>,
+    provenance: &'a hertzforge_station::ProvenanceBasis,
+    caps: &'a Caps,
+    reference_source: &'a str,
+    links: (tap::TapLink, tap::TapLink),
+    /// The law file, when the law is one.
+    law_file: Option<PathBuf>,
+}
+
+/// The law's parameter values as the run holds them, every one in the manifest's
+/// order, each `{"key","kind","value"}`.
+fn law_values(svc: &MimoRandomService) -> Value {
+    Value::Array(
+        svc.law_choice()
+            .params
+            .iter()
+            .map(hertzforge_mimo_random::records::param_json)
+            .collect(),
+    )
+}
+
+/// The report as the record's end keeps it: per controlled quantity (in the setup's
+/// order) the rms, its reference's and the error; per drive the rms and the smallest
+/// cap; the gates and the operator's acknowledgements.
+fn report_record(r: &MimoReport) -> Value {
+    json!({
+        "loops": r.loops,
+        "control_rms": r.control_rms,
+        "reference_rms": r.reference_rms,
+        "control_error_db": r.control_error_db,
+        "drive_rms_v": r.drive_rms_v,
+        "min_cap": r.min_cap,
+        "gates": r.gates.as_ref().map(|g| json!({
+            "coherence_min": g.coherence_min, "coherence_floor": g.coherence_floor,
+            "condition_max": g.condition_max, "condition_limit": g.condition_limit,
+            "passed": g.passed(), "coherence": g.coherence,
+        })),
+        "overrides": r.override_ack.iter().map(|a| json!({"by": a.by, "text": a.text, "reason": a.reason.name()})).collect::<Vec<_>>(),
+    })
 }
 
 /// A trip as the protocol's `trip` object.
@@ -2627,6 +3637,97 @@ mod tests {
         assert_eq!(sim_plant_for(4, 4), Some(SimStandardPlant::Modal4x4));
         assert_eq!(sim_plant_for(12, 6), Some(SimStandardPlant::Modal12x6));
         assert_eq!(sim_plant_for(3, 2), None);
+    }
+
+    /// A reference of 24 controls on 1 Hz lines from 20 to 1000 Hz, built for a frame
+    /// of 4096 points at 4096 Hz. It holds more values than a setup carries inline, so
+    /// the service writes it as a reference folder; this is that folder, read back.
+    fn large_reference(name: &str) -> hertzforge_reference::Reference {
+        let root =
+            std::env::temp_dir().join(format!("sds-file-on-frame-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let tables: Vec<Value> = (0..24)
+            .map(|k| {
+                json!({"label": format!("C{k}"), "rows": [
+                    {"freq_hz": 20, "psd_g2_hz": 0.01}, {"freq_hz": 1000, "psd_g2_hz": 0.01}]})
+            })
+            .collect();
+        let params = json!({"grid": {"fs_hz": 4096, "n_pts": 4096}, "tables": tables,
+                            "alarm_db": [3, 3], "abort_db": [6, 6]});
+        let (v, _) =
+            crate::mimo::reference::build_breakpoints(params.as_object().unwrap(), &root).unwrap();
+        assert_eq!(v["reference"]["kind"], "file", "{}", v["errors"]);
+        let r =
+            hertzforge_reference::native::read(Path::new(v["reference"]["path"].as_str().unwrap()))
+                .unwrap();
+        std::fs::remove_dir_all(&root).ok();
+        r
+    }
+
+    #[test]
+    fn a_reference_file_that_stops_at_the_analysis_bandwidth_goes_on_the_run_grid() {
+        let r = large_reference("short");
+        // The file holds the lines to 4096 / 2.56 = 1600 Hz, and the run's grid goes on
+        // to 2048 Hz.
+        assert_eq!((r.lines(), r.band), (1601, (20, 1001)));
+        let spec = file_reference_on_frame(r.clone(), 4096.0, 4096, 24).unwrap();
+        assert_eq!(
+            (spec.sdm.lines(), spec.sdm.n(), spec.band, spec.df_hz),
+            (2049, 24, (20, 1001), 1.0)
+        );
+        // The lines the file holds are the file's; the lines above it are zero.
+        let held = r.sdm.data().len();
+        assert_eq!(&spec.sdm.data()[..held], r.sdm.data());
+        assert!(spec.sdm.data()[held..]
+            .iter()
+            .all(|v| *v == C64::new(0.0, 0.0)));
+        assert!((spec.sdm.get(500, 7, 7).re - 0.01).abs() < 1e-12);
+        // So are the alarm and abort lines, with none above the file.
+        let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+        for (on_grid, in_file) in [
+            (&spec.tolerances.alarm_upper, &r.tolerances.alarm_upper),
+            (&spec.tolerances.alarm_lower, &r.tolerances.alarm_lower),
+            (&spec.tolerances.abort_upper, &r.tolerances.abort_upper),
+            (&spec.tolerances.abort_lower, &r.tolerances.abort_lower),
+        ] {
+            assert_eq!(on_grid.len(), 2049 * 24);
+            assert_eq!(bits(&on_grid[..in_file.len()]), bits(in_file));
+            assert!(on_grid[in_file.len()..].iter().all(|x| x.is_nan()));
+        }
+        let at = 500 * 24 + 7;
+        assert!((spec.tolerances.abort_upper[at] - 0.01 * 10f64.powf(0.6)).abs() < 1e-12);
+        assert!((spec.tolerances.alarm_lower[at] - 0.01 * 10f64.powf(-0.3)).abs() < 1e-12);
+        // A file that holds every line of the grid is taken unchanged.
+        let whole = file_reference_on_frame(r.clone(), 3200.0, 3200, 24).unwrap();
+        assert_eq!(whole.sdm.data(), r.sdm.data());
+        assert_eq!(
+            bits(&whole.tolerances.abort_upper),
+            bits(&r.tolerances.abort_upper)
+        );
+    }
+
+    #[test]
+    fn a_reference_file_off_the_run_grid_is_refused() {
+        let r = large_reference("refused");
+        // Another line spacing.
+        let e = file_reference_on_frame(r.clone(), 4096.0, 2048, 24).unwrap_err();
+        assert!(
+            e.contains("1601 lines of 1 Hz") && e.contains("1025 lines of 2 Hz"),
+            "{e}"
+        );
+        // The grid's spacing, with lines past the top of the grid: 1 Hz lines to 1600 Hz
+        // for a run whose grid ends at 1024 Hz.
+        let e = file_reference_on_frame(r.clone(), 2048.0, 2048, 24).unwrap_err();
+        assert!(
+            e.contains("1601 lines of 1 Hz") && e.contains("1025 lines of 1 Hz"),
+            "{e}"
+        );
+        // Another number of controls.
+        let e = file_reference_on_frame(r, 4096.0, 4096, 23).unwrap_err();
+        assert!(
+            e.contains("24 by 24") && e.contains("controls 23 quantities"),
+            "{e}"
+        );
     }
 
     #[test]

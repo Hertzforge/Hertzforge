@@ -97,13 +97,14 @@ export type RowCell =
 const CELL: Partial<Record<ReportItem['reason'], RowCell>> = {
 	duplicate_index: 'index',
 	zero_sensitivity: 'sensitivity_mv_per_eu',
+	negative_sensitivity: 'sensitivity_mv_per_eu',
 	non_positive_range: 'range_max',
 	channel_unbound: 'physical',
 	physical_channel_unknown: 'physical',
 	physical_channel_wrong_direction: 'physical',
 	physical_channel_shared: 'physical',
 	mixed_timing_families: 'physical',
-	iepe_without_bias: 'iepe_bias_v',
+	range_over_input: 'range_max',
 	bias_on_single_ended: 'interface',
 	drive_channel_present: 'role',
 	control_group_gap: 'control_group'
@@ -111,6 +112,15 @@ const CELL: Partial<Record<ReportItem['reason'], RowCell>> = {
 
 /** Findings that only inform: nothing to fix (a drive row's sensitivity and range are advisory). */
 const ADVISORY = new Set<ReportItem['reason']>(['drive_channel_present']);
+
+/**
+ * A setup check's warnings without the table's advisory notes: the table shows those as notes,
+ * so a tab's warning count must not count them (the Channels tab showed a warning that the table
+ * called a note; HMI review, 2026-12-12).
+ */
+export function actionable<T extends { reason?: string }>(warnings: T[]): T[] {
+	return warnings.filter((w) => !ADVISORY.has(w.reason as ReportItem['reason']));
+}
 
 export interface RowFinding {
 	level: 'error' | 'warning' | 'note';
@@ -155,7 +165,21 @@ const FIELD_WORDS: Record<keyof ChannelRow, string> = {
 	range_max: 'range',
 	polarity: 'polarity',
 	control_group: 'control group',
-	abort: 'abort limits'
+	abort: 'abort limits',
+	node: 'node',
+	direction: 'direction',
+	channel_type: 'channel type',
+	analysis_role: 'analysis role',
+	daq_range_v: 'DAQ range',
+	sensor_range_v: 'sensor range',
+	serial_number: 'serial number',
+	make: 'make',
+	model: 'model',
+	triax_dof: 'triax DOF',
+	expiration: 'calibration expiration',
+	analysis_tier: 'analysis tier',
+	limit: 'limit mark',
+	extra: 'other columns'
 };
 
 /** What differs between two revisions of the table, in words, one line per channel. */
@@ -334,7 +358,10 @@ export type RowEdit =
 	| { field: 'sensitivity_mv_per_eu' | 'range_max'; value: number }
 	| { field: 'iepe_bias_v' | 'control_group'; value: number | null }
 	| { field: 'polarity'; value: 'positive' | 'negative' }
-	| { field: 'abort_accel_g' | 'abort_velocity_ips' | 'abort_displacement_mil'; value: number | null };
+	| { field: 'abort_accel_g' | 'abort_velocity_ips' | 'abort_displacement_mil'; value: number | null }
+	| { field: 'node'; value: number | null }
+	| { field: 'direction'; value: string }
+	| { field: 'analysis_role'; value: NonNullable<ChannelRow['analysis_role']> };
 
 /** Whether a row can take an edit: a role its hardware allows, and no IEPE or abort limit on an output. */
 export function canTake(s: SizedRow, edit: RowEdit): boolean {

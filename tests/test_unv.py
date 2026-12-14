@@ -2,6 +2,7 @@ import os
 import pathlib
 
 import numpy as np
+import pytest
 from conftest import fixture_path
 
 import hertzforge
@@ -336,3 +337,23 @@ def test_the_binary_form_is_offered_as_its_own_export(tmp_path):
     assert b'58b' not in (tmp_path / 'by_suffix.unv').read_bytes()
     assert np.array_equal(
         vd.import_file(str(tmp_path / 'by_name.unv')).ordinate, frf.ordinate)
+
+
+def test_a_function_at_node_0_round_trips_and_a_reference_there_is_refused(tmp_path):
+    """Dataset 58 reads a reference node of 0 as no reference, so a reference there would
+    come back gone and is refused; a response at node 0 is read as it is written."""
+    from hertzforge.core.data import TimeHistory
+    from hertzforge.io import unv
+
+    history = TimeHistory(np.arange(4.0), [np.arange(4.0)], response_dof=['0Z+'],
+                          ordinate_dim='acceleration', ordinate_unit='m/s**2')
+    unv.save(history, tmp_path / 'response.unv')
+    assert list(unv.load(tmp_path / 'response.unv').response_dof) == ['0Z+']
+    referenced = TimeHistory(np.arange(4.0), [np.arange(4.0)], response_dof=['1Z+'],
+                             reference_dof=['0X+'], ordinate_dim='acceleration',
+                             ordinate_unit='m/s**2')
+    path = tmp_path / 'reference.unv'
+    with pytest.raises(ValueError, match='record 1 is referenced to 0X\\+, and a UNV function '
+                                         'reads reference node 0 as no reference'):
+        unv.save(referenced, path)
+    assert not path.exists()

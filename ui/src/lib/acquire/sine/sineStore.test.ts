@@ -376,7 +376,7 @@ describe('the Sine store', () => {
 		expect((await refusal(obs.request('sine.adjust', { key: 'blend_w', value: 0.3 }))).reason).toBe('not_controller');
 		expect(await sine.stop()).toBe(true);
 		await until(() => sine.status?.state === 'stopping' || sine.status?.state === 'finished');
-		expect(sineLevelStatus(sine.now, sine.live).text).toMatch(/^Stopping, ramping down from|^Stopped by/);
+		expect(sineLevelStatus(sine.now, sine.live).text).toMatch(/^Stopping, ramping down from|^Stopped on Command/);
 		await until(() => sine.status?.state === 'finished');
 		expect(sine.status?.end?.outcome).toBe('operator_stop');
 		expect(sine.status?.end?.level_db).toBe(-6);
@@ -396,7 +396,13 @@ describe('the Sine store', () => {
 		sine.setup.test.sweep.sweeps = 4;
 		expect(await sine.importLaw('/laws/sine_misbehave.wasm')).toBe(true);
 		sine.setup.law.params.after_s = 1;
-		await running(sine);
+		// Not `running`, which waits to see the run engaged: this law is late from the first
+		// second, so the run is engaged for three of the service's ticks and a slow machine
+		// can miss it.
+		expect(await sine.apply()).toBe(true);
+		expect(await sine.start()).toBe(true);
+		await until(() => sine.status?.state === 'review');
+		expect(await sine.proceed()).toBe(true);
 		await until(() => sine.status?.state === 'finished', 10000);
 		const end = sine.status?.end;
 		expect([end?.outcome, end?.trip?.kind, end?.trip?.kind === 'law_fault' && end.trip.reason, end?.trip?.kind === 'law_fault' && end.trip.consecutive]).toEqual(['law_fault', 'law_fault', 'over_budget', 3]);

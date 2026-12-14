@@ -21,7 +21,7 @@ read back as a specified zero cross term. A missing Hermitian half is
 filled with the conjugate of the half that was held.
 
 The controller holds a cross term as X·conj(Y), and this package stores
-it as conj(X)·Y (`DataArray.compute_cpsds`). The two are elementwise
+it as conj(X)·Y (`TimeHistory.compute_cpsds`). The two are elementwise
 conjugates, and the file has no field saying which it holds, so this
 module conjugates in both directions: the file means what the controller
 reads it to mean.

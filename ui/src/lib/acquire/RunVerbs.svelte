@@ -11,6 +11,9 @@
 	import Icon from '$lib/shell/Icon.svelte';
 	import type { Snippet } from 'svelte';
 	import type { ActionId, RunBarHost } from './actions';
+	import SetupOriginNote from './setupFiles/SetupOriginNote.svelte';
+	import RestoredTable from './RestoredTable.svelte';
+	import { acquireTable } from './store.svelte';
 	import { db } from './words';
 
 	interface Props {
@@ -38,9 +41,21 @@
 	let pressedId = $state<ActionId | null>(null);
 	let stepDb = $state(1);
 
+	/**
+	 * What a verb does, said when the pointer or focus is on it and it can run. Arm and Start sat
+	 * side by side with nothing to tell them apart (HMI review, 2026-12-12).
+	 */
+	const DOES: Partial<Record<ActionId, string>> = {
+		apply: 'Apply Setup: send this setup to the control service; nothing drives.',
+		arm: 'Arm: open the station and its channels and check the setup; nothing drives until Start.',
+		start: 'Start: arm if needed, then run: a closed-loop test first identifies the system at a low drive.',
+		proceed: 'Proceed: leave the review hold and drive at test level.',
+		reset: 'New Run: clear the finished run so the setup can be changed and run again.'
+	};
 	const hint = $derived.by(() => {
 		for (const id of [pressedId, focusId]) if (id && a[id].visible && !a[id].enabled) return a[id].reason;
 		if (primary && a[primary].visible && !a[primary].enabled) return a[primary].reason;
+		if (focusId && a[focusId].visible && a[focusId].enabled) return DOES[focusId] ?? null;
 		return null;
 	});
 
@@ -62,6 +77,8 @@
 	}
 
 	const shown = (id: ActionId) => a[id].visible && !omit.includes(id);
+	/** The window's channel table: a restored one is said beside Arm, with Review and Apply. */
+	const tableState = acquireTable();
 </script>
 
 <div class="actions" class:card={layout === 'card'} class:compact>
@@ -88,6 +105,8 @@
 		{@render verb('proceed', 'Proceed', 'play', () => acq.proceed(), 'act-proceed')}
 		{@render verb('reset', 'New Run', 'reset', () => acq.reset(), 'act-reset')}
 	</div>
+	<SetupOriginNote host={acq} />
+	{#if tableState}<RestoredTable acq={tableState} compact />{/if}
 
 	{#if verbs}{@render verbs()}{/if}
 

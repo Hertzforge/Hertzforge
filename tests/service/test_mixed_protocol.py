@@ -39,7 +39,8 @@ BINARY = {
 def test_every_mixed_golden_is_checked_here():
     # The Rust, TypeScript and Python suites read the same files in schema/golden/.
     names = {p.name.split('.')[0] for p in GOLDEN.iterdir()
-             if '_mixed_' in p.name and not p.name.endswith('.expected.json')}
+             if '_mixed_' in p.name and '_mimo_mixed_' not in p.name
+             and not p.name.endswith('.expected.json')}
     assert names == set(TEXT) | set(BINARY), sorted(names ^ (set(TEXT) | set(BINARY)))
 
 
@@ -113,6 +114,17 @@ def test_a_part_names_its_kind_and_a_tone_needs_its_schedule(validate):
     no_limits = copy.deepcopy(config)
     del no_limits['limits']['drive_vpk_abort']
     _refused(validate, no_limits, 'mixedConfig')
+
+
+def test_a_mixed_configuration_carries_every_field_and_takes_no_capture(validate):
+    config = _text('request_mixed_configure')['params']['config']
+    assert set(config) == {'title', 'parts', 'exclusion_hz', 'acquisition', 'schedule',
+                           'control', 'limits', 'feasibility', 'operator', 'article', 'notes',
+                           'specification', 'record', 'metadata'}
+    validate(config, 'mixedConfig')
+    state = _text('event_mixed_state')['data']
+    validate(state, 'mixedState')
+    assert set(state['record']) == {'folder', 'streams', 'problem'}
 
 
 def test_the_state_carries_one_row_per_part_in_the_parts_order():

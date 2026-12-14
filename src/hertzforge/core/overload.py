@@ -20,8 +20,7 @@ the kurtosis bars read (`core.kurtosis.analyzed_span`). What this adds
 is what a range makes of them:
 
 - The range itself, read from the channel table for every channel at
-  once, where the Statistics reading takes one range typed for one
-  channel.
+  once.
 - The samples on the rail as a rate per second, beside the count and
   the share.
 - The headroom of the range over the largest excursion, in dB:
@@ -632,8 +631,8 @@ def overload_check(history: TimeHistory,
     """Read each channel of a time history against its range.
 
     Over the span `core.kurtosis.analyzed_span` names, as the kurtosis
-    bars and the Statistics reading read it, so a channel's rail count
-    here is that reading's for the same range and margin.
+    bars read it, so a channel's rail count here is what
+    `TimeHistory.time_statistics` gives for the same range and margin.
 
     Parameters
     ----------
@@ -664,12 +663,16 @@ def overload_check(history: TimeHistory,
     ValueError
         If a channel named is not in the record, none is named, the
         ranges given are not one per channel, a range is zero or
-        negative, the step is not finite, or the margin is not a share.
+        negative, the step is not finite, the margin is not a share, or
+        the record is not evenly sampled.
     """
     count = history.num_records
     if records is not None and not len(records):
         raise ValueError('no channel asked for: name one or more, or pass '
                          'none for every channel')
+    # read here, so uneven sampling refuses the record rather than being
+    # caught below as an empty channel on every one
+    _ = history.sample_rate
     if not np.isfinite(float(step_db)):
         raise ValueError('the step to the next level is a number of dB')
     if not 0.0 <= float(margin) < 1.0:
@@ -730,21 +733,3 @@ def overload_check(history: TimeHistory,
             note=notes[i]))
     return OverloadCheck(channels=tuple(channels), step_db=float(step_db),
                          margin=float(margin))
-
-
-def headroom_rows(check: OverloadCheck) -> list[tuple[str, float]]:
-    """[(label, headroom in dB)] for each channel, NaN where there is
-    no range: the rows the headroom bars draw."""
-    return [(channel.label, channel.headroom_db)
-            for channel in check.channels]
-
-
-def notes_for(check: OverloadCheck) -> dict[int, str]:
-    """{row: why} for each channel with no range: the sentence the
-    headroom bars write along its row in place of a bar."""
-    return {row: (f'not read: {channel.reason}'
-                  if channel.statistics is None
-                  else f'no range: {channel.reason}')
-            for row, channel in enumerate(check.channels)
-            if not channel.has_range}
-

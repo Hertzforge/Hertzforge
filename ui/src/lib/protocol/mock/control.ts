@@ -24,9 +24,11 @@
  */
 
 import type {
+	AgentSeatState,
 	Alarm,
 	BandDb,
 	ChannelRow,
+	RestoredTable,
 	ChannelsSetParams,
 	ClockDomain,
 	ControlParams,
@@ -53,10 +55,13 @@ import type {
 	ReadingRow,
 	RefusalReason,
 	ReportItem,
+	RunRecordRef,
 	RunState,
 	SessionState,
+	SimModels,
 	SimProfile,
 	SimStation,
+	SimulatorChoice,
 	SpectrumView,
 	StationClass,
 	StationList,
@@ -67,7 +72,8 @@ import type {
 	ValidationReport,
 	View
 } from '../types';
-import { MockConnection, MockError, type MockServer } from './socket';
+import { MockConnection, MockError, type MockMethod, type MockServer } from './socket';
+import { checksLogText, mockChecks, withChecks } from './prerun';
 import { createShockMock } from './shock';
 import { createSrsMock } from './srs';
 import { createSineMock } from './sine';
@@ -75,6 +81,11 @@ import { createMixedMock } from './mixed';
 import { createTwrMock } from './twr';
 import { createExplorerMock } from './explorer';
 import { createRecorderMock } from './recorder';
+import { createModalTestMock } from './modalTest';
+import { createMimoShockMock } from './mimoShock';
+import { createMimoSineMock, MOCK_STRUCTURES, structureSize } from './mimoSine';
+import { createMimoTwrMock } from './mimoTwr';
+import { createMimoMixedMock } from './mimoMixed';
 import { binEdges } from './bins';
 import {
 	breakpointArrays,
@@ -109,6 +120,19 @@ export interface ControlServerOptions {
 	coherence?: number;
 	/** The Recorder's data volume, free bytes (default 100 GiB); null when it cannot be read. */
 	recorderFreeBytes?: number | null;
+	/** A MIMO Shock run's second level ends on an absolute abort line. */
+	mimoShockAbsoluteAbort?: boolean;
+	/** A MIMO TWR run's second rung trips: on the first control's envelope, or on the first limit channel's peak. */
+	mimoTwrTrip?: 'envelope' | 'limit';
+	/** Where a Random or Sine run's folder is made (default `~/Hertzforge_Data`). */
+	dataRoot?: string;
+	/** A Random, Sine, classical shock, SRS shock, MIMO Shock, TWR or Explorer run's record: refused at arm or start (`unwritable`), or a stream stops while it runs (`problem`). */
+	record?: 'unwritable' | 'problem';
+	/** The simulator's inputs and outputs (default 8 and 1), so a larger channel table can be seen. */
+	simInputs?: number;
+	simOutputs?: number;
+	/** The station's agent seat, carried in `session.state` and `session.changed` when given; absent, as with no setting file (or a service from before the seat), they carry none. */
+	agentSeat?: AgentSeatState;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -179,6 +203,8 @@ const CONTROL_DEFAULTS = {
 	drive_ceiling_vrms: 10,
 	drive_abort_vrms: null as number | null,
 	coherence_floor: 0.5,
+	trust_coherence: 0.5,
+	trust_h_floor_frac: 0,
 	review_after_sysid: true,
 	pretest: { averages: 4, level_db: -20, max_vrms: 1 as number | null, start_vrms: 0.01, shaped: false },
 	soft_start_db: 9,
@@ -349,12 +375,82 @@ function plantT2(f: number): number {
 // ---------------------------------------------------------------------------------------------
 // Validation (the item reasons of PROTOCOL.md, "Refusals")
 
-interface Selection {
+/** The simulator's models for the multiple-drive modules, with the table size each plays (the service's `sim_model_list`). */
+export const SIM_MODELS: SimModels = {
+	shock_plant: [
+		{ name: 'shock-linear-4x4', inputs: 4, drives: 4 },
+		{ name: 'shock-jointed-4x4-moderate', inputs: 4, drives: 4 },
+		{ name: 'shock-jointed-4x4-severe', inputs: 4, drives: 4 },
+		{ name: 'shock-jointed-6x3', inputs: 6, drives: 3 }
+	],
+	sine_structure: MOCK_STRUCTURES.map((name) => {
+		const [inputs, drives] = structureSize(name);
+		return { name, inputs, drives };
+	}),
+	twr_structure: [
+		{ name: 'twr-linear-4x4', inputs: 4, drives: 4 },
+		{ name: 'twr-softening-4x4-mild', inputs: 4, drives: 4 },
+		{ name: 'twr-softening-4x4-moderate', inputs: 4, drives: 4 },
+		{ name: 'twr-tall-6x3', inputs: 6, drives: 3 },
+		{ name: 'twr-wide-3x6', inputs: 3, drives: 6 },
+		{ name: 'twr-base-article-5x4', inputs: 5, drives: 4 },
+		{ name: 'twr-near-singular-4x4', inputs: 4, drives: 4 },
+		{ name: 'twr-linear-24x12', inputs: 24, drives: 12 }
+	]
+};
+
+/**
+ * Read `simulator` from `station.select`, as the service's `SimModels::from_params`: absent or
+ * null members are "sized to the table"; a name the simulator does not have is refused.
+ */
+function simModelsOf(v: unknown): SimulatorChoice {
+	const none: SimulatorChoice = { shock_plant: null, sine_structure: null };
+	if (v === undefined || v === null) return none;
+	if (typeof v !== 'object' || Array.isArray(v)) refuse('bad_request', 'bad_params', '"simulator" is an object of model names.', { param: 'simulator' });
+	const m = v as Record<string, unknown>;
+	const extra = Object.keys(m).find((k) => k !== 'shock_plant' && k !== 'sine_structure' && k !== 'twr_structure');
+	if (extra) refuse('bad_request', 'bad_params', `"simulator" has no member "${extra}".`, { param: 'simulator' });
+	const name = (key: keyof SimModels): string | null => {
+		const n = m[key];
+		if (n === undefined || n === null) return null;
+		const known = (SIM_MODELS[key] ?? []).map((x) => x.name);
+		if (typeof n !== 'string') refuse('bad_request', 'bad_params', "A model is named by its text, or null for the table's size.", { param: `simulator.${key}` });
+		if (!known.includes(n)) refuse('bad_request', 'bad_params', `The simulator has no model "${n}"; it has ${known.join(', ')}.`, { param: `simulator.${key}` });
+		return n;
+	};
+	const twr = name('twr_structure');
+	// The service names MIMO TWR's structure only when it is set.
+	return { shock_plant: name('shock_plant'), sine_structure: name('sine_structure'), ...(twr ? { twr_structure: twr } : {}) };
+}
+
+export interface Selection {
 	kind: 'sim' | 'ni';
 	devices: string[];
 }
 
-function validateTable(rows: ChannelRow[], selection: Selection, scan: NiDevice[]): ValidationReport {
+/** The channel table's unit vocabulary (PROTOCOL.md, "Channel Table"): every name all three sides read as one quantity. */
+export const UNIT_VOCABULARY = [
+	'g', 'in/s**2', 'm/s**2', 'mm/s**2', 'in/s', 'm/s', 'mm/s', 'mil', 'in', 'm', 'mm', 'lbf', 'N', 'kN', 'psi', 'Pa', 'kPa', 'MPa', 'V', 'mV',
+	'strain', 'microstrain', 'm/m', 'degC', 'degF', 'K', 'degR', 'in/s^2', 'm/s^2'
+];
+
+const hasAbort = (r: ChannelRow) => r.abort.accel_g !== null || r.abort.velocity_ips !== null || r.abort.displacement_mil !== null;
+
+/** The row whose shape `channels.set` refuses `bad_params`, by the parameter it names; null when every row is well formed. */
+/** The words refusing a negative sensitivity on an enabled row: the row, the column and the value. */
+export function negativeSensitivity(index: number, value: number): string {
+	return `channel ${index}'s sensitivity_mv_per_eu is ${value}, which is negative; a sensitivity is never negative on an enabled row, and a channel read inverted says so in its polarity column`;
+}
+
+export function badRowParam(rows: ChannelRow[]): string | null {
+	for (const [i, r] of rows.entries()) {
+		if (!Number.isInteger(r.index) || r.index < 0) return `channels[${i}].index`;
+		if (typeof r.units !== 'string' || r.units === '') return `channels[${i}].units`;
+	}
+	return null;
+}
+
+export function validateTable(rows: ChannelRow[], selection: Selection, scan: NiDevice[]): ValidationReport {
 	const errors: ReportItem[] = [];
 	const warnings: ReportItem[] = [];
 	const seen = new Set<number>();
@@ -368,6 +464,7 @@ function validateTable(rows: ChannelRow[], selection: Selection, scan: NiDevice[
 		if (r.role === 'reference') reference++;
 		if (r.enabled) {
 			anyEnabled = true;
+			if (r.sensitivity_mv_per_eu < 0) errors.push(item('negative_sensitivity', negativeSensitivity(r.index, r.sensitivity_mv_per_eu), { channel: r.index }));
 			if (r.role === 'drive') {
 				warnings.push(item('drive_channel_present', `channel ${r.index} is a drive output (sensitivity/range are advisory)`, { channel: r.index }));
 			} else {
@@ -375,8 +472,14 @@ function validateTable(rows: ChannelRow[], selection: Selection, scan: NiDevice[
 				if (!(r.range_max > 0)) errors.push(item('non_positive_range', `channel ${r.index} has non-positive range`, { channel: r.index }));
 			}
 		}
-		if (r.interface === 'iepe' && r.iepe_bias_v === null) {
-			warnings.push(item('iepe_without_bias', `channel ${r.index} is IEPE but has no bias voltage set`, { channel: r.index }));
+		if (!UNIT_VOCABULARY.includes(r.units)) {
+			warnings.push(item('unit_unknown', `channel ${r.index}'s unit is not one the program knows the quantity of; it runs in it as written`, { channel: r.index }));
+		}
+		if (r.enabled && r.role === 'drive' && r.units !== 'V') {
+			warnings.push(item('drive_not_in_volts', `channel ${r.index} is a drive whose unit is not V; a drive is written in volts`, { channel: r.index }));
+		}
+		if (hasAbort(r) && r.units !== 'g') {
+			warnings.push(item('abort_not_in_g', `channel ${r.index} has an abort limit and its unit is not g; the abort limits read it as g`, { channel: r.index }));
 		}
 		if (r.interface === 'single_ended' && r.iepe_bias_v !== null) {
 			warnings.push(item('bias_on_single_ended', `channel ${r.index} is single-ended but has an IEPE bias set (ignored)`, { channel: r.index }));
@@ -455,12 +558,20 @@ function checkConfig(config: RandomConfig, rows: ChannelRow[]): Checked {
 			errors.push(item('frequency_not_ascending', `row ${i}: frequency ${row.freq_hz} Hz is not strictly greater than the previous row`, { row: i }));
 		}
 		if (anchor && (row.psd_g2_hz as number) < 0) errors.push(item('psd_negative', `row ${i}: PSD anchor ${row.psd_g2_hz} g²/Hz must not be negative`, { row: i }));
+		if (anchor && row.psd_g2_hz === 0) errors.push(item('psd_zero', `row ${i}: an anchor of 0 g2/Hz gives the loop nothing to control to`, { row: i }));
+		for (const [name, band] of [['alarm_db', row.alarm_db], ['abort_db', row.abort_db]] as const) {
+			if (band && band[0] === 0 && band[1] === 0) errors.push(item('band_zero', `row ${i}: ${name} is [0, 0]: every line is outside it on every loop`, { row: i }));
+		}
 		const alarm = row.alarm_db ?? config.profile.alarm_db ?? [3, 3];
 		const abort = row.abort_db ?? config.profile.abort_db ?? [6, 6];
 		if (alarm[0] > abort[0] || alarm[1] > abort[1]) {
 			warnings.push(item('alarm_wider_than_abort', `row ${i}: alarm band is wider than the abort band (alarm should trip first)`, { row: i }));
 		}
 	});
+
+	for (const [field, band] of [['profile.alarm_db', config.profile.alarm_db], ['profile.abort_db', config.profile.abort_db]] as const) {
+		if (band && band[0] === 0 && band[1] === 0) errors.push(item('band_zero', `${field} is [0, 0]: every line is outside it on every loop`, { field }));
+	}
 
 	// schedule
 	const levels = config.schedule.levels ?? [];
@@ -473,22 +584,48 @@ function checkConfig(config: RandomConfig, rows: ChannelRow[]): Checked {
 	levels.slice(0, -1).forEach((l, i) => {
 		if (l.dwell_s === undefined) errors.push(item('dwell_missing', `level ${i} (${l.db} dB) has no dwell_s; every level but the last needs one`, { field: `schedule.levels.${i}` }));
 	});
+	const lastLevel = levels.length - 1;
+	if (lastLevel > 0 && levels[lastLevel].dwell_s !== undefined && levels[lastLevel].dwell_s !== null) {
+		warnings.push(item('last_dwell_ignored', `level ${lastLevel} (${levels[lastLevel].db} dB) is full level, which is held for full_level_s; its dwell_s is not used`, { field: `schedule.levels.${lastLevel}.dwell_s` }));
+	}
+	if (config.schedule.mode === 'auto') {
+		range('schedule.full_level_s', config.schedule.full_level_s, (v) => v > 0, 'an auto schedule holds full level for some time: it runs from above 0 to 86400 s');
+	} else if (config.schedule.full_level_s === 0) {
+		warnings.push(item('no_time_at_full_level', 'full_level_s is 0: if the ladder is handed to auto, the run ends as soon as it is at full level', { field: 'schedule.full_level_s' }));
+	}
 
 	// control
 	const c = withDefaults(config.control);
 	range('control.damping', c.damping, (v) => v >= 0 && v <= 10, 'it runs from 0 to 10');
 	range('control.coherence_floor', c.coherence_floor, (v) => v >= 0 && v <= 1, 'it runs from 0 to 1');
+	range('control.trust_coherence', c.trust_coherence, (v) => v >= 0 && v <= 1, 'it must be from 0 to 1');
+	range('control.trust_h_floor_frac', c.trust_h_floor_frac, (v) => v >= 0 && v < 1, 'it must be from 0 up to (not including) 1');
+	if (c.trust_h_floor_frac >= 0.5 && c.trust_h_floor_frac < 1)
+		warnings.push(item('trust_floor_holds_band', `control.trust_h_floor_frac is ${c.trust_h_floor_frac}: the trust gate leaves uncorrected every line whose identified gain is under that fraction of the in-band peak, which on a resonant article is most of the band, and those lines can drift over the reference as well as under it`, { field: 'control.trust_h_floor_frac' }));
 	range('control.drive_ceiling_vrms', c.drive_ceiling_vrms, (v) => v > 0, 'it must be above 0');
 	range('control.drive_abort_vrms', c.drive_abort_vrms, (v) => v > 0, 'it must be above 0, or null for none');
 	range('control.max_loops_out', c.max_loops_out, (v) => Number.isInteger(v) && v >= 1, 'it must be a whole number of at least 1');
 	range('control.max_lines_out', c.max_lines_out, (v) => Number.isInteger(v) && v >= 0, 'it must be a whole number of at least 0');
+	if (c.max_lines_out === 0) warnings.push(item('max_lines_out_zero', 'max_lines_out is 0: the envelope abort trips at 1 line outside the abort band, as if it were 1', { field: 'control.max_lines_out' }));
+	if (c.drive_abort_vrms !== null && c.drive_abort_vrms > 0 && c.drive_ceiling_vrms > 0 && c.drive_abort_vrms > c.drive_ceiling_vrms) {
+		warnings.push(item('abort_above_ceiling', `the drive abort, ${c.drive_abort_vrms} V rms, is above the drive ceiling, ${c.drive_ceiling_vrms} V rms, which holds the drive at or below it: the drive abort can never fire`, { field: 'control.drive_abort_vrms' }));
+	}
 	range('control.control_dof', c.control_dof, (v) => v >= 2, 'it must be at least 2');
 	range('control.max_sigma', c.max_sigma, (v) => v >= 1, 'it must be at least 1, or null for no clip');
 	range('control.pretest.averages', c.pretest.averages, (v) => Number.isInteger(v) && v >= 1, 'it must be a whole number of at least 1');
 	range('control.pretest.level_db', c.pretest.level_db, (v) => v >= -60 && v <= 0, 'it runs from -60 to 0 dB');
 	range('control.pretest.start_vrms', c.pretest.start_vrms, (v) => v > 0, 'it must be above 0');
 	if (c.pretest.max_vrms !== null && c.pretest.max_vrms > 0)
-		range('control.pretest.start_vrms', c.pretest.start_vrms, (v) => v <= 0 || v <= (c.pretest.max_vrms as number), `it must not exceed the largest identification drive, ${c.pretest.max_vrms} V rms`);
+		range(
+			'control.pretest.start_vrms',
+			c.pretest.start_vrms,
+			(v) => v <= 0 || v <= (c.pretest.max_vrms as number),
+			config.control?.pretest?.start_vrms === undefined || config.control?.pretest?.start_vrms === null
+				? `that is the default start, as start_vrms was not given, and it must not exceed the largest identification drive, ${c.pretest.max_vrms} V rms (max_vrms): give a start_vrms at or below it`
+				: `it must not exceed the largest identification drive, ${c.pretest.max_vrms} V rms`
+		);
+	if (c.drive_abort_vrms != null && c.drive_abort_vrms > 0 && c.pretest.start_vrms > 0 && c.drive_abort_vrms <= c.pretest.start_vrms)
+		warnings.push(item('drive_abort_under_start', `control.drive_abort_vrms, ${c.drive_abort_vrms} V rms, is at or under the identification's start drive, control.pretest.start_vrms, ${c.pretest.start_vrms} V rms: the identification aborts if its level search reaches the abort`, { field: 'control.drive_abort_vrms' }));
 	for (const key of ['soft_start_db', 'soft_start_relax_db', 'level_ramp_s', 'shutdown_ramp_s'] as const) {
 		range(`control.${key}`, c[key], (v) => v >= 0, 'it must not be negative');
 	}
@@ -499,12 +636,17 @@ function checkConfig(config: RandomConfig, rows: ChannelRow[]): Checked {
 			errors.push(item('weight_unknown_channel', `a weight names channel ${w.channel}, which is not an enabled control channel`, { channel: w.channel }));
 		}
 	}
+	c.weights.forEach((w, i) => {
+		if (w.weight < 0) errors.push(item('weight_negative', `the weight of channel ${w.channel} is ${w.weight}; a weight is 0 or above`, { field: `control.weights[${i}].weight` }));
+	});
 	const weightSum = controlRows.reduce((s, r) => s + (c.weights.find((w) => w.channel === r.index)?.weight ?? 1), 0);
 	if (controlRows.length > 0 && !(weightSum > 0)) errors.push(item('weights_sum_not_positive', 'the control weights sum to zero or less', { field: 'control.weights' }));
 
 	// limits
 	(config.limits ?? []).forEach((lim, i) => {
-		if (!rows.some((r) => r.enabled && r.role !== 'drive' && r.index === lim.channel)) {
+		if (controlRows.some((r) => r.index === lim.channel)) {
+			errors.push(item('limit_on_control_channel', `limit ${i} names channel ${lim.channel}, which is a control channel; a limit channel is another enabled input`, { channel: lim.channel }));
+		} else if (!rows.some((r) => r.enabled && r.role !== 'drive' && r.index === lim.channel)) {
 			errors.push(item('limit_unknown_channel', `limit ${i} names channel ${lim.channel}, which is not an enabled input`, { channel: lim.channel }));
 		}
 		for (let k = 1; k < lim.rows.length; k++) {
@@ -649,16 +791,37 @@ interface RandomRun {
 	driveRms: number | null;
 	channelRms: Map<number, number>;
 	timer: ReturnType<typeof setInterval> | null;
+	/** The run's record, from arm on. */
+	record: RunRecordRef | null;
+}
+
+/** A run folder's name: the time it armed in UTC, the test and the run's id. */
+export function runFolderName(at: Date, runId: string, test = 'random'): string {
+	const p = (n: number) => String(n).padStart(2, '0');
+	const stamp = `${at.getUTCFullYear()}${p(at.getUTCMonth() + 1)}${p(at.getUTCDate())}-${p(at.getUTCHours())}${p(at.getUTCMinutes())}${p(at.getUTCSeconds())}`;
+	return `${stamp}_${test}_${runId}`;
 }
 
 const LIVE_STATES: RandomRunState[] = ['armed', 'running', 'review', 'stopping'];
 const DRIVING: RandomPhase[] = ['engaged', 'full_level'];
 
-export function createControlServer(options: ControlServerOptions = {}): MockServer {
+/** The mock control service, and a way to change the station's seat setting while it serves. */
+export interface ControlMock extends MockServer {
+	/** The setting changes (`undefined`: the setting file is removed): every connection is sent `session.changed`. */
+	setAgentSeat(seat: AgentSeatState | undefined): void;
+	/** An agent client holding the seat gives it back, as at the end of a `run` scope: to the person who handed it off if connected, else to nobody. */
+	returnSeat(): void;
+	/** How many `session.claim`s came in while an agent held the seat (each one a take-back). */
+	claimsWhileAgent(): number;
+}
+
+export function createControlServer(options: ControlServerOptions = {}): ControlMock {
 	const speed = options.speed ?? 1;
 	const timeoutS = options.timeoutS ?? TIMEOUT_S;
 	const niReal = options.niReal ?? false;
 	const niInstalled = options.niInstalled ?? true;
+	const simInputs = options.simInputs ?? SIM_INPUTS;
+	const simOutputs = options.simOutputs ?? SIM_OUTPUTS;
 	const connections = new Set<MockConnection>();
 	const names = new Map<MockConnection, string>();
 	/** Each subscribed connection's plots, rate and when it was last sent a frame (ms). */
@@ -789,15 +952,36 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 
 	const isLive = () => random !== null && LIVE_STATES.includes(random.state);
 	/** A run of any test type is live (the seat's countdown runs for every one). */
-	const anyLive = () => isLive() || shock.isLive() || srs.isLive() || sine.isLive() || twr.isLive() || explorer.isLive() || recorder.isLive() || mixed.isLive();
+	const anyLive = () => isLive() || mimoShock.isLive() || shock.isLive() || srs.isLive() || sine.isLive() || twr.isLive() || explorer.isLive() || recorder.isLive() || mixed.isLive() || mimoSine.isLive() || mimoMixed.isLive() || modalTest.isLive() || mimoTwr.isLive();
 	const orphanS = () => (seatDeadline !== null && anyLive() ? round(Math.max(0, (seatDeadline - Date.now()) / 1000), 1) : null);
 	const seatView = () => (seat ? { name: seat.name, present: seat.conn !== null } : null);
+
+	// ---- the agent seat: an agent client holding the seat, as the protocol's "Agent Seat" ---------
+	// The mock has no agent clients of its own: a hand-off names one, and the seat is held by a
+	// stand-in connection no screen is. A person's claim while it holds is a take-back.
+	const AGENT = { agent: true } as unknown as MockConnection;
+	let agentHold: { level: number; scope: string; stop_on: string[]; handedBy: { conn: MockConnection | null; name: string; lease: string } } | null = null;
+	let claimsWhileAgent = 0;
+	const holderMembers = () =>
+		agentHold ? { holder_kind: 'agent', level: agentHold.level, handed_level: agentHold.level, scope: agentHold.scope, handed_by: agentHold.handedBy.name, stop_on: agentHold.stop_on, suspended: null } : {};
+
+	/** A person takes the seat from the agent: the one who handed it off gets their own lease back. */
+	function takeBack(conn: MockConnection, name: string | undefined) {
+		const by = agentHold?.handedBy;
+		const lease = by && (by.conn === conn || by.conn === null) && conn ? by.lease : `L-${++leases}`;
+		seat = { conn, name: name ?? (by?.conn === conn ? by.name : (names.get(conn) ?? 'client')), lease };
+		agentHold = null;
+		disarmSeatClock();
+		sessionChanged();
+		return { role: 'controller', lease, resumed: false, heartbeat_s: HEARTBEAT_S, timeout_s: timeoutS };
+	}
 
 	/** Every connection gets its own copy, with its own role. */
 	function sessionChanged() {
 		const controller = seatView();
 		const orphan_s = orphanS();
-		for (const c of connections) c.emit('session.changed', { role: seat?.conn === c ? 'controller' : 'observer', controller, orphan_s });
+		const agent = options.agentSeat ? { agent_seat: options.agentSeat } : {};
+		for (const c of connections) c.emit('session.changed', { role: seat?.conn === c ? 'controller' : 'observer', controller, orphan_s, ...holderMembers(), ...agent });
 	}
 
 	function armSeatClock() {
@@ -825,6 +1009,11 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 			twr.seatExpired();
 			explorer.seatExpired();
 			recorder.seatExpired();
+			mimoShock.seatExpired();
+			mimoSine.seatExpired();
+			mimoTwr.seatExpired();
+			mimoMixed.seatExpired();
+			modalTest.seatExpired();
 		}
 		sessionChanged();
 	}
@@ -851,7 +1040,7 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 		timeoutS,
 		own,
 		hasController: () => !!seat?.conn,
-		otherRun: () => (random && isLive() ? random.id : simRun ? simRun.id : (srs.liveId() ?? sine.liveId() ?? twr.liveId() ?? explorer.liveId() ?? recorder.liveId() ?? mixed.liveId())),
+		otherRun: () => (random && isLive() ? random.id : simRun ? simRun.id : (srs.liveId() ?? sine.liveId() ?? twr.liveId() ?? explorer.liveId() ?? recorder.liveId() ?? mixed.liveId() ?? modalTest.liveId())),
 		broadcast: (topic, data) => broadcast(topic, data),
 		connections: () => connections,
 		rows: () => rows,
@@ -861,14 +1050,18 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 			return { source: sel.source, ref: { kind: sel.kind, class: sel.class, devices } };
 		},
 		clientName,
+		recordFolder: (runId) => `${(options.dataRoot ?? '~/Hertzforge_Data').replace(/[\\/]+$/, '')}/${runFolderName(new Date(), runId, 'classical_shock')}`,
+		record: options.record,
 		feasibilityExceeds: options.feasibilityExceeds ?? false
 	});
 	const srs = createSrsMock({
+		recordFolder: (runId) => `${(options.dataRoot ?? '~/Hertzforge_Data').replace(/[\\/]+$/, '')}/${runFolderName(new Date(), runId, 'srs')}`,
+		record: options.record,
 		speed,
 		timeoutS,
 		own,
 		hasController: () => !!seat?.conn,
-		otherRun: () => (random && isLive() ? random.id : simRun ? simRun.id : (shock.liveId() ?? sine.liveId() ?? twr.liveId() ?? explorer.liveId() ?? recorder.liveId() ?? mixed.liveId())),
+		otherRun: () => (random && isLive() ? random.id : simRun ? simRun.id : (shock.liveId() ?? sine.liveId() ?? twr.liveId() ?? explorer.liveId() ?? recorder.liveId() ?? mixed.liveId() ?? modalTest.liveId())),
 		broadcast: (topic, data) => broadcast(topic, data),
 		connections: () => connections,
 		rows: () => rows,
@@ -885,7 +1078,7 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 		timeoutS,
 		own,
 		hasController: () => !!seat?.conn,
-		otherRun: () => (random && isLive() ? random.id : simRun ? simRun.id : (shock.liveId() ?? srs.liveId() ?? twr.liveId() ?? explorer.liveId() ?? recorder.liveId() ?? mixed.liveId())),
+		otherRun: () => (random && isLive() ? random.id : simRun ? simRun.id : (shock.liveId() ?? srs.liveId() ?? twr.liveId() ?? explorer.liveId() ?? recorder.liveId() ?? mixed.liveId() ?? modalTest.liveId())),
 		broadcast: (topic, data) => broadcast(topic, data),
 		connections: () => connections,
 		rows: () => rows,
@@ -895,14 +1088,17 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 			return { source: sel.source, ref: { kind: sel.kind, class: sel.class, devices } };
 		},
 		clientName,
-		feasibilityExceeds: options.feasibilityExceeds ?? false
+		feasibilityExceeds: options.feasibilityExceeds ?? false,
+		dataRoot: options.dataRoot,
+		record: options.record,
+		folderName: runFolderName
 	});
 	const twr = createTwrMock({
 		speed,
 		timeoutS,
 		own,
 		hasController: () => !!seat?.conn,
-		otherRun: () => (random && isLive() ? random.id : simRun ? simRun.id : (shock.liveId() ?? srs.liveId() ?? sine.liveId() ?? explorer.liveId() ?? recorder.liveId() ?? mixed.liveId())),
+		otherRun: () => (random && isLive() ? random.id : simRun ? simRun.id : (shock.liveId() ?? srs.liveId() ?? sine.liveId() ?? explorer.liveId() ?? recorder.liveId() ?? mixed.liveId() ?? modalTest.liveId())),
 		broadcast: (topic, data) => broadcast(topic, data),
 		connections: () => connections,
 		rows: () => rows,
@@ -912,6 +1108,8 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 			return { source: sel.source, ref: { kind: sel.kind, class: sel.class, devices } };
 		},
 		clientName,
+		recordFolder: (runId) => `${(options.dataRoot ?? '~/Hertzforge_Data').replace(/[\\/]+$/, '')}/${runFolderName(new Date(), runId, 'twr')}`,
+		record: options.record,
 		feasibilityExceeds: options.feasibilityExceeds ?? false
 	});
 
@@ -920,7 +1118,7 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 		timeoutS,
 		own,
 		hasController: () => !!seat?.conn,
-		otherRun: () => (random && isLive() ? random.id : simRun ? simRun.id : (shock.liveId() ?? srs.liveId() ?? sine.liveId() ?? twr.liveId() ?? recorder.liveId() ?? mixed.liveId())),
+		otherRun: () => (random && isLive() ? random.id : simRun ? simRun.id : (shock.liveId() ?? srs.liveId() ?? sine.liveId() ?? twr.liveId() ?? recorder.liveId() ?? mixed.liveId() ?? modalTest.liveId())),
 		broadcast: (topic, data) => broadcast(topic, data),
 		connections: () => connections,
 		rows: () => rows,
@@ -930,7 +1128,8 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 			return { source: sel.source, ref: { kind: sel.kind, class: sel.class, devices } };
 		},
 		clientName,
-		feasibilityExceeds: options.feasibilityExceeds ?? false
+		feasibilityExceeds: options.feasibilityExceeds ?? false,
+		record: options.record
 	});
 
 	const recorder = createRecorderMock({
@@ -938,7 +1137,7 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 		timeoutS,
 		own,
 		hasController: () => !!seat?.conn,
-		otherRun: () => (random && isLive() ? random.id : simRun ? simRun.id : (shock.liveId() ?? srs.liveId() ?? sine.liveId() ?? twr.liveId() ?? explorer.liveId() ?? mixed.liveId())),
+		otherRun: () => (random && isLive() ? random.id : simRun ? simRun.id : (shock.liveId() ?? srs.liveId() ?? sine.liveId() ?? twr.liveId() ?? explorer.liveId() ?? mixed.liveId() ?? modalTest.liveId())),
 		broadcast: (topic, data) => broadcast(topic, data),
 		connections: () => connections,
 		rows: () => rows,
@@ -956,7 +1155,7 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 		timeoutS,
 		own,
 		hasController: () => !!seat?.conn,
-		otherRun: () => (random && isLive() ? random.id : simRun ? simRun.id : (shock.liveId() ?? srs.liveId() ?? sine.liveId() ?? twr.liveId() ?? explorer.liveId() ?? recorder.liveId())),
+		otherRun: () => (random && isLive() ? random.id : simRun ? simRun.id : (shock.liveId() ?? srs.liveId() ?? sine.liveId() ?? twr.liveId() ?? explorer.liveId() ?? recorder.liveId() ?? modalTest.liveId() ?? mimoTwr.liveId())),
 		broadcast: (topic, data) => broadcast(topic, data),
 		connections: () => connections,
 		rows: () => rows,
@@ -967,18 +1166,122 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 		},
 		clientName,
 		feasibilityExceeds: options.feasibilityExceeds ?? false,
-		toneLaws: () => sine.laws()
+		toneLaws: () => sine.laws(),
+		dataRoot: options.dataRoot,
+		record: options.record,
+		folderName: runFolderName
+	});
+	// ---- MIMO Shock, on the same run slot and seat ----------------------------------------------
+	const mimoShock = createMimoShockMock({
+		speed,
+		timeoutS,
+		own,
+		hasController: () => !!seat?.conn,
+		otherRun: () => (random && isLive() ? random.id : simRun ? simRun.id : (shock.liveId() ?? srs.liveId() ?? sine.liveId() ?? twr.liveId() ?? explorer.liveId() ?? recorder.liveId() ?? mixed.liveId() ?? mimoSine.liveId() ?? mimoMixed.liveId() ?? modalTest.liveId() ?? mimoTwr.liveId())),
+		broadcast: (topic, data) => broadcast(topic, data),
+		rows: () => rows,
+		station: () => {
+			const sel = selected();
+			const devices = scan.filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
+			return { source: sel.source, ref: { kind: sel.kind, class: sel.class, devices } };
+		},
+		models: () => ({ ...simModels }),
+		clientName,
+		absoluteAbort: options.mimoShockAbsoluteAbort ?? false,
+		record: options.record,
+		recordFolder: (runId) => `${(options.dataRoot ?? '~/Hertzforge_Data').replace(/[\\/]+$/, '')}/${runFolderName(new Date(), runId, 'mimo_shock')}`
+	});
+	// ---- MIMO Sine, on the same run slot and seat -----------------------------------------------
+	const mimoSine = createMimoSineMock({
+		speed,
+		timeoutS,
+		own,
+		hasController: () => !!seat?.conn,
+		otherRun: () => (random && isLive() ? random.id : simRun ? simRun.id : (shock.liveId() ?? srs.liveId() ?? sine.liveId() ?? twr.liveId() ?? explorer.liveId() ?? recorder.liveId() ?? mixed.liveId() ?? mimoShock.liveId() ?? mimoMixed.liveId() ?? modalTest.liveId() ?? mimoTwr.liveId())),
+		broadcast: (topic, data) => broadcast(topic, data),
+		rows: () => rows,
+		station: () => {
+			const sel = selected();
+			const devices = scan.filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
+			return { source: sel.source, ref: { kind: sel.kind, class: sel.class, devices } };
+		},
+		models: () => ({ ...simModels }),
+		clientName,
+		record: options.record,
+		recordFolder: (runId) => `${(options.dataRoot ?? '~/Hertzforge_Data').replace(/[\\/]+$/, '')}/${runFolderName(new Date(), runId, 'mimo_sine')}`
+	});
+	// ---- MIMO Mixed Mode, on the same run slot and seat -----------------------------------------
+	const mimoMixed = createMimoMixedMock({
+		speed,
+		timeoutS,
+		own,
+		hasController: () => !!seat?.conn,
+		otherRun: () => (random && isLive() ? random.id : simRun ? simRun.id : (shock.liveId() ?? srs.liveId() ?? sine.liveId() ?? twr.liveId() ?? explorer.liveId() ?? recorder.liveId() ?? mixed.liveId() ?? mimoShock.liveId() ?? mimoSine.liveId() ?? modalTest.liveId() ?? mimoTwr.liveId())),
+		broadcast: (topic, data) => broadcast(topic, data),
+		rows: () => rows,
+		station: () => {
+			const sel = selected();
+			const devices = scan.filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
+			return { source: sel.source, ref: { kind: sel.kind, class: sel.class, devices } };
+		},
+		models: () => ({ ...simModels }),
+		clientName,
+		toneLaws: () => mimoSine.laws(),
+		record: options.record,
+		recordFolder: (runId) => `${(options.dataRoot ?? '~/Hertzforge_Data').replace(/[\\/]+$/, '')}/${runFolderName(new Date(), runId, 'mimo_mixed')}`
+	});
+	// ---- MIMO TWR, on the same run slot and seat ------------------------------------------------
+	const mimoTwr = createMimoTwrMock({
+		speed,
+		timeoutS,
+		own,
+		hasController: () => !!seat?.conn,
+		otherRun: () => (random && isLive() ? random.id : simRun ? simRun.id : (shock.liveId() ?? srs.liveId() ?? sine.liveId() ?? twr.liveId() ?? explorer.liveId() ?? recorder.liveId() ?? mixed.liveId() ?? mimoShock.liveId() ?? mimoSine.liveId() ?? mimoMixed.liveId() ?? modalTest.liveId())),
+		broadcast: (topic, data) => broadcast(topic, data),
+		rows: () => rows,
+		station: () => {
+			const sel = selected();
+			const devices = scan.filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
+			return { source: sel.source, ref: { kind: sel.kind, class: sel.class, devices } };
+		},
+		structure: () => (selection.kind === 'sim' ? (simModels.twr_structure ?? null) : null),
+		clientName,
+		trip: options.mimoTwrTrip,
+		record: options.record,
+		recordFolder: (runId) => `${(options.dataRoot ?? '~/Hertzforge_Data').replace(/[\\/]+$/, '')}/${runFolderName(new Date(), runId, 'mimo_twr')}`
+	});
+	const modalTest = createModalTestMock({
+		speed,
+		timeoutS,
+		own,
+		hasController: () => !!seat?.conn,
+		otherRun: () => (random && isLive() ? random.id : simRun ? simRun.id : (shock.liveId() ?? srs.liveId() ?? sine.liveId() ?? twr.liveId() ?? explorer.liveId() ?? recorder.liveId() ?? mixed.liveId() ?? mimoShock.liveId() ?? mimoSine.liveId() ?? mimoMixed.liveId() ?? mimoTwr.liveId())),
+		broadcast: (topic, data) => broadcast(topic, data),
+		connections: () => connections,
+		rows: () => rows,
+		station: () => {
+			const sel = selected();
+			const devices = scan.filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
+			return { source: sel.source, ref: { kind: sel.kind, class: sel.class, devices } };
+		},
+		clientName,
+		feasibilityExceeds: false,
+		recordFolder: (runId) => `${(options.dataRoot ?? '~/Hertzforge_Data').replace(/[\\/]+$/, '')}/${runFolderName(new Date(), runId, 'modal_test')}`
 	});
 
 	// ---- stations and the channel table -------------------------------------------------------
 	let selection: Selection = { kind: 'sim', devices: [] };
+	/** The simulator's models, kept while NI is selected so returning to the simulator states them again. */
+	let simModels: SimulatorChoice = { shock_plant: null, sine_structure: null };
 	const scan = niInstalled ? scanDevices(niReal) : [];
 	const scannedAt = Math.floor(Date.now() / 1000);
 	let revision = 1;
 	let rows: ChannelRow[] = [newRow(1, 'Control', 'control', 'g'), newRow(2, 'Drive', 'drive', 'V')];
+	/** Set while the table came from a project or a file and the operator has not applied it. */
+	let restored: RestoredTable | null = null;
 
 	const niClass = (): StationClass => (niReal ? 'ni_real' : 'ni_simulated');
-	const simStation: SimStation = { kind: 'sim', title: 'Simulator', available: true, class: 'sim', inputs: SIM_INPUTS, outputs: SIM_OUTPUTS, clock: 'shared' };
+	const simStation: SimStation = { kind: 'sim', title: 'Simulator', available: true, class: 'sim', inputs: simInputs, outputs: simOutputs, clock: 'shared', models: SIM_MODELS };
 
 	function niStation(): NiStation {
 		if (!niInstalled) {
@@ -998,7 +1301,7 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 	}
 
 	function selected(): StationSelected {
-		if (selection.kind === 'sim') return { kind: 'sim', devices: [], class: 'sim', source: 'SIM', inputs: SIM_INPUTS, outputs: SIM_OUTPUTS, timing_family: null };
+		if (selection.kind === 'sim') return { kind: 'sim', devices: [], class: 'sim', source: 'SIM', inputs: simInputs, outputs: simOutputs, timing_family: null, simulator: { ...simModels } };
 		const devices = scan.filter((d) => selection.devices.includes(d.id));
 		const cls = niClass();
 		return {
@@ -1014,7 +1317,35 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 
 	const stationList = (): StationList => ({ stations: [simStation, niStation()], selected: selected() });
 	const tableReport = () => validateTable(rows, selection, scan);
-	const channelsResult = () => ({ revision, channels: structuredClone(rows), report: tableReport() });
+	const channelsResult = () => ({ revision, channels: structuredClone(rows), report: tableReport(), ...(restored ? { restored: { ...restored } } : {}) });
+
+	const utcWords = (unix: number) => `${new Date(Math.floor(unix) * 1000).toISOString().slice(0, 19).replace('T', ' ')} UTC`;
+	const sourceWords = (r: RestoredTable) => (r.source === 'kept' ? `the table this service kept (${r.name})` : r.source === 'project' ? `the project table "${r.name}"` : `the file "${r.name}"`);
+
+	/** The one check every arm, and every start that arms, makes, as the service's `Table::arm_gate`. */
+	function tableGate() {
+		if (!restored) return;
+		refuse('refused', 'table_not_applied', `The channel table (revision ${revision}) was restored from ${sourceWords(restored)} at ${restored.at} and has not been applied; review it and apply it before arming.`, {
+			revision,
+			restored: { ...restored }
+		});
+	}
+
+	/** The arms and the starts that arm, each held behind the one table check. */
+	const GATED = ['random.arm', 'random.start', 'shock.arm', 'shock.start', 'srs.arm', 'srs.start', 'sine.arm', 'sine.start', 'mixed.arm', 'mixed.start', 'twr.arm', 'twr.start', 'explorer.start', 'recorder.start', 'mimo_shock.arm', 'mimo_shock.start', 'mimo_sine.arm', 'mimo_sine.start', 'mimo_mixed.arm', 'mimo_mixed.start', 'mimo_twr.arm', 'mimo_twr.start', 'modal_test.start', 'modal_test.arm', 'modal_test.drive_start'];
+	function gated(methods: Record<string, MockMethod>): Record<string, MockMethod> {
+		const out: Record<string, MockMethod> = { ...methods };
+		for (const name of GATED) {
+			const handler = out[name];
+			if (!handler) continue;
+			out[name] = (params, conn) => {
+				own(conn);
+				tableGate();
+				return handler(params, conn);
+			};
+		}
+		return out;
+	}
 
 	// ---- the Random run -----------------------------------------------------------------------
 	let random: RandomRun | null = null;
@@ -1098,14 +1429,15 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 			remaining_at_level_s: timing.remaining,
 			alarm: r.alarmLines > 0 || r.overload.size > 0,
 			feasibility: r.feasibility,
-			end: r.end
+			end: r.end,
+			...(r.record ? { record: { ...r.record } } : {})
 		};
 	}
 
 	/** Send `random.state` when anything the run bar shows has changed. */
 	function stateChanged(force = false) {
 		const state = stateOf(random);
-		const key = JSON.stringify([state.run_id, state.state, state.phase, state.mode, state.level_db, state.alarm, state.end, state.feasibility, state.clock]);
+		const key = JSON.stringify([state.run_id, state.state, state.phase, state.mode, state.level_db, state.alarm, state.end, state.feasibility, state.clock, state.record]);
 		if (!force && key === lastStateKey) return;
 		lastStateKey = key;
 		broadcast('random.state', state as unknown as Record<string, unknown>);
@@ -1178,12 +1510,27 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 			controlRms: null,
 			driveRms: null,
 			channelRms: new Map(),
-			timer: null
+			timer: null,
+			record: null
 		};
 	}
 
+	/** Claim the run's folder at arm, or refuse the arm as the service does when it cannot be written. */
+	function claimRecord(r: RandomRun) {
+		if (r.record) return;
+		const root = options.dataRoot ?? '~/Hertzforge_Data';
+		const folder = `${root.replace(/[\\/]+$/, '')}/${runFolderName(new Date(), r.id)}`;
+		if (options.record === 'unwritable') {
+			const reason = 'Permission denied';
+			refuse('refused', 'record_unwritable', `The run's record could not be written, so the run did not arm: ${folder} (${reason}). Choose a data folder that can be written.`, { path: folder, reason });
+		}
+		const streams = r.config.record?.streams === false ? 'off' : 'on';
+		r.record = { folder, streams, problem: null };
+		if (streams === 'off') addLog('record', 'the time histories are not recorded: switched off in the setup');
+	}
+
 	/** Feasibility, the station's actual rate and grid, and the arm gate. Nothing is driven. */
-	function arm(r: RandomRun, ack: string | undefined) {
+	function arm(r: RandomRun, ack: string | undefined, by?: string) {
 		if (r.config.feasibility) {
 			if (options.feasibilityExceeds && ack === undefined) {
 				r.feasibility = { verdict: 'exceeded', message: 'The profile exceeds the shaker ratings given; arming needs an acknowledgement.' };
@@ -1195,12 +1542,12 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 				});
 			}
 			r.feasibility = options.feasibilityExceeds
-				? { verdict: 'exceeded', message: 'Armed past a feasibility exceedance on the operator acknowledgement.' }
+				? { verdict: 'exceeded', message: 'Armed past a feasibility exceedance on an acknowledgement.' }
 				: { verdict: 'advisory', message: 'The mock service does not evaluate shaker ratings.' };
 		} else {
 			r.feasibility = { verdict: 'not_evaluated', message: 'No shaker was given, so the profile was not checked against shaker ratings.' };
 		}
-		if (ack !== undefined) addLog('override', `operator acknowledgement: ${ack}`);
+		if (ack !== undefined) addLog('override', `acknowledgement from ${by}: ${ack}`);
 		if (r.station.kind === 'ni') {
 			const report = tableReport();
 			if (report.errors.length > 0) {
@@ -1219,6 +1566,7 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 		if (grid.lines < MIN_LINES) {
 			refuse('refused', 'arm_refused', `arm refused: the station configured ${grid.fs_hz} Hz, which leaves ${grid.lines} control lines in the band (minimum ${MIN_LINES}).`);
 		}
+		claimRecord(r);
 		r.grid = grid;
 		r.clock = 'shared';
 		r.lines = buildLines(r);
@@ -1279,9 +1627,9 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 			case 'completed':
 				return `Test complete: ${r.config.schedule.full_level_s} s held at full level.`;
 			case 'operator_stop':
-				return `Stopped by ${r.endedBy ?? 'the operator'} at ${at}.`;
+				return `Stopped by ${r.endedBy ?? 'a sender the run was not told of'} at ${at}.`;
 			case 'operator_abort':
-				return `Aborted by ${r.endedBy ?? 'the operator'} at ${at}.`;
+				return `Aborted by ${r.endedBy ?? 'a sender the run was not told of'} at ${at}.`;
 			case 'safe_stop':
 				return `Nobody held control for ${timeoutS} s, so the run was stopped with its shutdown ramp, from ${at}.`;
 			case 'held':
@@ -1428,6 +1776,9 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 				break;
 			case 'coherence_gate':
 				if (r.phaseT >= GATE_S) {
+					const checks = mockChecks('random', r.ctl.drive_ceiling_vrms);
+					r.feasibility = withChecks(r.feasibility, checks);
+					addLog('feasibility', checksLogText(checks));
 					if (r.coherence < r.ctl.coherence_floor) finish(r, 'held', 'coherence_hold');
 					else if (r.ctl.review_after_sysid) setPhase(r, 'review', 'awaiting_review');
 					else engage(r);
@@ -1435,6 +1786,11 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 				break;
 			case 'engaged':
 			case 'full_level': {
+				if (options.record === 'problem' && r.record && r.record.streams === 'on' && r.record.problem === null && r.engagedT >= 2) {
+					const problem = 'the inputs stream stopped: no space left on the disk';
+					r.record = { ...r.record, problem };
+					addLog('record', problem);
+				}
 				r.engagedT += dt;
 				r.atLevelT += dt;
 				walk(r, dt);
@@ -1731,7 +2087,7 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 	}
 
 	function notWhileShock(what: string) {
-		const id = shock.liveId() ?? srs.liveId() ?? sine.liveId() ?? twr.liveId() ?? explorer.liveId() ?? recorder.liveId() ?? mixed.liveId();
+		const id = shock.liveId() ?? srs.liveId() ?? sine.liveId() ?? twr.liveId() ?? explorer.liveId() ?? recorder.liveId() ?? mixed.liveId() ?? mimoShock.liveId() ?? mimoSine.liveId() ?? mimoMixed.liveId() ?? modalTest.liveId() ?? mimoTwr.liveId();
 		if (id) refuse('refused', 'run_active', `Run ${id} is live; stop it before ${what}.`, { run_id: id });
 	}
 
@@ -1749,6 +2105,18 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 	return {
 		hello: { type: 'hello', protocol: 'sds/1', service: 'control', version: '0.1.0-mock' },
 		latencyMs: () => 25,
+		setAgentSeat: (seat) => {
+			options.agentSeat = seat;
+			sessionChanged();
+		},
+		returnSeat: () => {
+			if (!agentHold) return;
+			const by = agentHold.handedBy;
+			agentHold = null;
+			seat = by.conn ? { conn: by.conn, name: by.name, lease: by.lease } : null;
+			sessionChanged();
+		},
+		claimsWhileAgent: () => claimsWhileAgent,
 		attach: (c) => {
 			connections.add(c);
 			names.set(c, `client ${++clients}`);
@@ -1763,6 +2131,12 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 			twr.detach(c);
 			explorer.detach(c);
 			recorder.detach(c);
+			mimoShock.detach(c);
+			mimoSine.detach(c);
+			mimoTwr.detach(c);
+			mimoMixed.detach(c);
+			modalTest.detach(c);
+			if (agentHold?.handedBy.conn === c) agentHold.handedBy.conn = null;
 			if (seat?.conn === c) {
 				// The mock cannot tell a clean close from a drop, so every close is treated as a
 				// drop: the run goes on, and the seat is kept (absent) for the timeout. A claim
@@ -1772,7 +2146,7 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 				sessionChanged();
 			}
 		},
-		methods: {
+		methods: gated({
 			...shock.methods,
 			...srs.methods,
 			...sine.methods,
@@ -1780,6 +2154,19 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 			...twr.methods,
 			...explorer.methods,
 			...recorder.methods,
+			...mimoShock.methods,
+			...mimoSine.methods,
+			...mimoTwr.methods,
+			...mimoMixed.methods,
+			...modalTest.methods,
+			// Playback reads a drive folder from the disk of the computer that runs the test: the
+			// mock has none, so it holds no run and checks no drive.
+			'playback.state': () => ({ run_id: null, state: 'unconfigured' }),
+			'playback.config': () => ({ run_id: null, config: null, check: null, derived: null }),
+			'playback.log': () => ({ entries: [], next: 0 }),
+			'playback.configure': () => {
+				throw new MockError('refused', 'This demonstration service reads no drive files: connect the control service to check and play one.');
+			},
 			// The law catalog holds both shock worlds, Sine's and TWR's: each lists its own, and a law
 			// file goes to the world it implements (the mock tells an SRS, a Sine or a TWR law file by
 			// its name).
@@ -1788,12 +2175,13 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 				const classical = (shock.methods['laws.list'](params, conn) as { laws: unknown[] }).laws;
 				const all = world === undefined || world === null;
 				return {
-					laws: [...classical, ...(all || world === 'single' ? mixed.floorLaws() : []), ...(all || world === 'shock_srs' ? srs.laws() : []), ...(all || world === 'sine' ? sine.laws() : []), ...(all || world === 'twr' ? twr.laws() : [])],
+					laws: [...classical, ...(all || world === 'single' ? mixed.floorLaws() : []), ...(all || world === 'shock_srs' ? srs.laws() : []), ...(all || world === 'sine' ? sine.laws() : []), ...(all || world === 'twr' ? twr.laws() : []), ...(all || world === 'shock_mimo' ? mimoShock.laws() : []), ...(all || world === 'sine_mimo' ? mimoSine.laws() : []), ...(all || world === 'twr_mimo' ? mimoTwr.laws() : []), ...(all || world === 'mimo' ? mimoMixed.floorLaws() : [])],
 					problems: []
 				};
 			},
 			'laws.import': (params, conn) => {
 				const name = typeof params.path === 'string' ? (params.path.split(/[\\/]/).pop() ?? '') : '';
+				if (/mimo[-_]?twr|twr[-_]?mimo/i.test(name)) return mimoTwr.methods['laws.import'](params, conn);
 				if (/twr/i.test(name)) return twr.methods['laws.import'](params, conn);
 				if (/sine/i.test(name)) return sine.methods['laws.import'](params, conn);
 				return /srs/i.test(name) ? srs.methods['laws.import'](params, conn) : shock.methods['laws.import'](params, conn);
@@ -1829,10 +2217,16 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 				controller: seatView(),
 				orphan_s: orphanS(),
 				heartbeat_s: HEARTBEAT_S,
-				timeout_s: timeoutS
+				timeout_s: timeoutS,
+				...(holderMembers() as Partial<SessionState>),
+				...(options.agentSeat ? { agent_seat: options.agentSeat } : {})
 			}),
 			'session.claim': (params, conn) => {
 				if (params.name !== undefined && (typeof params.name !== 'string' || !params.name)) refuse('bad_request', 'bad_params', '"name" must be a non-empty string.', { param: 'name' });
+				if (agentHold) {
+					claimsWhileAgent++;
+					return takeBack(conn, params.name as string | undefined);
+				}
 				if (seat?.conn && seat.conn !== conn) {
 					refuse('refused', 'controller_held', `Another client controls this service (${seat.name}). Close that client, or wait for it to release control.`, { holder: seat.name });
 				}
@@ -1843,6 +2237,21 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 				disarmSeatClock();
 				sessionChanged();
 				return { role: 'controller', lease, resumed, heartbeat_s: HEARTBEAT_S, timeout_s: timeoutS };
+			},
+			'seat.hand_off': (params, conn): SessionState => {
+				own(conn);
+				if (typeof params.to !== 'string' || !params.to) refuse('bad_request', 'bad_params', '"to" must name a connected agent client.', { param: 'to' });
+				const level = typeof params.level === 'number' ? params.level : -1;
+				if (level > (options.agentSeat?.ceiling ?? 0)) refuse('refused', 'above_site_ceiling' as RefusalReason, `Level ${level} is above the site's ceiling (${options.agentSeat?.ceiling ?? 0}).`);
+				const by = seat as { conn: MockConnection | null; name: string; lease: string };
+				agentHold = { level, scope: String(params.scope), stop_on: Array.isArray(params.stop_on) ? (params.stop_on as string[]) : [], handedBy: { ...by } };
+				seat = { conn: AGENT, name: params.to as string, lease: `L-${++leases}` };
+				sessionChanged();
+				return { role: 'observer', controller: seatView(), orphan_s: orphanS(), heartbeat_s: HEARTBEAT_S, timeout_s: timeoutS, ...(holderMembers() as Partial<SessionState>), ...(options.agentSeat ? { agent_seat: options.agentSeat } : {}) };
+			},
+			'seat.take_back': (params, conn) => {
+				if (!agentHold) refuse('refused', 'not_controller', 'No agent client holds the seat.');
+				return takeBack(conn, params.name as string | undefined);
 			},
 			'session.release': (_params, conn) => {
 				if (seat?.conn === conn) {
@@ -1861,8 +2270,12 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 				notWhileLive('changing the station');
 				const kind = params.kind;
 				if (kind === 'sim') {
+					simModels = simModelsOf(params.simulator);
 					selection = { kind: 'sim', devices: [] };
 				} else if (kind === 'ni') {
+					if (params.simulator !== undefined && params.simulator !== null) {
+						refuse('bad_request', 'bad_params', "The simulator's models are set with the simulator, not with NI.", { param: 'simulator' });
+					}
 					const devices = params.devices;
 					if (!Array.isArray(devices) || devices.length === 0 || !devices.every((d) => typeof d === 'string')) {
 						refuse('bad_request', 'bad_params', 'Selecting NI hardware needs at least one device.', { param: 'devices' });
@@ -1889,6 +2302,12 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 				if (!Array.isArray(p.channels) || typeof p.revision !== 'number') {
 					refuse('bad_request', 'bad_params', 'A table edit names the revision it was made from and carries its rows.', { param: Array.isArray(p.channels) ? 'revision' : 'channels' });
 				}
+				const bad = badRowParam(p.channels);
+				if (bad) refuse('bad_request', 'bad_params', `A channel row is not well formed at ${bad}.`, { param: bad });
+				const source = p.source ?? null;
+				if (source !== null && (typeof source !== 'object' || (source.kind !== 'project' && source.kind !== 'file') || typeof source.name !== 'string' || !source.name.trim())) {
+					refuse('bad_request', 'bad_params', '"source" is {"kind": "project" or "file", "name": the table\'s or the file\'s name}.', { param: 'source' });
+				}
 				const report = validateTable(p.channels, selection, scan);
 				if (p.dry_run) return { revision, report };
 				own(conn);
@@ -1904,8 +2323,25 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 				}
 				rows = structuredClone(p.channels);
 				revision += 1;
+				const now = Date.now() / 1000;
+				restored = source ? { source: source.kind, name: source.name.trim(), at_unix: now, at: utcWords(now) } : null;
 				broadcast('channels.changed', channelsResult());
 				return { revision, report };
+			},
+			'channels.apply': (params, conn) => {
+				if (typeof params.revision !== 'number') refuse('bad_request', 'bad_params', 'Applying a table names the revision the operator was shown.', { param: 'revision' });
+				own(conn);
+				notWhileLive('applying the channel table');
+				if (params.revision !== revision) {
+					refuse('refused', 'stale_revision', `The table changed since revision ${String(params.revision)} (it is now ${revision}); read it again and review it before applying.`, { current: revision, provided: params.revision });
+				}
+				if (!restored) refuse('refused', 'nothing_to_apply', `The channel table (revision ${revision}) is not a restored table; it is already applied.`);
+				const report = tableReport();
+				if (report.errors.length > 0) refuse('bad_request', 'table_invalid', `The channel table has ${report.errors.length} error(s), so it cannot be applied.`, { ...report });
+				const applied = { ...(restored as RestoredTable) };
+				restored = null;
+				broadcast('channels.changed', channelsResult());
+				return { revision, applied, report };
 			},
 
 			// ---- Random -------------------------------------------------------------------------
@@ -1949,7 +2385,7 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 				notWhileLive('arming again');
 				notWhileSim();
 				if (ack !== undefined && r.state !== 'blocked') refuse('refused', 'override_not_needed', 'The run is not blocked by feasibility; arm without an acknowledgement.');
-				arm(r, ack as string | undefined);
+				arm(r, ack as string | undefined, clientName(conn));
 				stateChanged();
 				return stateOf(r);
 			},
@@ -1969,7 +2405,7 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 				own(conn);
 				const r = needRun();
 				if (r.state !== 'review') wrongState(r, 'Proceeding');
-				addLog('note', 'the operator reviewed system identification and proceeded');
+				addLog('note', `${clientName(conn)} reviewed system identification and proceeded`);
 				engage(r);
 				stateChanged();
 				return stateOf(r);
@@ -2033,7 +2469,7 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 				if (random && isLive()) {
 					random.endedBy = clientName(conn);
 					addLog('note', `abort requested by ${random.endedBy}`);
-					finish(random, 'operator_abort', 'stopped');
+					finish(random, 'operator_abort', 'aborted');
 				}
 				return stateOf(random);
 			},
@@ -2081,6 +2517,6 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 				const since = typeof params.since === 'number' ? Math.max(0, Math.floor(params.since)) : 0;
 				return { entries: log.slice(since), next: log.length };
 			}
-		}
+		})
 	};
 }

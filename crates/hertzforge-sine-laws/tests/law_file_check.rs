@@ -5,10 +5,10 @@
 mod common;
 
 use common::{law_file, station_for};
-use hertzforge_law_host::{HostConfig, LawHost, Param, ParamValue};
+use hertzforge_law_host::{DeadlineClock, HostConfig, LawHost, Param, ParamValue};
 use hertzforge_random_laws::{sine_builtin_live, sine_builtin_manifest};
 use hertzforge_sine_laws::{
-    judge_sine, run_check_case, SineCaseEnd, SineCheckCase, WasmSineLawFactory,
+    judge_sine, run_check_case, SineCaseEnd, SineCheckCase, WasmSineLawFactory, CHECK_WALL_BACKSTOP,
 };
 use std::sync::Arc;
 
@@ -61,4 +61,37 @@ fn a_sine_law_file_that_misbehaves_fails_the_check_and_the_same_file_behaving_pa
         assert!(j.detail.contains("not used"), "{mode}: {}", j.detail);
         println!("{mode}: {}", j.detail);
     }
+}
+
+/// The check's own factory times a law file's calls on their thread's CPU time
+/// (decided by Kevin, 2026-12-05): a law that works past its budget still fails
+/// the check on it, and the same file behaving still passes. A run's factory
+/// stays on real time. That a paused law is not charged is the law host's test
+/// (`sine_host`).
+#[test]
+fn on_the_checks_cpu_clock_a_busy_law_file_still_fails_and_the_same_file_behaving_passes() {
+    let host = LawHost::new(HostConfig::default()).unwrap();
+    assert_eq!(
+        fixture(&host, "ok", 0).deadline_clock(),
+        DeadlineClock::Wall
+    );
+    let on_cpu = |mode, after| {
+        let f = fixture(&host, mode, after).timed_on_thread_cpu();
+        assert_eq!(
+            f.deadline_clock(),
+            DeadlineClock::ThreadCpu {
+                wall_backstop: CHECK_WALL_BACKSTOP
+            }
+        );
+        Arc::new(f)
+    };
+    let case = SineCheckCase::Noise;
+    let m = run_check_case(case, on_cpu("ok", 0), station_for(case)).unwrap();
+    let j = judge_sine(case, &m);
+    assert!(j.passed, "the fixture behaving: {}", j.detail);
+    let m = run_check_case(case, on_cpu("sleep_after", 100), station_for(case)).unwrap();
+    let j = judge_sine(case, &m);
+    assert!(!j.passed, "a busy law passed: {}", j.detail);
+    assert_eq!(m.end, SineCaseEnd::LawFault("over_budget".into()));
+    assert!(m.misses >= 3, "{} misses", m.misses);
 }

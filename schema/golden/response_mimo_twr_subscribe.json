@@ -1,0 +1,76 @@
+{
+ "type": "response",
+ "id": 41,
+ "result": {
+  "default": false,
+  "rate_hz": 2,
+  "plots": [
+   {
+    "id": "ref",
+    "quantity": "reference",
+    "channel": "2",
+    "points": 64
+   },
+   {
+    "id": "drv",
+    "quantity": "drive",
+    "points": 1024
+   },
+   {
+    "id": "frf",
+    "quantity": "frf",
+    "channel": "2"
+   },
+   {
+    "id": "coh",
+    "quantity": "coherence"
+   },
+   {
+    "id": "cond",
+    "quantity": "condition"
+   },
+   {
+    "id": "pred",
+    "quantity": "prediction"
+   },
+   {
+    "id": "conv",
+    "quantity": "error_by_play"
+   },
+   {
+    "id": "law",
+    "quantity": "law"
+   },
+   {
+    "id": "run",
+    "quantity": "readings"
+   },
+   {
+    "id": "plays",
+    "quantity": "plays"
+   },
+   {
+    "id": "resp",
+    "quantity": "response",
+    "points": 1024
+   }
+  ],
+  "quantities": [
+   "reference",
+   "response",
+   "error",
+   "envelope",
+   "drive",
+   "limit",
+   "frf",
+   "coherence",
+   "condition",
+   "prediction",
+   "error_by_play",
+   "law",
+   "scope",
+   "readings",
+   "plays"
+  ]
+ }
+}

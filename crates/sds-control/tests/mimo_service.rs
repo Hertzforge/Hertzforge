@@ -2,8 +2,10 @@
 //! adapter, `src/mimo/adapter.rs`), on the simulator's cross-coupled 4 by 4 modal
 //! plant, over a real loopback WebSocket: a whole run from setup to full level and a
 //! ramped stop, an abort on the ladder, a lost controller ending in the safe stop, a
-//! law fault ending in a controlled stop, and setups refused before anything runs.
-//! Each test asserts the states and events the shell sees.
+//! law fault ending in a controlled stop, setups refused before anything runs, and a
+//! start while the station is built (a slow NI build): stopped, withdrawn, and
+//! answering the screens meanwhile. Each test asserts the states and events the
+//! shell sees.
 
 mod support;
 
@@ -19,10 +21,11 @@ use sds_control::mimo::adapter::{self, AdapterOptions};
 use sds_control::server::{Service, ServiceOptions};
 use sds_control::station::FixedScanner;
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use support::schema::Schema;
-use support::{options, serve, Client};
+use support::{logged, options, record_log, serve, Client};
 
 const LONG: Duration = Duration::from_secs(600);
 const FS: f64 = 4096.0;
@@ -281,6 +284,15 @@ async fn a_real_run_goes_from_setup_to_full_level_and_a_ramped_stop() {
     let done = wait_mimo(&mut obs, "the end", |d| d["state"] == "finished").await;
     assert_eq!(done["end"]["outcome"], "operator_stop", "{done}");
     assert_eq!(done["phase"], "stopped");
+    // No text words the sender of the stop or the abort as the operator.
+    let log = record_log(&done).await;
+    support::names_no_operator(&support::texts_of(&log, &done));
+    // The new predictions and the proceed name the seat holder that asked.
+    support::assert_sent_by(
+        &log,
+        &[("action", "iterate_prediction"), ("action", "proceed")],
+        "Shell (controller)",
+    );
     let i = obs
         .wait_for("the report", LONG, |e| e.topic() == "mimo_random.report")
         .await;
@@ -524,6 +536,83 @@ async fn a_setup_with_a_changed_reference_file_or_a_rank_deficient_transform_is_
     );
 }
 
+/// `reachable_reference` written as a reference folder on the lines a reference is
+/// built on, 0 Hz to the analysis bandwidth `FS / 2.56`: what the service writes for a
+/// reference too large to send inline. Answers the SHA-256 of the file, in hex.
+fn reference_folder(dir: &std::path::Path) -> String {
+    let inline = reachable_reference(0.5);
+    let list = |key: &str| -> Vec<f64> {
+        inline[key]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_f64().unwrap())
+            .collect()
+    };
+    let (freqs, re, im) = (list("freqs_hz"), list("re"), list("im"));
+    let df = FS / NPTS as f64;
+    let lines = ((FS / 2.56) / df + 1e-9).floor() as usize + 1;
+    assert!(lines < NPTS / 2 + 1, "the file stops below the run's grid");
+    let n = 4;
+    let per = HermitianStack::packed_len(n);
+    let line_of = |f: f64| (f / df).round() as usize;
+    let mut data = vec![C64::new(0.0, 0.0); lines * per];
+    for (k, f) in freqs.iter().enumerate() {
+        for p in 0..per {
+            data[line_of(*f) * per + p] = C64::new(re[k * per + p], im[k * per + p]);
+        }
+    }
+    let (r, _) = hertzforge_reference::Reference::from_parts(
+        hertzforge_reference::ReferenceParts {
+            sdm: HermitianStack::from_packed(lines, n, data).unwrap(),
+            df_hz: df,
+            band: (line_of(freqs[0]), line_of(freqs[freqs.len() - 1]) + 1),
+            labels: (1..=n).map(|k| format!("Control {k}")).collect(),
+            unit: "g".into(),
+            tolerances: hertzforge_sdm::law::Tolerances::none(lines, n),
+            response_transformation: None,
+            drive_transformation: None,
+            provenance: hertzforge_reference::Provenance::new(
+                hertzforge_reference::Method::Breakpoints,
+                "the wire test's reachable reference",
+            ),
+        },
+        None,
+    )
+    .unwrap();
+    hertzforge_reference::native::write(&r, dir).unwrap();
+    let bytes = std::fs::read(dir.join("reference.bin")).unwrap();
+    hertzforge_reference::native::content_hash(&bytes)
+        .trim_start_matches("sha256:")
+        .to_owned()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_run_takes_a_reference_file_that_stops_at_the_analysis_bandwidth() {
+    let svc = Service::with_options(real_options(
+        0.0,
+        Duration::from_secs(600),
+        Duration::from_secs(5),
+    ));
+    let addr = serve(svc).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let dir = std::env::temp_dir().join(format!("sds-mimo-short-reference-{}", std::process::id()));
+    let sha256 = reference_folder(&dir);
+    let mut s = setup(json!([{"db": 0}]), 600.0, false);
+    s["reference"] = json!({"kind": "file", "path": dir.display().to_string(), "sha256": sha256});
+    let set = c.ok("mimo_random.setup", json!({"setup": s})).await;
+    assert_eq!(set["validation"]["ok"], true, "{set}");
+    // The run controls to it: full level is reached with every control's error stated.
+    c.ok("mimo_random.start", json!({})).await;
+    let full = wait_mimo(&mut c, "full level", |d| d["phase"] == "full_level").await;
+    assert_eq!(full["control_error_db"].as_array().unwrap().len(), 4);
+    c.ok("mimo_random.stop", json!({})).await;
+    let done = wait_mimo(&mut c, "the end", |d| d["state"] == "finished").await;
+    assert_eq!(done["end"]["outcome"], "operator_stop", "{done}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_identification_set_is_saved_loaded_into_a_later_run_and_refused_on_another_setup() {
     let schema = Schema::load();
@@ -552,7 +641,11 @@ async fn an_identification_set_is_saved_loaded_into_a_later_run_and_refused_on_a
     schema.assert_valid(&saved, Some("mimoIdentificationResult"));
     assert!(saved["identification"]["frames"].as_u64().unwrap() >= 64);
     c.ok("mimo_random.stop", json!({})).await;
-    wait_mimo(&mut c, "the end", |d| d["state"] == "finished").await;
+    let end = wait_mimo(&mut c, "the end", |d| d["state"] == "finished").await;
+    // The end names the seat holder that sent the stop.
+    let log = record_log(&end).await;
+    let last = logged(&log, "outcome", "operator_stop");
+    assert_eq!(last["data"]["by"], "Shell (controller)", "{last}");
 
     // The same setup again: the set loads, and the start goes straight to the gates.
     c.ok("mimo_random.setup", json!({"setup": s})).await;
@@ -609,4 +702,651 @@ async fn an_identification_set_is_saved_loaded_into_a_later_run_and_refused_on_a
         )
         .await;
     assert_eq!(e["reason"], "bad_params");
+}
+
+/// On the simulator, a table that is not one of the sizes it plays is said by the
+/// setup's check, naming the sizes, before anything is armed; a table of a size it
+/// plays checks clean of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_random_a_table_the_simulator_cannot_play_is_said_by_the_setup_check() {
+    let svc = Service::with_options(real_options(
+        0.0,
+        Duration::from_secs(600),
+        Duration::from_secs(5),
+    ));
+    let addr = serve(svc).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let sizes = |v: &Value| -> Vec<String> {
+        v["validation"]["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|i| i["reason"] == "plant_unknown")
+            .map(|i| i["message"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let four = c
+        .ok(
+            "mimo_random.setup",
+            json!({"setup": setup(json!([{"db": 0}]), 10.0, true), "dry_run": true}),
+        )
+        .await;
+    assert!(sizes(&four).is_empty(), "{four}");
+    // Two controls and two drives: no standard plant has that size.
+    let rev = c.ok("channels.get", json!({})).await["revision"].clone();
+    c.ok(
+        "channels.set",
+        json!({"revision": rev, "channels": [row(1, "control", "Control 1"),
+                                              row(2, "control", "Control 2"),
+                                              row(5, "drive", "Shaker 1"),
+                                              row(6, "drive", "Shaker 2")]}),
+    )
+    .await;
+    let mut s = setup(json!([{"db": 0}]), 10.0, true);
+    s["channels"]["controls"] = json!([{"channel": 1, "alarm_db": [3, 3], "abort_db": [6, 6]},
+                                       {"channel": 2, "alarm_db": [3, 3], "abort_db": [6, 6]}]);
+    s["channels"]["drives"] = json!([{"channel": 5, "ceiling_vrms": 5, "abort_vrms": null},
+                                     {"channel": 6, "ceiling_vrms": 5, "abort_vrms": null}]);
+    let two = c
+        .ok("mimo_random.setup", json!({"setup": s, "dry_run": true}))
+        .await;
+    assert_eq!(two["validation"]["ok"], false, "{two}");
+    let said = sizes(&two);
+    assert_eq!(said.len(), 1, "{two}");
+    assert!(
+        said[0].contains("4 by 4, 12 by 6, 24 by 24 or 72 by 24")
+            && said[0].contains("2 inputs and 2 drives"),
+        "{}",
+        said[0]
+    );
+    let field = two["validation"]["errors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["reason"] == "plant_unknown")
+        .unwrap()["field"]
+        .clone();
+    assert_eq!(field, "setup.channels");
+}
+
+// ---- a start while the station is built ------------------------------------------
+//
+// An NI station can take a minute to build and lock (16 s and 84 s on a bench laptop).
+// The service waited for the start's answer on a socket thread holding its lock on
+// the run's driver, so every status, stop and abort waited behind it, the socket
+// threads ran out and connections were dropped as gone; and a start whose answer
+// timed out armed later by itself. The station build is held here on the run
+// thread, as a slow hardware build would hold it.
+
+/// The service with the controller's MIMO driver, the first `slow` station builds
+/// held `hold` on the run thread and a driver call's answer wait `answer`; and the
+/// count of builds that have reached the hold.
+fn slow_station(
+    hold: Duration,
+    slow: usize,
+    answer: Duration,
+    heartbeat: Duration,
+) -> (ServiceOptions, Arc<AtomicUsize>) {
+    let mut o = options(no_driver(), 0.0, Duration::from_secs(600), heartbeat);
+    let mut a = AdapterOptions::local(&o.data_root, o.scanner.clone());
+    a.capture_root = o.capture_root.clone();
+    a.answer_wait = answer;
+    let built = Arc::new(AtomicUsize::new(0));
+    let count = built.clone();
+    a.station_built = Some(Arc::new(move || {
+        if count.fetch_add(1, Ordering::SeqCst) < slow {
+            std::thread::sleep(hold);
+        }
+    }));
+    o.mimo_driver = Some(adapter::factory(a));
+    (o, built)
+}
+
+// On NI hardware the slow part of a start can also come after the station is built:
+// the run service makes and reserves the station's tasks when it arms, and on the
+// bench laptop that took about 12 s (2026-12-05). A stop or an abort asked then, or a
+// start withdrawn then, missed the check after the build: the run armed, wrote its
+// folder and ended on its first block. The arm is held here on the run thread, as
+// the hardware held it.
+
+/// The service with the controller's MIMO driver, the first run's arm held `hold`
+/// on the run thread and a driver call's answer wait `answer`; and the count of arms
+/// that have reached the hold.
+fn slow_arm(hold: Duration, answer: Duration) -> (ServiceOptions, Arc<AtomicUsize>) {
+    let mut o = options(
+        no_driver(),
+        0.0,
+        Duration::from_secs(600),
+        Duration::from_secs(5),
+    );
+    let mut a = AdapterOptions::local(&o.data_root, o.scanner.clone());
+    a.capture_root = o.capture_root.clone();
+    a.answer_wait = answer;
+    let armed = Arc::new(AtomicUsize::new(0));
+    let count = armed.clone();
+    a.station_armed = Some(Arc::new(move || {
+        if count.fetch_add(1, Ordering::SeqCst) < 1 {
+            std::thread::sleep(hold);
+        }
+    }));
+    o.mimo_driver = Some(adapter::factory(a));
+    (o, armed)
+}
+
+/// Wait until `n` station builds have reached the hold.
+async fn building(built: &AtomicUsize, n: usize) {
+    let t0 = Instant::now();
+    while built.load(Ordering::SeqCst) < n {
+        assert!(t0.elapsed() < LONG, "the station was never built");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// Every run folder under `root`.
+fn run_folders(root: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    let mut dirs = vec![root.to_path_buf()];
+    while let Some(d) = dirs.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                if p.file_name()
+                    .is_some_and(|n| n.to_string_lossy().contains("_mimo_random_"))
+                {
+                    out.push(p.clone());
+                }
+                dirs.push(p);
+            }
+        }
+    }
+    out
+}
+
+/// The phases in which the station is armed or driving.
+const ARMED_OR_DRIVING: [&str; 8] = [
+    "armed",
+    "sysid_noise",
+    "sysid",
+    "awaiting_review",
+    "gate_failed",
+    "prediction_exceeded",
+    "engaged",
+    "full_level",
+];
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_random_an_abort_while_the_station_is_built_ends_the_run_before_anything_drives() {
+    let schema = Schema::load();
+    let (o, built) = slow_station(
+        Duration::from_secs(8),
+        1,
+        adapter::ANSWER_WAIT,
+        Duration::from_secs(5),
+    );
+    let root = o.capture_root.clone().unwrap();
+    let addr = serve(Service::with_options(o)).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let levels = json!([{"db": -6, "dwell_s": 600}, {"db": 0}]);
+    c.ok(
+        "mimo_random.setup",
+        json!({"setup": setup(levels, 600.0, false)}),
+    )
+    .await;
+    let mut obs = Client::connect(addr).await;
+    let start = c.send("mimo_random.start", json!({})).await;
+    building(&built, 1).await;
+    // Another screen's abort, while the station is still being built.
+    let a = tokio::time::timeout(
+        Duration::from_secs(3),
+        obs.call_raw("mimo_random.abort", json!({})),
+    )
+    .await
+    .expect("the abort is answered while the station is built");
+    assert!(a.get("error").is_none(), "{a}");
+    schema.assert_valid(&a["result"], Some("mimoStatus"));
+    // The start is answered once the station is built: the run ended there.
+    let r = c.answer(start, LONG).await.expect("the start is answered");
+    assert!(r.get("error").is_none(), "{r}");
+    assert_eq!(r["result"]["state"], "finished", "{r}");
+    let done = wait_mimo(&mut obs, "the end", |d| d["state"] == "finished").await;
+    assert_eq!(done["end"]["outcome"], "operator_abort", "{done}");
+    assert_eq!(done["phase"], "aborted", "{done}");
+    let seen = phases(&obs);
+    assert!(
+        !seen.iter().any(|p| ARMED_OR_DRIVING.contains(&p.as_str())),
+        "{seen:?}"
+    );
+    // Nothing was driven: no loop, no drive level, and no run folder (whose drive
+    // stream would hold what was written).
+    let rep = obs.ok("mimo_random.report", json!({})).await["report"].clone();
+    assert_eq!(rep["loops"], 0, "{rep}");
+    for d in rep["drives"].as_array().unwrap() {
+        assert_eq!(d["rms_v"], Value::Null, "{rep}");
+    }
+    assert!(run_folders(&root).is_empty(), "{:?}", run_folders(&root));
+    assert_every_status_valid(&schema, &obs);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_random_a_start_not_answered_in_time_is_withdrawn_and_never_arms() {
+    let schema = Schema::load();
+    let (o, built) = slow_station(
+        Duration::from_secs(4),
+        1,
+        Duration::from_secs(1),
+        Duration::from_secs(5),
+    );
+    let root = o.capture_root.clone().unwrap();
+    let addr = serve(Service::with_options(o)).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let levels = json!([{"db": -6, "dwell_s": 600}, {"db": 0}]);
+    c.ok(
+        "mimo_random.setup",
+        json!({"setup": setup(levels.clone(), 600.0, false)}),
+    )
+    .await;
+    let r = c.call_raw("mimo_random.start", json!({})).await;
+    schema.assert_valid(&r, None);
+    assert_eq!(r["error"]["code"], "refused", "{r}");
+    assert_eq!(r["error"]["reason"], "start_withdrawn", "{r}");
+    // The run thread finishes building the station, then ends the run without
+    // arming it.
+    let done = wait_mimo(&mut c, "the withdrawn start's end", |d| {
+        d["run_id"] == "m-0001" && d["state"] == "finished"
+    })
+    .await;
+    assert_eq!(done["end"]["outcome"], "start_withdrawn", "{done}");
+    assert_eq!(done["phase"], "stopped", "{done}");
+    assert_eq!(built.load(Ordering::SeqCst), 1);
+    // Never armed, whatever happened after.
+    c.pump(Duration::from_secs(1)).await;
+    let seen = phases(&c);
+    assert!(
+        !seen.iter().any(|p| ARMED_OR_DRIVING.contains(&p.as_str())),
+        "{seen:?}"
+    );
+    let now = c.ok("mimo_random.status", json!({})).await;
+    assert_eq!(now["state"], "finished", "{now}");
+    assert!(run_folders(&root).is_empty(), "{:?}", run_folders(&root));
+    // The station was released: a new run on it arms and identifies.
+    c.ok(
+        "mimo_random.setup",
+        json!({"setup": setup(levels, 600.0, false)}),
+    )
+    .await;
+    c.ok("mimo_random.start", json!({})).await;
+    wait_mimo(&mut c, "the next run's identification", |d| {
+        d["run_id"] == "m-0002" && matches!(d["phase"].as_str(), Some("sysid_noise" | "sysid"))
+    })
+    .await;
+    c.ok("mimo_random.abort", json!({})).await;
+    wait_mimo(&mut c, "the next run's end", |d| {
+        d["run_id"] == "m-0002" && d["state"] == "finished"
+    })
+    .await;
+    assert_every_status_valid(&schema, &c);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_random_a_stop_while_the_station_is_armed_ends_the_run_before_anything_runs() {
+    let schema = Schema::load();
+    let (o, armed) = slow_arm(Duration::from_secs(6), adapter::ANSWER_WAIT);
+    let root = o.capture_root.clone().unwrap();
+    let addr = serve(Service::with_options(o)).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let levels = json!([{"db": -6, "dwell_s": 600}, {"db": 0}]);
+    c.ok(
+        "mimo_random.setup",
+        json!({"setup": setup(levels, 600.0, false)}),
+    )
+    .await;
+    let mut obs = Client::connect(addr).await;
+    let start = c.send("mimo_random.start", json!({})).await;
+    building(&armed, 1).await;
+    // Still starting while the station is armed.
+    let s = tokio::time::timeout(
+        Duration::from_secs(2),
+        obs.call_raw("mimo_random.status", json!({})),
+    )
+    .await
+    .expect("the status is answered while the station is armed");
+    assert_eq!(s["result"]["phase"], "starting", "{s}");
+    let r = tokio::time::timeout(
+        Duration::from_secs(3),
+        obs.call_raw("mimo_random.stop", json!({})),
+    )
+    .await
+    .expect("the stop is answered while the station is armed");
+    assert!(r.get("error").is_none(), "{r}");
+    // The start is answered once the arm is done: the run ended there.
+    let r = c.answer(start, LONG).await.expect("the start is answered");
+    assert!(r.get("error").is_none(), "{r}");
+    assert_eq!(r["result"]["state"], "finished", "{r}");
+    assert_eq!(r["result"]["end"]["outcome"], "operator_stop", "{r}");
+    let done = wait_mimo(&mut obs, "the end", |d| d["state"] == "finished").await;
+    assert_eq!(done["end"]["outcome"], "operator_stop", "{done}");
+    obs.pump(Duration::from_millis(500)).await;
+    let seen = phases(&obs);
+    assert!(
+        !seen.iter().any(|p| ARMED_OR_DRIVING.contains(&p.as_str())),
+        "{seen:?}"
+    );
+    // Nothing ran: no loop, no drive level, and no run folder.
+    let rep = obs.ok("mimo_random.report", json!({})).await["report"].clone();
+    assert_eq!(rep["loops"], 0, "{rep}");
+    for d in rep["drives"].as_array().unwrap() {
+        assert_eq!(d["rms_v"], Value::Null, "{rep}");
+    }
+    assert!(run_folders(&root).is_empty(), "{:?}", run_folders(&root));
+    assert_every_status_valid(&schema, &obs);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_random_a_start_withdrawn_while_the_station_is_armed_never_runs() {
+    let schema = Schema::load();
+    let (o, armed) = slow_arm(Duration::from_secs(4), Duration::from_secs(1));
+    let root = o.capture_root.clone().unwrap();
+    let addr = serve(Service::with_options(o)).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let levels = json!([{"db": -6, "dwell_s": 600}, {"db": 0}]);
+    c.ok(
+        "mimo_random.setup",
+        json!({"setup": setup(levels.clone(), 600.0, false)}),
+    )
+    .await;
+    let r = tokio::time::timeout(LONG, c.call_raw("mimo_random.start", json!({})))
+        .await
+        .expect("the start is answered at its answer wait");
+    schema.assert_valid(&r, None);
+    assert_eq!(r["error"]["code"], "refused", "{r}");
+    assert_eq!(r["error"]["reason"], "start_withdrawn", "{r}");
+    assert_eq!(armed.load(Ordering::SeqCst), 1);
+    let done = wait_mimo(&mut c, "the withdrawn start's end", |d| {
+        d["run_id"] == "m-0001" && d["state"] == "finished"
+    })
+    .await;
+    assert_eq!(done["end"]["outcome"], "start_withdrawn", "{done}");
+    c.pump(Duration::from_millis(500)).await;
+    let seen = phases(&c);
+    assert!(
+        !seen.iter().any(|p| ARMED_OR_DRIVING.contains(&p.as_str())),
+        "{seen:?}"
+    );
+    assert!(run_folders(&root).is_empty(), "{:?}", run_folders(&root));
+    // The station was released: a new run on it arms and identifies.
+    c.ok(
+        "mimo_random.setup",
+        json!({"setup": setup(levels, 600.0, false)}),
+    )
+    .await;
+    c.ok("mimo_random.start", json!({})).await;
+    wait_mimo(&mut c, "the next run's identification", |d| {
+        d["run_id"] == "m-0002" && matches!(d["phase"].as_str(), Some("sysid_noise" | "sysid"))
+    })
+    .await;
+    c.ok("mimo_random.abort", json!({})).await;
+    wait_mimo(&mut c, "the next run's end", |d| {
+        d["run_id"] == "m-0002" && d["state"] == "finished"
+    })
+    .await;
+    assert_every_status_valid(&schema, &c);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_random_the_status_answers_at_once_and_says_starting_while_the_station_is_built() {
+    let schema = Schema::load();
+    let (o, built) = slow_station(
+        Duration::from_secs(6),
+        1,
+        adapter::ANSWER_WAIT,
+        Duration::from_secs(5),
+    );
+    let addr = serve(Service::with_options(o)).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let levels = json!([{"db": -6, "dwell_s": 600}, {"db": 0}]);
+    c.ok(
+        "mimo_random.setup",
+        json!({"setup": setup(levels, 600.0, false)}),
+    )
+    .await;
+    let mut obs = Client::connect(addr).await;
+    let start = c.send("mimo_random.start", json!({})).await;
+    building(&built, 1).await;
+    // Well inside one heartbeat (5 s here), with the station still being built.
+    let t0 = Instant::now();
+    let s = tokio::time::timeout(
+        Duration::from_secs(2),
+        obs.call_raw("mimo_random.status", json!({})),
+    )
+    .await
+    .expect("the status is answered while the station is built");
+    let took = t0.elapsed();
+    assert!(took < Duration::from_secs(2), "{took:?}");
+    let s = s["result"].clone();
+    schema.assert_valid(&s, Some("mimoStatus"));
+    assert_eq!(s["phase"], "starting", "{s}");
+    assert_eq!(s["state"], "armed", "{s}");
+    // Every screen was told.
+    obs.wait_for("the starting status", LONG, |e| {
+        e.topic() == "mimo_random.status" && e.data()["phase"] == "starting"
+    })
+    .await;
+    let r = c.answer(start, LONG).await.expect("the start is answered");
+    assert!(r.get("error").is_none(), "{r}");
+    c.ok("mimo_random.abort", json!({})).await;
+    wait_mimo(&mut c, "the end", |d| d["state"] == "finished").await;
+    assert_every_status_valid(&schema, &obs);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mimo_random_no_connection_is_dropped_while_the_station_is_built() {
+    // Two socket threads, and a heartbeat that gives a connection up after 1.5 s
+    // with nothing read.
+    let (o, built) = slow_station(
+        Duration::from_secs(5),
+        1,
+        adapter::ANSWER_WAIT,
+        Duration::from_millis(500),
+    );
+    let addr = serve(Service::with_options(o)).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let levels = json!([{"db": -6, "dwell_s": 600}, {"db": 0}]);
+    c.ok(
+        "mimo_random.setup",
+        json!({"setup": setup(levels, 600.0, false)}),
+    )
+    .await;
+    let mut obs = Client::connect(addr).await;
+    let start = c.send("mimo_random.start", json!({})).await;
+    building(&built, 1).await;
+    let status = obs.send("mimo_random.status", json!({})).await;
+    // Both screens keep reading (which answers the service's pings) until the
+    // station is built and a while after.
+    let (mut started, mut stated) = (None, None);
+    let until = Instant::now() + Duration::from_secs(8);
+    while Instant::now() < until {
+        if let Some(m) = c.read(Duration::from_millis(20)).await {
+            if m["type"] == "response" && m["id"] == start {
+                started = Some(m);
+            }
+        }
+        if let Some(m) = obs.read(Duration::from_millis(20)).await {
+            if m["type"] == "response" && m["id"] == status {
+                stated = Some(m);
+            }
+        }
+    }
+    let started = started.expect("the controller's connection answers the start");
+    assert!(started.get("error").is_none(), "{started}");
+    let stated = stated.expect("the observer's connection answers the status");
+    assert!(stated.get("error").is_none(), "{stated}");
+    // Both connections are still there, and the controller still holds control.
+    let s = tokio::time::timeout(
+        Duration::from_secs(5),
+        c.call_raw("session.state", json!({})),
+    )
+    .await
+    .expect("the controller's connection is still open");
+    assert_eq!(s["result"]["role"], "controller", "{s}");
+    let s = tokio::time::timeout(
+        Duration::from_secs(5),
+        obs.call_raw("session.state", json!({})),
+    )
+    .await
+    .expect("the observer's connection is still open");
+    assert_eq!(s["result"]["role"], "observer", "{s}");
+    c.ok("mimo_random.abort", json!({})).await;
+    wait_mimo(&mut c, "the end", |d| d["state"] == "finished").await;
+}
+
+/// The agent seat's notes reach MIMO Random's run log through its run: a hand-off
+/// and a take-back during a live run are in the record's log, naming who acted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_random_a_hand_off_and_a_take_back_are_noted_in_the_runs_log() {
+    use sds_control::agent_client::{AgentClient, FixedCeiling};
+    use sds_control::seat::Level;
+    const AGENT: &str = "Bench agent";
+    let svc = Service::with_options(real_options(
+        0.0,
+        Duration::from_secs(600),
+        Duration::from_secs(5),
+    ));
+    svc.set_site_ceiling(Arc::new(FixedCeiling(Level::Run)));
+    let addr = serve(svc.clone()).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let agents = listener.local_addr().unwrap();
+    tokio::spawn(sds_control::server::serve_as_agent(
+        listener,
+        svc.clone(),
+        AgentClient::for_tests(AGENT, Level::Run),
+    ));
+    let _a = Client::connect(agents).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let levels = json!([{"db": -12, "dwell_s": 600}, {"db": 0}]);
+    c.ok(
+        "mimo_random.setup",
+        json!({"setup": setup(levels, 600.0, false)}),
+    )
+    .await;
+    c.ok("mimo_random.start", json!({})).await;
+    wait_mimo(&mut c, "the first rung", |d| d["phase"] == "engaged").await;
+    let mut handed = false;
+    for _ in 0..100 {
+        let r = c
+            .call_raw(
+                "seat.hand_off",
+                json!({"to": AGENT, "level": 0, "scope": "until_taken_back"}),
+            )
+            .await;
+        if r.get("error").is_none() {
+            handed = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(handed, "the agent connected");
+    c.ok("seat.take_back", json!({})).await;
+    c.ok("mimo_random.abort", json!({})).await;
+    let done = wait_mimo(&mut c, "the abort", |d| d["state"] == "finished").await;
+    let log = record_log(&done).await;
+    let hand = logged(&log, "action", "hand_off");
+    assert_eq!(hand["kind"], "note", "{hand}");
+    assert_eq!(hand["data"]["to"], format!("{AGENT} (agent)"), "{hand}");
+    let back = logged(&log, "action", "take_back");
+    assert!(
+        back["data"]["by"]
+            .as_str()
+            .is_some_and(|b| b.starts_with("Shell")),
+        "{back}"
+    );
+}
+
+/// A take-back while an agent's approved start waits for the station: it is
+/// answered at once (nothing holds it up), it voids the approval, and the run is
+/// stopped before anything drives; the start is refused `approval_void`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_random_a_take_back_during_an_agents_start_is_quick_and_nothing_drives() {
+    use sds_control::agent_client::{AgentClient, FixedCeiling};
+    use sds_control::seat::Level;
+    const AGENT: &str = "Bench agent";
+    let (o, built) = slow_station(
+        Duration::from_secs(6),
+        1,
+        adapter::ANSWER_WAIT,
+        Duration::from_secs(5),
+    );
+    let svc = Service::with_options(o);
+    svc.set_site_ceiling(Arc::new(FixedCeiling(Level::Run)));
+    let addr = serve(svc.clone()).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let agents = listener.local_addr().unwrap();
+    tokio::spawn(sds_control::server::serve_as_agent(
+        listener,
+        svc.clone(),
+        AgentClient::for_tests(AGENT, Level::Run),
+    ));
+    let mut a = Client::connect(agents).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let levels = json!([{"db": -6, "dwell_s": 600}, {"db": 0}]);
+    c.ok(
+        "mimo_random.setup",
+        json!({"setup": setup(levels, 600.0, false)}),
+    )
+    .await;
+    let mut handed = false;
+    for _ in 0..100 {
+        let r = c
+            .call_raw(
+                "seat.hand_off",
+                json!({"to": AGENT, "level": 3, "scope": "until_taken_back"}),
+            )
+            .await;
+        if r.get("error").is_none() {
+            handed = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(handed, "the agent connected");
+    let r = a
+        .ok(
+            "seat.request",
+            json!({"kind": "run", "module": "mimo_random"}),
+        )
+        .await;
+    c.ok("seat.setup_ready", json!({})).await;
+    c.ok("seat.approve", json!({"id": r["id"]})).await;
+    let mut obs = Client::connect(addr).await;
+    let start = a.send("mimo_random.start", json!({})).await;
+    building(&built, 1).await;
+    let t0 = Instant::now();
+    let back = tokio::time::timeout(
+        Duration::from_secs(2),
+        c.call_raw("seat.take_back", json!({})),
+    )
+    .await
+    .expect("the take-back is answered while the station is built");
+    assert!(back.get("error").is_none(), "{back}");
+    let took = t0.elapsed();
+    assert!(took < Duration::from_secs(1), "the take-back took {took:?}");
+    let r = a.answer(start, LONG).await.expect("the start is answered");
+    assert_eq!(r["error"]["reason"], "approval_void", "{r}");
+    let done = wait_mimo(&mut obs, "the end", |d| d["state"] == "finished").await;
+    let seen = phases(&obs);
+    assert!(
+        !seen.iter().any(|p| ARMED_OR_DRIVING.contains(&p.as_str())),
+        "drove on a voided approval: {seen:?} {done}"
+    );
+    let rep = obs.ok("mimo_random.report", json!({})).await["report"].clone();
+    assert_eq!(rep["loops"], 0, "{rep}");
+    eprintln!("take-back answered in {took:?}");
 }

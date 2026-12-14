@@ -15,6 +15,8 @@ all.
 
 from __future__ import annotations
 
+import os
+
 import numpy as np
 import pytest
 from conftest import fixture_path
@@ -275,7 +277,7 @@ def test_the_spectra_arrive_unit_aware(spectra):
     """The channel table is what carries the units, and rattlesnake's own
     save drops it — the generator puts it back for exactly this reason."""
     out, _path = spectra
-    environment = 'Random' if 'random' in _path else 'Modal'
+    environment = 'Random' if 'random' in os.path.basename(_path) else 'Modal'
     frf = out[f'{environment}_frf']
     assert frf.units_defined
     assert 'acceleration/force' in set(frf.ordinate_dim)
@@ -290,7 +292,7 @@ def test_coherence_comes_across_as_its_own_type(spectra):
     from hertzforge.core.data import Coherence, MultipleCoherence
 
     out, path = spectra
-    environment = 'Random' if 'random' in path else 'Modal'
+    environment = 'Random' if 'random' in os.path.basename(path) else 'Modal'
     coherence = out[f'{environment}_coherence']
     assert isinstance(coherence, MultipleCoherence)
     assert not isinstance(coherence, Coherence)
@@ -303,7 +305,7 @@ def test_the_coherence_is_a_measurement_and_not_noise(spectra):
     """Two shakers on a clean virtual plant: coherence should sit near one
     across the band, dipping only at anti-resonances."""
     out, path = spectra
-    environment = 'Random' if 'random' in path else 'Modal'
+    environment = 'Random' if 'random' in os.path.basename(path) else 'Modal'
     values = out[f'{environment}_coherence'].ordinate.real
     assert values.min() >= 0.0 and values.max() <= 1.0 + 1e-9
     frequency = out[f'{environment}_coherence'].abscissa
@@ -512,6 +514,77 @@ def test_the_drives_come_from_the_channel_table_not_from_elimination(tmp_path):
     frf = hertzforge.import_file(path)['Random_frf']
     assert frf.num_records == controls * drives
     assert set(frf.reference_dof) == {'105Z+', '106Z+'}, 'the feedback pair'
+
+
+def write_hammer_run(path, units, *, environments=(('Modal', None, (3,)),)):
+    """A Rattlesnake time recording of a hammer test: no channel has a
+    feedback device, and each environment, `(name, active rows or None
+    for all, reference indices counted among its own channels)`, states
+    its references."""
+    import netCDF4
+
+    channels, samples = len(units), 64
+    with netCDF4.Dataset(path, 'w', format='NETCDF4') as ds:
+        ds.sample_rate = 256.0
+        ds.createDimension('response_channels', channels)
+        ds.createDimension('time_samples', samples)
+        ds.createDimension('num_environments', len(environments))
+        ds.createVariable('time_data', 'f8',
+                          ('response_channels', 'time_samples'))[...] = (
+            np.random.default_rng(1).standard_normal((channels, samples)))
+        group = ds.createGroup('channels')
+        for name, values in (('node_number', [str(100 + i) for i in range(channels)]),
+                             ('node_direction', ['Z+'] * channels),
+                             ('unit', units),
+                             ('feedback_device', [''] * channels)):
+            group.createVariable(name, str, ('response_channels',))[:] = \
+                np.array(values, dtype=object)
+        ds.createVariable('environment_names', str, ('num_environments',))[:] = \
+            np.array([name for name, _rows, _refs in environments], dtype=object)
+        mask = np.zeros((channels, len(environments)), dtype='i1')
+        for index, (name, rows, references) in enumerate(environments):
+            active = list(range(channels)) if rows is None else list(rows)
+            mask[active, index] = 1
+            env = ds.createGroup(name)
+            env.createDimension('reference_channels', len(references))
+            env.createVariable('reference_channel_indices', 'i8',
+                               ('reference_channels',))[...] = references
+        ds.createVariable('environment_active_channels', 'i1',
+                          ('response_channels', 'num_environments'))[...] = mask
+    return path
+
+
+def test_a_hammers_force_is_a_reference(tmp_path):
+    """A modal hammer's force channel has no feedback device, the one
+    thing that made a channel a reference, so it came in a response and
+    a hammer run offered no FRFs (Brandon, 2026-11-13). The Modal
+    environment states its references; those are references."""
+    from hertzforge.project import Project
+
+    path = write_hammer_run(str(tmp_path / 'hammer.nc4'),
+                            ['m/s^2'] * 3 + ['N'])
+    out = hertzforge.import_file(path)
+    history = out['time_data']
+    assert history.reference_channels() == [('103Z+', 'force')]
+    assert history.response_channels() == [('100Z+', 'acceleration'),
+                                           ('101Z+', 'acceleration'),
+                                           ('102Z+', 'acceleration')]
+    assert out['channel_table'].roles() == ['response'] * 3 + ['reference']
+    project = Project()
+    project.add('Hammer', history)
+    assert 'compute_frfs' in dict(project.verbs('Hammer')), (
+        'Compute FRFs is offered')
+
+
+def test_an_environment_counts_its_references_among_its_own_channels(tmp_path):
+    """Rattlesnake numbers an environment's channels among those its
+    active-channel mask marks: the Modal run's reference 3 here is the
+    file's channel 5, not its channel 3."""
+    path = write_hammer_run(
+        str(tmp_path / 'two.nc4'), ['m/s^2'] * 5 + ['N'],
+        environments=(('Random', (0, 1), ()), ('Modal', (2, 3, 4, 5), (3,))))
+    table = hertzforge.import_file(path)['channel_table']
+    assert table.roles() == ['response'] * 5 + ['reference']
 
 
 def test_a_spectral_saves_time_data_splits_into_its_captures(tmp_path):

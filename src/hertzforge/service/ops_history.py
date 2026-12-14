@@ -14,7 +14,7 @@ from . import views as v
 from .descriptors import Operation, Option, Param
 from .ops_sine_shock import _record
 from .parsing import parse_numbers
-from .protocol import refused
+from .protocol import core_refusals, refused
 from .waterfalls import unit_text
 
 HISTORY = Param('history', 'Time history', 'enum', options_from='objects:time_history')
@@ -38,8 +38,11 @@ def kurtosis(project: Any, params: dict[str, Any]) -> list[dict]:
     is dimensionless."""
     from hertzforge.core.kurtosis import analyzed_span, channel_kurtosis
 
+    from .ops_project import narrowed
+
     name = params['history']
-    history = project[name]
+    # the channels picked, every channel when none is
+    history = narrowed(project, params, 'history')
     low, high = params['low'], params['high']
     if not low < high:
         raise refused(f'the band runs from its low edge up; {low:g} to {high:g} does not')
@@ -66,10 +69,8 @@ def amplitude_spectrum(project: Any, params: dict[str, Any]) -> list[dict]:
     this window, and the tallest line of one channel read off it."""
     name = params['history']
     history = project[name]
-    try:
+    with core_refusals():
         spectrum = history.amplitude_spectrum(window=params['window'])
-    except ValueError as error:
-        raise refused(str(error)) from None
     count = len(spectrum.response_dof)
     if params['record'] > count:
         raise refused(f'{name} has {count} channels; there is no channel {params["record"]}')
@@ -80,9 +81,8 @@ def amplitude_spectrum(project: Any, params: dict[str, Any]) -> list[dict]:
     drawn = [k for k in range(count) if spectrum.ordinate_dim[k] == quantity]
     lines = []
     for k in drawn:
-        y = np.asarray(spectrum.amplitude[k], dtype=float)
-        keep = np.isfinite(y) & (y > 0) & (f > 0)
-        lines.append(v.series(spectrum.label(k), 'measured', f[keep], y[keep]))
+        lines.append(v.drawable(spectrum.label(k), 'measured', f, spectrum.amplitude[k],
+                                positive=True, x_above_zero=True))
     unit = unit_text(quantity)
     rows = [v.row('Channel', spectrum.label(record), None, 'info')]
     try:
@@ -118,15 +118,11 @@ def resample_reading(project: Any, params: dict[str, Any]) -> list[dict]:
     name = params['history']
     history = project[name]
     record = _record(history, params['record'], name)
-    try:
+    with core_refusals():
         rate = float(history.sample_rate) / params['factor']
-    except ValueError as error:
-        raise refused(str(error)) from None
     frequencies = parse_numbers(params['frequencies'], 'a list of frequencies in Hz') or None
-    try:
+    with core_refusals():
         reading = read_resample(history, rate, record, frequencies=frequencies)
-    except ValueError as error:
-        raise refused(str(error)) from None
     looks = (('source', 'As recorded', 'reference'), ('bare', 'Decimated bare', 'abort'),
              ('after', 'Low-passed after', 'tolerance'), ('filtered', 'Filtered first',
                                                           'measured'))
@@ -134,9 +130,8 @@ def resample_reading(project: Any, params: dict[str, Any]) -> list[dict]:
     for key, label, role in looks:
         if key not in reading.spectra:
             continue
-        f, g = (np.asarray(a, dtype=float) for a in reading.spectra[key])
-        keep = np.isfinite(g) & (g > 0) & (f > 0)
-        lines.append(v.series(label, role, f[keep], g[keep]))
+        lines.append(v.drawable(label, role, *reading.spectra[key], positive=True,
+                                x_above_zero=True))
     top = max(float(np.max(line['x'])) for line in lines) if lines else reading.nyquist
     dropped = [v.region(reading.span, max(top, reading.nyquist), 'cut',
                         f'Dropped lines, above the {reading.span:g} Hz span')]
@@ -157,12 +152,16 @@ def resample_reading(project: Any, params: dict[str, Any]) -> list[dict]:
     return [view, v.reading(f'Resampling {name}, {reading.label}', rows)]
 
 
+#: the channels picked under the history (`ops_project.picks_param`)
+KURTOSIS_PICKS = Param('history_records', 'Records (blank: all)', 'string', default='')
+
+
 OPERATIONS = (
     Operation(
         id='project.kurtosis', title='Kurtosis', workspace='signals',
         summary='Each channel\'s kurtosis over the span its spectra are read from, judged '
                 'against a band: a Gaussian record reads 3.',
-        params=(HISTORY, LOW, HIGH), outputs=('reading',), run=kurtosis),
+        params=(HISTORY, LOW, HIGH, KURTOSIS_PICKS), outputs=('reading',), run=kurtosis),
     Operation(
         id='project.amplitude_spectrum', title='Amplitude Spectrum', workspace='signals',
         summary='The spectra of the channels of one quantity, scaled so a sine reads its peak '

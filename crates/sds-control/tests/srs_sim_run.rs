@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use support::schema::Schema;
-use support::{options, serve, sim_config, Client};
+use support::{assert_sent_by, logged, options, record_log, serve, sim_config, Client};
 
 const LONG: Duration = Duration::from_secs(120);
 
@@ -103,7 +103,6 @@ fn law_file(name: &str) -> PathBuf {
     let exe = std::env::current_exe().unwrap();
     exe.ancestors()
         .skip(1)
-        .take(4)
         .map(|d| d.join("wasm32-wasip2").join("release").join(&file))
         .find(|p| p.is_file())
         .unwrap_or_else(|| panic!("{file} is not built; run scripts/build_laws.sh"))
@@ -150,8 +149,126 @@ async fn auto_with_the_default_law_completes_inside_the_band() {
     }
 }
 
-/// srs-2: MANUAL fire within ±1 dB of the table, go to a rung, an early fire
-/// refused `not_yet`, then Stop with no pulse after.
+/// An arm over a shaker's ratings, acknowledged, logs the acknowledgement before
+/// the run folder opens; the folder's log keeps who acknowledged and what.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_acknowledged_arm_keeps_its_sender_in_the_run_folder() {
+    let addr = serve(Service::with_options(real(Duration::from_secs(30)))).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let mut cfg = config("auto");
+    cfg["feasibility"] = json!({
+        "shaker": {"name": "Bench shaker", "manufacturer": "", "model": "", "notes": "",
+                   "force_random": null, "force_sine": null, "force_shock": {"value": 4000, "basis": "Peak"},
+                   "max_velocity_ips": {"value": 70, "basis": "Peak"},
+                   "max_displacement_in_pp": {"value": 1e-6, "basis": "Peak"},
+                   "max_accel_bare_g": {"value": 100, "basis": "Peak"},
+                   "armature_mass_lb": 45, "overturning_moment_limit_lbf_in": null, "custom": []},
+        "moving_mass_lb": {"armature": 45, "slip_table": 0, "drive_adapter": 0, "fixturing": 0,
+                           "test_article": 5}
+    });
+    let id = run_id(&mut c, cfg).await;
+    assert_eq!(
+        c.refused("srs.arm", json!({})).await["reason"],
+        "feasibility_exceeded"
+    );
+    c.ok(
+        "srs.arm",
+        json!({"override_ack": "displacement checked on the bench"}),
+    )
+    .await;
+    c.ok("srs.start", json!({})).await;
+    let end = wait_end(&mut c, &id).await;
+    let log = record_log(&end).await;
+    let ack = logged(&log, "what", "feasibility_exceeded");
+    assert_eq!(ack["kind"], "override", "{ack}");
+    assert_eq!(ack["data"]["by"], "Shell (controller)", "{ack}");
+}
+
+/// A service built as the program builds it (a data root and no records root)
+/// records every run in its run folder under its data root, at the station's
+/// rate, a shot for the identification and one for every pulse. (Before the run
+/// record, this was the module's own capture, switched on in the setup.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_srs_run_records_under_the_data_root_at_the_station_rate() {
+    let mut o = real(Duration::from_secs(30));
+    o.capture_root = None;
+    let root = o.data_root.clone();
+    let addr = serve(Service::with_options(o)).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let id = run_id(&mut c, config("auto")).await;
+    c.ok("srs.start", json!({})).await;
+    let end = wait_end(&mut c, &id).await;
+    assert_eq!(end["end"]["outcome"], "completed", "{end}");
+    let n = rows(&mut c).await.len();
+    let folder = PathBuf::from(end["record"]["folder"].as_str().unwrap());
+    assert_eq!(
+        folder.parent(),
+        Some(root.as_path()),
+        "{}",
+        folder.display()
+    );
+    let t0 = Instant::now();
+    while !folder.join("end.json").is_file() {
+        assert!(
+            t0.elapsed() < Duration::from_secs(60),
+            "the record did not end"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let side: Value = serde_json::from_slice(
+        &std::fs::read(folder.join("streams/inputs/stream.json")).expect("a stream"),
+    )
+    .unwrap();
+    assert_eq!(side["fs_hz"], 20480.0, "{side}");
+    let shots = side["shots"].as_array().unwrap();
+    assert_eq!(shots.len(), n + 1, "{side}");
+    assert_eq!(shots[0]["what"], "identification");
+    let frames = side["frames"].as_u64().unwrap();
+    let width = side["channels"].as_array().unwrap().len() as u64;
+    let bytes = std::fs::metadata(folder.join("streams/inputs/telemetry.f32"))
+        .unwrap()
+        .len();
+    assert_eq!(bytes, frames * width * 4);
+    assert!(folder.join("law/law.json").exists());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Every command the seat holder sends a manual run is logged with its sender:
+/// the arm, the start, a fire and a level step.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn every_logged_command_names_its_sender() {
+    let addr = serve(Service::with_options(real(Duration::from_secs(30)))).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let id = run_id(&mut c, config("manual")).await;
+    c.ok("srs.arm", json!({})).await;
+    c.ok("srs.start", json!({})).await;
+    c.wait_for("waiting", LONG, |e| {
+        e.topic() == "srs.state"
+            && e.data()["phase"] == "waiting"
+            && e.data()["prediction"].is_object()
+    })
+    .await;
+    c.ok_when_ready("srs.fire", json!({}), LONG).await;
+    c.ok_when_ready("srs.level", json!({"delta_db": 1}), LONG)
+        .await;
+    c.ok("srs.stop", json!({})).await;
+    let end = wait_end(&mut c, &id).await;
+    let log = record_log(&end).await;
+    assert_sent_by(
+        &log,
+        &[
+            ("kind", "station"),
+            ("action", "start"),
+            ("action", "fire"),
+            ("kind", "level"),
+        ],
+        "Shell (controller)",
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn manual_moves_and_an_early_fire_then_the_stop() {
     let addr = serve(Service::with_options(real(Duration::from_secs(30)))).await;
@@ -494,4 +611,32 @@ async fn auto_pulses_are_spaced_at_the_time_between_pulses() {
     for w in starts.windows(2) {
         assert!(w[1] - w[0] >= 0.4 - 0.005, "pulses {} s apart", w[1] - w[0]);
     }
+}
+
+/// A between-pulse monitor on the control row, under the pulse's peak, holds the next
+/// pulses under the level: the control row is measured like any other input (it was
+/// not), and the finished run says a limit held its full-level pulses.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_monitor_on_the_control_row_holds_the_next_pulse_and_the_end_says_so() {
+    let addr = serve(Service::with_options(real(Duration::from_secs(30)))).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let mut cfg = config("auto");
+    cfg["schedule"] = json!({"mode": "auto", "levels_db": [0], "pulses": [3],
+                             "advance": "count", "max_pulses_per_level": 3});
+    cfg["limits"]["monitors"] =
+        json!([{"channel": 1, "unit": "g", "peak_ceiling": 0.5, "kind": "between_pulse"}]);
+    let id = run_id(&mut c, cfg).await;
+    c.ok("srs.start", json!({})).await;
+    let end = wait_end(&mut c, &id).await;
+    assert_eq!(end["end"]["outcome"], "completed", "{end}");
+    let words = end["end"]["message"].as_str().unwrap();
+    assert!(words.contains("held"), "{words}");
+    let rows = rows(&mut c).await;
+    assert!(
+        rows[1..]
+            .iter()
+            .all(|r| r["limit_scale"].as_f64().unwrap() < 1.0),
+        "{rows:?}"
+    );
 }

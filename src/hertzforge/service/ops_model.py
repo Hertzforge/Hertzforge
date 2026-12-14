@@ -13,22 +13,35 @@ import numpy as np
 from . import group_cells
 from . import views as v
 from .descriptors import Operation, Option, Param
-from .mesh import drawn_mesh, places_view
+from .mesh import element_colors, places_view, shown_mesh
 from .ops_geometry import entity_table
-from .parsing import parse_id_runs
-from .protocol import refused
+from .parsing import parse_id_runs, parse_optional_picks
+from .protocol import core_refusals, refused
 
 GEOMETRY = Param('geometry', 'Geometry', 'enum', options_from='objects:geometry')
 GROUPS = Param('groups', 'Element groups', 'string', default='')
 
 
+#: the Material list's entry whose modulus, ratio and density are typed in the form
+CUSTOM = 'custom'
+
+
 def _materials() -> tuple[Option, ...]:
     from hertzforge.core.fem import MATERIALS, RIGID
 
-    return tuple(Option(name, name) for name in MATERIALS if name != RIGID.name)
+    return (*(Option(name, name) for name in MATERIALS if name != RIGID.name),
+            Option(CUSTOM, 'Custom'))
 
 
 MATERIAL = Param('material', 'Material', 'enum', default='6061-T6', options=_materials())
+MATERIAL_NAME = Param('material_name', 'Name', 'string', default='',
+                      shown_with=('material', CUSTOM))
+MODULUS = Param('modulus', "Young's modulus", 'number', default=200e9, unit='Pa', min=0.0,
+                quantity='pressure', shown_with=('material', CUSTOM))
+POISSON = Param('poisson', "Poisson's ratio", 'number', default=0.3, min=-1.0, max=0.5,
+                step=0.01, shown_with=('material', CUSTOM))
+DENSITY = Param('density', 'Density', 'number', default=7850.0, unit='kg/m³', min=0.0,
+                quantity='density', shown_with=('material', CUSTOM))
 THICKNESS = Param('thickness', 'Plate thickness', 'number', default=3.0, unit='mm',
                   min=0.0, step=0.5)
 GROUPS_TO_MERGE = Param('groups', 'Element groups', 'string', default='')
@@ -43,7 +56,7 @@ TIE_KEEP = Param('keep', 'Tie (else pick the elements)', 'boolean', default=Fals
 REACH = Param('reach', 'Reach (the file\'s own numbers if its units are not defined)', 'number',
               default=0.0, unit='mm', min=0.0, step=0.1)
 TOLERANCE = Param('tolerance', 'Tolerance', 'number', default=0.0, unit='m', min=0.0,
-                  step=0.0001)
+                  step=0.0001, length=True)
 LEFT_OUT = Param('left_out', 'Places left out: node ids, or all', 'string', default='')
 #: a place the view was clicked on; not a setting of the form's
 TOGGLE = Param('toggle', 'Place clicked', 'string', default='', in_view=True)
@@ -63,11 +76,27 @@ def view_geometry(project: Any, params: dict[str, Any]) -> list[dict]:
     geometry = project[name]
     if solids.top_level(geometry):
         return [_drawn(name, geometry)[0]]
-    rows, triangles, lines = drawn_mesh(geometry)
-    return [v.shape3d(name, 'm' if geometry.units_defined else 'undefined',
-                      np.asarray(geometry.node_xyz, dtype=float)[rows], [],
-                      triangles=triangles, lines=lines,
-                      node_ids=np.asarray(geometry.node_id)[rows])]
+    return [_geometry_view(name, geometry)]
+
+
+def _geometry_view(name: str, geometry: Any) -> dict:
+    """A geometry drawn on its own: its elements, and the nodes no element uses as points."""
+    from . import scans
+
+    rows, triangles, lines = shown_mesh(geometry)
+    view = v.shape3d(name, 'm' if geometry.units_defined else 'undefined',
+                     np.asarray(geometry.node_xyz, dtype=float)[rows], [],
+                     triangles=triangles, lines=lines,
+                     node_ids=np.asarray(geometry.node_id)[rows],
+                     element_colors=element_colors(geometry, rows))
+    # the nodes no line or face is drawn through, as points: a geometry of
+    # measured points, or of nodes alone, drew nothing
+    points, note = scans.layers(geometry)
+    if points:
+        view['points'] = points
+    if note:
+        view['note'] = note
+    return view
 
 
 _family = group_cells.family
@@ -103,13 +132,34 @@ def _properties_reading(name: str, geometry: Any) -> dict:
     return v.reading(f'Element groups of {name}', rows)
 
 
+def _material(params: dict[str, Any]) -> Any:
+    """The library material picked, or a custom one from the numbers typed beside it, in
+    SI. A custom material cannot take a library material's name: the Element Groups table
+    reads that name as the library's numbers."""
+    from hertzforge.core.fem import MATERIALS, Material, material
+
+    if params['material'] != CUSTOM:
+        return material(params['material'])
+    name = params['material_name'].strip() or CUSTOM
+    if name in MATERIALS:
+        raise refused(f'{name} is a library material: pick it in Material, or give the '
+                      'custom material another name')
+    for key, said in (('modulus', "Young's modulus"), ('density', 'the density')):
+        if not params[key] > 0:
+            raise refused(f'{said} of a custom material is above 0, not {params[key]:g}')
+    with core_refusals():
+        poisson = group_cells.poissons_ratio(params['poisson'])
+    return Material(name, youngs_modulus=float(params['modulus']),
+                    density=float(params['density']), poissons_ratio=poisson)
+
+
 def group_properties(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.group_properties`: what the chosen element groups are made
-    of (`fem.GroupProperties`), many at once: a library material, and for
-    plates a thickness. Beams and points take more than that, a section, a
+    of (`fem.GroupProperties`), many at once: a library material or a custom
+    one typed number by number, and for plates a thickness. Beams and points take more than that, a section, a
     mass, a stiffness or a ground, in the Element Groups table; with no group
     named they are left alone, and one named is refused with where to go."""
-    from hertzforge.core.fem import GroupProperties, material
+    from hertzforge.core.fem import GroupProperties
 
     name = params['geometry']
     geometry = project[name]
@@ -120,7 +170,7 @@ def group_properties(project: Any, params: dict[str, Any]) -> list[dict]:
         taking = [g for g in chosen if _family(geometry, g) in ('face', 'volume')]
         if taking:
             chosen = taking
-    made = material(params['material'])
+    made = _material(params)
     thickness = params['thickness'] / 1000.0
     set_now = {}
     for group in chosen:
@@ -155,14 +205,6 @@ def _left_out(params: dict[str, Any], places: list[int]) -> set[int]:
         named ^= set(_ids(toggle, 'a node id'))
     return named & set(places)
 
-
-def _core_tolerance(geometry: Any) -> float:
-    """What `Project.merge_coincident_nodes` takes with none given: a millionth of the
-    diagonal of the extent, so what is marked is what merges."""
-    low, high = geometry.extent
-    return 1e-6 * float(np.linalg.norm(high - low) or 1.0)
-
-
 def _id_text(ids: set[int] | list[int]) -> str:
     """Ids as `_ids` reads them: a list in the order named, a set in order."""
     return ', '.join(str(i) for i in (sorted(ids) if isinstance(ids, set) else ids))
@@ -178,24 +220,16 @@ def merge_coincident_nodes(project: Any, params: dict[str, Any]) -> list[dict]:
     if not geometry.num_nodes:
         raise refused(f'{name} has no nodes to merge: mesh it first')
     groups = _groups(geometry, params['groups']) if params['groups'].strip() else None
-    tolerance = params['tolerance'] or _core_tolerance(geometry)
+    tolerance = params['tolerance'] or geometry.merge_tolerance()
     every = geometry.coincident_spots(tolerance, groups)
     places = [spot[0] for spot in every]
     out = _left_out(params, places)
     exclude = [node for spot in every if spot[0] in out for node in spot]
     if params['keep']:
-        before = len(geometry.node_id)
-        try:
+        with core_refusals():
             project.merge_coincident_nodes(name, tolerance=tolerance, groups=groups,
                                            exclude=exclude or None)
-        except ValueError as error:
-            raise refused(str(error)) from None
-        after = len(geometry.node_id)
-        return [v.reading(f'Coincident nodes of {name}', [
-            v.row('Nodes before', float(before), '', 'info'),
-            v.row('Nodes merged away', float(before - after), '', 'info'),
-            v.row('Places left out', float(len(out)), '', 'info'),
-            v.row('Nodes now', float(after), '', 'info')])]
+        return view_geometry(project, params)
     rows = [v.row('Places', float(len(places)), '', 'info'),
             v.row('Left out', _id_text(out) or 'none', None, 'info')]
     fold = geometry.merge_folds(tolerance, groups, exclude or None)
@@ -229,28 +263,24 @@ def merge_element_groups(project: Any, params: dict[str, Any]) -> list[dict]:
     chosen = _groups(project[name], params['groups'])
     if len(chosen) < 2:
         raise refused('name two or more element groups to merge, such as 1, 3')
-    try:
+    with core_refusals():
         project.merge_groups(name, chosen)
-    except ValueError as error:
-        raise refused(str(error)) from None
     return element_groups(project, params)
 
 
 def delete_element_groups(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.delete_element_groups`: element groups deleted with their
     elements and the nodes only they used, except nodes where data in the
-    project is measured or solved (`Project.delete_element_groups`)."""
+    project is measured or solved (`Project.delete_element_groups`). Every
+    group may go: a geometry with none is still a geometry, its solids left to
+    mesh again (Brandon, 2026-11-13)."""
     name = params['geometry']
     geometry = project[name]
     if not params['groups'].strip():
         raise refused('name the element groups to delete, such as 2, 4')
     chosen = _groups(geometry, params['groups'])
-    if len(chosen) == len(geometry.groups.ids):
-        raise refused('that is every element group: delete the geometry instead')
-    try:
+    with core_refusals():
         project.delete_element_groups(name, chosen)
-    except ValueError as error:
-        raise refused(str(error)) from None
     return element_groups(project, params)
 
 
@@ -360,14 +390,9 @@ def tie_elements(project: Any, params: dict[str, Any]) -> list[dict]:
         else:
             raise refused(f'the geometry has no element group {to!r}; a second patch of '
                           'elements has its own field')
-    try:
-        found = project.tie_elements(name, patch, target)
-    except (ValueError, KeyError) as error:
-        raise refused(str(error).strip("'")) from None
-    return [v.reading(f'Tie on {name}', [
-        v.row('Links added', float(found['links']), '', 'info'),
-        v.row('Nodes already shared', float(found['shared']), '', 'info'),
-        v.row('Links in group', str(found['group']), None, 'info')])]
+    with core_refusals():
+        project.tie_elements(name, patch, target)
+    return view_geometry(project, params)
 
 
 def align_meshes(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -384,16 +409,9 @@ def align_meshes(project: Any, params: dict[str, Any]) -> list[dict]:
     out = _left_out(params, places)
     exclude = sorted(out) or None
     if params['keep']:
-        try:
-            found = project.align_meshes(name, reach, groups, exclude)
-        except ValueError as error:
-            raise refused(str(error)) from None
-        farthest = (v.row('Farthest move', float(found['farthest']) * 1000.0, 'mm', 'info')
-                    if geometry.units_defined
-                    else v.row('Farthest move', float(found['farthest']), None, 'info'))
-        return [v.reading(f'Aligned meshes of {name}', [
-            v.row('Nodes moved', float(found['moved']), '', 'info'),
-            v.row('Moves left out', float(len(out)), '', 'info'), farthest])]
+        with core_refusals():
+            project.align_meshes(name, reach, groups, exclude)
+        return view_geometry(project, params)
     moves = [move for move in every if int(move[0]) not in out]
     rows = [v.row('Moves', float(len(every)), '', 'info'),
             v.row('Left out', _id_text(out) or 'none', None, 'info')]
@@ -405,6 +423,65 @@ def align_meshes(project: Any, params: dict[str, Any]) -> list[dict]:
     return [v.reading(f'Align Meshes on {name}', rows),
             places_view(geometry, f'What would move on {name}', 'project.align_meshes', held,
                          places, out, 'Click a move to leave it out or put it back')]
+
+
+SOLIDS = Param('geometry', 'Geometry', 'enum', options_from='verb:remove_internal_nodes')
+SURFACE_SHAPES = Param('shapes', 'Shape set (none: the geometry alone)', 'enum',
+                       options_from='objects:shape_set', default='')
+SURFACE_MODES = Param('modes', 'Modes (blank: all)', 'string', default='')
+SURFACE_KEEP = Param('keep', 'Keep (else show what would be kept)', 'boolean', default=False)
+
+
+def _size(count: int) -> str:
+    """A byte count in words, three figures."""
+    for unit, scale in (('GB', 1e9), ('MB', 1e6), ('kB', 1e3)):
+        if count >= scale:
+            return f'{count / scale:.3g} {unit}'
+    return f'{count} bytes'
+
+
+def remove_internal_nodes(project: Any, params: dict[str, Any]) -> list[dict]:
+    """`project.remove_internal_nodes`: the nodes inside a picked geometry's element groups,
+    or inside the element groups picked, dropped and their solids replaced by their outer
+    faces, and a shape set picked with them cut to the nodes kept. Only what is picked is
+    reduced. Shown first: how many nodes go and stay, the set's DOFs, the file size saved,
+    and the surface drawn; with `keep`, the surface and the set added
+    (`Project.remove_internal_nodes`)."""
+    name = params['geometry']
+    shapes = params['shapes'] or None
+    # the groups picked in the tree, every group when the geometry is picked whole
+    groups = _groups(project[name], params['groups']) if params['groups'].strip() else None
+    # the modes picked under the set, every one when it is picked whole
+    modes = (None if shapes is None
+             else parse_optional_picks(params['modes'], project[shapes].num_shapes, 'mode'))
+    if params['keep']:
+        with core_refusals():
+            done = project.remove_internal_nodes(name, shapes, modes, groups)
+        return [_geometry_view(done['geometry'], project[done['geometry']])]
+    with core_refusals():
+        made, cut, report = project.surface_of(name, shapes, modes, groups)
+    rows = [v.row('Nodes', float(report['nodes']), '', 'info'),
+            v.row('Kept', float(report['kept']), '', 'info'),
+            v.row('Removed', float(report['removed']), '', 'info')]
+    if report['held']:
+        rows.append(v.row('Kept inside, where data is measured', float(report['held']), '',
+                          'info'))
+    rows += [v.row('Solid elements replaced', float(report['solids']), '', 'info'),
+             v.row('Faces made', float(report['faces']), '', 'info')]
+    if shapes is not None:
+        before, after = report['dofs']
+        rows.append(v.row(f'{shapes} DOFs', f'{before:,} to {after:,}', None, 'info'))
+        if cut.num_shapes < project[shapes].num_shapes:
+            rows.append(v.row(f'{shapes} modes', f'{cut.num_shapes} of '
+                              f'{project[shapes].num_shapes}, as picked', None, 'info'))
+    what = 'geometry and set' if shapes is not None else 'geometry'
+    surface = 'surface and set' if shapes is not None else 'surface'
+    saved = report['bytes'] - report['surface_bytes']
+    rows += [v.row(f'File size, {what}', _size(report['bytes']), None, 'info'),
+             v.row(f'File size, {surface}', _size(report['surface_bytes']), None, 'info'),
+             v.row('Saved once the full model is deleted', _size(max(saved, 0)), None, 'info')]
+    return [v.reading(f'Remove Internal Nodes of {name}', rows),
+            _geometry_view(f'Surface of {name}', made)]
 
 
 def _kept(params: dict[str, Any]) -> bool:
@@ -419,9 +496,10 @@ OPERATIONS = (
         id='project.group_properties', title='Element Group Properties',
         workspace='geometry',
         summary='What element groups are made of, for Solve Modes: a library '
-                'material, and for plates a thickness. Every group when none '
-                'are named, or "1, 3".',
-        params=(GEOMETRY, GROUPS, MATERIAL, THICKNESS), outputs=('reading',),
+                'material or a custom one, and for plates a thickness. Every group '
+                'when none are named, or "1, 3".',
+        params=(GEOMETRY, GROUPS, MATERIAL, MATERIAL_NAME, MODULUS, POISSON, DENSITY,
+                THICKNESS), outputs=('reading',),
         run=group_properties, edits=True),
     Operation(
         id='project.merge_coincident_nodes', title='Merge Coincident Nodes',
@@ -430,7 +508,16 @@ OPERATIONS = (
                 'left in merged into one node; tolerance 0 for the core\'s own.',
         params=(GEOMETRY, GROUPS, TOLERANCE, LEFT_OUT, TOGGLE, MERGE_KEEP),
         outputs=('reading', 'shape3d'),
-        run=merge_coincident_nodes, edits=True, edits_when=_kept),
+        run=merge_coincident_nodes, edits=True, edits_when=_kept, commits='keep'),
+    Operation(
+        id='project.remove_internal_nodes', title='Remove Internal Nodes', workspace='geometry',
+        summary='The nodes inside each element group of the picked geometry, or of the '
+                'element groups picked, dropped and their solids replaced by their outer '
+                'faces, and a shape set picked with them cut to the nodes kept, as new '
+                'objects, to make a large model\'s file smaller.',
+        params=(SOLIDS, GROUPS, SURFACE_SHAPES, SURFACE_MODES, SURFACE_KEEP),
+        outputs=('reading', 'shape3d'), run=remove_internal_nodes,
+        edits=True, edits_when=_kept, commits='keep', opens_previewed=True),
     Operation(
         id='project.element_groups', title='Element Groups', workspace='geometry',
         summary='A geometry\'s element groups: each one\'s name, what its elements are, '
@@ -454,7 +541,7 @@ OPERATIONS = (
                 'nearest node of an element group or a second patch.',
         params=(GEOMETRY, ELEMENTS, TIE_TO, TIE_SECOND, TIE_SIDE, TIE_ADD, TIE_DROP, TIE_KEEP),
         outputs=('reading', 'shape3d'), run=tie_elements,
-        edits=True, edits_when=_kept),
+        edits=True, edits_when=_kept, commits='keep'),
     Operation(
         id='project.align_meshes', title='Align Meshes', workspace='geometry',
         summary='Where parts meshed apart meet, every move of a coarser node onto a finer '
@@ -462,5 +549,5 @@ OPERATIONS = (
                 'half the coarsest spacing.',
         params=(GEOMETRY, GROUPS, REACH, LEFT_OUT, TOGGLE, ALIGN_KEEP),
         outputs=('reading', 'shape3d'), run=align_meshes,
-        edits=True, edits_when=_kept),
+        edits=True, edits_when=_kept, commits='keep'),
 )

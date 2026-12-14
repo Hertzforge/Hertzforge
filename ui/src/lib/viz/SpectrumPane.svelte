@@ -1,9 +1,12 @@
 <script lang="ts">
+	import { rangedColumns, snappedRange } from './axes';
 	import { copyCanvas, plotBackground } from './copyImage';
+	import { chooseScale, scaleChoice, scaleKey } from './plotScales.svelte';
 	/**
 	 * x-y line view (spectra and anything else on two axes), drawn with uPlot.
 	 *
-	 * Log or linear axes come from the view. Each series' role sets its dash pattern and width;
+	 * Log or linear axes come from the view, or with `scaleToggle` from the choice kept for what
+	 * is plotted (`plotScales`). Each series' role sets its dash pattern and width;
 	 * color is the second cue, and the legend names the line style in words. Panes with the same
 	 * `link` share a cursor on x through the CursorHub, and a shape view of the same result with
 	 * that `link` puts its playback time on the plot as a line that drags to seek. Live updates keep the axes still: the
@@ -15,14 +18,19 @@
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import type { Series, SpectrumView, SpectrumHandle } from '$lib/protocol/types';
 	import { cssVar, theme } from '$lib/theme/theme.svelte';
-	import { alignSeries, valueAt } from './align';
-	import { cursors, playheadGroup, playheads } from './cursor';
+	import { glyphBox, windowStrips, draggedSpan, framesText, previewFrames, railShare, windowGlyph, windowGradient, type DragPart } from './frames';
+	import type { Region } from '$lib/protocol/types';
+	import { alignSeries, nearestLine, valueAt } from './align';
+	import { cursors, playheadGroup, playheads, withinData } from './cursor';
 	import { formatFixed, formatTick } from './format';
 	import { decadeStride, logRange, logTicks, mantissasFor } from './logTicks';
-	import { drawBox, drawMarker, haloText, markerSvgPath, type Area, type BoxRow } from './paneDraw';
+	import { drawBox, drawMarker, haloText, labelRows, markerSvgPath, type Area, type BoxRow } from './paneDraw';
+	import { drawnEdges, heldIn, heldWithin, letGo, pressed, pressedPart, previewCuts, settled, spanText } from './keptSpan';
+	import { axesAt, CLICK_PX, dragScale, panFractions, wheelScale } from './mouseModel';
 	import { markerIndices, minorSplits, panBy, TICK_SPACE, zoomAbout, type Corner, type GridMode, type LegendMode, type PaneMarks, type PaneNote, type SeriesOverride, type TickDensity, type ZoomChange } from './paneOptions';
 	import { MARKER_WORDS, seriesLooks, type MarkerShape } from './roles';
 	import { stepsPath } from './steps';
+	import { showsWhole, spanAsker, spanSeries } from './spanSource';
 
 	interface Props {
 		view: SpectrumView;
@@ -43,8 +51,12 @@
 		scope?: string;
 		/** A click on the plot (not a drag), with the x it landed on: a cursor the caller places. */
 		onPick?: (x: number) => void;
-		/** A draggable region released at new edges: its index in `view.regions`, and the edges in x. */
+		/** A draggable region released at new edges: its index in the regions drawn, and the edges in x. */
 		onspan?: (region: number, x0: number, x1: number) => void;
+		/** A draggable region moved, still held: its index and its edges in x as they stand. */
+		onspanmove?: (region: number, x0: number, x1: number) => void;
+		/** Regions drawn in place of the view's own: they change without the plot being built again. */
+		regions?: Region[] | null;
 		/** The x range on screen, each time it changes: a zoom the caller reads as a band. */
 		onRange?: (low: number, high: number) => void;
 		/** An x to mark with a line, such as the cursor a fit is at; null for none. */
@@ -53,6 +65,8 @@
 		guides?: number[];
 		/** The marker can be dragged: `x` where it is, `fraction` of the way down the plot. `done` on release. */
 		onMarkerDrag?: (x: number, fraction: number, moved: { x: boolean; y: boolean }, done: boolean) => void;
+		/** The marker's drag up and down sets a damping, so its grip says so; otherwise it only moves across. */
+		markerDamping?: boolean;
 		/** A handle let go at `decibels`. */
 		onhandle?: (handle: SpectrumHandle, decibels: number) => void;
 
@@ -65,21 +79,24 @@
 		readout?: boolean;
 		/** The Copy Image button above the plot. */
 		copyButton?: boolean;
+		/**
+		 * A Lin/Log choice for each axis above the plot, kept for what is plotted (`scaleOf`) and
+		 * not for the window: a PSD's log axes say nothing of a time history's.
+		 */
+		scaleToggle?: boolean;
+		/** What is plotted, as the choice of scales is kept: the kinds of the objects selected. */
+		scaleOf?: string;
 		/** Each series' look in place of its role's, by index into `view.series`. */
 		styles?: (SeriesOverride | undefined)[];
 		/** A legend entry pressed, by series index; with it the entries are buttons. */
 		onlegend?: (index: number) => void;
 		/** An x range the caller holds; null lets the pane range itself. */
 		xFixed?: [number, number] | null;
-		/** Box zoom on y as well as x. */
-		zoomY?: boolean;
 		/**
-		 * Zooms (a box, the wheel, a double-click to reset) are reported and not applied: the
+		 * Zooms and pans (the mouse model, `mouseModel.ts`) are reported and not applied: the
 		 * caller holds the ranges through `xFixed` and `yFixed`.
 		 */
 		onZoom?: (change: ZoomChange) => void;
-		/** The wheel zooms x about the pointer; sideways, or with Shift, it pans. */
-		wheelZoom?: boolean;
 		/** Keep drawing the view as it was when this turned on. */
 		frozen?: boolean;
 		/** Cursor lines, marked points and the lines of their readout. */
@@ -111,19 +128,22 @@
 		marker = null,
 		guides = [],
 		onMarkerDrag,
+		markerDamping = false,
 		onhandle,
 		onspan,
+		onspanmove,
+		regions = null,
 		grid = 'major',
 		legend = 'outside',
 		legendCorner = 'top-right',
 		readout = true,
 		copyButton = true,
+		scaleToggle = false,
+		scaleOf,
 		styles = [],
 		onlegend,
 		xFixed = null,
-		zoomY = false,
 		onZoom,
-		wheelZoom = false,
 		frozen = false,
 		marks = null,
 		notes = [],
@@ -141,10 +161,21 @@
 		if (!frozen) frozenView = null;
 		else if (!untrack(() => frozenView)) frozenView = untrack(() => viewIn);
 	});
-	const view = $derived(frozenView ?? viewIn);
+	/** The view as the caller gave it (or as it froze). */
+	const baseView = $derived(frozenView ?? viewIn);
+	/** The curves the service sent for the x range shown, while the plot is zoomed (`SpectrumView.span`). */
+	let spanned = $state.raw<{ of: SpectrumView; series: Series[] } | null>(null);
+	/** What is drawn: the view, with the samples of the span shown in place of its thinned curves. */
+	const view = $derived(spanned && spanned.of === baseView ? { ...baseView, series: spanned.series } : baseView);
+	/** The regions drawn: the caller's when it gives some, else the view's own. */
+	const shownRegions = $derived(regions ?? view.regions ?? []);
+	/**
+	 * While a span of frames is there to drag (the Averaging form is open) the pointer reads nothing:
+	 * a cursor line following it hides the edges it is reaching for.
+	 */
+	const quiet = $derived(shownRegions.some((r) => r.snap));
 
 	/** Zooms are taken in by the pane itself and not left to uPlot: y zooms, wheel zooms, or the caller holds the ranges. */
-	const ownZoom = $derived(zoomY || wheelZoom || onZoom !== undefined);
 	/** A y range zoomed to on the pane, when the pane holds its own zoom. */
 	let yZoom: [number, number] | null = null;
 
@@ -175,8 +206,14 @@
 	const shownGroup = $derived(view.groups?.length ? view.groups[Math.min(group, view.groups.length - 1)] : null);
 	const inGroup = (i: number) => !shownGroup || shownGroup.series.includes(i);
 
-	const logX = $derived(view.x.scale === 'log');
-	const logY = $derived(view.y.scale === 'log');
+	/** The scales chosen on the plot for what it shows; an axis never chosen takes the view's. */
+	const scalesAt = $derived(scaleKey(scaleOf ?? scope, view.x.unit ?? ''));
+	const chosen = $derived(scaleChoice(scalesAt));
+	const choosesX = $derived(scaleToggle);
+	/** Values at or under zero cannot go on a log axis, so it is offered only where none are, or where the view is log already. */
+	const choosesY = $derived(scaleToggle && (view.y.scale === 'log' || view.series.every((s, i) => !inGroup(i) || s.y.every((value) => !(value <= 0)))));
+	const logX = $derived(choosesX && chosen.x !== undefined ? chosen.x : view.x.scale === 'log');
+	const logY = $derived(choosesY && chosen.y !== undefined ? chosen.y : view.y.scale === 'log');
 
 	/**
 	 * Per-series style, with measured series stepping through the blue family and followers dashed;
@@ -198,6 +235,16 @@
 	/** Plot order: draw low-z roles first so the measured line stays on top. */
 	const drawOrder = $derived([...styled].sort((a, b) => a.style.z - b.style.z || a.index - b.index));
 
+	/**
+	 * The line the cursor rests on near `x`: one of the first curve shown that was computed per
+	 * line, so the readout gives values computed there and not ones read between two lines.
+	 * Null where no such curve reaches `x`, and the cursor then follows the pointer.
+	 */
+	function snapX(x: number): number | null {
+		const first = styled.find((e) => e.shown && (e.series.shape ?? 'line') === 'line');
+		return first ? nearestLine(first.series, x, logX) : null;
+	}
+
 	const readouts = $derived(
 		styled.map(({ series }) => (cursorX === null ? null : valueAt(series, cursorX, logX, logY)))
 	);
@@ -207,11 +254,11 @@
 	}
 
 	/** What, beyond the view, changes how the plot is built: a change rebuilds it. */
-	const optionsKey = $derived(JSON.stringify([styles, grid, xTicks, yTicks, xLabel, yLabel, envelope, zoomY, ownZoom, shownGroup?.label ?? null]));
+	const optionsKey = $derived(JSON.stringify([styles, grid, xTicks, yTicks, xLabel, yLabel, envelope, shownGroup?.label ?? null]));
 
 	function keyOf(v: SpectrumView): string {
 		const xs = v.series.map((s) => [s.name, s.role, s.shape ?? 'line', s.x.length, s.x[0], s.x[s.x.length - 1]]);
-		return JSON.stringify([v.x, v.y, xs, v.regions ?? [], theme.version, optionsKey]);
+		return JSON.stringify([v.x, v.y, xs, theme.version, optionsKey, logX, logY]);
 	}
 
 	/**
@@ -219,7 +266,7 @@
 	 * choosing another group keeps the axes where they were.
 	 */
 	function shownCols(cols: ArrayLike<number | null>[]): ArrayLike<number | null>[] {
-		return cols.filter((_, i) => styled[i]?.kept !== false);
+		return rangedColumns(view.series, cols, (i) => styled[i]?.kept !== false);
 	}
 
 	function finiteExtent(values: ArrayLike<number | null>[], positive: boolean): [number, number] | null {
@@ -236,25 +283,18 @@
 		return lo <= hi ? [lo, hi] : null;
 	}
 
-	function linearRange(lo: number, hi: number): [number, number] {
-		if (lo === hi) {
-			const pad = Math.abs(lo) * 0.1 || 1;
-			return [lo - pad, hi + pad];
-		}
-		const span = hi - lo;
-		const mag = 10 ** Math.floor(Math.log10(span));
-		const step = span / mag > 5 ? mag : span / mag > 2 ? mag / 2 : mag / 5;
-		const a = lo >= 0 && lo - span * 0.04 < 0 ? 0 : Math.floor((lo - span * 0.04) / step) * step;
-		const b = Math.ceil((hi + span * 0.04) / step) * step;
-		return [a, b];
-	}
-
 	/** y range for data, snapped; with `live`, only moves when the data leaves it or shrinks far inside. */
-	function nextYRange(cols: ArrayLike<number | null>[]): [number, number] {
+	function nextYRange(cols: ArrayLike<number | null>[], xs?: ArrayLike<number>): [number, number] {
 		if (yFixed) return yFixed;
 		if (yZoom) return yZoom;
-		const ext = finiteExtent(shownCols(cols), logY) ?? (logY ? [1e-4, 1] : [0, 1]);
-		const target = logY ? logRange(ext[0], ext[1]) : linearRange(ext[0], ext[1]);
+		// a plot that opens on part of its x (`x_home`) is ranged on what that part holds
+		const home = view.x_home;
+		const within = home && xs ? shownCols(cols).map((col) => Array.from(col, (value, i) => (xs[i] >= home[0] && xs[i] <= home[1] ? value : null))) : shownCols(cols);
+		const ext = finiteExtent(within, logY) ?? (logY ? [1e-4, 1] : [0, 1]);
+		let target = logY ? logRange(ext[0], ext[1]) : snappedRange(ext[0], ext[1]);
+		// the windows of averaging frames stand on a rail along the top: the curves keep clear of it
+		const rail = logY ? 0 : railShare(shownRegions);
+		if (rail) target = [target[0], target[0] + (target[1] - target[0]) / (1 - rail)];
 		if (!live || !yRange) return target;
 		const [a, b] = yRange;
 		const inside = ext[0] >= a && ext[1] <= b;
@@ -291,7 +331,20 @@
 	/** The plot, axes and curves, as an image on the clipboard. */
 	async function copyImage() {
 		if (!plot) return;
-		copiedImage = await copyCanvas(plot.ctx.canvas, plotBackground(plotEl), undefined, view.title);
+		// the regions are elements over the canvas: they are painted onto a copy of it
+		let source = plot.ctx.canvas;
+		if (drawnRegions.length) {
+			const copy = document.createElement('canvas');
+			copy.width = source.width;
+			copy.height = source.height;
+			const ctx = copy.getContext('2d');
+			if (ctx) {
+				ctx.drawImage(source, 0, 0);
+				paintRegions(ctx, { left: plot.bbox.left, top: plot.bbox.top, width: plot.bbox.width, height: plot.bbox.height }, devicePixelRatio || 1);
+				source = copy;
+			}
+		}
+		copiedImage = await copyCanvas(source, plotBackground(plotEl), undefined, view.title);
 		if (copiedImage) setTimeout(() => (copiedImage = null), 1500);
 	}
 
@@ -299,6 +352,10 @@
 	let markerLine: HTMLDivElement | null = null;
 	/** The view's regions, shaded behind the curves, one element each. */
 	let regionEls: HTMLDivElement[] = [];
+	/** The regions `regionEls` draw, one for one: the ones shown, or the frames a drag would leave. */
+	let drawnRegions: Region[] = [];
+	/** The share of the plot's height the window rail had when the plot was built. */
+	let builtRail = 0;
 	/** Where a press on the plot began, to tell a click from a drag. */
 	let pressedAt: number | null = null;
 
@@ -308,11 +365,16 @@
 		const kept = !followX && plot && plot.scales.x.min != null && plot.scales.x.max != null && keptTitle === view.title
 			? { min: plot.scales.x.min, max: plot.scales.x.max }
 			: null;
+		if (keptTitle !== view.title) {
+			// another plot: what was zoomed by hand on the last one is not this one's
+			zoomed = false;
+			yZoom = null;
+		}
 		keptTitle = view.title;
 		destroyPlot();
 		const data = alignSeries(view.series, logX, logY);
 		const [xs, ...cols] = data;
-		yRange = nextYRange(cols);
+		yRange = nextYRange(cols, xs as ArrayLike<number>);
 		const axisColor = cssVar('--plot-axis');
 		const gridColor = cssVar('--plot-grid');
 		const tickFont = font(11);
@@ -333,10 +395,17 @@
 			cursor: {
 				y: false,
 				points: { show: false },
-				drag: ownZoom ? { x: true, y: zoomY, uni: zoomY ? 24 : undefined, setScale: false } : { x: true, y: false, setScale: true },
+				// the mouse is the pane's own (pyqtgraph's model, `mouseModel.ts`), not uPlot's box
+				drag: { x: false, y: false, setScale: false },
 				focus: { prox: -1 },
-				// a double-click resets the zoom the pane holds, or tells the caller to
-				bind: ownZoom ? { dblclick: () => () => (resetZoom(), null) } : undefined
+				// a double-click views all, as the menu's View All does
+				bind: { dblclick: () => () => (resetZoom(), null) },
+				// the line drawn rests on the nearest computed line, as the readout does
+				move: (u, left, top) => {
+					if (left < 0 || quiet) return [left, top];
+					const x = snapX(u.posToVal(left, 'x'));
+					return [x === null ? left : u.valToPos(x, 'x'), top];
+				}
 			},
 			scales: {
 				x: {
@@ -415,25 +484,30 @@
 				}))
 			],
 			hooks: {
-				drawAxes: [drawMinorGrid, drawEnvelopes],
+				drawAxes: [drawMinorGrid, drawBands, drawEnvelopes],
 				draw: [placePlayLine, placeMarker, placeGuides, placeRegions, placeHandles, drawSeriesMarkers, drawMarks],
 				setScale: [
 					(u, key) => {
-						if (key === 'x' && onRange && u.scales.x.min != null && u.scales.x.max != null) onRange(u.scales.x.min, u.scales.x.max);
+						// the range shown, on the area, for scripts that picture a plot zoomed to a range
+						if ((key === 'x' || key === 'y') && u.scales[key].min != null && u.scales[key].max != null) {
+							u.over.dataset[key] = `${u.scales[key].min} ${u.scales[key].max} ${key === 'x' ? logX : logY}`;
+						}
+						if (key === 'x' && !keepingX && onRange && u.scales.x.min != null && u.scales.x.max != null) onRange(u.scales.x.min, u.scales.x.max);
+						if (key === 'x' && !keepingX) askSpan();
 					}
 				],
-				setSelect: [takeSelection],
 				setSize: [measureArea],
 				setCursor: [
 					(u) => {
 						const left = u.cursor.left ?? -1;
-						if (left < 0) {
+						if (left < 0 || quiet) {
 							cursorIsLocal = false;
 							if (view.link) cursors.clear(view.link, paneId);
 							else cursorX = null;
 							return;
 						}
-						const x = u.posToVal(left, 'x');
+						const raw = u.posToVal(left, 'x');
+						const x = snapX(raw) ?? raw;
 						cursorIsLocal = true;
 						if (view.link) cursors.set(view.link, x, paneId);
 						else cursorX = x;
@@ -443,7 +517,9 @@
 		};
 
 		plot = new uPlot(opts, plotData, plotEl);
-		structureKey = keyOf(view);
+		// the area the mouse zooms and pans, for scripts that picture a zoomed plot
+		plot.over.dataset.testid = 'spectrum-area';
+		structureKey = keyOf(baseView);
 		playLine = document.createElement('div');
 		playLine.className = 'playline';
 		playLine.title = 'Drag to move playback';
@@ -452,36 +528,38 @@
 		playLine.addEventListener('pointerdown', startDrag);
 		plot.over.appendChild(playLine);
 		placePlayLine();
-		markerLine = document.createElement('div');
-		markerLine.className = 'marker';
-		if (onMarkerDrag) {
-			const grip = document.createElement('div');
-			grip.className = 'marker-grip';
-			grip.title = 'Drag across to move the cursor, up and down to set the damping';
-			// the line's own drag, not the plot's zoom
-			grip.addEventListener('mousedown', (e) => e.stopPropagation());
-			grip.addEventListener('click', (e) => e.stopPropagation());
-			grip.addEventListener('pointerdown', startMarkerDrag);
-			markerLine.appendChild(grip);
+		// a rebuild mid-drag (a reply adding the pending mode's curve) keeps the line in hand where
+		// the drag has it, and the drag goes on
+		if (markerLine && markerHeld) {
+			plot.over.appendChild(markerLine);
+		} else {
+			markerLine = document.createElement('div');
+			markerLine.className = 'marker';
+			if (onMarkerDrag) {
+				// a thing to grab, solid and red as the earlier toolset drew it: at a dashed pixel
+				// it read as a grid line (Brandon, 2026-11-14)
+				markerLine.classList.add('draggable');
+				const grip = document.createElement('div');
+				grip.className = markerDamping ? 'marker-grip damping' : 'marker-grip';
+				grip.title = markerDamping
+					? 'Drag across to move the cursor, up and down to set the damping'
+					: 'Drag to move the line';
+				// the line's own drag, not the plot's zoom
+				grip.addEventListener('mousedown', (e) => e.stopPropagation());
+				grip.addEventListener('click', (e) => e.stopPropagation());
+				grip.addEventListener('pointerdown', startMarkerDrag);
+				markerLine.appendChild(grip);
+			}
+			plot.over.appendChild(markerLine);
+			placeMarker();
 		}
-		plot.over.appendChild(markerLine);
-		placeMarker();
 		guideEls = [];
 		placeGuides();
-		regionEls = (view.regions ?? []).map((r, k) => {
-			const el = document.createElement('div');
-			el.className = `region ${r.kind}`;
-			if (r.label) el.title = r.label;
-			if (r.drag && onspan) {
-				// dragged in the top layer, so the press is the span's and not a zoom
-				el.classList.add('drag');
-				el.addEventListener('mousedown', (e) => e.stopPropagation());
-				el.addEventListener('pointerdown', (e) => startSpan(e, k, el));
-				plot!.over.appendChild(el);
-			} else plot!.under.appendChild(el);
-			return el;
-		});
-		placeRegions();
+		regionEls = [];
+		builtRail = logY ? 0 : railShare(shownRegions);
+		// a rebuild under a span being dragged keeps the span in hand, as it does the cursor line
+		if (spanInHand) plot.over.appendChild(spanInHand);
+		drawRegions(shownRegions, spanInHand);
 		handleEls = [];
 		placeHandles();
 		plot.over.addEventListener('mousedown', (e) => (pressedAt = e.clientX));
@@ -489,11 +567,13 @@
 			const moved = pressedAt === null ? 0 : Math.abs(e.clientX - pressedAt);
 			pressedAt = null;
 			if (!plot || !onPick || moved > 3) return;
-			onPick(plot.posToVal(e.clientX - plot.over.getBoundingClientRect().left, 'x'));
+			const raw = plot.posToVal(e.clientX - plot.over.getBoundingClientRect().left, 'x');
+			onPick(withinData(snapX(raw) ?? raw, view.series));
 		});
-		if (wheelZoom) plot.over.addEventListener('wheel', onWheel, { passive: false });
 		if (xFixed) plot.setScale('x', { min: xFixed[0], max: xFixed[1] });
 		else if (kept) plot.setScale('x', kept);
+		// it opens on the range the view names (a requirement's own band), not on all its data
+		else if (view.x_home && (!logX || view.x_home[0] > 0)) plot.setScale('x', { min: view.x_home[0], max: view.x_home[1] });
 		appliedX = xFixed;
 		measureArea();
 		resizeObs = new ResizeObserver(() => {
@@ -507,17 +587,29 @@
 
 	function update() {
 		if (!plot) return;
-		if (keyOf(view) !== structureKey) return build();
+		if (keyOf(baseView) !== structureKey) return build();
 		const [xs, ...cols] = alignSeries(view.series, logX, logY);
-		const next = nextYRange(cols);
+		const next = nextYRange(cols, xs as ArrayLike<number>);
 		const plotData = [xs, ...drawOrder.map((o) => cols[o.index])] as uPlot.AlignedData;
 		// Without its scale reset, setData only swaps the data and draws nothing; setting the y range
 		// (held for live data, or moved) is what draws it. `redraw()` is not used: before the first
 		// draw it would set the x range from a scale not yet computed.
 		plot.setData(plotData, false);
+		// uPlot finds the samples inside the x range when x is set, not on setData: data of another
+		// length (a span's samples in place of the outline) is drawn only to where the old ended
+		// unless x is set again, here to where it was
+		const sx = plot.scales.x;
+		if (sx.min != null && sx.max != null) {
+			keepingX = true;
+			plot.setScale('x', { min: sx.min, max: sx.max });
+			keepingX = false;
+		}
 		yRange = next;
 		plot.setScale('y', { min: next[0], max: next[1] });
 	}
+
+	/** While update() sets x back to where it was: the range has not moved, so no span is asked for. */
+	let keepingX = false;
 
 	/** The plot's drawing area inside the pane, CSS pixels: where the legend, readouts and notes sit. */
 	let area = $state<{ left: number; top: number; width: number; height: number } | null>(null);
@@ -548,56 +640,120 @@
 		if (!plot) return;
 		if (change.x) plot.setScale('x', { min: change.x[0], max: change.x[1] });
 		else if (change.x === null) {
+			// View All goes back to the range the plot opened on: a requirement's own band when it names one
 			const xs = plot.data[0];
-			if (xs.length) plot.setScale('x', { min: xs[0], max: xs[xs.length - 1] });
+			if (view.x_home && (!logX || view.x_home[0] > 0)) plot.setScale('x', { min: view.x_home[0], max: view.x_home[1] });
+			else if (xs.length) plot.setScale('x', { min: xs[0], max: xs[xs.length - 1] });
 		}
 		if (change.y !== undefined) {
 			yZoom = change.y;
 			if (!yZoom) yRange = null;
-			const [, ...cols] = alignSeries(view.series, logX, logY);
-			const next = nextYRange(cols);
+			const [xs, ...cols] = alignSeries(view.series, logX, logY);
+			const next = nextYRange(cols, xs as ArrayLike<number>);
 			yRange = next;
 			plot.setScale('y', { min: next[0], max: next[1] });
 		}
 	}
 
 	function resetZoom() {
-		applyZoom({ x: null, y: zoomY ? null : undefined });
+		zoomed = false;
+		applyZoom({ x: null, y: null });
 	}
 
-	/** A box dragged on the plot: its x span, and its y span where y zooms too. */
-	function takeSelection(u: uPlot) {
-		if (!ownZoom) return;
-		// a copy: clearing the box below empties uPlot's own
-		const sel = { ...u.select };
-		const w = u.over.clientWidth;
-		const h = u.over.clientHeight;
-		const dx = sel.width > 1 && sel.width < w - 1;
-		const dy = zoomY && sel.height > 1 && sel.height < h - 1;
-		if (!dx && !dy) return;
-		u.setSelect({ left: 0, top: 0, width: 0, height: 0 }, false);
-		const x: [number, number] | undefined = dx ? [u.posToVal(sel.left, 'x'), u.posToVal(sel.left + sel.width, 'x')] : undefined;
-		const y: [number, number] | undefined = dy ? [u.posToVal(sel.top + sel.height, 'y'), u.posToVal(sel.top, 'y')] : undefined;
-		applyZoom({ x, y });
+	/** The ranges moved by hand since the last View All: the A at the corner shows while they are. */
+	let zoomed = $state(false);
+	/** The menu a right click opens, where it opened in the pane; null while closed. */
+	let menuAt = $state<{ left: number; top: number } | null>(null);
+	/** Presses that belong to the plot's own pieces: the cursor, a region or handle, the playback line, a note. */
+	const OWN_PRESSES = '.marker-grip, .region.drag, .band-handle, .playline, .inbox, .note, .autorange, .menu, button';
+
+	/** The plotting area on screen, which the mouse model measures from. */
+	function areaBox() {
+		return plot ? plot.over.getBoundingClientRect() : null;
 	}
 
-	/** The wheel: zoom x about the pointer, or pan it when the wheel turns sideways or with Shift. */
-	function onWheel(e: WheelEvent) {
+	/** A change of the axes in `axes` to these ranges, applied or handed to the caller. */
+	function moveBy(axes: { x: boolean; y: boolean }, x: (lo: number, hi: number) => [number, number], y: (lo: number, hi: number) => [number, number]) {
 		if (!plot) return;
-		const { min, max } = plot.scales.x;
-		if (min == null || max == null) return;
+		const change: ZoomChange = {};
+		const sx = plot.scales.x;
+		const sy = plot.scales.y;
+		if (axes.x && sx.min != null && sx.max != null) change.x = x(sx.min, sx.max);
+		if (axes.y && sy.min != null && sy.max != null) change.y = y(sy.min, sy.max);
+		if (change.x === undefined && change.y === undefined) return;
+		zoomed = true;
+		applyZoom(change);
+	}
+
+	/**
+	 * A press on the plot or an axis (pyqtgraph's ViewBox): a left or middle drag pans, a right drag
+	 * stretches each axis about the press, over an axis only that axis, and a right click with no
+	 * drag opens the menu. A left click with no drag is left to `onPick`.
+	 */
+	function onPress(e: PointerEvent) {
+		if (!plot || (e.target as HTMLElement | null)?.closest?.(OWN_PRESSES)) return;
+		menuAt = null;
+		const box = areaBox();
+		const axes = box && axesAt(e.clientX, e.clientY, box);
+		if (!box || !axes) return;
+		const scaling = e.button === 2;
+		if (e.button !== 0 && e.button !== 1 && !scaling) return;
+		if (scaling || e.button === 1) e.preventDefault();
+		const at = { x: plot.posToVal(e.clientX - box.left, 'x'), y: plot.posToVal(e.clientY - box.top, 'y') };
+		const from = { x: e.clientX, y: e.clientY };
+		let last = from;
+		let dragged = false;
+		const move = (ev: PointerEvent) => {
+			if (!dragged && Math.hypot(ev.clientX - from.x, ev.clientY - from.y) <= CLICK_PX) return;
+			dragged = true;
+			const dx = ev.clientX - last.x;
+			const dy = ev.clientY - last.y;
+			last = { x: ev.clientX, y: ev.clientY };
+			if (!dx && !dy) return;
+			if (scaling) {
+				const [fx, fy] = dragScale(dx, dy);
+				moveBy(axes, (lo, hi) => zoomAbout(lo, hi, at.x, fx, logX), (lo, hi) => zoomAbout(lo, hi, at.y, fy, logY));
+			} else {
+				const [px, py] = panFractions(dx, dy, box.width, box.height);
+				moveBy(axes, (lo, hi) => panBy(lo, hi, px, logX), (lo, hi) => panBy(lo, hi, py, logY));
+			}
+		};
+		const up = () => {
+			window.removeEventListener('pointermove', move);
+			window.removeEventListener('pointerup', up);
+			window.removeEventListener('pointercancel', up);
+			if (scaling && !dragged && plotEl) {
+				const host = plotEl.getBoundingClientRect();
+				menuAt = { left: from.x - host.left, top: from.y - host.top };
+			}
+		};
+		window.addEventListener('pointermove', move);
+		window.addEventListener('pointerup', up);
+		window.addEventListener('pointercancel', up);
+	}
+
+	/** The wheel zooms both axes about the pointer, or over an axis that axis alone; turned sideways, it pans x. */
+	function onWheel(e: WheelEvent) {
+		if (!plot || (e.target as HTMLElement | null)?.closest?.('.inbox, .menu')) return;
+		const box = areaBox();
+		const axes = box && axesAt(e.clientX, e.clientY, box);
+		if (!box || !axes) return;
 		e.preventDefault();
-		const scale = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? plot.over.clientWidth : 1;
-		const sideways = e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY);
-		const width = Math.max(1, plot.over.clientWidth);
-		if (sideways) {
-			const d = (e.shiftKey && e.deltaX === 0 ? e.deltaY : e.deltaX) * scale;
-			applyZoom({ x: panBy(min, max, d / width, logX) });
+		menuAt = null;
+		if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+			// a trackpad's sideways swipe, which a wheel does not have: across the x range
+			const d = (e.deltaMode === 1 ? 16 : 1) * e.deltaX;
+			moveBy({ x: axes.x, y: false }, (lo, hi) => panBy(lo, hi, d / box.width, logX), (lo, hi) => [lo, hi]);
 			return;
 		}
-		const at = plot.posToVal(e.clientX - plot.over.getBoundingClientRect().left, 'x');
-		const factor = Math.min(4, Math.max(0.25, Math.exp(e.deltaY * scale * 0.002)));
-		applyZoom({ x: zoomAbout(min, max, at, factor, logX) });
+		const at = { x: plot.posToVal(e.clientX - box.left, 'x'), y: plot.posToVal(e.clientY - box.top, 'y') };
+		const s = wheelScale(e.deltaY, e.deltaMode);
+		moveBy(axes, (lo, hi) => zoomAbout(lo, hi, at.x, s, logX), (lo, hi) => zoomAbout(lo, hi, at.y, s, logY));
+	}
+
+	function viewAll() {
+		menuAt = null;
+		resetZoom();
 	}
 
 	/** Lines between the major grid lines, fainter, when the grid has its minor lines. */
@@ -628,6 +784,57 @@
 			}
 		});
 		ctx.stroke();
+		ctx.restore();
+	}
+
+	/** The zones a response must not be in (`view.bands`), shaded under the curves: warm past a warning limit, red over an abort and blue under one. */
+	const BAND_COLORS = { warning: '#d9a441', over: '#d6453d', under: '#3d7fd6' };
+	function drawBands(u: uPlot) {
+		const bands = view.bands;
+		if (!bands?.length) return;
+		const ctx = u.ctx;
+		const { left, top, width, height } = u.bbox;
+		ctx.save();
+		ctx.beginPath();
+		ctx.rect(left, top, width, height);
+		ctx.clip();
+		for (const band of bands) {
+			// shaded only where its edges are: each run of points where every edge it has is drawn,
+			// its far side the plot's own (its top, or its bottom) for a zone with one edge
+			const usable = (values: (number | null)[] | null, i: number) => {
+				if (!values) return true;
+				const value = values[i];
+				return value !== null && value !== undefined && Number.isFinite(value) && (!logY || value > 0);
+			};
+			const runs: number[][] = [];
+			let run: number[] = [];
+			band.x.forEach((x, i) => {
+				if (x !== null && !(logX && x <= 0) && usable(band.upper, i) && usable(band.lower, i)) run.push(i);
+				else if (run.length) (runs.push(run), (run = []));
+			});
+			if (run.length) runs.push(run);
+			const at = (values: (number | null)[] | null, i: number, fallback: number) =>
+				values ? u.valToPos(values[i] as number, 'y', true) : fallback;
+			for (const indices of runs) {
+				if (indices.length < 2) continue;
+				ctx.beginPath();
+				indices.forEach((i, k) => {
+					const x = u.valToPos(band.x[i] as number, 'x', true);
+					const y = at(band.upper, i, top);
+					if (k) ctx.lineTo(x, y);
+					else ctx.moveTo(x, y);
+				});
+				for (let k = indices.length - 1; k >= 0; k--) {
+					const i = indices[k];
+					ctx.lineTo(u.valToPos(band.x[i] as number, 'x', true), at(band.lower, i, top + height));
+				}
+				ctx.closePath();
+				ctx.globalAlpha = band.kind === 'warning' ? 0.16 : 0.2;
+				ctx.fillStyle = BAND_COLORS[band.kind];
+				ctx.fill();
+			}
+		}
+		ctx.globalAlpha = 1;
 		ctx.restore();
 	}
 
@@ -705,11 +912,15 @@
 		ctx.rect(left, top, width, height);
 		ctx.clip();
 		ctx.font = `${Math.round(11 * r)}px ${cssVar('--font-mono')}`;
+		// the axes leave the context aligned right: a label starts just right of its line
+		ctx.textAlign = 'left';
 		ctx.textBaseline = 'top';
 		ctx.strokeStyle = ink;
-		for (const line of marks.lines) {
-			const x = u.valToPos(line.x, 'x', true);
-			if (!(x >= left && x <= left + width)) continue;
+		const shown = marks.lines
+			.map((line) => ({ line, x: u.valToPos(line.x, 'x', true) }))
+			.filter(({ x }) => x >= left && x <= left + width);
+		const rows = labelRows(shown.map(({ x }) => x + 4 * r), shown.map(({ line }) => ctx.measureText(line.label).width), 6 * r);
+		shown.forEach(({ line, x }, i) => {
 			ctx.save();
 			ctx.strokeStyle = ink;
 			ctx.globalAlpha = 0.85;
@@ -720,8 +931,8 @@
 			ctx.lineTo(x, top + height);
 			ctx.stroke();
 			ctx.restore();
-			haloText(ctx, line.label, x + 4 * r, top + 4 * r, ink, halo, r);
-		}
+			haloText(ctx, line.label, x + 4 * r, top + (4 + 14 * rows[i]) * r, ink, halo, r);
+		});
 		ctx.textBaseline = 'bottom';
 		for (const p of marks.points) {
 			if (logY && !(p.y > 0)) continue;
@@ -745,16 +956,18 @@
 		e.stopPropagation();
 		const fromX = e.clientX;
 		const fromY = e.clientY;
-		const grip = e.currentTarget as HTMLElement;
-		grip.setPointerCapture?.(e.pointerId);
+		// followed on the window: a rebuild under the drag does not end it
+		const grip = window;
+		markerHeld = true;
 		const report = (ev: PointerEvent, done: boolean) => {
 			if (!plot || !markerLine) return;
-			const box = plot.over.getBoundingClientRect();
-			const left = Math.min(box.width, Math.max(0, ev.clientX - box.left));
-			const moved = { x: Math.abs(ev.clientX - fromX) > 3, y: Math.abs(ev.clientY - fromY) > 3 };
-			if (moved.x) markerLine.style.left = `${left}px`;
+			const box = (markerLine.parentElement ?? plot.over).getBoundingClientRect();
+			const x = withinData(plot.posToVal(Math.min(box.width, Math.max(0, ev.clientX - box.left)), 'x'), view.series);
+			// no dead band: any movement up or down is the damping (Brandon, 2026-11-14, to try)
+			const moved = { x: ev.clientX !== fromX, y: ev.clientY !== fromY };
+			if (moved.x) markerLine.style.left = `${plot.valToPos(x, 'x')}px`;
 			const fraction = Math.min(1, Math.max(0, (ev.clientY - box.top) / box.height));
-			onMarkerDrag?.(plot.posToVal(left, 'x'), fraction, moved, done);
+			onMarkerDrag?.(x, fraction, moved, done);
 		};
 		const move = (ev: PointerEvent) => report(ev, false);
 		const stop = () => {
@@ -764,10 +977,12 @@
 		};
 		const up = (ev: PointerEvent) => {
 			stop();
+			markerHeld = false;
 			report(ev, true);
 		};
 		const cancel = () => {
 			stop();
+			markerHeld = false;
 			placeMarker();
 			onMarkerDrag?.(marker ?? 0, 0, { x: false, y: false }, true);
 		};
@@ -877,8 +1092,11 @@
 	}
 
 	/** Put the marker line at `marker`, or hide it when there is none or it is off the plot. */
+	/** The marker held by a drag, which a reply arriving mid-drag must not pull back. */
+	let markerHeld = false;
+
 	function placeMarker() {
-		if (!plot || !markerLine) return;
+		if (!plot || !markerLine || markerHeld) return;
 		const left = marker === null ? -1 : plot.valToPos(marker, 'x');
 		const inside = left >= 0 && left <= plot.over.clientWidth;
 		markerLine.style.display = inside ? '' : 'none';
@@ -892,51 +1110,185 @@
 
 	/** How near an edge, in pixels, a press takes that edge rather than the whole span. */
 	const EDGE_PX = 6;
+	/** A segment's caption: its first row's distance below the plot's top, and the step to the next row, in pixels. */
+	const CAPTION_TOP = 4;
+	const CAPTION_ROW = 14;
 
 	/**
 	 * A draggable region pressed: the middle slides it, an edge (when the span has two) moves that
 	 * edge. It follows the pointer and, on release, its new edges in x go to `onspan`.
 	 */
-	function startSpan(e: PointerEvent, k: number, el: HTMLDivElement) {
-		const region = view.regions?.[k];
+	function startSpan(e: PointerEvent, k: number, el: HTMLDivElement, edge?: 'low' | 'high') {
+		// as it is drawn: let go a moment ago, it stands at its new edges until the answer comes back
+		const region = pressed(drawnRegions, regionEls.indexOf(el), shownRegions, k);
 		if (!plot || !region?.drag || e.button !== 0) return;
 		e.preventDefault();
 		e.stopPropagation();
 		const a = plot.valToPos(region.x0, 'x');
 		const b = plot.valToPos(region.x1, 'x');
+		// where each edge is drawn: one beyond the plot is drawn at its side, as `placeRegions` puts
+		// it, and is pressed and dragged from there
+		const [drawnA, drawnB] = drawnEdges(a, b, plot.under.clientWidth);
 		const at = e.clientX - plot.over.getBoundingClientRect().left;
 		const two = !!region.drag.high;
-		const part = two && Math.abs(at - a) <= EDGE_PX ? 'low' : two && Math.abs(at - b) <= EDGE_PX ? 'high' : 'move';
+		// an edge is pressed on its grip; a press elsewhere on the span takes an edge it is near
+		const part: DragPart = edge ?? pressedPart(at, drawnA, drawnB, two, EDGE_PX);
 		const x = e.clientX;
+		spanInHand = el;
+		/** The span as it would be sent, let go where it stands. */
+		const now = () => settled(region, part, plot!.posToVal(left, 'x'), plot!.posToVal(right, 'x'));
 		let left = a;
 		let right = b;
 		const move = (m: PointerEvent) => {
+			if (!plot) return;
 			const d = m.clientX - x;
 			if (part === 'move') [left, right] = [a + d, b + d];
-			else if (part === 'low') left = Math.min(a + d, right - 2);
-			else right = Math.max(b + d, left + 2);
+			else if (part === 'low') left = Math.min(drawnA + d, right - 2);
+			else right = Math.max(drawnB + d, left + 2);
+			const ends = heldIn(region);
+			if (ends) {
+				// held between its ends, and saying where it stands; a span that is what is kept of a
+				// record has the ends it would cut drawn as it is dragged
+				const kept = heldWithin(ends, part, region, plot.posToVal(left, 'x'), plot.posToVal(right, 'x'), logX);
+				[left, right] = [plot.valToPos(kept.x0, 'x'), plot.valToPos(kept.x1, 'x')];
+				el.dataset.count = spanText(now(), view.x.unit, region.drag?.only);
+				if (region.within) drawRegions(previewCuts(shownRegions, region.within, kept), el);
+			}
+			if (region.grid) {
+				// the edges stop midway between lines, where the band will be read
+				const on = settled(region, part, plot.posToVal(left, 'x'), plot.posToVal(right, 'x'));
+				[left, right] = [plot.valToPos(on.x0, 'x'), plot.valToPos(on.x1, 'x')];
+			}
 			el.style.left = `${left}px`;
 			el.style.width = `${right - left}px`;
+			if (onspanmove) {
+				const at = now();
+				onspanmove(k, at.x0, at.x1);
+			}
+			if (region.snap) {
+				// the whole frames this would leave, drawn as it is dragged, and how many
+				const kept = draggedSpan(region.snap, part, region, plot.posToVal(left, 'x'), plot.posToVal(right, 'x'));
+				el.dataset.count = framesText(kept.count);
+				drawRegions(previewFrames(shownRegions, region.snap, kept), el);
+			}
 		};
 		const up = () => {
 			window.removeEventListener('pointermove', move);
 			window.removeEventListener('pointerup', up);
-			if (!plot || (left === a && right === b)) return placeRegions();
-			onspan?.(k, plot.posToVal(left, 'x'), plot.posToVal(right, 'x'));
+			spanInHand = null;
+			delete el.dataset.count;
+			if (!plot || (left === a && right === b)) return drawRegions(shownRegions);
+			// what was dragged to stays drawn until the answer's regions take its place, and a zoom
+			// meanwhile places it at the edges it was let go at
+			const at = now();
+			const kept = letGo(drawnRegions, regionEls.indexOf(el), region, at);
+			drawnRegions = kept.regions;
+			regionEls[kept.at] = el;
+			if (heldRegion === el) heldRegion = null;
+			placeRegions();
+			onspan?.(k, at.x0, at.x1);
 		};
 		window.addEventListener('pointermove', move);
 		window.addEventListener('pointerup', up);
+	}
+
+	/** Whether the pointer is over one of a span's edges, where a press moves that edge alone. */
+	function nearEdge(e: PointerEvent, el: HTMLDivElement): boolean {
+		const box = el.getBoundingClientRect();
+		return Math.min(Math.abs(e.clientX - box.left), Math.abs(e.clientX - box.right)) <= EDGE_PX;
+	}
+
+	/** The span a pointer holds, from its press to its release: a plot built again meanwhile takes it along. */
+	let spanInHand: HTMLDivElement | null = null;
+
+	/** The span being dragged, kept on the plot apart from the regions drawn under it. */
+	let heldRegion: HTMLDivElement | null = null;
+
+	/**
+	 * Draw `list` as the plot's regions, in place of the ones drawn. `held` is a span being dragged:
+	 * it stays as it is, and the draggable regions of `list` are left out.
+	 */
+	function drawRegions(list: Region[], held: HTMLDivElement | null = null) {
+		if (!plot) return;
+		for (const el of regionEls) if (el !== held) el.remove();
+		// a span that was held through a drag is no longer among the regions drawn: it goes too
+		if (heldRegion !== held) heldRegion?.remove();
+		heldRegion = held;
+		regionEls = [];
+		drawnRegions = [];
+		// beside a kept span, what is cut is dimmed over the curves, so the plot shows what is kept
+		const veiled = list.some((r) => r.within);
+		list.forEach((r, k) => {
+			if (held && r.drag) return;
+			const el = document.createElement('div');
+			el.className = `region ${r.kind}`;
+			if (r.label) el.title = r.label;
+			if (r.kind === 'segment') {
+				// a segment is named where it is, on its caption row, so the plot reads without a key
+				if (r.status) el.dataset.status = r.status;
+				if (r.label) {
+					const caption = document.createElement('span');
+					caption.className = 'caption';
+					caption.textContent = r.label;
+					caption.style.top = `${CAPTION_TOP + (r.level ?? 0) * CAPTION_ROW}px`;
+					el.appendChild(caption);
+				}
+			}
+			if (r.window?.length) {
+				// the shading follows the window, so it shows the weight each part of the record carries;
+				// where two frames overlap their shadings add
+				el.classList.add('windowed');
+				el.style.background = windowGradient(r.window);
+				el.insertAdjacentHTML('beforeend', windowGlyph(r.window, r.level ?? 0, r.rows ?? 1));
+			}
+			if (r.drag?.only && onspan) {
+				// one edge is dragged: it has a grip to press, and the rest of the span stays the plot's
+				const side = r.drag.only;
+				const grip = document.createElement('div');
+				grip.className = `grip ${side}`;
+				grip.title = r.label ?? '';
+				grip.addEventListener('mousedown', (e) => e.stopPropagation());
+				grip.addEventListener('pointerdown', (e) => startSpan(e, k, el, side));
+				el.classList.add('edged');
+				el.appendChild(grip);
+				plot!.over.appendChild(el);
+			} else if (r.drag && onspan) {
+				// dragged in the top layer, so the press is the span's and not a zoom
+				el.classList.add('drag');
+				el.addEventListener('mousedown', (e) => e.stopPropagation());
+				el.addEventListener('pointerdown', (e) => startSpan(e, k, el));
+				if (r.drag.high) {
+					// each edge has a grip over it, reaching past the edge as well, so a press just
+					// outside an edge takes it instead of starting a zoom
+					for (const side of ['low', 'high'] as const) {
+						const grip = document.createElement('div');
+						grip.className = `grip ${side}`;
+						grip.addEventListener('mousedown', (e) => e.stopPropagation());
+						grip.addEventListener('pointerdown', (e) => startSpan(e, k, el, side));
+						el.appendChild(grip);
+					}
+					// an edge that moves alone says so under the pointer
+					el.addEventListener('pointermove', (e) => el.classList.toggle('edge', e.buttons === 0 && nearEdge(e, el)));
+				}
+				plot!.over.appendChild(el);
+			} else if (veiled && r.kind === 'cut') {
+				el.classList.add('veil');
+				plot!.over.appendChild(el);
+			} else plot!.under.appendChild(el);
+			regionEls.push(el);
+			drawnRegions.push(r);
+		});
+		placeRegions();
 	}
 
 	/** Shade each region over the part of it on the plot. */
 	function placeRegions() {
 		if (!plot) return;
 		const width = plot.under.clientWidth;
-		(view.regions ?? []).forEach((r, i) => {
+		drawnRegions.forEach((r, i) => {
 			const el = regionEls[i];
 			if (!el) return;
-			const a = Math.max(0, Math.min(width, plot!.valToPos(r.x0, 'x')));
-			const b = Math.max(0, Math.min(width, plot!.valToPos(r.x1, 'x')));
+			const [a, b] = drawnEdges(plot!.valToPos(r.x0, 'x'), plot!.valToPos(r.x1, 'x'), width);
 			el.style.display = b > a ? '' : 'none';
 			el.style.left = `${a}px`;
 			el.style.width = `${b - a}px`;
@@ -1004,7 +1356,8 @@
 		subscribedLink = link;
 		if (!link) return;
 		unsubscribeCursor = cursors.subscribe(link, (state) => {
-			cursorX = state.x;
+			// a pane on other lines than the one moving the cursor rests on its own nearest line
+			cursorX = state.x === null || state.source === paneId ? state.x : (snapX(state.x) ?? state.x);
 			if (!plot || state.source === paneId) return;
 			cursorIsLocal = false;
 			if (state.x === null) {
@@ -1020,6 +1373,20 @@
 	onMount(() => {
 		build();
 		document.fonts?.ready.then(() => plot?.redraw(false, true));
+		// the mouse model listens on the pane, axes and all, across rebuilds of the plot
+		plotEl.addEventListener('pointerdown', onPress);
+		plotEl.addEventListener('wheel', onWheel, { passive: false });
+		plotEl.addEventListener('contextmenu', (e) => e.preventDefault());
+		const closeMenu = (e: PointerEvent | KeyboardEvent) => {
+			if (!menuAt) return;
+			if (e instanceof KeyboardEvent ? e.key === 'Escape' : !(e.target as HTMLElement | null)?.closest?.('.menu')) menuAt = null;
+		};
+		window.addEventListener('pointerdown', closeMenu, true);
+		window.addEventListener('keydown', closeMenu);
+		return () => {
+			window.removeEventListener('pointerdown', closeMenu, true);
+			window.removeEventListener('keydown', closeMenu);
+		};
 	});
 
 	/** The y range last held by the caller, so its release ranges y on the data again. */
@@ -1029,6 +1396,7 @@
 		// Track the view, the theme and the look; rebuild or update in place.
 		void view;
 		void theme.version;
+		void logX;
 		void yFixed;
 		void optionsKey;
 		// a caller that holds the zoom lets go of y: range on the data, not on the range let go of
@@ -1044,6 +1412,18 @@
 		untrack(applyXFixed);
 	});
 
+	// the regions change without the plot being built again, unless the window rail needs other room
+	$effect(() => {
+		const list = shownRegions;
+		untrack(() => {
+			if (!plot) return;
+			if ((logY ? 0 : railShare(list)) !== builtRail) {
+				yRange = null;
+				build();
+			} else drawRegions(list, spanInHand);
+		});
+	});
+
 	const marksKey = $derived(marks ? JSON.stringify(marks) : '');
 	$effect(() => {
 		void marksKey;
@@ -1057,6 +1437,99 @@
 			return sc && sc.min != null && sc.max != null ? [sc.min, sc.max] : null;
 		};
 		return { x: get('x'), y: get('y') };
+	}
+
+	/**
+	 * The regions painted on an image of the plot as they are drawn on screen, where they are
+	 * elements over the canvas: a frame shaded by its window with the window on the rail, a cut
+	 * shaded, a span's two edges.
+	 */
+	function paintRegions(ctx: CanvasRenderingContext2D, box: Area, r: number) {
+		if (!plot || !drawnRegions.length) return;
+		const edge = cssVar('--region-frame-edge');
+		ctx.save();
+		ctx.beginPath();
+		ctx.rect(box.left, box.top, box.width, box.height);
+		ctx.clip();
+		const line = (x: number, width: number, alpha: number) => {
+			ctx.globalAlpha = alpha;
+			ctx.fillStyle = edge;
+			ctx.fillRect(x - (width * r) / 2, box.top, width * r, box.height);
+		};
+		for (const region of drawnRegions) {
+			const a = plot.valToPos(region.x0, 'x', true);
+			const b = plot.valToPos(region.x1, 'x', true);
+			if (!(b > a) || b < box.left || a > box.left + box.width) continue;
+			if (region.window?.length) {
+				for (const band of windowStrips(region.window)) {
+					ctx.globalAlpha = band.alpha;
+					ctx.fillStyle = edge;
+					// whole pixels, so neighboring strips neither overlap nor leave a seam
+					const from = Math.round(a + (b - a) * band.from);
+					ctx.fillRect(from, box.top, Math.round(a + (b - a) * band.to) - from, box.height);
+				}
+				line(a, 1, 0.45);
+				// its window in its slot on the rail
+				const slot = glyphBox(region.level ?? 0, region.rows ?? 1);
+				const top = box.top + slot.top * box.height;
+				const tall = slot.height * box.height;
+				const last = region.window.length - 1;
+				ctx.beginPath();
+				ctx.moveTo(a, top + tall);
+				region.window.forEach((w, k) => ctx.lineTo(a + ((b - a) * k) / Math.max(1, last), top + tall * (1 - Math.min(1, Math.max(0, w)))));
+				ctx.lineTo(b, top + tall);
+				ctx.closePath();
+				ctx.globalAlpha = 0.43;
+				ctx.fillStyle = edge;
+				ctx.fill();
+				ctx.globalAlpha = 1;
+				ctx.strokeStyle = edge;
+				ctx.lineWidth = 1.25 * r;
+				ctx.stroke();
+			} else if (region.kind === 'span') {
+				line(a, 1.5, 1);
+				line(b, 1.5, 1);
+			} else if (region.kind === 'segment') {
+				ctx.globalAlpha = 1;
+				ctx.fillStyle = cssVar('--region-frame');
+				ctx.fillRect(a, box.top, b - a, box.height);
+				if (region.status === 'fail') {
+					// the hatch, as on screen: a failed segment shows without its color
+					ctx.save();
+					ctx.beginPath();
+					ctx.rect(a, box.top, b - a, box.height);
+					ctx.clip();
+					ctx.globalAlpha = 0.35;
+					ctx.strokeStyle = edge;
+					ctx.lineWidth = r;
+					for (let x = a - box.height; x < b; x += 6 * r) {
+						ctx.beginPath();
+						ctx.moveTo(x, box.top + box.height);
+						ctx.lineTo(x + box.height, box.top);
+						ctx.stroke();
+					}
+					ctx.restore();
+				}
+				line(a, 1, 1);
+				line(b, 1, 1);
+				if (region.label) {
+					ctx.globalAlpha = 1;
+					ctx.fillStyle = cssVar('--text-2');
+					ctx.font = `${Math.round(11 * r)}px ${cssVar('--font-mono')}`;
+					ctx.textAlign = 'left';
+					ctx.textBaseline = 'top';
+					ctx.fillText(region.label, a + 4 * r, box.top + (CAPTION_TOP + (region.level ?? 0) * CAPTION_ROW) * r);
+				}
+			} else {
+				ctx.globalAlpha = 1;
+				if (region.kind === 'over' || region.kind === 'under') ctx.globalAlpha = 0.45;
+				ctx.fillStyle = region.kind === 'over' || region.kind === 'under' ? BAND_COLORS[region.kind] : cssVar(region.kind === 'cut' ? '--region-cut' : '--region-frame');
+				ctx.fillRect(a, box.top, b - a, box.height);
+				ctx.globalAlpha = 1;
+				if (region.kind === 'frame') line(a, 1, 1);
+			}
+		}
+		ctx.restore();
 	}
 
 	/**
@@ -1077,6 +1550,7 @@
 		ctx.drawImage(src, 0, 0);
 		const r = devicePixelRatio || 1;
 		const box: Area = { left: plot.bbox.left, top: plot.bbox.top, width: plot.bbox.width, height: plot.bbox.height };
+		paintRegions(ctx, box, r);
 		const colors = { ink: cssVar('--text-1'), muted: cssVar('--text-2'), fill: plotBackground(plotEl), edge: cssVar('--line-2') };
 		const font = `${Math.round(11 * r)}px ${cssVar('--font-ui')}`;
 		if (legend !== 'off') {
@@ -1090,11 +1564,73 @@
 		return out;
 	}
 
+	/** How long the x range is still before the samples of the span it shows are asked for. */
+	const SPAN_WAIT_MS = 150;
+	/** The most points a span is asked for (the schema's ceiling). */
+	const SPAN_MOST_POINTS = 65536;
+	let spanTimer: ReturnType<typeof setTimeout> | null = null;
+	/** The latest span asked for; an answer to an earlier one is dropped. */
+	let spanAsked = 0;
+
+	/** The x range moved: once it is still, ask for its samples (`SpectrumView.span`). */
+	function askSpan() {
+		if (spanTimer) clearTimeout(spanTimer);
+		spanTimer = null;
+		if (!baseView.span || frozen || !spanAsker()) return;
+		spanTimer = setTimeout(() => void fetchSpan(), SPAN_WAIT_MS);
+	}
+
+	/**
+	 * The request that drew the view, sent again with the x range shown and two points a pixel of
+	 * the plot's width; its curves take the place of the view's. Shown whole, the view's own are drawn.
+	 */
+	async function fetchSpan() {
+		spanTimer = null;
+		const of = baseView;
+		const source = of.span;
+		const ask = spanAsker();
+		if (!plot || !source || !ask) return;
+		const low = plot.scales.x.min;
+		const high = plot.scales.x.max;
+		if (low == null || high == null || !(low < high)) return;
+		const asked = ++spanAsked;
+		if (showsWhole(of, low, high)) {
+			spanned = null;
+			return;
+		}
+		const points = Math.min(SPAN_MOST_POINTS, Math.max(2, Math.round(2 * (area?.width ?? plot.width))));
+		try {
+			const answer = await ask(source, { low, high, points });
+			if (asked !== spanAsked || of !== baseView) return;
+			const series = spanSeries(of, answer);
+			if (series) spanned = { of, series };
+		} catch {
+			// the plot keeps the curves it has: the outline of the record, every extreme in it
+		}
+	}
+
+	// a new view is the service's whole answer again: ask for the span a kept zoom shows
+	$effect(() => {
+		void baseView;
+		untrack(askSpan);
+	});
+
 	onDestroy(() => {
+		if (spanTimer) clearTimeout(spanTimer);
 		if (view.link) cursors.clear(view.link, paneId);
 		unsubscribeCursor?.();
 		unsubscribePlayhead?.();
 		destroyPlot();
+	});
+
+	// a cursor standing when the frames come to be dragged is taken away
+	$effect(() => {
+		if (!quiet) return;
+		untrack(() => {
+			cursorIsLocal = false;
+			if (view.link) cursors.clear(view.link, paneId);
+			else cursorX = null;
+		});
 	});
 
 	function readoutText(v: number | null): string {
@@ -1120,7 +1656,7 @@
 	/** The marks' readout sits in a top corner the legend does not take. */
 	const marksCorner = $derived<Corner>(legend === 'inside' && legendCorner === 'top-left' ? 'top-right' : 'top-left');
 
-	const showHead = $derived(showTitle || copyButton || (legend === 'outside' && readout) || !!view.groups?.length);
+	const showHead = $derived(showTitle || copyButton || choosesX || choosesY || (legend === 'outside' && readout) || !!view.groups?.length);
 
 	/** A note being dragged: where it is, as fractions of the plot area. */
 	let dragNote = $state<{ id: string; fx: number; fy: number } | null>(null);
@@ -1175,7 +1711,7 @@
 	{#if readout}<span class="val num">{readoutText(readouts[e.index])}</span>{/if}
 {/snippet}
 
-<div class="spectrum" class:live data-testid="view-spectrum">
+<div class="spectrum" class:live class:quiet data-testid="view-spectrum">
 	{#if showHead}
 	<div class="head">
 		{#if showTitle}
@@ -1200,30 +1736,31 @@
 			{/each}
 		</select>
 		{/if}
-		{#if shownGroup?.readouts?.length}
+		{#if (shownGroup?.readouts ?? view.readouts)?.length}
 		<span class="group-readouts">
-			{#each shownGroup.readouts as r, k (k)}
+			{#each shownGroup?.readouts ?? view.readouts ?? [] as r, k (k)}
 				<span class="group-readout" data-status={r.status}>{r.label}: <b>{r.text}</b> <span class="word">{r.status}</span></span>
 			{/each}
 		</span>
+		{/if}
+		{#if choosesX}
+		<div class="seg" role="radiogroup" aria-label="{view.x.label} scale">
+			<span class="lbl">{view.x.label}</span>
+			<button role="radio" aria-checked={!logX} class:on={!logX} data-testid="spectrum-x-linear" title="Linear {view.x.label.toLowerCase()} axis" onclick={() => chooseScale(scalesAt, 'x', false)}>Lin</button>
+			<button role="radio" aria-checked={logX} class:on={logX} data-testid="spectrum-x-log" title="Log {view.x.label.toLowerCase()} axis" onclick={() => chooseScale(scalesAt, 'x', true)}>Log</button>
+		</div>
+		{/if}
+		{#if choosesY}
+		<div class="seg" role="radiogroup" aria-label="{view.y.label} scale">
+			<span class="lbl">{view.y.label}</span>
+			<button role="radio" aria-checked={!logY} class:on={!logY} data-testid="spectrum-y-linear" title="Linear {view.y.label.toLowerCase()} axis" onclick={() => chooseScale(scalesAt, 'y', false)}>Lin</button>
+			<button role="radio" aria-checked={logY} class:on={logY} data-testid="spectrum-y-log" title="Log {view.y.label.toLowerCase()} axis" onclick={() => chooseScale(scalesAt, 'y', true)}>Log</button>
+		</div>
 		{/if}
 		{#if copyButton}
 		<button class="btn ghost sm copyimg" data-testid="spectrum-copy-image" onclick={copyImage} title="Copy the plot as an image">{copiedImage === 'copied' ? 'Copied' : copiedImage === 'saved' ? 'Saved as PNG' : 'Copy Image'}</button>
 		{/if}
 	</div>
-	{/if}
-	{#if legend === 'outside'}
-	<ul class="legend" aria-label="Legend">
-		{#each legendEntries as e (e.index)}
-			<li class:off={!e.shown} title={legendLabel(e.series, e.styleWords, e.shown)} onmouseenter={() => focusSeries(e.index)} onmouseleave={() => focusSeries(null)}>
-				{#if onlegend}
-					<button class="entry" aria-pressed={e.shown} onclick={() => onlegend?.(e.index)}>{@render entry(e)}</button>
-				{:else}
-					{@render entry(e)}
-				{/if}
-			</li>
-		{/each}
-	</ul>
 	{/if}
 	<div class="plot" bind:this={plotEl} style:min-height="{minHeight}px">
 		{#if area}
@@ -1253,9 +1790,32 @@
 					{@const at = dragNote?.id === n.id ? dragNote : n}
 					<div class="note" class:movable={!!onnote} style:left="{at.fx * 100}%" style:top="{at.fy * 100}%" onpointerdown={(e) => startNote(e, n)} role="note" title={onnote ? 'Drag to move the note' : undefined}>{n.text}</div>
 				{/each}
+				{#if zoomed}
+					<!-- pyqtgraph's A: the ranges were moved by hand, and this views all again -->
+					<button class="autorange" data-testid="spectrum-view-all" title="View all (or double-click the plot)" onclick={viewAll}>A</button>
+				{/if}
+			</div>
+		{/if}
+		{#if menuAt}
+			<div class="menu" role="menu" data-testid="spectrum-menu" style:left="{menuAt.left}px" style:top="{menuAt.top}px">
+				<button role="menuitem" data-testid="spectrum-menu-view-all" onclick={viewAll}>View All</button>
 			</div>
 		{/if}
 	</div>
+	<!-- under the plot, in a box of its own that scrolls: many records never push the plot away -->
+	{#if legend === 'outside'}
+	<ul class="legend" aria-label="Legend">
+		{#each legendEntries as e (e.index)}
+			<li class:off={!e.shown} title={legendLabel(e.series, e.styleWords, e.shown)} onmouseenter={() => focusSeries(e.index)} onmouseleave={() => focusSeries(null)}>
+				{#if onlegend}
+					<button class="entry" aria-pressed={e.shown} onclick={() => onlegend?.(e.index)}>{@render entry(e)}</button>
+				{:else}
+					{@render entry(e)}
+				{/if}
+			</li>
+		{/each}
+	</ul>
+	{/if}
 </div>
 
 <style>
@@ -1299,8 +1859,43 @@
 		min-width: 0;
 	}
 
+	.seg {
+		display: inline-flex;
+		flex: none;
+		align-items: center;
+		align-self: center;
+		padding: 2px;
+		background: var(--bg-2);
+		border: 1px solid var(--line-2);
+		border-radius: var(--radius-md);
+	}
+
+	.seg .lbl {
+		padding: 0 var(--sp-2) 0 var(--sp-1);
+		font-size: var(--text-xs);
+		color: var(--text-3);
+	}
+
+	.seg button {
+		height: 20px;
+		padding: 0 var(--sp-2);
+		font-size: var(--text-xs);
+		color: var(--text-2);
+		background: transparent;
+		border: 0;
+		border-radius: 4px;
+	}
+
+	.seg button.on {
+		color: var(--text-1);
+		background: var(--bg-4);
+		box-shadow: inset 0 0 0 1px var(--line-3);
+	}
+
 	.head {
 		display: flex;
+		flex: none;
+		flex-wrap: wrap;
 		align-items: baseline;
 		gap: var(--sp-3);
 		padding: 0 var(--sp-1) var(--sp-1);
@@ -1359,8 +1954,12 @@
 		display: flex;
 		flex-wrap: wrap;
 		gap: 2px var(--sp-4);
+		flex: 0 1 auto;
+		min-height: 0;
+		max-height: 40%;
+		overflow-y: auto;
 		margin: 0;
-		padding: 0 var(--sp-1) var(--sp-2);
+		padding: var(--sp-2) var(--sp-1) 0;
 		list-style: none;
 		font-size: var(--text-xs);
 	}
@@ -1409,10 +2008,11 @@
 	}
 
 	.plot :global(.playline) {
+		--handle: #e69f00;
 		position: absolute;
 		top: 0;
 		bottom: 0;
-		width: 9px;
+		width: 14px;
 		transform: translateX(-50%);
 		cursor: ew-resize;
 		z-index: 1;
@@ -1424,9 +2024,9 @@
 		position: absolute;
 		top: 0;
 		bottom: 0;
-		left: 3.5px;
+		left: 6px;
 		width: 2px;
-		background: #e69f00;
+		background: var(--handle);
 	}
 
 	.plot :global(.band-handle) {
@@ -1455,8 +2055,66 @@
 		border-left: 1px solid var(--region-frame-edge);
 	}
 
+	/* a windowed frame's shading is its window's gradient, set on the element */
+	.plot :global(.region.frame.windowed) {
+		border-left-color: color-mix(in srgb, var(--region-frame-edge) 45%, transparent);
+	}
+
+	/* a frame's window in its slot on the rail along the top */
+	.plot :global(.region .glyph) {
+		position: absolute;
+		left: 0;
+		width: 100%;
+		overflow: visible;
+	}
+
+	.plot :global(.region .glyph path) {
+		fill: color-mix(in srgb, var(--region-frame-edge) 43%, transparent);
+		stroke: var(--region-frame-edge);
+		stroke-width: 1.25;
+		vector-effect: non-scaling-stroke;
+	}
+
 	.plot :global(.region.cut) {
 		background: var(--region-cut);
+	}
+
+	/* the ends a kept span cuts, over the curves: they fade toward the plot's background */
+	.plot :global(.region.cut.veil) {
+		background: color-mix(in srgb, var(--bg-plot) 62%, transparent);
+	}
+
+	/* a line outside an abort limit, across its bin: red over, blue under */
+	.plot :global(.region.over) {
+		background: color-mix(in srgb, #d6453d 45%, transparent);
+	}
+
+	.plot :global(.region.under) {
+		background: color-mix(in srgb, #3d7fd6 45%, transparent);
+	}
+
+	/* a segment judged on its own: shaded, both edges drawn, its name and verdict written in it */
+	.plot :global(.region.segment) {
+		background: var(--region-frame);
+		border-left: 1px solid var(--region-frame-edge);
+		border-right: 1px solid var(--region-frame-edge);
+	}
+
+	.plot :global(.region.segment[data-status='fail']) {
+		background:
+			repeating-linear-gradient(-45deg, color-mix(in srgb, var(--region-frame-edge) 35%, transparent) 0 1px, transparent 1px 6px),
+			var(--region-frame);
+	}
+
+	/* the name runs past a short segment's right edge, over the plot, and is never cut */
+	.plot :global(.region.segment .caption) {
+		position: absolute;
+		left: 4px;
+		font-size: 11px;
+		line-height: 1;
+		white-space: nowrap;
+		font-family: var(--font-mono);
+		color: var(--text-2);
 	}
 
 	.plot :global(.region.span) {
@@ -1469,19 +2127,86 @@
 		cursor: grab;
 	}
 
+	/* how many frames a drag would leave, or where a kept span stands, said on the span while it is dragged */
+	.plot :global(.region.drag[data-count]::after),
+	.plot :global(.region.edged[data-count]::after) {
+		content: attr(data-count);
+		position: absolute;
+		left: 50%;
+		bottom: 10px;
+		translate: -50% 0;
+		padding: 2px 8px;
+		font-family: var(--font-mono);
+		font-size: var(--text-xs);
+		white-space: nowrap;
+		color: var(--text-1);
+		background: color-mix(in srgb, var(--bg-1) 90%, transparent);
+		border: 1px solid var(--line-2);
+		border-radius: var(--radius-sm, 4px);
+	}
+
+	.plot :global(.region.drag.edge) {
+		cursor: ew-resize;
+	}
+
+	/* the one edge of a span that is dragged: a strip to press over the edge, with a tab on it to see */
+	.plot :global(.region .grip) {
+		position: absolute;
+		top: 0;
+		bottom: 0;
+		width: 14px;
+		pointer-events: auto;
+		cursor: ew-resize;
+	}
+
+	.plot :global(.region .grip.low) {
+		left: -7px;
+	}
+
+	.plot :global(.region .grip.high) {
+		right: -7px;
+	}
+
+	/* every line dragged across the plot (a span's edge, the cursor, the playback line) has the
+	   same tab at its middle, so each reads as a thing to take hold of, in the line's own color */
+	.plot :global(.region .grip::after),
+	.plot :global(.marker-grip::after),
+	.plot :global(.playline::after) {
+		content: '';
+		position: absolute;
+		left: 3px;
+		top: calc(50% - 16px);
+		width: 6px;
+		height: 32px;
+		border-radius: 3px;
+		background: var(--handle, var(--region-frame-edge));
+		border: 1px solid var(--line-2);
+	}
+
+	.plot :global(.region .grip:hover::after),
+	.plot :global(.marker-grip:hover::after),
+	.plot :global(.playline:hover::after) {
+		background: color-mix(in srgb, var(--handle, var(--region-frame-edge)) 65%, white);
+	}
+
 	.plot :global(.region.drag:hover) {
 		background: var(--region-frame);
 	}
 
+	/* a 14px strip centered on the 2px line, as a span's grip is */
 	.plot :global(.marker-grip) {
 		position: absolute;
 		top: 0;
 		bottom: 0;
-		left: -5px;
-		width: 10px;
-		cursor: move;
+		left: -8px;
+		width: 14px;
+		cursor: ew-resize;
 		pointer-events: auto;
 		touch-action: none;
+	}
+
+	.plot :global(.marker-grip.damping) {
+		cursor: move;
 	}
 
 	.plot :global(.guide) {
@@ -1500,6 +2225,18 @@
 		width: 0;
 		border-left: 1px dashed var(--text-2);
 		pointer-events: none;
+	}
+
+	.plot :global(.marker.draggable) {
+		--handle: #e5534b;
+		margin-left: -1px;
+		border-left: 2px solid var(--handle);
+	}
+
+	.spectrum.quiet .plot :global(.u-cursor-x),
+	.spectrum.quiet .plot :global(.u-cursor-y),
+	.spectrum.quiet .plot :global(.u-cursor-pt) {
+		display: none;
 	}
 
 	.plot :global(.u-cursor-x) {
@@ -1554,6 +2291,56 @@
 		z-index: 2;
 		pointer-events: none;
 		container-type: size;
+	}
+
+	.autorange {
+		position: absolute;
+		left: 2px;
+		bottom: 2px;
+		width: 18px;
+		height: 18px;
+		padding: 0;
+		font-size: var(--text-2xs, 11px);
+		font-weight: 600;
+		color: var(--text-2);
+		background: var(--bg-2);
+		border: 1px solid var(--line-2);
+		border-radius: 4px;
+		pointer-events: auto;
+		cursor: pointer;
+	}
+
+	.autorange:hover {
+		color: var(--text-1);
+		background: var(--bg-3);
+	}
+
+	.menu {
+		position: absolute;
+		z-index: 5;
+		display: flex;
+		flex-direction: column;
+		min-width: 110px;
+		padding: 3px;
+		background: var(--bg-1);
+		border: 1px solid var(--line-3);
+		border-radius: var(--radius-md);
+		box-shadow: 0 6px 18px rgb(0 0 0 / 0.35);
+	}
+
+	.menu button {
+		padding: 4px var(--sp-2);
+		font-size: var(--text-xs);
+		text-align: left;
+		color: var(--text-1);
+		background: transparent;
+		border: 0;
+		border-radius: 4px;
+		cursor: pointer;
+	}
+
+	.menu button:hover {
+		background: var(--bg-3);
 	}
 
 	.inbox {

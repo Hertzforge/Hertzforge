@@ -38,6 +38,10 @@ pub use crate::shock::config::{
     MAX_SPACING_S,
 };
 
+/// The shortest time a control law call may be given, s: under it every call misses
+/// and a run ends before its first pulse (a 1 ms spacing gave a 0.25 ms budget).
+pub const MIN_CALL_BUDGET_S: f64 = 0.010;
+
 /// The most bands per octave a grid may have.
 pub const MAX_BANDS_PER_OCTAVE: f64 = 24.0;
 /// The quality factor's bounds: above the first, at most the second.
@@ -105,6 +109,7 @@ impl WireTarget {
 
 /// The band grid as sent.
 #[derive(Debug, Clone, Copy, PartialEq)]
+
 pub struct WireBands {
     pub f_lo_hz: f64,
     pub f_hi_hz: f64,
@@ -196,21 +201,51 @@ impl WireComponents {
     }
 
     /// Each row's problem, by its place in the table.
-    pub fn row_problems(&self) -> Vec<(usize, String)> {
+    /// Each row that cannot be synthesized at `fs_hz`, with why: the library's own
+    /// invariants, a frequency at or over half the rate (it cannot be played or
+    /// measured, and its band is aliased), and an amplitude of 0 (the synthesis and the
+    /// law scale amplitudes, so a component of 0 g stays 0 and its band can never come
+    /// up to the target).
+    pub fn row_problems(&self, fs_hz: f64) -> Vec<(usize, String)> {
         let mut out = Vec::new();
+        let mut row = |i: usize, valid: Result<(), String>, freq_hz: f64, amplitude_g: f64| {
+            if let Err(e) = valid {
+                out.push((i, e));
+            } else if freq_hz >= fs_hz / 2.0 {
+                out.push((
+                    i,
+                    format!(
+                        "its frequency, {} Hz, is at or over half the sample rate ({} Hz)",
+                        num(freq_hz),
+                        num(fs_hz / 2.0)
+                    ),
+                ));
+            } else if amplitude_g == 0.0 {
+                out.push((
+                    i,
+                    "its amplitude is 0 g, and a component of 0 g is never scaled up".into(),
+                ));
+            }
+        };
         match self {
             WireComponents::Wavsyn(rows) => {
                 for (i, c) in rows.iter().enumerate() {
-                    if let Err(e) = c.validate() {
-                        out.push((i, e.to_string()));
-                    }
+                    row(
+                        i,
+                        c.validate().map_err(|e| e.to_string()),
+                        c.freq_hz,
+                        c.amplitude_g,
+                    );
                 }
             }
             WireComponents::Seds(rows) => {
                 for (i, c) in rows.iter().enumerate() {
-                    if let Err(e) = c.validate() {
-                        out.push((i, e.to_string()));
-                    }
+                    row(
+                        i,
+                        c.validate().map_err(|e| e.to_string()),
+                        c.freq_hz,
+                        c.amplitude_g,
+                    );
                 }
             }
         }
@@ -327,9 +362,15 @@ pub struct WireSrs {
     pub headroom_db: f64,
     pub limit_channels: Vec<WireLimitChannel>,
     pub feasibility: Option<WireFeasibility>,
-    pub capture_auto_start: bool,
-    pub capture_run_name: String,
     pub metadata: Vec<MetaField>,
+    /// The operator's words for the run's record: who ran it, on what, and notes.
+    pub operator: String,
+    pub article: String,
+    pub notes: String,
+    /// What the test is run to: the document and its clause.
+    pub specification: Option<(String, String)>,
+    /// Whether the record holds the inputs and the drive as streams.
+    pub record_streams: bool,
     /// The configuration as accepted, kept with the run.
     pub raw: Value,
 }
@@ -869,12 +910,34 @@ pub fn parse(config: &Value) -> Result<WireSrs, MethodError> {
         }
     };
 
-    let (capture_auto_start, capture_run_name) = match c.opt_obj("capture")? {
-        None => (false, "srs_shock".to_owned()),
-        Some(o) => (
-            o.opt_bool("auto_start")?.unwrap_or(false),
-            o.opt_str("run_name")?.unwrap_or("srs_shock").to_owned(),
-        ),
+    // Every run is recorded in its run folder (`record`); the module's own
+    // capture is gone, and a configuration that still asks for it is told so
+    // rather than left to believe it is capturing.
+    if !matches!(c.m.get("capture"), None | Some(Value::Null)) {
+        return Err(MethodError::bad_params(
+            "config.capture",
+            "An SRS shock run is always recorded in its run folder; \"capture\" is no longer \
+             taken. Use \"record\" to keep or leave out the streams.",
+        ));
+    }
+    let words =
+        |k: &str| -> Result<String, MethodError> { Ok(c.opt_str(k)?.unwrap_or("").to_owned()) };
+    let (operator, article, notes) = (words("operator")?, words("article")?, words("notes")?);
+    let specification = match c.m.get("specification") {
+        None | Some(Value::Null) => None,
+        Some(v) => {
+            let o = Obj::of(v, "config.specification")?;
+            Some((
+                o.opt_str("document")?.unwrap_or("").to_owned(),
+                o.opt_str("clause")?.unwrap_or("").to_owned(),
+            ))
+        }
+    };
+    let record_streams = match c.m.get("record") {
+        None | Some(Value::Null) => true,
+        Some(v) => Obj::of(v, "config.record")?
+            .opt_bool("streams")?
+            .unwrap_or(true),
     };
     let metadata = match c.array("metadata")? {
         None => MetaField::defaults(),
@@ -932,9 +995,12 @@ pub fn parse(config: &Value) -> Result<WireSrs, MethodError> {
         headroom_db,
         limit_channels,
         feasibility,
-        capture_auto_start,
-        capture_run_name,
         metadata,
+        operator,
+        article,
+        notes,
+        specification,
+        record_streams,
         raw: config.clone(),
     })
 }
@@ -1180,18 +1246,38 @@ impl WireSrs {
             nfft: usize::try_from(self.sysid_nfft).unwrap_or(usize::MAX),
             h_floor_frac: self.h_floor_frac,
         });
+        // The run's record is the one way an SRS shock run records: the
+        // controller's own capture stays off.
         cfg.capture = ShockCaptureRules {
-            trigger: if self.capture_auto_start {
-                ShockCaptureTrigger::EveryPulse
-            } else {
-                ShockCaptureTrigger::Off
-            },
+            trigger: ShockCaptureTrigger::Off,
             snapshot_on_stop: false,
         };
         cfg.compute_pvss = self.pvss;
         cfg.ring_out_s = self.ring_out_s;
         cfg.review_after_sysid = self.review;
         cfg.metadata = self.metadata.clone();
+        // The operator's words travel with the controller's configuration too, so
+        // its own report carries them.
+        for field in cfg.metadata.iter_mut() {
+            match field.key.as_str() {
+                "operator" if !self.operator.is_empty() => field.value = self.operator.clone(),
+                "test_article" if !self.article.is_empty() => field.value = self.article.clone(),
+                _ => {}
+            }
+        }
+        if !self.notes.is_empty() {
+            cfg.metadata
+                .push(MetaField::new("notes", "Notes", self.notes.clone()));
+        }
+        if let Some((document, clause)) = &self.specification {
+            cfg.metadata.push(MetaField::new(
+                "specification",
+                "Specification",
+                document.clone(),
+            ));
+            cfg.metadata
+                .push(MetaField::new("clause", "Clause", clause.clone()));
+        }
         cfg.control = Some(self.control());
         cfg
     }
@@ -1562,6 +1648,23 @@ impl WireSrs {
                  one.",
             ));
         }
+        let drives = ctx
+            .table
+            .channels
+            .iter()
+            .filter(|c| c.enabled && c.role == ChannelRole::Drive)
+            .count();
+        if drives > 1 {
+            r.errors.push(Item::channel(
+                "extra_drive_channels",
+                None,
+                format!(
+                    "The channel table has {drives} enabled drive rows; SRS Shock plays one pulse \
+                     on one output, and a station opens every drive row as an output. Disable \
+                     all but one, or run MIMO Shock."
+                ),
+            ));
+        }
 
         // Feasibility.
         if let Some(f) = &self.feasibility {
@@ -1586,20 +1689,33 @@ impl WireSrs {
         if !synthesis_sound {
             return (r, None);
         }
-        let syn = preview::synthesize(&self.synthesis);
+        // The record's length follows from the table alone: refuse a record that is too
+        // long before the synthesis is paid for, since a table whose lowest band is far
+        // under a hertz asks for hours of samples.
         let ring = ring_out_samples(self.ring_out_s, self.fs_hz());
+        let planned = preview::record_samples(&self.synthesis).saturating_add(ring);
+        if let Some(item) = record_too_long(planned, self.fs_hz(), ctx.timeout_s) {
+            r.errors.push(item);
+            return (r, None);
+        }
+        let syn = preview::synthesize(&self.synthesis);
         let record_len = syn.waveform_g.len() + ring;
-        let record_s = record_len as f64 / self.fs_hz();
-        if record_s >= ctx.timeout_s {
+        if let Some(item) = record_too_long(record_len, self.fs_hz(), ctx.timeout_s) {
+            r.errors.push(item);
+        }
+        let call_budget_s = self.law_budget * spacing_s;
+        if spacing_s > 0.0 && call_budget_s < MIN_CALL_BUDGET_S {
             r.errors.push(Item::field(
-                "record_too_long",
-                "bands.f_lo_hz",
+                "call_budget_too_short",
+                "control.law_budget",
                 format!(
-                    "One pulse is {} s of record, and the controller timeout is {} s: a safe \
-                     stop could not wait for the pulse in flight. Raise the grid's low edge or \
-                     shorten the ring-out.",
-                    num(round(record_s, 3)),
-                    num(round(ctx.timeout_s, 1))
+                    "One control law call may take {} ms ({} of the {} s between pulses), \
+                     under the {} ms any law needs: every call would miss and nothing would \
+                     fire. Raise the time between pulses or the law's share of it.",
+                    num(round(1000.0 * call_budget_s, 3)),
+                    num(self.law_budget),
+                    num(round(spacing_s, 4)),
+                    num(1000.0 * MIN_CALL_BUDGET_S)
                 ),
             ));
         }
@@ -1922,7 +2038,7 @@ pub fn check_synthesis(r: &mut Report, s: &WireSynthesis, prefix: &str) -> bool 
                 ),
             ));
         }
-        for (i, why) in c.row_problems() {
+        for (i, why) in c.row_problems(s.fs_hz) {
             r.errors.push(Item::field(
                 "component_invalid",
                 format!("{}[{i}]", at("synthesis.components.rows")),
@@ -1931,6 +2047,25 @@ pub fn check_synthesis(r: &mut Report, s: &WireSynthesis, prefix: &str) -> bool 
         }
     }
     r.errors.len() == before
+}
+
+/// `record_too_long` when one pulse of `record_len` samples at `fs_hz` is as long as the
+/// controller timeout: a safe stop could not wait for the pulse in flight.
+pub(crate) fn record_too_long(record_len: usize, fs_hz: f64, timeout_s: f64) -> Option<Item> {
+    let record_s = record_len as f64 / fs_hz;
+    (record_s >= timeout_s).then(|| {
+        Item::field(
+            "record_too_long",
+            "bands.f_lo_hz",
+            format!(
+                "One pulse is {} s of record, and the controller timeout is {} s: a safe \
+                 stop could not wait for the pulse in flight. Raise the grid's low edge or \
+                 shorten the ring-out.",
+                num(round(record_s, 3)),
+                num(round(timeout_s, 1))
+            ),
+        )
+    })
 }
 
 fn check_schedule(r: &mut Report, w: &WireSrs) {

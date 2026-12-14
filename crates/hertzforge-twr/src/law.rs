@@ -253,7 +253,8 @@ mod tests {
     use crate::grid::RecordGrid;
     use crate::inverse::GridInverse;
 
-    /// A grid + flat plant fixture: H = 2, G = Tikhonov(2), coherence 0.99.
+    /// A grid + flat plant fixture: H = 2, G = 2/(4 + 0.01), coherence 0.99: an
+    /// inverse a little short of exact, so the seed leaves an error to correct.
     fn fixture(nb_coh: Option<(usize, f64)>) -> (RecordGrid, GridInverse) {
         let grid = RecordGrid::new(8192.0, 3000, 500, 500); // n = 4096
         let nb = grid.n_bins();
@@ -352,7 +353,7 @@ mod tests {
             (er * er + ei * ei).sqrt()
         };
 
-        let hg = 2.0 * inv.g[k].0; // real, just under 1 (Tikhonov)
+        let hg = 2.0 * inv.g[k].0; // real, just under 1 (the fixture's inverse)
         let factor_expect = 1.0 - 0.5 * hg;
         let e0 = err_mag(&d);
         let y0 = simulate(&d);

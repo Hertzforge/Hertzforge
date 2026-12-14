@@ -32,7 +32,7 @@ from hertzforge.core import runs as cr
 from hertzforge.core.data import Psd, TimeHistory
 from hertzforge.core.report import Report
 from hertzforge.io import ImportNote
-from hertzforge.report import page, render_html
+from hertzforge.report import _report_payload, page, render_html
 from hertzforge.report import runs as rr
 from hertzforge.report import skeleton as sk
 
@@ -49,6 +49,13 @@ def _payload(html):
 def _render(project, name, **kwargs):
     return render_html(project[name], project, unit_system=hertzforge.SI,
                        object_groups=project.object_groups, **kwargs)
+
+
+def _edited(project, name):
+    """The report as the shell's page is built from it
+    (`report.views.page_blocks`), as JSON text."""
+    return json.dumps(_report_payload(project[name], project, hertzforge.SI, edit=True,
+                                      object_groups=project.object_groups))
 
 
 @pytest.mark.parametrize(('name', 'expected'), [
@@ -449,7 +456,7 @@ def test_the_chronology_is_offered_and_the_section_stays_owed(two_runs):
     owed = [str(item) for item in sk.check(report, project,
                                            project.object_groups)]
     assert '7. Chronology: not yet written' in owed
-    edit = _render(project, name, edit=True)
+    edit = _edited(project, name)
     assert rr.DRAFTED in edit and 'div class=\\"drafted\\"' in edit
     reading = _render(project, name)
     assert rr.DRAFTED not in reading
@@ -473,7 +480,7 @@ def test_a_written_section_hides_a_draft_left_on_offer(two_runs):
     project, name, _first, _other = two_runs
     project.report_chronology(name)
     project.report_section(name, 'chronology', 'In my own words.')
-    assert rr.DRAFTED not in _render(project, name, edit=True)
+    assert rr.DRAFTED not in _edited(project, name)
 
 
 def test_the_chronology_is_refused_when_it_cannot_be_read(two_runs):
@@ -848,7 +855,7 @@ def test_without_a_run_log_the_chronology_and_page_are_as_before(two_runs,
     project, name, _first, _other = two_runs
     assert rr.read_log(project) == rr.LogSource()
     text = project.report_chronology(name)
-    edit = _render(project, name, edit=True)
+    edit = _edited(project, name)
     assert 'run log' not in text.lower()
     assert text.endswith('for the author to enter.')
     # attached and taken out again: the draft and the page byte for byte
@@ -857,7 +864,7 @@ def test_without_a_run_log_the_chronology_and_page_are_as_before(two_runs,
     attached = project.attach_run_log(path)
     project.detach_run_log(attached)
     assert project.report_chronology(name) == text
-    assert _render(project, name, edit=True) == edit
+    assert _edited(project, name) == edit
     assert 'draft_logs' not in str(project[name].blocks)
 
 
@@ -887,12 +894,12 @@ def test_the_run_log_gives_outcomes_causes_and_the_credited_time(two_runs,
     assert sk.words(report, 'chronology') == ''
     assert '7. Chronology: not yet written' in [
         str(item) for item in sk.check(report, project, project.object_groups)]
-    edit = _render(project, name, edit=True)
+    edit = _edited(project, name)
     assert rr.DRAFTED_WITH_LOG in edit and rr.DRAFTED not in edit
     assert rr.DRAFTED_WITH_LOG not in _render(project, name)
     project.accept_chronology(name)
     assert sk.words(report, 'chronology') == text
-    assert rr.DRAFTED_WITH_LOG not in _render(project, name, edit=True)
+    assert rr.DRAFTED_WITH_LOG not in _edited(project, name)
     assert 'draft_logs' not in str(report.blocks)
 
 
@@ -903,16 +910,16 @@ def test_the_badge_shows_when_the_log_grew_after_the_draft(two_runs,
     _random_log(path)
     attached = project.attach_run_log(path)
     project.report_chronology(name)
-    assert f'{rr.DRAFTED_WITH_LOG}<' in _render(project, name, edit=True)
+    assert f'{rr.DRAFTED_WITH_LOG}<' in _edited(project, name)
     with writer(path) as log:
         log.append('note', author='AB', test=1, text='later')
-    edit = _render(project, name, edit=True)
+    edit = _edited(project, name)
     assert (f'{rr.DRAFTED_WITH_LOG} [{attached}: newer entries in the log]'
             in edit)
     # drafted again, the draft names the badge where it cites its source
     assert '[newer entries in the log]:' in project.report_chronology(name)
     project.detach_run_log(attached)
-    assert f'[{attached}: {rr.GONE}]' in _render(project, name, edit=True)
+    assert f'[{attached}: {rr.GONE}]' in _edited(project, name)
 
 
 def test_a_record_the_log_cannot_answer_for_is_named(two_runs, tmp_path):
@@ -999,7 +1006,7 @@ def test_a_log_and_no_record_offers_the_log_chronology(tmp_path):
     attached = project.attach_run_log(path)
     text = project.report_chronology(name)
     assert text == project[attached].draft_chronology().text
-    assert FROM_LOG in _render(project, name, edit=True)
+    assert FROM_LOG in _edited(project, name)
     assert sk.words(project[name], 'chronology') == ''
 
 

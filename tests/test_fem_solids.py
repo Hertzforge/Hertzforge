@@ -122,9 +122,15 @@ def test_the_solid_chunks_come_back_in_order_from_the_threads():
     import threading
 
     seen = []
+    # work this quick lets one pool thread drain every job before another
+    # starts, so the first two jobs wait for each other: they can only meet
+    # on two threads, and a serial `_on_threads` times out here
+    pair = threading.Barrier(2, timeout=10)
 
     def work(job):
         seen.append(threading.get_ident())
+        if job < 2:
+            pair.wait()
         return job * 2
 
     assert list(fem._on_threads(work, list(range(20)), threads=4)) == [2 * q for q in range(20)]

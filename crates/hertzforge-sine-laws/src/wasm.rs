@@ -2,8 +2,8 @@
 //! run's law with.
 
 use hertzforge_law_host::{
-    LawError, LoadedSineLaw, Param, ParamKind, ParamValue, SineHold, SineIdentification,
-    SineInputs, SineLawInstance, SineOutputRule as HostRule, SineSetup,
+    DeadlineClock, LawError, LoadedSineLaw, Param, ParamKind, ParamValue, SineHold,
+    SineIdentification, SineInputs, SineLawInstance, SineOutputRule as HostRule, SineSetup,
 };
 use hertzforge_sine::law::{
     Hold, LawDescriptor, LawFault, LawValues, LiveParam, ParamSetting, SineControlLaw,
@@ -14,6 +14,10 @@ use std::time::Duration;
 /// The host deadline a call is given when the core sets no budget (a run
 /// without the guards): a second.
 const NO_BUDGET: Duration = Duration::from_secs(1);
+
+/// The real-time limit on one call of a law timed on its thread's CPU time
+/// (the law check): a second, like a call without a budget.
+pub const CHECK_WALL_BACKSTOP: Duration = Duration::from_secs(1);
 
 /// A law host error as the Sine core's [`LawFault`].
 pub fn sine_law_fault(e: &LawError) -> LawFault {
@@ -186,13 +190,38 @@ impl SineControlLaw for WasmSineLaw {
 pub struct WasmSineLawFactory {
     law: LoadedSineLaw,
     params: Vec<Param>,
+    deadline: DeadlineClock,
 }
 
 impl WasmSineLawFactory {
     /// The law file `law` with `params` (already resolved against its
-    /// manifest).
+    /// manifest). Each call's host deadline is real time.
     pub fn new(law: LoadedSineLaw, params: Vec<Param>) -> Self {
-        WasmSineLawFactory { law, params }
+        WasmSineLawFactory {
+            law,
+            params,
+            deadline: DeadlineClock::Wall,
+        }
+    }
+
+    /// The same, with each call's host deadline on the calling thread's CPU
+    /// time and a real-time backstop of [`CHECK_WALL_BACKSTOP`]: for the law
+    /// check only, which runs as fast as the host goes with nothing waiting on
+    /// it in real time, and whose core already judges a call's lateness on the
+    /// same clock. A law that works past its budget is still stopped at the
+    /// budget; time its thread spent off the CPU is not charged. A run, on
+    /// hardware or a simulator, keeps the real-time deadline. Decided by Kevin,
+    /// 2026-12-05.
+    pub fn timed_on_thread_cpu(mut self) -> Self {
+        self.deadline = DeadlineClock::ThreadCpu {
+            wall_backstop: CHECK_WALL_BACKSTOP,
+        };
+        self
+    }
+
+    /// The clock each built law's calls are timed on.
+    pub fn deadline_clock(&self) -> DeadlineClock {
+        self.deadline
     }
 
     /// The law file.
@@ -223,10 +252,11 @@ impl SineLawFactory for WasmSineLawFactory {
         } else {
             NO_BUDGET
         };
-        let instance = self
+        let mut instance = self
             .law
             .instantiate(&setup, &self.params, Duration::from_secs(1))
             .map_err(|e| sine_law_fault(&e))?;
+        instance.set_deadline_clock(self.deadline);
         Ok(Box::new(WasmSineLaw::new(instance, budget)))
     }
 

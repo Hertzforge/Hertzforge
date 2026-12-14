@@ -345,6 +345,9 @@ fn explorer_intents_are_recorded_with_what_was_asked_and_adopted() {
     }
     assert_eq!(log[3], sw);
     assert_eq!(log[4], hold);
+    // A steer's answer names its intent, as a sweep's and a hold's do.
+    assert_eq!((s.seq, up.seq), (log[0].seq, log[1].seq));
+    assert_eq!((s.frame, s.input_frame), (log[0].frame, log[0].input_frame));
     assert_eq!(
         kinds[5],
         IntentKind::Stop {

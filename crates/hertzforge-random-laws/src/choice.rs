@@ -172,6 +172,18 @@ impl LawCatalog {
                     id: choice.id.clone(),
                     law_is_for: "TWR",
                 }),
+                Some(AnyLaw::ShockMimo(_)) => Err(ChoiceError::WrongTestType {
+                    id: choice.id.clone(),
+                    law_is_for: "MIMO Shock",
+                }),
+                Some(AnyLaw::SineMimo(_)) => Err(ChoiceError::WrongTestType {
+                    id: choice.id.clone(),
+                    law_is_for: "MIMO Sine",
+                }),
+                Some(AnyLaw::TwrMimo(_)) => Err(ChoiceError::WrongTestType {
+                    id: choice.id.clone(),
+                    law_is_for: "MIMO TWR",
+                }),
                 None => Err(ChoiceError::UnknownLaw(choice.id.clone())),
             },
         }

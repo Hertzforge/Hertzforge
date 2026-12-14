@@ -24,7 +24,6 @@ import numpy as np
 import pytest
 
 from hertzforge.core.amplitude_spectrum import (
-    amplitude_correction,
     amplitude_lines,
     coherent_gain,
     scalloping,
@@ -61,17 +60,9 @@ def test_the_coherent_gain_is_the_windows_mean():
     assert coherent_gain('hamming') == pytest.approx(0.54, abs=1e-15)
 
 
-def test_the_amplitude_correction_is_its_reciprocal():
-    assert amplitude_correction('hann') == pytest.approx(2.0, abs=1e-14)
-    assert amplitude_correction('flattop') == pytest.approx(4.6387, abs=1e-4)
-    assert amplitude_correction('rectangle') == 1.0
-
-
 def test_the_arithmetic_takes_an_averaging():
     averaging = Averaging(frame_length=512, window='flattop')
     assert coherent_gain(averaging) == coherent_gain('flattop', 512)
-    assert amplitude_correction(averaging) == pytest.approx(
-        1.0 / 0.21557895, rel=1e-12)
     # the averaging's own frame length, which a Kaiser's mean depends on
     short = Averaging(frame_length=16, window='kaiser')
     assert coherent_gain(short) == coherent_gain('kaiser', 16, 14.0)

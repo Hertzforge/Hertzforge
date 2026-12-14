@@ -89,7 +89,8 @@
   },
   "feasibility": {
    "verdict": "pass",
-   "message": "The section at full level is within its kinematic ceilings."
+   "message": "The section at full level is within its kinematic ceilings.",
+   "checks": null
   },
   "end": null
  }

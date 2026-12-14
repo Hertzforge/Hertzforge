@@ -8,8 +8,8 @@ service keeps the response level at each frequency it has visited, the survey li
 operator reads a resonance.
 
 This guide is written for the test engineer running the test. It follows the order of a run: the
-station and channels, the tone and the drive, the records, then the run itself. Explorer shares its
-run bar, station panel and channel table with the other test types.
+channels, the tone and the drive, the records, then the run itself. Explorer shares its run bar and
+channel table with the other test types.
 
 ## What the Test Does
 
@@ -28,22 +28,23 @@ run bar, station panel and channel table with the other test types.
 
 ## Opening the Test
 
-In Acquire & Control, choose **Explorer** from the test types. The screen has two steps, **Setup**
-and **Run**. The run bar (where the data comes from, the run's state, the station time, the tone's
-frequency and drive, any sweep, who holds control, and Stop and Abort once a run is live) stays in
-view on both. The summary beside every setup section says what the setup holds, what the control
-service worked out from it, and what is still missing.
+In Acquire & Control, choose **Explorer** from the test types, under Specialized. The screen has
+two steps, **Setup** and **Run**. The run bar (the run's state, the
+station time, the tone's frequency and drive, any sweep, who holds control, and Stop and Abort once
+a run is live) stays in view on both. The summary beside every setup section says what the setup
+holds, what the control service worked out from it, and what is still missing.
 
 **Proceed to Run** applies the setup (with any channel table edits first) and shows the run.
 **Start** opens the station and starts the tone at 0 V, in one step.
 
-## Station and Channels
+## Channels
 
-The station panel chooses the simulator or the NI hardware, as for the other test types. The run
-drives the channel table's one enabled **drive** row; a table with no drive row or with more than
-one is refused, since the extra outputs would stay silent. Every other enabled row is acquired, and
-at least one is needed. The **control row** is the first enabled control row, else the first enabled
-input: the survey line, the measured frequency and the derived motion are read from it.
+The station, the simulator or the NI hardware, is set for every test type in the Configure view,
+opened from **Configure** at the upper right of Acquire & Control. The run drives the channel
+table's one enabled **drive** row; a table with no drive row or with more than one is refused, since
+the extra outputs would stay silent. Every other enabled row is acquired, and at least one is
+needed. The **control row** is the first enabled control row, else the first enabled input: the
+survey line, the measured frequency and the derived motion are read from it.
 
 Each row's **abort limits** (acceleration in g, velocity in in/s, displacement in mil, peak) are the
 run's: they are checked on every input sample, and a row past one aborts the run at once.
@@ -146,7 +147,7 @@ it cannot show a station running at another rate; a meter on the drive can.
 
 - **Stop** is the controlled stop: any sweep ends, the drive ramps to 0 V at the drive slew, then the
   station stops. At 6 dB/s that takes 6.7 s. Once a stop has begun nothing raises or moves the drive:
-  every steering verb waits and says so. The run ends "Stopped by the Operator".
+  every steering verb waits and says so. The run ends "Stopped on Command".
 - **Abort** ends the run within one batch, without the ramp; the station takes the drive down with
   its own short stop. Any connected screen may stop or abort; everything else needs control.
 - A drive slew so slow that its 40 dB stop would outlast the service's stop wait (30 s, so under
@@ -194,7 +195,20 @@ shows the run and keeps Stop and Abort, and the steering stays on the main scree
 
 ## What the Run Records
 
-Each run writes its folder (the run folder's name, under the program's local data folder): the
-configuration with the station and the rates asked and adopted, every steering verb the run took
-with its station time, the frame it took effect at, what was asked and what was adopted, the survey
-line at the end, and how the run ended. No samples are recorded.
+Each run writes a run folder as every recorded control run does (`docs/run-folder.md`, "What an
+Explorer Run Saves"): the run folder's name, `explorer` unless named, under the program's local
+data folder; when that name is taken, the run gets the next free one, `explorer-2`, and so on. It
+holds the configuration as accepted and what it resolved to, the channel table, the station and
+the rates asked and adopted, the run's log with every steering verb the run took (its station
+time, the frame it took effect at, what was asked and what was adopted), every acquired input as
+read and the drive as the device accepted it, the survey line and each channel's last display
+spectrum at the end, and how the run ended with what it measured. The operator, the article, notes
+and the specification the run was made to go in with it. The time histories can be left out
+(**Record time histories** off in the setup); the rest is always kept.
+
+The folder is written before the station is opened: a data folder that cannot be written refuses
+the start, and nothing is driven. While the run goes, the screen names the folder; a problem
+writing it is a notice, and the run goes on. A finished run offers **Open in Analysis**, which
+converts the folder and opens its data in the analysis side's Signals workspace, and **Copy Folder
+Path**. The survey line and the spectra are magnitudes with no phase, so on the analysis side they
+stay in the run's record as named arrays; the time histories become signals there.

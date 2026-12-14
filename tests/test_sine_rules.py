@@ -106,13 +106,3 @@ def test_the_sampled_points_say_when_they_are_and_what_frequency_that_is():
     assert up.start_time <= seconds[0] and seconds[-1] <= up.start_time + up.duration()
     assert np.allclose(reading['frequency'], up.frequency_at(seconds - up.start_time),
                        rtol=1e-3)
-
-
-def test_a_tone_is_found_where_it_starts_without_a_window_too():
-    spec = _spec()
-    history = _recording(spec)
-    records = np.asarray(history.ordinate)
-    assert sine.find_tone(records, 1.0 / FS, spec.tone('Up')) == pytest.approx(
-        1.0, abs=2e-3)
-    with pytest.raises(ValueError, match='holds no onset candidates'):
-        sine.find_tone(records, 1.0 / FS, spec.tone('Up'), search=(30.0, 40.0))

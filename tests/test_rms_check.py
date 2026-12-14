@@ -15,9 +15,6 @@ spectrum came from, and the label and plot that write the check.
 
 from __future__ import annotations
 
-import copy
-from dataclasses import replace
-
 import numpy as np
 import pytest
 
@@ -49,19 +46,6 @@ def _record(seconds=16.0, seed=1502, grms=2.0, offset=0.0):
     t = np.arange(n) / FS
     return TimeHistory(t, x[None] * G, response_dof=['1Z+'],
                        ordinate_dim=['acceleration'], ordinate_unit=['g'])
-
-
-def _scaled(psd, factor):
-    """The spectrum with every line multiplied by `factor`: a scaling
-    error made on purpose."""
-    out = copy.deepcopy(psd)
-    out.ordinate = psd.ordinate * factor
-    return out
-
-
-def replace_check(check, **changes):
-    """The check with `changes` made: a case set up on its numbers."""
-    return replace(check, **changes)
 
 
 @pytest.fixture(scope='module')

@@ -186,6 +186,9 @@ pub struct MimoStatus {
     pub end: Option<End>,
     /// Display frames are due: from the start of identification.
     pub streaming: bool,
+    /// The run's record from arm on: its folder, whether it keeps the streams, and
+    /// the latest problem writing it.
+    pub record: Option<crate::random::view::RecordRef>,
 }
 
 /// One quantity a display asks for, with its selector resolved to positions
@@ -303,6 +306,17 @@ pub struct StartContext {
     pub table: Option<hertzforge_channel_table::ChannelTable>,
     /// The NI devices the station selection names (empty on the simulator).
     pub ni_devices: Vec<String>,
+    /// The plant given as a file that the simulator holds, when it holds one.
+    pub plant: Option<std::sync::Arc<crate::sim_plant::PlantFile>>,
+    /// The run's id (`m-0001`), for its record's folder and manifest.
+    pub run_id: String,
+    /// The channel table's revision, and the devices of the last scan (their models
+    /// and serial numbers), for the run's record.
+    pub revision: u64,
+    pub devices: Vec<hertzforge_hal::DiscoveredDevice>,
+    /// The sender of the start, for its log entry (empty where a driver is only
+    /// checking a setup).
+    pub by: String,
 }
 
 /// An identification set on disk, as the protocol describes it.
@@ -339,11 +353,45 @@ fn not_offered(what: &str) -> MethodError {
     )
 }
 
+/// A start handed to the run, not yet answered: calling it waits for the answer.
+/// The service waits on a blocking thread, without its lock on the driver, since a
+/// station can take a minute to build.
+pub type StartWait = Box<dyn FnOnce() -> Result<(), MethodError> + Send>;
+
+/// What reaches a run without the service's lock on its driver: the run's published
+/// state, and its stop and abort. The service reads the status and ends the run
+/// through this, so neither waits behind a driver call that is waiting on the run
+/// (a start while the station is built).
+pub trait MimoRunHandle: Send + Sync {
+    /// As [`MimoRunDriver::status`].
+    fn status(&self) -> MimoStatus;
+    /// As [`MimoRunDriver::state`].
+    fn state(&self) -> State;
+    /// As [`MimoRunDriver::stop`].
+    fn stop(&self, outcome: StopOutcome, by: &str);
+    /// As [`MimoRunDriver::abort`].
+    fn abort(&self, by: &str);
+    /// As [`MimoRunDriver::controller_lost`].
+    fn controller_lost(&self, name: &str);
+    /// As [`MimoRunDriver::controller_back`].
+    fn controller_back(&self, name: &str);
+    /// As [`MimoRunDriver::note`].
+    fn note(&self, text: &str, data: &serde_json::Value);
+    /// As [`MimoRunDriver::note_as`].
+    fn note_as(&self, kind: &'static str, text: &str, data: &serde_json::Value) {
+        let _ = kind;
+        self.note(text, data);
+    }
+}
+
 /// What the service needs from a MIMO Random run.
 ///
 /// Calls are made under the service's lock on the driver, one at a time, from a
-/// blocking-capable thread; each returns promptly. Refusals are [`MethodError`]s
-/// with a `reason` from the protocol's list and a message that says what to do.
+/// blocking-capable thread; each returns promptly. A start is handed over with
+/// [`Self::begin_start`] and waited for after the lock is let go, and a driver whose
+/// run works on its own thread gives a [`MimoRunHandle`] for what must reach the run
+/// meanwhile. Refusals are [`MethodError`]s with a `reason` from the protocol's list
+/// and a message that says what to do.
 pub trait MimoRunDriver: Send {
     /// Take the setup and check what only a run can: ranks and conditioning of the
     /// transformations, the reference's positive semi-definiteness, feasibility per
@@ -358,8 +406,21 @@ pub trait MimoRunDriver: Send {
     ) -> super::check::Validation;
     /// Arm and start: identification, its gates, then the review hold or the loop.
     fn start(&mut self, ctx: &StartContext) -> Result<(), MethodError>;
-    /// Release the review hold after identification passed its gates.
-    fn proceed(&mut self) -> Result<(), MethodError>;
+    /// Hand the start to the run and return what waits for its answer, so the
+    /// caller can let go of its lock on the driver first. By default the start is
+    /// made here and the wait has nothing left to do.
+    fn begin_start(&mut self, ctx: &StartContext) -> Result<StartWait, MethodError> {
+        self.start(ctx)?;
+        Ok(Box::new(|| Ok(())))
+    }
+    /// The run's [`MimoRunHandle`], for a driver whose run works on its own thread
+    /// (`None`: the service calls the driver under its lock).
+    fn handle(&self) -> Option<Arc<dyn MimoRunHandle>> {
+        None
+    }
+    /// Release the review hold after identification passed its gates; `by` names
+    /// who asked.
+    fn proceed(&mut self, by: &str) -> Result<(), MethodError>;
     /// Engage past what holds the run (a failed gate, or a prediction over a
     /// ceiling), with the operator's own words, kept with the run. `reason` names
     /// what the operator acknowledges; `None`: whatever holds the run now. One
@@ -372,10 +433,11 @@ pub trait MimoRunDriver: Send {
         reason: Option<OverrideReason>,
     ) -> Result<(), MethodError>;
     /// Recompute the prediction during the review hold, with a changed law or law
-    /// parameters (`None`: the run's own).
+    /// parameters (`None`: the run's own); `by` names who asked.
     fn iterate_prediction(
         &mut self,
         law: Option<(LawRef, serde_json::Map<String, serde_json::Value>)>,
+        by: &str,
     ) -> Result<Prediction, MethodError>;
     /// The controlled stop (state `stopping`, then `finished`).
     fn stop(&mut self, outcome: StopOutcome, by: &str);
@@ -398,6 +460,15 @@ pub trait MimoRunDriver: Send {
     fn controller_lost(&mut self, _name: &str) {}
     /// The controlling client came back within the timeout.
     fn controller_back(&mut self, _name: &str) {}
+    /// A note from the service for the run's log (the agent seat's hand-offs,
+    /// refusals and approvals), with its data.
+    fn note(&mut self, _text: &str, _data: &serde_json::Value) {}
+    /// A note for the run's log under a kind of its own: an agent client's note
+    /// (`agent_note`) or a sequence's entry (`sequence`).
+    fn note_as(&mut self, kind: &'static str, text: &str, data: &serde_json::Value) {
+        let _ = kind;
+        self.note(text, data);
+    }
     /// Use the identification set in the folder `path` for this run, before it
     /// starts: the run then skips the noise floor and identification. Refused
     /// (`identification_mismatch`) when it was measured on another setup, checked
@@ -406,6 +477,7 @@ pub trait MimoRunDriver: Send {
         &mut self,
         _path: &std::path::Path,
         _table: &hertzforge_channel_table::ChannelTable,
+        _by: &str,
     ) -> Result<IdentificationInfo, MethodError> {
         Err(not_offered("Loading an identification set"))
     }

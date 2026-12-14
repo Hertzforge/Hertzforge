@@ -294,11 +294,146 @@ def test_one_frf_s_cmif_is_its_magnitude(modal_project, validate):
     assert [s['name'] for s in whole['series']] == ['CMIF 1', 'CMIF 2']
     with pytest.raises(ProtocolError, match='not a record number'):
         run(modal_project, 'project.cmif', frf='Time History Hv FRFs', records='x')
+    (quadrature,) = run(modal_project, 'project.cmif', frf='Time History Hv FRFs',
+                        records='3', indicator='qmif')
+    wire_views([quadrature], validate)
+    assert quadrature['title'].startswith('QMIF of') and quadrature['y']['label'] == 'QMIF'
+    (part,) = quadrature['series']
+    k = len(part['x']) // 2
+    line = np.flatnonzero(np.isclose(frf.abscissa, part['x'][k]))[0]
+    # one accelerance record: its QMIF is the size of its imaginary part
+    assert part['y'][k] == pytest.approx(abs(frf.ordinate[2, line].imag), rel=1e-6)
 
 
 def test_the_drive_points_are_the_frfs_at_their_own_reference(modal_project, validate):
-    (view,) = run(modal_project, 'project.drive_points', data='Time History Hv FRFs')
-    wire_views([view], validate)
+    view, sign = run(modal_project, 'project.drive_points', data='Time History Hv FRFs')
+    wire_views([view, sign], validate)
+    assert list(rows(sign)) == ['101Z+/101Z+', '1310Z+/1310Z+']
     assert [s['name'] for s in view['series']] == ['101Z+/101Z+', '1310Z+/1310Z+']
     with pytest.raises(ProtocolError, match='no references'):
         run(modal_project, 'project.drive_points', data='Time History PSDs')
+
+
+def test_a_drive_point_measured_opposite_its_force_is_a_drive_point():
+    from hertzforge.core.data import Frf
+    f = np.arange(0.0, 100.0, 5.0)
+    one = np.ones(len(f), complex)
+    project = hertzforge.Project()
+    project.add('FRFs', Frf(f, np.array([one, 2 * one, 3 * one, 4 * one]),
+                            response_dof=['206X-', '207X+', '207Y+', '206RX+'],
+                            reference_dof=['206X+', '206X+', '207Y-', '206X+'],
+                            ordinate_dim='acceleration/force'))
+    view, sign = run(project, 'project.drive_points', data='FRFs')
+    assert [s['name'] for s in view['series']] == ['206X-/206X+', '207Y+/207Y-']
+    assert view['title'].endswith('2 of 4 records')
+    # flat lines have no resonance, so neither is called positive
+    assert {row['value'] for row in sign['rows']} == {'no clear resonance to read the sign at'}
+
+
+def test_a_negative_drive_point_is_said_where_the_drive_points_are_drawn(validate):
+    from hertzforge.service.show import show
+    state, _ = projects.import_file(None, {'path': str(PLATE / 'frfs.unv')})
+    project, frf = state.project, state.project['FRF']
+    drives = [i for i in range(frf.num_records) if frf.response_dof[i] == frf.reference_dof[i]]
+    (_view, sign) = run(project, 'project.drive_points', data='FRF')
+    assert {row['status'] for row in sign['rows']} == {'pass'}
+    assert 'egative' not in show(project, ['FRF'], {'FRF': drives}, None)['note']
+    turned = next(i for i in drives if frf.reference_dof[i] == '110Z+')
+    frf.ordinate[turned] = -frf.ordinate[turned]
+    view, sign = run(project, 'project.drive_points', data='FRF')
+    wire_views([view, sign], validate)
+    warned = [row for row in sign['rows'] if row['status'] == 'warn']
+    assert [row['label'] for row in warned] == ['110Z+/110Z+', 'Note']
+    for prefs in ({'flat': True}, {'flat': False}):
+        note = show(project, ['FRF'], {'FRF': drives}, None, prefs)['note']
+        assert note.startswith('Negative drive point 110Z+/110Z+ ('), note
+
+
+def test_drive_point_records_pairs_either_sign_and_reads_a_density_by_its_autospectra():
+    from hertzforge.core.data import Frf, Psd, drive_point_records
+    f = np.arange(0.0, 100.0, 5.0)
+    one = np.ones(len(f), complex)
+    frf = Frf(f, np.array([one, 2 * one, 3 * one, 4 * one]),
+              response_dof=['206X-', '207X+', '207Y+', '206RX+'],
+              reference_dof=['206X+', '206X+', '207Y-', '206X+'],
+              ordinate_dim='acceleration/force')
+    assert drive_point_records(frf) == [0, 2]
+    assert drive_point_records(frf, [1, 2, 3]) == [2], 'only among those given'
+    assert drive_point_records(frf, []) == []
+    cpsd = Psd(f, np.array([one, one, one]), response_dof=['1X+', '2X+', '2X+'],
+               reference_dof=['1X+', '1X+', '2X+'], ordinate_dim='acceleration**2/frequency')
+    assert drive_point_records(cpsd) == [0, 2]
+    with pytest.raises(ValueError, match='no references'):
+        drive_point_records(Psd(f, np.array([one.real]), response_dof=['1X+'],
+                                ordinate_dim='acceleration**2/frequency'))
+
+
+def test_the_reciprocal_pairs_draw_each_frf_with_its_reverse_following(modal_project, validate):
+    (view,) = run(modal_project, 'project.reciprocal_pairs', frf='Time History Hv FRFs')
+    wire_views([view], validate)
+    assert view['title'] == 'Reciprocal pairs of Time History Hv FRFs: 1 pair'
+    first, reverse = view['series']
+    assert (first['name'], reverse['name']) == ('101Z+/1310Z+', '1310Z+/101Z+')
+    assert 'follows' not in first or first['follows'] is None
+    assert reverse['follows'] == 0
+    frf = modal_project['Time History Hv FRFs']
+    k = len(first['x']) // 2
+    line = np.flatnonzero(np.isclose(frf.abscissa, first['x'][k]))[0]
+    assert first['y'][k] == pytest.approx(abs(frf.ordinate[1, line]), rel=1e-6)
+    assert reverse['y'][k] == pytest.approx(abs(frf.ordinate[18, line]), rel=1e-6)
+
+
+def _swapped():
+    from hertzforge.core.data import Frf
+    f = np.arange(1.0, 50.0, 1.0)
+    h = (1.0 + 2.0j) * np.ones(len(f))
+    # 0 and 1 a pair written with one direction flipped; 2 a drive point; 3 and 4 the same
+    # DOFs both ways round but a velocity against an acceleration; 5 and 6 a pair as written
+    return Frf(f, np.array([h, -1.1 * h, 3 * h, h, h, 2 * h, 2.2 * h]),
+               response_dof=['1X+', '2Z-', '3Y+', '4X+', '5X+', '6Z+', '1X+'],
+               reference_dof=['2Z+', '1X+', '3Y-', '5X+', '4X+', '1X+', '6Z+'],
+               ordinate_dim=['acceleration/force', 'acceleration/force', 'acceleration/force',
+                             'acceleration/force', 'velocity/force', 'acceleration/force',
+                             'acceleration/force'])
+
+
+def test_reciprocal_pairs_match_either_sign_and_one_quantity_and_leave_drive_points_out():
+    from hertzforge.core.data import Frf, Psd, reciprocal_pairs
+    frf = _swapped()
+    assert reciprocal_pairs(frf) == [(0, 1, -1), (5, 6, 1)]
+    assert reciprocal_pairs(frf, [1, 2, 5, 6]) == [(5, 6, 1)], 'only among those given'
+    assert reciprocal_pairs(frf, [6, 5]) == [(6, 5, 1)], 'in the order given'
+    assert reciprocal_pairs(frf, []) == []
+    f = np.arange(1.0, 5.0)
+    twice = Frf(f, np.ones((2, len(f)), complex), response_dof=['3Y+', '3Y-'],
+                reference_dof=['3Y-', '3Y+'], ordinate_dim='acceleration/force')
+    assert reciprocal_pairs(twice) == [], 'a drive point measured twice is not a pair'
+    cpsd = Psd(f, np.ones((2, len(f)), complex), response_dof=['1X+', '2X+'],
+               reference_dof=['2X+', '1X+'], ordinate_dim='acceleration**2/frequency')
+    with pytest.raises(TypeError, match='FRF set'):
+        reciprocal_pairs(cpsd)
+
+
+def test_a_reverse_written_with_a_flipped_direction_is_turned_to_match():
+    # 2Z-/1X+ is -H(2Z+, 1X+): drawn as written its real part would mirror the first's, and a
+    # reciprocal test would look as far from reciprocal as it can be
+    project = hertzforge.Project()
+    project.add('FRFs', _swapped())
+    (view,) = run(project, 'project.reciprocal_pairs', frf='FRFs', component='real')
+    names = [s['name'] for s in view['series']]
+    assert view['title'] == 'Reciprocal pairs of FRFs: 2 pairs, each reverse dashed in its color'
+    assert names == ['1X+/2Z+, reverse sign turned', '2Z-/1X+', '6Z+/1X+', '1X+/6Z+']
+    assert [s.get('follows') for s in view['series']] == [None, 0, None, 2]
+    assert series(view, '1X+/2Z+, reverse sign turned')['y'][0] == pytest.approx(1.0)
+    assert series(view, '2Z-/1X+')['y'][0] == pytest.approx(1.1)
+    assert series(view, '1X+/6Z+')['y'][0] == pytest.approx(2.2)
+
+
+def test_no_reciprocal_pair_is_refused_with_the_cause(modal_project):
+    with pytest.raises(ProtocolError, match='has no reciprocal pairs among the records picked'):
+        run(modal_project, 'project.reciprocal_pairs', frf='Time History Hv FRFs', records='1-3')
+    project = hertzforge.Project()
+    project.add('FRFs', _swapped())
+    with pytest.raises(ProtocolError, match='has no reciprocal pairs among the records picked: '
+                                            'no record has its response'):
+        run(project, 'project.reciprocal_pairs', frf='FRFs', records='3-5')

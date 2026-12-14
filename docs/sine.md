@@ -8,8 +8,8 @@ abort are the controller's, never the law's. The drive is in volts peak througho
 drive ceiling and an abort that the operator gives.
 
 This guide is written for the test engineer running the test. It follows the order of a run: the
-station and channels, the profile, the test, the schedule and identification, control, limits and
-capture, then the run itself. Sine shares its run bar, station panel, channel table and control-law
+channels, the profile, the test, the schedule and identification, control, limits and
+the run's record, then the run itself. Sine shares its run bar, channel table and control-law
 panel with the other test types, and its level and ladder controls with Random.
 
 ## What the Test Does
@@ -25,7 +25,11 @@ A run goes through these steps in order:
    drive and the response. A band coherence under the one asked for holds the run before anything is
    driven at test level.
 3. **Review.** With the review hold on, the run waits with the identified gain and its coherence on
-   screen. Nothing drives until the operator proceeds.
+   screen. Nothing drives until the operator proceeds. The pre-run checks are listed there too: each
+   place the test moves the target by more than 1 dB in one step (a break in the profile's table),
+   with where the identified gain predicts the response lands after the controller scales the drive
+   for the jump, and the full-level drive the identification predicts against the drive ceiling. A
+   warning does not hold the run on its own; it is in the log and the record either way.
 4. **Engage.** The control law is built from the identification, and the tone starts at the first
    level of the schedule. Its first drive is at most the identification's prediction there plus
    6 dB, and never over the drive ceiling.
@@ -43,7 +47,7 @@ The controller holds every law to the same checks, whichever law it is.
 ## Opening the Test
 
 In Acquire & Control, choose **Sine** from the test types. The screen has two steps, **Setup** and
-**Run**. The run bar (where the data comes from, the run's state, elapsed time, level, the
+**Run**. The run bar (the run's state, elapsed time, level, the
 frequency, the sweep under way, who holds control, and Stop and Abort once a run is live) stays in
 view on both. The setup's sections are tabs; the summary beside every section says what the setup
 holds, what the control service worked out from it, and what is still missing, each a click from
@@ -53,9 +57,10 @@ its section.
 **Start** arms if needed, then runs identification. The setup is checked as it is edited: every
 problem shows in the section it belongs to, and a setup with errors is never accepted.
 
-## Station and Channels
+## Channels
 
-The station panel chooses the simulator or the NI hardware, as for Random. The run controls on the
+The station, the simulator or the NI hardware, is set for every test type in the Configure view,
+opened from **Configure** at the upper right of Acquire & Control. The run controls on the
 channel table's enabled **control** rows (combined as set under Control) and drives on its first
 enabled **drive** row. Other enabled inputs can be watched on the Responses page or held under a
 bound as limit channels.
@@ -65,7 +70,7 @@ bound as limit channels.
 - **Title:** the run's name. **Profile name** is optional.
 - **Rows:** each a frequency and a value in its own unit: acceleration in g peak, velocity in in/s
   peak, or displacement in in peak to peak. A row holds from its frequency to the next row's.
-  Neighbours of one unit are joined on log-log axes; where the unit changes, the left row's value
+  Neighbors of one unit are joined on log-log axes; where the unit changes, the left row's value
   holds up to the next row, and a jump of more than 0.5 dB there is a warning. The rows must cover
   the test's band.
 - **Bands:** how far below and above the profile the control point may read, in dB: past the alarm
@@ -166,12 +171,20 @@ identification predicts at the present frequency. Its prediction weight is live.
   against at arm. Without them, feasibility is not evaluated, the kinematic monitor is off, and the
   run says so.
 
-## Capture
+## Run Record
 
-What the run records beyond its report: nothing, the entire test, only what is started and stopped
-by hand, or the first seconds at each level once it has settled there; how often to save; and the
-run folder's name under the program's local data folder. Fields kept with the run (a run number, an
-operator) are listed here.
+Every run is recorded. From arm, the control service writes the run into a run folder of its own
+under the program's local data folder: the channel table, the setup as accepted and as resolved,
+the law, the log, the inputs and the drive as time histories, and the results the test is judged
+by: each input's tracked level and phase against frequency (against time in a dwell), the control
+point's target, measured amplitude and drive at every control call, the identification, and the
+profile's and the limit channels' lines. `docs/run-folder.md` says what is in the folder and how
+the analysis side opens it.
+
+This page takes who ran the test, on what article, the document and clause it is run to, notes,
+and whether the record keeps the time histories (they are most of a folder's size). Fields kept
+with the run's report (a run number, a serial number) are listed here too. A run whose record
+cannot be written in the data folder does not arm, and the screen says why.
 
 ## The Run
 
@@ -222,13 +235,20 @@ Abort, and Cmd or Ctrl and period aborts from any of them.
 When nobody holds control, the run goes on; if no screen takes control within the timeout, it ends
 with the controlled stop.
 
+From arm, the Run card says where the run is being recorded: the run folder's name and its full
+path, and when the time histories are off, that they are not kept. When the record cannot write
+something (a stream stopped, a file not written), a notice says so and the run goes on. Once the run
+has ended, **Open in Analysis** converts the folder and opens its data in the Sine workspace (or
+imports it into the project already open), and **Copy Folder Path** puts the folder's path on the
+clipboard.
+
 ## How a Run Ends
 
 | Outcome | Meaning |
 |---|---|
 | Completed | The test reached its end; the drive ramped down |
-| Stopped by the operator | Stop: the drive ramped down |
-| Aborted by the operator | Abort |
+| Stopped on command | Stop: the drive ramped down |
+| Aborted on command | Abort |
 | Stopped: nobody held control | No screen held control for the timeout, or the service shut down; the drive ramped down |
 | Aborted by a protection | The control point outside its abort band, the shaker's kinematics, a limit channel outside its abort band, the drive abort, a lost control point, an input's own watchdog, or a frequency the station cannot play; or the change limits holding the law back too long, which ramps the drive down as Stop does |
 | Held at the coherence check | The identification's coherence was too low |

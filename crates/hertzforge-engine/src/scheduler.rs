@@ -366,6 +366,8 @@ pub struct Engine {
     lookahead_frames: usize,
     /// Have we pushed the device-side zero prefill yet? See [`Engine::prefill_output`].
     prefilled: bool,
+    /// Frames the device accepted of this engine's own zero prefill.
+    prefill_frames: usize,
     /// Cap on `staged_out`, in frames: a backend refusing beyond this is stuck.
     max_staged_frames: usize,
     /// Running totals for the stall fault's own diagnosis: a stuck-output
@@ -399,6 +401,9 @@ pub struct Engine {
     staged_out: Vec<f32>,
     /// Preallocated zero block for the device prefill.
     zero_block: Vec<f32>,
+    /// The caller's drive for the device prefill, in place of zeros
+    /// ([`Engine::prefill_with`]).
+    prefill_drive: Option<Vec<f32>>,
 }
 
 impl Engine {
@@ -486,6 +491,7 @@ impl Engine {
             loop_owner: caps.loop_owner,
             lookahead_frames: contract.min_lookahead_frames as usize,
             prefilled: false,
+            prefill_frames: 0,
             max_staged_frames,
             total_staged_frames: 0,
             total_accepted_frames: 0,
@@ -505,6 +511,7 @@ impl Engine {
             drive_scratch,
             staged_out,
             zero_block,
+            prefill_drive: None,
         }
     }
 
@@ -757,7 +764,10 @@ impl Engine {
             };
             match sink.write_block(&self.in_scratch[..n_samples], meta) {
                 Ok(()) => frames_captured += n_frames as u64,
-                Err(CaptureError::WouldBlock) => { /* backpressure: mark gap, continue */ }
+                Err(CaptureError::WouldBlock) => {
+                    // Backpressure: the block is dropped and the loop goes on. Nothing is
+                    // marked here; the block is only left out of `frames_captured`.
+                }
                 Err(CaptureError::Fatal(m)) => break StopReason::CaptureFatal(m),
             }
 
@@ -857,6 +867,20 @@ impl Engine {
         self.prefilled = true;
     }
 
+    /// Write `drive` (interleaved, up to the lookahead) as the device prefill in
+    /// place of zeros, and the zeros after it.
+    ///
+    /// For a caller whose drive is already running when the engine starts:
+    /// Sine writes the tone into the device's lookahead before its start (the
+    /// engage lead-in), and the zero prefill then put a lookahead of 0 V
+    /// between the lead-in and the tone (bench S0, 2026-12-04: the drive fell
+    /// 5.64 mV to 0 V at the lead-in's end and the armature rang to 1.28 g).
+    /// The prefill keeps its place and its length, so the loop's delay is the
+    /// same; only what it plays changes.
+    pub fn prefill_with(&mut self, drive: Vec<f32>) {
+        self.prefill_drive = Some(drive);
+    }
+
     /// Adopt a previous engine's undelivered drive in place of this one's zero
     /// priming. See [`OutputDelivery::adopt_queue`].
     pub fn adopt_output_queue(&mut self, frames: Vec<Vec<f32>>) {
@@ -866,6 +890,30 @@ impl Engine {
     /// Take this engine's undelivered drive, to hand to its successor.
     pub fn take_output_queue(&mut self) -> Vec<Vec<f32>> {
         self.output.take_queue()
+    }
+
+    /// This engine's abort integrators, to hand to a successor that continues
+    /// the same gapless acquisition. See [`AbortWatchdog::integrator_state`].
+    pub fn watchdog_integrators(&self) -> Vec<crate::limits::ChannelLimiter> {
+        self.watchdog.integrator_state()
+    }
+
+    /// Continue a predecessor's abort integrators across a gapless seam, in
+    /// place of seeding fresh ones on this engine's first sample. Returns
+    /// whether they were adopted. See [`AbortWatchdog::adopt_integrator_state`].
+    pub fn adopt_watchdog_integrators(
+        &mut self,
+        state: Vec<crate::limits::ChannelLimiter>,
+    ) -> bool {
+        self.watchdog.adopt_integrator_state(state)
+    }
+
+    /// Frames the device accepted of this engine's own zero prefill: 0 until
+    /// [`Engine::prefill_output`] has run, and 0 when the caller declared the
+    /// output primed. Read-only: a caller that states how many frames went
+    /// ahead of its first drive frame counts these.
+    pub fn output_prefill_frames(&self) -> usize {
+        self.prefill_frames
     }
 
     pub fn prefill_output(&mut self, backend: &mut dyn Backend) -> Result<usize, StopReason> {
@@ -883,6 +931,10 @@ impl Engine {
         let out_ch = self.cfg.out_channels;
         self.zero_block.clear();
         self.zero_block.resize(want * out_ch, 0.0);
+        if let Some(d) = self.prefill_drive.take() {
+            let n = d.len().min(want * out_ch);
+            self.zero_block[..n].copy_from_slice(&d[..n]);
+        }
         let mut sent = 0usize;
         // A backend with no space semantics takes everything in one call; one with a
         // real buffer may take it in pieces. Bounded so a refusing backend cannot spin.
@@ -893,7 +945,10 @@ impl Engine {
             let slice = &self.zero_block[sent * out_ch..want * out_ch];
             match backend.write_drive(slice) {
                 Ok(0) => break, // no room / not accepting: not fatal at prefill time
-                Ok(n) => sent += n.min(want - sent),
+                Ok(n) => {
+                    sent += n.min(want - sent);
+                    self.prefill_frames = sent;
+                }
                 Err(HalError::Disconnected(d)) => {
                     let _ = backend.emergency_stop();
                     return Err(StopReason::Disconnected(d));

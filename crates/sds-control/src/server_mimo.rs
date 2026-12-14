@@ -61,17 +61,22 @@ impl Service {
     fn new_driver(&self, ctx: &StartContext) -> Box<dyn crate::mimo::driver::MimoRunDriver> {
         match &self.opts.mimo_driver {
             Some(f) => f(ctx),
-            None => Box::new(crate::mimo::adapter::ServiceDriver::new(
-                crate::mimo::adapter::AdapterOptions {
+            None => Box::new(
+                crate::mimo::adapter::ServiceDriver::new(crate::mimo::adapter::AdapterOptions {
                     data_root: self.opts.data_root.clone(),
-                    capture_root: self.opts.capture_root.clone(),
-                    sim_speed: self.opts.sim_speed,
+                    capture_root: Some(self.opts.records_root()),
+                    sim_speed: self.sim_speed(),
                     scanner: self.opts.scanner.clone(),
                     bind: self.opts.bind.clone(),
                     catalog: Some(self.catalog.clone()),
                     law_factory: None,
-                },
-            )),
+                    record: self.opts.record.clone(),
+                    answer_wait: crate::mimo::adapter::ANSWER_WAIT,
+                    station_built: None,
+                    station_armed: None,
+                })
+                .on_station(ctx),
+            ),
         }
     }
 
@@ -89,7 +94,7 @@ impl Service {
         ),
         MethodError,
     > {
-        let (table, kind, class, table_report, ni_devices) = {
+        let (table, kind, class, table_report, ni_devices, plant) = {
             let inner = self.inner.lock().await;
             let kind = match inner.stations.selected() {
                 Selection::Sim => "sim",
@@ -101,6 +106,7 @@ impl Service {
                 station::class_name(inner.stations.class()),
                 table::validate(&inner.table.table, &inner.ctx()),
                 ni_devices(inner.stations.selected()),
+                inner.stations.given_plant().cloned(),
             )
         };
         let raw = setup.clone();
@@ -128,6 +134,11 @@ impl Service {
             kind,
             table: Some(table_now),
             ni_devices,
+            plant,
+            run_id: String::new(),
+            revision: 0,
+            devices: Vec::new(),
+            by: String::new(),
         };
         let parsed = Arc::new(parsed);
         let mut driver = self.new_driver(&ctx);
@@ -262,7 +273,7 @@ impl Service {
                     "MIMO Random is not set up; send a setup first.",
                 )
             })?;
-            let state = run.with(|d| d.state());
+            let state = run.state();
             if state == State::Finished {
                 return Err(MethodError::named(
                     ErrorCode::Refused,
@@ -278,6 +289,7 @@ impl Service {
                     "A simulation is running; stop it first.",
                 ));
             }
+            inner.table.arm_gate()?;
             let report = table::validate(&inner.table.table, &inner.ctx());
             if !report.errors.is_empty() {
                 return Err(super::table_invalid(
@@ -293,17 +305,48 @@ impl Service {
                 },
                 table: Some(inner.table.table.clone()),
                 ni_devices: ni_devices(inner.stations.selected()),
+                plant: inner.stations.given_plant().cloned(),
+                run_id: run.id.clone(),
+                revision: inner.table.revision,
+                devices: inner.stations.devices().to_vec(),
+                by: inner.session.client_name(conn.id, &conn.peer),
             };
             (run, ctx)
         };
-        run.with(|d| d.start(&ctx))?;
-        self.spawn_mimo_watch(run.clone());
-        Ok(run.status().1)
+        let wait = run.start(&ctx)?;
+        // The run thread builds and locks the station before it answers, which can
+        // take a minute on NI hardware. The answer is waited for on a blocking
+        // thread with nothing locked, so the socket's threads stay free and status,
+        // stop and abort reach the run meanwhile (it says `starting`).
+        let (s, starting) = run.status();
+        if s.phase == "starting" {
+            self.emit("mimo_random.status", starting);
+        }
+        let answer = tokio::task::spawn_blocking(wait)
+            .await
+            .map_err(|e| MethodError::internal(format!("the MIMO start failed: {e}")))?;
+        match answer {
+            Ok(()) => {
+                self.spawn_mimo_watch(run.clone());
+                Ok(run.status().1)
+            }
+            Err(e) => {
+                if e.reason == Some("start_withdrawn") {
+                    // The run ends on its own once the station is built: followed,
+                    // so its end and its report are sent.
+                    self.spawn_mimo_watch(run.clone());
+                } else if s.phase == "starting" {
+                    self.emit("mimo_random.status", run.status().1);
+                }
+                Err(e)
+            }
+        }
     }
 
     pub(super) async fn mimo_proceed(&self, conn: &Conn) -> Result<Value, MethodError> {
         let run = self.controlled_mimo(conn).await?;
-        run.with(|d| d.proceed())?;
+        let by = self.sender(conn).await;
+        run.with(|d| d.proceed(&by))?;
         Ok(run.status().1)
     }
 
@@ -447,7 +490,8 @@ impl Service {
                 ))
             }
         };
-        let p = run.with(|d| d.iterate_prediction(law))?;
+        let by = self.sender(conn).await;
+        let p = run.with(|d| d.iterate_prediction(law, &by))?;
         Ok(json!({"prediction": mview::prediction_json(&p)}))
     }
 
@@ -460,11 +504,13 @@ impl Service {
             };
             (run, inner.session.client_name(conn.id, &conn.peer))
         };
+        // Through the run's handle, not the lock on its driver: a stop or an abort
+        // reaches a run whose start is still waiting on the station.
         if run.is_live() {
             if abort {
-                run.with(|d| d.abort(&by));
+                run.abort(&by);
             } else {
-                run.with(|d| d.stop(StopOutcome::OperatorStop, &by));
+                run.stop(StopOutcome::OperatorStop, &by);
             }
         }
         Ok(run.status().1)
@@ -524,7 +570,7 @@ impl Service {
                 )
             })?
             .to_owned();
-        let (run, table) = {
+        let (run, table, by) = {
             let inner = self.inner.lock().await;
             inner.session.require_controller(conn.id)?;
             let run = inner.mimo.clone().ok_or_else(|| {
@@ -534,12 +580,13 @@ impl Service {
                     "MIMO Random is not set up; send a setup first.",
                 )
             })?;
-            (run, inner.table.table.clone())
+            let by = inner.session.client_name(conn.id, &conn.peer);
+            (run, inner.table.table.clone(), by)
         };
         let info = tokio::task::spawn_blocking(move || {
             let p = std::path::PathBuf::from(&path);
             if load {
-                run.with(|d| d.load_identification(&p, &table))
+                run.with(|d| d.load_identification(&p, &table, &by))
             } else {
                 run.with(|d| d.save_identification(&p))
             }

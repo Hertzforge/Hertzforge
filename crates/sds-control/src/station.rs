@@ -10,10 +10,13 @@
 //! the station crate's own scan.
 
 use crate::protocol::{ErrorCode, MethodError};
+use crate::sim_plant::PlantFile;
+use hertzforge_channel_table::ChannelTable;
 use hertzforge_hal::DiscoveredDevice;
 use hertzforge_module_abi::StationClass;
 use hertzforge_station::{
-    BackendKind, NiSelection, SimPlantSpec, StationBackend, StationBuildError, StationSpec,
+    BackendKind, NiSelection, SimPlant, SimPlantSpec, SimTwrStructure, StationBackend,
+    StationBuildError, StationSpec,
 };
 use serde_json::{json, Map, Value};
 use std::path::Path;
@@ -57,6 +60,199 @@ pub enum Selection {
     Ni { devices: Vec<String> },
 }
 
+/// The simulator's models for the multiple-drive modules, set with the station
+/// (`station.select` with `simulator`) and read by MIMO Shock, MIMO Sine, MIMO
+/// Mixed and MIMO TWR when they configure and when they arm. `None` is "sized to
+/// the channel table": the module takes its standard model of the table's size.
+///
+/// `plant` is a plant given as a file ([`crate::sim_plant`]), which takes the place
+/// of the named models: a test type that plays a given plant plays it on its table's
+/// rows, and one that does not is refused at its arm ([`Stations::no_given_plant`]).
+///
+/// `speed` is how fast the simulator's clock runs against the wall clock, which only
+/// a service in Simulate mode takes ([`Stations::simulate_only`]).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SimModels {
+    /// A plant read from a file, when the station was selected with one.
+    pub plant: Option<Arc<PlantFile>>,
+    /// MIMO Shock's plant by name.
+    pub shock_plant: Option<String>,
+    /// MIMO Sine's and MIMO Mixed's sine structure by name.
+    pub sine_structure: Option<String>,
+    /// MIMO TWR's structure by name, one of [`TWR_STRUCTURES`]. Its own key:
+    /// MIMO TWR's set of structures is not MIMO Shock's.
+    pub twr_structure: Option<String>,
+    /// Simulated seconds per second of the wall clock, 0 for a run that does not
+    /// wait for the wall clock at all; `None` is the service's own speed.
+    pub speed: Option<f64>,
+}
+
+/// The speeds `simulator.speed` takes: 0 is unpaced, 1 real time.
+pub const SPEED_RANGE: (f64, f64) = crate::sim::SPEED_RANGE;
+
+/// The simulator's MIMO TWR structures by name (`twr-linear-4x4`, ...), the
+/// names `twr_structure` accepts.
+pub fn twr_structure_names() -> Vec<&'static str> {
+    SimTwrStructure::ALL.iter().map(|s| s.name()).collect()
+}
+
+impl SimModels {
+    /// Read `simulator` from `station.select`'s params: absent or null members are
+    /// "sized to the table"; a name the simulator does not have is refused.
+    pub fn from_params(v: Option<&Value>) -> Result<SimModels, MethodError> {
+        let m = match v {
+            None | Some(Value::Null) => return Ok(SimModels::default()),
+            Some(Value::Object(m)) => m,
+            Some(_) => {
+                return Err(MethodError::bad_params(
+                    "simulator",
+                    "\"simulator\" is an object of model names.",
+                ))
+            }
+        };
+        if let Some(k) = m.keys().find(|k| {
+            !matches!(
+                k.as_str(),
+                "shock_plant" | "sine_structure" | "twr_structure" | "plant" | "speed"
+            )
+        }) {
+            return Err(MethodError::bad_params(
+                "simulator",
+                format!("\"simulator\" has no member \"{k}\"."),
+            ));
+        }
+        let name = |key: &str, known: &[&str]| -> Result<Option<String>, MethodError> {
+            match m.get(key) {
+                None | Some(Value::Null) => Ok(None),
+                Some(Value::String(n)) if known.contains(&n.as_str()) => Ok(Some(n.clone())),
+                Some(Value::String(n)) if known.is_empty() => Err(MethodError::bad_params(
+                    &format!("simulator.{key}"),
+                    format!("The simulator has no model \"{n}\"; it has none of this kind yet."),
+                )),
+                Some(Value::String(n)) => Err(MethodError::bad_params(
+                    &format!("simulator.{key}"),
+                    format!(
+                        "The simulator has no model \"{n}\"; it has {}.",
+                        known.join(", ")
+                    ),
+                )),
+                Some(_) => Err(MethodError::bad_params(
+                    &format!("simulator.{key}"),
+                    "A model is named by its text, or null for the table's size.",
+                )),
+            }
+        };
+        let models = SimModels {
+            plant: None,
+            shock_plant: name("shock_plant", &crate::mimo_shock::config::PLANTS)?,
+            sine_structure: name(
+                "sine_structure",
+                &crate::mimo_sine::config::structure_names(),
+            )?,
+            twr_structure: name("twr_structure", &twr_structure_names())?,
+            speed: None,
+        };
+        let speed = match m.get("speed") {
+            None | Some(Value::Null) => None,
+            Some(v) => match v.as_f64() {
+                Some(x) if (SPEED_RANGE.0..=SPEED_RANGE.1).contains(&x) => Some(x),
+                _ => {
+                    return Err(MethodError::bad_params(
+                        "simulator.speed",
+                        format!(
+                            "The simulator's speed is a number from {} to {}: simulated \
+                             seconds per second, and 0 for a run that does not wait for the \
+                             clock; got {v}.",
+                            SPEED_RANGE.0, SPEED_RANGE.1
+                        ),
+                    ))
+                }
+            },
+        };
+        let plant = match m.get("plant") {
+            None | Some(Value::Null) => return Ok(SimModels { speed, ..models }),
+            Some(v) => plant_from_params(v)?,
+        };
+        if models != SimModels::default() {
+            return Err(MethodError::bad_params(
+                "simulator.plant",
+                "A plant from a file takes the place of the simulator's named models; give \
+                 the plant or the names, not both.",
+            ));
+        }
+        Ok(SimModels {
+            plant: Some(Arc::new(plant)),
+            speed,
+            ..models
+        })
+    }
+
+    /// MIMO TWR's structure, when the station names one.
+    pub fn twr(&self) -> Option<SimTwrStructure> {
+        self.twr_structure
+            .as_deref()
+            .and_then(SimTwrStructure::from_name)
+    }
+
+    /// The models as the protocol states them.
+    /// `twr_structure`, `plant` and `speed` are named only when they are set.
+    pub fn to_json(&self) -> Value {
+        let mut v = json!({"shock_plant": self.shock_plant, "sine_structure": self.sine_structure});
+        if let Some(t) = &self.twr_structure {
+            v["twr_structure"] = json!(t);
+        }
+        if let Some(p) = &self.plant {
+            v["plant"] = p.to_json();
+        }
+        if let Some(speed) = self.speed {
+            v["speed"] = json!(speed);
+        }
+        v
+    }
+}
+
+/// `simulator.plant` of `station.select`: `{"path", "sha256"}`, the plant file by its
+/// full path on this computer and the SHA-256 of its bytes. The file is read here.
+fn plant_from_params(v: &Value) -> Result<PlantFile, MethodError> {
+    let bad = |message: String| MethodError::bad_params("simulator.plant", message);
+    let text = |key: &str| {
+        v.as_object()
+            .filter(|o| o.keys().all(|k| k == "path" || k == "sha256"))
+            .and_then(|o| o.get(key))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+    };
+    let (Some(path), Some(sha256)) = (text("path"), text("sha256")) else {
+        return Err(bad(
+            "A plant is {\"path\", \"sha256\"}: its file and the SHA-256 of the file's bytes."
+                .to_owned(),
+        ));
+    };
+    let path = Path::new(path);
+    if !path.is_absolute() {
+        return Err(bad(format!(
+            "The plant file is named by its full path on the computer that runs the test, \
+             not \"{}\".",
+            path.display()
+        )));
+    }
+    PlantFile::load(path, sha256).map_err(|e| bad(format!("The plant was not read: {e}.")))
+}
+
+/// Refuse an arm whose run was configured on other simulator models than the
+/// station holds now: the run's checks, view and record name the configured one.
+pub fn models_unchanged(configured: Option<&str>, now: Option<&str>) -> Result<(), MethodError> {
+    if configured == now {
+        return Ok(());
+    }
+    Err(MethodError::named(
+        ErrorCode::Refused,
+        "arm_refused",
+        "The station's simulator models changed after this test was configured; apply the          setup again.",
+    )
+    .with_detail(json!({"configured": configured, "station": now})))
+}
+
 /// One scan's outcome.
 #[derive(Debug, Clone)]
 pub struct Scan {
@@ -83,8 +279,13 @@ pub struct Stations {
     scanner: Arc<dyn NiScanner>,
     last: Option<Scan>,
     selected: Selection,
+    /// The simulator's models, kept while NI is selected so returning to the
+    /// simulator states them again.
+    sim_models: SimModels,
     /// The class of the NI selection, from the scan it was checked against.
     ni_class: StationClass,
+    /// The service is in Simulate mode: the simulator is its only station.
+    simulate: bool,
 }
 
 impl Stations {
@@ -93,8 +294,23 @@ impl Stations {
             scanner,
             last: None,
             selected: Selection::Sim,
+            sim_models: SimModels::default(),
             ni_class: StationClass::NiSimulated,
+            simulate: false,
         }
+    }
+
+    /// The stations of a service in Simulate mode: the simulator alone, never NI,
+    /// at a speed the client sets and that starts at real time.
+    pub fn simulate_only(mut self) -> Stations {
+        self.simulate = true;
+        self.sim_models.speed = Some(1.0);
+        self
+    }
+
+    /// Whether the simulator is the only station ([`Stations::simulate_only`]).
+    pub fn is_simulate_only(&self) -> bool {
+        self.simulate
     }
 
     pub fn scanner(&self) -> Arc<dyn NiScanner> {
@@ -130,9 +346,61 @@ impl Stations {
         }
     }
 
-    /// Select the simulator.
-    pub fn select_sim(&mut self) {
+    /// Select the simulator with its models. In Simulate mode a selection that
+    /// names no speed runs at real time; in any other mode the speed is not the
+    /// client's to set, and the caller has refused one.
+    pub fn select_sim(&mut self, models: SimModels) {
         self.selected = Selection::Sim;
+        self.sim_models = models;
+        if self.simulate && self.sim_models.speed.is_none() {
+            self.sim_models.speed = Some(1.0);
+        }
+    }
+
+    /// The simulator's models (what a simulated MIMO run plays).
+    pub fn sim_models(&self) -> &SimModels {
+        &self.sim_models
+    }
+
+    /// The plant given as a file, when the simulator is selected with one.
+    pub fn given_plant(&self) -> Option<&Arc<PlantFile>> {
+        match self.selected {
+            Selection::Sim => self.sim_models.plant.as_ref(),
+            Selection::Ni { .. } => None,
+        }
+    }
+
+    /// The simulator a single-drive run arms on with `table` at `fs_hz`: the given
+    /// plant on the table's rows when the station holds one, and the resonator bank
+    /// when it holds none.
+    pub fn sim_plan(&self, fs_hz: f64, table: &ChannelTable) -> Result<StationPlan, MethodError> {
+        match &self.sim_models.plant {
+            None => Ok(StationPlan::sim(fs_hz)),
+            Some(plant) => Ok(StationPlan::Sim {
+                fs_hz,
+                plant: Some(given_plant_on(plant, fs_hz, table)?),
+                outputs: None,
+            }),
+        }
+    }
+
+    /// Refuse the arm of `module`, a test type that does not play a plant given as a
+    /// file, while the simulator holds one. Such a type plays its own model, and a run
+    /// on it would not be a run on the plant the station names.
+    pub fn no_given_plant(&self, module: &str) -> Result<(), MethodError> {
+        let Some(plant) = self.given_plant() else {
+            return Ok(());
+        };
+        Err(MethodError::named(
+            ErrorCode::Refused,
+            "arm_refused",
+            format!(
+                "The simulator holds the plant \"{}\" from a file, and {module} does not play \
+                 a plant from a file; select the simulator without it.",
+                plant.name
+            ),
+        )
+        .with_detail(json!({"plant": plant.name})))
     }
 
     /// Select NI devices, checked against `scan` (fresh) and the hardware lock.
@@ -142,6 +410,9 @@ impl Stations {
         scan: Scan,
         busy: Option<String>,
     ) -> Result<(), MethodError> {
+        if self.simulate {
+            return Err(no_hardware());
+        }
         self.last = Some(scan.clone());
         let found = scan.result.map_err(|f| f.to_error())?;
         let class = check_ni_selection(&devices, &found)?;
@@ -160,10 +431,12 @@ impl Stations {
 
     /// The `station.list` result.
     pub fn list(&self) -> Value {
-        json!({
-            "stations": [sim_station(), self.ni_station()],
-            "selected": self.selected_json(),
-        })
+        let stations = if self.simulate {
+            vec![sim_station()]
+        } else {
+            vec![sim_station(), self.ni_station()]
+        };
+        json!({"stations": stations, "selected": self.selected_json()})
     }
 
     fn ni_station(&self) -> Value {
@@ -208,6 +481,7 @@ impl Stations {
             Selection::Sim => json!({
                 "kind": "sim", "devices": [], "class": "sim", "source": "SIM",
                 "inputs": SIM_INPUTS, "outputs": SIM_OUTPUTS, "timing_family": null,
+                "simulator": self.sim_models.to_json(),
             }),
             Selection::Ni { devices } => {
                 let scan = self.devices();
@@ -234,10 +508,51 @@ impl Stations {
     }
 }
 
+/// The refusal of an NI selection by a service in Simulate mode.
+pub fn no_hardware() -> MethodError {
+    MethodError::named(
+        ErrorCode::Refused,
+        "simulate_only",
+        "This control service was started with --simulate: the simulator is its only \
+         station. NI hardware is selected on the control service started without it.",
+    )
+}
+
 /// The simulator's station entry.
 pub fn sim_station() -> Value {
     json!({"kind": "sim", "title": "Simulator", "available": true, "class": "sim",
-           "inputs": SIM_INPUTS, "outputs": SIM_OUTPUTS, "clock": "shared"})
+           "inputs": SIM_INPUTS, "outputs": SIM_OUTPUTS, "clock": "shared",
+           "models": sim_model_list()})
+}
+
+/// The simulator's models a station may name, each with the table size it plays:
+/// `shock_plant` counts enabled control and monitor rows as inputs, `sine_structure`
+/// every enabled row that is not a drive.
+pub fn sim_model_list() -> Value {
+    let shock: Vec<Value> = crate::mimo_shock::config::PLANTS
+        .iter()
+        .filter_map(|n| {
+            hertzforge_station::SimShockPlant::from_name(n).map(|p| {
+                let (i, d) = p.dims();
+                json!({"name": n, "inputs": i, "drives": d})
+            })
+        })
+        .collect();
+    let sine: Vec<Value> = hertzforge_station::SimSineStructure::ALL
+        .iter()
+        .map(|s| {
+            let (i, d) = s.dims();
+            json!({"name": s.name(), "inputs": i, "drives": d})
+        })
+        .collect();
+    let twr: Vec<Value> = SimTwrStructure::ALL
+        .iter()
+        .map(|s| {
+            let (i, d) = s.dims();
+            json!({"name": s.name(), "inputs": i, "drives": d})
+        })
+        .collect();
+    json!({"shock_plant": shock, "sine_structure": sine, "twr_structure": twr})
 }
 
 /// The protocol name of a station class.
@@ -411,8 +726,17 @@ pub fn hardware_holder(data_root: &Path) -> Option<String> {
 /// What a run arms on.
 #[derive(Debug, Clone)]
 pub enum StationPlan {
+    /// The simulator. With `plant` and `outputs` both `None` it is the station every
+    /// single-output run arms on: the [`SIM_RESONANCES`] bank, [`SIM_INPUTS`] inputs and
+    /// [`SIM_OUTPUTS`] output. A sized `plant` (modal or FRF) sets the station's size to
+    /// its own and refuses a table of any other size at `configure`; `outputs` raises
+    /// the output count offered by the resonator bank (which plays the first drive row).
     Sim {
         fs_hz: f64,
+        /// The plant, when not the resonator bank.
+        plant: Option<SimPlant>,
+        /// Outputs offered, when not [`SIM_OUTPUTS`].
+        outputs: Option<u32>,
     },
     Ni {
         devices: Vec<String>,
@@ -422,25 +746,235 @@ pub enum StationPlan {
     },
 }
 
+impl StationPlan {
+    /// The simulator every single-output run arms on: the resonator bank, one output.
+    pub fn sim(fs_hz: f64) -> StationPlan {
+        StationPlan::Sim {
+            fs_hz,
+            plant: None,
+            outputs: None,
+        }
+    }
+
+    /// The simulator MIMO TWR arms on for `structure`: the structure at its own
+    /// rate, sized to its responses and drives.
+    pub fn twr(structure: SimTwrStructure) -> StationPlan {
+        StationPlan::Sim {
+            fs_hz: structure.rate_hz(),
+            plant: Some(SimPlant::TwrStructure(structure)),
+            outputs: None,
+        }
+    }
+}
+
+/// What the rows of `table` the plant cannot place come to, as one sentence: the
+/// first three, and how many more.
+pub fn plant_rows_words(plant: &PlantFile, errors: &[String]) -> String {
+    let more = match errors.len().saturating_sub(3) {
+        0 => String::new(),
+        n => format!("; and {n} more"),
+    };
+    format!(
+        "The channel table does not go on the simulator's plant \"{}\": {}{more}.",
+        plant.name,
+        errors[..errors.len().min(3)].join("; ")
+    )
+}
+
+/// `plant` on `table`'s rows for a run at `fs_hz`, or why it cannot be played: a row
+/// the plant does not hold, or a plant that does not play at this rate.
+pub fn given_plant_on(
+    plant: &PlantFile,
+    fs_hz: f64,
+    table: &ChannelTable,
+) -> Result<SimPlant, MethodError> {
+    let given = plant.on_table(table).map_err(|errors| {
+        MethodError::named(
+            ErrorCode::Refused,
+            "arm_refused",
+            plant_rows_words(plant, &errors),
+        )
+        .with_detail(json!({"plant": plant.name, "rows": errors}))
+    })?;
+    given.model.validate(fs_hz).map_err(|e| {
+        MethodError::named(
+            ErrorCode::Refused,
+            "arm_refused",
+            format!(
+                "The simulator's plant \"{}\" does not play at {fs_hz} Hz: {e}.",
+                plant.name
+            ),
+        )
+        .with_detail(json!({"plant": plant.name}))
+    })?;
+    Ok(SimPlant::Given(Arc::new(given)))
+}
+
+/// The output a MIMO TWR simulator station declares it keeps queued ahead of
+/// the play, frames: the cover the engine's watched play needs.
+pub const TWR_SIM_COVER_FRAMES: u32 = 4096;
+
+/// The simulator a run arms on: the one place its plant, noise and seed are set.
+pub fn sim_spec(fs_hz: f64, plant: Option<&SimPlant>, outputs: Option<u32>) -> SimPlantSpec {
+    // A waveform replication structure states its own noise, seed and clock, and
+    // the station offers exactly its responses and drives.
+    if let Some(SimPlant::TwrStructure(structure)) = plant {
+        let (n_out, n_d) = structure.dims();
+        return SimPlantSpec {
+            sample_rate_hz: fs_hz,
+            max_input_channels: n_out as u32,
+            max_output_channels: outputs.unwrap_or(n_d as u32),
+            // The watched play is refused on a station that declares no output
+            // it keeps queued ahead of the play.
+            output_lookahead_frames: Some(TWR_SIM_COVER_FRAMES),
+            ..SimPlantSpec::twr_structure(*structure)
+        };
+    }
+    // A plant given as a file states its own noise and seed too, and the station
+    // offers exactly the rows it was put on. The station sets the model's transport
+    // delay from the spec's, so the spec carries the plant's own.
+    if let Some(SimPlant::Given(given)) = plant {
+        let (inputs, drives) = given
+            .model
+            .dims()
+            .unwrap_or((SIM_INPUTS as usize, SIM_OUTPUTS as usize));
+        return SimPlantSpec {
+            sample_rate_hz: fs_hz,
+            noise_level: given.noise_rms,
+            seed: given.noise_seed,
+            shared_clock: true,
+            transport_delay_samples: given.model.transport_delay_samples(),
+            max_input_channels: inputs as u32,
+            max_output_channels: outputs.unwrap_or(drives as u32),
+            plant: SimPlant::Given(given.clone()),
+            ..SimPlantSpec::default()
+        };
+    }
+    SimPlantSpec {
+        sample_rate_hz: fs_hz,
+        resonances: SIM_RESONANCES.to_vec(),
+        noise_level: 2e-4,
+        feedthrough: 0.35,
+        // A software plant advances input and output on one sample index;
+        // the arm gate requires the claim to be stated.
+        shared_clock: true,
+        seed: 0x5A5A_1234,
+        max_input_channels: SIM_INPUTS,
+        max_output_channels: outputs.unwrap_or(SIM_OUTPUTS),
+        plant: plant.cloned().unwrap_or_default(),
+        ..SimPlantSpec::default()
+    }
+}
+
+/// What a simulated run's record says of its plant: the model, its parameters and
+/// its seed. A sine or waveform replication structure's record also names the
+/// structure (`structure`), which is what sets its modes, its level rules and its full
+/// level.
+pub fn sim_identity(spec: &SimPlantSpec) -> Value {
+    let model = match &spec.plant {
+        SimPlant::Resonators => "resonator_bank".to_owned(),
+        SimPlant::SineStructure(_) => "sine_structure".to_owned(),
+        SimPlant::TwrStructure(_) => "twr_structure".to_owned(),
+        SimPlant::Given(_) => "plant_file".to_owned(),
+        other => format!("{other:?}")
+            .split(['(', ' ', '{'])
+            .next()
+            .unwrap_or("plant")
+            .to_ascii_lowercase(),
+    };
+    let mut identity = json!({
+        "model": model,
+        "parameters": {
+            "sample_rate_hz": spec.sample_rate_hz,
+            "resonances": spec.resonances.iter().map(|(f, q)| json!({"f_hz": f, "q": q})).collect::<Vec<_>>(),
+            "noise_level": spec.noise_level,
+            "feedthrough": spec.feedthrough,
+            "transport_delay_samples": spec.transport_delay_samples,
+            "inputs": spec.max_input_channels,
+            "outputs": spec.max_output_channels,
+        },
+        "seed": spec.seed,
+    });
+    if let SimPlant::SineStructure(structure) = &spec.plant {
+        identity["structure"] = json!(structure.name());
+    }
+    if let SimPlant::Given(given) = &spec.plant {
+        // A plant from a file plays its own modes or FRF, not the resonator bank's
+        // resonances or feedthrough: the record names the file and states what of
+        // the station applies to it.
+        let (kind, size) = match &given.model {
+            hertzforge_hal_sim::PlantModel::Frf(f) => {
+                ("frf", json!({"lines": f.stack.lines(), "df_hz": f.df_hz}))
+            }
+            hertzforge_hal_sim::PlantModel::Modal(m) => (
+                "modal",
+                json!({"modes": m.modes.len(),
+                       "softening_modes": m.softening.as_ref().map_or(0, |s| s.modes.len())}),
+            ),
+            _ => ("modal", json!({})),
+        };
+        identity["plant"] = json!({"name": given.name, "kind": kind, "sha256": given.sha256});
+        identity["parameters"] = json!({
+            "sample_rate_hz": spec.sample_rate_hz,
+            "noise_level": spec.noise_level,
+            "transport_delay_samples": spec.transport_delay_samples,
+            "inputs": spec.max_input_channels,
+            "outputs": spec.max_output_channels,
+        });
+        if let (Some(p), Some(s)) = (identity["parameters"].as_object_mut(), size.as_object()) {
+            p.extend(s.clone());
+        }
+    }
+    if let SimPlant::TwrStructure(structure) = &spec.plant {
+        // A waveform replication structure plays its own modes, not the resonator
+        // bank's resonances or feedthrough: its parameters are the ones it states,
+        // and the station's own that apply to it.
+        let (lo, hi) = structure.band_hz();
+        identity["structure"] = json!(structure.name());
+        identity["parameters"] = json!({
+            "sample_rate_hz": spec.sample_rate_hz,
+            "band_hz": [lo, hi],
+            "full_level_g_rms": structure.full_level_g_rms(),
+            "noise_level": spec.noise_level,
+            "responses": spec.max_input_channels,
+            "controls": structure.n_controls(),
+            "drives": spec.max_output_channels,
+            "level_design": structure.level_design().map(|d| json!({
+                "drop_bandwidths": d.drop_bandwidths,
+                "damping_factor": d.damping_factor,
+            })),
+            "transport_delay_samples": spec.transport_delay_samples,
+        });
+    }
+    identity
+}
+
 /// Build the station a run arms on. The simulator through the factory; NI from a
 /// fresh scan through the factory's own classification. Never a simulator for NI.
 pub fn build(plan: &StationPlan, scanner: &dyn NiScanner) -> Result<StationBackend, MethodError> {
     match plan {
-        StationPlan::Sim { fs_hz } => {
+        StationPlan::Sim {
+            fs_hz,
+            plant,
+            outputs,
+        } => {
+            if let Some(SimPlant::TwrStructure(structure)) = plant {
+                if *fs_hz != structure.rate_hz() {
+                    return Err(MethodError::named(
+                        ErrorCode::Refused,
+                        "arm_refused",
+                        format!(
+                            "The simulator's structure \"{}\" plays at {} Hz, not {fs_hz} Hz.",
+                            structure.name(),
+                            structure.rate_hz()
+                        ),
+                    )
+                    .with_detail(json!({"structure": structure.name(),
+                                        "rate_hz": structure.rate_hz()})));
+                }
+            }
             let spec = StationSpec {
-                sim: SimPlantSpec {
-                    sample_rate_hz: *fs_hz,
-                    resonances: SIM_RESONANCES.to_vec(),
-                    noise_level: 2e-4,
-                    feedthrough: 0.35,
-                    // A software plant advances input and output on one sample index;
-                    // the arm gate requires the claim to be stated.
-                    shared_clock: true,
-                    seed: 0x5A5A_1234,
-                    max_input_channels: SIM_INPUTS,
-                    max_output_channels: SIM_OUTPUTS,
-                    ..SimPlantSpec::default()
-                },
+                sim: sim_spec(*fs_hz, plant.as_ref(), *outputs),
                 ..StationSpec::default()
             };
             hertzforge_station::try_build_station_backend(BackendKind::Sim, &spec)
@@ -570,6 +1104,26 @@ mod tests {
         let sel = s.selected_json();
         assert_eq!(sel["class"], "sim");
         assert_eq!(sel["source"], "SIM");
+    }
+
+    /// In Simulate mode no selection of NI devices is taken, whatever the scan
+    /// found: the station stays the simulator.
+    #[test]
+    fn simulate_mode_takes_no_ni_selection() {
+        let mut s = Stations::new(Arc::new(FixedScanner(Ok(rig(false))))).simulate_only();
+        assert!(s.is_simulate_only());
+        let devices = vec!["cDAQ2Mod1".to_owned(), "cDAQ2Mod2".to_owned()];
+        let e = s
+            .select_ni(devices.clone(), scan_of(rig(false)), None)
+            .unwrap_err();
+        assert_eq!(e.reason, Some("simulate_only"));
+        assert_eq!(s.selected(), &Selection::Sim);
+        assert_eq!(s.selected_json()["source"], "SIM");
+        // The same selection is taken by a service that holds hardware.
+        let mut s = Stations::new(Arc::new(FixedScanner(Ok(rig(false)))));
+        assert!(!s.is_simulate_only());
+        s.select_ni(devices, scan_of(rig(false)), None).unwrap();
+        assert_eq!(s.selected_json()["source"], "HARDWARE");
     }
 
     #[test]
@@ -710,10 +1264,490 @@ mod tests {
 
     #[test]
     fn the_sim_run_is_built_on_the_shared_clock_plant() {
-        let st = build(&StationPlan::Sim { fs_hz: 8192.0 }, &DriverScanner).unwrap();
+        let st = build(&StationPlan::sim(8192.0), &DriverScanner).unwrap();
         assert_eq!(st.station, StationClass::HertzforgeSim);
         let caps = st.backend.caps();
         assert_eq!(caps.clock, hertzforge_hal::ClockDomain::Shared);
         assert_eq!(caps.max_input_channels, SIM_INPUTS);
+    }
+
+    /// `n_in` Control rows then `n_drive` Drive rows.
+    fn mimo_shock_table(n_in: u32, n_drive: u32) -> hertzforge_channel_table::ChannelTable {
+        use hertzforge_channel_table::{Channel, ChannelRole, ChannelTable, Units};
+        let mut t = ChannelTable::new();
+        for i in 0..n_in {
+            let mut c = Channel::new(i);
+            c.role = ChannelRole::Control;
+            t.channels.push(c);
+        }
+        for d in 0..n_drive {
+            let mut c = Channel::new(n_in + d);
+            c.role = ChannelRole::Drive;
+            c.units = Units::VoltageV;
+            t.channels.push(c);
+        }
+        t
+    }
+
+    fn mimo_shock_arm(
+        st: &mut StationBackend,
+        t: &hertzforge_channel_table::ChannelTable,
+    ) -> Result<(), hertzforge_hal::HalError> {
+        st.backend.open()?;
+        let acq = hertzforge_hal::AcquisitionConfig::new(st.backend.caps().sample_rate_hz, 256);
+        st.backend.configure(t, &acq)?;
+        st.backend.arm()?;
+        st.backend.stop()
+    }
+
+    #[test]
+    fn mimo_shock_the_default_sim_plan_is_the_single_output_station() {
+        let plan = StationPlan::sim(8192.0);
+        assert!(matches!(
+            plan,
+            StationPlan::Sim {
+                plant: None,
+                outputs: None,
+                ..
+            }
+        ));
+        let mut st = build(&plan, &DriverScanner).unwrap();
+        let caps = st.backend.caps();
+        assert_eq!(caps.max_input_channels, SIM_INPUTS);
+        assert_eq!(caps.max_output_channels, SIM_OUTPUTS);
+        assert_eq!(caps.sample_rate_hz, 8192.0);
+        // One drive arms; a second drive row is refused by the station itself.
+        mimo_shock_arm(&mut st, &mimo_shock_table(1, 1)).unwrap();
+        let mut st = build(&plan, &DriverScanner).unwrap();
+        let e = mimo_shock_arm(&mut st, &mimo_shock_table(1, 2)).unwrap_err();
+        assert!(e.to_string().contains("exceeds max 1"), "{e}");
+    }
+
+    #[test]
+    fn mimo_shock_a_modal_four_by_four_plant_arms_with_four_drive_rows() {
+        let plant = hertzforge_station::SimStandardPlant::from_name("modal-4x4").unwrap();
+        let plan = StationPlan::Sim {
+            fs_hz: 8192.0,
+            plant: Some(SimPlant::Modal(plant)),
+            outputs: Some(4),
+        };
+        let mut st = build(&plan, &DriverScanner).unwrap();
+        assert_eq!(st.station, StationClass::HertzforgeSim);
+        assert_eq!(st.backend.caps().max_output_channels, 4);
+        mimo_shock_arm(&mut st, &mimo_shock_table(4, 4)).unwrap();
+        // The sized plant refuses a table of another size.
+        let mut st = build(&plan, &DriverScanner).unwrap();
+        assert!(mimo_shock_arm(&mut st, &mimo_shock_table(4, 3)).is_err());
+    }
+
+    /// A sine structure arms at its own size, refuses another, and its run's identity
+    /// names it; the shock and modal identities are as before (no `structure`).
+    #[test]
+    fn mimo_sine_a_sine_structure_arms_by_name_and_is_recorded() {
+        let s = hertzforge_station::SimSineStructure::from_name("sine-tall-6x3").unwrap();
+        let plan = StationPlan::Sim {
+            fs_hz: 16_384.0,
+            plant: Some(SimPlant::SineStructure(s)),
+            outputs: None,
+        };
+        let mut st = build(&plan, &DriverScanner).unwrap();
+        assert_eq!(st.station, StationClass::HertzforgeSim);
+        assert_eq!(st.backend.caps().max_output_channels, 3);
+        mimo_shock_arm(&mut st, &mimo_shock_table(6, 3)).unwrap();
+        let mut st = build(&plan, &DriverScanner).unwrap();
+        assert!(mimo_shock_arm(&mut st, &mimo_shock_table(6, 4)).is_err());
+        let mut st = build(&plan, &DriverScanner).unwrap();
+        assert!(mimo_shock_arm(&mut st, &mimo_shock_table(4, 3)).is_err());
+
+        let id = sim_identity(&sim_spec(16_384.0, Some(&SimPlant::SineStructure(s)), None));
+        assert_eq!(id["model"], "sine_structure");
+        assert_eq!(id["structure"], "sine-tall-6x3");
+        assert_eq!(id["parameters"]["sample_rate_hz"], 16_384.0);
+        let shock = hertzforge_station::SimShockPlant::from_name("shock-linear-4x4").unwrap();
+        let id = sim_identity(&sim_spec(12_800.0, Some(&SimPlant::Shock(shock)), None));
+        assert_eq!(id["model"], "shock");
+        assert!(id.get("structure").is_none());
+        let modal = hertzforge_station::SimStandardPlant::from_name("modal-4x4").unwrap();
+        let id = sim_identity(&sim_spec(8192.0, Some(&SimPlant::Modal(modal)), None));
+        assert_eq!(id["model"], "modal");
+        assert!(id.get("structure").is_none());
+    }
+
+    #[test]
+    fn mimo_shock_an_output_count_alone_widens_the_resonator_station() {
+        let plan = StationPlan::Sim {
+            fs_hz: 8192.0,
+            plant: None,
+            outputs: Some(2),
+        };
+        let mut st = build(&plan, &DriverScanner).unwrap();
+        assert_eq!(st.backend.caps().max_output_channels, 2);
+        mimo_shock_arm(&mut st, &mimo_shock_table(1, 2)).unwrap();
+    }
+
+    /// A table for [`crate::sim_plant::test_plant`]: a control at `2Z+`, a monitor at
+    /// `1X+` and the drive at `5Z+`.
+    fn plant_table() -> ChannelTable {
+        let row = |index: u32, role: hertzforge_channel_table::ChannelRole, node: u32, d: &str| {
+            let mut c = hertzforge_channel_table::Channel::new(index);
+            c.enabled = true;
+            c.role = role;
+            c.units = if role == hertzforge_channel_table::ChannelRole::Drive {
+                hertzforge_channel_table::Units::VoltageV
+            } else {
+                hertzforge_channel_table::Units::AccelG
+            };
+            c.analysis.node = Some(node);
+            c.analysis.direction = d.to_owned();
+            c
+        };
+        ChannelTable {
+            channels: vec![
+                row(1, hertzforge_channel_table::ChannelRole::Control, 2, "Z+"),
+                row(2, hertzforge_channel_table::ChannelRole::Monitor, 1, "X+"),
+                row(3, hertzforge_channel_table::ChannelRole::Drive, 5, "Z+"),
+            ],
+            ..ChannelTable::default()
+        }
+    }
+
+    fn with_plant() -> Stations {
+        let mut st = Stations::new(Arc::new(FixedScanner(Ok(Vec::new()))));
+        st.select_sim(SimModels {
+            plant: Some(Arc::new(crate::sim_plant::test_plant())),
+            ..SimModels::default()
+        });
+        st
+    }
+
+    #[test]
+    fn a_plant_from_a_file_is_the_station_a_single_drive_run_arms_on() {
+        let st = with_plant();
+        assert_eq!(st.given_plant().map(|p| p.name.as_str()), Some("bracket"));
+        assert_eq!(st.selected_json()["simulator"]["plant"]["name"], "bracket");
+        let plan = st.sim_plan(4096.0, &plant_table()).unwrap();
+        let StationPlan::Sim {
+            fs_hz,
+            plant: Some(SimPlant::Given(given)),
+            outputs,
+        } = &plan
+        else {
+            panic!("{plan:?}")
+        };
+        assert_eq!(*fs_hz, 4096.0);
+        // The plant on the table's rows, in the table's order: 2Z+ then 1X+.
+        let hertzforge_hal_sim::PlantModel::Modal(m) = &given.model else {
+            panic!("not modal")
+        };
+        assert_eq!(m.modes[0].output_shape, vec![-0.25, 0.5]);
+        // The station is the plant's: its size, its noise, its seed and its delay.
+        let spec = sim_spec(*fs_hz, Some(&SimPlant::Given(given.clone())), *outputs);
+        assert_eq!((spec.max_input_channels, spec.max_output_channels), (2, 1));
+        assert_eq!((spec.noise_level, spec.seed), (0.002, 11));
+        assert_eq!(spec.transport_delay_samples, 3);
+        assert!(spec.shared_clock);
+        let built = build(&plan, &DriverScanner).unwrap();
+        assert_eq!(built.station, StationClass::HertzforgeSim);
+        let caps = built.backend.caps();
+        assert_eq!((caps.max_input_channels, caps.max_output_channels), (2, 1));
+        assert_eq!(caps.clock, hertzforge_hal::ClockDomain::Shared);
+        // The record names the file, and none of the resonator bank's parameters.
+        let id = sim_identity(&spec);
+        assert_eq!(id["model"], "plant_file");
+        assert_eq!(
+            id["plant"],
+            json!({"name": "bracket", "kind": "modal", "sha256": "ab".repeat(32)})
+        );
+        assert_eq!(
+            id["parameters"],
+            json!({"sample_rate_hz": 4096.0, "noise_level": 0.002, "transport_delay_samples": 3,
+                   "inputs": 2, "outputs": 1, "modes": 2, "softening_modes": 0})
+        );
+        assert_eq!(id["seed"], 11);
+        // With no plant held it is the resonator bank, as before.
+        let plain = Stations::new(Arc::new(FixedScanner(Ok(Vec::new()))));
+        assert!(matches!(
+            plain.sim_plan(4096.0, &plant_table()).unwrap(),
+            StationPlan::Sim {
+                plant: None,
+                outputs: None,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn a_plant_from_a_file_that_cannot_be_played_is_refused_with_the_reason() {
+        let st = with_plant();
+        // A row at a place the plant has no output.
+        let mut table = plant_table();
+        table.channels[1].analysis.node = Some(8);
+        let e = st.sim_plan(4096.0, &table).unwrap_err();
+        assert_eq!(e.reason, Some("arm_refused"));
+        assert_eq!(
+            e.message,
+            "The channel table does not go on the simulator's plant \"bracket\": row 2 is at \
+             8X+, and the plant has no output there."
+        );
+        let detail = e.detail.unwrap();
+        assert_eq!(detail["plant"], "bracket");
+        assert_eq!(detail["rows"].as_array().map(Vec::len), Some(1));
+        // A rate the plant's 480 Hz mode does not fit under.
+        let e = st.sim_plan(800.0, &plant_table()).unwrap_err();
+        assert_eq!(e.reason, Some("arm_refused"));
+        assert!(
+            e.message.starts_with(
+                "The simulator's plant \"bracket\" does not play at 800 Hz: mode 1 at 480 Hz"
+            ),
+            "{}",
+            e.message
+        );
+        // More than three rows are counted, not listed.
+        let plant = crate::sim_plant::test_plant();
+        let rows: Vec<String> = (1..=5).map(|k| format!("row {k}")).collect();
+        assert_eq!(
+            plant_rows_words(&plant, &rows),
+            "The channel table does not go on the simulator's plant \"bracket\": row 1; row 2; \
+             row 3; and 2 more."
+        );
+    }
+
+    #[test]
+    fn a_test_type_that_plays_no_plant_file_refuses_while_the_station_holds_one() {
+        let st = with_plant();
+        let e = st.no_given_plant("Sine").unwrap_err();
+        assert_eq!(e.reason, Some("arm_refused"));
+        assert_eq!(
+            e.message,
+            "The simulator holds the plant \"bracket\" from a file, and Sine does not play a \
+             plant from a file; select the simulator without it."
+        );
+        assert_eq!(e.detail.unwrap()["plant"], "bracket");
+        // With none held there is nothing to refuse.
+        let plain = Stations::new(Arc::new(FixedScanner(Ok(Vec::new()))));
+        assert!(plain.no_given_plant("Sine").is_ok());
+        assert!(plain.given_plant().is_none());
+    }
+
+    #[test]
+    fn the_simulators_models_are_held_with_the_station_and_named_in_selected() {
+        let mut st = Stations::new(Arc::new(FixedScanner(Ok(Vec::new()))));
+        assert_eq!(
+            st.selected_json()["simulator"],
+            json!({"shock_plant": null, "sine_structure": null})
+        );
+        let models = SimModels::from_params(Some(&json!({
+            "shock_plant": "shock-jointed-6x3", "sine_structure": "sine-weak-4x4"})))
+        .unwrap();
+        st.select_sim(models.clone());
+        assert_eq!(st.sim_models(), &models);
+        assert_eq!(
+            st.selected_json()["simulator"],
+            json!({"shock_plant": "shock-jointed-6x3", "sine_structure": "sine-weak-4x4"})
+        );
+        // The list names every model the station may take, with its size.
+        let list = st.list();
+        let shock = list["stations"][0]["models"]["shock_plant"]
+            .as_array()
+            .unwrap();
+        assert_eq!(shock.len(), crate::mimo_shock::config::PLANTS.len());
+        assert!(shock.contains(&json!({"name": "shock-jointed-6x3", "inputs": 6, "drives": 3})));
+        let sine = list["stations"][0]["models"]["sine_structure"]
+            .as_array()
+            .unwrap();
+        assert_eq!(
+            sine.len(),
+            crate::mimo_sine::config::structure_names().len()
+        );
+    }
+
+    #[test]
+    fn a_model_the_simulator_does_not_have_is_refused_by_its_param() {
+        for (v, param) in [
+            (json!({"shock_plant": "no-such"}), "simulator.shock_plant"),
+            (
+                json!({"sine_structure": "sine-none"}),
+                "simulator.sine_structure",
+            ),
+            (json!({"sine_structure": 3}), "simulator.sine_structure"),
+            (json!({"structure": "shock-linear-4x4"}), "simulator"),
+            // A plant is its file and the file's checksum, not a name.
+            (json!({"plant": "shock-linear-4x4"}), "simulator.plant"),
+            (json!("sine-weak-4x4"), "simulator"),
+        ] {
+            let e = SimModels::from_params(Some(&v)).unwrap_err();
+            assert_eq!(e.reason, Some("bad_params"), "{v}");
+            assert_eq!(
+                e.detail.as_deref().map(|d| d["param"].clone()),
+                Some(json!(param)),
+                "{v}"
+            );
+        }
+        assert_eq!(SimModels::from_params(None).unwrap(), SimModels::default());
+        assert_eq!(
+            SimModels::from_params(Some(&json!({"shock_plant": null}))).unwrap(),
+            SimModels::default()
+        );
+    }
+
+    /// An unset `twr_structure` (absent or null) is today's station: the default
+    /// models, the key not named in the selection or the station list, no structure
+    /// for MIMO TWR, and the single-output simulator unchanged.
+    #[test]
+    fn mimo_twr_an_unset_structure_is_todays_station() {
+        let before = Stations::new(Arc::new(FixedScanner(Ok(vec![]))));
+        for v in [None, Some(json!({})), Some(json!({"twr_structure": null}))] {
+            let m = SimModels::from_params(v.as_ref()).unwrap();
+            assert_eq!(m, SimModels::default());
+            assert!(m.twr().is_none());
+            assert_eq!(
+                m.to_json(),
+                json!({"shock_plant": null, "sine_structure": null}),
+                "an unset key is not named"
+            );
+            let mut st = Stations::new(Arc::new(FixedScanner(Ok(vec![]))));
+            st.select_sim(m);
+            assert_eq!(st.list(), before.list());
+        }
+        // MIMO TWR is offered: the station list names every structure.
+        assert_eq!(
+            sim_model_list()["twr_structure"].as_array().map(Vec::len),
+            Some(SimTwrStructure::ALL.len())
+        );
+        let id = sim_identity(&sim_spec(8192.0, None, None));
+        assert_eq!(id["model"], "resonator_bank");
+        assert!(id.get("structure").is_none());
+    }
+
+    /// Every MIMO TWR structure name is accepted, stated back, and arms a simulator
+    /// station with the structure's responses and drives, at its rate, noise and
+    /// seed; a table of another size is refused; the run's identity names it.
+    #[test]
+    fn mimo_twr_every_structure_name_arms_a_station_at_its_size() {
+        assert_eq!(twr_structure_names().len(), SimTwrStructure::ALL.len());
+        for s in SimTwrStructure::ALL {
+            let name = s.name();
+            let m = SimModels::from_params(Some(&json!({"twr_structure": name}))).unwrap();
+            assert_eq!(m.twr(), Some(s), "{name}");
+            assert_eq!(m.to_json()["twr_structure"], name);
+            let (n_out, n_d) = s.dims();
+            let plan = StationPlan::twr(m.twr().unwrap());
+            let mut st = build(&plan, &DriverScanner).unwrap();
+            assert_eq!(st.station, StationClass::HertzforgeSim);
+            let caps = st.backend.caps();
+            assert_eq!(
+                (caps.max_input_channels, caps.max_output_channels),
+                (n_out as u32, n_d as u32),
+                "{name}"
+            );
+            assert_eq!(caps.sample_rate_hz, s.rate_hz(), "{name}");
+            mimo_shock_arm(&mut st, &mimo_shock_table(n_out as u32, n_d as u32)).unwrap();
+            let mut st = build(&plan, &DriverScanner).unwrap();
+            assert!(
+                mimo_shock_arm(&mut st, &mimo_shock_table(n_out as u32, n_d as u32 + 1)).is_err(),
+                "{name}"
+            );
+            let StationPlan::Sim {
+                fs_hz,
+                plant,
+                outputs,
+            } = &plan
+            else {
+                panic!("a simulator plan")
+            };
+            let id = sim_identity(&sim_spec(*fs_hz, plant.as_ref(), *outputs));
+            assert_eq!(id["model"], "twr_structure");
+            assert_eq!(id["structure"], name);
+            assert_eq!(id["parameters"]["sample_rate_hz"], s.rate_hz());
+            assert_eq!(id["parameters"]["noise_level"], s.noise_level());
+            assert_eq!(id["seed"], s.noise_seed());
+        }
+    }
+
+    /// A MIMO TWR run's record says what was simulated: the structure by its key and
+    /// its parameters as the structure states them, and none of the resonator bank's
+    /// resonances or feedthrough, which a structure does not play.
+    #[test]
+    fn mimo_twr_the_record_states_the_structure_and_not_the_resonator_bank() {
+        for s in SimTwrStructure::ALL {
+            let name = s.name();
+            let id = sim_identity(&sim_spec(
+                s.rate_hz(),
+                Some(&SimPlant::TwrStructure(s)),
+                None,
+            ));
+            let p = &id["parameters"];
+            assert_eq!(id["model"], "twr_structure", "{name}");
+            assert_eq!(id["structure"], name);
+            assert_eq!(id["seed"], s.noise_seed(), "{name}");
+            assert!(p.get("resonances").is_none(), "{name}: {p}");
+            assert!(p.get("feedthrough").is_none(), "{name}: {p}");
+            let (n_out, n_d) = s.dims();
+            let (lo, hi) = s.band_hz();
+            let level = s.level_design().map_or(Value::Null, |d| {
+                json!({"drop_bandwidths": d.drop_bandwidths, "damping_factor": d.damping_factor})
+            });
+            assert_eq!(
+                p,
+                &json!({
+                    "sample_rate_hz": s.rate_hz(),
+                    "band_hz": [lo, hi],
+                    "full_level_g_rms": s.full_level_g_rms(),
+                    "noise_level": s.noise_level(),
+                    "responses": n_out,
+                    "controls": s.n_controls(),
+                    "drives": n_d,
+                    "level_design": level,
+                    "transport_delay_samples": 0,
+                }),
+                "{name}"
+            );
+        }
+    }
+
+    /// A MIMO TWR structure the simulator does not have is refused by its name,
+    /// `bad_params` on `simulator.twr_structure`, the message naming the ones it has;
+    /// so is a value that is not a name.
+    #[test]
+    fn mimo_twr_an_unknown_structure_is_refused_by_name() {
+        let e =
+            SimModels::from_params(Some(&json!({"twr_structure": "twr-linear-5x5"}))).unwrap_err();
+        assert_eq!(e.reason, Some("bad_params"));
+        assert_eq!(
+            e.detail.as_deref().map(|d| d["param"].clone()),
+            Some(json!("simulator.twr_structure"))
+        );
+        assert!(e.message.contains("\"twr-linear-5x5\""), "{}", e.message);
+        for s in SimTwrStructure::ALL {
+            assert!(e.message.contains(s.name()), "{}", e.message);
+        }
+        let e = SimModels::from_params(Some(&json!({"twr_structure": 4}))).unwrap_err();
+        assert_eq!(e.reason, Some("bad_params"));
+        assert_eq!(
+            e.detail.as_deref().map(|d| d["param"].clone()),
+            Some(json!("simulator.twr_structure"))
+        );
+    }
+
+    /// A structure is played only at the rate it is stated at.
+    #[test]
+    fn mimo_twr_a_structure_is_refused_at_another_rate() {
+        let s = SimTwrStructure::from_name("twr-linear-4x4").unwrap();
+        let plan = StationPlan::Sim {
+            fs_hz: 16_384.0,
+            plant: Some(SimPlant::TwrStructure(s)),
+            outputs: None,
+        };
+        let e = build(&plan, &DriverScanner).unwrap_err();
+        assert_eq!(e.reason, Some("arm_refused"));
+        assert!(build(&StationPlan::twr(s), &DriverScanner).is_ok());
+    }
+
+    #[test]
+    fn an_arm_is_refused_when_the_models_changed_since_configure() {
+        assert!(models_unchanged(Some("sine-weak-4x4"), Some("sine-weak-4x4")).is_ok());
+        assert!(models_unchanged(None, None).is_ok());
+        assert!(models_unchanged(None, Some("sine-weak-4x4")).is_err());
+        assert!(models_unchanged(Some("sine-weak-4x4"), None).is_err());
     }
 }

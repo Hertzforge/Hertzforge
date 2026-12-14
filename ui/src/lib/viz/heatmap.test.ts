@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { abortRuns, cellAt, columnOf, labelStride, rasterize, rowOrder, rowSummary, summaries, type HeatData } from './heatmap';
+import { abortRuns, cellAt, labelStride, rasterize, rowOrder, rowSummary, summaries, type HeatData } from './heatmap';
 import { lightness, type RowBand } from './scales';
 
 const band: RowBand = { alarm_db: [3, 3], abort_db: [6, 6] };
@@ -47,21 +47,29 @@ describe('the heatmap raster', () => {
 		]);
 	});
 
+	it('counts and hatches nothing in a row the service sent no band for, and leaves its cells transparent', () => {
+		const d: HeatData = { rows: 2, cols: 3, values: Float32Array.from([9, -9, 1, 9, -9, 1]), bands: [band] };
+		const s = rowSummary(d, 1, 'error');
+		expect([s.alarm, s.abort, s.worst]).toEqual([0, 0, 9]);
+		expect(abortRuns(d, 1)).toEqual([]);
+		expect(abortRuns(d, 0)).toEqual([[0, 2]]);
+		const out = new Uint8ClampedArray(2 * 3 * 4);
+		rasterize(d, 'error', 'light', [0, 1], out);
+		expect([out[3], out[4 * 3 + 3]]).toEqual([255, 0]);
+	});
+
 	it('orders rows worst first on request, ties in the setup order', () => {
 		const d: HeatData = { rows: 4, cols: 1, values: Float32Array.from([1, 5, 5, 2]), bands: [] };
 		expect([...rowOrder(4, 'worst', summaries(d, 'error'))]).toEqual([1, 2, 3, 0]);
 		expect([...rowOrder(4, 'setup')]).toEqual([0, 1, 2, 3]);
 	});
 
-	it('finds the cell under the cursor and the column of a frequency', () => {
+	it('finds the cell under the cursor', () => {
 		const l = { x: 100, y: 20, w: 720, h: 360, rows: 72, cols: 720 };
 		expect(cellAt(100, 20, l)).toEqual({ row: 0, col: 0 });
 		expect(cellAt(819.9, 379.9, l)).toEqual({ row: 71, col: 719 });
 		expect(cellAt(99, 30, l)).toBeNull();
 		expect(cellAt(500, 381, l)).toBeNull();
-		const x = Float64Array.from({ length: 101 }, (_, i) => 10 * 10 ** (i / 50));
-		expect(columnOf(100, x)).toBeCloseTo(50, 9);
-		expect(columnOf(5, x)).toBeNull();
 	});
 
 	it('spaces row labels so they never overlap', () => {

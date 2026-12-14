@@ -1,7 +1,8 @@
 # The Desktop App
 
 `desktop/` is the Hertzforge desktop app: a Tauri 2 window that shows the shell (`ui/`), with the
-control service and the analysis service started beside it. Nothing else needs installing: the app
+control service, a second control service that runs simulations only, and the analysis service
+started beside it. Nothing else needs installing: the app
 carries its own Python. The browser setup (`scripts/dev.sh`, `?mock=1`) stays as it was and is for
 development; `scripts/dev_app.sh` runs the app itself from the checkout (Trying a Change in the App).
 
@@ -10,7 +11,7 @@ development; `scripts/dev_app.sh` runs the app itself from the checkout (Trying 
 | Part | Where it is in the app | What it is |
 |---|---|---|
 | The window | the app's executable (`hertzforge`) | Tauri 2; the shell from `ui/build`, served from inside the app |
-| The control service | `sds-control`, beside the executable | the release build of `crates/sds-control` |
+| The control service | `sds-control`, beside the executable | the release build of `crates/sds-control`; the app starts it twice, the second time with `--simulate` |
 | The analysis service's Python | `python/` in the app's resources | CPython 3.13 from python-build-standalone, with the `hertzforge` package and its dependencies installed as published wheels |
 | License texts | `LICENSE`, `THIRD_PARTY_NOTICES.md` in the resources | |
 
@@ -45,6 +46,12 @@ the app by itself. The analysis service runs on the Python `python3` resolves to
 which must have the package installed for development (`pip install -e .`); `HERTZFORGE_DEV_PYTHON`
 names another. The script resolves a pyenv shim to the interpreter itself, since the app starts the
 service from another folder, where the shim would choose another Python.
+
+A build folder named in `CARGO_TARGET_DIR` must itself be named `target` (`~/builds/sds/target`,
+not `~/builds/sds`): on macOS and Linux Tauri takes the app for a development build only when it
+runs from `target/debug`, and from anywhere else it looks for an installed app's resources and
+stops at start with "The app's own folders could not be found". The script refuses any other name
+before it builds.
 
 On a Mac, `scripts/make_dev_launcher.sh` makes "Hertzforge Dev" in `~/Applications` (or in the
 folder it is given), a launcher for the Dock or Spotlight that runs `scripts/dev_app.sh` from this
@@ -114,11 +121,15 @@ measured yet.
 
 ## How the Shell Finds the Services
 
-The app starts both services with `--port 0`, so the operating system picks a free loopback port
+The app starts each service with `--port 0`, so the operating system picks a free loopback port
 (127.0.0.1 only), and reads each service's "listening on ws://127.0.0.1:<port>/" line from its log.
-It then opens the window at the shell's own address with the two addresses in the query
-(`?analysis=ws://...&control=ws://...`), which is how the shell already reads them in a browser
-(`ui/src/lib/app/config.ts`). A display page opened in a window of its own copies the query, so it
+It then opens the window at the shell's own address with the addresses in the query
+(`?analysis=ws://...&control=ws://...&simulate=ws://...`). The shell reads `analysis` and
+`control` as it does in a browser (`ui/src/lib/app/config.ts`). `simulate` is the control service
+started with `--simulate` (`schema/PROTOCOL.md`, "Simulate Mode"): its only station is the
+simulator, and it keeps its channel table and its runs in the folder `simulate` inside the data
+folder, so a simulation changes nothing the control service holds and can run while that service
+runs a test. The shell does not connect to it yet. A display page opened in a window of its own copies the query, so it
 reaches the same services. The window's content security policy allows connections to the app
 itself and to loopback only.
 
@@ -130,7 +141,7 @@ with `--watch-stdin`.
 
 - **Quitting** (closing the main window, or Quit in the menu): if a Random test or a simulation is
   live, the app asks first ("Stop the Test and Quit?", with the test named), and Keep Running
-  leaves everything as it was. Then the app closes both pipes. The control service refuses anything
+  leaves everything as it was. Then the app closes the pipes. The control service refuses anything
   that could start or raise a drive, ends the run with its controlled stop (the drive ramps down
   over the test's shutdown ramp, the same path as the Stop button; never an abort), and exits once
   the run has ended. The window shows the ramp-down meanwhile. The app waits for the control
@@ -143,19 +154,51 @@ with `--watch-stdin`.
 - The control service does the same on Ctrl-C, SIGTERM or SIGHUP (and on Windows on Ctrl-Break or a
   closed console), so stopping `scripts/dev.sh` during a run also takes the controlled stop
   (`schema/PROTOCOL.md`, "Shutting Down").
+- The control service that runs simulations only stops the same way, with no question asked for a
+  run on it. The app waits up to 30 seconds more for it and never kills it either.
 
 The analysis service drives nothing. It exits when its pipe closes, and the app ends it if it has
 not exited ten seconds after.
 
 Logs of each launch are kept (the last ten): on macOS in `~/Library/Logs/org.hertzforge.app/`, with
 `app.log`, `control.log` and `analysis.log`. The analysis service's cache is in the app's cache
-folder (`~/Library/Caches/org.hertzforge.app/` on macOS). The control service's data root stays
-`<home>/Hertzforge_Data`.
+folder (`~/Library/Caches/org.hertzforge.app/` on macOS). Where the control service keeps runs is
+below (Run Folders).
+
+## Run Folders
+
+Every control run leaves a run folder in the data folder (`docs/run-folder.md`).
+
+- **The data folder** is shown in the Configure view: its path, where it comes from and whether a
+  run's record can be written there. The app starts both services with it in
+  `HERTZFORGE_DATA_ROOT`: a folder chosen with Change Folder, else the variable as the app was
+  started with it, else `Hertzforge_Data` in the home folder. The choice is kept in the app's
+  settings file (`settings.json` in its configuration folder, `~/Library/Application
+  Support/org.hertzforge.app/` on macOS) and takes effect at the next start; until then the panel
+  says which folder the next start uses. It is refused while a run is live (the app asks the
+  control service about every module's run) and when the folder cannot be written,
+  with the reason. Existing runs are never moved or deleted; Use Default goes back. The control
+  service still refuses an arm whose record cannot be written, naming the path and the reason. In
+  a browser the folder is read from the analysis service (`runs.data_folder`) and shown only.
+- **Show Folder** opens the run's folder in the file manager (selected in its parent on macOS and
+  Windows), wherever a run is named.
+- **Delete Run** is the analysis service's (`runs.delete`); see `docs/run-folder.md`.
+- **Opening a run from the file manager.** A plain folder cannot be associated with an app on
+  Windows or Linux, so a run opens through its `run.json`. On macOS the app is listed under Open
+  With for JSON files, as an alternate viewer that never becomes the default
+  (`tauri.macos.conf.json`); on Windows and Linux, Open With and the app chosen by hand pass the
+  file as an argument. Either way the shell opens it as Open in Analysis does. A `.hforge` file is
+  associated with the app on every system (`bundle.fileAssociations`) and opens the same way.
+- **Large run files on Windows.** Arrays of 64 MB or more are mapped from the file rather than
+  read (`io/native.py`), everywhere but Windows, where a mapped file cannot be replaced by the next
+  save. A run's converted file is mapped there too: while it is mapped, a save over it is refused
+  with a pointer to save under a new name, and the file is left as it was.
 
 ## Unsigned Builds
 
-The Windows and Linux builds are not signed, and neither is a Mac build from `build.sh` alone. What a
-user sees because of it:
+A build from `build.sh` alone is not signed on any system, and the Linux installers are never signed.
+The Mac images and the Windows installer CI makes for a release are signed (see Signing on the
+Runners). What a user sees of an unsigned build:
 
 - **macOS.** An unsigned build is signed ad hoc (no developer identity), which Apple silicon requires
   before it will start an app at all. A downloaded copy is refused the first time it is opened, with a
@@ -163,7 +206,8 @@ user sees because of it:
   Security, Open Anyway (on older macOS versions, Open from the Finder's context menu does the same).
   The images CI makes are signed and notarized, so this does not apply to them.
 - **Windows.** SmartScreen warns about an unrecognized app; More info, then Run anyway, installs it.
-  The installer is per user, with no administrator prompt. The app uses the system's WebView2
+  A signed installer names its publisher instead; SmartScreen may still warn about a newly signed
+  release until enough people have run it. The installer is per user, with no administrator prompt. The app uses the system's WebView2
   runtime, present on Windows 11 and current Windows 10; where it is missing, the installer
   downloads it, which needs a network that one time.
 - **Linux.** Nothing is signed; the AppImage needs to be made executable.
@@ -193,8 +237,33 @@ and the image. Pushing a tag `v*` also publishes a GitHub release with the two i
 Linux installers, and their `SHA256SUMS` on it, once every one of them has built, and then starts
 `release.yml`. A run started by hand on main builds the same images as a test and leaves them as
 artifacts for 14 days. A push to `feature/desktop-app` on a maintainer's fork still builds the images,
-unsigned, because a fork has no certificate. Windows and Linux stay unsigned;
-their installers are on the release beside the Mac images.
+unsigned, because a fork has no certificate. Linux stays unsigned; its installers are on the release
+beside the Mac images and the Windows installer.
+
+The Windows installer is signed with Azure Artifact Signing, Microsoft's hosted signing service. The
+certificate is issued to the maintainer whose identity the service validated, and that name is the
+publisher Windows shows. The `windows` job builds the app with `build.sh --no-bundle`, signs in to
+Azure, and then `desktop/packaging/bundle_windows.sh --sign` packages it. That script fetches
+Microsoft's signing client (the dlib that `signtool` hands each file to) and gives Tauri a sign
+command, so `tauri bundle` signs the app, the control service, every `.exe` and `.dll` of the bundled
+Python that is not already signed, NSIS's plugins, the uninstaller and the installer. Every signature
+is SHA-256 with an RFC 3161 timestamp from `http://timestamp.acs.microsoft.com`: the service's
+certificates last three days, and the timestamp keeps a signature valid after its certificate
+expires. `desktop/packaging/verify_windows.ps1 -Require` then unpacks the installer with 7-Zip and
+fails the job unless the installer and every `.exe` and `.dll` in it carry a valid, timestamped
+signature as Windows reads it. The job summary gives the count by signer, so the signatures a
+release uses are on record. An unsigned build runs the same script without `-Require`, as a report.
+The Windows build makes no update archive, so there is no updater signature to keep in step with
+the signed installer.
+
+The job signs in through OIDC, with no stored password: a user-assigned managed identity trusts a
+federated credential whose subject is
+`repo:Hertzforge@350875727/Hertzforge@1441280229:environment:release` (the repository uses GitHub's
+ID-based subjects), so only a job of this repository in the `release` environment can sign in as
+it. Its one role is Artifact Signing Certificate Profile Signer on the signing account. The
+account, its endpoint and the certificate profile are named in the workflow, since none of them
+grants anything. A tag's build fails when the identity is not set; any other build without it,
+including a fork's, makes an unsigned installer and says so in the job summary.
 
 The credentials are secrets of the `release` environment, which admits only `v*` tags and main, so a
 workflow on another branch cannot read them. An admin of the repository can change that rule. The
@@ -205,7 +274,10 @@ maintainer who owns the certificate sets them from their own terminal; no agent 
 - `MACOS_CERTIFICATE_PASSWORD`: that password;
 - `NOTARY_APPLE_ID` and `NOTARY_PASSWORD`: the Apple ID and an app-specific password made for the
   runners alone, so it can be revoked without touching the one on the developer's Mac;
-- `NOTARY_TEAM_ID`: the team the certificate belongs to.
+- `NOTARY_TEAM_ID`: the team the certificate belongs to;
+- `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID`: the managed identity the
+  Windows job signs in as, its directory, and the subscription that holds the signing account. They
+  name the identity and grant nothing by themselves.
 
 `desktop/packaging/ci_signing.sh` puts the certificate in a keychain of the job's own, and the runner is
 thrown away after the job.
@@ -225,8 +297,9 @@ HERTZFORGE_E2E_SCRIPT=desktop/packaging/e2e/random_run.js HERTZFORGE_E2E_ANSWER=
 
 `desktop/packaging/e2e/random_run.js` checks both services connected and nothing loaded from the
 network; drops the two example projects on the window (`HERTZFORGE_E2E_FILES`, separated as PATH
-is) and shows the run's PSDs in Random and the model's modes in Modal; runs Random on the
-simulator to completion from Acquire & Control; opens a display page in a window of its own; then
+is) and shows the run's PSDs and then the model's modes in Analysis; runs Random on the
+simulator, chosen in Configure, to completion from Acquire & Control; opens a display page in a
+window of its own; then
 starts a second run and quits while it drives. Each step is written to the app's log, and the control
 service's log says how the run ended. `desktop/packaging/e2e/drop_files.js` checks that the shell
 sees Tauri's API and that a drop on the window (sent as the `tauri://drag-drop` event the window
@@ -235,10 +308,28 @@ handing it on.
 
 ## Releasing
 
-A release is a tag. Set the version in `pyproject.toml`, `src/hertzforge/__init__.py`,
-`desktop/tauri.conf.json`, `desktop/package.json` and the workspace `Cargo.toml` to the same number,
-merge, then tag that commit `v<version>` and push the tag. The desktop workflow builds, signs and
-notarizes both Mac images, builds the Windows and Linux installers, renames them
+A release is a version merged to `main`. `scripts/release.sh X.Y.Z notes.md` sets the version in
+every file that states it (`scripts/bump_version.py`), opens the pull request "Version X.Y.Z" with
+the notes as its body and asks GitHub to merge it once its required checks have passed and it is
+approved; a maintainer can merge it from GitHub sooner, as soon as the checks have passed. The merge
+is the release, and nothing after it needs a maintainer's computer.
+
+On every push to `main` the tag workflow (`.github/workflows/tag.yml`) reads the version the commit
+carries. `tools/release_decision.py` holds the rule: only `main` of this repository releases; a
+version whose tag `v<version>` exists is released already, so a push that leaves the version alone
+does nothing; a version with no tag is released when it is `X.Y.Z` with no leading zeros and after
+the newest release, and is refused otherwise, which fails the run. `scripts/release.sh` and
+`scripts/bump_version.py` refuse such a version by the same rule before the pull request is opened. For a version to release, the workflow makes the
+annotated tag `v<version>` on the commit and starts the desktop workflow on it by name, since a tag
+made with a workflow's own token starts no workflow. The tag carries no maintainer's signature; what
+a user installs is signed further on, the Mac apps with the Developer ID certificate, the Windows
+installer through Azure Artifact Signing, and the update archives with the updater's key. The `release tags` ruleset lets anyone with write access create a
+`v*` tag and only the maintainers move or delete one, so a release's tag is made once and stays. A
+maintainer who pushes a tag `v<version>` by hand starts the same build.
+
+The desktop workflow builds, signs and
+notarizes both Mac images, builds and signs the Windows installer, builds the Linux installers,
+renames them
 `Hertzforge-macOS-AppleSilicon.dmg`, `Hertzforge-macOS-Intel.dmg`, `Hertzforge-Windows-x64-setup.exe`,
 `Hertzforge-Linux-x64.AppImage` and `Hertzforge-Linux-x64.deb`, and publishes the release with them, their
 `SHA256SUMS` and, when the updater key is set, the update archives and `latest.json`. It waits for
@@ -249,12 +340,25 @@ links the images through `releases/latest/download/<name>`, which GitHub answers
 published release's asset of that name, so the page needs no change per release; its script fills
 the version, date and sizes from the GitHub API when the visitor's browser can reach it.
 
+The tag workflow's `follow` job sees all of this through (`scripts/release.sh --follow <version>`).
+It watches the desktop run and reruns its failed jobs, twice at most, waits for the PyPI upload, and
+checks that the release is published with its 11 assets and that PyPI serves the version. A desktop
+run that still fails stops it there, unless the release is published all the same: the release
+waits for the installers, and a failed check of the app's own code does not hold it back. Its run
+on `main` passes only when the release is out. `scripts/release.sh --check <version>` makes that
+last check from any computer that has `gh` and `curl`. When the run fails after the tag is made,
+"Re-run failed jobs" on it follows the build again, starting the desktop workflow if no run of it
+exists; a release that is already published is never built a second time. When it fails before the
+tag is made, run the tag workflow by hand on `main`.
+
 ## Updates
 
 Check for Updates, in the shell's command palette, asks the Tauri updater: it reads the latest
 release's `latest.json`, says through a native dialog whether a newer version is published, and on
 Install downloads that release's `Hertzforge-macOS-<Arch>.app.tar.gz`, verifies it against the
 public key in `desktop/tauri.conf.json` (`plugins.updater.pubkey`), replaces the app and relaunches.
+From Install to the relaunch the shell shows a bar over the window: the megabytes downloaded of the
+archive's size, then installing, then relaunching.
 Only when asked, never at startup. The archive is the signed, stapled app
 the same run notarized, tarred after signing and signed again with the updater's key by
 `tauri signer sign`; `desktop/packaging/updater_manifest.py` writes the manifest beside it.
@@ -276,9 +380,16 @@ later app updates from.
 ## Not Done Yet
 
 - The Windows and Linux installers are built by CI and have not been installed and run.
-- The `.hforge` file association. On macOS the File menu has Open, Import, Save and Save As; on Windows
-  and Linux, which have no menu bar yet, those are buttons in the top bar. They use the native dialogs, and
-  files dropped on the window open or import by their paths (`capabilities/main.json` grants the
-  main window its events and the two dialogs; the display windows get nothing).
+- The file associations are configured and not yet tried from an installed app on any system. On
+  Windows and Linux, opening a file while the app runs starts a second copy of the app with
+  services of its own (there is no single-instance handling yet). On Linux the `.hforge` type is
+  named by a MIME type no package declares yet.
+- On macOS the File menu has Open, Import, Save and Save As; on Windows and Linux, which have no menu
+  bar yet, those are buttons in the top bar. They use the native dialogs. Files dropped on the
+  window, or pasted, are imported into the open project by their paths, as Import does; a `.hforge`
+  or `.vdyn` project or a run's `run.json` opens in its place instead, after asking when that loses
+  unsaved changes, and a `.mat` or HDF5 file opens only into a project that holds nothing yet
+  (`capabilities/main.json` grants the main window its events and the two dialogs; the display
+  windows get nothing).
 - Windows on Arm.
 - Updates on Windows and Linux: the updater is wired for the macOS app only.

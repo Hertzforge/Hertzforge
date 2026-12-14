@@ -5,7 +5,7 @@ none of the refusals below — which is `mergeable`'s answer; `merge`
 builds the combination. The rules are Brandon's: geometries refuse
 colliding node numbers, FRFs refuse duplicate response/reference pairs,
 repeated time-history DOFs become averaging columns, channel tables
-never merge.
+merge when their rows agree.
 """
 
 from __future__ import annotations
@@ -203,3 +203,17 @@ def test_shape_sets_over_different_dofs_refuse(survey):
     partial = ShapeSet(truth.frequency[:3], truth.damping[:3],
                        truth.coordinate[:10], truth.shape_matrix[:3, :10])
     assert 'different DOFs' in mergeable([truth, partial])
+
+
+def test_shape_sets_of_as_many_dofs_merge_on_the_same_dofs_in_any_order(survey):
+    # the counts are compared first and the lists in order next, so the two cases a count
+    # cannot tell are pinned: the same DOFs in another order, and as many other DOFs
+    truth, _frfs = survey
+    turned = list(reversed(range(len(truth.coordinate))))
+    reordered = ShapeSet(truth.frequency[:3], truth.damping[:3],
+                         [truth.coordinate[i] for i in turned], truth.shape_matrix[:3, turned])
+    assert mergeable([truth, reordered]) is None
+    one_other = [*truth.coordinate[:-1], '999999X+']
+    other = ShapeSet(truth.frequency[:3], truth.damping[:3], one_other,
+                     truth.shape_matrix[:3])
+    assert 'different DOFs' in mergeable([truth, other])

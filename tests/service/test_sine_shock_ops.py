@@ -554,9 +554,205 @@ def test_a_spectrum_stale_because_a_window_was_added_counts_them():
     assert project.stale()[made] == 'computed with 1 window; the recording now says 2 windows'
 
 
+def test_an_edit_or_an_add_moves_only_the_window_it_names():
+    """The rule for editing shock windows lives in the service's
+    `project.set_shock`: the window typed or dragged takes the edges it
+    was given, held off its neighbors, and no other window changes. A
+    series detected at one length does not keep it: the other windows
+    keep their own length, and an added window takes its typed length,
+    not the series' median."""
+    t, y = _pulse()
+    project = Project()
+    project.add('H', history(t, y))
+    data = project['H']
+    data.shocks = (Shock(0.2, 0.25), Shock(0.6, 0.25), Shock(1.0, 0.25))
+    run(project, 'project.set_shock', history='H', shock=2, start=0.6, stop=0.9)
+    assert [s.duration for s in data.shocks] == pytest.approx([0.25, 0.3, 0.25], abs=1e-3)
+    run(project, 'project.set_shock', history='H', shock=4, start=1.5, stop=1.6)
+    assert [s.start for s in data.shocks] == pytest.approx([0.2, 0.6, 1.0, 1.5], abs=1e-3)
+    assert [s.duration for s in data.shocks] == pytest.approx([0.25, 0.3, 0.25, 0.1],
+                                                              abs=1e-3)
+
+
 # ---- what is listed ------------------------------------------------------------------------
 
 def test_no_operation_shares_a_kind_of_data_twice():
     from hertzforge.service.ops_geometry import RENAMED
 
     assert len(set(RENAMED)) == len(RENAMED)
+
+
+# ---- the shock windows dragged on the plot --------------------------------------------------
+
+def _three_marked(origin):
+    """Three windows on a record of two channels that starts at `origin`, not at zero."""
+    t = origin + np.arange(int(6 * RATE)) / RATE
+    project = Project()
+    project.add('H', history(t, np.vstack([np.sin(40.0 * t), np.cos(40.0 * t)])))
+    project['H'].shocks = (Shock(1.0, 0.5), Shock(2.5, 0.5), Shock(4.0, 0.5))
+    return project, t
+
+
+def _windows(project, origin):
+    return [(origin + shock.start, origin + shock.stop) for shock in project['H'].shocks]
+
+
+def test_each_shock_window_says_the_gap_its_neighbors_leave(validate):
+    """A window dragged stops, under the pointer, where it will be held when it is let go:
+    at the window before it, at the one after, and at the record's ends, on the record's own
+    clock. The same gaps are on the record's plot and on the stage."""
+    origin = 10.0
+    project, t = _three_marked(origin)
+    trace, stage, read = run(project, 'project.shocks', history='H')
+    wire_views([trace, stage, read], validate)
+    gaps = [(r['between']['low'], r['between']['high']) for r in trace['regions']]
+    assert gaps == [pytest.approx((10.0, 12.5)), pytest.approx((11.5, 14.0)),
+                    pytest.approx((13.0, t[-1]))]
+    assert stage['regions'] == trace['regions']
+    assert all('within' not in r for r in trace['regions'])
+    # the gap drawn is the gap kept: a window let go across both neighbors fills it and
+    # moves neither
+    drag = trace['regions'][1]['drag']
+    run(project, drag['op'], **drag['params'], start=10.9, stop=14.6)
+    first, middle, last = _windows(project, origin)
+    assert middle == pytest.approx(gaps[1])
+    assert first == pytest.approx((11.0, 11.5)) and last == pytest.approx((14.0, 14.5))
+
+
+@pytest.mark.parametrize('origin, seconds, rate', [
+    (0.0, 6.0, 4096.0), (10.0, 6.0, 4096.0), (-3.0, 2.0, 200.0), (0.0, 900.0, 51200.0),
+    (86400.0, 4.0, 1000.0)])
+def test_a_shock_window_let_go_is_sent_to_figures_that_resolve_a_sample(origin, seconds, rate):
+    """A pointer is let go at a pixel, and the time it reads to sixteen figures is not one
+    anyone chose. The window says how many figures an edge let go is sent to: enough to say
+    any time on the record's clock to within a sample, wherever the clock starts, and not a
+    hundred times finer."""
+    t = origin + np.arange(int(seconds * rate)) / rate
+    project = Project()
+    project.add('H', history(t, np.sin(40.0 * t)))
+    project['H'].shocks = (Shock(0.25 * seconds, 0.25 * seconds),)
+    trace, stage, _read = run(project, 'project.shocks', history='H')
+    (window,) = trace['regions']
+    assert stage['regions'] == trace['regions']
+    assert window['drag'] == {'op': 'project.set_shock', 'low': 'start', 'high': 'stop',
+                              'params': {'history': 'H', 'shock': 1, 'record': 1}}
+    latest = max(abs(t[0]), abs(t[-1]))
+    step = 10.0 ** (np.floor(np.log10(latest)) + 1 - window['figures'])
+    assert 1.0 / rate / 100.0 < step <= 1.0 / rate
+    # an edge rounded so is stored as it was sent, and drawn there
+    sent = (float(f'{t[0] + 0.31234567 * seconds:.{window["figures"]}g}'),
+            float(f'{t[0] + 0.71234567 * seconds:.{window["figures"]}g}'))
+    trace, _stage, _read = run(project, window['drag']['op'], **window['drag']['params'],
+                               start=sent[0], stop=sent[1])
+    assert (trace['regions'][0]['x0'], trace['regions'][0]['x1']) == pytest.approx(
+        sent, rel=0, abs=1e-9 * latest)
+
+
+def test_a_record_too_short_for_a_sample_spacing_names_no_figures():
+    from hertzforge.service.ops_sine_shock import _clock_figures
+
+    assert _clock_figures(history(np.array([0.0]), np.array([1.0]))) is None
+    assert _clock_figures(history(np.array([0.0, 0.0]), np.array([1.0, 1.0]))) is None
+
+
+def test_a_record_cut_into_captures_shows_its_windows_and_drags_none():
+    t, y = _pulse()
+    captured = history(t, np.vstack([y, 2.0 * y, y]), ['1X+', '1X+', '2X+'])
+    captured.averaging = Averaging(frame_length=len(t), overlap=0.0, window='boxcar', frames=1)
+    captured.shocks = (Shock(0.4, 0.5),)
+    assert captured.split_into_frames
+    project = Project()
+    project.add('H', captured)
+    trace, stage, _read = run(project, 'project.shocks', history='H')
+    (window,) = trace['regions']
+    assert (window['x0'], window['x1']) == pytest.approx((0.4, 0.9))
+    assert 'drag' not in window and 'between' not in window and 'figures' not in window
+    assert stage['regions'] == trace['regions']
+
+
+def _action_rows(project, name):
+    table = action_table.action_table(project, [name], {})
+    return {row['id']: row for row in table['columns'][0]['rows']}
+
+
+def test_shocks_is_drawn_as_its_form_opens_and_shock_window_opens_on_the_first_window():
+    """Shocks asks nothing, so it is drawn as it opens and has no Apply: its windows are there
+    to be dragged at one click. Shock Window, the typed way in, opens on the first window as
+    it stands, on the record's own clock, so running it unchanged moves nothing."""
+    origin = 10.0
+    project, t = _three_marked(origin)
+    found = _action_rows(project, 'H')
+    assert found['project.shocks']['live'] and found['project.shocks']['shows']
+    fill = found['project.set_shock']['fill']
+    assert fill['shock'] == '1'
+    assert (float(fill['start']), float(fill['stop'])) == pytest.approx((11.0, 11.5))
+    before = _windows(project, origin)
+    run(project, 'project.set_shock', history='H', shock=int(fill['shock']),
+        start=float(fill['start']), stop=float(fill['stop']))
+    assert _windows(project, origin) == [pytest.approx(w) for w in before]
+    # with none marked: a first window the record can take, though it does not start at zero
+    project['H'].shocks = ()
+    fill = _action_rows(project, 'H')['project.set_shock']['fill']
+    assert fill['shock'] == '1'
+    assert (float(fill['start']), float(fill['stop'])) == pytest.approx(
+        (10.0, 10.0 + (t[-1] - 10.0) / 10.0))
+    run(project, 'project.set_shock', history='H', shock=1, start=float(fill['start']),
+        stop=float(fill['stop']))
+    assert _windows(project, origin) == [pytest.approx((10.0, 10.0 + (t[-1] - 10.0) / 10.0))]
+
+
+def _in_display_units(project, op_id, system, **typed):
+    """`op_id` run as the shell runs it in `system`: the typed numbers taken into SI by each
+    param's quantity, and the sentences written in the system."""
+    from hertzforge.service import display_units
+
+    op = OPS[op_id]
+    values = op.resolve(typed, objects={name: projects.kind_of(obj)
+                                        for name, obj in project.items()},
+                        verbs={name: projects.verbs_of(project, name) for name in project})
+    values = display_units.typed_lengths(op.params, values, system, None)
+    return display_units.running_in(system, op.run, project, values)
+
+
+def test_pulse_check_is_typed_and_said_in_the_display_units():
+    # 50 g typed in a system that shows acceleration in g is 50 g, not 50 m/s^2
+    project = _half_sine_project()
+    found = rows_of(reading(_in_display_units(project, 'project.pulse_check',
+                                              'in-slinch-lbf-s (g)', history='R',
+                                              shape='half-sine', peak=50.0, duration=0.011)))
+    assert found['Pulse']['value'] == '50 g, 11 ms half-sine'
+    assert found['Peak']['status'] == 'pass'
+    assert {p.name: p.quantity for p in OPS['project.pulse_check'].params}['peak'] == \
+        'acceleration'
+
+
+def test_stroke_ratings_are_typed_and_said_in_the_display_units():
+    # a 2.5 in stroke and 100 lb moving on a 400 lb body, typed in inches and lbf s^2/in
+    project = _half_sine_project()
+    slinch = 1 / 386.0886
+    views = _in_display_units(project, 'project.stroke', 'in-slinch-lbf-s (g)', history='R',
+                              stroke=2.5, moving_mass=100 * slinch, body_mass=400 * slinch)
+    in_si = run(project, 'project.stroke', history='R', stroke=2.5 * 0.0254,
+                moving_mass=100 * 0.45359237, body_mass=400 * 0.45359237)
+    said = rows_of(reading(views))
+    assert said['Verdict']['value'] == rows_of(reading(in_si))['Verdict']['value']
+    assert ' in' in said['Down / up']['value'] and ' m' not in said['Down / up']['value']
+    titles = [view.get('title', '') for view in views]
+    assert titles[0].endswith(' g, force 5,000 lbf') and 'in against 1.25 in to the stop' in titles[2]
+
+
+def test_replication_fit_is_typed_and_said_in_the_display_units():
+    # the starting shaker typed in inches and lbf: 4,000 lbf, 2 in of stroke, 70 in/s, 150 lb
+    project = _half_sine_project()
+    slinch = 1 / 386.0886
+    typed = {'force': 4000.0, 'stroke': 2.0, 'velocity': 70.0, 'moving_mass': 150 * slinch}
+    views = _in_display_units(project, 'project.replication_fit', 'in-slinch-lbf-s (g)',
+                              history='R', **typed)
+    in_si = run(project, 'project.replication_fit', history='R')
+    said, si = rows_of(reading(views)), rows_of(reading(in_si))
+    assert [row['status'] for row in said.values()] == [row['status'] for row in si.values()]
+    assert said['Largest peak']['value'].startswith('50 g at')
+    assert said['Force needed']['value'].split(',')[0].endswith(' lbf')
+    assert ' in, up ' in said['2 Hz']['value'] and ' in/s, ' in said['2 Hz']['value']
+    # the defaults typed in other units are still the defaults: the reading says to change them
+    assert 'starting point' in said['Reading']['value']

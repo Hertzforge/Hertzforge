@@ -20,7 +20,7 @@ from numpy.typing import ArrayLike, NDArray
 
 from ..units import from_si, si_transform
 from .entities import EntityView
-from .validate import IdArray, Ids
+from .validate import IdArray, Ids, NotFound
 from .validate import ids as _ids
 
 if TYPE_CHECKING:                                    # pragma: no cover
@@ -128,7 +128,15 @@ ELEMENT_TYPES = {
     # The UNV writer refuses these two by name instead.
     201: ('pyramid5', 5, 'volume'),
     202: ('pyramid13', 13, 'volume'),
+    # A point measured on the part with a coordinate measuring arm, one
+    # node, with no stiffness or mass: the points probed on one surface
+    # are one element group, named as the person measuring named it
+    # (`io.point_files`).
+    203: ('measured_point', 1, 'point'),
 }
+
+#: the element type of a point measured on the part (`io.point_files`)
+MEASURED_POINT = 203
 
 #: the element families the tree lists under a geometry (Brandon,
 #: 2026-09-30: one sub-item per element type, element groups under each), in
@@ -169,6 +177,23 @@ def pen_up_runs(entries: Sequence[int]) -> list[list[int]]:
             run.append(entry)
     runs.append(run)
     return [r for r in runs if len(r) >= 2]
+
+
+def point_extent(points: ArrayLike) -> float:
+    """How far the farthest of `points` (n by 3) is from their mean position: the size a
+    correlation's tolerance and a drawn arrow or axis are scaled by. 1 for no points, or for
+    points all at one place, so what is scaled by it never comes out zero."""
+    points = np.asarray(points, dtype=float).reshape(-1, 3)
+    if not len(points):
+        return 1.0
+    return float(np.sqrt(((points - points.mean(axis=0)) ** 2).sum(axis=1).max())) or 1.0
+
+
+def _id_set(ids: int | Ids) -> set[int]:
+    """One id or many, as a set: the delete methods take either."""
+    if isinstance(ids, (int, np.integer)):
+        return {int(ids)}
+    return {int(i) for i in ids}
 
 
 def element_family(code: int) -> str:
@@ -800,11 +825,20 @@ class Geometry:
         #: definitions the model builder makes links of, kept in step as
         #: nodes and element groups are renumbered, merged or deleted
         self.mates: list = []
+        #: what was chosen for each accelerometer its measured points locate
+        #: (`core.scan_sensors`), by the sensor's name: its 'node', its 'model',
+        #: and its 'size' and 'length' in the coordinates' unit. A sensor or a
+        #: key absent is left to what the fit and the catalog give
+        self.sensor_choices: dict[str, dict[str, Any]] = {}
         #: {element group id: the solids Mesh Solids meshed into it}: a part meshed again
         #: replaces this mesh, whatever the group or the solid has been renamed. An empty
         #: tuple is a mesh whose solids have gone; a group absent is one from no solid, or
         #: from a file written before this was kept, and is found by its name
         self.group_solids: dict[int, tuple[int, ...]] = {}
+        #: {element group id: the family it was made for ('quads', 'beams')}: what an
+        #: element group holds before it holds anything, as an Exodus element block has an
+        #: element type when it is empty. A group with elements is what they are
+        self.group_family: dict[int, str] = {}
         # one element group, one family (2026-09-30): a source that mixes them —
         # UNV 2412 and the sdynpy layout carry no element groups at all, so every
         # element arrives in one — is split on arrival rather than
@@ -944,7 +978,7 @@ class Geometry:
             self.node_id[rows] != ids if order.size else np.ones(ids.shape, bool))]
         if missing.size:
             shown = ', '.join(str(i) for i in missing[:5].tolist())
-            raise KeyError(f'the geometry has no node {shown}')
+            raise NotFound(f'the geometry has no node {shown}')
         return rows
 
     @property
@@ -967,13 +1001,19 @@ class Geometry:
         """
         return np.isin(np.asarray(node_ids), self.node_id)
 
-    def missing_dofs(self, dofs: Sequence[str]) -> list[str]:
+    def missing_dofs(self, dofs: Sequence[str],
+                     nodes: ArrayLike | None = None) -> list[str]:
         """The DOF strings whose node this geometry does not define.
 
         Parameters
         ----------
         dofs : sequence of str
             The degrees of freedom to check, such as '101Z+'.
+        nodes : array-like of int, optional
+            Each DOF's node, -1 where it names none, when the caller keeps
+            them parsed: a shape set keeps its own (`ShapeSet.dof_nodes`),
+            and a model's millions of DOFs parsed one at a time here took
+            longer than the shell waits for an answer.
 
         Returns
         -------
@@ -982,11 +1022,12 @@ class Geometry:
             any DOF that names no node. A data object with such DOFs
             is not compatible with this geometry.
         """
-        from .data import parse_dof
+        if nodes is None:
+            from .data import parse_dof
 
-        nodes = [parse_dof(dof)[0] for dof in dofs]
-        known = self.contains_nodes([-1 if n is None else n for n in nodes])
-        return [dof for dof, present in zip(dofs, known) if not present]
+            nodes = [-1 if n is None else n for n in (parse_dof(dof)[0] for dof in dofs)]
+        known = self.contains_nodes(nodes)
+        return [dofs[i] for i in np.flatnonzero(~known)]
 
     @property
     def units_defined(self) -> bool:
@@ -1073,6 +1114,7 @@ class Geometry:
         raw_scale = (1.0 if self.length_unit is None
                      else 1.0 / si_transform(self.length_unit, 'length')[0])
         self.solids = [s.scaled(raw_scale * scale) for s in self.solids]
+        self._scale_sensor_choices(raw_scale * scale)
         self.length_unit = length_unit
         if self.from_deck:
             notes = implausible_materials(self.group_properties)
@@ -1092,6 +1134,7 @@ class Geometry:
                                           self.length_unit, 'length')
         self.solids = [s.scaled(1.0 / si_transform(self.length_unit, 'length')[0])
                        for s in self.solids]
+        self._scale_sensor_choices(1.0 / si_transform(self.length_unit, 'length')[0])
         if self.from_deck:
             self.group_properties = deck_to_si(
                 self.group_properties, self.length_unit, self.mass_unit,
@@ -1099,6 +1142,14 @@ class Geometry:
             self.mass_unit = None
         self.length_unit = None
         return self
+
+    def _scale_sensor_choices(self, scale: float) -> None:
+        """The sizes chosen for measured accelerometers follow the
+        coordinates when their unit is declared, corrected or removed."""
+        for choice in self.sensor_choices.values():
+            for key in ('size', 'length'):
+                if choice.get(key) is not None:
+                    choice[key] = float(choice[key]) * scale
 
     # ---- adding -------------------------------------------------------------
 
@@ -1308,7 +1359,7 @@ class Geometry:
 
         rows = np.flatnonzero(self.cs_id == int(cs_id))
         if not len(rows):
-            raise KeyError(f'no coordinate system {int(cs_id)}')
+            raise NotFound(f'no coordinate system {int(cs_id)}')
         if angles is not None and rotation is not None:
             raise ValueError('give the turn as angles or as a rotation, '
                              'not both')
@@ -1321,6 +1372,72 @@ class Geometry:
         if origin is not None:
             self.cs_matrix[row, 3] = np.asarray(origin, dtype=np.float64)
         self._carry_nodes(row, before)
+
+    def move_coordinate_systems(self, cs_ids: Ids, *,
+                                rotation: ArrayLike | None = None,
+                                about: ArrayLike | None = None,
+                                offset: ArrayLike | None = None,
+                                loose: bool = False) -> None:
+        """Turn and move several coordinate systems together, as one
+        rigid body: each point goes to `about + rotation @ (point - about)
+        + offset`. Each system's axes turn and its origin moves that way,
+        and the nodes placed in it move with it. With `loose`, the nodes
+        placed in no system of the geometry (held in global) move too, so
+        every system with `loose` moves the whole geometry.
+
+        `place_coordinate_system` turns one system about its own origin;
+        this keeps several where they are relative to each other, such as
+        all of a test article's sensor systems turned about one axis.
+
+        Raises KeyError for a system the geometry does not have, and
+        ValueError when `rotation` is not a rotation or nothing is moved.
+
+        Parameters
+        ----------
+        cs_ids : int or sequence of int
+            The coordinate systems to move.
+        rotation : array_like, optional
+            The 3x3 rotation in global coordinates (`rotate.rotation_about`
+            builds one from an axis and an angle). None turns nothing.
+        about : array_like, optional
+            The point the rotation turns about, in the geometry's stored
+            length unit; the global origin when omitted.
+        offset : array_like, optional
+            The move after the turn, in the geometry's stored length unit.
+            None moves nothing.
+        loose : bool
+            Also move the nodes placed in no coordinate system.
+
+        Returns
+        -------
+        None
+        """
+        ids = list(dict.fromkeys(int(c) for c in np.atleast_1d(cs_ids)))
+        known = {int(c) for c in self.cs_id}
+        unknown = [c for c in ids if c not in known]
+        if unknown:
+            raise NotFound(f'no coordinate system {", ".join(map(str, unknown))}')
+        if not ids and not loose:
+            raise ValueError('name the coordinate systems to move, or move the '
+                             'nodes placed in none')
+        turn = np.eye(3) if rotation is None else np.asarray(rotation, dtype=np.float64)
+        if (turn.shape != (3, 3) or not np.allclose(turn @ turn.T, np.eye(3), atol=1e-9)
+                or np.linalg.det(turn) < 0):
+            raise ValueError('rotation must be a 3x3 rotation matrix: orthonormal, '
+                             'with determinant +1')
+        pivot = np.zeros(3) if about is None else np.asarray(about, dtype=np.float64)
+        shift = np.zeros(3) if offset is None else np.asarray(offset, dtype=np.float64)
+
+        def moved(points: np.ndarray) -> np.ndarray:
+            return pivot + (points - pivot) @ turn.T + shift
+
+        placed_in_none = ~np.isin(self.node_def_cs, self.cs_id)
+        for cs in ids:
+            frame = self.cs_matrix[int(np.flatnonzero(self.cs_id == cs)[0])].copy()
+            self.place_coordinate_system(cs, rotation=frame[:3] @ turn.T,
+                                         origin=moved(frame[3]))
+        if loose and placed_in_none.any():
+            self.node_xyz[placed_in_none] = moved(self.node_xyz[placed_in_none])
 
     def _carry_nodes(self, row: int, before: np.ndarray) -> None:
         """Move the nodes placed in the system at `row` with it, from
@@ -1362,7 +1479,7 @@ class Geometry:
                              f'{sorted(CS_TYPES)}, not {cs_type}')
         rows = np.flatnonzero(self.cs_id == int(cs_id))
         if not len(rows):
-            raise KeyError(f'no coordinate system {int(cs_id)}')
+            raise NotFound(f'no coordinate system {int(cs_id)}')
         local = self.node_local_xyz()
         self.cs_type[int(rows[0])] = int(cs_type)
         placed_here = self.node_def_cs == int(cs_id)
@@ -1585,7 +1702,9 @@ class Geometry:
         -------
         bool
         """
-        # the one test, on screen and in every file
+        # the one test, on screen and in every file. The connectivity is
+        # read as well as the type: a rigid element (122) joins however
+        # many nodes it was given, though its type entry says two.
         group = int(group)
         if group in self.group_properties:
             return False
@@ -1594,6 +1713,7 @@ class Geometry:
             return False
         return all(ELEMENT_TYPES.get(int(self.elem_type[r]),
                                      (None, 0, None))[1:] == (2, 'line')
+                   and len(self.elem_conn[r]) == 2
                    for r in rows)
 
     def drawn_lines(self) -> list[dict[str, Any]]:
@@ -1702,7 +1822,8 @@ class Geometry:
         return sorted({int(n) for k in np.flatnonzero(
             np.isin(self.elem_group, groups)) for n in self.elem_conn[k]})
 
-    def add_group(self, name: str = '', group_id: int | None = None) -> int:
+    def add_group(self, name: str = '', group_id: int | None = None,
+                  family: str = '') -> int:
         """Declare an element group and return its id.
 
         An empty element group is allowed: exodus files contain empty
@@ -1715,18 +1836,26 @@ class Geometry:
             What to call the element group.
         group_id : int, optional
             Its identifier. One more than the highest id when omitted.
+        family : str, optional
+            The element family it is for, such as 'quads' (`FAMILIES`), kept in
+            `group_family`: where an empty element group is listed.
 
         Returns
         -------
         int
             The element group's identifier.
         """
+        if family and family not in (*FAMILIES, *RARE_FAMILIES):
+            raise ValueError(f'{family!r} is not an element family; the families are '
+                             + ', '.join((*FAMILIES, *RARE_FAMILIES)))
         group_id = (self._next_id(self.group_id) if group_id is None
                     else int(group_id))
         if group_id in self.group_id:
             raise ValueError(f'element group {group_id} already exists')
         self.group_id = np.append(self.group_id, group_id)
         self.group_name.append(str(name))
+        if family:
+            self.group_family[group_id] = family
         return group_id
 
     def add_element(self, node_ids: Ids, elem_type: int | None = None,
@@ -1737,7 +1866,8 @@ class Geometry:
         `elem_type`, the type is chosen from the node count: 2 nodes a
         beam (21), 3 a triangle (41), 4 a quadrilateral (44); any other
         count needs `elem_type`. Raises ValueError for an unknown node or
-        type, or for a group that holds a different element family.
+        type, or for a group that holds a different element family or was
+        made for one (`group_family`).
 
         Parameters
         ----------
@@ -1751,9 +1881,10 @@ class Geometry:
         group : int, optional
             The element group it belongs to, which is declared if it does
             not exist yet. When omitted, the first element group that
-            holds this element's family (or is empty), otherwise a new
-            one. An element group holds one family, so a beam added to a
-            mesh of plates goes in an element group of its own.
+            holds this element's family (or is empty and made for no
+            other family), otherwise a new one. An element group holds
+            one family, so a beam added to a mesh of plates goes in an
+            element group of its own.
 
         Returns
         -------
@@ -1774,22 +1905,19 @@ class Geometry:
         if int(elem_type) not in ELEMENT_TYPES:
             raise ValueError(f'unknown element type {elem_type}')
         family = element_family(int(elem_type))
+        held_by = self._held_families()
         if group is None:
-            held_by = {int(b): element_family(int(code))
-                       for code, b in zip(self.elem_type, self.elem_group)}
             group = next((b for b in self.group_id.tolist()
                           if held_by.get(int(b), family) == family), None)
             if group is None:
                 group = self.add_group()
         group = int(group)
         # one element group, one family: the element group's properties are one kind
-        rows = np.flatnonzero(self.elem_group == group)
-        if len(rows):
-            held = element_family(int(self.elem_type[rows[0]]))
-            if held != family:
-                raise ValueError(
-                    f'element group {group} holds {held}; a {family[:-1]} goes in '
-                    'an element group of its own')
+        held = held_by.get(group, family)
+        if held != family:
+            raise ValueError(
+                f'element group {group} holds {held}; a {family[:-1]} goes in '
+                'an element group of its own')
         self.elem_id = np.append(self.elem_id, self._next_id(self.elem_id))
         self.elem_type = np.append(self.elem_type, int(elem_type))
         self.elem_color = np.append(self.elem_color, int(color))
@@ -1799,6 +1927,15 @@ class Geometry:
         self.elem_group = np.append(self.elem_group, group)
         self.elem_conn.append(nodes)
         return len(self.elem_conn) - 1
+
+    def _held_families(self) -> dict[int, str]:
+        """{element group id: the family it holds}: its elements' family,
+        or for an empty group the one it was made for (`group_family`), as
+        `move_elements` reads it. A group in neither holds no family yet."""
+        held = dict(self.group_family)
+        held.update({int(b): element_family(int(code))
+                     for code, b in zip(self.elem_type, self.elem_group)})
+        return held
 
     def add_elements(self, connectivity: Sequence[Ids],
                      elem_types: Ids, groups: Ids) -> None:
@@ -1845,9 +1982,9 @@ class Geometry:
         coming: dict[int, set[str]] = {}
         for group, code in zip(groups, types):
             coming.setdefault(group, set()).add(element_family(code))
+        held_by = self._held_families()
         for group, families in coming.items():
-            held = {element_family(int(code)) for code
-                    in self.elem_type[self.elem_group == group]}
+            held = {held_by[group]} if group in held_by else set()
             if len(held | families) > 1:
                 raise ValueError(
                     f'element group {group} would hold '
@@ -1896,6 +2033,80 @@ class Geometry:
             conn[conn == old] = node_id
         self._mates_follow(nodes={old: node_id})
 
+    def rename_group(self, group_id: int, name: str) -> None:
+        """Give an element group a name.
+
+        Parameters
+        ----------
+        group_id : int
+            The element group's id.
+        name : str
+            Its new name; empty for none.
+
+        Returns
+        -------
+        None
+
+        Raises
+        ------
+        ValueError
+            When the geometry has no element group with that id.
+        """
+        rows = np.flatnonzero(np.asarray(self.group_id) == group_id)
+        if not len(rows):
+            raise ValueError(f'no element group {group_id}')
+        self.group_name[int(rows[0])] = str(name).strip()
+
+    def move_elements(self, elem_ids: Ids, group_id: int) -> int:
+        """Put elements in another element group, as dragging them onto it in the tree does.
+
+        An element group holds one element family, so elements of another family than
+        the group holds, or than an empty group was made for (`group_family`), are
+        refused, as are elements of two families at once. The groups they leave stay,
+        empty if they held nothing else.
+
+        Parameters
+        ----------
+        elem_ids : sequence of int
+            The elements, by id.
+        group_id : int
+            The element group they go in.
+
+        Returns
+        -------
+        int
+            How many elements moved: those not in the group already.
+
+        Raises
+        ------
+        ValueError
+            When the group or an element is not in the geometry, or the families differ.
+        """
+        group_id = int(group_id)
+        if group_id not in {int(g) for g in self.group_id}:
+            raise ValueError(f'no element group {group_id}')
+        wanted = {int(e) for e in elem_ids}
+        missing = sorted(wanted - {int(e) for e in self.elem_id})
+        if missing:
+            raise ValueError('no element ' + ', '.join(str(e) for e in missing[:4])
+                             + (f' (and {len(missing) - 4} more)' if len(missing) > 4 else ''))
+        rows = np.flatnonzero(np.isin(self.elem_id, list(wanted)))
+        moving = {element_family(int(self.elem_type[r])) for r in rows}
+        if len(moving) > 1:
+            raise ValueError('an element group holds one element family; these elements are '
+                             + ' and '.join(sorted(moving)))
+        held = {element_family(int(code)) for code, group
+                in zip(self.elem_type, self.elem_group, strict=True)
+                if int(group) == group_id}
+        made_for = self.group_family.get(group_id)
+        holds = held or ({made_for} if made_for else set())
+        if moving and holds and holds != moving:
+            raise ValueError(f'element group {group_id} holds {holds.pop()}; these elements '
+                             f'are {moving.pop()}')
+        moved = int(np.sum(self.elem_group[rows] != group_id))
+        self.elem_group[rows] = group_id
+        return moved
+
     def renumber_group(self, row: int, group_id: int) -> None:
         """Give an element group a new id, and update its elements.
 
@@ -1923,7 +2134,7 @@ class Geometry:
         self.group_id[row] = group_id
         self.elem_group[self.elem_group == old] = group_id
         if old != group_id:
-            for held in (self.group_properties, self.group_solids):
+            for held in (self.group_properties, self.group_solids, self.group_family):
                 if old in held:
                     held[group_id] = held.pop(old)
         self._mates_follow(groups={old: group_id})
@@ -1979,7 +2190,7 @@ class Geometry:
         dict of str to int
             'nodes' and 'elements', the number of each removed.
         """
-        wanted = {int(node) for node in node_ids}
+        wanted = _id_set(node_ids)
         keep = ~np.isin(self.node_id, list(wanted))
         removed_nodes = int((~keep).sum())
         if not removed_nodes:
@@ -2132,15 +2343,24 @@ class Geometry:
         base = self.node_id.tolist() if nodes is None else nodes
         return [int(n) for n in base if int(n) not in left_out]
 
+    def merge_tolerance(self) -> float:
+        """How close two nodes are to be one when no tolerance is given: a
+        millionth of the diagonal of the nodes' extent (of 1 when they are
+        all at one place), in the stored length unit. Merge Coincident
+        Nodes takes it, and its preview marks the places by it, so what is
+        marked is what merges."""
+        low, high = self.extent
+        return 1e-6 * float(np.linalg.norm(high - low) or 1.0)
+
     def node_spacing(self, groups: Ids | None = None) -> float | None:
         """The mesh's finest spacing: the shortest nonzero distance between
         two nodes of one element, such as a brick's shortest edge or half
         an edge of a quad8.
 
-        Merge Coincident Nodes sets its default tolerance to a quarter of
-        this value. Nodes of parts meshed separately are usually much
-        closer than that where the parts meet, and no two nodes of one
-        element are.
+        Mate Surfaces sets its default tolerance to a quarter of this
+        value (`core.mates.mate_tolerance`). Nodes of parts meshed
+        separately are usually much closer than that where the parts
+        meet, and no two nodes of one element are.
 
         Parameters
         ----------
@@ -2423,15 +2643,19 @@ class Geometry:
         read finer than the frame and the frame moved onto them
         (2026-10-11)."""
         shortest = []
-        by_count: dict[int, list[np.ndarray]] = {}
+        # a brick is read by its type, not its node count: a quad8 has
+        # eight nodes too, and its corners 1, 3 and 4 are not its edges
+        by_count: dict[tuple[int, bool], list[np.ndarray]] = {}
         for k in rows:
             conn = self.elem_conn[k]
             if len(conn) > 1:
-                by_count.setdefault(len(conn), []).append(conn)
-        for count, conns in by_count.items():
+                brick = len(conn) == 8 and ELEMENT_TYPES.get(
+                    int(self.elem_type[k]), (None, 0, None))[2] == 'volume'
+                by_count.setdefault((len(conn), brick), []).append(conn)
+        for (count, brick), conns in by_count.items():
             xyz = self.node_xyz[self.node_index(np.concatenate(conns))]
             xyz = xyz.reshape(len(conns), count, 3)
-            if count == 8:
+            if brick:
                 # a brick's three edges from its first corner, the middle
                 edges = np.linalg.norm(xyz[:, [1, 3, 4]] - xyz[:, [0]], axis=-1)
                 shortest.extend(np.sort(edges, axis=1)[:, 1].tolist())
@@ -2693,7 +2917,7 @@ class Geometry:
             'nodes_reassigned', the number of node placement and
             displacement references moved to the remaining system.
         """
-        wanted = {int(cs) for cs in cs_ids}
+        wanted = _id_set(cs_ids)
         keep = ~np.isin(self.cs_id, list(wanted))
         if keep.sum() == 0:
             raise ValueError('a geometry needs at least one coordinate system')
@@ -2723,10 +2947,9 @@ class Geometry:
         return {'coordinate_systems': removed, 'nodes_reassigned': reassigned}
 
     def _rows_for(self, ids, id_array):
-        """Which rows the given ids sit in, highest first so a list can be
-        deleted from without the later positions shifting. Ids that are
+        """Which rows the given ids sit in, highest first. Ids that are
         not there are skipped, the way deleting a missing node is."""
-        wanted = {int(i) for i in ids}
+        wanted = _id_set(ids)
         return sorted((row for row, value in enumerate(id_array)
                        if int(value) in wanted), reverse=True)
 
@@ -2754,7 +2977,7 @@ class Geometry:
         # Deleting a part deletes the part (Brandon, 2026-09-27). It used
         # to move a deleted element group's elements into the first
         # element group left, which made a delete a merge.
-        wanted = {int(group) for group in group_ids}
+        wanted = _id_set(group_ids)
         staying = ~np.isin(self.group_id, list(wanted))
         removed = int((~staying).sum())
         if not removed:
@@ -2766,6 +2989,7 @@ class Geometry:
         for group in wanted:                 # a deleted element group's properties go with it
             self.group_properties.pop(group, None)
             self.group_solids.pop(group, None)
+            self.group_family.pop(group, None)
         self.group_id = self.group_id[staying]
         self._mates_follow(groups={group: None for group in wanted})
         return {'groups': removed, 'elements': len(doomed),
@@ -2843,6 +3067,7 @@ class Geometry:
         for group in others:
             self.group_properties.pop(group, None)
             self.group_solids.pop(group, None)
+            self.group_family.pop(group, None)
         if tied:
             self.group_solids[into] = tuple(sorted(solids))
         self.group_id = self.group_id[keep]
@@ -2881,7 +3106,7 @@ class Geometry:
         # Without `nodes`, a part's bricks deleted from the Hexes row left
         # every node of the part in place (Brandon, 2026-10-12).
         if nodes:
-            doomed = {int(e) for e in np.atleast_1d(elem_ids)}
+            doomed = _id_set(elem_ids)
             inside, outside = set(), set()
             for element, conn in zip(self.elem_id, self.elem_conn):
                 (inside if int(element) in doomed else outside).update(
@@ -2911,14 +3136,19 @@ class Geometry:
         scalar = all(np.array_equal(getattr(self, f), getattr(other, f)) for f in (
             'node_id', 'node_def_cs', 'node_disp_cs', 'node_color',
             'cs_id', 'cs_type',
-            'elem_id', 'elem_type', 'elem_color', 'elem_group'))
+            'elem_id', 'elem_type', 'elem_color', 'elem_group', 'group_id'))
         arrays = (np.allclose(self.node_xyz, other.node_xyz)
                   and np.allclose(self.cs_matrix, other.cs_matrix))
         ragged = (len(self.elem_conn) == len(other.elem_conn)
                   and all(np.array_equal(a, b) for a, b in
                           zip(self.elem_conn, other.elem_conn)))
         names = self.cs_name == other.cs_name
-        return (scalar and arrays and ragged and names
+        # everything a native save keeps is compared, so a round trip
+        # that drops an element group's name or properties is not equal
+        kept = all(getattr(self, f) == getattr(other, f) for f in (
+            'group_name', 'group_properties', 'group_family', 'group_solids',
+            'view', 'solids', 'mates', 'sensor_choices', 'mass_properties'))
+        return (scalar and arrays and ragged and names and kept
                 and self.length_unit == other.length_unit
                 and self.from_deck == other.from_deck
                 and self.mass_unit == other.mass_unit)

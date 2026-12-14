@@ -22,8 +22,9 @@
 //! native law's behavior over a whole run.
 //!
 //! Multiple-output Random has its own list, [`LawCatalog::mimo_entries`]: the
-//! six built-in laws of `hertzforge-mimo-laws` (`pinv_closed`, the default,
-//! `pinv_open`, `shape_svd`, `buzz_match`, `min_drive`, `band_average`), then the imported
+//! nine built-in laws of `hertzforge-mimo-laws` (`pinv_closed`, the default,
+//! `pinv_open`, `shape_svd`, `buzz_match`, `min_drive`, `band_average`, `independent`,
+//! `nearly_independent`, `broyden_congruence`), then the imported
 //! `random-mimo` law
 //! files. [`LawCatalog::resolve_mimo`] returns the [`MimoLawFactory`] a MIMO
 //! run builds its law with; a law file runs through the law host's
@@ -59,7 +60,8 @@ pub use catalog::{
     TWR_BUILTIN_ID,
 };
 pub use check::{
-    may_arm_on_hardware, ArmRefusal, CheckCase, CheckRecord, CHECK_FORMAT, TWR_CHECK_VERSION,
+    check_version_in_force, may_arm_on_hardware, ArmRefusal, CheckCase, CheckRecord, CHECK_FORMAT,
+    TWR_CHECK_VERSION, TWR_MIMO_CHECK_VERSION,
 };
 pub use choice::{ChoiceError, LawChoice};
 pub use hertzforge_mimo_laws::BuiltinMimo;

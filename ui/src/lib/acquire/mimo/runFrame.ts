@@ -6,16 +6,16 @@
 
 import type { MimoStatus } from '$lib/protocol/mimo';
 import type { MimoGeometry } from '$lib/viz/geometry';
-import { DEFAULT_BAND, type RowBand } from '$lib/viz/scales';
+import type { RowBand } from '$lib/viz/scales';
 import type { MimoDraft } from './mimoSetup';
 
-/** One band pair per controlled quantity, in the run's order; the service's defaults where none. */
-export function runBandsOf(status: MimoStatus | null): RowBand[] {
+/** One band pair per controlled quantity, in the run's order, as the service sent them; undefined where it sent none. */
+export function runBandsOf(status: MimoStatus | null): (RowBand | undefined)[] {
 	const labels = status?.shape?.labels ?? [];
 	const own = status?.shape?.bands ?? [];
 	return labels.map((_, i) => {
 		const b = own[i];
-		return b ? { alarm_db: [b.alarm_db[0], b.alarm_db[1]], abort_db: [b.abort_db[0], b.abort_db[1]] } : DEFAULT_BAND;
+		return b ? { alarm_db: [b.alarm_db[0], b.alarm_db[1]], abort_db: [b.abort_db[0], b.abort_db[1]] } : undefined;
 	});
 }
 

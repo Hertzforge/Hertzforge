@@ -18,14 +18,15 @@
 export type ThemeKind = 'light' | 'dark';
 export type Rgb = [number, number, number];
 
-/** A row's alarm and abort bands, `[below, above]` in positive dB around the reference. */
+/**
+ * A row's alarm and abort bands, `[below, above]` in positive dB around the reference, as the
+ * control service sends them (it fills in a setup's defaults). The shell has no bands of its own:
+ * a row the service sent none for is not judged.
+ */
 export interface RowBand {
 	alarm_db: [number, number];
 	abort_db: [number, number];
 }
-
-/** The service's default bands when a setup states none. */
-export const DEFAULT_BAND: RowBand = { alarm_db: [3, 3], abort_db: [6, 6] };
 
 /** Where an error falls against its band: 0 inside alarm, 1 between alarm and abort, 2 beyond abort. */
 export type BandClass = 0 | 1 | 2;
@@ -127,8 +128,13 @@ function errorLut(theme: ThemeKind): Uint8ClampedArray {
 	return (errorLuts[theme] ??= buildErrorLut(theme));
 }
 
-/** The band class of an error against a band. */
-export function bandClass(db: number, band: RowBand): BandClass {
+/**
+ * The band class of an error against a band, by the core's rule (`compliance.beyond`): a value
+ * on a band's edge is inside it. A value that is not a number, or a row with no band, is not
+ * judged (null), never a class.
+ */
+export function bandClass(db: number, band: RowBand | undefined): BandClass | null {
+	if (!band || !Number.isFinite(db)) return null;
 	const side = db < 0 ? 0 : 1;
 	const m = Math.abs(db);
 	if (m <= band.alarm_db[side]) return 0;
@@ -152,11 +158,12 @@ export function errorPosition(db: number, band: RowBand): { side: 0 | 1; cls: Ba
 
 /**
  * The RGB bytes for an error in dB against its row's band, written at `out[at..at+2]`. A value
- * that is not a number is written as the background's neutral and reported false.
+ * that is not a number, or one with no band, is written as the background's neutral and reported
+ * false.
  */
-export function errorRgb(db: number, band: RowBand, theme: ThemeKind, out: Uint8ClampedArray | number[], at = 0): boolean {
+export function errorRgb(db: number, band: RowBand | undefined, theme: ThemeKind, out: Uint8ClampedArray | number[], at = 0): boolean {
 	const lut = errorLut(theme);
-	if (!Number.isFinite(db)) {
+	if (!band || !Number.isFinite(db)) {
 		const k = 0;
 		out[at] = lut[k];
 		out[at + 1] = lut[k + 1];
@@ -172,7 +179,7 @@ export function errorRgb(db: number, band: RowBand, theme: ThemeKind, out: Uint8
 }
 
 /** The error scale's color for one value, as CSS. */
-export function errorCss(db: number, band: RowBand, theme: ThemeKind): string {
+export function errorCss(db: number, band: RowBand | undefined, theme: ThemeKind): string {
 	const c = [0, 0, 0];
 	errorRgb(db, band, theme, c);
 	return `rgb(${c[0]} ${c[1]} ${c[2]})`;
@@ -251,3 +258,9 @@ export const BAND_WORDS: Record<BandClass, string> = {
 	1: 'beyond alarm',
 	2: 'beyond abort'
 };
+
+/** Words for an error against its band (`bandClass`): 'not judged' where it is not. */
+export function bandWords(db: number, band: RowBand | undefined): string {
+	const k = bandClass(db, band);
+	return k === null ? 'not judged' : BAND_WORDS[k];
+}

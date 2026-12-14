@@ -31,32 +31,63 @@
 //!   subscriptions.
 //! - [`recorder`]: the Recorder, the inputs recorded with no drive: its
 //!   configuration.
+//! - [`playback`]: Playback, a drive file played open loop on every drive it maps
+//!   to, every input and drive recorded: its configuration, the file's check and the run.
 //! - [`laws`]: the control-law catalog on the wire.
+//! - [`prerun`]: the pre-run checks a run takes when its identification is done.
 //! - [`server`]: the WebSocket service, loopback only.
+//! - [`seat_setting`], [`seat_acl`], [`seat_admin`], [`agent_seat`]: the agent
+//!   seat's station setting, its file rules on Windows, its admin command and the
+//!   agent listener (TLS, installed client certificates only, only while the
+//!   setting is on); an agent connection's client is [`agent_client::AgentClient`].
+//! - [`sequence`]: a series' sequence file, its checks, its digest and the
+//!   providers its confirmation and instrument steps need.
 //!
 //! Hardware is reached only through `hertzforge-station`, the controller's one
 //! construction point; a run's `source` is `HARDWARE` only on physical NI devices,
 //! as the driver states them (`tests/forbidden_deps.rs` holds the dependency line).
 #![forbid(unsafe_code)]
 
+pub mod agent_client;
+pub mod agent_seat;
+pub mod approvals;
 pub mod codec;
+pub mod confirm_recipes;
 pub mod explorer;
+pub mod interface;
 pub mod laws;
 pub mod mimo;
+pub mod mimo_mixed;
+pub mod mimo_shock;
+pub mod mimo_sine;
+pub mod mimo_twr;
 pub mod mixed;
+pub mod modal_test;
+pub mod notify;
+pub mod playback;
+pub mod prerun;
 pub mod profiles;
 pub mod protocol;
 pub mod pulse;
 pub mod random;
+pub mod record;
 pub mod recorder;
+pub mod seat;
+pub mod seat_acl;
+pub mod seat_admin;
+pub mod seat_protected;
+pub mod seat_setting;
+pub mod sequence;
 pub mod server;
 pub mod session;
 pub mod shock;
 pub mod sim;
+pub mod sim_plant;
 pub mod sine;
 pub mod srs;
 pub mod station;
 pub mod table;
+pub mod table_keep;
 pub mod twr;
 pub mod views;
 
@@ -64,3 +95,9 @@ pub mod views;
 pub const DEFAULT_HOST: &str = "127.0.0.1";
 /// Default port.
 pub const DEFAULT_PORT: u16 = 8792;
+/// Default port of a service in Simulate mode (`sds-control --simulate`), so it can
+/// run beside the service that holds the hardware.
+pub const DEFAULT_SIMULATE_PORT: u16 = 8793;
+/// The folder, inside the data folder, a service in Simulate mode keeps as its own
+/// data folder: its channel table and its runs.
+pub const SIMULATE_DATA_DIR: &str = "simulate";

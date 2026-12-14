@@ -14,7 +14,7 @@
 	import type { LawEntry, LawParam } from '$lib/protocol/mimo';
 	import Findings from '../Findings.svelte';
 	import NumberField from '../NumberField.svelte';
-	import { CHECK_WORDS, lawParamDescriptor, lawParamError, liveParamLabels, shortHash, type LawErrors, type LawValue } from './lawForm';
+	import { CHECK_WORDS, lawParamDescriptor, lawParamError, liveParamLabels, sameNamed, shortHash, type LawErrors, type LawValue } from './lawForm';
 
 	interface Props {
 		/** The laws offered, in the catalog's order. */
@@ -56,6 +56,8 @@
 	const liveLabels = $derived(liveParamLabels(law, live));
 	const extras = $derived((law?.params ?? []).filter((p) => p.kind === 'per_channel' || p.kind === 'curve'));
 	const errs = (k: string) => errors[k] ?? [];
+	/** Imported files listed under the same name and version, told apart by their file hash. */
+	const twins = $derived(sameNamed(laws));
 
 	async function doImport() {
 		if (!importPath.trim()) return;
@@ -101,7 +103,8 @@
 					<span class="dot" aria-hidden="true">{#if on}<svg viewBox="0 0 12 12" width="12" height="12"><circle cx="6" cy="6" r="5" fill="none" stroke="currentColor" stroke-width="1.4" /><circle cx="6" cy="6" r="2.6" fill="currentColor" /></svg>{:else}<svg viewBox="0 0 12 12" width="12" height="12"><circle cx="6" cy="6" r="5" fill="none" stroke="currentColor" stroke-width="1.2" /></svg>{/if}</span>
 					<span class="name">{l.name}</span>
 					<span class="ver num">{l.version}</span>
-					<span class="kind">{l.builtin ? 'Built in' : 'Imported'}</span>
+					<span class="kind">{l.builtin ? 'Built in' : `Imported, ${CHECK_WORDS[l.check.status].toLowerCase()}`}</span>
+					{#if twins.has(l.id)}<span class="twin num mono" title={l.sha256 ?? undefined} data-testid="law-twin-hash">file {l.sha256?.slice(0, 8)}</span>{/if}
 					<span class="sum">{l.summary}</span>
 				</button>
 			{/each}
@@ -224,8 +227,8 @@
 
 	.law {
 		display: grid;
-		grid-template-columns: 16px auto auto 1fr;
-		grid-template-areas: 'dot name ver kind' '. sum sum sum';
+		grid-template-columns: 16px auto auto auto 1fr;
+		grid-template-areas: 'dot name ver twin kind' '. sum sum sum sum';
 		align-items: baseline;
 		gap: 2px var(--sp-2);
 		padding: 8px 10px;
@@ -261,6 +264,12 @@
 		grid-area: ver;
 		font-size: var(--text-xs);
 		color: var(--text-3);
+	}
+
+	.law .twin {
+		grid-area: twin;
+		font-size: var(--text-xs);
+		color: var(--text-2);
 	}
 
 	.law .kind {

@@ -86,7 +86,7 @@ async fn hello_methods_errors_and_a_live_display_stream() {
     assert_eq!(
         hello,
         json!({"type": "hello", "protocol": "sds/1", "service": "control",
-                             "version": sds_control::protocol::VERSION})
+                             "version": sds_control::protocol::VERSION, "interface": "1.1"})
     );
 
     let r = c.call("sim.state", json!({})).await;
@@ -177,10 +177,12 @@ async fn hello_methods_errors_and_a_live_display_stream() {
         }
     };
     assert_eq!(stopped["data"]["outcome"], "operator_stop");
-    assert!(stopped["data"]["reason"]
-        .as_str()
-        .unwrap()
-        .contains("operator"));
+    // The reason names the stop command, not the operator.
+    let reason = stopped["data"]["reason"].as_str().unwrap();
+    assert!(
+        reason.starts_with("stopped on command ") && !reason.contains("operator"),
+        "{reason}"
+    );
 
     let r = c.call("sim.state", json!({})).await;
     assert_eq!(r["result"]["state"], "stopped");

@@ -792,7 +792,13 @@ impl<F: PulseFirer> ClassicalShockService<F> {
                     "at the adopted rate of {adopted} Hz: {e}"
                 )))
             })?;
-            let grid = closed::PulseGrid::new(&self.cfg.spec, adopted, control.polarity);
+            let grid = closed::PulseGrid::new(
+                &self.cfg.spec,
+                adopted,
+                control.polarity,
+                (control.band_lo_hz, control.band_hi_hz),
+                control.sysid.nfft,
+            );
             self.quiet_frames = 0;
             self.firer.set_quiet_frames(0);
             self.log.push(EventKind::Note {
@@ -1945,7 +1951,8 @@ impl<F: PulseFirer> ClassicalShockService<F> {
 
     // --- capture + snapshot ---------------------------------------------------
 
-    /// Start the durable capture sink at `data_root/<run_name>/` (every
+    /// Start the durable capture sink at `data_root/<run_name>/`, or the first free
+    /// `<run_name>-<n>`, returning the folder used (every
     /// measured pulse's record is streamed to `telemetry.f32`).
     pub fn start_capture(&mut self, run_name: &str) -> Result<PathBuf, ServiceError> {
         if let Some(sink) = self.capture.as_ref() {

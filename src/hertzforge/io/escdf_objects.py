@@ -52,7 +52,6 @@ import getpass
 import io
 import json
 import os
-import re
 import warnings
 from typing import Any
 
@@ -158,7 +157,6 @@ _CHANNEL_TYPES = {
     'pressure': 'pressure', 'voltage': 'voltage', 'temperature': 'temperature',
 }
 
-_DOF = re.compile(r'^\d+(R?[XYZ]{1,2}[+-])?$')
 
 
 def handles(obj: Any) -> bool:

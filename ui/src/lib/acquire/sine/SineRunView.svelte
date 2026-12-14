@@ -6,10 +6,10 @@
 	 * they come: against frequency on the sweep grid in a sweep or a step test, against time in a
 	 * dwell. The window on another monitor shows the same, compact.
 	 */
-	import type { Snippet } from 'svelte';
 	import PulseRunView from '../pulse/PulseRunView.svelte';
 	import type { PlotPanel } from '../screen/screen.svelte';
 	import type { CardKind } from '../screen/types';
+	import type { RunOpen } from '../runOpen.svelte';
 	import SineLevelCard from './SineLevelCard.svelte';
 	import SineLiveParams from './SineLiveParams.svelte';
 	import SineRunVerbs from './SineRunVerbs.svelte';
@@ -19,14 +19,14 @@
 	interface Props {
 		sine: SineStore;
 		views: SineViewsState;
-		/** The station panel. */
-		station?: Snippet;
 		onpopout?: (pageId: string) => boolean;
 		onoverride?: () => void;
 		abortKeys: string;
 		compact?: boolean;
+		/** A finished run's way to its data on the analysis side; absent in a window that only watches. */
+		opener?: RunOpen | null;
 	}
-	let { sine, views, station, onpopout, onoverride, abortKeys, compact = false }: Props = $props();
+	let { sine, views, onpopout, onoverride, abortKeys, compact = false, opener = null }: Props = $props();
 
 	const status = $derived(sine.now);
 	const live = $derived(sine.frameOfRun);
@@ -65,11 +65,9 @@
 
 {#snippet cards(kind: CardKind)}
 	{#if kind === 'level'}
-		<SineLevelCard {status} {live} config={sine.runConfig} {compact} />
+		<SineLevelCard {status} {live} config={sine.runConfig} {compact} identifyS={sine.check?.derived?.identification_s ?? null} />
 	{:else if kind === 'law'}
 		<SineLiveParams {sine} />
-	{:else if kind === 'station' && station}
-		{@render station()}
 	{/if}
 {/snippet}
 
@@ -88,6 +86,7 @@
 		'data-level': live?.level_db ?? ''
 	}}
 	{verbs}
+	feasibility={status?.feasibility ?? null}
 	review="The identified gain and its coherence are drawn; nothing drives until you proceed."
 	{cards}
 	{channels}
@@ -97,4 +96,6 @@
 	{onoverride}
 	{abortKeys}
 	{compact}
+	record={status?.record ?? null}
+	{opener}
 />

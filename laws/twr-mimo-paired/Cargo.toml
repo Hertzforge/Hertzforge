@@ -1,0 +1,18 @@
+[package]
+name = "hertzforge-law-twr-mimo-paired"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+publish = false
+
+# The built-in MIMO TWR law `paired` as a law file: each drive corrected from one
+# paired control through that pair's own response. Unlike the other built-in law
+# files it is written out in full on the SDK's line walk: its source is the SDK's
+# template (`crates/hertzforge-law-sdk/template/twr-mimo/src/law.rs`), the law a
+# contributor starts from. Built to a law file by `scripts/build_laws.sh`; its
+# parity with the native law is tested in `crates/hertzforge-mimo-twr-laws`.
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+hertzforge-law-sdk = { path = "../../crates/hertzforge-law-sdk" }

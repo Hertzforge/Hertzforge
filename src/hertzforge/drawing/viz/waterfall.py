@@ -180,7 +180,7 @@ def waterfall_arrays(data: DataArray,
                      page: int = 0,
                      scene_budget: int | None = None,
                      exponents: bool = True) -> dict[str, Any]:
-    """The waterfall's numbers, before VTK is involved.
+    """The waterfall's numbers.
 
     Everything the scene draws, in a form a test can check without a
     render window: the per-record curves in display units, decimated to
@@ -200,7 +200,7 @@ def waterfall_arrays(data: DataArray,
       of the group from `waterfall_group`
     - ``log_scaled`` / ``log_abscissa``: whether ``z`` and ``x`` are
       log10 values
-    - ``xlabel`` / ``zlabel``: axis titles, in plain text for VTK
+    - ``xlabel`` / ``zlabel``: axis titles, in plain text
     - ``page``, ``pages``, ``per_page``: the page drawn, how many there
       are, and the records on each
     - ``of_quantity``: how many records the group has over all pages
@@ -369,9 +369,7 @@ def _finite_runs(z: np.ndarray) -> list[tuple[int, int]]:
     """[(start, stop)] maximal runs of finite values, two points or more.
 
     A gap splits a record into separate polylines rather than drawing a
-    line across it — the same honesty as the 2-D plot's `gapless`, done
-    with connectivity because a scene can have as many lines as it
-    needs. A lone finite point between gaps draws no line and is
+    line across it. A lone finite point between gaps draws no line and is
     dropped.
     """
     finite = np.isfinite(z)
@@ -455,9 +453,7 @@ def stage_curves(arrays: dict[str, Any],
     `ordinate_limits` is given and the level is not log-scaled, it fixes
     the vertical range, as the 2-D plot fixes a coherence to 0 to 1.05.
 
-    This is separate from `add_waterfall` because the report draws the
-    same stage in a canvas, and two normalizations would give two
-    pictures of one measurement. Returns a dict, with no VTK in it:
+    Returns a dict:
 
     - ``runs``: each ``{'record', 'station', 'points', 'levels',
       'first'}``, where ``first`` is the run's first index in its curve
@@ -521,12 +517,10 @@ def stage_basis() -> tuple[np.ndarray, np.ndarray]:
     """(right, up): the stage's home view, as unit vectors for a
     parallel projection.
 
-    Computed from the camera `place_camera` sets, so everything that
-    draws the stage without a camera (the app icon's tile, the report's
-    3-D figure) shows the same view as the app, not a second isometric
-    view that looks similar. It is parallel, not the camera's
-    perspective, because both of those figures are small, and at that
-    size perspective looks like distortion rather than depth.
+    For the report's 3-D figure, which draws the stage without a
+    camera. It is parallel, not perspective, because the figure is
+    small, and at that size perspective looks like distortion rather
+    than depth.
     """
     sx, sy, sz = STAGE
     position = np.array([-sx * 0.5, -sy * 2.3, sz * 3.0])

@@ -10,6 +10,13 @@
 //! a view after every step and puts each play's row and records where the service
 //! reads them without the thread.
 //!
+//! The run's record ([`super::record`], `docs/run-folder.md`) is opened at arm,
+//! before anything is driven, and the arm is refused `record_unwritable` when it
+//! cannot be written. Each shot of the streams is named after its play, and each
+//! play's results and the law's calls go to the record as the play is judged,
+//! the play that ends the run included. Every hand-off to the record is a send
+//! that never waits; the record's own thread does the file work.
+//!
 //! Stop and Abort reach a play in flight through the run's cancel flag, raised by
 //! the service before it queues the request. An absent controller raises the hold:
 //! no play starts while it stands, and the play in flight finishes. Every engine
@@ -21,18 +28,25 @@ use super::engine::{
     level_words, ArmOutcome, ArmPlan, EngineContext, EngineEnd, EngineFactory, Identified,
     LevelMove, Proceeded, TwrEngine,
 };
+use super::record::{self as trec, PlayFacts, PlayOutcome};
 use super::reference::Stored;
-use super::view::{End, State, Trip, TwrView};
+use super::view::{End, RecordRef, State, Trip, TwrView};
 use super::{RunData, Starting};
 use crate::protocol::{num, ErrorCode, MethodError};
-use crate::pulse::rails::{self, guarded, Shared, Waited};
+use crate::pulse::rails::{self, guarded, now_unix, Shared, Waited};
+use crate::random::record as rec;
+use crate::random::run::NO_FRAME;
+use crate::record::{ProblemFn, RecordStatus, RunRecord};
+use crate::session::{Signed, UNNAMED_SENDER};
 use crate::shock::config::LawFacts;
 use crate::station::{NiScanner, StationPlan};
-use hertzforge_channel_table::ChannelTable;
+use hertzforge_channel_table::{ChannelRole, ChannelTable};
 use hertzforge_twr::schedule::TwrRunMode;
 use hertzforge_twr::TwrLawFactory;
-use serde_json::json;
+use serde_json::{json, Map, Value};
+use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
 use std::sync::Arc;
 use std::time::Instant;
@@ -52,17 +66,24 @@ pub struct ArmContext {
     pub station: StationPlan,
     pub scanner: Arc<dyn NiScanner>,
     pub data_root: PathBuf,
-    pub capture_root: Option<PathBuf>,
+    /// Where run folders go.
+    pub records_root: PathBuf,
     pub bind: String,
     pub stored: Arc<Stored>,
     pub facts: LawFacts,
     pub law: Result<Arc<dyn TwrLawFactory>, MethodError>,
+    /// The table's revision, for the run's record.
+    pub revision: u64,
+    /// The devices of the last scan, for the record's models and serial numbers.
+    pub devices: Vec<hertzforge_hal::DiscoveredDevice>,
+    /// The sender of the arm or the start, for its log entries.
+    pub by: String,
 }
 
 /// A request to the run thread.
 pub enum Cmd {
     Arm {
-        ack: Option<String>,
+        ack: Option<Signed>,
         ctx: ArmContext,
         reply: Reply<()>,
     },
@@ -70,21 +91,28 @@ pub enum Cmd {
         ctx: ArmContext,
         reply: Reply<()>,
     },
+    /// Proceed from the review hold; `by` is how the run log names the seat
+    /// holder who sent it.
     Proceed {
+        by: String,
         reply: Reply<()>,
     },
     Iterate {
+        by: String,
         reply: Reply<()>,
     },
     Play {
+        by: String,
         reply: Reply<()>,
     },
     Level {
         to: LevelMove,
+        by: String,
         reply: Reply<f64>,
     },
     Freeze {
         frozen: bool,
+        by: String,
     },
     Stop {
         outcome: &'static str,
@@ -105,6 +133,10 @@ pub struct RunPlan {
     pub sim_speed: f64,
     /// The orphan timeout, for the safe stop's message.
     pub timeout_s: f64,
+    /// The derived values as configure gave them, for the record's setup.
+    pub derived: Value,
+    /// How the run's record is written.
+    pub record: crate::record::RecordOptions,
 }
 
 fn refuse(reason: &'static str, message: impl Into<String>) -> MethodError {
@@ -180,6 +212,32 @@ struct Actor {
     cancelled: Option<(u64, u64)>,
     stop_outcome: &'static str,
     stopped_by: String,
+    /// The run's record, from arm until the run ends.
+    record: Option<RunRecord>,
+    record_status: Option<Arc<RecordStatus>>,
+    run_uid: String,
+    utc_offset_s: Option<i64>,
+    /// The streams the record holds, by their place in it: the inputs and the drive.
+    shot_streams: Vec<usize>,
+    /// The control channel and its unit.
+    control: (u32, String),
+    /// The record's grid: the rate, its length and the section's first sample.
+    record_grid: (f64, usize, usize),
+    /// The table the run armed with, for the record's channels.
+    record_table: Option<ChannelTable>,
+    /// The station's starts already named as shots.
+    shots_named: u64,
+    /// Law calls written to the record so far.
+    law_calls: usize,
+    /// For the outcome: the plays at full level, as gated.
+    full_plays: trec::OutcomeTally,
+    /// The response alarm has been put in the log.
+    alarm_logged: bool,
+    /// The requests from the service.
+    rx: Receiver<Cmd>,
+    /// Requests taken off `rx` early (while a play's freezes were looked for),
+    /// handled first, in the order they came.
+    deferred: VecDeque<Cmd>,
 }
 
 /// Start the run thread. Returns once the thread exists; the run is `configured`.
@@ -198,6 +256,7 @@ pub fn spawn(
             sim_speed: plan.sim_speed,
         };
         let engine = (plan.engine)(&ctx);
+        let plan_gate_pct = plan.cfg.gate_pct;
         let mut a = Actor {
             plan,
             shared,
@@ -210,24 +269,38 @@ pub fn spawn(
             hold_message: String::new(),
             cancelled: None,
             stop_outcome: "operator_stop",
-            stopped_by: "the operator".into(),
+            stopped_by: UNNAMED_SENDER.into(),
+            record: None,
+            record_status: None,
+            run_uid: String::new(),
+            utc_offset_s: None,
+            shot_streams: Vec::new(),
+            control: (0, "g".into()),
+            record_grid: (0.0, 0, 0),
+            record_table: None,
+            shots_named: 0,
+            law_calls: 0,
+            full_plays: trec::outcome_plays(plan_gate_pct),
+            alarm_logged: false,
+            rx,
+            deferred: VecDeque::new(),
         };
-        a.run(rx);
+        a.run();
     })
 }
 
 impl Actor {
-    fn run(&mut self, rx: Receiver<Cmd>) {
+    fn run(&mut self) {
         loop {
             match (self.view.state, self.view.phase) {
                 (State::Running, "sysid") => self.identify(),
                 (State::Running, _) => {
-                    if !self.between_plays(&rx) {
+                    if !self.between_plays() {
                         self.abandon();
                         return;
                     }
                 }
-                _ => match rx.recv() {
+                _ => match self.next_cmd(None) {
                     Ok(cmd) => self.handle(cmd),
                     Err(_) => {
                         self.abandon();
@@ -245,6 +318,9 @@ impl Actor {
             let _ = guarded(|| self.engine.abort("the service dropped the run"));
         }
         self.lock = None;
+        // The record keeps what it has, `complete: false`: the run did not end.
+        self.shared.detach_record();
+        self.record = None;
     }
 
     fn armed(&self) -> bool {
@@ -252,6 +328,9 @@ impl Actor {
     }
 
     fn publish(&mut self) {
+        if let (Some(status), Some(r)) = (self.record_status.as_ref(), self.view.record.as_mut()) {
+            r.problem = status.problem();
+        }
         if self.armed() && self.view.grid.actual {
             let p = self.engine.position();
             if self.seeded || self.level_moved {
@@ -264,6 +343,21 @@ impl Actor {
             self.view.plays.of_playback = p.of_playback;
             self.view.frozen = p.frozen;
             self.view.alarm = self.view.alarm || p.alarm;
+            if self.view.alarm && !self.alarm_logged {
+                self.alarm_logged = true;
+                self.shared.add_log_data(
+                    "alarm",
+                    format!(
+                        "the response entered its alarm band at {}",
+                        level_words(p.level_db)
+                    ),
+                    Some(
+                        json!({"level_db": num(crate::shock::config::round(p.level_db, 2)),
+                                "play": self.data.row_count().checked_sub(1),
+                                "alarm_frac": num(self.plan.cfg.envelope_alarm_frac)}),
+                    ),
+                );
+            }
             let fs = self.view.grid.fs_hz;
             if fs > 0.0 {
                 self.view.t_s = Some(self.engine.frames_clocked() as f64 / fs);
@@ -293,13 +387,14 @@ impl Actor {
 
     fn set(&mut self, state: State, phase: &'static str) {
         if self.view.phase != phase {
-            self.shared.add_log(
+            self.shared.add_log_data(
                 "state",
                 format!(
                     "{} to {}",
                     self.view.phase.replace('_', " "),
                     phase.replace('_', " ")
                 ),
+                Some(json!({"from": self.view.phase, "to": phase, "state": state.name()})),
             );
         }
         self.view.state = state;
@@ -337,10 +432,13 @@ impl Actor {
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Proceed { reply } => match self.view.state {
+            Cmd::Proceed { by, reply } => match self.view.state {
                 State::Review => {
-                    self.shared
-                        .add_log("note", "the operator reviewed identification and proceeded");
+                    self.shared.add_log_data(
+                        "note",
+                        format!("{by} reviewed identification and proceeded"),
+                        Some(json!({"action": "proceed", "by": by})),
+                    );
                     let _ = reply.send(Ok(()));
                     self.proceed();
                 }
@@ -354,39 +452,32 @@ impl Actor {
                     let _ = reply.send(Err(wrong_state(&self.view, "Proceeding")));
                 }
             },
-            Cmd::Iterate { reply } => match self.may_iterate() {
+            Cmd::Iterate { by, reply } => match self.may_iterate() {
                 Err(e) => {
                     let _ = reply.send(Err(e));
                 }
                 // The answer goes once the play shows as in flight, so a second
                 // verb sent on it is refused rather than queued behind it.
-                Ok(()) => self.play_once(Some(reply)),
-            },
-            Cmd::Play { reply } => {
-                let r = self.play_cmd();
-                self.publish();
-                let _ = reply.send(r);
-            }
-            Cmd::Level { to, reply } => {
-                let r = self.level_cmd(to);
-                self.publish();
-                let _ = reply.send(r);
-            }
-            Cmd::Freeze { frozen } => {
-                if matches!(self.view.state, State::Running | State::Review) {
-                    let _ = self.call("freezing", |e| e.freeze(frozen));
-                    self.view.frozen = frozen;
-                    self.shared.add_log(
+                Ok(()) => {
+                    self.shared.add_log_data(
                         "note",
-                        if frozen {
-                            "the law's corrections are frozen; the drive in force replays"
-                        } else {
-                            "the law's corrections resume"
-                        },
+                        format!("{by} asked for an iteration"),
+                        Some(json!({"action": "iterate", "by": by})),
                     );
-                    self.publish();
+                    self.play_once(Some(reply));
                 }
+            },
+            Cmd::Play { by, reply } => {
+                let r = self.play_cmd(&by);
+                self.publish();
+                let _ = reply.send(r);
             }
+            Cmd::Level { to, by, reply } => {
+                let r = self.level_cmd(to, &by);
+                self.publish();
+                let _ = reply.send(r);
+            }
+            Cmd::Freeze { frozen, by } => self.freeze(frozen, &by),
             Cmd::Stop { outcome, by, reply } => {
                 if self.view.state.is_live() {
                     self.stop_outcome = outcome;
@@ -409,13 +500,18 @@ impl Actor {
 
     // ---- arm and start ---------------------------------------------------------
 
-    fn arm_cmd(&mut self, ack: Option<String>, ctx: ArmContext) -> Result<(), MethodError> {
+    fn arm_cmd(&mut self, ack: Option<Signed>, ctx: ArmContext) -> Result<(), MethodError> {
         match self.view.state {
             State::Configured | State::Blocked => {}
             State::Finished => return Err(self.finished_refusal()),
             _ => return Err(self.run_active()),
         }
-        if ack.is_some() && self.view.state != State::Blocked {
+        // An acknowledgement is needed when the configured section is over a
+        // feasibility ceiling, whether or not an arm without one has already
+        // been refused: the refusal says to arm with one, and arming with one
+        // first must not be told "nothing blocks".
+        let exceeded = self.plan.derived["feasibility"]["verdict"] == "exceeded";
+        if ack.is_some() && self.view.state != State::Blocked && !exceeded {
             return Err(refuse(
                 "override_not_needed",
                 "The run is not blocked by feasibility; arm without an acknowledgement.",
@@ -425,6 +521,7 @@ impl Actor {
     }
 
     fn start_cmd(&mut self, ctx: ArmContext) -> Result<(), MethodError> {
+        let by = ctx.by.clone();
         match self.view.state {
             State::Configured | State::Blocked => self.arm(None, ctx)?,
             State::Armed => {}
@@ -432,14 +529,31 @@ impl Actor {
             _ => return Err(self.run_active()),
         }
         self.set(State::Running, "sysid");
-        self.shared.add_log(
+        self.shared.add_log_data(
             "note",
             format!(
                 "started; identification at {} V rms for {} s",
                 num(self.plan.cfg.sysid_drive_vrms),
                 num(self.plan.cfg.sysid_duration_s)
             ),
+            Some(
+                json!({"action": "start", "drive_vrms": num(self.plan.cfg.sysid_drive_vrms),
+                        "duration_s": num(self.plan.cfg.sysid_duration_s), "by": by}),
+            ),
         );
+        if let Some(r) = self.record.as_ref() {
+            let frame = self.shared.station_frame.load(Ordering::Relaxed);
+            let mut patch = Map::new();
+            patch.insert(
+                "start".into(),
+                rec::start_json(
+                    now_unix(),
+                    self.utc_offset_s,
+                    if frame == NO_FRAME { 0 } else { frame },
+                ),
+            );
+            r.patch_manifest(patch);
+        }
         Ok(())
     }
 
@@ -463,7 +577,26 @@ impl Actor {
         .with_detail(json!({"run_id": self.view.run_id}))
     }
 
-    fn arm(&mut self, ack: Option<String>, ctx: ArmContext) -> Result<(), MethodError> {
+    fn arm(&mut self, ack: Option<Signed>, ctx: ArmContext) -> Result<(), MethodError> {
+        let by = ctx.by.clone();
+        let root = ctx.records_root.clone();
+        // The streams are recorded unless the setup leaves them out or the disk is
+        // already under its free-space floor.
+        let streams_off = if !self.plan.cfg.record_streams {
+            Some("switched off in the setup".to_owned())
+        } else {
+            match hertzforge_capture::free_space_bytes_for(&root) {
+                Ok(free) if free < self.plan.record.free_space_floor_bytes => Some(format!(
+                    "the disk had {} MB free, under the {} MB kept free",
+                    free / 1_000_000,
+                    self.plan.record.free_space_floor_bytes / 1_000_000
+                )),
+                _ => None,
+            }
+        };
+        let table = ctx.table.clone();
+        let stored = ctx.stored.clone();
+        let revision = ctx.revision;
         let plan = ArmPlan {
             cfg: self.plan.cfg.clone(),
             stored: ctx.stored,
@@ -472,10 +605,13 @@ impl Actor {
             station: ctx.station,
             scanner: ctx.scanner,
             data_root: ctx.data_root,
-            capture_root: ctx.capture_root,
             bind: ctx.bind,
             law: ctx.law,
-            ack: ack.clone(),
+            ack: ack.as_ref().map(|a| a.words.clone()),
+            devices: ctx.devices,
+            streams: streams_off.is_none(),
+            stream_buffer_s: self.plan.record.stream_buffer_s,
+            station_frame: self.shared.station_frame.clone(),
         };
         let Some(r) = self.call("arm", |e| e.arm(plan)) else {
             return Err(MethodError::internal("the run failed while arming"));
@@ -496,10 +632,20 @@ impl Actor {
             ArmOutcome::Armed(a) => {
                 let a = *a;
                 if let Some(ack) = &ack {
-                    self.shared
-                        .add_log("override", format!("operator acknowledgement: {ack}"));
+                    self.shared.add_log_data(
+                        "override",
+                        format!("acknowledgement from {}: {}", ack.by, ack.words),
+                        Some(json!({"what": "feasibility_exceeded",
+                                    "acknowledgement": ack.words, "by": ack.by})),
+                    );
                 }
                 self.view.feasibility = Some(a.feasibility.clone());
+                // The run's record, before any sample: refused here, the arm is
+                // refused and the station released (nothing has been driven).
+                if let Err(e) = self.open_record(&a, &table, &stored, revision, root, streams_off) {
+                    self.engine.release();
+                    return Err(e);
+                }
                 // The armed grid is the engine's whole: its rate beside the
                 // configure-time section counts is the grid bench T0 was shown.
                 self.view.grid = Grid {
@@ -516,7 +662,7 @@ impl Actor {
                 self.data.set_station(a.fs_hz, a.tap);
                 self.lock = a.lock;
                 self.set(State::Armed, "armed");
-                self.shared.add_log(
+                self.shared.add_log_data(
                     "station",
                     format!(
                         "armed on {} at {} Hz, records of {} samples",
@@ -524,6 +670,10 @@ impl Actor {
                         num(crate::shock::view::sig(a.fs_hz, 9)),
                         a.record_len
                     ),
+                    Some(json!({"class": self.view.station.class,
+                                "fs_hz": num(crate::shock::view::sig(a.fs_hz, 9)),
+                                "record_len": a.record_len, "section_start": a.section_start,
+                                "section_len": a.section_len, "by": by})),
                 );
                 Ok(())
             }
@@ -537,8 +687,17 @@ impl Actor {
         let Some(r) = self.call("identification", |e| e.identify()) else {
             return;
         };
+        // The controller's own lines first, so the log is in the order things
+        // happened.
+        self.forward_log();
+        // The identification is the streams' first shot, whatever came of it.
+        self.name_shot(None);
+        self.record_identification();
         if self.interrupted() {
             return;
+        }
+        if r.is_ok() {
+            self.prerun_checks();
         }
         match r {
             Err(e) => self.end("fault", None, Some(e.message)),
@@ -547,7 +706,17 @@ impl Actor {
                 self.data.set_identification(self.engine.identification());
                 self.hold_message = message.clone();
                 self.set(State::Held, "coherence_hold");
-                self.shared.add_log("trip", message);
+                let ident = self.view.identification.as_ref();
+                self.shared.add_log_data(
+                    "trip",
+                    message,
+                    Some(json!({"hold": "coherence",
+                                "coherence_mean": ident.map_or(Value::Null, |i| {
+                                    crate::protocol::opt_num(
+                                        i.coherence_mean.is_finite().then_some(i.coherence_mean))
+                                }),
+                                "min_mean_coherence": num(self.plan.cfg.min_mean_coherence)})),
+                );
                 self.publish();
             }
             Ok(Identified::Ended { facts, end }) => {
@@ -573,6 +742,9 @@ impl Actor {
         let Some(r) = self.call("the law's seed", |e| e.proceed()) else {
             return;
         };
+        self.forward_log();
+        // The seed's call, before any play.
+        self.record_law_calls();
         if self.interrupted() {
             return;
         }
@@ -584,15 +756,21 @@ impl Actor {
                 self.seeded = true;
                 self.set(State::Running, "waiting");
                 match prediction {
-                    Some(p) => self.shared.add_log(
+                    Some(p) => self.shared.add_log_data(
                         "note",
                         format!(
                             "seeded; the drive in force peaks at {} V at {}",
                             num(crate::shock::view::sig(p.drive_vpk, 4)),
                             level_words(p.level_db)
                         ),
+                        Some(json!({"seeded": true,
+                                    "drive_vpk": num(crate::shock::view::sig(p.drive_vpk, 4)),
+                                    "level_db": num(crate::shock::config::round(p.level_db, 2))})),
                     ),
-                    None => self.shared.add_log("note", "seeded"),
+                    None => {
+                        self.shared
+                            .add_log_data("note", "seeded", Some(json!({"seeded": true})))
+                    }
                 }
                 self.publish();
             }
@@ -614,15 +792,74 @@ impl Actor {
 
     // ---- between plays and playing -----------------------------------------------
 
+    /// The next request, a deferred one first: waiting for one, for at most `wait`
+    /// when given.
+    fn next_cmd(&mut self, wait: Option<std::time::Duration>) -> Result<Cmd, RecvTimeoutError> {
+        if let Some(cmd) = self.deferred.pop_front() {
+            return Ok(cmd);
+        }
+        match wait {
+            Some(d) => self.rx.recv_timeout(d),
+            None => self.rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+        }
+    }
+
+    /// The next request, a deferred one first, without waiting.
+    fn try_next_cmd(&mut self) -> Result<Cmd, TryRecvError> {
+        match self.deferred.pop_front() {
+            Some(cmd) => Ok(cmd),
+            None => self.rx.try_recv(),
+        }
+    }
+
+    /// A freeze sent while a play ran waited behind it: take it now, before an
+    /// end the play brought (the run's last play, a protection) closes the record,
+    /// so that its entry names its sender. Every other request keeps its turn; a
+    /// stop or an abort ends the looking, so a freeze sent after it is never
+    /// applied ahead of it.
+    fn take_freezes(&mut self) {
+        while let Ok(cmd) = self.rx.try_recv() {
+            match cmd {
+                Cmd::Freeze { frozen, by } => self.freeze(frozen, &by),
+                stop @ (Cmd::Stop { .. } | Cmd::Abort { .. }) => {
+                    self.deferred.push_back(stop);
+                    return;
+                }
+                other => self.deferred.push_back(other),
+            }
+        }
+    }
+
+    fn freeze(&mut self, frozen: bool, by: &str) {
+        if matches!(self.view.state, State::Running | State::Review) {
+            if self.call("freezing", |e| e.freeze(frozen)).is_none() {
+                // The engine failed: the run has ended on the fault.
+                return;
+            }
+            self.view.frozen = frozen;
+            self.shared.add_log_data(
+                "note",
+                if frozen {
+                    "the law's corrections are frozen; the drive in force replays"
+                } else {
+                    "the law's corrections resume"
+                },
+                Some(json!({"action": if frozen { "freeze" } else { "resume" },
+                            "by": by})),
+            );
+            self.publish();
+        }
+    }
+
     /// Wait between plays: take requests, and when a play is due (in `auto`, or
     /// through a playback `twr.play` began) play it. False when the service has
     /// dropped the run.
-    fn between_plays(&mut self, rx: &Receiver<Cmd>) -> bool {
+    fn between_plays(&mut self) -> bool {
         let pos = self.engine.position();
         let due =
             self.seeded && !pos.holding && (self.plan.cfg.mode == TwrRunMode::Auto || pos.playing);
         if !due {
-            match rx.recv_timeout(rails::POLL) {
+            match self.next_cmd(Some(rails::POLL)) {
                 Ok(cmd) => self.handle(cmd),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return false,
@@ -635,7 +872,7 @@ impl Actor {
         let signals = self.shared.signals.clone();
         let mut gone = false;
         let waited = rails::wait_until(Instant::now(), &signals, || loop {
-            match rx.try_recv() {
+            match self.try_next_cmd() {
                 Ok(cmd) => {
                     self.handle(cmd);
                     if self.view.state != State::Running {
@@ -687,7 +924,7 @@ impl Actor {
         Ok(())
     }
 
-    fn play_cmd(&mut self) -> Result<(), MethodError> {
+    fn play_cmd(&mut self, by: &str) -> Result<(), MethodError> {
         if self.plan.cfg.mode == TwrRunMode::Auto {
             return Err(wrong_mode("Playback"));
         }
@@ -712,9 +949,12 @@ impl Actor {
             return Err(MethodError::internal("the run failed beginning playback"));
         };
         r?;
-        self.shared.add_log(
+        self.shared.add_log_data(
             "note",
             format!("playback begins at {}", level_words(pos.level_db)),
+            Some(json!({"action": "play",
+                        "level_db": num(crate::shock::config::round(pos.level_db, 2)),
+                        "by": by})),
         );
         Ok(())
     }
@@ -741,6 +981,13 @@ impl Actor {
         let Some(r) = r else {
             return;
         };
+        self.forward_log();
+        // The play's own lines first, then a freeze sent while it ran.
+        self.take_freezes();
+        if self.view.state == State::Finished {
+            // A freeze failed in the engine and ended the run on the fault.
+            return;
+        }
         let played = match r {
             Ok(p) => p,
             Err(e) => {
@@ -748,6 +995,40 @@ impl Actor {
                 return;
             }
         };
+        // The play into the record as it is judged: the play the run ended on and
+        // a play cut short included.
+        let (outcome, trip) = match (&played.cancelled_at, &played.end) {
+            (Some(_), _) => (PlayOutcome::Cancelled, None),
+            (None, Some(end)) => match &end.trip {
+                Some(t) if t.play.is_some() => (PlayOutcome::Tripped, Some(t)),
+                _ => (PlayOutcome::Judged, None),
+            },
+            (None, None) => (PlayOutcome::Judged, None),
+        };
+        let row = played.row.as_ref();
+        let index = row
+            .map(|r| r.index)
+            .or(trip.and_then(|t| t.play))
+            .unwrap_or(index);
+        let facts = PlayFacts {
+            index,
+            level_db: row
+                .map(|r| r.level_db)
+                .or(trip.and_then(|t| t.at_level_db))
+                .unwrap_or(pos.level_db),
+            playback: row.map_or(starting.playback, |r| r.playback),
+            iteration: row.map_or(starting.iteration, |r| r.iteration),
+            row,
+            outcome,
+            trip,
+            frames_done: played.cancelled_at,
+        };
+        let shot = self.name_shot(Some(&facts));
+        let reached = row.is_some() || shot.is_some();
+        if reached {
+            self.record_play(&facts, shot);
+        }
+        self.record_law_calls();
         if let Some(done) = played.cancelled_at {
             self.cancelled = Some((index, done));
             if !self.interrupted() {
@@ -759,7 +1040,11 @@ impl Actor {
             }
             return;
         }
+        // A play a protection cut short has no row; at full level it is the
+        // play the test ended on.
+        trec::outcome_cut(&mut self.full_plays, &facts);
         if let Some(row) = played.row {
+            trec::outcome_push(&mut self.full_plays, &row);
             self.view.plays.done += 1;
             self.view.last_play = Some(row.clone());
             self.data.add_play(row, played.records);
@@ -777,7 +1062,313 @@ impl Actor {
         self.publish();
     }
 
-    fn level_cmd(&mut self, to: LevelMove) -> Result<f64, MethodError> {
+    // ---- the record -----------------------------------------------------------------
+
+    /// Open the run's record at arm: the folder claimed, `run.json`, `table.json`,
+    /// `setup.json` and the law written before any sample, the log attached, and
+    /// the reference and its target at full level. Refused `record_unwritable`
+    /// when it cannot be written.
+    fn open_record(
+        &mut self,
+        a: &super::engine::Armed,
+        table: &ChannelTable,
+        stored: &Stored,
+        revision: u64,
+        root: PathBuf,
+        streams_off: Option<String>,
+    ) -> Result<(), MethodError> {
+        let cfg = self.plan.cfg.clone();
+        let armed_unix = now_unix();
+        self.utc_offset_s = rec::utc_offset_s();
+        self.run_uid = rec::run_uid(armed_unix, &self.plan.run_id);
+        let station = self.engine.take_station_facts().ok_or_else(|| {
+            MethodError::internal("the run's engine said nothing of its station at arm")
+        })?;
+        let streams_off = streams_off.or_else(|| {
+            station
+                .links
+                .is_none()
+                .then(|| "the run has no station whose blocks the record can take".to_owned())
+        });
+        self.control = table
+            .channels
+            .iter()
+            .find(|c| c.enabled && c.role == ChannelRole::Control)
+            .map_or((0, "g".to_owned()), |c| {
+                (c.index, crate::table::unit_name(&c.units))
+            });
+        self.record_grid = (a.fs_hz, a.record_len, a.section_start);
+        let law = self.view.law.as_ref().map_or(Value::Null, |l| {
+            json!({"id": l.id, "name": l.name, "version": l.version,
+                   "sha256": if l.sha256.is_empty() { Value::Null } else { Value::from(l.sha256.as_str()) },
+                   "builtin": l.sha256.is_empty(), "params": cfg.law.params,
+                   "guards": {"law_budget": cfg.law_budget, "law_misses": cfg.law_misses,
+                              "max_peak_rise_db": cfg.max_peak_rise_db,
+                              "max_bin_rise_db": cfg.max_bin_rise_db,
+                              "first_drive_ratio": cfg.first_drive_ratio,
+                              "alignment_frames": cfg.alignment_frames,
+                              "rest_taper": true}})
+        });
+        let facts = trec::ArmFacts {
+            run_id: &self.plan.run_id,
+            run_uid: &self.run_uid,
+            cfg: &cfg,
+            derived: &self.plan.derived,
+            table,
+            revision,
+            station: &station,
+            stored,
+            fs_hz: a.fs_hz,
+            record_len: a.record_len,
+            section_start: a.section_start,
+            section_len: a.section_len,
+            feasibility: &a.feasibility,
+            law,
+            armed_unix,
+            utc_offset_s: self.utc_offset_s,
+            streams_off: streams_off.clone(),
+        };
+        let begin = trec::begin(&facts, root);
+        self.shot_streams = (0..begin.streams.len()).collect();
+        let shared = self.shared.clone();
+        let run_id = self.plan.run_id.clone();
+        let problem: ProblemFn = Box::new(move |words: String, data: Value| {
+            shared.add_log_data("record", words.clone(), Some(data));
+            let mut v = (*shared.view()).clone();
+            if let Some(r) = v.record.as_mut() {
+                r.problem = Some(words);
+                shared.publish(&run_id, v);
+            }
+        });
+        let record = RunRecord::open(begin, &self.plan.record, problem).map_err(|e| {
+            refuse(
+                "record_unwritable",
+                format!(
+                    "The run's record could not be written, so the run did not arm: {} ({}). \
+                     Choose a data folder that can be written.",
+                    e.path.display(),
+                    e.reason
+                ),
+            )
+            .with_detail(json!({"path": e.path.display().to_string(), "reason": e.reason}))
+        })?;
+        self.shared.attach_record(record.log());
+        // The station's agent seat setting at the start, and each change while the
+        // record is open (docs/agent-seat.md).
+        if let Some((words, facts)) = self.plan.record.seat_entry() {
+            self.shared.add_log_data("seat", words, Some(facts));
+        }
+        let seat_log = self.shared.clone();
+        record.on_seat_change(move |words, facts| {
+            seat_log.add_log_data("seat", words, Some(facts));
+        });
+        if let Some(why) = &streams_off {
+            self.shared.add_log_data(
+                "record",
+                format!("the run's streams are not recorded: {why}"),
+                Some(json!({"stream": null, "failed": why})),
+            );
+        }
+        self.record_table = Some(table.clone());
+        self.shots_named = 0;
+        let target = self.engine.full_level_target();
+        for (name, d, arrays) in trec::reference_results(
+            stored,
+            target
+                .as_deref()
+                .map(|t| (t, a.fs_hz, a.section_start, a.section_len)),
+            cfg.envelope_alarm_frac,
+            cfg.envelope_abort_frac,
+            self.control.0,
+        ) {
+            record.put_result(&name, d, arrays, None);
+        }
+        self.view.record = Some(RecordRef {
+            folder: record.folder().display().to_string(),
+            streams: streams_off.is_none(),
+            problem: None,
+        });
+        self.record_status = Some(record.status());
+        self.record = Some(record);
+        Ok(())
+    }
+
+    fn frame(&self) -> Option<u64> {
+        let f = self.shared.station_frame.load(Ordering::Relaxed);
+        (f != NO_FRAME).then_some(f)
+    }
+
+    /// Name the shot the station's last start began, when it began one since the
+    /// last named: the identification (`None`) or a play. The shot's ordinal, or
+    /// `None` when nothing was played.
+    fn name_shot(&mut self, play: Option<&PlayFacts<'_>>) -> Option<usize> {
+        let starts = self.engine.shots();
+        if starts <= self.shots_named {
+            return None;
+        }
+        self.shots_named = starts;
+        let ordinal = (starts - 1) as usize;
+        if let Some(r) = self.record.as_ref() {
+            let label = trec::shot_label(play, self.record_grid.2);
+            for &k in &self.shot_streams {
+                r.label_shot(k, ordinal, label.clone());
+            }
+        }
+        Some(ordinal)
+    }
+
+    /// The pre-run checks, once the identification is done: none applies to a
+    /// replication yet (its drive is predicted only once the law is seeded), and
+    /// the state and the log say so.
+    fn prerun_checks(&mut self) {
+        let checks = vec![crate::prerun::none_apply("time waveform replication")];
+        self.shared.add_log_data(
+            "feasibility",
+            crate::prerun::log_text(&checks),
+            Some(crate::prerun::log_data(&checks)),
+        );
+        self.view.checks = Some(std::sync::Arc::new(checks));
+    }
+
+    /// The identification's transfer function and coherence, and the lag every
+    /// play is aligned at, once it is done.
+    fn record_identification(&self) {
+        let (Some(r), Some(table)) = (self.record.as_ref(), self.record_table.as_ref()) else {
+            return;
+        };
+        if let Some(id) = self.engine.ident_record() {
+            for (name, d, arrays) in crate::shock::record::identification_results(&id, table) {
+                r.put_result(&name, d, arrays, None);
+            }
+        }
+        if let (Some((lag, how)), Some(&drives)) = (self.engine.lag(), self.shot_streams.get(1)) {
+            let mut patch = Map::new();
+            patch.insert(
+                "pipeline_lag_frames".into(),
+                json!({"frames": num(lag), "how": how}),
+            );
+            r.patch_stream(drives, patch);
+        }
+    }
+
+    /// One play into the record and the log: its results, and an entry with its
+    /// level, error and how it ended.
+    fn record_play(&self, p: &PlayFacts<'_>, shot: Option<usize>) {
+        let frame = self.frame();
+        let (described, line) = trec::play_result(p, shot, frame, self.control.0, &self.control.1);
+        if let Some(r) = self.record.as_ref() {
+            let (name, d, arrays) = described;
+            r.put_result(&name, d, arrays, Some(line));
+        }
+        let kind = if p.playback { "playback" } else { "iteration" };
+        let said = match (p.row, p.outcome) {
+            (Some(row), _) => format!(
+                "play {} ({kind} at {}): {} % rms error, {}{}",
+                p.index,
+                level_words(p.level_db),
+                num(crate::shock::view::sig(row.rms_error_pct, 4)),
+                if row.gated {
+                    "met the gate"
+                } else {
+                    "above the gate"
+                },
+                if p.outcome == PlayOutcome::Tripped {
+                    "; the run ended on it"
+                } else {
+                    ""
+                }
+            ),
+            (None, PlayOutcome::Cancelled) => format!(
+                "play {} ({kind} at {}) was cut short after {} frames",
+                p.index,
+                level_words(p.level_db),
+                p.frames_done.unwrap_or(0)
+            ),
+            (None, _) => format!(
+                "play {} ({kind} at {}) was cut short by a protection",
+                p.index,
+                level_words(p.level_db)
+            ),
+        };
+        self.shared.add_log_data(
+            "play",
+            said,
+            Some(json!({
+                "play": p.index, "kind": kind,
+                "level_db": num(crate::shock::config::round(p.level_db, 2)),
+                "iteration": p.iteration,
+                "rms_error_pct": p.row.map(|r| num(crate::shock::view::sig(r.rms_error_pct, 6))),
+                "peak_error_pct": p.row.map(|r| num(crate::shock::view::sig(r.peak_error_pct, 6))),
+                "spectral_error_db": p.row.map(|r| num(crate::shock::view::sig(r.spectral_error_db, 6))),
+                "gated": p.row.map(|r| r.gated),
+                "outcome": p.outcome.name(),
+                "shot": shot,
+            })),
+        );
+    }
+
+    /// The law's calls since the last, into the record.
+    fn record_law_calls(&mut self) {
+        let calls = match self.call("the law's records", |e| e.take_law_calls()) {
+            Some(c) => c,
+            None => return,
+        };
+        let frame = self.frame();
+        for call in &calls {
+            let (described, line) =
+                trec::law_call_result(call, self.law_calls, self.record_grid, frame);
+            self.law_calls += 1;
+            if let Some(r) = self.record.as_ref() {
+                let (name, d, arrays) = described;
+                r.put_result(&name, d, arrays, Some(line));
+            }
+        }
+    }
+
+    /// End the record: `end.json` with the run's end as its state reports it,
+    /// then `complete`. Stop appending the log first, so the last entry is the end.
+    fn finish_record(&mut self) {
+        self.shared.detach_record();
+        let Some(r) = self.record.take() else {
+            return;
+        };
+        let mut end = Map::new();
+        end.insert("run_uid".into(), Value::from(self.run_uid.as_str()));
+        end.insert(
+            "end".into(),
+            self.view.end.as_ref().map_or(Value::Null, End::to_json),
+        );
+        end.insert("at_unix".into(), Value::from(now_unix()));
+        end.insert(
+            "station_frames".into(),
+            Value::from(self.frame().unwrap_or(0)),
+        );
+        end.insert(
+            "summary".into(),
+            json!({"plays": self.data.row_count(), "playback_plays": self.view.plays.playback,
+                   "law_calls": self.law_calls, "level_db": self.view.level_db,
+                   "t_s": self.view.t_s}),
+        );
+        crate::record::outcome::insert(&mut end, || {
+            let state_end = self.view.end.as_ref().map_or(Value::Null, End::to_json);
+            trec::outcome(
+                &state_end,
+                Some(
+                    &self
+                        .shared
+                        .ended_by()
+                        .unwrap_or_else(|| self.stopped_by.clone()),
+                ),
+                &self.full_plays,
+                self.view.plays.playback,
+                self.record_grid.0,
+            )
+            .judged_index(self.control.0)
+        });
+        r.finish(end);
+    }
+
+    fn level_cmd(&mut self, to: LevelMove, by: &str) -> Result<f64, MethodError> {
         // In `auto` a level moves only from the hold a failed gate leaves under the
         // `hold` policy.
         if self.plan.cfg.mode == TwrRunMode::Auto && self.view.phase != "holding" {
@@ -856,8 +1447,12 @@ impl Actor {
         if self.view.phase == "holding" {
             self.set(State::Running, "waiting");
         }
-        self.shared
-            .add_log("level", format!("level {}", level_words(level)));
+        self.shared.add_log_data(
+            "level",
+            format!("level {}", level_words(level)),
+            Some(json!({"action": "level",
+                        "level_db": num(crate::shock::config::round(level, 2)), "by": by})),
+        );
         Ok(level)
     }
 
@@ -873,6 +1468,10 @@ impl Actor {
             "safe_stop" if by == SHUTDOWN_BY => {
                 "The service was shut down; the run took its controlled stop.".to_owned()
             }
+            "safe_stop" if by == crate::session::LIMIT_BY => format!(
+                "{}; the run took its controlled stop.",
+                crate::session::LIMIT_WORDS
+            ),
             "safe_stop" => format!(
                 "Nobody held control for {} s; the run took its controlled stop.",
                 num(self.plan.timeout_s.round())
@@ -889,13 +1488,19 @@ impl Actor {
             .ended_by()
             .unwrap_or_else(|| self.stopped_by.clone());
         let engine = &mut self.engine;
-        let _ = guarded(|| engine.abort("the operator aborted"));
+        let reason = format!("aborted by {by}");
+        let _ = guarded(|| engine.abort(&reason));
         self.end("operator_abort", None, Some(format!("Aborted by {by}.")));
     }
 
     fn end_engine(&mut self, end: EngineEnd) {
         if end.outcome != "completed" {
-            self.shared.add_log("trip", end.message.clone());
+            self.shared.add_log_data(
+                "trip",
+                end.message.clone(),
+                Some(json!({"outcome": end.outcome,
+                            "trip": end.trip.as_ref().map_or(Value::Null, Trip::to_json)})),
+            );
         }
         let _ = guarded(|| self.engine.stop());
         self.end(end.outcome, end.trip, Some(end.message));
@@ -910,6 +1515,8 @@ impl Actor {
             _ => "aborted",
         };
         let message = message.unwrap_or_else(|| outcome.replace('_', " "));
+        // The controller's last lines before the end, so the end is the log's last.
+        self.forward_log();
         let fs = self.view.grid.fs_hz;
         let at_s =
             (self.view.grid.actual && fs > 0.0).then(|| self.engine.frames_clocked() as f64 / fs);
@@ -930,9 +1537,19 @@ impl Actor {
             trip,
         });
         self.set(State::Finished, phase);
-        self.shared
-            .add_log("state", format!("ended ({outcome}): {message}"));
+        let by = matches!(outcome, "operator_stop" | "operator_abort" | "safe_stop").then(|| {
+            self.shared
+                .ended_by()
+                .unwrap_or_else(|| self.stopped_by.clone())
+        });
+        self.shared.add_log_data(
+            "state",
+            format!("ended ({outcome}): {message}"),
+            Some(json!({"outcome": outcome, "by": by,
+                        "end": self.view.end.as_ref().map_or(Value::Null, End::to_json)})),
+        );
         self.publish();
+        self.finish_record();
         self.lock = None;
     }
 }

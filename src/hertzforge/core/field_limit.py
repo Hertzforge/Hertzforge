@@ -81,11 +81,12 @@ the limit on average, in decibels over log frequency, which is a
 linear program. The fit starts with one line across the band. While
 the lines stand more than `max_overshoot_db` above the limit at some
 line, a breakpoint is added in the span with the most area between its
-line and the limit, at the line that span stands highest above, and
-the levels are fitted again. It stops there, or at `max_breakpoints`,
-in which case the allowance is not met and the result says by how much
-and where. Once the allowance is met, any breakpoint whose removal
-still meets it is removed. The area the envelope adds over the limit
+line and the limit, at the line of that span farthest from the straight
+line joining the limit at the span's ends, and the levels are fitted
+again. It stops there, or at `max_breakpoints`, in which case the
+allowance is not met and the result says by how much and where. Once
+the allowance is met, any breakpoint whose removal still meets it is
+removed. The area the envelope adds over the limit
 (a PSD's mean square, read log-log between lines for both) is reported
 in decibels; two straight runs that agree at neighboring lines agree
 between them, so a cover at every line is a cover everywhere. A
@@ -267,6 +268,11 @@ def _members(spectra: Any, records: Sequence[int] | None
 
 
 def _label(data: Any, record: int) -> str:
+    from .data import DataArray
+
+    # what is not a data object has no records to name, only its kind
+    if not isinstance(data, DataArray):
+        return f'{type(data).__name__} object'
     return (f'{type(data).__name__} record {record + 1} '
             f'({data.response_dof[record] or "no DOF"})')
 
@@ -309,13 +315,18 @@ def gather(spectra: Any, records: Sequence[int] | None = None, *,
         lines in the band; or a NaN, or a level at or below zero, at a
         line inside it, named by record and frequency.
     """
-    from .data import Bounded, Psd, Srs, autospectrum
+    from .data import Bounded, DataArray, Psd, Srs, autospectrum
 
     members = _members(spectra, records)
     if not members:
         raise ValueError('no records chosen: a limit is taken over a set')
     kinds = set()
     for data, record in members:
+        # the range first: the refusals below name the record
+        if isinstance(data, DataArray) and not 0 <= record < len(data.response_dof):
+            raise ValueError(f'{type(data).__name__} has '
+                             f'{len(data.response_dof)} records; no record '
+                             f'{record + 1}')
         if isinstance(data, Bounded):
             raise TypeError(
                 f'{_label(data, record)} is a specification, a requirement '
@@ -328,10 +339,6 @@ def gather(spectra: Any, records: Sequence[int] | None = None, *,
             raise TypeError(
                 f'{_label(data, record)} is not a PSD or an SRS; a field '
                 'limit is taken over autospectra or shock response spectra')
-        if not 0 <= record < len(data.response_dof):
-            raise ValueError(f'{type(data).__name__} has '
-                             f'{len(data.response_dof)} records; no record '
-                             f'{record + 1}')
     if len(kinds) > 1:
         raise ValueError('the set mixes PSDs and SRSs, which are different '
                          'quantities; take a limit over one kind')
@@ -798,11 +805,12 @@ def cover(x: ArrayLike, y: ArrayLike, max_overshoot: float,
     average over `x` (`_least_cover`). It starts with one line from the
     first point to the last. While some point is more than the
     allowance under the lines, a breakpoint is added in the span with
-    the most area between its line and the curve, at the point that
-    span stands highest above, and the levels are fitted again; it
-    stops at `max_points`, the allowance then not met. When the
-    allowance is met, any breakpoint whose removal still meets it is
-    removed, in passes from the low end until a pass removes none.
+    the most area between its line and the curve, at the point of that
+    span farthest from the chord through the curve at the span's ends,
+    and the levels are fitted again; it stops at `max_points`, the
+    allowance then not met. When the allowance is met, any breakpoint
+    whose removal still meets it is removed, in passes from the low end
+    until a pass removes none.
 
     Parameters
     ----------

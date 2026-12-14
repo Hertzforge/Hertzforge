@@ -60,7 +60,7 @@ export class MockSocket implements SocketLike {
 	constructor(
 		readonly url: string,
 		private readonly server: MockServer,
-		private readonly connectDelayMs = 60
+		connectDelayMs = 60
 	) {
 		this.conn = new MockConnection(this);
 		setTimeout(() => {

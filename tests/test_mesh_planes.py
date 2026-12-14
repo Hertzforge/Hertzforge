@@ -306,8 +306,8 @@ def test_a_link_across_a_gap_the_merge_closes_goes_with_it():
 
 
 def test_planes_of_one_name_are_one_block():
-    """Five walls named 'box' are the box — one block, given its material
-    once; an unnamed plane stays a block of its own."""
+    """Two walls named 'box' are the box, one block given its material
+    once; a wall named otherwise, or unnamed, stays a block of its own."""
     walls = [mesh.plane((0, 0, 0), (0.1, 0, 0), (0, 0, 0.05), 0.025, 'box'),
              mesh.plane((0.1, 0, 0), (0, 0.1, 0), (0, 0, 0.05), 0.025, 'box'),
              mesh.plane((0, 0, 0.05), (0.1, 0, 0), (0, 0.1, 0), 0.025, 'lid'),

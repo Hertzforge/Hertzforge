@@ -134,6 +134,24 @@ def test_a_preview_reads_the_runs_envelope_and_what_a_window_costs(project, vali
         run(project, 'project.rattlesnake_preview', path=str(PLATE / 'geometry.unv'))
 
 
+def test_a_preview_says_when_the_machines_memory_could_not_be_read(project, monkeypatch):
+    """Memory the system will not report is said, and the import is not
+    weighed against a size of zero."""
+    from hertzforge.core import sparse_solve
+
+    def unread():
+        raise OSError("the machine's physical memory could not be read: no answer")
+
+    monkeypatch.setattr(sparse_solve, 'physical_memory', unread)
+    _view, reading, _table = run(project, 'project.rattlesnake_preview', path=RUN, start=5.0,
+                                 stop=10.0, channels='1, 2')
+    found = rows(reading)
+    assert found['Machine memory']['value'] == ('could not be read, so the import is not '
+                                                'checked against it')
+    assert found['Machine memory']['status'] == 'warn'
+    assert found['Import size']['status'] == 'pass'
+
+
 def test_the_last_seconds_and_two_channels_import_as_that_part(project, validate):
     (reading,) = run(project, 'project.import_rattlesnake_part', path=RUN, last=4.0,
                      channels='1 104Z+')
@@ -293,3 +311,27 @@ def test_a_project_file_imported_into_an_open_project_adds_to_it(tmp_path):
     assert set(state.project) == {'mine', 'th', 'th PSDs'}
     assert set(added) == {'th', 'th PSDs'}
     assert state.project.provenance['th PSDs']['source'] == 'th'
+
+
+def test_a_channel_table_saved_as_excel_says_the_geometry_its_directions_come_from(
+        project, tmp_path):
+    from openpyxl import load_workbook
+
+    from hertzforge.core.channel_table import ChannelTable
+    from hertzforge.project import Project
+
+    node = int(project['Geometry'].node_id[0])
+    table = ChannelTable({'channel': [1], 'node': [node], 'direction': ['Z+'],
+                          'channel_type': ['acceleration'], 'unit': ['g']})
+    project.add('Channels', table)
+    (reading,) = run(project, 'project.save_as', object='Channels', format='excel',
+                     path=str(tmp_path / 'channels'))
+    assert rows(reading)['Directions from']['value'] == 'Geometry'
+    header = next(load_workbook(tmp_path / 'channels.xlsx').active.iter_rows(values_only=True))
+    assert header[-2:] == ('Nearest Axis', 'Angle to Axis (deg)')
+    alone = Project()
+    alone.add('Channels', table)
+    (reading,) = run(alone, 'project.save_as', object='Channels', format='excel',
+                     path=str(tmp_path / 'alone'))
+    row = rows(reading)['Directions from']
+    assert row['status'] == 'warn' and 'left out' in row['value']

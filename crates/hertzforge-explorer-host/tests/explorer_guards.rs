@@ -292,6 +292,8 @@ fn explorer_a_safe_stop_names_its_cause() {
         assert!(end.trip.is_none());
         reasons.push(end.reason);
     }
+    // A stop sent by someone is a stop command; the host names who sent it.
+    assert!(reasons[0].starts_with("stop command: "), "{}", reasons[0]);
     // The secondary monitor's breach: the controlled stop, with the breach as its trip.
     let mut r = rig(1.0, 240.0);
     r.at_level(0.2);

@@ -84,6 +84,22 @@ impl StationRef {
     }
 }
 
+/// The run's record, from arm on: its folder, whether it holds the streams, and
+/// the latest problem writing it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecordRef {
+    pub folder: String,
+    pub streams: bool,
+    pub problem: Option<String>,
+}
+
+impl RecordRef {
+    pub fn to_json(&self) -> Value {
+        json!({"folder": self.folder, "streams": if self.streams { "on" } else { "off" },
+               "problem": self.problem})
+    }
+}
+
 /// How a run ended.
 #[derive(Debug, Clone, PartialEq)]
 pub struct End {
@@ -232,6 +248,8 @@ pub struct RunView {
     pub remaining_at_level_s: Option<f64>,
     pub alarm: bool,
     pub feasibility: Option<(&'static str, String)>,
+    /// The pre-run checks, once the identification is done.
+    pub checks: Option<Arc<Vec<crate::prerun::Check>>>,
     pub end: Option<End>,
     pub loops: u64,
     pub control_rms_g: Option<f64>,
@@ -246,7 +264,9 @@ pub struct RunView {
     pub drive_psd: Option<Arc<Vec<f64>>>,
     /// Every enabled input's PSD and samples from the last control loop.
     pub inputs: Option<Arc<Inputs>>,
-    /// The system identification's ordinary coherence on the band's lines.
+    /// The system identification's ordinary coherence on the band's lines; a line
+    /// the trust gate released during the control loop shows the coherence it was
+    /// measured at, at test level.
     pub coherence: Option<Arc<Vec<f64>>>,
     /// Each limited channel's ceiling, fixed when the run arms.
     pub limits: Arc<Vec<LimitLines>>,
@@ -255,6 +275,8 @@ pub struct RunView {
     pub level_s: Option<f64>,
     /// `random.live` frames are due: from the start of system identification.
     pub streaming: bool,
+    /// The run's record, once it is armed.
+    pub record: Option<RecordRef>,
 }
 
 fn r(x: f64, d: i32) -> f64 {
@@ -301,9 +323,9 @@ pub fn state_json(v: Option<&RunView>) -> Value {
     m.insert("alarm".into(), Value::from(v.alarm));
     m.insert(
         "feasibility".into(),
-        v.feasibility.as_ref().map_or(
-            Value::Null,
-            |(verdict, message)| json!({"verdict": verdict, "message": message}),
+        crate::prerun::feasibility_json(
+            v.feasibility.as_ref(),
+            v.checks.as_deref().map(Vec::as_slice),
         ),
     );
     m.insert(
@@ -318,6 +340,9 @@ pub fn state_json(v: Option<&RunView>) -> Value {
             })
         }),
     );
+    if let Some(r) = &v.record {
+        m.insert("record".into(), r.to_json());
+    }
     Value::Object(m)
 }
 
@@ -336,6 +361,7 @@ pub fn state_key(v: Option<&RunView>) -> String {
         s["feasibility"],
         s["clock"],
         s["grid"],
+        s["record"],
     ]))
     .unwrap_or_default()
 }
@@ -565,4 +591,49 @@ pub fn live_json(v: &RunView, arrays: &mut Arrays) -> Value {
         Value::Array(vec![control, drive, run_reading(v)]),
     );
     Value::Object(m)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn wire(fs_hz: f64) -> WireConfig {
+        let mut g: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../schema/golden/request_random_configure.json"
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+        g["params"]["config"]["acquisition"]["fs_hz"] = json!(fs_hz);
+        super::super::config::parse(&g["params"]["config"]).unwrap()
+    }
+
+    /// The live view's lines on a grid whose lines miss the profile's ends: every
+    /// line has a reference and bands, and none lies outside the profile (a
+    /// 20-2000 Hz profile at 4.1667 Hz lines, whose 480th line is
+    /// 2000.0000000000002 Hz, and at 3.125 Hz lines, whose nearest line to 20 Hz
+    /// is 18.75 Hz).
+    #[test]
+    fn every_band_line_of_the_view_carries_the_reference() {
+        for fs in [25_600.0 / 3.0, 6_400.0] {
+            let cfg = wire(fs);
+            let lines = lines_on(&cfg.loop_config(), &cfg);
+            assert!(!lines.freqs.is_empty());
+            for (k, f) in lines.freqs.iter().enumerate() {
+                assert!(
+                    *f >= 20.0 - 1e-9 && *f <= 2000.0 + 1e-9,
+                    "fs {fs}: a band line at {f} Hz is outside the profile"
+                );
+                assert!(
+                    lines.reference[k] > 0.0 && lines.abort_hi[k] > 0.0,
+                    "fs {fs}: the band line at {f} Hz has no reference"
+                );
+            }
+            let top = *lines.freqs.last().unwrap();
+            assert!(top > 2000.0 - cfg.loop_config().df(), "fs {fs}: top {top}");
+        }
+    }
 }

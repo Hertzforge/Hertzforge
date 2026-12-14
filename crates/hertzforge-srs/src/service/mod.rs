@@ -200,6 +200,9 @@ struct PlayedFacts {
 struct MeasuredFrf {
     freqs_hz: Vec<f64>,
     mag: Vec<f64>,
+    /// The complex estimate `(re, im)` whose modulus is `mag`, kept for the run's
+    /// record; nothing in the control reads it.
+    h: Vec<(f64, f64)>,
     coherence: Vec<f64>,
     band_coherence: f64,
 }
@@ -944,6 +947,10 @@ impl SrsShockService {
             for m in control_frf.mag.iter_mut() {
                 *m *= s;
             }
+            for (re, im) in control_frf.h.iter_mut() {
+                *re *= s;
+                *im *= s;
+            }
             self.log.push(EventKind::Note {
                 text: format!(
                     "the identified gain is scaled {:+.1} dB before the seed",
@@ -1041,7 +1048,8 @@ impl SrsShockService {
         self.arm_drive()
     }
 
-    /// Operator reviewed the system ID and chose to PROCEED.
+    /// The system ID was reviewed and the run PROCEEDS. The log line names no
+    /// sender: the host that called this logs who sent the proceed, if anyone did.
     ///
     /// Valid only from [`RunState::AwaitingReview`]; from anywhere else this is a
     /// refusal rather than a no-op, because "proceed" arriving in a state that
@@ -1087,13 +1095,22 @@ impl SrsShockService {
             )));
         }
         self.log.push(EventKind::Note {
-            text: "operator reviewed the system ID and proceeded".into(),
+            text: "the system ID review hold released; proceeding".into(),
         });
         self.arm_drive()
     }
 
     /// Welch H + coherence via [`hertzforge_dsp::frf::h_estimate_hv_with_coherence`],
     /// digested to a magnitude curve + mean in-band coherence.
+    ///
+    /// SRS stays on Hv = sqrt(Gyy/Gxx) on purpose, not H1 = |Gxy|/Gxx. H1
+    /// removes Hv's high reading under response noise (up to 1 dB, which brings
+    /// the first pulse in low, the safe side). But SRS identifies on short
+    /// blocks (0.16 s), and on sharp modes leakage makes H1 read about 0.6 dB
+    /// low, which brings the first pulse in high. On two Q30 modes at 240 and
+    /// 260 Hz at 51.2 kHz that moves the law check's "close modes" case from
+    /// +2.99 dB to +3.01 dB against its 3 dB limit. Moving SRS to H1 needs
+    /// longer identification blocks first.
     fn estimate_frf(&self, drive: &[f64], response: &[f64], nfft: usize) -> MeasuredFrf {
         let (h, coh) =
             hertzforge_dsp::frf::h_estimate_hv_with_coherence(drive, response, self.fs_hz, nfft);
@@ -1113,6 +1130,7 @@ impl SrsShockService {
         MeasuredFrf {
             freqs_hz: freqs,
             mag,
+            h,
             coherence: coh,
             band_coherence: if n > 0 { acc / n as f64 } else { 0.0 },
         }
@@ -1649,8 +1667,19 @@ impl SrsShockService {
             measured_srs: measured_srs.clone(),
         });
 
-        // --- kinematic ceilings (pure-integrator kinematics) -------
-        let kin = self.store.get(seq).map(|r| r.kinematics);
+        // --- kinematic ceilings (pure-integrator kinematics, offset removed) ---
+        // The record's own kinematics are the pure double integral, as the store
+        // keeps them. The ceilings judge the record with the sensor's offset taken
+        // out first: a constant offset integrates to a parabola, and on a shaker
+        // bench (2026-12-02) 0.011 g over a 2.5 s record read as 12.9 in pk-pk and
+        // tripped the displacement ceiling. The offset is the record's mean: the
+        // table starts and ends the record at rest, and the pulse's wavelets carry
+        // no net velocity, so the true acceleration's mean is about zero. Only the
+        // constant is removed; low-frequency motion still integrates.
+        let kin = self
+            .store
+            .get(seq)
+            .map(|r| ceiling_kinematics(&r.time_history, r.fs_hz, r.peak_accel_g()));
         if let Some(k) = kin {
             let checks = [
                 ("accel", k.peak_accel_g, self.cfg.kinematic_abort.accel_g),
@@ -1714,13 +1743,22 @@ impl SrsShockService {
 
         // --- between-pulse drive monitors (measured side) -------------
         if !self.cfg.drive_limit.monitors.is_empty() {
-            let peaks: Vec<MeasuredPeak> = monitors
+            let mut peaks: Vec<MeasuredPeak> = monitors
                 .iter()
                 .map(|(name, rec)| MeasuredPeak {
                     channel: name.clone(),
                     peak_eu: rec.iter().fold(0.0f64, |m, &v| m.max(v.abs())),
                 })
                 .collect();
+            // The control row is not among the monitor records (it is the control
+            // record): a monitor on it is measured from that, or it would never be
+            // checked.
+            if let Some(name) = self.control_display_name() {
+                peaks.push(MeasuredPeak {
+                    channel: name,
+                    peak_eu: control.iter().fold(0.0f64, |m, &v| m.max(v.abs())),
+                });
+            }
             let decision = self.cfg.drive_limit.between_pulse(&self.caps, &peaks);
             for action in &decision.actions {
                 if action.enforcement == MonitorEnforcement::Enforced {
@@ -1864,7 +1902,13 @@ impl SrsShockService {
         judged: Option<&EnvelopeCheck>,
         facts: &PlayedFacts,
     ) {
-        let kin = self.store.get(seq).map(|r| r.kinematics);
+        // The row reports the kinematics the ceilings judged (velocity and
+        // displacement with the offset removed, acceleration as measured), so the
+        // record and the decision agree.
+        let kin = self
+            .store
+            .get(seq)
+            .map(|r| ceiling_kinematics(&r.time_history, r.fs_hz, r.peak_accel_g()));
         let (mut worst, mut worst_band) = (None::<f64>, None::<usize>);
         let scale = 10.0_f64.powf(level_db / 20.0);
         for (b, (&t, &m)) in self.target_full.iter().zip(measured_srs).enumerate() {
@@ -2156,13 +2200,16 @@ impl SrsShockService {
 
     // --- capture + snapshots ---------------------------------------------
 
-    /// Start streaming pulse capture to `data_root/<run_name>/`. EveryPulse runs
+    /// Start streaming pulse capture to `data_root/<run_name>/` (or the first free
+    /// `<run_name>-<n>`; the folder used is returned). EveryPulse runs
     /// open one automatically at arm; Manual callers use this directly.
     pub fn start_capture(&mut self, run_name: &str) -> Result<PathBuf, ServiceError> {
         if let Some(sink) = self.capture.as_ref() {
             return Ok(sink.run_dir().to_path_buf());
         }
-        let cfg = CaptureConfig::decimated(1);
+        // The rate the pushed samples are at: each pulse's record is at the
+        // adopted station rate, one sample a frame, with no decimation.
+        let cfg = CaptureConfig::at_rate(1, self.fs_hz());
         let settings_json =
             serde_json::to_string(&self.report_settings()).unwrap_or_else(|_| "{}".into());
         let sink = CaptureSink::start(
@@ -2479,5 +2526,36 @@ fn interp_clamped(xs: &[f64], ys: &[f64], x: f64) -> f64 {
     y0 + (y1 - y0) * (x - x0) / (x1 - x0)
 }
 
+impl SrsShockService {
+    /// The control row's display name, the name a monitor on it is given
+    /// ([`crate::service::plant::channel_display_name`]).
+    fn control_display_name(&self) -> Option<String> {
+        self.table
+            .channels
+            .iter()
+            .find(|c| c.enabled && c.role == hertzforge_channel_table::ChannelRole::Control)
+            .map(|c| plant::channel_display_name(c.index, &c.description))
+    }
+}
+
 #[cfg(test)]
 mod tests;
+
+/// The kinematics the ceilings judge: velocity and displacement from the record
+/// with its mean (the sensor's offset) taken out, then the pure double integral;
+/// the peak acceleration as measured (`measured_peak_g`, the stored record's), so
+/// the acceleration ceiling and the row see the acceleration the sensor read.
+fn ceiling_kinematics(
+    accel_g: &[f64],
+    fs_hz: f64,
+    measured_peak_g: f64,
+) -> hertzforge_dsp::shock::PulseKinematics {
+    if accel_g.is_empty() {
+        return hertzforge_dsp::shock::pulse_kinematics(accel_g, fs_hz);
+    }
+    let offset = accel_g.iter().sum::<f64>() / accel_g.len() as f64;
+    let corrected: Vec<f64> = accel_g.iter().map(|a| a - offset).collect();
+    let mut k = hertzforge_dsp::shock::pulse_kinematics(&corrected, fs_hz);
+    k.peak_accel_g = measured_peak_g;
+    k
+}

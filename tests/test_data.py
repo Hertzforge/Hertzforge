@@ -266,7 +266,8 @@ def test_withdrawing_an_undeclared_record_is_harmless():
 def test_a_dof_that_is_wrong_is_refused_where_one_that_is_missing_is_not():
     """The distinction the objects draw: an *omission* imports so the
     user can fix it, a *mistake* does not, because no amount of fixing
-    the channel table makes Q an axis or 'not a dof' a measurement."""
+    the channel table makes Q an axis. Text that is no place at all is a
+    channel's name, which tells it from the others and matches no node."""
     import numpy as np
     import pytest
 
@@ -277,7 +278,8 @@ def test_a_dof_that_is_wrong_is_refused_where_one_that_is_missing_is_not():
     with pytest.raises(ValueError, match='names no direction'):
         TimeHistory(t, values, response_dof=['101Q+'])
     with pytest.raises(ValueError, match='names no direction'):
-        TimeHistory(t, values, response_dof=['not a dof'])
+        TimeHistory(t, values, response_dof=['101 not a dof'])
+    assert TimeHistory(t, values, response_dof=['not a dof']).response_dof == ['not a dof']
     # and the omissions, which import
     assert TimeHistory(t, values, response_dof=['X+']).response_dof == ['X+']
     assert TimeHistory(t, values, response_dof=['101']).response_dof == ['101']
@@ -303,8 +305,10 @@ def test_a_reference_dof_is_held_to_the_same_rule():
     from hertzforge.core.data import Frf
 
     f = np.arange(4) * 1.0
-    with pytest.raises(ValueError, match='reference DOF'):
-        Frf(f, [[1 + 0j] * 4], response_dof=['1X+'], reference_dof=['sledge'])
+    with pytest.raises(ValueError, match="reference DOF '1Q' names no direction"):
+        Frf(f, [[1 + 0j] * 4], response_dof=['1X+'], reference_dof=['1Q'])
+    named = Frf(f, [[1 + 0j] * 4], response_dof=['1X+'], reference_dof=['sledge'])
+    assert named.reference_dof == ['sledge'], 'a hammer named, not placed'
 
 
 def test_an_uneven_or_shuffled_abscissa_is_stored_without_complaint():
@@ -387,3 +391,49 @@ def test_a_direction_that_is_not_a_direction_is_still_a_typo():
     with pytest.raises(ValueError, match='names no direction'):
         TimeHistory(np.arange(4) / 4.0, [[1.0, 2.0, 3.0, 4.0]],
                     response_dof=['101Q+'])
+
+
+@pytest.mark.parametrize('a, b, same', [
+    ('206X-', '206X+', True), ('206X+', '206X+', True), ('206X', '206X-', True),
+    ('206RX-', '206rx+', True), ('206X+', '206RX+', False), ('206X+', '207X+', False),
+    ('206X+', '206Y+', False), ('Ref', 'Ref', True), ('Ref', 'Ref+', False),
+    ('206Q+', '206Q-', False)])
+def test_two_dofs_are_one_axis_whatever_their_signs(a, b, same):
+    from hertzforge.core.data import same_axis
+    assert same_axis(a, b) is same
+
+
+def _banded_simulated_psd():
+    f = np.array([31.5, 63.0, 125.0, 250.0])
+    psd = hertzforge.Psd(f, np.ones((2, 4)), response_dof=['1X+', '2X+'],
+                         ordinate_dim='acceleration**2/frequency',
+                         bandwidth=f * (2 ** 0.5 - 2 ** -0.5))
+    psd.source = 'SIM'
+    psd.statistical_dof = np.array([60.0, 60.0])
+    psd.line_correlation = np.array([1.0, 0.2])
+    psd.scale_db = -6
+    return psd
+
+
+@pytest.mark.parametrize('field, lost', [
+    ('source', None), ('bandwidth', None), ('interpolation', 'log_log'),
+    ('scale_db', None), ('statistical_dof', None),
+    ('line_correlation', None)])
+def test_equality_sees_what_a_round_trip_could_lose(field, lost):
+    """A simulated run's mark, a density's bands, how it is read and what
+    its average is worth all say what the values are; equality compared
+    none of them, so a round trip that lost one still read equal."""
+    psd = _banded_simulated_psd()
+    other = _banded_simulated_psd()
+    assert psd == other
+    setattr(other, field, lost)
+    assert psd != other
+
+
+def test_a_simulated_banded_density_round_trips_whole(tmp_path):
+    psd = _banded_simulated_psd()
+    path = str(tmp_path / 'psd.hforge')
+    psd.save(path)
+    back = hertzforge.load(path)
+    assert back.source == 'SIM'
+    assert back == psd

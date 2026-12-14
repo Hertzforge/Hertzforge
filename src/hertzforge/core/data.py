@@ -79,7 +79,7 @@ from ..units import (
 #: the gather, the scaling, the decimator's padding — are bounded by
 #: it whatever the object weighs
 DISPLAY_BLOCK_BYTES = 256 * 2 ** 20
-from .validate import DIRECTION_CODES
+from .validate import DIRECTION_CODES, channel_name
 from .validate import dofs as _dofs
 
 # direction code (UFF convention) <-> string. Built from the one list in
@@ -154,15 +154,50 @@ def parse_dof(text: str) -> tuple[int | None, str]:
     tuple of (int or None, str)
         The node number and the rest of the string. The node is None
         when the string does not start with a digit, so a caller can
-        report the problem instead of failing.
+        report the problem instead of failing. A channel's name
+        (`validate.channel_name`, `'Current'`) has neither a node nor a
+        direction: (None, '').
     """
     text = str(text).strip()
+    if channel_name(text):
+        return None, ''
     digits = 0
     while digits < len(text) and text[digits].isdigit():
         digits += 1
     if not digits:
         return None, text
     return int(text[:digits]), text[digits:]
+
+
+def same_axis(a: str, b: str) -> bool:
+    """Whether two DOFs are one node and one axis, whatever their signs:
+    '206X-' and '206X+' are, as are '206X' and '206X-'; '206X+' and
+    '206RX+' are not.
+
+    A drive point is often measured with the accelerometer mounted
+    opposite the force, so its response and reference differ only in
+    sign. A DOF that does not parse matches only itself.
+
+    Parameters
+    ----------
+    a, b : str
+        The DOF strings.
+
+    Returns
+    -------
+    bool
+        True when the nodes are the same and the direction codes are
+        the same in magnitude.
+    """
+    if str(a).strip() == str(b).strip():
+        return True
+    (node_a, rest_a), (node_b, rest_b) = parse_dof(a), parse_dof(b)
+    if node_a is None or node_a != node_b:
+        return False
+    try:
+        return abs(direction_code(rest_a)) == abs(direction_code(rest_b))
+    except ValueError:
+        return False
 
 
 #: how much imaginary part, against the real, is a measurement rather
@@ -277,6 +312,106 @@ def channel_quantities(dim: str) -> tuple[str, str]:
     return numerator, denominator or numerator
 
 
+def drive_point_records(data: Any, records: Sequence[int] | None = None) -> list[int]:
+    """The records of a spectrum measured at their own reference: for an
+    FRF, a response and reference at one node and axis, either sign
+    (`same_axis`); for a density, its autospectra (`autospectrum`).
+
+    Parameters
+    ----------
+    data : DataArray
+        An FRF or a spectral density with references.
+    records : sequence of int, optional
+        The records to look among, every record when None.
+
+    Returns
+    -------
+    list of int
+        The drive-point records, in the order given.
+
+    Raises
+    ------
+    ValueError
+        When the data has no references, so every record is an
+        autospectrum and none is a drive point to choose.
+    """
+    if data.reference_dof is None:
+        raise ValueError('the spectrum has no references: every record is an autospectrum')
+    among = range(int(data.num_records)) if records is None else records
+    if isinstance(data, Psd):
+        return [int(i) for i in among if autospectrum(data, i)]
+    return [int(i) for i in among if same_axis(data.response_dof[i], data.reference_dof[i])]
+
+
+def _dof_sign(dof: str) -> int:
+    """+1 or -1, the sign a DOF's direction is written with; +1 for a DOF
+    that does not parse, which `same_axis` matches only to itself."""
+    try:
+        return 1 if direction_code(parse_dof(dof)[1]) > 0 else -1
+    except ValueError:
+        return 1
+
+
+def reciprocal_pairs(frf: Any, records: Sequence[int] | None = None
+                     ) -> list[tuple[int, int, int]]:
+    """The records of an FRF set measured both ways round: H_jk, the
+    response at j to a force at k, beside H_kj, the response at k to a
+    force at j. A linear structure gives the two alike (Maxwell-Betti), so
+    how far they differ is how far the test is from reciprocal: a force
+    gauge's calibration, a shaker's interaction with the structure, a
+    misaligned accelerometer.
+
+    The two are matched by node and axis, either sign (`same_axis`), and by
+    what they measure (dimension and hint), so an acceleration record is not
+    paired with a force record at the same DOFs. A drive point is its own
+    reverse and is left out. Where a pair has more than one record each way
+    round, they are paired in the order they come.
+
+    Parameters
+    ----------
+    frf : Frf
+        The FRF set.
+    records : sequence of int, optional
+        The records to look among, every record when None.
+
+    Returns
+    -------
+    list of (int, int, int)
+        Each pair as (record, its reverse, sign), in the order of the first
+        record. The sign is +1 or -1: the reverse times the sign is measured
+        in the first record's directions, so the two compare directly when
+        one was written with a direction the other flips ('2Z-' against
+        '2Z+').
+
+    Raises
+    ------
+    TypeError
+        When the data is not an FRF set: a cross-spectral density is
+        Hermitian, so its two halves agree whatever the test.
+    """
+    if not isinstance(frf, Frf):
+        raise TypeError('reciprocal pairs are read from an FRF set: a cross-spectral density '
+                        'is the conjugate of itself turned round, whatever the test')
+    among = [int(i) for i in (range(int(frf.num_records)) if records is None else records)]
+    response, reference = frf.response_dof, frf.reference_dof
+    used: set[int] = set()
+    pairs = []
+    for at, a in enumerate(among):
+        if a in used or same_axis(response[a], reference[a]):
+            continue
+        for b in among[at + 1:]:
+            if (b not in used and same_axis(response[a], reference[b])
+                    and same_axis(reference[a], response[b])
+                    and frf.ordinate_dim[a] == frf.ordinate_dim[b]
+                    and frf.dimension_hint[a] == frf.dimension_hint[b]):
+                sign = (_dof_sign(response[a]) * _dof_sign(reference[a])
+                        * _dof_sign(response[b]) * _dof_sign(reference[b]))
+                pairs.append((a, b, sign))
+                used.update((a, b))
+                break
+    return pairs
+
+
 def autospectrum(data: Any, record: int) -> bool:
     """Whether one record of a spectrum is an autospectrum: a channel
     against itself, one DOF and one quantity on both sides.
@@ -302,6 +437,18 @@ def autospectrum(data: Any, record: int) -> bool:
     response, reference = data.record_pair(record)
     first, second = channel_quantities(data.known_dim(record))
     return response == reference and first == second
+
+
+def _same_value(a: Any, b: Any) -> bool:
+    """Whether two attribute values of data objects are the same: both
+    None, arrays of one shape with the same numbers (NaN matching NaN),
+    or equal."""
+    if a is None or b is None:
+        return a is None and b is None
+    if isinstance(a, np.ndarray) or isinstance(b, np.ndarray):
+        a, b = np.asarray(a), np.asarray(b)
+        return a.shape == b.shape and bool(np.allclose(a, b, equal_nan=True))
+    return bool(a == b)
 
 
 def ordinary_coherence(gpp: ArrayLike, gqq: ArrayLike,
@@ -621,6 +768,33 @@ class DataArray:
             if dim != UNKNOWN or self.dimension_hint[i] == UNKNOWN:
                 self.dimension_hint[i] = None
 
+    def plot(self, path: str | os.PathLike, **options: Any) -> str:
+        """Draw this data to a PNG with no window open, as a report's figure draws it.
+
+            psd.plot('asd.png', specification=spec, channel='101Z+')
+            history.plot('history.png', channels=['2Z+'])
+
+        The same picture as ``hertzforge.save_figure(path, self, **options)``, which says what
+        each option does.
+
+        Parameters
+        ----------
+        path : str or os.PathLike
+            Where the .png goes.
+        **options : Any
+            `hertzforge.save_figure`'s keywords: `specification`, `channel`, `mode`,
+            `channels`, `component`, `caption`, `theme`, `width`, `height`, `scale`, `grid`
+            and the rest.
+
+        Returns
+        -------
+        str
+            The path written.
+        """
+        from ..figure import save_figure
+
+        return save_figure(path, self, **options)
+
     def known_dim(self, i: int) -> str:
         """What quantity record `i` holds, whether or not its unit is known.
 
@@ -766,38 +940,158 @@ class DataArray:
         # 2026-09-06). Two records given one identity would have made two
         # rows of the grid into one and hidden a record, so that is
         # refused.
-        old = str(old).strip()
-        (new,) = _dofs([str(new)], 'DOF')
-        if new == old:
+        (normal,) = _dofs([str(new)], 'DOF')
+        if normal == str(old).strip():
             return 0
-        factors = [channel_quantities(self.known_dim(i))
-                   for i in range(self.num_records)]
-        rows = [i for i, dof in enumerate(self.response_dof)
-                if dof == old and quantity in (None, factors[i][0])]
-        columns = [i for i, dof in enumerate(self.reference_dof or [])
-                   if dof == old and quantity in (None, factors[i][1])]
-        if not rows and not columns:
-            raise ValueError(f'no {quantity + " " if quantity else ""}record '
-                             f'at {old!r}')
-        moving = {factors[i][0] for i in rows}
-        for i, dof in enumerate(self.response_dof):
-            if dof == new and factors[i][0] in moving:
+        return self.rename_dofs([(old, new, quantity)])
+
+    def rename_dofs(self, changes: Sequence[tuple[str, str, str | None]], *,
+                    partial: bool = False, check: bool = False) -> int:
+        """Give several channels new coordinates at once, in place.
+
+        Each change is (old, new, quantity) as `rename_dof` takes them,
+        and all of them are made together: the channels are told apart by
+        the coordinates they had, and only the result is checked. So two
+        channels can swap coordinates, or a run of them shift by one,
+        which one rename at a time cannot do without putting two channels
+        at one coordinate on the way. A channel is renamed wherever it
+        appears, as a response and as a reference.
+
+        Parameters
+        ----------
+        changes : sequence of (str, str, str or None)
+            The coordinate a channel has, the coordinate to give it, and
+            which quantity at the old one (every quantity when None).
+        partial : bool
+            Leave out a change no channel matches, instead of refusing it:
+            for an object derived from the one corrected, which may carry
+            only some of its channels.
+        check : bool
+            Check the changes and count them without making them.
+
+        Returns
+        -------
+        int
+            How many DOFs changed, counting a response and a reference on
+            one record separately.
+
+        Raises
+        ------
+        ValueError
+            If a new coordinate is not a DOF, a change matches no channel
+            (unless `partial`), one channel is given two coordinates, or
+            the result puts two channels of one quantity at one coordinate.
+        """
+        count = int(self.num_records)
+        factors = [channel_quantities(self.known_dim(i)) for i in range(count)]
+        references = self.reference_dof
+        present = {(str(dof), factors[i][0]) for i, dof in enumerate(self.response_dof)}
+        if references is not None:
+            present |= {(str(dof), factors[i][1]) for i, dof in enumerate(references)}
+        moved: dict[tuple[str, Any], str] = {}
+        for old, new, quantity in changes:
+            old = str(old).strip()
+            (new,) = _dofs([str(new)], 'DOF')
+            matched = sorted((key for key in present
+                              if key[0] == old and quantity in (None, key[1])), key=str)
+            if not matched:
+                if partial:
+                    continue
+                raise ValueError(f'no {quantity + " " if quantity else ""}record '
+                                 f'at {old!r}')
+            for key in matched:
+                if moved.get(key, new) != new:
+                    raise ValueError(f'{old} ({key[1]}) is given two DOFs, '
+                                     f'{moved[key]} and {new}')
+                moved[key] = new
+        moved = {key: new for key, new in moved.items() if new != key[0]}
+        if not moved:
+            return 0
+        # only the result is checked: a channel that leaves a coordinate
+        # frees it for another in the same batch
+        after: dict[tuple[str, Any], tuple[str, Any]] = {}
+        for key in sorted(present, key=lambda k: (k not in moved, str(k))):
+            to = (moved.get(key, key[0]), key[1])
+            if to in after:
+                other = after[to]
+                if key not in moved or other not in moved:
+                    raise ValueError(
+                        f'{to[0]} already has a {to[1]} record — two '
+                        'channels cannot share a coordinate and a quantity')
                 raise ValueError(
-                    f'{new} already has a {factors[i][0]} record — two '
-                    'channels cannot share a coordinate and a quantity')
-        # a time history's stated roles name the channel by this pair
+                    f'{other[0]} and {key[0]} would both be {to[1]} at {to[0]} — '
+                    'two channels cannot share a coordinate and a quantity')
+            after[to] = key
+        rows = [i for i, dof in enumerate(self.response_dof)
+                if (str(dof), factors[i][0]) in moved]
+        columns = ([i for i, dof in enumerate(references)
+                    if (str(dof), factors[i][1]) in moved]
+                   if references is not None else [])
+        if check:
+            return len(rows) + len(columns)
+        # a time history's stated roles name the channel by its DOF and dimension
         roles = getattr(self, 'roles', None)
         if roles:
-            moved = {(old, self.ordinate_dim[i]) for i in rows}
-            renamed = {((new, identity[1]) if tuple(identity) in moved
-                        else identity): role for identity, role in roles.items()}
+            renamed_roles = {(str(self.response_dof[i]), self.ordinate_dim[i]):
+                             moved[(str(self.response_dof[i]), factors[i][0])] for i in rows}
+            renamed = {((renamed_roles[tuple(identity)], identity[1])
+                        if tuple(identity) in renamed_roles else identity): role
+                       for identity, role in roles.items()}
             roles.clear()
             roles.update(renamed)
-        for i in rows:
-            self.response_dof[i] = new
-        for i in columns:
-            self.reference_dof[i] = new
+        new_rows = {i: moved[(str(self.response_dof[i]), factors[i][0])] for i in rows}
+        new_columns = {i: moved[(str(references[i]), factors[i][1])] for i in columns}
+        for i, dof in new_rows.items():
+            self.response_dof[i] = dof
+        for i, dof in new_columns.items():
+            self.reference_dof[i] = dof
         return len(rows) + len(columns)
+
+    def kept(self, records: Sequence[int] | None) -> DataArray:
+        """A copy holding only `records`, in the object's order and once
+        each, with everything each record has (`delete_records` on the
+        copy); the object itself when `records` is None. The records
+        picked in the tree are what an action reads.
+
+        Only the rows kept are copied: the ordinate is sliced, and the
+        object itself is not changed.
+
+        Parameters
+        ----------
+        records : sequence of int or None
+            Which records to keep, by zero-based index.
+
+        Returns
+        -------
+        DataArray
+            The copy, of the object's own type, or the object itself
+            for None.
+
+        Raises
+        ------
+        ValueError
+            For an empty `records`.
+        IndexError
+            For a record the object does not have.
+        """
+        import copy
+
+        if records is None:
+            return self
+        chosen = {int(i) for i in records}
+        if not chosen:
+            raise ValueError('no record is picked')
+        bad = sorted(i for i in chosen if not 0 <= i < self.num_records)
+        if bad:
+            raise IndexError(f'{type(self).__name__} has {self.num_records} records; '
+                             f'no record {bad[0] + 1}')
+        held = copy.copy(self)
+        if hasattr(self, 'limits'):
+            # the limits are replaced name by name, and the original's must stay whole
+            held.limits = dict(self.limits)
+        if len(chosen) < self.num_records:
+            held.delete_records([i for i in range(self.num_records) if i not in chosen])
+        return held
 
     def delete_records(self, indices: Sequence[int] | None = None, *,
                        dof: str | Sequence[str] | None = None,
@@ -1283,7 +1577,23 @@ class DataArray:
                 and self.ordinate_unit == other.ordinate_unit
                 and self.reference_unit == other.reference_unit
                 and self.dimension_hint == other.dimension_hint
-                and self.comment == other.comment)
+                and self.comment == other.comment
+                and all(_same_value(getattr(self, name, None),
+                                    getattr(other, name, None))
+                        for name in self._compared_names()))
+
+    #: what besides the records says what the values are, and so what
+    #: `__eq__` compares; a class with more lists its own here, and
+    #: equality reads the lists of every class it is built from
+    _compared: tuple[str, ...] = ('source',)
+
+    @classmethod
+    def _compared_names(cls) -> list[str]:
+        # a round trip that lost a simulated run's mark, a density's
+        # bands or how it is read would otherwise compare equal
+        return list(dict.fromkeys(
+            name for klass in reversed(cls.__mro__)
+            for name in vars(klass).get('_compared', ())))
 
     def __repr__(self) -> str:
         dims = sorted(set(self.ordinate_dim))
@@ -1694,8 +2004,9 @@ class TimeHistory(DataArray):
     segments = None
 
     #: the stretch this history would be cut to, when something
-    #: knows. Set in the truncate view; Truncate Data cuts with
-    #: whatever is here at the time.
+    #: knows. Set on the Truncation form or by dragging the span on the
+    #: history's plot; `Project.truncate_data` cuts with whatever is
+    #: here at the time.
     truncation = None
 
     #: what each channel is to an FRF — {(DOF, quantity): role}, with
@@ -1723,9 +2034,10 @@ class TimeHistory(DataArray):
     def suggest_truncation(self) -> Any:
         """A truncation that spans the whole record.
 
-        This is the starting position of the truncate view's handles,
-        not a default that `truncate` uses: keeping everything changes
-        nothing, so Truncate Data is refused until a span is set.
+        This is where the span on the history's plot starts before it
+        is dragged, not a default that `truncate` uses: keeping
+        everything changes nothing, so `Project.truncate_data` is
+        refused until a span is set.
 
         Returns
         -------
@@ -1929,6 +2241,30 @@ class TimeHistory(DataArray):
         from .filters import differentiate
 
         return differentiate(self)
+
+    def rescale(self, factor: float, records: Any = None) -> TimeHistory:
+        """This record with `records` (all of them when omitted)
+        multiplied by `factor`, the rest unchanged
+        (`core.rescale.rescaled`): the correction for a channel
+        recorded with the wrong sensitivity, whose factor
+        `core.rescale.sensitivity_factor` gives.
+
+        Parameters
+        ----------
+        factor : float
+            Finite and not zero; negative flips the sign.
+        records : sequence of int, optional
+            Which records, counting from zero.
+
+        Returns
+        -------
+        TimeHistory
+            The rescaled record, with this one's clock, channels and
+            settings.
+        """
+        from .rescale import rescaled
+
+        return rescaled(self, factor, records)
 
     def time_statistics(self, record: int = 0, **options: Any
                         ) -> TimeStatistics:
@@ -2301,6 +2637,28 @@ class TimeHistory(DataArray):
         """
         return Srs
 
+    @staticmethod
+    def _equal_captures(groups, averaging, what):
+        """Refuse channels holding different numbers of captures.
+
+        A cross spectrum pairs two channels frame by frame, so the n-th
+        frame of one must have played with the n-th frame of the other.
+        Channels with unequal captures (a history put together from
+        unequal runs) have no such pairing: numpy broadcast one capture
+        against three into a cross spectrum that never happened, or
+        failed with a shape error that named no channel.
+        """
+        counts = {key: len(frames) // averaging.frames
+                  for key, frames in groups.items()}
+        if len(set(counts.values())) > 1:
+            fewest = min(counts, key=counts.get)
+            most = max(counts, key=counts.get)
+            raise ValueError(
+                f'{what} needs every channel to hold the same captures, '
+                'since a cross spectrum pairs two channels frame by frame; '
+                f'{fewest[0]} ({fewest[1]}) holds {counts[fewest]} and '
+                f'{most[0]} ({most[1]}) holds {counts[most]}')
+
     def compute_cpsds(self, averaging: Averaging | None = None) -> Psd:
         """The full cross-spectral density matrix, averaged across the
         frames: every channel against every channel.
@@ -2332,11 +2690,13 @@ class TimeHistory(DataArray):
         Raises
         ------
         ValueError
-            If the samples are not evenly spaced, or the frames do not
-            fit in the record.
+            If the samples are not evenly spaced, the frames do not fit
+            in the record, or the channels hold different numbers of
+            captures.
         """
         frequencies, scale, groups = self._spectral_frame(averaging)
         used = self._resolved_averaging(averaging)
+        self._equal_captures(groups, used, 'a CPSD')
         keys = list(groups)
         frames = {key: scipy_fft.rfft(workers=-1, x=windowed, axis=1)
                   for key, windowed in groups.items()}
@@ -2563,6 +2923,8 @@ class TimeHistory(DataArray):
         bare DOF.
         """
         frequencies, scale, groups = self._spectral_frame(averaging)
+        self._equal_captures(groups, self._resolved_averaging(averaging),
+                             what)
         keys = list(groups)
         def indices(identities):
             # a channel key is (DOF, quantity, unit hint); the identity
@@ -2709,7 +3071,9 @@ class TimeHistory(DataArray):
             If `method` is unknown, there are no reference or no response
             channels, there are no more averages than references, a channel
             holds a sample that is not a finite number in the frames read,
-            or H2 is asked of a multi-reference set that is not square.
+            a reference recorded nothing (zero power at every line), the
+            channels hold different numbers of captures, or H2 is asked of
+            a multi-reference set that is not square.
 
         References
         ----------
@@ -2740,6 +3104,16 @@ class TimeHistory(DataArray):
                 + ', '.join(self.FRF_METHODS))
         frequencies, keys, drives, responses, cross, averages = \
             self._cross_spectral_frame('FRFs', references, averaging)
+        for i in drives:
+            # read on, a reference that recorded nothing gave H1 zero, H2
+            # infinite and Hv minus infinity at every line, three numbers
+            # that each look like a measurement
+            if not np.any(np.real(cross(i, i)) > 0.0):
+                raise ValueError(
+                    f'the reference channel {keys[i][0]} ({keys[i][1]}) '
+                    'recorded nothing in the frames read: its power is '
+                    'zero at every line, so no FRF can be estimated '
+                    'against it')
         # Multi-reference H2 exists only where the system is square —
         # as many responses as references — and there it is the
         # classical coupled form, Gxx * Gfx^-1 (Rocklin, Crowley and
@@ -2909,8 +3283,9 @@ class TimeHistory(DataArray):
         Raises
         ------
         ValueError
-            If there are no reference or no response channels, or no more
-            averages than references.
+            If there are no reference or no response channels, no more
+            averages than references, or the channels hold different
+            numbers of captures.
 
         References
         ----------
@@ -3378,6 +3753,7 @@ class _Bands:
     """
 
     bandwidth: np.ndarray | None = None
+    _compared = ('bandwidth',)
 
     def _take_bandwidth(self, bandwidth: ArrayLike | None) -> None:
         if bandwidth is None:
@@ -3485,10 +3861,11 @@ def paired_channels(signal: Any, floor: Any) -> list[tuple[int, int, str, str]]:
     """The channels two densities share, as (signal row, floor row, DOF,
     quantity).
 
-    Channels are matched by (DOF, quantity), never by index or by DOF
-    alone, since a drive point has an accelerometer and a load cell at
-    one DOF. Channels only one side has are left out. Both densities must
-    be on the same frequency lines; neither a ratio nor an overlay means
+    Channels are matched as `TimeHistory.channel_key` matches them
+    (DOF, quantity and hint), never by index or by DOF alone, since a
+    drive point has an accelerometer and a load cell at one DOF.
+    Channels only one side has are left out. Both densities must be on
+    the same frequency lines; neither a ratio nor an overlay means
     anything across different bins, so that is refused instead of
     interpolated. The signal-to-noise ratio and the overlay of the two
     densities both pair channels here.
@@ -3522,9 +3899,12 @@ def paired_channels(signal: Any, floor: Any) -> list[tuple[int, int, str, str]]:
             'compute both with the same framing and the ratio exists')
 
     def keys(density):
-        dims = np.atleast_1d(density.ordinate_dim)
-        return [(str(dof), str(dims[min(i, len(dims) - 1)]))
-                for i, dof in enumerate(density.response_dof)]
+        # what `TimeHistory.channel_key` is for a record, hint and all:
+        # two channels of undefined units at one DOF are told apart by
+        # their hints alone
+        return [(str(dof), str(dim), hint) for dof, dim, hint in zip(
+            density.response_dof, density.ordinate_dim,
+            density.dimension_hint, strict=True)]
 
     quiet = {key: j for j, key in enumerate(keys(floor))}
     shared = [(i, quiet[key], key[0], key[1])
@@ -3626,6 +4006,9 @@ class Psd(_Bands, DataArray):
     #: `statistical_dof`. A sum of adjacent lines is worth less than
     #: their counts added by as much as these say (`core.chance`).
     line_correlation: np.ndarray | None = None
+
+    _compared = ('interpolation', 'scale_db', 'statistical_dof',
+                 'line_correlation')
 
     def confidence_band(self, level: float = 0.90,
                         dof: float | ArrayLike | None = None
@@ -4368,6 +4751,12 @@ class Psd(_Bands, DataArray):
         their power. Values are limited to 0 to 1. A cross term without
         both of its autospectra is left out.
 
+        Each side's autospectrum is the one of the same DOF and quantity
+        (`autospectrum`, `channel_quantities`), so a drive point's force
+        against its acceleration is a cross term with a coherence of its
+        own, and a response against the acceleration there is divided by
+        the acceleration's autospectrum, not the force's.
+
         Returns
         -------
         Coherence
@@ -4383,23 +4772,37 @@ class Psd(_Bands, DataArray):
         if self.reference_dof is None:
             raise ValueError('coherence needs a CPSD: records with a '
                              'reference as well as a response')
+        # a channel is its DOF and its quantity: a drive point's force and
+        # acceleration share a DOF, and their cross term is not an
+        # autospectrum of either
         autos = {}
-        for i, (p, q) in enumerate(zip(self.response_dof, self.reference_dof,
-                                       strict=True)):
-            if p == q:
-                autos.setdefault(str(p), i)
+        for i in range(self.num_records):
+            if autospectrum(self, i):
+                quantity = channel_quantities(self.known_dim(i))[0]
+                autos.setdefault((str(self.response_dof[i]), quantity), i)
+
+        def auto(dof, quantity):
+            if quantity != UNKNOWN:
+                return autos.get((str(dof), quantity))
+            # a cross term with an undefined channel names neither
+            # quantity, so only a DOF holding one channel says which
+            at = [i for (d, _), i in autos.items() if d == str(dof)]
+            return at[0] if len(at) == 1 else None
+
         rows, responses, references = [], [], []
         ordinate = np.asarray(self.ordinate)
         for i, (p, q) in enumerate(zip(self.response_dof, self.reference_dof,
                                        strict=True)):
-            if p == q:
+            if autospectrum(self, i):
                 continue
-            if str(p) not in autos or str(q) not in autos:
+            first, second = channel_quantities(self.known_dim(i))
+            gpp, gqq = auto(p, first), auto(q, second)
+            if gpp is None or gqq is None:
                 continue
             # an undefined line reads zero in a Coherence record, as it
             # always has here
-            value = ordinary_coherence(ordinate[autos[str(p)]],
-                                       ordinate[autos[str(q)]], ordinate[i])
+            value = ordinary_coherence(ordinate[gpp], ordinate[gqq],
+                                       ordinate[i])
             rows.append(np.nan_to_num(value, nan=0.0))
             responses.append(p)
             references.append(q)
@@ -4534,6 +4937,11 @@ class Psd(_Bands, DataArray):
             tolerance=REALIZABLE_TOLERANCE if tolerance is None
             else tolerance, progress=progress)
         return repaired
+
+    def _plain_kwargs(self):
+        # a banded density's bins are its bands; a copy without them
+        # would read its edges off the centers
+        return {'bandwidth': self.bandwidth}
 
     @classmethod
     def units_for(cls, dimension: str,
@@ -4769,8 +5177,9 @@ class Bounded:
         """One limit as an object of the underlying kind (`PLAIN`), or None
         if that limit is not stored.
 
-        The object has the specification's records and units, and its
-        `interpolation` where it has one.
+        The object has the specification's records, units, dimension
+        hints and bands, and its `interpolation` where it has one, so a
+        banded specification's limit steps on the target's band edges.
 
         Parameters
         ----------
@@ -4791,6 +5200,7 @@ class Bounded:
             ordinate_dim=self.ordinate_dim,
             ordinate_unit=self.ordinate_unit,
             reference_unit=self.reference_unit,
+            dimension_hint=self.dimension_hint,
             comment=[f'{c} {name}'.strip() for c in self.comment],
             **self._plain_kwargs())
         # a limit is written the way its specification is, so it is read
@@ -5319,6 +5729,51 @@ class TransientSpecification(TimeHistory):
         return ShockSpecification
 
 
+class TimeComparison(DataArray):
+    """Two sets of time responses put on one clock, station by station,
+    to be scored against each other (`core.time_compare`).
+
+    The records come in pairs: record 2k is pair k's first trace (the
+    test, by convention) and record 2k + 1 its second (the model), both
+    on the shared clock `core.time_compare.compare` chose. `pairs` says
+    where each came from, as [first name, record, second name, record];
+    `sources` names the time histories compared; `start` and `stop` are
+    the scoring window, in seconds, inside the clock.
+
+    It is not a `TimeHistory`, on purpose. A time history's records at
+    one DOF and quantity are repeats of one channel, and its spectra
+    average them; here the two records at a DOF are two different
+    signals, and averaging a test with its model would give a number
+    that means nothing. The comparison is read by its scores.
+    """
+
+    function_type = 1
+    abscissa_dim = 'time'
+    complex_ordinate = False
+
+    def __init__(self, abscissa: ArrayLike, ordinate: ArrayLike,
+                 response_dof: str | Sequence[str], *,
+                 pairs: Sequence[Sequence[Any]],
+                 sources: Sequence[str],
+                 start: float, stop: float, **kwargs: Any) -> None:
+        super().__init__(abscissa, ordinate, response_dof, **kwargs)
+        self.pairs: list[list[Any]] = [
+            [str(a), int(i), str(b), int(j)] for a, i, b, j in pairs]
+        if 2 * len(self.pairs) != self.num_records:
+            raise ValueError(f'{len(self.pairs)} pairs need '
+                             f'{2 * len(self.pairs)} records, not '
+                             f'{self.num_records}')
+        self.sources: list[str] = [str(name) for name in sources]
+        self.start: float = float(start)
+        self.stop: float = float(stop)
+
+    def rename_source(self, old: str, new: str) -> None:
+        """Follow a source that was renamed, in `sources` and `pairs`."""
+        self.sources = [new if name == old else name for name in self.sources]
+        self.pairs = [[new if a == old else a, i, new if b == old else b, j]
+                      for a, i, b, j in self.pairs]
+
+
 DATA_CLASSES = {cls.function_type: cls
                 for cls in (TimeHistory, Spectrum, Frf, Psd, Srs,
                             Coherence, MultipleCoherence)}
@@ -5331,7 +5786,7 @@ NAMED_CLASSES = {cls.__name__: cls
                  for cls in (TimeHistory, Spectrum, Frf, Psd, Srs,
                              Coherence, MultipleCoherence,
                              Specification, ShockSpecification,
-                             TransientSpecification)}
+                             TransientSpecification, TimeComparison)}
 
 
 def class_for_function_type(code: int) -> type[DataArray]:

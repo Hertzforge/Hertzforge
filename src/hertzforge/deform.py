@@ -31,6 +31,7 @@ from numpy.typing import ArrayLike
 if TYPE_CHECKING:                                    # pragma: no cover
     from .core.data import DataArray
     from .core.geometry import Geometry
+    from .core.modal_frf import DrivenModes
     from .core.shapes import ShapeSet
 
 AXES = {'X': 0, 'Y': 1, 'Z': 2}
@@ -151,7 +152,75 @@ def envelope_records(data: DataArray, records: Sequence[int] | None = None,
     return of_kind, quantity, len(initial) - len(kept), left_out
 
 
-def dof_directions(geometry: Geometry, dofs: Sequence[str]
+def parse_dofs(dofs: Sequence[str]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(node, axis, negative) for each DOF string, whatever geometry it is on.
+
+    `node` is the node number, -1 where the string names none; `axis` is
+    0, 1 or 2 for a translation along X, Y or Z and -1 for anything else
+    (a rotation, a modal coordinate); `negative` is whether the direction
+    ends in '-'. The rule is `core.data.parse_dof`'s: the leading digits
+    are the node, the rest the direction. A model's set holds millions of
+    DOFs, so they are read as bytes in numpy when they are plain ASCII
+    with no white space (`_parse_ascii`), a million in about 0.1 s, and
+    otherwise in one pass of a regular expression over all of them, six
+    times slower.
+    """
+    if not len(dofs):
+        return (np.empty(0, dtype=np.int64), np.empty(0, dtype=np.int64),
+                np.empty(0, dtype=bool))
+    parsed = _parse_ascii(dofs)
+    if parsed is not None:
+        return parsed
+    text = '\n'.join(str(dof).strip() for dof in dofs)
+    nodes = np.array(_NODE.findall(text))
+    rest = np.array(_REST.findall(text))
+    first = np.char.upper(rest.astype('U1'))
+    axis = np.full(len(rest), -1, dtype=np.int64)
+    for letter, k in AXES.items():
+        axis[first == letter] = k
+    # a number longer than any node id is no node of any geometry
+    length = np.char.str_len(nodes)
+    node = np.where((length > 0) & (length <= 18), nodes, '-1').astype(np.int64)
+    return node, axis, np.char.endswith(rest, '-')
+
+
+def _parse_ascii(dofs: Sequence[str]) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+    """`parse_dofs` read from the strings' bytes, one row of a byte matrix per DOF;
+    None when a string is not plain ASCII or holds white space, which the regular
+    expression's path strips. The same rule: the leading digits are the node (-1
+    for none, or for more than 18), the first character after them its axis
+    whatever its case, and a last character '-' after them a negative direction."""
+    try:
+        raw = np.array(dofs, dtype=np.bytes_)
+    except (UnicodeEncodeError, TypeError, ValueError):
+        return None
+    width = raw.dtype.itemsize
+    if raw.ndim != 1 or width == 0:
+        return None
+    count = len(raw)
+    text = raw.view(np.uint8).reshape(count, width)
+    # rows are padded with zero bytes; any other control or space byte is white space
+    if ((text <= 32) & (text != 0)).any() or (text >= 127).any():
+        return None
+    digit = (text >= 48) & (text <= 57)
+    digits = np.where(digit.all(axis=1), width, np.argmin(digit, axis=1))
+    node = np.zeros(count, dtype=np.int64)
+    for j in range(min(width, 18)):
+        node = np.where(j < digits, node * 10 + (text[:, j].astype(np.int64) - 48), node)
+    node[(digits == 0) | (digits > 18)] = -1
+    rows = np.arange(count)
+    # the character after the digits, upper-cased (0xDF clears the case bit of a letter)
+    after = np.where(digits < width, text[rows, np.minimum(digits, width - 1)], 0) & 0xDF
+    axis = np.full(count, -1, dtype=np.int64)
+    for letter, k in AXES.items():
+        axis[after == ord(letter)] = k
+    filled = text != 0
+    length = np.where(filled.any(axis=1), width - np.argmax(filled[:, ::-1], axis=1), 0)
+    negative = (length > digits) & (text[rows, np.maximum(length - 1, 0)] == ord('-'))
+    return node, axis, negative
+
+
+def dof_directions(geometry: Geometry, dofs: Sequence[str], parsed: tuple | None = None
                    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """(rows, directions, used) for the DOFs this geometry can move.
 
@@ -160,27 +229,27 @@ def dof_directions(geometry: Geometry, dofs: Sequence[str]
     `dofs` of the ones kept. Rotational DOFs, DOFs that do not parse,
     and DOFs on nodes the geometry does not have are dropped.
 
-    The strings are parsed in one pass of a regular expression over all
-    of them (the rule of `core.data.parse_dof`: the leading digits are
-    the node, the rest the direction), so a set of 400,000 DOFs takes a
-    fraction of a second; parsed one at a time it took two seconds, and
-    a mode shape view parses the set once per mode.
+    `parsed` is `parse_dofs(dofs)` when the caller keeps it: a shape set
+    keeps its own (`ShapeSet._parsed_dofs`), so a model of hundreds of
+    thousands of DOFs is parsed once and not on every projection.
     """
     used = np.zeros(len(dofs), dtype=bool)
     if not len(dofs):
         return np.empty(0, dtype=np.int64), np.empty((0, 3)), used
-    parsed = _DOF.findall('\n'.join(str(dof).strip() for dof in dofs))
-    nodes = np.array([node for node, _ in parsed], dtype=object)
-    rest = np.array([direction for _, direction in parsed], dtype=object)
-    first = np.array([(d[:1] or ' ').upper() for d in rest])
-    axis = np.array([AXES.get(f, -1) for f in first], dtype=np.int64)
-    known = {int(node): row for row, node in enumerate(geometry.node_id)}
-    row = np.array([known.get(int(n), -1) if n else -1 for n in nodes], dtype=np.int64)
+    node, axis, negative = parse_dofs(dofs) if parsed is None else parsed
+    ids = np.asarray(geometry.node_id, dtype=np.int64)
+    order = np.argsort(ids, kind='stable')
+    ordered = ids[order]
+    row = np.full(len(node), -1, dtype=np.int64)
+    if len(ordered):
+        # the last of a node id given twice, as a lookup built in order keeps it
+        at = np.clip(np.searchsorted(ordered, node, side='right') - 1, 0, None)
+        row = np.where((node >= 0) & (ordered[at] == node), order[at], -1)
     used[:] = (axis >= 0) & (row >= 0)
     if not used.any():
         return np.empty(0, dtype=np.int64), np.empty((0, 3)), used
     rows = row[used]
-    sign = np.where([d.endswith('-') for d in rest[used]], -1.0, 1.0)
+    sign = np.where(negative[used], -1.0, 1.0)
     directions = np.zeros((len(rows), 3))
     directions[np.arange(len(rows)), axis[used]] = sign
     cs_rotation = _cs_rotations(geometry)
@@ -194,8 +263,9 @@ def dof_directions(geometry: Geometry, dofs: Sequence[str]
 
 
 #: one DOF string per line: its leading digits (the node, which may be
-#: absent) and the rest (the direction)
-_DOF = re.compile(r'^(\d*)(.*)$', re.MULTILINE)
+#: absent), and the rest (the direction)
+_NODE = re.compile(r'^(\d*)', re.MULTILINE)
+_REST = re.compile(r'^\d*(.*)$', re.MULTILINE)
 
 
 def _cs_rotations(geometry: Geometry) -> dict[int, np.ndarray]:
@@ -255,24 +325,6 @@ def _passes(targets):
     return [np.asarray(group, dtype=np.int64) for group in groups if group]
 
 
-def model_size(geometry: Geometry) -> float:
-    """The length of the geometry's bounding-box diagonal, which
-    deflections are scaled against; 1.0 for a geometry with no extent."""
-    low, high = geometry.extent
-    diagonal = float(np.linalg.norm(np.asarray(high) - np.asarray(low)))
-    return diagonal or 1.0
-
-
-def auto_scale(geometry: Geometry, peak: float,
-               fraction: float = 0.1) -> float:
-    """The scale that draws a deflection of `peak` at `fraction` of the
-    model size (`model_size`); 1.0 when `peak` is zero or not finite."""
-    peak = float(abs(peak))
-    if not peak or not np.isfinite(peak):
-        return 1.0
-    return fraction * model_size(geometry) / peak
-
-
 class Deflection:
     """Node offsets as a function of one parameter (a phase, or a sample
     index).
@@ -296,7 +348,7 @@ class Deflection:
     @property
     def peak(self) -> float:
         """The largest single displacement component over the whole
-        animation, which the animator scales against."""
+        animation, 0.0 when nothing moves."""
         raise NotImplementedError
 
     @property
@@ -374,9 +426,10 @@ class OdsDeflection(Deflection):
     Every line is drawn at full scale: the pattern is normalized by its
     own largest record, so an anti-resonance shows its shape as clearly
     as a peak. How large the response is at that line is shown by the
-    plot's curve. The pattern's overall phase is also rotated so that
-    phase zero is its fullest deflection, since a steady state has no
-    time origin.
+    plot's curve, and `scale` is what the pattern was divided by, so the
+    true values are the offsets times `scale`. The pattern's overall
+    phase is also rotated so that phase zero is its fullest deflection,
+    since a steady state has no time origin.
     """
 
     def __init__(self, geometry: Geometry, dofs: Sequence[str],
@@ -410,11 +463,21 @@ class OdsDeflection(Deflection):
         self._line = int(np.clip(index, 0, self.num_lines - 1))
         self._bake()
 
+    def _columns_at(self, lines):
+        """The records' values at `lines`, records × lines."""
+        return self._ordinate[:, lines]
+
+    def _survey_lines(self):
+        """The lines `peak_magnitude` reads."""
+        return np.arange(self.num_lines)
+
     def _bake(self):
-        column = self._ordinate[:, self._line]
+        column = self._columns_at(np.array([self._line]))[:, 0]
         # each line at its own full scale: the shape is the answer here,
         # the amplitude is the curve on the plot
         strongest = float(np.abs(column).max(initial=0.0))
+        # the true values are the pattern times this; not a number where the line has no shape
+        self.scale: float = strongest if strongest else 1.0
         if strongest:
             column = column / strongest
         # a steady state has no time origin, so the pattern's global
@@ -448,9 +511,9 @@ class OdsDeflection(Deflection):
 
     @property
     def peak(self) -> float:
-        """1.0, the value the animator scales against, or 0.0 when there
-        is no data. Every line is normalized to its own largest record, so
-        the largest DOF value any line shows is 1."""
+        """1.0, or 0.0 when there is no data. Every line is normalized to
+        its own largest record, so the largest DOF value any line shows
+        is 1."""
         return 1.0 if self.num_lines and np.any(self._ordinate) else 0.0
 
     @property
@@ -467,8 +530,9 @@ class OdsDeflection(Deflection):
             return 0.0
         largest = 0.0
         chunk = max(1, int(4e6) // (3 * nodes) or 1)
-        for start in range(0, self.num_lines, chunk):
-            block = self._ordinate[:, start:start + chunk]
+        lines = self._survey_lines()
+        for start in range(0, len(lines), chunk):
+            block = self._columns_at(lines[start:start + chunk])
             norms = np.abs(block).max(axis=0)
             block = block / np.where(norms, norms, 1.0)
             spread = np.zeros((nodes, block.shape[1], 3), dtype=np.complex128)
@@ -484,31 +548,132 @@ class OdsDeflection(Deflection):
         return largest
 
 
+class ModalOdsDeflection(OdsDeflection):
+    """The operating deflection shape of a force at one DOF, from each
+    mode's modal coordinate per unit of that force and the modes'
+    shapes: at a line, the shapes scaled by the coordinates and summed.
+
+    It reads as `OdsDeflection` does, a line at a time at full scale,
+    and makes the pattern when a line is asked for. The response at
+    every DOF and every line is never held: a model of a million DOFs
+    with fifty modes costs its shapes, where its FRFs on four thousand
+    lines would be sixty gigabytes.
+
+    A line where a coordinate is not a number (a rigid-body mode's
+    displacement at 0 Hz) has no shape and is drawn at rest;
+    `line_defined` says so.
+    """
+
+    #: the most values (DOFs × lines) `peak_magnitude` reads exactly;
+    #: past it, it reads the strongest lines
+    EXACT_BUDGET = 50_000_000
+
+    #: how many of the strongest lines are read past the budget
+    STRONGEST_LINES = 64
+
+    def __init__(self, geometry: Geometry, dofs: Sequence[str],
+                 shapes: ArrayLike, coordinates: ArrayLike) -> None:
+        """`dofs` are the set's DOFs, `shapes` its real shape values at
+        them, one row per mode used, and `coordinates` the modal
+        coordinates, one row per mode in the same order."""
+        rows, directions, used = dof_directions(geometry, dofs)
+        # DOF-major, so a line's pattern is one matrix-vector product
+        self._phi = np.ascontiguousarray(
+            np.real(np.asarray(shapes))[:, used].T, dtype=float)
+        self._coordinates = np.ascontiguousarray(
+            np.asarray(coordinates, dtype=np.complex128))
+        self._directions = directions
+        self.rows, self._targets = _unique_rows(rows)
+        self._real = np.zeros((len(self.rows), 3))
+        self._imag = np.zeros((len(self.rows), 3))
+        self._buffer = np.empty_like(self._real)
+        self.num_lines: int = (self._coordinates.shape[1]
+                               if len(rows) else 0)
+        self._line = 0
+        if self.num_lines:
+            self._bake()
+
+    def _columns_at(self, lines):
+        block = self._phi @ self._coordinates[:, lines]
+        block[:, ~np.isfinite(block).all(axis=0)] = 0.0
+        return block
+
+    def _reach(self) -> np.ndarray:
+        """An upper bound on the largest DOF value at each line: each
+        coordinate's size times the most its mode moves any DOF. -1
+        where the line has no shape."""
+        if not self._phi.size:
+            return np.full(self.num_lines, -1.0)
+        with np.errstate(invalid='ignore'):
+            bound = np.abs(self._phi).max(axis=0) @ np.abs(self._coordinates)
+        bound[~np.isfinite(bound)] = -1.0
+        return bound
+
+    def _survey_lines(self):
+        if self._phi.shape[0] * self.num_lines <= self.EXACT_BUDGET:
+            return np.arange(self.num_lines)
+        bound = self._reach()
+        count = min(self.STRONGEST_LINES, self.num_lines)
+        strongest = np.argpartition(bound, self.num_lines - count)[
+            self.num_lines - count:]
+        own = np.nan_to_num(np.abs(self._coordinates)).argmax(axis=1)
+        return np.unique(np.concatenate([strongest, own]))
+
+    @property
+    def line_defined(self) -> bool:
+        """Whether the line shown has a shape: False where a coordinate
+        is not a number."""
+        return bool(self.num_lines) and bool(
+            np.isfinite(self._coordinates[:, self._line]).all())
+
+    @property
+    def strongest_line(self) -> int:
+        """The line where the modes reach furthest (`_reach`), which is
+        where the cursor starts."""
+        if not self.num_lines:
+            return 0
+        return int(np.argmax(self._reach()))
+
+    @property
+    def peak(self) -> float:
+        """1.0, or 0.0 when nothing moves at any line."""
+        return 1.0 if self.num_lines and self._reach().max() > 0.0 else 0.0
+
+
+def modal_ods_deflection(geometry: Geometry, shapes: ShapeSet,
+                         driven: DrivenModes) -> ModalOdsDeflection:
+    """The operating deflection shape on `geometry` of the force
+    `driven` is for (`core.modal_frf.driven_modes`), through `shapes`,
+    the set its modal coordinates are of."""
+    if shapes.is_complex:
+        raise ValueError('a complex shape set cannot show modal '
+                         'coordinates as motion')
+    if driven.modes[-1] >= shapes.num_shapes:
+        raise ValueError(f'the set has {shapes.num_shapes} modes, and the '
+                         f'modal FRFs reach M{driven.modes[-1] + 1}')
+    return ModalOdsDeflection(
+        geometry, shapes.coordinate,
+        np.asarray(shapes.shape_matrix)[driven.modes], driven.coordinates)
+
+
 class EnvelopeDeflection(Deflection):
     """The envelope of a PSD at one line, which can be moved.
 
     An autospectrum gives each DOF an amplitude, the square root of the
     PSD value, and no phase or sign. So what is drawn is the envelope:
-    the extreme each DOF reaches, with no claim about when. One of these
-    deflects a copy of the geometry by +pattern; the animator draws a
-    second copy at -pattern by giving it a negative scale, and the pair
-    is the envelope.
+    the extreme each DOF reaches, with no claim about when. This gives
+    the +pattern, which the service hands the 3-D view as one real mode
+    shape (`service.show`); swung as a mode is, it reaches -pattern as
+    well, and the pair is the envelope.
 
     `line` moves as `OdsDeflection`'s does, and each line is drawn at its
-    own full scale for the same reason. The level is shown by color, on
-    an absolute scale: `node_decibels` gives each node's level against
-    the loudest node at any line, with `FLOOR_DB` as the bottom.
+    own full scale for the same reason.
 
     A node measured along two axes is drawn at the in-phase diagonal of
     the two, because two copies of the geometry cannot show the four
     corners of the true rectangle. That is exact for single-axis surveys,
     and the plotting guide says so for the rest.
     """
-
-    #: the bottom of the color scale, in dB below the loudest node at
-    #: any line: two decades of amplitude (four of power), below which
-    #: everything reads equally quiet
-    FLOOR_DB = -40.0
 
     def __init__(self, geometry: Geometry, dofs: Sequence[str],
                  ordinate: ArrayLike) -> None:
@@ -521,10 +686,8 @@ class EnvelopeDeflection(Deflection):
         self._directions = directions
         self.rows, self._targets = _unique_rows(rows)
         self._offsets = np.zeros((len(self.rows), 3))
-        self._db = np.zeros(len(self.rows))
         self.num_lines: int = self._amplitude.shape[1] if len(rows) else 0
         self._line = 0
-        self._loudest = self._loudest_norm()
         if self.num_lines:
             self._bake()
 
@@ -535,17 +698,6 @@ class EnvelopeDeflection(Deflection):
                   columns[:, :, np.newaxis]
                   * self._directions[:, np.newaxis, :])
         return np.sqrt(np.einsum('ijk,ijk->ij', spread, spread))
-
-    def _loudest_norm(self) -> float:
-        """The largest travel any node has at any line — the 0 dB mark."""
-        if not len(self.rows) or not self.num_lines:
-            return 0.0
-        largest = 0.0
-        chunk = max(1, int(4e6) // (3 * max(len(self.rows), 1)) or 1)
-        for start in range(0, self.num_lines, chunk):
-            norms = self._node_norms(self._amplitude[:, start:start + chunk])
-            largest = max(largest, float(norms.max(initial=0.0)))
-        return largest
 
     @property
     def line(self) -> int:
@@ -562,14 +714,8 @@ class EnvelopeDeflection(Deflection):
 
     def _bake(self):
         column = self._amplitude[:, self._line]
-        norms = self._node_norms(column[:, np.newaxis])[:, 0]
-        with np.errstate(divide='ignore'):
-            self._db = (np.clip(20.0 * np.log10(norms / self._loudest),
-                                self.FLOOR_DB, 0.0)
-                        if self._loudest else
-                        np.full(len(self.rows), self.FLOOR_DB))
         # each line at its own full scale, the ODS's own convention: the
-        # shape is the answer here, the level is the color
+        # shape is the answer here, and the level is read off the curves
         strongest = float(column.max(initial=0.0))
         if strongest:
             column = column / strongest
@@ -586,15 +732,9 @@ class EnvelopeDeflection(Deflection):
 
     def offsets(self, parameter: float) -> np.ndarray:
         """The +pattern at the current line. `parameter` is not used:
-        the line sets the pattern, and the sign is the animator's
-        scale."""
+        the line sets the pattern, and the view's swing gives the
+        sign."""
         return self._offsets
-
-    def node_decibels(self) -> np.ndarray:
-        """Each moving node's level at the current line, in dB relative
-        to the loudest node at any line (0 dB), no lower than
-        `FLOOR_DB`. The color scale shows these values."""
-        return self._db
 
     @property
     def peak(self) -> float:
@@ -605,8 +745,7 @@ class EnvelopeDeflection(Deflection):
     @property
     def peak_magnitude(self) -> float:
         """The furthest any node gets, with each line at its normalized
-        scale. The animator does not use it when it fixes the color
-        range in dB, but every deflection provides it."""
+        scale."""
         if not len(self.rows) or not self.num_lines:
             return 0.0
         largest = 0.0

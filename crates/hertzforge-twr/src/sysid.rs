@@ -1,6 +1,14 @@
 //! System identification ("ranging" / pretest): low-level broadband excitation
-//! through the [`crate::player::ReferencePlayer`], then the Welch Hv FRF +
-//! coherence estimate (`hertzforge_dsp::frf::h_estimate_hv_with_coherence`).
+//! through the [`crate::player::ReferencePlayer`], then the Welch H1 FRF +
+//! coherence estimate (`hertzforge_dsp::frf::h_estimate_h1_with_coherence`).
+//!
+//! # Estimator
+//!
+//! `H1 = Gxy/Gxx`: response noise averages out of the cross spectrum, where
+//! `sqrt(Gyy/Gxx)` reads the gain high by `1/sqrt(coherence)` (about 5% at the
+//! 0.9 per-bin floor) and would start the first drive that much low. The drive
+//! is the commanded excitation, so there is no input noise to bias H1 low. The
+//! phase is the cross spectrum's either way.
 //!
 //! # Excitation scale
 //!
@@ -182,15 +190,15 @@ impl SysIdConfig {
         x
     }
 
-    /// Estimate the FRF + coherence from a played (drive, response) pair and
-    /// apply the coherence hold gate.
+    /// Estimate the H1 FRF + coherence from a played (drive, response) pair
+    /// and apply the coherence hold gate.
     pub fn estimate(
         &self,
         drive: &[f64],
         response: &[f64],
         fs_hz: f64,
     ) -> Result<SysIdResult, TwrError> {
-        let (h, coherence) = frf::h_estimate_hv_with_coherence(drive, response, fs_hz, self.nfft);
+        let (h, coherence) = frf::h_estimate_h1_with_coherence(drive, response, fs_hz, self.nfft);
         let df = fs_hz / self.nfft as f64;
         let (mut sum, mut cnt) = (0.0f64, 0usize);
         for (k, &c) in coherence.iter().enumerate() {

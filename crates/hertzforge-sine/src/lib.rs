@@ -63,7 +63,7 @@ pub use feasibility::assess_sine;
 pub use law::{
     Hold, Identification, LawClock, LawDescriptor, LawFault, LawGuards, LawValues, LiveParam,
     MonotonicClock, ParamSetting, SineControlLaw, SineLawFactory, SineLawSetup, SineOutputRule,
-    TickInputs, TickOutputs,
+    ThreadCpuClock, TickInputs, TickOutputs,
 };
 pub use profile::{
     accel_g_pk_of, crossover_hz, displacement_in_pp_from_accel, import_with_report, pct_to_db,
@@ -94,7 +94,7 @@ pub use service::report::{
 };
 #[cfg(feature = "service")]
 pub use service::{
-    RunMode, ServiceError, SineDisplayChannel, SineDisplaySnapshot, SineService,
+    LevelUnderStep, RunMode, ServiceError, SineDisplayChannel, SineDisplaySnapshot, SineService,
     SineSnapshotPayload,
 };
 pub use sweep_raster::{resample_at, SweepRaster, TracePoint, SWEEP_RASTER_POINTS};

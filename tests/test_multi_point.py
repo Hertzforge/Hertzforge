@@ -324,6 +324,35 @@ def test_a_cross_term_is_not_a_control_channel():
     assert control_channels(reference(('1Z+', '2Z+')), cpsd) == [0, 1]
 
 
+def _complex_reference():
+    """`reference(('1Z+', '2Z+'))` with a complex cross term 2Z+/1Z+ added:
+    its ordinate is complex, its two autospectra real."""
+    rows = np.array([[LEVEL, LEVEL], [LEVEL, LEVEL], [0.1 + 0.2j, 0.1 + 0.2j]])
+    factor = 10.0 ** 0.3
+    return Specification([20.0, 2000.0], rows, response_dof=['1Z+', '2Z+', '2Z+'],
+                         reference_dof=['1Z+', '2Z+', '1Z+'], ordinate_dim=[PSD_DIM] * 3,
+                         warning_lower=rows.real / factor, warning_upper=rows.real * factor)
+
+
+def test_a_complex_reference_is_read_by_its_autospectrum_without_a_cast_warning():
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter('error', np.exceptions.ComplexWarning)
+        held = multi_point(_complex_reference(), run(2.5, 1.2), channels=[0, 1],
+                           composite_band=(-3.0, 3.0), scale_db=0)
+    plain = multi_point(reference(('1Z+', '2Z+')), run(2.5, 1.2), channels=[0, 1],
+                        composite_band=(-3.0, 3.0), scale_db=0)
+    assert held.result == plain.result
+    assert held.composite_text == plain.composite_text == '−3/+3 dB'
+
+
+def test_a_cross_term_is_no_reference_record():
+    with pytest.raises(ValueError, match=r'the specification record 2Z\+/1Z\+ is a cross '
+                                         r'term: a cross term is judged by its coherence'):
+        multi_point(_complex_reference(), run(1.0, 1.0), channels=[0, 1], spec_record=2)
+
+
 def test_two_records_at_one_dof_are_named_by_record():
     measured = run(1.0, 1.0, dofs=['1Z+', '1Z+'],
                    dims=[PSD_DIM, 'force**2/frequency'])

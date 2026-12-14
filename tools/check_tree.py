@@ -9,7 +9,9 @@
    NOTICES and not read. An address that cannot be written without an
    organization's name, such as a dependency's repository, is listed in
    REFERENCES, as a hash of the exact address; it is taken out of its line
-   and the rest of the line is read as usual.
+   and the rest of the line is read as usual. One name, listed in CREDITED,
+   may stand in the credit files (CREDIT_FILES) as the source of a credited
+   concept, on a line with no hardware word (HARDWARE_WORDS).
 2. **Every Python file checked.** Every tracked Python file is in a scope of
    `check_licenses.SCOPES`, so `check_licenses.py`, run in each scope's
    installed environment, checks its imports and every package installed
@@ -101,8 +103,10 @@ REFERENCES = frozenset({
 _WORD = re.compile(r'[a-z0-9]+')
 
 #: an address in a line: a scheme, `://`, and everything to the next space,
-#: quote or bracket
-_ADDRESS = re.compile(r'[a-z][a-z0-9+.-]*://[^\s\'"<>()\[\]]+', re.IGNORECASE)
+#: quote or bracket. The scheme is at most 32 characters: unbounded, the search
+#: takes time in the square of a line's length on a long run of scheme
+#: characters with no `://` (a data URI in a one-file page), hours on one line.
+_ADDRESS = re.compile(r'[a-z][a-z0-9+.-]{0,31}://[^\s\'"<>()\[\]]+', re.IGNORECASE)
 
 
 def phrase_hash(text: str) -> str:

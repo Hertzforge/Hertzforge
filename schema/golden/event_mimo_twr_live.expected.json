@@ -1,0 +1,53 @@
+{
+ "type": "event",
+ "topic": "mimo_twr.live",
+ "seq": 402,
+ "data": {
+  "run_id": "mimo-twr-0003",
+  "source": "SIM",
+  "state": "running",
+  "phase": "iterating",
+  "mode": "auto",
+  "t_s": 7.5,
+  "level_db": 0,
+  "rung": 1,
+  "plays": {
+   "done": 2,
+   "at_rung": 1,
+   "of_rung": 8,
+   "repeats": 0,
+   "of_repeats": 0
+  },
+  "play": {
+   "index": 2,
+   "kind": "play",
+   "frames_done": 2,
+   "frames": 4
+  },
+  "last": {
+   "passed": true,
+   "global_rms_error_pct": 12.5,
+   "controls": [
+    {
+     "channel": "1",
+     "passed": true,
+     "rms_error_pct": 12.5,
+     "peak_error_pct": 6.25,
+     "spectral_error_db": 1.5,
+     "short_time_rms_db": -0.25,
+     "correlation": 0.875
+    },
+    {
+     "channel": "2",
+     "passed": true,
+     "rms_error_pct": 12.5,
+     "peak_error_pct": 6.25,
+     "spectral_error_db": 1.5,
+     "short_time_rms_db": -0.25,
+     "correlation": 0.875
+    }
+   ]
+  },
+  "views": []
+ }
+}

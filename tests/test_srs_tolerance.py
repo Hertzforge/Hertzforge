@@ -512,6 +512,19 @@ def test_the_rms_reading_refuses_what_the_points_rule_refuses(case):
     assert scored.db == pytest.approx(2.0, abs=1e-9)
 
 
+def test_lines_that_are_infinite_are_unread_in_both_readings():
+    """The top of the spectrum infinite: neither reading counts those
+    lines as reached, so both say the same part is not read."""
+    spec = requirement()
+    run = measured(spec)
+    top = spec.abscissa > 1000.0
+    run.ordinate[0, top] = np.inf
+    (row,) = srs_errors(spec, run)
+    said = srs_tolerance(spec, run)['unread']
+    assert said is not None and 'spectrum from 10 to 958.9 Hz' in said
+    assert row.unread == said
+
+
 def test_two_undeclared_srs_are_compared_and_say_so():
     """Neither side's units declared: both are raw numbers, compared on
     trust that they share a unit, and every reading says so."""

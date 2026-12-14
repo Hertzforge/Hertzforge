@@ -19,14 +19,21 @@
 
 use super::backend::{Interruptible, ABORT, STOP};
 use super::config::{check_grid, Grid, WireConfig};
-use super::view::{Alarm, End, Inputs, LimitLines, LiveChannel, RunView, State, StationRef};
+use super::record::{self as rec, Spectra};
+use super::view::{
+    Alarm, End, Inputs, LimitLines, LiveChannel, RecordRef, RunView, State, StationRef,
+};
 use crate::protocol::{num, ErrorCode, MethodError};
+use crate::record::tap::{self, Recording};
+use crate::record::{outcome, ProblemFn, RecordStatus, RunRecord};
+use crate::session::{Signed, UNNAMED_SENDER};
 use crate::station::{self, class_name, NiScanner, StationPlan};
 use crate::table::{role_name, unit_name, Report};
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
 use hertzforge_random::service::engine::BlockObserver;
 use hertzforge_random::service::ramp::DriveRamp;
 use hertzforge_random::service::report::EventKind;
+use hertzforge_random::service::vrms_words;
 use hertzforge_random::{RandomService, RunMode, RunState, ServiceError, TripKind};
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -36,9 +43,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 
-/// Who stops a run when the service shuts down (`Service::shutdown`). Its safe stop
-/// says so; a safe stop by anyone else is the orphan clock's.
-pub const SHUTDOWN_BY: &str = "the service (shutting down)";
+pub use crate::session::SHUTDOWN_BY;
 
 /// A run log entry (schema/PROTOCOL.md, "Run Log").
 #[derive(Debug, Clone, PartialEq)]
@@ -80,6 +85,36 @@ pub struct RunShared {
     /// Told after every publish, with the run id and the view published, so every
     /// change of state reaches the service in order (none is folded into a later one).
     pub notify: tokio::sync::mpsc::UnboundedSender<Notice>,
+    /// The run's record from arm on: every log entry is appended to it as it is made.
+    pub record: Mutex<Option<crate::record::LogHandle>>,
+    /// The `data` of the entries made before the record was attached, by their
+    /// place in the log, for `attach_record` to carry into the record.
+    early_data: Mutex<Vec<(u64, Value)>>,
+    /// The input frames the station has delivered since it started
+    /// ([`NO_FRAME`] before the first), for the record's entries.
+    pub station_frame: Arc<AtomicU64>,
+}
+
+/// [`RunShared::station_frame`] before the station has delivered a frame.
+pub const NO_FRAME: u64 = u64::MAX;
+
+impl RunShared {
+    /// What the service and the run thread share at configure.
+    pub fn new(initial: RunView, notify: tokio::sync::mpsc::UnboundedSender<Notice>) -> RunShared {
+        RunShared {
+            view: Mutex::new(Arc::new(initial)),
+            log: Mutex::new(Vec::new()),
+            signal: Arc::new(AtomicU8::new(0)),
+            ended_by: Mutex::new(None),
+            pending_stop: Mutex::new(None),
+            ramp: Mutex::new(None),
+            requested_level: Mutex::new(None),
+            notify,
+            record: Mutex::new(None),
+            early_data: Mutex::new(Vec::new()),
+            station_frame: Arc::new(AtomicU64::new(NO_FRAME)),
+        }
+    }
 }
 
 impl RunShared {
@@ -101,17 +136,81 @@ impl RunShared {
     }
 
     pub fn add_log(&self, kind: &'static str, text: impl Into<String>) {
+        self.add_log_data(kind, text, None);
+    }
+
+    /// A log entry with structured facts for the record (`data`): the level of a
+    /// level change, the facts of an alarm, a trip or an overload, who acted.
+    pub fn add_log_data(&self, kind: &'static str, text: impl Into<String>, data: Option<Value>) {
         let mut log = match self.log.lock() {
             Ok(l) => l,
             Err(p) => p.into_inner(),
         };
         let seq = log.len() as u64;
-        log.push(LogEntry {
+        let entry = LogEntry {
             seq,
             at_unix: now_unix(),
             kind,
             text: text.into(),
-        });
+        };
+        // Appended in the order the entries are made: the hand-off never waits.
+        if let Ok(record) = self.record.lock() {
+            match record.as_ref() {
+                Some(r) => r.append(self.record_entry(&entry, data)),
+                None => {
+                    if let (Some(d), Ok(mut early)) = (data, self.early_data.lock()) {
+                        early.push((seq, d));
+                    }
+                }
+            }
+        }
+        log.push(entry);
+    }
+
+    /// An entry as the record holds it: the wire's members, the station frame
+    /// when the station has delivered one, and `data` when there is any.
+    pub fn record_entry(&self, e: &LogEntry, data: Option<Value>) -> Value {
+        let frame = self.station_frame.load(Ordering::Relaxed);
+        let mut v = json!({"seq": e.seq, "at_unix": e.at_unix,
+                           "frame": if frame == NO_FRAME { Value::Null } else { Value::from(frame) },
+                           "kind": e.kind, "text": e.text});
+        if let (Some(d), Value::Object(m)) = (data, &mut v) {
+            m.insert("data".into(), d);
+        }
+        v
+    }
+
+    /// Start appending the log to the run's record: the entries made so far first,
+    /// in order, then every later entry as it is made. Done under the log's lock, so
+    /// none is missed or written twice.
+    pub fn attach_record(&self, handle: crate::record::LogHandle) {
+        let log = match self.log.lock() {
+            Ok(l) => l,
+            Err(p) => p.into_inner(),
+        };
+        let early = match self.early_data.lock() {
+            Ok(mut d) => std::mem::take(&mut *d),
+            Err(p) => std::mem::take(&mut *p.into_inner()),
+        };
+        let mut early = early.into_iter().peekable();
+        for e in log.iter() {
+            let data = early.next_if(|(seq, _)| *seq == e.seq).map(|(_, d)| d);
+            handle.append(self.record_entry(e, data));
+        }
+        if let Ok(mut r) = self.record.lock() {
+            *r = Some(handle);
+        }
+    }
+
+    /// Stop appending to the record (the run has ended).
+    pub fn detach_record(&self) {
+        let _log = match self.log.lock() {
+            Ok(l) => l,
+            Err(p) => p.into_inner(),
+        };
+        if let Ok(mut r) = self.record.lock() {
+            *r = None;
+        }
     }
 
     fn publish(&self, view: RunView) {
@@ -140,6 +239,12 @@ pub struct ArmContext {
     /// The service's local data directory: the hardware lock lives here.
     pub data_root: PathBuf,
     pub bind: String,
+    /// The table's revision, for the run's record.
+    pub revision: u64,
+    /// The devices of the last scan, for the record's models and serial numbers.
+    pub devices: Vec<hertzforge_hal::DiscoveredDevice>,
+    /// The sender of the arm or the start, for its log entries.
+    pub by: String,
 }
 
 type Reply<T> = oneshot::Sender<Result<T, MethodError>>;
@@ -147,7 +252,7 @@ type Reply<T> = oneshot::Sender<Result<T, MethodError>>;
 /// A request to the run thread.
 pub enum Cmd {
     Arm {
-        ack: Option<String>,
+        ack: Option<Signed>,
         ctx: ArmContext,
         reply: Reply<()>,
     },
@@ -155,15 +260,21 @@ pub enum Cmd {
         ctx: ArmContext,
         reply: Reply<()>,
     },
+    /// Proceed from the review hold; `by` is how the run log names the seat
+    /// holder who sent it.
     Proceed {
+        by: String,
         reply: Reply<()>,
     },
+    /// Move the level; `by` is how the run log names the seat holder who sent it.
     Level {
         target: LevelTarget,
+        by: String,
         reply: Reply<f64>,
     },
     Mode {
         mode: RunMode,
+        by: String,
         reply: Reply<()>,
     },
     Stop {
@@ -187,6 +298,8 @@ pub struct RunPlan {
     pub capture_root: Option<PathBuf>,
     /// The orphan timeout, for the safe stop's message.
     pub timeout_s: f64,
+    /// How the run's record is written.
+    pub record: crate::record::RecordOptions,
 }
 
 /// The run thread's state.
@@ -200,12 +313,41 @@ struct Actor {
     table: ChannelTable,
     started: Option<Instant>,
     ended_at: Option<f64>,
+    /// The test clock: the station frame at the start and the loop's rate. The
+    /// outcome's duration and time at full level are both on it.
+    start_frame: Option<u64>,
+    loop_fs_hz: f64,
     stop_outcome: &'static str,
     stopped_by: String,
+    /// The run thread has taken a stop request (`stop_cmd`), or the ramp-down the
+    /// socket's thread started on one: its outcome and its log entry are set.
+    stop_taken: bool,
     /// Controller log events already forwarded.
     forwarded: usize,
+    /// How the run log names the sender of the last level command: the level
+    /// change the controller reports for it is theirs.
+    level_by: Option<String>,
     alarm_was: bool,
     sim_frames: Arc<AtomicU64>,
+    /// The run's record, from arm until the run ends.
+    record: Option<RunRecord>,
+    record_status: Option<Arc<RecordStatus>>,
+    /// The record's stream of the drive, when it has one.
+    drive_stream: Option<usize>,
+    run_uid: String,
+    utc_offset_s: Option<i64>,
+    /// The last control loop's spectra, kept at a level change and at the end.
+    last_spectra: Option<Spectra>,
+    spectra_kept: u64,
+    /// For the outcome: whether the last loop ran at full level, the spectra kept
+    /// at full level and their record, and the time held at full level.
+    last_at_full: bool,
+    full_kept: Option<(Spectra, u64)>,
+    /// The spectra a trip was judged on and their record, for the outcome.
+    trip_kept: Option<(Spectra, u64)>,
+    full_level_s: Option<f64>,
+    /// Lines the trust gate has released so far, as the coherence view last showed.
+    released_shown: usize,
 }
 
 fn now_unix() -> f64 {
@@ -273,11 +415,27 @@ pub fn spawn(
             table: ChannelTable::new(),
             started: None,
             ended_at: None,
+            start_frame: None,
+            loop_fs_hz: 0.0,
             stop_outcome: "operator_stop",
-            stopped_by: "the operator".into(),
+            stopped_by: UNNAMED_SENDER.into(),
+            stop_taken: false,
             forwarded: 0,
+            level_by: None,
             alarm_was: false,
             sim_frames: Arc::new(AtomicU64::new(0)),
+            record: None,
+            record_status: None,
+            drive_stream: None,
+            run_uid: String::new(),
+            utc_offset_s: None,
+            last_spectra: None,
+            spectra_kept: 0,
+            last_at_full: false,
+            full_kept: None,
+            trip_kept: None,
+            full_level_s: None,
+            released_shown: 0,
         };
         a.run(rx);
     })
@@ -321,9 +479,15 @@ impl Actor {
         }
         self.svc = None;
         self.lock = None;
+        // The record keeps what it has, `complete: false`: the run did not end.
+        self.shared.detach_record();
+        self.record = None;
     }
 
     fn publish(&mut self) {
+        if let (Some(status), Some(r)) = (self.record_status.as_ref(), self.view.record.as_mut()) {
+            r.problem = status.problem();
+        }
         if let Some(t0) = self.started {
             self.view.elapsed_s = Some(self.ended_at.unwrap_or_else(|| t0.elapsed().as_secs_f64()));
         }
@@ -332,14 +496,22 @@ impl Actor {
 
     fn set(&mut self, state: State, phase: &'static str) {
         if self.view.state != state || self.view.phase != phase {
+            if self.view.phase == "full_level" && phase == "ramping_down" {
+                // The last loop at full level, kept before the controlled stop ramps
+                // the drive down. The end record comes after the ramp, so without
+                // this a completed run held no spectrum taken at full level.
+                self.full_kept = self.last_spectra.clone().map(|s| (s, self.spectra_kept));
+                self.keep_spectra("full_level");
+            }
             if self.view.phase != phase {
-                self.shared.add_log(
+                self.shared.add_log_data(
                     "state",
                     format!(
                         "{} to {}",
                         self.view.phase.replace('_', " "),
                         phase.replace('_', " ")
                     ),
+                    Some(json!({"from": self.view.phase, "to": phase, "state": state.name()})),
                 );
             }
             self.view.state = state;
@@ -359,18 +531,18 @@ impl Actor {
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Proceed { reply } => {
-                let r = self.proceed_cmd();
+            Cmd::Proceed { by, reply } => {
+                let r = self.proceed_cmd(&by);
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Level { target, reply } => {
-                let r = self.level_cmd(target);
+            Cmd::Level { target, by, reply } => {
+                let r = self.level_cmd(target, by);
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Mode { mode, reply } => {
-                let r = self.mode_cmd(mode);
+            Cmd::Mode { mode, by, reply } => {
+                let r = self.mode_cmd(mode, &by);
                 self.publish();
                 let _ = reply.send(r);
             }
@@ -382,10 +554,7 @@ impl Actor {
                 }
             }
             Cmd::Abort { by, reply } => {
-                if self.view.state.is_live() {
-                    self.stopped_by = by;
-                    self.end("operator_abort", "stopped", None, None);
-                }
+                self.operator_abort(Some(by));
                 self.publish();
                 let _ = reply.send(Ok(()));
             }
@@ -394,7 +563,7 @@ impl Actor {
 
     // ---- arm and start -------------------------------------------------------------
 
-    fn arm_cmd(&mut self, ack: Option<String>, ctx: ArmContext) -> Result<(), MethodError> {
+    fn arm_cmd(&mut self, ack: Option<Signed>, ctx: ArmContext) -> Result<(), MethodError> {
         match self.view.state {
             State::Configured | State::Blocked => {}
             State::Finished => return Err(self.finished_refusal()),
@@ -410,6 +579,7 @@ impl Actor {
     }
 
     fn start_cmd(&mut self, ctx: ArmContext) -> Result<(), MethodError> {
+        let by = ctx.by.clone();
         match self.view.state {
             State::Configured | State::Blocked => self.arm(None, ctx)?,
             State::Armed => {}
@@ -417,18 +587,34 @@ impl Actor {
             _ => return Err(self.run_active()),
         }
         self.started = Some(Instant::now());
+        let frame = self.shared.station_frame.load(Ordering::Relaxed);
+        self.start_frame = Some(if frame == NO_FRAME { 0 } else { frame });
         let sysid = self.plan.config.control.pretest_level_db;
         self.view.level_db = Some(sysid);
         self.view.live_level_db = Some(sysid);
         self.view.streaming = true;
         self.set(State::Running, "sysid");
-        self.shared.add_log(
+        self.shared.add_log_data(
             "note",
             format!(
                 "started; system identification at {} against the reference",
                 db(sysid)
             ),
+            Some(json!({"action": "start", "level_db": sysid, "by": by})),
         );
+        if let Some(r) = self.record.as_ref() {
+            let frame = self.shared.station_frame.load(Ordering::Relaxed);
+            let mut patch = serde_json::Map::new();
+            patch.insert(
+                "start".into(),
+                rec::start_json(
+                    now_unix(),
+                    self.utc_offset_s,
+                    if frame == NO_FRAME { 0 } else { frame },
+                ),
+            );
+            r.patch_manifest(patch);
+        }
         Ok(())
     }
 
@@ -454,7 +640,8 @@ impl Actor {
 
     /// Feasibility, the station, the arm gate and the grid at the rate the station
     /// programmed. Nothing is driven.
-    fn arm(&mut self, ack: Option<String>, ctx: ArmContext) -> Result<(), MethodError> {
+    fn arm(&mut self, ack: Option<Signed>, ctx: ArmContext) -> Result<(), MethodError> {
+        let by = ctx.by.clone();
         let cfg = self.plan.config.clone();
         let cfg = &cfg;
         let (report, _) = cfg.check(&ctx.table);
@@ -488,7 +675,32 @@ impl Actor {
         };
         let class = station.station;
         let provenance = station.provenance.clone();
-        let backend = Interruptible::wrap(station.backend, self.shared.signal.clone());
+        let caps = station.backend.caps();
+        // The streams are taken where the station's blocks pass (record::tap): the
+        // inputs as read and the drive as the device accepted it. Their buffers are
+        // made here, before anything runs.
+        let buffers = if cfg.record_streams {
+            rec::tap_buffers(cfg.fs_hz, self.plan.record.stream_buffer_s)
+        } else {
+            1
+        };
+        let (inputs_tap, inputs_link) = tap::pair(
+            rec::input_rows(&table).len(),
+            rec::TAP_BLOCK_FRAMES,
+            buffers,
+        );
+        let (drives_tap, drives_link) = tap::pair(
+            rec::drive_rows(&table).len(),
+            rec::TAP_BLOCK_FRAMES,
+            buffers,
+        );
+        let recorded = Recording::wrap(
+            station.backend,
+            inputs_tap,
+            drives_tap,
+            self.shared.station_frame.clone(),
+        );
+        let backend = Interruptible::wrap(recorded, self.shared.signal.clone());
         let mut svc = RandomService::new(
             built.test,
             table.clone(),
@@ -512,9 +724,13 @@ impl Actor {
         if svc.state() == RunState::FeasibilityBlocked {
             match &ack {
                 Some(a) => {
-                    svc.arm_with_override(a).map_err(arm_refused)?;
-                    self.shared
-                        .add_log("override", format!("operator acknowledgement: {a}"));
+                    svc.arm_with_override(&a.words).map_err(arm_refused)?;
+                    self.shared.add_log_data(
+                        "override",
+                        format!("acknowledgement from {}: {}", a.by, a.words),
+                        Some(json!({"what": "feasibility_exceeded",
+                                    "acknowledgement": a.words, "by": a.by})),
+                    );
                 }
                 None => {
                     self.set(State::Blocked, "feasibility_blocked");
@@ -545,8 +761,114 @@ impl Actor {
         if let Some(item) = r.errors.first() {
             return Err(arm_refused(&item.message));
         }
-        self.view.lines = Some(Arc::new(super::view::lines_on(svc.loop_config(), cfg)));
-        self.view.limits = Arc::new(limit_lines(svc.loop_config(), cfg));
+        let lines = super::view::lines_on(svc.loop_config(), cfg);
+        let limits = limit_lines(svc.loop_config(), cfg);
+
+        // The run's record, before any sample: refused here, the arm is refused and
+        // the station released (nothing has been driven).
+        let armed_unix = now_unix();
+        self.utc_offset_s = rec::utc_offset_s();
+        self.run_uid = rec::run_uid(armed_unix, &self.plan.run_id);
+        let root = self
+            .plan
+            .capture_root
+            .clone()
+            .unwrap_or_else(hertzforge_capture::default_data_root);
+        let streams_off = if !cfg.record_streams {
+            Some("switched off in the setup".to_owned())
+        } else {
+            match hertzforge_capture::free_space_bytes_for(&root) {
+                Ok(free) if free < self.plan.record.free_space_floor_bytes => Some(format!(
+                    "the disk had {} MB free, under the {} MB kept free",
+                    free / 1_000_000,
+                    self.plan.record.free_space_floor_bytes / 1_000_000
+                )),
+                _ => None,
+            }
+        };
+        let (check, derived) = cfg.check(&table);
+        let derived = check.errors.is_empty().then_some(derived).flatten();
+        let law = json!({
+            "id": svc.law_name(), "name": svc.law_name(), "version": null, "sha256": null,
+            "builtin": true, "params": {},
+            "guards": serde_json::to_value(&svc.config().law_guards).unwrap_or(Value::Null),
+        });
+        let facts = rec::ArmFacts {
+            run_id: &self.plan.run_id,
+            run_uid: &self.run_uid,
+            cfg,
+            table: &table,
+            revision: ctx.revision,
+            plan: &ctx.station,
+            class,
+            provenance: &provenance,
+            devices: &ctx.devices,
+            caps: &caps,
+            loop_cfg: svc.loop_config(),
+            grid: &grid,
+            derived: derived.as_ref(),
+            feasibility: self.view.feasibility.as_ref(),
+            law,
+            armed_unix,
+            utc_offset_s: self.utc_offset_s,
+            streams_off: streams_off.clone(),
+            log: Vec::new(),
+        };
+        let begin = rec::begin(&facts, root, (inputs_link, drives_link));
+        let drive_stream = begin.streams.iter().position(|s| s.name == "drives");
+        let shared = self.shared.clone();
+        let problem: ProblemFn = Box::new(move |words: String, data: Value| {
+            shared.add_log_data("record", words.clone(), Some(data));
+            let mut v = (*shared.view()).clone();
+            if let Some(r) = v.record.as_mut() {
+                r.problem = Some(words);
+                shared.publish(v);
+            }
+        });
+        let record = RunRecord::open(begin, &self.plan.record, problem).map_err(|e| {
+            refuse(
+                "record_unwritable",
+                format!(
+                    "The run's record could not be written, so the run did not arm: {}                      ({}). Choose a data folder that can be written.",
+                    e.path.display(),
+                    e.reason
+                ),
+            )
+            .with_detail(json!({"path": e.path.display().to_string(), "reason": e.reason}))
+        })?;
+        self.shared.attach_record(record.log());
+        // The station's agent seat setting at the start, and each change while the
+        // record is open (docs/agent-seat.md).
+        if let Some((words, facts)) = self.plan.record.seat_entry() {
+            self.shared.add_log_data("seat", words, Some(facts));
+        }
+        let seat_log = self.shared.clone();
+        record.on_seat_change(move |words, facts| {
+            seat_log.add_log_data("seat", words, Some(facts));
+        });
+        if let Some(why) = &streams_off {
+            self.shared.add_log_data(
+                "record",
+                format!("the run's streams are not recorded: {why}"),
+                Some(json!({"stream": null, "failed": why})),
+            );
+        }
+        for (name, d, arrays) in std::iter::once(rec::reference_result(&lines))
+            .chain(limits.iter().map(|l| rec::limit_result(l, &table)))
+        {
+            record.put_result(&name, d, arrays, None);
+        }
+        self.view.record = Some(RecordRef {
+            folder: record.folder().display().to_string(),
+            streams: streams_off.is_none(),
+            problem: None,
+        });
+        self.record_status = Some(record.status());
+        self.drive_stream = drive_stream;
+        self.record = Some(record);
+
+        self.view.lines = Some(Arc::new(lines));
+        self.view.limits = Arc::new(limits);
         self.view.grid = grid.clone();
         self.view.clock = Some("shared");
         self.view.station = StationRef {
@@ -569,10 +891,11 @@ impl Actor {
         if let Ok(mut r) = self.shared.ramp.lock() {
             *r = Some(svc.drive_ramp());
         }
+        self.loop_fs_hz = svc.loop_config().fs_hz;
         self.svc = Some(svc);
         self.lock = lock;
         self.set(State::Armed, "armed");
-        self.shared.add_log(
+        self.shared.add_log_data(
             "station",
             format!(
                 "armed on {} at {} Hz, {} Hz lines, {} in the band, shared clock",
@@ -580,6 +903,10 @@ impl Actor {
                 super::config::round(grid.fs_hz, 3),
                 super::config::round(grid.df_hz, 4),
                 grid.lines
+            ),
+            Some(
+                json!({"action": "arm", "class": class_name(class), "fs_hz": grid.fs_hz,
+                        "df_hz": grid.df_hz, "lines": grid.lines, "by": by}),
             ),
         );
         Ok(())
@@ -601,6 +928,7 @@ impl Actor {
                 level_db,
                 target_rms,
                 reached_rms,
+                noise_rms,
                 drive_vrms,
                 ceiling_vrms,
                 probes,
@@ -614,18 +942,26 @@ impl Actor {
                 {
                     format!(
                         "System identification could not reach its level: at its largest drive, \
-                         {ceiling_vrms:.3} V rms, the control response was {reached_rms:.4} \
-                         {unit} rms, short of the {target_rms:.4} {unit} rms that {below} dB below \
-                         the reference asks for. Raise the largest identification drive, or check \
-                         the drive and the sensor."
+                         {} rms, the control response correlated with the drive was {} {unit} \
+                         rms, short of the {} {unit} rms that {below} dB below the reference \
+                         asks for, with {} {unit} rms of noise the drive does not explain. Raise \
+                         the largest identification drive, or check the drive and the sensor.",
+                        vrms_words(ceiling_vrms),
+                        sig3_text(reached_rms),
+                        sig3_text(target_rms),
+                        sig3_text(noise_rms)
                     )
                 } else {
                     format!(
                         "System identification did not settle on its level: after {probes} \
-                         drives the control response was {reached_rms:.4} {unit} rms at \
-                         {drive_vrms:.3} V rms, against the {target_rms:.4} {unit} rms that \
-                         {below} dB below the reference asks for. Check the drive and the \
-                         sensor."
+                         drives the control response correlated with the drive was {} {unit} rms \
+                         at {} rms, against the {} {unit} rms that {below} dB below the \
+                         reference asks for, with {} {unit} rms of noise the drive does not \
+                         explain. Check the drive and the sensor.",
+                        sig3_text(reached_rms),
+                        vrms_words(drive_vrms),
+                        sig3_text(target_rms),
+                        sig3_text(noise_rms)
                     )
                 };
                 self.end(
@@ -656,6 +992,25 @@ impl Actor {
             let curve = svc.coherence_curve();
             self.view.coherence =
                 (curve.len() >= hi && lo < hi).then(|| Arc::new(curve[lo..hi].to_vec()));
+            if let Some(r) = self.record.as_ref() {
+                for (name, d, arrays) in rec::identification_results(
+                    svc.frf_complex(),
+                    curve,
+                    svc.loop_config(),
+                    &self.table,
+                ) {
+                    r.put_result(&name, d, arrays, None);
+                }
+                if let Some(k) = self.drive_stream {
+                    let mut patch = serde_json::Map::new();
+                    patch.insert(
+                        "pipeline_lag_frames".into(),
+                        json!({"frames": svc.sysid_lag_frames(), "how": "measured",
+                               "by": "system identification: drive to control response"}),
+                    );
+                    r.patch_stream(k, patch);
+                }
+            }
         }
         self.set(State::Running, "coherence_gate");
         self.publish();
@@ -664,6 +1019,7 @@ impl Actor {
         let coherence = svc.band_coherence();
         let state = svc.state();
         self.forward_log_now();
+        self.prerun_checks();
         match gate {
             Err(e) => self.after_error(&e.to_string(), "the coherence gate failed"),
             Ok(_) if state == RunState::CoherenceHold => {
@@ -686,6 +1042,7 @@ impl Actor {
             }
             Ok(_) => {
                 if self.shared.signal.load(Ordering::SeqCst) == STOP {
+                    self.take_pending_stop();
                     self.end(self.stop_outcome, "stopped", None, None);
                     return;
                 }
@@ -694,14 +1051,55 @@ impl Actor {
         }
     }
 
+    /// The pre-run checks, once the identification is done: into the state beside
+    /// the arm's verdict, and into the log (so the record) whole.
+    fn prerun_checks(&mut self) {
+        let (Some(svc), Some(lines)) = (self.svc.as_ref(), self.view.lines.as_ref()) else {
+            return;
+        };
+        let checks = crate::prerun::random::for_run(
+            svc,
+            lines,
+            &self.plan.config.control,
+            self.view.grid.df_hz,
+        );
+        self.shared.add_log_data(
+            "feasibility",
+            crate::prerun::log_text(&checks),
+            Some(crate::prerun::log_data(&checks)),
+        );
+        self.view.checks = Some(Arc::new(checks));
+    }
+
+    /// The operator's abort: its request in the log, naming who sent it, then the
+    /// end. The abort's signal can end the run before its queued request is taken
+    /// (a loop it cut short, a ramp-down in progress); the name then comes from
+    /// the socket's thread, which set it before the signal.
+    fn operator_abort(&mut self, by: Option<String>) {
+        if !self.view.state.is_live() {
+            return;
+        }
+        let by = by
+            .or_else(|| self.shared.ended_by.lock().ok().and_then(|b| b.clone()))
+            .unwrap_or_else(|| self.stopped_by.clone());
+        self.shared.add_log_data(
+            "note",
+            format!("abort requested by {by}"),
+            Some(json!({"action": "abort", "by": by})),
+        );
+        self.stopped_by = by;
+        self.end("operator_abort", "aborted", None, None);
+    }
+
     /// Ended by the operator's signal while a long call ran.
     fn interrupted(&mut self) -> bool {
         match self.shared.signal.load(Ordering::SeqCst) {
             ABORT => {
-                self.end("operator_abort", "stopped", None, None);
+                self.operator_abort(None);
                 true
             }
             STOP => {
+                self.take_pending_stop();
                 self.end(self.stop_outcome, "stopped", None, None);
                 true
             }
@@ -749,7 +1147,7 @@ impl Actor {
 
     fn tick(&mut self) {
         if self.shared.signal.load(Ordering::SeqCst) == ABORT {
-            self.end("operator_abort", "stopped", None, None);
+            self.operator_abort(None);
             return;
         }
         let Some(svc) = self.svc.as_mut() else {
@@ -762,20 +1160,29 @@ impl Actor {
             Ok(more) => {
                 self.view.loops += 1;
                 self.view.drive_level_db = Some(base);
-                // The controller started its own controlled stop (its control law
-                // stopped producing a usable drive, or the schedule held full level
-                // for its duration): show the ramp-down as one.
-                let law_stop = more
-                    && self.view.state == State::Running
-                    && self
-                        .svc
-                        .as_ref()
-                        .is_some_and(|s| law_fault_trip(s).is_some() || s.schedule_complete());
-                if law_stop {
+                // A controlled stop is under way, or ended inside this loop: the
+                // controller started its own (its control law stopped producing a
+                // usable drive, or the schedule held full level for its duration),
+                // or the socket's thread started the operator's or the safe stop's
+                // ramp-down. The phase goes straight to ramping down, however short
+                // the ramp, and never back to engaged on the way (the ramp lowers
+                // the level, which `driving_phase` would read as engaged).
+                let controlled_stop = self.view.state == State::Running
+                    && self.svc.as_ref().is_some_and(|s| {
+                        s.state() != RunState::Aborted
+                            && (s.stop_requested_db().is_some()
+                                || law_fault_trip(s).is_some()
+                                || s.schedule_complete())
+                    });
+                if controlled_stop {
                     if let Some(svc) = self.svc.as_ref() {
                         self.view.level_db = Some(svc.commanded_level_db());
                     }
                     self.set(State::Stopping, "ramping_down");
+                    if !more {
+                        // The ramp ended inside this loop: show the stop before the end.
+                        self.publish();
+                    }
                 }
                 self.after_loop();
                 if !more {
@@ -797,7 +1204,8 @@ impl Actor {
         // over an operator stop that arrived during its ramp-down.
         if let (RunState::Stopped, Some(t)) = (svc.state(), law_fault_trip(svc)) {
             let (json, message) = trip_facts(&t, false);
-            self.shared.add_log("trip", message.clone());
+            self.shared
+                .add_log_data("trip", message.clone(), Some(json.clone()));
             self.end("law_fault", "stopped", Some(json), Some(message));
             return;
         }
@@ -807,8 +1215,12 @@ impl Actor {
                 match trip {
                     Some(t) => {
                         let during_sysid = self.view.phase == "sysid";
+                        if !during_sysid {
+                            self.keep_trip_spectra();
+                        }
                         let (json, message) = trip_facts(&t, during_sysid);
-                        self.shared.add_log("trip", message.clone());
+                        self.shared
+                            .add_log_data("trip", message.clone(), Some(json.clone()));
                         self.end("aborted", "aborted", Some(json), Some(message));
                     }
                     None => self.fault("the controller ended the run without a trip record"),
@@ -826,17 +1238,13 @@ impl Actor {
                     Some(format!("Test complete: {} s held at full level.", num(s))),
                 );
             }
-            RunState::Stopped if self.view.state == State::Stopping => {
-                self.end(self.stop_outcome, "stopped", None, None);
-            }
-            // The ramp-down started from the socket's thread arrived before the run
-            // thread took the queued stop request: end as that request says.
-            RunState::Stopped if svc.stop_requested_db().is_some() => {
-                let pending = self.shared.pending_stop.lock().ok().and_then(|p| p.clone());
-                if let Some((outcome, by)) = pending {
-                    self.stop_outcome = outcome;
-                    self.stopped_by = by;
-                }
+            // A controlled stop's ramp-down arrived. When the socket's thread
+            // started it and the run thread has not yet taken the queued request,
+            // end as that request says.
+            RunState::Stopped
+                if self.view.state == State::Stopping || svc.stop_requested_db().is_some() =>
+            {
+                self.take_pending_stop();
                 self.end(self.stop_outcome, "stopped", None, None);
             }
             RunState::Stopped => {
@@ -864,6 +1272,9 @@ impl Actor {
         self.view.level_db = Some(svc.commanded_level_db());
         self.view.mode = st.run_mode;
         self.view.at_level_s = driving.then_some(st.elapsed_at_level_s);
+        if st.state == RunState::FullLevel {
+            self.full_level_s = Some(st.elapsed_at_level_s);
+        }
         self.view.remaining_at_level_s = if driving {
             st.remaining_at_level_s
         } else {
@@ -884,7 +1295,9 @@ impl Actor {
         self.view.reference_rms_g = Some(st.target_grms);
         self.view.control_rms_g = st.measured_grms;
         if self.view.state == State::Running {
-            self.view.phase = driving_phase(svc);
+            // through `set`, so the change of phase is a log entry like any other
+            let phase = driving_phase(svc);
+            self.set(State::Running, phase);
         }
     }
 
@@ -912,6 +1325,15 @@ impl Actor {
         });
         self.view.lines_alarm = rep.final_alarm_lines;
         self.view.lines_abort = rep.final_abort_lines;
+        // The trust gate released lines this loop: the coherence view shows the
+        // coherence it measured them at, at test level.
+        let released = svc.trust_released_lines().len();
+        if released != self.released_shown {
+            self.released_shown = released;
+            let curve = svc.coherence_curve();
+            self.view.coherence =
+                (curve.len() >= hi && lo < hi).then(|| Arc::new(curve[lo..hi].to_vec()));
+        }
 
         // Each enabled input's rms over the band, in its own unit: the controller's
         // own per-channel spectrum for a control row, the same estimate of the last
@@ -975,6 +1397,30 @@ impl Actor {
             data.psd.push(psd_band);
             data.time.push(samples.unwrap_or_default());
         }
+        // The loop's spectra, kept for the record at a level change and at the end.
+        let drive_row = rec::drive_rows(&self.table).first().map(|c| c.index);
+        self.last_at_full = self.view.phase == "full_level";
+        self.last_spectra = rep.final_composite_psd.as_ref().map(|c| Spectra {
+            level_db: self.view.drive_level_db.unwrap_or(st.current_level_db),
+            loop_index: self.view.loops,
+            first_hz: lo as f64 * df,
+            df_hz: df,
+            controls: controls
+                .iter()
+                .zip(rep.final_per_channel_psds.iter())
+                .map(|(i, l)| (*i, band(&l.psd)))
+                .collect(),
+            composite: band(&c.psd),
+            loop_composite: svc.last_loop_composite_psd().map(band).unwrap_or_default(),
+            inputs: self
+                .view
+                .channels
+                .iter()
+                .zip(data.psd.iter())
+                .map(|(ch, p)| (ch.index, p.clone()))
+                .collect(),
+            drive: drive_row.zip(rep.final_drive_psd.as_ref().map(|d| band(&d.psd))),
+        });
         self.view.inputs = Some(Arc::new(data));
         let mut alarms = Vec::new();
         if st.alarm_active && rep.final_alarm_lines > 0 {
@@ -999,7 +1445,7 @@ impl Actor {
 
     // ---- level, mode, review, stop -------------------------------------------------
 
-    fn proceed_cmd(&mut self) -> Result<(), MethodError> {
+    fn proceed_cmd(&mut self, by: &str) -> Result<(), MethodError> {
         if self.view.state != State::Review {
             return Err(wrong_state(&self.view, "Proceeding"));
         }
@@ -1009,16 +1455,17 @@ impl Actor {
             .ok_or_else(|| wrong_state(&self.view, "Proceeding"))?;
         svc.proceed_after_review()
             .map_err(|e| refuse("wrong_state", e.to_string()))?;
-        self.shared.add_log(
+        self.shared.add_log_data(
             "note",
-            "the operator reviewed system identification and proceeded",
+            format!("{by} reviewed system identification and proceeded"),
+            Some(json!({"action": "proceed", "by": by})),
         );
         self.forward_log_now();
         self.engaged();
         Ok(())
     }
 
-    fn level_cmd(&mut self, target: LevelTarget) -> Result<f64, MethodError> {
+    fn level_cmd(&mut self, target: LevelTarget, by: String) -> Result<f64, MethodError> {
         let driving = self.view.state == State::Running
             && matches!(self.view.phase, "engaged" | "full_level");
         if self.view.mode != RunMode::Manual {
@@ -1032,6 +1479,7 @@ impl Actor {
             return Err(wrong_state(&self.view, "A level change"));
         }
         let levels = self.view.levels_db.clone();
+        self.level_by = Some(by);
         let svc = self
             .svc
             .as_mut()
@@ -1065,11 +1513,23 @@ impl Actor {
         Ok(level)
     }
 
-    fn mode_cmd(&mut self, mode: RunMode) -> Result<(), MethodError> {
+    fn mode_cmd(&mut self, mode: RunMode, by: &str) -> Result<(), MethodError> {
         match self.view.state {
             State::Finished => Err(wrong_state(&self.view, "Changing the ladder mode")),
             State::Configured | State::Blocked => {
                 self.plan.config.mode = mode;
+                // The record's setup gives the configuration the run arms with: the
+                // mode handed over before arm is its mode, in `config` as in
+                // `resolved`.
+                if let Some(schedule) = self
+                    .plan
+                    .config
+                    .raw
+                    .get_mut("schedule")
+                    .and_then(Value::as_object_mut)
+                {
+                    schedule.insert("mode".into(), Value::from(super::view::mode_name(mode)));
+                }
                 self.view.mode = mode;
                 Ok(())
             }
@@ -1081,9 +1541,13 @@ impl Actor {
                 svc.set_run_mode(mode)
                     .map_err(|e| refuse("wrong_state", e.to_string()))?;
                 self.view.mode = mode;
-                self.shared.add_log(
+                self.shared.add_log_data(
                     "note",
                     format!("ladder mode {}", super::view::mode_name(mode)),
+                    Some(
+                        json!({"action": "mode", "mode": super::view::mode_name(mode),
+                                "by": by}),
+                    ),
                 );
                 self.forward_log_now();
                 if self.view.state == State::Running {
@@ -1094,26 +1558,39 @@ impl Actor {
         }
     }
 
+    /// A stop the socket's thread started (`RandomRun::begin_stop`) and the run
+    /// thread has not yet taken: take its outcome and log its request.
+    fn take_pending_stop(&mut self) {
+        if self.stop_taken {
+            return;
+        }
+        let pending = self.shared.pending_stop.lock().ok().and_then(|p| p.clone());
+        if let Some((outcome, by)) = pending {
+            self.stop_outcome = outcome;
+            self.stopped_by = by;
+            self.log_stop_request();
+        }
+    }
+
     fn stop_cmd(&mut self, outcome: &'static str, by: String) {
-        if !self.view.state.is_live() || self.view.state == State::Stopping {
+        if !self.view.state.is_live() || self.stop_taken {
+            return;
+        }
+        // Stopping already: the controller's own controlled stop (a request then
+        // changes nothing), or the ramp-down this request started from the
+        // socket's thread, shown as soon as the loop in progress ended.
+        let pending = self
+            .shared
+            .pending_stop
+            .lock()
+            .ok()
+            .is_some_and(|p| p.is_some());
+        if self.view.state == State::Stopping && !pending {
             return;
         }
         self.stop_outcome = outcome;
         self.stopped_by = by;
-        self.shared.add_log(
-            "note",
-            if outcome == "safe_stop" && self.stopped_by == SHUTDOWN_BY {
-                "the control service is shutting down; stopping the run with its shutdown ramp"
-                    .to_owned()
-            } else if outcome == "safe_stop" {
-                format!(
-                    "nobody held control for {} s; stopping the run with its shutdown ramp",
-                    num(self.plan.timeout_s)
-                )
-            } else {
-                format!("stop requested by {}", self.stopped_by)
-            },
-        );
+        self.log_stop_request();
         match self.view.state {
             State::Armed | State::Review => self.end(outcome, "stopped", None, None),
             State::Running if matches!(self.view.phase, "engaged" | "full_level") => {
@@ -1122,18 +1599,56 @@ impl Actor {
                 let stopped = svc.state() == RunState::Stopped;
                 let commanded = svc.commanded_level_db();
                 self.forward_log_now();
-                if r.is_err() || stopped {
+                // The commanded level is where the ramp-down is headed.
+                self.view.level_db = Some(commanded);
+                if r.is_err() {
+                    self.end(outcome, "stopped", None, None);
+                } else if stopped {
+                    // No ramp: the stop is still a controlled stop, shown as one.
+                    self.set(State::Stopping, "ramping_down");
+                    self.publish();
                     self.end(outcome, "stopped", None, None);
                 } else {
-                    // The commanded level is where the ramp-down is headed.
-                    self.view.level_db = Some(commanded);
                     self.set(State::Stopping, "ramping_down");
                 }
             }
             // System identification and the gate end through the station signal,
-            // set by the service before this request was queued.
+            // set by the service before this request was queued; a ramp-down under
+            // way ends at the end of its loop.
             _ => {}
         }
+    }
+
+    /// The stop request's log entry, naming who asked.
+    fn log_stop_request(&mut self) {
+        self.stop_taken = true;
+        let outcome = self.stop_outcome;
+        self.shared.add_log_data(
+            "note",
+            if matches!(outcome, "reset" | "cleared") {
+                format!("{outcome} by {} before start", self.stopped_by)
+            } else if outcome == "safe_stop" && self.stopped_by == SHUTDOWN_BY {
+                "the control service is shutting down; stopping the run with its shutdown ramp"
+                    .to_owned()
+            } else if outcome == "safe_stop" && self.stopped_by == crate::session::LIMIT_BY {
+                format!(
+                    "{}; stopping the run with its shutdown ramp",
+                    crate::session::LIMIT_WORDS.to_lowercase()
+                )
+            } else if outcome == "safe_stop" {
+                format!(
+                    "nobody held control for {} s; stopping the run with its shutdown ramp",
+                    num(self.plan.timeout_s)
+                )
+            } else {
+                format!("stop requested by {}", self.stopped_by)
+            },
+            Some(json!({"action": match outcome {
+                            "safe_stop" | "reset" | "cleared" => outcome,
+                            _ => "stop",
+                        },
+                        "by": self.stopped_by})),
+        );
     }
 
     // ---- the end ------------------------------------------------------------------
@@ -1183,16 +1698,39 @@ impl Actor {
             level.map_or_else(|| "before driving".to_owned(), db),
             elapsed.unwrap_or(0.0)
         );
+        // "at <level> after <t> s" once the loop drove; plainly "before the loop engaged"
+        // when it never did (it read "at before driving after 0.0 s").
+        let (when, from) = if level.is_some() {
+            (format!("at {at}"), format!("from {at}"))
+        } else {
+            (
+                "before the loop engaged".to_owned(),
+                "before the loop engaged".to_owned(),
+            )
+        };
         let message = message.unwrap_or_else(|| match outcome {
-            "operator_stop" => format!("Stopped by {} at {at}.", self.stopped_by),
-            "operator_abort" => format!("Aborted by {} at {at}.", self.stopped_by),
+            "operator_stop" => format!("Stopped by {} {when}.", self.stopped_by),
+            "operator_abort" => format!("Aborted by {} {when}.", self.stopped_by),
+            "reset" => format!(
+                "Reset by {} before start: the armed run never drove, and a new run takes its \
+                 configuration.",
+                self.stopped_by
+            ),
+            "cleared" => format!(
+                "Cleared by {} before start: the armed run never drove.",
+                self.stopped_by
+            ),
             "safe_stop" if self.stopped_by == SHUTDOWN_BY => format!(
                 "The control service was shut down, so it stopped the run with its shutdown ramp, \
-                 from {at}."
+                 {from}."
+            ),
+            "safe_stop" if self.stopped_by == crate::session::LIMIT_BY => format!(
+                "{}, so the service stopped the run with its shutdown ramp, {from}.",
+                crate::session::LIMIT_WORDS
             ),
             "safe_stop" => format!(
                 "Nobody held control for {} s, so the service stopped the run with its shutdown \
-                 ramp, from {at}.",
+                 ramp, {from}.",
                 num(self.plan.timeout_s)
             ),
             _ => "The run ended.".to_owned(),
@@ -1221,8 +1759,125 @@ impl Actor {
         self.set(State::Finished, phase);
         self.view.live_level_db = None;
         self.view.drive_now_db = None;
-        self.shared.add_log("note", message);
+        // Only a stop, an abort or the service's own safe stop was sent by someone:
+        // a completion, a protection, a law's end or a fault has no sender.
+        let by = matches!(outcome, "operator_stop" | "operator_abort" | "safe_stop")
+            .then(|| self.stopped_by.clone());
+        self.shared
+            .add_log_data("note", message, Some(json!({"outcome": outcome, "by": by})));
         self.publish();
+        self.finish_record();
+    }
+
+    /// Keep the last loop's spectra in the record, as the repeating results'
+    /// next record.
+    fn keep_spectra(&mut self, why: &str) {
+        let (Some(r), Some(s)) = (self.record.as_ref(), self.last_spectra.as_ref()) else {
+            return;
+        };
+        let frame = self.shared.station_frame.load(Ordering::Relaxed);
+        let line = json!({"index": self.spectra_kept, "why": why, "level_db": s.level_db,
+                          "loop": s.loop_index,
+                          "frame": if frame == NO_FRAME { Value::Null } else { Value::from(frame) },
+                          "at_unix": now_unix()});
+        for (name, d, arrays) in rec::spectra_results(s, &self.table) {
+            r.put_result(&name, d, arrays, Some(line.clone()));
+        }
+        self.spectra_kept += 1;
+    }
+
+    /// Keep the tripping loop's spectra as a record of their own (`why` `trip`):
+    /// for an envelope abort its composite is the estimate the envelope judged
+    /// (a new level's own estimate can trip while the accumulated one reads
+    /// nearer the reference), so the record shows what the run tripped on.
+    fn keep_trip_spectra(&mut self) {
+        let Some(svc) = self.svc.as_ref() else { return };
+        let Some(mut s) = self.last_spectra.clone() else {
+            return;
+        };
+        if let Some(judged) = svc.trip_judged_psd() {
+            let (lo, hi) = svc.loop_config().band_bins();
+            s.composite = (lo..hi)
+                .map(|k| judged.get(k).copied().unwrap_or(0.0).max(0.0))
+                .collect();
+        }
+        if self.record.is_some() {
+            self.trip_kept = Some((s.clone(), self.spectra_kept));
+        }
+        let kept = self.last_spectra.replace(s);
+        self.keep_spectra("trip");
+        self.last_spectra = kept;
+    }
+
+    /// End the record: the last spectra, `end.json` with the run's end as its
+    /// state reports it, then `complete`.
+    fn finish_record(&mut self) {
+        if self.record.is_none() {
+            return;
+        }
+        let before = self.spectra_kept;
+        self.keep_spectra("end");
+        // The last loop's record, when it was kept: the end record.
+        let end_kept = (self.spectra_kept > before).then_some((before, "end"));
+        self.shared.detach_record();
+        let Some(r) = self.record.take() else { return };
+        let state = super::view::state_json(Some(&self.view));
+        let frame = self.shared.station_frame.load(Ordering::Relaxed);
+        let mut end = serde_json::Map::new();
+        end.insert("run_uid".into(), Value::from(self.run_uid.as_str()));
+        end.insert("end".into(), state["end"].clone());
+        end.insert("at_unix".into(), Value::from(now_unix()));
+        end.insert(
+            "station_frames".into(),
+            if frame == NO_FRAME {
+                Value::from(0)
+            } else {
+                Value::from(frame)
+            },
+        );
+        end.insert(
+            "summary".into(),
+            json!({"loops": self.view.loops, "spectra_kept": self.spectra_kept,
+                   "elapsed_s": self.ended_at}),
+        );
+        outcome::insert(&mut end, || {
+            let tripped_at_full = self
+                .trip_kept
+                .as_ref()
+                .filter(|(s, _)| s.level_db.abs() < 0.05);
+            let judged = match (&self.full_kept, &self.last_spectra, tripped_at_full) {
+                (Some((s, k)), _, _) => Some((
+                    s,
+                    Some((*k, "full_level")),
+                    "the spectra kept at full level",
+                )),
+                (None, _, Some((s, k))) => Some((
+                    s,
+                    Some((*k, "trip")),
+                    "the spectra the run tripped on at full level",
+                )),
+                (None, Some(s), None) if self.last_at_full => {
+                    Some((s, end_kept, "the last loop at full level"))
+                }
+                _ => None,
+            };
+            // The test time from the start to the end: the frames the station
+            // delivered over the loop's rate, the clock the time at full level is on.
+            let test_s = self
+                .start_frame
+                .filter(|_| frame != NO_FRAME && self.loop_fs_hz > 0.0)
+                .map(|f0| frame.saturating_sub(f0) as f64 / self.loop_fs_hz);
+            rec::outcome(
+                &state["end"],
+                test_s,
+                Some(self.stopped_by.as_str()),
+                self.view.lines.as_deref(),
+                &self.view.limits,
+                judged,
+                self.full_level_s,
+            )
+        });
+        r.finish(end);
     }
 
     // ---- the controller's log -----------------------------------------------------
@@ -1237,13 +1892,16 @@ impl Actor {
     /// Copy the controller's new log events into the run log.
     fn forward_log(&mut self, svc: &RandomService) {
         let events = svc.log().events();
+        let mut level_changed = false;
         for e in events.iter().skip(self.forwarded) {
-            let entry: Option<(&'static str, String)> = match &e.kind {
+            let entry: Option<(&'static str, String, Option<Value>)> = match &e.kind {
                 // The service logs the protocol's own state changes.
                 EventKind::StateChange { .. } => None,
-                EventKind::Feasibility { overall, .. } => {
-                    Some(("feasibility", format!("feasibility: {overall}")))
-                }
+                EventKind::Feasibility { overall, .. } => Some((
+                    "feasibility",
+                    format!("feasibility: {overall}"),
+                    Some(json!({"verdict": overall.to_string()})),
+                )),
                 EventKind::OverrideAck { .. } => None,
                 EventKind::StationAdopted {
                     requested_fs_hz,
@@ -1257,6 +1915,10 @@ impl Actor {
                         "the station programmed {actual_fs_hz} Hz for the {requested_fs_hz} Hz \
                          asked; {df_hz:.4} Hz lines, {control_lines} in the band"
                     ),
+                    Some(
+                        json!({"requested_fs_hz": requested_fs_hz, "fs_hz": actual_fs_hz,
+                                "df_hz": df_hz, "lines": control_lines}),
+                    ),
                 )),
                 EventKind::CoherenceGate {
                     band_coherence,
@@ -1268,15 +1930,26 @@ impl Actor {
                         "coherence gate {}: band coherence {band_coherence:.3}, floor {floor:.2}",
                         if *passed { "passed" } else { "held" }
                     ),
+                    Some(json!({"band_coherence": band_coherence, "floor": floor,
+                                "passed": passed})),
                 )),
-                EventKind::LevelChange { to_db, auto, .. } => Some((
-                    "level",
-                    format!(
-                        "level {} ({})",
-                        db(*to_db),
-                        if *auto { "schedule" } else { "operator" }
-                    ),
-                )),
+                EventKind::LevelChange { to_db, auto, .. } => {
+                    level_changed = true;
+                    let by = if *auto {
+                        "schedule"
+                    } else {
+                        self.level_by.as_deref().unwrap_or(UNNAMED_SENDER)
+                    };
+                    Some((
+                        "level",
+                        if *auto {
+                            format!("level {} (schedule)", db(*to_db))
+                        } else {
+                            format!("level {}, from {by}", db(*to_db))
+                        },
+                        Some(json!({"level_db": to_db, "by": by})),
+                    ))
+                }
                 EventKind::EnvelopeAlarm { lines, worst_db } => {
                     if self.alarm_was {
                         None
@@ -1287,6 +1960,8 @@ impl Actor {
                                 "{lines} lines outside the alarm band, worst {}",
                                 db(finite_db(*worst_db))
                             ),
+                            Some(json!({"kind": "envelope", "lines": lines,
+                                        "worst_db": num(finite_db(*worst_db))})),
                         ))
                     }
                 }
@@ -1296,21 +1971,26 @@ impl Actor {
                         "channel {channel_index} reached the top of its range (90 % of its range \
                          in the run, or 98 % at the station)"
                     ),
+                    Some(json!({"channel": channel_index})),
                 )),
                 // The service logs the trip with its end message.
                 EventKind::Trip { .. } => None,
-                EventKind::Note { text } => Some(("note", text.clone())),
+                EventKind::Note { text } => Some(("note", text.clone(), None)),
                 EventKind::CaptureStart { run_dir, .. } => {
-                    Some(("note", format!("recording to {run_dir}")))
+                    Some(("note", format!("recording to {run_dir}"), None))
                 }
                 EventKind::CaptureStop { .. } | EventKind::Snapshot { .. } => None,
             };
-            if let Some((kind, text)) = entry {
-                self.shared.add_log(kind, text);
+            if let Some((kind, text, data)) = entry {
+                self.shared.add_log_data(kind, text, data);
             }
         }
         self.forwarded = events.len();
         self.alarm_was = svc.status().alarm_active;
+        if level_changed {
+            // The spectra the loop ran at before the change.
+            self.keep_spectra("level");
+        }
     }
 }
 
@@ -1443,14 +2123,25 @@ fn trip_facts(t: &hertzforge_random::TripRecord, during_sysid: bool) -> (Value, 
         }
     };
     let (mut facts, message) = match &t.kind {
-        TripKind::Envelope { abort_lines, worst_db } => (
-            json!({"kind": "envelope", "abort_lines": abort_lines, "worst_db": num(super::config::round(finite_db(*worst_db), 2))}),
-            format!(
+        TripKind::Envelope { abort_lines, worst_db, ceiling_held_vrms } => {
+            let mut facts = json!({"kind": "envelope", "abort_lines": abort_lines, "worst_db": num(super::config::round(finite_db(*worst_db), 2))});
+            let mut message = format!(
                 "Envelope abort: {abort_lines} lines outside the abort band, worst {}, {}.",
                 db(finite_db(*worst_db)),
                 at_words(t.at_level_db)
-            ),
-        ),
+            );
+            // The ceiling held the drive down: the response fell short because
+            // the drive was not allowed to rise, which is the operator's fix
+            // (raise the ceiling or lower the reference), not the control's.
+            if let Some(v) = ceiling_held_vrms {
+                facts["drive_ceiling_vrms"] = num(*v);
+                message.push_str(&format!(
+                    " The drive was held at its {} V rms ceiling.",
+                    num(*v)
+                ));
+            }
+            (facts, message)
+        }
         TripKind::Kinematic { channel_index, axis, value, limit, .. } => {
             let axis = axis.to_ascii_lowercase();
             let axis = match axis.as_str() {
@@ -1616,6 +2307,30 @@ mod tests {
             "{message}"
         );
         assert_eq!(facts["value"], json!(1230));
+    }
+
+    /// An envelope trip on a loop the drive ceiling held down names the
+    /// ceiling: the response fell short because the drive could not rise.
+    #[test]
+    fn an_envelope_trip_under_a_held_drive_names_the_ceiling() {
+        let held = |ceiling_held_vrms| TripRecord {
+            kind: TripKind::Envelope {
+                abort_lines: 15,
+                worst_db: -8.0,
+                ceiling_held_vrms,
+            },
+            at_level_db: -6.0,
+            at_loop: 9,
+        };
+        let (facts, message) = trip_facts(&held(Some(2.5)), false);
+        assert_eq!(facts["drive_ceiling_vrms"], json!(2.5), "{facts}");
+        assert!(
+            message.ends_with("The drive was held at its 2.5 V rms ceiling."),
+            "{message}"
+        );
+        let (facts, message) = trip_facts(&held(None), false);
+        assert!(facts.get("drive_ceiling_vrms").is_none(), "{facts}");
+        assert!(!message.contains("ceiling"), "{message}");
     }
 
     #[test]

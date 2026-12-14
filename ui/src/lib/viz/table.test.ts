@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DRAWN_FROM, drawnRows, flagOn, scrollFor, tableHtml, TALLEST } from './table';
-import { blockText, fillTargets, numeric, parseTsv, pasteTargets, spanned, tableText } from './table';
+import { blockText, currentRow, fillTargets, numeric, openedAtFirst, parseTsv, pasteTargets, pickable, removedIds, rideMark, riding, spanned, tableText, toggled } from './table';
 
 describe('table', () => {
 	it('reads numbers as numbers and words as words', () => {
@@ -107,5 +107,93 @@ describe('a long table draws the rows in view', () => {
 		// and back: the scroll that puts a row at the top shows that row
 		const at = drawnRows(rows, scrollFor(rows, 750_000, 400, 27), 400, 27);
 		expect(at.first + 30).toBeCloseTo(750_000, -1);
+	});
+});
+
+describe('rows that open onto a table of their own', () => {
+	it('start opened where the view says, counting from 1', () => {
+		expect([...openedAtFirst([1, 3])]).toEqual([0, 2]);
+		expect(openedAtFirst(undefined).size).toBe(0);
+	});
+
+	it('open and close on a click, leaving the set they came from alone', () => {
+		const first = new Set([0]);
+		const more = toggled(first, 2);
+		expect([...more].sort()).toEqual([0, 2]);
+		expect([...toggled(more, 0)]).toEqual([2]);
+		expect([...first]).toEqual([0]);
+	});
+});
+
+describe('removedIds', () => {
+	const known = [['7', 'quad4'], ['9', 'quad4'], ['12', 'quad4'], ['15', 'quad4']];
+	it('takes the rows marked here, apart or together, when they are marked by the id column', () => {
+		expect(removedIds(known, 0, spanned({ row: 0, col: 0 }, { row: 0, col: 1 }), [9, 15], 0)).toEqual(['9', '15']);
+	});
+	it("takes the block's rows when nothing is marked here, or the marks are by another column", () => {
+		const block = spanned({ row: 1, col: 1 }, { row: 2, col: 0 });
+		expect(removedIds(known, 0, block, null, 0)).toEqual(['9', '12']);
+		expect(removedIds(known, 0, block, [], 0)).toEqual(['9', '12']);
+		expect(removedIds(known, 0, block, [7], 1)).toEqual(['9', '12']);
+		expect(removedIds(known, 0, null, null, 0)).toEqual([]);
+	});
+});
+
+describe('pickable', () => {
+	const edit = { op: 'project.set_entity_cell', params: {}, columns: ['id'] };
+	const select = { op: 'project.time_comparison', params: {}, param: 'station', column: 0 };
+	it('takes a press on an editable table, and on a read-only one that picks rows', () => {
+		expect(pickable({ edit }, true, false)).toBe(true);
+		expect(pickable({ select }, false, true)).toBe(true);
+	});
+	it('takes none where the pane has no handler for what the table offers, or it offers neither', () => {
+		expect(pickable({ select }, true, false)).toBe(false);
+		expect(pickable({ edit }, false, true)).toBe(false);
+		expect(pickable({}, true, true)).toBe(false);
+	});
+
+	// a station clicked on a comparison's geometry draws its traces; the table beside them selects
+	// that station's row, which it is told by `select.current`, not by a row picked in it
+	it("selects the row the views beside it are drawn for, and leaves a selection that is that row", () => {
+		const view = { select: { op: 'o', params: {}, param: 'station', column: 0, current: '3' } };
+		const rows = [['1', 'a'], ['2', 'b'], ['3', 'c']];
+		expect(currentRow(view, rows, null)).toBe(2);
+		expect(currentRow(view, rows, { r0: 0, r1: 0 })).toBe(2);
+		expect(currentRow(view, rows, { r0: 2, r1: 2 })).toBeNull();
+		expect(currentRow({ select: { ...view.select, current: '9' } }, rows, null)).toBeNull();
+		expect(currentRow({ select: { op: 'o', params: {}, param: 'station', column: 0 } }, rows, null)).toBeNull();
+	});
+});
+
+
+describe('rows riding with a pivot', () => {
+	const ids = ['0', '1', '3', '5', '7'];
+
+	it('adds a row with Cmd and takes it out again, and never the pivot', () => {
+		let riders = riding([], '3', ids, 4, 'toggle');
+		expect(riders).toEqual(['7']);
+		riders = riding(riders, '3', ids, 0, 'toggle');
+		expect(riders).toEqual(['7', '0']);
+		expect(riding(riders, '3', ids, 2, 'toggle')).toEqual(['7', '0']);
+		expect(riding(riders, '3', ids, 4, 'toggle')).toEqual(['0']);
+	});
+
+	it('takes the rows from the pivot to the one Shift-clicked, either way', () => {
+		expect(riding(['7'], '1', ids, 3, 'range')).toEqual(['3', '5']);
+		expect(riding([], '5', ids, 0, 'range')).toEqual(['0', '1', '3']);
+	});
+
+	it('adds nothing with no pivot or on a row not loaded', () => {
+		expect(riding([], null, ids, 2, 'toggle')).toEqual([]);
+		expect(riding(['1'], '3', [...ids, undefined], 5, 'toggle')).toEqual(['1']);
+	});
+
+	it('marks the pivot apart from the riders, and every row with the toggle on', () => {
+		expect(rideMark('3', '3', ['7'], false)).toBe('pivot');
+		expect(rideMark('7', '3', ['7'], false)).toBe('rider');
+		expect(rideMark('5', '3', ['7'], false)).toBeNull();
+		expect(rideMark('5', '3', ['7'], true)).toBe('rider');
+		expect(rideMark('3', '3', [], true)).toBe('pivot');
+		expect(rideMark('3', null, [], true)).toBeNull();
 	});
 });

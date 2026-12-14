@@ -1,10 +1,7 @@
 """An object's contents as a table: headers and rows of text.
 
-The app has its own table models, which are editable, colored, aware of
-units and built on Qt. This module is the read-only version: the table
-that goes in a report, and the one a script gets when it asks what is in
-a channel table without opening a window. The report and a script use
-the same functions here, so they always show the same table.
+The service's tables, the report and a script all read an object's
+table from the functions here, so they always show the same table.
 """
 
 from __future__ import annotations
@@ -36,7 +33,7 @@ def matched_rows(matched: Any, objects: Mapping[str, Any]
     overlay cannot show because it draws each shape to its own peak; a
     column of 1.00 means the comparison is of shape alone.
 
-    The window's table and the report's table are drawn from these
+    The service's table and the report's table are drawn from these
     rows; `table_of` gives the same rows as text.
     """
     from .shapes import scale_ratios
@@ -164,10 +161,21 @@ def table_of(obj: Any, geometry: Any = None,
                           in zip(row, MATCHED_DECIMALS)] for row in rows]
 
     if isinstance(obj, ShapeSet):
-        return (['Mode', 'Frequency [Hz]', 'Damping [%]', 'Description'],
-                [[str(m + 1), f'{float(obj.frequency[m]):.4f}',
-                  f'{float(obj.damping[m]) * 100:.3f}', obj.description[m]]
-                 for m in range(obj.num_shapes)])
+        headers = ['Mode', 'Frequency [Hz]', 'Damping [%]', 'Description']
+        rows = [[str(m + 1), f'{float(obj.frequency[m]):.4f}',
+                 f'{float(obj.damping[m]) * 100:.3f}', obj.description[m]]
+                for m in range(obj.num_shapes)]
+        # modes from the iterative solve say how far each converged; the
+        # direct solve's are converged to round-off and have no column
+        from .iterative_modes import iterative_residual
+
+        read = [iterative_residual(comment) for comment in obj.comment]
+        if any(value is not None for value in read):
+            headers.append('Residual')
+            for row, value in zip(rows, read):
+                row.append('' if value is None else
+                           value if isinstance(value, str) else f'{value:.1e}')
+        return headers, rows
     if isinstance(obj, ChannelTable):
         # every column, because the schema is already the curated set:
         # a Rattlesnake save's coupling and feedback wiring stop at the

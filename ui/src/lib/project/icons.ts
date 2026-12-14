@@ -17,6 +17,7 @@ export const KIND_COLORS: Record<string, string> = {
 	srs: '#00a878',
 	shock_specification: '#d62728',
 	transient_specification: '#d62728',
+	time_comparison: '#2ca02c',
 	sine_sweep_specification: '#d62728',
 	sine_level: '#17becf',
 	sine_level_set: '#17becf',
@@ -24,6 +25,7 @@ export const KIND_COLORS: Record<string, string> = {
 	coherence: '#bcbd22',
 	multiple_coherence: '#bcbd22',
 	shape_set: '#d94f8a',
+	element_shape_set: '#a0306b',
 	channel_table: '#4bb3fd',
 	report: '#d2c14e',
 	photos: '#b07d62',
@@ -68,6 +70,7 @@ export const KIND_ORDER = [
 	'channel_table',
 	'time_history',
 	'transient_specification',
+	'time_comparison',
 	'spectrum',
 	'sine_target',
 	'sine_level',
@@ -81,6 +84,7 @@ export const KIND_ORDER = [
 	'coherence',
 	'multiple_coherence',
 	'shape_set',
+	'element_shape_set',
 	'matched_modes',
 	'predictions',
 	'run_log_extract',
@@ -199,6 +203,10 @@ export const OBJECT_DRAW: Record<string, (color: string) => string> = {
 		return out + [...FRAME_TOP, ...FRAME_FEET].map((p) => dot(p, 5.5, c)).join('');
 	},
 	time_history: (c) => line([8, 32], [56, 32], c, 3) + polyline(RINGDOWN, c, 6),
+	// a group of time histories: a folder holding a ringdown, in the histories' green
+	history_group: (c) =>
+		polyline([[6, 14], [24, 14], [29, 20], [58, 20], [58, 54], [6, 54], [6, 14]], c, 4) +
+		polyline(RINGDOWN.map(([x, y]): Point => [12 + ((x - 8) * 40) / 48, 37 + (y - 32) * 0.55]), c, 4),
 	frf: (c) => polyline([[8, 47], [18, 45], [25, 41], [29, 15], [33, 41], [39, 43], [45, 31], [49, 43], [56, 45]], c, 6),
 	psd: psdBody,
 	octave_psd: (c) => {
@@ -224,6 +232,11 @@ export const OBJECT_DRAW: Record<string, (color: string) => string> = {
 	sine_level_set: (c) => OBJECT_DRAW.sine_sweep_specification(c),
 	sine_target: (c) => OBJECT_DRAW.sine_sweep_specification(c),
 	transient_specification: (c) => tolerance(RINGDOWN, c) + line([8, 32], [56, 32], c, 3) + polyline(RINGDOWN, c, 6),
+	// a test's ringdown and a model's beside it, dashed, as the overlay draws them
+	time_comparison: (c) =>
+		line([8, 32], [56, 32], c, 3) +
+		polyline(RINGDOWN.map(([x, y]) => [x, 32 + (y - 32) * 0.7] as Point), c, 4, 150 / 255, true) +
+		polyline(RINGDOWN, c, 6),
 	coherence: (c) =>
 		line([8, 15], [56, 15], c, 4, 130 / 255) +
 		polyline([[8, 24], [16, 23], [22, 25], [27, 38], [32, 50], [37, 38], [42, 25], [48, 23], [56, 24]], c, 6),
@@ -249,6 +262,15 @@ export const OBJECT_DRAW: Record<string, (color: string) => string> = {
 		const points = round(sine(45, 32, 16, 2));
 		return polyline(points, c, 5) + [0, 11, 22, 33, 44].map((i) => dot(points[i], 5, c)).join('');
 	},
+	// the elements of a model each in its own shade: strain and stress read element by element
+	element_shape_set: (c) =>
+		rect(12, 14, 20, 18, c, 0, 60 / 255) +
+		rect(32, 14, 20, 18, c, 0, 150 / 255) +
+		rect(12, 32, 20, 18, c, 0, 1) +
+		rect(32, 32, 20, 18, c, 0, 110 / 255) +
+		rect(12, 14, 40, 36, c, 4, null, 2) +
+		line([32, 14], [32, 50], c, 4) +
+		line([12, 32], [52, 32], c, 4),
 	matched_modes: (c) => {
 		let out = '';
 		for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) out += rect(12 + j * 14, 12 + i * 14, 11, 11, c, 0, 70 / 255);
@@ -395,7 +417,7 @@ export function objectIcon(kind: string, banded = false): string {
 /** The markup of an object kind's icon, in its own color. */
 export function drawObject(key: string, badge = false, color?: string): string {
 	const draw = OBJECT_DRAW[key] ?? defaultDraw;
-	const base = key === 'octave_psd' ? 'psd' : key === 'octave_specification' ? 'specification' : key;
+	const base = key === 'octave_psd' ? 'psd' : key === 'octave_specification' ? 'specification' : key === 'history_group' ? 'time_history' : key;
 	return draw(color ?? KIND_COLORS[base] ?? DEFAULT_COLOR) + (badge ? BADGE : '');
 }
 

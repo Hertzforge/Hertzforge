@@ -13,6 +13,7 @@ import type {
 	LogEntry,
 	RefusalReason,
 	ReportItem,
+	RunRecordRef,
 	StationRef,
 	View
 } from './types';
@@ -218,7 +219,12 @@ export interface TwrConfig {
 	adaptation?: TwrAdaptation;
 	limits: TwrLimits;
 	feasibility?: TwrFeasibility;
-	capture?: { auto_start: boolean; run_name: string };
+	/** The run's record, as Random's: the operator's words, what the test is run to, and whether the folder keeps the time histories. */
+	operator?: string;
+	article?: string;
+	notes?: string;
+	specification?: { document: string; clause: string } | null;
+	record?: { streams?: boolean } | null;
 	metadata?: { key: string; label: string; value: string }[];
 }
 
@@ -236,6 +242,8 @@ export type TwrItemReason =
 	| 'section_outside_reference'
 	| 'record_too_long'
 	| 'band_outside_identification'
+	| 'coverage_below_floor'
+	| 'clip_above_ceiling'
 	| 'highpass_above_band'
 	| 'identification_too_short'
 	| 'reference_resampled';
@@ -283,7 +291,8 @@ export interface TwrFeasibilityCheck {
 	pass: boolean;
 }
 
-export interface TwrFeasibilityFacts extends FeasibilityVerdict {
+/** The section's kinematics against its ceilings; `checks` here are those ceilings, not the pre-run checks a run state carries. */
+export interface TwrFeasibilityFacts extends Omit<FeasibilityVerdict, 'checks'> {
 	checks: TwrFeasibilityCheck[];
 }
 
@@ -534,6 +543,8 @@ export interface TwrState {
 	law: TwrLawRef | null;
 	feasibility: FeasibilityVerdict | null;
 	end: TwrEnd | null;
+	/** The run's record, from arm on: its folder, whether it keeps the time histories, the latest problem. */
+	record?: RunRecordRef;
 }
 
 export interface TwrLogResult {

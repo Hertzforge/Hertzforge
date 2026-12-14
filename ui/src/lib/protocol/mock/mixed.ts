@@ -23,7 +23,7 @@
  * here is the service's control.
  */
 
-import type { ChannelRow, DataSource, LogEntry, ReadingRow, RefusalReason, Series, SpectrumView, StationRef, View } from '../types';
+import type { ChannelRow, DataSource, LogEntry, ReadingRow, PreRunCheck, RefusalReason, RunRecordRef, Series, SpectrumView, StationRef, View } from '../types';
 import type { LawEntry } from '../mimo';
 import type {
 	MixedAlarm,
@@ -50,6 +50,7 @@ import type { SineProfile } from '../sine';
 import { binEdges } from './bins';
 import type { ShockMockHost } from './shock';
 import { MockError, type MockConnection, type MockMethod } from './socket';
+import { checksLogText, mockChecks, withChecks } from './prerun';
 
 const TICK_MS = 50;
 const LIVE_MS = 200;
@@ -568,12 +569,18 @@ interface Run {
 	floorMeasured: number | null;
 	toneValues: Record<string, number>;
 	stopOutcome: MixedOutcome;
+	/** Who sent the stop, as the session names them. */
+	stopBy: string | null;
 	pendingTrip: MixedTrip | null;
 	alarmFlags: Set<string>;
 	identification: MixedState['identification'];
 	end: MixedEnd | null;
 	timer: ReturnType<typeof setInterval> | null;
 	lawLive: Record<string, number>;
+	/** The pre-run checks, once identification is done. */
+	checks: PreRunCheck[] | null;
+	/** The run's record, from arm on. */
+	record: RunRecordRef | null;
 }
 
 export interface MixedMock {
@@ -591,6 +598,12 @@ const LIVE: MixedRunState[] = ['armed', 'running', 'review', 'stopping'];
 export interface MixedMockHost extends ShockMockHost {
 	/** The tones' laws: the Sine world's, as the Sine mock lists them. */
 	toneLaws(): LawEntry[];
+	/** Where a run's folder is made (default `~/Hertzforge_Data`). */
+	dataRoot?: string;
+	/** A run's record: refused at arm (`unwritable`), or a stream stops while it runs (`problem`). */
+	record?: 'unwritable' | 'problem';
+	/** A run folder's name: the time it armed, the test and the run's id. */
+	folderName?: (at: Date, runId: string, test: string) => string;
 }
 
 export function createMixedMock(host: MixedMockHost): MixedMock {
@@ -787,8 +800,9 @@ export function createMixedMock(host: MixedMockHost): MixedMock {
 							tones: { id: tl.id, name: tl.name, version: tl.version, sha256: tl.sha256, misses: 0, capped: 0, live: { ...r.lawLive } }
 						}
 					: null,
-			feasibility: r.derived.feasibility,
-			end: r.end
+			feasibility: r.checks ? withChecks(r.derived.feasibility, r.checks) : r.derived.feasibility,
+			end: r.end,
+			...(r.record ? { record: { ...r.record } } : {})
 		};
 	}
 
@@ -806,7 +820,7 @@ export function createMixedMock(host: MixedMockHost): MixedMock {
 	function stateChanged() {
 		if (!run) return;
 		const s = stateOf(run);
-		const key = JSON.stringify([s.state, s.phase, s.mode, s.level_db, s.held, s.alarm, s.limiting, s.end?.outcome ?? null, s.parts.map((p) => [p.on, p.alarm, p.settled])]);
+		const key = JSON.stringify([s.state, s.phase, s.mode, s.level_db, s.held, s.alarm, s.limiting, s.end?.outcome ?? null, s.parts.map((p) => [p.on, p.alarm, p.settled]), s.record ?? null]);
 		if (key === lastStateKey) return;
 		lastStateKey = key;
 		host.broadcast('mixed.state', s as unknown as Record<string, unknown>);
@@ -867,12 +881,15 @@ export function createMixedMock(host: MixedMockHost): MixedMock {
 			floorMeasured: null,
 			toneValues: {},
 			stopOutcome: 'operator_stop',
+			stopBy: null,
 			pendingTrip: null,
 			alarmFlags: new Set(),
 			identification: null,
 			end: null,
 			timer: null,
-			lawLive: Object.fromEntries((host.toneLaws().find((l) => l.id === (config.control?.law?.tones?.id ?? 'servo_blend'))?.params ?? []).filter((p) => p.kind === 'number').map((p) => [p.key, ((config.control?.law?.tones?.params ?? {}) as Record<string, number>)[p.key] ?? (p as { default: number }).default]))
+			lawLive: Object.fromEntries((host.toneLaws().find((l) => l.id === (config.control?.law?.tones?.id ?? 'servo_blend'))?.params ?? []).filter((p) => p.kind === 'number').map((p) => [p.key, ((config.control?.law?.tones?.params ?? {}) as Record<string, number>)[p.key] ?? (p as { default: number }).default])),
+			checks: null,
+			record: null
 		};
 	}
 
@@ -947,6 +964,8 @@ export function createMixedMock(host: MixedMockHost): MixedMock {
 			if (r.phaseT >= GATE_S) {
 				r.identification = { level_db: c.control?.pretest?.level_db ?? -20, band_coherence: 0.97, gate_coherence: c.control?.coherence_floor ?? 0.5, lag_frames: 0, trusted_frac: 0.96, passed: true };
 				addLog('gate', 'Coherence 0.97 against 0.50: passed.');
+				r.checks = mockChecks('mixed');
+				addLog('feasibility', checksLogText(r.checks));
 				if (c.control?.review_after_sysid === false) return engage(r);
 				r.state = 'review';
 				r.phase = 'awaiting_review';
@@ -957,6 +976,13 @@ export function createMixedMock(host: MixedMockHost): MixedMock {
 			return;
 		}
 		if (r.state !== 'running' && r.state !== 'stopping') return;
+		if (host.record === 'problem' && r.record && r.record.streams === 'on' && r.record.problem === null && r.t >= 2) {
+			const problem = 'Recording of the inputs stream stopped: a write failed: no space left on the disk. The run goes on.';
+			r.record = { ...r.record, problem };
+			addLog('record', problem);
+			lastStateKey = '';
+			stateChanged();
+		}
 		r.t += dt;
 		if (!r.held) r.elapsed += dt;
 		const ramp = r.config.control?.part_ramp_s ?? 3;
@@ -965,7 +991,7 @@ export function createMixedMock(host: MixedMockHost): MixedMock {
 			if (r.level <= r.commanded - 40) {
 				const trip = r.pendingTrip;
 				if (trip) finish(r, trip.kind === 'law_fault' ? 'law_fault' : 'aborted', endMessage(r, trip), trip);
-				else finish(r, r.stopOutcome, r.stopOutcome === 'completed' ? 'The schedule finished; every part ramped down.' : r.stopOutcome === 'safe_stop' ? 'Nobody held control for the timeout; every part ramped down.' : 'Stopped by the operator; every part ramped down.');
+				else finish(r, r.stopOutcome, r.stopOutcome === 'completed' ? 'The schedule finished; every part ramped down.' : r.stopOutcome === 'safe_stop' ? 'Nobody held control for the timeout; every part ramped down.' : `Stopped by ${r.stopBy ?? 'a sender the run was not told of'}; every part ramped down.`);
 				return;
 			}
 		} else {
@@ -1398,10 +1424,27 @@ export function createMixedMock(host: MixedMockHost): MixedMock {
 		return { rate: rate as number, plots };
 	}
 
+	/** Claim the run's folder at arm, or refuse the arm as the service does when it cannot be written. */
+	function claimRecord(r: Run) {
+		if (r.record) return;
+		const root = (host.dataRoot ?? '~/Hertzforge_Data').replace(/[\\/]+$/, '');
+		const name = host.folderName ? host.folderName(new Date(), r.id, 'mixed') : `mixed_${r.id}`;
+		const folder = `${root}/${name}`;
+		if (host.record === 'unwritable') {
+			const reason = 'Permission denied';
+			refuse('refused', 'record_unwritable' as RefusalReason, `The run's record could not be written, so the run did not arm: ${folder} (${reason}). Choose a data folder that can be written.`, { path: folder, reason });
+		}
+		const streams = r.config.record?.streams === false ? 'off' : 'on';
+		r.record = { folder, streams, problem: null };
+		if (streams === 'off') addLog('record', "the run's streams are not recorded: switched off in the setup");
+	}
+
 	function configure(params: Record<string, unknown>, conn: MockConnection) {
 		const dry = params.dry_run === true;
 		if (!dry) host.own(conn);
 		shapeCheck(params.config);
+		if ((params.config as Record<string, unknown>).capture != null)
+			bad('config.capture', 'Mixed Mode takes no "capture": every run is recorded in its run folder as it goes, and "record.streams" says whether the record keeps its time histories.');
 		const config = structuredClone(params.config) as MixedConfig;
 		const { errors, warnings } = checkConfig(config, host.rows(), host.toneLaws());
 		if (dry) {
@@ -1457,6 +1500,7 @@ export function createMixedMock(host: MixedMockHost): MixedMock {
 					return stateOf(r);
 				}
 				if (r.state === 'blocked' && typeof params.override_ack !== 'string') refuse('refused', 'feasibility_exceeded' as RefusalReason, 'Arming past the ratings needs an acknowledgement.');
+				claimRecord(r);
 				r.derived = derive(r.config, host.rows(), host.toneLaws(), true, r.config.acquisition.fs_hz);
 				addLog('station', 'Station open and gated; nothing driven.');
 				setPhase(r, 'armed', 'armed');
@@ -1467,6 +1511,7 @@ export function createMixedMock(host: MixedMockHost): MixedMock {
 				const r = needRun();
 				if (r.state === 'configured') {
 					notWhileOther('starting');
+					claimRecord(r);
 					r.derived = derive(r.config, host.rows(), host.toneLaws(), true, r.config.acquisition.fs_hz);
 					setPhase(r, 'armed', 'armed');
 				}
@@ -1568,24 +1613,25 @@ export function createMixedMock(host: MixedMockHost): MixedMock {
 				stateChanged();
 				return { key: p.key, value };
 			},
-			'mixed.stop': () => {
+			'mixed.stop': (_p, conn) => {
 				const r = needRun();
 				if (r.state === 'finished') return stateOf(r);
 				if (r.state === 'armed' || r.state === 'review' || r.state === 'configured' || r.state === 'blocked') {
-					finish(r, 'operator_stop', 'Stopped by the operator before anything played.');
+					finish(r, 'operator_stop', `Stopped by ${host.clientName(conn)} before anything played.`);
 					return stateOf(r);
 				}
 				if (r.state === 'running') {
 					r.stopOutcome = 'operator_stop';
+					r.stopBy = host.clientName(conn);
 					r.state = 'stopping';
 					r.phase = 'ramping_down';
 					stateChanged();
 				}
 				return stateOf(r);
 			},
-			'mixed.abort': () => {
+			'mixed.abort': (_p, conn) => {
 				const r = needRun();
-				if (r.state !== 'finished') finish(r, 'operator_abort', 'Aborted by the operator; the drive was cut.');
+				if (r.state !== 'finished') finish(r, 'operator_abort', `Aborted by ${host.clientName(conn)}; the drive was cut.`);
 				return stateOf(r);
 			},
 			'mixed.reset': (_p, conn) => {

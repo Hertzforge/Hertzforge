@@ -14,10 +14,12 @@ import numpy as np
 
 from hertzforge.units import signed
 
+from . import display_units
 from . import views as v
 from .descriptors import Operation, Option, Param
-from .parsing import parse_numbers
-from .protocol import refused
+from .ops_project import picks_param
+from .parsing import parse_numbers, parse_optional_picks
+from .protocol import core_refusals, refused
 from .waterfalls import unit_text
 
 HISTORY = Param('history', 'Time history', 'enum', options_from='objects:time_history')
@@ -68,11 +70,8 @@ def _flat(name: str, role: Any, x0: float, x1: float, y: float) -> dict:
 
 
 def _positive(name: str, role: Any, x: Any, y: Any) -> dict:
-    """A curve on log axes: the points finite and above zero."""
-    x = np.asarray(x, dtype=float)
-    y = np.asarray(y, dtype=float)
-    keep = np.isfinite(x) & np.isfinite(y) & (x > 0.0) & (y > 0.0)
-    return v.series(name, role, x[keep], y[keep])
+    """A curve on log axes: the points finite and above zero (`views.drawable`)."""
+    return v.drawable(name, role, x, y, positive=True, x_above_zero=True)
 
 
 def _verdict(passed: bool | None) -> str:
@@ -105,15 +104,13 @@ def sine_extraction(project: Any, params: dict[str, Any]) -> list[dict]:
     name, spec_name = params['history'], params['specification']
     history, spec = project[name], project[spec_name]
     automatic = params['smoothing'] == 'automatic'
-    try:
+    with core_refusals():
         rate = float(history.sample_rate)
         setting = SineExtraction(cycles=None if automatic else params['cycles'],
                                  target_db=params['target'], refine=params['refine'])
         cycles = (suggest_cycles(history, spec, setting.target_db) if automatic
                   else float(params['cycles']))
         sampled = sample_levels(history, spec, cycles)
-    except ValueError as error:
-        raise refused(str(error)) from None
     history.sine_extraction = replace(setting, chosen=cycles if automatic else None)
     project.record_setting(name, 'sine_extraction', history.sine_extraction)
     rows = [v.row('Smoothing', history.sine_extraction.describe(), None, 'info')]
@@ -150,6 +147,15 @@ def sine_extraction(project: Any, params: dict[str, Any]) -> list[dict]:
 
 
 THRESHOLD = Param('threshold', 'Threshold', 'number', default=3.0, min=0.1, step=0.5, unit='dB')
+
+
+def picked_dofs(grouped: Any, text: str) -> set[str] | None:
+    """The control DOFs picked under a sine specification or a level set,
+    numbered as the tree lists them (`sine_dofs`); None for every DOF when
+    `text` is blank."""
+    dofs = sine_dofs(grouped)
+    picks = parse_optional_picks(text, len(dofs), 'channel')
+    return None if picks is None else {dofs[i] for i in picks}
 
 
 def sine_dofs(grouped: Any) -> list[str]:
@@ -250,6 +256,17 @@ def level_error(project: Any, params: dict[str, Any]) -> list[dict]:
     if not matched:
         raise refused(f'{levels_name} holds no tone of {spec_name} '
                       f'({", ".join(tones)})')
+    # the control DOFs picked under either, every DOF of one picked whole
+    wanted = [dofs for dofs in (picked_dofs(spec, params.get('specification_records', '')),
+                                picked_dofs(levels, params.get('levels_records', '')))
+              if dofs is not None]
+    if wanted:
+        dofs = set.intersection(*wanted)
+        matched = [level.kept([i for i, dof in enumerate(level.response_dof)
+                               if str(dof) in dofs])
+                   for level in matched if any(str(dof) in dofs for dof in level.response_dof)]
+        if not matched:
+            raise refused(f'no level of {levels_name} is at a DOF picked')
     tone = _nth(tones, params['tone'], 'tone', spec_name)
     lines, unit = sine_lines(spec, tone, matched)
     levels_view = v.spectrum(f'{tone}: the extracted levels against the requirement of '
@@ -316,12 +333,10 @@ def distortion(project: Any, params: dict[str, Any]) -> list[dict]:
     tone = _nth(list(levels.tone_names), params['tone'], 'tone', 'the levels')
     dof = _nth([str(d) for d in levels.response_dof], params['record'], 'control channel',
                'the levels')
-    try:
+    with core_refusals():
         check = check_distortion(project[name], project[spec_name], levels, tone=tone,
                                  excess=params['excess'] / 100.0)
         row = check.row(dof)
-    except (ValueError, KeyError) as error:
-        raise refused(str(error).strip('\'"')) from None
     limit = check.limit
     rows = [v.row('Distortion limit', f'{100.0 * limit:.1f} % '
                   f'({float(decibels(limit)):.1f} dB)', None, 'info')]
@@ -363,12 +378,10 @@ def frequency_check(project: Any, params: dict[str, Any]) -> list[dict]:
     tone = _nth(list(levels.tone_names), params['tone'], 'tone', 'the levels')
     dof = _nth([str(d) for d in levels.response_dof], params['record'], 'control channel',
                'the levels')
-    try:
+    with core_refusals():
         check = check_frequency(project[name], project[spec_name], levels, tone=tone,
                                 tolerance=params['tolerance'] / 100.0, floor=params['floor'])
         row = check.row(dof)
-    except (ValueError, KeyError) as error:
-        raise refused(str(error).strip('\'"')) from None
     rows = [v.row('Band', check.band_words(), None, 'info')]
     worst = check.worst(dof)
     if worst is not None:
@@ -409,11 +422,9 @@ def dwell(project: Any, params: dict[str, Any]) -> list[dict]:
         raise refused(f'{spec_name} holds no dwell: each of its tones sweeps')
     row = _chosen(history, params['record'], name)
     share = round(params['share'] / 100.0, 6)
-    try:
+    with core_refusals():
         reading = read_dwell(history, spec, share=share,
                              channel=None if row is None else str(history.response_dof[row]))
-    except ValueError as error:
-        raise refused(str(error)) from None
     unit = unit_text(reading.dimension)
     percent, rest = f'{100.0 * share:g} %', f'{100.0 * (1.0 - share):g} %'
 
@@ -471,13 +482,11 @@ def mixed_mode(project: Any, params: dict[str, Any]) -> list[dict]:
     if not channels:
         raise refused(f'{floor_name} is written at no channel {name} holds')
     channel = _nth(channels, params['record'], 'control channel', f'{floor_name} at {name}')
-    try:
+    with core_refusals():
         spec = MixedSpecification(floor, project[spec_name], exclusion=params['exclusion'])
         reading = judge_mixed(history, spec, channel=channel,
                               band=SineTracking(fixed=params['band']),
                               tone_tolerance=params['tone_tolerance'])
-    except ValueError as error:
-        raise refused(str(error)) from None
     unit = unit_text(reading.dimension) or ''
     rms, peak = f'{unit} rms'.strip(), f'{unit} peak'.strip()
     sheet = reading.floor
@@ -566,7 +575,7 @@ SHAPE = Param('shape', 'Shape', 'enum', default='half-sine', options=(
     Option('half-sine', 'Half-sine'), Option('sawtooth', 'Sawtooth'),
     Option('trapezoid', 'Trapezoid')))
 PEAK = Param('peak', 'Peak, 0 for the record\'s own', 'number', default=0.0, unit='m/s²',
-             step=1.0)
+             step=1.0, quantity='acceleration')
 DURATION = Param('duration', 'Duration, 0 for the record\'s own', 'number', default=0.0,
                  min=0.0, unit='s', step=0.0005)
 EDGE_WORDS = 'Edge, 0 for a twentieth of the duration'
@@ -600,17 +609,14 @@ def pulse_check(project: Any, params: dict[str, Any]) -> list[dict]:
     (`core.classical_pulse.check_pulse`). A peak or duration left at zero
     is the pulse of the shape asked for that the record most resembles,
     rounded to three figures (`core.classical_pulse.suggest_pulse`)."""
-    import hertzforge as hz
     from hertzforge.core import classical_pulse as pulses
     from hertzforge.drawing.plot.classical_pulse import readout
 
     name = params['history']
     history = project[name]
     row = _chosen(history, params['record'], name)
-    try:
+    with core_refusals():
         channel = pulses.pulse_channel(history, row)
-    except ValueError as error:
-        raise refused(str(error)) from None
     dof = str(history.response_dof[channel])
     peak, duration = params['peak'], params['duration']
     if peak == 0.0 or duration == 0.0:
@@ -623,7 +629,7 @@ def pulse_check(project: Any, params: dict[str, Any]) -> list[dict]:
         peak = peak or suggested[0]
         duration = duration or suggested[1]
     shape = params['shape']
-    try:
+    with core_refusals():
         pulse = pulses.ClassicalPulse(shape, peak, duration,
                                       pulse_edge(shape, params['edge'], duration))
         check = pulses.check_pulse(
@@ -631,12 +637,11 @@ def pulse_check(project: Any, params: dict[str, Any]) -> list[dict]:
             duration_tolerance=params['duration_tolerance'] / 100.0,
             edge_limit=params['edge_limit'] / 100.0,
             velocity_tolerance=params['velocity_tolerance'] / 100.0, quiet=params['quiet'])
-    except ValueError as error:
-        raise refused(str(error)) from None
-    words = readout(check, hz.SI)
+    # the sentences in the display units, as the plots and the form are
+    words = readout(check, display_units.words_system())
     names = {'peak': 'Peak', 'duration': 'Duration', 'rise': 'Rise', 'fall': 'Fall',
              'velocity': 'Velocity change', 'outside': 'Outside'}
-    rows = [v.row('Pulse', pulse.describe('m/s²', 1.0), None, 'info')]
+    rows = [v.row('Pulse', pulse.describe(*display_units.words_in('acceleration')), None, 'info')]
     for key, text in words.items():
         status = ('pass' if check.envelope_ok else 'fail') if key == 'outside' else (
             'fail' if text.endswith(', out') else 'pass')
@@ -660,7 +665,8 @@ def pulse_check(project: Any, params: dict[str, Any]) -> list[dict]:
     if out.size:
         lines.append(v.series(f'outside the envelope: {check.outside_count} of {check.points} '
                               'points', 'abort', check.time[out], check.acceleration[out]))
-    record_view = v.spectrum(f'{dof}: {pulse.describe(unit, 1.0)}; {check.describe()}',
+    record_view = v.spectrum(f'{dof}: {pulse.describe(*display_units.words_in("acceleration"))}; '
+                             f'{check.describe()}',
                              v.axis('Time', 's', 'linear'), v.axis('Acceleration', unit, 'linear'),
                              lines, link='time',
                              regions=[v.region(*check.window, 'frame', 'velocity window')])
@@ -679,13 +685,17 @@ def pulse_check(project: Any, params: dict[str, Any]) -> list[dict]:
     return [record_view, velocity_view, v.reading(f'Pulse Check of {name}, {dof}', rows)]
 
 
-def _rating(name: str, label: str, unit: str) -> Param:
-    return Param(name, f'{label}, 0 for none', 'number', default=0.0, min=0.0, unit=unit)
+def _rating(name: str, label: str, unit: str, quantity: str) -> Param:
+    # typed in the display units, as the plots beside the form are drawn in them
+    return Param(name, f'{label}, 0 for none', 'number', default=0.0, min=0.0, unit=unit,
+                 quantity=quantity)
 
 
-STROKE_RATINGS = (_rating('stroke', 'Stroke', 'm'), _rating('velocity', 'Velocity', 'm/s'),
-                  _rating('force', 'Force', 'N'), _rating('moving_mass', 'Moving mass', 'kg'),
-                  _rating('body_mass', 'Body mass', 'kg'))
+STROKE_RATINGS = (_rating('stroke', 'Stroke', 'm', 'length'),
+                  _rating('velocity', 'Velocity', 'm/s', 'velocity'),
+                  _rating('force', 'Force', 'N', 'force'),
+                  _rating('moving_mass', 'Moving mass', 'kg', 'mass'),
+                  _rating('body_mass', 'Body mass', 'kg', 'mass'))
 
 
 def stroke(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -694,18 +704,15 @@ def stroke(project: Any, params: dict[str, Any]) -> list[dict]:
     raw to velocity and displacement, and its peak velocity, its travel
     each way and the force it asks for, each against the shaker's shock
     rating where one is given."""
-    import hertzforge as hz
     from hertzforge.core.stroke import amount, read_stroke
 
     name = params['history']
     history = project[name]
     row = _chosen(history, params['record'], name)
     ratings = {param.name: params[param.name] or None for param in STROKE_RATINGS}
-    try:
+    with core_refusals():
         reading = read_stroke(history, row, **ratings)
-    except ValueError as error:
-        raise refused(str(error)) from None
-    us = hz.SI
+    us = display_units.words_system()
     rows = [v.row('Peak', reading.peak_acceleration, unit_text('acceleration'), 'info'),
             v.row('Peak velocity', reading.peak_velocity, unit_text('velocity'), 'info'),
             v.row('Peak to peak', reading.peak_to_peak, 'm', 'info'),
@@ -768,11 +775,15 @@ def stroke(project: Any, params: dict[str, Any]) -> list[dict]:
 #: the starting shaker: 4000 lbf, 2 in of stroke and 70 in/s
 #: carrying 150 lb, in SI; a starting point to be overwritten
 FIT_RATINGS = (
-    Param('force', 'Force', 'number', default=17792.89, min=0.0, unit='N'),
-    Param('stroke', 'Stroke p-p', 'number', default=0.0508, min=0.0, unit='m', step=0.001),
-    Param('velocity', 'Velocity', 'number', default=1.778, min=0.0, unit='m/s', step=0.01),
-    Param('moving_mass', 'Moving mass', 'number', default=68.04, min=0.0, unit='kg'),
-    Param('body_mass', 'Body mass, 0 not counted', 'number', default=0.0, min=0.0, unit='kg'))
+    Param('force', 'Force', 'number', default=17792.89, min=0.0, unit='N', quantity='force'),
+    Param('stroke', 'Stroke p-p', 'number', default=0.0508, min=0.0, unit='m', step=0.001,
+          quantity='length'),
+    Param('velocity', 'Velocity', 'number', default=1.778, min=0.0, unit='m/s', step=0.01,
+          quantity='velocity'),
+    Param('moving_mass', 'Moving mass', 'number', default=68.04, min=0.0, unit='kg',
+          quantity='mass'),
+    Param('body_mass', 'Body mass, 0 not counted', 'number', default=0.0, min=0.0, unit='kg',
+          quantity='mass'))
 CUTOFFS = Param('cutoffs', 'Cutoffs', 'string', default='2, 3, 5, 8', unit='Hz')
 DRAWN = Param('cutoff', 'Drawn at, 0 for the lowest that fits', 'number', default=0.0, min=0.0,
               unit='Hz')
@@ -797,11 +808,14 @@ def replication_fit(project: Any, params: dict[str, Any]) -> list[dict]:
     from hertzforge.core.replication_fit import replication_fit as fit_record
     from hertzforge.core.shaker import ShakerRating
 
+    def said(value: float, dimension: str, figures: int = 4) -> str:
+        return f'{float(us.from_si(value, dimension)):.{figures}g} {us.label_text(dimension)}'
+
     name = params['history']
     history = project[name]
     row = _chosen(history, params['record'], name)
     cutoffs = _cutoffs(params['cutoffs'])
-    try:
+    with core_refusals():
         from hertzforge.core.shaker import acceleration_channel
 
         channel = acceleration_channel(history, row)
@@ -814,32 +828,35 @@ def replication_fit(project: Any, params: dict[str, Any]) -> list[dict]:
             case = fit.case(params['cutoff'])
         else:
             case = fit.lowest_fitting or fit.cases[0]
-    except (ValueError, KeyError) as error:
-        raise refused(str(error).strip('\'"')) from None
-    rows = [v.row('Largest peak', f'{fit.peak_acceleration:.4g} m/s² at {fit.peak_time:.4g} s',
-                  None, 'info'),
-            v.row('Force needed', f'{fit.force:.4g} N, {100.0 * fit.force_share:.0f} %', None,
+    # the sentences in the display units, as the form and the plots are
+    us = display_units.words_system()
+    rows = [v.row('Largest peak', f'{said(fit.peak_acceleration, "acceleration")} at '
+                  f'{fit.peak_time:.4g} s', None, 'info'),
+            v.row('Force needed', f'{said(fit.force, "force")}, '
+                  f'{100.0 * fit.force_share:.0f} %', None,
                   'pass' if fit.fits_force else 'fail'),
             v.row('Crest factor', float(fit.crest_factor), '', 'info')]
     for each in (fit.as_logged, *fit.cases):
         rows.append(v.row('Logged' if each.cutoff is None else f'{each.cutoff:g} Hz',
-                          f'down {each.travel_down:.3g} m, up {each.travel_up:.3g} m, velocity '
-                          f'{each.relative_velocity:.3g} m/s, mean square out '
+                          f'down {said(each.travel_down, "length", 3)}, up '
+                          f'{said(each.travel_up, "length", 3)}, velocity '
+                          f'{said(each.relative_velocity, "velocity", 3)}, mean square out '
                           f'{100.0 * each.mean_square_removed:.2f} %, peak change '
                           f'{100.0 * each.peak_change:+.2f} %'.replace('-', '−'), None,
                           'pass' if each.fits else 'fail'))
     words = fit.describe()
-    if all(params[param.name] == param.default for param in FIT_RATINGS):
+    # typed in other units and taken back to SI, a default comes back a rounding away
+    if all(np.isclose(params[param.name], param.default, rtol=1e-4) for param in FIT_RATINGS):
         words += ' The ratings are a starting point: set them to the shaker\'s own.'
     rows.append(v.row('Reading', words, None, 'info'))
     title = case.describe()
     if case.cutoff is not None:
         past = fit.as_logged.first_past_stroke()
-        title += (f' As logged the travel spans {fit.as_logged.peak_to_peak:.4g} m'
+        title += (f' As logged the travel spans {said(fit.as_logged.peak_to_peak, "length")}'
                   + (f' and leaves the room {past:.3g} s in' if past is not None
                      else ', inside the room')
-                  + f'; the record\'s mean of {fit.offset:.3g} m/s² alone integrates to '
-                  f'{fit.offset_displacement:.4g} m by its end.')
+                  + f'; the record\'s mean of {said(fit.offset, "acceleration", 3)} alone '
+                  f'integrates to {said(fit.offset_displacement, "length")} by its end.')
     t = case.time
     room = rating.room
     counted = 'travel, body counted' if rating.body_share > 0.0 else 'travel'
@@ -883,30 +900,26 @@ def wavelet(project: Any, params: dict[str, Any]) -> list[dict]:
     by band and peak-held to a picture's width of time columns
     (`core.wavelet.scalogram_peaks`, as `core.wavelet.reading` does), the
     ridge (`core.wavelet.ridge`) and the largest magnitude, with what of
-    the range is cone of influence. The range is clamped to what the
-    record carries."""
+    the range is cone of influence. The range is brought to what the
+    record carries (`core.wavelet.lines_for`)."""
     from hertzforge.core import wavelet as cwt
+    from hertzforge.core.filters import refuse_non_finite
 
     name = params['history']
     history = project[name]
     row = _record(history, params['record'], name)
-    try:
+    with core_refusals():
         rate = float(history.sample_rate)
-    except ValueError as error:
-        raise refused(str(error)) from None
     duration = len(history.abscissa) / rate
-    low, high = cwt.default_range(rate, duration)
-    low, high = params['low'] or low, params['high'] or high
-    nyquist = rate / 2.0
-    high = min(max(high, nyquist / 1000.0), nyquist * 0.98)
-    low = min(max(low, nyquist / 10000.0), high / 2.0)
     omega0, per_octave = params['omega0'], params['per_octave']
-    frequencies = cwt.log_frequencies(low, high, per_octave)
-    frequencies = frequencies[frequencies < nyquist]
-    if frequencies.size < 2:
-        raise refused(f'no frequencies this record can carry in that range; it reaches '
-                      f'{nyquist:g} Hz')
+    with core_refusals():
+        low, high, frequencies = cwt.lines_for(rate, duration, params['low'], params['high'],
+                                               per_octave)
     values = np.real(np.asarray(history.ordinate)[row])
+    try:
+        refuse_non_finite(history, values[None, :], [row], cwt.SPREAD)
+    except ValueError as error:
+        raise refused(f'{name}: {error}') from None
     clock, magnitude = cwt.scalogram_peaks(values, rate, frequencies, omega0,
                                            columns=SCALOGRAM_COLUMNS)
     clock = clock + float(history.abscissa[0])
@@ -934,7 +947,7 @@ def wavelet(project: Any, params: dict[str, Any]) -> list[dict]:
                        {'label': 'Frequency', 'ticks': [f'{f:.4g} Hz'
                                                         for f in frequencies[::-1]]},
                        {'label': 'Time', 'ticks': [f'{t:.4g} s' for t in clock]},
-                       magnitude[::-1], f'{history.ordinate_dim[row]}'
+                       magnitude[::-1], str(history.ordinate_dim[row]).capitalize()
                        + (f' [{unit}]' if unit else ''), (0.0, top if top > 0.0 else 1.0))
     surface = v.waterfall(
         f'Scalogram of {name}, {label}', v.axis('Time', 's', 'linear'),
@@ -1002,25 +1015,50 @@ def _shock_views(name: str, history: Any, params: dict[str, Any]) -> list[dict]:
     span (`ops_settings._trace`), the whole history on the stage with the
     same spans (`waterfalls.waterfall_view`), and the windows read. Dragging
     a window's middle slides it and an edge moves that edge, through Shock
-    Window; a record a file cut into captures has its events settled, and
-    its windows are shown but not dragged."""
+    Window. Each window says the gap it is held in, from where the window
+    before it closes to where the next one opens, or the record's end, so
+    it stops there while it is dragged as it will when it is let go
+    (`core.shocks.held_apart`), and the figures an edge let go is sent to
+    (`_clock_figures`). A record a file cut into captures has its events
+    settled, and its windows are shown but not dragged."""
     from .ops_settings import _trace
     from .waterfalls import waterfall_view
 
     record = _record(history, params.get('record', 1), name)
     origin = float(history.abscissa[0])
     settled = history.split_into_frames
+    shocks = tuple(history.shocks or ())
+    opens = [origin, *(origin + shock.stop for shock in shocks[:-1])]
+    closes = [*(origin + shock.start for shock in shocks[1:]), float(history.abscissa[-1])]
+    figures = _clock_figures(history)
     regions = [v.region(origin + shock.start, origin + shock.stop, 'span', f'Shock {k + 1}',
                         None if settled else v.dragging(
                             'project.set_shock', {'history': name, 'shock': k + 1,
-                                                  'record': record + 1}, 'start', 'stop'))
-               for k, shock in enumerate(history.shocks or ())]
+                                                  'record': record + 1}, 'start', 'stop'),
+                        between=None if settled else (opens[k], closes[k]),
+                        figures=None if settled else figures)
+               for k, shock in enumerate(shocks)]
     stage = waterfall_view(name, history)
     stage.pop('quantities', None)
     stage.pop('quantity', None)
     if regions:
         stage['regions'] = regions
     return [_trace(history, name, record, regions), stage, _shocks_reading(name, history)]
+
+
+def _clock_figures(history: Any) -> int | None:
+    """The significant figures that say a time anywhere on the record's
+    clock to within one sample, and to no less than a tenth of one: what an
+    edge let go on the plot is sent to. A pointer is let go at a pixel, many
+    samples wide, and the time it reads to sixteen figures is not one anyone
+    chose; rounded here, the window stored is the one its form then shows.
+    None for a record too short to have a sample spacing."""
+    times = np.asarray(history.abscissa, dtype=float)
+    if times.size < 2 or not times[-1] > times[0]:
+        return None
+    spacing = (times[-1] - times[0]) / (times.size - 1)
+    latest = max(abs(float(times[0])), abs(float(times[-1])))
+    return max(1, int(np.ceil(np.log10(latest / spacing))) + 1)
 
 
 def shocks(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -1046,10 +1084,8 @@ def _editable(history: Any) -> tuple[tuple, float]:
     if history.split_into_frames:
         raise refused('The file already cut this record into captures, so the events are '
                       'settled.')
-    try:
+    with core_refusals():
         rate = float(history.sample_rate)
-    except ValueError as error:
-        raise refused(str(error)) from None
     return tuple(history.shocks or ()), rate
 
 
@@ -1068,10 +1104,8 @@ def set_shock(project: Any, params: dict[str, Any]) -> list[dict]:
         raise refused(f'{name} has {len(shocks)} shock{"s" * (len(shocks) != 1)}; the next '
                       f'is shock {len(shocks) + 1}')
     origin = float(history.abscissa[0])
-    try:
+    with core_refusals():
         moved = Shock(params['start'] - origin, params['stop'] - params['start'])
-    except ValueError as error:
-        raise refused(str(error)) from None
     length = int(np.asarray(history.ordinate).shape[-1]) / rate
     if moved.start >= length:
         raise refused(f'{name} ends at {origin + length:g} s; a window cannot start at '
@@ -1104,6 +1138,88 @@ def remove_shock(project: Any, params: dict[str, Any]) -> list[dict]:
     return _shock_views(name, history, params)
 
 
+PROPORTIONAL = Param('proportional', 'Proportional band, 0 for a fixed one', 'number',
+                     default=50.0, min=0.0, max=199.0, step=5.0, unit='%')
+FIXED = Param('fixed', 'Fixed band', 'number', default=0.0, min=0.0, step=0.5, unit='Hz')
+AT = Param('at', 'Shown as the drive passes, 0 for the middle', 'number', default=0.0,
+           min=0.0, step=1.0, unit='Hz')
+
+
+def tracking_band(project: Any, params: dict[str, Any]) -> list[dict]:
+    """`project.tracking_band`: a tracking filter's band drawn where it is applied
+    (`core.sine_tracking.track_waveform`): the record with the waveform the band passes over
+    it, the band's corridor following the drive with the record's own ridge (its wavelet's
+    largest magnitude, `core.wavelet.ridge`) inside it, and the band's shape as the drive
+    passes `at`. A level read through a band depends on that band, so this is what a level
+    read 'through a 50 % band' means on this record."""
+    from hertzforge.core import wavelet as cwt
+    from hertzforge.core.sine_tracking import SineTracking, track_waveform
+
+    name, spec_name = params['history'], params['specification']
+    history, spec = project[name], project[spec_name]
+    proportional, fixed = float(params['proportional']), float(params['fixed'])
+    if (proportional > 0.0) == (fixed > 0.0):
+        raise refused('a band is proportional or fixed: set one of the two widths and leave '
+                      'the other at 0')
+    setting = (SineTracking(proportional=proportional / 100.0) if proportional > 0.0
+               else SineTracking(fixed=fixed))
+    row = _chosen(history, params['record'], name)
+    with core_refusals():
+        tracked = track_waveform(history, spec, setting,
+                                 channel=None if row is None else str(history.response_dof[row]))
+    t, drive = np.asarray(tracked.time, float), np.asarray(tracked.drive, float)
+    width = setting.bandwidth(drive)
+    low_edge, high_edge = np.maximum(drive - width / 2.0, 1e-9), drive + width / 2.0
+    at = float(params['at']) or float(np.sqrt(drive.min() * drive.max()))
+    with core_refusals():
+        instant = tracked.instant(at)
+    k = int(np.clip(np.searchsorted(t, instant), 0, t.size - 1))
+    unit = unit_text(tracked.dimension)
+    # the record over the band's span, gray, and what the band passes over it
+    full = np.real(np.asarray(history.ordinate[history.response_dof.index(tracked.dof)]))
+    clock = np.asarray(history.abscissa, dtype=float)
+    inside = (clock >= t[0]) & (clock <= t[-1])
+    record = v.spectrum(
+        f'{name}, {tracked.dof}: the record and what {setting.describe()} passes',
+        v.axis('Time', 's', 'linear'), v.axis(str(tracked.dimension).capitalize(), unit,
+                                              'linear'),
+        # gray, lighter than the passed waveform, so the two differ in more than hue
+        [v.series('record', 'other', *_trace(clock[inside], full[inside]), color='#B4BBC4'),
+         v.series('passed', 'measured', *_trace(t, tracked.passed)),
+         v.series('level', 'reference', *_trace(t, tracked.level))],
+        link='time', regions=[v.region(instant, instant, 'span', f'{drive[k]:.4g} Hz')])
+    # the record's own ridge, from its scalogram, so the tone is seen inside the corridor
+    rate = 1.0 / float(np.median(np.diff(clock)))
+    lines = np.geomspace(max(drive.min() / 2.0, 4.0 * 6.0 / (t[-1] - t[0])),
+                         min(drive.max() * 2.0, rate / 2.5), 96)
+    ridge_t, magnitude = cwt.scalogram_peaks(full[inside], rate, lines, 12.0, columns=400)
+    ridge_t = ridge_t + float(clock[inside][0])
+    corridor = v.spectrum(
+        f'The band following the drive, {setting.describe()}', v.axis('Time', 's', 'linear'),
+        v.axis('Frequency', 'Hz', 'log'),
+        [_positive("the record's ridge", 'measured', ridge_t, cwt.ridge(magnitude, lines)),
+         _positive('drive', 'drive', *_trace(t, drive)),
+         _positive('band, -3 dB', 'tolerance', *_trace(t, low_edge)),
+         _positive('band, -3 dB, upper', 'tolerance', *_trace(t, high_edge))],
+        link='time', regions=[v.region(instant, instant, 'span', f'{drive[k]:.4g} Hz')])
+    around = np.geomspace(max(drive[k] - 4.0 * width[k], drive[k] / 8.0, 1e-3),
+                          drive[k] + 4.0 * width[k], 400)
+    shape = v.spectrum(
+        f'The band as the drive passes {drive[k]:.4g} Hz', v.axis('Frequency', 'Hz', 'log'),
+        v.axis('Band', 'dB', 'linear'),
+        [v.series('band', 'measured', around, setting.response(float(drive[k]), around)),
+         _flat('-3 dB', 'tolerance', float(around[0]), float(around[-1]), -3.0)],
+        regions=[v.region(low_edge[k], high_edge[k], 'span', 'the band')])
+    rows = [v.row('Channel', tracked.dof, None, 'info'),
+            v.row('Tone', tracked.tone, None, 'info'),
+            v.row('Band', setting.describe(), None, 'info'),
+            v.row('Drive', f'{drive.min():.4g} to {drive.max():.4g} Hz', None, 'info'),
+            v.row('Shown at', float(drive[k]), 'Hz', 'info'),
+            v.row('Width there', float(width[k]), 'Hz', 'info'),
+            v.row('Level there', float(tracked.level[k]), unit, 'info')]
+    return [record, corridor, shape, v.reading(f'Tracking band on {name}', rows)]
+
+
 OPERATIONS = (
     Operation(
         id='project.sine_extraction', title='Sine Levels', workspace='sine',
@@ -1117,7 +1233,8 @@ OPERATIONS = (
         summary='Extracted sine levels against the specification they were controlled to: '
                 'one tone\'s levels over its requirement, and each channel\'s RMS deviation '
                 'in dB across the sweep.',
-        params=(SWEEP, LEVELS, TONE, THRESHOLD), outputs=('spectrum', 'reading'),
+        params=(SWEEP, LEVELS, TONE, THRESHOLD, picks_param('specification'),
+                picks_param('levels')), outputs=('spectrum', 'reading'),
         run=level_error),
     Operation(
         id='project.sine_distortion', title='Distortion', workspace='sine',
@@ -1132,6 +1249,13 @@ OPERATIONS = (
                 'from the levels last extracted from it, at every line of the sweep.',
         params=(HISTORY, SWEEP, TONE, CONTROL, TOLERANCE, AT_LEAST),
         outputs=('spectrum', 'reading'), run=frequency_check),
+    Operation(
+        id='project.tracking_band', title='Tracking Band', workspace='sine',
+        summary='A tracking filter\'s band drawn on the record it reads: the waveform it '
+                'passes, the band following the drive with the record\'s own ridge inside '
+                'it, and the band\'s shape as the drive passes one frequency.',
+        params=(HISTORY, SWEEP, CHOSEN, PROPORTIONAL, FIXED, AT),
+        outputs=('spectrum', 'reading'), run=tracking_band),
     Operation(
         id='project.dwell', title='Dwell', workspace='sine',
         summary='A held tone read against time: the steady level it reached, the cycles '
@@ -1176,8 +1300,9 @@ OPERATIONS = (
         outputs=('waterfall', 'matrix', 'spectrum', 'reading'), run=wavelet),
     Operation(
         id='project.set_shock', title='Shock Window', workspace='shock',
-        summary='One shock window typed by its start and stop on the record\'s clock, held '
-                'off its neighbors; one past the last adds a window.',
+        summary='One shock window typed by its start and stop on the record\'s clock, or '
+                'dragged on the plot, held off its neighbors; one past the last adds a '
+                'window.',
         params=(HISTORY, SHOCK, START, STOP, SHOWN),
         outputs=('spectrum', 'waterfall', 'reading'), run=set_shock, edits=True),
     Operation(

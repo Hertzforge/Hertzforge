@@ -59,6 +59,18 @@ struct Counters {
     /// Frames still queued in the simulated output buffer when `stop()` was
     /// called. The two-phase stop's whole claim is that this is ZERO.
     queued_at_stop: AtomicU32,
+    /// 1: refuse reads with the run-signal wrapper's abort words; 2: with a
+    /// real I/O failure; 0: deliver.
+    refuse: AtomicU32,
+    /// Every drive frame the device accepted, in order (first output only).
+    written: std::sync::Mutex<Vec<f32>>,
+    /// The output step the backend reports (`Backend::output_step_v`).
+    step_v: std::sync::Mutex<Option<f64>>,
+    /// Stands for the wall clock between an arm and a start: a test adds one for
+    /// each wait. An output STARTED before a wait and not fed since has played out
+    /// its silence prefill, and a non-regenerating output (the NI 9263) then takes
+    /// nothing more.
+    waits: AtomicU32,
 }
 
 /// A backend that DELIVERS FRAMES (so the engine actually runs) and counts the
@@ -80,6 +92,10 @@ struct CountingBackend {
     /// draining at the sample clock).
     drain_per_read: usize,
     started: bool,
+    /// `Counters::waits` when the output was started; `None` until it is.
+    started_at_wait: Option<u32>,
+    /// A drive frame has been accepted since the start.
+    fed: bool,
 }
 
 impl CountingBackend {
@@ -93,6 +109,8 @@ impl CountingBackend {
             capacity: BLOCK * 8,
             drain_per_read: BLOCK,
             started: false,
+            started_at_wait: None,
+            fed: false,
         }
     }
 }
@@ -137,6 +155,8 @@ impl Backend for CountingBackend {
     }
     fn start(&mut self) -> Result<(), HalError> {
         self.started = true;
+        self.started_at_wait = Some(self.c.waits.load(Ordering::SeqCst));
+        self.fed = false;
         Ok(())
     }
     fn stop(&mut self) -> Result<(), HalError> {
@@ -148,6 +168,11 @@ impl Backend for CountingBackend {
         Ok(())
     }
     fn read_input(&mut self, out: &mut [f32]) -> Result<InputRead, HalError> {
+        match self.c.refuse.load(Ordering::SeqCst) {
+            1 => return Err(HalError::Io("aborted on the run's abort signal".into())),
+            2 => return Err(HalError::Io("the USB link reset".into())),
+            _ => {}
+        }
         let frames = (out.len() / self.n_in).min(BLOCK);
         if frames == 0 {
             return Ok(InputRead::NoDataYet);
@@ -159,10 +184,24 @@ impl Backend for CountingBackend {
         Ok(InputRead::Frames(frames))
     }
     fn write_drive(&mut self, drive: &[f32]) -> Result<usize, HalError> {
+        // Started, then left unfed through a wait: the output ran dry and takes
+        // nothing, as the NI 9263 does.
+        let ran_dry = self.started
+            && !self.fed
+            && self
+                .started_at_wait
+                .is_some_and(|w| self.c.waits.load(Ordering::SeqCst) > w);
+        if ran_dry {
+            return Ok(0);
+        }
         let offered = drive.len() / self.n_out;
         let room = self.capacity.saturating_sub(self.queued);
         let taken = offered.min(room);
         self.queued += taken;
+        self.fed |= self.started && taken > 0;
+        if let Ok(mut w) = self.c.written.lock() {
+            w.extend(drive.iter().step_by(self.n_out).take(taken));
+        }
         Ok(taken)
     }
     /// The buffer drains on the DEVICE's own clock, not only when the host reads
@@ -186,6 +225,9 @@ impl Backend for CountingBackend {
         self.c.estops.fetch_add(1, Ordering::Relaxed);
         self.started = false;
         Ok(())
+    }
+    fn output_step_v(&self) -> Option<f64> {
+        *self.c.step_v.lock().unwrap()
     }
 }
 
@@ -268,7 +310,16 @@ fn cfg(cola: bool, drive_vpk_abort: f64) -> SineTestConfig {
 /// Arm + sysID + engage against a counting backend. Returns the service and the
 /// counters (which outlive the boxed backend).
 fn engaged(cola: bool, drive_vpk_abort: f64, level: f32) -> (SineService, Arc<Counters>) {
-    let c = Arc::new(Counters::default());
+    engaged_on(Arc::new(Counters::default()), cola, drive_vpk_abort, level)
+}
+
+/// [`engaged`] on counters made by the caller (an output step set before the engage).
+fn engaged_on(
+    c: Arc<Counters>,
+    cola: bool,
+    drive_vpk_abort: f64,
+    level: f32,
+) -> (SineService, Arc<Counters>) {
     let n_in = 1;
     let n_out = if cola { 2 } else { 1 };
     let mut svc = SineService::new(
@@ -287,6 +338,38 @@ fn engaged(cola: bool, drive_vpk_abort: f64, level: f32) -> (SineService, Arc<Co
     assert!(svc.coherence_gate().expect("gate"), "floor 0.0 passes");
     assert_eq!(svc.state(), RunState::Engaged);
     (svc, c)
+}
+
+/// An arm, a wait, then the start: the identification still plays.
+///
+/// Found on the NI bench 2026-12-04: `sine.arm`, five seconds, `sine.start`
+/// faulted every time with "drive output accepted nothing after 0 frames with
+/// none in flight", and a start straight from configured never did. The arm
+/// started the output, which played out its silence prefill during the wait and
+/// then took nothing. The output starts with the identification, not at the arm.
+#[test]
+fn an_armed_wait_before_the_start_does_not_leave_the_output_dry() {
+    let c = Arc::new(Counters::default());
+    let mut svc = SineService::new(
+        cfg(false, 10.0),
+        table(false),
+        Box::new(CountingBackend::new(c.clone(), 1, 1, 1.0)),
+        hertzforge_module_abi::StationClass::NiReal,
+        0x51E5_0001,
+        None,
+    )
+    .expect("construction")
+    .with_block_frames(BLOCK);
+    svc.assess_feasibility().expect("no shaker configured");
+    svc.arm().expect("shared clock + abort bound");
+    // The operator reads the armed run before starting it.
+    c.waits.fetch_add(1, Ordering::SeqCst);
+    svc.run_sysid(4096)
+        .expect("the identification plays after a wait in armed");
+    assert!(
+        !c.written.lock().unwrap().is_empty(),
+        "the burst reached the output"
+    );
 }
 
 // =============================================================================
@@ -377,6 +460,91 @@ fn a_control_tick_trip_reaches_the_backend() {
         "an ABORT takes emergency_stop - the backend's own 25 ms taper - not a ramp. \
          Before the conversion this path recorded the trip and left the AO running."
     );
+}
+
+// =============================================================================
+// A fault is not an operator abort
+// =============================================================================
+
+/// Bench S1c (2026-12-04): identification failed and the run log read "run ended:
+/// operator abort: identification failed: ...", while the end said `fault` with
+/// nobody named. A fault takes the same immediate stop and says what it was.
+#[test]
+fn a_fault_takes_the_abort_path_and_is_recorded_as_a_fault() {
+    let (mut svc, c) = engaged(false, 10.0, 1.0);
+    for _ in 0..4 {
+        svc.run_batches(2).expect("batches");
+    }
+    svc.fault("identification failed: plant error")
+        .expect("fault");
+    assert_eq!(svc.state(), RunState::Aborted);
+    assert!(
+        c.estops.load(Ordering::Relaxed) > 0,
+        "a fault takes emergency_stop, the same as an abort"
+    );
+    let reason = svc.end_reason().expect("an end reason");
+    assert_eq!(reason, "fault: identification failed: plant error");
+    assert!(!reason.contains("operator"), "nobody aborted: {reason}");
+}
+
+/// An abort command keeps its words, worded as a command.
+#[test]
+fn an_operator_abort_is_still_recorded_as_one() {
+    let (mut svc, _c) = engaged(false, 10.0, 1.0);
+    svc.run_batches(2).expect("batches");
+    svc.abort("aborted by the operator").expect("abort");
+    assert_eq!(
+        svc.end_reason(),
+        Some("abort command: aborted by the operator")
+    );
+}
+
+// =============================================================================
+// A read refused on the run's own signal is not a backend error
+// =============================================================================
+
+/// Bench S4 (sine-0006, 2026-12-04): an operator abort at full level was logged
+/// "run ended: backend error: io error: aborted on the run's abort signal". The
+/// host's run-signal wrapper refuses the next read with those words once it has
+/// taken the station down; that is the abort arriving, not the station failing.
+#[test]
+fn a_read_refused_on_the_runs_abort_signal_is_not_a_backend_error() {
+    let (mut svc, c) = engaged(false, 10.0, 1.0);
+    for _ in 0..4 {
+        svc.run_batches(2).expect("batches");
+    }
+    c.refuse.store(1, Ordering::SeqCst);
+    let mut ended = false;
+    for _ in 0..10 {
+        if !matches!(svc.run_batches(2), Ok(true)) {
+            ended = true;
+            break;
+        }
+    }
+    assert!(ended);
+    assert_eq!(svc.state(), RunState::Aborted);
+    let reason = svc.end_reason().expect("an end reason").to_owned();
+    assert!(!reason.contains("backend error"), "{reason}");
+    assert_eq!(reason, "aborted on the run's abort signal");
+    assert!(
+        c.estops.load(Ordering::Relaxed) > 0,
+        "the drive still comes off at once"
+    );
+}
+
+/// A real backend failure keeps its name.
+#[test]
+fn a_real_read_failure_is_still_a_backend_error() {
+    let (mut svc, c) = engaged(false, 10.0, 1.0);
+    svc.run_batches(2).expect("batches");
+    c.refuse.store(2, Ordering::SeqCst);
+    for _ in 0..10 {
+        if !matches!(svc.run_batches(2), Ok(true)) {
+            break;
+        }
+    }
+    assert_eq!(svc.state(), RunState::Aborted);
+    assert!(svc.end_reason().unwrap().starts_with("backend error:"));
 }
 
 // =============================================================================
@@ -525,4 +693,230 @@ fn capture_refuses_before_arm() {
         .to_string();
     assert!(text.contains("before arm"), "{text}");
     assert!(text.contains("sample rate"), "{text}");
+}
+
+// =============================================================================
+// The identification burst starts and ends at rest
+// =============================================================================
+
+/// The identification burst is tapered to zero at both ends. On the NI 9263,
+/// which cannot be set to go to 0 V when idle, the burst ended on its last
+/// noise sample (+4.81 mV on the bench) when the output ran out, the park's
+/// taper could not be written to the stopped task, and the output held that
+/// sample through review; the engage then stepped it to 0 V and the armature
+/// rang to 1.33 g 169 frames later, past the watchdog (bench S0, 2026-12-04).
+/// The burst also opened with a step to its first sample.
+#[test]
+fn the_identification_burst_starts_and_ends_at_rest() {
+    let c = Arc::new(Counters::default());
+    let mut svc = SineService::new(
+        cfg(false, 10.0),
+        table(false),
+        Box::new(CountingBackend::new(c.clone(), 1, 1, 1.0)),
+        hertzforge_module_abi::StationClass::NiReal,
+        0x51E5_0001,
+        None,
+    )
+    .expect("construction")
+    .with_block_frames(BLOCK);
+    svc.assess_feasibility().expect("no shaker configured");
+    svc.arm().expect("arm");
+    svc.run_sysid(4096).expect("sysID");
+    let w = c.written.lock().unwrap().clone();
+    let peak = w.iter().fold(0f32, |m, v| m.max(v.abs()));
+    assert!(peak > 0.0, "no burst was written");
+    // The burst is the written frames that are not the backend's silence; its
+    // first and last are at rest, and it rises and falls over many frames.
+    let first = w.iter().position(|v| *v != 0.0).expect("a burst");
+    let last = w.iter().rposition(|v| *v != 0.0).expect("a burst");
+    let head: f32 = w[first..first + 8].iter().fold(0f32, |m, v| m.max(v.abs()));
+    let tail: f32 = w[last - 7..=last].iter().fold(0f32, |m, v| m.max(v.abs()));
+    assert!(
+        head < 0.01 * peak && tail < 0.01 * peak,
+        "the burst opens at {head} and ends at {tail} against its peak {peak}: a step \
+         the output holds"
+    );
+}
+
+/// The tone runs on from the engage lead-in with no gap. The service fills the
+/// device's lookahead with the tone (the lead-in) before the start; the engine
+/// did not know, wrote its own lookahead of zeros behind it and then delivered
+/// its zero-primed queue, so 2 x lookahead frames of 0 V sat between the lead-in
+/// and the tone. On the bench (a 128-frame lookahead) the 20 Hz lead-in ended
+/// at its peak, +5.64 mV, the drive fell to 0 V for 256 frames, and the
+/// armature rang to 1.28 g past the watchdog (S0, 2026-12-04).
+#[test]
+fn the_tone_runs_on_from_the_engage_lead_in_without_a_gap() {
+    let c = Arc::new(Counters::default());
+    let mut svc = SineService::new(
+        cfg(false, 10.0),
+        table(false),
+        Box::new(CountingBackend::new(c.clone(), 1, 1, 1.0)),
+        hertzforge_module_abi::StationClass::NiReal,
+        0x51E5_0001,
+        None,
+    )
+    .expect("construction")
+    .with_block_frames(BLOCK);
+    svc.assess_feasibility().expect("no shaker configured");
+    svc.arm().expect("arm");
+    svc.run_sysid(4096).expect("sysID");
+    let burst = c.written.lock().unwrap().len();
+    assert!(svc.coherence_gate().expect("gate"), "floor 0.0 passes");
+    for _ in 0..6 {
+        svc.run_batches(1).expect("batches");
+    }
+    let w = c.written.lock().unwrap().clone();
+    let run = &w[burst..];
+    let first = run
+        .iter()
+        .position(|v| *v != 0.0)
+        .expect("the engage drove");
+    let mut longest = 0usize;
+    let mut zeros = 0usize;
+    for v in &run[first..] {
+        zeros = if *v == 0.0 { zeros + 1 } else { 0 };
+        longest = longest.max(zeros);
+    }
+    assert!(
+        run.len() - first > 8 * BLOCK,
+        "only {} frames after the engage",
+        run.len() - first
+    );
+    assert!(
+        longest < 2,
+        "{longest} frames of 0 V after the engage's first drive frame: the tone stopped \
+         and restarted"
+    );
+}
+
+// =============================================================================
+// A drive under one step of the output
+// =============================================================================
+
+/// Bench S6a (2026-12-04): at -30 dB the run asked about 30 uV of the NI 9263,
+/// whose step is 305 uV, so the output never moved and the run aborted low with no
+/// reason given. A station that reports its step has a drive held under it logged,
+/// and a trip with the drive under it carries the drive and the step (the abort's
+/// words name them). A step under the drive, or no step known, says nothing.
+#[test]
+fn a_drive_under_one_output_step_is_named_in_the_log_and_the_trip() {
+    let under = |text: &str| text.contains("under one step of the output");
+    let notes = |svc: &SineService| -> Vec<String> {
+        svc.log()
+            .events()
+            .iter()
+            .filter_map(|e| match &e.kind {
+                hertzforge_sine::EventKind::Note { text } => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    // Held at target (the input reads the target) with a step far over the drive.
+    for (step, named) in [(Some(10.0), true), (Some(1e-9), false), (None, false)] {
+        let c = Arc::new(Counters::default());
+        *c.step_v.lock().unwrap() = step;
+        let (mut svc, _c) = engaged_on(c, false, 1.0, 1.0);
+        // The run's own call: each chunk advances the state and writes the notes.
+        for _ in 0..20 {
+            if !matches!(svc.run_chunk(), Ok(true)) {
+                break;
+            }
+        }
+        let n = notes(&svc);
+        assert_eq!(n.iter().any(|t| under(t)), named, "step {step:?}: {:?}", n);
+    }
+    // A trip with the drive under the step carries both.
+    let c = Arc::new(Counters::default());
+    *c.step_v.lock().unwrap() = Some(10.0);
+    let (mut svc, _c) = engaged_on(c, false, 1e-3, 0.0);
+    for _ in 0..20 {
+        if !matches!(svc.run_chunk(), Ok(true)) {
+            break;
+        }
+    }
+    let t = svc.trip().expect("the drive guard trips");
+    assert_eq!(t.output_step_v, Some(10.0), "{t:?}");
+    assert!(
+        t.drive_vpk_under_step.is_some_and(|d| d > 0.0 && d < 10.0),
+        "{t:?}"
+    );
+}
+
+// =============================================================================
+// The identification burst is on the test band, under the drive ceiling
+// =============================================================================
+
+/// The burst was white to Nyquist at a level under a fixed 0.05 V, logged as
+/// "under full level": 7 % of it fell in a dwell's band and the armature saw 8.9 g
+/// pk for a 0.25 g test (bench S1b, 2026-12-04). It is now noise band-limited to
+/// the identification band (an octave either side of a dwell, then an octave of
+/// margin, at least a tenth of the rate wide), and its peak is the identification
+/// level under the drive ceiling (with no cap, Kevin 2026-12-05). Red before: the
+/// 200 Hz dwell's white burst put about a fifth of its energy on its band.
+#[test]
+fn the_identification_burst_is_on_the_test_band_at_its_level_under_the_ceiling() {
+    let c = Arc::new(Counters::default());
+    // cfg(_, 10.0): the ceiling is 9 V; the identification is at -20 dB.
+    let mut svc = SineService::new(
+        cfg(false, 10.0),
+        table(false),
+        Box::new(CountingBackend::new(c.clone(), 1, 1, 1.0)),
+        hertzforge_module_abi::StationClass::NiReal,
+        0x51E5_0001,
+        None,
+    )
+    .expect("construction")
+    .with_block_frames(BLOCK);
+    svc.assess_feasibility().expect("no shaker configured");
+    svc.arm().expect("arm");
+    svc.run_sysid(4096).expect("sysID");
+    let w: Vec<f64> = c
+        .written
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|v| f64::from(*v))
+        .collect();
+    let peak = w.iter().fold(0f64, |m, v| m.max(v.abs()));
+    // Under a 9 V ceiling at -20 dB the burst peaks at 0.9 V.
+    let level = 9.0 * 10f64.powf(-20.0 / 20.0);
+    assert!(
+        peak <= level * (1.0 + 1e-6) && peak > 0.99 * level,
+        "the burst peaks at {peak} V; its level under the 9 V ceiling is {level} V"
+    );
+    // The ceiling is the reference at every ceiling, with no cap.
+    assert_eq!(
+        hertzforge_sine::service::sysid_burst_peak_vpk(-20.0, 0.02),
+        0.002
+    );
+    assert_eq!(
+        hertzforge_sine::service::sysid_burst_peak_vpk(0.0, 10.0),
+        10.0
+    );
+    let (lo, hi) = hertzforge_sine::service::sysid_burst_band((DWELL_HZ, DWELL_HZ), FS_HZ);
+    let (f, p) = hertzforge_dsp::spectrum::psd_welch(&w, FS_HZ, 4096, 0.5);
+    let total: f64 = p.iter().sum();
+    let inside: f64 = f
+        .iter()
+        .zip(&p)
+        .filter(|(f, _)| **f >= lo && **f <= hi)
+        .map(|(_, p)| p)
+        .sum();
+    assert!(
+        inside / total > 0.9,
+        "{:.1} % of the burst is on its {lo:.0} to {hi:.0} Hz band",
+        100.0 * inside / total
+    );
+    let gate: f64 = f
+        .iter()
+        .zip(&p)
+        .filter(|(f, _)| **f >= DWELL_HZ / 2.0 && **f <= DWELL_HZ * 2.0)
+        .map(|(_, p)| p)
+        .sum();
+    assert!(
+        gate / total > 0.25,
+        "{:.1} % of the burst is on the dwell's identification band",
+        100.0 * gate / total
+    );
 }

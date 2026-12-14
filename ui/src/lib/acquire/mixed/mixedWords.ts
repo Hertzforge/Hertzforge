@@ -16,8 +16,8 @@ export { hz };
 
 export const MIXED_OUTCOME_WORDS: Record<MixedOutcome, string> = {
 	completed: 'Completed',
-	operator_stop: 'Stopped by the Operator',
-	operator_abort: 'Aborted by the Operator',
+	operator_stop: 'Stopped on Command',
+	operator_abort: 'Aborted on Command',
 	safe_stop: 'Stopped: Nobody Held Control',
 	aborted: 'Aborted by a Protection',
 	held: 'Held at the Coherence Check',
@@ -341,7 +341,7 @@ export function mixedLevelStatus(s: MixedState | null, live: MixedLiveHead | nul
 	const f = live && s && live.run_id === s.run_id ? live : null;
 	switch (state) {
 		case 'unconfigured':
-			return { mark: 'idle', text: 'Not set up', tone: 'info' };
+			return { mark: 'idle', text: 'Setup not applied', tone: 'info' };
 		case 'configured':
 			return { mark: 'idle', text: 'Set up, ready to arm', tone: 'info' };
 		case 'blocked':

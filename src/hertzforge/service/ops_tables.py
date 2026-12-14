@@ -14,8 +14,9 @@ from typing import Any
 
 from . import views as v
 from .descriptors import Operation, Option, Param
+from .mode_pairs import FIRST_MODES, SECOND_MODES
 from .ops_project import chosen_records
-from .protocol import refused
+from .protocol import core_refusals, refused
 
 TABLED = Param('object', 'Object', 'enum',
                options_from='objects:shape_set|channel_table|matched_modes')
@@ -54,7 +55,8 @@ def _table(project: Any, name: str) -> dict:
     if isinstance(obj, ShapeSet):
         # the Description column is typed into
         return v.table(name, headers, rows, v.editing(
-            'project.describe_mode', {'shapes': name}, [None, None, None, 'description'],
+            'project.describe_mode', {'shapes': name},
+            [None, None, None, 'description'] + [None] * (len(headers) - 4),
             kinds={'description': 'text'}))
     return v.table(name, headers, rows)
 
@@ -86,15 +88,21 @@ def match_modes(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.match_modes`: each of the basis set's modes paired with
     the compared set's mode of highest MAC, when that MAC is at least the
     lowest given (`Project.match_modes`, across geometries after
-    projection), kept as a Matched Modes object, and its table."""
+    projection), kept as a Matched Modes object, and its table. Only the
+    modes picked under each set are paired, every mode of a set picked
+    whole."""
+    from .mode_pairs import modes_param
+
     first, second = params['first'], params['second']
     if first == second:
         raise refused('a set is matched against another set, not itself')
-    try:
+    # the modes picked under each set are the ones paired
+    first_modes = modes_param(project[first], params.get('first_modes', ''))
+    second_modes = modes_param(project[second], params.get('second_modes', ''))
+    with core_refusals():
         name = project.match_modes(first, second, threshold=params['threshold'],
+                                   first_modes=first_modes, second_modes=second_modes,
                                    name=params['name'] or 'Matched Modes')
-    except ValueError as error:
-        raise refused(str(error)) from None
     if not project[name].num_matches:
         project.remove(name)
         raise refused(f'no mode of {first} has a MAC of {params["threshold"]:g} or more '
@@ -121,10 +129,8 @@ def add_matches(project: Any, params: dict[str, Any]) -> list[dict]:
         pairs.append((int(row) - 1, int(column) - 1))
     if not pairs:
         raise refused('pick the MAC squares to keep: row,column pairs such as 1,1; 2,3')
-    try:
+    with core_refusals():
         values = project.comparison_mac(first, second)
-    except ValueError as error:
-        raise refused(str(error)) from None
     for row, column in pairs:
         if not (0 <= row < values.shape[0] and 0 <= column < values.shape[1]):
             raise refused(f'the MAC is {values.shape[0]} by {values.shape[1]}: no square '
@@ -145,14 +151,17 @@ def add_matches(project: Any, params: dict[str, Any]) -> list[dict]:
 def delete_matches(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.delete_matches`: take rows out of a Matched Modes object
     (`MatchedModes.delete_matches`), numbered from 1 as its table shows
-    them, '2, 4-5'."""
+    them, '2, 4-5'. Every row deletes the object, which cannot be empty
+    (Brandon, 2026-11-13)."""
     name = params['matched']
     matched = project[name]
     if not params['rows'].strip():
         raise refused('name the rows to delete, such as 2, 4-5')
     rows = chosen_records(params['rows'], matched.num_matches)
     if len(rows) == matched.num_matches:
-        raise refused('that is every row: delete the object instead')
+        project.remove(name)
+        return [v.reading(f'Deleted {name}', [
+            v.row('Deleted', f'{name}, with its last row', None, 'info')])]
     matched.delete_matches(rows)
     return [_table(project, name)]
 
@@ -167,10 +176,8 @@ def shape_values(project: Any, params: dict[str, Any]) -> list[dict]:
 
     name = params['shapes']
     dofs = params['dofs'].replace(',', ' ').split() or None
-    try:
+    with core_refusals():
         headers, rows = values_of(project[name], dofs, params['form'])
-    except ValueError as error:
-        raise refused(str(error)) from None
     title = {'shapes': f'{name}, shapes',
              'response': f'{name}, response transformation',
              'reference': f'{name}, reference transformation'}[params['form']]
@@ -193,7 +200,8 @@ OPERATIONS = (
         id='project.match_modes', title='Match Modes', workspace='modal',
         summary='Pair each mode of the basis set with the compared set\'s mode of highest '
                 'MAC, at or above the lowest MAC given, and keep the pairs as an object.',
-        params=(FIRST, SECOND, THRESHOLD, NAME), outputs=('table',), run=match_modes),
+        params=(FIRST, SECOND, THRESHOLD, FIRST_MODES, SECOND_MODES, NAME),
+        outputs=('table',), run=match_modes),
     Operation(
         id='project.add_matches', title='Add Matches', workspace='modal',
         summary='Keep the picked MAC squares as matched modes of this pair of sets, with the '
@@ -203,7 +211,7 @@ OPERATIONS = (
     Operation(
         id='project.delete_matches', title='Delete Matches', workspace='modal',
         summary='Take rows out of a set of matched modes, numbered as its table shows them.',
-        params=(MATCHED, ROWS), outputs=('table',), run=delete_matches, edits=True),
+        params=(MATCHED, ROWS), outputs=('table', 'reading'), run=delete_matches, edits=True),
     Operation(
         id='project.shape_values', title='Shape Values', workspace='modal',
         summary='A shape set\'s values at a choice of DOFs: the shapes, or the response or '

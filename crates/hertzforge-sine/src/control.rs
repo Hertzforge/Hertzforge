@@ -88,18 +88,19 @@ impl std::error::Error for ControlError {}
 // =============================================================================
 
 /// How multiple control channels' tracked amplitudes combine into the single
-/// composite amplitude the servo controls to. Weights are normalized to sum 1
-/// before use, so they express RELATIVE emphasis, not absolute scale.
+/// composite amplitude the servo controls to. Weights express RELATIVE emphasis,
+/// not absolute scale: the average normalizes them to sum 1, and min and max scale
+/// them by the largest weight, so equal weights compare the channels unscaled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CompositeMode {
     /// Weighted average: `sum_i w_i * a_i` (weights normalized). The standard
     /// multi-point average control.
     WeightedAvg,
-    /// MIN of the weighted amplitudes: `min_i (w_i * a_i)`. Controls so the
+    /// MIN of the weighted amplitudes: `min_i (w_i / w_max * a_i)`. Controls so the
     /// QUIETEST (weighted) point reaches target - keeps pushing until the
     /// weakest control point is satisfied.
     Min,
-    /// MAX of the weighted amplitudes: `max_i (w_i * a_i)`. The protective
+    /// MAX of the weighted amplitudes: `max_i (w_i / w_max * a_i)`. The protective
     /// mode - backs off as soon as any (weighted) control point hits target.
     Max,
 }
@@ -109,11 +110,14 @@ pub enum CompositeMode {
 /// normalization and weighted-min/max semantics, applied to scalars at the
 /// current frequency instead of per-bin PSDs).
 ///
-/// Weights are normalized so `sum w_i == 1` (empty inputs, a length mismatch,
-/// or a non-positive/NaN weight sum are rejected). Min/Max operate on the
-/// WEIGHTED values `w_i * a_i`, not the raw ones, so weighting still expresses
-/// emphasis in those modes; WeightedAvg is the dot product with the normalized
-/// weights.
+/// Empty inputs, a length mismatch, or a non-positive/NaN weight sum are
+/// rejected. WeightedAvg is the dot product with the weights normalized to sum 1.
+/// Min/Max operate on the WEIGHTED values `(w_i / w_max) * a_i`, scaled relative
+/// to the LARGEST weight, exactly as `composite_psd` does: equal weights leave
+/// every amplitude unscaled, so `max` is the loudest control point and `min` the
+/// quietest, whatever the number of controls. (Scaling by the weight SUM, as this
+/// did before, made `max` of two equal controls half the louder one, and the
+/// servo drove the article to twice its target while reporting it on target.)
 pub fn composite_amplitude(
     amps: &[f64],
     weights: &[f64],
@@ -135,6 +139,8 @@ pub fn composite_amplitude(
             "weights must sum to a positive value (got {wsum})"
         )));
     }
+    // Min/max scale relative to the largest weight (positive, since the sum is).
+    let wmax = weights.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     let out = match mode {
         CompositeMode::WeightedAvg => amps
             .iter()
@@ -144,12 +150,12 @@ pub fn composite_amplitude(
         CompositeMode::Min => amps
             .iter()
             .zip(weights.iter())
-            .map(|(&a, &w)| (w / wsum) * a)
+            .map(|(&a, &w)| (w / wmax) * a)
             .fold(f64::INFINITY, f64::min),
         CompositeMode::Max => amps
             .iter()
             .zip(weights.iter())
-            .map(|(&a, &w)| (w / wsum) * a)
+            .map(|(&a, &w)| (w / wmax) * a)
             .fold(f64::NEG_INFINITY, f64::max),
     };
     Ok(out)

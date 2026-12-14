@@ -12,6 +12,7 @@ and saving it, so each file in `testdata/vdyn_corpus/` is saved as
 with its `.hforge` tree name by name.
 """
 
+import copy
 import glob
 import os
 import shutil
@@ -85,10 +86,15 @@ def test_schema1_values_are_intact():
         vdyn.name, vdyn.project_type, vdyn.active_geometry)
     assert held.object_groups == vdyn.object_groups
     assert held.provenance == vdyn.provenance
-    for name in ('Geometry', 'Time History', 'FRF', 'Shapes', 'Channel Table',
+    for name in ('Time History', 'FRF', 'Shapes', 'Channel Table',
                  'Sine Specification', 'Sine Levels', 'Time History PSDs',
                  'Time History SRS'):
         assert held[name] == vdyn[name], name
+    # geometry equality reads the element-group properties, which only
+    # the schema 1 file holds; with them set aside the two are the same
+    bare = copy.deepcopy(held['Geometry'])
+    bare.group_properties = {}
+    assert bare == vdyn['Geometry']
     assert held['Report'].blocks == vdyn['Report'].blocks
     assert held['Matches'].pairs == vdyn['Matches'].pairs
     assert held['Photos'].images == vdyn['Photos'].images
@@ -103,6 +109,34 @@ def test_schema1_values_are_intact():
     assert properties.section.name == 'tube'
     assert properties.section.area == 1.2e-4
     assert geometry.group_name == vdyn['Geometry'].group_name
+
+
+def test_schema3_holds_a_converted_run():
+    """The schema 3 file is the schema 1 project plus a converted control
+    run: its channel table, streams, specification, results and the run
+    record, grouped as the conversion grouped them."""
+    from hertzforge.core.run_record import RunRecord
+
+    held = native.load(os.path.join(CORPUS, 'schema3.hforge'))
+    plain = native.load(os.path.join(CORPUS, 'schema1.hforge'))
+    with h5py.File(os.path.join(CORPUS, 'schema3.hforge')) as f:
+        assert f.attrs[native.STAMP] == native.RUN_RECORD_SCHEMA
+    assert list(held)[:len(plain)] == list(plain)
+    for name in ('Geometry', 'Time History', 'FRF', 'Shapes', 'Channel Table'):
+        assert held[name] == plain[name], name
+    record = held['Run Record']
+    assert isinstance(record, RunRecord)
+    assert (record.test, record.outcome, record.source) == ('random', 'completed', 'SIM')
+    assert [entry['kind'] for entry in record.log] == [
+        'state', 'station', 'level', 'alarm', 'level', 'state']
+    assert record.law_file[0] == 'diagonal.py'
+    inputs = held['inputs']
+    assert inputs.ordinate.shape == (2, 256) and inputs.source == 'SIM'
+    assert inputs.response_dof == ['101Z+', '2']
+    assert held['Channel Table (2)'].has_controller_settings
+    assert held['Specification'].limits['abort_upper'].shape == (1, 4)
+    (group,) = [g for g in held.object_groups if g.get('name') == 'golden_random']
+    assert 'Run Record' in group['members'] and 'Channel Table (2)' in group['members']
 
 
 @pytest.mark.parametrize('name', sorted(
@@ -151,7 +185,8 @@ def test_a_newer_schema_is_refused_not_half_loaded(tmp_path):
     with h5py.File(newer, 'r+') as f:
         f.attrs[native.STAMP] = native.SCHEMA_VERSION + 1
     with pytest.raises(ValueError, match=(
-            r'newer Hertzforge \(schema 3; this build reads up to 2\)')):
+            rf'newer Hertzforge \(schema {native.SCHEMA_VERSION + 1}; this build '
+            rf'reads up to {native.SCHEMA_VERSION}\)')):
         native.load(newer)
 
 
@@ -246,3 +281,114 @@ def test_compress_is_refused_where_it_does_nothing(tmp_path):
         with pytest.raises(ValueError, match='compress applies to a .hforge file'):
             project.save(tmp_path / name, compress=True)
     assert not list(tmp_path.iterdir())
+
+
+def test_schema4_holds_test_setups():
+    """The schema 4 file is the schema 3 project plus two test setups:
+    one typed, and one taken from the converted run's record, which
+    holds that run's configuration exactly."""
+    from hertzforge.core.test_setup import TestSetup
+
+    held = native.load(os.path.join(CORPUS, 'schema4.hforge'))
+    older = native.load(os.path.join(CORPUS, 'schema3.hforge'))
+    with h5py.File(os.path.join(CORPUS, 'schema4.hforge')) as f:
+        assert f.attrs[native.STAMP] == native.TEST_SETUP_SCHEMA
+    assert list(held)[:len(older)] == list(older)
+    typed, taken = held['Recorder Setup'], held['Random Setup']
+    assert isinstance(typed, TestSetup) and isinstance(taken, TestSetup)
+    assert (typed.module, typed.origin, typed.table) == ('recorder', {'kind': 'typed'}, {})
+    assert typed.notes == 'typed on the Recorder screen'
+    record = held['Run Record']
+    assert taken.module == 'random' and taken.config == record.config
+    assert taken.origin == {'kind': 'run', 'run_uid': record.run_uid,
+                            'run_id': record.run_id, 'name': 'Run Record'}
+    assert taken.table['rows'] == record.table['rows']
+
+
+def test_schema5_scans_open_as_geometries():
+    """The schema 5 file is the schema 4 project plus two `scan/` groups,
+    which nothing writes any more. They open as geometries: the probed
+    points as nodes in meters with a feature an element group, and the
+    bare cloud as nodes with no unit."""
+    from hertzforge.core.geometry import Geometry
+
+    held = native.load(os.path.join(CORPUS, 'schema5.hforge'))
+    older = native.load(os.path.join(CORPUS, 'schema4.hforge'))
+    with h5py.File(os.path.join(CORPUS, 'schema5.hforge')) as f:
+        assert f.attrs[native.STAMP] == native.SCAN_SCHEMA
+    assert list(held)[:len(older)] == list(older)
+    probed, cloud = held['Probed Scan'], held['Cloud Scan']
+    assert isinstance(probed, Geometry) and isinstance(cloud, Geometry)
+    assert probed.length_unit == 'mm' and list(probed.group_name) == ['31_1', '31_2']
+    assert probed.node_id.tolist() == [1, 2, 3, 4, 5, 6, 7]
+    assert [int(c[0]) for c in probed.elem_conn] == [1, 2, 3, 4, 5, 6]
+    assert probed.elem_group.tolist() == [1, 1, 1, 2, 2, 2]
+    assert set(probed.elem_type.tolist()) == {203}
+    np.testing.assert_allclose(probed.node_xyz[2], [0.010, 0.002, 0.009])
+    assert cloud.length_unit is None and not len(cloud.elem_conn) and cloud.num_nodes == 8
+    np.testing.assert_allclose(cloud.node_xyz[1], [3.0, 2.0, 1.25])
+
+
+def test_a_project_saved_now_holds_measured_points_as_a_geometry(tmp_path):
+    """Measured points are a geometry, of an element type a build from
+    before them does not know, so the file is stamped for them and that
+    build says to update."""
+    from hertzforge.io.point_files import points_geometry
+
+    project = Project()
+    project.add('Probed', points_geometry([[1.0, 2.0, 3.0]], 'mm', ['a'], [0]))
+    path = tmp_path / 'probed.hforge'
+    project.save(path)
+    with h5py.File(path) as f:
+        assert f.attrs[native.STAMP] == native.MEASURED_POINT_SCHEMA
+        assert 'scan' not in f
+    np.testing.assert_allclose(Project.open(path)['Probed'].node_xyz, [[0.001, 0.002, 0.003]])
+
+
+def test_schema6_holds_an_element_shape_set_and_measured_points():
+    """The schema 6 file is the schema 4 project plus measured points and a
+    free brick's two lowest elastic modes read as strain and stress. The
+    set reads back whole: nine stress points, the centroid weighing
+    nothing, and each mode's strain energy half its omega squared."""
+    from hertzforge.core.element_shapes import ElementShapeSet
+    from hertzforge.core.geometry import Geometry
+
+    held = native.load(os.path.join(CORPUS, 'schema6.hforge'))
+    older = native.load(os.path.join(CORPUS, 'schema4.hforge'))
+    with h5py.File(os.path.join(CORPUS, 'schema6.hforge')) as f:
+        assert f.attrs[native.STAMP] == native.ELEMENT_SHAPES_SCHEMA
+    assert list(held)[:len(older)] == list(older)
+    assert isinstance(held['Probed Points'], Geometry)
+    read = held['Brick Modes Strain and Stress']
+    assert isinstance(read, ElementShapeSet)
+    assert read.strain.shape == read.stress.shape == (2, 9, 6)
+    assert read.element.tolist() == [1] * 9 and read.point.tolist() == list(range(9))
+    assert read.weight[0] == 0.0 and read.weight.sum() == pytest.approx(2e-6, rel=1e-12)
+    assert read.mass_unit == 'kg' and read.length_unit == 'm'
+    np.testing.assert_allclose(read.frequency, [85382.26462276, 135195.50996603], rtol=1e-9)
+    np.testing.assert_allclose(read.strain_energy(), (2 * np.pi * read.frequency) ** 2 / 2,
+                               rtol=1e-9)
+
+
+def test_schema7_holds_a_time_comparison():
+    """The schema 7 file is the schema 6 project plus a time comparison:
+    a model half the test's size, one station reversed, scored over 0.1
+    to 0.4 s on the test's 1 kHz clock."""
+    from hertzforge.core.data import TimeComparison
+    from hertzforge.core.time_compare import scores
+
+    held = native.load(os.path.join(CORPUS, 'schema7.hforge'))
+    older = native.load(os.path.join(CORPUS, 'schema6.hforge'))
+    with h5py.File(os.path.join(CORPUS, 'schema7.hforge')) as f:
+        assert f.attrs[native.STAMP] == native.TIME_COMPARISON_SCHEMA
+    assert list(held)[:len(older)] == list(older)
+    read = held['Time Response Comparison']
+    assert isinstance(read, TimeComparison)
+    assert read.pairs == [['Test Responses', 0, 'Model Responses', 0],
+                          ['Test Responses', 1, 'Model Responses', 1]]
+    assert read.sources == ['Test Responses', 'Model Responses']
+    assert (read.start, read.stop) == (0.1, 0.4)
+    assert len(read.abscissa) == 500
+    first, second = scores(read)
+    assert first['strac'] == pytest.approx(2.0) and second['strac'] == pytest.approx(-2.0)
+    assert first['samples'] == 301

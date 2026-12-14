@@ -7,9 +7,10 @@
 	 * and, once the run ends, how and why. Every number is the service's; shape and word carry each
 	 * state, color only follows.
 	 */
+	import { untrack } from 'svelte';
 	import type { SineConfig, SineLiveHead, SineState } from '$lib/protocol/sine';
 	import { formatNumber } from '$lib/viz/format';
-	import { clock, db } from '../words';
+	import { clock, db, levelReadout } from '../words';
 	import { errorWords, hz, identificationWords, progressOf, sineLevelStatus, sineTripFacts, sweepWords, SINE_TRIP_WORDS } from './sineWords';
 
 	interface Props {
@@ -19,18 +20,44 @@
 		live: SineLiveHead | null;
 		config?: SineConfig | null;
 		compact?: boolean;
+		/** How long the identification burst should take, seconds, from the setup check. */
+		identifyS?: number | null;
 	}
-	let { status, live, config = null, compact = false }: Props = $props();
+	let { status, live, config = null, compact = false, identifyS = null }: Props = $props();
 
 	const st = $derived(sineLevelStatus(status, live, config));
+
+	// The burst runs for minutes on a wide band (164 s for 10 Hz to 10 kHz at 50 kHz) and the
+	// screen said only "Identifying" all that while (HMI review, 2026-12-12): count it here, by
+	// this window's clock from the moment the phase was seen.
+	const identifying = $derived((status?.phase ?? live?.phase) === 'sysid');
+	let idSince = $state<number | null>(null);
+	let now = $state(Date.now());
+	$effect(() => {
+		if (!identifying) {
+			idSince = null;
+			return;
+		}
+		if (untrack(() => idSince) === null) idSince = Date.now();
+		now = Date.now();
+		const t = setInterval(() => (now = Date.now()), 1000);
+		return () => clearInterval(t);
+	});
+	const idClock = $derived.by(() => {
+		if (!identifying || idSince === null) return null;
+		const gone = Math.max(0, Math.round((now - idSince) / 1000));
+		const total = identifyS && identifyS > 0 ? Math.round(identifyS) : null;
+		return total ? `${gone} s of about ${total} s` : `${gone} s so far`;
+	});
 	const freq = $derived(live?.frequency_hz ?? status?.frequency_hz ?? null);
 	const dir = $derived(live?.direction ?? status?.direction ?? null);
 	const sweep = $derived(sweepWords(status));
 	const unit = $derived(live?.channels.find((c) => c.role === 'control')?.unit ?? 'g');
 	const err = $derived(errorWords(live, unit));
 	const progress = $derived(progressOf(status));
-	const level = $derived(live?.level_db ?? null);
-	const commanded = $derived(live?.commanded_db ?? status?.level_db ?? null);
+	const shown = $derived(levelReadout(live?.level_db ?? null, live?.commanded_db ?? status?.level_db ?? null, status?.end));
+	const level = $derived(shown.level);
+	const commanded = $derived(shown.commanded);
 	const trip = $derived(status?.end?.trip ?? null);
 	const idWords = $derived(identificationWords(status?.identification ?? null));
 	const law = $derived(status?.law ?? null);
@@ -62,7 +89,7 @@
 				{/if}
 			</svg>
 		</span>
-		<span class="words">{st.text}</span>
+		<span class="words">{st.text}{#if idClock}<span class="idclock num" data-testid="sine-identify-clock">: {idClock}</span>{/if}</span>
 		{#if status?.mode}<span class="mode">{status.mode === 'auto' ? 'Automatic' : 'Manual'}</span>{/if}
 	</div>
 
@@ -83,11 +110,15 @@
 	<dl class="nums">
 		<div>
 			<dt>Level</dt>
-			<dd class="num" data-testid="sine-level-words">{db(level ?? commanded)}{#if level !== null && commanded !== null && Math.abs(level - commanded) > 0.05}<span class="sub"> to {db(commanded)}</span>{/if}</dd>
+			<dd class="num" data-testid="sine-level-words" data-ended={shown.ended ? 'true' : 'false'}>{db(level ?? commanded)}{#if shown.ended}<span class="sub">{level === null ? ' never driven' : ' last level in force'}</span>{:else if level !== null && commanded !== null && Math.abs(level - commanded) > 0.05}<span class="sub"> to {db(commanded)}</span>{/if}</dd>
 		</div>
-		<div><dt>Drive</dt><dd class="num" data-testid="sine-drive">{live?.drive_vpk === null || live?.drive_vpk === undefined ? '-' : `${formatNumber(live.drive_vpk, 4)} V pk`}{#if live?.cola_vpk !== null && live?.cola_vpk !== undefined}<span class="sub">, reference {formatNumber(live.cola_vpk, 3)} V pk</span>{/if}</dd></div>
+		{#if shown.ended}
+			<div><dt>Drive</dt><dd class="num" data-testid="sine-drive">The run has ended</dd></div>
+		{:else}
+			<div><dt>Drive</dt><dd class="num" data-testid="sine-drive">{live?.drive_vpk === null || live?.drive_vpk === undefined ? '-' : `${formatNumber(live.drive_vpk, 4)} V pk`}{#if live?.cola_vpk !== null && live?.cola_vpk !== undefined}<span class="sub">, reference {formatNumber(live.cola_vpk, 3)} V pk</span>{/if}</dd></div>
+		{/if}
 	</dl>
-	{#if err}<p class="line err {errTone}" data-testid="sine-error-words">{err}</p>{/if}
+	{#if err && !shown.ended}<p class="line err {errTone}" data-testid="sine-error-words">{err}</p>{/if}
 
 	{#if progress !== null}
 		<div class="progress" data-testid="sine-progress" data-progress={progress.toFixed(3)}>

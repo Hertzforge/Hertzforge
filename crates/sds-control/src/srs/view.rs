@@ -319,11 +319,24 @@ pub struct SrsView {
     pub law: Option<LawRef>,
     pub misses: u32,
     pub feasibility: Option<(&'static str, String)>,
+    /// The pre-run checks, once the identification is done.
+    pub checks: Option<std::sync::Arc<Vec<crate::prerun::Check>>>,
     pub end: Option<End>,
     /// The fire in flight: frames delivered of expected.
     pub fire: Option<(u64, u64)>,
     /// `srs.live` frames are due: from arm.
     pub streaming: bool,
+    /// The run's record, once it is armed.
+    pub record: Option<RecordRef>,
+}
+
+/// The run's record, from arm on: its folder, whether it holds the streams, and
+/// the latest problem in words.
+pub use crate::random::view::RecordRef;
+
+fn record_json(r: &RecordRef) -> Value {
+    json!({"folder": r.folder, "streams": if r.streams { "on" } else { "off" },
+           "problem": r.problem})
 }
 
 /// The `srs.state` object; `None` is the unconfigured service.
@@ -343,7 +356,7 @@ pub fn state_json(v: Option<&SrsView>) -> Value {
         "class": v.station.class,
         "devices": v.station.devices.iter().map(|(id, sn)| json!({"id": id, "serial": sn})).collect::<Vec<_>>(),
     });
-    json!({
+    let mut out = json!({
         "run_id": v.run_id,
         "state": v.state.name(),
         "phase": v.phase,
@@ -390,11 +403,16 @@ pub fn state_json(v: Option<&SrsView>) -> Value {
             "sha256": if l.sha256.is_empty() { Value::Null } else { Value::from(l.sha256.as_str()) },
             "misses": v.misses,
         })),
-        "feasibility": v.feasibility.as_ref().map_or(Value::Null, |(verdict, message)| {
-            json!({"verdict": verdict, "message": message})
-        }),
+        "feasibility": crate::prerun::feasibility_json(
+            v.feasibility.as_ref(),
+            v.checks.as_deref().map(Vec::as_slice),
+        ),
         "end": v.end.as_ref().map_or(Value::Null, End::to_json),
-    })
+    });
+    if let (Some(r), Value::Object(m)) = (&v.record, &mut out) {
+        m.insert("record".into(), record_json(r));
+    }
+    out
 }
 
 /// What decides whether an `srs.state` event is due: everything but the clocks.
@@ -454,9 +472,11 @@ pub fn configured_view(
         law: Some(law),
         misses: 0,
         feasibility: None,
+        checks: None,
         end: None,
         fire: None,
         streaming: false,
+        record: None,
     }
 }
 

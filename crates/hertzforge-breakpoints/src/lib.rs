@@ -241,6 +241,25 @@ impl LineSpectrum {
 
 // --- log-log segment interpolation core --------------------------------------
 
+/// The relative tolerance within which a grid line counts as a profile end
+/// breakpoint: far above the rounding of `k * df` on any grid (a few parts in
+/// 1e16) and far below the spacing of any controller's lines.
+pub const LINE_REL_TOLERANCE: f64 = 1e-9;
+
+/// `f` held into `[f_lo, f_hi]` when it is inside it or within
+/// [`LINE_REL_TOLERANCE`] of an end; `None` when it is out of the profile.
+fn snap_into(f: f64, f_lo: f64, f_hi: f64) -> Option<f64> {
+    if f >= f_lo && f <= f_hi {
+        Some(f)
+    } else if f < f_lo && f >= f_lo * (1.0 - LINE_REL_TOLERANCE) {
+        Some(f_lo)
+    } else if f > f_hi && f <= f_hi * (1.0 + LINE_REL_TOLERANCE) {
+        Some(f_hi)
+    } else {
+        None
+    }
+}
+
 /// Interpolate the PSD level at frequency `f` on the log-log straight segment
 /// joining `(f1, w1)` and `(f2, w2)`. `w1`/`w2` are `g^2/Hz`; a segment is a
 /// constant dB/oct line. Requires `f1 > 0`, `f2 > f1`, both levels `>= 0`.
@@ -443,7 +462,9 @@ impl BreakpointTable {
     /// `df_hz`, spanning `0 .. f_max` inclusive of the line at or below `f_max`.
     /// Log-log straight segments between resolved anchors (constant dB/oct within a
     /// segment). Bins below the first anchor frequency or above the last are `0.0`
-    /// (out-of-band). This matches established controller behavior (the host
+    /// (out-of-band); a line within [`LINE_REL_TOLERANCE`] of the first or last
+    /// anchor is that anchor (`480 x 25/6` is `2000.0000000000002` Hz, and it is
+    /// the profile's 2000 Hz line). This matches established controller behavior (the host
     /// interpolates the breakpoint PSD to the line grid before download).
     ///
     /// `df_hz` must be strictly positive. The returned spectrum starts at `f0 = 0`.
@@ -464,10 +485,9 @@ impl BreakpointTable {
         let f_hi = anchors.last().map(|a| a.freq_hz).unwrap_or(0.0);
         let mut psd = vec![0.0f64; n_lines];
         for (k, p) in psd.iter_mut().enumerate() {
-            let f = k as f64 * df_hz;
-            if f < f_lo || f > f_hi {
+            let Some(f) = snap_into(k as f64 * df_hz, f_lo, f_hi) else {
                 continue; // out-of-band
-            }
+            };
             // find the segment [a, b] containing f.
             let mut val = 0.0;
             for w in anchors.windows(2) {
@@ -1117,11 +1137,15 @@ impl Envelope {
 
         // Map each row's frequency to its per-row overrides for the segment that
         // STARTS at that row (the lower anchor governs the segment above it).
+        let f_lo = anchors.first().map(|a| a.freq_hz).unwrap_or(0.0);
+        let f_hi = anchors.last().map(|a| a.freq_hz).unwrap_or(0.0);
         for (k, r) in reference.psd.iter().enumerate() {
-            let f = reference.freq(k);
             if *r <= 0.0 {
                 continue; // out-of-band -> leave (+inf / 0)
             }
+            // The interpolation's own rounding tolerance, so a line it gave a
+            // level also finds its segment.
+            let f = snap_into(reference.freq(k), f_lo, f_hi).unwrap_or(reference.freq(k));
             // find the enclosing segment's lower anchor index.
             let mut alarm = global_alarm_db;
             let mut abort = global_abort_db;

@@ -10,6 +10,7 @@
 	 */
 	import { onMount } from 'svelte';
 	import '$lib/acquire/acquire.css';
+	import { readyNote } from '$lib/acquire/words';
 	import type { AppState } from '$lib/app/state.svelte';
 	import ChannelTable from '$lib/acquire/ChannelTable.svelte';
 	import ControlEditor from '$lib/acquire/ControlEditor.svelte';
@@ -18,11 +19,12 @@
 	import OverrideDialog from '$lib/acquire/OverrideDialog.svelte';
 	import ProfileEditor from '$lib/acquire/ProfileEditor.svelte';
 	import ReferencePreview from '$lib/acquire/ReferencePreview.svelte';
+	import RunRecordEditor from '$lib/acquire/RunRecordEditor.svelte';
 	import ScheduleEditor from '$lib/acquire/ScheduleEditor.svelte';
 	import SetupSummary from '$lib/acquire/SetupSummary.svelte';
-	import StationPanel from '$lib/acquire/StationPanel.svelte';
 	import ScreenHeader from '$lib/acquire/screen/ScreenHeader.svelte';
 	import type { AcquireTab } from '$lib/acquire/store.svelte';
+	import SetupFileBar from '$lib/acquire/setupFiles/SetupFileBar.svelte';
 
 	interface Props {
 		app: AppState;
@@ -41,7 +43,7 @@
 		if (app.tests.takeFocus()) heading?.focus();
 	});
 
-	const TEST_KEYS = ['title', 'profile', 'acquisition', 'schedule'];
+	const TEST_KEYS = ['title', 'profile', 'acquisition', 'schedule', 'specification'];
 	const CONTROL_KEYS = ['control', 'limits', 'feasibility'];
 
 	function countUnder(prefixes: string[], map: Record<string, string[]>): number {
@@ -56,14 +58,13 @@
 		const tf = acq.findings;
 		const rows = [...tf.table, ...[...tf.rows.values()].flat()];
 		return [
-			{ id: 'station' as const, label: 'Station & Channels', errors: rows.filter((f) => f.level === 'error').length, warnings: rows.filter((f) => f.level === 'warning').length },
+			{ id: 'station' as const, label: 'Channels', errors: rows.filter((f) => f.level === 'error').length, warnings: rows.filter((f) => f.level === 'warning').length },
 			{ id: 'test' as const, label: 'Profile & Schedule', errors: countUnder(TEST_KEYS, E), warnings: countUnder(TEST_KEYS, W) },
 			{ id: 'control' as const, label: 'Control & Limits', errors: countUnder(CONTROL_KEYS, E), warnings: countUnder(CONTROL_KEYS, W) }
 		];
 	});
 
 	const setupErrors = $derived(tabs.reduce((n, t) => n + t.errors, 0));
-	const setupWarnings = $derived(tabs.reduce((n, t) => n + t.warnings, 0));
 	/** Why Proceed to Run waits, or null. An observer only looks, so it never waits. */
 	const proceedWhy = $derived.by(() => {
 		if (!acq.isController || acq.isLive) return null;
@@ -77,7 +78,7 @@
 		if (!acq.isController) return { tone: 'info', text: 'Observing: the setup the service holds is shown.' };
 		if (proceedWhy) return { tone: 'warn', text: proceedWhy };
 		if (acq.setupStatus === 'applied') return { tone: 'pass', text: 'The service holds this setup.' };
-		return { tone: 'info', text: `The setup checks clean${setupWarnings ? `, with ${setupWarnings} ${setupWarnings === 1 ? 'warning' : 'warnings'}` : ''}. Proceed to Run applies it.` };
+		return { tone: 'info', text: readyNote(tabs) };
 	});
 	let proceeding = $state(false);
 
@@ -160,13 +161,14 @@
 		onrun={proceed}
 		runWhy={proceedWhy}
 		onleave={tests.canLeave ? () => tests.toChooser() : null}
+		onconfigure={() => tests.toConfigure()}
 		{reason}
 		ends={endsInHeader}
 		{abortKeys}
 		bind:heading
 	/>
 	<!-- Notices float over the top of the page, so one never pushes the plots down. -->
-	<div class="notices"><div class="stack"><Notices {acq} /></div></div>
+	<div class="notices"><div class="float"><Notices {acq} /></div></div>
 
 	{#if !running}
 	<div class="tabs" role="tablist" aria-label="Acquire and control sections" bind:this={tablist} tabindex="-1" onkeydown={onTabKey}>
@@ -205,9 +207,9 @@
 	</div>
 
 	<div class="body" bind:this={body} id="aq-panel-{acq.tab}" role="tabpanel" aria-labelledby="aq-tab-{acq.tab}" tabindex="-1">
+		<SetupFileBar {app} module="random" />
 		{#if acq.tab === 'station'}
 			<div class="stack">
-				<StationPanel {acq} />
 				<ChannelTable {acq} />
 			</div>
 		{:else if acq.tab === 'test'}
@@ -219,6 +221,7 @@
 				<div class="stack">
 					<SetupSummary {acq} />
 					<ScheduleEditor {acq} />
+					<RunRecordEditor {acq} />
 				</div>
 			</div>
 		{:else}
@@ -250,7 +253,7 @@
 	</footer>
 	{:else}
 	<div class="run" id="aq-panel-live" data-testid="run-view">
-		<RunView {acq} {display} onpopout={popout} onoverride={() => (overrideOpen = true)} {abortKeys} />
+		<RunView {acq} {display} onpopout={popout} onoverride={() => (overrideOpen = true)} {abortKeys} opener={app.runOpen} />
 	</div>
 	{/if}
 </div>
@@ -388,7 +391,7 @@
 		z-index: 40;
 	}
 
-	.stack {
+	.float {
 		position: absolute;
 		top: var(--sp-2);
 		left: 50%;
@@ -400,17 +403,17 @@
 		pointer-events: none;
 	}
 
-	.stack > :global(*) {
+	.float > :global(*) {
 		pointer-events: auto;
 		box-shadow: var(--shadow-pop);
 	}
 
 	/* The tinted notices are translucent: lay them on the page colour so a plot never shows through. */
-	.stack > :global(.aq-notice.warn) {
+	.float > :global(.aq-notice.warn) {
 		background: linear-gradient(var(--amber-weak), var(--amber-weak)), var(--bg-2);
 	}
 
-	.stack > :global(.aq-notice.pass) {
+	.float > :global(.aq-notice.pass) {
 		background: linear-gradient(var(--blue-weak), var(--blue-weak)), var(--bg-2);
 	}
 

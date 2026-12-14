@@ -117,9 +117,11 @@ def test_suggestions_stay_inside_the_view(survey):
 
 
 def test_adopting_a_shape_set_reconstructs_the_fit(survey):
-    """A ShapeSet carries the whole fit state — frequency, damping, shape,
-    description — so a session seeded from one behaves as if those modes
-    had just been confirmed: they subtract from the residual."""
+    """A ShapeSet carries frequency, damping, shape and description, and a
+    session seeded from one fits each mode's shape and participation to the
+    FRFs again with the poles held, so it behaves as if those modes had just
+    been confirmed: they subtract from the residual, and leave no more of it
+    than the fit the set was published from."""
     _truth, frfs = survey
     fresh = ModalFitSession(frfs)
     for _ in range(3):
@@ -130,9 +132,8 @@ def test_adopting_a_shape_set_reconstructs_the_fit(survey):
     resumed = ModalFitSession(frfs)
     resumed.adopt(published)
     assert len(resumed.modes) == 3
-    assert np.allclose(
-        np.linalg.norm(resumed.residual_matrix()),
-        np.linalg.norm(fresh.residual_matrix())), 'the same fit, resumed'
+    left, had = (float(np.linalg.norm(s.residual_matrix())) for s in (resumed, fresh))
+    assert 0.999 * had <= left <= had * (1 + 1e-6), 'the same fit, resumed'
 
 
 def test_a_foreign_set_maps_by_dof_on_the_records_it_holds(survey):
@@ -677,9 +678,10 @@ def test_refine_all_stops_close_modes_borrowing():
     """Sequential peeling fits the first of a close pair on data still
     containing the second, so its residues absorb a piece of the
     neighbor — the pair's *sum* tracks the measurement while each
-    shape is contaminated. Refine holds the poles and re-fits every
-    mode's residues in one least squares with all the terms present,
-    and the shapes come back to the truth."""
+    shape is contaminated. Refine re-fits every mode's residues in one
+    least squares with all the terms present, and the shapes come back to
+    the truth. The poles given here are the true ones, and a joint search
+    of them finds nothing better, so they stay exactly where they were."""
     frf, truth = _two_close_modes()
     session = ModalFitSession(frf)
     for f_r, zeta, _phi in truth:
@@ -697,7 +699,7 @@ def test_refine_all_stops_close_modes_borrowing():
              for mode, (_f, _z, phi) in zip(session.modes, truth)]
     assert all(late >= early for early, late in zip(before, after))
     assert min(after) > 0.9999, 'both shapes recover the truth'
-    # the poles were the user's and stayed exactly put
+    # the poles were right and stayed exactly put
     assert [mode['frequency'] for mode in session.modes] == [50.0, 53.0]
     assert [mode['damping'] for mode in session.modes] == [0.02, 0.02]
 
@@ -1076,60 +1078,57 @@ def test_a_repeated_roots_second_mode_is_still_offered():
         'the second fit found the other shape')
 
 
-def test_refine_leaves_distant_modes_alone():
-    """An accelerance SDOF term tends to a constant far above its pole
-    — the mass line — so in a *global* joint solve a low mode's basis
-    column reaches across every higher cluster's lines, and the refine
-    once inflated a 64 Hz fundamental fivefold to shim milli-errors
-    across a 1400 Hz cluster. Modes couple through the solve only when
-    their bands overlap; a distant mode's amplitude is not the
-    cluster's to spend."""
+def test_refine_brings_a_quiet_mode_under_loud_ones_closer():
+    """A very quiet fundamental far below a loud cluster, whose tail and noise lie over it.
+    Solved for together with the cluster it was once inflated fivefold, and every refit
+    tried on it alone took the tail into the mode, so a lone mode was left as Confirm fitted
+    it: here, off by 60 % of its residues in the middle draw. Refitted with the tail allowed
+    for it is off by 30 %, its size unbiased. Where the shaker barely moves the mode its
+    residues are under the noise, and no fit brings those closer, so the draws are judged
+    by their middle one."""
     from hertzforge.core.data import Frf
 
-    rng = np.random.default_rng(5)
     frequencies = np.linspace(5.0, 1500.0, 6001)
     omega = 2.0 * np.pi * frequencies
     responses = [f'{n}Z+' for n in range(1, 7)]
+    references = responses[:2]
     poles = [(60.0, 0.01), (900.0, 0.02), (905.0, 0.02), (910.0, 0.02)]
-    shapes = [rng.standard_normal(6) for _ in poles]
-    # the drone's disparity, exaggerated to where the disease is vivid:
-    # a very quiet fundamental under a loud cluster — the configuration
-    # where a globally judged solve bought a 7.7x shim
-    shapes = [shapes[0] * 0.1] + [phi * 6.0 for phi in shapes[1:]]
-    rows = []
-    for j in range(6):
-        h = sum(phi[j] * phi[0]
-                * ((1j * omega) ** 2
-                   / ((2 * np.pi * f) ** 2 - omega ** 2
-                      + 2j * z * (2 * np.pi * f) * omega))
-                for (f, z), phi in zip(poles, shapes))
-        level = np.median(np.abs(h))
-        h = h + 0.005 * level * (rng.standard_normal(len(h))
-                                 + 1j * rng.standard_normal(len(h)))
-        rows.append(h)
-    frf = Frf(frequencies, np.array(rows), response_dof=responses,
-              reference_dof=[responses[0]] * 6)
-    session = ModalFitSession(frf)
-    for f, z in poles:
-        session.confirm(frequency=f, damping=z)
-    truth = float(np.linalg.norm(shapes[0]))
-    low_before = next(np.linalg.norm(m['shape'])
-                      for m in session.modes
-                      if m['frequency'] < 100.0)
-    session.refine_residues()
-    low_after = next(np.linalg.norm(m['shape'])
-                     for m in session.modes if m['frequency'] < 100.0)
-    # untouched, exactly: a cluster of one has nobody to borrow from,
-    # and every refit estimator tried on it — global, locally judged —
-    # absorbed the loud cluster's tails or the noise into the quiet
-    # mode. The sequential answer stands for solo modes.
-    assert low_after == low_before, (
-        'a lone mode is not refit — there is nothing to un-borrow')
-    # the sequential answer itself is imperfect on so extreme a
-    # disparity — the guarantee is that refine does not make it *worse*,
-    # which every refit estimator tried here did
-    assert abs(low_after - truth) <= abs(low_before - truth)
-    del truth
+    before, after, size = [], [], []
+    for seed in range(3, 13):
+        rng = np.random.default_rng(seed)
+        shapes = [rng.standard_normal(6) for _ in poles]
+        shapes = [shapes[0] * 0.1] + [phi * 6.0 for phi in shapes[1:]]
+        rows = []
+        for k in range(len(references)):
+            for j in range(6):
+                h = sum(phi[j] * phi[k]
+                        * ((1j * omega) ** 2
+                           / ((2 * np.pi * f) ** 2 - omega ** 2
+                              + 2j * z * (2 * np.pi * f) * omega))
+                        for (f, z), phi in zip(poles, shapes))
+                level = np.median(np.abs(h))
+                rows.append(h + 0.005 * level * (rng.standard_normal(len(h))
+                                                 + 1j * rng.standard_normal(len(h))))
+        session = ModalFitSession(Frf(
+            frequencies, np.array(rows), response_dof=responses * len(references),
+            reference_dof=[dof for dof in references for _ in responses]))
+        for f, z in poles:
+            session.confirm(frequency=f, damping=z)
+        truth = np.outer(shapes[0], shapes[0][:len(references)])
+
+        def missed(session=session, truth=truth):
+            quiet = min(session.modes, key=lambda mode: mode['frequency'])
+            residue = session._residue(quiet)
+            return (np.linalg.norm(residue - truth) / np.linalg.norm(truth),
+                    np.linalg.norm(residue) / np.linalg.norm(truth))
+
+        before.append(missed()[0])
+        session.refine_residues()
+        miss, ratio = missed()
+        after.append(miss)
+        size.append(ratio)
+    assert np.median(after) < 0.6 * np.median(before)
+    assert np.median(size) == pytest.approx(1.0, abs=0.15)
 
 
 def test_suggestions_rank_by_prominence_not_height():
@@ -1414,3 +1413,92 @@ def test_fit_modes_bounds_that_miss_the_lines_raise():
     frequencies = sorted(np.atleast_1d(fitted.frequency))
     assert len(frequencies) == 2
     assert frequencies[-1] < 700.0, frequencies
+
+
+def test_records_of_two_quantities_are_refused_and_of_one_are_fitted():
+    # Brandon, 2026-11-11: the fit holds one power for every record, so a set
+    # mixing accelerometers and velocity channels is refused, not fitted wrong
+    from hertzforge.core.data import Frf
+    from hertzforge.core.modal_fit import fit_refusal
+
+    accelerance = synthetic_frf(power=2)
+    mixed = Frf(accelerance.abscissa, accelerance.ordinate,
+                response_dof=accelerance.response_dof, reference_dof=accelerance.reference_dof,
+                ordinate_dim=['acceleration/force'] * (accelerance.num_records - 1)
+                + ['velocity/force'])
+    with pytest.raises(ValueError, match='acceleration and velocity: a fit takes one quantity'):
+        ModalFitSession(mixed)
+    assert fit_refusal(mixed).startswith('These records measure acceleration and velocity')
+    one = list(range(mixed.num_records - 1))
+    assert fit_refusal(mixed, one) == ''
+    assert ModalFitSession(mixed, one).power == 2
+
+
+def _miscalibrated_plant(gain=1.3, second=57.0):
+    """Two real modes, four responses by two drive-point references, the second force gauge
+    reading `gain` times low, so its column is `gain` times what reciprocity says. The drive
+    points then disagree about the mass-normalized scale, as noisy or miscalibrated drive
+    points do on a real test."""
+    from hertzforge.core.data import Frf
+
+    responses, references = ['1Z+', '2Z+', '3Z+', '4Z+'], ['1Z+', '3Z+']
+    modes = ((50.0, 0.01, [1.0, 0.6, -0.4, 0.8]), (second, 0.01, [0.5, -0.9, 0.7, 0.3]))
+    f = np.linspace(20.0, 90.0, 1401)
+    omega = 2.0 * np.pi * f
+    rows, response, reference = [], [], []
+    for j, out in enumerate(responses):
+        for k, ref in enumerate(references):
+            value = np.zeros(len(f), dtype=complex)
+            for frequency, damping, shape in modes:
+                w = 2.0 * np.pi * frequency
+                value += (shape[j] * shape[responses.index(ref)] * (gain if k else 1.0)
+                          * (1j * omega) ** 2 / (w ** 2 - omega ** 2 + 2j * damping * w * omega))
+            rows.append(value)
+            response.append(out)
+            reference.append(ref)
+    return Frf(f, np.array(rows), response_dof=response, reference_dof=reference,
+               ordinate_dim='acceleration/force')
+
+
+def test_a_confirmed_mode_takes_out_what_its_fit_found():
+    # The residual is the measurement less the modes as fitted. Subtracting the
+    # mass-normalized shape instead, whose drive-point participation reciprocity ties to its
+    # response there, left a quarter of each mode behind here, and on the plate the residual
+    # rose with every mode confirmed after the eighth.
+    session = ModalFitSession(_miscalibrated_plant())
+    scale = float(np.linalg.norm(session.matrix))
+    for frequency in (50.0, 57.0):
+        session.confirm(frequency, 0.01)
+    assert np.linalg.norm(session.residual_matrix()) < 1e-3 * scale
+    singular = np.linalg.svd(session.synthesis_matrix(), compute_uv=False).T
+    assert np.allclose(session.synthesis_singular_values()[:len(singular)], singular)
+
+
+def test_each_confirm_lowers_the_residual_over_its_band():
+    session = ModalFitSession(_miscalibrated_plant())
+    for _ in range(3):
+        frequency, _damping = session.suggest()
+        band = session._band(int(np.argmin(np.abs(session.frequencies - frequency))))
+        before = float(np.linalg.norm(session.residual_matrix()[band]))
+        session.confirm()
+        assert np.linalg.norm(session.residual_matrix()[band]) <= before * (1 + 1e-9)
+
+
+def test_refine_keeps_the_fitted_participation():
+    # half-power bands that overlap, so Refine solves the pair together and replaces both fits
+    session = ModalFitSession(_miscalibrated_plant(second=51.0))
+    for frequency in (50.0, 51.0):
+        session.confirm(frequency, 0.01)
+    before = float(np.linalg.norm(session.residual_matrix()))
+    session.refine_residues()
+    after = float(np.linalg.norm(session.residual_matrix()))
+    assert after < 1e-3 * np.linalg.norm(session.matrix) < before
+
+
+def test_the_published_shapes_stay_mass_normalized_from_the_drive_points():
+    # what is published is the shape, not the fit's participation: at the first drive point
+    # the residue is phi squared, so the shape there is the root of it
+    session = ModalFitSession(_miscalibrated_plant(gain=1.0))
+    session.confirm(50.0, 0.01)
+    shape = session.shape_set().shape_matrix[0]
+    assert abs(abs(shape[0]) - 1.0) < 1e-3

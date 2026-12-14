@@ -23,13 +23,13 @@ describe('the Explorer words', () => {
 		expect(text({ state: 'stopping', phase: 'ramping_down' })).toBe('Stopping: the drive is ramping down');
 		expect(text({ state: 'starting', phase: 'priming' })).toBe('Starting: the station is opening, nothing driven');
 		expect(text({ state: 'configured', phase: 'idle' })).toBe('Set up, ready to start');
-		expect(explorerLevelStatus(null).text).toBe('Not set up');
+		expect(explorerLevelStatus(null).text).toBe('Setup not applied');
 		expect(text({ stall: { stale_s: 3.2, period_s: 0.04, message: 'stalled' } })).toBe("The service's loop has missed its periods for 3.2 s; Abort stays open");
 	});
 
 	it('name how an Explorer run ended, and read only the operator stop as a plain end', () => {
 		const ended = (outcome: NonNullable<ExplorerState['end']>['outcome']) => explorerLevelStatus(run({ state: 'finished', phase: 'stopped', end: { outcome, message: '', at_s: 1, at_hz: 250, vpk: 0.2, ramp_s: null, trip: null } }));
-		expect(ended('operator_stop')).toEqual({ mark: 'ended', text: 'Stopped by the Operator', tone: 'info' });
+		expect(ended('operator_stop')).toEqual({ mark: 'ended', text: 'Stopped on Command', tone: 'info' });
 		expect(ended('limit_stop').text).toBe('Stopped: Motion Limit');
 		for (const o of Object.keys(EXPLORER_OUTCOME_WORDS) as (keyof typeof EXPLORER_OUTCOME_WORDS)[]) expect(explorerOutcomeTone(o)).toBe(o === 'operator_stop' ? 'info' : 'fail');
 		expect(endWords({ outcome: 'operator_stop', message: '', at_s: 41.2, at_hz: 250, vpk: 0.2, ramp_s: 6.667, trip: null })).toBe('The tone was at 250.0 Hz and 0.200 V pk; the drive ramped down in 6.667 s of station time.');

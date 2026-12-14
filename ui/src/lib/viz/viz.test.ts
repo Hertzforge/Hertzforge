@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { alignSeries, valueAt } from './align';
+import { alignSeries, nearestLine, valueAt } from './align';
 import { formatFixed, formatNumber, formatTick } from './format';
 import { decadeStride, logRange, logTicks } from './logTicks';
 import type { Series } from '$lib/protocol/types';
@@ -71,5 +71,54 @@ describe('formatting', () => {
 		expect(formatTick(20000)).toBe('20,000');
 		expect(formatTick(0.003)).toBe('0.003');
 		expect(formatTick(1e-7)).toBe('1e-7');
+	});
+});
+
+describe('nearestLine', () => {
+	// an FRF on 0.5 Hz lines, as Synthesize Modal FRFs makes them: 0, 0.5, ... 20 Hz
+	const f = Array.from({ length: 41 }, (_, k) => k * 0.5);
+	const frf = s(f, f.map((x) => 1 / (1 + (x - 10) ** 2)));
+
+	it('rests the cursor on the computed line nearest the pointer', () => {
+		expect(nearestLine(frf, 10.2, false)).toBe(10);
+		expect(nearestLine(frf, 10.3, false)).toBe(10.5);
+		expect(nearestLine(frf, 0.1, false)).toBe(0);
+		expect(nearestLine(frf, 19.9, false)).toBe(20);
+	});
+
+	it('reads the value computed at that line, not one between two lines', () => {
+		const at = nearestLine(frf, 10.2, false)!;
+		expect(valueAt(frf, at, false, false)).toBe(1);
+		// what the pointer's own x reads: between the 10 and 10.5 Hz values
+		expect(valueAt(frf, 10.2, false, false)).toBeLessThan(1);
+	});
+
+	it('measures nearness as a log axis draws it', () => {
+		const lines = s([1, 2, 3, 4], [1, 1, 1, 1]);
+		// 1.45 Hz is nearer 1 Hz on a linear axis and nearer 2 Hz on a log one
+		expect(nearestLine(lines, 1.45, false)).toBe(1);
+		expect(nearestLine(lines, 1.45, true)).toBe(2);
+	});
+
+	it('passes over the 0 Hz line on a log axis', () => {
+		expect(nearestLine(frf, 0.4, true)).toBe(0.5);
+		expect(nearestLine(frf, 0.3, true)).toBeNull();
+	});
+
+	it('lets the cursor go free past half a spacing beyond either end', () => {
+		expect(nearestLine(frf, -0.2, false)).toBe(0);
+		expect(nearestLine(frf, -0.3, false)).toBeNull();
+		expect(nearestLine(frf, 20.2, false)).toBe(20);
+		expect(nearestLine(frf, 20.3, false)).toBeNull();
+	});
+
+	it('leaves alone a series not computed per line, and an empty one', () => {
+		const binned: Series = { ...frf, shape: 'steps', edges: Float64Array.from([...f.map((x) => x - 0.25), 20.25]) };
+		const law: Series = { ...frf, shape: 'law' };
+		expect(nearestLine(binned, 10.2, false)).toBeNull();
+		expect(nearestLine(law, 10.2, false)).toBeNull();
+		expect(nearestLine(s([], []), 1, false)).toBeNull();
+		expect(nearestLine(frf, NaN, false)).toBeNull();
+		expect(nearestLine(s([3], [1]), 7, false)).toBe(3);
 	});
 });

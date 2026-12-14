@@ -190,9 +190,9 @@ def test_an_average_and_a_typed_count_have_no_refusal():
 
 
 def test_every_view_shows_an_edge_to_a_tenth_of_a_decibel():
-    """The Averaging view's band row (`edges_text`), the confidence
-    pane's Below and Above rows (`db_text`) and the status line
-    (`describe`) give one figure for one edge."""
+    """The confidence reading's Below and Above rows (`db_text`) and
+    its plot's title (`describe`, which carries `edges_text`) give one
+    figure for one edge."""
     band, = confidence_bands(1.0, 16.0, levels=[0.9])
     assert band.edges_text() == '-2.2 / +3.0 dB'
     assert db_text(band.lower_db) == '-2.2 dB'

@@ -13,7 +13,7 @@ from . import display_units
 from . import views as v
 from .descriptors import Operation, Param
 from .ops_sine_shock import _record
-from .protocol import refused
+from .protocol import core_refusals, refused
 from .waterfalls import axes, unit_text
 
 SPECTRUM = Param('spectrum', 'Spectrum', 'enum', options_from='objects:psd')
@@ -34,22 +34,24 @@ def _band(value: float, band: tuple[float, float]) -> str:
 def rms_check(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.rms_check`: one record of an autospectrum against the time
     history it came from (`Project.rms_check`): the RMS from the area under
-    the spectrum beside the record's own, and the gap in dB judged against
-    the core's threshold."""
+    the spectrum beside the record's own, and the gap in dB with the core's
+    judgment of it (`RmsCheck.passed` and `RmsCheck.verdict`). A gap that
+    could not be read is a warning, never a failure: nothing was judged."""
     name = params['spectrum']
     record = _record(project[name], params['record'], name)
-    try:
+    with core_refusals():
         check = project.rms_check(name, record)
-    except ValueError as error:
-        raise refused(str(error)) from None
     unit = unit_text(project[name].ordinate_dim[record].partition('**')[0])
     gap = check.gap_db
+    status = 'pass' if check.passed else 'warn' if check.unjudged else 'fail'
     rows = [v.row('Spectrum RMS', float(check.spectrum_rms), unit, 'info'),
             v.row('Record RMS', float(check.time_rms), unit, 'info'),
-            v.row('Gap', float(gap) if np.isfinite(gap) else 'not read', 'dB',
-                  'pass' if np.isfinite(gap) and abs(gap) <= check.threshold_db else 'fail')]
+            v.row('Gap', float(gap) if np.isfinite(gap) else 'not read', 'dB', status),
+            v.row('Verdict', check.verdict[0].upper() + check.verdict[1:], None, status)]
     if check.framed_gap_db is not None:
-        rows.append(v.row('Gap to the frames averaged', float(check.framed_gap_db), 'dB', 'info'))
+        framed = float(check.framed_gap_db)
+        rows.append(v.row('Gap to the frames averaged',
+                          framed if np.isfinite(framed) else 'not read', 'dB', 'info'))
     rows.append(v.row('Lines summed', float(check.lines), '', 'info'))
     rows += [v.row('Note', note, None, 'info') for note in check.notes]
     if check.coverage:
@@ -61,14 +63,17 @@ def time_statistics(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.time_statistics`: one channel's statistics in the time
     domain, each judged against its band (`TimeHistory.time_statistics`):
     the moments, the crest factor, the tails and the kurtosis frame by
-    frame."""
+    frame, drawn as the trace, the histogram against the Gaussian and the
+    kurtosis of each frame against its band. When a linked channel table
+    gives the channel its range, the samples on the rail are counted and
+    the range is drawn on the trace (`TimeHistory.overload_check`)."""
     name = params['history']
     data = project[name]
     record = _record(data, params['record'], name)
-    try:
-        stats = data.time_statistics(record)
-    except ValueError as error:
-        raise refused(str(error)) from None
+    stats, table_name = _ranged_statistics(project, name, data, record)
+    if stats is None:
+        with core_refusals():
+            stats = data.time_statistics(record)
     unit = unit_text(data.ordinate_dim[record])
 
     def read(label: str, value: float, row_unit: str | None, status: str) -> dict:
@@ -87,9 +92,84 @@ def time_statistics(project: Any, params: dict[str, Any]) -> list[dict]:
         read('Kurtosis', stats.kurtosis, '', _band(stats.kurtosis, stats.kurtosis_band)),
         read('Frames with kurtosis outside its band', stats.frames_outside, '',
              'pass' if not stats.frames_outside else 'warn'),
-        read('Expected largest peak, in sigmas', stats.expected_peak, '', 'info'),
-        v.row('Reading', stats.describe(), None, 'warn' if stats.flagged else 'pass')]
-    return [v.reading(f'Time statistics of {name}, {data.record_label(record)}', rows)]
+        read('Expected largest peak, in sigmas', stats.expected_peak, '', 'info')]
+    for tail in stats.tails:
+        # the record's share beyond each multiple of sigma beside the Gaussian's
+        rows.append(v.row(f'Beyond {tail.sigmas:g} σ',
+                          f'{tail.share:.3%} against {tail.expected:.3%}', None,
+                          'warn' if tail.flagged else 'pass' if tail.judged else 'info'))
+    if stats.rail is not None:
+        share = stats.rail_share or 0.0
+        rows.append(v.row(f'On the rail, range from {table_name}',
+                          f'{stats.rail} ({share:.1%})', None,
+                          'fail' if stats.rail >= stats.rail_samples else 'pass'))
+    rows.append(v.row('Reading', stats.describe(), None, 'warn' if stats.flagged else 'pass'))
+    label = data.record_label(record)
+    return [*_statistics_plots(data, record, stats, unit, label),
+            v.reading(f'Time statistics of {name}, {label}', rows)]
+
+
+#: the points a statistics trace is drawn with
+STATISTICS_POINTS = 8000
+
+
+def _ranged_statistics(project: Any, name: str, data: Any, record: int
+                       ) -> tuple[Any, str | None]:
+    """The record's statistics read against the range its linked channel
+    table gives it, and the table's name; (None, None) when no table is
+    linked or the table gives this channel no range."""
+    found = project.channel_table_for(name) if hasattr(project, 'channel_table_for') else None
+    if found is None:
+        return None, None
+    table_name, table = found
+    with core_refusals():
+        check = data.overload_check(table)
+    channel = next((c for c in check.channels if c.record == record), None)
+    if channel is None or not channel.has_range or channel.statistics is None:
+        return None, None
+    return channel.statistics, table_name
+
+
+def _statistics_plots(data: Any, record: int, stats: Any, unit: str | None,
+                      label: str) -> list[dict]:
+    """The trace, between its range either way when it has one; the
+    histogram in standard deviations against the Gaussian, where a clipped
+    record's samples on the rail stand as a spike at each edge; and the
+    kurtosis of each frame against its band."""
+    from hertzforge.decimate import peak_decimate
+    from hertzforge.drawing.plot.time_statistics import histogram
+
+    time = np.asarray(data.abscissa, dtype=float)
+    values = np.asarray(data.ordinate[record], dtype=float).real
+    lines = [v.series(label, 'measured', *peak_decimate(time, values, STATISTICS_POINTS))]
+    if stats.full_scale:
+        ends = np.array([time[0], time[-1]])
+        lines += [v.series('range', 'limit', ends, np.full(2, stats.full_scale)),
+                  v.series('range, below', 'limit', ends, np.full(2, -stats.full_scale))]
+    trace = v.spectrum(f'{label}: crest factor {stats.crest:.3g}, kurtosis {stats.kurtosis:.3g}',
+                       v.axis('Time', 's', 'linear'), v.axis('Amplitude', unit, 'linear'),
+                       lines, link='time')
+    sigma = stats.std if stats.std > 0 else 1.0
+    edges, density = histogram((values - stats.mean) / sigma)
+    centers = (edges[:-1] + edges[1:]) / 2
+    bell = np.linspace(edges[0], edges[-1], 241)
+    shape = v.spectrum('Histogram against the Gaussian',
+                       v.axis('Amplitude, in standard deviations', None, 'linear'),
+                       v.axis('Density', None, 'linear'),
+                       [v.series('record', 'measured', centers, density, 'steps', edges),
+                        v.series('Gaussian', 'reference', bell,
+                                 np.exp(-bell ** 2 / 2) / np.sqrt(2 * np.pi))])
+    frames = np.asarray(stats.frame_times, dtype=float)
+    kurtosis = np.asarray(stats.frame_kurtosis, dtype=float)
+    low, high = stats.frame_band
+    ends = np.array([frames[0], frames[-1]]) if frames.size else np.array([0.0, 1.0])
+    by_frame = v.spectrum(f'Kurtosis by frame, {stats.frames_outside} outside its band',
+                          v.axis('Time', 's', 'linear'), v.axis('Kurtosis', None, 'linear'),
+                          [v.series('kurtosis', 'measured', *v.drawable_points(frames, kurtosis)),
+                           v.series('band', 'tolerance', ends, np.full(2, low)),
+                           v.series('band, above', 'tolerance', ends, np.full(2, high))],
+                          link='time')
+    return [trace, shape, by_frame]
 
 
 def _overload_trace(history: Any, channel: Any, title: str) -> dict:
@@ -133,17 +213,18 @@ def _channel_rows(channel: Any, unit: str | None) -> list[dict]:
     if not channel.has_range:
         return rows + [v.row('No range', channel.reason, None, 'warn')]
     flags = channel.flags()
+    # a channel already on the rail is not judged at the next level (`OverloadChannel.flags`):
+    # its scaled peak predicts nothing, so it reads as information, not as a pass
+    ahead = 'warn' if flags['next'] else ('info' if stats.rail else 'pass')
     rows += [
         v.row('Range', channel.full_scale, unit, 'info'),
         v.row('Headroom', channel.headroom_db if np.isfinite(channel.headroom_db)
               else 'never leaves zero', 'dB', 'fail' if flags['rail'] else 'pass'),
         v.row('On the rail', float(stats.rail), '', 'fail' if flags['rail'] else 'pass'),
         v.row('Rail per second', float(channel.rail_rate), '', 'info'),
-        v.row('Peak at next level', channel.next_peak, unit,
-              'warn' if flags['next'] else 'pass'),
+        v.row('Peak at next level', channel.next_peak, unit, ahead),
         v.row('Headroom there', channel.next_headroom_db
-              if np.isfinite(channel.next_headroom_db) else 'never leaves zero', 'dB',
-              'warn' if flags['next'] else 'pass'),
+              if np.isfinite(channel.next_headroom_db) else 'never leaves zero', 'dB', ahead),
         v.row('Kurtosis', float(stats.kurtosis), '', 'info')]
     if channel.beyond:
         rows.append(v.row('Beyond the range', float(channel.beyond), '', 'fail'))
@@ -163,11 +244,9 @@ def overload(project: Any, params: dict[str, Any]) -> list[dict]:
                       'DAQ Range, Sensor Range and Sensitivity columns give each '
                       'channel its range')
     table_name, table = found
-    try:
+    with core_refusals():
         check = history.overload_check(table, step_db=params['step_db'],
                                        margin=params['margin'] / 100.0)
-    except ValueError as error:
-        raise refused(str(error)) from None
     channels = list(check.channels)
     if params['record']:
         number = _record(history, params['record'], name)
@@ -202,6 +281,79 @@ def overload(project: Any, params: dict[str, Any]) -> list[dict]:
             v.reading(f'{shown.label} against its range', _channel_rows(shown, unit))]
 
 
+CURVE = Param('source', 'Curve', 'enum', options_from='objects:frf|spectrum')
+CURVE_RECORD = Param('record', 'Record', 'integer', default=1, min=1, step=1)
+NEAR = Param('near', 'Near, 0 for the tallest peak', 'number', default=0.0, min=0.0, step=1.0,
+             unit='Hz')
+BAND_LOW = Param('low', 'Band from, 0 for none', 'number', default=0.0, min=0.0, step=1.0,
+                 unit='Hz')
+BAND_HIGH = Param('high', 'Band to, 0 for none', 'number', default=0.0, min=0.0, step=1.0,
+                  unit='Hz')
+
+
+def half_power(project: Any, params: dict[str, Any]) -> list[dict]:
+    """`project.half_power`: Q read off one peak of a magnitude curve by its half-power width
+    (`core.half_power.read_half_power`), the reading a test engineer makes off a plot: the
+    curve with its 0.707 line, the two crossings and the top marked, and the numbers beside
+    it. The peak is the one `near` sits on, the tallest line inside the band `low` to `high`
+    when a band is given, or the tallest of the curve."""
+    import warnings
+
+    from hertzforge.core.half_power import read_half_power
+
+    name = params['source']
+    data = project[name]
+    row = _record(data, params['record'], name)
+    f = np.asarray(data.abscissa, dtype=float)
+    m = np.abs(np.asarray(data.ordinate[row]))
+    low, high = float(params['low']), float(params['high'])
+    within = None
+    if low > 0.0 or high > 0.0:
+        if not 0.0 <= low < (high if high > 0.0 else np.inf):
+            raise refused(f'the band runs from {low:g} Hz to {high:g} Hz: its top is above its '
+                          'bottom')
+        within = (low, high if high > 0.0 else float(f[-1]))
+    near = float(params['near']) or float(f[int(np.nanargmax(m))])
+    with core_refusals(), warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        reading = read_half_power(f, m, near, within=within)
+    dof = str(data.response_dof[row]) if hasattr(data, 'response_dof') else f'record {row + 1}'
+    dims = getattr(data, 'ordinate_dim', None)
+    unit = unit_text(str(dims[row])) if dims is not None else None
+    level = reading.level
+    lines = [v.series(dof, 'measured', f, m),
+             v.series(f'{reading.fraction:.3g} of the peak', 'tolerance',
+                      [float(f[0]), float(f[-1])], [level, level]),
+             # the top, a drop from the peak to the half-power line, since a view draws curves
+             # and not points; the crossings are the edges of the width's span
+             v.series('peak', 'reference', [reading.frequency, reading.frequency],
+                      [level, reading.height])]
+    regions = ([v.region(reading.low, reading.high, 'span', 'half-power width')]
+               if reading.low is not None and reading.high is not None else [])
+    view = v.spectrum(f'Half power of {name}, {dof}', v.axis('Frequency', 'Hz', 'log'),
+                      v.axis('Magnitude', unit, 'log'), lines, regions=regions)
+
+    def hz(x: float | None) -> float | str:
+        return 'not inside the curve' if x is None else float(x)
+
+    rows = [v.row('Channel', dof, None, 'info'),
+            v.row('Peak', reading.frequency, 'Hz', 'info'),
+            v.row('Height', reading.height, unit, 'info'),
+            v.row('Lower crossing', hz(reading.low), None if reading.low is None else 'Hz',
+                  'info' if reading.low is not None else 'warn'),
+            v.row('Upper crossing', hz(reading.high), None if reading.high is None else 'Hz',
+                  'info' if reading.high is not None else 'warn')]
+    if reading.q is not None:
+        rows += [v.row('Width', reading.width, 'Hz', 'info'),
+                 v.row('Q', reading.q, None, 'info'),
+                 v.row('Damping ratio', reading.damping, None, 'info')]
+    rows.append(v.row('Lines across the width', f'{reading.lines:.1f}' if reading.lines
+                      is not None else 'not read', None,
+                      'pass' if reading.resolved else 'warn'))
+    rows += [v.row('Note', note, None, 'warn') for note in reading.notes]
+    return [view, v.reading(f'Half power of {name}', rows)]
+
+
 OPERATIONS = (
     Operation(
         id='project.rms_check', title='RMS Check', workspace='signals',
@@ -214,7 +366,7 @@ OPERATIONS = (
         summary='One channel\'s statistics in the time domain, each judged against '
                 'its band: the moments, the crest factor and the kurtosis frame by '
                 'frame.',
-        params=(HISTORY, RECORD), outputs=('reading',), run=time_statistics),
+        params=(HISTORY, RECORD), outputs=('spectrum', 'reading'), run=time_statistics),
     Operation(
         id='project.overload', title='Overload', workspace='signals',
         summary='Each channel of a time history against the range its linked channel '
@@ -223,4 +375,11 @@ OPERATIONS = (
                 'draws the worst.',
         params=(RANGED, STEP, MARGIN, SHOWN), outputs=('spectrum', 'reading'),
         run=overload),
+    Operation(
+        id='project.half_power', title='Half Power', workspace='modal',
+        summary='Q off one peak of an FRF or a spectrum by its half-power width: the peak, '
+                'the two crossings of 0.707 of its height, the width, Q and the damping ratio, '
+                'with the curve marked where they are read.',
+        params=(CURVE, CURVE_RECORD, NEAR, BAND_LOW, BAND_HIGH),
+        outputs=('spectrum', 'reading'), run=half_power),
 )

@@ -149,7 +149,6 @@ fn law_file(name: &str) -> PathBuf {
     let exe = std::env::current_exe().unwrap();
     exe.ancestors()
         .skip(1)
-        .take(4)
         .map(|d| d.join("wasm32-wasip2").join("release").join(&file))
         .find(|p| p.is_file())
         .unwrap_or_else(|| panic!("{file} is not built; run scripts/build_laws.sh"))
@@ -256,8 +255,11 @@ async fn a_misbehaving_twr_law_fails_a_good_one_is_recorded_and_an_unchecked_one
         )
         .await["reference"]["sha256"]
         .clone();
+    // The sawtooth puts 15 % of its energy over the 2 kHz band: the coverage floor
+    // is lowered under its 84.5 % so the setup is one a run could identify.
     let cfg = |id: &Value| {
         json!({"reference": {"sha256": sha}, "control": {"law": {"id": id}},
+               "correction": {"min_band_energy": 0.8},
                "limits": {"drive_vpk_ceiling": 0.5}})
     };
     c.ok("twr.configure", json!({"config": cfg(&bad["law"]["id"])}))
@@ -333,6 +335,7 @@ async fn a_misbehaving_twr_law_fails_a_good_one_is_recorded_and_an_unchecked_one
     c.ok(
         "twr.configure",
         json!({"config": {"reference": {"sha256": sha_ref}, "control": {"law": {"id": sha}},
+                          "correction": {"min_band_energy": 0.8},
                           "limits": {"drive_vpk_ceiling": 0.5}}}),
     )
     .await;

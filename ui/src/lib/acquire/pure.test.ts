@@ -5,7 +5,7 @@ import type { ChannelRow, NiDevice, RandomState, RefusalReason } from '$lib/prot
 import { primaryAction, runActions, type RunContext } from './actions';
 import { byField, defaultSetup, fromConfig, itemKey, localErrors, toConfig } from './setup';
 import { bindUnbound, newRow, rowFindings, tableChanges } from './table';
-import { clock, db, outcomeTone, overloadNote, RANGE_MEANING, refusalTitle, toRefusal, tripFacts } from './words';
+import { clock, db, levelReadout, outcomeTone, overloadNote, RANGE_MEANING, refusalTitle, stationWords, toRefusal, tripFacts } from './words';
 
 function state(over: Partial<RandomState>): RandomState {
 	return {
@@ -59,11 +59,26 @@ describe('setup', () => {
 		expect(toConfig(fromConfig(c))).toEqual(c);
 	});
 
+	it('keeps the law\'s trust gate through a load and a save', () => {
+		const c = toConfig(defaultSetup());
+		expect(c.control?.trust_coherence).toBe(0.5);
+		expect(c.control?.trust_h_floor_frac).toBe(0);
+		c.control = { ...c.control, trust_coherence: 0.3, trust_h_floor_frac: 0.01 };
+		const back = toConfig(fromConfig(c));
+		expect(back.control?.trust_coherence).toBe(0.3);
+		expect(back.control?.trust_h_floor_frac).toBe(0.01);
+		const d = defaultSetup();
+		d.control.trust_h_floor_frac = NaN;
+		expect(localErrors(d)['control.trust_h_floor_frac']).toEqual(['Enter a number.']);
+	});
+
 	it('locates every finding the way the editor keys its fields', () => {
 		expect(itemKey({ reason: 'frequency_not_ascending', message: '', row: 2 })).toBe('profile.breakpoints.2.freq_hz');
 		expect(itemKey({ reason: 'first_row_not_anchor', message: '', row: 0 })).toBe('profile.breakpoints.0.kind');
 		expect(itemKey({ reason: 'out_of_range', message: '', field: 'control.damping' })).toBe('control.damping');
 		expect(itemKey({ reason: 'zero_sensitivity', message: '', channel: 3 })).toBeNull();
+		expect(itemKey({ reason: 'weight_negative', message: '', field: 'control.weights[1].weight' })).toBe('control.weights');
+		expect(itemKey({ reason: 'limit_on_control_channel', message: '', channel: 1 })).toBe('limits');
 		expect(byField([{ reason: 'dwell_missing', message: 'm', field: 'schedule.levels.0' }])).toEqual({ 'schedule.levels.0': ['m'] });
 	});
 
@@ -141,11 +156,11 @@ describe('channel table', () => {
 	it('puts each finding on its row and cell, and says what changed between revisions', () => {
 		const f = rowFindings({
 			errors: [{ reason: 'channel_unbound', message: 'unbound', channel: 1 }, { reason: 'no_channel_enabled', message: 'none', channel: null }],
-			warnings: [{ reason: 'iepe_without_bias', message: 'bias', channel: 1 }]
+			warnings: [{ reason: 'bias_on_single_ended', message: 'bias', channel: 1 }]
 		});
 		expect(f.rows.get(1)?.map((x) => [x.level, x.cell])).toEqual([
 			['error', 'physical'],
-			['warning', 'iepe_bias_v']
+			['warning', 'interface']
 		]);
 		expect(f.table.map((x) => x.reason)).toEqual(['no_channel_enabled']);
 
@@ -156,6 +171,15 @@ describe('channel table', () => {
 });
 
 describe('words', () => {
+	it('shows the last level in force once a run has ended, never the stop ramp\'s tail', () => {
+		// While the run lives: the level the drive is at, against the level commanded.
+		expect(levelReadout(-6.2, -6, null)).toEqual({ level: -6.2, commanded: -6, ended: false });
+		// Ended: the last frame holds the ramp's tail (-248.8 dB); the readout shows the end's level.
+		expect(levelReadout(-248.8, -248.8, { level_db: 0 })).toEqual({ level: 0, commanded: null, ended: true });
+		// Ended before it drove: no level at all.
+		expect(levelReadout(-120, -120, { level_db: null })).toEqual({ level: null, commanded: null, ended: true });
+	});
+
 	it('says Overload only while an input is in it; otherwise the word is only defined', () => {
 		expect(overloadNote([])).toBeNull();
 		expect(overloadNote([3])).toBe('Overload: channel 3 reached the top of its range during this run (90 % of it in the run, or 98 % at the station).');
@@ -195,11 +219,31 @@ describe('words', () => {
 		]);
 		expect(outcomeTone('completed')).toBe('pass');
 		expect(outcomeTone('operator_stop')).toBe('info');
+		expect(outcomeTone('reset')).toBe('info');
+		expect(outcomeTone('cleared')).toBe('info');
 		for (const o of ['operator_abort', 'safe_stop', 'aborted', 'held', 'fault', 'law_fault'] as const) expect(outcomeTone(o)).toBe('fail');
 		expect(db(-6)).toBe('-6.0 dB');
 		expect(db(0)).toBe('0.0 dB');
 		expect(db(3.04)).toBe('+3.0 dB');
 		expect(clock(42)).toBe('42.0 s');
 		expect(clock(725)).toBe('12:05');
+	});
+});
+
+describe('stationWords', () => {
+	it('names the simulator as such, and hardware as hardware', () => {
+		expect(stationWords({ source: 'SIM', cls: 'sim' })).toEqual({ text: 'Simulator', sim: true });
+		expect(stationWords({ source: 'HARDWARE', cls: 'ni_simulated' })).toEqual({ text: 'NI simulated device', sim: true });
+		expect(stationWords({ source: 'HARDWARE', cls: 'ni_real' })).toEqual({ text: 'NI hardware', sim: false });
+		expect(stationWords(null)).toBeNull();
+	});
+});
+
+describe('readyNote', () => {
+	it('says nothing is missing, and names the tabs that hold warnings', async () => {
+		const { readyNote } = await import('./words');
+		expect(readyNote([{ label: 'Channels', warnings: 0 }])).toBe('Nothing is missing. Proceed to Run applies the setup.');
+		expect(readyNote([{ label: 'Channels', warnings: 1 }, { label: 'Test', warnings: 0 }])).toBe('Nothing is missing; 1 warning to read on Channels. Proceed to Run applies the setup.');
+		expect(readyNote([{ label: 'Profile', warnings: 2 }, { label: 'Test', warnings: 1 }, { label: 'Limits', warnings: 1 }])).toBe('Nothing is missing; 4 warnings to read on Profile, Test and Limits. Proceed to Run applies the setup.');
 	});
 });

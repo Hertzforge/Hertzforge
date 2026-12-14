@@ -170,6 +170,19 @@ def test_nodes_narrows_the_records(tmp_path):
     assert np.allclose(data.ordinate[0], ramps()[:, 1])
 
 
+def test_nodes_narrows_the_shapes(tmp_path):
+    """The default reading is modes; `nodes` keeps only those nodes'
+    coordinates there too, rather than being dropped."""
+    path = write_exodus(tmp_path / 'modes.exo',
+                        nodal=[('DispX', ramps())])
+    result = exodus.load(path, nodes=[102])
+    assert result['shapes'].coordinate == ['102X+']
+    assert np.allclose(result['shapes'].shape_matrix[:, 0], ramps()[:, 1])
+    assert len(result['geometry'].node_id) == 3, 'the mesh stays whole'
+    with pytest.raises(ValueError, match=r'no node \[999\]'):
+        exodus.load(path, nodes=[999])
+
+
 def test_refusals_say_why(tmp_path):
     path = write_exodus(tmp_path / 'bare.exo')
     with pytest.raises(ValueError, match='no nodal or global variables'):
@@ -227,13 +240,14 @@ def test_a_complex_spectrum_rides_out_and_back(tmp_path):
 
 def test_global_records_ride_out_and_back(tmp_path):
     ke = np.linspace(0.0, 9.0, 6)
-    history = TimeHistory(STEPS, np.vstack([ke]), response_dof=[''],
-                          block=['KE'])
+    history = TimeHistory(STEPS, np.vstack([ke, 2 * ke, 3 * ke]),
+                          response_dof=['KE', 'IE', ''], block=['', '', 'X'])
     path = str(tmp_path / 'out.exo')
     exodus.save(history, path, geometry=plate())
     back = exodus.load(path, steps='time')['global']
-    assert back.record_label(0) == 'KE'
-    assert np.allclose(back.ordinate[0], ke)
+    assert back.response_dof == ['KE', 'IE', ''], 'a global is known by its name'
+    assert back.block == ['', '', 'X'], 'an axis alone is no name, so it rides in the block'
+    assert np.allclose(back.ordinate, history.ordinate)
 
 
 def test_a_stacked_object_is_refused_with_the_collision_named(tmp_path):

@@ -24,7 +24,7 @@ import { formatNumber } from '$lib/viz/format';
 import type { LevelStatus } from '../words';
 
 export const RECORDER_STATE_WORDS: Record<RecorderRunState, string> = {
-	unconfigured: 'Not Set Up',
+	unconfigured: 'Setup Not Applied',
 	configured: 'Ready to Start',
 	starting: 'Starting',
 	running: 'Running',
@@ -45,9 +45,9 @@ export const RECORDER_PHASE_WORDS: Record<RecorderPhase, string> = {
 };
 
 export const RECORDER_OUTCOME_WORDS: Record<RecorderOutcome, string> = {
-	operator_stop: 'Stopped by the Operator',
+	operator_stop: 'Stopped on Command',
 	safe_stop: 'Stopped: Nobody Held Control',
-	operator_abort: 'Aborted by the Operator',
+	operator_abort: 'Aborted on Command',
 	write_failed: 'Stopped: A Write Failed',
 	write_behind: 'Stopped: The Disk Fell Behind',
 	fault: 'Stopped on a Fault',
@@ -55,7 +55,7 @@ export const RECORDER_OUTCOME_WORDS: Record<RecorderOutcome, string> = {
 };
 
 export const RECORDER_STOP_WORDS: Record<RecorderStopCause, string> = {
-	operator: 'The operator stopped the run',
+	operator: 'A stop command stopped the run',
 	safe_stop: 'Nobody held control',
 	shutdown: 'The control service is shutting down'
 };
@@ -139,7 +139,7 @@ export function recorderCardStatus(s: RecorderCardRun | null, setup: RecorderCar
 	const state = s?.state ?? 'unconfigured';
 	switch (state) {
 		case 'unconfigured':
-			return { mark: 'idle', text: 'Not set up', tone: 'info' };
+			return { mark: 'idle', text: 'Setup not applied', tone: 'info' };
 		case 'configured':
 			return { mark: 'idle', text: 'Set up, ready to start', tone: 'info' };
 		case 'starting':

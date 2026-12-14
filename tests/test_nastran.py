@@ -160,3 +160,41 @@ def test_property_cards_become_block_properties(tmp_path):
     assert shell.material.poissons_ratio == pytest.approx(2.1e11 / 1.6e11 - 1)
     assert shell.material.shear_modulus == 8.0e10
     assert 31 not in geometry.group_properties, 'MAT1 9 is not in the deck'
+
+
+def test_a_node_numbered_0_is_refused_and_nothing_written(tmp_path):
+    """A GRID is numbered from 1: the deck would not be read by a solver."""
+    geometry = _mesh()
+    geometry.renumber_node(0, 0)
+    path = tmp_path / 'zero.bdf'
+    with pytest.raises(ValueError, match='a Nastran GRID is numbered from 1, so node 0 cannot '
+                                         'be written: renumber it'):
+        nastran.save(geometry, str(path))
+    assert not path.exists()
+
+
+def test_a_system_numbered_0_is_written_only_when_it_is_the_basic_one(tmp_path):
+    """A CP or CD of 0 is the basic system. A system 0 that is that one is written as no
+    card and reads back the same; one turned or moved away from it is refused, since the
+    deck would place every node in it as the basic system."""
+    cs_matrix = np.zeros((2, 4, 3))
+    cs_matrix[:, :3] = np.eye(3)
+    geometry = hertzforge.Geometry(
+        node_id=[1, 2], node_xyz=[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]], node_def_cs=[1, 0],
+        node_disp_cs=[0, 0], cs_id=[1, 0], cs_name=['', ''], cs_type=[0, 0],
+        cs_matrix=cs_matrix, length_unit='m')
+    nastran.save(geometry, str(tmp_path / 'basic.bdf'))
+    back = hertzforge.import_file(str(tmp_path / 'basic.bdf'), length_unit='m')
+    assert np.allclose(back.node_xyz, geometry.node_xyz)
+    assert 'CORD2R  0' not in (tmp_path / 'basic.bdf').read_text()
+    turned = cs_matrix.copy()
+    turned[1, :3] = [[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]
+    geometry.cs_matrix = turned
+    with pytest.raises(ValueError, match="reads coordinate system 0 as its basic system, and "
+                                         "this geometry's system 0 is not that"):
+        nastran.save(geometry, str(tmp_path / 'turned.bdf'))
+    moved = cs_matrix.copy()
+    moved[1, 3] = [0.0, 0.0, 0.5]
+    geometry.cs_matrix = moved
+    with pytest.raises(ValueError, match='is not that'):
+        nastran.save(geometry, str(tmp_path / 'moved.bdf'))

@@ -137,6 +137,8 @@ pub struct SineView {
     pub identification: Option<IdentFacts>,
     pub law: Option<LawState>,
     pub feasibility: Option<(&'static str, String)>,
+    /// The pre-run checks, once the identification is done.
+    pub checks: Option<std::sync::Arc<Vec<crate::prerun::Check>>>,
     pub end: Option<End>,
     // ---- the live frame's own numbers ----
     pub t_s: Option<f64>,
@@ -155,6 +157,8 @@ pub struct SineView {
     pub streaming: bool,
     /// The figures the views are drawn from, as of the last publish.
     pub figures: Option<Arc<Figures>>,
+    /// The run's record, once it is armed.
+    pub record: Option<crate::random::view::RecordRef>,
 }
 
 /// One input's curves on the figures' x.
@@ -278,7 +282,7 @@ pub fn state_json(v: Option<&SineView>) -> Value {
             "end": null,
         });
     };
-    json!({
+    let mut m = json!({
         "run_id": v.run_id,
         "state": v.state.name(),
         "phase": v.phase,
@@ -303,11 +307,16 @@ pub fn state_json(v: Option<&SineView>) -> Value {
         "notch": v.notch,
         "identification": v.identification.as_ref().map_or(Value::Null, ident_json),
         "law": v.law.as_ref().map_or(Value::Null, law_json),
-        "feasibility": v.feasibility.as_ref().map_or(Value::Null, |(verdict, message)| {
-            json!({"verdict": verdict, "message": message})
-        }),
+        "feasibility": crate::prerun::feasibility_json(
+            v.feasibility.as_ref(),
+            v.checks.as_deref().map(Vec::as_slice),
+        ),
         "end": v.end.as_ref().map_or(Value::Null, end_json),
-    })
+    });
+    if let (Some(r), Value::Object(o)) = (&v.record, &mut m) {
+        o.insert("record".into(), r.to_json());
+    }
+    m
 }
 
 /// What `sine.state` events are sent on a change of.
@@ -315,7 +324,7 @@ pub fn state_key(v: Option<&SineView>) -> String {
     match v {
         None => "unconfigured".into(),
         Some(v) => format!(
-            "{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{:?}",
+            "{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{:?}|{}",
             v.run_id,
             v.state.name(),
             v.phase,
@@ -326,6 +335,7 @@ pub fn state_key(v: Option<&SineView>) -> String {
             v.notch,
             v.end.is_some(),
             v.rung,
+            v.record.as_ref().map_or(Value::Null, |r| r.to_json()),
         ),
     }
 }
@@ -851,6 +861,7 @@ pub fn configured_view(
         identification: None,
         law,
         feasibility: None,
+        checks: None,
         end: None,
         t_s: None,
         rate: Rate::OctPerMin(0.0),
@@ -864,6 +875,7 @@ pub fn configured_view(
         control_unit: "g".into(),
         streaming: false,
         figures: None,
+        record: None,
     }
 }
 

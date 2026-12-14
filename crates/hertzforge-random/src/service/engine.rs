@@ -41,7 +41,25 @@ use hertzforge_channel_table::{ChannelRole, ChannelTable};
 use hertzforge_dsp::cola::ColaSynth;
 use hertzforge_engine::limits::{AbortAxis, AbortTrip, ChannelLimiter};
 use hertzforge_engine::{Engine, EngineConfig, ProcessStep, StopReason, VecCaptureSink};
-use hertzforge_hal::Backend;
+use hertzforge_hal::{
+    AcquisitionConfig, Backend, BackendStatus, Caps, ConfiguredActual, HalError, InputRead,
+};
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Instant;
+
+/// The least drive a gap feed is given, seconds of output.
+pub const GAP_FILL_MIN_S: f64 = 0.5;
+/// The most drive a gap feed is given, seconds of output. A caller's work between
+/// segments that outlasts this plays silence for the rest (counted, and said).
+pub const GAP_FILL_MAX_S: f64 = 4.0;
+/// A gap feed is sized at this multiple of the longest recent gap.
+const GAP_FILL_MARGIN: f64 = 2.0;
+/// How many recent gaps size the next feed.
+const GAP_HISTORY: usize = 8;
+/// The crossfade from the gap feed into the next record, seconds.
+pub const GAP_CROSSFADE_S: f64 = 0.01;
 
 /// Loop knobs for a Random run: rate, spectral resolution, control band, engine
 /// health budgets. BACKEND-NEUTRAL - it describes the LOOP, never the plant.
@@ -142,10 +160,38 @@ impl LoopConfig {
 
     /// The half-open interior band `[lo,hi)` in COLA/Welch bins, strictly inside
     /// `(0, Nyquist)` (the documented COLA edge-bin limitation).
+    ///
+    /// Every line of the band lies within `[band_lo_hz, band_hi_hz]`: the first
+    /// line at or above the low edge and the last at or below the high edge,
+    /// each within the breakpoint interpolation's rounding tolerance
+    /// ([`hertzforge_breakpoints::LINE_REL_TOLERANCE`]), so the band and the
+    /// reference agree on the end lines. Rounding the edges to the NEAREST line
+    /// put a line outside the profile with a zero reference (18.75 Hz on a 20 Hz
+    /// profile at 3.125 Hz lines). A grid whose lines land on the edges is
+    /// unchanged.
     pub fn band_bins(&self) -> (usize, usize) {
-        let lo = self.bin_of(self.band_lo_hz).max(1);
-        let hi = self.bin_of(self.band_hi_hz).min(self.nfft / 2 - 1) + 1;
+        let lo = self.first_bin_at_or_above(self.band_lo_hz).max(1);
+        let hi = self
+            .last_bin_at_or_below(self.band_hi_hz)
+            .min(self.nfft / 2 - 1)
+            + 1;
         (lo, hi.max(lo + 1))
+    }
+
+    /// The first line at or above `hz` (a line a rounding hair under it counts).
+    fn first_bin_at_or_above(&self, hz: f64) -> usize {
+        let x = hz / self.df();
+        (x - x.abs() * hertzforge_breakpoints::LINE_REL_TOLERANCE)
+            .ceil()
+            .max(0.0) as usize
+    }
+
+    /// The last line at or below `hz` (a line a rounding hair over it counts).
+    fn last_bin_at_or_below(&self, hz: f64) -> usize {
+        let x = hz / self.df();
+        (x + x.abs() * hertzforge_breakpoints::LINE_REL_TOLERANCE)
+            .floor()
+            .max(0.0) as usize
     }
 
     /// Samples in one analysis segment (a whole number of COLA hops).
@@ -270,7 +316,7 @@ impl LoopConfig {
             });
         }
         let top_usable = self.nfft / 2 - 1;
-        let hi_unclamped = (self.band_hi_hz / df).round() as usize;
+        let hi_unclamped = self.last_bin_at_or_below(self.band_hi_hz);
         if hi_unclamped > top_usable {
             return Err(GridRefusal::BandAboveGrid {
                 band_hi_hz: self.band_hi_hz,
@@ -294,6 +340,15 @@ impl LoopConfig {
         }
         Ok(())
     }
+}
+
+/// Whether the station's stderr diagnostics are asked for
+/// (`HERTZFORGE_NI_DIAG`, the switch the NI backend and the shock and TWR
+/// players read), read once. Off, a run prints nothing to stderr on its
+/// healthy path.
+pub(crate) fn station_diag_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("HERTZFORGE_NI_DIAG").is_some())
 }
 
 /// The fewest control lines a Random loop will run a profile on.
@@ -712,6 +767,10 @@ pub struct PlantLoop {
     /// The previous segment's undelivered drive frames, carried across the
     /// boundary so the next segment does not start on primed ZEROS.
     carry_queue: Vec<Vec<f32>>,
+    /// The previous segment's abort integrators, carried across a warm seam
+    /// with the drive: the acquisition is one gapless stream, and a fresh
+    /// integrator seeded mid-noise reads its first sample as a step.
+    carry_watchdog: Option<Vec<hertzforge_engine::ChannelLimiter>>,
     backend: Box<dyn Backend>,
     table: ChannelTable,
     ecfg: EngineConfig,
@@ -745,10 +804,243 @@ pub struct PlantLoop {
     /// estimate. TWR still derives its lag from the same formula and TWR's
     /// prefill is unchanged (still silence), so its derivation stays true.
     pipeline_lag_frames: usize,
+    /// Whether [`PlantLoop::keep_fed`] runs a gap feed (see [`GapFeeder`]): on for a
+    /// hardware station, off for HERTZFORGE-SIM, whose plant runs flat out rather
+    /// than on a clock and whose golden runs must stay byte-identical.
+    gap_feed: bool,
+    /// The gap feed now playing, while the caller works between segments. It holds
+    /// the backend; `backend` holds a [`Detached`] stand-in until it comes back.
+    feeder: Option<GapFeeder>,
+    /// The station's capabilities, kept for the stand-in.
+    caps: Caps,
+    /// The station's overload flags read at the end of the last segment, answered
+    /// by [`PlantLoop::input_overloads`] while a gap feed holds the backend.
+    overloads_at_end: Vec<bool>,
+    /// The recent gaps between segments, seconds, newest last.
+    recent_gaps: VecDeque<f64>,
+    /// A stop the gap feed met (a watchdog trip, a fault): the next segment reports
+    /// it instead of playing.
+    gap_stop: Option<StopReason>,
+    /// Whether the last segment ended in a trip or a fault: no gap feed follows one.
+    last_segment_stopped: bool,
+}
+
+/// What a gap feed played between two segments ([`PlantLoop::take_fed`]).
+#[derive(Debug, Clone, Default)]
+pub struct FedGap {
+    /// The feed's drive frames that were emitted (interleaved, `n_out` per frame,
+    /// as synthesized, before the level ramp). Every one of them plays before the
+    /// next segment's first frame.
+    pub played: Vec<f64>,
+    /// The feed's frames that were not emitted: the continuation of `played`, for
+    /// a crossfade into the next record ([`crossfade_head`]).
+    pub remainder: Vec<f64>,
+    /// The level the feed's drive was synthesized at (its ramp base), if a level
+    /// ramp scaled it.
+    pub ramp_base_db: Option<f64>,
+    /// The inputs acquired while the feed played, interleaved (`n_ch` per frame).
+    pub interleaved: Vec<f64>,
+    /// Input channels in `interleaved`.
+    pub n_ch: usize,
+    /// Frames the feed played as zero because the caller's work outlasted it.
+    pub zero_filled: usize,
+    /// How long the feed ran, seconds.
+    pub seconds: f64,
+    /// Driver diagnostics reported while the feed ran.
+    pub driver_warnings: Vec<String>,
+}
+
+/// The output feed between two segments.
+///
+/// ## Why
+///
+/// A segment ends when its record has been handed to the device, and the device's
+/// queue then holds about one output lookahead (about 60 ms on the cDAQ's NI
+/// 9263). Whatever the caller does before the next segment (estimation, the law,
+/// synthesis) used to run with nothing writing the output. Single-output Random
+/// spends a few milliseconds there; a 4 by 4 MIMO Random loop spends 60 to 400 ms
+/// on the bench laptop, and about half of those runs faulted with the output
+/// clock stopped. The queue is not deepened instead: its depth is the abort
+/// latency, a trade held open per rig (the parked `lookahead_blocks` question).
+///
+/// ## What
+///
+/// The caller synthesizes, after each record, a continuation of the same drive
+/// (the feed, sized from the recent gaps) and hands it over the moment the
+/// segment returns ([`PlantLoop::keep_fed`]). A thread then runs the engine on it,
+/// tick by tick, with the same backend, the same carried queue and abort
+/// integrators, the same level ramp and the same display tap, so the output and
+/// the acquisition both stay serviced and every protection inside the engine
+/// stays armed. Before the next segment the caller halts it
+/// ([`PlantLoop::take_fed`]) and crossfades the feed's unplayed continuation into
+/// the new record's head ([`crossfade_head`]), so the wire is one stream with no
+/// step at either seam. The committed queue depth, and with it the abort latency,
+/// is unchanged.
+struct GapFeeder {
+    halt: Arc<AtomicBool>,
+    handle: std::thread::JoinHandle<FeederExit>,
+    started: Instant,
+    /// The feed, kept to split into played and unplayed.
+    filler: Vec<f64>,
+    ramp_base_db: Option<f64>,
+}
+
+/// What the feed thread hands back.
+struct FeederExit {
+    backend: Box<dyn Backend>,
+    carry_queue: Vec<Vec<f32>>,
+    carry_watchdog: Vec<ChannelLimiter>,
+    /// Frames emitted, zero-filled ones included.
+    emitted: usize,
+    zero_filled: usize,
+    interleaved: Vec<f64>,
+    stop: Option<StopReason>,
+    warnings: Vec<String>,
+    overloads: Vec<bool>,
+}
+
+/// The backend's place while a gap feed holds it. Every call fails, so a caller
+/// that reached the device without halting the feed hears about it at once.
+struct Detached {
+    caps: Caps,
+}
+
+impl Backend for Detached {
+    fn caps(&self) -> Caps {
+        self.caps.clone()
+    }
+    fn open(&mut self) -> Result<(), HalError> {
+        Err(HalError::NotConnected)
+    }
+    fn close(&mut self) -> Result<(), HalError> {
+        Err(HalError::NotConnected)
+    }
+    fn configure(
+        &mut self,
+        _table: &ChannelTable,
+        _acq: &AcquisitionConfig,
+    ) -> Result<ConfiguredActual, HalError> {
+        Err(HalError::NotConnected)
+    }
+    fn arm(&mut self) -> Result<(), HalError> {
+        Err(HalError::NotConnected)
+    }
+    fn start(&mut self) -> Result<(), HalError> {
+        Err(HalError::NotConnected)
+    }
+    fn stop(&mut self) -> Result<(), HalError> {
+        Err(HalError::NotConnected)
+    }
+    fn read_input(&mut self, _out: &mut [f32]) -> Result<InputRead, HalError> {
+        Err(HalError::NotConnected)
+    }
+    fn write_drive(&mut self, _drive: &[f32]) -> Result<usize, HalError> {
+        Err(HalError::NotConnected)
+    }
+    fn poll_status(&mut self) -> BackendStatus {
+        BackendStatus {
+            connected: false,
+            faulted: true,
+            message: "the backend is held by the gap feed".into(),
+            sample_counter: 0,
+            epoch: 0,
+        }
+    }
+    fn emergency_stop(&mut self) -> Result<(), HalError> {
+        Err(HalError::NotConnected)
+    }
+}
+
+/// The feed thread: run the engine one tick at a time on `filler` until halted
+/// or stopped. Every safety path inside the engine (watchdog trip, stall deadman,
+/// scheduling health) acts here exactly as inside a segment.
+#[allow(clippy::too_many_arguments)]
+fn run_gap_feed(
+    mut backend: Box<dyn Backend>,
+    cfg: EngineConfig,
+    table: ChannelTable,
+    carry_queue: Vec<Vec<f32>>,
+    carry_watchdog: Option<Vec<ChannelLimiter>>,
+    filler: Vec<f64>,
+    n_ch: usize,
+    n_out: usize,
+    ramp: Option<(Arc<super::ramp::DriveRamp>, f64)>,
+    fs_hz: f64,
+    observer: Option<BlockObserver>,
+    halt: Arc<AtomicBool>,
+) -> FeederExit {
+    let mut engine = Engine::new(cfg, &table, &backend);
+    if let Some(state) = carry_watchdog {
+        engine.adopt_watchdog_integrators(state);
+    }
+    engine.mark_output_prefilled();
+    engine.adopt_output_queue(carry_queue);
+    let mut step = PlaybackStep::new(filler, n_ch, n_out)
+        .with_observer(observer)
+        .with_ramp(ramp, fs_hz);
+    let mut sink = VecCaptureSink::new();
+    let mut stop = None;
+    while !halt.load(Ordering::Acquire) {
+        let report = engine.run_ticks(&mut backend, &mut step, &mut sink, 1);
+        match report.reason {
+            // The one tick ran to its budget.
+            StopReason::InputEnded => {}
+            other => {
+                stop = Some(other);
+                break;
+            }
+        }
+        sink = VecCaptureSink::new();
+    }
+    FeederExit {
+        carry_queue: engine.take_output_queue(),
+        carry_watchdog: engine.watchdog_integrators(),
+        emitted: step.pos,
+        zero_filled: step.zero_filled,
+        interleaved: std::mem::take(&mut step.interleaved),
+        stop,
+        warnings: backend.take_warnings(),
+        overloads: backend.input_overloads(),
+        backend,
+    }
+}
+
+/// Crossfade a gap feed's unplayed continuation into the head of the next record,
+/// in place: equal-power weights (cosine on the feed, sine on the record) over
+/// `frames` frames or the continuation's length, whichever is shorter, with the
+/// continuation first scaled by `gain` (the level step from the feed's synthesis
+/// level to the record's). The two are independent draws of the same spectrum,
+/// so the expected power is unchanged through the fade and the wire has no step.
+/// Each faded sample is held within `peak[output]`. Returns the frames faded.
+pub fn crossfade_head(
+    record: &mut [f64],
+    continuation: &[f64],
+    n_out: usize,
+    gain: f64,
+    frames: usize,
+    peak: &[f64],
+) -> usize {
+    let n_out = n_out.max(1);
+    let m = frames
+        .min(continuation.len() / n_out)
+        .min(record.len() / n_out);
+    for t in 0..m {
+        let theta = (t as f64 + 0.5) / m as f64 * std::f64::consts::FRAC_PI_2;
+        let (s, c) = theta.sin_cos();
+        for k in 0..n_out {
+            let i = t * n_out + k;
+            let v = c * gain * continuation[i] + s * record[i];
+            let pk = peak.get(k).copied().unwrap_or(f64::INFINITY);
+            record[i] = v.clamp(-pk, pk);
+        }
+    }
+    m
 }
 
 impl Drop for PlantLoop {
     fn drop(&mut self) {
+        // A gap feed holds the backend: bring it back before the stop.
+        let _ = self.halt_feeder();
         // The loop OWNS the stop now that `run_segment` uses `run_ticks` (which
         // deliberately leaves the backend running across segment boundaries).
         // Without this the drive would keep playing from the last written buffer
@@ -962,13 +1254,22 @@ impl PlantLoop {
             .unwrap_or(0)
             + actual.group_delay_frames.unwrap_or(0) as usize;
 
+        let caps = backend.caps();
         Ok(PlantLoop {
+            gap_feed: station.is_hardware(),
+            feeder: None,
+            caps,
+            overloads_at_end: Vec::new(),
+            recent_gaps: VecDeque::new(),
+            gap_stop: None,
+            last_segment_stopped: false,
             block_observer: None,
             drive_ramp: None,
             fs_hz: cfg.fs_hz,
             last_boundary: None,
             output_primed: false,
             carry_queue: Vec::new(),
+            carry_watchdog: None,
             backend,
             window_len: cfg.window_len() as u64,
             table,
@@ -996,8 +1297,11 @@ impl PlantLoop {
     /// task has stopped. The carry is dropped with it: drive synthesized before
     /// an interruption is stale by the time the run resumes.
     pub fn mark_drive_discontinuity(&mut self) {
+        // A feed still playing is drive from before the interruption.
+        let _ = self.halt_feeder();
         self.output_primed = false;
         self.carry_queue.clear();
+        self.carry_watchdog = None;
     }
 
     /// How many frames of synthesized LEAD-IN the next segment should bring if
@@ -1046,6 +1350,7 @@ impl PlantLoop {
     /// 2026-08-03 backlog fix made engage a full suspend/resume and the doc
     /// outlived the byte - corrected 2026-08-08.)
     pub fn suspend(&mut self) {
+        let _ = self.halt_feeder();
         let _ = self.backend.stop();
         self.mark_drive_discontinuity();
     }
@@ -1087,7 +1392,156 @@ impl PlantLoop {
     /// (`Backend::input_overloads`: a sample reached 98 % of the input's configured
     /// range); empty when the station does not report them.
     pub fn input_overloads(&mut self) -> Vec<bool> {
+        if self.feeder.is_some() {
+            return self.overloads_at_end.clone();
+        }
         self.backend.input_overloads()
+    }
+
+    /// Whether a gap feed follows each segment (see [`GapFeeder`]). On for a
+    /// hardware station; a test may turn it on over a paced double.
+    pub fn set_gap_feed(&mut self, on: bool) {
+        self.gap_feed = on;
+    }
+
+    /// Whether a gap feed follows each segment.
+    pub fn gap_feed(&self) -> bool {
+        self.gap_feed
+    }
+
+    /// How many frames of continuation drive the caller should synthesize after
+    /// the next record for the gap feed that follows it, a whole number of `hop`
+    /// frames: twice the longest of the recent gaps, at least [`GAP_FILL_MIN_S`]
+    /// and at most [`GAP_FILL_MAX_S`]. Zero when no feed runs (HERTZFORGE-SIM),
+    /// so the synthesis stream there is unchanged.
+    pub fn gap_fill_frames(&self, hop: usize) -> usize {
+        if !self.gap_feed {
+            return 0;
+        }
+        let worst = self.recent_gaps.iter().copied().fold(0.0, f64::max);
+        let s = (GAP_FILL_MARGIN * worst).clamp(GAP_FILL_MIN_S, GAP_FILL_MAX_S);
+        let frames = (s * self.fs_hz).ceil() as usize;
+        let hop = hop.max(1);
+        frames.div_ceil(hop) * hop
+    }
+
+    /// The crossfade length into a record after a gap feed, frames.
+    pub fn crossfade_frames(&self) -> usize {
+        ((GAP_CROSSFADE_S * self.fs_hz).round() as usize).max(16)
+    }
+
+    /// Hand the output `filler` (`n_out` interleaved samples per frame, the
+    /// continuation of the record just played, as synthesized) to play while the
+    /// caller works before the next segment. Call it the moment the segment
+    /// returns. Does nothing when no feed runs, before the output is primed, after
+    /// a segment that tripped or faulted, or with an empty feed.
+    pub fn keep_fed(&mut self, filler: Vec<f64>) {
+        if !self.gap_feed
+            || filler.is_empty()
+            || !self.output_primed
+            || self.last_segment_stopped
+            || self.feeder.is_some()
+        {
+            return;
+        }
+        let backend = std::mem::replace(
+            &mut self.backend,
+            Box::new(Detached {
+                caps: self.caps.clone(),
+            }),
+        );
+        let halt = Arc::new(AtomicBool::new(false));
+        let ramp_base_db = self.drive_ramp.as_ref().map(|(_, b)| *b);
+        let args = (
+            clone_cfg(&self.ecfg),
+            self.table.clone(),
+            std::mem::take(&mut self.carry_queue),
+            self.carry_watchdog.take(),
+            filler.clone(),
+            self.n_ch,
+            self.n_out,
+            self.drive_ramp.clone(),
+            self.fs_hz,
+            self.block_observer.clone(),
+            Arc::clone(&halt),
+        );
+        let handle = std::thread::Builder::new()
+            .name("hertzforge-gap-feed".into())
+            .spawn(move || {
+                let (cfg, table, q, w, f, n_ch, n_out, ramp, fs, obs, halt) = args;
+                run_gap_feed(
+                    backend, cfg, table, q, w, f, n_ch, n_out, ramp, fs, obs, halt,
+                )
+            });
+        if let Ok(handle) = handle {
+            self.feeder = Some(GapFeeder {
+                halt,
+                handle,
+                started: Instant::now(),
+                filler,
+                ramp_base_db,
+            });
+        } else {
+            // The thread could not start; the closure, and the backend with it,
+            // is gone (its own `Drop` stops the tasks). The next segment says so.
+            self.gap_stop = Some(StopReason::BackendError(
+                "the gap feed thread could not start; the station was released".into(),
+            ));
+        }
+    }
+
+    /// Halt the gap feed, if one is playing, and say what it played. The backend,
+    /// the undelivered queue and the abort integrators come back to the loop, so
+    /// the next segment continues the stream exactly where the feed left it.
+    pub fn take_fed(&mut self) -> Option<FedGap> {
+        self.halt_feeder()
+    }
+
+    fn halt_feeder(&mut self) -> Option<FedGap> {
+        let feeder = self.feeder.take()?;
+        feeder.halt.store(true, Ordering::Release);
+        let seconds = feeder.started.elapsed().as_secs_f64();
+        let exit = match feeder.handle.join() {
+            Ok(exit) => exit,
+            Err(_) => {
+                // The thread panicked: the backend was dropped with it (its own
+                // `Drop` stops the tasks). The stand-in stays; the next segment
+                // fails on it.
+                self.gap_stop = Some(StopReason::BackendError(
+                    "the gap feed thread failed; the station was released".into(),
+                ));
+                return None;
+            }
+        };
+        self.backend = exit.backend;
+        self.carry_queue = exit.carry_queue;
+        self.carry_watchdog = Some(exit.carry_watchdog);
+        for (i, &o) in exit.overloads.iter().enumerate() {
+            if let Some(f) = self.overloads_at_end.get_mut(i) {
+                *f |= o;
+            }
+        }
+        if exit.stop.is_some() {
+            self.gap_stop = exit.stop;
+        }
+        self.recent_gaps.push_back(seconds);
+        while self.recent_gaps.len() > GAP_HISTORY {
+            self.recent_gaps.pop_front();
+        }
+        let n = self.n_out.max(1);
+        let played_frames = exit.emitted.min(feeder.filler.len() / n);
+        let mut filler = feeder.filler;
+        let remainder = filler.split_off(played_frames * n);
+        Some(FedGap {
+            played: filler,
+            remainder,
+            ramp_base_db: feeder.ramp_base_db,
+            interleaved: exit.interleaved,
+            n_ch: self.n_ch,
+            zero_filled: exit.zero_filled,
+            seconds,
+            driver_warnings: exit.warnings,
+        })
     }
 
     /// The engine ticks one segment spans, at the configured block cadence. The
@@ -1139,6 +1593,55 @@ impl PlantLoop {
     /// PROGRESSING fault anywhere, the fault SURFACES through
     /// [`SegmentResult::faulted`] and the service turns it into an error.
     pub fn run_segment(&mut self, leadin: Vec<f64>, drive: Vec<f64>) -> SegmentResult {
+        // A caller that did not take its gap feed back: halt it here. The stream
+        // still continues (the feed's queue is carried); only the record of what
+        // it played is lost.
+        let _ = self.halt_feeder();
+        if let Some(reason) = self.gap_stop.take() {
+            return self.gap_stopped(reason);
+        }
+        let seg = self.run_segment_inner(leadin, drive);
+        self.last_segment_stopped = seg.faulted.is_some() || seg.watchdog_trip.is_some();
+        if self.gap_feed {
+            self.overloads_at_end = self.backend.input_overloads();
+        }
+        seg
+    }
+
+    /// The segment a stop met during the gap feed becomes: nothing played,
+    /// nothing acquired, the stop reported as a segment's would be.
+    fn gap_stopped(&mut self, reason: StopReason) -> SegmentResult {
+        self.last_segment_stopped = true;
+        let watchdog_trip = match &reason {
+            StopReason::AbortTripped(t) => Some(*t),
+            _ => None,
+        };
+        let faulted = match &reason {
+            StopReason::AbortTripped(_) => None,
+            StopReason::SchedulingFault(status) => Some(format!(
+                "scheduling fault ({status:?}) on station {} while the output was fed \
+                 between segments; the engine already called emergency_stop",
+                self.station
+            )),
+            other => Some(format!(
+                "{} (while the output was fed between segments)",
+                fault_message(other).unwrap_or_else(|| format!("{other:?}"))
+            )),
+        };
+        SegmentResult {
+            interleaved: Vec::new(),
+            n_ch: self.n_ch,
+            drive_peak: 0.0,
+            drive_peaks: vec![0.0; self.n_out],
+            watchdog_trip,
+            faulted,
+            zero_filled: 0,
+            driver_warnings: self.backend.take_warnings(),
+            drive_power_gain: 1.0,
+        }
+    }
+
+    fn run_segment_inner(&mut self, leadin: Vec<f64>, drive: Vec<f64>) -> SegmentResult {
         let ticks = self.segment_ticks();
         let mut attempt = 0u32;
         loop {
@@ -1205,9 +1708,10 @@ impl PlantLoop {
             }
             let start_r = self.backend.start();
             let space_before = self.backend.output_space();
-            if cold {
-                // TEMP-DIAG (temporary cold-start diagnostic): the one number that
-                // discriminates "prefill landed" from "prefill refused".
+            if cold && station_diag_enabled() {
+                // Cold-start diagnostic, behind the station diagnostics switch:
+                // the one number that discriminates "prefill landed" from
+                // "prefill refused".
                 eprintln!(
                     "cold prologue: leadin={} prefilled={prefilled_frames} arm_ok={} \
                      start_ok={} space_after_start={space_before:?} drive_len={}",
@@ -1236,6 +1740,16 @@ impl PlantLoop {
             // zeros, which also carries the real drive across the seam instead
             // of merely not-zeroing it.
             let mut engine = Engine::new(clone_cfg(&self.ecfg), &self.table, &self.backend);
+            // A warm seam continues the previous segment's integrators; a cold
+            // start (after a suspend: a real gap) starts fresh, as integration
+            // must never span a discontinuity.
+            if self.output_primed {
+                if let Some(state) = self.carry_watchdog.take() {
+                    engine.adopt_watchdog_integrators(state);
+                }
+            } else {
+                self.carry_watchdog = None;
+            }
             if self.output_primed {
                 engine.mark_output_prefilled();
                 engine.adopt_output_queue(std::mem::take(&mut self.carry_queue));
@@ -1310,6 +1824,7 @@ impl PlantLoop {
             // Carry whatever real drive the engine had not yet delivered into
             // the next segment.
             self.carry_queue = engine.take_output_queue();
+            self.carry_watchdog = Some(engine.watchdog_integrators());
             let faulted = fault_message(&report.reason).map(|f| {
                 // A fault message that does not say what the boundary did is a
                 // fault nobody can attribute (2026-08-03: three deploy cycles
@@ -1518,6 +2033,11 @@ impl DriveSynth {
     /// Outputs this synthesizer drives.
     pub fn outputs(&self) -> usize {
         self.colas.len()
+    }
+
+    /// The synthesis hop, frames: a stream continued in whole hops has no splice.
+    pub fn hop(&self) -> usize {
+        self.colas[0].hop()
     }
 
     /// Synthesize a LEAD-IN of `frames`: real drive played ahead of

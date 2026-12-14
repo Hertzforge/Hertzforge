@@ -76,8 +76,7 @@ def at_floor(rows: Sequence[tuple[str, float]]) -> list[tuple[str, float]]:
     """The rows, with each NaN channel's label marked as at the noise
     floor, where its bar would be.
 
-    The app, the headless plot and the report all label these channels
-    through this function, so they label them the same way."""
+    The report labels these channels through this function."""
     return [(f'{label} ({AT_FLOOR})' if not np.isfinite(value) else label,
              value) for label, value in rows]
 
