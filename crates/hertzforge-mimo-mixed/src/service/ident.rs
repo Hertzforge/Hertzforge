@@ -310,17 +310,27 @@ impl MimoMixedService {
         // 12800 Hz), which a quarter of a 2048 or 4096 frame cannot reach: the
         // search then picked a wrong lag and the gate read a band coherence of
         // 0.1 on a loopback.
-        let max_lag = (self.nfft / 4).max((MAX_LAG_S * self.fs) as usize);
+        //
+        // The records keep a quarter frame past their windows, as before; a lag
+        // found longer than that lengthens the records after the search by the
+        // lag. The search reads its lags out of the first record itself, so a
+        // station whose lag is under a quarter frame (every simulator without a
+        // transport delay) plays the same records as before.
+        let quarter = self.nfft / 4;
         let search_frames = self.cfg.estimation.frames_per_loop.max(16);
         let nfft = self.nfft;
         let seg = |k: usize| nfft + hop * (k.max(1) - 1);
+        let max_lag = (MAX_LAG_S * self.fs)
+            .max(quarter as f64)
+            .min((seg(search_frames) + quarter).saturating_sub(nfft) as f64)
+            as usize;
         let target = -idc.below_reference_db;
         let mut steps = 0usize;
         let mut lag = 0usize;
         let mut level;
         loop {
             let rec = self
-                .ident_play(settle + seg(search_frames) + max_lag)
+                .ident_play(settle + seg(search_frames) + quarter.max(lag))
                 .map_err(|e| self.fail_run(e))?;
             if steps == 0 {
                 // `best_lag` pairs each control window with the drive that
@@ -382,7 +392,7 @@ impl MimoMixedService {
         }
         // The record.
         let rec = self
-            .ident_play(self.nfft + seg(idc.frames) + max_lag)
+            .ident_play(self.nfft + seg(idc.frames) + quarter.max(lag))
             .map_err(|e| self.fail_run(e))?;
         let e = self.ident_estimate(&rec, self.nfft, lag);
         if let Some(end) = self.ident_limit_trip(&e) {
