@@ -3,7 +3,8 @@
 	 * The operator's screen for MIMO Shock, on the test screen's frame: Setup in sections with its
 	 * summary beside every one, then Run with its pages of plots and the control dock. The header
 	 * carries the pulses fired and passed, and the time to the next one. The review hold after
-	 * identification brings the identification page forward, once per hold.
+	 * identification brings the identification page forward, once per hold, and proceeding brings the
+	 * pulses forward.
 	 */
 	import { untrack } from 'svelte';
 	import type { AppState } from '$lib/app/state.svelte';
@@ -31,14 +32,22 @@
 	const now = $derived(ms.now);
 
 	let reviewed: string | null = null;
+	let proceeded: string | null = null;
 	$effect(() => {
 		const s = ms.status;
-		if (s?.state !== 'review' || !s.run_id || reviewed === s.run_id) return;
-		reviewed = s.run_id;
-		untrack(() => {
-			ms.step = 'run';
-			views.bringForward('identification');
-		});
+		if (!s?.run_id) return;
+		if (s.state === 'review' && reviewed !== s.run_id) {
+			reviewed = s.run_id;
+			untrack(() => {
+				ms.step = 'run';
+				views.bringForward('identification');
+			});
+		} else if (s.state === 'running' && reviewed === s.run_id && proceeded !== s.run_id) {
+			// Once the operator proceeds the pulses are what to watch: the identification page
+			// stayed in front for the whole ladder (HMI pass, 2026-12-14), as MIMO Sine's does not.
+			proceeded = s.run_id;
+			untrack(() => views.bringForward('pulse'));
+		}
 	});
 
 	const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);

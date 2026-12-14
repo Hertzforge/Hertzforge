@@ -29,6 +29,8 @@
 	const n = $derived(d.controls.length);
 	const i = $derived(Math.min(at, Math.max(0, n - 1)));
 	const ch = $derived(d.controls[i]);
+	/** The control's unit, from the channel table: a target over a channel in V is in V, not g. */
+	const unit = $derived(ms.rows.find((r) => r.index === ch)?.units || 'g');
 	const p = $derived(d.pulses[i]);
 	const sc = $derived(d.srs.controls[i]);
 	const views = $derived.by((): View[] => {
@@ -112,7 +114,7 @@
 								{#each SHAPES as s (s.id)}<option value={s.id}>{s.label}</option>{/each}
 							</select>
 						</div>
-						<NumberField id="ms-amp" label="Amplitude" unit="g" step={1} min={0} bind:value={p.amplitude_g} errors={errs(`pulses.${i}.amplitude_g`)} disabled={locked} testid="ms-amplitude" />
+						<NumberField id="ms-amp" label="Amplitude" {unit} step={1} min={0} bind:value={p.amplitude_g} errors={errs(`pulses.${i}.amplitude_g`)} disabled={locked} testid="ms-amplitude" />
 						<NumberField id="ms-dur" label="Duration" unit="ms" step={0.5} min={0} bind:value={p.duration_ms} errors={errs(`pulses.${i}.duration_ms`)} disabled={locked} testid="ms-duration" />
 						<div class="sel">
 							<span class="lbl" id="ms-pol-l">Polarity</span>
@@ -147,7 +149,7 @@
 						rows={sc.points}
 						columns={[
 							{ key: 'freq_hz', label: 'Frequency', unit: 'Hz', step: 10 },
-							{ key: 'accel_g', label: 'SRS', unit: 'g', step: 10 }
+							{ key: 'accel_g', label: 'SRS', unit, step: 10 }
 						]}
 						prefix="srs.controls.{i}.points"
 						errors={E}
