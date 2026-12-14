@@ -243,7 +243,7 @@
 							showTitle={false}
 							rowBands={false}
 							showBands={physical}
-							unit={r.method === 'rigid' && qi >= 3 ? `(${r.unit}/${d.reference.rigid.length_unit})Â²/Hz` : `${r.unit}Â²/Hz`}
+							unit={r.method === 'rigid' && qi >= 3 ? `(${r.unit}/${d.reference.rigid.length_unit})²/Hz` : `${r.unit}²/Hz`}
 							fileName="Reference Profile"
 						/>
 					{/key}
