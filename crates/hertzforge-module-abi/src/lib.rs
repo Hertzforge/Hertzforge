@@ -419,8 +419,15 @@ pub enum StationClass {
 impl StationClass {
     /// Is this a HARDWARE station (`NI-SIM` union `NI-REAL`)? The abort-latency rule
     /// binds these and exempts `HertzforgeSim`.
+    ///
+    /// Written as a full match with no wildcard on purpose: a station class added
+    /// later does not compile until it is placed here, so it can never fall through
+    /// to the simulator's exemption from the abort-latency rule.
     pub fn is_hardware(&self) -> bool {
-        matches!(self, StationClass::NiSimulated | StationClass::NiReal)
+        match self {
+            StationClass::NiSimulated | StationClass::NiReal => true,
+            StationClass::HertzforgeSim => false,
+        }
     }
 }
 
