@@ -159,6 +159,22 @@ fn marked(len: usize, offset: f64) -> Vec<f64> {
     (0..len).map(|i| offset + 1e-4 * (i as f64 + 1.0)).collect()
 }
 
+/// The caller's work between segments, measured in what the feed put on the
+/// wire rather than in wall time: a loaded runner schedules the feed thread late,
+/// so a fixed sleep can see little of it played. Waits until `frames` beyond
+/// `before` have been written, or fails after 20 s.
+fn wait_for_wire(log: &Arc<Mutex<WriteLog>>, before: usize, frames: usize) {
+    let t = Instant::now();
+    while log.lock().unwrap().wire.len() < before + frames {
+        assert!(
+            t.elapsed() < Duration::from_secs(20),
+            "the feed wrote {} of {frames} frames in 20 s",
+            log.lock().unwrap().wire.len().saturating_sub(before)
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 fn open(log: &Arc<Mutex<WriteLog>>) -> (PlantLoop, LoopConfig) {
     let mut cfg = LoopConfig::demo_default();
     cfg.block_frames = BLOCK;
@@ -203,17 +219,17 @@ fn the_gap_is_played_and_the_wire_is_one_stream() {
     );
 
     let c = marked((0.5 * FS) as usize, 0.3);
+    let written = log.lock().unwrap().wire.len();
     plant.keep_fed(c.clone());
-    // The caller's work between segments; the output keeps playing.
-    std::thread::sleep(Duration::from_millis(150));
+    // The caller's work between segments; the output keeps playing. 1024
+    // frames written past the record's end (which still had its queued tail to
+    // write) put well over 512 frames of the feed on the wire.
+    wait_for_wire(&log, written, 1024);
     let g = plant.take_fed().expect("a feed was playing");
 
     // --- the_gap_is_played ---
     let p = g.played.len();
-    assert!(
-        p >= (0.08 * FS) as usize,
-        "150 ms of gap must play well over 80 ms of the feed, played {p} frames"
-    );
+    assert!(p >= 512, "the feed played, {p} frames");
     assert_eq!(
         p + g.remainder.len(),
         c.len(),
@@ -223,7 +239,7 @@ fn the_gap_is_played_and_the_wire_is_one_stream() {
     assert_eq!(g.remainder[..], c[p..], "unplayed is its continuation");
     assert_eq!(g.zero_filled, 0, "the feed outlasted the gap");
     assert!(
-        g.interleaved.len() >= (0.08 * FS) as usize,
+        g.interleaved.len() >= 512,
         "inputs acquired during the gap come back: {}",
         g.interleaved.len()
     );
@@ -297,8 +313,10 @@ fn a_dry_feed_plays_silence_and_says_so() {
     let lead = marked(plant.cold_leadin_frames(), 0.1);
     let seg = plant.run_segment(lead, marked(cfg.window_len(), 0.2));
     assert!(seg.faulted.is_none(), "{:?}", seg.faulted);
+    let written = log.lock().unwrap().wire.len();
     plant.keep_fed(marked(256, 0.3));
-    std::thread::sleep(Duration::from_millis(150));
+    // Past the record's queued tail, the 256 frames and then some silence.
+    wait_for_wire(&log, written, 2048);
     let g = plant.take_fed().expect("a feed was playing");
     assert_eq!(g.played.len(), 256, "the whole feed played");
     assert!(g.remainder.is_empty());
