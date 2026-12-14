@@ -353,13 +353,19 @@ tag is made, run the tag workflow by hand on `main`.
 
 ## Updates
 
+As it opens, the app asks once whether a newer version is published. The foot of the workspace rail
+shows the version the app is and, under it, "Up to Date" in green or "New Version Available" in red.
+It only says so: there is nothing to press, no dialog opens, and nothing is downloaded or installed.
+With no answer, as on a closed network, it stays at "Up to Date". A browser has no updater and shows
+the version alone.
+
 Check for Updates, in the shell's command palette, asks the Tauri updater: it reads the latest
 release's `latest.json`, says through a native dialog whether a newer version is published, and on
 Install downloads that release's `Hertzforge-macOS-<Arch>.app.tar.gz`, verifies it against the
 public key in `desktop/tauri.conf.json` (`plugins.updater.pubkey`), replaces the app and relaunches.
 From Install to the relaunch the shell shows a bar over the window: the megabytes downloaded of the
 archive's size, then installing, then relaunching.
-Only when asked, never at startup. The archive is the signed, stapled app
+That is only when asked. The archive is the signed, stapled app
 the same run notarized, tarred after signing and signed again with the updater's key by
 `tauri signer sign`; `desktop/packaging/updater_manifest.py` writes the manifest beside it.
 

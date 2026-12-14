@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { advanced, checkForUpdates, listenForUpdateMenu, progressFraction, progressWords, type DownloadEvent, type UpdateProgress } from './updates';
 import { updating } from './updating.svelte';
 
@@ -114,5 +114,55 @@ describe('an update on its way in', () => {
 		expect(await checkForUpdates()).toBe('The update did not install: signature mismatch');
 		expect(app.said).toEqual(['The update did not install: signature mismatch']);
 		expect(updating.now).toBeNull();
+	});
+});
+
+describe('the check at startup', () => {
+	const NO_ARCHIVE = 'None of the fallback platforms `["linux-x86_64-deb", "linux-x86_64"]` were found in the response `platforms` object';
+
+	/** A newly opened app whose updater answers `check`, and everything it was asked to do. */
+	async function opened(check: (did: string[]) => Promise<unknown>) {
+		const did: string[] = [];
+		const note = (what: string, answer?: unknown) => () => (did.push(what), Promise.resolve(answer));
+		(globalThis as { __TAURI__?: unknown }).__TAURI__ = {
+			updater: { check: () => (did.push('check'), check(did)) },
+			dialog: { ask: note('ask', true), message: note('message') },
+			process: { relaunch: note('relaunch') }
+		};
+		vi.resetModules();
+		return { did, newer: (await import('./updates')).newerAtStartup };
+	}
+
+	it('finds no newer version when this is the one published', async () => {
+		const app = await opened(() => Promise.resolve(null));
+		expect(await app.newer()).toBe(false);
+	});
+
+	it('finds a newer version, and does nothing about it', async () => {
+		const app = await opened((did) => Promise.resolve({ version: '9.9.9', currentVersion: '9.9.8', downloadAndInstall: () => (did.push('install'), Promise.resolve()) }));
+		expect(await app.newer()).toBe(true);
+		expect(app.did).toEqual(['check']);
+	});
+
+	it('finds a newer version that has no archive for this system', async () => {
+		const app = await opened(() => Promise.reject(NO_ARCHIVE));
+		expect(await app.newer()).toBe(true);
+	});
+
+	it('takes no answer for no newer version, and says nothing', async () => {
+		const app = await opened(() => Promise.reject(new Error('error sending request')));
+		expect(await app.newer()).toBe(false);
+		expect(app.did).toEqual(['check']);
+	});
+
+	it('asks once, however often the rail is folded and opened', async () => {
+		const app = await opened(() => Promise.resolve({ version: '9.9.9' }));
+		expect([await app.newer(), await app.newer()]).toEqual([true, true]);
+		expect(app.did).toEqual(['check']);
+	});
+
+	it('finds nothing in a browser, which has no updater', async () => {
+		vi.resetModules();
+		expect(await (await import('./updates')).newerAtStartup()).toBe(false);
 	});
 });

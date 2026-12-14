@@ -2,8 +2,11 @@
  * Check for Updates, in the desktop app: the Tauri updater reads the latest release's manifest
  * (`latest.json`, written by the release workflow), says through the native dialogs whether a
  * newer version is published, and on a yes downloads the signed archive, verifies it against the
- * key built into the app, installs it and relaunches. Asked from the app menu or the palette,
- * never at startup. In a browser there is no updater and the command is not offered.
+ * key built into the app, installs it and relaunches. Asked from the app menu or the palette.
+ * In a browser there is no updater and the command is not offered.
+ *
+ * At startup the app only asks whether a newer version is published (`newerAtStartup`), for the foot
+ * of the rail to say.
  *
  * From the yes to the relaunch the shell shows how far the update is (`updating`, drawn by
  * UpdateProgress): the bytes downloaded of the archive's size, then installing, then relaunching.
@@ -71,6 +74,27 @@ function tauri(): TauriUpdates | null {
 /** Whether the desktop app's updater is here to ask. */
 export function hasUpdater(): boolean {
 	return Boolean(tauri()?.updater);
+}
+
+/** What the updater says when the latest release is newer and holds no archive for this system. */
+const NOT_FOR_THIS_SYSTEM = /in the response `platforms` object/;
+
+async function newerPublished(): Promise<boolean> {
+	try {
+		return Boolean(await tauri()?.updater?.check());
+	} catch (err) {
+		return NOT_FOR_THIS_SYSTEM.test(err instanceof Error ? err.message : String(err));
+	}
+}
+
+let atStartup: Promise<boolean> | null = null;
+
+/**
+ * Whether the published version is newer than this one, asked once for as long as the app is open.
+ * It opens no dialog and downloads nothing, and a check that gets no answer is a no.
+ */
+export function newerAtStartup(): Promise<boolean> {
+	return (atStartup ??= newerPublished());
 }
 
 const TITLE = 'Check for Updates';

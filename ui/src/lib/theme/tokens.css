@@ -91,6 +91,10 @@
 	--status-fail-fill: #f0b44c;
 	--status-fail-text: #1a1204;
 
+	/* The app's version against the one published: green for the same, red for an older one */
+	--version-current: #5fd38a;
+	--version-newer: #ff8080;
+
 	/* Series: color is the second cue; the role's dash pattern is the first */
 	--series-measured: #5aa9e6;
 	--series-measured-2: #a9d4f5;
@@ -148,6 +152,8 @@
 		--status-fail: var(--amber-1);
 		--status-fail-fill: #c57d14;
 		--status-fail-text: #ffffff;
+		--version-current: #1a7f37;
+		--version-newer: #c62828;
 		--series-measured: #1f6fb2;
 		--series-measured-2: #5aa0d8;
 		--series-measured-3: #6b7a88;
@@ -203,6 +209,8 @@
 	--status-fail: var(--amber-1);
 	--status-fail-fill: #c57d14;
 	--status-fail-text: #ffffff;
+	--version-current: #1a7f37;
+	--version-newer: #c62828;
 	--series-measured: #1f6fb2;
 	--series-measured-2: #5aa0d8;
 	--series-measured-3: #6b7a88;
