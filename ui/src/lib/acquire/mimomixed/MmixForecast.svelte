@@ -51,7 +51,7 @@
 	<section class="aq-panel" aria-labelledby="mmix-pred" data-testid="mmix-forecast">
 		<div class="aq-head"><h2 id="mmix-pred">Prediction and Budget</h2><span class="aq-sub">Each drive's peak need, the floor's and the tones' together, against its ceiling.</span></div>
 		{#if prediction}
-			<MmixPrediction {prediction} names={(c) => mm.channelLabel(c)} />
+			<MmixPrediction {prediction} names={(c) => mm.channelLabel(c)} unitOf={(c) => mm.rows.find((r) => r.index === c)?.units || 'g'} />
 		{:else}
 			<p class="aq-small aq-muted" data-testid="mmix-forecast-later">The prediction needs the model of the structure, so it comes after identification: the run holds for review with it, before anything drives at level. A prediction over a drive ceiling holds the run until you override it with your words or stop; a forecast that finds no drive budget that fits refuses the run, and no override passes it.</p>
 		{/if}

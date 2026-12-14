@@ -28,6 +28,14 @@
 	const labels = $derived(mm.controlLabels);
 	const ref = $derived(mm.ref && mm.refKey === mm.refParamsKey ? mm.ref : null);
 
+	// The floor's unit follows the control channels' one unit when they share one: it stayed at g
+	// over channels in V, so the breakpoints read g²/Hz and the tones g pk (HMI pass, 2026-12-14).
+	$effect(() => {
+		if (locked || r.method !== 'breakpoints') return;
+		const units = [...new Set(d.controls.map((c) => mm.rows.find((row) => row.index === c.channel)?.units.trim() ?? '').filter(Boolean))];
+		if (units.length === 1 && units[0] !== r.unit) d.reference.unit = units[0];
+	});
+
 	let q = $state(0);
 	const qi = $derived(Math.min(q, Math.max(0, labels.length - 1)));
 

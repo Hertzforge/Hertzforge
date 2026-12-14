@@ -710,3 +710,29 @@ fn numbers_in_a_log_line_are_the_same_on_every_platform() {
     assert_eq!(here, "[0.926, 0.931]");
     assert_eq!(here, there);
 }
+
+/// The run's own abort reaches the engine as a backend error; the log says it
+/// in words, not as the engine's debug form (bench, 2026-12-14: "Ended:
+/// station_stop (BackendError(\"io error: aborted on the run's abort signal\"))").
+#[test]
+fn mimo_mixed_station_stop_words_say_a_run_signal_in_words() {
+    let abort = StopReason::BackendError(format!(
+        "io error: {}",
+        hertzforge_hal::RUN_ABORT_SIGNAL_REFUSAL
+    ));
+    assert_eq!(
+        station_stop_words(&abort),
+        "the run's abort stopped the station at once"
+    );
+    let stop = StopReason::BackendError(hertzforge_hal::RUN_STOP_SIGNAL_REFUSAL.into());
+    assert_eq!(
+        station_stop_words(&stop),
+        "the run's stop stopped the station"
+    );
+    let other = StopReason::BackendError("io error: device gone".into());
+    let w = station_stop_words(&other);
+    assert!(!w.contains("BackendError"), "{w}");
+    assert!(w.ends_with("io error: device gone"), "{w}");
+    let dry = station_stop_words(&StopReason::BackendError("drive output stalled".into()));
+    assert!(!dry.contains("  "), "no run of spaces in the words: {dry}");
+}
