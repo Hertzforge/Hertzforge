@@ -22,6 +22,8 @@ export interface MsineVerbContext {
 	setupErrors: number;
 	busy: string | null;
 	pending: string | null;
+	/** The service holds a channel table it restored across a restart; Arm and Start wait on it. */
+	tableRestored?: boolean;
 }
 
 export const MSINE_LIVE_STATES: MimoSineState['state'][] = LIVE_STATES as MimoSineState['state'][];

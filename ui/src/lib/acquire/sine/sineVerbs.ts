@@ -20,6 +20,7 @@ export interface SineVerbContext {
 	setupErrors: number;
 	busy: string | null;
 	pending: string | null;
+	tableRestored?: boolean;
 }
 
 export type SineVerbId = 'hold' | 'resume' | 'reverse' | 'jog' | 'goto';
@@ -40,7 +41,8 @@ function runContext(ctx: SineVerbContext) {
 		setup: ctx.setup,
 		setupErrors: ctx.setupErrors,
 		busy: ctx.busy,
-		pending: ctx.pending
+		pending: ctx.pending,
+		tableRestored: ctx.tableRestored
 	};
 }
 

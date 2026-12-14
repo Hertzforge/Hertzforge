@@ -31,7 +31,7 @@ import type {
 import { MIMO_TOPICS } from '$lib/protocol/mimo';
 import { MimoFeed } from '../display/mimoFeed.svelte';
 import { gridWindow, newMimoPlot, type MimoPlotSpec } from '../display/mimoLayout';
-import { LIVE_STATES, type ActionId, type ActionState, type SetupStatus } from '../actions';
+import { LIVE_STATES, TABLE_RESTORED_WAIT, type ActionId, type ActionState, type SetupStatus } from '../actions';
 import { errorCount, mergeErrors, type FieldErrors } from '../setup';
 import { actionable } from '../table';
 import type { AcquireState } from '../store.svelte';
@@ -418,7 +418,7 @@ export class MimoState {
 		const apply = gate(!live && !this.acq.isLive, 'apply the setup', this.pending ?? errorWords ?? (status === 'applied' && state !== 'finished' ? 'The service already holds this setup.' : null));
 		const changed = status === 'changed' ? 'The setup changed since it was applied. Apply it first.' : null;
 		// The service arms nothing on a table it restored across a restart: say so before Start, not after.
-		const unapplied = this.acq.restored ? 'Review and apply the channel table first: the service restored it after a restart and runs nothing on it until it is applied.' : null;
+		const unapplied = this.acq.restored ? TABLE_RESTORED_WAIT : null;
 		const start = gate(state === 'configured', 'start', unapplied ?? changed);
 		const p = s?.prediction ?? null;
 		const proceed = gate(
