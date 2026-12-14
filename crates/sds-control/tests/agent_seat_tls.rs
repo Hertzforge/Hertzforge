@@ -43,14 +43,6 @@ struct Station {
     person: SocketAddr,
 }
 
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
-
 impl Station {
     /// The station, or `None` (the test skipped, and why said) where its seat folder
     /// cannot be given a station folder's rules (Windows, not elevated).
@@ -218,7 +210,7 @@ async fn an_agent_over_tls_runs_an_approved_test_and_the_person_takes_the_seat_b
     };
     let bench = identity(AGENT);
     let stranger = identity("not installed");
-    let port = free_port();
+    let port = support::free_port();
 
     // No setting file: the session is as before the seat, member for member.
     let mut p = Client::connect(st.person).await;
@@ -329,7 +321,7 @@ async fn turning_the_seat_off_or_removing_the_client_gives_the_seat_back_to_the_
     };
     let bench = identity(AGENT);
     let other = identity("other box");
-    let port = free_port();
+    let port = support::free_port();
     let mut p = Client::connect(st.person).await;
     p.ok("session.claim", json!({"name": "Operator"})).await;
 
@@ -456,7 +448,7 @@ async fn a_live_run_held_when_the_setting_drops_the_agent_resumes_under_the_pers
         return;
     };
     let bench = identity(AGENT);
-    let port = free_port();
+    let port = support::free_port();
     let mut p = Client::connect(st.person).await;
     p.ok("session.claim", json!({"name": "Operator"})).await;
     p.ok("station.select", json!({"kind": "sim"})).await;
@@ -490,7 +482,7 @@ async fn the_gates_cheap_refusals_come_before_the_seat_folder_check() {
         return;
     };
     let bench = identity(AGENT);
-    let port = free_port();
+    let port = support::free_port();
     st.set(st.setting(true, port, &[(AGENT, &bench, 3)])).await;
     let mut p = Client::connect(st.person).await;
     p.ok("session.claim", json!({"name": "Operator"})).await;
@@ -528,7 +520,7 @@ async fn removing_the_setting_file_leaves_the_session_as_before_the_seat() {
         return;
     };
     let bench = identity(AGENT);
-    let port = free_port();
+    let port = support::free_port();
     st.set(st.setting(true, port, &[(AGENT, &bench, 3)])).await;
     let mut p = Client::connect(st.person).await;
     let s = p.ok("session.state", json!({})).await;

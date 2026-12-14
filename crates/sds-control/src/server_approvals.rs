@@ -726,6 +726,13 @@ impl Service {
         inner.session.approvals = a;
         match ended {
             Some(f) => {
+                // A series' last run: its record may still be closing, so the seat's
+                // note for it is marked as that run's before the change is told.
+                // Telling it clears a note still standing once no approval is in
+                // force, and the record would then close without it.
+                if f.ends_series {
+                    self.seat_note_run_ended();
+                }
                 self.session_changed(inner);
                 f.ends_series.then_some(f.module)
             }

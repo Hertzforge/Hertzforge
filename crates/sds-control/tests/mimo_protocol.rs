@@ -362,18 +362,19 @@ async fn an_unattended_mimo_run_takes_the_safe_stop() {
         Duration::from_millis(200),
     ));
     let addr = serve(svc).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c, two_by_two()).await;
+    let mut setup = golden_setup();
+    setup["identification"]["review"] = json!(false);
+    setup["schedule"]["full_level_s"] = json!(600);
+    c.ok("mimo_random.setup", json!({"setup": setup})).await;
+    c.ok("mimo_random.start", json!({})).await;
+    // The observer connects once the run is started. Until it is read, which
+    // is from here on, it answers no ping, and at this service's 200 ms
+    // heartbeat one connected through a setup slower than 600 ms was dropped.
     let mut obs = Client::connect(addr).await;
-    {
-        let mut c = Client::connect(addr).await;
-        controller(&mut c, two_by_two()).await;
-        let mut setup = golden_setup();
-        setup["identification"]["review"] = json!(false);
-        setup["schedule"]["full_level_s"] = json!(600);
-        c.ok("mimo_random.setup", json!({"setup": setup})).await;
-        c.ok("mimo_random.start", json!({})).await;
-        // Gone without a goodbye.
-        drop(c);
-    }
+    // Gone without a goodbye.
+    drop(c);
     let done = wait_mimo(&mut obs, "the safe stop", |d| d["state"] == "finished").await;
     assert_eq!(done["end"]["outcome"], "safe_stop");
 }
