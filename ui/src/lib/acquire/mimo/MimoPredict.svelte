@@ -85,7 +85,8 @@
 	const achFirst = $derived(Math.min(mimo.predictFirst, Math.max(0, labels.length - 8)));
 	const achNames = $derived(labels.slice(achFirst, achFirst + 8));
 	const achSpectra = $derived(achNames.map(() => null));
-	const unit = $derived(achView?.unit ?? 'g²/Hz');
+	// Before the achievable view arrives, the reference's own unit (it said g over controls in V).
+	const unit = $derived(achView?.unit ?? `${mimo.setup.reference.unit || 'g'}²/Hz`);
 	const controlNames = $derived(mimo.channels.controls.map((r) => r.description || `Channel ${r.index}`));
 
 	const VERDICT_WORDS: Record<string, { word: string; tone: 'pass' | 'warn' | 'fail' | 'info' }> = {

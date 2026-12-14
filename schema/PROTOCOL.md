@@ -3626,7 +3626,10 @@ alarm, faults or prediction.
 channels, or degrees of freedom under virtual control) and the drives. `control_error_db` is
 each controlled quantity's rms over the band against the reference's, in dB (empty before the
 first loop). `gates` is null until identification has measured them. `caps` is each drive's
-cap factor this loop (1 when the core did not hold it down). `prediction`, once identification
+cap factor this loop (1 when the core did not hold it down). While the stop ramp runs, and
+once the run has ended, `control_error_db`, `drive_rms_v`, `caps` and `alarm` keep the last loop
+at level, and the display quantities keep that loop's spectra: a stopped run shows what it ran,
+not the ramp's last frame. `prediction`, once identification
 is done: `{"iteration","law","drive_rms_v","ceiling_vrms","error_db","drives_pass",
 "has_achievable","unreachable_db","drive_accel","accel_control","feasibility"}`, what the law
 would ask of each drive and leave on each control. `has_achievable` is true when controls
