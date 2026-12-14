@@ -471,6 +471,7 @@ impl Service {
         let run = {
             let inner = self.inner.lock().await;
             inner.session.require_controller(conn.id)?;
+            self.own_pace("MIMO TWR")?;
             let run = inner.mimo_twr.clone().ok_or_else(not_configured)?;
             let v = run.view();
             if v.state == MtState::Finished {

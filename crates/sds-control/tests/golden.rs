@@ -344,7 +344,7 @@ fn event_random_data() -> (Value, Arrays) {
 }
 
 /// The text goldens of the hardware and Random control messages.
-const CONTROL_TEXT: [&str; 29] = [
+const CONTROL_TEXT: [&str; 30] = [
     "request_channels_set_restored",
     "response_channels_get_restored",
     "response_error_table_not_applied",
@@ -368,6 +368,7 @@ const CONTROL_TEXT: [&str; 29] = [
     "request_random_configure",
     "response_random_configure",
     "response_station_list",
+    "response_station_list_simulate",
     "response_channels_get",
     "event_random_state",
     "event_session_changed",

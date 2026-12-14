@@ -68,6 +68,9 @@ pub enum Selection {
 /// `plant` is a plant given as a file ([`crate::sim_plant`]), which takes the place
 /// of the named models: a test type that plays a given plant plays it on its table's
 /// rows, and one that does not is refused at its arm ([`Stations::no_given_plant`]).
+///
+/// `speed` is how fast the simulator's clock runs against the wall clock, which only
+/// a service in Simulate mode takes ([`Stations::simulate_only`]).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SimModels {
     /// A plant read from a file, when the station was selected with one.
@@ -79,7 +82,13 @@ pub struct SimModels {
     /// MIMO TWR's structure by name, one of [`TWR_STRUCTURES`]. Its own key:
     /// MIMO TWR's set of structures is not MIMO Shock's.
     pub twr_structure: Option<String>,
+    /// Simulated seconds per second of the wall clock, 0 for a run that does not
+    /// wait for the wall clock at all; `None` is the service's own speed.
+    pub speed: Option<f64>,
 }
+
+/// The speeds `simulator.speed` takes: 0 is unpaced, 1 real time.
+pub const SPEED_RANGE: (f64, f64) = crate::sim::SPEED_RANGE;
 
 /// The simulator's MIMO TWR structures by name (`twr-linear-4x4`, ...), the
 /// names `twr_structure` accepts.
@@ -104,7 +113,7 @@ impl SimModels {
         if let Some(k) = m.keys().find(|k| {
             !matches!(
                 k.as_str(),
-                "shock_plant" | "sine_structure" | "twr_structure" | "plant"
+                "shock_plant" | "sine_structure" | "twr_structure" | "plant" | "speed"
             )
         }) {
             return Err(MethodError::bad_params(
@@ -141,9 +150,27 @@ impl SimModels {
                 &crate::mimo_sine::config::structure_names(),
             )?,
             twr_structure: name("twr_structure", &twr_structure_names())?,
+            speed: None,
+        };
+        let speed = match m.get("speed") {
+            None | Some(Value::Null) => None,
+            Some(v) => match v.as_f64() {
+                Some(x) if (SPEED_RANGE.0..=SPEED_RANGE.1).contains(&x) => Some(x),
+                _ => {
+                    return Err(MethodError::bad_params(
+                        "simulator.speed",
+                        format!(
+                            "The simulator's speed is a number from {} to {}: simulated \
+                             seconds per second, and 0 for a run that does not wait for the \
+                             clock; got {v}.",
+                            SPEED_RANGE.0, SPEED_RANGE.1
+                        ),
+                    ))
+                }
+            },
         };
         let plant = match m.get("plant") {
-            None | Some(Value::Null) => return Ok(models),
+            None | Some(Value::Null) => return Ok(SimModels { speed, ..models }),
             Some(v) => plant_from_params(v)?,
         };
         if models != SimModels::default() {
@@ -155,6 +182,7 @@ impl SimModels {
         }
         Ok(SimModels {
             plant: Some(Arc::new(plant)),
+            speed,
             ..models
         })
     }
@@ -167,7 +195,7 @@ impl SimModels {
     }
 
     /// The models as the protocol states them.
-    /// `twr_structure` and `plant` are named only when they are set.
+    /// `twr_structure`, `plant` and `speed` are named only when they are set.
     pub fn to_json(&self) -> Value {
         let mut v = json!({"shock_plant": self.shock_plant, "sine_structure": self.sine_structure});
         if let Some(t) = &self.twr_structure {
@@ -175,6 +203,9 @@ impl SimModels {
         }
         if let Some(p) = &self.plant {
             v["plant"] = p.to_json();
+        }
+        if let Some(speed) = self.speed {
+            v["speed"] = json!(speed);
         }
         v
     }
@@ -253,6 +284,8 @@ pub struct Stations {
     sim_models: SimModels,
     /// The class of the NI selection, from the scan it was checked against.
     ni_class: StationClass,
+    /// The service is in Simulate mode: the simulator is its only station.
+    simulate: bool,
 }
 
 impl Stations {
@@ -263,7 +296,21 @@ impl Stations {
             selected: Selection::Sim,
             sim_models: SimModels::default(),
             ni_class: StationClass::NiSimulated,
+            simulate: false,
         }
+    }
+
+    /// The stations of a service in Simulate mode: the simulator alone, never NI,
+    /// at a speed the client sets and that starts at real time.
+    pub fn simulate_only(mut self) -> Stations {
+        self.simulate = true;
+        self.sim_models.speed = Some(1.0);
+        self
+    }
+
+    /// Whether the simulator is the only station ([`Stations::simulate_only`]).
+    pub fn is_simulate_only(&self) -> bool {
+        self.simulate
     }
 
     pub fn scanner(&self) -> Arc<dyn NiScanner> {
@@ -299,10 +346,15 @@ impl Stations {
         }
     }
 
-    /// Select the simulator with its models.
+    /// Select the simulator with its models. In Simulate mode a selection that
+    /// names no speed runs at real time; in any other mode the speed is not the
+    /// client's to set, and the caller has refused one.
     pub fn select_sim(&mut self, models: SimModels) {
         self.selected = Selection::Sim;
         self.sim_models = models;
+        if self.simulate && self.sim_models.speed.is_none() {
+            self.sim_models.speed = Some(1.0);
+        }
     }
 
     /// The simulator's models (what a simulated MIMO run plays).
@@ -358,6 +410,9 @@ impl Stations {
         scan: Scan,
         busy: Option<String>,
     ) -> Result<(), MethodError> {
+        if self.simulate {
+            return Err(no_hardware());
+        }
         self.last = Some(scan.clone());
         let found = scan.result.map_err(|f| f.to_error())?;
         let class = check_ni_selection(&devices, &found)?;
@@ -376,10 +431,12 @@ impl Stations {
 
     /// The `station.list` result.
     pub fn list(&self) -> Value {
-        json!({
-            "stations": [sim_station(), self.ni_station()],
-            "selected": self.selected_json(),
-        })
+        let stations = if self.simulate {
+            vec![sim_station()]
+        } else {
+            vec![sim_station(), self.ni_station()]
+        };
+        json!({"stations": stations, "selected": self.selected_json()})
     }
 
     fn ni_station(&self) -> Value {
@@ -449,6 +506,16 @@ impl Stations {
             }
         }
     }
+}
+
+/// The refusal of an NI selection by a service in Simulate mode.
+pub fn no_hardware() -> MethodError {
+    MethodError::named(
+        ErrorCode::Refused,
+        "simulate_only",
+        "This control service was started with --simulate: the simulator is its only \
+         station. NI hardware is selected on the control service started without it.",
+    )
 }
 
 /// The simulator's station entry.
@@ -1037,6 +1104,26 @@ mod tests {
         let sel = s.selected_json();
         assert_eq!(sel["class"], "sim");
         assert_eq!(sel["source"], "SIM");
+    }
+
+    /// In Simulate mode no selection of NI devices is taken, whatever the scan
+    /// found: the station stays the simulator.
+    #[test]
+    fn simulate_mode_takes_no_ni_selection() {
+        let mut s = Stations::new(Arc::new(FixedScanner(Ok(rig(false))))).simulate_only();
+        assert!(s.is_simulate_only());
+        let devices = vec!["cDAQ2Mod1".to_owned(), "cDAQ2Mod2".to_owned()];
+        let e = s
+            .select_ni(devices.clone(), scan_of(rig(false)), None)
+            .unwrap_err();
+        assert_eq!(e.reason, Some("simulate_only"));
+        assert_eq!(s.selected(), &Selection::Sim);
+        assert_eq!(s.selected_json()["source"], "SIM");
+        // The same selection is taken by a service that holds hardware.
+        let mut s = Stations::new(Arc::new(FixedScanner(Ok(rig(false)))));
+        assert!(!s.is_simulate_only());
+        s.select_ni(devices, scan_of(rig(false)), None).unwrap();
+        assert_eq!(s.selected_json()["source"], "HARDWARE");
     }
 
     #[test]

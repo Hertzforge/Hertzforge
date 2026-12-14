@@ -236,7 +236,7 @@ impl Service {
             run_id: run_id.clone(),
             config: wire.clone(),
             law: facts.clone(),
-            sim_speed: self.opts.sim_speed,
+            sim_speed: self.sim_speed(),
             capture_root: Some(self.opts.records_root()),
             timeout_s: self.opts.timeout.as_secs_f64(),
             record: self.opts.record.clone(),

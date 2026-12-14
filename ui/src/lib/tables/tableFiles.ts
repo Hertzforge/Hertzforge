@@ -73,9 +73,6 @@ export interface TableFileClient {
 	request<R = Record<string, unknown>>(method: string, params?: Record<string, unknown>, options?: { timeoutMs?: number }): Promise<R>;
 }
 
-/** Long enough for a workbook of several hundred channels on a slow disk. */
-const FILE_TIMEOUT_MS = 60_000;
-
 /** The form a path's suffix names, or null for a suffix no table file has. */
 export function formOf(path: string): TableForm | null {
 	const dot = path.lastIndexOf('.');
@@ -106,7 +103,7 @@ export async function saveTable(client: TableFileClient, kind: TableKind, tableK
 	if (tableKind) params.table_kind = tableKind;
 	if (data.x_unit !== undefined) params.x_unit = data.x_unit;
 	if (data.y_unit !== undefined) params.y_unit = data.y_unit;
-	const res = await client.request<{ path: string }>('tables.save', params, { timeoutMs: FILE_TIMEOUT_MS });
+	const res = await client.request<{ path: string }>('tables.save', params);
 	return res.path;
 }
 
@@ -119,7 +116,7 @@ export async function loadTable(client: TableFileClient, kind: TableKind, tableK
 	if (tableKind) params.table_kind = tableKind;
 	if (units.x_unit !== undefined) params.x_unit = units.x_unit;
 	if (units.y_unit !== undefined) params.y_unit = units.y_unit;
-	return client.request<LoadedTable>('tables.load', params, { timeoutMs: FILE_TIMEOUT_MS });
+	return client.request<LoadedTable>('tables.load', params);
 }
 
 const filterOf = (f: TableFormat): DialogFilter => ({ name: f.label, extensions: f.extensions });

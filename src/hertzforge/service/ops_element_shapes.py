@@ -241,8 +241,8 @@ def element_view(project: Any, name: str, picked: list[int] | None = None,
     field['triangles'] = np.ascontiguousarray(remap[field['triangles']], np.uint32)
     modal, source_modes = _source_modes(project, name, shapes)
     if modal is not None:
-        moved = translations(geometry, modal,
-                             modal.shape_matrix[[source_modes[k] for k in picks]], every)
+        moved = translations(geometry, modal, modal.shape_matrix, every,
+                             [source_modes[k] for k in picks])
     else:
         moved = np.zeros((len(picks), every.size, 3))
     modes = [v.mode(k + 1, float(shapes.frequency[k]), float(shapes.damping[k]), moved[i])

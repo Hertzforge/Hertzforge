@@ -1,7 +1,8 @@
 # The Desktop App
 
 `desktop/` is the Hertzforge desktop app: a Tauri 2 window that shows the shell (`ui/`), with the
-control service and the analysis service started beside it. Nothing else needs installing: the app
+control service, a second control service that runs simulations only, and the analysis service
+started beside it. Nothing else needs installing: the app
 carries its own Python. The browser setup (`scripts/dev.sh`, `?mock=1`) stays as it was and is for
 development; `scripts/dev_app.sh` runs the app itself from the checkout (Trying a Change in the App).
 
@@ -10,7 +11,7 @@ development; `scripts/dev_app.sh` runs the app itself from the checkout (Trying 
 | Part | Where it is in the app | What it is |
 |---|---|---|
 | The window | the app's executable (`hertzforge`) | Tauri 2; the shell from `ui/build`, served from inside the app |
-| The control service | `sds-control`, beside the executable | the release build of `crates/sds-control` |
+| The control service | `sds-control`, beside the executable | the release build of `crates/sds-control`; the app starts it twice, the second time with `--simulate` |
 | The analysis service's Python | `python/` in the app's resources | CPython 3.13 from python-build-standalone, with the `hertzforge` package and its dependencies installed as published wheels |
 | License texts | `LICENSE`, `THIRD_PARTY_NOTICES.md` in the resources | |
 
@@ -120,11 +121,15 @@ measured yet.
 
 ## How the Shell Finds the Services
 
-The app starts both services with `--port 0`, so the operating system picks a free loopback port
+The app starts each service with `--port 0`, so the operating system picks a free loopback port
 (127.0.0.1 only), and reads each service's "listening on ws://127.0.0.1:<port>/" line from its log.
-It then opens the window at the shell's own address with the two addresses in the query
-(`?analysis=ws://...&control=ws://...`), which is how the shell already reads them in a browser
-(`ui/src/lib/app/config.ts`). A display page opened in a window of its own copies the query, so it
+It then opens the window at the shell's own address with the addresses in the query
+(`?analysis=ws://...&control=ws://...&simulate=ws://...`). The shell reads `analysis` and
+`control` as it does in a browser (`ui/src/lib/app/config.ts`). `simulate` is the control service
+started with `--simulate` (`schema/PROTOCOL.md`, "Simulate Mode"): its only station is the
+simulator, and it keeps its channel table and its runs in the folder `simulate` inside the data
+folder, so a simulation changes nothing the control service holds and can run while that service
+runs a test. The shell does not connect to it yet. A display page opened in a window of its own copies the query, so it
 reaches the same services. The window's content security policy allows connections to the app
 itself and to loopback only.
 
@@ -136,7 +141,7 @@ with `--watch-stdin`.
 
 - **Quitting** (closing the main window, or Quit in the menu): if a Random test or a simulation is
   live, the app asks first ("Stop the Test and Quit?", with the test named), and Keep Running
-  leaves everything as it was. Then the app closes both pipes. The control service refuses anything
+  leaves everything as it was. Then the app closes the pipes. The control service refuses anything
   that could start or raise a drive, ends the run with its controlled stop (the drive ramps down
   over the test's shutdown ramp, the same path as the Stop button; never an abort), and exits once
   the run has ended. The window shows the ramp-down meanwhile. The app waits for the control
@@ -149,6 +154,8 @@ with `--watch-stdin`.
 - The control service does the same on Ctrl-C, SIGTERM or SIGHUP (and on Windows on Ctrl-Break or a
   closed console), so stopping `scripts/dev.sh` during a run also takes the controlled stop
   (`schema/PROTOCOL.md`, "Shutting Down").
+- The control service that runs simulations only stops the same way, with no question asked for a
+  run on it. The app waits up to 30 seconds more for it and never kills it either.
 
 The analysis service drives nothing. It exits when its pipe closes, and the app ends it if it has
 not exited ten seconds after.

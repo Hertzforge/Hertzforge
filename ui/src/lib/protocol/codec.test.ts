@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { WORKING_TOPIC } from './client.svelte';
 import { FrameError, decodeFrame, dtypeOf, encodeFrame, shapeOf, withShape } from './codec';
 import type { Dtype, NumericArray } from './types';
 
@@ -76,6 +77,10 @@ describe('decodeFrame against golden frames', () => {
 	it('decodes the text frames', () => {
 		const hello = readFileSync(golden('hello.json'), 'utf-8');
 		expect(decodeFrame(hello)).toEqual({ type: 'hello', protocol: 'sds/1', service: 'analysis', version: '0.1.0', interface: '1.1' });
+		const analysis = decodeFrame(readFileSync(golden('hello_analysis.json'), 'utf-8'));
+		expect(analysis).toEqual({ type: 'hello', protocol: 'sds/1', service: 'analysis', version: '0.1.0', interface: '1.2', working_s: 2 });
+		const working = decodeFrame(readFileSync(golden('event_request_working.json'), 'utf-8'));
+		expect(working).toEqual({ type: 'event', topic: WORKING_TOPIC, seq: 12, data: { ids: [31, 32] } });
 		const err = decodeFrame(readFileSync(golden('response_error.json'), 'utf-8'));
 		expect(err).toMatchObject({ type: 'response', id: 8, error: { code: 'not_found' } });
 	});

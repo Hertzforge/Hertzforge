@@ -37,6 +37,9 @@ export interface Hello {
 	/** The interface version, major.minor (PROTOCOL.md, "Interface Version"); absent from a
 	 * service older than it. The shell matches `protocol` only. */
 	interface?: string;
+	/** How often, in seconds, the service names the requests it has not yet answered
+	 * (`request.working`); absent from a service that does not. */
+	working_s?: number;
 }
 
 export interface Request<P = Record<string, unknown>> {
@@ -175,9 +178,11 @@ export interface SeriesGroup {
 export interface Region {
 	x0: number;
 	x1: number;
-	/** `frame`: a frame the spectra are averaged from; `cut`: a span left out; `span`: edges alone; `over`, `under`: lines outside an abort limit. */
-	kind: 'frame' | 'cut' | 'span' | 'over' | 'under';
+	/** `frame`: a frame the spectra are averaged from; `cut`: a span left out; `span`: edges alone; `over`, `under`: lines outside an abort limit; `segment`: a stretch of a record judged on its own, shaded and named in place. */
+	kind: 'frame' | 'cut' | 'span' | 'over' | 'under' | 'segment';
 	label?: string;
+	/** A segment's verdict: a failed one is hatched as well as shaded, so it shows without its color. */
+	status?: 'pass' | 'warn' | 'fail' | 'info';
 	/** A frame's window: its weights from 0 to 1, evenly spaced from x0 to x1, drawn on a rail above the curves and followed by the frame's shading. */
 	window?: number[];
 	/** The frame's row on the rail, of `rows`: frames that overlap cannot share one. */
@@ -1472,6 +1477,11 @@ export interface SimulatorChoice {
 	sine_structure: string | null;
 	/** MIMO TWR's structure; the service names it only when it is set. */
 	twr_structure?: string | null;
+	/**
+	 * Simulated seconds per second, 0 for a run that does not wait for the clock. Stated,
+	 * and taken by `station.select`, only by a control service that runs simulations only.
+	 */
+	speed?: number;
 }
 
 export interface NiStation {
@@ -1496,7 +1506,8 @@ export interface StationSelected {
 }
 
 export interface StationList {
-	stations: [SimStation, NiStation];
+	/** The simulator, then NI; a control service that runs simulations only lists the simulator alone. */
+	stations: [SimStation, ...NiStation[]];
 	selected: StationSelected;
 }
 

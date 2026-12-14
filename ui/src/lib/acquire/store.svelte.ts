@@ -41,6 +41,7 @@ import type {
 	SessionReleaseResult,
 	SessionState,
 	SpectrumView,
+	SimModels,
 	SimulatorChoice,
 	StationList,
 	StationSelected,
@@ -739,7 +740,7 @@ export class AcquireState {
 	}
 
 	/** Choose a simulator model for the draft: a name from `station.list`, or null for the one of the table's size. */
-	chooseModel(key: keyof SimulatorChoice, name: string | null) {
+	chooseModel(key: keyof SimModels, name: string | null) {
 		this.stationDraft.simulator = { ...this.stationDraft.simulator, [key]: name };
 	}
 

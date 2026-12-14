@@ -16,6 +16,7 @@ loopback only (see "Controller and Observers").
 |----------|---------------------------|-----------------------------------------|
 | analysis | `ws://127.0.0.1:8791/`    | `hertzforge serve --port 8791` |
 | control  | `ws://127.0.0.1:8792/`    | `cargo run -p sds-control -- --port 8792` |
+| control, simulations only | `ws://127.0.0.1:8793/` | `cargo run -p sds-control -- --simulate` ("Simulate Mode") |
 | shell    | `http://127.0.0.1:5191/`  | `npm --prefix ui run dev -- --port 5191` |
 
 On connect the **server** sends a `hello` first. The client compares `protocol` for an exact
@@ -140,7 +141,7 @@ plus shape) and drops the `arrays` list. Every listed array is referenced exactl
 
 ```
 hello     {"type":"hello","protocol":"sds/1","service":"analysis"|"control","version":"0.1.0",
-           "interface":"1.1"}
+           "interface":"1.1","working_s":2.0}
 request   {"type":"request","id":<int>,"method":"<name>","params":{...}}
 response  {"type":"response","id":<int>,"result":{...}}
           {"type":"response","id":<int>,"error":{"code":"<code>","message":"<text>",
@@ -160,9 +161,10 @@ error from the hardware and Random methods carries a `reason` (see "Refusals" be
 `major.minor`. The minor number goes up for an additive change: a new method, a new optional
 member, a new event topic. The major number goes up for a breaking one: a method removed or
 renamed, a member removed, renamed or made required, a value's meaning changed. Both services
-send `1.1` today. `1.1` added sequences, instruments, agent notes, notifications and
-`seat.clients` to the control service, and recipes and the agent listener to the analysis
-service, each beside what `1.0` had.
+The control service sends `1.1` and the analysis service `1.2`. `1.1` added sequences,
+instruments, agent notes, notifications and `seat.clients` to the control service, and recipes and
+the agent listener to the analysis service, each beside what `1.0` had. The analysis service's
+`1.2` added `hello`'s `working_s` and the `request.working` event ("Requests Still Working").
 
 `protocol` is unchanged by this and keeps its rule: the client compares it for an exact match
 and closes the connection on any difference. The shell checks `protocol` only. A client built on
@@ -171,7 +173,8 @@ any minor number at or above the one it was written for, and may refuse a differ
 with a message that names both. Every client ignores members of `hello` it does not know.
 
 `interface.json` beside this file is the machine-readable description of the methods: the
-interface version, and for the control service every method it serves, each with:
+interface version (the control service's at the top, the analysis service's in its `analysis`
+part), and for the control service every method it serves, each with:
 
 - `class`, `min_level` and `person_only`: its seat class, the lowest agent level that may send
   it (`null`: no agent), and whether only a person may send it.
@@ -230,6 +233,27 @@ full. The file is generated from the services' code and never edited by hand:
 `cargo run -p sds-control --example interface` writes the control part and
 `python schema/make_interface.py` the analysis part. Tests fail when the committed file differs
 from the generated one, and when a method it describes is not served.
+
+### Requests Still Working
+
+The analysis service names, every `working_s` seconds (2 s, which its `hello` carries), every
+request on the connection it has received and not yet answered, as event topic `request.working`,
+`{"ids": [...]}`, the ids in increasing order. A request is named wherever it waits: queued behind
+another request's hold on the project, on the reader thread or on a worker. It is named until its
+response is sent, and nothing is sent while every request is answered. The reports come from the
+service's event loop, so they stop when the loop is held or the process is gone, whatever its
+socket does.
+
+A client times a request to such a service out on silence, not on length: each report that names
+the request starts its wait again. The shell gives up on a request after its timeout (10 s, and
+never less than three report intervals) with no report naming it, and says the service went
+silent. A slow answer, such as a show of a model with millions of nodes, is waited for however
+long it takes; a service that has stopped is found within the timeout.
+
+The control service sends no such report, and its `hello` carries no `working_s`. The shell gives
+a request to it its timeout as a whole: 10 s, and a minute for the requests that arm the station,
+whose settle of the IEPE inputs may take 45 s before it refuses. Whether its connection is alive
+is the WebSocket ping's to say ("Heartbeat").
 
 ## Views: The Viz Kit's Input
 
@@ -1506,8 +1530,9 @@ An operation reports its progress while it runs, as event topic `op.progress`,
 stage that cannot count itself, such as one long call into a library, which the shell shows as a
 moving bar. They come at most ten a second, always when the stage or its total changes, and always
 the last one. While an operation runs, its last one is sent again whenever 10 s pass without one
-(`{"done": 0, "total": -1}` before it has reported), so a client can wait on `op.run` for as long
-as these come and time it out only after a stretch with no word. `op.cancel` (`{}`, answering `{"op"}`, the operation running or null) stops the
+(`{"done": 0, "total": -1}` before it has reported), so a client's bar keeps moving through a stage
+that cannot count itself. How long a client waits on `op.run` is the `request.working` reports'
+to say ("Requests Still Working"). `op.cancel` (`{}`, answering `{"op"}`, the operation running or null) stops the
 operation at its next report: it is refused, saying it was cancelled, and the project is as it was.
 A stage that cannot count itself is not interrupted; the cancel takes effect when it returns.
 
@@ -2658,9 +2683,40 @@ it. `devices` is empty and `timing_family` null for the simulator.
 `station.select` checks the selection against a fresh scan. Refusals: `bad_params` (an unknown
 kind, or `ni` with no devices), `not_controller`, `run_active`, `ni_driver_unavailable`,
 `no_ni_devices`, `scan_failed`, `devices_absent`, `mixed_simulated_and_real`,
-`mixed_timing_families`, `hardware_busy`. Selecting opens nothing: devices are opened when a run
+`mixed_timing_families`, `hardware_busy`, and `simulate_only` for `ni` on a service in Simulate
+mode. Selecting opens nothing: devices are opened when a run
 arms. `station.changed` (text event, to every connection when the selection or the scan
 changes) carries the `station.list` result.
+
+#### Simulate Mode
+
+`sds-control --simulate` starts a control service that runs simulations only, so that it can run
+beside the service that holds the hardware. It is the same program and the same protocol, with
+these differences:
+
+- The simulator is its only station. `station.list` answers `{"stations":[sim],"selected"}`, NI
+  hardware is never scanned for or locked, and `station.select` with `ni` is refused
+  `simulate_only`. A run there cannot reach an output channel.
+- The client sets how fast the simulator's clock runs: `simulator.speed` of `station.select`, in
+  simulated seconds per second, from 0 to 1000. 1 is real time, the speed a selection that names
+  none gets; 0 is a run that does not wait for the clock at all. `selected.simulator.speed`
+  states it. A run takes the speed when it starts, and the speed is set with the station, so not
+  while a run is live. A number outside the range, or a value that is not a number, is refused
+  `bad_params` (`detail.param` `simulator.speed`). On a service not in Simulate mode the
+  simulator runs at real time, `simulator.speed` is refused `bad_params`, and `selected.simulator`
+  has no `speed`.
+- MIMO Shock, MIMO TWR, Recorder and Explorer keep their own pace on the simulator. At a speed
+  other than 1 their start (`mimo_shock.arm` and `.start`, `mimo_twr.arm` and `.start`,
+  `recorder.start`, `explorer.start`) is refused `simulator_speed`.
+- Its data folder is the folder `simulate` inside the data folder, so the channel table it keeps,
+  the run folders it writes and the instrument list it reads are its own. It starts none of the
+  station's instruments.
+- Its default port is 8793.
+- It has no agent seat: it does not read the station's seat setting, serve the agent listener or
+  send notifications.
+
+Everything else is as on any control service: the same laws, the same abort lines and drive
+ceilings, the same run folder, and every run marked `source` `SIM`.
 
 ### Channel Table
 

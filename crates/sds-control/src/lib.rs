@@ -95,3 +95,9 @@ pub mod views;
 pub const DEFAULT_HOST: &str = "127.0.0.1";
 /// Default port.
 pub const DEFAULT_PORT: u16 = 8792;
+/// Default port of a service in Simulate mode (`sds-control --simulate`), so it can
+/// run beside the service that holds the hardware.
+pub const DEFAULT_SIMULATE_PORT: u16 = 8793;
+/// The folder, inside the data folder, a service in Simulate mode keeps as its own
+/// data folder: its channel table and its runs.
+pub const SIMULATE_DATA_DIR: &str = "simulate";

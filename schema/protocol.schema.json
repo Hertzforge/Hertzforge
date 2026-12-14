@@ -31,7 +31,8 @@
         "protocol": {"const": "sds/1"},
         "service": {"enum": ["analysis", "control"]},
         "version": {"type": "string"},
-        "interface": {"type": "string", "description": "The interface version, major.minor (PROTOCOL.md, \"Interface Version\"); optional"}
+        "interface": {"type": "string", "description": "The interface version, major.minor (PROTOCOL.md, \"Interface Version\"); optional"},
+        "working_s": {"type": "number", "exclusiveMinimum": 0, "description": "How often, in seconds, the service names the requests it has not yet answered (`request.working`, PROTOCOL.md \"Requests Still Working\"); absent from a service that does not"}
       }
     },
     "request": {
@@ -205,8 +206,9 @@
       "properties": {
         "x0": {"type": "number"},
         "x1": {"type": "number"},
-        "kind": {"enum": ["frame", "cut", "span", "over", "under"]},
+        "kind": {"enum": ["frame", "cut", "span", "over", "under", "segment"]},
         "label": {"type": "string"},
+        "status": {"enum": ["pass", "warn", "fail", "info"]},
         "window": {"type": "array", "items": {"type": "number", "minimum": 0, "maximum": 1}},
         "level": {"type": "integer", "minimum": 0},
         "rows": {"type": "integer", "minimum": 1},
@@ -1195,6 +1197,13 @@
     "opCancelResult": {
       "type": "object", "required": ["op"],
       "properties": {"op": {"type": ["string", "null"]}}
+    },
+    "requestWorking": {
+      "type": "object", "required": ["ids"],
+      "description": "The analysis service's `request.working` event: the ids of the requests on the connection it has received and not yet answered, in increasing order (PROTOCOL.md, \"Requests Still Working\")",
+      "properties": {
+        "ids": {"type": "array", "minItems": 1, "items": {"type": "integer"}}
+      }
     },
     "projectProgress": {
       "type": "object", "required": ["done", "total", "path"],
@@ -2492,7 +2501,9 @@
         "shock_plant": {"type": ["string", "null"], "minLength": 1},
         "sine_structure": {"type": ["string", "null"], "minLength": 1},
         "twr_structure": {"type": ["string", "null"], "minLength": 1},
-        "plant": {"$ref": "#/$defs/simPlant"}
+        "plant": {"$ref": "#/$defs/simPlant"},
+        "speed": {"type": "number", "minimum": 0, "maximum": 1000,
+                  "description": "Simulated seconds per second, 0 for a run that does not wait for the clock. Stated only by a service in Simulate mode."}
       }
     },
     "simPlant": {
@@ -2569,7 +2580,8 @@
       "type": "object", "required": ["stations", "selected"], "additionalProperties": false,
       "properties": {
         "stations": {
-          "type": "array", "minItems": 2,
+          "type": "array", "minItems": 1,
+          "description": "The simulator, then NI; a service in Simulate mode has the simulator alone.",
           "prefixItems": [{"$ref": "#/$defs/simStation"}, {"$ref": "#/$defs/niStation"}],
           "items": false
         },
@@ -2587,6 +2599,7 @@
             "shock_plant": {"type": ["string", "null"], "minLength": 1},
             "sine_structure": {"type": ["string", "null"], "minLength": 1},
             "twr_structure": {"type": ["string", "null"], "minLength": 1},
+            "speed": {"type": ["number", "null"], "minimum": 0, "maximum": 1000},
             "plant": {
               "type": ["object", "null"], "required": ["path", "sha256"], "additionalProperties": false,
               "properties": {

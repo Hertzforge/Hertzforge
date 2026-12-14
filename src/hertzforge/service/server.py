@@ -140,6 +140,8 @@ PRELOAD = (
     # the table a selection answers with
     'hertzforge.service.action_table',
     'hertzforge.core.merge',
+    # a shape set's partial nodes, read ahead after an open (`projects.read_ahead`)
+    'hertzforge.core.correlate',
     'hertzforge.core.classical_pulse',
     'hertzforge.core.filters',
     'hertzforge.core.rigid',
@@ -390,6 +392,11 @@ PROGRESS_INTERVAL_S = 0.1
 #: so the shell knows it is still running through a stage that cannot count itself
 HEARTBEAT_S = 10.0
 
+#: how often the connection names every request it is still working on (`request.working`):
+#: a client times a request out only after a stretch with no word of it, so a slow answer is
+#: waited for and a service that has stopped is found within a few of these
+WORKING_S = 2.0
+
 
 class Connection:
     """One client: its project, its requests in flight, and the lock that
@@ -417,6 +424,8 @@ class Connection:
         self.run_log: run_logs.Keeper = run_logs.Keeper()
         self.run_log_lock: asyncio.Lock = asyncio.Lock()
         self.tasks: set[asyncio.Task] = set()
+        #: the ids of the requests received and not yet answered, named every WORKING_S
+        self.working: set[int] = set()
         #: the operation running on the project, which `op.cancel` stops, and whether it was asked to
         self.running_op: str | None = None
         self.cancel_asked: bool = False
@@ -920,12 +929,22 @@ class Connection:
                         'project': projects.summary(self.project)}
             return {'fit': await call(self.fit_state, fit)}
 
+    async def report_working(self) -> None:
+        """Until cancelled, send `request.working` every WORKING_S naming the requests not yet
+        answered, wherever each one is: queued behind the project's lock, on the reader thread or
+        on a worker. It runs on the event loop, so it stops when the loop does."""
+        while True:
+            await asyncio.sleep(WORKING_S)
+            if self.working:
+                await self.event('request.working', {'ids': sorted(self.working)})
+
     async def serve(self) -> None:
         """Send `hello`, then answer each request in its own task until the
         client goes. A frame that will not decode closes the connection with
         1007, a message that is not a request with an integer id with 1008;
         requests still running when it ends are cancelled."""
-        await self.send(frames.encode_text(hello()))
+        await self.send(frames.encode_text(hello(WORKING_S)))
+        reporter = asyncio.create_task(self.report_working())
         try:
             async for frame in self.socket:
                 try:
@@ -941,12 +960,16 @@ class Connection:
                         'expected a request with an integer "id"; the '
                         'analysis service takes requests only'))
                     return
+                self.working.add(ident)
                 task = asyncio.create_task(self.answer(message))
                 self.tasks.add(task)
                 task.add_done_callback(self.tasks.discard)
+                # and when it ends without answering, cancelled with the connection
+                task.add_done_callback(lambda _, ident=ident: self.working.discard(ident))
         except ConnectionClosed:
             pass
         finally:
+            reporter.cancel()
             for task in self.tasks:
                 task.cancel()
             # the log's lock is released with the connection, so another
@@ -1105,6 +1128,9 @@ class Connection:
             await self.send(frame)
         except ConnectionClosed:
             pass
+        finally:
+            # named no more once its answer is out, as soon as it is
+            self.working.discard(ident)
 
 
 def _error(ident: int, code: str, message: str, reason: str | None = None,

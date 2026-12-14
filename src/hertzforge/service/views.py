@@ -146,17 +146,22 @@ def spectrum(title: str, x: dict, y: dict, lines: Sequence[dict],
     return out
 
 
-def region(x0: float, x1: float, kind: Literal['frame', 'cut', 'span', 'over', 'under'],
+def region(x0: float, x1: float,
+           kind: Literal['frame', 'cut', 'span', 'over', 'under', 'segment'],
            label: str | None = None, drag: dict[str, Any] | None = None,
            window: Sequence[float] | None = None, level: int = 0, rows: int = 1,
            snap: dict[str, float] | None = None,
            within: tuple[float, float] | None = None,
            between: tuple[float, float] | None = None,
            figures: int | None = None,
-           grid: tuple[float, float] | None = None) -> dict[str, Any]:
+           grid: tuple[float, float] | None = None,
+           status: Status | None = None) -> dict[str, Any]:
     """A span of x behind a spectrum's curves: a `frame` averaged from, a
-    `cut` left out, a `span` (its edges drawn, nothing shaded), or lines `over` or
-    `under` an abort limit, shaded in the limit's color. With
+    `cut` left out, a `span` (its edges drawn, nothing shaded), lines `over` or
+    `under` an abort limit, shaded in the limit's color, or a `segment` of a
+    record judged on its own, shaded with its edges drawn and its `label`
+    written in it, on caption row `level`; with `status` 'fail' it is hatched
+    as well, so a failed segment shows without its color. With
     `drag` (`dragging`) it is moved on the plot: its middle slides it and
     an edge moves that edge. A frame with `window` (its weights from 0 to 1,
     evenly spaced from x0 to x1) has that window drawn on a rail above the
@@ -189,6 +194,8 @@ def region(x0: float, x1: float, kind: Literal['frame', 'cut', 'span', 'over', '
         out['window'] = [float(w) for w in window]
         out['level'] = int(level)
         out['rows'] = int(rows)
+    elif kind == 'segment':
+        out['level'] = int(level)
     if snap is not None:
         out['snap'] = {key: float(value) for key, value in snap.items()}
     if within is not None:
@@ -199,6 +206,8 @@ def region(x0: float, x1: float, kind: Literal['frame', 'cut', 'span', 'over', '
         out['figures'] = int(figures)
     if grid is not None:
         out['grid'] = {'origin': float(grid[0]), 'step': float(grid[1])}
+    if status is not None:
+        out['status'] = status
     return out
 
 

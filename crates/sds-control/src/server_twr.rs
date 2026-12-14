@@ -249,7 +249,7 @@ impl Service {
                 .twr_engine
                 .clone()
                 .unwrap_or_else(engine::service_engine_factory),
-            sim_speed: self.opts.sim_speed,
+            sim_speed: self.sim_speed(),
             timeout_s: self.opts.timeout.as_secs_f64(),
             derived: derived.to_json(),
             record: self.opts.record.clone(),

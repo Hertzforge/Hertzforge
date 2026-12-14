@@ -164,7 +164,11 @@ def shown_mesh(geometry: Any) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     from .scans import PROBED_POINTS, undrawn_rows
 
     rows, triangles, lines = drawn_mesh(geometry)
-    loose = np.setdiff1d(undrawn_rows(geometry), rows)
+    undrawn = undrawn_rows(geometry)
+    # by a mask, not a set difference: a model's millions of bare nodes are not sorted again
+    drawn = np.zeros(geometry.num_nodes, dtype=bool)
+    drawn[rows] = True
+    loose = undrawn[~drawn[undrawn]]
     if not len(loose) or len(loose) > PROBED_POINTS:
         return rows, triangles, lines
     return np.concatenate([rows, loose]), triangles, lines

@@ -39,7 +39,7 @@ def test_every_served_operation_is_described():
 def test_hello_carries_the_files_interface_version():
     file = json.loads((SCHEMA / 'interface.json').read_text(encoding='utf-8'))
     hello = protocol.hello()
-    assert hello['interface'] == file['interface'] == protocol.INTERFACE
+    assert hello['interface'] == file['analysis']['interface'] == protocol.INTERFACE
     major, minor = hello['interface'].split('.')
     assert major.isdigit() and minor.isdigit()
     assert hello['protocol'] == 'sds/1'
