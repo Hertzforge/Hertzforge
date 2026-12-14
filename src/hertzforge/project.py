@@ -13609,7 +13609,10 @@ def random_vibration_run(run: str | os.PathLike,
     dialog's Last field sets, and a run shorter than that is imported
     whole. The geometry and the photographs are linked into the run's
     own group, so the report can read them against the channel table.
-    A run with no time data raises ValueError.
+    A run with no time data raises ValueError, and so does one whose
+    specification the file ties to no control channel (rows the
+    importer names 'Spec 1' and so on), since there is nothing to
+    compare it with.
 
     Parameters
     ----------
@@ -13646,14 +13649,28 @@ def random_vibration_run(run: str | os.PathLike,
         raise ValueError(f'{run} holds no time data to work up')
     psds = project.compute_psds(history)
     project.compute_octave(psds, per_octave)
-    from .core.data import Specification
+    from .core.data import Specification, parse_dof
     specification = next((name for name, obj in project.items()
                           if isinstance(obj, Specification)), None)
     if specification is not None:
         project.compute_octave(specification, per_octave)
         # a loop that controlled its transformation's rows is judged on
         # their PSDs, framed as the recording is
-        against = project.recording_for(specification, history)
+        try:
+            against = project.recording_for(specification, history)
+        except ValueError:
+            # a specification whose rows the file could not tie to
+            # channels has names for rows (the importer's 'Spec 1'),
+            # and every page of this report pairs it with a channel
+            rows = project[specification]
+            if any(parse_dof(dof)[0] is not None for dof in rows.response_dof):
+                raise
+            why = next((text for text in rows.comment if text),
+                       'its rows name no channel')
+            raise ValueError(
+                f'{run}: the specification is tied to no control channel '
+                f'({why}), so there is nothing to compare it with; '
+                'the run imports, specification included') from None
         if against != history:
             project.compute_octave(project.compute_psds(against), per_octave)
     project.compute_multiple_coherence(history)
