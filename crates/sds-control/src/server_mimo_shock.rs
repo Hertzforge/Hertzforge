@@ -142,8 +142,12 @@ impl Service {
         let (w, report, derived, facts) = self.mimo_shock_check(config).await?;
         if dry_run {
             let mut arrays = Arrays::new();
+            let unit = {
+                let inner = self.inner.lock().await;
+                control_unit(&w, &inner.table.table)
+            };
             let views = match &derived {
-                Some(d) => Value::from(target_views(&w, d, &mut arrays)),
+                Some(d) => Value::from(target_views(&w, d, &unit, &mut arrays)),
                 None => json!([]),
             };
             return Ok((
@@ -238,7 +242,12 @@ impl Service {
                 "run_id": run.id,
                 "config": run.config,
                 "derived": run.derived,
-                "views": target_views(&run.wire, &run.derived_full, &mut arrays),
+                "views": target_views(
+                    &run.wire,
+                    &run.derived_full,
+                    &control_unit(&run.wire, &inner.table.table),
+                    &mut arrays,
+                ),
             }),
         };
         (result, arrays)
@@ -950,9 +959,22 @@ fn sim_plan(
     })
 }
 
-/// The configuration's views: each control's target at full level, and for an
-/// SRS target its target SRS.
-pub fn target_views(w: &WireMs, d: &config::Derived, arrays: &mut Arrays) -> Vec<Value> {
+/// The controls' unit, from the channel table (g where the table does not say).
+fn control_unit(w: &WireMs, table: &hertzforge_channel_table::ChannelTable) -> String {
+    w.controls.first().map_or_else(
+        || "g".into(),
+        |c| crate::mimo_shock::record::unit_of(table, *c),
+    )
+}
+
+/// The configuration's views: each control's target at full level in the
+/// controls' `unit`, and for an SRS target its target SRS.
+pub fn target_views(
+    w: &WireMs,
+    d: &config::Derived,
+    unit: &str,
+    arrays: &mut Arrays,
+) -> Vec<Value> {
     use crate::views::{self as vw, Axis, Role, Scale, Series};
     let n = d.record_len;
     let t: Vec<f64> = (0..n).map(|i| i as f64 / d.fs_hz).collect();
@@ -963,7 +985,7 @@ pub fn target_views(w: &WireMs, d: &config::Derived, arrays: &mut Arrays) -> Vec
             arrays,
             &format!("Target {ch}"),
             &Axis::new("Time", Some("s"), Scale::Linear),
-            &Axis::new("Acceleration", Some("g"), Scale::Linear),
+            &Axis::new("Acceleration", Some(unit), Scale::Linear),
             vec![crate::shock::view::time_series(
                 "Target",
                 Role::Reference,
@@ -985,7 +1007,7 @@ pub fn target_views(w: &WireMs, d: &config::Derived, arrays: &mut Arrays) -> Vec
                 arrays,
                 &format!("Target SRS {ch}"),
                 &Axis::new("Natural frequency", Some("Hz"), Scale::Log),
-                &Axis::new("Peak acceleration", Some("g"), Scale::Log),
+                &Axis::new("Peak acceleration", Some(unit), Scale::Log),
                 vec![
                     Series::new("Target", Role::Reference, s.natural_hz.clone(), p.to_vec()),
                     Series::new(
