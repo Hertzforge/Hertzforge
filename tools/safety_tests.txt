@@ -525,6 +525,11 @@ hertzforge-station      src/lib.rs                             an_absent_ni_driv
 hertzforge-station      src/lib.rs                             a_mixed_simulated_and_real_set_is_refused                 arm-gate       a station mixing simulated and real devices is refused
 hertzforge-station      src/lib.rs                             a_set_spanning_two_timing_families_is_refused_at_station_build  arm-gate  a station spanning two clocks is refused
 hertzforge-station      src/lock.rs                            a_second_holder_is_refused_and_the_refusal_names_the_first  arm-gate     a second holder of the station is refused
+hertzforge-station      tests/calibration.rs                   a_zero_commanded_is_written_as_zero                       abort-to-zero  a calibration correction never drives an output commanded to zero
+hertzforge-station      tests/calibration.rs                   a_record_with_a_correction_too_large_is_not_applied_and_the_station_is_refused  checked-input  a calibration record cannot scale or offset a drive past the correction bounds
+hertzforge-station      tests/calibration.rs                   a_policy_that_refuses_refuses_an_expired_station_and_names_why  arm-gate  a station whose policy refuses an out-of-calibration station is refused before it drives
+hertzforge-station      tests/calibration.rs                   a_policy_file_that_cannot_be_read_refuses_the_station_rather_than_defaulting  arm-gate  an unreadable calibration policy never quietly stops refusing
+hertzforge-station      tests/calibration.rs                   overload_marks_are_the_converters_not_the_corrected_values  overload  a correction never hides an input overload
 hertzforge-hal-ni       src/config.rs                          a_row_asking_more_volts_than_its_module_measures_is_refused_by_name  arm-gate  a row asking more volts than its module has is refused
 hertzforge-hal-ni       src/timing.rs                          drive_on_a_different_family_than_the_inputs_is_refused    arm-gate       a drive on another clock than its inputs is refused
 hertzforge-hal-ni       src/iepe_settle.rs                     a_block_at_the_rail_is_not_quiet                          arm-gate  an IEPE input at its rail is never ready to run
