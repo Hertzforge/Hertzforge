@@ -238,6 +238,29 @@ async fn at_every_level_each_forbidden_command_is_refused_with_its_reason_and_lo
             true,
         )
         .await;
+        // A station calibration's acknowledgment that the drive outputs are
+        // disconnected from the amplifier, and its acceptance of corrections.
+        refused_and_logged(
+            &mut a,
+            &mut p,
+            "calibrate.acknowledge",
+            json!({"statements": [
+                "Calibration is about to start.",
+                "The drive outputs are disconnected from the amplifier."
+            ]}),
+            "person_only",
+            true,
+        )
+        .await;
+        refused_and_logged(
+            &mut a,
+            &mut p,
+            "calibrate.review",
+            json!({"accept": true}),
+            "person_only",
+            true,
+        )
+        .await;
         refused_and_logged(
             &mut a,
             &mut p,

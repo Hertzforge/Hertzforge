@@ -337,7 +337,7 @@ impl Service {
         }
     }
 
-    fn bank(&self) -> Option<Arc<Bank>> {
+    pub(super) fn bank(&self) -> Option<Arc<Bank>> {
         self.instruments.get().and_then(|s| s.bank.clone())
     }
 

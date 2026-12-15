@@ -2296,6 +2296,177 @@
         "by": {"type": "string", "minLength": 1}
       }
     },
+    "calibrateSetupParams": {
+      "type": "object", "required": ["mode"], "additionalProperties": false,
+      "description": "A station calibration's setup (docs/calibration-record.md, The Procedure). mode: calibrate (as found, corrections on acceptance, as left; a calibration record), verify (as found only; a verification record) or quick_check (at most 1 V, no acknowledgment, no record). meter names the reference meter, an instrument of the station's list; on the simulator it may be left out for the bench's own. source names the output (device/channel) that feeds the inputs; the first output when left out. operator is required for a calibration and a verification.",
+      "properties": {
+        "mode": {"enum": ["calibrate", "verify", "quick_check"]},
+        "meter": {"type": ["string", "null"]},
+        "source": {"type": ["string", "null"]},
+        "operator": {"type": ["string", "null"]},
+        "ambient_c": {"type": ["number", "null"]},
+        "warm_up_min": {"type": ["number", "null"]}
+      }
+    },
+    "calibratePlanParams": {"$ref": "#/$defs/calibrateSetupParams"},
+    "calibratePlanResult": {
+      "type": "object", "required": ["mode", "plan", "station", "meter", "corrections_in_force", "notes"], "additionalProperties": false,
+      "description": "The steps a calibration would take on the selected station, without opening it: the plan, the station's channels, what the meter says of itself, the corrections in force now (the as-found condition) and notes.",
+      "properties": {
+        "mode": {"enum": ["calibrate", "verify", "quick_check"]},
+        "plan": {"type": "object"},
+        "station": {"$ref": "#/$defs/calibrateStation"},
+        "meter": {"type": "object"},
+        "corrections_in_force": {"type": "array"},
+        "notes": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "calibrateConfigureParams": {"$ref": "#/$defs/calibrateSetupParams"},
+    "calibrateStation": {
+      "type": "object", "required": ["kind", "devices", "outputs", "inputs", "rate_hz"], "additionalProperties": false,
+      "properties": {
+        "kind": {"enum": ["sim", "ni"]},
+        "devices": {"type": "array"},
+        "outputs": {"type": "array"},
+        "inputs": {"type": "array"},
+        "rate_hz": {"type": "number"}
+      }
+    },
+    "calibrateWaiting": {
+      "type": "object", "required": ["kind"],
+      "description": "What the run waits on: acknowledgment (statements, to confirm word for word, a person's alone), limits (a device with no specification file), connection (text, the outputs and inputs to connect), review (the corrections proposed; a person accepts or declines), nothing (a measurement is next or under way) or finished.",
+      "properties": {
+        "kind": {"enum": ["acknowledgment", "limits", "connection", "review", "nothing", "finished"]},
+        "statements": {"type": "array", "items": {"type": "string"}},
+        "product": {"type": "string"},
+        "text": {"type": "string"},
+        "outputs": {"type": "array"},
+        "inputs": {"type": "array"},
+        "proposals": {"type": "array"}
+      }
+    },
+    "calibrateState": {
+      "oneOf": [
+        {
+          "type": "object", "required": ["run_id", "state"], "additionalProperties": false,
+          "description": "No calibration is configured.",
+          "properties": {"run_id": {"type": "null"}, "state": {"const": "none"}}
+        },
+        {
+          "type": "object", "required": ["run_id", "mode", "state", "waiting", "meter_waiting", "acknowledged", "step", "steps", "plan", "points", "proposals", "record", "station", "message", "log_last"], "additionalProperties": false,
+          "description": "A calibration run. state: configured (nothing opened), running (waiting on a person with the station at zero and closed, or about to measure), measuring, finished, stopped, aborted or failed. meter_waiting: a meter the operator reads waits on the value entered. record: the record written, null before the end and for a quick check. decided: on calibrate.review, the proposals as decided. version: on calibrate.wait, the number to wait from next.",
+          "properties": {
+            "run_id": {"type": "string", "minLength": 1},
+            "mode": {"enum": ["calibrate", "verify", "quick_check"]},
+            "state": {"enum": ["configured", "running", "measuring", "finished", "stopped", "aborted", "failed"]},
+            "waiting": {"oneOf": [{"$ref": "#/$defs/calibrateWaiting"}, {"type": "null"}]},
+            "meter_waiting": {"type": "boolean"},
+            "acknowledged": {"type": "boolean"},
+            "step": {"type": "integer", "minimum": 0},
+            "steps": {"type": "integer", "minimum": 0},
+            "plan": {"type": ["object", "null"]},
+            "points": {"type": ["array", "null"]},
+            "proposals": {"type": ["array", "null"]},
+            "record": {
+              "oneOf": [
+                {"type": "null"},
+                {
+                  "type": "object", "required": ["record_id", "path", "sha256", "passed", "due_on"], "additionalProperties": false,
+                  "properties": {
+                    "record_id": {"type": "string", "minLength": 1},
+                    "path": {"type": "string"},
+                    "sha256": {"type": "string"},
+                    "passed": {"type": "boolean"},
+                    "due_on": {"type": ["string", "null"]}
+                  }
+                }
+              ]
+            },
+            "station": {"$ref": "#/$defs/calibrateStation"},
+            "message": {"type": "string"},
+            "log_last": {"type": "integer", "minimum": 0},
+            "decided": {"type": "array"},
+            "version": {"type": "integer", "minimum": 0}
+          }
+        }
+      ]
+    },
+    "calibrateAcknowledgeParams": {
+      "type": "object", "required": ["statements"], "additionalProperties": false,
+      "description": "A person confirms the two statements, word for word as the state's waiting shows them. Refused to an agent at every level. by names the person when not the seat's holder.",
+      "properties": {
+        "statements": {"type": "array", "items": {"type": "string"}},
+        "by": {"type": ["string", "null"]}
+      }
+    },
+    "calibrateLimitsParams": {
+      "type": "object", "required": ["product", "pct_reading"], "additionalProperties": false,
+      "description": "The limits of a device with no specification file, as percentages of the reading and of the range, for DC and AC alike. The record says they were entered.",
+      "properties": {
+        "product": {"type": "string", "minLength": 1},
+        "pct_reading": {"type": "number", "exclusiveMinimum": 0},
+        "pct_range": {"type": ["number", "null"], "minimum": 0}
+      }
+    },
+    "calibrateReviewParams": {
+      "type": "object", "required": ["accept"], "additionalProperties": false,
+      "description": "A person accepts (true) or declines (false) the corrections proposed. Refused to an agent at every level.",
+      "properties": {"accept": {"type": "boolean"}}
+    },
+    "calibrateWaitParams": {
+      "type": "object", "additionalProperties": false,
+      "description": "Waits until the run's state changes from version (the current one when left out), at most timeout_s (default and most 30).",
+      "properties": {
+        "timeout_s": {"type": ["number", "null"], "minimum": 0},
+        "version": {"type": ["integer", "null"], "minimum": 0}
+      }
+    },
+    "calibrateLogParams": {
+      "type": "object", "additionalProperties": false,
+      "properties": {"since": {"type": ["integer", "null"], "minimum": 0}}
+    },
+    "calibrateLogResult": {
+      "type": "object", "required": ["run_id", "lines", "last"], "additionalProperties": false,
+      "properties": {
+        "run_id": {"type": "string", "minLength": 1},
+        "lines": {
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["seq", "at", "kind", "text"], "additionalProperties": false,
+            "properties": {
+              "seq": {"type": "integer", "minimum": 1},
+              "at": {"type": "string"},
+              "kind": {"type": "string"},
+              "text": {"type": "string"}
+            }
+          }
+        },
+        "last": {"type": "integer", "minimum": 0}
+      }
+    },
+    "calibrateRecordsResult": {
+      "type": "object", "required": ["records", "simulated", "unusable"], "additionalProperties": false,
+      "description": "The station's calibration and verification records, newest first; simulated: the simulator's, kept apart so they never stand for the hardware's; unusable: files that are not records, with why.",
+      "properties": {
+        "records": {"type": "array", "items": {"$ref": "#/$defs/calibrateRecordRow"}},
+        "simulated": {"type": "array", "items": {"$ref": "#/$defs/calibrateRecordRow"}},
+        "unusable": {"type": "array"}
+      }
+    },
+    "calibrateRecordRow": {
+      "type": "object", "required": ["record_id", "kind", "date", "due_on", "passed", "operator", "sha256", "path", "simulated"], "additionalProperties": false,
+      "properties": {
+        "record_id": {"type": "string", "minLength": 1},
+        "kind": {"enum": ["calibration", "verification"]},
+        "date": {"type": "string"},
+        "due_on": {"type": ["string", "null"]},
+        "passed": {"type": "boolean"},
+        "operator": {"type": "string"},
+        "sha256": {"type": "string"},
+        "path": {"type": "string"},
+        "simulated": {"type": "boolean"}
+      }
+    },
     "instrumentLimitEvent": {
       "type": "object", "required": ["instrument", "reading", "value", "side", "bound", "at_unix", "unreadable", "stopping"], "additionalProperties": false,
       "description": "A reading crossed a limit, or a limit cannot be read (instrument.limit): when stopping, the service stops every live run with the safe stop, sent by \"the service (an instrument limit)\". An unreadable limit stops unless the instrument's on_fault is warn.",
