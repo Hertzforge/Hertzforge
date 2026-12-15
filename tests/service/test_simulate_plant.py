@@ -16,7 +16,8 @@ import pytest
 import hertzforge
 from hertzforge.core.channel_table import ChannelTable
 from hertzforge.core.data import Frf
-from hertzforge.service import projects, verbs
+from hertzforge.io.setup_convert import BAND_SHARE_OF_RATE
+from hertzforge.service import ops_simulate, projects, verbs
 from hertzforge.service.ops_simulate import OPERATIONS, PREVIEW_ELEMENTS, plant_file
 from hertzforge.service.protocol import ProtocolError
 from hertzforge.units import si_factor
@@ -154,9 +155,22 @@ def test_outputs_in_several_units_are_drawn_with_no_unit(project):
     assert {row['label']: row['value'] for row in reading['rows']}['Units'] == 'g, m/s^2'
 
 
+def test_a_mode_above_half_the_sample_rate_is_refused_by_the_plain_filter_and_kept_for_a_run(
+        project):
+    """The plain filter has no way to play such a mode, and says a fitted band keeps
+    it; the plant made for a run is fitted, so it keeps the mode."""
+    with pytest.raises(ProtocolError, match='at or above the Nyquist frequency, 800 Hz') as no:
+        run(project, sample_rate=1600.0)
+    assert 'fit the modes over a band' in str(no.value)
+    kept = plant_file(project, values(project, sample_rate=1600.0))
+    assert 'at or above 800 Hz, half the sample rate, kept' in kept['summary']
+    with open(kept['path'], encoding='utf-8') as file:
+        written = json.load(file)
+    assert written['discretization']['kind'] == 'fitted'
+    assert max(mode['f_hz'] for mode in written['modes']) >= 800.0
+
+
 @pytest.mark.parametrize('given, message', [
-    ({'sample_rate': 1600.0}, 'at or above the Nyquist frequency, 800 Hz'),
-    ({'force_per_volt': 0.0}, 'a positive number for every drive'),
     ({'modes': '2', 'maximum': 40.0}, 'drops every mode'),
     ({'modes': '9'}, 'mode'),
 ])
@@ -169,11 +183,18 @@ def test_what_the_plant_refuses_the_preview_and_the_file_refuse_in_its_words(
         plant_file(project, values(project, **given))
 
 
-def test_force_per_volt_must_be_given(project):
-    with pytest.raises(ProtocolError, match='force_per_volt'):
-        OP.resolve({'source': 'Modes', 'table': 'Channels'},
-                   objects={name: projects.kind_of(obj) for name, obj in project.items()},
-                   verbs={})
+def test_left_blank_a_volt_of_drive_is_a_unit_of_force(project):
+    """Nothing in a project states an amplifier's and a shaker's gain: left at zero, a
+    volt of drive is one newton when the table reads no force."""
+    blank = OP.resolve({'source': 'Modes', 'table': 'Channels', 'maximum': 2000.0},
+                       objects={name: projects.kind_of(obj) for name, obj in project.items()},
+                       verbs={})
+    assert blank['force_per_volt'] == 0.0
+    plant = project.simulation_plant('Modes', 'Channels', force_per_volt=1.0,
+                                     maximum_frequency=2000.0)
+    lines = np.array([20.0, 50.0, 300.0])
+    assert np.allclose(ops_simulate._plant(project, blank).frf(lines), plant.frf(lines),
+                       rtol=1e-12)
 
 
 def test_the_plant_file_is_the_previewed_plant_with_its_checksum(project):
@@ -212,7 +233,13 @@ def test_over_the_socket_the_force_is_typed_in_the_display_system(project, tmp_p
     plant = project.simulation_plant('Modes', 'Channels', force_per_volt=100.0,
                                      force_unit='lbf', maximum_frequency=2000.0)
     held = json.loads(Path(written['result']['path']).read_text(encoding='utf-8'))
-    assert held == plant.as_file()
+    # the file is made for a run: with no rate given, at `RUN_RATE_HZ`, fitted over the
+    # share of it a seeded test analyzes
+    rate = ops_simulate.RUN_RATE_HZ
+    assert held == project.simulation_plant(
+        'Modes', 'Channels', force_per_volt=100.0, force_unit='lbf', maximum_frequency=2000.0,
+        sample_rate=rate, band_hz=BAND_SHARE_OF_RATE * rate).as_file()
+    assert held['discretization'] == {'kind': 'fitted', 'band_hz': BAND_SHARE_OF_RATE * rate}
     spectrum = previewed['result']['views'][0]
     lines = np.asarray(spectrum['series'][0]['x'])
     assert np.allclose(spectrum['series'][0]['y'], np.abs(plant.frf(lines))[:, 0, 0], rtol=1e-6)
@@ -391,3 +418,23 @@ def test_over_the_socket_the_file_of_frfs_is_built_from_the_frf_operations_value
     spectrum = previewed['result']['views'][0]
     assert np.allclose(spectrum['series'][0]['y'], np.abs(plant.matrix[1:, 0, 0]), rtol=1e-6)
     assert 'result' not in other and 'maximum' in other['error']['message']
+
+
+def test_a_plant_file_for_a_specification_takes_its_rate_and_band_and_the_rows_to_send(project):
+    """A specification on lines 1 Hz apart to 512 Hz, written from 20 to 400 Hz, is tested on
+    1024 points at 1024 Hz: the plant is made for that rate, fitted to 1.1 times the top of
+    the specification's band, with control at its channel and the table's rows to send."""
+    lines = np.arange(0.0, 513.0)
+    level = np.where((lines >= 20.0) & (lines <= 400.0), 0.01 * si_factor('g') ** 2, 0.0)
+    project.add('Spec', hertzforge.Specification(
+        abscissa=lines, ordinate=level[None, :].astype(complex), response_dof=['3X-'],
+        reference_dof=['3X-'], ordinate_dim=['acceleration**2/frequency']))
+    said = plant_file(project, values(project, specification='Spec'))
+    held = json.loads(Path(said['path']).read_text(encoding='utf-8'))
+    assert held['discretization'] == {'kind': 'fitted', 'band_hz': pytest.approx(440.0)}
+    assert 'at 1024 Hz' in said['summary']
+    assert [row['role'] for row in said['channels']] == [
+        'monitor', 'control', 'monitor', 'drive', 'drive']
+    # a plant from FRFs is put on the table as it stands, and sends no rows of its own
+    project.add('Measured', _frfs(project['Modes'], np.arange(0.0, 1025.0, 2.0)))
+    assert 'channels' not in plant_file(project, frf_values(project))

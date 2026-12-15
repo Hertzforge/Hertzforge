@@ -63,6 +63,7 @@
 				<span class="desc">A simulated test setup with resonances near 200 and 550 Hz, on one shared clock{sim ? `, ${sim.inputs} inputs and ${sim.outputs} output` : ''}. Its data is SIM.</span>
 			</span>
 		</button>
+		{#if !acq.simulateOnly}
 		<button class="kind" role="radio" aria-checked={draft.kind === 'ni'} data-testid="station-ni" disabled={disabled || !ni?.available} onclick={() => acq.chooseStation('ni')}>
 			<span class="radio" aria-hidden="true"></span>
 			<span class="body">
@@ -76,6 +77,7 @@
 				{/if}
 			</span>
 		</button>
+		{/if}
 	</div>
 
 	{#if draft.kind === 'ni' && ni?.available}

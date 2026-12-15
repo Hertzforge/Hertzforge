@@ -876,9 +876,54 @@ def specification_from_limit(limit: Mapping[str, Any], dof: str) -> Any:
 
 #: the fewest points a MIMO Random reference given inline holds
 MOST_INLINE_POINTS_AT_LEAST = 8
+#: The most complex values a reference given inline may hold, as the control service has it.
+MOST_INLINE_VALUES = 262_144
 
 #: the densities a MIMO Random reference is of, an autospectrum's and a cross term's
 _MIMO_DIMS = (_ACCEL_DENSITY, 'acceleration*acceleration/frequency')
+
+
+#: the most of its sample rate a test's band reaches: a rate of two and a half times
+#: the band's top, the room an anti-alias filter needs on hardware and a simulated
+#: structure needs to be played as it is
+BAND_SHARE_OF_RATE = 0.4
+
+
+def frame_points(own_points: int, df_hz: float, top_hz: float) -> int:
+    """The points in the frame of a test whose band reaches `top_hz` on lines
+    `df_hz` apart: `own_points`, the frame that ends the lines where the
+    specification's end, doubled until the band's top is within
+    `BAND_SHARE_OF_RATE` of the sample rate, `points * df_hz`. The lines stay
+    where the specification's are. A frame that is not a power of two points
+    is answered as it is."""
+    points = int(own_points)
+    if points < 2 or points & (points - 1):
+        return points
+    while top_hz > BAND_SHARE_OF_RATE * points * df_hz:
+        points *= 2
+    return points
+
+
+def specification_frame(spec: Any) -> tuple[int, float, float] | None:
+    """The frame a test of `spec` estimates on, as `(points, df_hz, top_hz)`:
+    the points that put the test's lines where the specification's are, `df_hz`
+    apart, at a sample rate, `points * df_hz`, with room above the highest line
+    an autospectrum is written at, `top_hz` (`frame_points`). None when the
+    specification's lines are not evenly spaced or none is written."""
+    from ..core.data import autospectrum
+
+    frequency = np.asarray(spec.abscissa, dtype=float)
+    steps = np.diff(frequency)
+    if len(frequency) < 2 or not _close(steps, steps[0]) or steps[0] <= 0:
+        return None
+    autos = [i for i in range(spec.num_records) if autospectrum(spec, i)]
+    ordinate = np.atleast_2d(np.asarray(spec.ordinate))
+    written = np.flatnonzero(np.any(np.real(ordinate[autos]) > 0.0, axis=0)) if autos else []
+    if not len(written):
+        return None
+    df, top = float(steps[0]), float(frequency[written[-1]])
+    own = round(frequency[-1] / df) + 1
+    return frame_points(2 * (own - 1), df, top), df, top
 
 
 def mimo_reference(spec: Any, unit: str = 'g', source: str = 'specification'
@@ -955,9 +1000,13 @@ def mimo_reference(spec: Any, unit: str = 'g', source: str = 'specification'
             for side in ('lower', 'upper'):
                 limits[f'{kind}_{side}'] = np.stack(
                     [np.real(spec.limits[f'{kind}_{side}'][i]) for i in autos], axis=1) / scale
+    # the test's lines are the specification's, on a frame with room above the band
+    own = round(frequency[-1] / df) + 1
+    frame = specification_frame(spec)
     try:
         ref = reference_convert.build(
-            cpsd, frequency, df_hz=df, lines=round(frequency[-1] / df) + 1, labels=channels,
+            cpsd, frequency, df_hz=df,
+            lines=own if frame is None else max(own, frame[0] // 2 + 1), labels=channels,
             unit=unit, limits=limits, conjugate_on_import=True, method='hforge', source=source,
             created_unix_secs=0)
     except ValueError as error:
@@ -968,21 +1017,35 @@ def mimo_reference(spec: Any, unit: str = 'g', source: str = 'specification'
                                 f'inline holds at least {MOST_INLINE_POINTS_AT_LEAST}; write it '
                                 'as a reference file')
     upper = [(r, c) for r in range(n) for c in range(r, n)]
-    values = [ref.sdm[k, r, c] for k in range(lo, hi) for r, c in upper]
+    if (hi - lo) * len(upper) > MOST_INLINE_VALUES:
+        # too large to travel in a setup: written as a reference folder, which the
+        # control service reads by its path
+        import tempfile
+        folder = tempfile.mkdtemp(prefix='hertzforge-reference-')
+        content = reference_convert.write(ref, folder)
+        wire: dict[str, Any] = {'kind': 'file', 'path': folder,
+                                'sha256': content.removeprefix('sha256:')}
+    else:
+        values = [ref.sdm[k, r, c] for k in range(lo, hi) for r, c in upper]
+        wire = {'kind': 'inline', 'freqs_hz': [float(k * df) for k in range(lo, hi)],
+                'n': n, 're': [float(np.real(v)) for v in values],
+                'im': [float(np.imag(v)) for v in values]}
     out: dict[str, Any] = {
-        'reference': {'kind': 'inline', 'freqs_hz': [float(k * df) for k in range(lo, hi)],
-                      'n': n, 're': [float(np.real(v)) for v in values],
-                      'im': [float(np.imag(v)) for v in values]},
+        'reference': wire,
         'channels': channels, 'alarm_db': None, 'abort_db': None, 'limits': found,
+        'df_hz': df, 'lines': int(ref.sdm.shape[0]),
         'notes': [f'the reference\'s channels, in order: {", ".join(channels)}']}
     for kind, wire in (('warning', 'alarm_db'), ('abort', 'abort_db')):
         if kind not in found:
             continue
         bands = []
+        # a band is read on the lines the reference holds: outside them the
+        # specification is zero and a band in decibels has no value
+        inside = (frequency >= (lo - 0.5) * df) & (frequency < (hi - 0.5) * df)
         for a, i in enumerate(autos):
-            target = np.real(spec.ordinate[i])
-            pairs = _db_pairs(target, np.real(spec.limits[f'{kind}_lower'][i]),
-                              np.real(spec.limits[f'{kind}_upper'][i]), 10.0)
+            target = np.real(spec.ordinate[i])[inside]
+            pairs = _db_pairs(target, np.real(spec.limits[f'{kind}_lower'][i])[inside],
+                              np.real(spec.limits[f'{kind}_upper'][i])[inside], 10.0)
             if not np.all(np.isfinite(pairs)) or np.any(pairs < 0) or not _uniform(pairs):
                 raise ConversionRefused(f'{channels[a]}\'s {kind} band varies along it, and MIMO '
                                         'Random holds one band per channel')

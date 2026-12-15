@@ -44,7 +44,7 @@ import type {
 	SimModels,
 	SimulatorChoice,
 	StationList,
-	StationSelected,
+	PlantFile, SimPlantHeld, StationSelected,
 	ValidationReport
 } from '$lib/protocol/types';
 import { CONTROL_TOPICS as T } from '$lib/protocol/types';
@@ -766,9 +766,82 @@ export class AcquireState {
 		}
 	}
 
+	/** The control service runs simulations only: its station list is the simulator alone. */
+	get simulateOnly(): boolean {
+		return this.stations?.stations.length === 1;
+	}
+
+	/** The simulator's speed on a service that runs simulations only, in simulated seconds per second; 0 does not wait for the clock. */
+	get simSpeed(): number | null {
+		const sel = this.selected;
+		return sel?.kind === 'sim' ? (sel.simulator?.speed ?? null) : null;
+	}
+
+	/** Select the simulator again as it is, at `speed`: a plant from a file is given again, so it is kept. */
+	async useSpeed(speed: number): Promise<boolean> {
+		const sel = this.selected;
+		if (sel?.kind !== 'sim') return false;
+		const { plant, speed: _was, ...models } = { ...NO_MODELS, ...(sel.simulator ?? {}) };
+		const simulator = plant ? { plant: { path: plant.path, sha256: plant.sha256 }, speed } : { ...models, speed };
+		const res = await this.act<{ selected: StationSelected }>('Set Speed', 'station.select', { kind: 'sim', simulator });
+		if (!res) return false;
+		if (this.stations) this.stations = { ...this.stations, selected: res.selected };
+		this.stationDraft = draftOf(res.selected, this.stationDraft);
+		return true;
+	}
+
+	/** The plant from a file the simulator holds, or null. */
+	get plantHeld(): SimPlantHeld | null {
+		const sel = this.selected;
+		return sel?.kind === 'sim' ? (sel.simulator?.plant ?? null) : null;
+	}
+
+	/**
+	 * Build the plant the open project gives for `params` (the values of `project.simulation_plant`)
+	 * and select the simulator with it. The analysis service writes the file; the control service
+	 * reads it and holds the plant until the simulator is selected again.
+	 */
+	async usePlant(params: Record<string, unknown>, speed: number | null = this.simSpeed): Promise<PlantFile | null> {
+		if (!this.tableFiles) {
+			this.refusal = toRefusal('Use Plant', new Error('No analysis service is connected, so there is no project to build a plant from.'));
+			return null;
+		}
+		this.busy = 'Use Plant';
+		this.refusal = null;
+		let file: PlantFile;
+		try {
+			file = await this.tableFiles.request<PlantFile>('project.plant_file', { params }, { timeoutMs: 120_000 });
+		} catch (err) {
+			this.refusal = toRefusal('Use Plant', err);
+			this.busy = null;
+			return null;
+		}
+		const res = await this.act<{ selected: StationSelected }>('Use Plant', 'station.select', { kind: 'sim', simulator: { plant: { path: file.path, sha256: file.sha256 }, ...(speed === null ? {} : { speed }) } });
+		if (!res) return null;
+		if (this.stations) this.stations = { ...this.stations, selected: res.selected };
+		this.stationDraft = draftOf(res.selected, this.stationDraft);
+		this.refit();
+		return file;
+	}
+
+	/**
+	 * The SHA-256 of each of the open project's objects in `names` (`project.checksums`), or null
+	 * when the analysis service could not be asked.
+	 */
+	async projectChecksums(names: string[]): Promise<Record<string, string> | null> {
+		if (!this.tableFiles) return null;
+		try {
+			return (await this.tableFiles.request<{ checksums: Record<string, string> }>('project.checksums', { names })).checksums;
+		} catch {
+			return null;
+		}
+	}
+
 	async useStation(): Promise<boolean> {
 		const d = this.stationDraft;
-		const params = d.kind === 'sim' ? { kind: 'sim', simulator: { ...d.simulator } } : { kind: 'ni', devices: [...d.devices] };
+		// a plant from a file is given by Use This Plant alone; selecting the simulator's own models lets it go
+		const { plant: _held, ...models } = d.simulator;
+		const params = d.kind === 'sim' ? { kind: 'sim', simulator: models } : { kind: 'ni', devices: [...d.devices] };
 		const res = await this.act<{ selected: StationSelected }>('Use Station', 'station.select', params);
 		if (!res) return false;
 		if (this.stations) this.stations = { ...this.stations, selected: res.selected };
@@ -1039,6 +1112,44 @@ export class AcquireState {
 		const ok = await this.applyTable();
 		if (!ok && this.refusal) this.homeProblem = this.refusal.message;
 		return ok;
+	}
+
+	/**
+	 * Simulate: the project's channel table `name` sent and applied at once. A table from a project
+	 * is otherwise held restored until it is reviewed, which protects hardware a simulation has none of.
+	 */
+	async applyProjectTable(name: string, rows: ChannelRow[] | null = null): Promise<boolean> {
+		let t: ProjectChannelTable;
+		try {
+			t = await this.projectTable(name);
+		} catch (err) {
+			this.refusal = toRefusal('Apply Table', err);
+			return false;
+		}
+		this.rows = structuredClone(rows ?? t.channels);
+		this.tableEnvironments = t.environments as Record<string, ChannelEnvironment>;
+		this.draftSource = null;
+		return this.applyTable();
+	}
+
+	/** The names of the open project's channel tables; none with no project, or none in it. */
+	async projectTableNames(name: string | null = null): Promise<string[]> {
+		try {
+			return (await this.projectTable(name)).tables;
+		} catch {
+			return [];
+		}
+	}
+
+	/** The project's channel table `name` as the control service judges it, with nothing changed; null when it cannot be asked. */
+	async checkProjectTable(name: string): Promise<ValidationReport | null> {
+		try {
+			const t = await this.projectTable(name);
+			const res = await this.control.request<ChannelsSetResult>('channels.set', { revision: this.base, channels: t.channels, dry_run: true });
+			return res.report;
+		} catch {
+			return null;
+		}
 	}
 
 	/** Show what sending the service's table to the project would change; nothing is sent yet. */

@@ -8882,6 +8882,7 @@ class Project(dict):
     def simulation_plant(self, source: Any, table: Any, *,
                          force_per_volt: float | Sequence[float] | None = None,
                          force_unit: str = 'N',
+                         specification: Any = None,
                          name: str | None = None,
                          modes: Sequence[int] | None = None,
                          records: Sequence[int] | None = None,
@@ -8920,9 +8921,12 @@ class Project(dict):
         force_per_volt : float or sequence of float, optional
             The force a volt of drive puts on the structure, in
             `force_unit`: one value for every drive, or one for each in
-            table order. A shape set and FRFs per unit force need it,
-            and nothing in a project states it. FRFs per volt of drive
-            are played as they are, and it is refused for them.
+            table order. When omitted for a shape set a volt is one unit
+            of force, or, with a `specification`, the force that puts the
+            largest drive the specification asks for at 1 V rms
+            (`core.plant.scale_to`). FRFs per unit force need it. FRFs
+            per volt of drive are played as they are, and it is refused
+            for them.
         force_unit : str, default 'N'
             The unit `force_per_volt` is in.
         name : str, optional
@@ -8974,7 +8978,7 @@ class Project(dict):
             shape set is given no force per volt; or if a setting of the
             other kind of source is given.
         """
-        from .core.plant import FRF_BLOCK_FRAMES, frf_plant, modal_plant
+        from .core.plant import FRF_BLOCK_FRAMES, frf_plant, modal_plant, scale_to
 
         source_name, table_name = self.name_of(source), self.name_of(table)
         held = self[source_name]
@@ -8989,7 +8993,8 @@ class Project(dict):
                   'noise_rms': noise_rms, 'noise_seed': noise_seed}
         if isinstance(held, Frf):
             given = {'modes': modes, 'maximum_frequency': maximum_frequency,
-                     'rigid_frequency': rigid_frequency, 'band_hz': band_hz}
+                     'rigid_frequency': rigid_frequency, 'band_hz': band_hz,
+                     'specification': specification}
             other = [key for key, value in given.items() if value is not None]
             if other:
                 raise ValueError(f'a plant from FRFs takes no {" or ".join(other)}: '
@@ -9003,14 +9008,23 @@ class Project(dict):
         if other:
             raise ValueError(f'a plant from modes takes no {" or ".join(other)}: '
                              'that is a setting of a plant from FRFs')
-        if force_per_volt is None:
-            raise ValueError('a plant from modes needs the force a volt of drive makes; '
-                             'give the force per volt')
-        return modal_plant(
+        controls = None
+        if specification is not None:
+            # the specification says where control is: the channels of its autospectra
+            spec = self[self.name_of(specification)]
+            cross = getattr(spec, 'reference_dof', None)
+            controls = list(dict.fromkeys(
+                str(dof) for i, dof in enumerate(spec.response_dof)
+                if cross is None or str(cross[i]) == str(dof)))
+        plant = modal_plant(
             held.kept(modes), self[table_name], force_per_volt=force_per_volt,
-            maximum_frequency=maximum_frequency,
+            controls=controls, maximum_frequency=maximum_frequency,
             rigid_frequency=1.0 if rigid_frequency is None else rigid_frequency,
             band_hz=band_hz, **shared)
+        if specification is not None and force_per_volt is None:
+            # no gain was given: the one a test would be set up with for this specification
+            scale_to(plant, spec, sample_rate)
+        return plant
 
     def generate_report(self, template: str = 'modal',
                         name: str = 'Report', marking: str | None = None,

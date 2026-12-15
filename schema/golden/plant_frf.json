@@ -152,7 +152,7 @@
           "index": 3,
           "enabled": true,
           "description": "",
-          "role": "reference",
+          "role": "monitor",
           "physical": null,
           "interface": "single_ended",
           "iepe_bias_v": null,
@@ -169,7 +169,7 @@
           "node": 1,
           "direction": "X+",
           "channel_type": "force",
-          "analysis_role": "reference"
+          "analysis_role": "response"
         },
         {
           "index": 4,
@@ -525,7 +525,7 @@
           "index": 3,
           "enabled": true,
           "description": "",
-          "role": "reference",
+          "role": "monitor",
           "physical": null,
           "interface": "single_ended",
           "iepe_bias_v": null,
@@ -542,7 +542,7 @@
           "node": 1,
           "direction": "X+",
           "channel_type": "force",
-          "analysis_role": "reference"
+          "analysis_role": "response"
         },
         {
           "index": 4,
@@ -1602,7 +1602,7 @@
           "index": 3,
           "enabled": true,
           "description": "",
-          "role": "reference",
+          "role": "monitor",
           "physical": null,
           "interface": "single_ended",
           "iepe_bias_v": null,
@@ -1619,7 +1619,7 @@
           "node": 1,
           "direction": "X+",
           "channel_type": "force",
-          "analysis_role": "reference"
+          "analysis_role": "response"
         },
         {
           "index": 4,

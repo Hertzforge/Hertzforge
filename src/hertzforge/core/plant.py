@@ -86,6 +86,15 @@ FITTED_DELAY_SAMPLES = 4
 #: the quantities an output of a modal plant reads
 OUTPUT_QUANTITIES = ('acceleration', 'force')
 
+#: the rms, in volts, of the largest drive at full level in a plant scaled to a
+#: specification (`scale_to`): a drive's identification runs at a tenth of its
+#: ceiling at most, and a volt of one unit of force leaves a stiff structure's
+#: specification tens of volts away
+SCALED_DRIVE_VRMS = 1.0
+
+#: the lines a specification given by breakpoints is read on for `scale_to`
+SCALE_LINES = 1600
+
 #: what the FRFs of an FRF plant are per unit of, at a drive
 REFERENCE_QUANTITIES = ('force', 'voltage')
 
@@ -158,6 +167,10 @@ class ModalPlant(_Written):
         noise_seed: The noise's seed, or None for the simulator's own.
         lifted: How many modes were moved up to the rigid frequency.
         dropped: How many modes were at or above the maximum frequency.
+        above: How many kept modes are at or above half the sample rate
+            the plant was made for, `half_rate_hz`. A plant with a
+            fitted band plays such a mode without its resonance, as what
+            it adds below it.
     """
 
     name: str
@@ -174,6 +187,8 @@ class ModalPlant(_Written):
     noise_seed: int | None = None
     lifted: int = 0
     dropped: int = 0
+    above: int = 0
+    half_rate_hz: float | None = None
 
     #: the plant file's kind
     kind = 'modal'
@@ -188,8 +203,18 @@ class ModalPlant(_Written):
         if self.dropped:
             said += (f'; {self.dropped} mode{"s" * (self.dropped != 1)} '
                      'above the maximum frequency left out')
+        if self.above:
+            said += (f'; {self.above} mode{"s" * (self.above != 1)} at or above '
+                     f'{self.half_rate_hz:g} Hz, half the sample rate, kept for what '
+                     f'{"they add" if self.above != 1 else "it adds"} below it')
         units = ', '.join(dict.fromkeys(row.unit for row in self.outputs))
-        return f'{said}; outputs in {units} per volt'
+        driven = getattr(self, 'driven', '')
+        if self.band_hz is not None:
+            said += f'; the structure\'s own response to {self.band_hz:g} Hz'
+            if self.half_rate_hz is not None:
+                said += f' at {2.0 * self.half_rate_hz:g} Hz'
+        return (f'{said}; ' + (f'driven {driven}; ' if driven else '')
+                + f'outputs in {units} per {getattr(self, "per", "volt")}')
 
     def delay_samples(self) -> int:
         """The samples every path is delayed by: the transport delay,
@@ -429,6 +454,146 @@ class FrfPlant(_Written):
         return said
 
 
+def _drives_from_references(rows: list[dict[str, Any]]
+                            ) -> tuple[list[dict[str, Any]], dict[int, float]]:
+    """`rows` with a Drive row added for each enabled reference row, at its node and
+    direction, and the reference made a row that reads; and the force in newtons a
+    unit of each added drive is, by the drive row's number."""
+    references = [row for row in rows if row['enabled'] and row['role'] == 'reference']
+    if not references:
+        raise ValueError('the table has no enabled Drive row and no reference row, so '
+                         'the plant has nothing to drive it; mark where the structure is '
+                         'driven as a reference')
+    out = [dict(row, role='monitor') if row in references else row for row in rows]
+    number = max(row['index'] for row in rows)
+    force: dict[int, float] = {}
+    for row in references:
+        quantity = str(row.get('channel_type', '')).strip()
+        if quantity != 'force':
+            raise ValueError(
+                f'channel {row["index"]} is a reference of {quantity or "no type"}; a shape '
+                'set gives the response to a force, so its drive is a force reference')
+        number += 1
+        force[number] = si_factor(row['units'], 'force')
+        out.append(dict(row, index=number, role='drive', units='V', channel_type='voltage',
+                        sensitivity_mv_per_eu=1000.0, range_max=10.0, control_group=None,
+                        description=f'simulated drive: one unit is 1 {row["units"]} at '
+                                    f'{row.get("node")}{row.get("direction")}',
+                        abort={key: None for key in row.get('abort', {})}))
+        out[-1].pop('analysis_role', None)
+    return out, force
+
+
+def drive_volts(plant: ModalPlant, specification: Any,
+                sample_rate: float | None = None) -> np.ndarray | None:
+    """The rms of each drive, in volts, that would make `specification` at the
+    plant's rows through the plant as it stands, at full level and open loop:
+    `conj(Z) S Z^T` summed over the lines the specification is written at, with
+    `Z` the truncated inverse `predict_drives` makes by default. A pair of
+    channels the specification does not hold moves independently here. The
+    plant's FRFs are the ones played at `sample_rate` when it is given.
+
+    None when the specification asks nothing the plant can be scaled by: a
+    channel that is not an acceleration row of the plant, or no line below half
+    the sample rate where every channel is written."""
+    from .compliance import record_on_lines
+    from .drive_prediction import regularized_inverse, through
+    from .matrix_checks import matrix_entries
+
+    entries = matrix_entries(specification)
+    channels = list(dict.fromkeys(row for _i, row, column in entries if row == column))
+    outputs = {(_split_sign(row.dof)[0], row.quantity): k
+               for k, row in enumerate(plant.outputs)}
+    at, signs = [], []
+    for dof, quantity in channels:
+        base, sign = _split_sign(str(dof))
+        if (base, quantity) not in outputs:
+            return None
+        at.append(outputs[(base, quantity)])
+        signs.append(sign * _split_sign(plant.outputs[at[-1]].dof)[1])
+    if not at:
+        return None
+    lines = np.asarray(specification.abscissa, dtype=float)
+    steps = np.diff(lines)
+    if len(lines) < 3 or not np.allclose(steps, steps[0], rtol=1e-6):
+        # breakpoints: read on even lines over the span they cover
+        lines = np.linspace(lines.min(), lines.max(), SCALE_LINES)
+    lines = lines[lines > 0.0]
+    if sample_rate is not None:
+        lines = lines[lines < 0.5 * float(sample_rate)]
+    if len(lines) < 2:
+        return None
+    index = {key: k for k, key in enumerate(channels)}
+    target = np.zeros((len(lines), len(at), len(at)), dtype=np.complex128)
+    held = set()
+    for i, row, column in entries:
+        if row in index and column in index:
+            target[:, index[row], index[column]] = record_on_lines(specification, i, lines)
+            held.add((index[row], index[column]))
+    for a, b in held:
+        if (b, a) not in held:
+            target[:, b, a] = np.conj(target[:, a, b])
+    autos = np.real(np.einsum('lii->li', target))
+    written = (np.isfinite(target).all(axis=(1, 2)) & (autos > 0.0).all(axis=1))
+    if not written.any():
+        return None
+    # the specification is SI; each plant row is in its own unit
+    unit = np.array([si_factor(plant.outputs[k].unit, plant.outputs[k].quantity) for k in at])
+    through_plant = (plant.frf(lines[written], sample_rate)[:, at, :]
+                     * (unit * np.array(signs))[None, :, None])
+    inverse, _kept = regularized_inverse(through_plant)
+    density = np.real(np.einsum('lii->li', through(inverse, target[written])))
+    volts = np.sqrt(np.maximum(density, 0.0).sum(axis=0) * (lines[1] - lines[0]))
+    return volts if np.all(np.isfinite(volts)) and volts.max() > 0.0 else None
+
+
+def scale_to(plant: ModalPlant, specification: Any,
+             sample_rate: float | None = None) -> float | None:
+    """Scale the plant's drives so that the largest drive `specification` asks
+    for is `SCALED_DRIVE_VRMS` at full level, and say so in its summary and on
+    its drive rows. Nothing in a project states the gain of an amplifier and a
+    shaker, and a simulation has neither: this is the gain a test would be set
+    up with, so that the drives sit inside a setup's ceilings. The force rows
+    still read the force in their own unit.
+
+    Returns the factor each drive was scaled by, or None, with the plant left
+    as it was, when `drive_volts` has nothing to scale by."""
+    volts = drive_volts(plant, specification, sample_rate)
+    if volts is None:
+        return None
+    gain = float(volts.max()) / SCALED_DRIVE_VRMS
+    plant.drive_shape = plant.drive_shape * gain
+    plant.residual = plant.residual * gain
+    force = getattr(plant, 'force_units', 'N')
+    plant.per = (f'volt of drive, each {gain:.4g} {force}, which puts the largest drive '
+                 f'the specification asks for at {SCALED_DRIVE_VRMS:g} V rms')
+    plant.rows = [dict(row, description=str(row.get('description') or '').replace(
+                      'one unit is 1 ', f'one volt is {gain:.4g} '))
+                  if row.get('role') == 'drive' else row for row in plant.rows]
+    return gain
+
+
+def _controls_at(rows: list[dict[str, Any]], controls: Sequence[str]) -> list[dict[str, Any]]:
+    """`rows` with the control role on the acceleration rows at the DOFs `controls`
+    names, and on no other row."""
+    wanted = {_split_sign(str(dof))[0] for dof in controls}
+    out, found = [], set()
+    for row in rows:
+        if row['role'] in ('control', 'monitor'):
+            base = _split_sign(f'{row.get("node")}{str(row.get("direction", "")).strip()}')[0]
+            at = (row['enabled'] and base in wanted
+                  and str(row.get('channel_type', '')).strip() == 'acceleration')
+            if at:
+                found.add(base)
+            row = dict(row, role='control' if at else 'monitor')
+        out.append(row)
+    missing = sorted(wanted - found)
+    if missing:
+        raise ValueError(f'the table has no enabled acceleration row at {", ".join(missing)}, '
+                         'where the specification asks for control')
+    return out
+
+
 def _per_drive(force_per_volt: float | Sequence[float], drives: int) -> np.ndarray:
     values = np.atleast_1d(np.asarray(force_per_volt, dtype=float))
     if values.ndim != 1 or len(values) not in (1, drives):
@@ -502,8 +667,9 @@ def _rows(table: ChannelTable, quantities: tuple[str, ...] | None
 
 
 def modal_plant(shapes: ShapeSet, table: ChannelTable, *,
-                force_per_volt: float | Sequence[float],
+                force_per_volt: float | Sequence[float] | None = None,
                 force_unit: str = 'N',
+                controls: Sequence[str] | None = None,
                 name: str = 'Plant',
                 maximum_frequency: float | None = None,
                 rigid_frequency: float = 1.0,
@@ -600,8 +766,75 @@ def modal_plant(shapes: ShapeSet, table: ChannelTable, *,
             raise ValueError(f'the fitted band, to {band_hz:g} Hz, reaches the Nyquist '
                              f'frequency, {nyquist:g} Hz, of a run at {sample_rate:g} Hz')
 
-    drives, outputs = _rows(table, OUTPUT_QUANTITIES)
-    per_volt = _per_drive(force_per_volt, len(drives)) * si_factor(force_unit, 'force')
+    if not table.has_controller_settings:
+        # as the service sends such a table to a test: every row on, none a drive
+        table = copy.deepcopy(table)
+        table.add_controller_settings()
+    from ..io.run_convert import rows_from_channel_table
+
+    rows = rows_from_channel_table(table)
+    own_force: dict[int, float] = {}
+    if not any(row['role'] == 'drive' and row['enabled'] for row in rows):
+        # the table marks no output channel, so nothing in it says where the structure
+        # is driven but its force references: a force gauge sits where the force goes
+        # in. Each gets a drive, a unit of which is a unit of that force, and the
+        # reference itself becomes a row that reads it. A table with Drive rows is
+        # driven at them, and its references are measurements only.
+        rows, own_force = _drives_from_references(rows)
+    if controls is not None:
+        rows = _controls_at(rows, controls)
+    sent = [row for row in rows if row['enabled']]
+    drives: list[PlantRow] = []
+    outputs: list[PlantRow] = []
+    for row in sent:
+        number = row['index']
+        node, direction = row.get('node'), str(row.get('direction', '')).strip()
+        if node is None or not direction:
+            raise ValueError(f'channel {number} has no node or direction, and a '
+                             "plant's rows are found by them")
+        dof = f'{node}{direction}'
+        if row['role'] == 'reference':
+            # with Drive rows in the table a reference is the drive read back, which the
+            # simulator answers itself: it is no output of the plant
+            continue
+        if row['role'] == 'drive':
+            if row['units'] != 'V':
+                raise ValueError(f'channel {number} is a drive in {row["units"]}; '
+                                 'a drive here is in V')
+            if any(_split_sign(d.dof)[0] == _split_sign(dof)[0] for d in drives):
+                raise ValueError(f'channel {number} is a second drive at '
+                                 f'{_split_sign(dof)[0]}; a plant has one drive at a DOF')
+            drives.append(PlantRow(dof, '', 'V', number))
+            continue
+        quantity = str(row.get('channel_type', '')).strip()
+        if not quantity:
+            raise ValueError(f'channel {number} has no type, so the plant cannot tell '
+                             'what it reads; set its type to acceleration or force')
+        if quantity not in OUTPUT_QUANTITIES:
+            raise ValueError(
+                f'channel {number} is a {quantity}; a plant from modes reads '
+                "accelerations and its drives' forces")
+        if any(o.dof == dof and o.quantity == quantity for o in outputs):
+            raise ValueError(f'channel {number} is a second {quantity} at {dof}')
+        # refuses a unit that is not of the row's type, by name
+        si_factor(row['units'], quantity)
+        outputs.append(PlantRow(dof, quantity, row['units'], number))
+    if not outputs:
+        raise ValueError('the table has no enabled row but its drives, so the '
+                         'plant has nothing to read')
+    if own_force:
+        per_volt = np.array([own_force[row.channel] for row in drives])
+    elif force_per_volt is None:
+        # nothing states the amplifier and shaker's gain, and a simulation needs none:
+        # a volt of drive is one unit of force, in the unit the table's force rows read
+        unit = next((row['units'] for row in rows
+                     if row['enabled'] and str(row.get('channel_type', '')).strip() == 'force'),
+                    force_unit)
+        per_volt = np.full(len(drives), si_factor(unit, 'force'))
+        volt_is = f'volt of drive, each 1 {unit}'
+        force_name = unit
+    else:
+        per_volt = _per_drive(force_per_volt, len(drives)) * si_factor(force_unit, 'force')
 
     keep = np.ones(shapes.num_shapes, dtype=bool)
     if maximum_frequency is not None:
@@ -611,13 +844,17 @@ def modal_plant(shapes: ShapeSet, table: ChannelTable, *,
                 f'a maximum of {maximum_frequency:g} Hz drops every mode; '
                 f'the lowest is at {shapes.frequency.min():.4g} Hz')
     frequency = shapes.frequency[keep].astype(float)
-    if nyquist is not None and frequency.max() >= nyquist:
-        over = frequency >= nyquist
+    # a mode at or above half the sample rate still adds to the response below it. A
+    # plant with a fitted band keeps it, played without its resonance; the plain
+    # filter has no way to play one
+    over = np.zeros(len(frequency), dtype=bool) if nyquist is None else frequency >= nyquist
+    if over.any() and band_hz is None:
         raise ValueError(
             f'{int(over.sum())} mode{"s" * int(over.sum() != 1)} of the set, the lowest '
             f'at {frequency[over].min():.6g} Hz, are at or above the Nyquist frequency, '
-            f'{nyquist:g} Hz, of a run at {sample_rate:g} Hz; set the maximum '
-            'frequency below it to leave them out')
+            f'{nyquist:g} Hz, of a run at {sample_rate:g} Hz; fit the modes over a band '
+            'to keep what they add below it, or set the maximum frequency below it to '
+            'leave them out')
     zeta = shapes.damping[keep].astype(float)
     mass = shapes.modal_mass[keep].astype(np.float64)
     rigid = frequency < float(rigid_frequency)
@@ -661,14 +898,42 @@ def modal_plant(shapes: ShapeSet, table: ChannelTable, *,
             and np.all(np.isfinite(frequency)) and np.all(np.isfinite(zeta))):
         raise ValueError('the shape set holds a value that is not finite at the '
                          "table's DOFs, so the plant cannot be played")
-    return ModalPlant(name=name, outputs=outputs, drives=drives, frequency=frequency,
+    made = ModalPlant(name=name, outputs=outputs, drives=drives, frequency=frequency,
                       q=1.0 / (2.0 * zeta), drive_shape=drive_shape,
                       output_shape=output_shape, residual=residual,
                       band_hz=None if band_hz is None else float(band_hz),
                       transport_delay_samples=int(transport_delay_samples),
                       noise_rms=float(noise_rms), noise_seed=noise_seed,
                       lifted=int(np.count_nonzero(rigid)),
-                      dropped=int(np.count_nonzero(~keep)))
+                      dropped=int(np.count_nonzero(~keep)),
+                      above=int(np.count_nonzero(over)), half_rate_hz=nyquist)
+    # the table as the control service takes it for this plant: its rows in order, a
+    # drive made from a reference among them
+    # a test writes its reference by a control's name, and the rows of a tri-axial sensor
+    # often share one: rows that share a name are named by their DOF as well
+    names = [row.get('description') or '' for row in rows if row['enabled']]
+    rows = [dict(row, description=f'{row.get("node")}{str(row.get("direction", "")).strip()} '
+                                  f'{row.get("description") or ""}'.strip())
+            if row['enabled'] and names.count(row.get('description') or '') > 1 else row
+            for row in rows]
+    made.rows = rows
+    made.driven = ('at its Drive rows' if not own_force else
+                   'at its force references, since the table has no Drive row')
+    if not own_force and force_per_volt is None:
+        made.per = volt_is
+        made.force_units = force_name
+    elif not own_force:
+        made.force_units = force_unit
+    if own_force:
+        by_number = {row['index']: row for row in rows}
+        made.force_units = ' and '.join(dict.fromkeys(
+            next(r['units'] for r in rows
+                 if r['role'] == 'monitor' and r.get('channel_type') == 'force'
+                 and (r.get('node'), r.get('direction')) == (by_number[d.channel].get('node'),
+                                                             by_number[d.channel].get('direction')))
+            for d in drives))
+        made.per = made.force_units + ' of drive'
+    return made
 
 
 def _even_lines(lines: np.ndarray) -> tuple[float, int]:

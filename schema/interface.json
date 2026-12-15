@@ -8431,7 +8431,8 @@
           "delay",
           "noise",
           "name",
-          "modes"
+          "modes",
+          "specification"
         ],
         "min_level": 1
       },
@@ -9381,6 +9382,10 @@
         "min_level": 0
       },
       {
+        "name": "project.checksums",
+        "min_level": 0
+      },
+      {
         "name": "project.children",
         "min_level": 0
       },
@@ -9411,6 +9416,10 @@
       {
         "name": "project.import",
         "min_level": 1
+      },
+      {
+        "name": "project.join",
+        "min_level": null
       },
       {
         "name": "project.journal",
