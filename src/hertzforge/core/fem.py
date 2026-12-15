@@ -4244,15 +4244,12 @@ def _plane_basis(line: np.ndarray) -> np.ndarray:
 def _displacement_frames(geometry: Any) -> dict[int, np.ndarray]:
     """Each node a geometry measures in a turned displacement frame, with
     that frame's axes as rows: the one reading every shape set's DOFs
-    are taken by (`deform._cs_rotations`)."""
-    from ..deform import _cs_rotations
+    are taken by (`deform.node_rotations`); a node in a cylindrical or
+    spherical system has the directions of that system at the node."""
+    from ..deform import node_rotations
 
-    rotations = _cs_rotations(geometry)
-    if not rotations:
-        return {}
-    return {int(node): rotations[int(cs)]
-            for node, cs in zip(geometry.node_id, geometry.node_disp_cs)
-            if int(cs) in rotations}
+    return {int(geometry.node_id[row]): axes
+            for row, axes in node_rotations(geometry).items()}
 
 
 #: modes whose strain energy `_strains_nothing` sums at a time

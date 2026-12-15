@@ -7453,7 +7453,8 @@
           "kind",
           "ids",
           "family",
-          "groups"
+          "groups",
+          "placement"
         ],
         "min_level": 1
       },
@@ -7632,7 +7633,8 @@
           "column",
           "value",
           "family",
-          "groups"
+          "groups",
+          "placement"
         ],
         "min_level": 1
       },

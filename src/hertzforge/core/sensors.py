@@ -100,9 +100,7 @@ def place(table: Any, geometry: Any) -> tuple[list[Sensor], list[str]]:
     models = table['model']
     legs = table['triax_dof']
     known = {int(n) for n in np.asarray(geometry.node_id)}
-    left_out = {'no node': 0, 'node not in the geometry': 0,
-                'no direction': 0,
-                'node in a cylindrical or spherical system': 0}
+    left_out = {'no node': 0, 'node not in the geometry': 0, 'no direction': 0}
     groups: dict[tuple, list[int]] = {}
     for row, channel_type in enumerate(types):
         model = str(models[row]).strip()
@@ -116,11 +114,9 @@ def place(table: Any, geometry: Any) -> tuple[list[Sensor], list[str]]:
             left_out['node not in the geometry'] += 1
             continue
         direction = str(directions[row]).strip().upper()
-        if direction[:1] not in _LEGS:
+        if (direction[:1] not in _LEGS
+                or geometry.dof_direction(f'{node}{direction}') is None):
             left_out['no direction'] += 1
-            continue
-        if geometry.dof_direction(f'{node}{direction}') is None:
-            left_out['node in a cylindrical or spherical system'] += 1
             continue
         entry = lookup(model)
         if entry is not None and MEASURES[entry.kind] != channel_type:

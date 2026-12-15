@@ -952,7 +952,7 @@ projects downloaded from hertzforge.com and opened like any other file.
 | `project.children` | `{"name"}` | what the object holds (below) |
 | `project.averaging` | `{"name","averaging"?}` | `{"regions","note"}` |
 | `project.truncation` | `{"name","truncation"?}` | `{"regions","note"}` |
-| `project.entity_rows` | `{"geometry","kind","family"?,"groups"?,"start","count"}` | `{"rows"}`: more of an entity table that sent its first rows (its `more`) |
+| `project.entity_rows` | `{"geometry","kind","family"?,"groups"?,"placement"?,"start","count"}` | `{"rows"}`: more of an entity table that sent its first rows (its `more`) |
 | `project.mesh_size` | `{"geometry","solids","elements"}` (a Mesh form's values) | `{"value"}`: the element size those solids are likely to hold at, in the display units |
 | `project.show` | `{"objects","records"?,"part"?,"prefs"?,"span"?}` | `{"title","views","note","offers"}` |
 | `project.actions` | `{"objects","records"?,"part"?}` | `{"table"}` |

@@ -548,7 +548,8 @@ def test_a_dofs_direction_reads_through_its_nodes_frame():
     assert np.allclose(geometry.dof_direction('101RZ+'), [0.0, 0.0, 1.0]), \
         'a rotational DOF points along its axis'
     assert np.allclose(geometry.dof_direction('102Z+'), [0.0, 0.0, 1.0])
-    assert geometry.dof_direction('103X+') is None, 'a cylindrical frame is not read'
+    assert geometry.dof_direction('103X+') is not None, \
+        'a cylindrical frame is read at the node (tests/test_curvilinear_systems.py)'
     assert geometry.dof_direction('999X+') is None, 'no such node'
     assert geometry.dof_direction('101') is None, 'no axis'
     bare = hertzforge.Geometry(node_id=[7], node_xyz=[[0, 0, 0]])
