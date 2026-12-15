@@ -41,6 +41,11 @@
 	const count = $derived(tally(rows));
 	const problem = $derived(draftProblem(cal.draft));
 	const whyNot = $derived(!acq.connected ? 'The control service is not connected.' : !acq.isController ? 'Take control to calibrate the station.' : acq.locked ? 'A test run is live.' : null);
+	const seat = $derived(acq.session?.controller ?? null);
+	/** Control can be taken here: connected, not held, and nobody present holds it. */
+	const canClaim = $derived(acq.connected && !acq.isController && (!seat || !seat.present));
+	/** The meter as its identity names it: maker and model. */
+	const meterName = (identity: string) => identity.split(',').map((x) => x.trim()).filter(Boolean).slice(0, 2).join(' ') || identity;
 	const MODES: CalibrateMode[] = ['calibrate', 'verify', 'quick_check'];
 
 	let heading = $state<HTMLElement | null>(null);
@@ -108,6 +113,7 @@
 				</div>
 				<div class="aq-actions">
 					{#if problem}<span class="aq-small aq-muted" data-testid="calibrate-problem">{problem}</span>{:else if whyNot}<span class="aq-small aq-muted">{whyNot}</span>{/if}
+					{#if canClaim && !acq.locked}<button class="btn sm" data-testid="calibrate-claim" disabled={acq.busy === 'Take Control'} onclick={() => acq.claim()}>Take Control</button>{/if}
 					<button class="btn ghost sm" data-testid="calibrate-plan" disabled={!!problem || !acq.connected || cal.busy !== null} onclick={() => cal.showPlan()}>Show the Plan</button>
 					<button class="btn primary sm" data-testid="calibrate-begin" disabled={!!problem || !!whyNot || cal.busy !== null} onclick={() => cal.begin()}>Begin</button>
 				</div>
@@ -115,7 +121,7 @@
 
 			{#if cal.plan}
 				<section class="aq-panel" aria-labelledby="cal-plan-title" data-testid="calibrate-plan-view">
-					<div class="aq-head"><h2 id="cal-plan-title">The Plan</h2><span class="aq-sub">{cal.plan.plan.steps.length} steps on {cal.plan.station.outputs.length} outputs and {cal.plan.station.inputs.length} inputs; meter {cal.plan.meter.identity}.</span></div>
+					<div class="aq-head"><h2 id="cal-plan-title">The Plan</h2><span class="aq-sub">{cal.plan.plan.steps.length} steps on {cal.plan.station.outputs.length} outputs and {cal.plan.station.inputs.length} inputs; meter {meterName(cal.plan.meter.identity)}.</span></div>
 					{#if cal.plan.plan.missing_specs.length}<p class="aq-small">No specification file for {cal.plan.plan.missing_specs.join(', ')}: you will enter its limits.</p>{/if}
 					<ul class="notes">{#each [...cal.plan.notes] as n, i (i)}<li>{n}</li>{/each}</ul>
 				</section>
