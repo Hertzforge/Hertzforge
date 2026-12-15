@@ -6,7 +6,7 @@ The analysis service works at the lowest of your seat level, the site's ceiling 
 
 ## Level 0, observe
 
-`catalog.list`, `drive.inspect`, `op.cancel`, `project.actions`, `project.channel_table`, `project.children`, `project.entity_rows`, `project.journal`, `project.mesh_size`, `project.open_setup`, `project.seeds`, `project.setups`, `project.show`, `project.units`, `recipe.get`, `recipe.list`, `recipe.report`, `recipe.templates`, `recipe.verify`, `report.editor`, `report.render`, `report.templates`, `report.views`, `runlog.form`, `runlog.preview`, `runlog.reload`, `runlog.run_events`, `runlog.state`, `runs.data_folder`, `tables.load`, `units.system`
+`catalog.list`, `drive.inspect`, `op.cancel`, `project.actions`, `project.channel_table`, `project.checksums`, `project.children`, `project.entity_rows`, `project.journal`, `project.mesh_size`, `project.open_setup`, `project.seeds`, `project.setups`, `project.show`, `project.units`, `recipe.get`, `recipe.list`, `recipe.report`, `recipe.templates`, `recipe.verify`, `report.editor`, `report.render`, `report.templates`, `report.views`, `runlog.form`, `runlog.preview`, `runlog.reload`, `runlog.run_events`, `runlog.state`, `runs.data_folder`, `tables.load`, `units.system`
 
 Operations through `op.run` at this level: 0.
 
@@ -32,4 +32,4 @@ Operations through `op.run` at this level: 0.
 
 Never call these.
 
-`files.choose`, `project.claim`, `report.issue`, `report.print`, `runs.delete`
+`files.choose`, `project.claim`, `project.join`, `report.issue`, `report.print`, `runs.delete`

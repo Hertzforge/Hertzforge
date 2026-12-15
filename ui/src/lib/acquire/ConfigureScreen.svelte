@@ -18,6 +18,7 @@
 	import { recorderRows } from './recorder/recorderSetup';
 	import { modelWords, SHOCK_PLANT_WORDS, SINE_STRUCTURE_WORDS, TWR_STRUCTURE_WORDS } from './simModels';
 	import StationPanel from './StationPanel.svelte';
+	import ProjectPlant from './ProjectPlant.svelte';
 	import { onMount } from 'svelte';
 
 	interface Props {
@@ -60,6 +61,7 @@
 
 	function selectedWords(): string {
 		if (!sel) return 'Waiting for the control service.';
+		if (sel.kind === 'sim' && acq.plantHeld) return `Simulator, on the plant "${acq.plantHeld.name}" from the project.`;
 		if (sel.kind === 'sim') return `Simulator, ${sel.inputs} inputs and ${sel.outputs} ${sel.outputs === 1 ? 'output' : 'outputs'} on one shared clock.`;
 		const names = sel.devices.join(', ');
 		return `NI-DAQmx: ${names}. ${sel.inputs} inputs and ${sel.outputs} outputs${sel.timing_family ? `, one clock (${sel.timing_family})` : ''}.`;
@@ -122,6 +124,8 @@
 				</div>
 			</section>
 		{/if}
+
+		{#if draft.kind === 'sim' && acq.simulateOnly && !app.config.embed}<ProjectPlant {app} />{/if}
 
 		<section class="aq-panel use" aria-label="The station in use" data-testid="station-use-bar">
 			<p class="current" data-testid="station-current"><span class="eyebrow">In Use</span> {selectedWords()}</p>

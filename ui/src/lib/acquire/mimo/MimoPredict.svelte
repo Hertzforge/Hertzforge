@@ -112,7 +112,7 @@
 </script>
 
 <div class="predict" data-testid="mimo-predict" data-state={s?.state ?? 'none'} data-phase={s?.phase ?? ''}>
-	{#if !p}
+	{#if !p && !gateFailed}
 		<section class="aq-panel">
 			<div class="aq-head"><h2>Prediction</h2></div>
 			<p class="aq-muted aq-small">
@@ -177,6 +177,9 @@
 					{/if}
 				</section>
 
+				<!-- a failed gate holds the run before any prediction is made: the gates and the
+				     override are shown without one -->
+				{#if p}
 				<section class="aq-panel" aria-labelledby="pd-title" data-testid="predict-drives" data-pass={p.drives_pass}>
 					<div class="aq-head">
 						<h2 id="pd-title">Drive per Output</h2>
@@ -301,9 +304,11 @@
 						<p class="aq-muted aq-small">Reachable is the achievable reference's rms against the reference's over the band; 0 dB is all of it.</p>
 					</section>
 				{/if}
+				{/if}
 			</div>
 
 			<div class="stack">
+				{#if p}
 				<section class="aq-panel" aria-labelledby="pl-title" data-testid="predict-law">
 					<div class="aq-head">
 						<h2 id="pl-title">The Law</h2>
@@ -326,6 +331,7 @@
 						<span class="aq-muted aq-small">With the law and parameters shown; the predicted response is fed back as if measured, so a closed-loop law shows where it settles. The law shown here is the one that engages.</span>
 					</div>
 				</section>
+				{/if}
 
 				<section class="aq-panel engage" aria-labelledby="pe-title" data-testid="predict-engage">
 					<div class="aq-head"><h2 id="pe-title">Engage</h2></div>

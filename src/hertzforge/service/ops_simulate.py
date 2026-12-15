@@ -28,7 +28,7 @@ from typing import Any
 import numpy as np
 
 from . import views as v
-from .descriptors import REQUIRED, Operation, Param
+from .descriptors import Operation, Param
 from .parsing import parse_optional_picks
 from .protocol import core_refusals
 
@@ -37,8 +37,11 @@ SOURCE = Param('source', 'Shape set', 'enum', options_from='objects:shape_set')
 MODES = Param('modes', 'Modes (blank: all)', 'string', default='')
 TABLE = Param('table', 'Channel table', 'enum', options_from='objects:channel_table')
 #: no default: nothing in a project says what a volt of drive does
-FORCE = Param('force_per_volt', 'Force per volt of drive', 'number', default=REQUIRED,
-              unit='N', min=0.0, quantity='force')
+FORCE = Param('force_per_volt', 'Force per volt of drive (a table with Drive rows)', 'number',
+              default=0.0, unit='N', min=0.0, quantity='force')
+#: the object that says where control is; blank leaves the table's own Control flags
+SPECIFICATION = Param('specification', 'Specification (blank: the table\'s controls)', 'string',
+                      default='')
 MAXIMUM = Param('maximum', 'Highest mode kept (0 keeps every mode)', 'number', default=0.0,
                 unit='Hz', min=0.0, step=100.0)
 RIGID = Param('rigid', 'Rigid', 'number', default=1.0, unit='Hz', min=0.01, step=0.5)
@@ -50,7 +53,8 @@ DELAY = Param('delay', 'Delay', 'integer', default=0, unit='samples', min=0, ste
 NOISE = Param('noise', 'Noise on every output (rms, in its unit)', 'number', default=1e-4,
               min=0.0)
 NAME = Param('name', 'Name (blank: the shape set\'s)', 'string', default='')
-PARAMS = (SOURCE, TABLE, FORCE, MAXIMUM, RIGID, RATE, BAND, DELAY, NOISE, NAME, MODES)
+PARAMS = (SOURCE, TABLE, FORCE, MAXIMUM, RIGID, RATE, BAND, DELAY, NOISE, NAME, MODES,
+          SPECIFICATION)
 
 FRFS = Param('source', 'FRFs', 'enum', options_from='objects:frf')
 #: filled from the records picked under the FRFs
@@ -69,6 +73,40 @@ PREVIEW_LINES = 1600
 PREVIEW_ELEMENTS = 24
 
 
+#: The sample rate a plant for a run is made for when neither its settings nor a
+#: flagged specification says one.
+RUN_RATE_HZ = 8192.0
+
+#: How far past the top of the test's band a plant for a run is fitted.
+BAND_MARGIN = 1.1
+
+
+def _for_run(project: Any, params: dict[str, Any]) -> dict[str, Any]:
+    """`params` with what a plant made for a run takes where they leave it
+    unset: the test's sample rate, as a flagged specification seeds it
+    (`setup_convert.specification_frame`), and a band the modes are fitted
+    over, a little past the top of the specification's. A fitted plant plays
+    the structure's own response in the band and keeps every mode given, a
+    mode at or above half the sample rate included."""
+    from ..core.data import Specification
+    from ..io import setup_convert as sc
+
+    rate, top = float(params['sample_rate']), None
+    name = params.get('specification', '').strip()
+    spec = project[name] if name else None
+    if isinstance(spec, Specification):
+        frame = sc.specification_frame(spec)
+        if frame is not None:
+            points, df, top = frame
+            rate = rate or points * df
+        else:
+            top = float(np.max(np.asarray(spec.abscissa, dtype=float)))
+    rate = rate or RUN_RATE_HZ
+    band = float(params['band']) or (sc.BAND_SHARE_OF_RATE * rate if top is None
+                                     else BAND_MARGIN * top)
+    return dict(params, sample_rate=rate, band=band)
+
+
 def _plant(project: Any, params: dict[str, Any]) -> Any:
     """The plant `params` describe, refused in the core's words."""
     whole = project[params['source']]
@@ -84,12 +122,15 @@ def _plant(project: Any, params: dict[str, Any]) -> Any:
                 block_frames=int(params['block']),
                 transport_delay_samples=int(params['delay']),
                 noise_rms=float(params['noise']))
+    if params.get('for_run'):
+        params = _for_run(project, params)
     modes = parse_optional_picks(params.get('modes', ''), whole.num_shapes, 'mode')
     with core_refusals():
         return project.simulation_plant(
             params['source'], params['table'],
             # typed in the display system, here in newtons
-            force_per_volt=float(params['force_per_volt']), force_unit='N',
+            force_per_volt=float(params['force_per_volt']) or None, force_unit='N',
+            specification=params.get('specification', '').strip() or None,
             name=params['name'].strip() or None, modes=modes,
             maximum_frequency=float(params['maximum']) or None,
             rigid_frequency=float(params['rigid']),
@@ -262,13 +303,18 @@ def plant_file(project: Any, params: dict[str, Any]) -> dict[str, Any]:
     """`project.plant_file`: the plant `project.simulation_plant` previews for
     the same values, written as a plant file. Answers the file's path, the
     SHA-256 of its bytes, and the plant's name, kind and summary."""
-    plant = _plant(project, params)
+    plant = _plant(project, dict(params, for_run=True))
     handle, path = tempfile.mkstemp(dir=_folder(), prefix='plant-', suffix='.json')
     os.close(handle)
     with core_refusals():
         checksum = plant.write(path)
-    return {'path': path, 'sha256': checksum, 'name': plant.name, 'kind': plant.kind,
+    said = {'path': path, 'sha256': checksum, 'name': plant.name, 'kind': plant.kind,
             'summary': plant.summary()}
+    # a plant from FRFs is put on the table as it stands: only a plant from modes makes
+    # drives of the table's force references, and so has rows of its own to send
+    if hasattr(plant, 'rows'):
+        said['channels'] = plant.rows
+    return said
 
 
 OPERATIONS = (

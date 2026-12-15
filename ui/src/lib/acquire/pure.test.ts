@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { RequestError } from '$lib/protocol/client.svelte';
 import type { ChannelRow, NiDevice, RandomState, RefusalReason } from '$lib/protocol/types';
 import { primaryAction, runActions, type RunContext } from './actions';
-import { byField, defaultSetup, fromConfig, itemKey, localErrors, toConfig } from './setup';
+import { byField, defaultSetup, fromConfig, holdWords, itemKey, localErrors, toConfig } from './setup';
 import { bindUnbound, newRow, rowFindings, tableChanges } from './table';
 import { clock, db, levelReadout, outcomeTone, overloadNote, RANGE_MEANING, refusalTitle, stationWords, toRefusal, tripFacts } from './words';
 
@@ -245,5 +245,18 @@ describe('readyNote', () => {
 		expect(readyNote([{ label: 'Channels', warnings: 0 }])).toBe('Nothing is missing. Proceed to Run applies the setup.');
 		expect(readyNote([{ label: 'Channels', warnings: 1 }, { label: 'Test', warnings: 0 }])).toBe('Nothing is missing; 1 warning to read on Channels. Proceed to Run applies the setup.');
 		expect(readyNote([{ label: 'Profile', warnings: 2 }, { label: 'Test', warnings: 1 }, { label: 'Limits', warnings: 1 }])).toBe('Nothing is missing; 4 warnings to read on Profile, Test and Limits. Proceed to Run applies the setup.');
+	});
+});
+
+describe('what a level holds for', () => {
+	it('is words in a manual ladder that cannot be handed to automatic, and a typed time anywhere else', () => {
+		// the run holds each level until it is stepped and the last until it is stopped
+		expect(holdWords('manual', true, false)).toBe('until stepped');
+		expect(holdWords('manual', true, true)).toBe('until stopped');
+		// handed back to automatic during the run, the times apply from then on
+		expect(holdWords('manual', false, false)).toBeNull();
+		expect(holdWords('manual', false, true)).toBeNull();
+		expect(holdWords('auto', true, false)).toBeNull();
+		expect(holdWords('auto', true, true)).toBeNull();
 	});
 });

@@ -1375,7 +1375,8 @@
         "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
         "name": {"type": "string", "minLength": 1},
         "kind": {"enum": ["modal", "frf"]},
-        "summary": {"type": "string"}
+        "summary": {"type": "string"},
+        "channels": {"type": "array", "items": {"type": "object"}}
       }
     },
     "tableFileKind": {"enum": ["channels", "breakpoints"]},
