@@ -74,7 +74,7 @@ pub struct ScpiSettings {
 }
 
 /// A line's text: no line breaks, and no `;` (which would start another command).
-fn plain_text(s: &str) -> bool {
+pub(crate) fn plain_text(s: &str) -> bool {
     !s.chars().any(|c| c.is_control() || c == ';')
 }
 
@@ -480,6 +480,21 @@ impl Scpi {
 
     fn query(&mut self, line: &str) -> Result<String, Error> {
         Ok(self.exchange(line, true)?.unwrap_or_default())
+    }
+
+    /// Send one line that has no answer, then check the error queue when the
+    /// settings ask for it. For a driver built on this one ([`crate::meter`]).
+    pub(crate) fn send_line(&mut self, line: &str) -> Result<(), Error> {
+        self.exchange(line, false)?;
+        self.errors(line)
+    }
+
+    /// Send one query and return its answer, then check the error queue when the
+    /// settings ask for it.
+    pub(crate) fn ask_line(&mut self, line: &str) -> Result<String, Error> {
+        let a = self.query(line)?;
+        self.errors(line)?;
+        Ok(a)
     }
 
     /// The instrument's error queue's first entry, as a failure.
