@@ -2452,8 +2452,9 @@ class Project(dict):
             nodes = {one.node for one in recovered.sensors}
             points = {int(node): xyz for node, xyz in zip(held.node_id, held.node_xyz, strict=True)
                       if int(node) in nodes}
-            # a node in a cylindrical or spherical system has no direction here: placed, its
-            # axes the data's, and not compared
+            # a node in a cylindrical or spherical system is measured along that system's
+            # directions at the node (`Geometry.displacement_axes`), held and compared as any
+            # turned system is
             directions = {node: [held.dof_direction(f'{node}{axis}+') for axis in 'XYZ']
                           for node in points}
             axes = {node: np.array(rows) for node, rows in directions.items()
