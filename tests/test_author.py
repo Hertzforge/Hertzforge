@@ -12,6 +12,8 @@ script reads as a sequence of statements.
 
 from __future__ import annotations
 
+import dataclasses
+
 import numpy as np
 import pytest
 from conftest import fixture_path
@@ -1027,6 +1029,13 @@ def test_a_band_edit_of_every_channel_keeps_the_cross_terms_a_sheet_cannot_state
         level = np.real(out.ordinate[record])[lit]
         assert np.allclose(out.limits['abort_upper'][record][lit], level * 1e3)
         assert np.allclose(out.limits['abort_lower'][record][lit], level * 1e-3)
+    # a sheet moved off the specification's lines is a new specification of what it states
+    moved = SpecificationDraft.from_specification(project['Measured'])
+    moved = dataclasses.replace(moved, frequencies=[*moved.frequencies[:-1],
+                                                    moved.frequencies[-1] + 1.0])
+    project.author_specification('Measured', moved, replace=True)
+    assert project['Measured'].num_records == 2, 'the cross terms have no lines to stay on'
+    project['Measured'] = out
     # every pair stated, or the sheet in another form: the specification is the sheet's
     stated = SpecificationDraft.from_specification(out).with_all_pairs(0.0)
     project.author_specification('Measured', stated, replace=True)
