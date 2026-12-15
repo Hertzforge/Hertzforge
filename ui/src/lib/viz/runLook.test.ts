@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import type { Series, SpectrumView } from '$lib/protocol/types';
 import { limitZones, overRunLook, RUN_REFERENCE, runLook } from './runLook';
 
-const lines = [10, 12, 14];
-const edges = [9, 11, 13, 15];
+const lines = Float64Array.from([10, 12, 14]);
+const edges = Float64Array.from([9, 11, 13, 15]);
 const stepped = (name: string, role: Series['role'], v: number): Series => ({ name, role, x: lines, y: lines.map(() => v), shape: 'steps', edges });
 
 function control(extra: Series[] = []): SpectrumView {
@@ -47,8 +47,8 @@ describe('a run plot in the report look', () => {
 	});
 
 	it('takes a decimated limit’s outer edge: a high line’s largest value, a low line’s smallest', () => {
-		const high: Series = { ...stepped('Abort high', 'abort', 4), y_min: [3, 3, 3] };
-		const low: Series = { ...stepped('Abort low', 'abort', 0.25), y_min: [0.2, 0.2, 0.2] };
+		const high: Series = { ...stepped('Abort high', 'abort', 4), y_min: Float64Array.from([3, 3, 3]) };
+		const low: Series = { ...stepped('Abort low', 'abort', 0.25), y_min: Float64Array.from([0.2, 0.2, 0.2]) };
 		const { zones } = limitZones([stepped('Control', 'measured', 1), high, low]);
 		expect(zones.find((z) => z.kind === 'over')?.lower?.[0]).toBe(4);
 		expect(zones.find((z) => z.kind === 'under')?.upper?.[0]).toBe(0.2);

@@ -347,8 +347,8 @@ describe('ASDs only: every control a tile of its own', () => {
 });
 
 describe('a control’s cell in the report look', () => {
-	const lines = [10, 100, 1000];
-	const edges = [10 ** 0.5, 10 ** 1.5, 10 ** 2.5, 10 ** 3.5];
+	const lines = Float64Array.from([10, 100, 1000]);
+	const edges = Float64Array.from([10 ** 0.5, 10 ** 1.5, 10 ** 2.5, 10 ** 3.5]);
 	const curve = (name: string, role: SpectrumView['series'][number]['role'], v: number) => ({ name, role, x: lines, y: lines.map(() => v), shape: 'steps' as const, edges });
 	const own: SpectrumView = {
 		view: 'spectrum',
