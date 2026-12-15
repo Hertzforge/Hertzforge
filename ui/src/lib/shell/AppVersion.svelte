@@ -1,51 +1,146 @@
 <script lang="ts">
 	/**
-	 * The foot of the rail: the version this is and, in the desktop app, whether a newer one is
-	 * published, as the check at startup found. It only says so: there is nothing to press. Until
-	 * the updater answers, and when it gives no answer (a closed network, a browser with no
-	 * updater), only the version is shown: the app never says it is up to date without being told.
+	 * The foot of the rail: the version this is, with a mark beside it once the updater has
+	 * answered, a check when this is the version published and an up arrow when a newer one is.
+	 * The app asks at launch only when the person has turned that on, in the menu the version
+	 * opens; otherwise the mark comes only from Check for Updates. Until the updater
+	 * answers, and when it gives no answer (a closed network, a browser), the version stands alone:
+	 * the app never says it is up to date without being told.
 	 */
 	import { onMount } from 'svelte';
 	import { version } from '../../../package.json';
-	import { publishedAtStartup, type Published } from './updates';
+	import Icon from './Icon.svelte';
+	import { checkForUpdates, checksOnLaunch, hasUpdater, onPublished, publishedAtLaunch, setChecksOnLaunch, type Published } from './updates';
 
+	const desktop = hasUpdater();
 	let found = $state<Published>(null);
-	onMount(() => void publishedAtStartup().then((answer) => (found = answer)));
+	let onLaunch = $state(checksOnLaunch());
+	let open = $state(false);
+	let foot: HTMLDivElement;
+
+	onMount(() => {
+		const stop = onPublished((answer) => (found = answer));
+		void publishedAtLaunch();
+		return stop;
+	});
+
+	const mark = $derived(
+		found === 'newer'
+			? { icon: 'update' as const, words: 'A newer version is published: Check for Updates installs it' }
+			: found === 'current'
+				? { icon: 'check' as const, words: 'Up to date: this is the version published' }
+				: null
+	);
+
+	function setOnLaunch(on: boolean) {
+		onLaunch = on;
+		void setChecksOnLaunch(on);
+	}
 </script>
 
-<div class="foot">
-	<span class="version" data-testid="app-version">v{version}</span>
-	{#if found}
-		<span class="status" class:newer={found === 'newer'} data-testid="app-update">{found === 'newer' ? 'New Version Available' : 'Up to Date'}</span>
+<svelte:window
+	onclick={(e) => open && !foot.contains(e.target as Node) && (open = false)}
+	onkeydown={(e) => open && e.key === 'Escape' && (open = false)}
+/>
+
+<div class="foot" bind:this={foot}>
+	{#if desktop}
+		<button
+			class="version"
+			data-testid="app-version"
+			aria-expanded={open}
+			title={mark ? `v${version}. ${mark.words}.` : `v${version}. Click for updates.`}
+			onclick={() => (open = !open)}
+		>
+			v{version}
+			{#if mark}
+				<span class="mark {found}" data-testid="app-update" data-found={found} aria-label={mark.words}><Icon name={mark.icon} size={9} /></span>
+			{/if}
+		</button>
+		{#if open}
+			<div class="menu" data-testid="app-update-menu">
+				<label>
+					<input type="checkbox" data-testid="app-update-on-launch" checked={onLaunch} onchange={(e) => setOnLaunch(e.currentTarget.checked)} />
+					Check for updates on launch
+				</label>
+				<button class="btn" onclick={() => ((open = false), void checkForUpdates())}>Check for Updates Now</button>
+			</div>
+		{/if}
+	{:else}
+		<span class="version" data-testid="app-version">v{version}</span>
 	{/if}
 </div>
 
 <style>
-	/* small, and close in the window's corner; the longer line has to fit the rail on one line */
+	/* small, and close in the window's corner */
 	.foot {
+		position: relative;
 		display: flex;
 		flex: none;
-		flex-direction: column;
-		align-items: center;
+		justify-content: center;
 		padding: 4px 2px 3px;
 		border-top: 1px solid var(--line-1);
-		font-size: 6.5px;
+		font-size: 9px;
 		line-height: 1.2;
 	}
 
 	.version {
+		display: inline-flex;
+		align-items: center;
+		gap: 3px;
+		padding: 1px 3px;
 		color: var(--text-3);
+		background: none;
+		border: none;
+		border-radius: 3px;
+		font: inherit;
 		font-variant-numeric: tabular-nums;
 	}
 
-	.status {
-		padding: 1px 0;
-		color: var(--version-current);
-		font-weight: var(--weight-medium);
-		white-space: nowrap;
+	button.version {
+		cursor: pointer;
 	}
 
-	.status.newer {
+	button.version:hover {
+		color: var(--text-2);
+		background: var(--bg-2);
+	}
+
+	.mark {
+		display: inline-flex;
+		stroke-width: 2;
+	}
+
+	.mark.current {
+		color: var(--version-current);
+	}
+
+	.mark.newer {
 		color: var(--version-newer);
+	}
+
+	.menu {
+		position: absolute;
+		left: 4px;
+		bottom: calc(100% + 4px);
+		z-index: 20;
+		display: flex;
+		flex-direction: column;
+		gap: var(--sp-2);
+		width: max-content;
+		padding: var(--sp-2) var(--sp-3);
+		color: var(--text-1);
+		background: var(--bg-2);
+		border: 1px solid var(--line-2);
+		border-radius: 6px;
+		box-shadow: var(--shadow-pop);
+		font-size: var(--text-sm);
+	}
+
+	.menu label {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		white-space: nowrap;
 	}
 </style>

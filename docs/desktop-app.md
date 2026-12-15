@@ -353,12 +353,15 @@ tag is made, run the tag workflow by hand on `main`.
 
 ## Updates
 
-As it opens, the app asks once whether a newer version is published. The foot of the workspace rail
-shows the version the app is and, under it, "Up to Date" in green or "New Version Available" in red.
-It only says so: there is nothing to press, no dialog opens, and nothing is downloaded or installed.
-It says "Up to Date" only when the updater answered that no newer version is published. Until the
-answer comes, and with no answer, as on a closed network, it shows the version alone. A browser has
-no updater and shows the version alone.
+The foot of the workspace rail shows the version the app is. In the desktop app, clicking it opens
+a menu with Check for Updates Now and a box, Check for updates on launch, which is off until the
+person turns it on: the app makes no request of its own beyond its services, because test labs run
+on closed networks. With the box on, the app asks the updater once as it opens. Once the updater
+has answered, at launch or from Check for Updates, a mark beside the version says what it found: a
+green check when this is the version published, an amber up arrow when a newer one is. The mark
+only says so; installing is left to Check for Updates. Until the updater answers, and with no
+answer, as on a closed network, the version stands alone. A browser has no updater and shows the
+version alone.
 
 Check for Updates, in the shell's command palette, asks the Tauri updater: it reads the latest
 release's `latest.json`, says through a native dialog whether a newer version is published, and on
@@ -366,7 +369,7 @@ Install downloads that release's `Hertzforge-macOS-<Arch>.app.tar.gz`, verifies 
 public key in `desktop/tauri.conf.json` (`plugins.updater.pubkey`), replaces the app and relaunches.
 From Install to the relaunch the shell shows a bar over the window: the megabytes downloaded of the
 archive's size, then installing, then relaunching.
-That is only when asked. The archive is the signed, stapled app
+That is only when asked, or at launch when the person turned that on. The archive is the signed, stapled app
 the same run notarized, tarred after signing and signed again with the updater's key by
 `tauri signer sign`; `desktop/packaging/updater_manifest.py` writes the manifest beside it.
 

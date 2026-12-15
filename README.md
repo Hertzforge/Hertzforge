@@ -84,9 +84,9 @@ time, so building and testing need no NI software installed.
   or MPL-2.0. The shell bundles its npm packages into one build, so those are permissive only, with
   OFL-1.1 for bundled fonts. No GPL, AGPL or SSPL anywhere. The one exception is Intel's oneMKL,
   which the sparse modal solve factors with on x86-64 Windows and Linux (`THIRD_PARTY_NOTICES.md`).
-- The app makes no network requests beyond its own services, but for one that asks, as the desktop app
-  opens, whether a newer version is published (`docs/desktop-app.md`, "Updates"). Fonts and assets are
-  bundled, because test labs run on closed networks, and there the app works the same without an answer.
+- The app makes no network requests beyond its own services, but for the update check the person
+  asks for, or turns on for each launch (`docs/desktop-app.md`, "Updates"). Fonts and assets are
+  bundled, because test labs run on closed networks.
 
 ### Run
 
