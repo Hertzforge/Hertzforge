@@ -210,6 +210,13 @@ const REVIEWED_CONTROLLER_CRATES: &[&str] = &[
     // and `hertzforge-sdm` alone, built for WebAssembly as the other law math is),
     // reviewed 2026-11-29 with the laws it serves. Written here, so on LAW_CRATES.
     "hertzforge-mimo-twr-law-math",
+    // Station calibration, reviewed 2026-12-15: the calibration record, its status
+    // and corrections (`hertzforge-calibration`, MIT, written here), reached through
+    // `hertzforge-station`, which reads a station's records when it builds the
+    // station. Its `[dependencies]` are `serde`, `serde_json` and `sha2`; it names no
+    // backend and reaches no hardware. Corrections are applied by the station's
+    // backend decorator, not by this crate.
+    "hertzforge-calibration",
 ];
 
 /// Every controller crate the repository holds (`crates/hertzforge-*`), each reviewed for
