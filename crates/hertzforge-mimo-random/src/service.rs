@@ -135,6 +135,39 @@ pub struct IdentificationSet {
 }
 
 /// The run's drive and estimate state between loops.
+/// The noise floor and the identification as they are measured, for the screen
+/// only: each running estimate is replaced segment by segment, so the plots fill
+/// in while the drives play rather than after. Nothing on the drive path reads it.
+#[derive(Default)]
+struct LiveIdent {
+    /// Each control's noise floor so far (control space, line-major `lines * n_r`).
+    noise: Vec<f64>,
+    /// Each control's PSD under the identification drive so far, at the level it
+    /// played (control space, line-major).
+    response: Vec<f64>,
+    /// The FRF the law will see, its condition number and each control's multiple
+    /// coherence, from the identification record so far.
+    frf: Option<MatrixStack>,
+    condition: Vec<f64>,
+    coherence: Vec<f64>,
+}
+
+/// Where a running identification is: the level search, then the record.
+struct IdentRun {
+    vrms: Vec<f64>,
+    steps: usize,
+    acc: Option<Estimate>,
+    recording: bool,
+}
+
+/// The plant measured from an identification estimate.
+struct PlantEstimate {
+    frf: MatrixStack,
+    coherence: Vec<f64>,
+    frf_law: MatrixStack,
+    condition: Vec<f64>,
+}
+
 struct LoopState {
     /// The accumulated estimate, at the level the run is at.
     est: Option<Estimate>,
@@ -240,6 +273,9 @@ pub struct MimoRandomService {
     ident: Option<IdentificationSet>,
     ident_loaded: bool,
     noise: Option<HermitianStack>,
+    noise_acc: Option<Estimate>,
+    ident_run: Option<IdentRun>,
+    live: LiveIdent,
     /// Physical FRF of the controls and of the limit channels.
     frf_c: Option<MatrixStack>,
     frf_l: Option<MatrixStack>,
@@ -516,6 +552,9 @@ impl MimoRandomService {
             ident: None,
             ident_loaded: false,
             noise: None,
+            noise_acc: None,
+            ident_run: None,
+            live: LiveIdent::default(),
             frf_c: None,
             frf_l: None,
             frf_law: None,
@@ -1442,24 +1481,42 @@ impl MimoRandomService {
 
     /// Measure the controls with the drives off: `NoiseFloor -> SysId`.
     pub fn run_noise_floor(&mut self) -> Result<(), MimoError> {
+        self.noise_floor_step()?;
+        while self.state == MimoState::NoiseFloor {
+            self.noise_floor_step()?;
+        }
+        Ok(())
+    }
+
+    /// One segment of the noise floor, then `NoiseFloor -> SysId` once it holds
+    /// the frames asked for. A host calls this once per step, so the noise floor
+    /// can be shown as it builds and a stop is answered between segments.
+    pub fn noise_floor_step(&mut self) -> Result<(), MimoError> {
         if self.state != MimoState::NoiseFloor {
             return Err(MimoError::BadState(format!(
                 "the noise floor is measured right after arming; the run is {:?}",
                 self.state
             )));
         }
-        let zero = DriveFactor::zeros(self.lines, self.n_d, self.n_d);
-        let mut acc: Option<Estimate> = None;
         let want = self.cfg.identification.noise_frames;
-        while acc.as_ref().map(|e| e.frames).unwrap_or(0) < want {
+        if self.noise_acc.as_ref().map(|e| e.frames).unwrap_or(0) < want {
+            let zero = DriveFactor::zeros(self.lines, self.n_d, self.n_d);
             let (seg, drives) = self.play(&zero, None)?;
             if !self.segment_protections(&seg, &vec![0.0; self.n_d]) {
                 return Ok(());
             }
             let e = self.estimate(&seg, &drives);
-            acc = Some(merge(acc, e));
+            let acc = merge(self.noise_acc.take(), e);
+            if let Ok(v) = self.to_control(&acc.g_cc) {
+                self.live.noise = hertzforge_sdm::linalg::diagonals(&v);
+            }
+            let done = acc.frames >= want;
+            self.noise_acc = Some(acc);
+            if !done {
+                return Ok(());
+            }
         }
-        let e = acc.expect("at least one segment");
+        let e = self.noise_acc.take().expect("at least one segment");
         self.noise = Some(e.g_cc.clone());
         self.note(format!("Noise floor measured over {} frames.", e.frames));
         self.transition(MimoState::SysId);
@@ -1558,6 +1615,17 @@ impl MimoRandomService {
     /// `frames` Welch frames. Every absolute protection is armed. `SysId -> Gate`,
     /// or `Aborted` with the trip recorded (and `Ok`).
     pub fn run_identification(&mut self) -> Result<(), MimoError> {
+        self.identification_step()?;
+        while self.state == MimoState::SysId {
+            self.identification_step()?;
+        }
+        Ok(())
+    }
+
+    /// One segment of the identification: a step of the level search, or a
+    /// segment of the record; the last adopts it (`SysId -> Gate`). A host calls
+    /// this once per step, so the plant can be shown as it builds.
+    pub fn identification_step(&mut self) -> Result<(), MimoError> {
         if self.state != MimoState::SysId {
             return Err(MimoError::BadState(format!(
                 "identification follows the noise floor; the run is {:?}",
@@ -1565,14 +1633,17 @@ impl MimoRandomService {
             )));
         }
         let id = self.cfg.identification;
-        let mut vrms = vec![id.start_vrms; self.n_d];
         let target = -id.below_reference_db;
-        let mut steps = 0usize;
-        let mut acc: Option<Estimate>;
-        // The level search.
-        loop {
-            let factor = self.ident_factor(&vrms);
-            if steps == 0 {
+        let mut run = self.ident_run.take().unwrap_or_else(|| IdentRun {
+            vrms: vec![id.start_vrms; self.n_d],
+            steps: 0,
+            acc: None,
+            recording: false,
+        });
+        if !run.recording {
+            // A step of the level search.
+            let factor = self.ident_factor(&run.vrms);
+            if run.steps == 0 {
                 self.need_lag = true;
             }
             let (seg, drives) = self.play(&factor, None)?;
@@ -1585,34 +1656,39 @@ impl MimoRandomService {
                 return Ok(());
             }
             let level = self.level_vs_reference(&e.g_cc)?;
-            steps += 1;
+            run.steps += 1;
+            self.show_identification(&e, false);
             if (level - target).abs() <= id.tolerance_db {
-                acc = Some(e);
-                break;
+                run.acc = Some(e);
+                run.recording = true;
+            } else {
+                let at_limit = run
+                    .vrms
+                    .iter()
+                    .zip(&self.cfg.drives)
+                    .all(|(v, d)| *v >= d.pretest_max_vrms * (1.0 - 1e-9));
+                if (level < target && at_limit) || run.steps >= id.max_steps || !level.is_finite() {
+                    let msg = format!(
+                        "the controls reached {level:.1} dB against the reference after {} \
+                         steps, short of {target:.1} dB within {:.1} dB, with each drive at \
+                         most at its identification limit; raise the identification limits or \
+                         check the wiring and sensitivities",
+                        run.steps, id.tolerance_db
+                    );
+                    self.note(msg.clone());
+                    return Err(MimoError::IdentUnreachable(msg));
+                }
+                let gain = 10f64.powf(((target - level) / 20.0).clamp(-1.0, 1.0));
+                for (v, d) in run.vrms.iter_mut().zip(&self.cfg.drives) {
+                    *v = (*v * gain).min(d.pretest_max_vrms);
+                }
             }
-            let at_limit = vrms
-                .iter()
-                .zip(&self.cfg.drives)
-                .all(|(v, d)| *v >= d.pretest_max_vrms * (1.0 - 1e-9));
-            if (level < target && at_limit) || steps >= id.max_steps || !level.is_finite() {
-                let msg = format!(
-                    "the controls reached {level:.1} dB against the reference after {steps} \
-                     steps, short of {target:.1} dB within {:.1} dB, with each drive at most at \
-                     its identification limit; raise the identification limits or check the \
-                     wiring and sensitivities",
-                    id.tolerance_db
-                );
-                self.note(msg.clone());
-                return Err(MimoError::IdentUnreachable(msg));
-            }
-            let gain = 10f64.powf(((target - level) / 20.0).clamp(-1.0, 1.0));
-            for (v, d) in vrms.iter_mut().zip(&self.cfg.drives) {
-                *v = (*v * gain).min(d.pretest_max_vrms);
-            }
+            self.ident_run = Some(run);
+            return Ok(());
         }
-        // The record.
-        while acc.as_ref().map(|e| e.frames).unwrap_or(0) < id.frames {
-            let factor = self.ident_factor(&vrms);
+        // A segment of the record.
+        if run.acc.as_ref().map(|e| e.frames).unwrap_or(0) < id.frames {
+            let factor = self.ident_factor(&run.vrms);
             let (seg, drives) = self.play(&factor, None)?;
             let rms = Self::record_rms(&drives);
             if !self.segment_protections(&seg, &rms) {
@@ -1622,21 +1698,44 @@ impl MimoRandomService {
             if !self.limit_aborts(&e, 0.0) {
                 return Ok(());
             }
-            acc = Some(merge(acc, e));
+            let acc = merge(run.acc.take(), e);
+            let done = acc.frames >= id.frames;
+            if !done {
+                self.show_identification(&acc, true);
+                run.acc = Some(acc);
+                self.ident_run = Some(run);
+                return Ok(());
+            }
+            run.acc = Some(acc);
         }
-        let e = acc.expect("identification record");
+        let e = run.acc.take().expect("identification record");
+        self.show_identification(&e, false);
         let level = self.level_vs_reference(&e.g_cc)?;
-        self.finish_identification(e, vrms, level, steps)?;
+        self.finish_identification(e, run.vrms, level, run.steps)?;
         Ok(())
     }
 
-    fn finish_identification(
-        &mut self,
-        e: Estimate,
-        vrms: Vec<f64>,
-        level_db: f64,
-        steps: usize,
-    ) -> Result<(), MimoError> {
+    /// The identification so far, for the screen: the controls' PSD, and with
+    /// `plant` the FRF, its condition number and the multiple coherence. A
+    /// failure here only leaves the screen as it was.
+    fn show_identification(&mut self, e: &Estimate, plant: bool) {
+        if let Ok(v) = self.to_control(&e.g_cc) {
+            self.live.response = hertzforge_sdm::linalg::diagonals(&v);
+        }
+        if !plant {
+            return;
+        }
+        if let Ok(p) = self.plant_estimate(e) {
+            self.live.frf = Some(p.frf_law);
+            self.live.condition = p.condition;
+            self.live.coherence = p.coherence;
+        }
+    }
+
+    /// The FRF from the drives to every response, the controls' multiple
+    /// coherence, the FRF the law sees and its condition number, from an
+    /// identification estimate.
+    fn plant_estimate(&self, e: &Estimate) -> Result<PlantEstimate, MimoError> {
         let frf = la(pool::h1_frf(
             &e.g_rd,
             &e.g_dd,
@@ -1656,6 +1755,27 @@ impl MimoRandomService {
         let h_c = crate::estimate::rows(&frf, 0..self.n_c);
         let frf_law = self.frf_to_law(&h_c)?;
         let condition = la(pool::condition_numbers(&frf_law, self.band))?;
+        Ok(PlantEstimate {
+            frf,
+            coherence,
+            frf_law,
+            condition,
+        })
+    }
+
+    fn finish_identification(
+        &mut self,
+        e: Estimate,
+        vrms: Vec<f64>,
+        level_db: f64,
+        steps: usize,
+    ) -> Result<(), MimoError> {
+        let PlantEstimate {
+            frf,
+            coherence,
+            condition,
+            ..
+        } = self.plant_estimate(&e)?;
         let set = IdentificationSet {
             setup_hash: self.setup_hash(),
             frf,
@@ -1695,6 +1815,9 @@ impl MimoRandomService {
             self.achievable_diag = hertzforge_sdm::linalg::diagonals(&ach);
             self.achievable = Some(Arc::new(ach));
         }
+        self.live.frf = None;
+        self.live.condition = Vec::new();
+        self.live.coherence = Vec::new();
         self.coherence = set.coherence.clone();
         self.coherence_law = None;
         self.condition = set.condition.clone();
@@ -1827,6 +1950,8 @@ impl MimoRandomService {
             } else {
                 None
             };
+        self.live.response = pick_lines(&self.live.response, n_c);
+        self.live.noise = pick_lines(&self.live.noise, n_c);
         self.cfg.controls = keep.iter().map(|&i| self.cfg.controls[i]).collect();
         self.cfg.reference.sdm = pick_h(&self.cfg.reference.sdm, &keep);
         self.cfg.reference.tolerances = tolerances.clone();
@@ -3267,11 +3392,21 @@ impl MimoRandomService {
             reference: &self.reference,
             tolerances: &self.cfg.reference.tolerances,
             response_full: self.ls.response_full.as_ref(),
+            live_response: &self.live.response,
+            noise: &self.live.noise,
             error_lines: &self.ls.error_lines,
             drive_full: &self.ls.drive_full,
-            frf: self.frf_law.as_ref(),
-            coherence: &self.coherence,
-            condition: &self.condition,
+            frf: self.frf_law.as_ref().or(self.live.frf.as_ref()),
+            coherence: if self.coherence.is_empty() {
+                &self.live.coherence
+            } else {
+                &self.coherence
+            },
+            condition: if self.condition.is_empty() {
+                &self.live.condition
+            } else {
+                &self.condition
+            },
             caps: self.ls.caps.as_ref(),
             prediction: self.prediction.as_ref(),
             diagnostics: &self.ls.diagnostics,

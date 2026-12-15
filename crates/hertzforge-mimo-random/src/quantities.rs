@@ -27,6 +27,9 @@ pub enum MimoQuantity {
     Psd(usize),
     /// The reference PSD of control `i` with its alarm and abort lines.
     Ref(usize),
+    /// Control `i`'s noise floor, measured with the drives off; answered until the
+    /// first loop is judged.
+    Noise(usize),
     /// Coherence between controls `i` and `j`.
     Coh(usize, usize),
     /// Phase between controls `i` and `j`, degrees.
@@ -98,6 +101,11 @@ pub(crate) struct View<'a> {
     pub reference: &'a HermitianStack,
     pub tolerances: &'a Tolerances,
     pub response_full: Option<&'a HermitianStack>,
+    /// Each control's PSD under the identification drive (line-major), drawn as
+    /// the control's PSD until the first loop is judged.
+    pub live_response: &'a [f64],
+    /// Each control's noise floor (line-major), empty until it is measured.
+    pub noise: &'a [f64],
     pub error_lines: &'a [f64],
     pub drive_full: &'a HermitianStack,
     pub frf: Option<&'a MatrixStack>,
@@ -122,6 +130,8 @@ pub struct QuantitySnapshot {
     pub(crate) tolerances: std::sync::Arc<Tolerances>,
     pub(crate) achievable: Option<std::sync::Arc<HermitianStack>>,
     pub(crate) response_full: Option<HermitianStack>,
+    pub(crate) live_response: Vec<f64>,
+    pub(crate) noise: Vec<f64>,
     pub(crate) error_lines: Vec<f64>,
     pub(crate) drive_full: HermitianStack,
     pub(crate) frf: Option<MatrixStack>,
@@ -144,6 +154,8 @@ impl QuantitySnapshot {
             reference: &self.reference,
             tolerances: &self.tolerances,
             response_full: self.response_full.as_ref(),
+            live_response: &self.live_response,
+            noise: &self.noise,
             error_lines: &self.error_lines,
             drive_full: &self.drive_full,
             frf: self.frf.as_ref(),
@@ -273,6 +285,17 @@ impl MimoRandomService {
             tolerances: self.tolerances_shared(),
             achievable: self.achievable_shared(),
             response_full: v.response_full.cloned(),
+            // Read only until the first loop is judged.
+            live_response: if v.response_full.is_none() {
+                v.live_response.to_vec()
+            } else {
+                Vec::new()
+            },
+            noise: if v.response_full.is_none() {
+                v.noise.to_vec()
+            } else {
+                Vec::new()
+            },
             error_lines: v.error_lines.to_vec(),
             drive_full: v.drive_full.clone(),
             frf: v.frf.cloned(),
@@ -297,11 +320,25 @@ impl View<'_> {
         };
         match q {
             MimoQuantity::Psd(i) if *i < n_r => {
-                let r = v.response_full?;
+                // Before the first loop, the identification's response at the level
+                // it played.
+                let y = match v.response_full {
+                    Some(r) => v.band_of(|l| r.get(l, *i, *i).re * p),
+                    None if v.live_response.len() == v.lines * n_r => {
+                        v.band_of(|l| v.live_response[l * n_r + *i])
+                    }
+                    None => return None,
+                };
+                Some(v.grid("psd", "units^2/Hz", vec![t("measured", y)]))
+            }
+            MimoQuantity::Noise(i) if *i < n_r => {
+                if v.response_full.is_some() || v.noise.len() != v.lines * n_r {
+                    return None;
+                }
                 Some(v.grid(
-                    "psd",
+                    "noise",
                     "units^2/Hz",
-                    vec![t("measured", v.band_of(|l| r.get(l, *i, *i).re * p))],
+                    vec![t("noise floor", v.band_of(|l| v.noise[l * n_r + *i]))],
                 ))
             }
             MimoQuantity::Ref(i) if *i < n_r => {
@@ -565,6 +602,7 @@ impl MimoRandomService {
         &[
             "psd",
             "ref",
+            "noise",
             "coh",
             "phase",
             "csd_mag",

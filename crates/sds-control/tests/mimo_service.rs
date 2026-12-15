@@ -1375,3 +1375,85 @@ async fn mimo_random_a_take_back_during_an_agents_start_is_quick_and_nothing_dri
     assert_eq!(rep["loops"], 0, "{rep}");
     eprintln!("take-back answered in {took:?}");
 }
+
+/// The names of a data frame's plot's curves, by plot id.
+fn curve_names(e: &support::Event, id: &str) -> Vec<String> {
+    e.data()["plots"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|p| p["id"] == id)
+        .flat_map(|p| p["views"].as_array().cloned().unwrap_or_default())
+        .flat_map(|v| v["series"].as_array().cloned().unwrap_or_default())
+        .filter_map(|s| s["name"].as_str().map(str::to_owned))
+        .collect()
+}
+
+#[tokio::test]
+async fn mimo_random_the_noise_floor_and_the_identification_are_drawn_as_they_are_measured() {
+    let svc = Service::with_options(real_options(
+        8.0,
+        Duration::from_secs(600),
+        Duration::from_secs(5),
+    ));
+    let addr = serve(svc).await;
+    let mut c = Client::connect(addr).await;
+    let mut obs = Client::connect(addr).await;
+    controller(&mut c).await;
+    let mut s = setup(json!([{"db": 0}]), 600.0, true);
+    s["identification"]["noise_frames"] = json!(96);
+    s["identification"]["frames"] = json!(192);
+    let set = c.ok("mimo_random.setup", json!({ "setup": s })).await;
+    assert_eq!(set["validation"]["ok"], true, "{set}");
+    obs.ok(
+        "mimo_random.subscribe",
+        json!({"rate_hz": 10, "plots": [
+            {"id": "p0", "quantity": "psd", "index": 0, "points": 256},
+            {"id": "fr", "quantity": "frf", "pair": [1, 2], "points": 256}
+        ]}),
+    )
+    .await;
+    c.ok("mimo_random.start", json!({})).await;
+    wait_mimo(&mut obs, "the review hold", |d| {
+        d["phase"] == "awaiting_review"
+    })
+    .await;
+
+    // What each data frame drew, by the phase the last status before it named.
+    let mut phase = String::new();
+    let (mut noise_floor, mut control_in_sysid, mut frf_in_sysid) = (false, false, false);
+    for e in &obs.events {
+        if e.topic() == "mimo_random.status" {
+            phase = e.data()["phase"].as_str().unwrap_or("").to_owned();
+        }
+        if e.topic() != "mimo_random.data" {
+            continue;
+        }
+        let p0 = curve_names(e, "p0");
+        match phase.as_str() {
+            "sysid_noise" => {
+                noise_floor |= p0.iter().any(|n| n == "Noise floor");
+                assert!(
+                    !p0.iter().any(|n| n == "Control"),
+                    "{p0:?} in the noise floor"
+                );
+            }
+            "sysid" => {
+                control_in_sysid |= p0.iter().any(|n| n == "Control");
+                frf_in_sysid |= !curve_names(e, "fr").is_empty();
+            }
+            _ => {}
+        }
+    }
+    assert!(
+        noise_floor,
+        "no noise floor drawn while it was measured: {:?}",
+        phases(&obs)
+    );
+    assert!(
+        control_in_sysid,
+        "no control PSD drawn during the identification"
+    );
+    assert!(frf_in_sysid, "no FRF drawn during the identification");
+    c.ok("mimo_random.abort", json!({})).await;
+}
