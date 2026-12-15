@@ -36,6 +36,7 @@ import { errorCount, mergeErrors, type FieldErrors } from '../setup';
 import { actionable } from '../table';
 import type { AcquireState } from '../store.svelte';
 import { toRefusal, type Refusal } from '../words';
+import { lawWireParams } from '../law/lawForm';
 import {
 	breakpointParams,
 	byKey,
@@ -234,6 +235,9 @@ export class MimoState {
 	get isLive(): boolean {
 		return !!this.status && LIVE_STATES.includes(this.status.state);
 	}
+
+	/** This screen has no control that changes a running ladder's mode: a manual run stays manual. */
+	readonly fixedLadder = true;
 
 	/** Setup, station and table are locked while a run is live. */
 	get locked(): boolean {
@@ -842,7 +846,9 @@ export class MimoState {
 	 */
 	async iterate(withDraftLaw: boolean): Promise<boolean> {
 		const params: Record<string, unknown> = {};
-		if (withDraftLaw && this.wire?.law) params.law = this.wire.law;
+		// the draft's law as a setup holds it; a draft whose reference the service holds (a seed, a run
+		// joined after a reload) makes no setup, and its law is still the one shown
+		if (withDraftLaw) params.law = this.wire?.law ?? { id: this.setup.law.id, params: lawWireParams(this.law, this.setup.law.params) };
 		const res = await this.act<{ prediction: MimoStatus['prediction'] }>('Predict Again', 'mimo_random.iterate_prediction', params);
 		if (res && this.status) this.status = { ...this.status, prediction: res.prediction };
 		return res !== null;

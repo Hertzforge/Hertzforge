@@ -296,3 +296,33 @@ def test_a_file_is_read_leniently_where_an_edit_is_refused():
     assert list(table['expiration']) == ['2027-01-04', '']
     with pytest.raises(ValueError, match='direction is one of'):
         table.set_cell('direction', 1, 'sideways')
+
+
+def test_a_range_in_the_channels_unit_follows_the_volts_and_the_sensitivity():
+    """Three cells say one range: the DAQ's and the sensor's in volts, and the range in the
+    channel's unit, the smaller of the two over the sensitivity. An edit of one keeps the
+    others in step; a range typed in the channel's unit sets the DAQ's and stays as typed."""
+    table = bare()
+    table.add_controller_settings()
+
+    def cells(row):
+        return [str(table[c][row]) for c in ('sensitivity', 'daq_range', 'sensor_range',
+                                              'range_max')]
+
+    table.set_cell('sensitivity', 0, '100')
+    table.set_cell('daq_range', 0, '5')
+    assert cells(0) == ['100', '5', '', '50']
+    table.set_cell('sensor_range', 0, '2')
+    assert cells(0) == ['100', '5', '2', '20'], 'the sensor clips first'
+    table.set_cell('range_max', 0, '10')
+    assert cells(0) == ['100', '1', '2', '10']
+    with pytest.raises(ValueError, match="the sensor's range of 2 V at 100 mV/g is 20 g; a "
+                                         'range of 30 g is beyond it'):
+        table.set_cell('range_max', 0, '30')
+    assert cells(0) == ['100', '1', '2', '10'], 'a refused range leaves the row as it was'
+    # a range stated only in the channel's unit: a corrected calibration keeps its volts
+    table.frame.loc[1, 'range_max'] = '40'
+    table.set_cell('sensitivity', 1, '50')
+    assert cells(1) == ['50', '', '', '40'], 'with no sensitivity before, no volts were said'
+    table.set_cell('sensitivity', 1, '100')
+    assert cells(1) == ['100', '2', '', '20']

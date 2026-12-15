@@ -774,7 +774,12 @@ class ChannelTable:
             if on and not drive:
                 raise ValueError('sensitivity cannot be 0 on an enabled input; only a '
                                  'disabled row or a drive may hold 0')
+        ranged = 'range_max' in self.frame.columns and name in self._RANGED
+        if ranged:
+            volts = self._range_volts(row, name, coerced)
         self.frame.loc[row, name] = coerced
+        if ranged:
+            self._ranges_in_step(row, name, volts)
         if name == 'channel_type':
             # a unit of some other kind is no longer an answer here —
             # the same withdrawal the Imported Units pane makes
@@ -792,6 +797,59 @@ class ChannelTable:
                 self.frame.loc[row, 'make'] = entry.make
         if name in ('model', 'serial_number') and coerced:
             self._fill_triax(row)
+
+    #: the cells one range is said in: a sensitivity and the two ranges in volts give the
+    #: range in the channel's unit
+    _RANGED = ('sensitivity', 'daq_range', 'sensor_range', 'range_max')
+
+    def _number_at(self, row: int, name: str) -> float:
+        text = str(self.frame.loc[row, name]).strip()
+        return float(text) if text else float('nan')
+
+    def _range_volts(self, row: int, name: str, coerced: object) -> float:
+        """The DAQ range in volts the edit of `name` to `coerced` leaves the row at, NaN
+        when the edit does not set one. Called before the cell is written, so a range the
+        sensor cannot give is refused with the cell as it was.
+
+        A range typed in the channel's unit is that many volts at the row's sensitivity,
+        and is refused beyond the sensor's own range. A sensitivity typed on a row whose
+        range is stated only in the channel's unit keeps the volts that range was: the
+        hardware's range does not move when a calibration is corrected."""
+        sensitivity = abs(self._number_at(row, 'sensitivity'))
+        if not sensitivity > 0.0:
+            return float('nan')
+        if name == 'range_max' and coerced != '':
+            volts = float(coerced) * sensitivity / 1000.0
+            sensor = self._number_at(row, 'sensor_range')
+            if sensor < volts * (1.0 - 1e-9):
+                unit = str(self.frame.loc[row, 'unit']).strip() or 'unit'
+                raise ValueError(
+                    f'the sensor\'s range of {sensor:g} V at {sensitivity:g} mV/{unit} is '
+                    f'{sensor * 1000.0 / sensitivity:.6g} {unit}; a range of '
+                    f'{float(coerced):g} {unit} is beyond it')
+            return volts
+        if name == 'sensitivity':
+            stated = np.isfinite([self._number_at(row, 'daq_range'),
+                                  self._number_at(row, 'sensor_range')]).any()
+            full = self._number_at(row, 'range_max')
+            if not stated and full > 0.0:
+                return full * sensitivity / 1000.0
+        return float('nan')
+
+    def _ranges_in_step(self, row: int, name: str, volts: float) -> None:
+        """After an edit of one of the `_RANGED` cells, the others that follow from it:
+        the DAQ range `_range_volts` found, and the range in the channel's unit, which is
+        the smaller of the two ranges in volts over the sensitivity wherever both are
+        stated. A range typed in the channel's unit stays as it was typed."""
+        if np.isfinite(volts):
+            self.frame.loc[row, 'daq_range'] = self._coerce('daq_range', f'{volts:.6g}')
+        if name == 'range_max':
+            return
+        sensitivity = abs(self._number_at(row, 'sensitivity'))
+        clip = np.fmin(self._number_at(row, 'daq_range'), self._number_at(row, 'sensor_range'))
+        if np.isfinite(clip) and sensitivity > 0.0:
+            self.frame.loc[row, 'range_max'] = self._coerce(
+                'range_max', f'{clip * 1000.0 / sensitivity:.6g}')
 
     def _fill_triax(self, row: int) -> None:
         """Copy a triax row's Make, Model and Serial Number into the blank

@@ -326,6 +326,76 @@ def _two_channel_spec(phase_deg=40.0):
         abort_lower=lim * 10 ** -0.6, abort_upper=lim * 10 ** 0.6)
 
 
+def test_a_tests_frame_leaves_room_above_its_band():
+    """The frame is doubled until the band's top is within 0.4 of the sample rate; a
+    frame that is not a power of two points is left as it is."""
+    assert sc.frame_points(8192, 1.0, 3276.0) == 8192
+    assert sc.frame_points(8192, 1.0, 3277.0) == 16384
+    assert sc.frame_points(8192, 1.0, 4000.0) == 16384
+    assert sc.frame_points(1024, 8.0, 4000.0) == 2048
+    assert sc.frame_points(114, 2.0, 114.0) == 114
+    # lines 8 Hz apart to 4096 Hz, written from 16 to 4000 Hz: 1024 points would put the
+    # band's top at 0.49 of the rate, so the reference is on 2048 points' lines
+    f = 8.0 * np.arange(513)
+    inside = (f >= 16.0) & (f <= 4000.0)
+    a, b = 0.02 * G ** 2 * inside, 0.01 * G ** 2 * inside
+    spec = Specification(
+        abscissa=f, ordinate=np.array([a, 0.5 * np.sqrt(a * b), b], dtype=complex),
+        response_dof=['1X+', '1X+', '2X+'], reference_dof=['1X+', '2X+', '2X+'],
+        ordinate_dim=['acceleration**2/frequency', 'acceleration*acceleration/frequency',
+                      'acceleration**2/frequency'])
+    assert sc.specification_frame(spec) == (2048, 8.0, 4000.0)
+    ref = sc.mimo_reference(spec)
+    assert (ref['lines'], ref['df_hz']) == (1025, 8.0)
+    assert ref['reference']['freqs_hz'][0] == 16.0 and ref['reference']['freqs_hz'][-1] == 4000.0
+
+
+def _wide_spec(warning=None):
+    """Two channels on lines 8 Hz apart to 4096 Hz, written from 16 to 4000 Hz, with a
+    warning band of `warning` dB where they are written and none outside."""
+    f = 8.0 * np.arange(513)
+    inside = (f >= 16.0) & (f <= 4000.0)
+    a, b = 0.02 * G ** 2 * inside, 0.01 * G ** 2 * inside
+    given = {}
+    if warning is not None:
+        blank = np.full(len(f), np.nan)
+        upper = 10 ** (warning / 10.0)
+        given = {'warning_upper': np.array([a * upper, blank, b * upper]),
+                 'warning_lower': np.array([a / upper, blank, b / upper])}
+    return Specification(
+        abscissa=f, ordinate=np.array([a, 0.5 * np.sqrt(a * b), b], dtype=complex),
+        response_dof=['1X+', '1X+', '2X+'], reference_dof=['1X+', '2X+', '2X+'],
+        ordinate_dim=['acceleration**2/frequency', 'acceleration*acceleration/frequency',
+                      'acceleration**2/frequency'], **given)
+
+
+def test_a_band_is_read_on_the_lines_the_reference_holds():
+    """Outside 16 to 4000 Hz the specification is zero and its band has no value in
+    decibels: the band is read where the reference is written."""
+    ref = sc.mimo_reference(_wide_spec(warning=3.0))
+    assert ref['alarm_db'] == [pytest.approx([3.0, 3.0])] * 2
+
+
+def test_a_reference_too_large_to_travel_inline_is_written_as_a_folder(monkeypatch):
+    """Past `MOST_INLINE_VALUES` the reference is a reference folder the control service
+    reads by its path, with the SHA-256 of its content."""
+    from hertzforge.io import reference_convert
+
+    inline = sc.mimo_reference(_wide_spec())['reference']
+    assert inline['kind'] == 'inline'
+    values = len(inline['freqs_hz']) * 3
+    monkeypatch.setattr(sc, 'MOST_INLINE_VALUES', values - 1)
+    wire = sc.mimo_reference(_wide_spec())['reference']
+    assert wire['kind'] == 'file' and len(wire['sha256']) == 64
+    held = reference_convert.read(wire['path'])
+    assert held.sdm.shape[1:] == (2, 2)
+    lines = np.round(np.asarray(inline['freqs_hz']) / 8.0).astype(int)
+    upper = held.sdm[lines][:, [0, 0, 1], [0, 1, 1]].ravel()
+    assert np.allclose(upper.real, inline['re']) and np.allclose(upper.imag, inline['im'])
+    monkeypatch.setattr(sc, 'MOST_INLINE_VALUES', values)
+    assert sc.mimo_reference(_wide_spec())['reference']['kind'] == 'inline'
+
+
 def test_a_cross_spectral_specification_goes_to_a_reference_in_g_and_back():
     spec = _two_channel_spec()
     ref = sc.mimo_reference(spec)

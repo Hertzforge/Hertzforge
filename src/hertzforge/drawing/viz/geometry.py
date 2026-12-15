@@ -375,10 +375,10 @@ def dof_arrow_vectors(geometry: Geometry, dofs: Sequence[str]
     # pointing the wrong way while the animation moved it the right one
     # (Brandon, 2026-10-16).
     from ...core.data import parse_dof
-    from ...deform import _cs_rotations
+    from ...deform import node_rotations
 
     rows = {int(node): i for i, node in enumerate(geometry.node_id)}
-    rotations = _cs_rotations(geometry)
+    rotations = node_rotations(geometry)
     out: list[tuple[int, np.ndarray, int] | None] = []
     for dof in dofs:
         node, direction = parse_dof(dof)
@@ -390,7 +390,7 @@ def dof_arrow_vectors(geometry: Geometry, dofs: Sequence[str]
             continue
         row = rows[int(node)]
         vector = np.asarray(vector, dtype=float)
-        rotation = rotations.get(int(geometry.node_disp_cs[row]))
+        rotation = rotations.get(row)
         if rotation is not None:
             vector = vector @ rotation
         out.append((row, vector, axis))

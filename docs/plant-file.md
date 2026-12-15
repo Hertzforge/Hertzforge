@@ -68,7 +68,7 @@ a channel table's sensitivities.
 | `response` | `"acceleration"`: `s^2 / (s^2 + s w / Q + w^2)`, flat at one above the mode. `"bandpass"` (when left out): a peak of `Q` at the mode that falls on both sides |
 | `feedthrough` | Added to every element of the FRF matrix. 0.001 when left out |
 | `residual` | A matrix that does not change with frequency, added to the FRF: outputs by drives, row by row. None when left out |
-| `discretization` | How a mode is made a filter at the sample rate. `{"kind": "biquad"}` (when left out) is the cheapest and bends the frequency axis toward half the sample rate. `{"kind": "fitted", "band_hz", "taps", "delay"}` keeps the mode's exact poles and fits `taps` coefficients (9 when left out) behind `delay` samples (4) on the lines from 0 to `band_hz`; every path is delayed `delay` samples |
+| `discretization` | How a mode is made a filter at the sample rate. `{"kind": "biquad"}` (when left out) is the cheapest and bends the frequency axis toward half the sample rate. `{"kind": "fitted", "band_hz", "taps", "delay"}` keeps the mode's exact poles and fits `taps` coefficients (9 when left out) behind `delay` samples (4) on the lines from 0 to `band_hz`; every path is delayed `delay` samples. A fitted plant may hold a mode at or above half the sample rate: it has no poles at that rate and is played from its fitted coefficients alone, as what it adds across the band. The fit is close with the band within about 0.4 of the sample rate. The plain filter refuses such a mode |
 | `softening` | Modes whose natural frequency falls as they respond, when given. It needs the fitted discretization |
 
 The FRF from drive `j` to output `i` is the sum over the modes of
@@ -153,12 +153,14 @@ out, and a mode below `rigid_frequency` (1 Hz when left out) is moved up to it, 
 rigid-body mode at 0 Hz has no filter the simulator can run; a mode moved up that has no damping
 is given 0.707 of critical, which adds no peak there. A mode above the rigid frequency with no
 damping is refused. `band_hz` asks for the fitted filter over that band; without it the file
-names the plain filter.
+names the plain filter. Given a sample rate, a mode at or above half of it is kept when a band is
+fitted, since it still adds to the response below it, and refused otherwise.
 
 `plant.frf(frequencies)` is the structure's FRF matrix, each output's unit per volt. With the
 run's sample rate, `plant.frf(frequencies, sample_rate)` is the response the simulator plays at
 that rate: the plain filter's own response, or the fitted plant's response behind its delay, up
-to the top of its band. `plant.summary()` says how many modes were moved up and left out.
+to the top of its band. `plant.summary()` says how many modes were moved up, left out, and kept
+at or above half the sample rate.
 
 A set of FRFs makes an FRF plant file the same way:
 

@@ -40,6 +40,7 @@ METHODS: dict[str, int | None] = {
     # by the operation it runs (`OPERATIONS`)
     'op.run': PLAN,
     'project.claim': PERSON_ONLY,
+    'project.join': PERSON_ONLY,
     'project.new': PLAN,
     'project.open': PLAN,
     'project.import': PLAN,
@@ -69,6 +70,7 @@ METHODS: dict[str, int | None] = {
     'project.channel_table': OBSERVE,
     'project.put_channel_table': PREPARE,
     'project.seeds': OBSERVE,
+    'project.checksums': OBSERVE,
     'project.seed': PLAN,
     'project.plant_file': PREPARE,
     'report.templates': OBSERVE,
@@ -144,7 +146,6 @@ OPERATIONS: dict[str, int | None] = {
     'project.compute_cpsds': PLAN,
     'project.compute_srs': PLAN,
     'project.compute_multiple_coherence': PLAN,
-    'project.compute_octave': PLAN,
     'project.make_realizable': PLAN,
     'project.convert_to_specification': PLAN,
     'project.convert_to_psd': PLAN,

@@ -16,6 +16,7 @@
 	import { hostFor } from './setupHosts';
 	import { originFor, SetupOriginState } from './setupOrigin.svelte';
 	import { typedForm } from './seed';
+	import { simulation } from '$lib/app/simulation.svelte';
 
 	interface Props {
 		app: AppState;
@@ -62,6 +63,25 @@
 		const beside = tones ? { tones } : {};
 		if (!at || channels.length < 2) return beside;
 		return { ...beside, ...(byRecord ? { record: Math.max(0, channels.indexOf(at)) } : { channel: at }) };
+	}
+
+	// Simulate: the specification flagged on the project tree seeds this screen once for each
+	// flagging, its protective numbers taken as it gives them (a simulation has nothing to protect)
+	$effect(() => {
+		const name = simulation.flags.specification;
+		const flagging = `${simulation.stamp}:${name}`;
+		// the table is applied first: a setup is seeded into the channels it will run on
+		const applied = !!simulation.report.table && !simulation.report.busy;
+		if (!app.config.embed || !name || !applied || !files.seedable || !app.project.summary || simulation.seeded[module] === flagging) return;
+		simulation.seeded[module] = flagging;
+		untrack(() => void seedFlagged(name));
+	});
+	async function seedFlagged(name: string) {
+		if (!(await files.chooseSeed(name))) return;
+		const p = files.seedPending;
+		if (!p) return;
+		for (const n of p.answer.protective) p.typed[n.path] = typedForm(n.value);
+		await files.takeSeed();
 	}
 
 	const saveWhy = $derived(files.saveBlocked);

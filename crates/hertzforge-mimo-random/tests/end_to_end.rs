@@ -260,3 +260,109 @@ fn a_law_fault_ends_the_run_with_a_controlled_stop() {
     }
     assert_eq!(svc.law_stats().misses, 3);
 }
+
+/// 10·log10 of the summed first trace of `a` over that of `b`.
+fn db_over(a: &hertzforge_mimo_random::Series, b: &hertzforge_mimo_random::Series) -> f64 {
+    let s = |x: &hertzforge_mimo_random::Series| x.traces[0].y.iter().sum::<f64>();
+    10.0 * (s(a) / s(b)).log10()
+}
+
+#[test]
+fn the_noise_floor_and_the_identification_are_shown_as_they_are_measured() {
+    let grid = Grid::standard();
+    let p = StandardPlant::Modal4x4.build();
+    let (mut cfg, table) = physical_config(&p, &grid, 0.5);
+    cfg.identification.noise_frames = 96;
+    cfg.identification.frames = 192;
+    let mut svc = service(cfg, table, &p, &grid, "e2e-live-ident");
+    svc.start().unwrap();
+    assert_eq!(svc.state(), MimoState::NoiseFloor);
+    assert!(svc.quantity(&MimoQuantity::Noise(0)).is_none());
+    assert!(svc.quantity(&MimoQuantity::Psd(0)).is_none());
+
+    // The noise floor after every segment, while no control PSD exists yet.
+    let mut noise_steps = 0;
+    while svc.state() == MimoState::NoiseFloor {
+        svc.noise_floor_step().unwrap();
+        noise_steps += 1;
+        let n = svc
+            .quantity(&MimoQuantity::Noise(3))
+            .expect("the noise floor is shown after each segment");
+        assert_eq!(n.traces[0].label, "noise floor");
+        assert!(n.traces[0].y.iter().all(|v| v.is_finite() && *v >= 0.0));
+        assert!(n.traces[0].y.iter().any(|v| *v > 0.0));
+        assert!(svc.quantity(&MimoQuantity::Psd(0)).is_none());
+    }
+    assert!(
+        noise_steps >= 2,
+        "the noise floor took {noise_steps} segment(s)"
+    );
+    assert_eq!(svc.state(), MimoState::SysId);
+
+    // The identification: each control's PSD from the first step of the level
+    // search, and the plant while the record is still being taken.
+    let mut steps = 0;
+    let mut plant_shown_early = false;
+    while svc.state() == MimoState::SysId {
+        svc.identification_step().unwrap();
+        steps += 1;
+        let psd = svc
+            .quantity(&MimoQuantity::Psd(1))
+            .expect("the control PSD is shown after each identification segment");
+        let r = svc.quantity(&MimoQuantity::Ref(1)).unwrap();
+        assert!(db_over(&psd, &r) < -10.0, "{} dB", db_over(&psd, &r));
+        assert!(svc.quantity(&MimoQuantity::Noise(1)).is_some());
+        if svc.state() == MimoState::SysId {
+            let frf = svc.quantity(&MimoQuantity::Frf(2, 1));
+            let cond = svc.quantity(&MimoQuantity::Cond);
+            let mcoh = svc.quantity(&MimoQuantity::Mcoh(0));
+            assert_eq!(frf.is_some(), cond.is_some());
+            assert_eq!(frf.is_some(), mcoh.is_some());
+            plant_shown_early |= frf.is_some();
+        }
+    }
+    assert!(steps >= 3, "the identification took {steps} segment(s)");
+    assert!(
+        plant_shown_early,
+        "the plant was not shown before it was adopted"
+    );
+    assert_eq!(svc.state(), MimoState::Gate);
+
+    // At the gate the plant shown is the adopted one, and the identification's
+    // response sits where its level search put it.
+    let id = svc.identification().unwrap().clone();
+    let (lo, hi) = svc.band();
+    let cond = svc.quantity(&MimoQuantity::Cond).unwrap();
+    assert_eq!(cond.traces[0].y, id.condition[lo..hi].to_vec());
+    let mean_db = (0..4)
+        .map(|i| {
+            db_over(
+                &svc.quantity(&MimoQuantity::Psd(i)).unwrap(),
+                &svc.quantity(&MimoQuantity::Ref(i)).unwrap(),
+            )
+        })
+        .sum::<f64>()
+        / 4.0;
+    assert!(
+        (mean_db - id.level_db).abs() < 3.0,
+        "{mean_db} against {}",
+        id.level_db
+    );
+
+    // Once a loop is judged, the control PSD is the loop's and the noise floor goes.
+    svc.proceed().unwrap();
+    svc.proceed().unwrap();
+    assert_eq!(svc.state(), MimoState::Engaged);
+    let mut ticks = 0;
+    while svc.quantity(&MimoQuantity::Noise(0)).is_some() && ticks < 6 {
+        svc.loop_tick().unwrap();
+        ticks += 1;
+    }
+    assert!(
+        svc.quantity(&MimoQuantity::Noise(0)).is_none(),
+        "after {ticks} loops"
+    );
+    let psd = svc.quantity(&MimoQuantity::Psd(1)).unwrap();
+    let r = svc.quantity(&MimoQuantity::Ref(1)).unwrap();
+    assert!(db_over(&psd, &r).abs() < 3.0, "{} dB", db_over(&psd, &r));
+}

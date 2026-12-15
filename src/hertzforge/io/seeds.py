@@ -242,13 +242,30 @@ def _mixed(obj: Any, tones: Any, channel: str | None, sets, protective) -> list[
 def _mimo(obj: Any, name: str, sets, protective) -> list[str]:
     found = sc.mimo_reference(obj, 'g', name)
     _put(sets, 'reference', found['reference'])
+    notes = list(found['notes'])
+    # the test estimates on the specification's own lines: a frame of the points that
+    # put its lines where the specification's are, at a sample rate with room above
+    # the band (`setup_convert.frame_points`)
+    df, lines = float(found['df_hz']), int(found['lines'])
+    points, rate = 2 * (lines - 1), 2.0 * (lines - 1) * df
+    if points >= 64 and points & (points - 1) == 0 and 256.0 <= rate <= 204_800.0:
+        _put(sets, 'estimation.fs_hz', rate)
+        _put(sets, 'estimation.n_pts', points)
+        notes.append(f'the sample rate is set to {rate:g} Hz and the frame to {points} points, '
+                     f'so the test\'s lines are the specification\'s, {df:g} Hz apart, and the '
+                     f'band reaches no more than {sc.BAND_SHARE_OF_RATE:g} of the sample rate')
+    else:
+        notes.append(f'the specification\'s lines are {df:g} Hz apart up to {(lines - 1) * df:g} Hz, '
+                     'which no frame of a power of two points gives: the sample rate and the '
+                     'frame are left as they were, and the test runs only when its lines are '
+                     'the specification\'s')
     for k, dof in enumerate(found['channels']):
         if found['alarm_db'] is not None:
             _put(sets, f'channels.controls.{k}.alarm_db', found['alarm_db'][k])
         if found['abort_db'] is not None:
             _guard(protective, f'channels.controls.{k}.abort_db', found['abort_db'][k],
                    f'The abort band of control {k + 1} ({dof}), dB below and above')
-    return found['notes']
+    return notes
 
 
 def seed(project: Any, name: str, module: str, *, channel: str | None = None,

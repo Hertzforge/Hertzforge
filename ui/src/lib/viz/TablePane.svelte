@@ -849,8 +849,46 @@
 	.refusal {
 		color: var(--status-warn);
 	}
+	/* a flag is drawn as a switch, the one Acquire's settings use; it is still a check box to the
+	   keyboard, to copy and paste, and to the fill handle */
 	.flag {
+		appearance: none;
+		position: relative;
+		width: 28px;
+		height: 16px;
 		margin: 0;
-		accent-color: var(--accent, #0a84ff);
+		vertical-align: middle;
+		background: var(--bg-4);
+		border: 1px solid var(--line-3);
+		border-radius: 9px;
+		cursor: pointer;
+		transition: background var(--dur-fast) var(--ease);
+	}
+	.flag::after {
+		content: '';
+		position: absolute;
+		top: 2px;
+		left: 2px;
+		width: 10px;
+		height: 10px;
+		background: var(--text-2);
+		border-radius: 50%;
+		transition: transform var(--dur-fast) var(--ease);
+	}
+	.flag:checked {
+		background: var(--blue-2);
+		border-color: var(--blue-2);
+	}
+	.flag:checked::after {
+		transform: translateX(12px);
+		background: var(--text-on-accent);
+	}
+	.flag:focus-visible {
+		outline: 2px solid var(--focus);
+		outline-offset: 1px;
+	}
+	.flag:disabled {
+		opacity: 0.6;
+		cursor: default;
 	}
 </style>

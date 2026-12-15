@@ -1375,7 +1375,8 @@
         "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
         "name": {"type": "string", "minLength": 1},
         "kind": {"enum": ["modal", "frf"]},
-        "summary": {"type": "string"}
+        "summary": {"type": "string"},
+        "channels": {"type": "array", "items": {"type": "object"}}
       }
     },
     "tableFileKind": {"enum": ["channels", "breakpoints"]},
@@ -2066,7 +2067,9 @@
                 {"type": "object", "required": ["tcp"], "additionalProperties": false,
                  "properties": {"tcp": {"type": "string", "minLength": 1, "description": "host:port, raw SCPI (port 5025 style)."}}},
                 {"type": "object", "required": ["serial"], "additionalProperties": false,
-                 "properties": {"serial": {"type": "string", "minLength": 1}, "baud": {"type": "integer", "minimum": 1}}}
+                 "properties": {"serial": {"type": "string", "minLength": 1}, "baud": {"type": "integer", "minimum": 1}}},
+                {"type": "object", "required": ["usb"], "additionalProperties": false,
+                 "properties": {"usb": {"type": "string", "pattern": "^(0[xX])?[0-9A-Fa-f]{1,4}:(0[xX])?[0-9A-Fa-f]{1,4}(:[^\\u0000-\\u001F]+)?$", "description": "USBTMC: vendor and product ids in hexadecimal, VVVV:PPPP, and the serial number (VVVV:PPPP:SERIAL) where two alike share a station."}}}
               ]
             },
             "terminator": {"enum": ["\n", "\r\n"]},

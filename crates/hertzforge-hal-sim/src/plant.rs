@@ -114,7 +114,8 @@ pub enum ModeResponse {
 /// One mode of a [`ModalPlant`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct Mode {
-    /// Natural frequency in Hz (below the Nyquist frequency of the configured rate).
+    /// Natural frequency in Hz: below the Nyquist frequency of the configured rate, or,
+    /// in a plant with [`Discretization::Fitted`], anywhere above zero.
     pub f_hz: f64,
     /// Quality factor (`1 / (2 zeta)`), at least 0.5.
     pub q: f64,
@@ -223,7 +224,8 @@ pub enum Discretization {
     /// fitted to its response, delayed `delay` samples, on lines from 0 to `band_hz`
     /// (`crate::fitted`). Every path, residual and feedthrough included, is delayed
     /// `delay` samples. `taps + 2` multiply-adds a mode a sample against the biquad's
-    /// five; nothing is held above `band_hz`.
+    /// five; nothing is held above `band_hz`. A mode at or above half the sample rate
+    /// is played without poles, as what it adds in the band.
     Fitted {
         taps: usize,
         delay: usize,
@@ -521,7 +523,14 @@ impl PlantModel {
                             m.n_drives
                         ));
                     }
-                    if !(mode.f_hz.is_finite() && mode.f_hz > 0.0 && mode.f_hz < 0.5 * fs_hz) {
+                    // A fitted plant keeps a mode at or above half the sample rate, as
+                    // what it adds in the band (`crate::fitted`); the biquad has no
+                    // filter for one.
+                    let fitted = matches!(m.discretization, Discretization::Fitted { .. });
+                    if !(mode.f_hz.is_finite()
+                        && mode.f_hz > 0.0
+                        && (fitted || mode.f_hz < 0.5 * fs_hz))
+                    {
                         return Err(format!(
                             "mode {k} at {} Hz is not between 0 and the Nyquist frequency of {fs_hz} Hz",
                             mode.f_hz

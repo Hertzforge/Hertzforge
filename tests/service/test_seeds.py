@@ -716,3 +716,58 @@ def test_a_source_stores_only_settled_numbers(module):
                   if isinstance(getattr(o, n, None), np.ndarray)]
         for values in arrays + list(getattr(o, 'limits', {}).values()):
             assert np.array_equal(_settle(values), values)
+
+
+def test_checksums_answer_what_a_seed_took_and_change_when_the_object_does():
+    """`project.checksums` is how a screen that took an object knows it is no longer that
+    object: the digest is the one the seed's origin carries, and editing the specification's
+    abort band changes it and nothing else's."""
+    from hertzforge.service import projects
+    from hertzforge.service.protocol import ProtocolError
+    from hertzforge.service.server import OPERATIONS
+
+    plate = ROOT / 'testdata' / 'plate'
+    state, _ = projects.import_file(None, {'path': str(plate / 'random.nc4')})
+    names = [name for name in state.project if name != 'Specification'][:1]
+    asked = {'names': ['Specification', *names, 'Not There']}
+    before = projects.checksums(state, asked)['checksums']
+    assert sorted(before) == sorted(['Specification', *names]), 'a name not held is left out'
+    origin = seeds.seed(state.project, 'Specification', 'random')['origin']
+    assert before['Specification'] == origin['checksum']
+    assert projects.checksums(state, asked)['checksums'] == before, 'the same object, the same digest'
+    op = {op.id: op for op in OPERATIONS}['project.edit_specification']
+    op.run(state.project, op.resolve(
+        {'specification': 'Specification', 'abort': '-30, 30'},
+        objects={name: projects.kind_of(obj) for name, obj in state.project.items()}))
+    after = projects.checksums(state, asked)['checksums']
+    assert after['Specification'] != before['Specification']
+    assert {n: after[n] for n in names} == {n: before[n] for n in names}
+    assert projects.checksums(None, asked) == {'checksums': {}}
+    for bad in ({}, {'names': 'Specification'}, {'names': ['Specification', 3]}, {'names': ['']}):
+        with pytest.raises(ProtocolError, match='a list of object names'):
+            projects.checksums(state, bad)
+
+
+def test_a_mimo_random_seed_sets_a_frame_on_the_specifications_lines_with_room_above_its_band():
+    """Lines 8 Hz apart to 4096 Hz, written to 4000 Hz: 1024 points would put the band at
+    0.49 of the sample rate, so the seed sets 2048 points at 16384 Hz and says why. Lines
+    that no frame of a power of two points gives leave the rate and the frame alone."""
+    f = 8.0 * np.arange(513)
+    inside = (f >= 16.0) & (f <= 4000.0)
+    g2 = 9.80665 ** 2
+    a, b = 0.02 * g2 * inside, 0.01 * g2 * inside
+    project = Project()
+    project.add('Wide', Specification(
+        abscissa=f, ordinate=np.array([a, 0.5 * np.sqrt(a * b), b], dtype=complex),
+        response_dof=['1X+', '1X+', '2X+'], reference_dof=['1X+', '2X+', '2X+'],
+        ordinate_dim=['acceleration**2/frequency', 'acceleration*acceleration/frequency',
+                      'acceleration**2/frequency']))
+    seeded = seeds.seed(project, 'Wide', 'mimo_random')
+    sets = {item['path']: item['value'] for item in seeded['sets']}
+    assert (sets['estimation.fs_hz'], sets['estimation.n_pts']) == (16384.0, 2048)
+    assert any('the sample rate is set to 16384 Hz and the frame to 2048 points' in note
+               for note in seeded['notes'])
+    project.add('Spec', _mimo_spec())
+    odd = seeds.seed(project, 'Spec', 'mimo_random')
+    assert not {'estimation.fs_hz', 'estimation.n_pts'} & {item['path'] for item in odd['sets']}
+    assert any('which no frame of a power of two points gives' in note for note in odd['notes'])

@@ -268,13 +268,23 @@ export class SetupFiles {
 		} finally {
 			this.busy = null;
 		}
-		const vetting = vetSeed(answer, { module: this.host.module, protocol: this.host.protocol(), config: this.host.config(), roundTrip: (c) => this.host.roundTrip(c), canImport: !!this.host.importSeed });
+		const vetting = vetSeed(answer, { module: this.host.module, protocol: this.host.protocol(), config: this.seedInto(answer), roundTrip: (c) => this.host.roundTrip(c), canImport: !!this.host.importSeed });
 		if (vetting.refused) {
 			this.refused = vetting.refused;
 			return false;
 		}
 		this.seedPending = { name, answer, vetting, typed: Object.fromEntries(answer.protective.map((p) => [p.path, ''])) };
 		return true;
+	}
+
+	/**
+	 * The setup a seed goes into: the draft's, or, where the draft makes none for want of a
+	 * reference and the seed brings the whole reference, the draft with its reference left empty.
+	 */
+	private seedInto(answer: SeedAnswer): ReturnType<SetupHost["config"]> {
+		const config = this.host.config();
+		if (config || !answer.sets.some((s) => s.path === 'reference')) return config;
+		return this.host.seedBase?.() ?? null;
 	}
 
 	/** The protective numbers not yet typed as the seed gives them. */
@@ -301,7 +311,7 @@ export class SetupFiles {
 			this.refused = 'Type each protective number as the seed gives it before taking the seed.';
 			return false;
 		}
-		const now = this.host.config();
+		const now = this.seedInto(p.answer);
 		if (!now) {
 			this.refused = 'The draft makes no setup yet, so there is nothing to seed into.';
 			this.seedPending = null;
@@ -324,7 +334,7 @@ export class SetupFiles {
 		}
 		this.seedPending = null;
 		// the draft as it stands now (an import may have changed its reference), with the seed in
-		this.host.fill(applySets(this.host.config() ?? now, [...p.answer.sets, ...p.answer.protective.map((n) => ({ path: n.path, value: n.value })), ...stored]));
+		this.host.fill(applySets(this.seedInto(p.answer) ?? now, [...p.answer.sets, ...p.answer.protective.map((n) => ({ path: n.path, value: n.value })), ...stored]));
 		this.origin.set(p.answer.origin, this.host.key());
 		this.note = { tone: 'info', text: `The draft holds ${p.answer.origin.fills} from "${p.name}". Nothing is applied or armed: the control service checks it as it checks a typed setup, and it is applied only when you apply it.` };
 		return true;

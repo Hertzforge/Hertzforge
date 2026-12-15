@@ -425,8 +425,6 @@ def test_the_project_builds_either_plant_and_refuses_the_other_ones_settings():
     for setting in ({'records': [0]}, {'block_frames': 64}):
         with pytest.raises(ValueError, match=f'a plant from modes takes no {next(iter(setting))}'):
             project.simulation_plant('Modes', 'Channels', force_per_volt=1.0, **setting)
-    with pytest.raises(ValueError, match='a plant from modes needs the force a volt'):
-        project.simulation_plant('Modes', 'Channels')
     with pytest.raises(TypeError, match="'Channels' is not a shape set or FRFs"):
         project.simulation_plant('Channels', 'Channels', force_per_volt=1.0)
 

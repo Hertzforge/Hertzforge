@@ -10,8 +10,10 @@
 
 	interface Props {
 		acq: AcquireState;
+		/** The review alone, without the buttons that start one: the panel is editing the project's table itself. */
+		bare?: boolean;
 	}
-	let { acq }: Props = $props();
+	let { acq, bare = false }: Props = $props();
 
 	let name = $state('');
 	const review = $derived(acq.homeReview);
@@ -24,11 +26,13 @@
 	const target = () => name.trim() || null;
 </script>
 
+{#if !bare}
 <div class="home" data-testid="table-home">
 	<input class="field sm" aria-label="Project table name" placeholder="Project table" bind:value={name} data-testid="table-home-name" />
 	<button class="btn sm" data-testid="table-home-use" disabled={!!useWhy || acq.busy !== null} title={useWhy ?? "Read the project's channel table and show what would change."} onclick={() => acq.reviewProjectTable(target())}>Use the Project's Channel Table</button>
 	<button class="btn sm" data-testid="table-home-send" disabled={!!sendWhy} title={sendWhy ?? "Show what sending the service's table to the project would change."} onclick={() => acq.reviewSendToProject(target())}>Send Table to Project</button>
 </div>
+{/if}
 
 {#if acq.homeProblem}
 	<div class="aq-notice warn" role="alert" data-testid="table-home-problem">

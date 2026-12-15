@@ -1,0 +1,142 @@
+# Calibration Records and Specification Files
+
+A station is calibrated against a reference meter. The drive outputs are measured first, by the
+meter alone. The inputs are then fed by a drive output while the meter reads the same node, so each
+input is compared with the meter and the drive's own error drops out.
+
+Each calibration or verification leaves one record. A record is written once and never edited. A
+later calibration is a new record, so a station's history is the set of its records. The
+`hertzforge-calibration` crate reads and writes records, and `schema/calibration.schema.json`
+defines them. The golden record `schema/golden/calibration_record.json` is a complete example.
+
+## Where Records Live
+
+Records live in `calibration/` in the control service's data folder, one `<record_id>.json` per
+record.
+- A record id is letters, digits, `-`, `_` and `.`. It does not start with a dot, and it is not a
+  name Windows reserves.
+- A file whose name is not its record's id is not used.
+- A file that is not a valid record is not used either, and the reason is reported.
+- Writing a record whose file already exists is refused.
+- Each record is identified by the SHA-256 of its file's bytes.
+
+## What a Record Holds
+
+| Member | What it is |
+|---|---|
+| `kind` | `calibration`: as found, corrections where accepted, and as left; it sets the station's corrections and due date. `verification`: as found only; it changes nothing on the station |
+| `date`, `written_at` | The day the points were measured, and the time the record was written |
+| `station` | The backend and each device as the backend reported it: its name, model (`product`) and serial |
+| `references` | Each reference instrument: its identity, model, serial, its own calibration date and due date, and certificate |
+| `acknowledgment` | Who confirmed, before anything was driven, the statements the procedure asked for, word for word |
+| `decision_rule` | The coverage factor and the test uncertainty ratio below which results are guard-banded |
+| `points` | Each point: channel, quantity, range, coupling, frequency, nominal value, tolerance, and the measurement as found and, where corrected, as left |
+| `corrections` | The gain and offset set on each channel, on one range and coupling |
+| `interval_days`, `due_on` | The interval, and the day the station is next due (a calibration only) |
+| `statements` | What the certificate prints about traceability and accreditation |
+
+Each measurement keeps:
+- what the reference read and what the station read or commanded;
+- the error;
+- every term of its uncertainty budget, as stated and with its distribution;
+- the expanded uncertainty;
+- the test uncertainty ratio;
+- the result.
+
+The budget is kept whole so a reader can redo it.
+
+## Uncertainty and Results
+
+- **Distributions.** A maker's ± accuracy figure that states no confidence level is read as the
+  half-width of a rectangular distribution, so its standard uncertainty is a/√3. A figure stated at
+  a coverage factor k is divided by k. A spread of repeated readings is the standard deviation of
+  their mean.
+- **Combining.** The terms combine root-sum-square and are expanded at the record's coverage factor
+  (2, about 95 %).
+- **Test uncertainty ratio (TUR).** The tolerance half-width over the expanded uncertainty U.
+- **At or above the rule's threshold (4:1).** A point passes when its error is inside the tolerance
+  and fails when it is outside.
+- **Below the threshold.** The acceptance limits are pulled in by U:
+
+  | Error | Result |
+  |---|---|
+  | More than U inside both limits | Pass |
+  | More than U outside a limit | Fail |
+  | Inside the tolerance, within U of a limit | Conditional pass |
+  | Outside the tolerance, within U of a limit | Conditional fail |
+
+- **No tolerance.** A point with no tolerance is reported as an indication and never as a pass.
+
+A 6½-digit meter is a strong reference for a station at DC and a weak one for an absolute AC level:
+- Against a 24-bit input's 1-year DC limit, its DC accuracy gives a TUR near 30.
+- Against the same input's gain at 1 kHz, its AC accuracy gives less than 1.
+
+Gain and offset are therefore set at DC. AC level, flatness, channel matching and frequency are
+verified and reported under the decision rule.
+
+## Corrections
+
+A channel is modeled as `actual = gain × nominal + offset`, in volts:
+- **For an output:** `nominal` is the voltage commanded and `actual` what the reference reads.
+- **For an input:** `nominal` is the true voltage at the input and `actual` what the input reports.
+
+The correction is the model's inverse for both. An output is commanded `(wanted − offset) / gain`,
+and an input's reading is reported as `(read − offset) / gain`.
+
+Corrections work on volts, before the conversion to engineering units, so they never depend on a
+sensor's sensitivity.
+
+A fit needs points at two or more levels. A fit whose gain is more than 2 % from 1, or whose offset
+is more than 50 mV, is refused. A channel that far out is broken or miswired, and a correction would
+hide the fault.
+
+## Status
+
+A record applies only to the devices it was made on.
+- **Matching.** It matches when the station has the same devices, each found by model and serial
+  number. A device with no serial is found by model and the backend's name for it, and the match is
+  reported as by name.
+- **Which record applies.** The newest matching calibration applies. Verifications never do.
+- **In date.** A station is in date through its due date: a station due on the 24th is in date on
+  the 24th and expired on the 25th.
+
+| Status | When |
+|---|---|
+| Current | A matching calibration, in date, every point in tolerance |
+| Due soon | As current, within the station's window of the due date (30 days unless set) |
+| Expired | The matching calibration's due date has passed |
+| Out of tolerance | The matching calibration left a point out of tolerance |
+| Not calibrated | No calibration record |
+| Does not match | Calibration records exist, none for the devices bound now |
+| Simulated | The station is the simulator |
+
+A record whose reference instrument has no calibration date entered, or was past its own due date
+on the record's date, is reported as not traceable, with the reason.
+
+## Specification Files
+
+A specification file states the published accuracy of one hardware model: a station's drive
+outputs, its inputs, or a reference meter. The calibration code knows no model; it reads these
+files.
+
+```json
+{"format": "hertzforge-spec/1", "model": "Example output", "role": "output",
+ "source": "the maker's published 1-year accuracy table", "interval_days": 365,
+ "lines": [{"function": "dc_voltage", "range_v": 10, "range_basis_v": 10.7,
+            "pct_reading": 0.08, "pct_range": 0.09}]}
+```
+
+- **A line.** Each line gives one function (`dc_voltage`, `ac_voltage`, `frequency`, `dc_current`)
+  on one range as ± percent of reading plus ± percent of range.
+- **The range basis.** `range_basis_v` is the value the range percentage is taken of, when the maker
+  states one other than the configured range.
+- **AC and frequency lines** carry a band, `f_lo_hz` to `f_hi_hz` (the upper edge belongs to the next
+  band). A line may also be limited to one `coupling`.
+- **No overlaps.** Two lines that both answer one function, range, coupling and frequency make the
+  file ambiguous, and it is refused.
+- **Optional members.** `matching` states channel-to-channel gain and phase limits.
+  `input_impedance_ohm` and `output_current_a` are for planning how many inputs one output can feed.
+
+The files for devices a backend in this repository drives ship with the crate (`specs/`). Any other
+model's file is the station's own, and a device with no file is calibrated against limits the
+operator enters.
