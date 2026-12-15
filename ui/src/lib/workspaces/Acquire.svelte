@@ -33,6 +33,7 @@
 	import { RECORDER_STATE_WORDS } from '$lib/acquire/recorder/recorderWords';
 	import TestTypeChooser from '$lib/acquire/TestTypeChooser.svelte';
 	import ConfigureScreen from '$lib/acquire/ConfigureScreen.svelte';
+	import CalibrateScreen from '$lib/acquire/calibrate/CalibrateScreen.svelte';
 	import { STATE_WORDS } from '$lib/acquire/words';
 	import ActivityPane from '$lib/agent/ActivityPane.svelte';
 	import AgentGate from '$lib/agent/AgentGate.svelte';
@@ -70,7 +71,7 @@
 		const why = !acq.isController ? 'Take control to choose a station.' : acq.isLive ? 'A run is live.' : null;
 		return { label: `Use ${chassis} again`, use: () => acq.useLastHardware(), why };
 	});
-	const paneShown = $derived(agentControlsShown(app.acquire.agentSeat) && tests.screen !== null && tests.screen !== 'chooser' && tests.screen !== 'configure');
+	const paneShown = $derived(agentControlsShown(app.acquire.agentSeat) && tests.screen !== null && tests.screen !== 'chooser' && tests.screen !== 'configure' && tests.screen !== 'calibrate');
 	const liveWord = $derived(
 		app.acquire.isLive && app.acquire.run
 			? STATE_WORDS[app.acquire.run.state]
@@ -108,6 +109,8 @@
 	<p class="waiting" role="status" data-testid="acquire-waiting">Waiting for the control service</p>
 {:else if tests.screen === 'configure'}
 	<ConfigureScreen {app} />
+{:else if tests.screen === 'calibrate'}
+	<CalibrateScreen {app} />
 {:else if tests.screen === 'random'}
 	<RandomScreen {app} />
 {:else if tests.screen === 'mimo_random'}

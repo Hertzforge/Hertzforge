@@ -145,6 +145,11 @@
 			</section>
 		{/if}
 
+		<section class="aq-panel use" aria-label="Station calibration" data-testid="station-calibration">
+			<p class="current"><span class="eyebrow">Calibration</span> Calibrate or verify the station's outputs and inputs against a reference meter.</p>
+			<div class="aq-actions"><button class="btn sm" data-testid="configure-calibrate" disabled={acq.stationDirty} onclick={() => tests.toCalibrate()}>Calibrate the Station</button></div>
+		</section>
+
 		<section class="aq-panel" aria-label="Where runs are kept">
 			<DataFolderLine {locked} />
 		</section>
