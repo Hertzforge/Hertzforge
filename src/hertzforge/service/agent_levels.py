@@ -144,7 +144,6 @@ OPERATIONS: dict[str, int | None] = {
     'project.compute_cpsds': PLAN,
     'project.compute_srs': PLAN,
     'project.compute_multiple_coherence': PLAN,
-    'project.compute_octave': PLAN,
     'project.make_realizable': PLAN,
     'project.convert_to_specification': PLAN,
     'project.convert_to_psd': PLAN,

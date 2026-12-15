@@ -6468,16 +6468,6 @@
         "min_level": 1
       },
       {
-        "id": "project.compute_octave",
-        "workspace": "random",
-        "params": [
-          "source",
-          "per_octave",
-          "records"
-        ],
-        "min_level": 1
-      },
-      {
         "id": "project.make_realizable",
         "workspace": "random",
         "params": [
@@ -9028,8 +9018,9 @@
         "workspace": "random",
         "params": [
           "spectrum",
-          "record",
-          "per_octave"
+          "per_octave",
+          "records",
+          "keep"
         ],
         "min_level": 1
       },

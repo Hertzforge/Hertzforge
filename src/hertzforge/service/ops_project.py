@@ -282,10 +282,6 @@ SRS_LOW = Param('low', 'Lowest line, 0 for the record\'s band', 'number', defaul
                 unit='Hz', min=0.0, step=10.0)
 SRS_HIGH = Param('high', 'Highest line, 0 for the record\'s band', 'number', default=0.0,
                  unit='Hz', min=0.0, step=100.0)
-BANDS = Param('per_octave', 'Bands per octave', 'enum', default=6, options=tuple(
-    Option(n, label) for n, label in ((1, 'Full octave'), (3, 'Third octave'),
-                                      (6, 'Sixth octave'), (12, 'Twelfth octave'),
-                                      (24, '24th octave'))))
 KEEP_DIAGONAL = Param('keep_diagonal', 'Keep the diagonal', 'boolean', default=True)
 
 
@@ -1133,9 +1129,6 @@ VERB_OPERATIONS = (
     _derives('compute_multiple_coherence', 'Compute Multiple Coherence',
              'How much of each response the references explain, frequency by '
              'frequency.', workspace='random'),
-    _derives('compute_octave', 'Compute Octave Bands',
-             'A PSD or specification integrated onto proportional octave '
-             'bands, its total power unchanged.', (BANDS,), workspace='random'),
     _derives('make_realizable', 'Make Realizable',
              'A cross-spectral matrix repaired where no set of signals could '
              'have it.', (KEEP_DIAGONAL,), workspace='random'),

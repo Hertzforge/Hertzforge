@@ -232,7 +232,9 @@ def test_the_verbs_chain_as_the_cores_table_allows(plate):
     assert 'differentiate' in projects.verbs_of(plate, velocity)
     run(plate, 'project.compute_psds')
     psd = next(name for name in plate if projects.kind_of(plate[name]) == 'psd')
-    run(plate, 'project.compute_octave', source=psd, per_octave=3)
+    from hertzforge.service.ops_spectra import octave_bands
+
+    octave_bands(plate, {'spectrum': psd, 'per_octave': 3, 'records': '', 'keep': True})
     run(plate, 'project.convert_to_specification', source=psd)
     spec = next(name for name in plate if projects.kind_of(plate[name]) == 'specification')
     run(plate, 'project.convert_to_psd', source=spec)
