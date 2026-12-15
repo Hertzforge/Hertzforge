@@ -20,6 +20,8 @@ export interface SeriesOverride {
 	/** The dash in words, for the legend. */
 	dashName?: string;
 	color?: string;
+	/** A theme color, by its custom property, in place of the role's. */
+	colorVar?: string;
 	/** Null draws none, even where the role's look would. */
 	marker?: MarkerShape | null;
 }

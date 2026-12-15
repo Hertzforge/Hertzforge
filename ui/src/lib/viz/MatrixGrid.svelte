@@ -12,8 +12,9 @@
 	 *
 	 * Keyboard: the arrow keys move the selected cell, `[` and `]` move the cursor's frequency,
 	 * Enter opens the cell full size, P pins or unpins the selected row's control, Page Up and Page
-	 * Down scroll the window. Line style carries each role (solid measured, dashed reference,
-	 * dotted alarm, dash-dot abort); color only follows.
+	 * Down scroll the window. Drawn as a report draws a channel against its reference: every
+	 * line solid, the reference wide and gray behind the measurement, the alarm and abort lines
+	 * as the zones they bound, and each line past abort marked red above or blue below.
 	 */
 	import type { SdmView, SpectrumView } from '$lib/protocol/types';
 	import { cssVar, theme } from '$lib/theme/theme.svelte';
@@ -38,6 +39,7 @@
 		type PreparedCell
 	} from './matrixGrid';
 	import { ROLE_STYLES, roleColorVar } from './roles';
+	import { MARK_ALPHA, RUN_REFERENCE, ZONE_ALPHA, ZONE_COLORS } from './runLook';
 
 	interface Props {
 		/** The window's controls, by name, in window order. */
@@ -173,11 +175,32 @@
 			ctx.beginPath();
 			ctx.rect(rect.x, rect.y, rect.w, rect.h);
 			ctx.clip();
+			// the zones the limits bound, then the lines past abort, behind the curves (the report's look)
+			for (const z of p.zones) {
+				ctx.globalAlpha = ZONE_ALPHA[z.kind];
+				ctx.fillStyle = ZONE_COLORS[z.kind];
+				for (const poly of z.polys) {
+					ctx.beginPath();
+					for (let i = 0; i < poly.length; i += 2) {
+						if (i) ctx.lineTo(poly[i], poly[i + 1]);
+						else ctx.moveTo(poly[i], poly[i + 1]);
+					}
+					ctx.closePath();
+					ctx.fill();
+				}
+			}
+			ctx.globalAlpha = MARK_ALPHA;
+			for (const m of p.marks) {
+				ctx.fillStyle = ZONE_COLORS[m.kind];
+				ctx.fillRect(m.x0, rect.y, m.x1 - m.x0, rect.h);
+			}
+			ctx.globalAlpha = 1;
 			for (const path of order) {
 				const st = ROLE_STYLES[path.role] ?? ROLE_STYLES.other;
-				ctx.strokeStyle = strokeFor(path.role);
-				ctx.lineWidth = Math.max(1, st.width * (cell < 90 ? 0.8 : 1));
-				ctx.setLineDash(st.dash);
+				const reference = path.role === 'reference';
+				ctx.strokeStyle = reference ? cssVar(RUN_REFERENCE.colorVar!) : strokeFor(path.role);
+				ctx.lineWidth = Math.max(1, (reference ? RUN_REFERENCE.width! : st.width) * (cell < 90 ? 0.8 : 1));
+				ctx.setLineDash([]);
 				ctx.beginPath();
 				let pen = false;
 				const pts = path.pts;
@@ -492,8 +515,10 @@
 	<div class="legend" aria-hidden="true">
 		<span><svg width="24" height="8"><line x1="0" y1="4" x2="24" y2="4" class="m" /></svg>measured</span>
 		<span><svg width="24" height="8"><line x1="0" y1="4" x2="24" y2="4" class="r" /></svg>reference</span>
-		<span><svg width="24" height="8"><line x1="0" y1="4" x2="24" y2="4" class="t" /></svg>alarm</span>
-		<span><svg width="24" height="8"><line x1="0" y1="4" x2="24" y2="4" class="a" /></svg>abort</span>
+		<span><i class="zone warning"></i>alarm to abort</span>
+		<span><i class="zone over"></i>above abort</span>
+		<span><i class="zone under"></i>below abort</span>
+		<span><i class="mark over"></i><i class="mark under"></i>line past abort</span>
 		<span class="sep">{tiles ? "Each control's autospectrum; the cross terms are off." : off === 'csd' ? 'Off the diagonal: cross-spectrum magnitude' : 'Above the diagonal: coherence, 0 to 1. Below: phase, -180 to 180 deg.'}</span>
 	</div>
 </div>
@@ -597,18 +622,39 @@
 	}
 
 	.legend .r {
-		stroke: var(--series-reference);
-		stroke-dasharray: 7 4;
+		stroke: var(--series-specification);
+		stroke-width: 3.2;
 	}
 
-	.legend .t {
-		stroke: var(--series-tolerance);
-		stroke-dasharray: 1.5 3.5;
+	/* the zones and marks in ZONE_COLORS at their canvas strengths (runLook.ts) */
+	.legend i {
+		display: inline-block;
+		width: 16px;
+		height: 9px;
 	}
 
-	.legend .a {
-		stroke: var(--series-abort);
-		stroke-dasharray: 9 3.5 1.5 3.5;
+	.legend .zone.warning {
+		background: rgb(217 164 65 / 0.3);
+	}
+
+	.legend .zone.over {
+		background: rgb(214 69 61 / 0.3);
+	}
+
+	.legend .zone.under {
+		background: rgb(61 127 214 / 0.3);
+	}
+
+	.legend .mark {
+		width: 6px;
+	}
+
+	.legend .mark.over {
+		background: rgb(214 69 61 / 0.7);
+	}
+
+	.legend .mark.under {
+		background: rgb(61 127 214 / 0.7);
 	}
 
 	.legend .sep {

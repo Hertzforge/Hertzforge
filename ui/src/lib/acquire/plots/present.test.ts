@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Series, SpectrumView, View } from '$lib/protocol/types';
 import { DASH_STYLES } from '$lib/viz/roles';
+import { RUN_REFERENCE } from '$lib/viz/runLook';
 import { axisRange, bandOf, cropWindow, envelopeOf, isShown, overlay, present, traceList, traceOverrides, withoutFamilies, withScales } from './present';
 import { defaultAxis, newPlotSpec, type PlotType } from './types';
 
@@ -175,5 +176,25 @@ describe('a panel presented', () => {
 		spec.display.x = { ...spec.display.x, range: 'band' };
 		const p = present([psd('C', [s('Control', [5, 3000], [1, 1])])], spec, RESPONSE, { band: [20, 2000] });
 		expect(p.panes[0].xFixed).toEqual([20, 2000]);
+	});
+});
+
+describe('a run plot in the report look', () => {
+	const limits = (lo: number, hi: number, role: Series['role'], name: string) => [s(`${name} high`, [10, 100], [hi, hi], role), s(`${name} low`, [10, 100], [lo, lo], role)];
+	const control = psd('Channel 1', [s('Channel 1', [10, 100], [1, 1.2]), s('Reference', [10, 100], [1, 1], 'reference'), ...limits(0.5, 2, 'tolerance', 'Alarm'), ...limits(0.25, 4, 'abort', 'Abort')]);
+
+	it('shades the limits as zones and draws the reference wide and gray, every line solid', () => {
+		const p = present([control], newPlotSpec(RESPONSE, [1]), RESPONSE);
+		const pane = p.panes[0];
+		expect(pane.view.series.map((x) => x.name)).toEqual(['Channel 1', 'Reference']);
+		expect(pane.view.bands?.map((b) => b.kind).sort()).toEqual(['over', 'under', 'warning', 'warning']);
+		expect(pane.styles[1]).toMatchObject({ colorVar: RUN_REFERENCE.colorVar, width: RUN_REFERENCE.width });
+		expect(pane.styles.every((st) => st?.dash?.length === 0)).toBe(true);
+	});
+
+	it('leaves out the zones of the limits a person hid', () => {
+		const spec = newPlotSpec(RESPONSE, [1]);
+		const p = present([control], { ...spec, display: { ...spec.display, hidden: ['abort'] } }, RESPONSE);
+		expect(p.panes[0].view.bands?.map((b) => b.kind)).toEqual(['warning', 'warning']);
 	});
 });

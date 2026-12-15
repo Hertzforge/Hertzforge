@@ -629,12 +629,68 @@ fn spectrum_view(
     width: usize,
     density: bool,
 ) -> Value {
-    let series = curves
+    let kept: Vec<&Curve> = curves
         .iter()
         .filter(|c| c.y.len() == freqs.len() && !c.y.is_empty())
-        .map(|c| decimated_series(freqs, c, width, true, density))
+        .collect();
+    let exceed = past_abort_by_column(freqs, &kept, width);
+    let series = kept
+        .iter()
+        .map(|c| {
+            let mut s = decimated_series(freqs, c, width, true, density);
+            if c.role == Role::Measured {
+                s.exceed = exceed.clone();
+            }
+            s
+        })
         .collect();
     views::spectrum(arrays, title, &freq_axis(), &y, series, Some("frequency"))
+}
+
+/// Whether each column a plot `width` wide draws has a line of the one measured curve over
+/// its abort line (1), else under it (-1), else neither (0), judged line by line before the
+/// curves are decimated, so a single line out is marked however many lines a column holds.
+/// None without one measured curve and an abort line.
+fn past_abort_by_column(freqs: &[f64], curves: &[&Curve], width: usize) -> Option<Vec<i8>> {
+    let measured: Vec<&&Curve> = curves.iter().filter(|c| c.role == Role::Measured).collect();
+    let [m] = measured.as_slice() else {
+        return None;
+    };
+    let limit = |name: &str| {
+        curves
+            .iter()
+            .find(|c| c.role == Role::Abort && c.name == name)
+            .map(|c| c.y.as_slice())
+    };
+    let (hi, lo) = (limit("Abort high"), limit("Abort low"));
+    if hi.is_none() && lo.is_none() {
+        return None;
+    }
+    let line = |i: usize| -> i8 {
+        let y = m.y[i];
+        if hi.is_some_and(|h| h[i].is_finite() && y > h[i]) {
+            1
+        } else if lo.is_some_and(|l| l[i].is_finite() && y < l[i]) {
+            -1
+        } else {
+            0
+        }
+    };
+    Some(
+        columns(freqs, width, true)
+            .into_iter()
+            .map(|g| {
+                let states: Vec<i8> = g.map(line).collect();
+                if states.contains(&1) {
+                    1
+                } else if states.contains(&-1) {
+                    -1
+                } else {
+                    0
+                }
+            })
+            .collect(),
+    )
 }
 
 /// A heatmap of rows against frequency, the nearest line to each pixel column;
@@ -1228,6 +1284,55 @@ mod tests {
             "plots[1].id"
         );
         assert_eq!(refused(json!({"plots": [], "rate_hz": 20})), "rate_hz");
+    }
+
+    /// One line over its abort line among the hundreds a column holds is still marked: the
+    /// column's envelope against the limit's could not say so, so the lines are judged
+    /// before they are decimated.
+    #[test]
+    fn one_line_out_in_a_decimated_column_is_marked() {
+        let freqs: Vec<f64> = (1..=4000).map(|k| k as f64).collect();
+        let n = freqs.len();
+        let mut control = vec![1.0; n];
+        control[2999] = 2.5;
+        control[499] = 0.3;
+        let curve = |name: &str, role: Role, y: Vec<f64>| Curve {
+            name: name.into(),
+            role,
+            y,
+        };
+        let curves = vec![
+            curve("Control", Role::Measured, control),
+            curve("Reference", Role::Reference, vec![1.0; n]),
+            curve("Abort high", Role::Abort, vec![2.0; n]),
+            curve("Abort low", Role::Abort, vec![0.5; n]),
+        ];
+        let mut arrays = Arrays::new();
+        let view = spectrum_view(
+            &mut arrays,
+            "Control",
+            Axis::new("PSD", Some("g²/Hz"), Scale::Log),
+            &freqs,
+            &curves,
+            200,
+            true,
+        );
+        let regions = view["regions"].as_array().expect("regions");
+        let spans: Vec<(f64, f64, &str)> = regions
+            .iter()
+            .map(|r| {
+                (
+                    r["x0"].as_f64().unwrap(),
+                    r["x1"].as_f64().unwrap(),
+                    r["kind"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(spans.len(), 2, "{spans:?}");
+        let (x0, x1, kind) = spans[0];
+        assert!(kind == "under" && x0 <= 500.0 && x1 >= 500.0, "{spans:?}");
+        let (x0, x1, kind) = spans[1];
+        assert!(kind == "over" && x0 <= 3000.0 && x1 >= 3000.0, "{spans:?}");
     }
 
     #[test]

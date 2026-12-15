@@ -11,6 +11,7 @@
 	import MatrixGrid from '$lib/viz/MatrixGrid.svelte';
 	import SpectrumPane from '$lib/viz/SpectrumPane.svelte';
 	import { cellKind, CELL_WORDS, steppedCellView, gridGeometry, maxOffset, scrollWindow, shownWindow, tileGeometry, togglePin, windowControls, type GridWindowSpec, type OffDiagonal } from '$lib/viz/matrixGrid';
+	import { runLook } from '$lib/viz/runLook';
 	import type { MimoViewsState } from './mimoViews.svelte';
 	import { gridSettings, plotId } from './pages';
 
@@ -32,7 +33,7 @@
 	const unit = $derived(sdm?.unit ?? 'g²/Hz');
 	const openView = $derived.by(() => {
 		const v = s.open ? (views.plotData(plotId(page, 'open'))?.views[0] as SpectrumView | undefined) : undefined;
-		return v && s.open ? steppedCellView(v, s.open.kind) : null;
+		return v && s.open ? runLook(steppedCellView(v, s.open.kind)) : null;
 	});
 	const openTitle = $derived(
 		s.open ? `${CELL_WORDS[s.open.kind]}: ${s.open.row === s.open.col ? labels[s.open.row] : `${labels[s.open.row]} with ${labels[s.open.col]}`}` : ''
@@ -156,7 +157,7 @@
 				</div>
 				<div class="fullplot">
 					{#if openView}
-						<SpectrumPane view={openView} live minHeight={260} showTitle={false} yFixed={s.open.kind === 'coh' ? [0, 1.05] : s.open.kind === 'phase' ? [-180, 180] : null} />
+						<SpectrumPane view={openView.view} styles={openView.styles} live minHeight={260} showTitle={false} yFixed={s.open.kind === 'coh' ? [0, 1.05] : s.open.kind === 'phase' ? [-180, 180] : null} />
 					{:else}
 						<div class="waiting">Waiting for the run.</div>
 					{/if}

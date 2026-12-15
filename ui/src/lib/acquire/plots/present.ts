@@ -9,6 +9,7 @@
 import type { ReadingView, Series, SpectrumView, View } from '$lib/protocol/types';
 import type { SeriesOverride } from '$lib/viz/paneOptions';
 import { DASH_STYLES, MARKER_ORDER, type MarkerShape } from '$lib/viz/roles';
+import { overRunLook, runLook } from '$lib/viz/runLook';
 import { plotTitle } from './display';
 import { HELD_FAMILIES } from './hold';
 import type { AxisDisplay, LineFamily, PlotDisplay, PlotPanelSpec, PlotType, TraceStyle } from './types';
@@ -245,11 +246,13 @@ export function present(
 	else if (channels) shown = shown.map((v, i) => (v.title ? v : { ...v, title: `Channel ${channels[i]}` }));
 	const band = opts.band ?? bandOf(spectra);
 	const panes = shown.map((v, i): Pane => {
-		const view = withScales(v, d);
+		// the report's look: the limits as the zones they bound, every line solid
+		const run = runLook(withScales(v, d));
+		const view = run.view;
 		return {
 			key: overlaid ? 'overlay' : channels ? `channel ${channels[i]}` : `${i}:${v.title}`,
 			view,
-			styles: traceOverrides(view, d.traces),
+			styles: overRunLook(run.styles, traceOverrides(view, d.traces)),
 			xFixed: axisRange(d.x, view.x.scale === 'log', time ? null : band),
 			yFixed: axisRange(d.y, view.y.scale === 'log')
 		};

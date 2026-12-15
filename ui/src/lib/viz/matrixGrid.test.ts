@@ -345,3 +345,31 @@ describe('ASDs only: every control a tile of its own', () => {
 		expect(performance.now() - t0).toBeLessThan(33);
 	});
 });
+
+describe('a control’s cell in the report look', () => {
+	const lines = [10, 100, 1000];
+	const edges = [10 ** 0.5, 10 ** 1.5, 10 ** 2.5, 10 ** 3.5];
+	const curve = (name: string, role: SpectrumView['series'][number]['role'], v: number) => ({ name, role, x: lines, y: lines.map(() => v), shape: 'steps' as const, edges });
+	const own: SpectrumView = {
+		view: 'spectrum',
+		title: 'Control',
+		x: { label: 'Frequency', unit: 'Hz', scale: 'log' },
+		y: { label: 'PSD', unit: 'g²/Hz', scale: 'log' },
+		series: [curve('Control', 'measured', 1), curve('Reference', 'reference', 1), curve('Alarm high', 'tolerance', 2), curve('Alarm low', 'tolerance', 0.5), curve('Abort high', 'abort', 4), curve('Abort low', 'abort', 0.25)],
+		regions: [{ x0: 10 ** 1.5, x1: 10 ** 2.5, kind: 'over' }]
+	};
+
+	it('shades the zones and the lines past abort, and strokes the measured and reference lines alone', () => {
+		const g = gridGeometry(900, 700, 2, { left: 90, top: 24, bottom: 30 });
+		const [diag] = prepareGrid(gridCells(2, 'coh_phase', null, [own, null]), g);
+		expect(diag.paths.map((p) => p.role)).toEqual(['measured', 'reference']);
+		expect(diag.zones.map((z) => z.kind).sort()).toEqual(['over', 'under', 'warning', 'warning']);
+		expect(diag.zones.every((z) => z.polys.length === 1)).toBe(true);
+		expect(diag.marks).toHaveLength(1);
+		const rect = cellRect(g, 0, 0);
+		const { x0, x1, kind } = diag.marks[0];
+		expect(kind).toBe('over');
+		expect(x0).toBeCloseTo(rect.x + rect.w / 3, 6);
+		expect(x1).toBeCloseTo(rect.x + (2 * rect.w) / 3, 6);
+	});
+});

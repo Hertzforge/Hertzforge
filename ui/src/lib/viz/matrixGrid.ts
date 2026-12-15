@@ -14,6 +14,7 @@
  * opened full size).
  */
 
+import { limitZones, type Zone } from './runLook';
 import { packedCoherence, packedElement } from '$lib/protocol/mimo';
 import type { NumericArray, Role, SdmView, SpectrumView } from '$lib/protocol/types';
 import { binValueAt } from './steps';
@@ -133,6 +134,9 @@ export interface CellData {
 	c: number;
 	kind: CellKind;
 	curves: CellCurve[];
+	/** A diagonal cell's zones and its lines past abort, from its control's own spectrum (`runLook`). */
+	zones?: Zone[];
+	marks?: { x0: number; x1: number; kind: 'over' | 'under' }[];
 }
 
 /** Bin edges for values on `x`, halfway between neighbours (geometrically on a log axis). */
@@ -188,15 +192,19 @@ export function gridCells(n: number, off: OffDiagonal, sdm: SdmView | null, spec
 			const kind = cellKind(r, c, off);
 			const curves: CellCurve[] = [];
 			const own = kind === 'psd' ? spectra[r] : null;
+			let zones: Zone[] | undefined;
+			let marks: CellData['marks'];
 			if (own) {
 				for (const s of own.series) curves.push({ role: s.role, name: s.name, x: s.x, y: s.y, edges: s.edges });
+				zones = limitZones(own.series).zones;
+				marks = (own.regions ?? []).flatMap((g) => (g.kind === 'over' || g.kind === 'under' ? [{ x0: g.x0, x1: g.x1, kind: g.kind }] : []));
 			} else if (sdm && r < nb && c < nb) {
 				const m = elementCurve(sdm.measured, nb, lines, r, c, kind);
 				const ref = elementCurve(sdm.reference, nb, lines, r, c, kind);
 				if (ref) curves.push({ role: 'reference', name: 'Reference', x: sdm.x_values, y: ref, edges });
 				if (m) curves.push({ role: 'measured', name: 'Measured', x: sdm.x_values, y: m, edges });
 			}
-			cells.push({ r, c, kind, curves });
+			cells.push(zones?.length || marks?.length ? { r, c, kind, curves, zones, marks } : { r, c, kind, curves });
 		}
 	}
 	return cells;
@@ -474,7 +482,46 @@ export interface PreparedCell {
 	cell: CellData;
 	rect: Rect;
 	yr: Range;
+	/** The curves to stroke: the alarm and abort lines of a cell with zones are its zones' edges, not strokes. */
 	paths: { role: Role; pts: Float32Array }[];
+	/** Each zone as closed polygons in pixels, one per run of points where its edges are drawn. */
+	zones: { kind: Zone['kind']; polys: Float32Array[] }[];
+	/** The lines past abort as pixel spans across the cell. */
+	marks: { kind: 'over' | 'under'; x0: number; x1: number }[];
+}
+
+/** A zone's polygons inside `rect`: up its upper edge (or the cell's top) and back along its lower one (or the bottom). */
+export function zonePolygons(z: Zone, rect: Rect, xr: Range, yr: Range): Float32Array[] {
+	const px = (f: number) => rect.x + frac(f, xr) * rect.w;
+	const py = (v: number) => rect.y + rect.h - Math.min(1.02, Math.max(-0.02, frac(v, yr))) * rect.h;
+	const usable = (edge: (number | null)[] | null, i: number) => {
+		if (!edge) return true;
+		const v = edge[i];
+		return v !== null && Number.isFinite(v) && (!yr.log || v > 0);
+	};
+	const runs: number[][] = [];
+	let run: number[] = [];
+	z.x.forEach((x, i) => {
+		if (x !== null && x > 0 && usable(z.upper, i) && usable(z.lower, i)) run.push(i);
+		else if (run.length) (runs.push(run), (run = []));
+	});
+	if (run.length) runs.push(run);
+	return runs
+		.filter((r) => r.length > 1)
+		.map((r) => {
+			const out = new Float32Array(4 * r.length);
+			let k = 0;
+			for (const i of r) {
+				out[k++] = px(z.x[i] as number);
+				out[k++] = z.upper ? py(z.upper[i] as number) : rect.y;
+			}
+			for (let j = r.length - 1; j >= 0; j--) {
+				const i = r[j];
+				out[k++] = px(z.x[i] as number);
+				out[k++] = z.lower ? py(z.lower[i] as number) : rect.y + rect.h;
+			}
+			return out;
+		});
 }
 
 /** Everything a frame of the grid draws, in pixels: what the canvas strokes, and what is timed. */
@@ -483,7 +530,17 @@ export function prepareGrid(cells: CellData[], g: GridGeometry, xr: Range = freq
 	return cells.map((cell) => {
 		const rect = cellRect(g, cell.r, cell.c);
 		const yr = ranges.get(cell.kind)!;
-		return { cell, rect, yr, paths: cell.curves.map((cv) => ({ role: cv.role, pts: curvePoints(cv, rect, xr, yr) })) };
+		const zoned = !!cell.zones?.length;
+		const stroked = cell.curves.filter((cv) => !(zoned && (cv.role === 'tolerance' || cv.role === 'abort')));
+		const px = (f: number) => rect.x + Math.min(1, Math.max(0, frac(f, xr))) * rect.w;
+		return {
+			cell,
+			rect,
+			yr,
+			paths: stroked.map((cv) => ({ role: cv.role, pts: curvePoints(cv, rect, xr, yr) })),
+			zones: (cell.zones ?? []).map((z) => ({ kind: z.kind, polys: zonePolygons(z, rect, xr, yr) })),
+			marks: (cell.marks ?? []).filter((m) => m.x0 > 0 && m.x1 > m.x0).map((m) => ({ kind: m.kind, x0: px(m.x0), x1: Math.max(px(m.x1), px(m.x0) + 1) }))
+		};
 	});
 }
 

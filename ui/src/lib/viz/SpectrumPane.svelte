@@ -27,6 +27,7 @@
 	import { drawBox, drawMarker, haloText, labelRows, markerSvgPath, type Area, type BoxRow } from './paneDraw';
 	import { drawnEdges, heldIn, heldWithin, letGo, pressed, pressedPart, previewCuts, settled, spanText } from './keptSpan';
 	import { axesAt, CLICK_PX, dragScale, panFractions, wheelScale } from './mouseModel';
+	import { MARK_ALPHA, ZONE_ALPHA, ZONE_COLORS } from './runLook';
 	import { markerIndices, minorSplits, panBy, TICK_SPACE, zoomAbout, type Corner, type GridMode, type LegendMode, type PaneMarks, type PaneNote, type SeriesOverride, type TickDensity, type ZoomChange } from './paneOptions';
 	import { MARKER_WORDS, seriesLooks, type MarkerShape } from './roles';
 	import { stepsPath } from './steps';
@@ -228,7 +229,7 @@
 			const markerShape: MarkerShape | null = o?.marker ?? null;
 			const styleWords = markerShape ? `${style.styleName}, ${MARKER_WORDS[markerShape]}` : style.styleName;
 			const kept = o?.visible !== false;
-			return { series: s, index: i, ...look, style, color: o?.color ?? look.color, markerShape, styleWords, kept, grouped: inGroup(i), shown: kept && inGroup(i) };
+			return { series: s, index: i, ...look, style, colorVar: o?.colorVar ?? look.colorVar, color: o?.color ?? look.color, markerShape, styleWords, kept, grouped: inGroup(i), shown: kept && inGroup(i) };
 		});
 	});
 
@@ -788,7 +789,7 @@
 	}
 
 	/** The zones a response must not be in (`view.bands`), shaded under the curves: warm past a warning limit, red over an abort and blue under one. */
-	const BAND_COLORS = { warning: '#d9a441', over: '#d6453d', under: '#3d7fd6' };
+	const BAND_COLORS = ZONE_COLORS;
 	function drawBands(u: uPlot) {
 		const bands = view.bands;
 		if (!bands?.length) return;
@@ -829,7 +830,7 @@
 					ctx.lineTo(u.valToPos(band.x[i] as number, 'x', true), at(band.lower, i, top + height));
 				}
 				ctx.closePath();
-				ctx.globalAlpha = band.kind === 'warning' ? 0.16 : 0.2;
+				ctx.globalAlpha = ZONE_ALPHA[band.kind];
 				ctx.fillStyle = BAND_COLORS[band.kind];
 				ctx.fill();
 			}
@@ -1522,7 +1523,7 @@
 				}
 			} else {
 				ctx.globalAlpha = 1;
-				if (region.kind === 'over' || region.kind === 'under') ctx.globalAlpha = 0.45;
+				if (region.kind === 'over' || region.kind === 'under') ctx.globalAlpha = MARK_ALPHA;
 				ctx.fillStyle = region.kind === 'over' || region.kind === 'under' ? BAND_COLORS[region.kind] : cssVar(region.kind === 'cut' ? '--region-cut' : '--region-frame');
 				ctx.fillRect(a, box.top, b - a, box.height);
 				ctx.globalAlpha = 1;
