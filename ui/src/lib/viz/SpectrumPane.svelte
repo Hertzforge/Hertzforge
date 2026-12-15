@@ -799,44 +799,62 @@
 		ctx.beginPath();
 		ctx.rect(left, top, width, height);
 		ctx.clip();
-		for (const band of bands) {
-			// shaded only where its edges are: each run of points where every edge it has is drawn,
-			// its far side the plot's own (its top, or its bottom) for a zone with one edge
-			const usable = (values: (number | null)[] | null, i: number) => {
-				if (!values) return true;
-				const value = values[i];
-				return value !== null && value !== undefined && Number.isFinite(value) && (!logY || value > 0);
-			};
-			const runs: number[][] = [];
-			let run: number[] = [];
-			band.x.forEach((x, i) => {
-				if (x !== null && !(logX && x <= 0) && usable(band.upper, i) && usable(band.lower, i)) run.push(i);
-				else if (run.length) (runs.push(run), (run = []));
-			});
-			if (run.length) runs.push(run);
-			const at = (values: (number | null)[] | null, i: number, fallback: number) =>
-				values ? u.valToPos(values[i] as number, 'y', true) : fallback;
-			for (const indices of runs) {
-				if (indices.length < 2) continue;
-				ctx.beginPath();
-				indices.forEach((i, k) => {
-					const x = u.valToPos(band.x[i] as number, 'x', true);
-					const y = at(band.upper, i, top);
-					if (k) ctx.lineTo(x, y);
-					else ctx.moveTo(x, y);
-				});
-				for (let k = indices.length - 1; k >= 0; k--) {
-					const i = indices[k];
-					ctx.lineTo(u.valToPos(band.x[i] as number, 'x', true), at(band.lower, i, top + height));
-				}
-				ctx.closePath();
-				ctx.globalAlpha = ZONE_ALPHA[band.kind];
-				ctx.fillStyle = BAND_COLORS[band.kind];
-				ctx.fill();
-			}
+		for (const band of bands) fillBand(u, band, ZONE_ALPHA[band.kind]);
+		// a line past abort is marked from the abort line to the plot's edge, across its bin, as
+		// the report marks it: its own side's zone, shaded again over the bin
+		for (const r of shownRegions) {
+			if (r.kind !== 'over' && r.kind !== 'under') continue;
+			const band = bands.find((b) => b.kind === r.kind);
+			if (!band) continue;
+			const a = u.valToPos(r.x0, 'x', true);
+			const b = u.valToPos(r.x1, 'x', true);
+			ctx.save();
+			ctx.beginPath();
+			ctx.rect(Math.min(a, b), top, Math.max(Math.abs(b - a), 1), height);
+			ctx.clip();
+			fillBand(u, band, MARK_ALPHA);
+			ctx.restore();
 		}
 		ctx.globalAlpha = 1;
 		ctx.restore();
+	}
+
+	/** Shade one zone: each run of points where every edge it has is drawn, its far side the plot's own (its top, or its bottom) for a zone with one edge. */
+	function fillBand(u: uPlot, band: NonNullable<SpectrumView['bands']>[number], alpha: number) {
+		const ctx = u.ctx;
+		const { top, height } = u.bbox;
+		const usable = (values: (number | null)[] | null, i: number) => {
+			if (!values) return true;
+			const value = values[i];
+			return value !== null && value !== undefined && Number.isFinite(value) && (!logY || value > 0);
+		};
+		const runs: number[][] = [];
+		let run: number[] = [];
+		band.x.forEach((x, i) => {
+			if (x !== null && !(logX && x <= 0) && usable(band.upper, i) && usable(band.lower, i)) run.push(i);
+			else if (run.length) (runs.push(run), (run = []));
+		});
+		if (run.length) runs.push(run);
+		const at = (values: (number | null)[] | null, i: number, fallback: number) =>
+			values ? u.valToPos(values[i] as number, 'y', true) : fallback;
+		for (const indices of runs) {
+			if (indices.length < 2) continue;
+			ctx.beginPath();
+			indices.forEach((i, k) => {
+				const x = u.valToPos(band.x[i] as number, 'x', true);
+				const y = at(band.upper, i, top);
+				if (k) ctx.lineTo(x, y);
+				else ctx.moveTo(x, y);
+			});
+			for (let k = indices.length - 1; k >= 0; k--) {
+				const i = indices[k];
+				ctx.lineTo(u.valToPos(band.x[i] as number, 'x', true), at(band.lower, i, top + height));
+			}
+			ctx.closePath();
+			ctx.globalAlpha = alpha;
+			ctx.fillStyle = BAND_COLORS[band.kind];
+			ctx.fill();
+		}
 	}
 
 	/** A decimated series' band from its minimum to its maximum, under the lines. */
@@ -1221,6 +1239,8 @@
 		const veiled = list.some((r) => r.within);
 		list.forEach((r, k) => {
 			if (held && r.drag) return;
+			// a line past abort with its side's zone drawn is marked on the canvas, from the abort line out
+			if ((r.kind === 'over' || r.kind === 'under') && view.bands?.some((b) => b.kind === r.kind)) return;
 			const el = document.createElement('div');
 			el.className = `region ${r.kind}`;
 			if (r.label) el.title = r.label;

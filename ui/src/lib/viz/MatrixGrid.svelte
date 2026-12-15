@@ -176,8 +176,8 @@
 			ctx.rect(rect.x, rect.y, rect.w, rect.h);
 			ctx.clip();
 			// the zones the limits bound, then the lines past abort, behind the curves (the report's look)
-			for (const z of p.zones) {
-				ctx.globalAlpha = ZONE_ALPHA[z.kind];
+			const fillZone = (z: (typeof p.zones)[number], alpha: number) => {
+				ctx.globalAlpha = alpha;
 				ctx.fillStyle = ZONE_COLORS[z.kind];
 				for (const poly of z.polys) {
 					ctx.beginPath();
@@ -188,11 +188,18 @@
 					ctx.closePath();
 					ctx.fill();
 				}
-			}
-			ctx.globalAlpha = MARK_ALPHA;
+			};
+			for (const z of p.zones) fillZone(z, ZONE_ALPHA[z.kind]);
+			// a line past abort: its side's zone shaded again across its bin, from the abort line out
 			for (const m of p.marks) {
-				ctx.fillStyle = ZONE_COLORS[m.kind];
-				ctx.fillRect(m.x0, rect.y, m.x1 - m.x0, rect.h);
+				const z = p.zones.find((zone) => zone.kind === m.kind);
+				if (!z) continue;
+				ctx.save();
+				ctx.beginPath();
+				ctx.rect(m.x0, rect.y, Math.max(m.x1 - m.x0, 1), rect.h);
+				ctx.clip();
+				fillZone(z, MARK_ALPHA);
+				ctx.restore();
 			}
 			ctx.globalAlpha = 1;
 			for (const path of order) {

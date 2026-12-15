@@ -6117,9 +6117,40 @@ _MSINE_BANDS = [('Alarm high', 'tolerance', 1.5), ('Alarm low', 'tolerance', -1.
                 ('Abort high', 'abort', 6.0), ('Abort low', 'abort', -6.0)]
 
 
+def _past_abort(x, series):
+    """The `over` and `under` regions the control service sends with a plot whose one
+    measured curve has lines past its abort lines: each run of neighboring lines on one side,
+    from the midpoint before its first line to the midpoint after its last (an end line to its
+    own frequency)."""
+    measured = [v for _, r, v in series if r == 'measured']
+    high = [v for n, r, v in series if r == 'abort' and n == 'Abort high']
+    low = [v for n, r, v in series if r == 'abort' and n == 'Abort low']
+    if len(measured) != 1:
+        return []
+    y, n = measured[0], len(x)
+    side = [1 if high and y[i] > high[0][i] else -1 if low and y[i] < low[0][i] else 0
+            for i in range(n)]
+    out, i = [], 0
+    while i < n:
+        if not side[i]:
+            i += 1
+            continue
+        start = i
+        while i + 1 < n and side[i + 1] == side[i]:
+            i += 1
+        x0 = 0.5 * (x[start - 1] + x[start]) if start > 0 else x[start]
+        x1 = 0.5 * (x[i] + x[i + 1]) if i + 1 < n else x[i]
+        if x1 > x0:
+            out.append({'x0': x0, 'x1': x1, 'kind': 'over' if side[i] > 0 else 'under'})
+        i += 1
+    return out
+
+
 def _msine_spec(a, title, y, series):
-    return _spectrum(title, _MSINE_LOG_X, y,
+    view = _spectrum(title, _MSINE_LOG_X, y,
                      [a.series(n, r, _MSINE_REACHED, v) for n, r, v in series], 'frequency')
+    regions = _past_abort(list(_MSINE_REACHED), series)
+    return {**view, 'regions': regions} if regions else view
 
 
 def _msine_pass_views(a, want=None):
