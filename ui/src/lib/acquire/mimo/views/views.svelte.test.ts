@@ -47,6 +47,18 @@ describe('what each page subscribes to', () => {
 		expect(coh.at(-1)).toMatchObject({ quantity: 'coh', pair: [1, 4] });
 	});
 
+	it('ASDs only: no block, and every control\'s own spectrum at the tile width', () => {
+		const forty = ctx({ labels: labels.slice(0, 48), widths: { cell: 150 } });
+		expect(pagePlots(page('grid', { off: 'none' }), forty).map((p) => p.quantity)).toEqual(labels.slice(0, 48).map(() => 'psd'));
+		const sub = wire(page('grid', { off: 'none' }), forty);
+		expect(sub.map((p) => [p.quantity, (p as { index: number }).index, p.points])).toEqual(labels.slice(0, 48).map((_, i) => ['psd', i, 150]));
+		expect(gridSettings(page('grid', { off: 'none' })).off).toBe('none');
+		expect(gridSettings(page('grid', { off: 'neither' })).off).toBe('coh_phase');
+		// a tile opened full size is its control's spectrum
+		const opened = wire(page('grid', { off: 'none', open: { row: 30, col: 30 } }), forty).at(-1)!;
+		expect([opened.quantity, (opened as { index: number }).index]).toEqual(['psd', 30]);
+	});
+
 	it('the grid asks for nothing before the run has named its controls', () => {
 		expect(wire(page('grid'), ctx({ labels: [] }))).toEqual([]);
 	});

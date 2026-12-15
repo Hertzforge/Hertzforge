@@ -4,8 +4,11 @@
 	 * control's spectrum against its reference with its alarm and abort lines, drawn as steps over
 	 * the service's bins; above the diagonal the coherence of the two controls (0 to 1) against the
 	 * reference's, below it their phase against the reference's, or on both sides the
-	 * cross-spectrum magnitude. Every cell shares the frequency axis, and the cursor is one
-	 * frequency across all of them; the readout above names the cell and gives its numbers.
+	 * cross-spectrum magnitude. With the cross terms off (`off` 'none') each control's spectrum is
+	 * a tile of its own, named above it, as many across as fit, the page scrolling when they would
+	 * be too small to read. Every cell shares the frequency axis, and the cursor is one frequency
+	 * across all of them; the readout above names the cell and gives its numbers on one line of a
+	 * fixed height, so the grid under it never moves as the cursor goes from cell to cell.
 	 *
 	 * Keyboard: the arrow keys move the selected cell, `[` and `]` move the cursor's frequency,
 	 * Enter opens the cell full size, P pins or unpins the selected row's control, Page Up and Page
@@ -18,13 +21,17 @@
 	import { logTicks } from './logTicks';
 	import {
 		cellAtPoint,
+		cellRect,
 		CELL_WORDS,
+		contentHeight,
 		curveValueAt,
 		frac,
 		frequencyRange,
 		gridCells,
 		gridGeometry,
 		prepareGrid,
+		tileGeometry,
+		TILE_TITLE,
 		unfrac,
 		type CellData,
 		type OffDiagonal,
@@ -51,7 +58,8 @@
 	}
 	let { labels, pinned = [], sdm, spectra, off = 'coh_phase', selected = $bindable(null), unit = 'g²/Hz', onopen, onpin, onscroll }: Props = $props();
 
-	const GUTTER = { left: 96, top: 26, bottom: 30 };
+	const MATRIX_GUTTER = { left: 96, top: 26, bottom: 30 };
+	const TILE_GUTTER = { left: 4, top: 0, bottom: 30 };
 
 	let host = $state<HTMLDivElement | null>(null);
 	let canvas = $state<HTMLCanvasElement | null>(null);
@@ -62,9 +70,13 @@
 	let drawMs = $state(0);
 
 	const n = $derived(labels.length);
+	const tiles = $derived(off === 'none');
+	const GUTTER = $derived(tiles ? TILE_GUTTER : MATRIX_GUTTER);
 	const cells = $derived<CellData[]>(gridCells(n, off, sdm, spectra));
 	const xr = $derived(frequencyRange(cells));
-	const geom = $derived(gridGeometry(width, height, n, GUTTER));
+	const geom = $derived(tiles ? tileGeometry(width, height, n, TILE_GUTTER) : gridGeometry(width, height, n, MATRIX_GUTTER));
+	/** The drawing's height: the box's, or taller when the tiles need the page to scroll. */
+	const drawH = $derived(Math.max(height, tiles ? contentHeight(geom, TILE_GUTTER.bottom) : 0));
 	const focus = $derived(hover ?? selected);
 
 	/** The cell the readout describes and its numbers at the cursor's frequency. */
@@ -105,16 +117,16 @@
 		if (!canvas || !width || !height) return;
 		const t0 = performance.now();
 		const dpr = Math.min(2, devicePixelRatio || 1);
-		if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
+		if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(drawH * dpr)) {
 			canvas.width = Math.round(width * dpr);
-			canvas.height = Math.round(height * dpr);
+			canvas.height = Math.round(drawH * dpr);
 			canvas.style.width = `${width}px`;
-			canvas.style.height = `${height}px`;
+			canvas.style.height = `${drawH}px`;
 		}
 		const ctx = canvas.getContext('2d');
 		if (!ctx) return;
 		ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-		ctx.clearRect(0, 0, width, height);
+		ctx.clearRect(0, 0, width, drawH);
 		if (!n || geom.cell < 8) return;
 
 		const prepared: PreparedCell[] = prepareGrid(cells, geom, xr);
@@ -202,18 +214,25 @@
 			ctx.strokeStyle = cssVar('--plot-cursor');
 			ctx.lineWidth = 1;
 			ctx.beginPath();
-			for (let c = 0; c < n; c++) {
-				const x = Math.round(geom.x0 + c * (cell + geom.gap) + frac(cursorF, xr) * cell) + 0.5;
-				ctx.moveTo(x, geom.y0);
-				ctx.lineTo(x, geom.y0 + n * (cellH + geom.gap) - geom.gap);
+			if (tiles) {
+				for (const p of prepared) {
+					const x = Math.round(p.rect.x + frac(cursorF, xr) * p.rect.w) + 0.5;
+					ctx.moveTo(x, p.rect.y);
+					ctx.lineTo(x, p.rect.y + p.rect.h);
+				}
+			} else {
+				for (let c = 0; c < n; c++) {
+					const x = Math.round(geom.x0 + c * (cell + geom.gap) + frac(cursorF, xr) * cell) + 0.5;
+					ctx.moveTo(x, geom.y0);
+					ctx.lineTo(x, geom.y0 + n * (cellH + geom.gap) - geom.gap);
+				}
 			}
 			ctx.stroke();
 		}
 
 		// the selected and hovered cells
 		const outline = (r: number, c: number, w: number, dash: number[]) => {
-			const x = geom.x0 + c * (cell + geom.gap);
-			const y = geom.y0 + r * (cellH + geom.gap);
+			const { x, y } = cellRect(geom, r, c);
 			ctx.strokeStyle = text1;
 			ctx.lineWidth = w;
 			ctx.setLineDash(dash);
@@ -222,6 +241,13 @@
 		};
 		if (selected) outline(selected.r, selected.c, 2, []);
 		if (hover && (!selected || hover.r !== selected.r || hover.c !== selected.c)) outline(hover.r, hover.c, 1, [3, 2]);
+
+		if (tiles) {
+			drawTileNames(ctx, prepared, focus, text1, text2, fontUi);
+			drawTileAxes(ctx, prepared, ticks, axisColor, fontMono, fontUi);
+			drawMs = performance.now() - t0;
+			return;
+		}
 
 		// names: rows on the left, columns on top; a pinned control carries a pin mark
 		ctx.textBaseline = 'middle';
@@ -269,6 +295,60 @@
 		drawMs = performance.now() - t0;
 	}
 
+	/** Each tile's name in the strip above it, a pinned control's with its pin mark. */
+	function drawTileNames(ctx: CanvasRenderingContext2D, prepared: PreparedCell[], focus: { r: number; c: number } | null, text1: string, text2: string, fontUi: string) {
+		ctx.textBaseline = 'middle';
+		ctx.textAlign = 'left';
+		for (const p of prepared) {
+			const k = p.cell.r;
+			const strong = focus?.r === k;
+			ctx.font = `${strong ? 640 : 400} 11.5px ${fontUi}`;
+			ctx.fillStyle = strong ? text1 : text2;
+			const y = p.rect.y - TILE_TITLE / 2;
+			const pinW = pinned[k] ? 12 : 0;
+			if (pinned[k]) pinMark(ctx, p.rect.x + 4, y, text2);
+			ctx.fillText(fit(ctx, labels[k], p.rect.w - 4 - pinW), p.rect.x + 2 + pinW, y);
+		}
+	}
+
+	/** The frequency axis under the lowest tile of each column. */
+	function drawTileAxes(ctx: CanvasRenderingContext2D, prepared: PreparedCell[], ticks: number[], axisColor: string, fontMono: string, fontUi: string) {
+		const lowest = new Map<number, PreparedCell>();
+		for (const p of prepared) {
+			const held = lowest.get(p.rect.x);
+			if (!held || p.rect.y > held.rect.y) lowest.set(p.rect.x, p);
+		}
+		ctx.fillStyle = axisColor;
+		ctx.strokeStyle = axisColor;
+		ctx.font = `10.5px ${fontMono}`;
+		ctx.textAlign = 'center';
+		ctx.textBaseline = 'top';
+		let right = 0;
+		for (const p of lowest.values()) {
+			const yAxis = p.rect.y + p.rect.h;
+			let lastRight = -Infinity;
+			for (const t of ticks) {
+				const x = p.rect.x + frac(t, xr) * p.rect.w;
+				const label = formatTick(t);
+				const w = ctx.measureText(label).width;
+				if (x - w / 2 < lastRight + 4 || x < p.rect.x - 1 || x > p.rect.x + p.rect.w + 1) continue;
+				ctx.beginPath();
+				ctx.moveTo(x, yAxis);
+				ctx.lineTo(x, yAxis + 3);
+				ctx.stroke();
+				ctx.fillText(label, x, yAxis + 5);
+				lastRight = x + w / 2;
+			}
+			right = Math.max(right, p.rect.x + p.rect.w);
+		}
+		const last = [...lowest.values()].at(-1);
+		if (last) {
+			ctx.textAlign = 'left';
+			ctx.font = `11px ${fontUi}`;
+			ctx.fillText('Hz', right + 4 > width - 14 ? width - 14 : right + 4, last.rect.y + last.rect.h + 5);
+		}
+	}
+
 	function pinMark(ctx: CanvasRenderingContext2D, x: number, y: number, color: string) {
 		ctx.save();
 		ctx.fillStyle = color;
@@ -295,6 +375,7 @@
 		void selected;
 		void cursorF;
 		void pinned;
+		void drawH;
 		void theme.version;
 		schedule();
 	});
@@ -337,22 +418,23 @@
 	function onKey(e: KeyboardEvent) {
 		if (!n) return;
 		const s = selected ?? { r: 0, c: 0 };
+		const tile = (k: number) => ({ r: Math.min(n - 1, Math.max(0, k)), c: Math.min(n - 1, Math.max(0, k)) });
 		const stepF = (by: number) => {
 			const t = cursorF === null ? 0.5 : frac(cursorF, xr);
 			cursorF = unfrac(Math.min(1, Math.max(0, t + by / Math.max(16, geom.cell))), xr);
 		};
 		switch (e.key) {
 			case 'ArrowUp':
-				selected = { r: Math.max(0, s.r - 1), c: s.c };
+				selected = tiles ? tile(s.r - geom.cols) : { r: Math.max(0, s.r - 1), c: s.c };
 				break;
 			case 'ArrowDown':
-				selected = { r: Math.min(n - 1, s.r + 1), c: s.c };
+				selected = tiles ? (s.r + geom.cols < n ? tile(s.r + geom.cols) : s) : { r: Math.min(n - 1, s.r + 1), c: s.c };
 				break;
 			case 'ArrowLeft':
-				selected = { r: s.r, c: Math.max(0, s.c - 1) };
+				selected = tiles ? tile(s.r - 1) : { r: s.r, c: Math.max(0, s.c - 1) };
 				break;
 			case 'ArrowRight':
-				selected = { r: s.r, c: Math.min(n - 1, s.c + 1) };
+				selected = tiles ? tile(s.r + 1) : { r: s.r, c: Math.min(n - 1, s.c + 1) };
 				break;
 			case '[':
 				stepF(e.shiftKey ? -10 : -1);
@@ -392,12 +474,14 @@
 			<span class="dim">Point at a cell to read it; click it, or select it with the arrow keys and press Enter, to open it full size.</span>
 		{/if}
 	</div>
-	<div class="canvasbox" bind:this={host}>
+	<div class="canvasbox" class:scrolls={tiles} bind:this={host}>
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 		<canvas
 			bind:this={canvas}
 			tabindex="0"
-			aria-label="Matrix grid of {n} controls: spectra on the diagonal, {off === 'csd' ? 'cross-spectrum magnitude off it' : 'coherence above and phase below'}. Arrow keys select a cell, Enter opens it, P pins its row, Page Up and Page Down scroll."
+			aria-label={tiles
+				? `The autospectra of ${n} controls, a tile each. Arrow keys select a tile, Enter opens it, P pins its control, Page Up and Page Down scroll.`
+				: `Matrix grid of ${n} controls: spectra on the diagonal, ${off === 'csd' ? 'cross-spectrum magnitude off it' : 'coherence above and phase below'}. Arrow keys select a cell, Enter opens it, P pins its row, Page Up and Page Down scroll.`}
 			data-testid="grid-canvas"
 			onmousemove={onMove}
 			onmouseleave={() => (hover = null)}
@@ -410,7 +494,7 @@
 		<span><svg width="24" height="8"><line x1="0" y1="4" x2="24" y2="4" class="r" /></svg>reference</span>
 		<span><svg width="24" height="8"><line x1="0" y1="4" x2="24" y2="4" class="t" /></svg>alarm</span>
 		<span><svg width="24" height="8"><line x1="0" y1="4" x2="24" y2="4" class="a" /></svg>abort</span>
-		<span class="sep">{off === 'csd' ? 'Off the diagonal: cross-spectrum magnitude' : 'Above the diagonal: coherence, 0 to 1. Below: phase, -180 to 180 deg.'}</span>
+		<span class="sep">{tiles ? "Each control's autospectrum; the cross terms are off." : off === 'csd' ? 'Off the diagonal: cross-spectrum magnitude' : 'Above the diagonal: coherence, 0 to 1. Below: phase, -180 to 180 deg.'}</span>
 	</div>
 </div>
 
@@ -426,17 +510,31 @@
 		border-radius: var(--radius-md);
 	}
 
+	/* One line of a fixed height whatever it says, so the grid under it stays where it is as
+	   the cursor moves between cells; what does not fit is cut short, the cell's name last. */
 	.readout {
 		display: flex;
-		flex-wrap: wrap;
-		gap: 4px 14px;
-		min-height: 22px;
+		flex-wrap: nowrap;
+		gap: 0 12px;
+		height: 22px;
 		padding: 0 4px 4px;
+		overflow: hidden;
 		font-size: var(--text-sm);
+		line-height: 18px;
+		white-space: nowrap;
 		color: var(--text-2);
 	}
 
+	.readout span {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		flex-shrink: 1;
+	}
+
 	.readout .who {
+		flex-shrink: 0;
+		max-width: 30%;
 		font-family: var(--font-ui);
 		font-weight: var(--weight-strong);
 		color: var(--text-1);
@@ -455,6 +553,11 @@
 		position: relative;
 		flex: 1;
 		min-height: 0;
+	}
+
+	.canvasbox.scrolls {
+		overflow-y: auto;
+		overflow-x: hidden;
 	}
 
 	canvas {

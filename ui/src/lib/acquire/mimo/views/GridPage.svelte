@@ -3,13 +3,14 @@
 	 * The matrix grid page: a window of up to 8 controls drawn as an 8 by 8 grid (spectra on the
 	 * diagonal, coherence above, phase below, or the cross-spectrum magnitude), the window scrolled
 	 * through the run's controls with pinned controls kept in place by name, and any cell opened
-	 * full size with the single-output plot's tools.
+	 * full size with the single-output plot's tools. With the cross terms off, every control's
+	 * autospectrum is a tile of its own, up to `TILE_MAX` on the page at once.
 	 */
 	import type { MimoPageSpec } from '$lib/acquire/display/mimoLayout';
 	import type { SdmView, SpectrumView } from '$lib/protocol/types';
 	import MatrixGrid from '$lib/viz/MatrixGrid.svelte';
 	import SpectrumPane from '$lib/viz/SpectrumPane.svelte';
-	import { cellKind, CELL_WORDS, steppedCellView, GRID_MAX, gridGeometry, maxOffset, scrollWindow, togglePin, windowControls, type GridWindowSpec } from '$lib/viz/matrixGrid';
+	import { cellKind, CELL_WORDS, steppedCellView, gridGeometry, maxOffset, scrollWindow, shownWindow, tileGeometry, togglePin, windowControls, type GridWindowSpec, type OffDiagonal } from '$lib/viz/matrixGrid';
 	import type { MimoViewsState } from './mimoViews.svelte';
 	import { gridSettings, plotId } from './pages';
 
@@ -21,7 +22,8 @@
 
 	const s = $derived(gridSettings(page));
 	const labels = $derived(views.labels);
-	const win = $derived(windowControls(labels, s.window));
+	const shown = $derived(shownWindow(s.window, s.off));
+	const win = $derived(windowControls(labels, shown));
 	const names = $derived(win.map((i) => labels[i]));
 	const pinnedFlags = $derived(names.map((n) => s.window.pinned.includes(n)));
 	const free = $derived(win.filter((i) => !s.window.pinned.includes(labels[i])));
@@ -46,11 +48,16 @@
 	}
 
 	function scroll(by: number) {
-		setWindow(scrollWindow(labels, s.window, by * Math.max(1, free.length)));
+		setWindow({ ...s.window, offset: scrollWindow(labels, shown, by * Math.max(1, free.length)).offset });
 	}
 
 	function pin(name: string) {
-		if (name) setWindow(togglePin(s.window, name));
+		if (name) setWindow({ ...s.window, pinned: togglePin(shown, name).pinned });
+	}
+
+	function setOff(off: OffDiagonal) {
+		selected = null;
+		views.patch(page.id, { off, open: null });
 	}
 
 	function open(r: number, c: number) {
@@ -67,7 +74,10 @@
 		const el = box;
 		const n = Math.max(1, win.length);
 		const measure = () => {
-			const g = gridGeometry(el.clientWidth - 16, el.clientHeight - 70, n, { left: 96, top: 26, bottom: 30 });
+			const g =
+				s.off === 'none'
+					? tileGeometry(el.clientWidth - 16, el.clientHeight - 70, n, { left: 4, top: 0, bottom: 30 })
+					: gridGeometry(el.clientWidth - 16, el.clientHeight - 70, n, { left: 96, top: 26, bottom: 30 });
 			views.setWidth(page.id, 'cell', Math.max(64, g.cell));
 		};
 		const obs = new ResizeObserver(measure);
@@ -96,12 +106,12 @@
 			</button>
 			<span class="num where" data-testid="grid-window">
 				{#if labels.length}
-					{labels.length <= GRID_MAX ? `All ${labels.length} controls` : `Controls ${first} to ${last} of ${labels.length}`}
+					{labels.length <= shown.size ? `All ${labels.length} controls` : `Controls ${first} to ${last} of ${labels.length}`}
 				{:else}
 					No controls yet
 				{/if}
 			</span>
-			<button class="btn ghost icon sm" aria-label="Next controls" title="Next controls (Page Down)" disabled={s.window.offset >= maxOffset(labels, s.window)} onclick={() => scroll(1)}>
+			<button class="btn ghost icon sm" aria-label="Next controls" title="Next controls (Page Down)" disabled={s.window.offset >= maxOffset(labels, shown)} onclick={() => scroll(1)}>
 				<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M4.5 2.5L8 6l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
 			</button>
 		</div>
@@ -110,7 +120,7 @@
 			<span class="eyebrow">Pin</span>
 			<select class="field" data-testid="grid-pin" bind:value={pinChoice} onchange={() => ((pin(pinChoice), (pinChoice = '')))} disabled={!labels.length}>
 				<option value="">Keep a control in view</option>
-				{#each labels as l (l)}<option value={l} disabled={s.window.pinned.length >= s.window.size && !s.window.pinned.includes(l)}>{s.window.pinned.includes(l) ? `${l} (pinned)` : l}</option>{/each}
+				{#each labels as l (l)}<option value={l} disabled={s.window.pinned.length >= shown.size && !s.window.pinned.includes(l)}>{s.window.pinned.includes(l) ? `${l} (pinned)` : l}</option>{/each}
 			</select>
 		</label>
 		{#if s.window.pinned.length}
@@ -125,8 +135,9 @@
 		{/if}
 
 		<div class="seg" role="radiogroup" aria-label="Off the diagonal">
-			<button role="radio" aria-checked={s.off === 'coh_phase'} class:on={s.off === 'coh_phase'} data-testid="grid-coh" onclick={() => views.patch(page.id, { off: 'coh_phase', open: null })}>Coherence and Phase</button>
-			<button role="radio" aria-checked={s.off === 'csd'} class:on={s.off === 'csd'} data-testid="grid-csd" onclick={() => views.patch(page.id, { off: 'csd', open: null })}>Cross Spectrum</button>
+			<button role="radio" aria-checked={s.off === 'coh_phase'} class:on={s.off === 'coh_phase'} data-testid="grid-coh" onclick={() => setOff('coh_phase')}>Coherence and Phase</button>
+			<button role="radio" aria-checked={s.off === 'csd'} class:on={s.off === 'csd'} data-testid="grid-csd" onclick={() => setOff('csd')}>Cross Spectrum</button>
+			<button role="radio" aria-checked={s.off === 'none'} class:on={s.off === 'none'} data-testid="grid-asd" title="Each control's autospectrum as a tile of its own, the cross terms left out" onclick={() => setOff('none')}>ASDs Only</button>
 		</div>
 	</div>
 

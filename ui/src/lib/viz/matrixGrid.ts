@@ -21,6 +21,12 @@ import { binValueAt } from './steps';
 /** The largest window the grid shows: 8 by 8. */
 export const GRID_MAX = 8;
 
+/**
+ * The most controls shown as tiles with the cross terms off: every control of a test of up to
+ * 64, each its own autospectrum. A test with more scrolls through them 64 at a time.
+ */
+export const TILE_MAX = 64;
+
 // ---- the window ---------------------------------------------------------------------------
 
 export interface GridWindowSpec {
@@ -28,14 +34,19 @@ export interface GridWindowSpec {
 	pinned: string[];
 	/** How far the unpinned part of the window has scrolled, in controls. */
 	offset: number;
-	/** How many controls the window shows, 1 to 8. */
+	/** How many controls the window shows: 1 to 8 as a matrix, `TILE_MAX` as tiles. */
 	size: number;
 }
 
 export const defaultWindow = (): GridWindowSpec => ({ pinned: [], offset: 0, size: GRID_MAX });
 
 function clampSize(size: number): number {
-	return Math.min(GRID_MAX, Math.max(1, Math.round(Number.isFinite(size) ? size : GRID_MAX)));
+	return Math.min(TILE_MAX, Math.max(1, Math.round(Number.isFinite(size) ? size : GRID_MAX)));
+}
+
+/** The window as drawn: the matrix's own, or every control up to `TILE_MAX` as tiles. */
+export function shownWindow(w: GridWindowSpec, off: OffDiagonal): GridWindowSpec {
+	return off === 'none' ? { ...w, size: TILE_MAX } : { ...w, size: Math.min(w.size, GRID_MAX) };
 }
 
 /** The pinned controls' positions that exist in this run, each once, at most the window's size. */
@@ -94,7 +105,11 @@ export function revealControl(labels: string[], w: GridWindowSpec, pos: number):
 
 // ---- what each cell draws -----------------------------------------------------------------
 
-export type OffDiagonal = 'coh_phase' | 'csd';
+/**
+ * What the grid shows off the diagonal: coherence and phase, the cross-spectrum magnitude, or
+ * nothing, when each control's autospectrum is drawn as a tile of its own.
+ */
+export type OffDiagonal = 'coh_phase' | 'csd' | 'none';
 export type CellKind = 'psd' | 'coh' | 'phase' | 'csd';
 
 /** Row r, column c of the window: the diagonal is a spectrum; above it coherence, below it phase. */
@@ -169,6 +184,7 @@ export function gridCells(n: number, off: OffDiagonal, sdm: SdmView | null, spec
 	const edges = sdm && lines ? edgesFromCenters(sdm.x_values, log) : undefined;
 	for (let r = 0; r < n; r++) {
 		for (let c = 0; c < n; c++) {
+			if (off === 'none' && r !== c) continue;
 			const kind = cellKind(r, c, off);
 			const curves: CellCurve[] = [];
 			const own = kind === 'psd' ? spectra[r] : null;
@@ -274,6 +290,11 @@ export function unfrac(t: number, r: Range): number {
 
 export interface GridGeometry {
 	n: number;
+	/**
+	 * Tiles across, with the cross terms off: control k's tile is cell (k, k), placed row by row
+	 * with a strip above it for its name. Zero for the n by n matrix.
+	 */
+	cols: number;
 	/** The top-left of cell (0, 0), CSS pixels. */
 	x0: number;
 	y0: number;
@@ -303,15 +324,70 @@ export function gridGeometry(width: number, height: number, n: number, gutter: {
 	// Cells fill the space, but never so stretched that a curve's shape is lost.
 	w = Math.min(w, Math.floor(h * 1.8));
 	h = Math.min(h, Math.floor(w * 1.2));
-	return { n, x0: gutter.left, y0: gutter.top, cell: Math.max(0, w), cellH: Math.max(0, h), gap };
+	return { n, cols: 0, x0: gutter.left, y0: gutter.top, cell: Math.max(0, w), cellH: Math.max(0, h), gap };
+}
+
+/** The strip above a tile its control's name is written in, CSS pixels. */
+export const TILE_TITLE = 16;
+/** The smallest tile: below this the page scrolls rather than shrink the tiles further. */
+export const TILE_MIN = { w: 120, h: 64 };
+
+/**
+ * `n` tiles in the space after the gutters: the count across that gives the largest tiles, no
+ * wider than 2.2 times their height nor taller than their width. When even the best count leaves
+ * a tile smaller than `TILE_MIN`, the tiles keep that size and `contentHeight` is taller than
+ * `height`, for the page to scroll.
+ */
+export function tileGeometry(width: number, height: number, n: number, gutter: { left: number; top: number; bottom: number }): GridGeometry {
+	const gap = 6;
+	const availW = Math.max(0, width - gutter.left - 4);
+	const availH = Math.max(0, height - gutter.top - gutter.bottom);
+	let best = { cols: 1, w: 0, h: 0, area: -1 };
+	for (let cols = 1; cols <= Math.max(1, n); cols++) {
+		const rows = Math.ceil(n / cols);
+		let w = Math.floor((availW + gap) / cols) - gap;
+		let h = Math.floor((availH + gap) / rows) - gap - TILE_TITLE;
+		w = Math.min(w, Math.floor(Math.max(h, TILE_MIN.h) * 2.2));
+		h = Math.min(h, w);
+		if (w < TILE_MIN.w && cols > 1) continue;
+		h = Math.max(h, TILE_MIN.h);
+		const area = w * h;
+		if (area > best.area) best = { cols, w, h, area };
+	}
+	return { n, cols: best.cols, x0: gutter.left, y0: gutter.top, cell: Math.max(0, best.w), cellH: Math.max(0, best.h), gap };
+}
+
+/** How tall the drawing is: the matrix's rows, or the tiles' rows with their name strips. */
+export function contentHeight(g: GridGeometry, bottom: number): number {
+	if (!g.cols) return g.y0 + g.n * (g.cellH + g.gap) - g.gap + bottom;
+	const rows = Math.ceil(g.n / g.cols);
+	return g.y0 + rows * (g.cellH + TILE_TITLE + g.gap) - g.gap + bottom;
 }
 
 export function cellRect(g: GridGeometry, r: number, c: number): Rect {
+	if (g.cols) {
+		const row = Math.floor(r / g.cols);
+		const col = r % g.cols;
+		return { x: g.x0 + col * (g.cell + g.gap), y: g.y0 + row * (g.cellH + TILE_TITLE + g.gap) + TILE_TITLE, w: g.cell, h: g.cellH };
+	}
 	return { x: g.x0 + c * (g.cell + g.gap), y: g.y0 + r * (g.cellH + g.gap), w: g.cell, h: g.cellH };
 }
 
 /** The cell under a point and how far across it the point is (0 to 1), or null in a gap or outside. */
 export function cellAtPoint(g: GridGeometry, px: number, py: number): { r: number; c: number; fx: number } | null {
+	if (g.cols) {
+		const stepW = g.cell + g.gap;
+		const stepT = g.cellH + TILE_TITLE + g.gap;
+		if (stepW <= 0 || stepT <= 0) return null;
+		const col = Math.floor((px - g.x0) / stepW);
+		const row = Math.floor((py - g.y0) / stepT);
+		const k = row * g.cols + col;
+		if (row < 0 || col < 0 || col >= g.cols || k >= g.n) return null;
+		const inX = px - g.x0 - col * stepW;
+		const inY = py - g.y0 - row * stepT - TILE_TITLE;
+		if (inX > g.cell || inY < 0 || inY > g.cellH) return null;
+		return { r: k, c: k, fx: inX / g.cell };
+	}
 	const step = g.cell + g.gap;
 	const stepH = g.cellH + g.gap;
 	if (step <= 0 || stepH <= 0) return null;

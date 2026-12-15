@@ -13,7 +13,7 @@
 import type { MimoQuantity } from '$lib/protocol/mimo';
 import { newMimoPlot, pointsForWidth, type MimoPageSpec, type MimoPlotSpec } from '$lib/acquire/display/mimoLayout';
 import type { HeatMode } from '$lib/viz/heatmap';
-import { cellKind, defaultWindow, GRID_MAX, windowControls, type CellKind, type GridWindowSpec, type OffDiagonal } from '$lib/viz/matrixGrid';
+import { cellKind, defaultWindow, GRID_MAX, shownWindow, TILE_MAX, windowControls, type CellKind, type GridWindowSpec, type OffDiagonal } from '$lib/viz/matrixGrid';
 
 /**
  * The coherence error per control, when the service offers it: the heatmap's second mode. Not a
@@ -64,15 +64,16 @@ export function gridSettings(page: MimoPageSpec): GridSettings {
 	const s = page.settings;
 	const w = obj(s.window);
 	const window: GridWindowSpec = {
-		pinned: Array.isArray(w.pinned) ? [...new Set(w.pinned.filter((x): x is string => typeof x === 'string'))].slice(0, GRID_MAX) : [],
+		pinned: Array.isArray(w.pinned) ? [...new Set(w.pinned.filter((x): x is string => typeof x === 'string'))].slice(0, TILE_MAX) : [],
 		offset: isPos(w.offset) ? w.offset : 0,
 		size: isPos(w.size) && w.size >= 1 && w.size <= GRID_MAX ? w.size : GRID_MAX
 	};
 	const o = obj(s.open);
+	const off: OffDiagonal = s.off === 'csd' || s.off === 'none' ? s.off : 'coh_phase';
 	return {
 		window: { ...defaultWindow(), ...window },
-		off: s.off === 'csd' ? 'csd' : 'coh_phase',
-		open: isPos(o.row) && isPos(o.col) ? { row: o.row, col: o.col, kind: CELL_KINDS.includes(o.kind as CellKind) ? (o.kind as CellKind) : cellKind(o.row, o.col, s.off === 'csd' ? 'csd' : 'coh_phase') } : null
+		off,
+		open: isPos(o.row) && isPos(o.col) ? { row: o.row, col: o.col, kind: CELL_KINDS.includes(o.kind as CellKind) ? (o.kind as CellKind) : cellKind(o.row, o.col, off) } : null
 	};
 }
 
@@ -148,9 +149,10 @@ export function pagePlots(page: MimoPageSpec, ctx: PageContext): MimoPlotSpec[] 
 		case 'grid': {
 			if (!ctx.labels.length) return [];
 			const s = gridSettings(page);
-			const window = windowControls(ctx.labels, s.window);
+			const window = windowControls(ctx.labels, shownWindow(s.window, s.off));
 			const cell = pts(ctx, 'cell', 120);
-			const out: MimoPlotSpec[] = [{ ...newMimoPlot(plotId(page, 'sdm'), 'sdm', { kind: 'block', block: window }), points: cell }];
+			// with the cross terms off the tiles are each control's own spectrum: no block is asked for
+			const out: MimoPlotSpec[] = s.off === 'none' ? [] : [{ ...newMimoPlot(plotId(page, 'sdm'), 'sdm', { kind: 'block', block: window }), points: cell }];
 			for (const i of window) out.push({ ...newMimoPlot(plotId(page, `psd:${i}`), 'psd', { kind: 'index', index: i }), points: cell });
 			if (s.open && s.open.row < ctx.labels.length && s.open.col < ctx.labels.length) out.push(openCellPlot(page, s.open, pts(ctx, 'full', 1024)));
 			return out;
