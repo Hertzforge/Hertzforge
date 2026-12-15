@@ -10,7 +10,7 @@
 	 */
 	import type { MimoSineLiveHead, MimoSineReport, MimoSineState } from '$lib/protocol/mimoSine';
 	import { formatNumber } from '$lib/viz/format';
-	import { db } from '../words';
+	import { clock, db } from '../words';
 	import { hz, MSINE_OUTCOME_WORDS, MSINE_PHASE_WORDS, MSINE_TRIP_WORDS, msineTripFacts, notchWords, readingsWords } from './msineWords';
 
 	interface Props {
@@ -48,7 +48,13 @@
 	const readings = $derived(readingsWords(live?.readings));
 	const end = $derived(status?.state === 'finished' ? status.end : null);
 	/** What the run is doing before the tone drives at the schedule (identification, the coherence check): the card read only dashes there. */
-	const before = $derived(status && (status.state === 'running' || status.state === 'armed') && status.phase !== 'engaged' && status.phase !== 'full_level' ? (MSINE_PHASE_WORDS[status.phase] ?? status.phase) : null);
+	const before = $derived.by(() => {
+		if (!status || !(status.state === 'running' || status.state === 'armed') || status.phase === 'engaged' || status.phase === 'full_level') return null;
+		const word = MSINE_PHASE_WORDS[status.phase] ?? status.phase;
+		// The time at the rate the station runs: the setup's estimate is at the rate asked (HMI pass, 2026-12-14).
+		const at = status.grid?.actual ? ` at ${hz(status.grid.fs_hz)}` : '';
+		return status.phase === 'sysid' && status.identification_s ? `${word}: about ${clock(status.identification_s)}${at}` : word;
+	});
 	/** The unit every row shares, said once in the heading; null where the rows' units differ. */
 	const shared = (rows: { unit: string }[] | undefined) => (rows?.length && rows.every((r) => r.unit === rows[0].unit) ? rows[0].unit : null);
 	const ctlUnit = $derived(shared(live?.controls));

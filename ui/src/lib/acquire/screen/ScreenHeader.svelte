@@ -56,14 +56,27 @@
 		return [reason, phase, named].filter((x): x is string => !!x).map((x) => x.replace(/\.$/, '')).join('. ') || undefined;
 	});
 
-	// The orphan countdown ticks on this screen between the service's events.
+	// Before a run reports station time (identification blocks the run's thread), Elapsed counts the
+	// wall clock from when this screen saw the run go live; it read "-" for minutes (HMI pass,
+	// 2026-12-14). Station time takes over once the run reports it.
+	const live = $derived(run?.state === 'armed' || run?.state === 'running' || run?.state === 'review');
+	let liveSince = $state<{ id: string; t: number } | null>(null);
+	$effect.pre(() => {
+		const id = run?.run_id ?? null;
+		if (!live || !id) liveSince = null;
+		else if (liveSince?.id !== id) liveSince = { id, t: Date.now() };
+	});
+	const wallOnly = $derived(acq.elapsed === null && liveSince !== null);
+
+	// The orphan countdown and the wall clock tick on this screen between the service's events.
 	let now = $state(Date.now());
 	$effect.pre(() => {
-		if (acq.orphanDeadline === null || !acq.isLive) return;
+		if (!((acq.orphanDeadline !== null && acq.isLive) || wallOnly)) return;
 		now = Date.now();
 		const t = setInterval(() => (now = Date.now()), 250);
 		return () => clearInterval(t);
 	});
+	const elapsed = $derived(acq.elapsed ?? (wallOnly && liveSince ? Math.max(0, (now - liveSince.t) / 1000) : null));
 	const orphanLeft = $derived(acq.orphanDeadline === null || !acq.isLive ? null : Math.max(0, Math.ceil((acq.orphanDeadline - now) / 1000)));
 
 	const seat = $derived(acq.session?.controller ?? null);
@@ -106,7 +119,7 @@
 		<dl class="nums">
 			<div class="opt2">
 				<dt>Elapsed</dt>
-				<dd class="num" data-testid="run-elapsed">{clock(acq.elapsed)}</dd>
+				<dd class="num" data-testid="run-elapsed" title={wallOnly ? 'Wall clock since the run started; station time once the run reports it' : undefined}>{clock(elapsed)}</dd>
 			</div>
 			{#if !acq.levelHidden}
 				<div>

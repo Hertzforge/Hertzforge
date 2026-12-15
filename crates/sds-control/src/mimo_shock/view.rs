@@ -309,7 +309,7 @@ pub fn pulse_view(
         arrays,
         &format!("Pulse {}", c.channel),
         &time_axis(),
-        &Axis::new("Acceleration", Some(&c.unit), Scale::Linear),
+        &Axis::new(quantity(&c.unit), Some(&c.unit), Scale::Linear),
         series,
         Some("time"),
     );
@@ -317,13 +317,34 @@ pub fn pulse_view(
 }
 
 /// **SRS** *n*: the measured SRS against the target and its tolerance.
+/// What an axis in `unit` measures: acceleration in g or m/s², otherwise the
+/// channel's amplitude (an axis over channels in V read "Acceleration"; HMI
+/// pass, 2026-12-14).
+pub fn quantity(unit: &str) -> &'static str {
+    let u = unit.trim();
+    if u.is_empty() || u == "g" || u.contains("/s²") || u.contains("/s^2") || u.contains("/s2") {
+        "Acceleration"
+    } else {
+        "Amplitude"
+    }
+}
+
+/// The SRS axis's name for `unit`: peak acceleration, or peak amplitude.
+pub fn peak_quantity(unit: &str) -> &'static str {
+    if quantity(unit) == "Acceleration" {
+        "Peak acceleration"
+    } else {
+        "Peak amplitude"
+    }
+}
+
 pub fn srs_view(channel: u32, unit: &str, s: &SrsFigures, arrays: &mut Arrays) -> Value {
     let x = || s.freqs_hz.clone();
     let v = views::spectrum(
         arrays,
         &format!("SRS {channel}"),
         &Axis::new("Natural frequency", Some("Hz"), Scale::Log),
-        &Axis::new("Peak acceleration", Some(unit), Scale::Log),
+        &Axis::new(peak_quantity(unit), Some(unit), Scale::Log),
         vec![
             Series::new("Target", Role::Reference, x(), s.target.clone()),
             Series::new("Tolerance high", Role::Tolerance, x(), s.hi.clone()),

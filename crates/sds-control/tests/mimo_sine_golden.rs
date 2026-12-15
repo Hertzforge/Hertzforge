@@ -181,6 +181,7 @@ fn running_view() -> MsView {
     v.notch = s["notch"].as_bool().unwrap();
     v.notch_scale = s["notch_scale"].as_f64().unwrap();
     v.identification = Some(s["identification"].clone());
+    v.identification_s = s["identification_s"].as_f64();
     v.review = Some(s["review"].clone());
     v.law_built = true;
     v.counts = LawCounts {

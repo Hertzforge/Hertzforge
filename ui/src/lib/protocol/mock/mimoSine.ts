@@ -371,7 +371,7 @@ export function createMimoSineMock(host: MimoSineMockHost): MimoSineMock {
 				run_id: null, state: 'unconfigured', phase: 'idle', title: null, source: null, station: null, grid: null, clock: null, test: null, shape: null,
 				phase_specified: null, mode: null, levels_db: null, level_db: null, rung: null, frequency_hz: null, direction: null, sweeps: null, steps: null,
 				held: false, request_held: false, elapsed_s: null, at_level_s: null, remaining_s: null, alarm: false, notch: false, notch_scale: null,
-				identification: null, review: null, law: null, feasibility: null, end: null
+				identification: null, identification_s: null, review: null, law: null, feasibility: null, end: null
 			};
 		}
 		const started = r.state !== 'configured';
@@ -407,6 +407,7 @@ export function createMimoSineMock(host: MimoSineMockHost): MimoSineMock {
 			notch: notchIn(r),
 			notch_scale: round(r.cut, 3),
 			identification: r.identification,
+			identification_s: r.derived.identification_s ?? null,
 			review: r.review,
 			law: { id: r.law.id, name: r.law.name, version: r.law.version, sha256: r.law.sha256, params: r.params, misses: r.misses, capped_ticks: r.cappedTicks, over_ceiling: r.overCeiling, rotation_max_deg: round(r.rotationMax, 2), requests: { asked: r.requests.asked, granted: r.requests.granted } },
 			feasibility: r.derived.feasibility,

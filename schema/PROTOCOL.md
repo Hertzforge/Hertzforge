@@ -5696,7 +5696,7 @@ not name, or the drives out of the table's order), `limit_unknown_channel`,
  "frequency_hz":97.2,"direction":"up","sweeps":{"done":0,"of":1},"steps":null,"held":false,
  "request_held":false,"elapsed_s":81.3,"at_level_s":12.0,"remaining_s":258.3,
  "alarm":false,"notch":false,"notch_scale":1,
- "identification":{...},"review":{...},
+ "identification":{...},"identification_s":42.3,"review":{...},
  "law":{"id":"matrix","name":"matrix","version":"0.1.0","sha256":null,"params":{...},
         "misses":0,"capped_ticks":0,"over_ceiling":0,"rotation_max_deg":4.2,
         "requests":{"asked":0,"granted":0}},
@@ -5724,6 +5724,10 @@ not name, or the drives out of the table's order), `limit_unknown_channel`,
   reference down (the notch's depth under 1) or scale the drive vector down, and `notch_scale` the
   scale the whole drive vector was cut to on the last update (1 when none; how far the reference is
   held down is each control's `notch_depth_db` in the live frame).
+- `identification_s` is the identification's length in seconds at the rate the station runs, set when
+  the run arms (null before). The configure answer's `derived.identification_s` is at the rate the
+  configuration asks, which a station may round: an NI 9234 asked 16384 Hz runs 17066.67 Hz, and
+  its records double.
 - `identification` is null until the gate has run:
 
 ```
