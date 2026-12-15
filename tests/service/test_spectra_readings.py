@@ -252,6 +252,16 @@ def test_octave_bands_keep_the_mean_square(random_project, validate):
     assert banded == pytest.approx(narrow, rel=0.02)
 
 
+def test_octave_bands_preview_the_first_record_picked_and_add_nothing(random_project):
+    psd = random_project['Time History PSDs']
+    before = list(random_project.names)
+    view, _ = run(random_project, 'project.octave_bands', spectrum='Time History PSDs',
+                  records='3', per_octave=6)
+    assert random_project.names == before
+    assert psd.record_label(2) in view['title']
+    assert series(view, '1/6 octave bands')['shape'] == 'steps'
+
+
 def test_a_spectrum_of_one_line_is_not_banded():
     project = hertzforge.Project()
     project.add('Narrow', hertzforge.Psd([100.0], [[1.0]],

@@ -166,7 +166,6 @@ export const ROW_GLYPHS: Record<string, string> = {
 	'project.color_element_shapes': 'element_shape_set',
 	'project.play_element_shapes': 'element_shape_set',
 	'project.compute_multiple_coherence': 'multiple_coherence',
-	'project.compute_octave': 'octave_psd',
 	'project.compute_psds': 'psd',
 	'project.compute_spectra': 'spectrum',
 	'project.compute_srs': 'srs',
