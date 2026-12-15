@@ -354,6 +354,11 @@ hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_the_watc
 
 # ------------------------------------------------------------ kinematic limits
 hertzforge-breakpoints  src/tests.rs                           kinematics_positive_and_consistent_units                  kinematic      reference kinematics are positive and in consistent units
+hertzforge-calibration  tests/procedure.rs                     nothing_is_driven_before_the_acknowledgment               arm-gate       a station calibration drives nothing before a person confirms the amplifier is disconnected
+hertzforge-calibration  tests/procedure.rs                     an_interruption_zeroes_the_drive_and_asks_for_the_acknowledgment_again  abort-to-zero  a stopped or aborted calibration zeroes the drive and drives nothing until acknowledged again
+hertzforge-calibration  tests/procedure.rs                     a_failed_step_zeroes_the_drive_and_needs_the_acknowledgment  run-thread-failure  a calibration step that fails zeroes the drive and needs the acknowledgment again
+hertzforge-calibration  tests/procedure.rs                     a_quick_check_stays_at_or_under_one_volt                  drive-ceiling  an unattended quick check never drives past 1.0 V
+hertzforge-calibration  tests/procedure.rs                     a_broken_channel_fails_and_is_not_corrected               checked-input  a correction is never fitted to a broken channel
 hertzforge-shaker-db    src/tests.rs                           feasibility_displacement_limited_low_freq_profile_trips   kinematic      a profile past the shaker's stroke is caught
 hertzforge-random       tests/service_acceptance.rs            acceptance_e_kinematic_abort_on_tight_monitor_limit       kinematic      a Random kinematic abort
 hertzforge-random       tests/sysid_protection.rs              a_kinematic_abort_trips_during_identification             kinematic      the kinematic abort during identification
