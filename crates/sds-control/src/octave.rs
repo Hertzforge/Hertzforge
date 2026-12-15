@@ -24,8 +24,17 @@ const DECADE_FRACTION: f64 = 0.3;
 /// lower (the analysis side's `SNAP`).
 const SNAP: f64 = 1e-9;
 
+/// An edge to 12 significant figures. `10^x` is not correctly rounded in every math library:
+/// macOS and Linux give edges a bit apart, and a plot's bands would then differ by platform
+/// in their last bit (the golden frames hold the service to its bytes). Every edge of the
+/// 1/6 octave grid from 1 mHz to 10 MHz lies at least 30 bits of its last place away from a
+/// 12-figure rounding midpoint, so the rounded edge is the same everywhere.
+fn twelve_figures(x: f64) -> f64 {
+    format!("{x:.11e}").parse().unwrap_or(x)
+}
+
 /// The edges of every band of the grid that overlaps `low` to `high` Hz, one more than there
-/// are bands. Empty unless `0 < low < high`.
+/// are bands, each to 12 significant figures. Empty unless `0 < low < high`.
 pub fn edges(low: f64, high: f64, per_octave: u32) -> Vec<f64> {
     if !(low > 0.0 && high > low && per_octave >= 1) {
         return Vec::new();
@@ -35,7 +44,7 @@ pub fn edges(low: f64, high: f64, per_octave: u32) -> Vec<f64> {
     let first = (low.log10() / step - offset + SNAP).floor() as i64;
     let last = (high.log10() / step - offset - SNAP).ceil() as i64;
     (first..=last)
-        .map(|k| 10f64.powf(step * (k as f64 + offset)))
+        .map(|k| twelve_figures(10f64.powf(step * (k as f64 + offset))))
         .collect()
 }
 
@@ -110,11 +119,22 @@ mod tests {
     }
 
     #[test]
+    fn an_edge_is_its_value_to_twelve_figures_whatever_the_platform_s_pow() {
+        // 10^0.05 is 1.122018454301963..., and 10^3.05 is 1122.018454301963...
+        let e = edges(1.05, 1.1, 6);
+        assert_eq!(e, vec![1.0, 1.12201845430], "{e:?}");
+        let e = edges(1100.0, 1150.0, 6);
+        assert_eq!(e, vec![1000.0, 1122.01845430, 1258.92541179], "{e:?}");
+    }
+
+    #[test]
     fn sixth_octave_edges_are_on_the_base_ten_grid_and_1000_hz_is_an_edge() {
         let e = edges(900.0, 1100.0, 6);
         assert!(e.iter().any(|v| close(*v, 1000.0)), "{e:?}");
         for w in e.windows(2) {
-            assert!(close(w[1] / w[0], 10f64.powf(0.05)), "{e:?}");
+            // each edge is rounded to 12 figures, so a ratio is good to about 1e-11
+            let ratio = w[1] / w[0] / 10f64.powf(0.05);
+            assert!((ratio - 1.0).abs() < 1e-10, "{e:?}");
         }
         // the band ratio is the base-ten one, not 2^(1/6)
         assert!((10f64.powf(0.05) - 2f64.powf(1.0 / 6.0)).abs() > 4e-4);

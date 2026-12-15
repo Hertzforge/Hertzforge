@@ -58,12 +58,13 @@ OCTAVE_PER = 6
 
 def _octave_edges(low: float, high: float, per: int = OCTAVE_PER) -> list:
     """The base-ten band edges that overlap `low` to `high`, as `hertzforge.core.octave.edges`
-    gives them (a test holds the two together)."""
+    gives them (a test holds the two together), each to 12 significant figures as the
+    control service rounds them, so the edges do not depend on the platform's `pow`."""
     step = 0.3 / per
     offset = 0.5 if per % 2 else 0.0
     first = math.floor(math.log10(low) / step - offset + 1e-9)
     last = math.ceil(math.log10(high) / step - offset - 1e-9)
-    return [10.0 ** (step * (k + offset)) for k in range(first, last + 1)]
+    return [float(f'{10.0 ** (step * (k + offset)):.11e}') for k in range(first, last + 1)]
 
 
 def _octave_resample(line_edges: list, values: list, bands: list) -> list:
