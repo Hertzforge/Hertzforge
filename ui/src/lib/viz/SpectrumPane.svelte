@@ -1697,6 +1697,13 @@
 
 	/** The series the legend lists: every one but a follower, which reads with its measurement. */
 	const legendEntries = $derived(styled.filter((e) => !e.follows && e.grouped));
+	/**
+	 * A legend inside the plot with more entries than this folds to one line until opened: MIMO
+	 * Mixed's 24 entries covered the plot (HMI pass, 2026-12-14). Opened, it scrolls within the plot.
+	 */
+	const LEGEND_FOLD = 8;
+	let legendOpen = $state(false);
+	const legendFolds = $derived(legendEntries.length > LEGEND_FOLD);
 
 	/** The marks' readout sits in a top corner the legend does not take. */
 	const marksCorner = $derived<Corner>(legend === 'inside' && legendCorner === 'top-left' ? 'top-right' : 'top-left');
@@ -1824,11 +1831,14 @@
 		{#if area}
 			<div class="area" style:left="{area.left}px" style:top="{area.top}px" style:width="{area.width}px" style:height="{area.height}px">
 				{#if legend === 'inside' && legendEntries.length}
-					<ul class="inbox {legendCorner}" aria-label="Legend" data-testid="spectrum-legend-inside">
+					<ul class="inbox {legendCorner}" class:scrolls={legendFolds && legendOpen} aria-label="Legend" data-testid="spectrum-legend-inside">
 						{#if readout}
 							<li class="xline num" class:linked={xReadout !== null && !cursorIsLocal}>{view.x.label} {xReadout ?? '-'} {view.x.unit ?? ''}</li>
 						{/if}
-						{#each legendEntries as e (e.index)}
+						{#if legendFolds}
+							<li><button class="entry fold" aria-expanded={legendOpen} data-testid="spectrum-legend-fold" onclick={() => (legendOpen = !legendOpen)}>{legendOpen ? 'Hide legend' : `Legend, ${legendEntries.length} lines`}</button></li>
+						{/if}
+						{#each legendFolds && !legendOpen ? [] : legendEntries as e (e.index)}
 							<li class:off={!e.shown} title={legendLabel(e.series, e.styleWords, e.shown)} onmouseenter={() => focusSeries(e.index)} onmouseleave={() => focusSeries(null)}>
 								{#if onlegend}
 									<button class="entry" aria-pressed={e.shown} onclick={() => onlegend?.(e.index)}>{@render entry(e)}</button>
@@ -2415,6 +2425,14 @@
 		border: 1px solid var(--line-2);
 		border-radius: var(--radius-sm);
 		pointer-events: auto;
+	}
+
+	.inbox.scrolls {
+		overflow-y: auto;
+	}
+
+	.inbox .fold {
+		font-weight: 600;
 	}
 
 	.inbox li {

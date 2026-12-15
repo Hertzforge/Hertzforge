@@ -6166,7 +6166,7 @@ def _msine_state(**over):
         'rung': None, 'frequency_hz': None, 'direction': None, 'sweeps': {'done': 0, 'of': 4},
         'steps': None, 'held': False, 'request_held': False, 'elapsed_s': None,
         'at_level_s': None, 'remaining_s': None, 'alarm': False, 'notch': False,
-        'notch_scale': 1, 'identification': None, 'review': None,
+        'notch_scale': 1, 'identification': None, 'identification_s': None, 'review': None,
         'law': {'id': 'matrix', 'name': 'matrix', 'version': '0.1.0', 'sha256': None,
                 'params': _MSINE_LAW_PARAMS, 'misses': 0, 'capped_ticks': 0,
                 'over_ceiling': 0, 'rotation_max_deg': 0,
@@ -6183,7 +6183,7 @@ MSINE_RUNNING = _msine_state(
     state='running', phase='engaged', grid=_MSINE_ACTUAL, clock='shared', level_db=-6,
     rung=1, frequency_hz=97.25, direction='up', sweeps={'done': 1, 'of': 4}, elapsed_s=81.25,
     at_level_s=12, remaining_s=437.4, notch=True, notch_scale=0.75,
-    identification=MSINE_IDENTIFICATION, review=MSINE_REVIEW,
+    identification=MSINE_IDENTIFICATION, identification_s=42.3, review=MSINE_REVIEW,
     law={'id': 'matrix', 'name': 'matrix', 'version': '0.1.0', 'sha256': None,
          'params': _MSINE_LAW_PARAMS, 'misses': 0, 'capped_ticks': 3, 'over_ceiling': 1,
          'rotation_max_deg': 4.25, 'requests': {'asked': 0, 'granted': 0}},
@@ -6191,7 +6191,7 @@ MSINE_RUNNING = _msine_state(
 
 MSINE_REVIEW_STATE = _msine_state(
     state='review', phase='awaiting_review', grid=_MSINE_ACTUAL, clock='shared',
-    identification=MSINE_IDENTIFICATION, review=MSINE_REVIEW, record=MSINE_RECORD)
+    identification=MSINE_IDENTIFICATION, identification_s=42.3, review=MSINE_REVIEW, record=MSINE_RECORD)
 
 MSINE_SUBSCRIBE_PLOTS = [
     {'id': 'ctl', 'quantity': 'control', 'channels': [1, 2]},

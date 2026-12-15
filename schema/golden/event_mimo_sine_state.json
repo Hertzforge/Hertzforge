@@ -75,6 +75,7 @@
    "gate_coherence": 0.5,
    "passed": true
   },
+  "identification_s": 42.3,
   "review": {
    "resonances": [
     {

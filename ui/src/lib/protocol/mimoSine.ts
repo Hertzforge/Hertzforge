@@ -436,6 +436,8 @@ export interface MimoSineState {
 	/** The scale the whole drive vector was cut to on the last update, 1 when none; null before the run. */
 	notch_scale: number | null;
 	identification: MimoSineIdentificationFacts | null;
+	/** The identification's length at the rate the station runs, s, from arm; null before. The setup's estimate is at the rate asked. */
+	identification_s: number | null;
 	review: MimoSineReview | null;
 	law: MimoSineLawRef | null;
 	feasibility: FeasibilityVerdict | null;

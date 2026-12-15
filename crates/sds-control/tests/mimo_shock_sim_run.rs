@@ -606,7 +606,15 @@ async fn mimo_shock_draws_targets_and_pulses_in_the_controls_unit() {
         json!({"revision": got["revision"], "channels": rows}),
     )
     .await;
-    let unit = |v: &Value| v["y"]["unit"].as_str().unwrap_or_default().to_owned();
+    // The unit, and the axis named for what a V channel measures (not "Acceleration").
+    let unit = |v: &Value| {
+        let y = &v["y"];
+        if y["label"] == "Amplitude" {
+            y["unit"].as_str().unwrap_or_default().to_owned()
+        } else {
+            format!("{} named {}", y["unit"], y["label"])
+        }
+    };
     let mut cfg = classical("shock-linear-4x4", "auto");
     cfg["schedule"]["levels_db"] = json!([0]);
     let dry = c

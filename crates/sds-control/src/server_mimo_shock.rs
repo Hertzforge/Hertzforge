@@ -985,7 +985,11 @@ pub fn target_views(
             arrays,
             &format!("Target {ch}"),
             &Axis::new("Time", Some("s"), Scale::Linear),
-            &Axis::new("Acceleration", Some(unit), Scale::Linear),
+            &Axis::new(
+                crate::mimo_shock::view::quantity(unit),
+                Some(unit),
+                Scale::Linear,
+            ),
             vec![crate::shock::view::time_series(
                 "Target",
                 Role::Reference,
@@ -1007,7 +1011,11 @@ pub fn target_views(
                 arrays,
                 &format!("Target SRS {ch}"),
                 &Axis::new("Natural frequency", Some("Hz"), Scale::Log),
-                &Axis::new("Peak acceleration", Some(unit), Scale::Log),
+                &Axis::new(
+                    crate::mimo_shock::view::peak_quantity(unit),
+                    Some(unit),
+                    Scale::Log,
+                ),
                 vec![
                     Series::new("Target", Role::Reference, s.natural_hz.clone(), p.to_vec()),
                     Series::new(

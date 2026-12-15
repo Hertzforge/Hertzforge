@@ -50,7 +50,7 @@
 					<NumberField id="msine-lim-ab-lo-{i}" label="Abort below" unit="dB" step={0.5} min={0} bind:value={ch.profile.abort_db[0]} disabled={locked} />
 					<NumberField id="msine-lim-ab-hi-{i}" label="Abort above" unit="dB" step={0.5} min={0} bind:value={ch.profile.abort_db[1]} disabled={locked} />
 				</div>
-				<SineProfileTable rows={ch.profile.rows} prefix="limits.channels.{i}.profile.rows" errors={E} warnings={W} {locked} testid="msine-bound-{ch.channel}" label="Channel {ch.channel} bound" valueWord="Bound" bands={false} />
+				<SineProfileTable rows={ch.profile.rows} prefix="limits.channels.{i}.profile.rows" errors={E} warnings={W} {locked} testid="msine-bound-{ch.channel}" label="Channel {ch.channel} bound" valueWord="Bound" bands={false} unit={ms.rows.find((r) => r.index === ch.channel)?.units || 'g'} />
 				<Findings items={errs(`limits.channels.${i}.channel`).map((message) => ({ level: 'error' as const, message }))} />
 			</div>
 		{/each}

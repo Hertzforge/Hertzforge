@@ -176,7 +176,9 @@ export function defaultMimoSetup(): MimoDraft {
 		law: { id: DEFAULT_LAW, params: {} },
 		frf: 'hold',
 		frf_blend: 0.5,
-		estimation: { fs_hz: 8192, n_pts: 4096, frames_per_loop: 8, window: 'hann', overlap: 0.5, memory_loops: 4 },
+		// 12800 Hz is on the NI 9234's grid (51200 over 4); 8192 Hz was refused at Start on the first NI run
+		// (HMI pass, 2026-12-14). 8192 points keep the lines 1.5625 Hz apart.
+		estimation: { fs_hz: 12800, n_pts: 8192, frames_per_loop: 8, window: 'hann', overlap: 0.5, memory_loops: 4 },
 		identification: { level_db: -20, frames: 32, noise_frames: 16, coherence_floor: 0.5, condition_limit: 1000, review: true },
 		control: { level_ramp_s: 3, shutdown_ramp_s: 3, max_loops_out: 5, cap_up_db: 3.5, cap_down_db: 6, law_budget: 0.25, law_misses: 3 },
 		schedule: {

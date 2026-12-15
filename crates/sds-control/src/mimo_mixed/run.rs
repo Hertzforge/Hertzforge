@@ -1322,7 +1322,12 @@ impl Actor {
             })
             .collect();
         self.timeline(&st);
-        self.spectra(svc, st.level_db);
+        // The spectra keep the last frames at level while the stop ramp runs: a finished run's plots
+        // showed the ramp's falling frames (HMI pass, 2026-12-14), as MIMO Random's did. The
+        // timeline still follows the ramp.
+        if !stopping {
+            self.spectra(svc, st.level_db);
+        }
         let phasors = svc.tone_phasors();
         self.histories(&st, &phasors);
         self.view.status = Some(st);

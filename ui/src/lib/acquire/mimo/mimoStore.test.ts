@@ -248,7 +248,7 @@ describe('the MIMO Random store', () => {
 		const setup = dry.params.setup as Record<string, unknown>;
 		expect([setup.operator, setup.article, setup.specification, setup.record]).toEqual(['A. Operator', 'Bracket', { document: 'Test procedure 12', clause: '4.2' }, { streams: true }]);
 		// four enabled rows at the setup's rate
-		expect([mimo.recordChannels, mimo.recordRateHz]).toEqual([4, 8192]);
+		expect([mimo.recordChannels, mimo.recordRateHz]).toEqual([4, 12800]);
 	});
 
 	it('says in words when the run\'s record cannot be written, and the run does not start', async () => {
