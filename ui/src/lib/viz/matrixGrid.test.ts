@@ -5,6 +5,7 @@ import {
 	cellAtPoint,
 	cellKind,
 	cellRect,
+	contentHeight,
 	curvePoints,
 	curveValueAt,
 	edgesFromCenters,
@@ -14,7 +15,12 @@ import {
 	prepareGrid,
 	revealControl,
 	scrollWindow,
+	shownWindow,
 	steppedCellView,
+	TILE_MAX,
+	TILE_MIN,
+	TILE_TITLE,
+	tileGeometry,
 	togglePin,
 	windowControls,
 	type GridWindowSpec
@@ -256,5 +262,86 @@ describe('layout and cursor', () => {
 		console.info(`grid frame, 8 x 8 x 256: ${ms.toFixed(2)} ms`);
 		expect(paths / runs).toBe(128);
 		expect(ms).toBeLessThan(33);
+	});
+});
+
+describe('ASDs only: every control a tile of its own', () => {
+	const fortyEight = labels.slice(0, 48);
+
+	it('shows every control of a 48-control test at once, and scrolls a larger one 64 at a time', () => {
+		const tiles = shownWindow(w0, 'none');
+		expect(windowControls(fortyEight, tiles)).toEqual(fortyEight.map((_, i) => i));
+		expect(maxOffset(fortyEight, tiles)).toBe(0);
+		expect(windowControls(labels, tiles)).toHaveLength(TILE_MAX);
+		expect(windowControls(labels, scrollWindow(labels, tiles, 100))).toEqual(labels.slice(8).map((_, i) => i + 8));
+		// the matrix keeps its own 8 whatever the tiles showed
+		expect(windowControls(fortyEight, shownWindow(tiles, 'coh_phase'))).toHaveLength(8);
+		// pins stay first among the tiles
+		expect(windowControls(fortyEight, { ...tiles, pinned: ['A30'] }).slice(0, 2)).toEqual([29, 0]);
+	});
+
+	it('draws only the autospectra, each its own spectrum with its bands', () => {
+		const own = (k: number): SpectrumView => ({
+			view: 'spectrum',
+			title: labels[k],
+			x: { label: 'Frequency', unit: 'Hz', scale: 'log' },
+			y: { label: 'ASD', unit: 'g²/Hz', scale: 'log' },
+			series: [
+				{ name: 'Measured', role: 'measured', x: F([20, 40]), y: F([k + 1, k + 2]) },
+				{ name: 'Abort', role: 'abort', x: F([20, 40]), y: F([10, 10]) }
+			]
+		});
+		const cells = gridCells(3, 'none', null, [own(0), own(1), null]);
+		expect(cells.map((c) => [c.r, c.c, c.kind])).toEqual([
+			[0, 0, 'psd'],
+			[1, 1, 'psd'],
+			[2, 2, 'psd']
+		]);
+		expect(cells[1].curves.map((c) => c.role)).toEqual(['measured', 'abort']);
+		expect(Array.from(cells[1].curves[0].y)).toEqual([2, 3]);
+		expect(cells[2].curves).toEqual([]);
+	});
+
+	it('48 tiles fit a 1500 by 800 page, each named above, and a point maps to its tile', () => {
+		const g = tileGeometry(1500, 800, 48, { left: 4, top: 0, bottom: 30 });
+		expect(g.cols).toBeGreaterThanOrEqual(6);
+		expect(g.cell).toBeGreaterThanOrEqual(TILE_MIN.w);
+		expect(g.cellH).toBeGreaterThanOrEqual(TILE_MIN.h);
+		expect(contentHeight(g, 30)).toBeLessThanOrEqual(800);
+		expect(g.cols * (g.cell + g.gap) - g.gap).toBeLessThanOrEqual(1500 - 4 - 4);
+		// tile 13: its row and column, its name strip above it
+		const r = cellRect(g, 13, 13);
+		expect(r.x).toBe(4 + (13 % g.cols) * (g.cell + g.gap));
+		expect(r.y).toBe(Math.floor(13 / g.cols) * (g.cellH + TILE_TITLE + g.gap) + TILE_TITLE);
+		expect(cellAtPoint(g, r.x + 1, r.y + 1)).toEqual({ r: 13, c: 13, fx: 1 / g.cell });
+		expect(cellAtPoint(g, r.x + 1, r.y - 4)).toBeNull();
+		expect(cellAtPoint(g, 4 + (48 % g.cols) * (g.cell + g.gap) + 1, r.y + 1 + 99 * g.cellH)).toBeNull();
+	});
+
+	it('on a small page the tiles keep a readable size and the page scrolls', () => {
+		const g = tileGeometry(600, 300, 48, { left: 4, top: 0, bottom: 30 });
+		expect(g.cell).toBeGreaterThanOrEqual(TILE_MIN.w);
+		expect(g.cellH).toBe(TILE_MIN.h);
+		expect(contentHeight(g, 30)).toBeGreaterThan(300);
+		// every tile still has its place, the last one too
+		const last = cellRect(g, 47, 47);
+		expect(cellAtPoint(g, last.x + 2, last.y + 2)?.r).toBe(47);
+	});
+
+	it('48 tiles of 256 points prepare inside a 30 frames per second budget', () => {
+		const lines = 256;
+		const x = Float64Array.from({ length: lines }, (_, i) => 20 * 10 ** ((2 * i) / (lines - 1)));
+		const spectra: SpectrumView[] = fortyEight.map((name) => ({
+			view: 'spectrum',
+			title: name,
+			x: { label: 'Frequency', unit: 'Hz', scale: 'log' },
+			y: { label: 'ASD', unit: 'g²/Hz', scale: 'log' },
+			series: ['measured', 'reference', 'tolerance', 'tolerance', 'abort', 'abort'].map((role, k) => ({ name: role, role: role as 'measured', x, y: x.map((f) => (k + 1) / f) }))
+		}));
+		const g = tileGeometry(1500, 800, 48, { left: 4, top: 0, bottom: 30 });
+		const t0 = performance.now();
+		const prepared = prepareGrid(gridCells(48, 'none', null, spectra), g);
+		expect(prepared).toHaveLength(48);
+		expect(performance.now() - t0).toBeLessThan(33);
 	});
 });
