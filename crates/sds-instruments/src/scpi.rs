@@ -1,9 +1,11 @@
-//! SCPI over raw TCP (the port 5025 style) and over a serial line: text commands,
-//! one per line, and one line of answer to each query.
+//! SCPI over raw TCP (the port 5025 style), over a serial line and over USB (USBTMC,
+//! [`crate::usbtmc`]): text commands, one per line, and one line of answer to each
+//! query.
 //!
 //! Station list entry (`driver` `scpi`):
 //!
-//! - `transport`: `{"tcp": "host:port"}` or `{"serial": "/dev/ttyUSB0", "baud": 9600}`;
+//! - `transport`: `{"tcp": "host:port"}`, `{"serial": "/dev/ttyUSB0", "baud": 9600}`
+//!   or `{"usb": "VVVV:PPPP"}` (`"VVVV:PPPP:SERIAL"` to pick one of two alike);
 //! - `terminator`: what ends each line sent, `"\n"` (the default) or `"\r\n"`; an answer
 //!   ends at a line feed, and a carriage return before it is dropped;
 //! - `check_errors`: ask `SYST:ERR?` after each command and fail on any error the
@@ -19,6 +21,7 @@
 //! next query's; the next call opens it again. Name lookup of a TCP host is not bounded
 //! (give an address to avoid it); it happens on the instrument's own thread.
 
+use crate::usbtmc::{self, UsbAddress};
 use crate::{ArgType, CommandSpec, Error, Instrument, ReadingSpec};
 use serde_json::{json, Map, Value};
 use std::io::{self, Read, Write};
@@ -36,6 +39,7 @@ pub const MAX_REPLY: usize = 64 * 1024;
 pub enum Transport {
     Tcp { address: String },
     Serial { path: String, baud: u32 },
+    Usb { address: UsbAddress },
 }
 
 /// What a query command answers.
@@ -121,9 +125,12 @@ impl ScpiSettings {
                     baud,
                 }
             }
+            Some(t) if t.len() == 1 && t.contains_key("usb") => Transport::Usb {
+                address: UsbAddress::parse(&text(&t["usb"], "\"transport.usb\"")?)?,
+            },
             _ => {
-                return Err("\"transport\" is {\"tcp\": \"host:port\"} or {\"serial\": \
-                            \"/dev/...\", \"baud\": 9600}"
+                return Err("\"transport\" is {\"tcp\": \"host:port\"}, {\"serial\": \
+                            \"/dev/...\", \"baud\": 9600} or {\"usb\": \"VVVV:PPPP\"}"
                     .into())
             }
         };
@@ -411,6 +418,7 @@ impl Scpi {
                     .map_err(|e| Error::Io(format!("{path}: {e}")))?;
                 Ok(Box::new(port))
             }
+            Transport::Usb { address } => usbtmc::open(address, self.s.timeout),
         }
     }
 

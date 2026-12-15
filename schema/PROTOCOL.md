@@ -2517,8 +2517,16 @@ protocol:
 ```
 
 - `driver` is `simulated_chamber` (settles toward its setpoint; commands `set_temperature {c}`,
-  `fail`, `stall`, `recover`), `scpi` (raw TCP `{"tcp":"host:port"}` or serial
-  `{"serial":"/dev/...","baud"}`) or `visa` (not available in this build; listed as a problem).
+  `fail`, `stall`, `recover`), `scpi` (raw TCP `{"tcp":"host:port"}`, serial
+  `{"serial":"/dev/...","baud"}` or USB `{"usb":"VVVV:PPPP"}`) or `visa` (not available in this
+  build; listed as a problem).
+- A `usb` transport speaks the USB Test and Measurement Class (USBTMC) directly, with no vendor
+  driver: the vendor and product ids in hexadecimal, and `:SERIAL` after them where two alike
+  instruments share a station. Each exchange is bounded by `timeout_s`; a failure clears the
+  instrument and closes the link, and the next exchange opens it again and clears it first. On
+  Linux the kernel's `usbtmc` driver is detached while the link holds the instrument, and the user
+  needs write access to it (a udev rule). A Windows instrument bound to a vendor's VISA driver is
+  not reachable this way.
 - Each instrument runs on a thread of its own, sampling its readings every `period_s` (1 s); every
   exchange is bounded by its `timeout_s` (2 s), a TCP connection's host name lookup and connect
   together included. A list with a structural error is not used at all;

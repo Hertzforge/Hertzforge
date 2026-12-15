@@ -18,7 +18,8 @@
 //! driver's I/O is bounded by a timeout, and every call into the bank is bounded too
 //! (a driver that hangs makes its own calls time out, nothing else).
 //!
-//! Drivers: a simulated chamber ([`sim`]), SCPI over raw TCP and serial ([`scpi`]),
+//! Drivers: a simulated chamber ([`sim`]), SCPI over raw TCP, serial and USB
+//! ([`scpi`], [`usbtmc`]),
 //! and VISA as a stub that says it is not available ([`visa`]). The station's
 //! instrument list is a file in its data folder ([`list`]), read at the service's
 //! start; it never comes from the protocol.
@@ -27,6 +28,7 @@ pub mod bank;
 pub mod list;
 pub mod scpi;
 pub mod sim;
+pub mod usbtmc;
 pub mod visa;
 
 pub use bank::{Bank, Hold, Hooks, Info, LimitTrip, Sample};
