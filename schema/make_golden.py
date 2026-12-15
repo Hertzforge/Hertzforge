@@ -11,6 +11,7 @@ Each `*.bin` is one binary frame exactly as it crosses the socket. Each
 
 from __future__ import annotations
 
+import itertools
 import json
 import math
 import pathlib
@@ -70,7 +71,7 @@ def _octave_resample(line_edges: list, values: list, bands: list) -> list:
     times the line's value, over the band's whole width; a band with no line that is a number
     under it is not a number (`hertzforge.core.octave.resample`)."""
     out = []
-    for lo, hi in zip(bands[:-1], bands[1:]):
+    for lo, hi in itertools.pairwise(bands):
         content, covered = 0.0, False
         for i, v in enumerate(values):
             overlap = min(line_edges[i + 1], hi) - max(line_edges[i], lo)
@@ -117,7 +118,7 @@ def _with_octave(message: dict, arrays: dict) -> tuple[dict, dict]:
         if grid is None:
             return view
         out = {**view, 'series': series}
-        centers = [math.sqrt(a * b) for a, b in zip(grid[:-1], grid[1:])]
+        centers = [math.sqrt(a * b) for a, b in itertools.pairwise(grid)]
         refs = []
         for data in (centers, grid):
             ident = f'new{len(extra)}'
