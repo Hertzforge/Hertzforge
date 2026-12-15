@@ -1,22 +1,22 @@
 <script lang="ts">
 	/**
 	 * The foot of the rail: the version this is and, in the desktop app, whether a newer one is
-	 * published, as the check at startup found. It only says so: there is nothing to press. In a
-	 * browser there is no updater and only the version is shown.
+	 * published, as the check at startup found. It only says so: there is nothing to press. Until
+	 * the updater answers, and when it gives no answer (a closed network, a browser with no
+	 * updater), only the version is shown: the app never says it is up to date without being told.
 	 */
 	import { onMount } from 'svelte';
 	import { version } from '../../../package.json';
-	import { hasUpdater, newerAtStartup } from './updates';
+	import { publishedAtStartup, type Published } from './updates';
 
-	const checks = hasUpdater();
-	let newer = $state(false);
-	onMount(() => void newerAtStartup().then((found) => (newer = found)));
+	let found = $state<Published>(null);
+	onMount(() => void publishedAtStartup().then((answer) => (found = answer)));
 </script>
 
 <div class="foot">
 	<span class="version" data-testid="app-version">v{version}</span>
-	{#if checks}
-		<span class="status" class:newer data-testid="app-update">{newer ? 'New Version Available' : 'Up to Date'}</span>
+	{#if found}
+		<span class="status" class:newer={found === 'newer'} data-testid="app-update">{found === 'newer' ? 'New Version Available' : 'Up to Date'}</span>
 	{/if}
 </div>
 

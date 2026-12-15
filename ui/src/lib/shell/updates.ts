@@ -5,8 +5,8 @@
  * key built into the app, installs it and relaunches. Asked from the app menu or the palette.
  * In a browser there is no updater and the command is not offered.
  *
- * At startup the app only asks whether a newer version is published (`newerAtStartup`), for the foot
- * of the rail to say.
+ * At startup the app only asks whether a newer version is published (`publishedAtStartup`), for the
+ * foot of the rail to say, and says it is up to date only when the updater answered so.
  *
  * From the yes to the relaunch the shell shows how far the update is (`updating`, drawn by
  * UpdateProgress): the bytes downloaded of the archive's size, then installing, then relaunching.
@@ -79,22 +79,31 @@ export function hasUpdater(): boolean {
 /** What the updater says when the latest release is newer and holds no archive for this system. */
 const NOT_FOR_THIS_SYSTEM = /in the response `platforms` object/;
 
-async function newerPublished(): Promise<boolean> {
+/**
+ * What the updater answered: a newer version is published, this is the published version, or
+ * null when there was no answer (no updater, a closed network, any other error). Only an answer
+ * says the app is up to date; no answer says nothing.
+ */
+export type Published = 'newer' | 'current' | null;
+
+async function published(): Promise<Published> {
+	const updater = tauri()?.updater;
+	if (!updater) return null;
 	try {
-		return Boolean(await tauri()?.updater?.check());
+		return (await updater.check()) ? 'newer' : 'current';
 	} catch (err) {
-		return NOT_FOR_THIS_SYSTEM.test(err instanceof Error ? err.message : String(err));
+		return NOT_FOR_THIS_SYSTEM.test(err instanceof Error ? err.message : String(err)) ? 'newer' : null;
 	}
 }
 
-let atStartup: Promise<boolean> | null = null;
+let atStartup: Promise<Published> | null = null;
 
 /**
- * Whether the published version is newer than this one, asked once for as long as the app is open.
- * It opens no dialog and downloads nothing, and a check that gets no answer is a no.
+ * What the updater answered about the published version, asked once for as long as the app is
+ * open. It opens no dialog and downloads nothing.
  */
-export function newerAtStartup(): Promise<boolean> {
-	return (atStartup ??= newerPublished());
+export function publishedAtStartup(): Promise<Published> {
+	return (atStartup ??= published());
 }
 
 const TITLE = 'Check for Updates';

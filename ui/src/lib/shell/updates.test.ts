@@ -130,39 +130,41 @@ describe('the check at startup', () => {
 			process: { relaunch: note('relaunch') }
 		};
 		vi.resetModules();
-		return { did, newer: (await import('./updates')).newerAtStartup };
+		return { did, published: (await import('./updates')).publishedAtStartup };
 	}
 
-	it('finds no newer version when this is the one published', async () => {
+	it('is up to date only when the updater answers that this is the version published', async () => {
 		const app = await opened(() => Promise.resolve(null));
-		expect(await app.newer()).toBe(false);
+		expect(await app.published()).toBe('current');
 	});
 
 	it('finds a newer version, and does nothing about it', async () => {
 		const app = await opened((did) => Promise.resolve({ version: '9.9.9', currentVersion: '9.9.8', downloadAndInstall: () => (did.push('install'), Promise.resolve()) }));
-		expect(await app.newer()).toBe(true);
+		expect(await app.published()).toBe('newer');
 		expect(app.did).toEqual(['check']);
 	});
 
 	it('finds a newer version that has no archive for this system', async () => {
 		const app = await opened(() => Promise.reject(NO_ARCHIVE));
-		expect(await app.newer()).toBe(true);
+		expect(await app.published()).toBe('newer');
 	});
 
-	it('takes no answer for no newer version, and says nothing', async () => {
-		const app = await opened(() => Promise.reject(new Error('error sending request')));
-		expect(await app.newer()).toBe(false);
-		expect(app.did).toEqual(['check']);
+	it('says nothing, and not up to date, when the check gets no answer', async () => {
+		for (const failure of [new Error('error sending request'), 'network unreachable', new Error('timed out')]) {
+			const app = await opened(() => Promise.reject(failure));
+			expect(await app.published()).toBeNull();
+			expect(app.did).toEqual(['check']);
+		}
 	});
 
 	it('asks once, however often the rail is folded and opened', async () => {
 		const app = await opened(() => Promise.resolve({ version: '9.9.9' }));
-		expect([await app.newer(), await app.newer()]).toEqual([true, true]);
+		expect([await app.published(), await app.published()]).toEqual(['newer', 'newer']);
 		expect(app.did).toEqual(['check']);
 	});
 
-	it('finds nothing in a browser, which has no updater', async () => {
+	it('says nothing in a browser, which has no updater', async () => {
 		vi.resetModules();
-		expect(await (await import('./updates')).newerAtStartup()).toBe(false);
+		expect(await (await import('./updates')).publishedAtStartup()).toBeNull();
 	});
 });

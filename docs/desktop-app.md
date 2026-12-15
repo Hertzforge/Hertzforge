@@ -356,8 +356,9 @@ tag is made, run the tag workflow by hand on `main`.
 As it opens, the app asks once whether a newer version is published. The foot of the workspace rail
 shows the version the app is and, under it, "Up to Date" in green or "New Version Available" in red.
 It only says so: there is nothing to press, no dialog opens, and nothing is downloaded or installed.
-With no answer, as on a closed network, it stays at "Up to Date". A browser has no updater and shows
-the version alone.
+It says "Up to Date" only when the updater answered that no newer version is published. Until the
+answer comes, and with no answer, as on a closed network, it shows the version alone. A browser has
+no updater and shows the version alone.
 
 Check for Updates, in the shell's command palette, asks the Tauri updater: it reads the latest
 release's `latest.json`, says through a native dialog whether a newer version is published, and on
