@@ -297,28 +297,31 @@ pub fn plan(input: &PlanInput) -> Result<Plan, String> {
                 targets: vec![o.channel.clone()],
             })
         };
-        for &f in fractions_out(mode) {
-            steps.push(dc(Pass::AsFound, f));
-        }
-        if mode != Mode::QuickCheck {
-            for f in [0.3, 0.6] {
-                steps.push(Step::Measure(Level {
-                    pass: Pass::AsFound,
-                    source: o.channel.clone(),
-                    quantity: Quantity::AcVoltage,
-                    nominal: f * o.range_v / std::f64::consts::SQRT_2,
-                    hz: Some(AC_HZ),
-                    targets: vec![o.channel.clone()],
-                }));
+        let ac = |pass: Pass, f: f64| {
+            Step::Measure(Level {
+                pass,
+                source: o.channel.clone(),
+                quantity: Quantity::AcVoltage,
+                nominal: f * o.range_v / std::f64::consts::SQRT_2,
+                hz: Some(AC_HZ),
+                targets: vec![o.channel.clone()],
+            })
+        };
+        let pass_of = |pass: Pass| {
+            let mut v: Vec<Step> = fractions_out(mode).iter().map(|&f| dc(pass, f)).collect();
+            if mode != Mode::QuickCheck {
+                v.extend([0.3, 0.6].iter().map(|&f| ac(pass, f)));
             }
-        }
+            v
+        };
+        steps.extend(pass_of(Pass::AsFound));
         if mode == Mode::Calibrate {
             steps.push(Step::Review {
                 channels: vec![o.channel.clone()],
             });
-            for &f in fractions_out(mode) {
-                steps.push(dc(Pass::AsLeft, f));
-            }
+            // Every as-found point is measured again as left, AC with DC: a
+            // correction set from the DC points is shown to hold at 1 kHz too.
+            steps.extend(pass_of(Pass::AsLeft));
         }
     }
     // Inputs, in groups one output can feed.

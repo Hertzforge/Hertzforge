@@ -659,3 +659,27 @@ fn the_fan_out_follows_the_output_current() {
     assert_eq!(groups, [1, 1, 1, 1]);
     assert!(p.notes.iter().any(|n| n.contains("at a time")));
 }
+
+#[test]
+fn every_output_point_is_measured_again_as_left_ac_too() {
+    let p = plan(&input(Mode::Calibrate, dc_inputs(2))).unwrap();
+    for o in [ao(0), ao(1)] {
+        let levels = |pass: Pass| -> Vec<(Quantity, String)> {
+            p.steps
+                .iter()
+                .filter_map(|s| match s {
+                    Step::Measure(l) if l.pass == pass && l.targets == vec![o.clone()] => {
+                        Some((l.quantity, format!("{:.6}", l.nominal)))
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        let found = levels(Pass::AsFound);
+        assert!(
+            found.iter().any(|(q, _)| *q == Quantity::AcVoltage),
+            "{found:?}"
+        );
+        assert_eq!(found, levels(Pass::AsLeft), "{o:?}");
+    }
+}

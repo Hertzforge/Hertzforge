@@ -206,8 +206,9 @@ The steps, in order:
    1 kHz sine instead, for gain only, and its lower TUR is stated.
 5. **A review** after each output and each group (`calibrate` only). A gain and offset is proposed
    where an as-found error passes a quarter of its tolerance. The operator accepts or declines it,
-   and the DC points are measured again as left. A fit outside the correction bounds is refused, so a
-   broken channel fails and is not corrected.
+   and every as-found point is measured again as left, an output's 1 kHz points with its DC ones, so
+   a correction fitted to DC is shown to hold at 1 kHz too. A fit outside the correction bounds is
+   refused, so a broken channel fails and is not corrected.
 
 The session commands and reads raw volts and applies corrections itself. The as-found is what the
 station does with the corrections in force, and a new correction is fitted to the raw values.
