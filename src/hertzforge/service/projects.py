@@ -767,10 +767,14 @@ def entity_rows(state: OpenProject | None, params: Mapping[str, Any]) -> dict[st
     if (not isinstance(start, int) or not isinstance(count, int) or start < 0
             or not 0 < count <= ENTITY_ROWS_MOST):
         raise bad_request(f'start is a row from 0, and count from 1 to {ENTITY_ROWS_MOST}')
-    picked = picked_rows(geometry, kind, str(params.get('family') or ''),
-                         str(params.get('groups') or ''))
+    placement = str(params.get('placement') or '')
+    try:
+        picked = picked_rows(geometry, kind, str(params.get('family') or ''),
+                             str(params.get('groups') or ''), placement)
+    except ValueError as error:
+        raise bad_request(str(error)) from None
     every = np.arange(len(getattr(geometry, ID_ARRAYS[kind]))) if picked is None else picked
-    return {'columns': entity_columns(geometry, kind),
+    return {'columns': entity_columns(geometry, kind, placement),
             'rows': entity_rows(geometry, kind, every[start:start + count])}
 
 

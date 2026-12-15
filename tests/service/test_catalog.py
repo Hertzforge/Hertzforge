@@ -46,7 +46,7 @@ def test_an_operation_that_waits_to_be_told_says_which_param_tells_it(catalog):
          'project.create_sensors', 'project.set_filter', 'project.set_truncation',
          'project.expand_modes',
          'project.compare_time_histories', 'project.geometry_from_motion',
-         'project.remove_internal_nodes'), 'keep')
+         'project.remove_internal_nodes', 'project.octave_bands'), 'keep')
     for op in catalog['operations']:
         named = {param['name']: param for param in op['params']}
         if 'commits' in op:
@@ -54,11 +54,12 @@ def test_an_operation_that_waits_to_be_told_says_which_param_tells_it(catalog):
         else:
             assert 'keep' not in named, f'{op["id"]} has a keep tickbox and no Preview'
     # Fit Sensors, Expand, TRAC Overlay, Infer Geometry and Remove Internal Nodes open on their
-    # previews, which need nothing asked, and have only Apply
+    # previews, which need nothing asked, and have only Apply; Octave Bands opens on its
+    # preview at the default spacing and draws it again as the spacing is changed
     opening = sorted(op['id'] for op in catalog['operations'] if op.get('opens_previewed'))
     assert opening == ['project.compare_time_histories', 'project.create_sensors',
                        'project.expand_modes', 'project.geometry_from_motion',
-                       'project.remove_internal_nodes']
+                       'project.octave_bands', 'project.remove_internal_nodes']
 
 
 def test_an_object_param_lists_no_options_of_its_own(catalog):

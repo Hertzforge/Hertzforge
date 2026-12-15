@@ -142,15 +142,14 @@ def test_rows_that_cannot_be_placed_are_counted():
             (103, 'Z+', 'acceleration', '352A24', ''),
             (101, 'Z+', 'force', '352A24', '')]
     found, notes = placing.place(_table(rows), geometry)
-    assert [s.entry for s in found] == [GENERIC['force']], \
-        'an accelerometer model on a force row draws a generic force gauge'
+    assert [s.entry for s in found] == [lookup('352A24'), GENERIC['force']], \
+        'an accelerometer model on a force row draws a generic force gauge, and node 103 ' \
+        'of a cylindrical system is drawn along its directions there'
     assert notes == [('352A24 is a uniaxial accelerometer, on a force row at '
                      'node 101: drawn as a generic force transducer'),
                      '1 sensor row not drawn: no node',
                      '1 sensor row not drawn: node not in the geometry',
-                     '1 sensor row not drawn: no direction',
-                     ('1 sensor row not drawn: node in a cylindrical or '
-                     'spherical system')]
+                     '1 sensor row not drawn: no direction']
 
 
 def test_the_catalog():

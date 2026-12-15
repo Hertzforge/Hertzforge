@@ -4,6 +4,8 @@
  */
 
 import type { ServiceClient } from '$lib/protocol/client.svelte';
+import type { View } from '$lib/protocol/types';
+import type { CurrentRun } from '../mimotwr/mtwrViews.svelte';
 import { MIMO_MIXED_TOPICS, type MimoMixedData, type MimoMixedQuantity, type MimoMixedSubscribeResult } from '$lib/protocol/mimoMixed';
 import { PulseScreenState } from '../pulse/pulseScreenState.svelte';
 import type { ScreenHooks, ScreenOptions } from '../screen/screen.svelte';
@@ -14,8 +16,18 @@ export const MMIX_TEST_TYPE = 'mimo_mixed';
 export const MMIX_HOOKS: ScreenHooks = mmixHooks({ method: 'mimo_mixed.subscribe', topic: MIMO_MIXED_TOPICS.data });
 
 export class MmixViewsState extends PulseScreenState<MimoMixedData, MimoMixedSubscribeResult> {
-	constructor(control: ServiceClient, opts: ScreenOptions) {
+	private readonly currentRun: CurrentRun;
+
+	constructor(control: ServiceClient, opts: ScreenOptions, currentRun: CurrentRun = () => undefined) {
 		super(control, MMIX_HOOKS, opts);
+		this.currentRun = currentRun;
+	}
+
+	/** A frame of another run is not drawn, so New Run does not leave the last run's plots (HMI pass, 2026-12-14). */
+	override views(id: string): View[] {
+		const run = this.currentRun();
+		if (run !== undefined && this.data && this.data.run_id !== run) return [];
+		return super.views(id);
 	}
 }
 

@@ -58,7 +58,8 @@ fi
 
 [[ -d ui/node_modules ]] || npm --prefix ui ci --no-audit --no-fund
 [[ -d desktop/node_modules ]] || npm --prefix desktop ci --no-audit --no-fund
-[[ -f desktop/icons/icon.icns ]] || npm --prefix desktop run icons >/dev/null
+# made again whenever the source picture is newer than the icons made from it
+[[ desktop/icons/icon.icns -nt desktop/icon.png ]] || npm --prefix desktop run icons >/dev/null
 
 # the shell's development server, unless one is already serving
 if ! nc -z 127.0.0.1 "$PORT" 2>/dev/null; then

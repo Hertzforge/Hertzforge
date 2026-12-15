@@ -484,7 +484,6 @@ NESTS: dict[str, tuple[str, ...]] = {
     'project.edit_specification': ('project.set_breakpoint', 'project.add_breakpoint',
                                    'project.remove_breakpoint', 'project.scale_specification',
                                    'project.specification_areas'),
-    'project.octave_bands': ('project.compute_octave',),
     'project.realizability': ('project.make_realizable', 'project.conditioning'),
     'project.convert_to_specification': ('project.derive_specification',),
     'project.sensors': ('project.set_sensor_model', 'project.calibration_check'),

@@ -801,6 +801,7 @@ impl Actor {
             actual: true,
         };
         self.tick_s = frames as f64 / fs;
+        self.view.identification_s = Some(w.identification_s(fs));
 
         // The run's record, before any sample: refused here, the arm is
         // refused and the station released (nothing has been driven).
@@ -2502,6 +2503,7 @@ pub fn configured_view(
         notch: false,
         notch_scale: 1.0,
         identification: None,
+        identification_s: None,
         review: None,
         law,
         law_values,

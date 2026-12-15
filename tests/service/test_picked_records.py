@@ -204,7 +204,6 @@ def test_every_action_reads_what_is_picked_or_says_why_not():
     ('filter_data', 'Time History', {}),
     ('resample', 'Time History', {'rate': 1024.0}),
     ('integrate', 'Time History', {}),
-    ('compute_octave', 'Time History PSDs', {}),
 ])
 def test_each_verb_derives_from_the_records_picked(state, verb, source, given):
     """Two channels picked: the derived object holds only theirs, and its recipe keeps
@@ -217,6 +216,21 @@ def test_each_verb_derives_from_the_records_picked(state, verb, source, given):
     (added,) = set(project.names) - before
     assert set(project[added].response_dof) == set(picked)
     assert project.provenance[added]['params']['records'] == [1, 3]
+
+
+def test_octave_bands_add_the_records_picked(state):
+    """Octave Bands is the one action that previews and makes the banded object: Apply
+    bands the two channels picked and keeps them in the recipe."""
+    project = state.project
+    data = project['Time History PSDs']
+    picked = [data.response_dof[1], data.response_dof[3]]
+    before = set(project.names)
+    _run(project, 'project.octave_bands', spectrum='Time History PSDs', records='2, 4',
+         per_octave=3, keep=True)
+    (added,) = set(project.names) - before
+    assert added == 'Time History PSDs 1/3 Octave'
+    assert set(project[added].response_dof) == set(picked)
+    assert project.provenance[added]['params'] == {'per_octave': 3, 'records': [1, 3]}
 
 
 def test_drive_points_and_conditioning_read_the_records_picked(state):

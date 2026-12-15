@@ -6,6 +6,8 @@
  */
 
 import type { ServiceClient } from '$lib/protocol/client.svelte';
+import type { View } from '$lib/protocol/types';
+import type { CurrentRun } from '../mimotwr/mtwrViews.svelte';
 import { MIMO_SINE_TOPICS, type MimoSineData, type MimoSineSubscribeResult } from '$lib/protocol/mimoSine';
 import { pulseHooks } from '../pulse/pulseScreen';
 import { PulseScreenState } from '../pulse/pulseScreenState.svelte';
@@ -18,8 +20,18 @@ export const MSINE_TEST_TYPE = 'mimo_sine';
 export const MSINE_HOOKS: ScreenHooks = pulseHooks(MSINE_SCREEN, { method: 'mimo_sine.subscribe', topic: MIMO_SINE_TOPICS.data });
 
 export class MsineViewsState extends PulseScreenState<MimoSineData, MimoSineSubscribeResult> {
-	constructor(control: ServiceClient, opts: ScreenOptions) {
+	private readonly currentRun: CurrentRun;
+
+	constructor(control: ServiceClient, opts: ScreenOptions, currentRun: CurrentRun = () => undefined) {
 		super(control, MSINE_HOOKS, opts);
+		this.currentRun = currentRun;
+	}
+
+	/** A frame of another run is not drawn, so New Run does not leave the last run's plots (HMI pass, 2026-12-14). */
+	override views(id: string): View[] {
+		const run = this.currentRun();
+		if (run !== undefined && this.data && this.data.run_id !== run) return [];
+		return super.views(id);
 	}
 }
 

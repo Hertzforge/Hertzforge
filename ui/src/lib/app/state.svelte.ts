@@ -3039,13 +3039,13 @@ export class AppState {
 			setupTitle: () => this.mimoSine.status?.title ?? (config.popout ? null : this.mimoSine.setup.title),
 			showing: () => mimoSinePopout || (!config.popout && this.workspace === 'acquire' && this.tests.screen === 'mimo_sine' && this.mimoSine.step === 'run'),
 			page: mimoSinePopout ? config.page : null
-		});
+		}, () => (this.mimoSine.status ? this.mimoSine.status.run_id : undefined));
 		const mimoMixedPopout = config.popout && config.popoutTest === 'mimo_mixed';
 		this.mimoMixedViews = new MmixViewsState(this.control, {
 			setupTitle: () => this.mimoMixed.status?.title ?? (config.popout ? null : this.mimoMixed.setup.title),
 			showing: () => mimoMixedPopout || (!config.popout && this.workspace === 'acquire' && this.tests.screen === 'mimo_mixed' && this.mimoMixed.step === 'run'),
 			page: mimoMixedPopout ? config.page : null
-		});
+		}, () => (this.mimoMixed.status ? this.mimoMixed.status.run_id : undefined));
 		const mimoTwrPopout = config.popout && config.popoutTest === 'mimo_twr';
 		this.mimoTwrViews = new MtwrViewsState(this.control, {
 			setupTitle: () => this.mimoTwr.status?.title ?? (config.popout ? null : this.mimoTwr.setup.title),

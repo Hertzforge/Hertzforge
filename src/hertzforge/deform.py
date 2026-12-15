@@ -252,13 +252,10 @@ def dof_directions(geometry: Geometry, dofs: Sequence[str], parsed: tuple | None
     sign = np.where(negative[used], -1.0, 1.0)
     directions = np.zeros((len(rows), 3))
     directions[np.arange(len(rows)), axis[used]] = sign
-    cs_rotation = _cs_rotations(geometry)
-    if cs_rotation:
-        node_cs = np.asarray(geometry.node_disp_cs, dtype=np.int64)[rows]
-        for cs_id, rotation in cs_rotation.items():
-            turned = node_cs == cs_id
-            if turned.any():
-                directions[turned] = directions[turned] @ rotation
+    turned = geometry.turned_nodes()[rows]
+    if turned.any():
+        axes = geometry.displacement_axes(rows[turned])
+        directions[turned] = np.einsum('nj,njk->nk', directions[turned], axes)
     return rows, directions, used
 
 
@@ -268,19 +265,24 @@ _NODE = re.compile(r'^(\d*)', re.MULTILINE)
 _REST = re.compile(r'^\d*(.*)$', re.MULTILINE)
 
 
-def _cs_rotations(geometry: Geometry) -> dict[int, np.ndarray]:
-    """Non-identity displacement rotations, by coordinate system id.
+def node_rotations(geometry: Geometry, rows: Sequence[int] | None = None
+                   ) -> dict[int, np.ndarray]:
+    """{node row: its displacement axes} for the nodes, of `rows` or of the
+    whole geometry, measured in directions other than the global ones.
 
-    Rows 0-2 of a coordinate system's matrix are its axes in global
-    coordinates, so a local vector maps to global as `v @ rotation`.
-    Identity systems are left out so the common case costs nothing.
+    The axes are rows, so a value given in the node's directions maps to
+    global as `v @ axes` (`Geometry.displacement_axes`). A node measured
+    in a cylindrical or spherical system has axes of its own; nodes in
+    the global directions are left out so the common case costs nothing.
     """
-    rotations = {}
-    for index, cs_id in enumerate(geometry.cs_id):
-        rotation = np.asarray(geometry.cs_matrix[index][:3], dtype=np.float64)
-        if not np.allclose(rotation, np.eye(3)):
-            rotations[int(cs_id)] = rotation
-    return rotations
+    turned = geometry.turned_nodes()
+    if not turned.any():
+        return {}
+    picked = (np.flatnonzero(turned) if rows is None
+              else np.unique(np.asarray(rows, dtype=np.int64)))
+    if rows is not None:
+        picked = picked[turned[picked]]
+    return dict(zip(picked.tolist(), geometry.displacement_axes(picked), strict=True))
 
 
 def node_displacements(geometry: Geometry, dofs: Sequence[str],

@@ -26,7 +26,7 @@ import {
 	type MimoPageSpec,
 	type MimoPlotSpec
 } from '$lib/acquire/display/mimoLayout';
-import { revealControl } from '$lib/viz/matrixGrid';
+import { revealControl, shownWindow } from '$lib/viz/matrixGrid';
 import { gridSettings, pagePlots, type PageContext } from './pages';
 
 export const MIMO_TEST_TYPE = 'mimo_random';
@@ -168,6 +168,10 @@ export class MimoViewsState {
 	}
 
 	plotData(id: string): MimoDataPlot | null {
+		// A frame of another run is not drawn: New Run left the finished run's plots on screen until the
+		// next run's first frame (HMI pass, 2026-12-14), as MIMO TWR's did.
+		const run = this.status?.run_id;
+		if (run !== undefined && this.feed.data && this.feed.data.run_id !== run) return null;
 		return this.feed.plotData(id);
 	}
 
@@ -249,7 +253,9 @@ export class MimoViewsState {
 		const id = grid?.id ?? this.addPage('grid');
 		if (!id) return;
 		const page = this.layout.pages.find((p) => p.id === id)!;
-		this.patch(id, { window: revealControl(this.labels, gridSettings(page).window, position) });
+		const s = gridSettings(page);
+		const shown = revealControl(this.labels, shownWindow(s.window, s.off), position);
+		this.patch(id, { window: { ...s.window, offset: shown.offset } });
 		this.selectPage(id);
 	}
 
