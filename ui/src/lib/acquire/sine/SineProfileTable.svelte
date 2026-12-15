@@ -33,8 +33,16 @@
 		 * bands a row with only some of its own takes for the rest (the profile's).
 		 */
 		file?: { client: TableFileClient | null; tableKind: SineTableKind; name: string; base?: () => { alarm_db: BandDb; abort_db: BandDb } };
+		/**
+		 * The channel's unit when it is not g (a channel in V): the first quantity reads in it, and
+		 * velocity and displacement, which only mean something from an acceleration, are offered only
+		 * to a row that already holds one (HMI pass, 2026-12-14: the table read g over V channels).
+		 */
+		unit?: string;
 	}
-	let { rows, prefix, errors, warnings = {}, locked, testid, label, valueWord = 'Value', bands = true, file }: Props = $props();
+	let { rows, prefix, errors, warnings = {}, locked, testid, label, valueWord = 'Value', bands = true, file, unit = 'g' }: Props = $props();
+	const physical = $derived(unit.trim() === '' || unit.trim() === 'g');
+	const choices = (now: string) => QUANTITIES.filter((q) => physical || q.id === 'accel_g' || q.id === now).map((q) => (q.id === 'accel_g' && !physical ? { ...q, label: 'Amplitude', unit: `${unit} pk` } : q));
 
 	const errs = (k: string) => errors[k] ?? [];
 	const tableErrors = $derived(errs(prefix));
@@ -77,8 +85,8 @@
 						<NumberField id="{testid}-{i}-v" label="Row {i + 1}, {valueWord.toLowerCase()}" compact step={row.quantity === 'disp_pp_in' ? 0.001 : 0.1} min={0} value={row.value} onchange={(v) => (row.value = v ?? NaN)} errors={errs(`${prefix}.${i}.value`)} disabled={locked} testid="{testid}-{i}-value" />
 					</td>
 					<td>
-						<select class="field qty" aria-label="Row {i + 1}, quantity" title={QUANTITIES.find((q) => q.id === row.quantity)?.label} bind:value={row.quantity} disabled={locked} data-testid="{testid}-{i}-quantity">
-							{#each QUANTITIES as q (q.id)}<option value={q.id}>{q.unit}</option>{/each}
+						<select class="field qty" aria-label="Row {i + 1}, quantity" title={choices(row.quantity).find((q) => q.id === row.quantity)?.label} bind:value={row.quantity} disabled={locked} data-testid="{testid}-{i}-quantity">
+							{#each choices(row.quantity) as q (q.id)}<option value={q.id}>{q.unit}</option>{/each}
 						</select>
 					</td>
 					{#if bands}

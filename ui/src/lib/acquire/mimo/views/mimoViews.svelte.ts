@@ -168,6 +168,10 @@ export class MimoViewsState {
 	}
 
 	plotData(id: string): MimoDataPlot | null {
+		// A frame of another run is not drawn: New Run left the finished run's plots on screen until the
+		// next run's first frame (HMI pass, 2026-12-14), as MIMO TWR's did.
+		const run = this.status?.run_id;
+		if (run !== undefined && this.feed.data && this.feed.data.run_id !== run) return null;
 		return this.feed.plotData(id);
 	}
 

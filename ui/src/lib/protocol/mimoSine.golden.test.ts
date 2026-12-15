@@ -21,7 +21,7 @@ const BIN = ALL.filter((f) => f.endsWith('.bin')).sort();
 const readJson = (name: string) => JSON.parse(readFileSync(`${DIR}${name}`, 'utf-8'));
 
 /** Every member a state carries, as the shell's type names them. */
-const STATE_KEYS = ['alarm', 'at_level_s', 'clock', 'direction', 'elapsed_s', 'end', 'feasibility', 'frequency_hz', 'grid', 'held', 'identification', 'law', 'level_db', 'levels_db', 'mode', 'notch', 'notch_scale', 'phase', 'phase_specified', 'remaining_s', 'request_held', 'review', 'run_id', 'rung', 'shape', 'source', 'state', 'station', 'steps', 'sweeps', 'test', 'title'];
+const STATE_KEYS = ['alarm', 'at_level_s', 'clock', 'direction', 'elapsed_s', 'end', 'feasibility', 'frequency_hz', 'grid', 'held', 'identification', 'identification_s', 'law', 'level_db', 'levels_db', 'mode', 'notch', 'notch_scale', 'phase', 'phase_specified', 'remaining_s', 'request_held', 'review', 'run_id', 'rung', 'shape', 'source', 'state', 'station', 'steps', 'sweeps', 'test', 'title'];
 
 describe('the MIMO Sine goldens', () => {
 	it.skipIf(TEXT.length === 0)('every text golden decodes through the codec and encodes back the same', () => {
