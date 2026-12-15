@@ -62,7 +62,8 @@ given), `source` (`SIM` or `HARDWARE`, from the station's class, never absent),
 `sim` for a simulated run (the plant's `model`, its `parameters` and its
 `seed`; for a plant given as a file, `docs/plant-file.md`, also `plant` with
 the file's `name`, `kind` and `sha256`), `station` (`kind`, `class`, `devices` each with `id`, `model` and
-`serial`, and `clock`), `grid` (the rate asked for and the rate the station
+`serial`, `clock`, and on a hardware station `calibration`: its status, the record it ran under and
+the corrections in force, `docs/calibration-record.md`), `grid` (the rate asked for and the rate the station
 programmed, the FFT length, averages, line spacing and lines), `build`
 (`version`, `commit`, `dirty`), `armed` and `start` (`unix` seconds,
 `utc_offset_s`, and `start.station_frame`, the station frame at that instant),
