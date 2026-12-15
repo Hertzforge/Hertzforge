@@ -331,6 +331,8 @@
 							legendCorner={display.legendCorner}
 							readout={display.readout}
 							styles={p.styles}
+							spacing={display.spacing}
+							onspacing={onspec && p.bandable ? (v) => change({ spacing: v }) : undefined}
 							onlegend={onspec ? (k) => toggleTrace(p.view.series[k].name) : undefined}
 							xFixed={link?.x ?? p.xFixed}
 							yFixed={p.yFixed}

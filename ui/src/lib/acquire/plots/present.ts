@@ -9,6 +9,7 @@
 import type { ReadingView, Series, SpectrumView, View } from '$lib/protocol/types';
 import type { SeriesOverride } from '$lib/viz/paneOptions';
 import { DASH_STYLES, MARKER_ORDER, type MarkerShape } from '$lib/viz/roles';
+import { bandedView, hasBands, LINES_ALPHA } from '$lib/viz/bandView';
 import { overRunLook, runLook } from '$lib/viz/runLook';
 import { plotTitle } from './display';
 import { HELD_FAMILIES } from './hold';
@@ -20,6 +21,8 @@ export interface Pane {
 	view: SpectrumView;
 	/** One per series of `view`, by index. */
 	styles: (SeriesOverride | undefined)[];
+	/** Whether the service sent the pane's densities on octave bands, so Lines/Bands applies. */
+	bandable: boolean;
 	xFixed: [number, number] | null;
 	yFixed: [number, number] | null;
 }
@@ -145,7 +148,10 @@ export function overlay(views: SpectrumView[], title: string, channels?: readonl
 			return out;
 		})
 	);
-	return { ...views[0], title, series, regions: undefined, handles: undefined, link: views[0].link };
+	// one band grid for the whole pane, or none
+	const edges = views[0].octave?.edges;
+	const oneGrid = !!edges && views.every((v) => v.octave && v.octave.edges.length === edges.length && v.octave.edges.every((e, k) => e === edges[k]));
+	return { ...views[0], title, series, regions: undefined, handles: undefined, link: views[0].link, octave: oneGrid ? views[0].octave : undefined };
 }
 
 /** The x extent of the test's band: the reference's, or the specification lines' when there is none. */
@@ -246,13 +252,20 @@ export function present(
 	else if (channels) shown = shown.map((v, i) => (v.title ? v : { ...v, title: `Channel ${channels[i]}` }));
 	const band = opts.band ?? bandOf(spectra);
 	const panes = shown.map((v, i): Pane => {
-		// the report's look: the limits as the zones they bound, every line solid
-		const run = runLook(withScales(v, d));
+		// on octave bands when asked, the lines translucent behind; then the report's look: the
+		// limits as the zones they bound, every line solid
+		const bandable = !time && hasBands(v);
+		const banded = bandable && d.spacing === 'bands' ? bandedView(v) : { view: v, lines: 0 };
+		const run = runLook(withScales(banded.view, d));
 		const view = run.view;
+		const styles = overRunLook(run.styles, traceOverrides(view, d.traces));
+		// the lines a banded view gains are its last series
+		for (let k = view.series.length - banded.lines; k < view.series.length; k++) styles[k] = { ...styles[k], alpha: LINES_ALPHA };
 		return {
 			key: overlaid ? 'overlay' : channels ? `channel ${channels[i]}` : `${i}:${v.title}`,
 			view,
-			styles: overRunLook(run.styles, traceOverrides(view, d.traces)),
+			bandable,
+			styles,
 			xFixed: axisRange(d.x, view.x.scale === 'log', time ? null : band),
 			yFixed: axisRange(d.y, view.y.scale === 'log')
 		};

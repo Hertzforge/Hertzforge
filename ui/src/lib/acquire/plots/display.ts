@@ -159,6 +159,7 @@ export function readDisplay(raw: unknown): PlotDisplay {
 		holdEpoch: typeof raw.holdEpoch === 'number' && Number.isInteger(raw.holdEpoch) && raw.holdEpoch >= 0 ? raw.holdEpoch : 0,
 		timeRender: oneOf(raw.timeRender, ['waveform', 'envelope'] as const, d.timeRender),
 		lanes: oneOf(raw.lanes, ['overlay', 'split'] as const, d.lanes),
+		spacing: oneOf(raw.spacing, ['lines', 'bands'] as const, d.spacing),
 		window_s: window,
 		notes
 	};
@@ -220,6 +221,7 @@ export function saveDisplay(d: PlotDisplay) {
 		holdEpoch: d.holdEpoch ?? 0,
 		timeRender: d.timeRender,
 		lanes: d.lanes,
+		spacing: d.spacing,
 		window_s: d.window_s,
 		notes: d.notes.map((n) => ({ id: n.id, text: n.text, fx: n.fx, fy: n.fy }))
 	};

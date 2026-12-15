@@ -14,6 +14,7 @@
  * opened full size).
  */
 
+import { bandedView, LINES_ALPHA } from './bandView';
 import { limitZones, type Zone } from './runLook';
 import { packedCoherence, packedElement } from '$lib/protocol/mimo';
 import type { NumericArray, Role, SdmView, SpectrumView } from '$lib/protocol/types';
@@ -127,6 +128,8 @@ export interface CellCurve {
 	y: NumericArray;
 	/** Bin edges for a stepped density, one more than y. */
 	edges?: NumericArray;
+	/** Drawn translucent at this opacity, behind the other curves: a control's lines behind its bands. */
+	alpha?: number;
 }
 
 export interface CellData {
@@ -180,7 +183,7 @@ function elementCurve(b: Blockish, n: number, lines: number, r: number, c: numbe
  * A diagonal cell prefers the control's own spectrum (stepped, with its bands); without it, the
  * block's diagonal is drawn.
  */
-export function gridCells(n: number, off: OffDiagonal, sdm: SdmView | null, spectra: (SpectrumView | null)[]): CellData[] {
+export function gridCells(n: number, off: OffDiagonal, sdm: SdmView | null, spectra: (SpectrumView | null)[], spacing: 'lines' | 'bands' = 'lines'): CellData[] {
 	const cells: CellData[] = [];
 	const lines = sdm ? sdm.x_values.length : 0;
 	const nb = sdm ? sdm.channels.length : 0;
@@ -195,8 +198,11 @@ export function gridCells(n: number, off: OffDiagonal, sdm: SdmView | null, spec
 			let zones: Zone[] | undefined;
 			let marks: CellData['marks'];
 			if (own) {
-				for (const s of own.series) curves.push({ role: s.role, name: s.name, x: s.x, y: s.y, edges: s.edges });
-				zones = limitZones(own.series).zones;
+				// on octave bands when asked, each control's lines translucent behind (`bandView.ts`)
+				const drawn = spacing === 'bands' ? bandedView(own) : { view: own, lines: 0 };
+				const faint = drawn.view.series.length - drawn.lines;
+				drawn.view.series.forEach((s, k) => curves.push({ role: s.role, name: s.name, x: s.x, y: s.y, edges: s.edges, ...(k >= faint ? { alpha: LINES_ALPHA } : {}) }));
+				zones = limitZones(drawn.view.series).zones;
 				marks = (own.regions ?? []).flatMap((g) => (g.kind === 'over' || g.kind === 'under' ? [{ x0: g.x0, x1: g.x1, kind: g.kind }] : []));
 			} else if (sdm && r < nb && c < nb) {
 				const m = elementCurve(sdm.measured, nb, lines, r, c, kind);
@@ -483,7 +489,7 @@ export interface PreparedCell {
 	rect: Rect;
 	yr: Range;
 	/** The curves to stroke: the alarm and abort lines of a cell with zones are its zones' edges, not strokes. */
-	paths: { role: Role; pts: Float32Array }[];
+	paths: { role: Role; pts: Float32Array; alpha?: number }[];
 	/** Each zone as closed polygons in pixels, one per run of points where its edges are drawn. */
 	zones: { kind: Zone['kind']; polys: Float32Array[] }[];
 	/** The lines past abort as pixel spans across the cell. */
@@ -537,7 +543,7 @@ export function prepareGrid(cells: CellData[], g: GridGeometry, xr: Range = freq
 			cell,
 			rect,
 			yr,
-			paths: stroked.map((cv) => ({ role: cv.role, pts: curvePoints(cv, rect, xr, yr) })),
+			paths: stroked.map((cv) => ({ role: cv.role, pts: curvePoints(cv, rect, xr, yr), ...(cv.alpha !== undefined ? { alpha: cv.alpha } : {}) })),
 			zones: (cell.zones ?? []).map((z) => ({ kind: z.kind, polys: zonePolygons(z, rect, xr, yr) })),
 			marks: (cell.marks ?? []).filter((m) => m.x0 > 0 && m.x1 > m.x0).map((m) => ({ kind: m.kind, x0: px(m.x0), x1: Math.max(px(m.x1), px(m.x0) + 1) }))
 		};

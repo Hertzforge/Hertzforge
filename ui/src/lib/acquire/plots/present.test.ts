@@ -198,3 +198,32 @@ describe('a run plot in the report look', () => {
 		expect(p.panes[0].view.bands?.map((b) => b.kind)).toEqual(['warning', 'warning']);
 	});
 });
+
+describe('a run plot on octave bands', () => {
+	const lines = Float64Array.from([10, 12, 14, 16]);
+	const edges = Float64Array.from([9, 11, 13, 15, 17]);
+	const octave = { per_octave: 6, x: Float64Array.from([10.6, 14.2]), edges: Float64Array.from([8.9, 12.6, 17.8]) };
+	const stepped = (name: string, role: Series['role'], v: number): Series => ({ name, role, x: lines, y: lines.map(() => v), shape: 'steps', edges, octave: Float64Array.from([v, v]) });
+	const view = (): SpectrumView => ({ ...psd('Control', [stepped('Control', 'measured', 1), stepped('Reference', 'reference', 1), stepped('Abort high', 'abort', 4), stepped('Abort low', 'abort', 0.25)]), octave });
+
+	it('draws the lines until Bands is picked, and offers the choice only where the service sent bands', () => {
+		const spec = newPlotSpec(RESPONSE);
+		const p = present([view()], spec, RESPONSE).panes[0];
+		expect(p.bandable).toBe(true);
+		expect(p.view.series[0].x).toBe(lines);
+		expect(p.styles.some((st) => st?.alpha !== undefined)).toBe(false);
+		const plain = { ...view(), octave: undefined };
+		expect(present([plain], spec, RESPONSE).panes[0].bandable).toBe(false);
+	});
+
+	it('on Bands, draws the densities on the bands, the zones from the banded limits and the lines translucent behind', () => {
+		const spec = newPlotSpec(RESPONSE);
+		spec.display.spacing = 'bands';
+		const p = present([view()], spec, RESPONSE).panes[0];
+		expect(p.view.series.map((s) => s.name)).toEqual(['Control', 'Reference', 'Control (lines)']);
+		expect(p.view.series[0].edges).toBe(octave.edges);
+		expect(p.view.bands?.find((z) => z.kind === 'over')?.x).toEqual([8.9, 12.6, 12.6, 17.8]);
+		expect(p.styles[2]).toMatchObject({ alpha: 0.35, dash: [] });
+		expect(p.styles[0]?.alpha).toBeUndefined();
+	});
+});

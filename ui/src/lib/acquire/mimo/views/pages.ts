@@ -31,6 +31,8 @@ export interface GridSettings {
 	 * (above or below the diagonal of the window as drawn, which pinning can reorder), or none.
 	 */
 	open: { row: number; col: number; kind: CellKind } | null;
+	/** Each control's spectrum on its lines, or on octave bands with its lines translucent behind. */
+	spacing: 'lines' | 'bands';
 }
 
 export interface HeatmapSettings {
@@ -73,7 +75,8 @@ export function gridSettings(page: MimoPageSpec): GridSettings {
 	return {
 		window: { ...defaultWindow(), ...window },
 		off,
-		open: isPos(o.row) && isPos(o.col) ? { row: o.row, col: o.col, kind: CELL_KINDS.includes(o.kind as CellKind) ? (o.kind as CellKind) : cellKind(o.row, o.col, off) } : null
+		open: isPos(o.row) && isPos(o.col) ? { row: o.row, col: o.col, kind: CELL_KINDS.includes(o.kind as CellKind) ? (o.kind as CellKind) : cellKind(o.row, o.col, off) } : null,
+		spacing: s.spacing === 'bands' ? 'bands' : 'lines'
 	};
 }
 

@@ -173,3 +173,6 @@ nix = { version = "0.29", default-features = false, features = ["user"] }
 sds-control = { path = ".", features = ["seat-test-folder"] }
 hertzforge-engine = { path = "../hertzforge-engine" }
 tokio-tungstenite = { version = "0.24", default-features = false, features = ["handshake", "connect"] }
+# The golden tests read every number of an `.expected.json` exactly as written; serde_json's
+# default parsing can land a long decimal one bit off (an octave band's value).
+serde_json = { workspace = true, features = ["float_roundtrip"] }

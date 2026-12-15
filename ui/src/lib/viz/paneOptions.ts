@@ -24,6 +24,17 @@ export interface SeriesOverride {
 	colorVar?: string;
 	/** Null draws none, even where the role's look would. */
 	marker?: MarkerShape | null;
+	/** Drawn translucent at this opacity (0 to 1), behind every other line. */
+	alpha?: number;
+}
+
+/** A `#rrggbb` or `#rgb` color at `alpha` opacity; any other color as it is. */
+export function translucent(color: string, alpha: number): string {
+	const hex = color.trim().replace(/^#/, '');
+	const full = hex.length === 3 ? [...hex].map((c) => c + c).join('') : hex;
+	if (!/^[0-9a-f]{6}$/i.test(full)) return color;
+	const [r, g, b] = [0, 2, 4].map((k) => parseInt(full.slice(k, k + 2), 16));
+	return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
 /** A vertical line over the curves at `x`, labelled at its top. */

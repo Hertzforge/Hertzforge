@@ -11,6 +11,7 @@
 	import MatrixGrid from '$lib/viz/MatrixGrid.svelte';
 	import SpectrumPane from '$lib/viz/SpectrumPane.svelte';
 	import { cellKind, CELL_WORDS, steppedCellView, gridGeometry, maxOffset, scrollWindow, shownWindow, tileGeometry, togglePin, windowControls, type GridWindowSpec, type OffDiagonal } from '$lib/viz/matrixGrid';
+	import { bandedView, hasBands, LINES_ALPHA } from '$lib/viz/bandView';
 	import { runLook } from '$lib/viz/runLook';
 	import type { MimoViewsState } from './mimoViews.svelte';
 	import { gridSettings, plotId } from './pages';
@@ -31,9 +32,15 @@
 	const sdm = $derived((views.plotData(plotId(page, 'sdm'))?.views[0] as SdmView | undefined) ?? null);
 	const spectra = $derived(win.map((i) => (views.plotData(plotId(page, `psd:${i}`))?.views[0] as SpectrumView | undefined) ?? null));
 	const unit = $derived(sdm?.unit ?? 'g²/Hz');
+	const bandable = $derived(spectra.some((v) => v && hasBands(v)));
 	const openView = $derived.by(() => {
 		const v = s.open ? (views.plotData(plotId(page, 'open'))?.views[0] as SpectrumView | undefined) : undefined;
-		return v && s.open ? runLook(steppedCellView(v, s.open.kind)) : null;
+		if (!v || !s.open) return null;
+		// on octave bands when asked, the lines translucent behind (`bandView.ts`)
+		const drawn = s.spacing === 'bands' ? bandedView(v) : { view: v, lines: 0 };
+		const run = runLook(steppedCellView(drawn.view, s.open.kind));
+		const n = run.view.series.length;
+		return { ...run, styles: run.styles.map((st, k) => (k >= n - drawn.lines ? { ...st, alpha: LINES_ALPHA } : st)) };
 	});
 	const openTitle = $derived(
 		s.open ? `${CELL_WORDS[s.open.kind]}: ${s.open.row === s.open.col ? labels[s.open.row] : `${labels[s.open.row]} with ${labels[s.open.col]}`}` : ''
@@ -63,6 +70,10 @@
 
 	function open(r: number, c: number) {
 		views.patch(page.id, { open: { row: win[r], col: win[c], kind: cellKind(r, c, s.off) } });
+	}
+
+	function setSpacing(spacing: 'lines' | 'bands') {
+		views.patch(page.id, { spacing });
 	}
 
 	function close() {
@@ -140,11 +151,17 @@
 			<button role="radio" aria-checked={s.off === 'csd'} class:on={s.off === 'csd'} data-testid="grid-csd" onclick={() => setOff('csd')}>Cross Spectrum</button>
 			<button role="radio" aria-checked={s.off === 'none'} class:on={s.off === 'none'} data-testid="grid-asd" title="Each control's autospectrum as a tile of its own, the cross terms left out" onclick={() => setOff('none')}>ASDs Only</button>
 		</div>
+		{#if bandable}
+			<div class="seg" role="radiogroup" aria-label="Spectra drawn on">
+				<button role="radio" aria-checked={s.spacing === 'lines'} class:on={s.spacing === 'lines'} data-testid="grid-lines" title="Each spectral line" onclick={() => setSpacing('lines')}>Lines</button>
+				<button role="radio" aria-checked={s.spacing === 'bands'} class:on={s.spacing === 'bands'} data-testid="grid-bands" title="Octave bands, each control's lines translucent behind" onclick={() => setSpacing('bands')}>Bands</button>
+			</div>
+		{/if}
 	</div>
 
 	<div class="body" bind:this={box}>
 		{#if labels.length}
-			<MatrixGrid labels={names} pinned={pinnedFlags} {sdm} {spectra} off={s.off} {unit} bind:selected onopen={open} onpin={(k) => pin(names[k])} onscroll={scroll} />
+			<MatrixGrid labels={names} pinned={pinnedFlags} {sdm} {spectra} off={s.off} spacing={s.spacing} {unit} bind:selected onopen={open} onpin={(k) => pin(names[k])} onscroll={scroll} />
 		{:else}
 			<div class="waiting">The grid fills once the run has named its controls.</div>
 		{/if}

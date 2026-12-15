@@ -92,6 +92,9 @@ pub struct Series {
     /// judged on the run's own lines before the curve was decimated ([`spectrum`] judges an
     /// undecimated curve itself). Not sent: it becomes the view's past-abort regions.
     pub exceed: Option<Vec<i8>>,
+    /// A density's values on octave bands, taken from the run's own lines
+    /// ([`crate::octave::band`]); [`spectrum`] bands an undecimated density itself.
+    pub octave: Option<crate::octave::Banded>,
 }
 
 impl Series {
@@ -104,6 +107,7 @@ impl Series {
             y_min: None,
             edges: None,
             exceed: None,
+            octave: None,
         }
     }
 
@@ -220,7 +224,8 @@ fn past_abort(series: &[Series]) -> Vec<Value> {
 /// A `spectrum` view. Each series' `x` then `y` is attached to `arrays` in series
 /// order (every array is referenced exactly once, so each series carries its own x).
 /// The lines of its one measured curve past the abort lines are its `regions`
-/// ([`past_abort`]).
+/// ([`past_abort`]). Each density also carries its values on octave bands (`octave`), and
+/// the view the bands' centers and edges, for a plot drawn on bands.
 pub fn spectrum(
     arrays: &mut Arrays,
     title: &str,
@@ -235,6 +240,18 @@ pub fn spectrum(
     m.insert("x".into(), x.to_json());
     m.insert("y".into(), y.to_json());
     let regions = past_abort(&series);
+    let mut series = series;
+    for s in series.iter_mut() {
+        if s.octave.is_none() && s.y_min.is_none() {
+            if let Some(e) = &s.edges {
+                s.octave = crate::octave::band(e, &s.y);
+            }
+        }
+    }
+    // One band grid a view: every density of a view is on the same lines.
+    let grid = series
+        .iter()
+        .find_map(|s| s.octave.as_ref().map(|b| b.edges.clone()));
     let series: Vec<Value> = series
         .into_iter()
         .map(|s| {
@@ -250,12 +267,25 @@ pub fn spectrum(
                 e.insert("shape".into(), Value::from("steps"));
                 e.insert("edges".into(), arrays.push_f64(edges));
             }
+            if let (Some(b), Some(g)) = (s.octave, &grid) {
+                if b.edges == *g {
+                    e.insert("octave".into(), arrays.push_f64(b.y));
+                }
+            }
             Value::Object(e)
         })
         .collect();
     m.insert("series".into(), Value::Array(series));
     if let Some(link) = link {
         m.insert("link".into(), Value::from(link));
+    }
+    // after the link, before any regions, so a caller's own regions follow it
+    if let Some(edges) = grid {
+        let mut o = Map::new();
+        o.insert("per_octave".into(), Value::from(crate::octave::PER_OCTAVE));
+        o.insert("x".into(), arrays.push_f64(crate::octave::centers(&edges)));
+        o.insert("edges".into(), arrays.push_f64(edges));
+        m.insert("octave".into(), Value::Object(o));
     }
     if !regions.is_empty() {
         m.insert("regions".into(), Value::Array(regions));
@@ -474,6 +504,39 @@ mod tests {
             .keys()
             .map(|k| k.as_str())
             .collect();
-        assert_eq!(keys, ["name", "role", "x", "y", "shape", "edges"]);
+        assert_eq!(keys, ["name", "role", "x", "y", "shape", "edges", "octave"]);
+    }
+
+    /// A density carries its values on octave bands, and the view the bands; a curve that is
+    /// not a density, or a decimated one with no bands of its own, carries none.
+    #[test]
+    fn a_density_carries_its_octave_bands_and_the_view_the_grid() {
+        let mut arrays = Arrays::default();
+        let f: Vec<f64> = (0..1025).map(|k| k as f64 * 2.0).collect();
+        let flat = |v: f64| vec![v; f.len()];
+        let mut decimated = Series::new("Envelope", Role::Other, vec![1.0, 2.0], vec![1.0, 1.0]);
+        decimated.y_min = Some(vec![0.5, 0.5]);
+        decimated.edges = Some(vec![0.5, 1.5, 2.5]);
+        let series = vec![
+            Series::new("Control", Role::Measured, f.clone(), flat(0.5)).stepped(),
+            Series::new("Reference", Role::Reference, f.clone(), flat(1.0)).stepped(),
+            Series::new("Coherence", Role::Other, f.clone(), flat(1.0)),
+            decimated,
+        ];
+        let axis = Axis::new("Frequency", Some("Hz"), Scale::Log);
+        let v = spectrum(&mut arrays, "t", &axis, &axis, series, None);
+        assert_eq!(v["octave"]["per_octave"], 6);
+        let has = |i: usize| v["series"][i].get("octave").is_some();
+        assert_eq!([has(0), has(1), has(2), has(3)], [true, true, false, false]);
+        let edges = crate::octave::band(&bin_edges(&f), &flat(0.5))
+            .unwrap()
+            .edges;
+        let bands = edges.len() - 1;
+        // the view's centers and edges come last, and each density's bands are one value a band
+        let lens: Vec<usize> = arrays.iter().map(|(_, a)| a.data.len()).collect();
+        assert_eq!(lens[lens.len() - 2..], [bands, edges.len()]);
+        assert_eq!(lens.iter().filter(|l| **l == bands).count(), 3, "{lens:?}");
+        let keys: Vec<&str> = v.as_object().unwrap().keys().map(|k| k.as_str()).collect();
+        assert_eq!(keys[keys.len() - 2..], ["series", "octave"]);
     }
 }

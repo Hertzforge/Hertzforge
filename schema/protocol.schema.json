@@ -92,6 +92,7 @@
         "y_min": {"$ref": "#/$defs/arrayRef"},
         "shape": {"enum": ["line", "steps", "law"]},
         "edges": {"$ref": "#/$defs/arrayRef"},
+        "octave": {"$ref": "#/$defs/arrayRef"},
         "follows": {"type": "integer", "minimum": 0},
         "color": {"type": "string", "pattern": "^#[0-9a-f]{6}$"},
         "autoscale": {"const": false}
@@ -110,6 +111,7 @@
         "series": {"type": "array", "items": {"$ref": "#/$defs/series"}},
         "link": {"type": "string"},
         "regions": {"type": "array", "items": {"$ref": "#/$defs/region"}},
+        "octave": {"type": "object", "required": ["per_octave", "x", "edges"], "additionalProperties": false, "properties": {"per_octave": {"type": "integer", "minimum": 1}, "x": {"$ref": "#/$defs/arrayRef"}, "edges": {"$ref": "#/$defs/arrayRef"}}},
         "handles": {"type": "array", "items": {
           "type": "object", "required": ["series", "x", "decibels", "label", "op", "params"],
           "additionalProperties": false,

@@ -115,6 +115,8 @@ export interface PlotDisplay {
 	timeRender: 'waveform' | 'envelope';
 	/** Several channels on a time plot: on one pane, or one lane each. */
 	lanes: 'overlay' | 'split';
+	/** A run's densities drawn on their lines, or on octave bands with the lines translucent behind. */
+	spacing: 'lines' | 'bands';
 	/** Time plots: the window shown, seconds; null for what the service sends. */
 	window_s: number | null;
 	notes: PlotNote[];
@@ -156,6 +158,7 @@ export function defaultDisplay(): PlotDisplay {
 		average: 8,
 		timeRender: 'waveform',
 		lanes: 'overlay',
+		spacing: 'lines',
 		window_s: null,
 		notes: []
 	};

@@ -28,7 +28,7 @@
 	import { drawnEdges, heldIn, heldWithin, letGo, pressed, pressedPart, previewCuts, settled, spanText } from './keptSpan';
 	import { axesAt, CLICK_PX, dragScale, panFractions, wheelScale } from './mouseModel';
 	import { MARK_ALPHA, ZONE_ALPHA, ZONE_COLORS } from './runLook';
-	import { markerIndices, minorSplits, panBy, TICK_SPACE, zoomAbout, type Corner, type GridMode, type LegendMode, type PaneMarks, type PaneNote, type SeriesOverride, type TickDensity, type ZoomChange } from './paneOptions';
+	import { markerIndices, minorSplits, panBy, TICK_SPACE, translucent, zoomAbout, type Corner, type GridMode, type LegendMode, type PaneMarks, type PaneNote, type SeriesOverride, type TickDensity, type ZoomChange } from './paneOptions';
 	import { MARKER_WORDS, seriesLooks, type MarkerShape } from './roles';
 	import { stepsPath } from './steps';
 	import { showsWhole, spanAsker, spanSeries } from './spanSource';
@@ -87,6 +87,12 @@
 		scaleToggle?: boolean;
 		/** What is plotted, as the choice of scales is kept: the kinds of the objects selected. */
 		scaleOf?: string;
+		/**
+		 * A run's density drawn on its lines or on octave bands: with `onspacing`, a Lines/Bands
+		 * choice above the plot. The caller draws the view the choice asks for (`bandView.ts`).
+		 */
+		spacing?: 'lines' | 'bands';
+		onspacing?: (spacing: 'lines' | 'bands') => void;
 		/** Each series' look in place of its role's, by index into `view.series`. */
 		styles?: (SeriesOverride | undefined)[];
 		/** A legend entry pressed, by series index; with it the entries are buttons. */
@@ -140,6 +146,8 @@
 		readout = true,
 		copyButton = true,
 		scaleToggle = false,
+		spacing = 'lines',
+		onspacing,
 		scaleOf,
 		styles = [],
 		onlegend,
@@ -226,10 +234,15 @@
 			const look = looks[i];
 			const o = styles[i];
 			const style = o ? { ...look.style, width: o.width ?? look.style.width, dash: o.dash ? [...o.dash] : look.style.dash, styleName: o.dashName ?? look.style.styleName } : look.style;
+			// a translucent line is drawn behind every other
+			if (o?.alpha !== undefined) style.z = -1;
+			const colorVar = o?.colorVar ?? look.colorVar;
+			const plain = o?.color ?? look.color;
+			const color = o?.alpha !== undefined ? translucent(plain ?? cssVar(colorVar), o.alpha) : plain;
 			const markerShape: MarkerShape | null = o?.marker ?? null;
 			const styleWords = markerShape ? `${style.styleName}, ${MARKER_WORDS[markerShape]}` : style.styleName;
 			const kept = o?.visible !== false;
-			return { series: s, index: i, ...look, style, colorVar: o?.colorVar ?? look.colorVar, color: o?.color ?? look.color, markerShape, styleWords, kept, grouped: inGroup(i), shown: kept && inGroup(i) };
+			return { series: s, index: i, ...look, style, colorVar, color, markerShape, styleWords, kept, grouped: inGroup(i), shown: kept && inGroup(i) };
 		});
 	});
 
@@ -1677,7 +1690,7 @@
 	/** The marks' readout sits in a top corner the legend does not take. */
 	const marksCorner = $derived<Corner>(legend === 'inside' && legendCorner === 'top-left' ? 'top-right' : 'top-left');
 
-	const showHead = $derived(showTitle || copyButton || choosesX || choosesY || (legend === 'outside' && readout) || !!view.groups?.length);
+	const showHead = $derived(showTitle || copyButton || choosesX || choosesY || !!onspacing || (legend === 'outside' && readout) || !!view.groups?.length);
 
 	/** A note being dragged: where it is, as fractions of the plot area. */
 	let dragNote = $state<{ id: string; fx: number; fy: number } | null>(null);
@@ -1763,6 +1776,12 @@
 				<span class="group-readout" data-status={r.status}>{r.label}: <b>{r.text}</b> <span class="word">{r.status}</span></span>
 			{/each}
 		</span>
+		{/if}
+		{#if onspacing}
+		<div class="seg" role="radiogroup" aria-label="Spectrum drawn on">
+			<button role="radio" aria-checked={spacing === 'lines'} class:on={spacing === 'lines'} data-testid="spectrum-lines" title="Each spectral line" onclick={() => onspacing('lines')}>Lines</button>
+			<button role="radio" aria-checked={spacing === 'bands'} class:on={spacing === 'bands'} data-testid="spectrum-bands" title="1/{view.octave?.per_octave ?? 6} octave bands, the lines translucent behind" onclick={() => onspacing('bands')}>Bands</button>
+		</div>
 		{/if}
 		{#if choosesX}
 		<div class="seg" role="radiogroup" aria-label="{view.x.label} scale">

@@ -275,6 +275,7 @@ export function readDisplay(v: unknown): PlotDisplay {
 		average: wholeIn(v.average, 1, 1000, d.average),
 		timeRender: oneOf(v.timeRender, ['waveform', 'envelope'], d.timeRender),
 		lanes: oneOf(v.lanes, ['overlay', 'split'], d.lanes),
+		spacing: oneOf(v.spacing, ['lines', 'bands'], d.spacing),
 		window_s: (() => {
 			const w = finiteOrNull(v.window_s);
 			return w !== null && w > 0 && w <= 3600 ? w : null;
@@ -420,6 +421,7 @@ function savedDisplay(d: PlotDisplay) {
 		average: d.average,
 		timeRender: d.timeRender,
 		lanes: d.lanes,
+		spacing: d.spacing,
 		window_s: d.window_s,
 		notes: d.notes.map((n) => ({ id: n.id, text: n.text, fx: n.fx, fy: n.fy }))
 	};

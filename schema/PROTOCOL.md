@@ -278,6 +278,7 @@ hidden: a time comparison's traces are titled with the station drawn.
             "autoscale":false}],
  "link":"frequency",
  "regions":[{"x0":0.5,"x1":0.9,"kind":"frame"|"cut","label":"..."}],
+ "octave":{"per_octave":6,"x":{"$array":..},"edges":{"$array":..}},
  "handles":[{"series":0,"x":100.0,"decibels":3.0,"label":"...","op":"...","params":{...}}]}
 ```
 
@@ -285,6 +286,16 @@ hidden: a time comparison's traces are titled with the station drawn.
 dashed, tolerance dotted, abort dash-dot, limit dash-dot-dot, drive thin solid. `limit` is a
 ceiling the controller holds a channel under; it never aborts. `link` (optional) names the cursor
 group; panes with the same `link` share a cursor position on x.
+
+`octave` (optional) is the control service's: the proportional bands a run's densities are
+drawn on when the person picks Bands over Lines. `x` holds each band's center and `edges` its
+edges, one more than there are bands, on the base-ten grid of `per_octave` bands to the octave
+that `hertzforge.core.octave` uses. A series drawn as `steps` then carries `octave` (optional),
+its values on those bands: the content of its lines' bins in each band divided by the band's
+whole width, so the area under the curve is unchanged, not a number for a band with no line
+that is a number under it. A density thinned to an envelope is banded from the run's own lines
+before it is thinned. Only what is drawn: the run judges its abort lines on its lines, and
+`regions` of kind `over` and `under` still mark lines.
 
 `regions` (optional) shade spans of x behind the curves: a `frame` is one frame its spectra are averaged from (frames that
 overlap shade darker where they do), and a `cut` is a span left out, such as the ends a truncation

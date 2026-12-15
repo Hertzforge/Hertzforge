@@ -490,6 +490,8 @@ pub fn decimated_series(
         let mut e: Vec<f64> = groups.iter().map(|g| edges_all[g.start]).collect();
         e.push(edges_all[freqs.len()]);
         s.edges = Some(e);
+        // banded from the run's own lines, not from the columns' envelope
+        s.octave = crate::octave::band(&edges_all, &c.y);
     }
     s
 }
@@ -1409,6 +1411,35 @@ mod tests {
         assert_eq!(s.x, freqs[..40].to_vec());
         assert!(s.y_min.is_none());
         assert_eq!(s.edges.unwrap(), views::bin_edges(&freqs[..40]));
+    }
+
+    /// A decimated density's octave bands are banded from the run's own lines: the same on
+    /// any plot width and either axis, and not from the columns' envelope. A curve that is
+    /// not a density has none.
+    #[test]
+    fn a_decimated_density_is_banded_from_its_own_lines() {
+        let freqs: Vec<f64> = (0..8193).map(|k| k as f64).collect();
+        let y: Vec<f64> = freqs
+            .iter()
+            .enumerate()
+            .map(|(k, f)| {
+                1e-3 * (1.0 + (f / 37.0).sin().powi(2)) * if k % 97 == 0 { 50.0 } else { 1.0 }
+            })
+            .collect();
+        let c = Curve {
+            name: "Control".into(),
+            role: Role::Measured,
+            y: y.clone(),
+        };
+        let own = crate::octave::band(&views::bin_edges(&freqs), &y).unwrap();
+        for (width, log) in [(256usize, true), (500, false), (64, true)] {
+            let s = decimated_series(&freqs, &c, width, log, true);
+            assert!(s.y_min.is_some());
+            assert_eq!(s.octave.as_ref(), Some(&own), "width {width}, log {log}");
+        }
+        assert!(decimated_series(&freqs, &c, 256, true, false)
+            .octave
+            .is_none());
     }
 
     #[test]

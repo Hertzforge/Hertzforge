@@ -51,6 +51,116 @@ def expected(message: dict, arrays: dict) -> dict:
     return walk(message)
 
 
+#: Bands to the octave a control service's density is drawn on (`sds-control` octave.rs).
+OCTAVE_PER = 6
+
+
+def _octave_edges(low: float, high: float, per: int = OCTAVE_PER) -> list:
+    """The base-ten band edges that overlap `low` to `high`, as `hertzforge.core.octave.edges`
+    gives them (a test holds the two together)."""
+    step = 0.3 / per
+    offset = 0.5 if per % 2 else 0.0
+    first = math.floor(math.log10(low) / step - offset + 1e-9)
+    last = math.ceil(math.log10(high) / step - offset - 1e-9)
+    return [10.0 ** (step * (k + offset)) for k in range(first, last + 1)]
+
+
+def _octave_resample(line_edges: list, values: list, bands: list) -> list:
+    """`values` on the bands whose edges are `bands`: each band's share of every line's bin
+    times the line's value, over the band's whole width; a band with no line that is a number
+    under it is not a number (`hertzforge.core.octave.resample`)."""
+    out = []
+    for lo, hi in zip(bands[:-1], bands[1:]):
+        content, covered = 0.0, False
+        for i, v in enumerate(values):
+            overlap = min(line_edges[i + 1], hi) - max(line_edges[i], lo)
+            if overlap > 0.0 and math.isfinite(v):
+                content += v * overlap
+                covered = True
+        out.append(content / (hi - lo) if covered else math.nan)
+    return out
+
+
+def _octave_band(line_edges: list, values: list):
+    """(edges, values) of a density on the bands from its lowest bin edge above zero to its
+    highest, or None when its bins reach no range above zero."""
+    above = [e for e in line_edges[:-1] if e > 0.0]
+    if not above or not line_edges[-1] > above[0]:
+        return None
+    bands = _octave_edges(above[0], line_edges[-1])
+    return bands, _octave_resample(line_edges, values, bands)
+
+
+def _with_octave(message: dict, arrays: dict) -> tuple[dict, dict]:
+    """`message` with every spectrum view's densities on octave bands, as the control service
+    sends them: each series drawn as steps (and not thinned to an envelope) gains `octave`,
+    its values on the bands, after its edges, and the view gains `octave` with the bands'
+    centers and edges, after its link (or its series) and before any regions. The arrays are
+    named again in traversal order."""
+    def values(ref):
+        return arrays[ref['$array']][2]
+
+    extra: dict = {}
+
+    def band_view(view):
+        grid = None
+        series = []
+        for one in view['series']:
+            if one.get('shape') == 'steps' and 'y_min' not in one:
+                banded = _octave_band(values(one['edges']), values(one['y']))
+                if banded and (grid is None or banded[0] == grid):
+                    grid = banded[0]
+                    ident = f'new{len(extra)}'
+                    extra[ident] = ('f64', [len(banded[1])], banded[1])
+                    one = {**one, 'octave': {'$array': ident}}
+            series.append(one)
+        if grid is None:
+            return view
+        out = {**view, 'series': series}
+        centers = [math.sqrt(a * b) for a, b in zip(grid[:-1], grid[1:])]
+        refs = []
+        for data in (centers, grid):
+            ident = f'new{len(extra)}'
+            extra[ident] = ('f64', [len(data)], data)
+            refs.append({'$array': ident})
+        octave = {'per_octave': OCTAVE_PER, 'x': refs[0], 'edges': refs[1]}
+        after = 'link' if 'link' in out else 'series'
+        placed = {}
+        for k, v in out.items():
+            placed[k] = v
+            if k == after:
+                placed['octave'] = octave
+        return placed
+
+    def walk(node):
+        if isinstance(node, dict):
+            if node.get('view') == 'spectrum' and 'series' in node:
+                node = band_view(node)
+            return {k: walk(v) for k, v in node.items()}
+        if isinstance(node, list):
+            return [walk(v) for v in node]
+        return node
+
+    banded = walk(message)
+    pool = {**arrays, **extra}
+    renamed: dict = {}
+
+    def rename(node):
+        if isinstance(node, dict):
+            if set(node) == {'$array'}:
+                old = node['$array']
+                if old not in renamed:
+                    renamed[old] = f'a{len(renamed)}'
+                return {'$array': renamed[old]}
+            return {k: rename(v) for k, v in node.items()}
+        if isinstance(node, list):
+            return [rename(v) for v in node]
+        return node
+
+    out = rename(banded)
+    return out, {new: pool[old] for old, new in renamed.items()}
+
+
 def write(name: str, message: dict, arrays: dict) -> None:
     (HERE / f'{name}.bin').write_bytes(encode(message, arrays))
     (HERE / f'{name}.expected.json').write_text(
@@ -132,7 +242,7 @@ def _random_live_build() -> tuple[dict, dict]:
 
 
 def random_live() -> dict:
-    return _random_live_build()[0]
+    return _with_octave(*_random_live_build())[0]
 
 
 #: Two channels' PSDs on the four lines; channel 2 is limited on the middle two
@@ -211,15 +321,15 @@ def _random_data_build() -> tuple[dict, dict]:
 
 
 def random_data() -> dict:
-    return _random_data_build()[0]
+    return _with_octave(*_random_data_build())[0]
 
 
 def random_data_arrays() -> dict:
-    return _random_data_build()[1]
+    return _with_octave(*_random_data_build())[1]
 
 
 def random_live_arrays() -> dict:
-    return _random_live_build()[1]
+    return _with_octave(*_random_live_build())[1]
 
 
 def _row(index, description, role, physical, units, range_max, accel_abort=None):
@@ -7167,7 +7277,8 @@ def main() -> None:
 
     # Mixed Mode: the live frame and a subscription's data
     for name, (message, arrays) in MIXED_BUILT_BINARY.items():
-        write(name, message, {k: (t, list(sh), list(v)) for k, (t, sh, v) in arrays.items()})
+        write(name, *_with_octave(
+            message, {k: (t, list(sh), list(v)) for k, (t, sh, v) in arrays.items()}))
 
     # TWR: the live frame, a subscription's data, an import and a preview
     write('event_twr_live', *_twr_live_build())

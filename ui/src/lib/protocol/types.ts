@@ -110,6 +110,8 @@ export interface Series {
 	shape?: SeriesShape;
 	/** Bin edges for `steps`: one more than there are y values, ascending. */
 	edges?: NumericArray;
+	/** A density's values on the view's octave bands (`SpectrumView.octave`), for a plot drawn on bands. */
+	octave?: NumericArray;
 	/**
 	 * Present when the service decimated the series to the plot's width: each point stands for
 	 * an interval of the original lines, `y` its largest value and `y_min` its smallest. Drawn as
@@ -137,6 +139,11 @@ export interface SpectrumView {
 	link?: string;
 	/** Spans of x shaded behind the curves: frames averaged from, or spans cut away. */
 	regions?: Region[];
+	/**
+	 * The octave bands the densities' `octave` values are on: each band's center in `x` and its
+	 * edges, one more than there are bands. Sent by the control service with a run's spectra.
+	 */
+	octave?: { per_octave: number; x: NumericArray; edges: NumericArray };
 	/** Places on a series to drag up and down, which run `op` with `decibels` on release. */
 	handles?: SpectrumHandle[];
 	/** Sets of series shown one at a time, chosen from a list: a channel each, say. */

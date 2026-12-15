@@ -50,6 +50,8 @@
 		/** Each window control's own spectrum, or null until it comes. */
 		spectra: (SpectrumView | null)[];
 		off?: OffDiagonal;
+		/** Each control's spectrum on its lines, or on octave bands with its lines translucent behind. */
+		spacing?: 'lines' | 'bands';
 		/** The selected cell. */
 		selected?: { r: number; c: number } | null;
 		/** The unit of a control's spectrum, for the readout. */
@@ -58,7 +60,7 @@
 		onpin?: (k: number) => void;
 		onscroll?: (by: number) => void;
 	}
-	let { labels, pinned = [], sdm, spectra, off = 'coh_phase', selected = $bindable(null), unit = 'g²/Hz', onopen, onpin, onscroll }: Props = $props();
+	let { labels, pinned = [], sdm, spectra, off = 'coh_phase', spacing = 'lines', selected = $bindable(null), unit = 'g²/Hz', onopen, onpin, onscroll }: Props = $props();
 
 	const MATRIX_GUTTER = { left: 96, top: 26, bottom: 30 };
 	const TILE_GUTTER = { left: 4, top: 0, bottom: 30 };
@@ -74,7 +76,7 @@
 	const n = $derived(labels.length);
 	const tiles = $derived(off === 'none');
 	const GUTTER = $derived(tiles ? TILE_GUTTER : MATRIX_GUTTER);
-	const cells = $derived<CellData[]>(gridCells(n, off, sdm, spectra));
+	const cells = $derived<CellData[]>(gridCells(n, off, sdm, spectra, spacing));
 	const xr = $derived(frequencyRange(cells));
 	const geom = $derived(tiles ? tileGeometry(width, height, n, TILE_GUTTER) : gridGeometry(width, height, n, MATRIX_GUTTER));
 	/** The drawing's height: the box's, or taller when the tiles need the page to scroll. */
@@ -169,8 +171,9 @@
 			}
 			ctx.stroke();
 
-			// curves, low roles first so the measured line stays on top
-			const order = [...p.paths].sort((a, b) => ROLE_STYLES[a.role].z - ROLE_STYLES[b.role].z);
+			// curves, a translucent one first, then low roles, so the measured line stays on top
+			const z = (q: (typeof p.paths)[number]) => (q.alpha !== undefined ? -1 : ROLE_STYLES[q.role].z);
+			const order = [...p.paths].sort((a, b) => z(a) - z(b));
 			ctx.save();
 			ctx.beginPath();
 			ctx.rect(rect.x, rect.y, rect.w, rect.h);
@@ -207,6 +210,7 @@
 				const reference = path.role === 'reference';
 				ctx.strokeStyle = reference ? cssVar(RUN_REFERENCE.colorVar!) : strokeFor(path.role);
 				ctx.lineWidth = Math.max(1, (reference ? RUN_REFERENCE.width! : st.width) * (cell < 90 ? 0.8 : 1));
+				ctx.globalAlpha = path.alpha ?? 1;
 				ctx.setLineDash([]);
 				ctx.beginPath();
 				let pen = false;
@@ -224,6 +228,7 @@
 				}
 				ctx.stroke();
 			}
+			ctx.globalAlpha = 1;
 			ctx.setLineDash([]);
 			ctx.restore();
 

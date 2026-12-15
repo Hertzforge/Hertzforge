@@ -149,6 +149,39 @@ describe('what each cell draws', () => {
 		expect(cells[3].curves.map((c) => c.role)).toEqual(['reference', 'measured']);
 	});
 
+	it('on octave bands, a control’s spectrum is drawn on its bands with its lines translucent behind', () => {
+		const roles = ['measured', 'reference', 'abort'];
+		const own: SpectrumView = {
+			view: 'spectrum',
+			title: 'A1',
+			x: { label: 'Frequency', unit: 'Hz', scale: 'log' },
+			y: { label: 'PSD', unit: 'g²/Hz', scale: 'log' },
+			series: roles.map((role, k) => ({
+				name: ['Control', 'Reference', 'Abort high'][k],
+				role: role as 'measured',
+				x: F([20, 40]),
+				y: F([1, 1]),
+				shape: 'steps' as const,
+				edges: F([15, 30, 50]),
+				octave: F([1])
+			})),
+			octave: { per_octave: 6, x: F([28]), edges: F([14, 56]) }
+		};
+		const lines = gridCells(2, 'none', null, [own, null])[0];
+		expect(lines.curves.every((c) => c.alpha === undefined && c.x.length === 2)).toBe(true);
+		const bands = gridCells(2, 'none', null, [own, null], 'bands')[0];
+		expect(bands.curves.map((c) => [c.name, c.x.length, c.alpha])).toEqual([
+			['Control', 1, undefined],
+			['Reference', 1, undefined],
+			['Abort high', 1, undefined],
+			['Control (lines)', 2, 0.35]
+		]);
+		expect(bands.zones?.find((z) => z.kind === 'over')?.x).toEqual([14, 56]);
+		// the translucent lines reach the drawing
+		const g = tileGeometry(400, 300, 2, { left: 4, top: 0, bottom: 30 });
+		expect(prepareGrid([bands], g)[0].paths.map((q) => q.alpha)).toEqual([undefined, undefined, 0.35]);
+	});
+
 	it('a cross term is drawn stepped like the diagonal: flat across each bin, risers at the shared edges', () => {
 		const sdm = block(3, 6);
 		const rect = { x: 0, y: 0, w: 600, h: 100 };
