@@ -213,7 +213,19 @@ def main(argv: list[str] | None = None) -> int:
     figure.add_argument("--grid", action="store_true",
                         help="lay every control channel out as a table of plots, a row a node "
                              "and a column a direction")
+    certificate = commands.add_parser(
+        "certificate",
+        help="write a station calibration record as a certificate: a PDF (needs Chrome, "
+             "Chromium or Edge) or, for any other suffix, the HTML page")
+    certificate.add_argument("record", help="the calibration record (.json) the control "
+                                            "service wrote")
+    certificate.add_argument("-o", "--output", required=True,
+                             help="the certificate to write (.pdf, or .html)")
     args, rest = parser.parse_known_args(argv)
+    if args.command == "certificate":
+        if rest:
+            parser.error(f"unrecognized arguments: {' '.join(rest)}")
+        return _certificate(args)
     if args.command == "screens":
         if rest:
             parser.error(f"unrecognized arguments: {' '.join(rest)}")
@@ -403,6 +415,20 @@ def _figure(args: argparse.Namespace) -> int:
             grid=args.grid)
     except FigureError as error:
         print(f"hertzforge figure: {error}")
+        return 1
+    print(f"wrote {out}")
+    return 0
+
+
+def _certificate(args: argparse.Namespace) -> int:
+    """`hertzforge certificate`: a calibration record drawn as a certificate."""
+    from hertzforge.core.station_record import StationRecordError, write_certificate
+    from hertzforge.record import RecordError
+
+    try:
+        out = write_certificate(args.record, args.output)
+    except (StationRecordError, RecordError, OSError) as error:
+        print(f"hertzforge certificate: {error}")
         return 1
     print(f"wrote {out}")
     return 0

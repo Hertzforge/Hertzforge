@@ -239,3 +239,24 @@ corrections are a person's alone: the seat refuses them to an agent, and so does
   records go to `calibration/simulated/`, so a simulated record never stands for the hardware's.
 - **A stop** ramps the station to zero and ends the run with no record; **an abort** takes the
   station's emergency stop. An input that overloads ends the station the same way.
+
+
+## The Certificate and the Report
+
+`hertzforge certificate <record.json> -o <file>` draws a record as a certificate
+(`hertzforge.core.station_record`): a PDF printed in headless Chrome for a `.pdf` file, else the
+HTML page. It shows what the record holds and nothing it does not: the station and its devices,
+the reference instruments and their own calibration, the conditions, the acknowledgment, the
+decision rule, each point as found and as left with its tolerance, uncertainty, TUR and result,
+the corrections, and the record's statements. Each result is printed in words with its own shape
+(✓ Pass, ◐ Pass in the guard band, ◑ Fail in the guard band, ✗ Fail, • Indication), never by
+colour alone. The record passes when every point's standing result (as left where it was measured
+again, else as found) is a pass, a pass in the guard band, or an indication. A record of another
+form, or one missing a member, is refused by name.
+
+In a report with the `calibration_in_date` feature on, the paragraph under the channel table
+gains a line for each run record in the project that states its station's calibration
+(`run.json` `station.calibration`): in calibration or not, the record it ran under, its due date
+and whether corrections were applied. A run that states none, such as a simulator run, adds no
+line and is never read as in calibration. A template's text can name it for a run as
+`{{@basis:RunRecord.station_calibration}}`.
