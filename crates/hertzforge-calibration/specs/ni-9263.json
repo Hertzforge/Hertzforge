@@ -1,0 +1,11 @@
+{
+  "format": "hertzforge-spec/1",
+  "model": "NI 9263",
+  "role": "output",
+  "source": "NI 9263 Calibration Procedure, Table 7 (Accuracy Under Calibration Conditions), Revision E; percentage of range is of 10.7 V. A module made before 2007 is Revision D (0.10 % of reading, 0.28 % of range) and needs a station file of its own.",
+  "interval_days": 365,
+  "conditions": "23 °C ± 5 °C, after the module's external calibration",
+  "lines": [
+    {"function": "dc_voltage", "range_v": 10, "range_basis_v": 10.7, "pct_reading": 0.08, "pct_range": 0.09}
+  ]
+}

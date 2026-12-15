@@ -48,7 +48,7 @@ VERBS = {f'project.{name}': verb for name, verb in {
     'truncate_data': 'Apply Truncation', 'resample': 'Resample', 'rescale': 'Rescale',
     'compute_spectra': 'Compute Spectra', 'compute_cpsds': 'Compute CPSDs',
     'compute_srs': 'Compute SRS', 'compute_multiple_coherence': 'Compute Coherence',
-    'compute_octave': 'Compute Octaves', 'make_realizable': 'Make Realizable',
+    'make_realizable': 'Make Realizable',
     'convert_to_specification': 'Make Spec', 'convert_to_psd': 'Make PSD',
     'detect_shocks': 'Detect Shocks', 'extract_sine': 'Extract Sine', 'transform': 'Transform',
     'expand': 'Expand', 'generate_rigid_body_modes': 'Rigid Modes', 'solve_modes': 'Solve',

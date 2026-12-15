@@ -76,6 +76,7 @@ import type { ActionColumn, ActionRow, Actions, ExportFormat, Region, ShapeView,
 import { defaultValues, hasObjectsFor, objectKinds, objectVerb, reconcile, rescaled, rescaledQuantities, validateAll, withDisplayLengths, withDisplayQuantities, withObjects, withSettings, type DisplayUnit, type ParamValues } from '$lib/forms/params';
 import { baseName, confirmFirst, desktopRunFiles, printsInBrowser } from '$lib/project/files';
 import { RunLogState } from '$lib/runlog/store.svelte';
+import { ownStorage } from './frameStorage';
 import { readConfig, type ShellConfig } from './config';
 import { ANALYSIS, canOpen, isWorkspace, moduleOf, offeredIn, shownWorkspaces, STUDIES, type WorkspaceInfo } from './workspaces';
 
@@ -2277,6 +2278,7 @@ export class ProjectState {
 		const opened = this.app.analysis.opens;
 		if (opened === this.claimedOn) return;
 		this.claimedOn = opened;
+		if (this.app.config.embed && this.app.config.projectOf) return this.join();
 		const had = this.summary;
 		try {
 			const res = await this.app.analysis.request<{ project: ProjectSummary | null }>('project.claim', { session: PAGE_SESSION });
@@ -2298,6 +2300,16 @@ export class ProjectState {
 			if (!this.summary) this.apply(res.project);
 		} catch {
 			// the first open or import says what is wrong
+		}
+	}
+
+	/** The Simulate frame: work on the window's own project, and read it again when the window says it changed. */
+	async join(): Promise<void> {
+		try {
+			const res = await this.app.analysis.request<{ project: ProjectSummary }>('project.join', { session: this.app.config.projectOf });
+			this.apply(res.project, false);
+		} catch {
+			// the window's page is not connected yet: it says so again when its project changes
 		}
 	}
 
@@ -3393,6 +3405,11 @@ function writeSession(key: string, value: string | null): void {
 let instance: AppState | null = null;
 
 export function getApp(): AppState {
-	instance ??= new AppState(readConfig(typeof location === 'undefined' ? '' : location.search));
+	if (!instance) {
+		const config = readConfig(typeof location === 'undefined' ? '' : location.search);
+		// before any store reads its drafts or its control lease
+		if (config.embed && typeof window !== 'undefined') ownStorage('simulate.', ['sds.theme', UNITS_KEY]);
+		instance = new AppState(config);
+	}
 	return instance;
 }

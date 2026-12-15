@@ -826,7 +826,7 @@ def _to_global(shapes, geometry, order, components, values=None):
     Needs the geometry — the shapes alone do not say what frame they are
     in. Without it the values go out as they stand.
     """
-    from ..deform import _cs_rotations
+    from ..deform import node_rotations
 
     values = np.array(shapes.shape_matrix if values is None else values)
     # complex stays complex: a real rotation of a complex vector rotates
@@ -835,7 +835,7 @@ def _to_global(shapes, geometry, order, components, values=None):
         values = values.astype(np.float64)
     if geometry is None:
         return values
-    rotations = _cs_rotations(geometry)
+    rotations = node_rotations(geometry)
     if not rotations:
         return values                 # every system is already global
 
@@ -844,7 +844,7 @@ def _to_global(shapes, geometry, order, components, values=None):
         row = row_of.get(int(node))
         if row is None:
             continue
-        rotation = rotations.get(int(geometry.node_disp_cs[row]))
+        rotation = rotations.get(row)
         if rotation is None:
             continue
         for triple in (('X+', 'Y+', 'Z+'), ('RX+', 'RY+', 'RZ+')):
@@ -1081,9 +1081,9 @@ def _rotate_records(values, geometry, entries):
     refusing the whole export over them would be worse. The rotation
     matrix is real, so a complex spectrum's parts rotate together.
     """
-    from ..deform import _cs_rotations
+    from ..deform import node_rotations
 
-    rotations = _cs_rotations(geometry)
+    rotations = node_rotations(geometry)
     if not rotations:
         return values
     row_of = {int(node): i for i, node in enumerate(geometry.node_id)}
@@ -1095,7 +1095,7 @@ def _rotate_records(values, geometry, entries):
         row = row_of.get(node)
         if row is None:
             continue
-        rotation = rotations.get(int(geometry.node_disp_cs[row]))
+        rotation = rotations.get(row)
         if rotation is None:
             continue
         for triple in (('X+', 'Y+', 'Z+'), ('RX+', 'RY+', 'RZ+')):

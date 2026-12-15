@@ -41,6 +41,19 @@ def validate(schema):
     return check
 
 
+async def next_response(socket, events=None):
+    """The next response on `socket`, decoded. The events that come before it are
+    passed over, or added to `events`: the service names a request it is still
+    working on every `WORKING_S`, so the frame after a request is its answer only
+    when the request is quick."""
+    while True:
+        message = frames.decode(await socket.recv())
+        if message['type'] == 'response':
+            return message
+        if events is not None:
+            events.append(message)
+
+
 def wire_views(views, validate):
     """The views as they travel, references in place, checked."""
     wire, arrays = frames.to_wire({'views': views})

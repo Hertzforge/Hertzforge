@@ -220,6 +220,27 @@ def element_family(code: int) -> str:
 
 
 
+#: a point closer to a system's axis than this, relative to its distance from the global
+#: origin, is on the axis: the round trip through global coordinates leaves it a few
+#: parts in 1e16 off, which would give it an angle of nothing but rounding
+ON_AXIS = 1e-12
+
+
+def _azimuth(x: ArrayLike, y: ArrayLike, scale: ArrayLike) -> np.ndarray:
+    """The angle about a system's Z axis, in radians: 0 on the axis itself."""
+    x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
+    on_axis = np.hypot(x, y) <= ON_AXIS * np.asarray(scale, dtype=float)
+    return np.where(on_axis, 0.0, np.arctan2(y, x))
+
+
+def _around(radians: ArrayLike) -> float:
+    """An angle about a system's Z axis in degrees, from 0 up to 360: nodes around a ring
+    read 0, 45, ... 315, and one typed at 180 does not come back as -180 for a rounding
+    of its Y."""
+    degrees = float(np.mod(np.degrees(radians), 360.0))
+    return 0.0 if degrees > 360.0 - 1e-9 else degrees
+
+
 def placed(local: ArrayLike, kind: int, matrix: ArrayLike) -> np.ndarray:
     """A point given in a coordinate system, converted to global cartesian.
 
@@ -251,15 +272,57 @@ def written_in(point: ArrayLike, kind: int, matrix: ArrayLike) -> np.ndarray:
     point = np.asarray(point, dtype=float)
     matrix = np.asarray(matrix, dtype=float)
     local = (point - matrix[3]) @ matrix[:3].T
+    # a point on the axis (r = 0) reads at an angle of 0, the angle its directions take
+    # (`axes_at`)
+    scale = np.linalg.norm(point) + np.linalg.norm(matrix[3])
     if int(kind) == 1:
         x, y, z = local
-        return np.array([np.hypot(x, y), np.degrees(np.arctan2(y, x)), z])
+        r = float(np.hypot(x, y))
+        on_axis = r <= ON_AXIS * scale
+        return np.array([0.0 if on_axis else r, _around(_azimuth(x, y, scale)), z])
     if int(kind) == 2:
         x, y, z = local
         r = float(np.sqrt(x * x + y * y + z * z))
-        theta = np.degrees(np.arccos(z / r)) if r else 0.0
-        return np.array([r, theta, np.degrees(np.arctan2(y, x))])
+        if r <= ON_AXIS * scale:
+            return np.array([0.0, 0.0, 0.0])
+        theta = np.degrees(np.arctan2(np.hypot(x, y), z))
+        return np.array([r, float(theta), _around(_azimuth(x, y, scale))])
     return local
+
+
+def axes_at(points: ArrayLike, kind: int, matrix: ArrayLike) -> np.ndarray:
+    """The directions a coordinate system's X, Y and Z name at global
+    points, as `(points, 3, 3)` with one unit vector per row.
+
+    A cartesian system's axes are the same everywhere. A cylindrical
+    system's are radial, tangential (theta increasing) and axial at each
+    point, and a spherical one's radial, polar (theta from +z
+    increasing) and azimuthal (phi increasing), each set right-handed.
+    On the axis, where the angle `written_in` gives is 0, the directions
+    are those at an angle of 0: a cylindrical system's own X, Y and Z
+    at r = 0, so a node there still has a direction for each DOF.
+    """
+    points = np.asarray(points, dtype=float).reshape(-1, 3)
+    matrix = np.asarray(matrix, dtype=float)
+    rotation = matrix[:3]
+    if int(kind) not in (1, 2):
+        return np.broadcast_to(rotation, (len(points), 3, 3)).copy()
+    x, y, z = ((points - matrix[3]) @ rotation.T).T
+    scale = np.linalg.norm(points, axis=1) + np.linalg.norm(matrix[3])
+    phi = _azimuth(x, y, scale)
+    cos, sin, zero = np.cos(phi), np.sin(phi), np.zeros(len(points))
+    if int(kind) == 1:
+        local = np.stack([np.stack([cos, sin, zero], -1),
+                          np.stack([-sin, cos, zero], -1),
+                          np.broadcast_to([0.0, 0.0, 1.0], (len(points), 3))], 1)
+    else:
+        theta = np.where(np.sqrt(x * x + y * y + z * z) <= ON_AXIS * scale, 0.0,
+                         np.arctan2(np.hypot(x, y), z))
+        ct, st = np.cos(theta), np.sin(theta)
+        local = np.stack([np.stack([st * cos, st * sin, ct], -1),
+                          np.stack([ct * cos, ct * sin, -st], -1),
+                          np.stack([-sin, cos, zero], -1)], 1)
+    return local @ rotation
 
 
 def _frames(cs_id, cs_type, cs_matrix):
@@ -1176,10 +1239,9 @@ class Geometry:
         -------
         numpy.ndarray or None
             A unit vector, or None when the DOF names no node this
-            geometry has, has no axis (a node number alone), or is at a
-            node measured in a cylindrical or spherical system, whose
-            local axes depend on the node's position and are not
-            computed here.
+            geometry has or has no axis (a node number alone). At a node
+            measured in a cylindrical or spherical system it is that
+            system's direction at the node (`displacement_axes`).
         """
         # The report's control-channel table reads which global axis a
         # channel is nearest and how far off it is (Brandon, 2026-09-19).
@@ -1194,32 +1256,70 @@ class Geometry:
         rows = np.flatnonzero(self.node_id == int(node))
         if not rows.size:
             return None
-        frames = np.flatnonzero(self.cs_id == self.node_disp_cs[rows[0]])
-        if frames.size:
-            if int(self.cs_type[frames[0]]) != 0:
-                return None
-            vector = np.asarray(self.cs_matrix[frames[0], axis], dtype=float)
-        else:
-            # a frame the table does not list is the global one: a
-            # geometry with no systems at all measures every node in it
-            vector = np.eye(3)[axis]
+        vector = self.displacement_axes(rows[:1])[0, axis]
         norm = float(np.linalg.norm(vector))
         if not norm:
             return None
         return (-1.0 if sign == '-' else 1.0) * vector / norm
 
+    def displacement_axes(self, rows: Ids | None = None) -> np.ndarray:
+        """Each node's X, Y and Z displacement directions in global
+        coordinates, `(nodes, 3, 3)` with one unit vector per row: the
+        axes of the system the node is measured in (`node_disp_cs`), at
+        the node (`axes_at`).
+
+        A cylindrical system measures a node radially, tangentially and
+        axially where the node is, so nodes around a ring in one system
+        each have their own directions. A node whose system is not in
+        the geometry is measured in the global system.
+
+        Parameters
+        ----------
+        rows : sequence of int, optional
+            Which nodes, by row; all of them when omitted.
+
+        Returns
+        -------
+        numpy.ndarray
+            (nodes, 3, 3).
+        """
+        picked = (np.arange(self.num_nodes) if rows is None
+                  else np.atleast_1d(np.asarray(rows, dtype=np.int64)))
+        out = np.broadcast_to(np.eye(3), (len(picked), 3, 3)).copy()
+        systems = self.node_disp_cs[picked]
+        for k, cs in enumerate(self.cs_id):
+            here = systems == cs
+            if here.any():
+                out[here] = axes_at(self.node_xyz[picked[here]],
+                                    int(self.cs_type[k]), self.cs_matrix[k])
+        return out
+
+    def turned_nodes(self) -> np.ndarray:
+        """Which nodes, as a mask over the rows, are measured in
+        directions other than the global X, Y and Z: in a turned system or
+        a cylindrical or spherical one. The rest need no turning, which
+        keeps a large model in global coordinates cheap."""
+        turned = [int(cs) for k, cs in enumerate(self.cs_id)
+                  if int(self.cs_type[k]) in (1, 2)
+                  or not np.allclose(self.cs_matrix[k, :3], np.eye(3))]
+        if not turned:
+            return np.zeros(self.num_nodes, dtype=bool)
+        return np.isin(self.node_disp_cs, turned)
+
     def add_node(self, xyz: ArrayLike, node_id: int | None = None,
                  color: int = 1, def_cs: int | None = None,
-                 disp_cs: int | None = None) -> int:
+                 disp_cs: int | None = None, local: bool = False) -> int:
         """Add a node at `xyz` and return its id.
 
-        Raises ValueError if a node with `node_id` already exists.
+        Raises ValueError if a node with `node_id` already exists, or if
+        `local` names a placement system the geometry does not have.
 
         Parameters
         ----------
         xyz : array_like
             The node's coordinates in the global cartesian frame, in
             meters once units are defined. They are stored as given.
+            With `local`, they are in its placement system instead.
         node_id : int, optional
             Its identifier. One more than the highest node id when
             omitted.
@@ -1232,6 +1332,11 @@ class Geometry:
         disp_cs : int, optional
             The coordinate system displacements at the node are
             measured in. The first coordinate system when omitted.
+        local : bool, default False
+            `xyz` is given in the placement system, as the node table
+            shows it (`node_local_xyz`): (x, y, z) in a cartesian
+            system, (r, theta, z) in a cylindrical one and
+            (r, theta, phi) in a spherical one, angles in degrees.
 
         Returns
         -------
@@ -1242,6 +1347,12 @@ class Geometry:
         if node_id in self.node_id:
             raise ValueError(f'node {node_id} already exists')
         default_cs = int(self.cs_id[0]) if len(self.cs_id) else 1
+        if local:
+            placed_in = default_cs if def_cs is None else int(def_cs)
+            if placed_in not in self.cs_id:
+                raise ValueError(f'no coordinate system {placed_in}')
+            xyz = to_global([xyz], [placed_in], self.cs_id, self.cs_type,
+                            self.cs_matrix)[0]
         self.node_id = np.append(self.node_id, node_id)
         self.node_xyz = np.vstack([self.node_xyz,
                                    np.asarray(xyz, dtype=np.float64)])

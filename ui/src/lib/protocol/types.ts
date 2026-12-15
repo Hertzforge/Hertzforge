@@ -1485,12 +1485,42 @@ export interface SimModels {
 	twr_structure?: SimModel[];
 }
 
+/** One row of a plant the simulator holds from a file: where it is and what it reads. */
+export interface SimPlantRow {
+	dof: string;
+	quantity?: string;
+	unit: string;
+}
+
+/** A plant the simulator holds from a plant file (`docs/plant-file.md`), as `selected` states it. */
+export interface SimPlantHeld {
+	name: string;
+	kind: 'modal' | 'frf';
+	path: string;
+	sha256: string;
+	outputs: SimPlantRow[];
+	drives: SimPlantRow[];
+}
+
+/** What `project.plant_file` answers: the file the simulator is selected with. */
+export interface PlantFile {
+	path: string;
+	sha256: string;
+	name: string;
+	kind: string;
+	summary: string;
+	/** The channel table as a plant from modes plays it, for the control service; a plant from FRFs is put on the table as it stands. */
+	channels?: ChannelRow[];
+}
+
 /** The simulator's models a station names; null is "sized to the channel table". */
 export interface SimulatorChoice {
 	shock_plant: string | null;
 	sine_structure: string | null;
 	/** MIMO TWR's structure; the service names it only when it is set. */
 	twr_structure?: string | null;
+	/** A plant from a file, held in place of the named models; stated only while one is held. */
+	plant?: SimPlantHeld | null;
 	/**
 	 * Simulated seconds per second, 0 for a run that does not wait for the clock. Stated,
 	 * and taken by `station.select`, only by a control service that runs simulations only.

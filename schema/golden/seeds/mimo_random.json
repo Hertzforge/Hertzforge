@@ -1095,7 +1095,8 @@
   ],
   "imports": [],
   "notes": [
-   "the reference's channels, in order: 1, 2, 3, 4"
+   "the reference's channels, in order: 1, 2, 3, 4",
+   "the specification's lines are 0.5 Hz apart up to 166 Hz, which no frame of a power of two points gives: the sample rate and the frame are left as they were, and the test runs only when its lines are the specification's"
   ],
   "origin": {
    "kind": "seed",

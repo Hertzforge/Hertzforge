@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { simulation } from '$lib/app/simulation.svelte';
 	import { openLogWindow } from '$lib/runlog/ownWindow';
 	/** The shell frame: top bar, workspace rail, the active workspace, and the command palette. */
 	import { onMount } from 'svelte';
@@ -20,6 +21,12 @@
 	import TopBar from './TopBar.svelte';
 
 	const app = getApp();
+	// Simulate's frame stays once it has been opened, so a simulation and its screens go on
+	// while another workspace is shown
+	let simulateOpened = $state(false);
+	$effect(() => {
+		if (app.workspace === 'simulate') simulateOpened = true;
+	});
 	// the module the person was in before Report, for the template it makes by default
 	$effect(() => {
 		if (app.workspace !== 'report') app.lastModule = app.workspace;
@@ -27,6 +34,16 @@
 
 	onMount(() => {
 		if (app.config.popout) return;
+		// the Simulate frame reads the window's project again when the window says it changed
+		if (app.config.embed) {
+			window.addEventListener('message', (e) => {
+				if (e.origin !== location.origin) return;
+				if (e.data?.hertzforge === 'project') void app.project.join().then(() => simulation.changed(app));
+				if (e.data?.hertzforge === 'simulate') simulation.take(app, e.data.flags);
+			});
+			// the window sends the project and its flags again once the frame can hear them
+			window.parent?.postMessage({ hertzforge: 'simulation-ready' }, location.origin);
+		}
 		theme.init(app.config.theme);
 		app.start();
 		const stopMenu = listenForFileMenu((act) => void app.project.fileAct(act as 'new' | 'open' | 'import' | 'save' | 'save-as'));
@@ -161,6 +178,8 @@
 
 {#if app.config.popout}
 	<DisplayWindow {app} />
+{:else if app.config.embed}
+	<div class="embedded"><Acquire {app} /></div>
 {:else}
 <div class="shell">
 	<TopBar {app} />
@@ -168,10 +187,11 @@
 		{#if !app.railCollapsed}<Rail workspaces={app.workspaces} current={app.workspace} onselect={(ws) => app.go(ws)} />{/if}
 		<div class="workspace" hidden={app.runLog.shown && !app.runLog.windowed && app.runLog.alone}>
 			<div class="ws">
+			{#if simulateOpened}<div class="kept" hidden={app.workspace !== 'simulate'}><Simulate {app} /></div>{/if}
 			{#if app.workspace === 'acquire'}
 				<Acquire {app} />
 			{:else if app.workspace === 'simulate'}
-				<Simulate {app} />
+				<!-- drawn above, where it stays -->
 			{:else if app.workspace === 'report'}
 				<Report {app} />
 			{:else}
@@ -196,6 +216,22 @@
 {/if}
 
 <style>
+	.kept {
+		height: 100%;
+		min-height: 0;
+	}
+
+	.kept[hidden] {
+		display: none;
+	}
+
+	.embedded {
+		height: 100vh;
+		min-height: 0;
+		display: flex;
+		flex-direction: column;
+	}
+
 	.shell {
 		display: grid;
 		grid-template-rows: var(--topbar-height) minmax(0, 1fr);

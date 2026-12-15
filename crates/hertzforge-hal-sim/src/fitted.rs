@@ -10,6 +10,14 @@
 //! acceleration nearly cancels against its mass line. On the RC plate's 48 x 12 plant
 //! at 16 384 Hz, 9 taps and 4 samples match the continuous FRF to 0.0001 dB in every
 //! sixth-octave band from 20 to 4000 Hz. Above the fitted band nothing is held.
+//!
+//! A mode at or above half the sample rate is fitted too, without poles: a filter at
+//! this rate can hold no pole there (`z = exp(s T)` lands on the mode's alias, a
+//! resonance in the band that the structure does not have). Below its resonance the
+//! mode's response is smooth, and the numerator alone holds it: within 0.001 of the
+//! mass line for a mode at half the sample rate with the band at 0.27 of the rate, and
+//! within 0.1 with the band at 0.4 of it. Such a mode is what the structure's higher
+//! modes add in the band, which leaving them out would take away.
 
 use crate::plant::ModeResponse;
 use hertzforge_sdm::C64;
@@ -159,7 +167,12 @@ impl FittedMode {
     pub(crate) fn tune(&mut self, f_n: f64, fs_hz: f64, delay: usize, band_hz: f64) {
         self.f_n = f_n;
         let (q, response, taps) = (self.q, self.response, self.b.len());
-        (self.a1, self.a2) = poles(f_n, q, fs_hz);
+        // no pole at this rate for a mode at or above half of it: the numerator alone
+        (self.a1, self.a2) = if f_n < 0.5 * fs_hz {
+            poles(f_n, q, fs_hz)
+        } else {
+            (0.0, 0.0)
+        };
         self.b = fit(self.a1, self.a2, taps, delay, band_hz, fs_hz, |f| {
             continuous(f_n, q, response, false, f)
         });
@@ -367,6 +380,36 @@ mod tests {
                 worst = worst.max((mode.response(f, fs) - want).norm());
             }
             assert!(worst < 1e-4 * q, "mode at {f_n} Hz: worst error {worst}");
+        }
+    }
+
+    /// A mode at or above half the sample rate is fitted without poles and still
+    /// matches its continuous response across the band: closely with the band at 0.27
+    /// of the rate, and less closely with the band at 0.4 of it. With poles at the
+    /// mode's alias the first two cases miss by four and twenty times as much: the
+    /// first has its alias, 2252 Hz, inside the band.
+    #[test]
+    fn a_mode_above_half_the_sample_rate_keeps_its_response_in_the_band() {
+        for (fs, band, f_n, within) in [
+            (8192.0, 3277.0, 5940.0, 1e-2),
+            (16384.0, 4400.0, 12000.0, 2e-4),
+            (16384.0, 4400.0, 8192.0, 1e-3),
+            (8192.0, 3277.0, 4096.0, 1e-1),
+        ] {
+            let mut mode = FittedMode::new(f_n, 50.0, ModeResponse::Acceleration, false, 9);
+            mode.tune(f_n, fs, 4, band);
+            let mut worst: f64 = 0.0;
+            let lines = (band / 10.0) as usize;
+            for k in 1..=lines {
+                let f = 10.0 * k as f64;
+                let want = continuous(f_n, 50.0, ModeResponse::Acceleration, false, f)
+                    * C64::from_polar(1.0, -TAU * f * 4.0 / fs);
+                worst = worst.max((mode.response(f, fs) - want).norm());
+            }
+            assert!(
+                worst < within,
+                "mode at {f_n} Hz at {fs} Hz: worst error {worst}"
+            );
         }
     }
 

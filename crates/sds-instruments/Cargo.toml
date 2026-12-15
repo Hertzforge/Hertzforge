@@ -1,6 +1,6 @@
 [package]
 name = "sds-instruments"
-description = "External instruments for a Hertzforge station: the plug-in interface (actions, conditions, streams, limits), the station's instrument list, a simulated chamber and a SCPI driver over raw TCP and serial. Never in the control loop."
+description = "External instruments for a Hertzforge station: the plug-in interface (actions, conditions, streams, limits), the station's instrument list, a simulated chamber and a SCPI driver over raw TCP, serial and USB (USBTMC). Never in the control loop."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -12,3 +12,6 @@ serde_json.workspace = true
 # Without its default `libudev` feature: port enumeration is not used, and the
 # Linux build then needs no system library.
 serialport = { version = "4.10", default-features = false }
+# SCPI over USB (USBTMC) with no vendor driver: pure-Rust USB access on Linux,
+# macOS and Windows (WinUSB). MIT or Apache-2.0.
+nusb = "0.2.9"

@@ -502,7 +502,7 @@ fn configure_sizes_the_plant_to_the_table_and_refuses_a_mismatch() {
     );
 
     // A mode at or above the Nyquist frequency of the configured rate is refused.
-    let mut b = SimConfig::new().plant(model).build();
+    let mut b = SimConfig::new().plant(model.clone()).build();
     b.open().unwrap();
     let err = b
         .configure(&table(4, 0, 4), &AcquisitionConfig::new(2048.0, 64))
@@ -511,6 +511,16 @@ fn configure_sizes_the_plant_to_the_table_and_refuses_a_mismatch() {
         matches!(&err, HalError::Config(m) if m.contains("Nyquist")),
         "{err:?}"
     );
+
+    // Fitted over a band, the same plant keeps that mode, played without poles.
+    let PlantModel::Modal(mut modal) = model else {
+        panic!("the standard 4 x 4 plant is modal")
+    };
+    modal.discretization = Discretization::fitted(800.0);
+    let mut b = SimConfig::new().plant(PlantModel::Modal(modal)).build();
+    b.open().unwrap();
+    b.configure(&table(4, 0, 4), &AcquisitionConfig::new(2048.0, 64))
+        .expect("a fitted plant keeps a mode above half the sample rate");
 }
 
 /// `.plant` raises the advertised channel maxima to the plant's size, never lowers them.

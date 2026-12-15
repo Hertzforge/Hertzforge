@@ -1342,14 +1342,19 @@ def test_where_the_six_motions_cannot_be_read_the_others_are_left_without_a_plac
                               'Layout does not hold: 80Z+ does not move in 1.5 to 17.5 Hz')
 
 
-def test_a_node_in_a_cylindrical_system_is_placed_and_not_compared(layout, on_table):
+def test_a_node_in_a_cylindrical_system_is_compared_along_its_directions(layout, on_table):
+    """Node 20 measured in a cylinder off to its side, at theta 90 there: its radial,
+    tangential and axial directions are the sensor's, so its channels agree."""
     project = Project()
     names = [project.add(f'Table {"XYZ"[k]}', one) for k, one in enumerate(on_table)]
     held = layout.geometry((10, 20, 30))
+    frame = np.asarray(layout.frame[20])
     held.cs_type = np.array([0, 0, 1, 0])
+    held.cs_matrix[2] = np.vstack([-frame[1], frame[0], frame[2],
+                                   layout.position[20] - 0.1 * frame[0]])
     project.add('Layout', held)
     told = project.motion_sensors(*names, known='Layout')
-    assert told.agree == (6, 6) and not any(dof.startswith('20') for dof in told.off)
+    assert told.agree == (9, 9) and {'20X+', '20Y+', '20Z+'} <= set(told.off)
     assert told.sensor(20).placed
 
 

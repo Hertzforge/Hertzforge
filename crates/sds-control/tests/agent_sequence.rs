@@ -12,6 +12,7 @@ mod support;
 
 use hertzforge_station::StationBuildError;
 use sds_control::agent_client::{AgentClient, FixedCeiling};
+use sds_control::record::CloseGate;
 use sds_control::seat::Level;
 use sds_control::sequence::{
     Answer, ConfirmProvider, ConfirmStep, InstrumentProvider, Providers, Verdict,
@@ -39,19 +40,19 @@ fn no_driver() -> FixedScanner {
 }
 
 async fn service() -> (Arc<Service>, SocketAddr, SocketAddr) {
-    service_writing(Duration::ZERO).await
+    service_closing(CloseGate::default()).await
 }
 
-/// The service, its records written with `write_delay` before each write: a disk
-/// slow enough that a record closes after the service has seen its run end.
-async fn service_writing(write_delay: Duration) -> (Arc<Service>, SocketAddr, SocketAddr) {
+/// The service, every record's close held at `gate` while it is shut: a record that
+/// closes after the service has seen its run end, as on a slow disk, for certain.
+async fn service_closing(gate: CloseGate) -> (Arc<Service>, SocketAddr, SocketAddr) {
     let mut opts = options(
         no_driver(),
         4.0,
         Duration::from_secs(30),
         Duration::from_secs(5),
     );
-    opts.record.write_delay = write_delay;
+    opts.record.close_gate = gate;
     std::fs::create_dir_all(&opts.data_root).unwrap();
     let svc = Service::with_options(opts);
     svc.set_site_ceiling(Arc::new(FixedCeiling(Level::Run)));
@@ -928,10 +929,14 @@ async fn a_series_scopes_seat_returns_note_is_in_the_last_run_folder() {
 /// The note is kept for a record that closes after the service has seen the run
 /// end, as on a slow disk: the orphan clock's tick then comes first, and the note
 /// must still be there when the record closes. One run, so that no earlier record
-/// of the series is still closing.
+/// of the series is still closing. The record's close is held shut until the seat
+/// is back: a slow write only made that order likely, and on a busy machine the
+/// record could still close first.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_series_scopes_seat_returns_note_waits_for_a_record_that_closes_late() {
-    let (_svc, people, agents) = service_writing(Duration::from_millis(10)).await;
+    let gate = CloseGate::default();
+    gate.shut();
+    let (_svc, people, agents) = service_closing(gate.clone()).await;
     let mut p = Client::connect(people).await;
     let mut a = Client::connect(agents).await;
     configured(&mut p, &short(1.0)).await;
@@ -954,6 +959,7 @@ async fn a_series_scopes_seat_returns_note_waits_for_a_record_that_closes_late()
     }
     let out = p.ok("run.outcome", json!({"module": "random"})).await;
     assert_eq!(out["complete"], false, "the record is still closing: {out}");
+    gate.open();
     let folder = last_folder(&mut p).await;
     let log = folder_log(&folder);
     let notes: Vec<&Value> = log

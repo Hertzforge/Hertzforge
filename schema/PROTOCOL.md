@@ -943,6 +943,7 @@ projects downloaded from hertzforge.com and opened like any other file.
 | `catalog.list` | `{}` | `{"operations":[descriptor...]}` |
 | `op.run` | `{"op","params":{...},"preview"?,"span"?}` | `{"views":[view...],"project"}` |
 | `project.claim` | `{"session"}` | `{"project"}`, `project` null when none was kept |
+| `project.join` | `{"session"}` | `{"project"}`: this connection works on the project of the connected page that claimed `session`, in place of one of its own |
 | `project.new` | `{"title"?}` | `{"project"}` |
 | `project.open` | `{"path"}` or `{"upload"}` | `{"project"}` |
 | `project.import` | `{"path"}` or `{"upload"}`, `"units"?`, `"reference_node"?` | `{"added":[name...],"project","ask"?}` |
@@ -962,7 +963,7 @@ projects downloaded from hertzforge.com and opened like any other file.
 | `project.children` | `{"name"}` | what the object holds (below) |
 | `project.averaging` | `{"name","averaging"?}` | `{"regions","note"}` |
 | `project.truncation` | `{"name","truncation"?}` | `{"regions","note"}` |
-| `project.entity_rows` | `{"geometry","kind","family"?,"groups"?,"start","count"}` | `{"rows"}`: more of an entity table that sent its first rows (its `more`) |
+| `project.entity_rows` | `{"geometry","kind","family"?,"groups"?,"placement"?,"start","count"}` | `{"rows"}`: more of an entity table that sent its first rows (its `more`) |
 | `project.mesh_size` | `{"geometry","solids","elements"}` (a Mesh form's values) | `{"value"}`: the element size those solids are likely to hold at, in the display units |
 | `project.show` | `{"objects","records"?,"part"?,"prefs"?,"span"?}` | `{"title","views","note","offers"}` |
 | `project.actions` | `{"objects","records"?,"part"?}` | `{"table"}` |
@@ -975,7 +976,8 @@ projects downloaded from hertzforge.com and opened like any other file.
 | `project.put_channel_table` | `{"name","channels":[row...],"environments"?,"replace"?}` | `{"name","project"}` |
 | `project.seeds` | `{"module"}` | `{"seeds":[...]}`: the objects that could fill part of that module's setup (Seeds below) |
 | `project.seed` | `{"name","module","channel"?,"record"?,"units"?,"tones"?}` | `{"module","sets","protective","imports","notes","origin"}` |
-| `project.plant_file` | `{"params"}` | `{"path","sha256","name","kind","summary"}`: a plant for the simulator, written as a plant file |
+| `project.checksums` | `{"names"}` | `{"checksums":{name: sha256}}`: the SHA-256 of each named object the project holds, the one a seed's `origin` carries; a name it does not hold is left out |
+| `project.plant_file` | `{"params"}` | `{"path","sha256","name","kind","summary","channels"?}`: a plant for the simulator, written as a plant file; a plant from modes adds `channels`, the table's rows as the control service is to take them for it (a drive made for each force reference of a table with no Drive row) |
 | `tables.save` | `{"kind","table_kind"?,"columns","rows","path","x_unit"?,"y_unit"?}` | `{"path"}` |
 | `tables.load` | `{"path","kind","table_kind"?,"x_unit"?,"y_unit"?}` | `{"kind","table_kind","columns","rows","warnings","x_unit"?,"y_unit"?}` |
 | `units.system` | `{"name"?}` | `{"name","systems","length":{"unit","to_si"},"quantities"}` |
@@ -1478,7 +1480,7 @@ node asks for that node (`reference_node`), since some exporters write a channel
 each trace keeps its direction. A file with no such pairs, or with pairs at several reference
 nodes, asks nothing, and `reference_node` on a file that is not a UNV file is refused.
 `project.save` writes to `path`, or to the file the
-project came from; a `.vdyn` is opened but never written. `project.drag_out` writes the whole project (`"project": true`) or the objects `names` to files in a new temporary folder, for the desktop shell to drag out of the window, and answers their paths: the project as one `.hforge` named for its title, each object as a `.hforge` object named for itself. It is a copy: the project's `file` and `modified` are unchanged. `project.claim` names the page a connection serves, a string the page keeps across its reconnects. Each connection holds its own project, so when one breaks off without a closing handshake, its keepalive ping goes unanswered, or the browser closes it with any code but 1000 or 1001, the service keeps that connection's project under the session it claimed, for ten minutes. The page claims it again as the first request on its next connection, and takes it back as it was: `project` is its summary, or null when nothing was kept (the first connection, a service restarted, or a page away longer). A connection that never claimed a session, or one its page closed, keeps nothing. The service writes a line saying why each connection that was not closed that way ended. `project.new` replaces the project with an
+project came from; a `.vdyn` is opened but never written. `project.drag_out` writes the whole project (`"project": true`) or the objects `names` to files in a new temporary folder, for the desktop shell to drag out of the window, and answers their paths: the project as one `.hforge` named for its title, each object as a `.hforge` object named for itself. It is a copy: the project's `file` and `modified` are unchanged. `project.claim` names the page a connection serves, a string the page keeps across its reconnects. Each connection holds its own project, so when one breaks off without a closing handshake, its keepalive ping goes unanswered, or the browser closes it with any code but 1000 or 1001, the service keeps that connection's project under the session it claimed, for ten minutes. The page claims it again as the first request on its next connection, and takes it back as it was: `project` is its summary, or null when nothing was kept (the first connection, a service restarted, or a page away longer). A connection that never claimed a session, or one its page closed, keeps nothing. `project.join` lets a second connection of the same window, the Simulate workspace's frame, work on the project of the page that claimed `session`: every project request on it reads and changes that page's project, under the same one-at-a-time lock, and its closing ends nothing of the project. It is refused when no connected page claimed that session, or when the page named is itself joined to another. The service writes a line saying why each connection that was not closed that way ended. `project.new` replaces the project with an
 empty one; it takes an optional `title` and defaults it to "Project". `project.rename` gives the object `name` the name `to`, and every
 group, provenance record and report block that names it follows; a name in use is refused.
 With `index`, `project.rename` renames one photo of a Photos object instead (the photo at that
@@ -2526,8 +2528,16 @@ protocol:
 ```
 
 - `driver` is `simulated_chamber` (settles toward its setpoint; commands `set_temperature {c}`,
-  `fail`, `stall`, `recover`), `scpi` (raw TCP `{"tcp":"host:port"}` or serial
-  `{"serial":"/dev/...","baud"}`) or `visa` (not available in this build; listed as a problem).
+  `fail`, `stall`, `recover`), `scpi` (raw TCP `{"tcp":"host:port"}`, serial
+  `{"serial":"/dev/...","baud"}` or USB `{"usb":"VVVV:PPPP"}`) or `visa` (not available in this
+  build; listed as a problem).
+- A `usb` transport speaks the USB Test and Measurement Class (USBTMC) directly, with no vendor
+  driver: the vendor and product ids in hexadecimal, and `:SERIAL` after them where two alike
+  instruments share a station. Each exchange is bounded by `timeout_s`; a failure clears the
+  instrument and closes the link, and the next exchange opens it again and clears it first. On
+  Linux the kernel's `usbtmc` driver is detached while the link holds the instrument, and the user
+  needs write access to it (a udev rule). A Windows instrument bound to a vendor's VISA driver is
+  not reachable this way.
 - Each instrument runs on a thread of its own, sampling its readings every `period_s` (1 s); every
   exchange is bounded by its `timeout_s` (2 s), a TCP connection's host name lookup and connect
   together included. A list with a structural error is not used at all;

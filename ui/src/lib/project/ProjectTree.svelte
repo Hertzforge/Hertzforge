@@ -12,6 +12,7 @@
 	 * which opens and closes on them, picks them all with a click (Cmd or Shift adds them, so two
 	 * groups are two sets) and names the group by a double-click; it wears no bracket.
 	 */
+	import { simulation } from '$lib/app/simulation.svelte';
 	import { isMac } from '$lib/platform';
 	import type { AppState, SubName } from '$lib/app/state.svelte';
 	import type { ProjectChildren, ProjectObject, SolidRow } from '$lib/protocol/types';
@@ -22,6 +23,7 @@
 	import { landsBefore, reordered, treeOrder } from './order';
 	import { folderLabel, historyFolders, type Folder } from './folders';
 	import Glyph from './Glyph.svelte';
+	import Icon from '$lib/shell/Icon.svelte';
 	import { objectIcon, solidIcon } from './icons';
 	import { gridColumn, gridRow, groupIsPicked, listsHeld, partIsPicked, type Listed } from './selection';
 	import { mark, marked } from '$lib/viz/marks.svelte';
@@ -43,6 +45,19 @@
 	const folderOf = $derived(new Map(folders.flatMap((f) => f.members.map((m) => [m, f] as const))));
 	/** The group rows closed, by their key; a group's row is open until it is closed. */
 	let closedFolders = $state<Set<string>>(new Set());
+	/** How the object `name` is flagged for a simulation, or null. */
+	function simulated(name: string): { what: string; title: string; part: boolean } | null {
+		const f = simulation.flags;
+		if (f.plant?.source === name) {
+			return f.plant.modes
+				? { what: 'plant', part: true, title: `${f.plant.modes.length} of its modes are the plant a simulation runs on` }
+				: { what: 'plant', part: false, title: 'The plant a simulation runs on, every mode' };
+		}
+		if (f.table === name) return { what: 'table', part: false, title: 'The channel table a simulation runs on: the plant is driven at its Drive rows, or at its force references when it has none' };
+		if (f.specification === name) return { what: 'specification', part: false, title: 'The specification a simulation controls to' };
+		return null;
+	}
+
 	function toggleFolder(f: Folder) {
 		const next = new Set(closedFolders);
 		if (next.has(f.key)) next.delete(f.key);
@@ -656,6 +671,7 @@
 				{#if active}<span class="mark" title="Data is drawn on this geometry when nothing else names one">active</span>{/if}
 				{#if o.stale}<span class="mark stale" data-testid="stale-{o.name}" title={o.stale}>stale</span>{/if}
 				<span class="holds" title={o.holds}>{o.holds ?? o.kind.replace(/_/g, ' ')}</span>
+				{#if simulated(o.name)}{@const sim = simulated(o.name)!}<span class="sim" class:part={sim.part} data-testid="flag-{sim.what}" title={sim.title}><Icon name="simulate" size={13} /></span>{/if}
 			{/if}
 		</div>
 		{#if open}
@@ -796,6 +812,7 @@
 							<span class="num">{mode.frequency.toPrecision(5)} Hz</span>
 							<span class="num dim">{(mode.damping * 100).toFixed(2)} %</span>
 							{#if naming(o.name, 'mode', mode.index)}{@render subField(`mode ${mode.index}`, mode.description)}{:else if mode.description}<span class="dim desc" title={mode.description}>{mode.description}</span>{/if}
+							{#if simulation.flags.plant?.source === o.name && simulation.flags.plant.modes?.includes(mode.index - 1)}<span class="sim" data-testid="flag-mode-{mode.index}" title="A mode of the plant a simulation runs on"><Icon name="simulate" size={12} /></span>{/if}
 						</div>
 					{/each}
 					{#if kids.residual}
@@ -1029,6 +1046,23 @@
 	.mark {
 		font-size: 10px;
 		color: var(--text-3);
+	}
+
+	/* flagged for a simulation: the Simulate icon at the row's right end */
+	.sim {
+		display: inline-flex;
+		flex: none;
+		margin-left: 6px;
+		color: var(--accent, var(--text-1));
+	}
+
+	.sub .sim {
+		margin-left: auto;
+	}
+
+	/* a shape set only some of whose modes are flagged */
+	.sim.part {
+		opacity: 0.45;
 	}
 
 	.mark.stale {

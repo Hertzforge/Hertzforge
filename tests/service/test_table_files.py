@@ -5,14 +5,17 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 
 import pytest
 from websockets.asyncio.client import connect
 
+from hertzforge.io import tables
 from hertzforge.service import frames, table_files
+from hertzforge.service import server as server_module
 from hertzforge.service.server import Service, start
 
-from .conftest import GOLDEN
+from .conftest import GOLDEN, next_response
 
 GOLDENS = {'request_tables_save': ('params', 'tablesSaveParams'),
            'response_tables_save': ('result', 'tablesSaveResult'),
@@ -28,8 +31,9 @@ def _golden(name):
     return json.loads((GOLDEN / f'{name}.json').read_text(encoding='utf-8'))
 
 
-async def _exchange(requests):
-    """Each request's response, decoded, sent in turn on one connection."""
+async def _exchange(requests, events=None):
+    """Each request's response, decoded, sent in turn on one connection; the
+    events sent before each response are added to `events`."""
     service = Service()
     server = await start(service, port=0)
     port = server.sockets[0].getsockname()[1]
@@ -40,7 +44,7 @@ async def _exchange(requests):
             for ident, (method, params) in enumerate(requests, 1):
                 await socket.send(frames.encode_text(
                     {'type': 'request', 'id': ident, 'method': method, 'params': params}))
-                out.append(frames.decode(await socket.recv()))
+                out.append(await next_response(socket, events))
     finally:
         server.close()
         await server.wait_closed()
@@ -110,6 +114,27 @@ def test_the_golden_bound_saves_and_opens_in_every_form(tmp_path, suffix, valida
     assert opened['result'] == {
         'kind': 'breakpoints', 'table_kind': 'sine_limit', 'columns': params['columns'],
         'rows': params['rows'], 'warnings': [], 'x_unit': 'Hz', 'y_unit': ''}
+
+
+def test_a_report_that_the_save_is_still_working_is_not_its_answer(tmp_path, monkeypatch):
+    """A save still running when the service names its open requests (`request.working`,
+    every WORKING_S) is answered after the report, and the report is not taken for the
+    answer. The save is held long enough for several reports to come first."""
+    monkeypatch.setattr(server_module, 'WORKING_S', 0.002)
+    write = tables.write
+
+    def slow(path, table):
+        time.sleep(0.1)
+        return write(path, table)
+
+    monkeypatch.setattr(tables, 'write', slow)
+    params = dict(_golden('request_tables_save_bound')['params'],
+                  path=str(tmp_path / 'bound.xlsx'))
+    events = []
+    (saved,) = asyncio.run(_exchange([('tables.save', params)], events))
+    assert saved['result'] == {'path': params['path']}
+    assert events and {e['topic'] for e in events} == {'request.working'}
+    assert all(e['data'] == {'ids': [1]} for e in events)
 
 
 def test_a_gain_opens_in_the_units_it_is_opened_into(tmp_path, validate):

@@ -86,7 +86,7 @@ def _operations() -> tuple[Operation, ...]:
 OPERATIONS: tuple[Operation, ...] = _operations()
 
 #: the requests on a connection's own project
-PROJECT_METHODS = ('project.claim', 'project.new', 'project.open', 'project.import',
+PROJECT_METHODS = ('project.claim', 'project.join', 'project.new', 'project.open', 'project.import',
                    'project.upload',
                    'project.save',
                    'project.drag_out',
@@ -99,7 +99,7 @@ PROJECT_METHODS = ('project.claim', 'project.new', 'project.open', 'project.impo
                    'project.actions',
                    'project.setups', 'project.save_setup', 'project.open_setup',
                    'project.channel_table', 'project.put_channel_table',
-                   'project.seeds', 'project.seed', 'project.plant_file')
+                   'project.seeds', 'project.seed', 'project.checksums', 'project.plant_file')
 
 #: the requests that change no geometry, so the drawings the views kept stay good across
 #: them; any other request forgets them as it starts and as it ends
@@ -315,6 +315,9 @@ class Service:
             1, thread_name_prefix='hertzforge-reader')
         #: the projects of connections that broke off, by the session that claimed them
         self.kept: dict[str, Kept] = {}
+        #: the connected pages by the name each gave (`project.claim`), for a second
+        #: connection of the same window to work on that page's project (`project.join`)
+        self.pages: dict[str, Connection] = {}
 
     def close(self) -> None:
         """Stop the worker threads without waiting; work not yet started is
@@ -410,10 +413,13 @@ class Connection:
         self.agent: Any = agent
         #: an empty project to start, as the old app's window opened with one:
         #: an import adds to it, an open or `project.new` replaces it
-        self.project: projects.OpenProject = projects.new({})
+        self._project: projects.OpenProject = projects.new({})
         #: one project request at a time: two imports must not add to one
         #: project at once, and a save must not write one half-imported
-        self.project_lock: asyncio.Lock = asyncio.Lock()
+        self._project_lock: asyncio.Lock = asyncio.Lock()
+        #: the page whose project this connection works on in place of one of its own
+        #: (`project.join`): the Simulate workspace's frame, on the window's project
+        self.follows: Connection | None = None
         #: the mode fit under way on the project (`fit.*`), or None
         self.fit: fitting.Fit | None = None
         #: the unit system views are drawn in (`units.system`); Visual
@@ -604,11 +610,20 @@ class Connection:
             if not isinstance(session, str) or not session:
                 raise bad_request('project.claim "session" must be a string that names the page')
             self.session = session
+            self.service.pages[session] = self
             kept = self.service.claim(session)
             if kept is None:
                 return {'project': None}
             self.uploads.close()
             self.project, self.fit, self.uploads = kept.project, kept.fit, kept.uploads
+            return {'project': projects.summary(self.project)}
+        if method == 'project.join':
+            _only(params, ('session',), method)
+            page = self.service.pages.get(params.get('session'))
+            if page is None or page is self or page.follows is not None:
+                raise refused('project.join names a connected page, and none is connected '
+                              'under that name')
+            self.follows = page
             return {'project': projects.summary(self.project)}
         if method == 'project.new':
             _only(params, ('title',), method)
@@ -666,6 +681,9 @@ class Connection:
         if method == 'project.seeds':
             _only(params, ('module',), method)
             return await call(projects.seeds, self.project, params)
+        if method == 'project.checksums':
+            _only(params, ('names',), method)
+            return await call(projects.checksums, self.project, params)
         if method == 'project.seed':
             _only(params, ('name', 'module', 'channel', 'record', 'units', 'tones'), method)
             return await call(projects.seed, self.project, params)
@@ -975,6 +993,12 @@ class Connection:
             # the log's lock is released with the connection, so another
             # writer can take it
             self.run_log.close()
+            if self.session is not None and self.service.pages.get(self.session) is self:
+                del self.service.pages[self.session]
+            if self.follows is not None:
+                # the project is the page's: nothing of it ends with this connection
+                self.follows = None
+                self.session = None
             if self.session is not None and why_closed(self.socket) is not None:
                 # broken off, not closed by its page: the page reconnects and claims it
                 self.service.keep(self.session, Kept(self.project, self.fit, self.uploads,
@@ -982,6 +1006,23 @@ class Connection:
                 self.kept = True
             else:
                 self.uploads.close()
+
+    @property
+    def project(self) -> projects.OpenProject:
+        """The project the connection works on: its own, or the page's it joined."""
+        return self._project if self.follows is None else self.follows.project
+
+    @project.setter
+    def project(self, value: projects.OpenProject) -> None:
+        if self.follows is None:
+            self._project = value
+        else:
+            self.follows.project = value
+
+    @property
+    def project_lock(self) -> asyncio.Lock:
+        """One project request at a time, across every connection on the project."""
+        return self._project_lock if self.follows is None else self.follows.project_lock
 
     async def choose_files(self, params: Any) -> dict[str, Any]:
         """`files.choose`: the system's open or save dialog on this machine, and the
