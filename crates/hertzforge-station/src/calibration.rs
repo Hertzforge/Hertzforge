@@ -329,13 +329,15 @@ impl CorrectionPlan {
                 candidates.retain(|c| c.range_v >= r * (1.0 - 1e-9));
                 candidates.sort_by(|a, b| a.range_v.total_cmp(&b.range_v));
             }
-            None if candidates.len() > 1 => return Err(format!(
+            None if candidates.len() > 1 => {
+                return Err(format!(
                 "the calibration record sets {} corrections on output {}/{}, one per range, and \
                      the output's range is not stated; it is not corrected",
                 candidates.len(),
                 channel.device_id,
                 channel.channel
-            )),
+            ))
+            }
             None => {}
         }
         Ok(candidates.first().map(|c| Correction {
