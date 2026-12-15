@@ -1,0 +1,124 @@
+{
+  "format": "hertzforge-calibration/1",
+  "record_id": "2026-12-15_station",
+  "kind": "calibration",
+  "date": "2026-12-15",
+  "written_at": "2026-12-15T12:00:00Z",
+  "operator": "operator",
+  "ambient_c": 22.5,
+  "warm_up_min": 30.0,
+  "procedure": {
+    "name": "station calibration",
+    "version": "1",
+    "software": "test"
+  },
+  "station": {
+    "backend": "example",
+    "devices": [
+      {
+        "device_id": "out1",
+        "product": "Example output",
+        "serial": "A100"
+      },
+      {
+        "device_id": "in1",
+        "product": "Example input",
+        "serial": "B200"
+      }
+    ]
+  },
+  "references": [
+    {
+      "identity": "EXAMPLE,METER,0001,1.0",
+      "model": "Example 6.5-digit meter",
+      "serial": "0001",
+      "calibrated_on": "2026-06-01",
+      "due_on": "2027-06-01",
+      "certificate": "C-1"
+    }
+  ],
+  "acknowledgment": {
+    "by": "operator",
+    "at": "2026-12-15T11:00:00Z",
+    "statements": [
+      "Calibration is about to start.",
+      "The drive outputs are disconnected from the amplifier."
+    ]
+  },
+  "decision_rule": {
+    "coverage_k": 2.0,
+    "guard_band_below_tur": 4.0
+  },
+  "points": [
+    {
+      "channel": {
+        "device_id": "in1",
+        "channel": "ai0",
+        "direction": "input"
+      },
+      "quantity": "dc_voltage",
+      "range_v": 5.0,
+      "coupling": "dc",
+      "nominal": 4.0,
+      "tolerance": {
+        "lower": -0.004824,
+        "upper": 0.004824,
+        "source": "input specification, dc_voltage, 5 V range"
+      },
+      "as_found": {
+        "reference": 4.0,
+        "station": 4.0021,
+        "error": 0.0021,
+        "terms": [
+          {
+            "name": "reference meter, 1-year specification",
+            "value": 0.00015,
+            "distribution": {
+              "kind": "rectangular"
+            }
+          }
+        ],
+        "expanded": 0.0001732050807568877,
+        "tur": 27.85,
+        "verdict": "pass"
+      },
+      "as_left": {
+        "reference": 4.0,
+        "station": 4.0000125,
+        "error": 0.0000125,
+        "terms": [
+          {
+            "name": "reference meter, 1-year specification",
+            "value": 0.00015,
+            "distribution": {
+              "kind": "rectangular"
+            }
+          }
+        ],
+        "expanded": 0.0001732050807568877,
+        "tur": 27.85,
+        "verdict": "pass"
+      }
+    }
+  ],
+  "corrections": [
+    {
+      "channel": {
+        "device_id": "in1",
+        "channel": "ai0",
+        "direction": "input"
+      },
+      "range_v": 5.0,
+      "coupling": "dc",
+      "correction": {
+        "gain": 1.0005,
+        "offset_v": 0.0001
+      }
+    }
+  ],
+  "interval_days": 365,
+  "due_on": "2027-12-15",
+  "statements": [
+    "Traceable through the reference instrument named."
+  ]
+}

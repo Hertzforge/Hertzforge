@@ -1,0 +1,15 @@
+{
+  "format": "hertzforge-spec/1",
+  "model": "NI 9234",
+  "role": "input",
+  "source": "NI 9234 Calibration Procedure, Table 21 (Accuracy Under Calibration Conditions), percentage of range of 5.1 V; Gain Matching and Table 10 (Phase Matching).",
+  "interval_days": 365,
+  "conditions": "23 °C ± 5 °C, after the module's external calibration",
+  "lines": [
+    {"function": "dc_voltage", "range_v": 5, "range_basis_v": 5.1, "coupling": "dc", "pct_reading": 0.09, "pct_range": 0.024}
+  ],
+  "matching": {
+    "gain_db": 0.04,
+    "phase_deg": [{"hz": 1000, "deg": 0.085}, {"hz": 10000, "deg": 0.49}]
+  }
+}

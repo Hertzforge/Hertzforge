@@ -990,6 +990,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hertzforge-calibration"
+version = "0.1.51"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "hertzforge-capture"
 version = "0.1.51"
 dependencies = [
