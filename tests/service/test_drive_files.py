@@ -14,7 +14,7 @@ from websockets.asyncio.client import connect
 from hertzforge.service import frames
 from hertzforge.service.server import Service, start
 
-from .conftest import GOLDEN, ROOT
+from .conftest import GOLDEN, ROOT, next_response
 
 GOLDENS = {'request_drive_inspect': ('params', 'driveInspectParams'),
            'response_drive_inspect': ('result', 'driveInspectResult'),
@@ -57,7 +57,7 @@ async def _exchange(requests, project=None):
             for ident, (method, params) in enumerate(requests, 1):
                 await socket.send(frames.encode_text(
                     {'type': 'request', 'id': ident, 'method': method, 'params': params}))
-                out.append(frames.decode(await socket.recv()))
+                out.append(await next_response(socket))
     finally:
         server.close()
         await server.wait_closed()
