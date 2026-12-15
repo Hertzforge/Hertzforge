@@ -1457,3 +1457,35 @@ async fn mimo_random_the_noise_floor_and_the_identification_are_drawn_as_they_ar
     assert!(frf_in_sysid, "no FRF drawn during the identification");
     c.ok("mimo_random.abort", json!({})).await;
 }
+
+/// A stop in the middle of the identification ends the run at once, not once the
+/// whole identification is played.
+#[tokio::test]
+async fn mimo_random_a_stop_during_the_identification_ends_the_run_within_a_segment() {
+    let svc = Service::with_options(real_options(
+        1.0,
+        Duration::from_secs(600),
+        Duration::from_secs(5),
+    ));
+    let addr = serve(svc).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let mut s = setup(json!([{"db": 0}]), 600.0, true);
+    s["identification"]["noise_frames"] = json!(4);
+    // At real time the identification would take far longer than the wait allowed
+    // below for the abort to end the run.
+    s["identification"]["frames"] = json!(4000);
+    let set = c.ok("mimo_random.setup", json!({ "setup": s })).await;
+    assert_eq!(set["validation"]["ok"], true, "{set}");
+    c.ok("mimo_random.start", json!({})).await;
+    wait_mimo(&mut c, "the identification", |d| d["phase"] == "sysid").await;
+    let asked = std::time::Instant::now();
+    c.ok("mimo_random.stop", json!({})).await;
+    let done = wait_mimo(&mut c, "the end", |d| d["state"] == "finished").await;
+    let took = asked.elapsed();
+    assert_eq!(done["end"]["outcome"], "operator_stop", "{done}");
+    assert!(
+        took < Duration::from_secs(10),
+        "the stop ended the run {took:?} after it was asked"
+    );
+}
