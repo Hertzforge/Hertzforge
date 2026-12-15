@@ -173,7 +173,7 @@
     "start_hz": 20,
     "direction": "up",
     "end": {
-     "sweeps": 2,
+     "sweeps": 4,
      "duration_s": null
     }
    },

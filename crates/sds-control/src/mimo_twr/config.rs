@@ -205,6 +205,19 @@ pub fn parse(config: &Value) -> Result<WireMt, MethodError> {
             });
         MethodError::bad_params(&key, format!("\"{key}\" is not valid: {e}."))
     })?;
+    // A member the controller does not read is refused at its path, not left
+    // to look as if it were in force (found by the agent sweep: a nested
+    // misspelt member was taken and ignored).
+    let read = serde_json::to_value(&config).unwrap_or(Value::Null);
+    if let Some((at, parent)) =
+        crate::mimo_mixed::config::unread_member(&Value::Object(engine_part.clone()), &read, "")
+    {
+        let name = at.rsplit(['.', ']']).next().unwrap_or(&at).to_owned();
+        return Err(MethodError::bad_params(
+            &at,
+            format!("\"{name}\" is not a member of {parent} in a MIMO TWR configuration."),
+        ));
+    }
     let text = |k: &str| -> Result<String, MethodError> {
         match m.get(k) {
             None | Some(Value::Null) => Ok(String::new()),
@@ -403,20 +416,29 @@ pub fn check(
     // The engine reads the configuration and the set as typed values and
     // conditions the reference: the grid comes from it.
     let probe = hertzforge_mimo_twr_laws::resolve_builtin(hertzforge_mimo_twr_laws::default_law());
-    let engine = probe.map_err(|e| e.to_string()).and_then(|law| {
-        MimoTwrEngine::new(
-            c.clone(),
-            Arc::new(set.set.clone()),
-            law,
-            super::run::whole_call,
-        )
-        .map_err(|e| e.to_string())
-    });
+    let engine = probe
+        .map_err(|e| ("config".to_owned(), e.to_string()))
+        .and_then(|law| {
+            MimoTwrEngine::new(
+                c.clone(),
+                Arc::new(set.set.clone()),
+                law,
+                super::run::whole_call,
+            )
+            .map_err(|e| {
+                // Located at the key the engine names, else the configuration.
+                let field = match &e {
+                    hertzforge_mimo_twr::EngineError::ConfigAt(f, _) => f.clone(),
+                    _ => "config".to_owned(),
+                };
+                (field, e.to_string())
+            })
+        });
     let engine = match engine {
         Ok(e) => e,
-        Err(why) => {
+        Err((field, why)) => {
             r.errors
-                .push(Item::field("config_invalid", "config", capital(&why)));
+                .push(Item::field("config_invalid", &field, capital(&why)));
             return (r, None);
         }
     };

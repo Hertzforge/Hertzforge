@@ -43,7 +43,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 /// The schema every manifest names.
@@ -70,6 +70,9 @@ pub struct RecordOptions {
     /// A pause before each write. Zero in use; a test sets it to show that a slow
     /// disk never reaches the run.
     pub write_delay: Duration,
+    /// Where a record's close waits before it takes its closing notes. Open in use;
+    /// a test shuts it to hold a record closing until it has seen what comes first.
+    pub close_gate: CloseGate,
     /// Seconds of samples the streams' buffers hold between them: how far the
     /// writer may fall behind before blocks are dropped. A simulator run unpaced
     /// goes many times faster than real time and needs more.
@@ -230,6 +233,49 @@ impl ClosingNotes {
     }
 }
 
+/// A gate every record's close passes before its closing notes are taken: open
+/// unless a test shuts it. A record that closes late, as on a slow disk, is a race
+/// a pause can only make likely; a shut gate makes it certain.
+#[derive(Debug, Clone, Default)]
+pub struct CloseGate(Arc<(Mutex<bool>, Condvar)>);
+
+impl PartialEq for CloseGate {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl CloseGate {
+    fn shut_flag(&self) -> std::sync::MutexGuard<'_, bool> {
+        match self.0 .0.lock() {
+            Ok(s) => s,
+            Err(p) => p.into_inner(),
+        }
+    }
+
+    /// Hold every record that closes from now on until [`CloseGate::open`].
+    pub fn shut(&self) {
+        *self.shut_flag() = true;
+    }
+
+    /// Let the records held, and every one after, close.
+    pub fn open(&self) {
+        *self.shut_flag() = false;
+        self.0 .1.notify_all();
+    }
+
+    /// Wait while the gate is shut.
+    fn pass(&self) {
+        let mut shut = self.shut_flag();
+        while *shut {
+            shut = match self.0 .1.wait(shut) {
+                Ok(s) => s,
+                Err(p) => p.into_inner(),
+            };
+        }
+    }
+}
+
 impl RecordOptions {
     /// The run log's entry for the seat setting at a run's start: its words and its
     /// facts (`data`, with `by` null), or `None` when the service watches no setting.
@@ -254,6 +300,7 @@ impl Default for RecordOptions {
             flush_interval: FLUSH_INTERVAL,
             free_space_floor_bytes: FREE_SPACE_FLOOR_BYTES,
             write_delay: Duration::ZERO,
+            close_gate: CloseGate::default(),
             stream_buffer_s: STREAM_BUFFER_S,
             seat: None,
             closing: ClosingNotes::default(),
@@ -1393,6 +1440,7 @@ impl Writer {
     }
 
     fn finish(&mut self, mut end: Map<String, Value>) {
+        self.options.close_gate.pass();
         self.closing_notes(&end);
         self.take_unsent();
         self.flush(true);

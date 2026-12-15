@@ -44,7 +44,7 @@ TRANSFORMED = Param('density', 'Transformed density', 'enum', options_from='obje
 MEASURED = Param('source', 'Measured', 'enum', options_from='objects:psd|srs')
 SINE = Param('specification', 'Sine specification', 'enum',
              options_from='objects:sine_sweep_specification')
-DIAGONAL = Param('data', 'FRF or CPSD', 'enum', options_from='objects:frf|psd')
+DIAGONAL = Param('data', 'FRF or CPSD', 'enum', options_from='objects:frf|psd|specification')
 RECORD = Param('record', 'Record', 'integer', default=1, min=1, step=1)
 RECORDS = Param('records', 'Records', 'string', default='')
 AT = Param('frequency', 'At', 'number', default=None, unit='Hz', min=0.0, step=1.0)
@@ -839,8 +839,8 @@ OPERATIONS = (
     Operation(
         id='project.drive_points', title='Drive Points', workspace='modal',
         summary='Only the drive-point FRFs, response and reference at one node and '
-                'axis, either sign, or the autospectra of a cross-spectral matrix. In the '
-                'project tree it picks them.',
+                'axis, either sign, or the autospectra of a cross-spectral matrix or a '
+                'specification. In the project tree it picks them.',
         params=(DIAGONAL, COMPONENT, RECORDS), outputs=('spectrum', 'reading'),
         run=drive_points),
     Operation(

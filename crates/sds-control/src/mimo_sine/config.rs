@@ -278,6 +278,242 @@ fn parse_shaker(o: &Obj<'_>) -> Result<WireShaker, MethodError> {
     })
 }
 
+/// Refuse a member of the object at `path` that is not in `keys`, by its path, so a
+/// misspelt member is not silently taken for its default. Anything but an object is
+/// left to the parse, which names its type.
+fn closed(v: Option<&Value>, path: &str, keys: &[&str]) -> Result<(), MethodError> {
+    let Some(Value::Object(m)) = v else {
+        return Ok(());
+    };
+    match m.keys().find(|k| !keys.contains(&k.as_str())) {
+        None => Ok(()),
+        Some(k) => Err(bad(
+            &format!("{path}.{k}"),
+            format!(
+                "\"{k}\" is not a member of {path}; it takes {}",
+                keys.iter()
+                    .map(|k| format!("\"{k}\""))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        )),
+    }
+}
+
+/// `closed` on each object of the list at `path`.
+fn closed_each(v: Option<&Value>, path: &str, keys: &[&str]) -> Result<(), MethodError> {
+    if let Some(Value::Array(list)) = v {
+        for (i, x) in list.iter().enumerate() {
+            closed(Some(x), &format!("{path}[{i}]"), keys)?;
+        }
+    }
+    Ok(())
+}
+
+fn closed_profile(v: Option<&Value>, path: &str) -> Result<(), MethodError> {
+    closed(v, path, &["label", "rows", "alarm_db", "abort_db"])?;
+    closed_each(
+        v.and_then(|p| p.get("rows")),
+        &format!("{path}.rows"),
+        &["freq_hz", "quantity", "value", "alarm_db", "abort_db"],
+    )
+}
+
+/// Every object of the configuration takes only the members PROTOCOL.md's "MIMO Sine
+/// Configuration" gives it. A law's `params` are the law's own and are checked
+/// against its catalog entry (`law_param_unknown`).
+fn members_known(config: &Value) -> Result<(), MethodError> {
+    fn g<'a>(v: Option<&'a Value>, k: &str) -> Option<&'a Value> {
+        v.and_then(|o| o.get(k))
+    }
+    let c = Some(config);
+    closed(
+        c,
+        "config",
+        &[
+            "title",
+            "channels",
+            "phase_specified",
+            "test",
+            "acquisition",
+            "schedule",
+            "identification",
+            "control",
+            "requests",
+            "limits",
+            "feasibility",
+            "operator",
+            "article",
+            "notes",
+            "specification",
+            "record",
+            "metadata",
+            "capture",
+            "cola",
+            // Taken and not read: the structure is the station's (`station.select`),
+            // and configurations written before that still carry it.
+            "simulator",
+        ],
+    )?;
+    let ch = g(c, "channels");
+    closed(ch, "config.channels", &["controls", "drives"])?;
+    if let Some(Value::Array(list)) = g(ch, "controls") {
+        for (i, x) in list.iter().enumerate() {
+            let at = format!("config.channels.controls[{i}]");
+            closed(Some(x), &at, &["channel", "profile", "phase"])?;
+            closed_profile(x.get("profile"), &format!("{at}.profile"))?;
+            closed_each(
+                x.get("phase"),
+                &format!("{at}.phase"),
+                &["freq_hz", "phase_deg"],
+            )?;
+        }
+    }
+    closed_each(
+        g(ch, "drives"),
+        "config.channels.drives",
+        &["channel", "ceiling_vpk", "abort_vpk"],
+    )?;
+    let t = g(c, "test");
+    let test_keys: &[&str] = match g(t, "kind").and_then(Value::as_str) {
+        Some("sweep") => &["kind", "band_hz", "rate", "start_hz", "direction", "end"],
+        Some("dwell") => &["kind", "freq_hz", "end"],
+        Some("stepped") => &[
+            "kind",
+            "band_hz",
+            "steps_per_octave",
+            "spacing",
+            "dwell",
+            "frequencies_hz",
+        ],
+        _ => &[],
+    };
+    if !test_keys.is_empty() {
+        closed(t, "config.test", test_keys)?;
+    }
+    closed(
+        g(t, "rate"),
+        "config.test.rate",
+        &["law", "oct_per_min", "hz_per_s"],
+    )?;
+    let end_keys: &[&str] = match g(t, "kind").and_then(Value::as_str) {
+        Some("sweep") => &["sweeps", "duration_s"],
+        _ => &["seconds", "cycles"],
+    };
+    closed(g(t, "end"), "config.test.end", end_keys)?;
+    closed(g(t, "dwell"), "config.test.dwell", &["seconds", "cycles"])?;
+    closed(
+        g(c, "acquisition"),
+        "config.acquisition",
+        &["fs_hz", "tick_ms"],
+    )?;
+    let s = g(c, "schedule");
+    closed(
+        s,
+        "config.schedule",
+        &["mode", "levels_db", "start_db", "per_level", "full_level"],
+    )?;
+    for k in ["per_level", "full_level"] {
+        closed(
+            g(s, k),
+            &format!("config.schedule.{k}"),
+            &["sweeps", "seconds"],
+        )?;
+    }
+    closed(
+        g(c, "identification"),
+        "config.identification",
+        &[
+            "level_db",
+            "resolution_hz",
+            "frames",
+            "trust_coherence",
+            "gate_coherence",
+            "review",
+        ],
+    )?;
+    let o = g(c, "control");
+    closed(
+        o,
+        "config.control",
+        &[
+            "tracking",
+            "law",
+            "law_budget",
+            "law_misses",
+            "max_step_db",
+            "max_rise_db_per_s",
+            "rotation_cap_deg",
+            "divergence_s",
+            "abort_ticks",
+        ],
+    )?;
+    closed(
+        g(o, "tracking"),
+        "config.control.tracking",
+        &["kind", "hz", "pct", "max_hz"],
+    )?;
+    closed(g(o, "law"), "config.control.law", &["id", "params"])?;
+    closed(
+        g(c, "requests"),
+        "config.requests",
+        &["honour", "max_hold_s", "min_slow_factor"],
+    )?;
+    let lim = g(c, "limits");
+    closed(
+        lim,
+        "config.limits",
+        &["kinematic_monitor", "channels", "notch"],
+    )?;
+    if let Some(Value::Array(list)) = g(lim, "channels") {
+        for (i, x) in list.iter().enumerate() {
+            let at = format!("config.limits.channels[{i}]");
+            closed(Some(x), &at, &["channel", "profile"])?;
+            closed_profile(x.get("profile"), &format!("{at}.profile"))?;
+        }
+    }
+    closed(
+        g(lim, "notch"),
+        "config.limits.notch",
+        &[
+            "smoothing_ticks",
+            "release_ramp_db_per_s",
+            "release_hysteresis_db",
+            "near_bound_db",
+        ],
+    )?;
+    let f = g(c, "feasibility");
+    closed(f, "config.feasibility", &["shakers"])?;
+    if let Some(Value::Array(list)) = g(f, "shakers") {
+        for (i, x) in list.iter().enumerate() {
+            let at = format!("config.feasibility.shakers[{i}]");
+            closed(Some(x), &at, &["drive", "shaker", "moving_mass_lb"])?;
+            closed(
+                x.get("moving_mass_lb"),
+                &format!("{at}.moving_mass_lb"),
+                &[
+                    "armature",
+                    "slip_table",
+                    "drive_adapter",
+                    "fixturing",
+                    "test_article",
+                ],
+            )?;
+        }
+    }
+    closed(
+        g(c, "specification"),
+        "config.specification",
+        &["document", "clause"],
+    )?;
+    closed(g(c, "record"), "config.record", &["streams"])?;
+    closed_each(
+        g(c, "metadata"),
+        "config.metadata",
+        &["key", "label", "value"],
+    )
+}
+
 /// Parse `params.config`.
 pub fn parse(config: &Value) -> Result<WireMsine, MethodError> {
     let c = Obj::of(config, "config")?;
@@ -292,6 +528,7 @@ pub fn parse(config: &Value) -> Result<WireMsine, MethodError> {
             ));
         }
     }
+    members_known(config)?;
     let title = c.opt_str("title")?.unwrap_or("").to_owned();
     let ch = c.obj("channels")?;
     let mut controls = Vec::new();
@@ -712,6 +949,40 @@ impl WireMsine {
                 )
             }
         }
+    }
+
+    /// When an `auto` ladder has reached full level and held it for its `full_level`,
+    /// seconds from engage; a full level held to the test's own end asks for no time of
+    /// its own. `None` in `manual` mode, or when a rung's time is not known.
+    pub fn ladder_s(&self) -> Option<f64> {
+        let s = &self.setup.schedule;
+        if s.mode != LevelMode::Auto {
+            return None;
+        }
+        let l = &s.ladder;
+        let idx = l
+            .table_db
+            .iter()
+            .position(|x| (x - l.start_db).abs() < 1e-9)?;
+        let rungs = l.table_db.len().checked_sub(idx + 1)?;
+        let sweep_s = match &self.setup.test {
+            TestPlan::Sweep(c) => Some(sweep_seconds(c.band.0, c.band.1, c.rate).abs()),
+            _ => None,
+        };
+        let rung_s = |r: RungFor| match r {
+            RungFor::Seconds(x) => Some(x),
+            RungFor::Sweeps(n) => sweep_s.map(|w| w * f64::from(n)),
+        };
+        let below = if rungs == 0 {
+            0.0
+        } else {
+            rung_s(l.per_rung)? * rungs as f64
+        };
+        let full = match l.full_for {
+            RungFor::Seconds(x) if x >= UNTIL_THE_END_S => 0.0,
+            r => rung_s(r)?,
+        };
+        Some(below + full)
     }
 
     /// The step frequencies of a stepped sine, in the order played.
@@ -1462,6 +1733,20 @@ impl WireMsine {
                     "A level's sweeps are at least 1.",
                 )),
                 _ => {}
+            }
+        }
+        if let (Some(ladder), Some(end)) = (self.ladder_s(), self.test_s()) {
+            if end + 1e-9 < ladder {
+                r.errors.push(Item::field(
+                    "end_before_full_level",
+                    "test.end",
+                    format!(
+                        "The test ends after {} s, before the schedule has held full level ({} \
+                         s); lengthen the test or shorten the schedule.",
+                        num(round(end, 1)),
+                        num(round(ladder, 1))
+                    ),
+                ));
             }
         }
     }

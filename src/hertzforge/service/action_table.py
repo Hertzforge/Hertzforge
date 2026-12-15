@@ -851,6 +851,21 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
                 # breakpoint's row is a breakpoint.
                 fill['picked'] = picks_text(picked) if picked else ALL_PICKED
                 unasked += ['picked', getattr(op.run, 'picked_key', 'record')]
+        if picked and 'specification' in fill and any(p.name == 'channels' for p in op.params):
+            # a sheet is of channels, and what is picked under a specification is records:
+            # the sheet's channels are those of the autospectra picked, by name, and the
+            # channel it draws the bands of is the first of them
+            from hertzforge.core.data import autospectrum
+
+            held = project[fill['specification']]
+            channels = [str(held.response_dof[i]) for i in picked if autospectrum(held, i)]
+            if not channels:
+                rows.append(_op_row(op, 'It needs an autospectrum among the records picked',
+                                    fill=fill))
+                continue
+            fill['channels'] = ', '.join(channels)
+            if 'drawn' in fill:
+                fill['drawn'] = '1'
         holder = fill.get(RESIDUAL.get(op.id, ''))
         if holder is not None:
             # the Residual is read with the modes: picked under the object, or the object
@@ -1021,16 +1036,19 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
             from hertzforge.core.data import Psd, drive_point_records
 
             data = project[fill['data']]
+            # on a density the records it picks are the autospectra, and the row says so
+            said = {'verb': 'Autospectra'} if isinstance(data, Psd) else {}
             if data.reference_dof is None:
-                rows.append(_op_row(op, 'It has no references', fill=fill))
+                rows.append({**_op_row(op, 'It has no references', fill=fill), **said})
                 continue
             found = drive_point_records(data, records.get(fill['data']) or None)
             if not found:
                 what = 'autospectra' if isinstance(data, Psd) else 'drive points'
                 among = ' among the records picked' if records.get(fill['data']) else ''
-                rows.append(_op_row(op, f'It has no {what}{among}', fill=fill))
+                rows.append({**_op_row(op, f'It has no {what}{among}', fill=fill), **said})
                 continue
             more['picks'] = {fill['data']: found}
+            more.update(said)
         if op.id == 'project.reciprocal_pairs':
             # it picks the pairs in the tree, as Drive Points does, and draws them a pair to a
             # color, so a shape set picked next resynthesizes those records alone

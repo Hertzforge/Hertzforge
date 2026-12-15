@@ -153,6 +153,43 @@ fn mimo_mixed_band_abort_names_its_part_and_ramps_to_zero() {
     assert_aborted_to_zero(&svc, &e);
 }
 
+/// Requirement: a folded band is the floor law's to raise, and a law that
+/// limits its step per loop (`independent`, +100 % a loop) is given the loops
+/// to bring a band 10 dB over the floor up to its level: the run completes, not
+/// `band_abort` a few loops after the band entered (found on the NI loopback).
+#[test]
+fn mimo_mixed_a_folded_band_is_given_the_loops_to_come_up() {
+    let s = SineStructure::Linear4x4;
+    let b = band("nb", fixed(900.0), 60.0, added(10.0 * FLOOR_G2HZ, 0.5));
+    let mut cfg = run_config(s, 0.5, vec![b], 20.0);
+    cfg.law.floor = hertzforge_mixed::LawPick::new("independent");
+    let mut svc = service(s, cfg);
+    engage(&mut svc);
+    run_out(&mut svc, 80.0);
+    let e = ended(&svc);
+    assert_eq!(e.name, "completed", "{}", e.words);
+}
+
+/// Requirement: the grace is for coming up only. A folded band whose abort
+/// band is 0.01 dB either side still ends the run `band_abort`, naming it.
+#[test]
+fn mimo_mixed_a_folded_band_still_aborts_outside_its_abort_band() {
+    let s = SineStructure::Linear4x4;
+    let mut b = band("nb", fixed(900.0), 60.0, added(10.0 * FLOOR_G2HZ, 0.5));
+    if let MimoPartBody::Narrowband(nb) = &mut b.body {
+        nb.alarm_db = hertzforge_mimo_mixed::config::PerControl::All((0.005, 0.005));
+        nb.abort_db = hertzforge_mimo_mixed::config::PerControl::All((0.01, 0.01));
+    }
+    let cfg = run_config(s, 0.5, vec![b], 60.0);
+    let mut svc = service(s, cfg);
+    engage(&mut svc);
+    run_out(&mut svc, 120.0);
+    let e = ended(&svc);
+    assert_eq!(e.name, "band_abort");
+    assert_eq!(e.part.as_deref(), Some("nb"));
+    assert_aborted_to_zero(&svc, &e);
+}
+
 /// Requirement: a control whose input range is 0.5 g (the tones alone peak
 /// near 2 g) ends the run `input_overload`, naming the channel's control,
 /// with the drive at zero.

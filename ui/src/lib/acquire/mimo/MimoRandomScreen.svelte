@@ -29,6 +29,7 @@
 	import MimoSummary from './MimoSummary.svelte';
 	import type { MimoSection } from './mimoSetup';
 	import SetupFileBar from '../setupFiles/SetupFileBar.svelte';
+	import StationChip from '../screen/StationChip.svelte';
 
 	interface Props {
 		app: AppState;
@@ -136,6 +137,7 @@
 				<span class="sep" aria-hidden="true">/</span>
 			{/if}
 			<h1 class="here" tabindex="-1" bind:this={heading}>MIMO Random</h1>
+			<StationChip live={mimo.isLive} source={mimo.source} />
 			<ol class="flow" aria-label="Steps">
 				{#each STEPS as st, i (st.id)}
 					{#if i > 0}

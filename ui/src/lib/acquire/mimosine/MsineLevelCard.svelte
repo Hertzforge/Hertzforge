@@ -11,7 +11,7 @@
 	import type { MimoSineLiveHead, MimoSineReport, MimoSineState } from '$lib/protocol/mimoSine';
 	import { formatNumber } from '$lib/viz/format';
 	import { db } from '../words';
-	import { hz, MSINE_OUTCOME_WORDS, MSINE_TRIP_WORDS, msineTripFacts, notchWords, readingsWords } from './msineWords';
+	import { hz, MSINE_OUTCOME_WORDS, MSINE_PHASE_WORDS, MSINE_TRIP_WORDS, msineTripFacts, notchWords, readingsWords } from './msineWords';
 
 	interface Props {
 		status: MimoSineState | null;
@@ -47,6 +47,8 @@
 	const notch = $derived(notchWords(notchIn, live?.notch_scale ?? status?.notch_scale, depth));
 	const readings = $derived(readingsWords(live?.readings));
 	const end = $derived(status?.state === 'finished' ? status.end : null);
+	/** What the run is doing before the tone drives at the schedule (identification, the coherence check): the card read only dashes there. */
+	const before = $derived(status && (status.state === 'running' || status.state === 'armed') && status.phase !== 'engaged' && status.phase !== 'full_level' ? (MSINE_PHASE_WORDS[status.phase] ?? status.phase) : null);
 	/** The unit every row shares, said once in the heading; null where the rows' units differ. */
 	const shared = (rows: { unit: string }[] | undefined) => (rows?.length && rows.every((r) => r.unit === rows[0].unit) ? rows[0].unit : null);
 	const ctlUnit = $derived(shared(live?.controls));
@@ -54,6 +56,7 @@
 </script>
 
 <div class="card" class:compact data-testid="msine-level-card">
+	{#if before}<p class="before" role="status" data-testid="msine-phase-now">{before}</p>{/if}
 	<dl class="head">
 		<div><dt>Frequency</dt><dd class="num big" data-testid="msine-frequency">{hz(live?.frequency_hz ?? status?.frequency_hz)}</dd></div>
 		<div><dt>Level</dt><dd class="num">{db(live?.level_db ?? status?.level_db ?? null)}</dd></div>
@@ -258,5 +261,10 @@
 			grid-row: 2;
 			grid-column: 3;
 		}
+	}
+	.before {
+		margin: 0;
+		font-weight: 600;
+		color: var(--text-primary);
 	}
 </style>

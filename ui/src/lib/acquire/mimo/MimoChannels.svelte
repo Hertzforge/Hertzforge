@@ -250,13 +250,13 @@
 								<div class="inline">
 									<span class="band" title="Alarm band, below and above the reference">
 										<span class="lbl">Alarm</span>
-										<NumberField id="mc-{r.index}-al" label="Channel {r.index} alarm below" compact unit="dB" bind:value={c.alarm_db[0]} errors={at(`control.${r.index}.alarm_db`)} disabled={locked} />
-										<NumberField id="mc-{r.index}-ah" label="Channel {r.index} alarm above" compact unit="dB" bind:value={c.alarm_db[1]} disabled={locked} />
+										<NumberField id="mc-{r.index}-al" label="Channel {r.index} alarm below" compact unit="dB below" bind:value={c.alarm_db[0]} errors={at(`control.${r.index}.alarm_db`)} disabled={locked} />
+										<NumberField id="mc-{r.index}-ah" label="Channel {r.index} alarm above" compact unit="dB above" bind:value={c.alarm_db[1]} disabled={locked} />
 									</span>
 									<span class="band" title="Abort band, below and above the reference">
 										<span class="lbl">Abort</span>
-										<NumberField id="mc-{r.index}-bl" label="Channel {r.index} abort below" compact unit="dB" bind:value={c.abort_db[0]} errors={at(`control.${r.index}.abort_db`)} disabled={locked} />
-										<NumberField id="mc-{r.index}-bh" label="Channel {r.index} abort above" compact unit="dB" bind:value={c.abort_db[1]} disabled={locked} />
+										<NumberField id="mc-{r.index}-bl" label="Channel {r.index} abort below" compact unit="dB below" bind:value={c.abort_db[0]} errors={at(`control.${r.index}.abort_db`)} disabled={locked} />
+										<NumberField id="mc-{r.index}-bh" label="Channel {r.index} abort above" compact unit="dB above" bind:value={c.abort_db[1]} disabled={locked} />
 									</span>
 								</div>
 							{:else if role === 'limit' && d.limits[key]}

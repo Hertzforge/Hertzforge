@@ -14,6 +14,8 @@ from hertzforge.service import server as server_module
 from hertzforge.service.descriptors import Operation
 from hertzforge.service.server import OPERATIONS, Service, start
 
+from .conftest import next_response
+
 
 def _slow(project, params):
     """Counts to 50 with the progress hook, a stage it cannot count in the middle, and
@@ -90,7 +92,7 @@ def test_with_nothing_running_a_cancel_says_so():
                 frames.decode(await socket.recv())
                 await socket.send(frames.encode_text({'type': 'request', 'id': 1,
                                                       'method': 'op.cancel', 'params': {}}))
-                return frames.decode(await socket.recv())
+                return await next_response(socket)
         finally:
             server.close()
             await server.wait_closed()

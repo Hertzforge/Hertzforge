@@ -720,7 +720,11 @@ impl Actor {
         )
         .map_err(|e| arm_refused(&e).with_detail(json!({"reason": e.name()})))?;
         let (floor_clock, tone_clock) = law_clocks_for(hardware, self.plan.sim_speed);
-        svc = svc.with_law_clocks(floor_clock, tone_clock);
+        // The configuration's rate, asked of the station at arm (a hardware
+        // backend reports only its default before it is configured).
+        svc = svc
+            .with_law_clocks(floor_clock, tone_clock)
+            .with_sample_rate(wire.fs_hz);
         if !hardware {
             svc = svc.with_block_frames(hertzforge_hal::default_block_frames(wire.fs_hz));
         }
@@ -1142,11 +1146,18 @@ impl Actor {
             (State::Review, "gate_failed") => "gate_failed",
             (State::Review, "prediction_exceeded") => "prediction_exceeded",
             (State::Review, _) => {
+                // A forecast that cannot fit holds the run at `awaiting_review`
+                // too, and no override passes it: say that, not that nothing holds.
+                if let Some(Err(e @ MimoMixedError::Config(_))) =
+                    self.svc.as_ref().map(MimoMixedService::predict_setup)
+                {
+                    return Err(engage_refusal(&e, &self.view));
+                }
                 return Err(refuse(
                     "override_not_needed",
                     "The identification passed its gate and the prediction is within every \
                      ceiling; proceed instead.",
-                ))
+                ));
             }
             _ => return Err(wrong_state(&self.view, "Overriding")),
         };

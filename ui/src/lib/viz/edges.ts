@@ -24,13 +24,42 @@ export function splitOnFaces(lines: Uint32Array, triangles?: Uint32Array): { onF
 }
 
 /**
- * The rows of the nodes no triangle or line uses, in order: a measured point beside a few
- * elements, which a view that moves draws as a dot so its motion shows.
+ * The rows from `from` up to `count` of the nodes no triangle or line uses, in order: a measured
+ * point beside a few elements, which a view that moves draws as a dot so its motion shows. A
+ * scene of two geometries asks for each one's rows apart, since each moves by its own shapes.
  */
-export function looseRows(count: number, triangles?: Uint32Array, lines?: Uint32Array): Uint32Array {
+export function looseRows(count: number, triangles?: Uint32Array, lines?: Uint32Array, from = 0): Uint32Array {
 	const used = new Uint8Array(count);
-	for (const index of [triangles, lines]) if (index) for (const n of index) used[n] = 1;
+	for (const index of [triangles, lines]) if (index) for (const n of index) if (n < count) used[n] = 1;
 	const loose: number[] = [];
-	for (let n = 0; n < count; n++) if (!used[n]) loose.push(n);
+	for (let n = from; n < count; n++) if (!used[n]) loose.push(n);
 	return Uint32Array.from(loose);
+}
+
+/**
+ * The nodes a shape view draws as dots, by what moves them: `mode`, the first geometry's nodes no
+ * face or line uses, moved by the mode shown; `overlay`, a second geometry's (from `overlay_from`)
+ * that no overlay face or line uses, moved by the overlay shown. A test geometry of bare points laid
+ * over a model is all `overlay` dots, so its shapes move it; were its nodes `mode` dots they would
+ * stand still, since a model's mode moves no node of the test geometry. None for a view that moves
+ * nothing.
+ */
+export function shapeDots(view: {
+	nodes: ArrayLike<number>;
+	triangles?: Uint32Array;
+	lines?: Uint32Array;
+	modes: unknown[];
+	motion?: unknown;
+	overlays?: unknown[];
+	overlay_triangles?: Uint32Array;
+	overlay_lines?: Uint32Array;
+	overlay_from?: number;
+}): { mode: Uint32Array | null; overlay: Uint32Array | null } {
+	const count = view.nodes.length / 3;
+	const moves = view.modes.length > 0 || !!view.motion;
+	const apart = view.overlay_from !== undefined && !!view.overlays?.length;
+	return {
+		mode: moves ? looseRows(apart ? view.overlay_from! : count, view.triangles, view.lines) : null,
+		overlay: apart ? looseRows(count, view.overlay_triangles, view.overlay_lines, view.overlay_from) : null
+	};
 }

@@ -31,7 +31,7 @@ use hertzforge_hal::Backend;
 use hertzforge_module_abi::StationClass;
 use hertzforge_random::service::config::RunMode;
 use hertzforge_random::service::engine::{
-    DriveFactor, DriveSynth, KinematicMonitor, LoopConfig, PlantLoop, SegmentResult,
+    crossfade_head, DriveFactor, DriveSynth, KinematicMonitor, LoopConfig, PlantLoop, SegmentResult,
 };
 use hertzforge_random::service::law::{LawClock, MonotonicClock};
 use hertzforge_random::service::ramp::DriveRamp;
@@ -162,6 +162,23 @@ struct LoopState {
     caps: Option<DriveFactors>,
     diagnostics: Vec<DiagnosticValue>,
     drive_rms: Vec<f64>,
+    /// The last loop judged at a held level.
+    judged: Option<JudgedLoop>,
+}
+
+/// A loop judged at a held level (see [`MimoRandomService::judged`]).
+#[derive(Debug, Clone)]
+pub struct JudgedLoop {
+    /// Per control, the in-band rms error at full level, dB.
+    pub error_db: Vec<f64>,
+    /// Per control, the worst in-band line error, dB.
+    pub worst_db: Vec<f64>,
+    /// The control-space response at full level.
+    pub response_full: HermitianStack,
+    /// Each drive's realized rms that loop, volts.
+    pub drive_rms: Vec<f64>,
+    /// The level it was judged at, dB.
+    pub level_db: f64,
 }
 
 /// The multiple-output Random run service.
@@ -261,6 +278,13 @@ pub struct MimoRandomService {
     /// The drive stream's last frames per output, for aligning the drive with the
     /// response.
     drive_tail: Vec<Vec<f64>>,
+    /// Inputs acquired while the output was fed between the last segment and the
+    /// one now playing (see `PlantLoop::keep_fed`), for the kinematic monitor and
+    /// the raw record, which see the acquisition as one stream.
+    gap_input: Option<(Vec<f64>, usize)>,
+    /// Whether the output is fed between loops, if not the station's own answer
+    /// (on for hardware, off for HERTZFORGE-SIM). See [`Self::set_gap_feed`].
+    gap_feed: Option<bool>,
     lag_frames: usize,
     /// Measure the lag on the next segment played.
     need_lag: bool,
@@ -447,6 +471,7 @@ impl MimoRandomService {
             caps: None,
             diagnostics: Vec::new(),
             drive_rms: vec![0.0; n_d],
+            judged: None,
         };
         let tolerances_shared = Arc::new(cfg.reference.tolerances.clone());
         Ok(MimoRandomService {
@@ -516,6 +541,8 @@ impl MimoRandomService {
             synth: None,
             estimator: None,
             drive_tail: vec![Vec::new(); n_d],
+            gap_input: None,
+            gap_feed: None,
             lag_frames: 0,
             need_lag: false,
             kinematic: None,
@@ -547,6 +574,14 @@ impl MimoRandomService {
     pub fn with_law_clock(mut self, clock: Arc<dyn LawClock>) -> Self {
         self.law_clock = clock;
         self
+    }
+
+    /// Feed the output between loops (`Some(true)`), never (`Some(false)`), or as
+    /// the station decides (`None`, the default: on for a hardware station, off
+    /// for HERTZFORGE-SIM, whose runs must stay deterministic). For a test over a
+    /// real-time double; set before the run arms.
+    pub fn set_gap_feed(&mut self, on: Option<bool>) {
+        self.gap_feed = on;
     }
 
     /// Keep a copy of every loop and every law call for a host that records the run
@@ -632,17 +667,28 @@ impl MimoRandomService {
     pub fn drive_rms(&self) -> &[f64] {
         &self.ls.drive_rms
     }
-    /// The in-band rms error per control (control space), dB, last judged loop.
+    /// The in-band rms error per control (control space), dB, last loop: a loop
+    /// whose level moved (the soft start, a level step, the stop ramp) included,
+    /// referred to full level. What the run ended at is [`Self::judged`].
     pub fn error_db(&self) -> &[f64] {
         &self.ls.error_db
     }
-    /// The worst in-band line error per control, dB, last judged loop.
+    /// The worst in-band line error per control, dB, last loop (as
+    /// [`Self::error_db`]).
     pub fn worst_error_db(&self) -> &[f64] {
         &self.ls.worst_db
     }
-    /// The control-space response at full level, last judged loop.
+    /// The control-space response at full level, last loop (as
+    /// [`Self::error_db`]).
     pub fn response_full_level(&self) -> Option<&HermitianStack> {
         self.ls.response_full.as_ref()
+    }
+    /// The last loop judged at a held level: what a run's report says it ended at.
+    /// A loop whose level moved is not judged, so the stop ramp's loop, read
+    /// against the reference at full level from 30 dB down, never stands for the
+    /// run. `None` when no loop was judged.
+    pub fn judged(&self) -> Option<&JudgedLoop> {
+        self.ls.judged.as_ref()
     }
     /// The reference in the control space.
     /// The achievable reference `P G_ref P^H` with `P = H H^+` (full level, control
@@ -1019,9 +1065,12 @@ impl MimoRandomService {
         .map_err(MimoError::Plant)?;
         if (self.loop_cfg.df() - before.1).abs() > 1e-9 * before.1 {
             return Err(MimoError::Plant(format!(
-                "the station runs at {} Hz, not the {} Hz the reference was built for; rebuild \
-                 the reference on the station's grid",
-                self.loop_cfg.fs_hz, before.0
+                "the station runs at {} Hz, not the {} Hz this setup asks for, and the reference \
+                 is built on the setup's rate; set the sample rate (Control, Estimation) to one \
+                 the station runs exactly (on an NI 9234, 51200 Hz over a whole number, such as \
+                 12800 or 6400 Hz) and apply the setup again",
+                round_rate(self.loop_cfg.fs_hz),
+                round_rate(before.0)
             )));
         }
         if plant.n_outputs() != self.n_d {
@@ -1030,6 +1079,10 @@ impl MimoRandomService {
                 plant.n_outputs(),
                 self.n_d
             )));
+        }
+        let mut plant = plant;
+        if let Some(on) = self.gap_feed {
+            plant.set_gap_feed(on);
         }
         self.plant_loop = Some(plant);
         let mut lc = self.loop_cfg.clone();
@@ -1114,6 +1167,7 @@ impl MimoRandomService {
             .synth
             .as_mut()
             .ok_or_else(|| MimoError::BadState("the run is not armed".into()))?;
+        let fill = plant.gap_fill_frames(synth.hop());
         let mut leadin = if lead > 0 {
             synth
                 .frames_factored(lead, factor)
@@ -1122,18 +1176,62 @@ impl MimoRandomService {
             Vec::new()
         };
         let mut record = synth.segment_factored(factor).map_err(MimoError::Plant)?;
+        // The drive that keeps the output fed while the next loop is worked out:
+        // the continuation of this record, in whole hops.
+        let mut filler = if fill > 0 {
+            synth
+                .frames_factored(fill, factor)
+                .map_err(MimoError::Plant)?
+        } else {
+            Vec::new()
+        };
         // Peak clip per output.
-        for (i, v) in leadin.iter_mut().chain(record.iter_mut()).enumerate() {
-            let pk = self.cfg.drives[i % n].peak_v;
-            *v = v.clamp(-pk, pk);
+        let peaks: Vec<f64> = self.cfg.drives.iter().map(|d| d.peak_v).collect();
+        for buf in [&mut leadin, &mut record, &mut filler] {
+            for (i, v) in buf.iter_mut().enumerate() {
+                let pk = peaks[i % n];
+                *v = v.clamp(-pk, pk);
+            }
         }
         self.timing.synth_ms = t0.elapsed().as_secs_f64() * 1e3;
+        // The feed playing since the last segment comes back here, as late as
+        // possible: what it played joins the stream, its unplayed continuation
+        // fades into this record's head.
+        let gap = plant.take_fed();
+        let mut played_gap: Vec<f64> = Vec::new();
+        if let Some(g) = gap {
+            let gain = match (g.ramp_base_db, ramp_base_db) {
+                (Some(from), Some(to)) => 10f64.powf((to - from) / 20.0),
+                _ => 1.0,
+            };
+            crossfade_head(
+                &mut record,
+                &g.remainder,
+                n,
+                gain,
+                plant.crossfade_frames(),
+                &peaks,
+            );
+            if g.zero_filled > 0 {
+                let ms = g.zero_filled as f64 / self.loop_cfg.fs_hz.max(1.0) * 1e3;
+                self.log.push(MimoEventKind::Note {
+                    text: format!(
+                        "The work between loops took {:.0} ms and outlasted the drive fed \
+                         to the output for it; the output played {ms:.0} ms of silence.",
+                        g.seconds * 1e3
+                    ),
+                });
+            }
+            played_gap = g.played;
+            self.gap_input = Some((g.interleaved, g.n_ch));
+        }
         let frames = record.len() / n;
         // The stream as played, per output: the tail of what came before, the
-        // lead-in, the record.
+        // feed between segments, the lead-in, the record.
         let mut streams: Vec<Vec<f64>> = Vec::with_capacity(n);
         for k in 0..n {
             let mut s = std::mem::take(&mut self.drive_tail[k]);
+            s.extend(played_gap.iter().skip(k).step_by(n));
             s.extend(leadin.iter().skip(k).step_by(n));
             s.extend(record.iter().skip(k).step_by(n));
             streams.push(s);
@@ -1141,8 +1239,11 @@ impl MimoRandomService {
         let t1 = Instant::now();
         plant.set_drive_ramp(ramp_base_db.map(|b| (self.ramp.clone(), b)));
         let seg = plant.run_segment(leadin, record);
+        // At once: the output's queue covers only a few tens of milliseconds.
+        plant.keep_fed(filler);
         self.timing.plant_ms = t1.elapsed().as_secs_f64() * 1e3;
-        if self.need_lag {
+        let played = seg.faulted.is_none() && seg.watchdog_trip.is_none();
+        if self.need_lag && played {
             self.need_lag = false;
             self.lag_frames = self.measure_lag(&seg, &streams[0]);
         }
@@ -1177,6 +1278,7 @@ impl MimoRandomService {
         for t in &mut self.drive_tail {
             t.clear();
         }
+        self.gap_input = None;
         if let Some(p) = self.plant_loop.as_mut() {
             p.suspend();
         }
@@ -1204,6 +1306,24 @@ impl MimoRandomService {
     /// faulted engine, the engine's watchdog, the kinematic monitor, each drive's
     /// rms abort, the overload latches. Returns `false` when the run aborted.
     fn segment_protections(&mut self, seg: &SegmentResult, drive_rms: &[f64]) -> bool {
+        // What was acquired while the output was fed before this segment: the
+        // kinematic monitor and the raw record see it first, in stream order.
+        if let Some((gap, n_ch)) = self.gap_input.take() {
+            if let Some(k) = self.kinematic.as_mut() {
+                if let Some(t) = k.feed(&gap) {
+                    self.abort(MimoTripKind::Kinematic {
+                        channel_index: t.channel_index,
+                        axis: format!("{:?}", t.axis),
+                        value: t.value,
+                        limit: t.limit,
+                    });
+                    return false;
+                }
+            }
+            if let Some(r) = self.records.as_mut() {
+                r.feed_interleaved(&gap, n_ch);
+            }
+        }
         if let Some(msg) = seg.faulted.clone() {
             self.abort(MimoTripKind::Plant { message: msg });
             return false;
@@ -2833,6 +2953,13 @@ impl MimoRandomService {
             self.after_loop();
             return Ok(self.state.is_running());
         }
+        self.ls.judged = Some(JudgedLoop {
+            error_db: self.ls.error_db.clone(),
+            worst_db: self.ls.worst_db.clone(),
+            response_full: resp.clone(),
+            drive_rms: self.ls.drive_rms.clone(),
+            level_db: self.schedule_level_db,
+        });
         // 5. Run-level judgement.
         if !self.check_envelope(&resp, dof) {
             return Ok(false);
@@ -3107,8 +3234,16 @@ impl MimoRandomService {
             gate: self.gate.clone(),
             prediction: self.prediction.clone(),
             feasibility: self.feasibility.clone(),
-            final_error_db: self.ls.error_db.clone(),
-            final_worst_db: self.ls.worst_db.clone(),
+            final_error_db: self
+                .ls
+                .judged
+                .as_ref()
+                .map_or_else(Vec::new, |j| j.error_db.clone()),
+            final_worst_db: self
+                .ls
+                .judged
+                .as_ref()
+                .map_or_else(Vec::new, |j| j.worst_db.clone()),
             loops: self.loop_count,
             loops_at_full_level: self.full_level_loops,
             trip: self.trip.clone(),
@@ -3340,6 +3475,11 @@ fn checked_bands(bands: &[(usize, usize)], band: (usize, usize)) -> Option<Vec<(
         .filter(|&(first, end)| first < end)
         .collect();
     (!kept.is_empty()).then_some(kept)
+}
+
+/// A rate as an operator types it back: at most two decimals (8533.33, not 8533.333333333334).
+fn round_rate(hz: f64) -> f64 {
+    (hz * 100.0).round() / 100.0
 }
 
 #[cfg(test)]

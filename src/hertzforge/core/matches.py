@@ -13,6 +13,10 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+#: the lowest MAC at which two modes are taken for one: an automatic pairing keeps no pair
+#: below it, and a comparison whose best pair is below it says the sets have no pair alike
+LOWEST_MAC = 0.7
+
 
 class MatchedModes:
     """Pairs of (first-set mode, second-set mode) with their MAC.

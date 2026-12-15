@@ -20,7 +20,14 @@ import pytest
 
 import hertzforge
 from hertzforge.core.channel_table import ChannelTable
-from hertzforge.core.plant import FITTED_DELAY_SAMPLES, RIGID_DAMPING, ModalPlant, modal_plant
+from hertzforge.core.plant import (
+    FITTED_DELAY_SAMPLES,
+    RIGID_DAMPING,
+    ModalPlant,
+    drive_volts,
+    modal_plant,
+    scale_to,
+)
 from hertzforge.io.run_convert import rows_from_channel_table
 from hertzforge.units import si_factor
 
@@ -55,14 +62,16 @@ def _shapes(**changes):
 
 def _table(drives=(4, 5), **changes):
     """Two accelerations, the force at the first drive, and two drives: the
-    first pushes along X- at node 1, where the force is read along X+."""
+    first pushes along X- at node 1, where the force is read along X+. The force
+    row is a response: a reference row is the drive read back, which the simulator
+    answers itself."""
     columns = {
         'channel': [1, 2, 3, 4, 5],
         'node': [2, 3, 1, 1, 4],
         'direction': ['X+', 'X-', 'X+', 'X-', 'Y+'],
         'channel_type': ['acceleration', 'acceleration', 'force', '', ''],
         'unit': ['g', 'm/s^2', 'lbf', 'V', 'V'],
-        'role': ['response', 'response', 'reference', 'monitor', 'monitor']}
+        'role': ['response', 'response', 'response', 'monitor', 'monitor']}
     columns.update(changes)
     table = ChannelTable(columns)
     table.add_controller_settings()
@@ -224,7 +233,8 @@ def test_the_file_is_the_plant_file_format(tmp_path):
 def test_the_summary_says_what_was_changed():
     said = _plant().summary()
     assert said == ('4 modes, 2 drives, 3 outputs; 1 mode moved up to 1 Hz; 1 mode above '
-                    'the maximum frequency left out; outputs in g, m/s^2, lbf per volt')
+                    'the maximum frequency left out; driven at its Drive rows; '
+                    'outputs in g, m/s^2, lbf per volt')
 
 
 @pytest.mark.parametrize('shapes, message', [
@@ -314,9 +324,15 @@ def test_a_setting_out_of_range_is_refused(settings, message):
         _plant(**settings)
 
 
-def test_force_per_volt_has_no_default():
-    with pytest.raises(TypeError, match='force_per_volt'):
-        modal_plant(_shapes(), _table())
+def test_left_out_a_volt_of_drive_is_a_unit_of_the_tables_force():
+    """Nothing states an amplifier's and a shaker's gain: a volt of drive is one unit
+    of the force the table's force rows read, lbf here, and the summary says so."""
+    plant = modal_plant(_shapes(), _table(), maximum_frequency=2000.0)
+    assert np.allclose(plant.drive_shape, _plant(force_per_volt=1.0).drive_shape, rtol=1e-12)
+    assert plant.summary().endswith('per volt of drive, each 1 lbf')
+    newtons = modal_plant(_shapes(), _table(unit=['g', 'm/s^2', 'N', 'V', 'V']),
+                          maximum_frequency=2000.0)
+    assert np.allclose(newtons.drive_shape * LBF, plant.drive_shape, rtol=1e-12)
 
 
 def test_a_sample_rate_above_every_kept_mode_is_taken():
@@ -367,16 +383,17 @@ def _golden():
 
 def test_the_goldens_plants_are_the_ones_built_here():
     if os.environ.get(WRITE):
-        held = _golden()['cases'] if GOLDEN.exists() else {}
-        cases = {name: {'plant': _plant(name=name, **settings).as_file(),
-                        'channels': rows_from_channel_table(_table()),
-                        'sample_rate': rate, 'lines_hz': lines,
-                        're': held.get(name, {}).get('re', []),
-                        'im': held.get(name, {}).get('im', [])}
-                 for name, (settings, rate, lines) in CASES.items()}
+        # the cases built here; the FRF plants' cases are `test_plant_frf`'s to write
+        cases = _golden()['cases'] if GOLDEN.exists() else {}
+        for name, (settings, rate, lines) in CASES.items():
+            cases[name] = {'plant': _plant(name=name, **settings).as_file(),
+                           'channels': rows_from_channel_table(_table()),
+                           'sample_rate': rate, 'lines_hz': lines,
+                           're': cases.get(name, {}).get('re', []),
+                           'im': cases.get(name, {}).get('im', [])}
         GOLDEN.write_text(json.dumps({'cases': cases}, indent=1) + '\n', encoding='utf-8')
     golden = _golden()['cases']
-    assert set(golden) == set(CASES)
+    assert set(CASES) <= set(golden)
     for name, (settings, rate, lines) in CASES.items():
         built, held = _plant(name=name, **settings).as_file(), golden[name]['plant']
         assert (golden[name]['sample_rate'], golden[name]['lines_hz']) == (rate, lines)
@@ -405,3 +422,140 @@ def test_the_plants_frf_is_the_simulators_own(name):
     scale = np.abs(want).max(axis=2, keepdims=True)
     error = np.abs(got - want) / scale
     assert error.max() < (FITTED_TOLERANCE if 'band_hz' in settings else 1e-9), error.max()
+
+
+# ---- every mode given is kept, and a volt is scaled to the specification -------------------
+
+def test_a_fitted_plant_keeps_a_mode_at_or_above_half_the_sample_rate():
+    """The modes at 900 and 5000 Hz are above half of 1600 Hz. A plant with a fitted
+    band keeps them, says so, writes them, and reads differently below 800 Hz from
+    the plant they are left out of."""
+    kept = _plant(maximum_frequency=None, sample_rate=1600.0, band_hz=600.0)
+    assert (kept.above, kept.half_rate_hz) == (2, 800.0)
+    assert '2 modes at or above 800 Hz, half the sample rate, kept' in kept.summary()
+    assert [mode['f_hz'] for mode in kept.as_file()['modes']][-2:] == [900.0, 5000.0]
+    without = _plant(maximum_frequency=800.0, sample_rate=1600.0, band_hz=600.0)
+    assert without.above == 0 and 'half the sample rate' not in without.summary()
+    lines = np.array([100.0, 500.0])
+    whole, cut = kept.frf(lines, 1600.0), without.frf(lines, 1600.0)
+    assert np.abs(whole - cut).max() > 1e-3 * np.abs(whole).max()
+    with pytest.raises(ValueError, match='fit the modes over a band to keep what they add'):
+        _plant(maximum_frequency=None, sample_rate=1600.0)
+
+
+def _flat_specification(dof='2X+', level=0.01):
+    """`level` g²/Hz at one channel on lines 2 Hz apart from 20 to 500 Hz."""
+    lines = np.arange(20.0, 501.0, 2.0)
+    g = si_factor('g', 'acceleration')
+    return hertzforge.Specification(
+        abscissa=lines, ordinate=np.full((1, len(lines)), level * g ** 2, dtype=complex),
+        response_dof=[dof], reference_dof=[dof], ordinate_dim=['acceleration**2/frequency'])
+
+
+def test_the_drive_a_specification_asks_for_is_the_one_through_the_plants_own_frf():
+    """One control and two drives: the least drive that makes the specification puts
+    S |h_k|² / |h|⁴ on drive k, with h the control's FRF row in the plant row's own
+    unit, g, though the specification is held in SI."""
+    plant = _plant(force_per_volt=None)
+    spec = _flat_specification()
+    lines = np.asarray(spec.abscissa)
+    row = [row.dof for row in plant.outputs].index('2X+')
+    h = np.abs(plant.frf(lines)[:, row, :])
+    # the specification as it is read on lines: its two end lines hold half a bin
+    level = np.full(len(lines), 0.01)
+    level[[0, -1]] = 0.005
+    truth = np.sqrt(np.sum(level[:, None] * h ** 2
+                           / np.sum(h ** 2, axis=1, keepdims=True) ** 2, axis=0) * 2.0)
+    assert drive_volts(plant, spec) == pytest.approx(truth, rel=1e-9)
+    # a channel the plant does not read gives nothing to scale by
+    assert drive_volts(plant, _flat_specification(dof='9Z+')) is None
+
+
+def test_a_plant_scaled_to_its_specification_asks_one_volt_of_its_largest_drive():
+    plant = _plant(force_per_volt=None)
+    spec = _flat_specification()
+    before = drive_volts(plant, spec)
+    assert before.max() != pytest.approx(1.0, rel=0.05)
+    shape, residual = plant.drive_shape.copy(), plant.residual.copy()
+    gain = scale_to(plant, spec)
+    assert gain == pytest.approx(before.max(), rel=1e-12)
+    assert drive_volts(plant, spec).max() == pytest.approx(1.0, rel=1e-9)
+    assert f'each {gain:.4g} lbf' in plant.summary() and '1 V rms' in plant.summary()
+    # every path from a drive is scaled, a force row's reading of it included
+    assert np.allclose(plant.drive_shape, gain * shape, rtol=1e-12)
+    assert np.allclose(plant.residual, gain * residual, rtol=1e-12)
+
+
+# ---- a table with no Drive row, and control where a specification asks for it -------------
+
+def _gauged():
+    """The table with no drive and its two voltage rows off: the force gauge at 1X+ is
+    a reference, and nothing else says where the structure is driven."""
+    table = _table(drives=(), role=['response', 'response', 'reference', 'monitor', 'monitor'])
+    table.frame.loc[[3, 4], 'enabled'] = 'False'
+    return table
+
+
+def test_a_table_with_no_drive_row_is_driven_at_its_force_references():
+    """A drive is added at the gauge's DOF, after the table's rows; a volt of it is a pound
+    there, and the gauge becomes a row that reads that force."""
+    plant = modal_plant(_shapes(), _gauged(), maximum_frequency=2000.0)
+    assert [(r.dof, r.channel) for r in plant.drives] == [('1X+', 6)]
+    assert [(r.dof, r.quantity) for r in plant.outputs] == [
+        ('2X+', 'acceleration'), ('3X-', 'acceleration'), ('1X+', 'force')]
+    got = plant.frf(LINES)
+    for i, (dof, unit) in enumerate([('2X+', 'g'), ('3X-', 'm/s^2')]):
+        want = _kept().synthesize_frf(LINES, [dof], ['1X+'], power=2)[0].ravel()
+        assert np.allclose(got[:, i, 0], want * LBF / si_factor(unit, 'acceleration'),
+                           rtol=1e-9, atol=0.0), dof
+    assert np.allclose(got[:, 2, 0], 1.0)
+    assert 'driven at its force references, since the table has no Drive row' in plant.summary()
+    assert plant.summary().endswith('outputs in g, m/s^2, lbf per lbf of drive')
+    # the rows the control service is sent: the gauge reads, the drive is the new row
+    gauge, drive = plant.rows[2], plant.rows[-1]
+    assert (gauge['role'], drive['role'], drive['index'], drive['units']) == (
+        'monitor', 'drive', 6, 'V')
+    assert drive['description'] == 'simulated drive: one unit is 1 lbf at 1X+'
+
+
+def test_with_drive_rows_a_reference_row_is_not_an_output_of_the_plant():
+    """The reference is the drive read back, which the simulator answers itself."""
+    table = _table(role=['response', 'response', 'reference', 'monitor', 'monitor'])
+    plant = _plant(table=table)
+    assert [r.dof for r in plant.outputs] == ['2X+', '3X-']
+    assert np.allclose(plant.frf(LINES), _plant().frf(LINES)[:, :2], rtol=1e-12)
+    assert 'driven at its Drive rows' in plant.summary()
+
+
+@pytest.mark.parametrize('table, message', [
+    (lambda: _table(drives=()), 'no enabled Drive row and no reference row'),
+    (lambda: _table(drives=(), role=['reference', 'response', 'response', 'monitor', 'monitor']),
+     'channel 1 is a reference of acceleration; a shape set gives the response to a force'),
+])
+def test_a_table_with_no_drive_and_no_force_reference_is_refused(table, message):
+    with pytest.raises(ValueError, match=message):
+        modal_plant(_shapes(), table(), maximum_frequency=2000.0)
+
+
+def test_a_specification_puts_control_at_its_channels_and_scales_the_drives_to_it():
+    """Control goes on the acceleration rows at the specification's autospectra, and on no
+    other row; with no force per volt given the drives are scaled so the largest one the
+    specification asks for is 1 V rms. A force per volt given is kept as given."""
+    project = hertzforge.Project()
+    project.add('Modes', _shapes())
+    project.add('Channels', _table())
+    project.add('Spec', _flat_specification('3X-'))
+    plant = project.simulation_plant('Modes', 'Channels', specification='Spec',
+                                     maximum_frequency=2000.0)
+    assert [row['role'] for row in plant.rows] == ['monitor', 'control', 'monitor',
+                                                   'drive', 'drive']
+    assert drive_volts(plant, project['Spec']).max() == pytest.approx(1.0, rel=1e-9)
+    assert '1 V rms' in plant.summary()
+    given = project.simulation_plant('Modes', 'Channels', specification='Spec',
+                                     force_per_volt=PER_VOLT, force_unit='lbf',
+                                     maximum_frequency=2000.0)
+    assert np.allclose(given.drive_shape, _plant().drive_shape, rtol=1e-12)
+    project.add('Elsewhere', _flat_specification('4Y+'))
+    with pytest.raises(ValueError, match='no enabled acceleration row at 4Y, where the '
+                                         'specification asks for control'):
+        project.simulation_plant('Modes', 'Channels', specification='Elsewhere')

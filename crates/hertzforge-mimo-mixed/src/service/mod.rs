@@ -475,6 +475,11 @@ pub(crate) struct BandCtl {
     pub(crate) drawn_hz: f64,
     /// Loops in a row outside its abort band, per control.
     pub(crate) over_loops: Vec<u32>,
+    /// A folded band's judged loops so far, and whether it has been read
+    /// inside its abort band once, per control: its under-test is judged from
+    /// then, or from `BAND_SETTLE_LOOPS` judged loops (see `judge_folded_bands`).
+    pub(crate) judged_loops: u32,
+    pub(crate) settled: Vec<bool>,
 }
 
 /// The MIMO Mixed Mode run service.
@@ -607,8 +612,17 @@ fn prediction_words(p: &crate::predict::MimoMixedPrediction) -> String {
 pub fn station_stop_words(reason: &StopReason) -> String {
     match reason {
         StopReason::BackendError(m) if m.starts_with("drive output stalled") => format!(
-            "the drive output ran dry: the station played every frame it had been given              before the next was written, and an output that has run dry takes no more              drive, so the run was stopped ({m})"
+            "the drive output ran dry: the station played every frame it had been given \
+             before the next was written, and an output that has run dry takes no more \
+             drive, so the run was stopped ({m})"
         ),
+        // The run's own abort or stop took the station down: not a fault, and
+        // not to be read as one in the log.
+        StopReason::BackendError(m) => match hertzforge_hal::HalError::is_run_signal(m) {
+            Some("abort") => "the run's abort stopped the station at once".into(),
+            Some(_) => "the run's stop stopped the station".into(),
+            None => format!("the station reported an error: {m}"),
+        },
         other => format!("{other:?}"),
     }
 }
@@ -809,6 +823,17 @@ impl MimoMixedService {
     /// count), whatever its class says.
     pub fn with_real_time(mut self, on: bool) -> Self {
         self.real_time = on;
+        self
+    }
+
+    /// The rate to ask of the station at arm, Hz. Without it the run asks for
+    /// the rate the backend reports before it is configured, which on a
+    /// hardware station is its default (51200 Hz on an NI 9234), not the rate
+    /// the configuration's grid needs.
+    pub fn with_sample_rate(mut self, fs_hz: f64) -> Self {
+        if fs_hz.is_finite() && fs_hz > 0.0 {
+            self.fs = fs_hz;
+        }
         self
     }
 
@@ -1031,9 +1056,14 @@ impl MimoMixedService {
         let nfft = 2 * (lines - 1);
         if ((fs / nfft as f64) - df).abs() > 1e-9 * df || !nfft.is_power_of_two() {
             return Err(MimoMixedError::Plant(format!(
-                "the station runs at {fs} Hz; the reference's {lines} lines of {df} Hz need \
-                 {} Hz with a power-of-two frame; rebuild the reference on the station's grid",
-                df * nfft as f64
+                "the station runs at {} Hz, not the {} Hz this setup asks for, and the \
+                 reference's {lines} lines of {} Hz are built on the setup's rate; set the sample \
+                 rate (Schedule & Identification, Analysis Frame) to one the station runs exactly \
+                 (on an NI 9234, 51200 Hz over a whole number, such as 12800 or 6400 Hz) and \
+                 apply the setup again",
+                round2(fs),
+                round2(df * nfft as f64),
+                round2(df)
             )));
         }
         if self.cfg.tones().next().is_some() && df > self.cfg.exclusion_hz / 2.0 {
@@ -2580,6 +2610,8 @@ impl MimoMixedService {
                 ahead_s: 0.0,
                 drawn_hz: center,
                 over_loops: vec![0; n],
+                judged_loops: 0,
+                settled: vec![false; n],
             });
         }
         let _ = m;
@@ -2919,4 +2951,9 @@ fn fallback_config(reference: hertzforge_reference::Reference) -> MimoMixedConfi
         metadata: Vec::new(),
         seed: 1,
     }
+}
+
+/// A rate for the operator to read: two places, not seventeen digits.
+fn round2(x: f64) -> f64 {
+    (x * 100.0).round() / 100.0
 }

@@ -19,6 +19,8 @@ export interface MmixVerbContext {
 	setupErrors: number;
 	busy: string | null;
 	pending: string | null;
+	/** The service holds a channel table it restored across a restart; Arm and Start wait on it. */
+	tableRestored?: boolean;
 }
 
 export type MmixVerbId = 'hold' | 'resume' | 'override';

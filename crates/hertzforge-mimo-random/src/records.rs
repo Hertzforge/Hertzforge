@@ -319,9 +319,15 @@ impl RunRecorder {
     /// Feed one segment's raw interleaved inputs (never blocks; drops on a full
     /// ring, counted by the sink).
     pub fn feed_raw(&mut self, seg: &SegmentResult) {
+        self.feed_interleaved(&seg.interleaved, seg.n_ch);
+    }
+
+    /// Feed raw interleaved inputs acquired outside a segment (between two, while
+    /// the output was fed), so the raw record stays one gapless stream.
+    pub fn feed_interleaved(&mut self, interleaved: &[f64], n_ch: usize) {
         if let Some(s) = self.sink.as_ref() {
-            let frames = seg.interleaved.len() / seg.n_ch.max(1);
-            let samples: Vec<f32> = seg.interleaved.iter().map(|&v| v as f32).collect();
+            let frames = interleaved.len() / n_ch.max(1);
+            let samples: Vec<f32> = interleaved.iter().map(|&v| v as f32).collect();
             s.push(&samples, frames);
         }
     }

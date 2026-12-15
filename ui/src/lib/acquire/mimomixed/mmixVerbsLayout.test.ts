@@ -12,7 +12,8 @@ import type { PlotPanel } from '../screen/screen.svelte';
 import { MMIX_PLOT_TYPES, MMIX_QUANTITIES, MMIX_SCREEN, mmixSubscription } from './mmixLayout';
 import { mmixBarActions, mmixModuleVerbs, mmixPartToggle, type MmixVerbContext } from './mmixVerbs';
 import { LOG_WORDS } from '../words';
-import { coherenceAgainst, endWords, gateWords, MMIX_END_WORDS, MMIX_LOG_WORDS, MMIX_OUTCOME_WORDS, MMIX_PHASE_WORDS, MMIX_REFUSAL_WORDS, mmixRefusalFacts, needWords, PART_REFUSED_WORDS, scaleWords } from './mmixWords';
+import { TABLE_RESTORED_WAIT } from '../actions';
+import { asDrive, coherenceAgainst, endWords, gateWords, MMIX_END_WORDS, MMIX_LOG_WORDS, MMIX_OUTCOME_WORDS, MMIX_PHASE_WORDS, MMIX_REFUSAL_WORDS, mmixRefusalFacts, needWords, PART_REFUSED_WORDS, scaleWords } from './mmixWords';
 
 const ctx = (run: Partial<MimoMixedState> | null): MmixVerbContext => ({
 	connected: true,
@@ -137,5 +138,22 @@ describe('the screen', () => {
 				{ id: 'c', quantity: 'drive' }
 			]
 		});
+	});
+});
+
+describe('MIMO Mixed from the desktop app (bench, 2026-12-14)', () => {
+	it('holds Arm and Start, with the reason, while the channel table is the restored one', () => {
+		const configured = { state: 'configured', phase: 'idle' } as Partial<MimoMixedState>;
+		expect(mmixBarActions(ctx(configured)).start.enabled).toBe(true);
+		const a = mmixBarActions({ ...ctx(configured), tableRestored: true });
+		expect(a.arm).toMatchObject({ enabled: false, reason: TABLE_RESTORED_WAIT });
+		expect(a.start).toMatchObject({ enabled: false, reason: TABLE_RESTORED_WAIT });
+	});
+
+	it('names a drive once: a row called "drive 6" is not "Drive drive 6"', () => {
+		expect(asDrive('drive 6')).toBe('Drive 6');
+		expect(asDrive('Shaker X')).toBe('Drive Shaker X');
+		expect(asDrive('Channel 5')).toBe('Drive Channel 5');
+		expect(mmixRefusalFacts('budget_cannot_fit', { drive: 5, need_v: 3.2, ceiling_v: 3 }, { channel: () => 'drive 5', part: (id: string) => id })[0]).toMatch(/^Drive 5 needs /);
 	});
 });

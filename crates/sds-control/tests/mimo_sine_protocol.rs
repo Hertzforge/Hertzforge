@@ -226,6 +226,73 @@ async fn mimo_sine_every_refusal_of_a_configuration_is_named() {
     let (got, item) = refused_item(&mut c, bad, "value_not_positive").await;
     assert_eq!(got, "value_not_positive");
     assert_eq!(item["field"], "channels.controls[2].profile.rows[1]");
+    // A sweep that ends before an auto schedule has held full level: one sweep, and
+    // the ladder needs a sweep at each of two lower levels first.
+    let short = with(b.clone(), &["test"], sweep(30.0, 60.0, 1.0)).pipe(|c| {
+        with(
+            c,
+            &["schedule"],
+            json!({"levels_db": [-12, -6, 0], "per_level": {"sweeps": 1}}),
+        )
+    });
+    let (got, item) = refused_item(&mut c, short, "end_before_full_level").await;
+    assert_eq!(got, "end_before_full_level", "{item}");
+    assert_eq!(item["field"], "test.end", "{item}");
+    // The same ladder in a test long enough is taken.
+    let mut long = with(b.clone(), &["test"], sweep(30.0, 60.0, 1.0)).pipe(|c| {
+        with(
+            c,
+            &["schedule"],
+            json!({"levels_db": [-12, -6, 0], "per_level": {"sweeps": 1}}),
+        )
+    });
+    long["test"]["end"] = json!({"sweeps": 3});
+    let r = c
+        .ok(
+            "mimo_sine.configure",
+            json!({"config": long, "dry_run": true}),
+        )
+        .await;
+    assert!(
+        !r["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["reason"] == "end_before_full_level"),
+        "{r}"
+    );
+    // A member the configuration does not take is refused at its path, at any depth,
+    // not taken for its default.
+    for (path, at) in [
+        (&["bogus"][..], "config.bogus"),
+        (
+            &["channels", "drives", "1", "peak_V"][..],
+            "config.channels.drives[1].peak_V",
+        ),
+        (
+            &["channels", "controls", "0", "profile", "rows", "0", "abort"][..],
+            "config.channels.controls[0].profile.rows[0].abort",
+        ),
+        (&["test", "seconds"][..], "config.test.seconds"),
+        (
+            &["identification", "resolution"][..],
+            "config.identification.resolution",
+        ),
+        (
+            &["control", "tracking_hz"][..],
+            "config.control.tracking_hz",
+        ),
+        (&["control", "law", "param"][..], "config.control.law.param"),
+    ] {
+        let e = c
+            .refused(
+                "mimo_sine.configure",
+                json!({"config": with(b.clone(), path, json!(1)), "dry_run": true}),
+            )
+            .await;
+        assert_eq!(e["reason"], "bad_params", "{at}: {e}");
+        assert_eq!(e["detail"]["param"], at, "{e}");
+    }
     // Nothing was replaced: no run is configured.
     let s = c.ok("mimo_sine.state", json!({})).await;
     assert_eq!(s["state"], "unconfigured");

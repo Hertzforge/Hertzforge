@@ -91,6 +91,34 @@ fn text(o: &Map<String, Value>, key: &str) -> String {
         .to_owned()
 }
 
+/// The first member of `written` (at `path`) that `read`, the same object as the
+/// controller read it and wrote it back, does not have, as its path and its
+/// parent's path. A null member is the default asked for and is not counted.
+pub(crate) fn unread_member(written: &Value, read: &Value, path: &str) -> Option<(String, String)> {
+    match (written, read) {
+        (Value::Object(w), Value::Object(r)) => w.iter().find_map(|(k, v)| {
+            if v.is_null() {
+                return None;
+            }
+            let at = if path.is_empty() {
+                k.clone()
+            } else {
+                format!("{path}.{k}")
+            };
+            match r.get(k) {
+                None => Some((at, path.to_owned())),
+                Some(rv) => unread_member(v, rv, &at),
+            }
+        }),
+        (Value::Array(w), Value::Array(r)) => w
+            .iter()
+            .zip(r)
+            .enumerate()
+            .find_map(|(i, (v, rv))| unread_member(v, rv, &format!("{path}[{i}]"))),
+        _ => None,
+    }
+}
+
 /// Parse `config`: an object; the wire's members taken out of it.
 pub fn parse(config: &Value) -> Result<WireMimoMixed, MethodError> {
     let Some(o) = config.as_object() else {
@@ -202,6 +230,11 @@ pub struct RoleLaw {
     pub params: Vec<ParamSpec>,
     /// The tone law's test types (`sweep`, `dwell`, `stepped`); empty for the floor's.
     pub test_types: Vec<&'static str>,
+    /// The tone law's shapes; empty for the floor's.
+    pub shapes: Vec<hertzforge_mimo_sine::MimoShape>,
+    /// Whether the tone law takes an amplitude-only tone (`phases_stated`
+    /// false); true for the floor's, which has no tones.
+    pub amplitude_only: bool,
     /// Whether it may drive hardware in its role now.
     pub hardware: bool,
     /// Why it may not, when it may not.
@@ -272,6 +305,8 @@ pub fn floor_law(cat: &LawCatalog, id: &str) -> Result<RoleLaw, (&'static str, S
             builtin: e.builtin,
             params: e.manifest.params.clone(),
             test_types: Vec::new(),
+            shapes: Vec::new(),
+            amplitude_only: true,
             hardware: clear.is_ok(),
             not_cleared: clear.err(),
         });
@@ -287,6 +322,8 @@ pub fn floor_law(cat: &LawCatalog, id: &str) -> Result<RoleLaw, (&'static str, S
             builtin: true,
             params: m.law.params.clone(),
             test_types: Vec::new(),
+            shapes: Vec::new(),
+            amplitude_only: true,
             hardware: true,
             not_cleared: None,
         });
@@ -300,6 +337,12 @@ pub fn floor_law(cat: &LawCatalog, id: &str) -> Result<RoleLaw, (&'static str, S
                 e.world.as_str()
             ),
         )),
+        // A built-in law of the tones' world is no catalog entry, but it is still
+        // a law of the wrong world, not an unknown one.
+        None if crate::mimo_sine::laws::facts(cat, id).is_some() => Err((
+            "law_wrong_world",
+            format!("\"{id}\" is a sine_mimo law; the floor takes a MIMO Random (mimo) law."),
+        )),
         None => Err((
             "law_unknown",
             format!("No MIMO Random law \"{id}\" is built in or in the catalog; import it first."),
@@ -311,6 +354,12 @@ pub fn floor_law(cat: &LawCatalog, id: &str) -> Result<RoleLaw, (&'static str, S
 /// law or a `sine_mimo` law file.
 pub fn tone_law(cat: &LawCatalog, id: &str) -> Result<RoleLaw, (&'static str, String)> {
     let Some(f) = crate::mimo_sine::laws::facts(cat, id) else {
+        if BuiltinMimo::from_id(id).is_some() {
+            return Err((
+                "law_wrong_world",
+                format!("\"{id}\" is a mimo law; the tones take a MIMO Sine (sine_mimo) law."),
+            ));
+        }
         return Err((
             "law_unknown",
             format!("No MIMO Sine law \"{id}\" is built in or in the catalog; import it first."),
@@ -335,6 +384,8 @@ pub fn tone_law(cat: &LawCatalog, id: &str) -> Result<RoleLaw, (&'static str, St
         builtin: f.builtin,
         params: f.params,
         test_types: f.test_types.iter().map(|t| t.as_str()).collect(),
+        shapes: f.shapes.clone(),
+        amplitude_only: f.amplitude_only,
         hardware: clear.is_ok(),
         not_cleared: clear.err(),
     })
@@ -676,6 +727,27 @@ pub fn check(
             return (r, None);
         }
     };
+    // A member the controller does not read would be taken for its default without
+    // a word (a misspelt `peak_V` in a drive): what was written is compared with
+    // what was read, and the first member that is not there is refused.
+    if let Ok(read) = serde_json::to_value(&cfg) {
+        if let Some((at, parent)) = unread_member(&Value::Object(w.core.clone()), &read, "") {
+            r.errors.push(Item::field(
+                "config_unreadable",
+                &at,
+                format!(
+                    "\"{}\" is not a member of {}; check its spelling.",
+                    at.rsplit('.').next().unwrap_or(&at),
+                    if parent.is_empty() {
+                        "the configuration"
+                    } else {
+                        &parent
+                    }
+                ),
+            ));
+            return (r, None);
+        }
+    }
     // The reference's tolerance lines from the floor's bands (MIMO Random's form).
     let bands = floor_bands(&cfg);
     cfg.reference.tolerances = tolerances_of(&cfg.reference.sdm, cfg.reference.band, &bands);
@@ -781,6 +853,32 @@ pub fn check(
                     format!(
                         "The tone law {} does not run a {tt}, which tone \"{}\" asks of it.",
                         t.name, p.id
+                    ),
+                ));
+            }
+            // What the controller checks at arm (`check_law_accepts`), said here
+            // first: an amplitude-only tone, and the run's shape.
+            if !tone.phases_stated && !t.amplitude_only {
+                r.errors.push(Item::field(
+                    "law_refuses_tone",
+                    format!("parts[{i}]"),
+                    format!(
+                        "The tone law {} needs each tone's phases stated; tone \"{}\" states \
+                         amplitudes only.",
+                        t.name, p.id
+                    ),
+                ));
+            }
+            let shape = hertzforge_mimo_sine::MimoShape::of(cfg.n(), cfg.m());
+            if !t.shapes.is_empty() && !t.shapes.contains(&shape) {
+                r.errors.push(Item::field(
+                    "law_refuses_tone",
+                    format!("parts[{i}]"),
+                    format!(
+                        "The tone law {} does not run {} controls on {} drives.",
+                        t.name,
+                        cfg.n(),
+                        cfg.m()
                     ),
                 ));
             }

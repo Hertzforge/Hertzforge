@@ -141,7 +141,7 @@
 											{#each labels as l, k (k)}
 												<tr>
 													<td>{l}</td>
-													<td><NumberField compact id="mmix-{table}-{i}-amp-{k}" label="{r.name} at {l}, peak" unit="g pk" min={0} step={0.1} bind:value={r.amp_g[k]} errors={E[`${key(i)}.amp_g.${k}`]} disabled={locked} testid="mmix-{table}-{i}-amp-{k}" /></td>
+													<td><NumberField compact id="mmix-{table}-{i}-amp-{k}" label="{r.name} at {l}, peak" unit="{d.reference.unit || 'g'} pk" min={0} step={0.1} bind:value={r.amp_g[k]} errors={E[`${key(i)}.amp_g.${k}`]} disabled={locked} testid="mmix-{table}-{i}-amp-{k}" /></td>
 													<td><NumberField compact id="mmix-{table}-{i}-ph-{k}" label="{r.name} at {l}, phase" unit="deg" step={5} bind:value={r.phase_deg[k]} errors={E[`${key(i)}.phase_deg.${k}`]} disabled={locked || !r.phases_stated || k === 0} testid="mmix-{table}-{i}-ph-{k}" /></td>
 												</tr>
 											{/each}

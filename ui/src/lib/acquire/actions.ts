@@ -41,7 +41,12 @@ export interface RunContext {
 	busy: string | null;
 	/** Edits on this screen the service has not been sent (a station choice, the channel table), in words, or null. */
 	pending: string | null;
+	/** The service holds a channel table it restored across a restart and arms nothing on it until it is applied. */
+	tableRestored?: boolean;
 }
+
+/** Why a run waits on a restored channel table: said before Arm or Start, not after the click. */
+export const TABLE_RESTORED_WAIT = 'Review and apply the channel table first: the service restored it after a restart and runs nothing on it until it is applied.';
 
 export const LIVE_STATES: RandomRunState[] = ['armed', 'running', 'review', 'stopping'];
 export const DRIVING_PHASES: RandomPhase[] = ['engaged', 'full_level'];
@@ -73,9 +78,10 @@ export function runActions(ctx: RunContext): Record<ActionId, ActionState> {
 
 	const apply = gate(!live, 'apply the setup', ctx.pending ?? errors ?? (ctx.setup === 'applied' ? 'The service already holds this setup.' : null));
 
-	const arm = gate(state === 'configured', 'arm', setupBlocks);
-	const override = gate(state === 'blocked', 'arm', setupBlocks);
-	const start = gate(state === 'configured' || state === 'armed', 'start', setupBlocks);
+	const armBlocks = (ctx.tableRestored ? TABLE_RESTORED_WAIT : null) ?? setupBlocks;
+	const arm = gate(state === 'configured', 'arm', armBlocks);
+	const override = gate(state === 'blocked', 'arm', armBlocks);
+	const start = gate(state === 'configured' || state === 'armed', 'start', armBlocks);
 	const proceed = gate(state === 'review', 'proceed', null);
 
 	const driving = state === 'running' && !!run && DRIVING_PHASES.includes(run.phase);

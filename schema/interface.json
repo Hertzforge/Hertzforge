@@ -8431,7 +8431,24 @@
           "delay",
           "noise",
           "name",
-          "modes"
+          "modes",
+          "specification"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.simulation_plant_frf",
+        "workspace": "simulate",
+        "params": [
+          "source",
+          "table",
+          "force_per_volt",
+          "sample_rate",
+          "block",
+          "delay",
+          "noise",
+          "name",
+          "records"
         ],
         "min_level": 1
       },
@@ -9365,6 +9382,10 @@
         "min_level": 0
       },
       {
+        "name": "project.checksums",
+        "min_level": 0
+      },
+      {
         "name": "project.children",
         "min_level": 0
       },
@@ -9395,6 +9416,10 @@
       {
         "name": "project.import",
         "min_level": 1
+      },
+      {
+        "name": "project.join",
+        "min_level": null
       },
       {
         "name": "project.journal",

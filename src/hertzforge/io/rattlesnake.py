@@ -1146,6 +1146,33 @@ def _control_channels(group, indices, dofs, scales_dims):
     return [(label, common) for label in labels]
 
 
+def _unmatched_channels(count, controlled, indices, scales_dims):
+    """Rows for a specification whose channel count is not the
+    environment's: ([(name, (scale, dim, unit)), ...], comment).
+
+    Rattlesnake cuts a specification down to the control channels only
+    when the specification file carries coordinates; one without them
+    is stored at its own size, and the file then says nothing about
+    which channel each row was meant for. Pairing the rows with the
+    first control channels would be a guess, so each row is named
+    'Spec 1', 'Spec 2' and so on: a name has no node and no direction
+    (`validate.channel_name`), so it is never paired with a channel or
+    drawn at a place, and the records stay apart from one another,
+    which a blank DOF would not do.
+
+    The controller compares a specification in the control channels'
+    engineering units, so the rows take that unit when every control
+    channel shares one, the same rule as a response transformation's
+    rows; with a mix they import raw and undeclared.
+    """
+    kinds = {scales_dims[ci] for ci in indices}
+    common = kinds.pop() if len(kinds) == 1 else (1.0, UNKNOWN, None)
+    comment = (f'the specification has {count} channels but the '
+               f'environment controls {controlled}; the file does not say '
+               'which channel each row is for')
+    return [(f'Spec {k + 1}', common) for k in range(count)], comment
+
+
 def _spectra(env_name, group, dofs, scales_dims, sample_rate, drives):
     """FRFs, coherence and cross spectra computed by an environment.
 
@@ -1584,11 +1611,10 @@ def load(path: str | os.PathLike, full_cpsd: bool = False,
             indices = np.asarray(group.variables['control_channel_indices'][()],
                                  dtype=int)
             channels = _control_channels(group, indices, dofs, scales_dims)
+            comment = ''
             if cpsd.shape[-1] != len(channels):
-                raise ValueError(
-                    f'{env_name}: the specification is over '
-                    f'{cpsd.shape[-1]} channels but the environment '
-                    f'names {len(channels)}')
+                channels, comment = _unmatched_channels(
+                    cpsd.shape[-1], len(channels), indices, scales_dims)
             # (2, lines, channels), lower first: rattlesnake's own plotting
             # reads [1] as upper and [0] as lower
             bands = {}
@@ -1640,6 +1666,7 @@ def load(path: str | os.PathLike, full_cpsd: bool = False,
                 ordinate_dim=dims,
                 ordinate_unit=units,
                 reference_unit=ref_units,
+                comment=comment,
                 **{name: np.array(values) for name, values in limits.items()},
             )
             # the controller's target on its FFT lines is a density per

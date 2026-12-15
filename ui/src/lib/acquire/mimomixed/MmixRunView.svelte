@@ -80,7 +80,7 @@
 					{gateWords(ident)}
 				</p>
 			{/if}
-			{#if status.prediction}<MmixPrediction prediction={status.prediction} names={(c) => mm.channelLabel(c)} testid="mmix-review-prediction" />{/if}
+			{#if status.prediction}<MmixPrediction prediction={status.prediction} names={(c) => mm.channelLabel(c)} unitOf={(c) => mm.rows.find((r) => r.index === c)?.units || 'g'} testid="mmix-review-prediction" />{/if}
 			{#if hold}
 				<p class="aq-small hold" data-testid="mmix-hold" data-hold={hold}>
 					{hold === 'gate_failed' ? 'The run holds for the failed coherence gate. An override with your words goes on to the prediction, which may hold again.' : 'The run holds for the prediction over a drive ceiling. An override with your words engages the run; the ceilings and the aborts still hold every drive.'}

@@ -9,7 +9,7 @@
  */
 
 import type { MimoShockState } from '$lib/protocol/mimoShock';
-import type { ActionId, ActionState, SetupStatus } from '../actions';
+import { TABLE_RESTORED_WAIT, type ActionId, type ActionState, type SetupStatus } from '../actions';
 import { needsAcknowledgement } from './msWords';
 
 export interface MsVerbContext {
@@ -22,6 +22,8 @@ export interface MsVerbContext {
 	pending: string | null;
 	/** The operator's acknowledgement as typed, for the unreachable hold. */
 	acknowledgement: string;
+	/** The channel table is the one the service restored after a restart, not yet applied. */
+	tableRestored?: boolean;
 }
 
 export const MS_LIVE_STATES: MimoShockState['state'][] = ['armed', 'running', 'review', 'stopping'];
@@ -50,13 +52,16 @@ export function msBarActions(ctx: MsVerbContext): Record<ActionId, ActionState> 
 	const state = ctx.run?.state ?? 'unconfigured';
 	const live = MS_LIVE_STATES.includes(state);
 	const setupBlocks = ctx.pending ?? (ctx.setup === 'changed' ? 'The setup changed since it was applied. Apply it first.' : null);
+	// The service runs nothing on a restored table until it is applied: Start was offered on one
+	// and refused only when pressed (HMI pass, 2026-12-14), as the other screens now wait.
+	const armBlocks = (ctx.tableRestored ? TABLE_RESTORED_WAIT : null) ?? setupBlocks;
 	const errors = ctx.setupErrors > 0 ? `Fix the ${ctx.setupErrors === 1 ? 'error' : `${ctx.setupErrors} errors`} in the setup first.` : null;
 	const ack = needsAcknowledgement(ctx.run) && !ctx.acknowledgement.trim() ? 'A control cannot reach its target: say in your own words why the run should go on, then proceed.' : null;
 	return {
 		apply: gate(!live, 'apply the setup', ctx.pending ?? errors ?? (ctx.setup === 'applied' ? 'The service already holds this setup.' : null)),
-		arm: gate(state === 'configured', 'arm', setupBlocks),
+		arm: gate(state === 'configured', 'arm', armBlocks),
 		override: hidden,
-		start: gate(state === 'configured' || state === 'armed', 'start', setupBlocks),
+		start: gate(state === 'configured' || state === 'armed', 'start', armBlocks),
 		proceed: gate(state === 'review', 'proceed', ack),
 		level: hidden,
 		mode: hidden,

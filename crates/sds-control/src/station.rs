@@ -560,15 +560,19 @@ pub fn class_name(class: StationClass) -> &'static str {
     match class {
         StationClass::NiReal => "ni_real",
         StationClass::NiSimulated => "ni_simulated",
-        _ => "sim",
+        StationClass::HertzforgeSim => "sim",
     }
 }
 
 /// `source` follows the class: only physical NI devices give HARDWARE.
+///
+/// No wildcard arm, here or in [`class_name`]: a station class added later does not
+/// compile until it is given its own source, so its runs cannot be marked `SIM` by
+/// default.
 pub fn source_of(class: StationClass) -> &'static str {
     match class {
         StationClass::NiReal => "HARDWARE",
-        _ => "SIM",
+        StationClass::NiSimulated | StationClass::HertzforgeSim => "SIM",
     }
 }
 

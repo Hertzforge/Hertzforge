@@ -48,7 +48,7 @@ from .core.field_limit import COVERAGE as _FIELD_COVERAGE
 from .core.field_limit import MAX_BREAKPOINTS as _FIELD_BREAKPOINTS
 from .core.field_limit import OVERSHOOT_DB as _FIELD_OVERSHOOT
 from .core.geometry import Geometry, View
-from .core.matches import MatchedModes
+from .core.matches import LOWEST_MAC, MatchedModes
 from .core.photos import Photos
 from .core.prediction import Predictions
 from .core.report import Report
@@ -5620,8 +5620,12 @@ class Project(dict):
         every channel of a specification replaces it in the sheet's
         form, with the sheet's breakpoints or lines. A sheet holding some
         of the channels is merged back at the specification's own lines,
-        and the other channels are unchanged. Replacing an object that
-        is not a specification raises TypeError.
+        and the other channels are unchanged. A sheet of every channel
+        is merged back too when the specification holds cross terms that
+        vary over frequency, which a sheet cannot state, and the sheet
+        is still on the specification's own lines: those cross terms
+        are kept as they were. Replacing an object that is not a
+        specification raises TypeError.
 
         Parameters
         ----------
@@ -8301,7 +8305,7 @@ class Project(dict):
     def match_modes(self, first: str, second: str, *,
                     pairs: Iterable[tuple[int, int]] | None = None,
                     macs: Iterable[float] | None = None,
-                    threshold: float = 0.7,
+                    threshold: float = LOWEST_MAC,
                     first_modes: Iterable[int] | None = None,
                     second_modes: Iterable[int] | None = None,
                     name: str = 'Matched Modes') -> str:
@@ -8880,20 +8884,30 @@ class Project(dict):
         return model
 
     def simulation_plant(self, source: Any, table: Any, *,
-                         force_per_volt: float | Sequence[float],
+                         force_per_volt: float | Sequence[float] | None = None,
                          force_unit: str = 'N',
+                         specification: Any = None,
                          name: str | None = None,
                          modes: Sequence[int] | None = None,
+                         records: Sequence[int] | None = None,
                          maximum_frequency: float | None = None,
-                         rigid_frequency: float = 1.0,
+                         rigid_frequency: float | None = None,
                          sample_rate: float | None = None,
                          band_hz: float | None = None,
+                         block_frames: int | None = None,
                          transport_delay_samples: int = 0,
                          noise_rms: float = 1e-4,
                          noise_seed: int | None = None) -> Any:
-        """A shape set at a channel table's rows as a plant the simulator
-        plays (`core.plant`): the table's Drive rows drive it, in volts,
-        and its other rows read it, each in its own unit.
+        """A shape set or a set of FRFs at a channel table's rows as a
+        plant the simulator plays (`core.plant`): the table's Drive rows
+        drive it, in volts, and its other rows read it, each in its own
+        unit.
+
+        A shape set makes a modal plant, which reads accelerations and
+        its drives' forces. FRFs make a plant that plays their matrix by
+        convolution, and reads whatever quantities they hold at the
+        table's rows. A setting that belongs to the other kind of source
+        is refused.
 
         The plant is built when it is asked for and is not kept in the
         project. Its `frf` is the FRF matrix the simulator will play,
@@ -8903,31 +8917,48 @@ class Project(dict):
         Parameters
         ----------
         source : str or object
-            The shape set: real, mass-normalized, with a mass unit.
+            A shape set (real, mass-normalized, with a mass unit) or
+            FRFs (with declared units, on evenly spaced lines, per unit
+            force or per volt of drive).
         table : str or object
             The test's channel table.
-        force_per_volt : float or sequence of float
+        force_per_volt : float or sequence of float, optional
             The force a volt of drive puts on the structure, in
             `force_unit`: one value for every drive, or one for each in
-            table order. It has no default.
+            table order. When omitted for a shape set a volt is one unit
+            of force, or, with a `specification`, the force that puts the
+            largest drive the specification asks for at 1 V rms
+            (`core.plant.scale_to`). FRFs per unit force need it. FRFs
+            per volt of drive are played as they are, and it is refused
+            for them.
         force_unit : str, default 'N'
             The unit `force_per_volt` is in.
         name : str, optional
-            The plant's name, which a run's record states. The shape
-            set's name when omitted.
+            The plant's name, which a run's record states. The source's
+            name when omitted.
         modes : sequence of int, optional
-            The set's modes to put in the plant, by index from zero,
+            A shape set's modes to put in the plant, by index from zero,
             such as the ones picked in the tree. Every mode when omitted.
+        records : sequence of int, optional
+            The FRFs' records to read the plant from, by index from
+            zero. Every record when omitted.
         maximum_frequency : float, optional
-            Modes at or above this frequency, in Hz, are left out.
-        rigid_frequency : float, default 1.0
-            Modes below this frequency, in Hz, are moved up to it.
+            A shape set's modes at or above this frequency, in Hz, are
+            left out.
+        rigid_frequency : float, optional
+            A shape set's modes below this frequency, in Hz, are moved
+            up to it. 1 Hz when omitted.
         sample_rate : float, optional
             The rate the plant will be played at, in Hz. When given, a
-            kept mode at or above half of it is refused.
+            kept mode at or above half of it is refused, and so are
+            FRFs whose lines are too fine to play at it.
         band_hz : float, optional
             The top of the band each mode's filter is fitted over, in
             Hz. The file's plain filter when omitted.
+        block_frames : int, optional
+            The samples the simulator convolves FRFs in at a time, a
+            power of two, which is also the delay it adds. 256 when
+            omitted.
         transport_delay_samples : int, default 0
             A delay common to every path, in samples.
         noise_rms : float, default 1e-4
@@ -8937,31 +8968,67 @@ class Project(dict):
 
         Returns
         -------
-        ModalPlant
-            The plant: its rows, its modes at them and its settings.
+        ModalPlant or FrfPlant
+            The plant: its rows, its modes or its FRF matrix at them,
+            and its settings.
 
         Raises
         ------
         TypeError
-            If `source` is not a shape set or `table` not a channel table.
+            If `source` is not a shape set or FRFs, or `table` not a
+            channel table.
         ValueError
-            As `core.plant.modal_plant`.
+            As `core.plant.modal_plant` and `core.plant.frf_plant`; if a
+            shape set is given no force per volt; or if a setting of the
+            other kind of source is given.
         """
-        from .core.plant import modal_plant
+        from .core.plant import FRF_BLOCK_FRAMES, frf_plant, modal_plant, scale_to
 
-        set_name, table_name = self.name_of(source), self.name_of(table)
-        if not isinstance(self[set_name], ShapeSet):
-            raise TypeError(f'{set_name!r} is not a shape set')
+        source_name, table_name = self.name_of(source), self.name_of(table)
+        held = self[source_name]
+        if not isinstance(held, (ShapeSet, Frf)):
+            raise TypeError(f'{source_name!r} is not a shape set or FRFs')
         if not isinstance(self[table_name], ChannelTable):
             raise TypeError(f'{table_name!r} is not a channel table')
-        return modal_plant(self[set_name].kept(modes), self[table_name],
-                           force_per_volt=force_per_volt, force_unit=force_unit,
-                           name=set_name if name is None else name,
-                           maximum_frequency=maximum_frequency,
-                           rigid_frequency=rigid_frequency, sample_rate=sample_rate,
-                           band_hz=band_hz,
-                           transport_delay_samples=transport_delay_samples,
-                           noise_rms=noise_rms, noise_seed=noise_seed)
+        shared = {'force_unit': force_unit,
+                  'name': source_name if name is None else name,
+                  'sample_rate': sample_rate,
+                  'transport_delay_samples': transport_delay_samples,
+                  'noise_rms': noise_rms, 'noise_seed': noise_seed}
+        if isinstance(held, Frf):
+            given = {'modes': modes, 'maximum_frequency': maximum_frequency,
+                     'rigid_frequency': rigid_frequency, 'band_hz': band_hz,
+                     'specification': specification}
+            other = [key for key, value in given.items() if value is not None]
+            if other:
+                raise ValueError(f'a plant from FRFs takes no {" or ".join(other)}: '
+                                 'it plays the FRFs as they are')
+            return frf_plant(
+                held, self[table_name], force_per_volt=force_per_volt, records=records,
+                block_frames=FRF_BLOCK_FRAMES if block_frames is None else block_frames,
+                **shared)
+        given = {'records': records, 'block_frames': block_frames}
+        other = [key for key, value in given.items() if value is not None]
+        if other:
+            raise ValueError(f'a plant from modes takes no {" or ".join(other)}: '
+                             'that is a setting of a plant from FRFs')
+        controls = None
+        if specification is not None:
+            # the specification says where control is: the channels of its autospectra
+            spec = self[self.name_of(specification)]
+            cross = getattr(spec, 'reference_dof', None)
+            controls = list(dict.fromkeys(
+                str(dof) for i, dof in enumerate(spec.response_dof)
+                if cross is None or str(cross[i]) == str(dof)))
+        plant = modal_plant(
+            held.kept(modes), self[table_name], force_per_volt=force_per_volt,
+            controls=controls, maximum_frequency=maximum_frequency,
+            rigid_frequency=1.0 if rigid_frequency is None else rigid_frequency,
+            band_hz=band_hz, **shared)
+        if specification is not None and force_per_volt is None:
+            # no gain was given: the one a test would be set up with for this specification
+            scale_to(plant, spec, sample_rate)
+        return plant
 
     def generate_report(self, template: str = 'modal',
                         name: str = 'Report', marking: str | None = None,
@@ -12927,15 +12994,42 @@ def _derived_again(project, params):
                              dof=params.get('dof'))
 
 
+def _keeps_cross_terms(spec, draft):
+    """Whether a sheet of every channel is merged into `spec` in place of
+    replacing it: the specification holds a cross term the sheet states
+    no coherence and phase for (one that varies over frequency), and the
+    sheet is still on the specification's own lines in the form it
+    opened in, so each such cross term has its lines to stay on. A sheet
+    retyped at other breakpoints, or switched to the other form, is a
+    new specification of what the sheet states."""
+    from .core.author import SpecificationDraft
+
+    lines = {float(f) for f in spec.abscissa}
+    if not all(float(f) in lines for f in draft.frequencies):
+        return False
+    if draft.form != SpecificationDraft.opened_form(spec, len(draft.frequencies)):
+        return False
+    index = {name: k for k, name in enumerate(draft.channels)}
+    references = spec.reference_dof or list(spec.response_dof)
+    for i in range(spec.num_records):
+        a, b = spec.response_dof[i], references[i]
+        if a != b and a in index and b in index and draft.pairs.get(
+                (min(index[a], index[b]), max(index[a], index[b]))) is None:
+            return True
+    return False
+
+
 def _rewritten(spec, draft, comment):
     """The specification as the sheet leaves it: the sheet's own
     form when it holds every channel (fold a target to its
     breakpoints and the object *is* the breakpoints), merged at the
-    object's lines when it holds a picked subset."""
+    object's lines when it holds a picked subset, or when it holds
+    every channel and the specification has cross terms the sheet
+    cannot state (`_keeps_cross_terms`)."""
     references = spec.reference_dof or list(spec.response_dof)
     autos = {spec.response_dof[i] for i in range(spec.num_records)
              if references[i] == spec.response_dof[i]}
-    if set(draft.channels) != autos:
+    if set(draft.channels) != autos or _keeps_cross_terms(spec, draft):
         return draft.written_into(spec, comment)
     out = draft.make(comment)
     # what the sheet does not edit rides through it: a mixed-mode
@@ -13560,7 +13654,10 @@ def random_vibration_run(run: str | os.PathLike,
     dialog's Last field sets, and a run shorter than that is imported
     whole. The geometry and the photographs are linked into the run's
     own group, so the report can read them against the channel table.
-    A run with no time data raises ValueError.
+    A run with no time data raises ValueError, and so does one whose
+    specification the file ties to no control channel (rows the
+    importer names 'Spec 1' and so on), since there is nothing to
+    compare it with.
 
     Parameters
     ----------
@@ -13597,14 +13694,28 @@ def random_vibration_run(run: str | os.PathLike,
         raise ValueError(f'{run} holds no time data to work up')
     psds = project.compute_psds(history)
     project.compute_octave(psds, per_octave)
-    from .core.data import Specification
+    from .core.data import Specification, parse_dof
     specification = next((name for name, obj in project.items()
                           if isinstance(obj, Specification)), None)
     if specification is not None:
         project.compute_octave(specification, per_octave)
         # a loop that controlled its transformation's rows is judged on
         # their PSDs, framed as the recording is
-        against = project.recording_for(specification, history)
+        try:
+            against = project.recording_for(specification, history)
+        except ValueError:
+            # a specification whose rows the file could not tie to
+            # channels has names for rows (the importer's 'Spec 1'),
+            # and every page of this report pairs it with a channel
+            rows = project[specification]
+            if any(parse_dof(dof)[0] is not None for dof in rows.response_dof):
+                raise
+            why = next((text for text in rows.comment if text),
+                       'its rows name no channel')
+            raise ValueError(
+                f'{run}: the specification is tied to no control channel '
+                f'({why}), so there is nothing to compare it with; '
+                'the run imports, specification included') from None
         if against != history:
             project.compute_octave(project.compute_psds(against), per_octave)
     project.compute_multiple_coherence(history)

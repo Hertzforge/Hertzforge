@@ -1101,7 +1101,12 @@ impl Actor {
             }));
             figs.push(ControlFigures {
                 channel: cr.channel,
-                unit: "g".into(),
+                // The controls' unit from the channel table: a pulse on channels in V
+                // was drawn on an axis in g (HMI pass, 2026-12-14).
+                unit: self
+                    .names
+                    .as_ref()
+                    .map_or_else(|| "g".into(), |n| n.control_unit.clone()),
                 target: moved,
                 band,
                 measured,

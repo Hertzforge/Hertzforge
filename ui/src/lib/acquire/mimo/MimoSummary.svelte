@@ -23,6 +23,7 @@
 			labels: mimo.labels,
 			ref: mimo.ref && mimo.refKey === mimo.refInputKey ? mimo.ref : null,
 			refBusy: mimo.refBusy,
+			held: mimo.setup.reference.method === 'field' && !!mimo.openedReference,
 			law: mimo.law,
 			lawsLoaded: mimo.laws !== null,
 			check: mimo.check && mimo.checkedKey === mimo.key ? mimo.check : null,
