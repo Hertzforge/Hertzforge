@@ -5620,8 +5620,12 @@ class Project(dict):
         every channel of a specification replaces it in the sheet's
         form, with the sheet's breakpoints or lines. A sheet holding some
         of the channels is merged back at the specification's own lines,
-        and the other channels are unchanged. Replacing an object that
-        is not a specification raises TypeError.
+        and the other channels are unchanged. A sheet of every channel
+        is merged back too when the specification holds cross terms that
+        vary over frequency, which a sheet cannot state, and the sheet
+        is still on the specification's own lines: those cross terms
+        are kept as they were. Replacing an object that is not a
+        specification raises TypeError.
 
         Parameters
         ----------
@@ -12976,15 +12980,42 @@ def _derived_again(project, params):
                              dof=params.get('dof'))
 
 
+def _keeps_cross_terms(spec, draft):
+    """Whether a sheet of every channel is merged into `spec` in place of
+    replacing it: the specification holds a cross term the sheet states
+    no coherence and phase for (one that varies over frequency), and the
+    sheet is still on the specification's own lines in the form it
+    opened in, so each such cross term has its lines to stay on. A sheet
+    retyped at other breakpoints, or switched to the other form, is a
+    new specification of what the sheet states."""
+    from .core.author import SpecificationDraft
+
+    lines = {float(f) for f in spec.abscissa}
+    if not all(float(f) in lines for f in draft.frequencies):
+        return False
+    if draft.form != SpecificationDraft.opened_form(spec, len(draft.frequencies)):
+        return False
+    index = {name: k for k, name in enumerate(draft.channels)}
+    references = spec.reference_dof or list(spec.response_dof)
+    for i in range(spec.num_records):
+        a, b = spec.response_dof[i], references[i]
+        if a != b and a in index and b in index and draft.pairs.get(
+                (min(index[a], index[b]), max(index[a], index[b]))) is None:
+            return True
+    return False
+
+
 def _rewritten(spec, draft, comment):
     """The specification as the sheet leaves it: the sheet's own
     form when it holds every channel (fold a target to its
     breakpoints and the object *is* the breakpoints), merged at the
-    object's lines when it holds a picked subset."""
+    object's lines when it holds a picked subset, or when it holds
+    every channel and the specification has cross terms the sheet
+    cannot state (`_keeps_cross_terms`)."""
     references = spec.reference_dof or list(spec.response_dof)
     autos = {spec.response_dof[i] for i in range(spec.num_records)
              if references[i] == spec.response_dof[i]}
-    if set(draft.channels) != autos:
+    if set(draft.channels) != autos or _keeps_cross_terms(spec, draft):
         return draft.written_into(spec, comment)
     out = draft.make(comment)
     # what the sheet does not edit rides through it: a mixed-mode
