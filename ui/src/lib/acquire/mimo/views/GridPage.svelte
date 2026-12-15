@@ -165,7 +165,7 @@
 				<button role="radio" aria-checked={s.spacing === 'bands'} class:on={s.spacing === 'bands'} data-testid="grid-bands" title="Octave bands, each control's lines translucent behind" onclick={() => setSpacing('bands')}>Bands</button>
 			</div>
 			{#if s.spacing === 'bands' && widths.length > 1}
-				<select class="field" data-testid="grid-band-width" aria-label="Band width" title="The width of the bands drawn; the run is judged on its lines" value={width} onchange={(e) => setWidth(Number(e.currentTarget.value))}>
+				<select class="field width" data-testid="grid-band-width" aria-label="Band width" title="The width of the bands drawn; the run is judged on its lines" value={width} onchange={(e) => setWidth(Number(e.currentTarget.value))}>
 					{#each widths as n (n)}
 						<option value={n}>{widthName(n)}</option>
 					{/each}
@@ -257,6 +257,11 @@
 		cursor: pointer;
 	}
 
+	/* as wide as its longest choice, beside Lines/Bands */
+	.width {
+		width: auto;
+		flex: none;
+	}
 	.seg {
 		display: inline-flex;
 		border: 1px solid var(--line-2);
