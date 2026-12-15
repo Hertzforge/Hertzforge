@@ -36,6 +36,7 @@ import {
 	type PlotType,
 	type TraceStyle
 } from '../plots/types';
+import { perOctaveOf } from '../plots/display';
 import { arrangeEvenly, clampCell, fits, tiling } from './grid';
 import { GRID_COLS, GRID_ROWS, type CardKind, type Cell, type Dock, type DockCard, type Panel, type ScreenLayout, type ScreenPage } from './types';
 
@@ -276,6 +277,7 @@ export function readDisplay(v: unknown): PlotDisplay {
 		timeRender: oneOf(v.timeRender, ['waveform', 'envelope'], d.timeRender),
 		lanes: oneOf(v.lanes, ['overlay', 'split'], d.lanes),
 		spacing: oneOf(v.spacing, ['lines', 'bands'], d.spacing),
+		perOctave: perOctaveOf(v.perOctave),
 		window_s: (() => {
 			const w = finiteOrNull(v.window_s);
 			return w !== null && w > 0 && w <= 3600 ? w : null;
@@ -422,6 +424,7 @@ function savedDisplay(d: PlotDisplay) {
 		timeRender: d.timeRender,
 		lanes: d.lanes,
 		spacing: d.spacing,
+		perOctave: d.perOctave,
 		window_s: d.window_s,
 		notes: d.notes.map((n) => ({ id: n.id, text: n.text, fx: n.fx, fy: n.fy }))
 	};

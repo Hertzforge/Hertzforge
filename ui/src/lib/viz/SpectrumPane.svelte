@@ -30,6 +30,7 @@
 	import { MARK_ALPHA, ZONE_ALPHA, ZONE_COLORS } from './runLook';
 	import { markerIndices, minorSplits, panBy, TICK_SPACE, translucent, zoomAbout, type Corner, type GridMode, type LegendMode, type PaneMarks, type PaneNote, type SeriesOverride, type TickDensity, type ZoomChange } from './paneOptions';
 	import { MARKER_WORDS, seriesLooks, type MarkerShape } from './roles';
+	import { widthName } from './bandView';
 	import { stepsPath } from './steps';
 	import { showsWhole, spanAsker, spanSeries } from './spanSource';
 
@@ -93,6 +94,13 @@
 		 */
 		spacing?: 'lines' | 'bands';
 		onspacing?: (spacing: 'lines' | 'bands') => void;
+		/**
+		 * On bands: the widths offered (bands to the octave, coarsest first) and the one drawn;
+		 * with `onbandwidth`, a choice of width beside Lines/Bands while Bands is picked.
+		 */
+		bandWidths?: number[];
+		bandWidth?: number | null;
+		onbandwidth?: (perOctave: number) => void;
 		/** Each series' look in place of its role's, by index into `view.series`. */
 		styles?: (SeriesOverride | undefined)[];
 		/** A legend entry pressed, by series index; with it the entries are buttons. */
@@ -148,6 +156,9 @@
 		scaleToggle = false,
 		spacing = 'lines',
 		onspacing,
+		bandWidths = [],
+		bandWidth = null,
+		onbandwidth,
 		scaleOf,
 		styles = [],
 		onlegend,
@@ -1780,8 +1791,15 @@
 		{#if onspacing}
 		<div class="seg" role="radiogroup" aria-label="Spectrum drawn on">
 			<button role="radio" aria-checked={spacing === 'lines'} class:on={spacing === 'lines'} data-testid="spectrum-lines" title="Each spectral line" onclick={() => onspacing('lines')}>Lines</button>
-			<button role="radio" aria-checked={spacing === 'bands'} class:on={spacing === 'bands'} data-testid="spectrum-bands" title="1/{view.octave?.per_octave ?? 6} octave bands, the lines translucent behind" onclick={() => onspacing('bands')}>Bands</button>
+			<button role="radio" aria-checked={spacing === 'bands'} class:on={spacing === 'bands'} data-testid="spectrum-bands" title="{bandWidth ? widthName(bandWidth) : 'Octave'} bands, the lines translucent behind" onclick={() => onspacing('bands')}>Bands</button>
 		</div>
+		{#if spacing === 'bands' && onbandwidth && bandWidths.length > 1}
+		<select class="group" data-testid="spectrum-band-width" aria-label="Band width" title="The width of the bands drawn; the run is judged on its lines" value={bandWidth} onchange={(e) => onbandwidth(Number(e.currentTarget.value))}>
+			{#each bandWidths as n (n)}
+				<option value={n}>{widthName(n)}</option>
+			{/each}
+		</select>
+		{/if}
 		{/if}
 		{#if choosesX}
 		<div class="seg" role="radiogroup" aria-label="{view.x.label} scale">

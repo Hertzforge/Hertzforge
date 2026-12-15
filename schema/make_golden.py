@@ -52,19 +52,21 @@ def expected(message: dict, arrays: dict) -> dict:
     return walk(message)
 
 
-#: Bands to the octave a control service's density is drawn on (`sds-control` octave.rs).
-OCTAVE_PER = 6
+#: Bands to the octave a control service's plot offers, and the one it opens on when the
+#: law sets none (`sds-control` octave.rs, `OFFERED` and `DEFAULT`).
+OCTAVE_OFFERED = (1, 3, 6, 12, 24)
+OCTAVE_DEFAULT = 6
 
 
-def _octave_edges(low: float, high: float, per: int = OCTAVE_PER) -> list:
+def _octave_edges(low: float, high: float, per: int = OCTAVE_DEFAULT) -> list:
     """The base-ten band edges that overlap `low` to `high`, as `hertzforge.core.octave.edges`
-    gives them (a test holds the two together), each to 12 significant figures as the
+    gives them (a test holds the two together), each to 10 significant figures as the
     control service rounds them, so the edges do not depend on the platform's `pow`."""
     step = 0.3 / per
     offset = 0.5 if per % 2 else 0.0
     first = math.floor(math.log10(low) / step - offset + 1e-9)
     last = math.ceil(math.log10(high) / step - offset - 1e-9)
-    return [float(f'{10.0 ** (step * (k + offset)):.11e}') for k in range(first, last + 1)]
+    return [float(f'{10.0 ** (step * (k + offset)):.9e}') for k in range(first, last + 1)]
 
 
 def _octave_resample(line_edges: list, values: list, bands: list) -> list:
@@ -83,22 +85,23 @@ def _octave_resample(line_edges: list, values: list, bands: list) -> list:
     return out
 
 
-def _octave_band(line_edges: list, values: list):
-    """(edges, values) of a density on the bands from its lowest bin edge above zero to its
-    highest, or None when its bins reach no range above zero."""
+def _octave_band(line_edges: list, values: list, per: int = OCTAVE_DEFAULT):
+    """(edges, values) of a density on the bands of `per` from its lowest bin edge above zero
+    to its highest, or None when its bins reach no range above zero."""
     above = [e for e in line_edges[:-1] if e > 0.0]
     if not above or not line_edges[-1] > above[0]:
         return None
-    bands = _octave_edges(above[0], line_edges[-1])
+    bands = _octave_edges(above[0], line_edges[-1], per)
     return bands, _octave_resample(line_edges, values, bands)
 
 
 def _with_octave(message: dict, arrays: dict) -> tuple[dict, dict]:
     """`message` with every spectrum view's densities on octave bands, as the control service
     sends them: each series drawn as steps (and not thinned to an envelope) gains `octave`,
-    its values on the bands, after its edges, and the view gains `octave` with the bands'
-    centers and edges, after its link (or its series) and before any regions. The arrays are
-    named again in traversal order."""
+    its values on the bands of each width a plot offers, after its edges, and the view gains
+    `octave` with the width it opens on and each width's band centers and edges, after its
+    link (or its series) and before any regions. The arrays are named again in traversal
+    order."""
     def values(ref):
         return arrays[ref['$array']][2]
 
@@ -107,25 +110,28 @@ def _with_octave(message: dict, arrays: dict) -> tuple[dict, dict]:
     def band_view(view):
         grid = None
         series = []
+        def new(data):
+            ident = f'new{len(extra)}'
+            extra[ident] = ('f64', [len(data)], data)
+            return {'$array': ident}
+
         for one in view['series']:
             if one.get('shape') == 'steps' and 'y_min' not in one:
-                banded = _octave_band(values(one['edges']), values(one['y']))
-                if banded and (grid is None or banded[0] == grid):
-                    grid = banded[0]
-                    ident = f'new{len(extra)}'
-                    extra[ident] = ('f64', [len(banded[1])], banded[1])
-                    one = {**one, 'octave': {'$array': ident}}
+                banded = [_octave_band(values(one['edges']), values(one['y']), per)
+                          for per in OCTAVE_OFFERED]
+                edges = [b[0] for b in banded] if all(banded) else None
+                if edges and (grid is None or edges == grid):
+                    grid = edges
+                    one = {**one, 'octave': [new(b[1]) for b in banded]}
             series.append(one)
         if grid is None:
             return view
         out = {**view, 'series': series}
-        centers = [math.sqrt(a * b) for a, b in itertools.pairwise(grid)]
-        refs = []
-        for data in (centers, grid):
-            ident = f'new{len(extra)}'
-            extra[ident] = ('f64', [len(data)], data)
-            refs.append({'$array': ident})
-        octave = {'per_octave': OCTAVE_PER, 'x': refs[0], 'edges': refs[1]}
+        widths = []
+        for per, edges in zip(OCTAVE_OFFERED, grid, strict=True):
+            centers = [math.sqrt(a * b) for a, b in itertools.pairwise(edges)]
+            widths.append({'per_octave': per, 'x': new(centers), 'edges': new(edges)})
+        octave = {'default': OCTAVE_DEFAULT, 'widths': widths}
         after = 'link' if 'link' in out else 'series'
         placed = {}
         for k, v in out.items():

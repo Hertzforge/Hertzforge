@@ -92,9 +92,9 @@ pub struct Series {
     /// judged on the run's own lines before the curve was decimated ([`spectrum`] judges an
     /// undecimated curve itself). Not sent: it becomes the view's past-abort regions.
     pub exceed: Option<Vec<i8>>,
-    /// A density's values on octave bands, taken from the run's own lines
-    /// ([`crate::octave::band`]); [`spectrum`] bands an undecimated density itself.
-    pub octave: Option<crate::octave::Banded>,
+    /// A density's values on octave bands of every width a plot offers, taken from the run's
+    /// own lines ([`crate::octave::band`]); [`spectrum`] bands an undecimated density itself.
+    pub octave: Option<crate::octave::Octaves>,
 }
 
 impl Series {
@@ -224,8 +224,9 @@ fn past_abort(series: &[Series]) -> Vec<Value> {
 /// A `spectrum` view. Each series' `x` then `y` is attached to `arrays` in series
 /// order (every array is referenced exactly once, so each series carries its own x).
 /// The lines of its one measured curve past the abort lines are its `regions`
-/// ([`past_abort`]). Each density also carries its values on octave bands (`octave`), and
-/// the view the bands' centers and edges, for a plot drawn on bands.
+/// ([`past_abort`]). Each density also carries its values on octave bands (`octave`), one
+/// array for each width a plot offers, and the view each width's band centers and edges and
+/// the width to open on, for a plot drawn on bands.
 pub fn spectrum(
     arrays: &mut Arrays,
     title: &str,
@@ -244,14 +245,21 @@ pub fn spectrum(
     for s in series.iter_mut() {
         if s.octave.is_none() && s.y_min.is_none() {
             if let Some(e) = &s.edges {
-                s.octave = crate::octave::band(e, &s.y);
+                s.octave = crate::octave::band(e, &s.y, None);
             }
         }
     }
-    // One band grid a view: every density of a view is on the same lines.
-    let grid = series
-        .iter()
-        .find_map(|s| s.octave.as_ref().map(|b| b.edges.clone()));
+    // One set of band grids a view: every density of a view is on the same lines.
+    let grid: Option<BandGrids> = series.iter().find_map(|s| {
+        s.octave.as_ref().map(|o| {
+            let widths = o
+                .widths
+                .iter()
+                .map(|(n, b)| (*n, b.edges.clone()))
+                .collect();
+            (o.default, widths)
+        })
+    });
     let series: Vec<Value> = series
         .into_iter()
         .map(|s| {
@@ -267,9 +275,19 @@ pub fn spectrum(
                 e.insert("shape".into(), Value::from("steps"));
                 e.insert("edges".into(), arrays.push_f64(edges));
             }
-            if let (Some(b), Some(g)) = (s.octave, &grid) {
-                if b.edges == *g {
-                    e.insert("octave".into(), arrays.push_f64(b.y));
+            if let (Some(o), Some((_, g))) = (s.octave, &grid) {
+                let same = o.widths.len() == g.len()
+                    && o.widths
+                        .iter()
+                        .zip(g)
+                        .all(|((n, b), (m, e))| n == m && b.edges == *e);
+                if same {
+                    let each: Vec<Value> = o
+                        .widths
+                        .into_iter()
+                        .map(|(_, b)| arrays.push_f64(b.y))
+                        .collect();
+                    e.insert("octave".into(), Value::Array(each));
                 }
             }
             Value::Object(e)
@@ -280,11 +298,20 @@ pub fn spectrum(
         m.insert("link".into(), Value::from(link));
     }
     // after the link, before any regions, so a caller's own regions follow it
-    if let Some(edges) = grid {
+    if let Some((default, widths)) = grid {
+        let widths: Vec<Value> = widths
+            .into_iter()
+            .map(|(n, edges)| {
+                let mut w = Map::new();
+                w.insert("per_octave".into(), Value::from(n));
+                w.insert("x".into(), arrays.push_f64(crate::octave::centers(&edges)));
+                w.insert("edges".into(), arrays.push_f64(edges));
+                Value::Object(w)
+            })
+            .collect();
         let mut o = Map::new();
-        o.insert("per_octave".into(), Value::from(crate::octave::PER_OCTAVE));
-        o.insert("x".into(), arrays.push_f64(crate::octave::centers(&edges)));
-        o.insert("edges".into(), arrays.push_f64(edges));
+        o.insert("default".into(), Value::from(default));
+        o.insert("widths".into(), Value::Array(widths));
         m.insert("octave".into(), Value::Object(o));
     }
     if !regions.is_empty() {
@@ -292,6 +319,9 @@ pub fn spectrum(
     }
     Value::Object(m)
 }
+
+/// A view's band grids: the width a plot opens on, and each width offered with its band edges.
+type BandGrids = (u32, Vec<(u32, Vec<f64>)>);
 
 /// A reading row's status, shown as a word or symbol as well as a color.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -525,17 +555,30 @@ mod tests {
         ];
         let axis = Axis::new("Frequency", Some("Hz"), Scale::Log);
         let v = spectrum(&mut arrays, "t", &axis, &axis, series, None);
-        assert_eq!(v["octave"]["per_octave"], 6);
+        assert_eq!(v["octave"]["default"], 6);
+        let offered: Vec<u64> = v["octave"]["widths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| w["per_octave"].as_u64().unwrap())
+            .collect();
+        assert_eq!(offered, [1, 3, 6, 12, 24]);
         let has = |i: usize| v["series"][i].get("octave").is_some();
         assert_eq!([has(0), has(1), has(2), has(3)], [true, true, false, false]);
-        let edges = crate::octave::band(&bin_edges(&f), &flat(0.5))
-            .unwrap()
-            .edges;
-        let bands = edges.len() - 1;
-        // the view's centers and edges come last, and each density's bands are one value a band
+        assert_eq!(v["series"][0]["octave"].as_array().unwrap().len(), 5);
+        let own = crate::octave::band(&bin_edges(&f), &flat(0.5), None).unwrap();
+        // each density's bands, width by width, then each width's centers and edges, last
         let lens: Vec<usize> = arrays.iter().map(|(_, a)| a.data.len()).collect();
-        assert_eq!(lens[lens.len() - 2..], [bands, edges.len()]);
-        assert_eq!(lens.iter().filter(|l| **l == bands).count(), 3, "{lens:?}");
+        let grids: Vec<usize> = own
+            .widths
+            .iter()
+            .flat_map(|(_, b)| [b.y.len(), b.edges.len()])
+            .collect();
+        assert_eq!(lens[lens.len() - 10..], grids[..]);
+        for (_, b) in &own.widths {
+            let n = b.y.len();
+            assert_eq!(lens.iter().filter(|l| **l == n).count(), 3, "{n} {lens:?}");
+        }
         let keys: Vec<&str> = v.as_object().unwrap().keys().map(|k| k.as_str()).collect();
         assert_eq!(keys[keys.len() - 2..], ["series", "octave"]);
     }

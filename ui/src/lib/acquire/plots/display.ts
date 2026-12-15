@@ -66,6 +66,11 @@ function finiteOrNull(v: unknown): number | null {
 	return typeof v === 'number' && Number.isFinite(v) ? v : null;
 }
 
+/** Bands to the octave a plot was set to: a whole number from 1 to 48, else none chosen. */
+export function perOctaveOf(v: unknown): number | null {
+	return typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 48 ? v : null;
+}
+
 function intIn(v: unknown, [lo, hi]: readonly [number, number], fallback: number): number {
 	return typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi ? v : fallback;
 }
@@ -160,6 +165,7 @@ export function readDisplay(raw: unknown): PlotDisplay {
 		timeRender: oneOf(raw.timeRender, ['waveform', 'envelope'] as const, d.timeRender),
 		lanes: oneOf(raw.lanes, ['overlay', 'split'] as const, d.lanes),
 		spacing: oneOf(raw.spacing, ['lines', 'bands'] as const, d.spacing),
+		perOctave: perOctaveOf(raw.perOctave),
 		window_s: window,
 		notes
 	};
@@ -222,6 +228,7 @@ export function saveDisplay(d: PlotDisplay) {
 		timeRender: d.timeRender,
 		lanes: d.lanes,
 		spacing: d.spacing,
+		perOctave: d.perOctave,
 		window_s: d.window_s,
 		notes: d.notes.map((n) => ({ id: n.id, text: n.text, fx: n.fx, fy: n.fy }))
 	};

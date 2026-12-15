@@ -13,6 +13,7 @@
 import type { MimoQuantity } from '$lib/protocol/mimo';
 import { newMimoPlot, pointsForWidth, type MimoPageSpec, type MimoPlotSpec } from '$lib/acquire/display/mimoLayout';
 import type { HeatMode } from '$lib/viz/heatmap';
+import { perOctaveOf } from '$lib/acquire/plots/display';
 import { cellKind, defaultWindow, GRID_MAX, shownWindow, TILE_MAX, windowControls, type CellKind, type GridWindowSpec, type OffDiagonal } from '$lib/viz/matrixGrid';
 
 /**
@@ -33,6 +34,8 @@ export interface GridSettings {
 	open: { row: number; col: number; kind: CellKind } | null;
 	/** Each control's spectrum on its lines, or on octave bands with its lines translucent behind. */
 	spacing: 'lines' | 'bands';
+	/** On bands: the bands to the octave chosen; null for the width the service opens on. */
+	perOctave: number | null;
 }
 
 export interface HeatmapSettings {
@@ -76,7 +79,8 @@ export function gridSettings(page: MimoPageSpec): GridSettings {
 		window: { ...defaultWindow(), ...window },
 		off,
 		open: isPos(o.row) && isPos(o.col) ? { row: o.row, col: o.col, kind: CELL_KINDS.includes(o.kind as CellKind) ? (o.kind as CellKind) : cellKind(o.row, o.col, off) } : null,
-		spacing: s.spacing === 'bands' ? 'bands' : 'lines'
+		spacing: s.spacing === 'bands' ? 'bands' : 'lines',
+		perOctave: perOctaveOf(s.perOctave)
 	};
 }
 

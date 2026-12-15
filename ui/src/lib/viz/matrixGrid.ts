@@ -183,7 +183,7 @@ function elementCurve(b: Blockish, n: number, lines: number, r: number, c: numbe
  * A diagonal cell prefers the control's own spectrum (stepped, with its bands); without it, the
  * block's diagonal is drawn.
  */
-export function gridCells(n: number, off: OffDiagonal, sdm: SdmView | null, spectra: (SpectrumView | null)[], spacing: 'lines' | 'bands' = 'lines'): CellData[] {
+export function gridCells(n: number, off: OffDiagonal, sdm: SdmView | null, spectra: (SpectrumView | null)[], spacing: 'lines' | 'bands' = 'lines', perOctave: number | null = null): CellData[] {
 	const cells: CellData[] = [];
 	const lines = sdm ? sdm.x_values.length : 0;
 	const nb = sdm ? sdm.channels.length : 0;
@@ -199,7 +199,7 @@ export function gridCells(n: number, off: OffDiagonal, sdm: SdmView | null, spec
 			let marks: CellData['marks'];
 			if (own) {
 				// on octave bands when asked, each control's lines translucent behind (`bandView.ts`)
-				const drawn = spacing === 'bands' ? bandedView(own) : { view: own, lines: 0 };
+				const drawn = spacing === 'bands' ? bandedView(own, perOctave) : { view: own, lines: 0 };
 				const faint = drawn.view.series.length - drawn.lines;
 				drawn.view.series.forEach((s, k) => curves.push({ role: s.role, name: s.name, x: s.x, y: s.y, edges: s.edges, ...(k >= faint ? { alpha: LINES_ALPHA } : {}) }));
 				zones = limitZones(drawn.view.series).zones;

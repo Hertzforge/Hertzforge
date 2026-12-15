@@ -1,19 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import type { Series, SpectrumView } from '$lib/protocol/types';
-import { bandedView, hasBands } from './bandView';
+import { bandedView, bandWidth, bandWidths, hasBands, widthName } from './bandView';
 
 const lines = Float64Array.from([10, 12, 14, 16]);
 const edges = Float64Array.from([9, 11, 13, 15, 17]);
 const centers = Float64Array.from([10.6, 14.2]);
 const bandEdges = Float64Array.from([8.9, 12.6, 17.8]);
-const density = (name: string, role: Series['role'], y: number[], banded: number[]): Series => ({
+// a third of an octave: one band across all four lines
+const thirdCenters = Float64Array.from([12.6]);
+const thirdEdges = Float64Array.from([8.9, 17.8]);
+const density = (name: string, role: Series['role'], y: number[], banded: number[], third = [banded.reduce((a, b) => a + b, 0) / banded.length]): Series => ({
 	name,
 	role,
 	x: lines,
 	y: Float64Array.from(y),
 	shape: 'steps',
 	edges,
-	octave: Float64Array.from(banded)
+	octave: [Float64Array.from(third), Float64Array.from(banded)]
 });
 
 function run(extra: Series[] = []): SpectrumView {
@@ -24,7 +27,7 @@ function run(extra: Series[] = []): SpectrumView {
 		y: { label: 'PSD', unit: 'g²/Hz', scale: 'log' },
 		series: [density('Control', 'measured', [1, 9, 1, 1], [3, 1]), density('Reference', 'reference', [1, 1, 1, 1], [1, 1]), density('Abort high', 'abort', [4, 4, 4, 4], [4, 4]), ...extra],
 		regions: [{ x0: 11, x1: 13, kind: 'over' }],
-		octave: { per_octave: 6, x: centers, edges: bandEdges }
+		octave: { default: 6, widths: [{ per_octave: 3, x: thirdCenters, edges: thirdEdges }, { per_octave: 6, x: centers, edges: bandEdges }] }
 	};
 }
 
@@ -68,5 +71,24 @@ describe('a run plot on octave bands', () => {
 		delete v.octave;
 		expect(hasBands(v)).toBe(false);
 		expect(bandedView(v)).toEqual({ view: v, lines: 0 });
+	});
+
+	it('opens on the width the service names, draws the width chosen, and falls back when that one is not offered', () => {
+		const v = run();
+		expect(bandWidths(v)).toEqual([3, 6]);
+		expect(bandWidth(v, null)).toBe(6);
+		expect(bandWidth(v, 3)).toBe(3);
+		expect(bandWidth(v, 24)).toBe(6);
+		const third = bandedView(v, 3).view;
+		expect(third.series[0].x).toBe(thirdCenters);
+		expect(third.series[0].edges).toBe(thirdEdges);
+		expect(Array.from(third.series[0].y)).toEqual([2]);
+		expect(bandedView(v, 24).view.series[0].edges).toBe(bandEdges);
+		v.octave = { default: 12, widths: v.octave!.widths };
+		expect(bandWidth(v, null)).toBe(3);
+	});
+
+	it('names a width as a person reads it', () => {
+		expect([1, 3, 6, 24].map(widthName)).toEqual(['Octave', '1/3 octave', '1/6 octave', '1/24 octave']);
 	});
 });

@@ -52,6 +52,8 @@
 		off?: OffDiagonal;
 		/** Each control's spectrum on its lines, or on octave bands with its lines translucent behind. */
 		spacing?: 'lines' | 'bands';
+		/** On bands: the bands to the octave chosen; null for the width the service opens on. */
+		perOctave?: number | null;
 		/** The selected cell. */
 		selected?: { r: number; c: number } | null;
 		/** The unit of a control's spectrum, for the readout. */
@@ -60,7 +62,7 @@
 		onpin?: (k: number) => void;
 		onscroll?: (by: number) => void;
 	}
-	let { labels, pinned = [], sdm, spectra, off = 'coh_phase', spacing = 'lines', selected = $bindable(null), unit = 'g²/Hz', onopen, onpin, onscroll }: Props = $props();
+	let { labels, pinned = [], sdm, spectra, off = 'coh_phase', spacing = 'lines', perOctave = null, selected = $bindable(null), unit = 'g²/Hz', onopen, onpin, onscroll }: Props = $props();
 
 	const MATRIX_GUTTER = { left: 96, top: 26, bottom: 30 };
 	const TILE_GUTTER = { left: 4, top: 0, bottom: 30 };
@@ -76,7 +78,7 @@
 	const n = $derived(labels.length);
 	const tiles = $derived(off === 'none');
 	const GUTTER = $derived(tiles ? TILE_GUTTER : MATRIX_GUTTER);
-	const cells = $derived<CellData[]>(gridCells(n, off, sdm, spectra, spacing));
+	const cells = $derived<CellData[]>(gridCells(n, off, sdm, spectra, spacing, perOctave));
 	const xr = $derived(frequencyRange(cells));
 	const geom = $derived(tiles ? tileGeometry(width, height, n, TILE_GUTTER) : gridGeometry(width, height, n, MATRIX_GUTTER));
 	/** The drawing's height: the box's, or taller when the tiles need the page to scroll. */

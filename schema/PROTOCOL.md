@@ -278,7 +278,7 @@ hidden: a time comparison's traces are titled with the station drawn.
             "autoscale":false}],
  "link":"frequency",
  "regions":[{"x0":0.5,"x1":0.9,"kind":"frame"|"cut","label":"..."}],
- "octave":{"per_octave":6,"x":{"$array":..},"edges":{"$array":..}},
+ "octave":{"default":6,"widths":[{"per_octave":1,"x":{"$array":..},"edges":{"$array":..}},..]},
  "handles":[{"series":0,"x":100.0,"decibels":3.0,"label":"...","op":"...","params":{...}}]}
 ```
 
@@ -288,10 +288,15 @@ ceiling the controller holds a channel under; it never aborts. `link` (optional)
 group; panes with the same `link` share a cursor position on x.
 
 `octave` (optional) is the control service's: the proportional bands a run's densities are
-drawn on when the person picks Bands over Lines. `x` holds each band's center and `edges` its
-edges, one more than there are bands, on the base-ten grid of `per_octave` bands to the octave
-that `hertzforge.core.octave` uses. A series drawn as `steps` then carries `octave` (optional),
-its values on those bands: the content of its lines' bins in each band divided by the band's
+drawn on when the person picks Bands over Lines. `widths` holds one entry for each width the
+person may pick, coarsest first: 1, 3, 6, 12 and 24 bands to the octave, and the law's own when
+it controls on bands of another width (1 to 48). In each, `x` holds each band's center and
+`edges` its edges, one more than there are bands, on the base-ten grid of `per_octave` bands to
+the octave that `hertzforge.core.octave` uses, each edge rounded to ten significant figures so
+every platform's power function gives the same bands. `default` is the width a plot opens on:
+the law's own bands when it controls on bands (the band average law's `oct_order`), else 6. A
+series drawn as `steps` then carries `octave` (optional), one array for each entry of `widths`
+in the same order, its values on those bands: the content of its lines' bins in each band divided by the band's
 whole width, so the area under the curve is unchanged, not a number for a band with no line
 that is a number under it. A density thinned to an envelope is banded from the run's own lines
 before it is thinned. Only what is drawn: the run judges its abort lines on its lines, and

@@ -333,6 +333,9 @@
 							styles={p.styles}
 							spacing={display.spacing}
 							onspacing={onspec && p.bandable ? (v) => change({ spacing: v }) : undefined}
+							bandWidths={p.bandWidths}
+							bandWidth={p.bandWidth}
+							onbandwidth={onspec && p.bandable ? (n) => change({ perOctave: n }) : undefined}
 							onlegend={onspec ? (k) => toggleTrace(p.view.series[k].name) : undefined}
 							xFixed={link?.x ?? p.xFixed}
 							yFixed={p.yFixed}

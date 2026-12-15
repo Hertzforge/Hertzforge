@@ -3,6 +3,7 @@ import type { Series, SpectrumView, View } from '$lib/protocol/types';
 import { DASH_STYLES } from '$lib/viz/roles';
 import { RUN_REFERENCE } from '$lib/viz/runLook';
 import { axisRange, bandOf, cropWindow, envelopeOf, isShown, overlay, present, traceList, traceOverrides, withoutFamilies, withScales } from './present';
+import { readDisplay, saveDisplay } from './display';
 import { defaultAxis, newPlotSpec, type PlotType } from './types';
 
 const RESPONSE: PlotType = { id: 'response', words: 'Response Spectra', help: '', group: 'frequency', channels: true, time: false };
@@ -202,8 +203,10 @@ describe('a run plot in the report look', () => {
 describe('a run plot on octave bands', () => {
 	const lines = Float64Array.from([10, 12, 14, 16]);
 	const edges = Float64Array.from([9, 11, 13, 15, 17]);
-	const octave = { per_octave: 6, x: Float64Array.from([10.6, 14.2]), edges: Float64Array.from([8.9, 12.6, 17.8]) };
-	const stepped = (name: string, role: Series['role'], v: number): Series => ({ name, role, x: lines, y: lines.map(() => v), shape: 'steps', edges, octave: Float64Array.from([v, v]) });
+	const sixth = { per_octave: 6, x: Float64Array.from([10.6, 14.2]), edges: Float64Array.from([8.9, 12.6, 17.8]) };
+	const third = { per_octave: 3, x: Float64Array.from([12.6]), edges: Float64Array.from([8.9, 17.8]) };
+	const octave = { default: 6, widths: [third, sixth] };
+	const stepped = (name: string, role: Series['role'], v: number): Series => ({ name, role, x: lines, y: lines.map(() => v), shape: 'steps', edges, octave: [Float64Array.from([v]), Float64Array.from([v, v])] });
 	const view = (): SpectrumView => ({ ...psd('Control', [stepped('Control', 'measured', 1), stepped('Reference', 'reference', 1), stepped('Abort high', 'abort', 4), stepped('Abort low', 'abort', 0.25)]), octave });
 
 	it('draws the lines until Bands is picked, and offers the choice only where the service sent bands', () => {
@@ -221,9 +224,32 @@ describe('a run plot on octave bands', () => {
 		spec.display.spacing = 'bands';
 		const p = present([view()], spec, RESPONSE).panes[0];
 		expect(p.view.series.map((s) => s.name)).toEqual(['Control', 'Reference', 'Control (lines)']);
-		expect(p.view.series[0].edges).toBe(octave.edges);
+		expect(p.view.series[0].edges).toBe(sixth.edges);
 		expect(p.view.bands?.find((z) => z.kind === 'over')?.x).toEqual([8.9, 12.6, 12.6, 17.8]);
 		expect(p.styles[2]).toMatchObject({ alpha: 0.35, dash: [] });
 		expect(p.styles[0]?.alpha).toBeUndefined();
+	});
+
+	it('offers the widths the service sent, opens on its default, and draws the width chosen', () => {
+		const spec = newPlotSpec(RESPONSE);
+		spec.display.spacing = 'bands';
+		const opened = present([view()], spec, RESPONSE).panes[0];
+		expect([opened.bandWidths, opened.bandWidth]).toEqual([[3, 6], 6]);
+		spec.display.perOctave = 3;
+		const chosen = present([view()], spec, RESPONSE).panes[0];
+		expect(chosen.bandWidth).toBe(3);
+		expect(chosen.view.series[0].edges).toBe(third.edges);
+		// a width this view was not sent on draws the view's own
+		spec.display.perOctave = 24;
+		expect(present([view()], spec, RESPONSE).panes[0].view.series[0].edges).toBe(sixth.edges);
+	});
+
+	it('keeps the width chosen with the plot, and drops one that is not a width', () => {
+		const spec = newPlotSpec(RESPONSE);
+		expect(spec.display.perOctave).toBeNull();
+		const kept = (perOctave: unknown) => readDisplay({ ...saveDisplay(spec.display), perOctave }).perOctave;
+		expect(kept(12)).toBe(12);
+		expect(readDisplay(saveDisplay({ ...spec.display, perOctave: 3 })).perOctave).toBe(3);
+		for (const bad of [0, 49, 2.5, '6', null]) expect(kept(bad)).toBeNull();
 	});
 });

@@ -110,8 +110,8 @@ export interface Series {
 	shape?: SeriesShape;
 	/** Bin edges for `steps`: one more than there are y values, ascending. */
 	edges?: NumericArray;
-	/** A density's values on the view's octave bands (`SpectrumView.octave`), for a plot drawn on bands. */
-	octave?: NumericArray;
+	/** A density's values on the view's octave bands, one array for each of `SpectrumView.octave.widths`, for a plot drawn on bands. */
+	octave?: NumericArray[];
 	/**
 	 * Present when the service decimated the series to the plot's width: each point stands for
 	 * an interval of the original lines, `y` its largest value and `y_min` its smallest. Drawn as
@@ -124,6 +124,13 @@ export interface Series {
 	color?: string;
 	/** False: the curve takes no part in the y range the plot sets itself (a model's prediction), and is clipped to it. */
 	autoscale?: false;
+}
+
+/** One width of octave bands a run's spectrum is sent on. */
+export interface OctaveWidth {
+	per_octave: number;
+	x: NumericArray;
+	edges: NumericArray;
 }
 
 export type SeriesShape = 'line' | 'steps' | 'law';
@@ -140,10 +147,12 @@ export interface SpectrumView {
 	/** Spans of x shaded behind the curves: frames averaged from, or spans cut away. */
 	regions?: Region[];
 	/**
-	 * The octave bands the densities' `octave` values are on: each band's center in `x` and its
-	 * edges, one more than there are bands. Sent by the control service with a run's spectra.
+	 * The octave bands the densities' `octave` values are on, one entry for each width offered
+	 * (bands to the octave, coarsest first): each band's center in `x` and its edges, one more
+	 * than there are bands. `default` is the width a plot opens on: the law's own bands when it
+	 * controls on bands, else a sixth. Sent by the control service with a run's spectra.
 	 */
-	octave?: { per_octave: number; x: NumericArray; edges: NumericArray };
+	octave?: { default: number; widths: OctaveWidth[] };
 	/** Places on a series to drag up and down, which run `op` with `decibels` on release. */
 	handles?: SpectrumHandle[];
 	/** Sets of series shown one at a time, chosen from a list: a channel each, say. */

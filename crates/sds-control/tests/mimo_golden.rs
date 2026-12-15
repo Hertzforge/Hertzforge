@@ -513,6 +513,7 @@ fn the_mimo_data_frame_is_built_byte_for_byte() {
         unit: "g",
         bands: vec![([3.0, 3.0], [6.0, 6.0]); 2],
         df_hz: 6.25,
+        own_bands: None,
     };
     let plot = |id: &str, quantity: &'static str, selector: Selector| MimoPlot {
         id: id.into(),

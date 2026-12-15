@@ -163,9 +163,9 @@ describe('what each cell draws', () => {
 				y: F([1, 1]),
 				shape: 'steps' as const,
 				edges: F([15, 30, 50]),
-				octave: F([1])
+				octave: [F([1]), F([1, 1])]
 			})),
-			octave: { per_octave: 6, x: F([28]), edges: F([14, 56]) }
+			octave: { default: 6, widths: [{ per_octave: 6, x: F([28]), edges: F([14, 56]) }, { per_octave: 12, x: F([20, 40]), edges: F([14, 28, 56]) }] }
 		};
 		const lines = gridCells(2, 'none', null, [own, null])[0];
 		expect(lines.curves.every((c) => c.alpha === undefined && c.x.length === 2)).toBe(true);
@@ -180,6 +180,10 @@ describe('what each cell draws', () => {
 		// the translucent lines reach the drawing
 		const g = tileGeometry(400, 300, 2, { left: 4, top: 0, bottom: 30 });
 		expect(prepareGrid([bands], g)[0].paths.map((q) => q.alpha)).toEqual([undefined, undefined, 0.35]);
+		// a twelfth chosen: each control on its two twelfth-octave bands
+		const twelfth = gridCells(2, 'none', null, [own, null], 'bands', 12)[0];
+		expect(twelfth.curves.map((c) => c.x.length)).toEqual([2, 2, 2, 2]);
+		expect(Array.from(twelfth.curves[0].edges ?? [])).toEqual([14, 28, 56]);
 	});
 
 	it('a cross term is drawn stepped like the diagonal: flat across each bin, risers at the shared edges', () => {
