@@ -27,7 +27,7 @@ STATE_KEYS = ['run_id', 'state', 'phase', 'title', 'source', 'station', 'grid', 
               'shape', 'phase_specified', 'mode', 'levels_db', 'level_db', 'rung',
               'frequency_hz', 'direction', 'sweeps', 'steps', 'held', 'request_held',
               'elapsed_s', 'at_level_s', 'remaining_s', 'alarm', 'notch', 'notch_scale',
-              'identification', 'review', 'law', 'feasibility', 'end', 'record']
+              'identification', 'identification_s', 'review', 'law', 'feasibility', 'end', 'record']
 
 
 def test_every_mimo_sine_golden_is_checked_here():
