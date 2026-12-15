@@ -1571,6 +1571,13 @@ pub fn quantity_of(
                     y: t.y,
                 }));
             }
+            if let Some(n) = get(MimoQuantity::Noise(*i)) {
+                out.extend(n.traces.into_iter().map(|t| Curve {
+                    name: "Noise floor".into(),
+                    role: Role::Other,
+                    y: t.y,
+                }));
+            }
             let names = [
                 ("reference", "Reference", Role::Reference),
                 ("alarm upper", "Alarm high", Role::Tolerance),
@@ -1985,8 +1992,10 @@ impl Actor {
             return;
         };
         let r: Result<Option<Result<(), MimoError>>, Panicked> = match state {
-            MimoState::NoiseFloor => self.call(|s| s.run_noise_floor()),
-            MimoState::SysId => self.call(|s| s.run_identification()),
+            // One segment a step, so the plots fill in and a stop is answered as the
+            // noise floor and the identification are measured.
+            MimoState::NoiseFloor => self.call(|s| s.noise_floor_step()),
+            MimoState::SysId => self.call(|s| s.identification_step()),
             MimoState::Gate | MimoState::Predict => self.call(|s| s.proceed()),
             MimoState::Engaged | MimoState::FullLevel => self.call(|s| s.loop_tick().map(|_| ())),
             MimoState::Stopped | MimoState::Aborted => {
