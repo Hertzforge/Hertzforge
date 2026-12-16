@@ -604,29 +604,77 @@ impl Dt9837Backend {
         ));
     }
 
-    /// Stop the output scan, put 0 V on the output and end the service thread.
+    /// Zero the output ring, stop the output scan, put 0 V on the output and
+    /// end the service thread.
+    ///
+    /// When the stop fails the ring (all zeros) and the service thread are
+    /// kept, so the buffer stays alive while the card may still play it and
+    /// the service keeps retrying the stop. The backend is then faulted and
+    /// refuses to arm until the stop has gone through.
     fn halt_output(&mut self) {
-        if let Some(mut s) = self.service.take() {
-            s.shutdown();
-        }
-        if self.cfg.output.is_none() {
-            return;
-        }
-        let Some(shared) = self.shared.clone() else {
+        let Some(shared) = self.shared.clone().filter(|_| self.cfg.output.is_some()) else {
+            self.end_service();
             return;
         };
-        let mut g = shared.ring();
-        let mut d = shared.driver();
-        let _ = d.stop_output_scan();
-        if let Err(e) = d.write_output_value(0.0) {
-            self.warnings.push(format!(
+        let outcome = {
+            let mut g = shared.ring();
+            let mut d = shared.driver();
+            match g.as_mut() {
+                Some(r) => r.stop_at_zero(d.as_mut()).map_err(|e| {
+                    if r.stop_pending && r.tripped.is_none() {
+                        r.tripped = Some(e.clone());
+                    }
+                    (e, r.stop_pending)
+                }),
+                None => match d.stop_output_scan() {
+                    Err(e) => Err((e, true)),
+                    Ok(()) => d.write_output_value(0.0).map_err(|e| (e, false)),
+                },
+            }
+        };
+        match outcome {
+            Err((e, true)) => {
+                self.faulted = true;
+                self.warnings.push(format!(
+                    "the output scan did not stop ({e}); its buffer is all zeros and is kept, and \
+                     the stop is retried"
+                ));
+                if self.service.is_none() && shared.ring().is_some() {
+                    match Service::spawn(Arc::clone(&shared)) {
+                        Ok(s) => self.service = Some(s),
+                        Err(e) => self.warnings.push(format!(
+                            "could not start the thread that retries the output stop: {e}"
+                        )),
+                    }
+                }
+                return;
+            }
+            Err((e, false)) => self.warnings.push(format!(
                 "writing 0 V to the output after the stop failed: {e}"
-            ));
+            )),
+            Ok(()) => {}
         }
+        // Stopped: the service has nothing left to watch. It is joined
+        // without either lock held.
+        self.end_service();
+        let mut g = shared.ring();
         if let Some(why) = g.as_mut().and_then(|r| r.tripped.take()) {
             self.warnings.push(why.to_string());
         }
         *g = None;
+    }
+
+    fn end_service(&mut self) {
+        if let Some(mut s) = self.service.take() {
+            s.shutdown();
+        }
+    }
+
+    /// True while an output scan from an earlier run has not stopped.
+    fn output_stop_pending(&self) -> bool {
+        self.shared
+            .as_ref()
+            .is_some_and(|s| s.ring().as_ref().is_some_and(|r| r.stop_pending))
     }
 
     fn ring_error(&mut self) -> Option<HalError> {
@@ -808,6 +856,7 @@ impl Backend for Dt9837Backend {
         if let Some(s) = self.shared.take() {
             s.driver().close();
         }
+        self.end_service();
         self.state = State::Closed;
         Ok(())
     }
@@ -869,6 +918,17 @@ impl Backend for Dt9837Backend {
             }
         }
         let shared = self.shared()?;
+        if self.output_stop_pending() {
+            // Retry here as well; the service thread is retrying too.
+            self.halt_output();
+            if self.output_stop_pending() {
+                return Err(HalError::Io(
+                    "the output scan from the last run has not stopped; its buffer is all zeros \
+                     and the stop is being retried"
+                        .into(),
+                ));
+            }
+        }
         self.start_input_scan()?;
         self.settle_iepe_inputs()?;
         if let Some(out) = self.cfg.output.as_ref() {

@@ -95,6 +95,9 @@ pub(crate) struct OutputRing {
     pub closing: bool,
     /// Why the service thread stopped the output, once it has.
     pub tripped: Option<DtError>,
+    /// A stop of the output scan failed: the buffer is all zeros and is
+    /// kept, and the service thread retries the stop.
+    pub stop_pending: bool,
     pub last_write: Instant,
     silence: Duration,
     ceiling_v: f64,
@@ -124,6 +127,7 @@ impl OutputRing {
             started: false,
             closing: false,
             tripped: None,
+            stop_pending: false,
             last_write: Instant::now(),
             silence,
             ceiling_v,
@@ -242,12 +246,31 @@ impl OutputRing {
         None
     }
 
-    /// Stop the output scan, put 0 V on the output and record `why`.
-    pub fn trip(&mut self, drv: &mut dyn DtDriver, why: DtError) {
-        let _ = drv.stop_output_scan();
-        let _ = drv.write_output_value(0.0);
+    /// Zero every slot, then stop the output scan and put 0 V on the output.
+    ///
+    /// Zeroing first means a scan that will not stop plays silence once the
+    /// drive already in the library's transfers has played, never old drive
+    /// coming round the ring. When the stop fails the ring stays started with
+    /// [`OutputRing::stop_pending`] set, so the buffer is kept and the service
+    /// thread retries.
+    pub fn stop_at_zero(&mut self, drv: &mut dyn DtDriver) -> Result<(), DtError> {
+        for a in 0..self.cap {
+            self.buf.set(a as usize, 0.0);
+        }
+        if let Err(e) = drv.stop_output_scan() {
+            self.stop_pending = true;
+            return Err(e);
+        }
+        self.stop_pending = false;
         self.started = false;
+        drv.write_output_value(0.0)
+    }
+
+    /// Stop the output at 0 V (see [`OutputRing::stop_at_zero`]) and record
+    /// `why`. Nothing more is written once tripped.
+    pub fn trip(&mut self, drv: &mut dyn DtDriver, why: DtError) {
         self.tripped = Some(why);
+        let _ = self.stop_at_zero(drv);
     }
 }
 
@@ -281,7 +304,12 @@ pub(crate) fn service_once(shared: &Shared) {
     let Some(r) = ring.as_mut() else {
         return;
     };
-    if !r.started {
+    if r.stop_pending {
+        let mut drv = shared.driver();
+        let _ = r.stop_at_zero(drv.as_mut());
+        return;
+    }
+    if !r.started || r.tripped.is_some() {
         return;
     }
     let mut drv = shared.driver();
@@ -473,6 +501,40 @@ mod tests {
         assert!(probe.dac_history().contains(&0.5), "the drive never played");
         assert!(!probe.output_running());
         assert_eq!(probe.pin_v(), 0.0);
+    }
+
+    /// A trip whose stop fails zeroes the whole buffer first, so the scan
+    /// that keeps running plays silence and never old drive coming round,
+    /// and the service retries the stop until it goes through.
+    #[test]
+    fn a_trip_whose_stop_fails_plays_zeros_and_the_stop_is_retried() {
+        let lead = 8;
+        let (shared, probe, rate, mut svc) = running_service(lead, 32, Duration::from_millis(30));
+        probe.fail_output_stops(u32::MAX);
+        assert!(
+            wait_tripped(&shared).is_some(),
+            "the silent writer was not tripped"
+        );
+        assert!(probe.output_running(), "setup: the stop did not fail");
+        let cap = shared.ring().as_ref().unwrap().capacity();
+        let at = probe.dac_history().len();
+        probe.advance(3.0 * cap as f64 / rate);
+        let dac = probe.dac_history();
+        let tail = &dac[at + lead + 1..];
+        assert!(
+            tail.iter().all(|v| *v == 0.0),
+            "old drive came round {} frames after the trip",
+            tail.iter().position(|v| *v != 0.0).unwrap_or(0)
+        );
+        probe.fail_output_stops(0);
+        let t0 = Instant::now();
+        while probe.output_running() && t0.elapsed() < Duration::from_secs(1) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(!probe.output_running(), "the stop was not retried");
+        assert_eq!(probe.pin_v(), 0.0);
+        assert!(!shared.ring().as_ref().unwrap().stop_pending);
+        svc.shutdown();
     }
 
     #[test]

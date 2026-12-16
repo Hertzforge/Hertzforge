@@ -386,7 +386,7 @@ mod imp {
                 )
             };
             self.check(code, "starting the input scan")?;
-            self.in_ring = Some(ring.clone());
+            leak_unstopped(self.in_ring.replace(ring.clone()));
             Ok(rate)
         }
 
@@ -409,7 +409,7 @@ mod imp {
                 )
             };
             self.check(code, "starting the output scan")?;
-            self.out_ring = Some(ring.clone());
+            leak_unstopped(self.out_ring.replace(ring.clone()));
             Ok(rate)
         }
     }
@@ -546,8 +546,14 @@ mod imp {
             let h = self.handle()?;
             // SAFETY: a plain call on an open handle.
             let code = unsafe { (self.api.daq_in_stop)(h) };
+            // The buffer is released only once its scan has stopped: the
+            // library's transfer thread may still be writing into it.
+            self.check(
+                code,
+                "stopping the input scan (its buffer is kept until a stop succeeds)",
+            )?;
             self.in_ring = None;
-            self.check(code, "stopping the input scan")
+            Ok(())
         }
 
         fn start_output_scan(&mut self, rate_hz: f64, ring: &ScanBuffer) -> Result<f64, DtError> {
@@ -562,8 +568,14 @@ mod imp {
             let h = self.handle()?;
             // SAFETY: a plain call on an open handle.
             let code = unsafe { (self.api.aout_stop)(h) };
+            // The buffer is released only once its scan has stopped: the
+            // library's transfer thread may still be reading it.
+            self.check(
+                code,
+                "stopping the output scan (its buffer is kept until a stop succeeds)",
+            )?;
             self.out_ring = None;
-            self.check(code, "stopping the output scan")
+            Ok(())
         }
 
         fn write_output_value(&mut self, volts: f64) -> Result<(), DtError> {
@@ -580,16 +592,34 @@ mod imp {
         fn close(&mut self) {
             if let Some(h) = self.handle.take() {
                 // SAFETY: plain calls on the open handle, which is then gone.
-                unsafe {
-                    (self.api.daq_in_stop)(h);
-                    (self.api.aout_stop)(h);
+                let (in_code, out_code) = unsafe {
+                    let i = (self.api.daq_in_stop)(h);
+                    let o = (self.api.aout_stop)(h);
                     (self.api.disconnect)(h);
                     (self.api.release)(h);
+                    (i, o)
+                };
+                // A scan whose stop failed may still be served by a library
+                // thread; its buffer is leaked rather than freed under it.
+                if in_code != ERR_NO_ERROR {
+                    leak_unstopped(self.in_ring.take());
+                }
+                if out_code != ERR_NO_ERROR {
+                    leak_unstopped(self.out_ring.take());
                 }
             }
             self.in_ring = None;
             self.out_ring = None;
             self.descriptor = None;
+        }
+    }
+
+    /// Leak a scan buffer the library may still use: one whose stop did not
+    /// succeed. Freeing it could let the library's transfer thread read or
+    /// write freed memory; a leak of one ring is the lesser harm.
+    fn leak_unstopped(ring: Option<ScanBuffer>) {
+        if let Some(r) = ring {
+            std::mem::forget(r);
         }
     }
 

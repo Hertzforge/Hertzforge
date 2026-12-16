@@ -213,6 +213,41 @@ fn a_writer_back_after_the_frontier_passed_hears_the_underrun() {
     assert!(b.poll_status().faulted, "output_space hid the underrun");
 }
 
+/// A stop the card refuses leaves the output scan running on a buffer of
+/// zeros that is kept alive, faults the backend, refuses the next arm, and
+/// is retried until it goes through.
+#[test]
+fn an_output_that_will_not_stop_plays_zeros_and_the_stop_is_retried() {
+    let (mut b, p) = running(256);
+    pump(&mut b, 0.3, 1.0);
+    p.fail_output_stops(u32::MAX);
+    b.stop().unwrap();
+    assert!(p.output_running(), "setup: the stop did not fail");
+    assert!(b.poll_status().faulted);
+    assert!(b.take_warnings().iter().any(|w| w.contains("did not stop")));
+    let at = p.dac_history().len();
+    // Long enough for the scan to come round the whole buffer.
+    std::thread::sleep(Duration::from_millis(1500));
+    let dac = p.dac_history();
+    assert!(
+        dac.len() > at + 12_000,
+        "setup: the scan did not keep running"
+    );
+    assert!(
+        dac[at..].iter().all(|v| *v == 0.0),
+        "old drive came round after the failed stop"
+    );
+    assert!(b.arm().is_err(), "armed over a scan that never stopped");
+    p.fail_output_stops(0);
+    let t0 = Instant::now();
+    while p.output_running() && t0.elapsed() < Duration::from_secs(1) {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(!p.output_running(), "the stop was not retried");
+    assert_eq!(p.pin_v(), 0.0);
+    b.arm().unwrap();
+}
+
 #[test]
 fn an_unplug_mid_run_is_disconnected() {
     let (mut b, p) = running(256);

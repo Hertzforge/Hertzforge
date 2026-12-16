@@ -280,6 +280,11 @@ impl EmulatorProbe {
         s.input.as_ref().map_or(0, |i| i.frames)
     }
 
+    /// The next `n` output stops fail and leave the scan running (0 clears).
+    pub fn fail_output_stops(&self, n: u32) {
+        self.lock().failing_stops = n;
+    }
+
     /// The input scan stops with the library's overrun error.
     pub fn inject_input_overrun(&self) {
         let mut s = self.lock();
@@ -424,6 +429,8 @@ struct Sim {
     input: Option<InScan>,
     output_starts: usize,
     input_starts: usize,
+    /// Output stops still to refuse.
+    failing_stops: u32,
 }
 
 impl Sim {
@@ -450,6 +457,7 @@ impl Sim {
             input: None,
             output_starts: 0,
             input_starts: 0,
+            failing_stops: 0,
         }
     }
 
@@ -864,6 +872,14 @@ impl DtDriver for Emulator {
             return Err(not_connected("stop output scan"));
         }
         s.catch_up();
+        if s.failing_stops > 0 && s.output.as_ref().is_some_and(|o| o.running) {
+            s.failing_stops -= 1;
+            return Err(DtError::Driver {
+                code: 1,
+                text: "unhandled exception".into(),
+                context: "emulated module: stop output scan".into(),
+            });
+        }
         let t = s.now();
         s.end_output(t, None);
         Ok(())
