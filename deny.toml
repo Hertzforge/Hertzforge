@@ -80,6 +80,7 @@ deny = [
     "hertzforge-mimo-sine-laws",  # the law check's simulated stations (`simulator`)
     # Test fixtures only (dev-dependencies).
     "hertzforge-engine",
+    "hertzforge-calibration",
     "hertzforge-explorer-host",
     "hertzforge-playback",
     "hertzforge-modal-test",
