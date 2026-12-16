@@ -49,7 +49,8 @@ export interface ShellConfig {
 	 * resonance grows to an envelope abort), `mock_feasibility=exceeds`, `mock_coherence`,
 	 * `mock_record=unwritable|problem` (a Random run's record refused at arm, or failing as it runs),
 	 * `mock_sim=<inputs>x<outputs>` (the simulator's channels, default 8x1), `mock_twr_trip=envelope|limit`
-	 * (a MIMO TWR run's second rung trips).
+	 * (a MIMO TWR run's second rung trips), `mock_dt9837=card|emulator|both` (the DT9837A scan lists a
+	 * physical card, the emulator, or both; default neither, as with no driver library).
 	 */
 	mockControl: ControlServerOptions;
 }
@@ -100,6 +101,8 @@ export function readConfig(search: string): ShellConfig {
 			speed: num(q.get('mock_speed')),
 			niReal: q.get('mock_ni') === 'real' ? true : undefined,
 			niInstalled: q.get('mock_ni') === 'absent' ? false : undefined,
+			dt9837Card: q.get('mock_dt9837') === 'card' || q.get('mock_dt9837') === 'both' ? true : undefined,
+			dt9837Emulator: q.get('mock_dt9837') === 'emulator' || q.get('mock_dt9837') === 'both' ? true : undefined,
 			abortDemoAtS: num(q.get('mock_abort_at')),
 			feasibilityExceeds: q.get('mock_feasibility') === 'exceeds' ? true : undefined,
 			coherence: num(q.get('mock_coherence')),
