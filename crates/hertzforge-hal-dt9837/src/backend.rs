@@ -24,17 +24,20 @@
 //!   not assumed; it is measured from the readback at every start
 //!   ([`Dt9837Backend::output_to_input_offset_frames`]).
 //! - `stop` lets what is queued play, tapers from the last drive frame to zero
-//!   over 250 ms, waits for the taper to reach the pin, stops the output scan
-//!   and writes 0 V. `emergency_stop` does the same with a 25 ms taper, and
-//!   also stops the input scan.
+//!   over 250 ms, waits for the taper to reach the pin, then zeroes the
+//!   buffer, stops the output scan and writes 0 V. `emergency_stop` does not
+//!   play out the queue: it replaces the drive the library has not taken yet
+//!   with a 25 ms taper starting 25 ms past the library's position, then does
+//!   the same, and also stops the input scan.
 //!
 //! # Latency
 //!
 //! The library takes drive from the host's buffer well ahead of the pin (its
 //! transfers in flight plus the module's FIFO: about 480 ms at 51.2 kHz).
 //! Drive inside that lead is committed: neither a stop nor an abort can take it
-//! back, so on a real card the abort latency is at least the lead. No bound is
-//! declared for a real card; the emulator states one.
+//! back, so on a real card the abort latency is at least the lead, plus the
+//! 25 ms splice margin and the 25 ms taper. No bound is declared for a real
+//! card; the emulator states one.
 
 use crate::clock::{self, ClockKey, DriverBinding, START_SEPARATE_INPUT_FIRST};
 use crate::config::{plan_from_table, DtConfig, DtInterface, OUTPUT_RANGE_V};
@@ -57,6 +60,10 @@ use std::time::{Duration, Instant};
 pub const CONTROLLED_STOP_RAMP_MS: f64 = 250.0;
 /// The abort's taper, ms.
 pub const ABORT_RAMP_MS: f64 = 25.0;
+/// How far past the driver's position an abort's taper replaces the queued
+/// drive: more than two of the library's 10 ms transfers, which it may take
+/// while the taper is written.
+pub const ABORT_SPLICE_MARGIN_S: f64 = 0.025;
 /// The output's resolution: 24 bits over 20 V.
 pub const OUTPUT_STEP_V: f64 = 2.0 * OUTPUT_RANGE_V / 16_777_216.0;
 /// The input ring holds at least this many seconds.
@@ -513,17 +520,7 @@ impl Dt9837Backend {
             r.closing = true;
             r.last_frame
         };
-        let n = ((ms / 1000.0) * rate).round() as usize;
-        let ramp: Vec<f32> = if start != 0.0 && n >= 2 {
-            (0..n)
-                .map(|k| {
-                    let w = 0.5 * (1.0 + (std::f64::consts::PI * k as f64 / (n - 1) as f64).cos());
-                    (f64::from(start) * w) as f32
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let ramp = raised_cosine(start, ms, rate);
         let deadline = Instant::now() + Duration::from_secs_f64((ms * 4.0 / 1000.0).max(0.05));
         let mut sent = 0usize;
         while sent < ramp.len() && Instant::now() < deadline {
@@ -564,8 +561,63 @@ impl Dt9837Backend {
                 ramp.len()
             ));
         }
-        // Wait for the last frame written to reach the pin: the driver has
-        // taken it plus its lead.
+        self.wait_played(&shared, rate);
+    }
+
+    /// The abort's taper. Rather than play out everything queued and then
+    /// taper, it replaces the drive the driver has not taken yet: a 25 ms
+    /// taper starting [`ABORT_SPLICE_MARGIN_S`] past the driver's position,
+    /// then silence. What the driver has already taken (on a real card, the
+    /// uldaq lead in its transfers) still plays; the margin covers the
+    /// transfers it may take while the splice is written. If the driver
+    /// reached the splice meanwhile, the taper may step, and that is
+    /// reported. A queue shorter than the margin is tapered at its end.
+    fn abort_taper(&mut self) {
+        let Some(shared) = self.shared.clone() else {
+            return;
+        };
+        let rate = self.rate();
+        let margin = (ABORT_SPLICE_MARGIN_S * rate).ceil() as u64;
+        let spliced = {
+            let mut g = shared.ring();
+            let Some(r) = g.as_mut() else {
+                return;
+            };
+            if !r.started || r.tripped.is_some() {
+                return;
+            }
+            let mut d = shared.driver();
+            if r.refresh(d.as_mut()).is_err() {
+                return;
+            }
+            let at = r.device + margin;
+            if at >= r.write {
+                None
+            } else {
+                r.closing = true;
+                let ramp = raised_cosine(r.value_at(at - 1), ABORT_RAMP_MS, rate);
+                r.splice(at, &ramp);
+                let torn = r.refresh(d.as_mut()).is_ok() && r.device > at;
+                Some((ramp, torn))
+            }
+        };
+        let Some((ramp, torn)) = spliced else {
+            self.taper_and_drain(ABORT_RAMP_MS);
+            return;
+        };
+        if torn {
+            self.warnings.push(
+                "the driver took drive while the abort taper replaced it; the taper may step"
+                    .into(),
+            );
+        }
+        self.stop_drive = ramp;
+        self.wait_played(&shared, rate);
+    }
+
+    /// Wait for the last frame written to reach the pin: the driver has taken
+    /// it plus its lead.
+    fn wait_played(&mut self, shared: &Arc<Shared>, rate: f64) {
         let (target, behind) = {
             let g = shared.ring();
             match g.as_ref() {
@@ -737,17 +789,31 @@ impl Dt9837Backend {
         }
     }
 
-    /// The emulator's abort latency: everything committed ahead of the pin
-    /// plays before the abort's taper (the lead and the queue), then the taper,
-    /// plus a service poll. None for a real card.
+    /// The emulator's abort latency: the lead the driver has taken and the
+    /// splice margin play before the abort's taper, then the taper, plus a
+    /// service poll. None for a real card.
     fn abort_bound(&self) -> Option<Duration> {
         if !self.emulated || self.cfg.output.is_none() || self.shared.is_none() {
             return None;
         }
-        let frames = self.lead + self.queue_limit;
-        let s = frames as f64 / self.rate() + ABORT_RAMP_MS / 1000.0;
+        let frames = self.lead as f64 + (ABORT_SPLICE_MARGIN_S * self.rate()).ceil();
+        let s = frames / self.rate() + ABORT_RAMP_MS / 1000.0;
         Some(Duration::from_secs_f64(s) + ring::SERVICE_POLL)
     }
+}
+
+/// A raised-cosine ramp from `start` to zero over `ms`; empty from zero.
+fn raised_cosine(start: f32, ms: f64, rate: f64) -> Vec<f32> {
+    let n = ((ms / 1000.0) * rate).round() as usize;
+    if start == 0.0 || n < 2 {
+        return Vec::new();
+    }
+    (0..n)
+        .map(|k| {
+            let w = 0.5 * (1.0 + (std::f64::consts::PI * k as f64 / (n - 1) as f64).cos());
+            (f64::from(start) * w) as f32
+        })
+        .collect()
 }
 
 impl Backend for Dt9837Backend {
@@ -1233,7 +1299,7 @@ impl Backend for Dt9837Backend {
 
     fn emergency_stop(&mut self) -> Result<(), HalError> {
         if self.state == State::Running && self.cfg.output.is_some() {
-            self.taper_and_drain(ABORT_RAMP_MS);
+            self.abort_taper();
         }
         self.halt_output();
         // An abort ends the test: the input scan goes too, and the next arm

@@ -222,6 +222,30 @@ impl OutputRing {
         n
     }
 
+    /// The sample in absolute slot `at` (one still in the ring).
+    pub fn value_at(&self, at: u64) -> f32 {
+        self.buf.get((at % self.cap) as usize) as f32
+    }
+
+    /// Replace everything queued from absolute slot `at` on: `ramp` goes at
+    /// `at`, the rest of the old queue becomes silence, and the write
+    /// position moves to the ramp's end. `at` must be at or past the
+    /// driver's position; slots it has taken are never touched.
+    pub fn splice(&mut self, at: u64, ramp: &[f32]) {
+        let at = at.max(self.device);
+        let end = at + ramp.len() as u64;
+        for (k, &v) in ramp.iter().enumerate() {
+            self.buf
+                .set(((at + k as u64) % self.cap) as usize, f64::from(v));
+        }
+        for a in end..self.write {
+            self.buf.set((a % self.cap) as usize, 0.0);
+        }
+        self.write = end;
+        self.last_frame = ramp.last().copied().unwrap_or(0.0);
+        self.last_write = Instant::now();
+    }
+
     /// Why the output must be stopped now, if it must.
     pub fn verdict(&self) -> Option<DtError> {
         if !self.started || self.closing || self.tripped.is_some() {
@@ -612,6 +636,36 @@ mod tests {
         assert_eq!(ring.free(), 0);
         assert_eq!(ring.write(&[0.5; 10]), 0);
         assert!(matches!(ring.verdict(), Some(DtError::Underrun(_))));
+    }
+
+    /// An abort's splice keeps what lies before it, puts its ramp at the
+    /// splice point and silences the rest of the old queue.
+    #[test]
+    fn a_splice_replaces_the_queue_from_its_point_and_silences_the_rest() {
+        let (mut drv, probe, rate) = emu(8);
+        let mut ring = OutputRing::new(8, 64, rate, Duration::from_secs(60), 10.0);
+        ring.write(&[0.25; 72]);
+        start(&mut ring, drv.as_mut(), rate);
+        probe.advance(10.0 / rate);
+        ring.refresh(drv.as_mut()).unwrap();
+        let old_write = ring.write;
+        let at = ring.device + 5;
+        ring.splice(at, &[0.2, 0.1, 0.0]);
+        assert_eq!(ring.write, at + 3);
+        assert_eq!(ring.value_at(at - 1), 0.25);
+        assert_eq!(
+            [
+                ring.value_at(at),
+                ring.value_at(at + 1),
+                ring.value_at(at + 2)
+            ],
+            [0.2, 0.1, 0.0]
+        );
+        assert!((at + 3..old_write).all(|a| ring.value_at(a) == 0.0));
+        probe.advance(200.0 / rate);
+        let dac = probe.dac_history();
+        assert!(dac.iter().filter(|v| **v == 0.25).count() as u64 <= at);
+        assert!(dac.contains(&f64::from(0.2f32)) && dac.contains(&f64::from(0.1f32)));
     }
 
     #[test]

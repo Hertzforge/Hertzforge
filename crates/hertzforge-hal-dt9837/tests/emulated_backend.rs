@@ -157,6 +157,38 @@ fn abort_tapers_the_drive_to_zero_within_25_ms() {
     assert!(!p.output_running() && !p.input_running());
 }
 
+/// An abort does not play out the queued drive: it replaces what the
+/// driver has not taken, so the pin is at zero within the lead, the splice
+/// margin and the 25 ms taper of the abort, however deep the queue.
+#[test]
+fn an_abort_replaces_the_queued_drive_instead_of_playing_it_out() {
+    let lead = 256;
+    let mut cfg = in_out();
+    cfg.lookahead_blocks = 16; // 3200 frames queued: 320 ms
+    let (mut b, p) = backend(params(1.0, lead), cfg, RATE, BLOCK);
+    b.open().unwrap();
+    b.arm().unwrap();
+    b.start().unwrap();
+    pump(&mut b, 0.3, -2.0);
+    let at = p.dac_history().len();
+    b.emergency_stop().unwrap();
+    let taper = b.take_stop_drive();
+    assert_eq!(taper[0], -2.0);
+    let dac = p.dac_history();
+    let last = dac.iter().rposition(|v| *v != 0.0).unwrap();
+    let frames = (last + 1 - at) as f64;
+    let bound = lead as f64 + 0.025 * RATE + 0.025 * RATE + 0.005 * RATE;
+    assert!(
+        frames <= bound,
+        "the pin reached zero {frames} frames after the abort; bound {bound}"
+    );
+    let played: Vec<f32> = dac[last + 2 - taper.len()..=last + 1]
+        .iter()
+        .map(|v| *v as f32)
+        .collect();
+    assert_eq!(played, taper, "the pin did not play the abort taper");
+}
+
 #[test]
 fn a_stalled_writer_stops_the_output_at_zero_and_the_next_read_says_why() {
     let (mut b, p) = running(256);
