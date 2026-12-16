@@ -15,7 +15,7 @@
 import { untrack } from 'svelte';
 import { regresses } from '../runOrder';
 import type { ServiceClient } from '$lib/protocol/client.svelte';
-import type { ChannelRow, ProjectObject } from '$lib/protocol/types';
+import type { ChannelRow, ProjectObject, StationClass } from '$lib/protocol/types';
 import {
 	isFullCheck,
 	isRun,
@@ -370,7 +370,7 @@ export class PlaybackStore {
 		return this.now?.progress.elapsed_s ?? null;
 	}
 
-	get source(): { source: 'SIM' | 'HARDWARE'; cls: 'sim' | 'ni_simulated' | 'ni_real' } | null {
+	get source(): { source: 'SIM' | 'HARDWARE'; cls: StationClass } | null {
 		const s = this.run_;
 		if (s) return { source: s.source, cls: s.class };
 		return this.acq.source;

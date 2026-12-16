@@ -2,7 +2,7 @@
  * The Acquire & Control store against the mock control service, through the real client and
  * codec: control of the service, the station, the channel table, the setup and the run.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished } from 'vitest';
 import { ServiceClient } from '$lib/protocol/client.svelte';
 import { createControlServer, type ControlServerOptions } from '$lib/protocol/mock/control';
 import { mockSocketFactory, type MockConnection, type MockServer } from '$lib/protocol/mock/socket';
@@ -193,6 +193,67 @@ describe('station and channel table', () => {
 		expect(acq.tableCheck?.errors).toEqual([]);
 		expect(await acq.applyTable()).toBe(true);
 		expect(acq.tableDirty).toBe(false);
+		client.close();
+	});
+
+	it('selects the DT9837A emulator by its kind, binds its channels, and names it SIM', async () => {
+		const { acq, client } = await controller({ dt9837Emulator: true });
+		acq.chooseStation('dt9837');
+		// the scan's one DT9837A is the draft's device
+		expect(acq.stationDraft.devices).toEqual(['DT9837A-EMU']);
+		expect(await acq.useStation()).toBe(true);
+		expect(acq.experimentalAsk).toBeNull();
+		expect([acq.selected?.kind, acq.selected?.class, acq.source?.source]).toEqual(['dt9837', 'dt9837_emulated', 'SIM']);
+		expect(acq.hardware?.kind).toBe('dt9837');
+		expect(acq.rows[0].physical).toEqual({ device: 'DT9837A-EMU', channel: 'DT9837A-EMU/ai0' });
+		expect(acq.rows[1].physical).toEqual({ device: 'DT9837A-EMU', channel: 'DT9837A-EMU/ao0' });
+		client.close();
+	});
+
+	it('asks once before using a physical DT9837A, and sends the acknowledgment only after it is confirmed', async () => {
+		const { acq, client } = await controller({ dt9837Card: true });
+		acq.chooseStation('dt9837');
+		expect(acq.stationDraft.devices).toEqual(['DT9837A-1']);
+		expect(await acq.useStation()).toBe(false);
+		expect(acq.experimentalAsk).toBe('DT9837A-1');
+		expect(acq.selected?.kind).toBe('sim');
+		acq.cancelExperimental();
+		expect(acq.experimentalAsk).toBeNull();
+		expect(acq.selected?.kind).toBe('sim');
+
+		expect(await acq.useStation()).toBe(false);
+		expect(await acq.confirmExperimental()).toBe(true);
+		expect(acq.selected).toMatchObject({ kind: 'dt9837', class: 'dt9837_real', source: 'HARDWARE', acknowledged_experimental: true });
+
+		// confirmed once in this window: selecting it again does not ask
+		acq.chooseStation('sim');
+		expect(await acq.useStation()).toBe(true);
+		acq.chooseStation('dt9837');
+		expect(await acq.useStation()).toBe(true);
+		expect(acq.experimentalAsk).toBeNull();
+		client.close();
+	});
+
+	it('does not offer the remembered NI devices back while a DT9837A is in use', async () => {
+		// the remembered devices live in the window's local storage
+		const had = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+		Object.defineProperty(globalThis, 'localStorage', { value: memoryStorage(), configurable: true });
+		onTestFinished(() => {
+			if (had) Object.defineProperty(globalThis, 'localStorage', had);
+			else delete (globalThis as { localStorage?: Storage }).localStorage;
+		});
+		const { acq, client } = await controller({ dt9837Emulator: true });
+		acq.chooseStation('ni');
+		acq.toggleDevice('cDAQ1Mod1');
+		acq.toggleDevice('cDAQ1Mod2');
+		expect(await acq.useStation()).toBe(true);
+		acq.chooseStation('sim');
+		expect(await acq.useStation()).toBe(true);
+		expect(acq.lastHardware?.map((d) => d.id)).toEqual(['cDAQ1Mod1', 'cDAQ1Mod2']);
+		acq.chooseStation('dt9837');
+		expect(await acq.useStation()).toBe(true);
+		// on the DT9837A the window would otherwise put NI back at open, unasked
+		expect(acq.lastHardware).toBeNull();
 		client.close();
 	});
 

@@ -1,12 +1,14 @@
 <script lang="ts">
 	/**
-	 * The station picker, in Configure: the simulator, or NI-DAQmx devices from the service's
-	 * scan. Driver-simulated NI devices are named as such and give SIM data; only physical devices
-	 * give LIVE data. The choice is a draft until Configure's Use This Station; the service checks
+	 * The station picker, in Configure: the simulator, NI-DAQmx devices from the service's scan, or
+	 * a DT9837A. Driver-simulated NI devices and the DT9837A emulator are named as such and give SIM
+	 * data; only physical devices give LIVE data. A physical DT9837A is an experimental station, and
+	 * is labeled so. The choice is a draft until Configure's Use This Station; the service checks
 	 * it against a fresh scan and says by name why a selection cannot be used. Nothing is opened
 	 * until a run arms.
 	 */
 	import type { NiDevice } from '$lib/protocol/types';
+	import { dt9837StationOf, niStationOf } from '$lib/protocol/types';
 	import type { AcquireState } from './store.svelte';
 
 	interface Props {
@@ -15,7 +17,8 @@
 	let { acq }: Props = $props();
 
 	const sim = $derived(acq.stations?.stations[0] ?? null);
-	const ni = $derived(acq.stations?.stations[1] ?? null);
+	const ni = $derived(niStationOf(acq.stations));
+	const dt = $derived(dt9837StationOf(acq.stations));
 	const sel = $derived(acq.selected);
 	const draft = $derived(acq.stationDraft);
 	const disabled = $derived(acq.locked);
@@ -37,7 +40,9 @@
 		return out;
 	});
 
-	const scanned = $derived(ni?.scanned_unix ? new Date(ni.scanned_unix * 1000).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }) : null);
+	const clockTime = (unix: number | null | undefined) => (unix ? new Date(unix * 1000).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }) : null);
+	const scanned = $derived(clockTime(ni?.scanned_unix));
+	const dtScanned = $derived(clockTime(dt?.scanned_unix));
 	const usable = (d: NiDevice) => d.inputs.length + d.outputs.length > 0;
 
 	function allOn(g: Group): boolean | 'mixed' {
@@ -77,6 +82,19 @@
 				{/if}
 			</span>
 		</button>
+		{#if dt}
+		<button class="kind" role="radio" aria-checked={draft.kind === 'dt9837'} data-testid="station-dt9837" disabled={disabled || !dt.available} onclick={() => acq.chooseStation('dt9837')}>
+			<span class="radio" aria-hidden="true"></span>
+			<span class="body">
+				<span class="name">DT9837A <span class="tag experimental" data-testid="dt9837-experimental">Experimental</span> {#if sel?.kind === 'dt9837'}<span class="inuse">In use</span>{/if}</span>
+				{#if !dt.available}
+					<span class="desc unavailable" data-testid="dt9837-unavailable">{dt.unavailable?.message ?? 'Not available.'}</span>
+				{:else}
+					<span class="desc">{dt.devices.length} {dt.devices.length === 1 ? 'device' : 'devices'} in the last scan{dtScanned ? `, at ${dtScanned}` : ''}. Inputs are supported for recording and modal acquisition; output and closed-loop runs stay refused until it is verified on the bench.</span>
+				{/if}
+			</span>
+		</button>
+		{/if}
 		{/if}
 	</div>
 
@@ -146,6 +164,55 @@
 									<td>{@render kind(m)}</td>
 								</tr>
 							{/each}
+						{/each}
+					</tbody>
+				</table>
+			</div>
+		</div>
+	{/if}
+
+	{#if draft.kind === 'dt9837' && dt?.available}
+		<div class="devices">
+			<div class="aq-head devhead">
+				<h3>Devices</h3>
+				<span class="aq-sub">A run uses one DT9837A: its four inputs and its output.</span>
+				<span class="aq-spacer"></span>
+				<button class="btn sm" data-testid="dt9837-rescan" onclick={() => acq.rescan()} disabled={acq.scanning || !acq.connected}>
+					{acq.scanning ? 'Scanning' : 'Rescan'}
+				</button>
+			</div>
+			<div class="aq-scroll">
+				<table class="aq-table" data-testid="dt9837-device-table">
+					<thead>
+						<tr>
+							<th><span class="visually-hidden">Use</span></th>
+							<th>Device</th>
+							<th>Product</th>
+							<th>Serial</th>
+							<th class="num">Inputs</th>
+							<th class="num">Outputs</th>
+							<th>Kind</th>
+						</tr>
+					</thead>
+					<tbody>
+						{#each dt.devices as d (d.id)}
+							<tr class:on={draft.devices.includes(d.id)}>
+								<td>
+									<input type="radio" name="dt9837-device" aria-label="Use {d.id}" data-testid="dt9837-device-{d.id}" checked={draft.devices.includes(d.id)} {disabled} onchange={() => acq.chooseDt9837(d.id)} />
+								</td>
+								<td class="mono">{d.id}{#if sel?.devices.includes(d.id)}<span class="inuse">In use</span>{/if}</td>
+								<td>{d.product}</td>
+								<td class="mono">{d.serial || '-'}</td>
+								<td class="num">{d.inputs.length}</td>
+								<td class="num">{d.outputs.length}</td>
+								<td>
+									{#if d.simulated}
+										<span class="tag simulated" title="The emulator: no physical device is behind this name.">Emulator</span>
+									{:else}
+										<span class="tag physical">Physical</span> <span class="tag experimental">Experimental</span>
+									{/if}
+								</td>
+							</tr>
 						{/each}
 					</tbody>
 				</table>
@@ -299,5 +366,16 @@
 		color: var(--text-on-accent);
 		background: var(--blue-2);
 		border: 1px solid var(--blue-2);
+	}
+
+	.tag.experimental {
+		color: var(--amber-1);
+		border: 1px solid var(--amber-line);
+		background: var(--amber-weak);
+	}
+
+	td input[type='radio'] {
+		margin: 0;
+		accent-color: var(--blue-2);
 	}
 </style>

@@ -1213,6 +1213,11 @@ export type RefusalReason =
 	| 'no_ni_devices'
 	| 'scan_failed'
 	| 'devices_absent'
+	| 'dt9837_driver_unavailable'
+	| 'no_dt9837_devices'
+	| 'device_not_chosen'
+	| 'unsupported_product'
+	| 'experimental_not_acknowledged'
 	| 'mixed_simulated_and_real'
 	| 'mixed_timing_families'
 	| 'not_enough_channels'
@@ -1440,9 +1445,12 @@ export interface SessionChanged extends SeatHoldMembers {
 
 // --- stations ------------------------------------------------------------------------------
 
-export type StationKind = 'sim' | 'ni';
-/** `sim`: the simulator's plant. `ni_simulated`: driver-simulated NI devices. `ni_real`: physical. */
-export type StationClass = 'sim' | 'ni_simulated' | 'ni_real';
+export type StationKind = 'sim' | 'ni' | 'dt9837';
+/**
+ * `sim`: the simulator's plant. `ni_simulated`: driver-simulated NI devices. `ni_real`: physical.
+ * `dt9837_emulated`: the DT9837A emulator. `dt9837_real`: a physical DT9837A.
+ */
+export type StationClass = 'sim' | 'ni_simulated' | 'ni_real' | 'dt9837_emulated' | 'dt9837_real';
 export type ClockDomain = 'shared' | 'independent' | 'unknown';
 
 export interface DiscoveredChannel {
@@ -1462,6 +1470,11 @@ export interface NiDevice {
 	timing_family: string | null;
 	inputs: DiscoveredChannel[];
 	outputs: DiscoveredChannel[];
+}
+
+/** A DT9837A the scan found: `simulated` is the emulator; a physical card is experimental. */
+export interface Dt9837Device extends NiDevice {
+	experimental: boolean;
 }
 
 export interface SimStation {
@@ -1546,6 +1559,20 @@ export interface NiStation {
 	devices: NiDevice[];
 }
 
+/**
+ * The DT9837A station. Experimental: inputs are supported for recording and modal acquisition;
+ * output and closed-loop runs stay refused until it is verified on the bench.
+ */
+export interface Dt9837Station {
+	kind: 'dt9837';
+	title: string;
+	experimental: true;
+	available: boolean;
+	unavailable: { reason: 'dt9837_driver_unavailable' | 'no_dt9837_devices' | 'scan_failed'; message: string } | null;
+	scanned_unix: number | null;
+	devices: Dt9837Device[];
+}
+
 export interface StationSelected {
 	kind: StationKind;
 	devices: string[];
@@ -1556,12 +1583,26 @@ export interface StationSelected {
 	timing_family: string | null;
 	/** The simulator's models, on the simulator only. */
 	simulator?: SimulatorChoice;
+	/** On the DT9837A only: the device is a physical card, an experimental station. */
+	experimental?: boolean;
+	/** On the DT9837A only: the operator acknowledged the experimental station when selecting it. */
+	acknowledged_experimental?: boolean;
 }
 
 export interface StationList {
-	/** The simulator, then NI; a control service that runs simulations only lists the simulator alone. */
-	stations: [SimStation, ...NiStation[]];
+	/** The simulator, then NI, then the DT9837A; a control service that runs simulations only lists the simulator alone. */
+	stations: [SimStation, ...(NiStation | Dt9837Station)[]];
 	selected: StationSelected;
+}
+
+/** The NI entry of a station list, found by its kind. */
+export function niStationOf(list: StationList | null | undefined): NiStation | null {
+	return (list?.stations.find((s): s is NiStation => s.kind === 'ni') as NiStation | undefined) ?? null;
+}
+
+/** The DT9837A entry of a station list, found by its kind. */
+export function dt9837StationOf(list: StationList | null | undefined): Dt9837Station | null {
+	return (list?.stations.find((s): s is Dt9837Station => s.kind === 'dt9837') as Dt9837Station | undefined) ?? null;
 }
 
 // --- channel table -------------------------------------------------------------------------

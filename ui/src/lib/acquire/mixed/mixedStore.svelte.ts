@@ -18,7 +18,7 @@
 import { regresses } from '../runOrder';
 import { untrack } from 'svelte';
 import type { ServiceClient } from '$lib/protocol/client.svelte';
-import type { ChannelRow, LadderMode } from '$lib/protocol/types';
+import type { ChannelRow, LadderMode, StationClass } from '$lib/protocol/types';
 import type { LawEntry, LawsListResult } from '$lib/protocol/mimo';
 import {
 	MIXED_LAW_WORLDS,
@@ -437,7 +437,7 @@ export class MixedStore {
 		return this.frameOfRun?.elapsed_s ?? this.status?.elapsed_s ?? null;
 	}
 
-	get source(): { source: 'SIM' | 'HARDWARE'; cls: 'sim' | 'ni_simulated' | 'ni_real' } | null {
+	get source(): { source: 'SIM' | 'HARDWARE'; cls: StationClass } | null {
 		const l = this.frameOfRun;
 		if (l) return { source: l.source, cls: l.class };
 		const s = this.status;

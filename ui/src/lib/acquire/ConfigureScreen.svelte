@@ -1,13 +1,15 @@
 <script lang="ts">
 	/**
-	 * Configure: the station every test type runs on, set once for all of them. The simulator or
-	 * NI-DAQmx devices (the station picker), the models the simulator plays for the multiple-drive
+	 * Configure: the station every test type runs on, set once for all of them. The simulator,
+	 * NI-DAQmx devices or a DT9837A (the station picker), the models the simulator plays for the multiple-drive
 	 * test types, what the simulator gives a Recorder run, and where runs are kept. The test types
 	 * show only their channel tables; they take the station from here.
 	 *
 	 * The choice is a draft until Use This Station, which sends the station and, on the simulator,
 	 * its models in one `station.select`. The service refuses a change while a run is live, and the
-	 * view says so; it can still be read then. Leaving with a draft not in use asks first.
+	 * view says so; it can still be read then. Leaving with a draft not in use asks first. A
+	 * physical DT9837A is an experimental station: the first time one is used in this window the
+	 * view asks the operator to confirm it, and the selection carries the acknowledgment.
 	 */
 	import type { AppState } from '$lib/app/state.svelte';
 	import type { SimModel, SimModels } from '$lib/protocol/types';
@@ -64,6 +66,10 @@
 		if (sel.kind === 'sim' && acq.plantHeld) return `Simulator, on the plant "${acq.plantHeld.name}" from the project.`;
 		if (sel.kind === 'sim') return `Simulator, ${sel.inputs} inputs and ${sel.outputs} ${sel.outputs === 1 ? 'output' : 'outputs'} on one shared clock.`;
 		const names = sel.devices.join(', ');
+		if (sel.kind === 'dt9837') {
+			const what = sel.class === 'dt9837_real' ? 'experimental station' : 'emulator';
+			return `DT9837A (${what}): ${names}. ${sel.inputs} inputs and ${sel.outputs} ${sel.outputs === 1 ? 'output' : 'outputs'}.`;
+		}
 		return `NI-DAQmx: ${names}. ${sel.inputs} inputs and ${sel.outputs} outputs${sel.timing_family ? `, one clock (${sel.timing_family})` : ''}.`;
 	}
 
@@ -80,6 +86,10 @@
 	async function use() {
 		if (await acq.useStation()) leaving = false;
 	}
+
+	async function confirmExperimental() {
+		if (await acq.confirmExperimental()) leaving = false;
+	}
 </script>
 
 <div class="configure" data-testid="configure-screen">
@@ -92,6 +102,14 @@
 		<h1 class="here" tabindex="-1" bind:this={heading}>Configure</h1>
 		<span class="aq-sub">The station every test type runs on.</span>
 	</header>
+
+	{#if acq.experimentalAsk}
+		<div class="leave" role="alertdialog" aria-labelledby="experimental-words" data-testid="experimental-confirm">
+			<span id="experimental-words">This station is experimental: inputs are supported for recording and modal acquisition; output and closed-loop runs stay refused until it is verified on the bench.</span>
+			<button class="btn ghost sm" data-testid="experimental-cancel" onclick={() => acq.cancelExperimental()}>Cancel</button>
+			<button class="btn primary sm" data-testid="experimental-confirm-use" disabled={acq.busy !== null} onclick={confirmExperimental}>Use the Experimental Station</button>
+		</div>
+	{/if}
 
 	{#if leaving}
 		<div class="leave" role="alertdialog" aria-labelledby="leave-words" data-testid="configure-leave">
@@ -134,7 +152,7 @@
 					{#if useWhy}<span class="aq-muted aq-small">{useWhy}</span>{/if}
 					{#if canClaim && !locked}<button class="btn sm" data-testid="configure-claim" onclick={() => acq.claim()} disabled={acq.busy === 'Take Control'}>Take Control</button>{/if}
 					<button class="btn ghost sm" data-testid="station-revert" onclick={() => acq.revertStation()}>Put Back</button>
-					<button class="btn primary sm" data-testid="station-use" disabled={!!useWhy || (draft.kind === 'ni' && draft.devices.length === 0) || acq.busy !== null} onclick={use}>Use This Station</button>
+					<button class="btn primary sm" data-testid="station-use" disabled={!!useWhy || (draft.kind !== 'sim' && draft.devices.length === 0) || acq.busy !== null} onclick={use}>Use This Station</button>
 				</div>
 			{/if}
 		</section>

@@ -8,7 +8,7 @@
  * authority; a socket Stop or Abort is a request.
  */
 
-import type { RandomPhase, RandomRunState, RandomState, SessionRole } from '$lib/protocol/types';
+import type { RandomPhase, RandomRunState, RandomState, SessionRole, StationClass } from '$lib/protocol/types';
 
 export type ActionId = 'apply' | 'arm' | 'override' | 'start' | 'proceed' | 'level' | 'mode' | 'stop' | 'abort' | 'reset';
 
@@ -153,7 +153,7 @@ export interface RunBarHost {
 	connected: boolean;
 	isController: boolean;
 	busy: string | null;
-	source: { source: 'SIM' | 'HARDWARE'; cls: 'sim' | 'ni_simulated' | 'ni_real' } | null;
+	source: { source: 'SIM' | 'HARDWARE'; cls: StationClass } | null;
 	elapsed: number | null;
 	/** A test type's own words for its outcomes, states and phases; the shared words otherwise. */
 	outcomeWords?: Record<string, string>;

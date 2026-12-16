@@ -45,9 +45,11 @@ import type {
 	SimulatorChoice,
 	StationList,
 	PlantFile, SimPlantHeld, StationSelected,
-	ValidationReport
+	ValidationReport,
+	StationClass
 } from '$lib/protocol/types';
-import { CONTROL_TOPICS as T } from '$lib/protocol/types';
+import { CONTROL_TOPICS as T, dt9837StationOf, niStationOf } from '$lib/protocol/types';
+import type { Dt9837Device, StationKind } from '$lib/protocol/types';
 import { isLive, runActions, primaryAction, type ActionId, type ActionState, type RunContext, type SetupStatus } from './actions';
 import { byField, configKey, defaultSetup, errorCount, fromConfig, localErrors, mergeErrors, toConfig, type FieldErrors, type SetupDraft } from './setup';
 import { bindUnbound, bulkEdit, fitToHardware, hardwareKey, hardwareOf, materialize, moveOnto, nextIndex, newRow, rowFindings, sameRows, sizeTable, tableChanges, type Hardware, type RowEdit } from './table';
@@ -65,9 +67,9 @@ const LOG_LIMIT = 500;
 
 export type AcquireTab = 'station' | 'test' | 'control' | 'live';
 
-/** The station as Configure drafts it: the kind, the NI devices, and the simulator's models. */
+/** The station as Configure drafts it: the kind, its devices, and the simulator's models. */
 export interface StationDraft {
-	kind: 'sim' | 'ni';
+	kind: StationKind;
 	devices: string[];
 	/** Kept while NI is drafted, so going back to the simulator keeps the models chosen. */
 	simulator: SimulatorChoice;
@@ -232,6 +234,10 @@ export class AcquireState {
 	/** The station the operator is choosing in Configure, before it is sent: its kind, NI devices and the simulator's models. */
 	stationDraft = $state<StationDraft>({ kind: 'sim', devices: [], simulator: { ...NO_MODELS } });
 	scanning = $state(false);
+	/** A physical DT9837A waiting for the operator to confirm it is an experimental station, by id. */
+	experimentalAsk = $state<string | null>(null);
+	/** The DT9837A cards the operator has confirmed as experimental in this window: asked once each. */
+	private experimentalConfirmed = new Set<string>();
 
 	// ---- channel table ----------------------------------------------------------------------
 	server = $state.raw<ChannelTable | null>(null);
@@ -374,7 +380,16 @@ export class AcquireState {
 	}
 
 	get niDevices(): NiDevice[] {
-		return this.stations?.stations[1]?.devices ?? [];
+		return niStationOf(this.stations)?.devices ?? [];
+	}
+
+	get dt9837Devices(): Dt9837Device[] {
+		return dt9837StationOf(this.stations)?.devices ?? [];
+	}
+
+	/** The scanned devices of a hardware kind; none for the simulator. */
+	devicesOf(kind: StationKind): NiDevice[] {
+		return kind === 'ni' ? this.niDevices : kind === 'dt9837' ? this.dt9837Devices : [];
 	}
 
 	get stationDirty(): boolean {
@@ -520,7 +535,7 @@ export class AcquireState {
 	}
 
 	/** Where the data on screen comes from: the run's, else the selected station's. */
-	get source(): { source: 'SIM' | 'HARDWARE'; cls: 'sim' | 'ni_simulated' | 'ni_real' } | null {
+	get source(): { source: 'SIM' | 'HARDWARE'; cls: StationClass } | null {
 		const f = this.frame;
 		if (f) return { source: f.source, cls: f.class };
 		const run = this.run;
@@ -734,9 +749,23 @@ export class AcquireState {
 		if (!sameRows(rows, fitted)) this.rows = fitted;
 	}
 
-	chooseStation(kind: 'sim' | 'ni') {
+	chooseStation(kind: StationKind) {
 		const sel = this.selected;
-		this.stationDraft = { kind, devices: kind === 'ni' ? (sel?.kind === 'ni' ? [...sel.devices] : [...this.stationDraft.devices]) : [], simulator: { ...this.stationDraft.simulator } };
+		const devices = (): string[] => {
+			if (kind === 'sim') return [];
+			if (sel?.kind === kind) return [...sel.devices];
+			// the draft's devices are kept only within one kind: an NI id is not a DT9837A's
+			if (this.stationDraft.kind === kind) return [...this.stationDraft.devices];
+			// one DT9837A is a run's station; with one in the scan, it is the choice
+			const dt = this.dt9837Devices;
+			return kind === 'dt9837' && dt.length === 1 ? [dt[0].id] : [];
+		};
+		this.stationDraft = { kind, devices: devices(), simulator: { ...this.stationDraft.simulator } };
+	}
+
+	/** Choose the one DT9837A of the draft. */
+	chooseDt9837(id: string) {
+		this.stationDraft = { ...this.stationDraft, kind: 'dt9837', devices: [id] };
 	}
 
 	/** Choose a simulator model for the draft: a name from `station.list`, or null for the one of the table's size. */
@@ -837,11 +866,27 @@ export class AcquireState {
 		}
 	}
 
+	/**
+	 * Select the drafted station. A physical DT9837A is an experimental station: the first time
+	 * one is used in this window the operator is asked to confirm it (`experimentalAsk`), and the
+	 * selection is sent with the acknowledgment only after `confirmExperimental`.
+	 */
 	async useStation(): Promise<boolean> {
 		const d = this.stationDraft;
 		// a plant from a file is given by Use This Plant alone; selecting the simulator's own models lets it go
 		const { plant: _held, ...models } = d.simulator;
-		const params = d.kind === 'sim' ? { kind: 'sim', simulator: models } : { kind: 'ni', devices: [...d.devices] };
+		let params: Record<string, unknown>;
+		if (d.kind === 'sim') params = { kind: 'sim', simulator: models };
+		else if (d.kind === 'ni') params = { kind: 'ni', devices: [...d.devices] };
+		else {
+			const id = d.devices[0];
+			const card = this.dt9837Devices.find((x) => x.id === id);
+			if (card?.experimental && !this.experimentalConfirmed.has(id)) {
+				this.experimentalAsk = id;
+				return false;
+			}
+			params = { kind: 'dt9837', devices: [id], ...(card?.experimental ? { acknowledge_experimental: true } : {}) };
+		}
 		const res = await this.act<{ selected: StationSelected }>('Use Station', 'station.select', params);
 		if (!res) return false;
 		if (this.stations) this.stations = { ...this.stations, selected: res.selected };
@@ -849,6 +894,20 @@ export class AcquireState {
 		this.refit();
 		if (res.selected.kind === 'ni') rememberHardware(res.selected.devices);
 		return true;
+	}
+
+	/** The operator confirmed the experimental DT9837A: select it with the acknowledgment. */
+	async confirmExperimental(): Promise<boolean> {
+		const id = this.experimentalAsk;
+		if (!id) return false;
+		this.experimentalAsk = null;
+		this.experimentalConfirmed.add(id);
+		return this.useStation();
+	}
+
+	/** The operator did not confirm the experimental DT9837A: nothing is selected. */
+	cancelExperimental() {
+		this.experimentalAsk = null;
 	}
 
 	/**
@@ -859,7 +918,7 @@ export class AcquireState {
 	 */
 	get lastHardware(): NiDevice[] | null {
 		const sel = this.selected;
-		if (!sel || sel.kind === 'ni') return null;
+		if (!sel || sel.kind !== 'sim') return null;
 		const ids = recalledHardware();
 		if (!ids.length) return null;
 		const found = ids.map((id) => this.niDevices.find((d) => d.id === id));
@@ -973,8 +1032,8 @@ export class AcquireState {
 	/** Bind the unbound rows to the selected devices' free channels, in order. */
 	bindRows(): number {
 		const sel = this.selected;
-		if (!sel || sel.kind !== 'ni') return 0;
-		const { rows, bound } = bindUnbound($state.snapshot(this.rows) as ChannelRow[], this.niDevices, sel.devices);
+		if (!sel || sel.kind === 'sim') return 0;
+		const { rows, bound } = bindUnbound($state.snapshot(this.rows) as ChannelRow[], this.devicesOf(sel.kind), sel.devices);
 		this.rows = rows;
 		this.note = { tone: bound ? 'info' : 'warn', text: bound ? `Bound ${bound} ${bound === 1 ? 'row' : 'rows'} to free channels. Check them, then apply the table.` : 'No free channel of the right direction was left to bind.' };
 		return bound;

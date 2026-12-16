@@ -15,7 +15,7 @@
 import { untrack } from 'svelte';
 import { regresses } from '../runOrder';
 import type { ServiceClient } from '$lib/protocol/client.svelte';
-import type { ChannelRow, RunRecordRef } from '$lib/protocol/types';
+import type { ChannelRow, RunRecordRef, StationClass } from '$lib/protocol/types';
 import {
 	isModalRun,
 	MODAL_TEST_TOPICS,
@@ -381,7 +381,7 @@ export class ModalTestStore {
 		return null;
 	}
 
-	get source(): { source: 'SIM' | 'HARDWARE'; cls: 'sim' | 'ni_simulated' | 'ni_real' } | null {
+	get source(): { source: 'SIM' | 'HARDWARE'; cls: StationClass } | null {
 		const s = this.now;
 		if (s) return { source: s.source, cls: s.station_class };
 		return this.acq.source;

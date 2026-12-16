@@ -5,6 +5,7 @@
  */
 
 import type { ChannelRole, ChannelRow, NiDevice, ReportItem, StationList, ValidationReport } from '$lib/protocol/types';
+import { dt9837StationOf, niStationOf } from '$lib/protocol/types';
 
 /** A new row as the service makes one: single-ended (IEPE off), unbound, no abort limits. */
 export function newRow(index: number, role: ChannelRole): ChannelRow {
@@ -208,7 +209,7 @@ export function sameRows(a: ChannelRow[], b: ChannelRow[]): boolean {
 // The table sized from the hardware
 
 /** The station the table is sized from: the simulator's channel counts, or the scanned channels. */
-export type Hardware = { kind: 'sim'; inputs: number; outputs: number } | { kind: 'ni'; inputs: ChannelChoice[]; outputs: ChannelChoice[] };
+export type Hardware = { kind: 'sim'; inputs: number; outputs: number } | { kind: 'ni' | 'dt9837'; inputs: ChannelChoice[]; outputs: ChannelChoice[] };
 
 /** What the hardware is, as one string: two stations with the same key size a table alike. */
 export function hardwareKey(hw: Hardware | null): string | null {
@@ -222,9 +223,9 @@ export function hardwareOf(stations: StationList | null): Hardware | null {
 	const sel = stations?.selected;
 	if (!stations || !sel) return null;
 	if (sel.kind === 'sim') return { kind: 'sim', inputs: sel.inputs, outputs: sel.outputs };
-	const devices = stations.stations[1]?.devices ?? [];
+	const devices = (sel.kind === 'ni' ? niStationOf(stations) : dt9837StationOf(stations))?.devices ?? [];
 	const flat = (dir: 'input' | 'output') => channelGroups(devices, sel.devices, dir).flatMap((g) => g.channels);
-	return { kind: 'ni', inputs: flat('input'), outputs: flat('output') };
+	return { kind: sel.kind, inputs: flat('input'), outputs: flat('output') };
 }
 
 /**
@@ -437,7 +438,7 @@ export function bulkEdit(rows: ChannelRow[], hw: Hardware | null, positions: num
 
 /** The channels a row that is not on its hardware can be moved onto: its direction's channels whose row, if any, is off. */
 export function freeChannels(sized: SizedRow[], hw: Hardware | null, position: number): ChannelChoice[] {
-	if (!hw || hw.kind !== 'ni') return [];
+	if (!hw || hw.kind === 'sim') return [];
 	const row = sized[position]?.row;
 	if (!row) return [];
 	const on = new Set(sized.filter((s) => s.status === 'present' && s.row.enabled).map((s) => physicalKey(s.row)));

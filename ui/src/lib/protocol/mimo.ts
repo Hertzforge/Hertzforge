@@ -5,6 +5,7 @@
  */
 import type {
 	BandDb,
+	StationKind,
 	DataSource,
 	Grid,
 	LadderMode,
@@ -139,7 +140,7 @@ export interface MimoSetup {
 	identification?: MimoIdentification;
 	control?: MimoControl;
 	schedule: Schedule;
-	backend?: { kind: 'sim' | 'ni' } | null;
+	backend?: { kind: StationKind } | null;
 	/** The operator's words for the run's record (its run folder). */
 	operator?: string;
 	article?: string;
