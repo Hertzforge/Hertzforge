@@ -265,6 +265,21 @@ impl EmulatorProbe {
         self.lock().params.loopback = on;
     }
 
+    /// The first `samples` samples of the next input frame land now, and
+    /// the input count includes them (fewer than a frame's columns).
+    pub fn land_partial_input_frame(&self, samples: usize) {
+        let mut s = self.lock();
+        s.catch_up();
+        s.land_partial_input(samples);
+    }
+
+    /// Whole input frames landed since the input scan started.
+    pub fn input_frames(&self) -> u64 {
+        let mut s = self.lock();
+        s.catch_up();
+        s.input.as_ref().map_or(0, |i| i.frames)
+    }
+
     /// The input scan stops with the library's overrun error.
     pub fn inject_input_overrun(&self) {
         let mut s = self.lock();
@@ -389,6 +404,10 @@ struct InScan {
     error: Option<i32>,
     /// High-pass state per analog channel: (previous input, previous output).
     hp: Vec<(f64, f64)>,
+    /// Samples of frame `frames` already landed.
+    partial: usize,
+    /// Frame `frames`, computed when part of it landed.
+    pending: Option<[f64; 5]>,
 }
 
 struct Sim {
@@ -536,57 +555,87 @@ impl Sim {
             let due = ((t - i.t0) * i.rate + 1e-9).floor() as u64 + 1;
             let cols = i.spec.columns();
             let c = i.ring.len() as u64;
-            let tau = 1.0 / (2.0 * std::f64::consts::PI * self.params.ac_corner_hz.max(1e-6));
-            let dt = 1.0 / i.rate;
-            let alpha = tau / (tau + dt);
-            let mut raw = [0.0f64; 4];
             while i.frames < due {
-                let tf = i.t0 + i.frames as f64 / i.rate;
-                let drive = self.analog_at(tf);
-                raw.fill(0.0);
-                match self.plant.as_mut() {
-                    Some(p) => p(tf, drive, &mut raw),
-                    None => {
-                        if self.params.loopback {
-                            raw[0] = drive;
-                        }
-                    }
-                }
+                let vals = match i.pending.take() {
+                    Some(v) => v,
+                    None => self.frame_values(&mut i),
+                };
                 let base = i.frames * cols as u64;
-                for (k, &(ch, range)) in i.spec.channels.iter().enumerate() {
-                    let f = self.front[ch as usize];
-                    let x = raw[ch as usize];
-                    let mut v = match f.coupling {
-                        Coupling::Dc => x,
-                        Coupling::Ac => {
-                            let (px, py) = if i.frames == 0 { (x, 0.0) } else { i.hp[k] };
-                            let y = alpha * (py + x - px);
-                            i.hp[k] = (x, y);
-                            y
-                        }
-                    };
-                    if let Some(on) = f.iepe_on_at {
-                        v += match f.coupling {
-                            Coupling::Ac => {
-                                self.params.iepe_bias_v * (-(tf - on).max(0.0) / tau).exp()
-                            }
-                            Coupling::Dc => self.params.iepe_bias_v,
-                        };
-                    }
-                    let rail = range.volts();
-                    v = v.clamp(-rail, rail);
-                    i.ring.set(((base + k as u64) % c) as usize, v);
+                for (k, v) in vals.iter().take(cols).enumerate() {
+                    i.ring.set(((base + k as u64) % c) as usize, *v);
                 }
-                if i.spec.with_readback {
-                    let step = 20.0 / 65_536.0;
-                    let q = (drive / step).round() * step;
-                    i.ring.set(
-                        ((base + cols as u64 - 1) % c) as usize,
-                        q.clamp(-10.0, 10.0),
-                    );
-                }
+                i.partial = 0;
                 i.frames += 1;
             }
+        }
+        self.input = Some(i);
+    }
+
+    /// The samples of input frame `i.frames`, in ring column order.
+    fn frame_values(&mut self, i: &mut InScan) -> [f64; 5] {
+        let tau = 1.0 / (2.0 * std::f64::consts::PI * self.params.ac_corner_hz.max(1e-6));
+        let dt = 1.0 / i.rate;
+        let alpha = tau / (tau + dt);
+        let mut raw = [0.0f64; 4];
+        let mut out = [0.0f64; 5];
+        let tf = i.t0 + i.frames as f64 / i.rate;
+        let drive = self.analog_at(tf);
+        match self.plant.as_mut() {
+            Some(p) => p(tf, drive, &mut raw),
+            None => {
+                if self.params.loopback {
+                    raw[0] = drive;
+                }
+            }
+        }
+        for (k, &(ch, range)) in i.spec.channels.iter().enumerate() {
+            let f = self.front[ch as usize];
+            let x = raw[ch as usize];
+            let mut v = match f.coupling {
+                Coupling::Dc => x,
+                Coupling::Ac => {
+                    let (px, py) = if i.frames == 0 { (x, 0.0) } else { i.hp[k] };
+                    let y = alpha * (py + x - px);
+                    i.hp[k] = (x, y);
+                    y
+                }
+            };
+            if let Some(on) = f.iepe_on_at {
+                v += match f.coupling {
+                    Coupling::Ac => self.params.iepe_bias_v * (-(tf - on).max(0.0) / tau).exp(),
+                    Coupling::Dc => self.params.iepe_bias_v,
+                };
+            }
+            let rail = range.volts();
+            out[k] = v.clamp(-rail, rail);
+        }
+        if i.spec.with_readback {
+            let step = 20.0 / 65_536.0;
+            let q = (drive / step).round() * step;
+            out[i.spec.channels.len()] = q.clamp(-10.0, 10.0);
+        }
+        out
+    }
+
+    /// Land the first `k` samples of the next input frame, as the library's
+    /// transfers do: they arrive in stages that need not end on a frame.
+    fn land_partial_input(&mut self, k: usize) {
+        let Some(mut i) = self.input.take() else {
+            return;
+        };
+        let cols = i.spec.columns();
+        if i.running && k < cols {
+            let vals = match i.pending.take() {
+                Some(v) => v,
+                None => self.frame_values(&mut i),
+            };
+            let c = i.ring.len() as u64;
+            let base = i.frames * cols as u64;
+            for (n, v) in vals.iter().take(k).enumerate() {
+                i.ring.set(((base + n as u64) % c) as usize, *v);
+            }
+            i.partial = k;
+            i.pending = Some(vals);
         }
         self.input = Some(i);
     }
@@ -714,6 +763,8 @@ impl DtDriver for Emulator {
             running: true,
             error: None,
             hp: vec![(0.0, 0.0); spec.channels.len()],
+            partial: 0,
+            pending: None,
         });
         s.input_starts += 1;
         Ok(rate)
@@ -726,7 +777,7 @@ impl DtDriver for Emulator {
         Ok(match s.input.as_ref() {
             Some(i) => Sim::status_of(
                 i.running,
-                i.frames * i.spec.columns() as u64,
+                i.frames * i.spec.columns() as u64 + i.partial as u64,
                 i.ring.len(),
                 i.error,
             ),

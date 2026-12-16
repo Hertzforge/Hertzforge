@@ -193,6 +193,41 @@ fn an_unplug_mid_run_is_disconnected() {
     b.close().unwrap();
 }
 
+/// The library counts samples, and its transfers land part of a frame. A
+/// reader exactly a ring behind has lost nothing; one sample more and the
+/// first unread sample is gone, which is an overrun.
+#[test]
+fn a_reader_one_sample_past_a_ring_behind_is_an_overrun() {
+    let two =
+        || DtConfig::from_physical(&[format!("{DEV}/ai0"), format!("{DEV}/ai1")], &[]).unwrap();
+    // The input ring holds 2 s.
+    let ring_s = 2.0;
+    for extra in [0usize, 1] {
+        let (mut b, p) = backend(params(0.0, 64), two(), RATE, BLOCK);
+        b.open().unwrap();
+        b.arm().unwrap();
+        b.start().unwrap();
+        let from = p.input_frames();
+        let ring = (ring_s * RATE) as u64;
+        p.advance(ring_s - 5.0 / RATE);
+        while p.input_frames() - from < ring {
+            p.advance(0.1 / RATE);
+        }
+        assert_eq!(p.input_frames() - from, ring);
+        if extra > 0 {
+            p.land_partial_input_frame(extra);
+        }
+        let mut buf = vec![0.0f32; 2 * BLOCK];
+        let r = b.read_input(&mut buf);
+        if extra == 0 {
+            assert!(matches!(r, Ok(InputRead::Frames(_))), "{r:?}");
+        } else {
+            let e = r.expect_err("a lost sample was read as data");
+            assert!(e.to_string().contains("overwritten"), "{e}");
+        }
+    }
+}
+
 #[test]
 fn an_input_overrun_is_an_error_not_skipped_data() {
     // The driver's own overrun.

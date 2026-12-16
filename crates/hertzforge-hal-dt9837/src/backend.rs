@@ -377,15 +377,20 @@ impl Dt9837Backend {
         if let Some(e) = st.error {
             return Err(e);
         }
-        let total = st.total_samples / inp.cols as u64;
-        if total.saturating_sub(inp.pos) > inp.frames {
+        // In samples: the library counts samples, and its transfers land in
+        // stages that need not end on a frame. The first unread sample is
+        // overwritten as soon as the count passes it by a whole ring.
+        let cols = inp.cols as u64;
+        let unread_from = inp.pos * cols;
+        if st.total_samples.saturating_sub(unread_from) > inp.frames * cols {
             return Err(DtError::Overrun(format!(
-                "the input reader fell {} frames behind a ring of {}: samples were overwritten \
-                 before they were read",
-                total - inp.pos,
-                inp.frames
+                "the input reader fell {} samples behind a ring of {}: samples were \
+                 overwritten before they were read",
+                st.total_samples - unread_from,
+                inp.frames * cols
             )));
         }
+        let total = st.total_samples / cols;
         if !st.running {
             return Err(DtError::Overrun(
                 "the input scan stopped on its own while it was being read".into(),
