@@ -1,7 +1,8 @@
 <script lang="ts">
-	/** The workspace rail. Alt plus 1 to 9 jumps to the first nine; arrow keys move between items. */
+	/** The workspace rail, the app's version at its foot. Alt plus 1 to 9 jumps to the first nine; arrow keys move between items. */
 	import type { WorkspaceInfo } from '$lib/app/workspaces';
 	import type { Workspace } from '$lib/protocol/types';
+	import AppVersion from './AppVersion.svelte';
 	import Icon from './Icon.svelte';
 
 	interface Props {
@@ -24,32 +25,44 @@
 	}
 </script>
 
-<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<nav class="rail" aria-label="Workspaces" bind:this={nav} onkeydown={onKey}>
-	{#each workspaces as w, i (w.id)}
-		<button
-			class="item"
-			data-testid="rail-{w.id}"
-			class:active={w.id === current}
-			aria-current={w.id === current ? 'page' : undefined}
-			title="{w.title}{i < 9 ? ` (Alt+${i + 1})` : ''}: {w.summary}"
-			onclick={() => onselect(w.id)}
-		>
-			<span class="ico"><Icon name={w.icon ?? w.id} size={20} /></span>
-			<span class="lbl">{w.rail}</span>
-		</button>
-	{/each}
-</nav>
+<div class="rail">
+	<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+	<nav class="items" aria-label="Workspaces" bind:this={nav} onkeydown={onKey}>
+		{#each workspaces as w, i (w.id)}
+			<button
+				class="item"
+				data-testid="rail-{w.id}"
+				class:active={w.id === current}
+				aria-current={w.id === current ? 'page' : undefined}
+				title="{w.title}{i < 9 ? ` (Alt+${i + 1})` : ''}: {w.summary}"
+				onclick={() => onselect(w.id)}
+			>
+				<span class="ico"><Icon name={w.icon ?? w.id} size={20} /></span>
+				<span class="lbl">{w.rail}</span>
+			</button>
+		{/each}
+	</nav>
+	<AppVersion />
+</div>
 
 <style>
 	.rail {
 		display: flex;
 		flex-direction: column;
-		gap: 2px;
 		width: var(--rail-width);
-		padding: var(--sp-2) 6px;
+		min-height: 0;
 		background: var(--bg-1);
 		border-right: 1px solid var(--line-1);
+	}
+
+	/* a short window scrolls the workspaces and keeps the version in sight */
+	.items {
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+		gap: 2px;
+		min-height: 0;
+		padding: var(--sp-2) 6px;
 		overflow-y: auto;
 	}
 
