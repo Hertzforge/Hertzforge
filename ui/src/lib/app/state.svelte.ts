@@ -44,6 +44,7 @@ import { PlaybackStore } from '$lib/acquire/playback/playbackStore.svelte';
 import { PlaybackViewsState } from '$lib/acquire/playback/playbackViews.svelte';
 import { ModalTestStore } from '$lib/acquire/modal_test/modalTestStore.svelte';
 import { CalibrateStore } from '$lib/acquire/calibrate/calibrateStore.svelte';
+import { SensorCalibrateStore } from '$lib/acquire/calibrate/sensorCalibrateStore.svelte';
 import { draggedEdges, gridFigures } from '$lib/viz/keptSpan';
 import { liveTestOf, TestTypeView, type LiveTest, type TestTypeId } from '$lib/acquire/testTypes.svelte';
 import { RequestError, ServiceClient } from '$lib/protocol/client.svelte';
@@ -2934,6 +2935,8 @@ export class AppState {
 	readonly modalTest: ModalTestStore;
 	/** Station calibration (Calibrate, opened from Configure). */
 	readonly calibrate: CalibrateStore;
+	/** Sensor calibration (Calibrate's Accelerometer tab). */
+	readonly calibrateSensor: SensorCalibrateStore;
 	/** The workspace rail is minimized, for the plots to have the screen (kept for the session). */
 	railCollapsed = $state(false);
 	private windows = 0;
@@ -3003,6 +3006,7 @@ export class AppState {
 		this.recorder = new RecorderStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
 		this.modalTest = new ModalTestStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
 		this.calibrate = new CalibrateStore(this.control, config.popout ? { local: null } : {});
+		this.calibrateSensor = new SensorCalibrateStore(this.control, config.popout ? { local: null } : {});
 		this.playback = new PlaybackStore(this.acquire, config.popout ? { local: null, drafts: false } : { analysis: this.analysis, objects: () => this.project.summary?.objects ?? [] });
 		this.tests = new TestTypeView(() => this.liveTest);
 		this.display = new DisplayState(this.control, {
@@ -3299,6 +3303,9 @@ export class AppState {
 			});
 			$effect(() => {
 				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.calibrate, () => this.control.status === 'open'));
+			});
+			$effect(() => {
+				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.calibrateSensor, () => this.control.status === 'open'));
 			});
 			$effect(() => {
 				if (this.control.status === 'open') return untrack(() => syncWithRetry(this.mimoSine, () => this.control.status === 'open'));
