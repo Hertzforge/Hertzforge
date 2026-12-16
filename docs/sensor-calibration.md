@@ -239,8 +239,9 @@ record (`docs/calibration-record.md`), telling the two apart by their format; th
 Accelerometer Calibration Certificate. The first page is the summary: the kind in words with the
 reference's class, the sensor and the reference, the sensitivity at the reference frequency with
 its expanded uncertainty, its error from the nominal and TUR, the result there, the sensitivity
-accepted (or that none was), the record's identity and conditions, and the record's statements.
-The record holds no due date of the sensor's own, and the certificate says so. Then: a figure of
+accepted (or that none was), the next due date, the record's identity and conditions, and the
+record's statements. The next due date is the acceptance's `due_on`; a record without one (written
+before it, or with no sensitivity accepted) is said to state none. Then: a figure of
 each point's deviation in percent with its expanded uncertainty and the tolerance band, and of
 the phase, against frequency on a logarithmic axis; the table of points (frequency, level,
 sensitivity, deviation in percent and dB, phase, tolerance, U, TUR and result); linearity; the
@@ -253,12 +254,15 @@ in the guard band or an indication.
 
 The reader refuses, by name, a record of another form, one missing a member, a kind that does not
 follow the reference's class, a working gauge with no source record (or another gauge with one),
-neither the station record nor the swap, and a point without its sensitivity, deviation,
-uncertainty or result.
+neither the station record nor the swap, a point without its sensitivity, deviation,
+uncertainty or result, and a due date not written YYYY-MM-DD or not after the record's date.
 
 In a report with the `calibration_in_date` feature on, the paragraph under the channel table
 gains a line for each channel whose serial number has a sensor record: the record, its kind, its
-date, whether it passed, the sensitivity accepted, and that it states no due date. Records are
+date, whether it passed, the sensitivity accepted, and its due date with whether the sensor is
+in date for the test's dates, judged as the expiration check judges the Expiration (in date
+through the due date; expired so many days before the test; lapses during the test; not judged
+when no test date is entered). A record without a due date says it states none. Records are
 read from `calibration/sensors/` in the data folder, from `calibration/sensors/simulated/`
 (labelled as on the simulator), and from the paths the project's run records cite (`run.json`
 `sensor_record`). A serial's newest record not made on the simulator is named first. The line
