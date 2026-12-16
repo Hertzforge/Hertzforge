@@ -2766,6 +2766,55 @@ mod tests {
         .is_ok());
     }
 
+    /// A physical DT9837A built through the factory claims no abort bound and no
+    /// shared clock, so the arm gate refuses every run that drives it (Random and
+    /// Sine close the loop on the host, Playback plays open loop) and lets a
+    /// capture-only run (the Recorder) through. Checked on the backend as built,
+    /// before `open`, because no driver library is installed where this runs; the
+    /// module services consult the same gate after `open`.
+    ///
+    /// RED-MUTATION: give `Dt9837Real` `is_hardware() == false` and the open-loop
+    /// refusal turns green-to-red; the capture-only line guards the other side.
+    #[test]
+    fn a_physical_dt9837_refuses_every_driven_run_and_allows_capture() {
+        use hertzforge_module_abi::{arm_gate, Resolution, UnsupportedReason};
+        let built = dt9837_station_from_scan(vec![dt("DT0", false)], &dt_sel("DT0"), 256)
+            .expect("builds without opening");
+        assert_eq!(built.station, StationClass::Dt9837Real);
+        assert_eq!(built.provenance.backend_kind, "hertzforge-hal-dt9837");
+        assert_eq!(built.provenance.driver_simulated, Some(false));
+        assert_eq!(built.provenance.experimental_acknowledged, Some(true));
+        let caps = built.backend.caps();
+        assert_eq!(caps.abort_latency_bound, None, "a card never claims one");
+        let rate = DT9837_BUILD_RATE_HZ;
+        for (module, request) in [
+            ("random", Resolution::host_closed_loop()),
+            ("sine", Resolution::host_closed_loop()),
+            ("playback", Resolution::host_open_loop()),
+        ] {
+            let refused = arm_gate(&caps, built.station, request, None, rate);
+            assert!(refused.is_err(), "{module} armed on a physical DT9837A");
+        }
+        assert_eq!(
+            arm_gate(&caps, built.station, Resolution::host_open_loop(), None, rate),
+            Err(UnsupportedReason::NoAbortLatencyBound {
+                station: StationClass::Dt9837Real
+            })
+        );
+        assert_eq!(
+            arm_gate(&caps, built.station, Resolution::capture_only(), None, rate),
+            Ok(Resolution::capture_only()),
+            "the recorder is not refused"
+        );
+        // The emulator is built on the emulator driver, with its own class and
+        // no acknowledgment.
+        let emu = dt9837_station_from_scan(vec![dt("emu0", true)], &dt_sel("emu0"), 256)
+            .expect("builds");
+        assert_eq!(emu.station, StationClass::Dt9837Emulated);
+        assert_eq!(emu.provenance.driver_simulated, Some(true));
+        assert_eq!(emu.provenance.experimental_acknowledged, None);
+    }
+
     /// Only a physical DT9837A is experimental.
     #[test]
     fn only_a_physical_dt9837_is_experimental() {
