@@ -365,8 +365,18 @@ pub(crate) struct Service {
     handle: Option<JoinHandle<()>>,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Tests only: the next spawn on this thread fails.
+    pub(crate) static FAIL_NEXT_SPAWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 impl Service {
     pub fn spawn(shared: Arc<Shared>) -> std::io::Result<Self> {
+        #[cfg(test)]
+        if FAIL_NEXT_SPAWN.with(|f| f.replace(false)) {
+            return Err(std::io::Error::other("injected spawn failure"));
+        }
         let stop = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&stop);
         let handle = std::thread::Builder::new()

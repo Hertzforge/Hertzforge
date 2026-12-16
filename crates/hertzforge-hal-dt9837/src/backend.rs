@@ -999,9 +999,17 @@ impl Backend for Dt9837Backend {
             }
             drop(d);
             drop(g);
-            self.service = Some(Service::spawn(Arc::clone(&shared)).map_err(|e| {
-                HalError::Io(format!("could not start the output service thread: {e}"))
-            })?);
+            match Service::spawn(Arc::clone(&shared)) {
+                Ok(s) => self.service = Some(s),
+                Err(e) => {
+                    // Nothing would watch the output: it must not run.
+                    self.halt_output();
+                    return Err(HalError::Io(format!(
+                        "could not start the output service thread ({e}); the output was \
+                         stopped and set to 0 V"
+                    )));
+                }
+            }
         }
         self.check_first_block = !self.settle_channels().is_empty();
         self.state = State::Running;
@@ -1441,6 +1449,27 @@ mod tests {
             AcquisitionConfig::new(5_000.0, 256),
         );
         b.open().unwrap();
+    }
+
+    /// If the thread that watches the output cannot start, the output scan
+    /// that start just began is stopped at 0 V before the error returns.
+    #[test]
+    fn a_service_that_cannot_start_leaves_no_output_running() {
+        let emu = Emulator::new(EmulatorParams {
+            output_lead_frames: Some(64),
+            ..EmulatorParams::default()
+        });
+        let p = emu.probe();
+        let id = EmulatorParams::default().device_id();
+        let cfg = DtConfig::from_physical(&[format!("{id}/ai0")], &[format!("{id}/ao0")]).unwrap();
+        let mut b = Dt9837Backend::with_emulator(emu, cfg, AcquisitionConfig::new(10_000.0, 200));
+        b.open().unwrap();
+        b.arm().unwrap();
+        crate::ring::FAIL_NEXT_SPAWN.with(|f| f.set(true));
+        let e = b.start().unwrap_err();
+        assert!(e.to_string().contains("service thread"), "{e}");
+        assert!(!p.output_running(), "the output runs unwatched");
+        assert_eq!(p.pin_v(), 0.0);
     }
 
     #[test]
