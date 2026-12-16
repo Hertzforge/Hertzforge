@@ -1,0 +1,16 @@
+{
+  "format": "hertzforge-sensor-spec/1",
+  "model": "Generic 10 mV/g IEPE",
+  "source": "Example figures typical of a general-purpose 10 mV/g IEPE accelerometer's published specification; not any maker's model. Replace with the sensor's own specification sheet.",
+  "nominal_mv_per_g": 10,
+  "sensitivity_tolerance_pct": 10,
+  "f_lo_hz": 0.35,
+  "f_hi_hz": 15000,
+  "response": [
+    {"f_lo_hz": 1, "f_hi_hz": 5000, "pct": 5},
+    {"f_lo_hz": 0.7, "f_hi_hz": 8000, "pct": 10},
+    {"f_lo_hz": 0.35, "f_hi_hz": 15000, "db": 3}
+  ],
+  "transverse_max_pct": 5,
+  "range_g": 500
+}

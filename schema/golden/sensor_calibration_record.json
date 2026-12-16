@@ -1,0 +1,335 @@
+{
+  "format": "hertzforge-sensor-calibration/1",
+  "record_id": "2026-12-15_sensor_T-2291",
+  "kind": "check",
+  "procedure": {
+    "name": "accelerometer comparison",
+    "version": "1",
+    "software": "test"
+  },
+  "date": "2026-12-15",
+  "written_at": "2026-12-15T15:12:00Z",
+  "operator": "operator",
+  "ambient_c": 22.8,
+  "sensor": {
+    "make": "Generic",
+    "model": "Generic 10 mV/g IEPE",
+    "serial": "T-2291",
+    "interface": "iepe",
+    "spec": "Generic 10 mV/g IEPE"
+  },
+  "mounting": {
+    "arrangement": "side_by_side",
+    "torque_nm": 2.0,
+    "adapter": "10-32 studs into the table, a film of grease on each face",
+    "relative_motion_pct": 0.5
+  },
+  "reference": {
+    "make": "Generic",
+    "model": "Generic 100 mV/g IEPE",
+    "serial": "R-0417",
+    "reference_class": "calibrated_gauge",
+    "certificate": "CARD-0912",
+    "calibrated_on": "2026-09-12",
+    "due_on": "2027-09-12",
+    "sensitivity": [
+      {
+        "hz": 100.0,
+        "mv_per_g": 101.3
+      }
+    ],
+    "uncertainty": {
+      "pct": 2.0,
+      "distribution": {
+        "kind": "rectangular"
+      }
+    },
+    "spec": "Generic 100 mV/g IEPE"
+  },
+  "station_record": {
+    "record_id": "2026-12-15_station",
+    "sha256": "5d1c4a0e9b7f3e2a6c8d0b1f4e7a9c3d2b5e8f1a0c6d9e2b7f4a1c8e3d6b9f0a"
+  },
+  "channel_swap": {
+    "hz": 100.0,
+    "channel_gain_ratio": 1.004,
+    "channel_phase_deg": 0.3,
+    "residual_pct": 0.05
+  },
+  "shaker": "small permanent-magnet shaker, 100 N, with its amplifier",
+  "decision_rule": {
+    "coverage_k": 2.0,
+    "guard_band_below_tur": 4.0
+  },
+  "results": {
+    "nominal_mv_per_g": 10.0,
+    "reference_point": {
+      "hz": 100.0,
+      "level_g": 1.0,
+      "ratio": 0.0991,
+      "ratio_phase_deg": -0.4,
+      "reference_mv_per_g": 101.3,
+      "sensitivity_mv_per_g": 10.03883,
+      "deviation_pct": 0.0,
+      "deviation_db": 0.0,
+      "coherence": 0.9999,
+      "distortion_pct": 0.4,
+      "result": {
+        "error_pct": 0.3883,
+        "tolerance": {
+          "lower": -10.0,
+          "upper": 10.0,
+          "source": "sensor specification Generic 10 mV/g IEPE, 10 mV/g ±10 %"
+        },
+        "terms": [
+          {
+            "name": "reference sensitivity, certificate CARD-0912",
+            "value": 2.0,
+            "distribution": {
+              "kind": "rectangular"
+            }
+          },
+          {
+            "name": "ratio noise, spread of repeated blocks",
+            "value": 0.071352853803,
+            "distribution": {
+              "kind": "standard"
+            }
+          },
+          {
+            "name": "channel swap residual",
+            "value": 0.05,
+            "distribution": {
+              "kind": "rectangular"
+            }
+          },
+          {
+            "name": "repeatability over 3 mounts",
+            "value": 0.15219447675,
+            "distribution": {
+              "kind": "standard"
+            }
+          },
+          {
+            "name": "transverse: side motion 10 % × transverse sensitivity 5 %",
+            "value": 0.5,
+            "distribution": {
+              "kind": "rectangular"
+            }
+          },
+          {
+            "name": "mounting relative motion",
+            "value": 0.5,
+            "distribution": {
+              "kind": "rectangular"
+            }
+          },
+          {
+            "name": "resolution",
+            "value": 0.0005,
+            "distribution": {
+              "kind": "rectangular"
+            }
+          }
+        ],
+        "expanded_pct": 2.473125799603,
+        "tur": 4.043465965866,
+        "verdict": "pass"
+      }
+    },
+    "response": [
+      {
+        "hz": 20.0,
+        "level_g": 1.0,
+        "ratio": 0.0987036,
+        "ratio_phase_deg": 0.8,
+        "reference_mv_per_g": 101.3,
+        "sensitivity_mv_per_g": 9.99867468,
+        "deviation_pct": -0.4,
+        "deviation_db": -0.034813232,
+        "coherence": 0.9996,
+        "distortion_pct": 0.6,
+        "result": {
+          "error_pct": -0.4,
+          "tolerance": {
+            "lower": -5.0,
+            "upper": 5.0,
+            "source": "sensor specification Generic 10 mV/g IEPE, ±5 % from 1 to 5000 Hz"
+          },
+          "terms": [
+            {
+              "name": "reference sensitivity, certificate CARD-0912",
+              "value": 2.0,
+              "distribution": {
+                "kind": "rectangular"
+              }
+            },
+            {
+              "name": "reference frequency response away from 100 Hz, specification Generic 100 mV/g IEPE",
+              "value": 5.0,
+              "distribution": {
+                "kind": "rectangular"
+              }
+            },
+            {
+              "name": "ratio noise, spread of repeated blocks",
+              "value": 0.009395192284,
+              "distribution": {
+                "kind": "standard"
+              }
+            },
+            {
+              "name": "channel swap residual",
+              "value": 0.05,
+              "distribution": {
+                "kind": "rectangular"
+              }
+            },
+            {
+              "name": "repeatability over 3 mounts",
+              "value": 0.15219447675,
+              "distribution": {
+                "kind": "standard"
+              }
+            },
+            {
+              "name": "transverse: side motion 10 % × transverse sensitivity 5 %",
+              "value": 0.5,
+              "distribution": {
+                "kind": "rectangular"
+              }
+            },
+            {
+              "name": "mounting relative motion",
+              "value": 0.5,
+              "distribution": {
+                "kind": "rectangular"
+              }
+            },
+            {
+              "name": "resolution",
+              "value": 0.0005,
+              "distribution": {
+                "kind": "rectangular"
+              }
+            }
+          ],
+          "expanded_pct": 6.279305113909,
+          "tur": 0.796266451351,
+          "verdict": "conditional_pass"
+        }
+      },
+      {
+        "hz": 1000.0,
+        "level_g": 1.0,
+        "ratio": 0.1002892,
+        "ratio_phase_deg": -1.5,
+        "reference_mv_per_g": 101.3,
+        "sensitivity_mv_per_g": 10.15929596,
+        "deviation_pct": 1.2,
+        "deviation_db": 0.10361025,
+        "coherence": 0.9998,
+        "distortion_pct": 0.3,
+        "result": {
+          "error_pct": 1.2,
+          "tolerance": {
+            "lower": -5.0,
+            "upper": 5.0,
+            "source": "sensor specification Generic 10 mV/g IEPE, ±5 % from 1 to 5000 Hz"
+          },
+          "terms": [
+            {
+              "name": "reference sensitivity, certificate CARD-0912",
+              "value": 2.0,
+              "distribution": {
+                "kind": "rectangular"
+              }
+            },
+            {
+              "name": "reference frequency response away from 100 Hz, specification Generic 100 mV/g IEPE",
+              "value": 5.0,
+              "distribution": {
+                "kind": "rectangular"
+              }
+            },
+            {
+              "name": "ratio noise, spread of repeated blocks",
+              "value": 0.008577621716,
+              "distribution": {
+                "kind": "standard"
+              }
+            },
+            {
+              "name": "channel swap residual",
+              "value": 0.05,
+              "distribution": {
+                "kind": "rectangular"
+              }
+            },
+            {
+              "name": "repeatability over 3 mounts",
+              "value": 0.15219447675,
+              "distribution": {
+                "kind": "standard"
+              }
+            },
+            {
+              "name": "transverse: side motion 10 % × transverse sensitivity 5 %",
+              "value": 0.5,
+              "distribution": {
+                "kind": "rectangular"
+              }
+            },
+            {
+              "name": "mounting relative motion",
+              "value": 0.5,
+              "distribution": {
+                "kind": "rectangular"
+              }
+            },
+            {
+              "name": "resolution",
+              "value": 0.0005,
+              "distribution": {
+                "kind": "rectangular"
+              }
+            }
+          ],
+          "expanded_pct": 6.279300433758,
+          "tur": 0.796267044832,
+          "verdict": "conditional_pass"
+        }
+      }
+    ],
+    "linearity": {
+      "hz": 100.0,
+      "levels": [
+        {
+          "level_g": 1.0,
+          "sensitivity_mv_per_g": 10.04
+        },
+        {
+          "level_g": 5.0,
+          "sensitivity_mv_per_g": 10.03
+        },
+        {
+          "level_g": 10.0,
+          "sensitivity_mv_per_g": 10.05
+        }
+      ],
+      "mean_mv_per_g": 10.04,
+      "max_deviation_pct": 0.099601593626
+    }
+  },
+  "acceptance": {
+    "as_found_mv_per_g": 10.12,
+    "as_left_mv_per_g": 10.04,
+    "by": "operator",
+    "at": "2026-12-15T15:10:00Z"
+  },
+  "statements": [
+    "A check against a gauge with a calibration card, not a reference standard.",
+    "Traceable through the reference accelerometer named, by its card.",
+    "Not an accredited certificate."
+  ]
+}

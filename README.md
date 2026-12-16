@@ -84,8 +84,9 @@ time, so building and testing need no NI software installed.
   or MPL-2.0. The shell bundles its npm packages into one build, so those are permissive only, with
   OFL-1.1 for bundled fonts. No GPL, AGPL or SSPL anywhere. The one exception is Intel's oneMKL,
   which the sparse modal solve factors with on x86-64 Windows and Linux (`THIRD_PARTY_NOTICES.md`).
-- The app makes no network requests beyond its own services: fonts and assets are bundled, because
-  test labs run on closed networks.
+- The app makes no network requests beyond its own services, but for the update check the person
+  asks for, or turns on for each launch (`docs/desktop-app.md`, "Updates"). Fonts and assets are
+  bundled, because test labs run on closed networks.
 
 ### Run
 
@@ -141,6 +142,7 @@ node tools/e2e-sim/random_sim.mjs --shots <folder for screenshots>
 | [`docs/control-laws.md`](docs/control-laws.md), [`docs/control-law-spec.md`](docs/control-law-spec.md) | Writing a control law as a law file, and the interface it is written against |
 | [`docs/reference-file.md`](docs/reference-file.md), [`docs/reference-from-field-data.md`](docs/reference-from-field-data.md) | Reference files, and references from field data |
 | [`docs/calibration-record.md`](docs/calibration-record.md) | Station calibration records and the specification files they are judged by: the record's contents, the uncertainty budget and decision rule, corrections, and a station's calibration status |
+| [`docs/sensor-calibration.md`](docs/sensor-calibration.md) | Accelerometer calibration by comparison with a reference accelerometer: the reference and its class, the channel swap, the uncertainty budget, the record, sensor specification files, and the procedure |
 | [`docs/plant-file.md`](docs/plant-file.md) | The plant file: a test article's modes or FRFs given to the simulator, and how a channel table's rows are found on it |
 | [`docs/sensor-positions.md`](docs/sensor-positions.md) | Sensor positions from a measuring arm: accelerometers fitted to probed points, and the test geometry and channel table made from them |
 | [`docs/geometry-from-motion.md`](docs/geometry-from-motion.md) | Sensor positions from the data: where each sensor is and how it is turned, from the rigid motion in its time histories |
