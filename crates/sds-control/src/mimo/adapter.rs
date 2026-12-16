@@ -2226,7 +2226,10 @@ impl Actor {
                 .map_err(|e| match e {
                     hertzforge_station::lock::LockError::Held(h) => refused(
                         "hardware_busy",
-                        format!("Another program holds the station's hardware: {}", h.advice()),
+                        format!(
+                            "Another program holds the station's hardware: {}",
+                            h.advice()
+                        ),
                     ),
                     hertzforge_station::lock::LockError::Io(m) => {
                         refused("arm_refused", format!("The station refused to arm: {m}"))

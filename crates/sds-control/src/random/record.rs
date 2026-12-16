@@ -167,12 +167,7 @@ pub fn start_json(unix: f64, utc_offset_s: Option<i64>, station_frame: u64) -> V
 }
 
 fn station_json(f: &ArmFacts<'_>) -> Value {
-    station_member(
-        f.class,
-        f.provenance,
-        f.devices,
-        f.caps,
-    )
+    station_member(f.class, f.provenance, f.devices, f.caps)
 }
 
 /// The manifest's `station`: its kind and class, the station's label and backend,

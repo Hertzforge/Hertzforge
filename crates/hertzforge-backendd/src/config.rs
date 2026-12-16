@@ -293,7 +293,10 @@ impl From<Vec<String>> for StationDevices {
 impl StationDevices {
     /// Fill a module's station spec with the DT9837A half: the same channels and
     /// counts the module asked of the NI half, on the configured DT9837A device.
-    pub fn complete(&self, mut spec: hertzforge_station::StationSpec) -> hertzforge_station::StationSpec {
+    pub fn complete(
+        &self,
+        mut spec: hertzforge_station::StationSpec,
+    ) -> hertzforge_station::StationSpec {
         spec.dt9837 = hertzforge_station::Dt9837Selection {
             device: self.dt9837.clone(),
             inputs: spec.ni.inputs.clone(),
@@ -421,20 +424,25 @@ token = "s3cret"
         let text = "bind = \"127.0.0.1:8765\"\ntoken = \"x\"\nstation = \"dt9837\"\n\
                     dt9837_device = \"DT9837A-1\"\nacknowledge_experimental = true\n";
         let c = DaemonConfig::parse(text, &p()).expect("parses");
-        let spec = c.station_devices().complete(hertzforge_station::StationSpec {
-            ni: hertzforge_station::NiSelection {
-                inputs: vec!["DT9837A-1/ai1".into()],
-                outputs: Vec::new(),
-                derive_inputs: 3,
-                derive_outputs: 0,
-                ..hertzforge_station::NiSelection::default()
-            },
-            ni_block_frames: 512,
-            ..hertzforge_station::StationSpec::default()
-        });
+        let spec = c
+            .station_devices()
+            .complete(hertzforge_station::StationSpec {
+                ni: hertzforge_station::NiSelection {
+                    inputs: vec!["DT9837A-1/ai1".into()],
+                    outputs: Vec::new(),
+                    derive_inputs: 3,
+                    derive_outputs: 0,
+                    ..hertzforge_station::NiSelection::default()
+                },
+                ni_block_frames: 512,
+                ..hertzforge_station::StationSpec::default()
+            });
         assert_eq!(spec.dt9837.device.as_deref(), Some("DT9837A-1"));
         assert_eq!(spec.dt9837.inputs, vec!["DT9837A-1/ai1".to_string()]);
-        assert_eq!((spec.dt9837.derive_inputs, spec.dt9837.derive_outputs), (3, 0));
+        assert_eq!(
+            (spec.dt9837.derive_inputs, spec.dt9837.derive_outputs),
+            (3, 0)
+        );
         assert!(spec.dt9837.acknowledge_experimental);
         assert_eq!(spec.dt9837_block_frames, 512);
     }

@@ -88,12 +88,7 @@ fn manifest(f: &StartFacts<'_>) -> Map<String, Value> {
     }
     m.insert(
         "station".into(),
-        station_member(
-            f.class,
-            f.provenance,
-            f.devices,
-            f.caps,
-        ),
+        station_member(f.class, f.provenance, f.devices, f.caps),
     );
     m.insert(
         "grid".into(),
