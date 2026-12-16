@@ -298,14 +298,15 @@ pub struct MimoReport {
 /// What a run starts on: the station the service selected.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StartContext {
-    /// `sim`, `ni_simulated` or `ni_real`.
+    /// The station class by its protocol name (`sim`, `ni_real`, `dt9837_real`, ...).
     pub class: &'static str,
+    /// The station kind: `sim`, `ni` or `dt9837`.
     pub kind: &'static str,
     /// The channel table as it stands (`None` where a driver is only checking a
     /// setup).
     pub table: Option<hertzforge_channel_table::ChannelTable>,
-    /// The NI devices the station selection names (empty on the simulator).
-    pub ni_devices: Vec<String>,
+    /// The station selection the run builds its station from.
+    pub selection: crate::station::Selection,
     /// The plant given as a file that the simulator holds, when it holds one.
     pub plant: Option<std::sync::Arc<crate::sim_plant::PlantFile>>,
     /// The run's id (`m-0001`), for its record's folder and manifest.

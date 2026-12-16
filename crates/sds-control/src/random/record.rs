@@ -168,7 +168,6 @@ pub fn start_json(unix: f64, utc_offset_s: Option<i64>, station_frame: u64) -> V
 
 fn station_json(f: &ArmFacts<'_>) -> Value {
     station_member(
-        matches!(f.plan, StationPlan::Sim { .. }),
         f.class,
         f.provenance,
         f.devices,
@@ -181,7 +180,6 @@ fn station_json(f: &ArmFacts<'_>) -> Value {
 /// station on a service with a data folder, its `calibration` (the status, the
 /// record and the corrections in force; docs/calibration-record.md).
 pub fn station_member(
-    sim: bool,
     class: StationClass,
     provenance: &hertzforge_station::ProvenanceBasis,
     devices: &[DiscoveredDevice],
@@ -205,7 +203,7 @@ pub fn station_member(
         _ => "unknown",
     };
     let mut station = json!({
-        "kind": if sim { "sim" } else { "ni" },
+        "kind": station::kind_of(class),
         "class": class_name(class),
         "label": provenance.station_label,
         "backend": provenance.backend_kind,
@@ -214,6 +212,12 @@ pub fn station_member(
     });
     if let Some(cal) = &provenance.calibration {
         station["calibration"] = serde_json::to_value(cal).unwrap_or(Value::Null);
+    }
+    // An experimental station says so, with the operator's acknowledgment at select.
+    if hertzforge_station::is_experimental(class) {
+        station["experimental"] = Value::from(true);
+        station["acknowledged_experimental"] =
+            Value::from(provenance.experimental_acknowledged.unwrap_or(false));
     }
     station
 }

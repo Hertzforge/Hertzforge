@@ -1515,8 +1515,11 @@ pub fn parse(setup: &Value, ctx: &SetupContext<'_>) -> Result<(MimoSetup, Report
         Some(v) => {
             let m = obj(v, "setup.backend")?;
             let kind = text(m, "kind", "setup.backend")?.unwrap_or("").to_owned();
-            if !matches!(kind.as_str(), "sim" | "ni") {
-                return Err(bad("setup.backend.kind", "\"kind\" is \"sim\" or \"ni\""));
+            if !matches!(kind.as_str(), "sim" | "ni" | "dt9837") {
+                return Err(bad(
+                    "setup.backend.kind",
+                    "\"kind\" is \"sim\", \"ni\" or \"dt9837\"",
+                ));
             }
             if kind != ctx.selected_kind {
                 report.errors.push(Item::field(
@@ -1585,6 +1588,7 @@ pub fn parse(setup: &Value, ctx: &SetupContext<'_>) -> Result<(MimoSetup, Report
 fn station_word(kind: &str) -> &'static str {
     match kind {
         "ni" => "NI-DAQmx",
+        "dt9837" => "DT9837A",
         _ => "simulator",
     }
 }

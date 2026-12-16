@@ -29,7 +29,7 @@ use crate::seat_protected;
 use crate::seat_setting::SeatSummary;
 use crate::session::{self, ConnId, Session, Signed};
 use crate::sim::{self, RunRequest, SimRun};
-use crate::station::{self, NiScanner, Selection, StationPlan, Stations};
+use crate::station::{self, NiScanner, Selection, Stations};
 use crate::table::{self, StationContext, Table};
 use futures_util::{SinkExt, StreamExt};
 use hertzforge_random::RunMode;
@@ -3348,14 +3348,39 @@ impl Service {
             })
     }
 
+    async fn scan_dt9837(&self) -> station::Scan {
+        let scanner = self.opts.scanner.clone();
+        tokio::task::spawn_blocking(move || station::take_dt9837_scan(&*scanner))
+            .await
+            .unwrap_or_else(|e| station::Scan {
+                at_unix: unix_s(),
+                result: Err(station::ScanFailure {
+                    reason: "scan_failed",
+                    message: format!("The scan did not complete: {e}"),
+                }),
+            })
+    }
+
     async fn station_list(&self, params: &Map<String, Value>) -> Result<Value, MethodError> {
         let rescan = protocol::param_bool(params, "rescan")?.unwrap_or(false);
-        let never = self.inner.lock().await.stations.last_scan().is_none();
-        // Simulate mode has no NI station to scan for.
-        if (rescan || never) && !self.opts.simulate {
-            let scan = self.scan().await;
+        let (never, never_dt9837) = {
+            let inner = self.inner.lock().await;
+            (
+                inner.stations.last_scan().is_none(),
+                inner.stations.last_dt9837_scan().is_none(),
+            )
+        };
+        // Simulate mode has no hardware station to scan for.
+        if (rescan || never || never_dt9837) && !self.opts.simulate {
+            let ni = (rescan || never).then_some(self.scan().await);
+            let dt9837 = (rescan || never_dt9837).then_some(self.scan_dt9837().await);
             let mut inner = self.inner.lock().await;
-            inner.stations.record_scan(scan);
+            if let Some(scan) = ni {
+                inner.stations.record_scan(scan);
+            }
+            if let Some(scan) = dt9837 {
+                inner.stations.record_dt9837_scan(scan);
+            }
             self.station_changed(&inner);
             return Ok(inner.stations.list());
         }
@@ -3436,10 +3461,52 @@ impl Service {
                 r?;
                 Ok(json!({"selected": inner.stations.selected_json()}))
             }
+            Some("dt9837") => {
+                if self.opts.simulate {
+                    return Err(station::no_hardware());
+                }
+                if !matches!(params.get("simulator"), None | Some(Value::Null)) {
+                    return Err(MethodError::bad_params(
+                        "simulator",
+                        "The simulator's models are set with the simulator, not with the \
+                         DT9837A.",
+                    ));
+                }
+                let device = match params.get("devices") {
+                    Some(Value::Array(a)) if a.len() == 1 => match a[0].as_str() {
+                        Some(d) if !d.is_empty() => d.to_owned(),
+                        _ => {
+                            return Err(MethodError::bad_params(
+                                "devices",
+                                "Selecting a DT9837A names its device.",
+                            ))
+                        }
+                    },
+                    _ => {
+                        return Err(MethodError::bad_params(
+                            "devices",
+                            "Selecting a DT9837A names exactly one device.",
+                        ))
+                    }
+                };
+                let acknowledged =
+                    protocol::param_bool(params, "acknowledge_experimental")?.unwrap_or(false);
+                let scan = self.scan_dt9837().await;
+                let busy = station::hardware_holder(&self.opts.data_root);
+                let mut inner = self.inner.lock().await;
+                inner.session.require_controller(conn.id)?;
+                inner.run_active()?;
+                let r = inner
+                    .stations
+                    .select_dt9837(device, acknowledged, scan, busy);
+                self.station_changed(&inner);
+                r?;
+                Ok(json!({"selected": inner.stations.selected_json()}))
+            }
             other => Err(MethodError::bad_params(
                 "kind",
                 format!(
-                    "\"kind\" is \"sim\" or \"ni\", not {}",
+                    "\"kind\" is \"sim\", \"ni\" or \"dt9837\", not {}",
                     other.map_or("absent".to_owned(), |k| format!("\"{k}\""))
                 ),
             )),
@@ -3641,28 +3708,9 @@ impl Service {
         let run_id = format!("r-{:04}", inner.runs);
         let class = inner.stations.class();
         let selected = inner.stations.selected().clone();
-        let devices: Vec<(String, String)> = match &selected {
-            Selection::Sim => Vec::new(),
-            Selection::Ni { devices } => devices
-                .iter()
-                .map(|id| {
-                    let sn = inner
-                        .stations
-                        .devices()
-                        .iter()
-                        .find(|d| &d.id == id)
-                        .map(|d| d.serial.clone())
-                        .unwrap_or_default();
-                    (id.clone(), sn)
-                })
-                .collect(),
-        };
+        let devices = inner.stations.device_serials();
         let station_ref = StationRef {
-            kind: if selected == Selection::Sim {
-                "sim"
-            } else {
-                "ni"
-            },
+            kind: selected.kind(),
             class: station::class_name(class),
             devices,
         };
@@ -3757,14 +3805,8 @@ impl Service {
         let fs_hz = run.view().grid.fs_hz;
         let plan = match inner.stations.selected() {
             Selection::Sim => inner.stations.sim_plan(fs_hz, &inner.table.table)?,
-            Selection::Ni { devices } => {
-                let (inputs, outputs) = hertzforge_station::physical_from_table(&inner.table.table);
-                StationPlan::Ni {
-                    devices: devices.clone(),
-                    inputs,
-                    outputs,
-                    fs_hz,
-                }
+            selected @ (Selection::Ni { .. } | Selection::Dt9837 { .. }) => {
+                station::hardware_plan(selected, &inner.table.table, fs_hz)?
             }
         };
         Ok(ArmContext {

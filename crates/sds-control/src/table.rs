@@ -734,10 +734,24 @@ pub fn validate(table: &ChannelTable, ctx: &StationContext<'_>) -> Report {
             TableWarning::AbortNotInG(i) => Item::channel("abort_not_in_g", Some(i), message),
         });
     }
-    if let Selection::Ni { devices } = ctx.selection {
-        report
-            .errors
-            .extend(ni_binding_errors(table, devices, ctx.scan));
+    match ctx.selection {
+        Selection::Sim => {}
+        Selection::Ni { devices } => {
+            report
+                .errors
+                .extend(ni_binding_errors(table, devices, ctx.scan));
+        }
+        // The DT9837A is held to the same rules on its one device: every enabled
+        // row bound to one of its channels (`<device>/ai0`..`ai3`, `<device>/ao0`)
+        // in the right direction, none shared.
+        Selection::Dt9837 { device, .. } => {
+            report.errors.extend(binding_errors(
+                table,
+                std::slice::from_ref(device),
+                ctx.scan,
+                "the DT9837A",
+            ));
+        }
     }
     report
 }
@@ -749,6 +763,17 @@ pub fn ni_binding_errors(
     selected: &[String],
     scan: &[DiscoveredDevice],
 ) -> Vec<Item> {
+    binding_errors(table, selected, scan, "NI hardware")
+}
+
+/// The binding rules of a hardware station, `station` naming it in the message
+/// for an unbound row.
+pub fn binding_errors(
+    table: &ChannelTable,
+    selected: &[String],
+    scan: &[DiscoveredDevice],
+    station: &str,
+) -> Vec<Item> {
     let mut errors = Vec::new();
     let mut used: Vec<(String, u32)> = Vec::new();
     let families = hertzforge_station::timing_families(scan);
@@ -759,7 +784,7 @@ pub fn ni_binding_errors(
                 "channel_unbound",
                 Some(c.index),
                 format!(
-                    "channel {} is not bound to a physical channel; on NI hardware every \
+                    "channel {} is not bound to a physical channel; on {station} every \
                      enabled channel must be bound to one",
                     c.index
                 ),

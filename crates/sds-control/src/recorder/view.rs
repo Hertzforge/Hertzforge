@@ -200,11 +200,7 @@ pub fn configured_view(
     station: StationRef,
     table: &hertzforge_channel_table::ChannelTable,
 ) -> RecorderView {
-    let source = if station.kind == "sim" || station.class == "ni_simulated" {
-        "SIM"
-    } else {
-        "HARDWARE"
-    };
+    let source = crate::station::source_of_name(station.class);
     RecorderView {
         run_id: run_id.to_owned(),
         state: State::Configured,

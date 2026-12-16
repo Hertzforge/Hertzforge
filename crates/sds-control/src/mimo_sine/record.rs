@@ -174,7 +174,6 @@ pub fn begin(f: &ArmFacts<'_>, root: PathBuf, links: (TapLink, TapLink)) -> Begi
     manifest.insert(
         "station".into(),
         rrec::station_member(
-            matches!(f.plan, StationPlan::Sim { .. }),
             f.class,
             f.provenance,
             f.devices,

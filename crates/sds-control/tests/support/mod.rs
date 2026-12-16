@@ -14,7 +14,6 @@ pub mod traffic;
 use futures_util::{SinkExt, StreamExt};
 use sds_control::codec::{self, Decoded};
 use sds_control::server::{self, Service, ServiceOptions};
-use sds_control::station::FixedScanner;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -93,7 +92,7 @@ pub fn free_port() -> u16 {
 /// Test options: a fixed NI scan, a scratch data directory, the simulator `speed`
 /// times real time, and the given orphan timeout and heartbeat.
 pub fn options(
-    scan: FixedScanner,
+    scan: impl sds_control::station::NiScanner + 'static,
     speed: f64,
     timeout: Duration,
     heartbeat: Duration,

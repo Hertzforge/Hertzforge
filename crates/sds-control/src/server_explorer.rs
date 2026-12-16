@@ -163,28 +163,9 @@ impl Service {
             StationFigures::Ni
         };
         let r = StationRef {
-            kind: if selected == Selection::Sim {
-                "sim"
-            } else {
-                "ni"
-            },
+            kind: selected.kind(),
             class: station::class_name(inner.stations.class()),
-            devices: match &selected {
-                Selection::Sim => Vec::new(),
-                Selection::Ni { devices } => devices
-                    .iter()
-                    .map(|id| {
-                        let sn = inner
-                            .stations
-                            .devices()
-                            .iter()
-                            .find(|d| &d.id == id)
-                            .map(|d| d.serial.clone())
-                            .unwrap_or_default();
-                        (id.clone(), sn)
-                    })
-                    .collect(),
-            },
+            devices: inner.stations.device_serials(),
         };
         (r, figures)
     }
@@ -377,15 +358,8 @@ impl Service {
                     inner.stations.no_given_plant("Explorer")?;
                     StationPlan::sim(fs_hz)
                 }
-                Selection::Ni { devices } => {
-                    let (inputs, outputs) =
-                        hertzforge_station::physical_from_table(&inner.table.table);
-                    StationPlan::Ni {
-                        devices: devices.clone(),
-                        inputs,
-                        outputs,
-                        fs_hz,
-                    }
+                selected @ (Selection::Ni { .. } | Selection::Dt9837 { .. }) => {
+                    station::hardware_plan(selected, &inner.table.table, fs_hz)?
                 }
             };
             run.mark_starting();

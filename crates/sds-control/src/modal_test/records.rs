@@ -89,7 +89,6 @@ fn manifest(f: &StartFacts<'_>) -> Map<String, Value> {
     m.insert(
         "station".into(),
         station_member(
-            matches!(f.plan, StationPlan::Sim { .. }),
             f.class,
             f.provenance,
             f.devices,
