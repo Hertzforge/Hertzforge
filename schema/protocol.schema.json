@@ -2062,16 +2062,7 @@
             "limits": {"type": "array", "items": {"$ref": "#/$defs/instrumentLimit"}},
             "on_fault": {"enum": ["stop", "warn"], "description": "When a limit cannot be read: stop a live run (the default) or only warn."},
             "bounds": {"$ref": "#/$defs/instrumentBounds"},
-            "transport": {
-              "oneOf": [
-                {"type": "object", "required": ["tcp"], "additionalProperties": false,
-                 "properties": {"tcp": {"type": "string", "minLength": 1, "description": "host:port, raw SCPI (port 5025 style)."}}},
-                {"type": "object", "required": ["serial"], "additionalProperties": false,
-                 "properties": {"serial": {"type": "string", "minLength": 1}, "baud": {"type": "integer", "minimum": 1}}},
-                {"type": "object", "required": ["usb"], "additionalProperties": false,
-                 "properties": {"usb": {"type": "string", "pattern": "^(0[xX])?[0-9A-Fa-f]{1,4}:(0[xX])?[0-9A-Fa-f]{1,4}(:[^\\u0000-\\u001F]+)?$", "description": "USBTMC: vendor and product ids in hexadecimal, VVVV:PPPP, and the serial number (VVVV:PPPP:SERIAL) where two alike share a station."}}}
-              ]
-            },
+            "transport": {"$ref": "#/$defs/scpiTransport"},
             "terminator": {"enum": ["\n", "\r\n"]},
             "check_errors": {"type": "boolean", "description": "Ask SYST:ERR? after each command and fail on any error the instrument reports."},
             "readings": {
@@ -2110,8 +2101,95 @@
             "bounds": {"$ref": "#/$defs/instrumentBounds"},
             "resource": {"type": "string", "minLength": 1}
           }
+        },
+        {
+          "type": "object", "required": ["name", "driver", "transport", "functions"], "additionalProperties": false,
+          "description": "A reference meter on SCPI (any transport). Its command lines are station data. It takes the meter command set: identify, configure, measure, reference.",
+          "properties": {
+            "name": {"$ref": "#/$defs/instrumentName"}, "driver": {"const": "scpi_meter"},
+            "title": {"type": "string"}, "period_s": {"type": "number", "exclusiveMinimum": 0},
+            "timeout_s": {"type": "number", "exclusiveMinimum": 0},
+            "limits": {"type": "array", "items": {"$ref": "#/$defs/instrumentLimit"}},
+            "on_fault": {"enum": ["stop", "warn"], "description": "When a limit cannot be read: stop a live run (the default) or only warn."},
+            "bounds": {"$ref": "#/$defs/instrumentBounds"},
+            "transport": {"$ref": "#/$defs/scpiTransport"},
+            "terminator": {"enum": ["\n", "\r\n"]},
+            "check_errors": {"type": "boolean", "description": "Ask SYST:ERR? after each line and fail on any error the meter reports."},
+            "identify": {"$ref": "#/$defs/meterLine"},
+            "before": {"type": "array", "items": {"$ref": "#/$defs/meterLine"}, "description": "Sent before each configure's own lines."},
+            "functions": {
+              "type": "object", "minProperties": 1, "additionalProperties": false,
+              "properties": {
+                "dc_voltage": {"$ref": "#/$defs/meterFunctionLines"},
+                "ac_voltage": {"$ref": "#/$defs/meterFunctionLines"},
+                "frequency": {"$ref": "#/$defs/meterFunctionLines"},
+                "dc_current": {"$ref": "#/$defs/meterFunctionLines"}
+              }
+            },
+            "reference": {"$ref": "#/$defs/meterReference"}
+          }
+        },
+        {
+          "type": "object", "required": ["name", "driver"], "additionalProperties": false,
+          "description": "A simulated reference meter: each reading is the true value times gain, plus offset, plus noise (a standard deviation, divided by the root of the averaging count).",
+          "properties": {
+            "name": {"$ref": "#/$defs/instrumentName"}, "driver": {"const": "simulated_meter"},
+            "title": {"type": "string"}, "period_s": {"type": "number", "exclusiveMinimum": 0},
+            "timeout_s": {"type": "number", "exclusiveMinimum": 0},
+            "limits": {"type": "array", "items": {"$ref": "#/$defs/instrumentLimit"}},
+            "on_fault": {"enum": ["stop", "warn"], "description": "When a limit cannot be read: stop a live run (the default) or only warn."},
+            "bounds": {"$ref": "#/$defs/instrumentBounds"},
+            "gain": {"type": "number", "exclusiveMinimum": 0},
+            "offset": {"type": "number"},
+            "noise": {"type": "number", "minimum": 0},
+            "value": {"type": "number", "description": "The true value read when no simulated station is attached."},
+            "seed": {"type": "integer", "minimum": 0},
+            "reference": {"$ref": "#/$defs/meterReference"}
+          }
+        },
+        {
+          "type": "object", "required": ["name", "driver"], "additionalProperties": false,
+          "description": "Manual entry: the operator reads a meter and enters the value (prompt, enter); measure answers only a value entered since the last configure.",
+          "properties": {
+            "name": {"$ref": "#/$defs/instrumentName"}, "driver": {"const": "manual_meter"},
+            "title": {"type": "string"}, "period_s": {"type": "number", "exclusiveMinimum": 0},
+            "timeout_s": {"type": "number", "exclusiveMinimum": 0},
+            "limits": {"type": "array", "items": {"$ref": "#/$defs/instrumentLimit"}},
+            "on_fault": {"enum": ["stop", "warn"], "description": "When a limit cannot be read: stop a live run (the default) or only warn."},
+            "bounds": {"$ref": "#/$defs/instrumentBounds"},
+            "reference": {"$ref": "#/$defs/meterReference"}
+          }
         }
       ]
+    },
+    "scpiTransport": {
+      "oneOf": [
+        {"type": "object", "required": ["tcp"], "additionalProperties": false,
+         "properties": {"tcp": {"type": "string", "minLength": 1, "description": "host:port, raw SCPI (port 5025 style)."}}},
+        {"type": "object", "required": ["serial"], "additionalProperties": false,
+         "properties": {"serial": {"type": "string", "minLength": 1}, "baud": {"type": "integer", "minimum": 1}}},
+        {"type": "object", "required": ["usb"], "additionalProperties": false,
+         "properties": {"usb": {"type": "string", "pattern": "^(0[xX])?[0-9A-Fa-f]{1,4}:(0[xX])?[0-9A-Fa-f]{1,4}(:[^\\u0000-\\u001F]+)?$", "description": "USBTMC: vendor and product ids in hexadecimal, VVVV:PPPP, and the serial number (VVVV:PPPP:SERIAL) where two alike share a station."}}}
+      ]
+    },
+    "meterLine": {"type": "string", "minLength": 1, "pattern": "^[^;\\u0000-\\u001F]+$", "description": "One SCPI line, with no second command. It may hold {range}, {nplc}, {count}, {bandwidth_hz} and {autozero}."},
+    "meterFunctionLines": {
+      "type": "object", "required": ["read"], "additionalProperties": false,
+      "properties": {
+        "setup": {"type": "array", "items": {"$ref": "#/$defs/meterLine"}, "description": "Sent in order by configure; a line holding a setting left to the meter (range, nplc or bandwidth_hz of 0 or less) is left out."},
+        "autorange": {"type": "array", "items": {"$ref": "#/$defs/meterLine"}, "description": "Sent when the range is left to the meter."},
+        "read": {"$ref": "#/$defs/meterLine"}
+      }
+    },
+    "meterReference": {
+      "type": "object", "required": ["calibrated_on", "due_on"], "additionalProperties": false,
+      "description": "The meter's own calibration, which a station calibration record carries for traceability.",
+      "properties": {
+        "calibrated_on": {"type": "string", "format": "date"},
+        "due_on": {"type": "string", "format": "date"},
+        "certificate": {"type": "string", "minLength": 1},
+        "spec": {"type": "string", "minLength": 1, "description": "The meter's specification file in the station's data folder."}
+      }
     },
     "instrumentBounds": {
       "type": "object",

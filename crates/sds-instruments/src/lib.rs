@@ -19,13 +19,14 @@
 //! (a driver that hangs makes its own calls time out, nothing else).
 //!
 //! Drivers: a simulated chamber ([`sim`]), SCPI over raw TCP, serial and USB
-//! ([`scpi`], [`usbtmc`]),
+//! ([`scpi`], [`usbtmc`]), reference meters for station calibration ([`meter`]),
 //! and VISA as a stub that says it is not available ([`visa`]). The station's
 //! instrument list is a file in its data folder ([`list`]), read at the service's
 //! start; it never comes from the protocol.
 
 pub mod bank;
 pub mod list;
+pub mod meter;
 pub mod scpi;
 pub mod sim;
 pub mod usbtmc;
