@@ -15,7 +15,7 @@
 
 use crate::clock::DriverBinding;
 use crate::error::DtError;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
 // The library's error codes this crate acts on (uldaq.h, `UlError`).
@@ -183,6 +183,37 @@ pub(crate) trait DtDriver: Send {
     /// backend's warnings. Drained by the call.
     fn take_notes(&mut self) -> Vec<String> {
         Vec::new()
+    }
+    /// The output ring's write frontier, handed over before the output scan
+    /// starts, for a driver that copies drive out of the ring itself and can
+    /// tell when it takes slots the loop has not written.
+    fn set_output_frontier(&mut self, _frontier: Arc<OutputFrontier>) {}
+}
+
+/// How far the loop has written the output ring, readable from a driver's
+/// own thread without the ring's lock.
+#[derive(Debug, Default)]
+pub struct OutputFrontier {
+    written: AtomicU64,
+    closing: AtomicBool,
+}
+
+impl OutputFrontier {
+    /// Frames written so far, counted from the ring's first slot.
+    pub fn written(&self) -> u64 {
+        self.written.load(Ordering::Acquire)
+    }
+    /// A stop's or abort's taper is draining: silence past the frontier is
+    /// intended.
+    pub fn closing(&self) -> bool {
+        self.closing.load(Ordering::Acquire)
+    }
+    /// Publish the write position, after the slots before it are written.
+    pub fn publish(&self, written: u64) {
+        self.written.store(written, Ordering::Release);
+    }
+    pub fn set_closing(&self) {
+        self.closing.store(true, Ordering::Release);
     }
 }
 

@@ -69,8 +69,8 @@ pub(crate) mod fake;
 
 use crate::clock::{DriverBinding, START_SIMULTANEOUS_LIST};
 use crate::driver::{
-    Coupling, DeviceDescriptor, DtDriver, InputRange, InputScanSpec, InputSetup, ScanBuffer,
-    ScanState,
+    Coupling, DeviceDescriptor, DtDriver, InputRange, InputScanSpec, InputSetup, OutputFrontier,
+    ScanBuffer, ScanState,
 };
 use crate::emulator::OUTPUT_FIFO_SAMPLES;
 use crate::error::DtError;
@@ -363,6 +363,8 @@ struct OutScan {
     total: u64,
     running: bool,
     error: Option<DtError>,
+    /// The loop's write frontier, when the backend handed one over.
+    frontier: Option<Arc<OutputFrontier>>,
 }
 
 /// The open module.
@@ -382,6 +384,8 @@ pub(crate) struct Core {
     dev: Option<Dev>,
     notes: Vec<String>,
     raw: Vec<u8>,
+    /// The frontier for the next output scan.
+    frontier: Option<Arc<OutputFrontier>>,
 }
 
 impl Core {
@@ -714,6 +718,7 @@ impl Core {
         if ring.is_empty() {
             return Err(DtError::config("the output ring is empty"));
         }
+        let frontier = self.frontier.take();
         let api = self.api.as_ref();
         let (da, ad) = {
             let d = self.dev()?;
@@ -735,6 +740,7 @@ impl Core {
             total: 0,
             running: false,
             error: None,
+            frontier,
         };
         let programmed = (|| -> Result<f64, DtError> {
             api.set_data_flow(da, OL_DF_CONTINUOUS)
@@ -765,7 +771,9 @@ impl Core {
             let mut raw = Vec::new();
             for k in 0..OUT_BUFFERS {
                 let b = out.pool[k];
-                fill_from_ring(api, b, &mut out, &mut raw)?;
+                if fill_from_ring(api, b, &mut out, &mut raw)? > 0 {
+                    return Err(unwritten_underrun(out.total));
+                }
                 api.put_buffer(da, b)
                     .map_err(|c| e(c, "queueing an output buffer"))?;
             }
@@ -1008,16 +1016,26 @@ fn keep_on_failed_stop(r: &Result<(), DtError>) -> bool {
 
 /// Fill one output buffer from the ring at the running count. Slots the loop
 /// has not written hold zeros (the ring zeroes what it hands over), so a
-/// buffer is never old drive.
+/// buffer is never old drive. The count returned is the slots taken past
+/// the loop's write frontier: zeros the loop never wrote, which is an
+/// underrun unless a stop's taper is draining (or no frontier was given).
 fn fill_from_ring(
     api: &dyn OlApi,
     b: Hbuf,
     out: &mut OutScan,
     raw: &mut Vec<u8>,
-) -> Result<(), DtError> {
+) -> Result<u64, DtError> {
     let what = "filling an output buffer";
     let width = api.data_width(b).map_err(|c| ol(api, c, what))?;
     check_width(width, out.conv.resolution, &out.conv)?;
+    // Read the frontier before the slots: a slot below it is written.
+    let unwritten = match &out.frontier {
+        Some(f) if !f.closing() => {
+            let end = out.total + out.buf_samples as u64;
+            end.saturating_sub(f.written().max(out.total))
+        }
+        _ => 0,
+    };
     let len = out.ring.len() as u64;
     raw.clear();
     for k in 0..out.buf_samples as u64 {
@@ -1029,7 +1047,7 @@ fn fill_from_ring(
     api.set_valid_samples(b, out.buf_samples as u32)
         .map_err(|c| ol(api, c, what))?;
     out.total += out.buf_samples as u64;
-    Ok(())
+    Ok(unwritten)
 }
 
 /// Refill every buffer the D/A has finished and queue it again.
@@ -1043,15 +1061,28 @@ fn refill_output(
     let n = api
         .queue_size(da, OL_QUE_DONE)
         .map_err(|c| ol(api, c, what))?;
+    let mut unwritten = 0;
     for _ in 0..n {
         let Some(b) = api.get_buffer(da).map_err(|c| ol(api, c, what))? else {
             break;
         };
-        fill_from_ring(api, b, out, raw)?;
+        unwritten += fill_from_ring(api, b, out, raw)?;
         api.put_buffer(da, b)
             .map_err(|c| ol(api, c, "queueing an output buffer"))?;
     }
+    if unwritten > 0 {
+        // Zeros play, but the loop must hear it: a law that is not told
+        // keeps raising the drive against a response that went quiet.
+        return Err(unwritten_underrun(unwritten));
+    }
     Ok(())
+}
+
+fn unwritten_underrun(frames: u64) -> DtError {
+    DtError::Underrun(format!(
+        "output underrun: the D/A was handed {frames} frame(s) the loop had not written \
+         (zeros); the output was stopped and set to 0 V"
+    ))
 }
 
 /// The keeper thread: [`Core::service`] every [`KEEPER_POLL`].
@@ -1112,6 +1143,7 @@ impl OlDriver {
                 dev: None,
                 notes: Vec::new(),
                 raw: Vec::new(),
+                frontier: None,
             })),
             keeper: None,
             keep,
@@ -1349,6 +1381,10 @@ impl DtDriver for OlDriver {
 
     fn clock_binding(&self) -> (DriverBinding, &'static str) {
         (DriverBinding::OpenLayers, START_SIMULTANEOUS_LIST)
+    }
+
+    fn set_output_frontier(&mut self, frontier: Arc<OutputFrontier>) {
+        self.core().frontier = Some(frontier);
     }
 
     fn readback_live(&self) -> bool {

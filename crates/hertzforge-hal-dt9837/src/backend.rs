@@ -523,7 +523,7 @@ impl Dt9837Backend {
             if !r.started || r.tripped.is_some() {
                 return;
             }
-            r.closing = true;
+            r.set_closing();
             r.last_frame
         };
         let ramp = raised_cosine(start, ms, rate);
@@ -600,7 +600,7 @@ impl Dt9837Backend {
             if at >= r.write {
                 None
             } else {
-                r.closing = true;
+                r.set_closing();
                 let ramp = raised_cosine(r.value_at(at - 1), ABORT_RAMP_MS, rate);
                 r.splice(at, &ramp);
                 let torn = r.refresh(d.as_mut()).is_ok() && r.device > at;
@@ -1063,6 +1063,7 @@ impl Backend for Dt9837Backend {
                 self.pad_frames = r.write(&pad) as u64;
             }
             let mut d = shared.driver();
+            d.set_output_frontier(Arc::clone(&r.frontier));
             let started = d.start_output_scan(self.actual_rate_hz, &r.buf);
             self.warnings.extend(d.take_notes());
             let rate = started.map_err(HalError::from)?;

@@ -270,6 +270,77 @@ fn output_buffers_carry_the_rings_drive_and_zeros_where_unwritten() {
     );
 }
 
+/// The D/A takes whole buffers into its FIFO at once, so the binding can
+/// hand over slots past the loop's frontier between two of the ring's
+/// checks. Those slots play as zeros, and the binding reports them as an
+/// underrun. It does not report the start's prefill, a writer that keeps
+/// ahead, or a stop's taper draining past the frontier.
+///
+/// RED-MUTATION: drop the frontier check in `fill_from_ring` (return 0) and
+/// the burst below reads as a running output with no error.
+#[test]
+fn a_buffer_handed_past_the_loops_frontier_is_an_underrun() {
+    let lead = output_lead_frames(RATE) as u64;
+    let start = |closing: bool| {
+        let (mut d, p, rate) = opened(FakeParams::default());
+        let ring = ScanBuffer::zeros(1 << 15);
+        let f = Arc::new(OutputFrontier::default());
+        // The prefill, as the backend writes it: the lead (pool and FIFO)
+        // and a little more.
+        f.publish(output_lead_frames(RATE) as u64 + 64);
+        if closing {
+            f.set_closing();
+        }
+        d.set_output_frontier(Arc::clone(&f));
+        d.start_output_scan(rate, &ring).unwrap();
+        (d, p, f)
+    };
+
+    // Polls with no time passing, as the keeper's do: the FIFO takes each
+    // refill at once.
+    let burst = |d: &mut OlDriver| {
+        let mut st = d.output_status().unwrap();
+        for _ in 0..12 {
+            if !st.running {
+                break;
+            }
+            st = d.output_status().unwrap();
+        }
+        assert!(st.total_samples > lead + 64 || !st.running, "setup: {st:?}");
+        st
+    };
+
+    // A writer that keeps the lead ahead: no underrun.
+    let (mut d, p, f) = start(false);
+    for _ in 0..20 {
+        let st = d.output_status().unwrap();
+        f.publish(st.total_samples + lead);
+        p.advance(0.005);
+    }
+    let st = d.output_status().unwrap();
+    assert!(st.running && st.error.is_none(), "{st:?}");
+
+    // The writer stalls for 20 ms, then the FIFO swallows the queue in one
+    // burst: the refill runs past the frontier before any check of the ring.
+    let (mut d, p, _f) = start(false);
+    p.advance(0.02);
+    let st = burst(&mut d);
+    assert!(!st.running, "{st:?}");
+    match st.error {
+        Some(DtError::Underrun(m)) => {
+            assert!(m.contains("had not written"), "{m}");
+            assert!(m.contains("0 V"), "{m}");
+        }
+        other => panic!("not an underrun: {other:?}"),
+    }
+
+    // The same burst while a stop's taper drains is intended silence.
+    let (mut d, p, _f) = start(true);
+    p.advance(0.02);
+    let st = burst(&mut d);
+    assert!(st.running && st.error.is_none(), "{st:?}");
+}
+
 /// RED-MUTATION: skip the D/A's `olDaIsRunning` check and a dried-up output
 /// reads as running.
 #[test]

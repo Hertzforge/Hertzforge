@@ -820,6 +820,7 @@ hertzforge-hal-dt9837   src/conformance.rs                     openlayers::an_in
 hertzforge-hal-dt9837   src/conformance.rs                     openlayers::a_row_over_ten_volts_is_refused arm-gate  a DT9837A row over 10 V is refused on DT-Open Layers
 hertzforge-hal-dt9837   src/openlayers/tests.rs                output_buffers_carry_the_rings_drive_and_zeros_where_unwritten underrun  DT-Open Layers output buffers carry the ring, zeros where unwritten, never old drive
 hertzforge-hal-dt9837   src/openlayers/tests.rs                a_dry_ready_queue_is_an_underrun underrun  a DT-Open Layers D/A whose ready queue runs dry is an underrun
+hertzforge-hal-dt9837   src/openlayers/tests.rs                a_buffer_handed_past_the_loops_frontier_is_an_underrun underrun  a DT-Open Layers D/A handed frames the loop never wrote is an underrun, not silent zeros
 hertzforge-hal-dt9837   src/openlayers/tests.rs                stop_ends_at_a_zero_volt_single_value abort-to-zero  a DT-Open Layers stop leaves the D/A at a 0 V single value
 hertzforge-hal-dt9837   src/openlayers/tests.rs                device_removal_is_disconnected dropped-controller  a DT9837A removed under DT-Open Layers is Disconnected
 hertzforge-hal-dt9837   src/openlayers/tests.rs                input_buffers_arrive_in_order_and_an_overrun_is_an_error run-thread-failure  a DT-Open Layers A/D that stops on its own is an overrun error

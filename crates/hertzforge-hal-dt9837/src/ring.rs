@@ -28,7 +28,7 @@
 //! An underrun on this path cuts the drive to 0 V without a taper. It is the
 //! last line, after the engine's own underrun policy has failed to act.
 
-use crate::driver::{DtDriver, ScanBuffer};
+use crate::driver::{DtDriver, OutputFrontier, ScanBuffer};
 use crate::error::DtError;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -105,6 +105,8 @@ pub(crate) struct OutputRing {
     pub clipped: u64,
     /// The last frame written, as written (after the clip).
     pub last_frame: f32,
+    /// The write position and the closing flag, for the driver.
+    pub frontier: Arc<OutputFrontier>,
 }
 
 impl OutputRing {
@@ -133,6 +135,7 @@ impl OutputRing {
             ceiling_v,
             clipped: 0,
             last_frame: 0.0,
+            frontier: Arc::new(OutputFrontier::default()),
         }
     }
 
@@ -218,8 +221,16 @@ impl OutputRing {
             // the pin plays.
             self.last_frame = last;
             self.last_write = Instant::now();
+            self.frontier.publish(self.write);
         }
         n
+    }
+
+    /// A stop's taper is draining: the end of the drive is expected, here
+    /// and at the driver.
+    pub fn set_closing(&mut self) {
+        self.closing = true;
+        self.frontier.set_closing();
     }
 
     /// The sample in absolute slot `at` (one still in the ring).
@@ -242,6 +253,7 @@ impl OutputRing {
             self.buf.set((a % self.cap) as usize, 0.0);
         }
         self.write = end;
+        self.frontier.publish(self.write);
         self.last_frame = ramp.last().copied().unwrap_or(0.0);
         self.last_write = Instant::now();
     }
