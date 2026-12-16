@@ -301,6 +301,13 @@ async fn main() {
         // with those of the service that holds the hardware.
         options.data_root = options.data_root.join(SIMULATE_DATA_DIR);
     }
+    // Every hardware station this service builds reads its calibration records
+    // and policy from the data folder (`calibration/`, `calibration_policy.json`).
+    hertzforge_station::calibration::set_context(Some(
+        hertzforge_station::calibration::CalibrationContext {
+            data_root: options.data_root.clone(),
+        },
+    ));
     let service = server::Service::with_options(options);
     let confirm = match AnalysisRecipes::new(&args.analysis) {
         Ok(p) => std::sync::Arc::new(p),
