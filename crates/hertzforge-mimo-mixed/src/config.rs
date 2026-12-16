@@ -1196,12 +1196,19 @@ impl MimoMixedConfig {
         if matches!(self.frf_mode, FrfMode::Update { .. }) {
             return Err(MimoMixedConfigError::FrfUpdateNotBuilt);
         }
-        // The floor judges its envelope on lines and has no change-cap divergence
-        // check of MIMO Random's kind: these two would be taken and do nothing.
+        // The floor judges its envelope on lines against a fixed count and has no
+        // change-cap divergence check of MIMO Random's kind: these three would be
+        // taken and do nothing.
         if self.protections.envelope_bands.is_some() {
             return Err(bad_config(
                 "protections.envelope_bands",
                 "MIMO Mixed judges its floor's envelope on lines; bands are MIMO Random's",
+            ));
+        }
+        if self.protections.envelope_abort_percent.is_some() {
+            return Err(bad_config(
+                "protections.envelope_abort_percent",
+                "MIMO Mixed's floor aborts on a count of lines; a percent of them is MIMO Random's",
             ));
         }
         if self.protections.cap_divergence_lines

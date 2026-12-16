@@ -255,9 +255,10 @@ fn a_member_the_setup_does_not_take_is_refused_by_its_path() {
     }
 }
 
-/// The envelope abort's settings reach the run's protections: the lines out, lines
-/// or bands, and the bands' width (given, else the band average law's own, else a
-/// sixth). The drive's cap divergence keeps its own count whatever the lines out.
+/// The envelope abort's settings reach the run's protections: the lines out (10 %
+/// of those judged unless a percent or a count is given), lines or bands, and the
+/// bands' width (given, else the band average law's own, else a sixth). The drive's
+/// cap divergence keeps its own count whatever the lines out.
 #[test]
 fn the_envelope_abort_is_set_by_the_setup_on_lines_or_bands() {
     let cat = catalog();
@@ -280,16 +281,23 @@ fn the_envelope_abort_is_set_by_the_setup_on_lines_or_bands() {
     let (p, echo) = protections(&base);
     assert_eq!(
         (
-            p.envelope_abort_lines,
+            p.envelope_abort_percent,
             p.envelope_bands,
             p.cap_divergence_lines
         ),
-        (10, None, 10)
+        (Some(10.0), None, 10)
     );
     assert_eq!(
-        (echo["max_lines_out"].clone(), echo["abort_on"].clone()),
-        (10.into(), "lines".into())
+        (
+            echo["max_lines_out"].clone(),
+            echo["max_lines_out_percent"].clone(),
+            echo["abort_on"].clone()
+        ),
+        (Value::Null, 10.into(), "lines".into())
     );
+    let mut s = base.clone();
+    s["control"]["max_lines_out_percent"] = 2.5.into();
+    assert_eq!(protections(&s).0.envelope_abort_percent, Some(2.5));
 
     let mut s = base.clone();
     s["control"]["max_lines_out"] = 40.into();
@@ -298,11 +306,13 @@ fn the_envelope_abort_is_set_by_the_setup_on_lines_or_bands() {
     assert_eq!(
         (
             p.envelope_abort_lines,
+            p.envelope_abort_percent,
             p.envelope_bands,
             p.cap_divergence_lines
         ),
-        (40, Some(6), 10)
+        (40, None, Some(6), 10)
     );
+    assert_eq!(echo["max_lines_out_percent"], Value::Null);
     assert!(echo.get("abort_bands_per_octave").is_none(), "{echo}");
     s["law"] = serde_json::json!({"id": "band_average", "params": {"oct_order": 3}});
     assert_eq!(
@@ -333,11 +343,23 @@ fn the_envelope_abort_is_set_by_the_setup_on_lines_or_bands() {
         |s| s["control"]["abort_on"] = "band".into(),
         "setup.control.abort_on",
     );
+    refused(
+        |s| {
+            s["control"]["max_lines_out"] = 10.into();
+            s["control"]["max_lines_out_percent"] = 10.into();
+        },
+        "setup.control.max_lines_out_percent",
+    );
     // Out of range is a finding on the field.
-    for (key, value) in [("max_lines_out", 0), ("abort_bands_per_octave", 49)] {
+    for (key, value) in [
+        ("max_lines_out", Value::from(0)),
+        ("max_lines_out_percent", Value::from(0.0)),
+        ("max_lines_out_percent", Value::from(100.5)),
+        ("abort_bands_per_octave", Value::from(49)),
+    ] {
         let mut s = base.clone();
         s["control"]["abort_on"] = "bands".into();
-        s["control"][key] = value.into();
+        s["control"][key] = value;
         let (_, report) = setup::parse(&s, &ctx).unwrap();
         let paths: Vec<Value> = report
             .errors

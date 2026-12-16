@@ -119,8 +119,10 @@ export interface MimoControl {
 	level_ramp_s?: number;
 	shutdown_ramp_s?: number;
 	max_loops_out?: number;
-	/** Lines (or bands, on bands) outside one control's abort lines that abort the run (default 10). */
+	/** Lines (or bands, on bands) outside one control's abort lines that abort the run, as a count. */
 	max_lines_out?: number;
+	/** The same as a percent of the lines (or bands) judged on the control; with neither given, 10. Not sent with a count. */
+	max_lines_out_percent?: number;
 	/** The envelope judged on each line (the default) or on fractional-octave bands. */
 	abort_on?: 'lines' | 'bands';
 	/** On bands: the bands to the octave (1 to 48); left out, the band average law's own, else 6. */

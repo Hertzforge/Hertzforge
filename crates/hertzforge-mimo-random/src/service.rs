@@ -2895,7 +2895,7 @@ impl MimoRandomService {
         let relax = 10f64.powf(self.envelope_relax_db() / 10.0);
         for i in 0..n {
             let at = |l: usize| l * n + i;
-            let (abort, alarm, worst) = envelope_counts(
+            let (abort, alarm, worst, judged) = envelope_counts(
                 &self.envelope_groups,
                 |l| resp.get(l, i, i).re,
                 |l| self.ref_diag[at(l)],
@@ -2907,10 +2907,12 @@ impl MimoRandomService {
                 },
                 relax,
             );
-            if abort >= self.cfg.protections.envelope_abort_lines {
+            let p = &self.cfg.protections;
+            if abort >= abort_count(p.envelope_abort_lines, p.envelope_abort_percent, judged) {
                 self.abort(MimoTripKind::Envelope {
                     control: i,
                     abort_lines: abort,
+                    judged,
                     worst_db: worst,
                     bands,
                 });
@@ -3623,9 +3625,20 @@ struct EnvelopeLimits {
     alarm_lower: f64,
 }
 
+/// The lines (or bands) out that abort the run: `percent` of the `judged` ones,
+/// rounded up and at least 1, else the fixed `lines`.
+fn abort_count(lines: usize, percent: Option<f64>, judged: usize) -> usize {
+    match percent {
+        // A hair off before rounding up, so 10 % of 120 is 12, not 13 from 12.000000000000002.
+        Some(p) => ((p / 100.0 * judged as f64 - 1e-9).ceil() as usize).max(1),
+        None => lines,
+    }
+}
+
 /// One control's envelope over `groups` (each line, or each band): the groups
-/// outside the abort lines, those outside the alarm lines, and the worst dB
-/// error of those outside the alarm lines. A group's mean response is judged
+/// outside the abort lines, those outside the alarm lines, the worst dB error
+/// of those outside the alarm lines, and the groups judged against an abort
+/// limit on either side. A group's mean response is judged
 /// against the mean of its lines' limits, a side with no limit on any of its
 /// lines left unjudged; `relax` (a power ratio, 1 for none) widens both sides.
 fn envelope_counts(
@@ -3634,8 +3647,8 @@ fn envelope_counts(
     reference: impl Fn(usize) -> f64,
     limits: impl Fn(usize) -> EnvelopeLimits,
     relax: f64,
-) -> (usize, usize, f64) {
-    let (mut abort, mut alarm) = (0usize, 0usize);
+) -> (usize, usize, f64, usize) {
+    let (mut abort, mut alarm, mut judged) = (0usize, 0usize, 0usize);
     let mut worst = 0.0f64;
     for &(first, end) in groups {
         let m = mean((first..end).map(&response));
@@ -3648,7 +3661,11 @@ fn envelope_counts(
         };
         let out =
             |hi: f64, lo: f64| (!hi.is_nan() && m > hi * relax) || (!lo.is_nan() && m < lo / relax);
-        if out(side(|x| x.abort_upper), side(|x| x.abort_lower)) {
+        let (hi, lo) = (side(|x| x.abort_upper), side(|x| x.abort_lower));
+        if !(hi.is_nan() && lo.is_nan()) {
+            judged += 1;
+        }
+        if out(hi, lo) {
             abort += 1;
         }
         if out(side(|x| x.alarm_upper), side(|x| x.alarm_lower)) {
@@ -3662,7 +3679,7 @@ fn envelope_counts(
             }
         }
     }
-    (abort, alarm, worst)
+    (abort, alarm, worst, judged)
 }
 
 /// The mean of the values, NaN when there are none.
@@ -3701,7 +3718,7 @@ fn round_rate(hz: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{checked_bands, envelope_counts, envelope_groups, EnvelopeLimits};
+    use super::{abort_count, checked_bands, envelope_counts, envelope_groups, EnvelopeLimits};
     use hertzforge_law_band_average_math::band_line_ranges;
 
     /// Reference 1 on every line, abort lines at 6 dB and alarm lines at 3 dB
@@ -3754,14 +3771,16 @@ mod tests {
     #[test]
     fn lines_scattered_about_the_reference_are_out_on_lines_and_in_on_bands() {
         let lines = envelope_groups(None, 1.0, 4097, (200, 2000));
-        let (abort, alarm, worst) = envelope_counts(&lines, scattered, |_| 1.0, limits, 1.0);
-        assert_eq!((abort, alarm), (1800, 1800));
+        let (abort, alarm, worst, judged) =
+            envelope_counts(&lines, scattered, |_| 1.0, limits, 1.0);
+        assert_eq!((abort, alarm, judged), (1800, 1800, 1800));
         assert!((worst.abs() - 8.0).abs() < 1e-9, "{worst}");
         // each band's mean is (6.31 + 0.158) / 2 of the reference, +5.1 dB: past
         // the alarm lines, inside the abort lines
         let bands = envelope_groups(Some(6), 1.0, 4097, (200, 2000));
-        let (abort, alarm, worst) = envelope_counts(&bands, scattered, |_| 1.0, limits, 1.0);
-        assert_eq!((abort, alarm), (0, bands.len()));
+        let (abort, alarm, worst, judged) =
+            envelope_counts(&bands, scattered, |_| 1.0, limits, 1.0);
+        assert_eq!((abort, alarm, judged), (0, bands.len(), bands.len()));
         assert!(worst > 5.0 && worst < 5.5, "{worst}");
         // widened by the soft start's relaxation, nothing is out
         let relax = 10f64.powf(0.3);
@@ -3778,6 +3797,7 @@ mod tests {
             MimoTripKind::Envelope {
                 control: 3,
                 abort_lines: 12,
+                judged: 120,
                 worst_db: 7.25,
                 bands,
             }
@@ -3785,15 +3805,15 @@ mod tests {
         };
         assert_eq!(
             trip(None),
-            "Control 3 was outside its abort lines on 12 lines (worst +7.2 dB)."
+            "Control 3 was outside its abort lines on 12 of 120 lines (worst +7.2 dB)."
         );
         assert_eq!(
             trip(Some(6)),
-            "Control 3 was outside its abort lines on 12 1/6-octave bands (worst +7.2 dB)."
+            "Control 3 was outside its abort lines on 12 of 120 1/6-octave bands (worst +7.2 dB)."
         );
         assert_eq!(
             trip(Some(1)),
-            "Control 3 was outside its abort lines on 12 octave bands (worst +7.2 dB)."
+            "Control 3 was outside its abort lines on 12 of 120 octave bands (worst +7.2 dB)."
         );
         assert_eq!(crate::report::counted(1, Some(3)), "1 1/3-octave band");
     }
@@ -3824,11 +3844,32 @@ mod tests {
             0,
             "no lower line to be under"
         );
-        // a response that is not a number judges nothing
+        // a response that is not a number is out of nothing
         assert_eq!(
             envelope_counts(&band, |_| f64::NAN, |_| 1.0, side, 1.0),
-            (0, 0, 0.0)
+            (0, 0, 0.0, 1)
         );
+        // a band whose lines have no abort limit on either side is not judged
+        let none = |_: usize| EnvelopeLimits {
+            abort_upper: f64::NAN,
+            abort_lower: f64::NAN,
+            alarm_upper: f64::NAN,
+            alarm_lower: f64::NAN,
+        };
+        assert_eq!(envelope_counts(&band, |_| 3.1, |_| 1.0, none, 1.0).3, 0);
+    }
+
+    #[test]
+    fn a_percent_of_the_judged_lines_rounds_up_and_is_at_least_one() {
+        assert_eq!(abort_count(10, Some(10.0), 120), 12);
+        assert_eq!(abort_count(10, Some(10.0), 121), 13);
+        assert_eq!(abort_count(10, Some(10.0), 25), 3);
+        assert_eq!(abort_count(10, Some(10.0), 3), 1);
+        assert_eq!(abort_count(10, Some(10.0), 0), 1);
+        assert_eq!(abort_count(10, Some(100.0), 30), 30);
+        assert_eq!(abort_count(10, Some(0.5), 2000), 10);
+        // a fixed count ignores how many were judged
+        assert_eq!(abort_count(7, None, 2000), 7);
     }
 
     #[test]

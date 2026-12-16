@@ -285,9 +285,17 @@ describe('the setup on the wire', () => {
 	it('sends the envelope abort as set: the lines out, lines or bands, and a band width only on bands', () => {
 		const { rows, d } = bench();
 		const wire = () => toWireSetup(d, { rows, space: PHYSICAL, reference: { kind: 'file', path: '/r', sha256: 'b'.repeat(64) }, law: LAW })!.control!;
-		expect(wire()).toMatchObject({ max_lines_out: 10, abort_on: 'lines' });
+		// 10 % of the lines judged by default, and no count beside it
+		expect(wire()).toMatchObject({ max_lines_out_percent: 10, abort_on: 'lines' });
+		expect('max_lines_out' in wire()).toBe(false);
 		expect('abort_bands_per_octave' in wire()).toBe(false);
+		d.control.max_lines_out_percent = 2.5;
+		expect(settingErrors(d)['control.max_lines_out_percent']).toBeFalsy();
+		expect(wire().max_lines_out_percent).toBe(2.5);
+		// a count, and no percent beside it
+		d.control.lines_out_as = 'count';
 		d.control.max_lines_out = 40;
+		expect('max_lines_out_percent' in wire()).toBe(false);
 		d.control.abort_on = 'bands';
 		// the law's own width: none sent
 		expect(wire()).toMatchObject({ max_lines_out: 40, abort_on: 'bands' });
@@ -300,7 +308,12 @@ describe('the setup on the wire', () => {
 		// and the setup opens again as it was sent
 		d.control.abort_on = 'bands';
 		const opened = fromMimoSetup(toWireSetup(d, { rows, space: PHYSICAL, reference: { kind: 'file', path: '/r', sha256: 'b'.repeat(64) }, law: LAW })!).draft.control;
-		expect(opened).toMatchObject({ max_lines_out: 40, abort_on: 'bands', abort_bands_per_octave: 12 });
+		expect(opened).toMatchObject({ lines_out_as: 'count', max_lines_out: 40, abort_on: 'bands', abort_bands_per_octave: 12 });
+		// a setup that gives no count opens on the percent
+		d.control.lines_out_as = 'percent';
+		const pct = fromMimoSetup(toWireSetup(d, { rows, space: PHYSICAL, reference: { kind: 'file', path: '/r', sha256: 'b'.repeat(64) }, law: LAW })!).draft.control;
+		expect(pct).toMatchObject({ lines_out_as: 'percent', max_lines_out_percent: 2.5 });
+		d.control.lines_out_as = 'count';
 		// a lines-out count that is not a whole number is held in the form
 		d.control.max_lines_out = 2.5;
 		expect(settingErrors(d)['control.max_lines_out']).toBeTruthy();
