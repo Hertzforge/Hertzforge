@@ -276,6 +276,19 @@ opposite directions for opposite reasons.
   `PROTOCOL_VERSION = 5`, on purpose: a probe's constant tracks the DAEMON IT TARGETS, and
   the deployed box is still v5. They move when the box moves, not when the tree does.
 
+### ADDITIVE growth within v6 (the version did NOT move)
+
+**`StationClass::Dt9837Emulated` and `StationClass::Dt9837Real`** (wire `dt9837_emulated`,
+`dt9837_real`; 2026-12-16). The DT9837A station's two classes, both hardware
+(`is_hardware()` is true, so the abort-latency rule binds them like NI's).
+
+**Why the version did not move.** A class crosses this seam only in a refusal the daemon
+sends (`NoAbortLatencyBound { station }` and its siblings), naming the station the daemon
+was configured with. A daemon emits a DT9837A class only when its config says
+`station = "dt9837"`, which no deployment before this change can say. An older client
+talking to such a daemon gets a decode refusal on that one answer, not a misread command,
+and the client direction (commands toward the shaker) is unchanged.
+
 ---
 
 ## v5 - Sine-on-NI + Shock-on-NI, wire bump #4

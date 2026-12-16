@@ -254,6 +254,53 @@ def test_an_unavailable_ni_station_says_why(validate):
              'niStation')
 
 
+def test_selecting_a_dt9837_names_one_device(validate):
+    validate({'kind': 'dt9837', 'devices': ['DT9837A-1']}, 'stationSelectParams')
+    validate({'kind': 'dt9837', 'devices': ['DT9837A-1'], 'acknowledge_experimental': True},
+             'stationSelectParams')
+    _refused(validate, {'kind': 'dt9837'}, 'stationSelectParams')
+    _refused(validate, {'kind': 'dt9837', 'devices': ['DT9837A-1', 'DT9837A-2']},
+             'stationSelectParams')
+    _refused(validate, {'kind': 'dt9837', 'devices': ['DT9837A-1'], 'simulator': {}},
+             'stationSelectParams')
+
+
+def test_an_unavailable_dt9837_station_says_why(validate):
+    dt = _text('response_station_list')['result']['stations'][2]
+    assert dt['kind'] == 'dt9837' and dt['experimental'] is True
+    _refused(validate, {**dt, 'available': False}, 'dt9837Station')
+    validate({**dt, 'available': False, 'devices': [],
+              'unavailable': {'reason': 'dt9837_driver_unavailable',
+                              'message': 'The DT9837A driver is not installed.'}},
+             'dt9837Station')
+    _refused(validate, {**dt, 'available': False, 'devices': [],
+                        'unavailable': {'reason': 'ni_driver_unavailable', 'message': 'x'}},
+             'dt9837Station')
+
+
+def test_a_physical_dt9837_is_experimental_and_the_emulator_is_not(validate):
+    card = _text('response_station_list')['result']['stations'][2]['devices'][0]
+    _refused(validate, {**card, 'experimental': False}, 'dt9837Device')
+    validate({**card, 'simulated': True, 'experimental': False}, 'dt9837Device')
+    _refused(validate, {**card, 'simulated': True}, 'dt9837Device')
+
+
+def test_a_dt9837_selection_states_its_class_and_acknowledgment(validate):
+    selected = {'kind': 'dt9837', 'devices': ['DT9837A-1'], 'class': 'dt9837_real',
+                'source': 'HARDWARE', 'inputs': 4, 'outputs': 0, 'timing_family': None,
+                'experimental': True, 'acknowledged_experimental': True}
+    validate(selected, 'stationSelected')
+    # a physical card is HARDWARE; the emulator never is
+    _refused(validate, {**selected, 'source': 'SIM'}, 'stationSelected')
+    validate({**selected, 'class': 'dt9837_emulated', 'source': 'SIM', 'experimental': False,
+              'acknowledged_experimental': False}, 'stationSelected')
+    _refused(validate, {**selected, 'class': 'dt9837_emulated'}, 'stationSelected')
+    _refused(validate, {k: v for k, v in selected.items() if k != 'acknowledged_experimental'},
+             'stationSelected')
+    ni = _text('response_station_list')['result']['selected']
+    _refused(validate, {**ni, 'experimental': False}, 'stationSelected')
+
+
 def test_live_views_come_in_their_stated_order(validate):
     live = _live_data()['data']
     control, drive, reading = live['views']
