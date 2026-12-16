@@ -6181,6 +6181,20 @@
           "$ref": "protocol.schema.json#/$defs/calibrateSensorResultsResult"
         },
         "agent_refusals": []
+      },
+      {
+        "name": "calibrate.sensor.library",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/calibrateSensorLibraryResult"
+        },
+        "agent_refusals": []
       }
     ],
     "events": [

@@ -124,6 +124,12 @@ pub fn sensor_dir(data_root: &Path) -> PathBuf {
     dir(data_root).join("sensors")
 }
 
+/// The folder a station's sensor library lives in (`crate::sensor::library`):
+/// `sensors/` in its data folder.
+pub fn library_dir(data_root: &Path) -> PathBuf {
+    data_root.join("sensors")
+}
+
 /// Writes a new sensor record (`crate::sensor::record`) under the same rule as a
 /// station record: one that does not check is refused, and so is a record id
 /// already on file. Gives the file's path and the SHA-256 of its bytes.

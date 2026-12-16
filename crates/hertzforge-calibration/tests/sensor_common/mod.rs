@@ -295,6 +295,7 @@ pub fn record() -> SensorRecord {
             as_left_mv_per_g: 10.04,
             by: "operator".into(),
             at: "2026-12-15T15:10:00Z".into(),
+            due_on: Some(d("2027-12-15")),
         }),
         statements: vec![
             "A check against a gauge with a calibration card, not a reference standard.".into(),

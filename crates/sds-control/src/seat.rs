@@ -546,6 +546,7 @@ pub const TABLE: &[Method] = &[
     m("calibrate.sensor.abort", Stop),
     m("calibrate.sensor.review", PersonOnly),
     m("calibrate.sensor.results", Read),
+    m("calibrate.sensor.library", Read),
 ];
 
 /// Calls a person alone may make in one form: the method with this member set

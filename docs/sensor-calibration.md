@@ -54,7 +54,7 @@ refused.
 | `station_record`, `channel_swap` | What held the two channels' mismatch: the station calibration in force (its record id and SHA-256), the channel swap, or both. A record with neither is refused |
 | `shaker` | The shaker and amplifier, as entered |
 | `results` | The sensitivity at the reference frequency; each other frequency's sensitivity, phase, deviation in percent and dB, coherence and distortion; linearity |
-| `acceptance` | The sensitivity in use before, the sensitivity accepted, who accepted it and when |
+| `acceptance` | The sensitivity in use before, the sensitivity accepted, who accepted it and when, and the date it is due again (`due_on`: the record's date plus the procedure's `interval_days`, 365 unless set; absent in records written before it) |
 | `statements` | What the certificate prints about traceability and accreditation |
 
 Each point keeps its error, the tolerance it was judged against, every term of its budget with its
@@ -201,3 +201,32 @@ On the simulator the run uses the simulated calibration stack, and a confirmed s
 stack's two channels. The record goes to `calibration/sensors/` in the data folder, on the
 simulator to `calibration/sensors/simulated/`, written once. The run's data goes to its run folder
 (docs/run-folder.md, "What a Sensor Calibration Run Saves").
+
+## The Sensor Library
+
+An accepted sensitivity is also written to the station's sensor library: one file per sensor,
+`sensors/<serial>.json` in the data folder (the simulator's under `sensors/simulated/`), in the
+form `schema/sensor-library.schema.json` gives (golden: `schema/golden/sensor_library_entry.json`).
+An entry holds the sensor's make, model, serial and interface, the sensitivity in use in mV/g
+with the record it came from (its id and SHA-256), the calibration and due dates, who accepted
+it, and every value it replaced, the oldest first. Each acceptance is the next version: the
+version is written first to its own file under `sensors/versions/<serial>/v<N>.json`, never
+replacing one, then the entry is replaced whole through a temporary file. A record already taken
+is refused, and so is a file that holds another serial. `calibrate.sensor.library` lists the
+entries, and any file in the folder that is not one.
+
+When the review asks for it (`apply_to_table`), every row of the loaded channel table whose
+`serial_number` is the sensor's takes the accepted sensitivity in its unit (`g`, `m/s**2`,
+`mm/s**2` or `in/s**2`, from standard gravity) and the due date as its `expiration`. The edit is
+checked, kept and announced as a person's edit of the table is, and becomes the table's next
+revision. It is refused, before anything is accepted, while a run is armed or running, when no row
+is bound to the serial, and when a bound row's unit is not an acceleration. An agent cannot
+accept, so it cannot apply.
+
+## TEDS
+
+When the sensor's make, model or serial is left blank, the service reads the test sensor's IEEE
+1451.4 basic TEDS (manufacturer id, model number, version letter and number, serial number) where
+the station can, and fills the blank entries from it; a TEDS that differs from what was entered is
+noted in the run's log, and the record keeps what was entered. The NI station reads it through
+DAQmx; the simulated stack carries one when it is given one. Nothing is written to a TEDS.

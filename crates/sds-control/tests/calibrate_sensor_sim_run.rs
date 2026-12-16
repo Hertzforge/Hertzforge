@@ -442,3 +442,262 @@ async fn a_level_above_the_drive_clamp_is_refused_and_the_drive_stays_under_it()
         .await;
     assert_eq!(s["drive_limit_v"], 10.0, "{s}");
 }
+
+/// The run walked as a person would up to the review of the sensitivity found.
+async fn to_review(c: &mut Client) -> Value {
+    acknowledge(c).await;
+    loop {
+        let s = until(
+            c,
+            &[
+                "connection",
+                "swap",
+                "remount",
+                "nothing",
+                "review",
+                "finished",
+                "failed",
+                "aborted",
+            ],
+        )
+        .await;
+        match s["waiting"]["kind"].as_str().unwrap_or("") {
+            "review" => return s,
+            "connection" | "swap" | "remount" => {
+                c.ok("calibrate.sensor.confirm", json!({})).await;
+            }
+            "nothing" => {
+                c.ok("calibrate.sensor.run", json!({"all": true})).await;
+            }
+            _ => panic!("the run ended before its review: {s}"),
+        }
+    }
+}
+
+/// A comparison over a short band, with no remount, so a review comes quickly.
+fn short_comparison(stack: &CalibrationStack) -> Value {
+    let mut p = configure(stack, "comparison", 5.0, 0);
+    p["settings"]["band_hz"] = json!([80.0, 160.0]);
+    p
+}
+
+/// The loaded table with the test sensor's serial on its first input, in `g`, and
+/// on a second input added in `units`, and another serial on the drive. Answers
+/// the revision.
+async fn bind_rows(c: &mut Client, units: &str) -> u64 {
+    let got = c.ok("channels.get", json!({})).await;
+    let mut rows = got["channels"].as_array().unwrap().clone();
+    assert_eq!(rows[0]["units"], "g", "{got}");
+    assert_eq!(rows[1]["role"], "drive", "{got}");
+    rows[0]["serial_number"] = json!("T-1");
+    rows[0]["expiration"] = json!("2026-01-01");
+    let mut second = rows[0].clone();
+    second["index"] = json!(3);
+    second["description"] = json!("Monitor");
+    second["role"] = json!("monitor");
+    second["units"] = json!(units);
+    rows[1]["serial_number"] = json!("OTHER-9");
+    rows.push(second);
+    let r = c
+        .ok(
+            "channels.set",
+            json!({"revision": got["revision"], "channels": rows}),
+        )
+        .await;
+    r["revision"].as_u64().unwrap()
+}
+
+/// An accepted sensitivity goes into the sensor library and, when asked, onto
+/// every row bound to the sensor's serial, in each row's unit, with the record's
+/// due date as its expiration, as a new revision of the table. Refused, with
+/// nothing accepted, while a simulation runs.
+///
+/// Falsified by leaving the `m/s**2` row in mV/g (the converted value is checked),
+/// by dropping the run check in `table_open_to_change` (the review under the
+/// simulation is accepted), and by not calling `library::accept` (no entry).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_acceptance_writes_the_library_and_the_bound_rows_in_their_units() {
+    let stack = injected_stack();
+    let Rig { mut c, root, .. } = rig(stack.clone()).await;
+    let schema = Schema::load();
+    let before = bind_rows(&mut c, "m/s**2").await;
+    let mut p = short_comparison(&stack);
+    p["settings"]["interval_days"] = json!(180);
+    c.ok("calibrate.sensor.configure", p).await;
+    let s = to_review(&mut c).await;
+    schema.assert_valid(&s, Some("calibrateSensorState"));
+    assert_eq!(s["applied"], Value::Null, "{s}");
+
+    // A simulation running: the table is not changed under it, and nothing is
+    // accepted.
+    c.ok(
+        "sim.start",
+        json!({"profile": "ramp_plateau", "speed": 1, "duration_s": 30}),
+    )
+    .await;
+    let r = c
+        .refused(
+            "calibrate.sensor.review",
+            json!({"accept": true, "apply_to_table": true}),
+        )
+        .await;
+    assert_eq!(r["reason"], "run_active", "{r}");
+    c.ok("sim.stop", json!({})).await;
+    let t0 = Instant::now();
+    let end = loop {
+        let s = c.ok("calibrate.sensor.state", json!({})).await;
+        assert_eq!(s["waiting"]["kind"], "review", "{s}");
+        match c
+            .call(
+                "calibrate.sensor.review",
+                json!({"accept": true, "apply_to_table": true}),
+            )
+            .await
+        {
+            v if v.get("error").is_none() => break v["result"].clone(),
+            v => {
+                assert!(t0.elapsed() < Duration::from_secs(30), "{v}");
+                c.pump(Duration::from_millis(50)).await;
+            }
+        }
+    };
+    let end = if end["state"] == "finished" {
+        end
+    } else {
+        until(&mut c, &["finished", "failed", "aborted"]).await
+    };
+    schema.assert_valid(&end, Some("calibrateSensorState"));
+    assert_eq!(end["state"], "finished", "{end}");
+    assert_eq!(end["record"]["accepted"], true, "{end}");
+    let mv = end["record"]["sensitivity_mv_per_g"].as_f64().unwrap();
+
+    // The record's due date: its date plus the interval set.
+    let record = hertzforge_calibration::sensor::SensorRecord::from_json(
+        &std::fs::read_to_string(end["record"]["path"].as_str().unwrap()).unwrap(),
+    )
+    .unwrap();
+    let due = record.acceptance.as_ref().unwrap().due_on.unwrap();
+    assert_eq!(due, record.date.add_days(180));
+
+    // The library entry, in the simulator's folder.
+    let applied = &end["applied"];
+    assert_eq!(applied["library"]["serial"], "T-1", "{applied}");
+    assert_eq!(applied["library"]["version"], 1, "{applied}");
+    assert_eq!(applied["library"]["due_on"], due.to_string(), "{applied}");
+    let entry_path = root.join("sensors").join("simulated").join("T-1.json");
+    let entry = hertzforge_calibration::sensor::library::Entry::from_json(
+        &std::fs::read_to_string(&entry_path).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(entry.current.record_id, record.record_id);
+    assert_eq!(entry.current.sensitivity_mv_per_g, mv);
+    let lib = c.ok("calibrate.sensor.library", json!({})).await;
+    schema.assert_valid(&lib, Some("calibrateSensorLibraryResult"));
+    assert_eq!(lib["entries"], json!([]), "{lib}");
+    assert_eq!(lib["simulated"][0]["serial"], "T-1", "{lib}");
+
+    // The bound rows, each in its unit, and the third row untouched.
+    let table = &applied["table"];
+    assert_eq!(table["revision"], before + 1, "{applied}");
+    let got = c.ok("channels.get", json!({})).await;
+    assert_eq!(got["revision"], before + 1, "{got}");
+    let rows = got["channels"].as_array().unwrap();
+    let g_row = rows[0]["sensitivity_mv_per_eu"].as_f64().unwrap();
+    let si_row = rows[2]["sensitivity_mv_per_eu"].as_f64().unwrap();
+    assert!((g_row - mv).abs() < 1e-9, "{g_row} {mv}");
+    assert!((si_row - mv / 9.80665).abs() < 1e-9, "{si_row} {mv}");
+    assert_eq!(rows[0]["expiration"], due.to_string());
+    assert_eq!(rows[2]["expiration"], due.to_string());
+    assert_eq!(rows[0]["serial_number"], "T-1");
+    assert_eq!(rows[1]["sensitivity_mv_per_eu"], 1000, "{got}");
+    assert!(rows[1].get("expiration").is_none(), "{got}");
+    assert_eq!(table["rows"].as_array().unwrap().len(), 2, "{table}");
+    assert_eq!(table["rows"][0]["was_expiration"], "2026-01-01", "{table}");
+}
+
+/// A bound row whose unit does not convert from g refuses the acceptance with
+/// the table, before anything is accepted; the review still waits.
+///
+/// Falsified by returning the mV/g value for any unit in `library::mv_per_eu`
+/// (the review is accepted).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_bound_row_in_a_unit_that_does_not_convert_refuses_the_acceptance() {
+    let stack = injected_stack();
+    let Rig { mut c, root, .. } = rig(stack.clone()).await;
+    let before = bind_rows(&mut c, "in/s").await;
+    c.ok("calibrate.sensor.configure", short_comparison(&stack))
+        .await;
+    to_review(&mut c).await;
+    let r = c
+        .refused(
+            "calibrate.sensor.review",
+            json!({"accept": true, "apply_to_table": true}),
+        )
+        .await;
+    assert_eq!(r["reason"], "unit_unknown", "{r}");
+    let s = c.ok("calibrate.sensor.state", json!({})).await;
+    assert_eq!(s["waiting"]["kind"], "review", "{s}");
+    assert!(!root
+        .join("sensors")
+        .join("simulated")
+        .join("T-1.json")
+        .exists());
+    let got = c.ok("channels.get", json!({})).await;
+    assert_eq!(got["revision"], before, "{got}");
+
+    // A decline cannot ask for the table.
+    let r = c
+        .refused(
+            "calibrate.sensor.review",
+            json!({"accept": false, "apply_to_table": true}),
+        )
+        .await;
+    assert_eq!(r["reason"], "bad_params", "{r}");
+}
+
+/// Left blank, the sensor's make, model and serial come from the TEDS the
+/// simulated test sensor carries, and the plan says so.
+///
+/// Falsified by not calling `fill_from_teds` in configure (the serial stays blank
+/// and is refused, or the plan's notes do not name the TEDS).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_blank_identity_is_filled_from_the_test_sensors_teds() {
+    let mut stack = injected_stack();
+    let teds = hertzforge_hal::Teds {
+        manufacturer_id: 43,
+        model_number: 3021,
+        version_letter: Some('B'),
+        version_number: 3,
+        serial_number: 123_456,
+    };
+    stack.test_teds = Some(teds.encode().unwrap());
+    let Rig { mut c, .. } = rig(stack.clone()).await;
+    let schema = Schema::load();
+    let mut p = short_comparison(&stack);
+    p["sensor"]["make"] = json!("");
+    p["sensor"]["model"] = json!("");
+    p["sensor"]["serial"] = json!("");
+    let s = c.ok("calibrate.sensor.configure", p).await;
+    schema.assert_valid(&s, Some("calibrateSensorState"));
+    let r = c.ok("calibrate.sensor.results", json!({})).await;
+    assert!(
+        r["log"]
+            .to_string()
+            .contains("the test sensor's make, model, serial came from its TEDS on SimStackIn/ai1"),
+        "{r}"
+    );
+    to_review(&mut c).await;
+    c.ok("calibrate.sensor.review", json!({"accept": true}))
+        .await;
+    let end = until(&mut c, &["finished", "failed", "aborted"]).await;
+    let record = hertzforge_calibration::sensor::SensorRecord::from_json(
+        &std::fs::read_to_string(end["record"]["path"].as_str().unwrap()).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(record.sensor.serial, "123456");
+    assert_eq!(record.sensor.model, "3021B3");
+    assert_eq!(record.sensor.make, "TEDS manufacturer 43");
+    assert!(record.sensor.teds.is_some());
+    assert_eq!(end["applied"]["library"]["serial"], "123456", "{end}");
+    assert_eq!(end["applied"]["table"], Value::Null, "{end}");
+}

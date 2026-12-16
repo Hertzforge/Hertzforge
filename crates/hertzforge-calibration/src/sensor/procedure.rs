@@ -200,6 +200,17 @@ pub struct SensorSettings {
     /// A sensor check's tolerance on the sensitivity expected, ± percent; the
     /// specification's when not entered.
     pub check_tolerance_pct: Option<f64>,
+    /// Days from the record's date to the date an accepted sensitivity is next
+    /// due, for a check as for a calibration. Default 365.
+    #[serde(default = "default_interval_days")]
+    pub interval_days: u32,
+}
+
+/// A sensor's calibration interval when none is set, days.
+pub const DEFAULT_INTERVAL_DAYS: u32 = 365;
+
+fn default_interval_days() -> u32 {
+    DEFAULT_INTERVAL_DAYS
 }
 
 impl Default for SensorSettings {
@@ -216,6 +227,7 @@ impl Default for SensorSettings {
             reference_transverse_pct: None,
             resolution_pct: 0.001,
             check_tolerance_pct: None,
+            interval_days: DEFAULT_INTERVAL_DAYS,
         }
     }
 }
@@ -415,6 +427,9 @@ pub fn sensor_plan(input: &SensorPlanInput) -> Result<SensorPlan, String> {
     let sensor = &input.test.sensor;
     if sensor.model.trim().is_empty() || sensor.serial.trim().is_empty() {
         return Err("the test sensor needs its model and serial".into());
+    }
+    if s.interval_days == 0 {
+        return Err("the calibration interval is one day or more".into());
     }
     input.reference.check()?;
     if let Some(spec) = &input.test.spec {
@@ -1097,6 +1112,8 @@ impl SensorSession {
                 as_left_mv_per_g: s,
                 by: by.to_owned(),
                 at: at.to_owned(),
+                // Set when the record is written: its date and the interval.
+                due_on: None,
             });
         }
         self.event(
@@ -1609,7 +1626,13 @@ impl SensorSession {
             shaker: meta.shaker,
             decision_rule: self.rule,
             results: c.results.clone(),
-            acceptance: self.acceptance.clone(),
+            acceptance: self.acceptance.clone().map(|mut a| {
+                a.due_on = Some(
+                    meta.date
+                        .add_days(i64::from(self.input.settings.interval_days)),
+                );
+                a
+            }),
             statements,
         };
         r.check()?;

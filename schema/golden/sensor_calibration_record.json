@@ -325,7 +325,8 @@
     "as_found_mv_per_g": 10.12,
     "as_left_mv_per_g": 10.04,
     "by": "operator",
-    "at": "2026-12-15T15:10:00Z"
+    "at": "2026-12-15T15:10:00Z",
+    "due_on": "2027-12-15"
   },
   "statements": [
     "A check against a gauge with a calibration card, not a reference standard.",

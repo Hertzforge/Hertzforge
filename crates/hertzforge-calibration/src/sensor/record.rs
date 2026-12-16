@@ -191,6 +191,12 @@ pub struct Acceptance {
     pub by: String,
     /// When, as an RFC 3339 time.
     pub at: String,
+    /// When the sensor is next due for calibration: the record's date and the
+    /// interval in the procedure's settings. It becomes the expiration of the
+    /// channel table rows the sensor is bound to. Absent in records written
+    /// before it was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due_on: Option<Date>,
 }
 
 /// A sensor check or calibration record.
@@ -370,6 +376,13 @@ impl SensorRecord {
             }
             if a.by.trim().is_empty() {
                 return Err(err("an acceptance names who accepted".into()));
+            }
+            if a.due_on.is_some_and(|d| d <= self.date) {
+                return Err(err(format!(
+                    "the due date {} is not after the record's date {}",
+                    a.due_on.map(|d| d.to_string()).unwrap_or_default(),
+                    self.date
+                )));
             }
         }
         Ok(())
