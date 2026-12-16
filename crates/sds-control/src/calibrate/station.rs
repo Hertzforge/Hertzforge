@@ -127,6 +127,27 @@ impl Capture {
     }
 }
 
+/// A capture of the tone at one output's frequency on some inputs: per block of
+/// whole cycles, the single-bin DFT of each input against the output's own phase,
+/// so every block and every input has one phase origin.
+struct ToneCapture {
+    idx: Vec<usize>,
+    /// The output whose phase is the origin.
+    out: usize,
+    /// Frames per block.
+    len: u64,
+    want: usize,
+    got: u64,
+    acc: Vec<(f64, f64)>,
+    blocks: Vec<Vec<(f64, f64)>>,
+}
+
+impl ToneCapture {
+    fn done(&self) -> bool {
+        self.blocks.len() >= self.want
+    }
+}
+
 /// What the run asks of the step.
 struct Ctl {
     generation: u64,
@@ -134,6 +155,7 @@ struct Ctl {
     amp: Vec<f64>,
     hz: Vec<f64>,
     capture: Option<Capture>,
+    tones: Option<ToneCapture>,
 }
 
 /// Shared between the station and its pump.
@@ -144,6 +166,9 @@ struct Shared {
     /// The generation the step has reached, with every output at its level.
     settled: AtomicU64,
     quit: AtomicBool,
+    /// The station's emergency stop, asked by the procedure rather than by the
+    /// run's abort: the station stops at once and closes, and the run goes on.
+    estop: AtomicBool,
     ended: Mutex<Option<String>>,
 }
 
@@ -194,7 +219,9 @@ impl ProcessStep for CalStep {
         let shared = self.shared.clone();
         let mut ctl = shared.ctl();
         let generation = ctl.generation;
+        let tone_out = ctl.tones.as_ref().map(|t| t.out);
         for f in 0..n_frames {
+            let mut tone_phase = 0.0;
             for k in 0..self.n_out {
                 self.dc[k] = toward(self.dc[k], ctl.dc[k], self.step_v);
                 // A new frequency waits for the old sine to ramp out.
@@ -209,6 +236,9 @@ impl ProcessStep for CalStep {
                     self.phase[k] = 0.0;
                 }
                 let v = self.dc[k] + self.amp[k] * self.phase[k].sin();
+                if tone_out == Some(k) {
+                    tone_phase = self.phase[k];
+                }
                 self.phase[k] = (self.phase[k] + std::f64::consts::TAU * self.hz[k] / self.fs)
                     % std::f64::consts::TAU;
                 drive_out.push(v as f32);
@@ -229,6 +259,24 @@ impl ProcessStep for CalStep {
                 if c.got >= c.need {
                     c.close_block();
                     c.done = true;
+                }
+            }
+            if let Some(t) = ctl.tones.as_mut().filter(|t| !t.done()) {
+                // sin(p) = Re(-j e^{jp}): a tone in phase with the output reads
+                // as its amplitude, at phase 0.
+                let (sp, cp) = tone_phase.sin_cos();
+                for (a, &i) in t.acc.iter_mut().zip(&t.idx) {
+                    let v = f64::from(input[f * self.n_in + i]) * self.volts_per_eu[i];
+                    a.0 += v * sp;
+                    a.1 += v * cp;
+                }
+                t.got += 1;
+                if t.got >= t.len {
+                    let scale = 2.0 / t.len as f64;
+                    let block = t.acc.iter().map(|a| (a.0 * scale, a.1 * scale)).collect();
+                    t.blocks.push(block);
+                    t.acc.iter_mut().for_each(|a| *a = (0.0, 0.0));
+                    t.got = 0;
                 }
             }
         }
@@ -390,10 +438,12 @@ impl EngineStation {
                 amp: vec![0.0; n_out],
                 hz: vec![0.0; n_out],
                 capture: None,
+                tones: None,
             }),
             frames: AtomicU64::new(0),
             settled: AtomicU64::new(0),
             quit: AtomicBool::new(false),
+            estop: AtomicBool::new(false),
             ended: Mutex::new(None),
         });
         let mut step = CalStep {
@@ -422,6 +472,11 @@ impl EngineStation {
                     if flags.abort.load(Ordering::Acquire) {
                         let _ = backend.emergency_stop();
                         sh.end("aborted: the station took its emergency stop".into());
+                        break;
+                    }
+                    if sh.estop.load(Ordering::Acquire) {
+                        let _ = backend.emergency_stop();
+                        sh.end("emergency stop: the station took its emergency stop".into());
                         break;
                     }
                     if sh.quit.load(Ordering::Acquire) {
@@ -495,6 +550,83 @@ impl EngineStation {
         }
     }
 
+    /// The station's rate, Hz.
+    pub fn rate_hz(&self) -> f64 {
+        self.fs
+    }
+
+    /// The tone at `output`'s frequency on each of `inputs`, over `blocks`
+    /// blocks of `block_frames` frames each (whole cycles, for an estimate free
+    /// of leakage), with the level as it is now: per block, each input's complex
+    /// amplitude in volts peak against the output's phase.
+    pub fn read_tones(
+        &mut self,
+        output: &ChannelRef,
+        inputs: &[ChannelRef],
+        block_frames: u64,
+        blocks: usize,
+    ) -> Result<Vec<Vec<(f64, f64)>>, String> {
+        let out = self
+            .outputs
+            .iter()
+            .position(|o| o == output)
+            .ok_or_else(|| {
+                format!(
+                    "{}/{} is not an output of this station",
+                    output.device_id, output.channel
+                )
+            })?;
+        let idx: Vec<usize> = inputs
+            .iter()
+            .map(|c| {
+                self.inputs.iter().position(|i| i == c).ok_or_else(|| {
+                    format!(
+                        "{}/{} is not an input of this station",
+                        c.device_id, c.channel
+                    )
+                })
+            })
+            .collect::<Result<_, _>>()?;
+        let shared = self
+            .live
+            .as_ref()
+            .map(|l| l.shared.clone())
+            .ok_or("the station is not open: a tone is read with a level driven")?;
+        let n = idx.len();
+        shared.ctl().tones = Some(ToneCapture {
+            idx,
+            out,
+            len: block_frames.max(1),
+            want: blocks.max(1),
+            got: 0,
+            acc: vec![(0.0, 0.0); n],
+            blocks: Vec::new(),
+        });
+        let r = self.wait(
+            &shared,
+            self.patience_for(block_frames.max(1) * blocks.max(1) as u64),
+            "the tone's blocks",
+            || shared.ctl().tones.as_ref().is_some_and(ToneCapture::done),
+        );
+        let cap = shared.ctl().tones.take();
+        r?;
+        cap.map(|t| t.blocks)
+            .ok_or_else(|| "the tone's blocks were lost".to_owned())
+    }
+
+    /// The station's emergency stop at once, and the station closed, without
+    /// ending the run: for a procedure that finds it cannot hold what it asked.
+    pub fn emergency_stop(&mut self, why: &str) {
+        let Some(mut live) = self.live.take() else {
+            return;
+        };
+        live.shared.estop.store(true, Ordering::Release);
+        if let Some(p) = live.pump.take() {
+            let _ = p.join();
+        }
+        (self.log)(format!("the station took its emergency stop: {why}"));
+    }
+
     fn frames_for(&self, seconds: f64) -> u64 {
         (seconds * self.fs).round().max(1.0) as u64
     }
@@ -562,6 +694,7 @@ impl StationIo for EngineStation {
                     ctl.amp[j] = 0.0;
                 }
                 ctl.capture = None;
+                ctl.tones = None;
                 ctl.generation
             };
             let t0 = Instant::now();

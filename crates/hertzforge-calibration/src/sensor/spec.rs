@@ -201,6 +201,18 @@ impl SensorSpec {
     }
 }
 
+/// The example sensor specification files that ship with the crate
+/// (`specs/sensors/`): typical figures for generic gauges, not any maker's model.
+pub fn built_in() -> Vec<SensorSpec> {
+    [
+        include_str!("../../specs/sensors/generic-100mv-iepe.json"),
+        include_str!("../../specs/sensors/generic-10mv-iepe.json"),
+    ]
+    .iter()
+    .map(|t| SensorSpec::from_json(t).expect("the shipped sensor specifications are valid"))
+    .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -265,5 +277,11 @@ mod tests {
         let mut s = spec();
         s.format = "hertzforge-spec/1".into();
         assert!(s.check().is_err());
+    }
+
+    #[test]
+    fn the_built_in_specifications_read_and_check() {
+        let models: Vec<String> = built_in().into_iter().map(|s| s.model).collect();
+        assert_eq!(models, ["Generic 100 mV/g IEPE", "Generic 10 mV/g IEPE"]);
     }
 }

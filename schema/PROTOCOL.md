@@ -9526,6 +9526,59 @@ whole number of 1 kHz periods.
 
 The event `calibrate.state` carries the state on every change.
 
+## Sensor Calibration
+
+An accelerometer is compared with a reference gauge on the station's shaker
+(docs/sensor-calibration.md). The methods run the sensor procedure of `hertzforge-calibration`
+beside the station calibration and under the same rules: one run at a time across every module,
+set up and walked by whoever holds the seat, interrupted or aborted by any connection.
+
+| Method | Seat class | What it does |
+|---|---|---|
+| `calibrate.sensor.configure` | prepare | A plan from the sensor, the reference and the station. Nothing is opened. |
+| `calibrate.sensor.state` | read | The plan, where the procedure is and what it waits on (`calibrateSensorState`). |
+| `calibrate.sensor.acknowledge` | person only | A person confirms the statements. |
+| `calibrate.sensor.confirm` | run | The connection, the channel swap or the remount waited on is made. |
+| `calibrate.sensor.run` | run | The next measuring step, or with `all` every one up to the next person's step. |
+| `calibrate.sensor.interrupt` | stop | The measurement under way ramps to zero; the acknowledgment is asked again. |
+| `calibrate.sensor.abort` | stop | The station takes its emergency stop and the run ends. |
+| `calibrate.sensor.review` | person only | A person accepts or declines the sensitivity found. |
+| `calibrate.sensor.results` | read | The results, the run data, the record and the log. |
+
+`calibrate.sensor.configure` takes `mode` (`sensor_check`, `comparison` or `linearity`),
+`operator`, `ambient_c`, `shaker`, the sensor record's own entries `sensor`, `reference` and
+`mounting`, `channel_mv_per_g`, `station` (`calibrateSensorStationParams`: the two inputs, the
+drive output, `drive_limit_v`, `iepe` and the station record in force) and `options` and
+`settings`, each laid over the procedure's defaults member by member.
+
+- **The acknowledgment.** Before anything is driven a person confirms the statements word for
+  word (`waiting.statements`). It is refused to an agent connection at every level, by the seat
+  and by the method itself (`person_only`). An interrupt, or a step that fails, puts the drive
+  at zero and asks it again.
+- **Connections, the swap and remounts.** `calibrate.sensor.confirm` says the change is made.
+  It is run level, as `calibrate.confirm` is: it states a change a person made at the bench and
+  drives nothing, and the drive is at zero and the station closed while it waits. On the
+  simulator a confirmed swap exchanges the simulated stack's two channels.
+- **Measuring.** Nothing is driven but on `calibrate.sensor.run`. Each point holds its level on
+  the reference input with a closed loop on the sine's amplitude, at most 8 corrections, and
+  reads whole cycles of both inputs, in volts, block by block. The drive is clamped to the
+  smallest of `drive_limit_v`, the output's range and 10 V; a level the loop cannot reach under
+  the clamp, or a reference input that shows no tone, is refused with the emergency stop. When
+  the measuring stops the drive ramps to zero and the station closes.
+- **The review.** A comparison or a linearity ends on the sensitivity found
+  (`waiting.kind` `review`); `calibrate.sensor.review` with `accept` true or false is a person's
+  alone.
+- **The record and the run folder.** A run that reaches its end writes the sensor record to
+  `calibration/sensors/` in the data folder, on the simulator to `calibration/sensors/simulated/`,
+  never replacing a file (`record` in the state). The first measurement claims a run folder
+  `<UTC stamp>_calibrate_sensor_<run id>` under the records folder (`run_folder` in the state);
+  a run whose folder cannot be made does not drive.
+
+The station is run raw, as for the station calibration: the inputs are read in volts, and the
+two inputs' mismatch is taken out by the channel swap or carried in the budget from the station
+record in force. The event `calibrate.sensor.state`
+carries the state on every change.
+
 ## Control Laws
 
 The control laws an operator can choose, for single-output and MIMO Random, for classical and

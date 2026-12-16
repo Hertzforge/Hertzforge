@@ -177,4 +177,27 @@ The session also gives the run's data the record does not hold (`run_data`): the
 acknowledgment, the connection, the swap, each remount, any interruption and the review, each with
 the plan step it happened at), every point's level, drive and per-block tones, and the mismatch seen
 at each swap point. The record holds the mismatch at the reference frequency only. The procedure
-writes no files; nothing writes this data to a run folder yet.
+writes no files; the control service writes this data to the run's folder.
+
+## In the Control Service
+
+The control service runs the procedure on the station (`calibrate.sensor.*`, schema/PROTOCOL.md,
+"Sensor Calibration"), beside the station calibration and under the same run exclusion and seat
+rules. The acknowledgment and the review are a person's alone; a confirmation of a connection, the
+swap or a remount is run level, as the station calibration's is, since it drives nothing and the
+drive is at zero while it waits. Nothing is driven but on `calibrate.sensor.run`, and the station
+is put at zero and closed when the measuring stops.
+
+Each point holds its level on the reference input with a closed loop on the sine's amplitude: the
+same level servo as Sine's, stepping straight to the drive the last reading calls for, at most 8
+corrections. Each reading is the tone over whole cycles of the station's own sine, block by block,
+of at least half a second each, after 2 s of settling. The drive is clamped to the smallest of the
+plan's drive limit, the output's range and 10 V. A level the loop cannot reach under the clamp, a
+reference input that shows no tone, or a level not held within the corrections is refused with
+the station's emergency stop, and the procedure asks the acknowledgment again. The inputs are read
+in volts: the station is run raw, as for its own calibration.
+
+On the simulator the run uses the simulated calibration stack, and a confirmed swap exchanges the
+stack's two channels. The record goes to `calibration/sensors/` in the data folder, on the
+simulator to `calibration/sensors/simulated/`, written once. The run's data goes to its run folder
+(docs/run-folder.md, "What a Sensor Calibration Run Saves").

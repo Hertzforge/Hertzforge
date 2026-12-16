@@ -261,6 +261,26 @@ async fn at_every_level_each_forbidden_command_is_refused_with_its_reason_and_lo
             true,
         )
         .await;
+        // A sensor calibration's acknowledgment, and its acceptance of the
+        // sensitivity found.
+        refused_and_logged(
+            &mut a,
+            &mut p,
+            "calibrate.sensor.acknowledge",
+            json!({"statements": ["the statements as the state shows them"]}),
+            "person_only",
+            true,
+        )
+        .await;
+        refused_and_logged(
+            &mut a,
+            &mut p,
+            "calibrate.sensor.review",
+            json!({"accept": true}),
+            "person_only",
+            true,
+        )
+        .await;
         refused_and_logged(
             &mut a,
             &mut p,

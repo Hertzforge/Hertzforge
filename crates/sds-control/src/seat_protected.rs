@@ -737,8 +737,11 @@ mod tests {
         for m in crate::seat::TABLE {
             // A calibration's configure carries no protection to loosen: its drive
             // is set by the procedure's plan, not by the setup, and the person
-            // acknowledges every run before it drives (`calibrate.acknowledge`).
-            let configures = (m.name.ends_with(".configure") && m.name != "calibrate.configure")
+            // acknowledges every run before it drives (`calibrate.acknowledge`,
+            // `calibrate.sensor.acknowledge`).
+            let configures = (m.name.ends_with(".configure")
+                && m.name != "calibrate.configure"
+                && m.name != "calibrate.sensor.configure")
                 || m.name == "mimo_random.setup";
             assert_eq!(of(m.name).is_some(), configures, "{}", m.name);
         }
