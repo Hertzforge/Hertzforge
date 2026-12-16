@@ -1271,8 +1271,12 @@ and the procedure's timeline as entries of kind `sensor_event`, each with the
 plan step it happened at in its `data`. There are no streams: the points' tones
 are what the record is computed from.
 
-The analysis side does not read this folder yet: there is no converter for a
-sensor calibration run and no golden folder.
+The converter opens the folder as it opens any run: the channel table and the
+run record, which keeps every point's line and per-block tones, the swap points
+and the `sensor_record` the run cites. No analysis class holds a sensitivity, so
+the points stay as named arrays; the record itself is read and drawn by
+`hertzforge.core.sensor_record` (docs/sensor-calibration.md, "The Certificate and
+the Report"). There is no golden folder for a sensor calibration run yet.
 
 ## Reports and the Run Log
 

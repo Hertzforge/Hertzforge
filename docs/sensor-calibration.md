@@ -201,3 +201,36 @@ On the simulator the run uses the simulated calibration stack, and a confirmed s
 stack's two channels. The record goes to `calibration/sensors/` in the data folder, on the
 simulator to `calibration/sensors/simulated/`, written once. The run's data goes to its run folder
 (docs/run-folder.md, "What a Sensor Calibration Run Saves").
+
+## The Certificate and the Report
+
+`hertzforge certificate <record.json> -o <file>` draws a sensor record as it draws a station
+record (`docs/calibration-record.md`), telling the two apart by their format; the code is
+`hertzforge.core.sensor_record`. A check is titled Accelerometer Check Record and a calibration
+Accelerometer Calibration Certificate. The first page is the summary: the kind in words with the
+reference's class, the sensor and the reference, the sensitivity at the reference frequency with
+its expanded uncertainty, its error from the nominal and TUR, the result there, the sensitivity
+accepted (or that none was), the record's identity and conditions, and the record's statements.
+The record holds no due date of the sensor's own, and the certificate says so. Then: a figure of
+each point's deviation in percent with its expanded uncertainty and the tolerance band, and of
+the phase, against frequency on a logarithmic axis; the table of points (frequency, level,
+sensitivity, deviation in percent and dB, phase, tolerance, U, TUR and result); linearity; the
+reference with its sensitivity table; the sensor and its TEDS as read; the channel match (the
+station record in force, the swap, or both); the mounting and the shaker; the budget at the
+reference point; and the method. Each result is printed in words with its own shape (✓ Pass,
+◐ Pass in the guard band, ◑ Fail in the guard band, ✗ Fail, • Indication), on the figure and in
+the table, never by colour alone. The record passes when every point's result is a pass, a pass
+in the guard band or an indication.
+
+The reader refuses, by name, a record of another form, one missing a member, a kind that does not
+follow the reference's class, a working gauge with no source record (or another gauge with one),
+neither the station record nor the swap, and a point without its sensitivity, deviation,
+uncertainty or result.
+
+In a report with the `calibration_in_date` feature on, the paragraph under the channel table
+gains a line for each channel whose serial number has a sensor record: the record, its kind, its
+date, whether it passed, the sensitivity accepted, and that it states no due date. Records are
+read from `calibration/sensors/` in the data folder, from `calibration/sensors/simulated/`
+(labelled as on the simulator), and from the paths the project's run records cite (`run.json`
+`sensor_record`). A serial's newest record not made on the simulator is named first. The line
+stands beside the expiration check, which still judges each channel by its Expiration.

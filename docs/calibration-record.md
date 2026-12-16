@@ -253,6 +253,8 @@ the corrections, and the record's statements. Each result is printed in words wi
 colour alone. The record passes when every point's standing result (as left where it was measured
 again, else as found) is a pass, a pass in the guard band, or an indication. A record of another
 form, or one missing a member, is refused by name.
+The same command draws a sensor calibration record, told apart by its format
+(`docs/sensor-calibration.md`, "The Certificate and the Report").
 
 In a report with the `calibration_in_date` feature on, the paragraph under the channel table
 gains a line for each run record in the project that states its station's calibration
