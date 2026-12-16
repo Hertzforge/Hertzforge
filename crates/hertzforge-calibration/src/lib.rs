@@ -21,7 +21,10 @@
 //! - [`store`]: the station's records on disk;
 //! - [`procedure`]: the plan of steps and the session that walks it, over a
 //!   station and a meter it is handed, through to the record;
-//! - [`date`]: calendar dates.
+//! - [`date`]: calendar dates;
+//! - [`sensor`]: accelerometers calibrated or checked by comparison with a
+//!   reference accelerometer, and their records
+//!   (`schema/sensor-calibration.schema.json`).
 //!
 //! Corrections are applied, and the status is acted on, by the station; the
 //! control service runs the procedure against the real station and meter. A record states
@@ -33,6 +36,7 @@ pub mod correction;
 pub mod date;
 pub mod procedure;
 pub mod record;
+pub mod sensor;
 pub mod spec;
 pub mod status;
 pub mod store;
