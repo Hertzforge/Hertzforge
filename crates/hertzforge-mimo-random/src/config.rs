@@ -284,8 +284,15 @@ impl Default for Caps {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Protections {
     /// Lines outside a control's abort lines (in band, one control) that abort
-    /// the run; bands, when the envelope is judged on bands.
+    /// the run; bands, when the envelope is judged on bands. Not read when
+    /// `envelope_abort_percent` is set.
     pub envelope_abort_lines: usize,
+    /// `Some(p)`: the lines (or bands) out that abort the run are `p` percent of
+    /// those judged on the control (those with an abort limit on either side),
+    /// rounded up, and at least 1, so one count reads the same on 2000 lines as
+    /// on 30 bands. `None`: `envelope_abort_lines` is the count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub envelope_abort_percent: Option<f64>,
     /// `Some(n)`: the envelope (alarm and abort) is judged on 1/n-octave bands by
     /// the band average law's rule (`band_line_ranges`, kept to the controlled
     /// band as a law's declared bands are), each band's mean response against
@@ -329,6 +336,7 @@ impl Default for Protections {
     fn default() -> Self {
         Protections {
             envelope_abort_lines: DEFAULT_ENVELOPE_ABORT_LINES,
+            envelope_abort_percent: None,
             envelope_bands: None,
             cap_divergence_lines: DEFAULT_CAP_DIVERGENCE_LINES,
             divergence_loops: 5,
@@ -769,6 +777,16 @@ impl MimoConfig {
             return err(
                 "the envelope abort lines, the cap divergence lines and the divergence loops must be at least 1",
             );
+        }
+        if let Some(pct) = p.envelope_abort_percent {
+            if !(pct > 0.0 && pct <= 100.0) {
+                return err("the envelope abort's percent of lines is above 0 and at most 100");
+            }
+            if p.envelope_abort_lines != DEFAULT_ENVELOPE_ABORT_LINES {
+                return err(
+                    "the envelope abort is a count of lines or a percent of them, not both",
+                );
+            }
         }
         if let Some(n) = p.envelope_bands {
             if !(1..=MAX_ENVELOPE_BANDS_PER_OCTAVE).contains(&n) {

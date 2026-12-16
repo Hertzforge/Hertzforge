@@ -63,9 +63,11 @@ export function fromMimoSetup(s: MimoSetup): { draft: MimoDraft; reference: Mimo
 	const c = s.control ?? {};
 	if (c.frf) d.frf = c.frf;
 	if (c.frf_blend !== undefined) d.frf_blend = c.frf_blend;
-	for (const k of ['level_ramp_s', 'shutdown_ramp_s', 'max_loops_out', 'max_lines_out', 'cap_up_db', 'cap_down_db', 'law_budget', 'law_misses'] as const) {
+	for (const k of ['level_ramp_s', 'shutdown_ramp_s', 'max_loops_out', 'max_lines_out', 'max_lines_out_percent', 'cap_up_db', 'cap_down_db', 'law_budget', 'law_misses'] as const) {
 		if (c[k] !== undefined) d.control[k] = c[k] as number;
 	}
+	// A setup that gives a count keeps it; one that gives neither is the service's 10 %.
+	d.control.lines_out_as = typeof c.max_lines_out === 'number' ? 'count' : 'percent';
 	d.control.abort_on = c.abort_on === 'bands' ? 'bands' : 'lines';
 	d.control.abort_bands_per_octave = d.control.abort_on === 'bands' && typeof c.abort_bands_per_octave === 'number' ? c.abort_bands_per_octave : null;
 	d.schedule = {
