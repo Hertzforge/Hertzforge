@@ -3095,7 +3095,6 @@ dependencies = [
  "hertzforge-engine",
  "hertzforge-explorer-host",
  "hertzforge-hal",
- "hertzforge-hal-dt9837",
  "hertzforge-hal-sim",
  "hertzforge-law-host",
  "hertzforge-mimo-mixed",

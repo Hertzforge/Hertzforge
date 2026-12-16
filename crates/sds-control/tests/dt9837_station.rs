@@ -3,8 +3,8 @@
 //! and the runs that drive refused on a physical card (schema/PROTOCOL.md,
 //! "Stations").
 //!
-//! The scans are fixed: the emulator's own listing (`hertzforge-hal-dt9837`'s
-//! emulator driver) and a fictional card whose id no driver uses. No driver library
+//! The scans are fixed: the emulator as the DT9837A scan lists it, and a fictional
+//! card whose id no driver uses. No driver library
 //! is loaded here, so a physical card cannot open: a run that drives it is refused
 //! either by the arm gate (no abort bound, no shared clock) or because the driver is
 //! absent, and in neither case does it become a simulated run. The gate itself, on
@@ -37,11 +37,22 @@ fn card() -> DiscoveredDevice {
     d
 }
 
+/// The emulator as the DT9837A scan lists it with `HERTZFORGE_DT9837_EMULATOR=1`:
+/// the id, serial and channels `hertzforge-hal-dt9837`'s emulator reports. Written
+/// out because only the station factory may depend on a backend crate (deny.toml,
+/// the hardware firewall); the backend opens the device by this id, so a change to
+/// the emulator's listing fails the Recorder test at arm, by name.
 fn emulator() -> DiscoveredDevice {
-    let mut list = hertzforge_hal_dt9837::enumerate(hertzforge_hal_dt9837::DriverChoice::Emulator)
-        .expect("the emulator lists");
-    assert_eq!(list.len(), 1);
-    list.remove(0)
+    let id = "emulated:DT9837A-0";
+    let mut d = DiscoveredDevice::new(id, "DT9837A");
+    d.serial = "EMU00001".into();
+    d.simulated = true;
+    d.ai_max_mv = Some(10_000);
+    d.inputs = (0..4)
+        .map(|k| DiscoveredChannel::new(format!("{id}/ai{k}"), format!("AI {k}")))
+        .collect();
+    d.outputs = vec![DiscoveredChannel::new(format!("{id}/ao0"), "AO 0")];
+    d
 }
 
 /// A service whose DT9837A scan is `devices` and whose NI driver is absent.
@@ -315,7 +326,11 @@ async fn playback_on_a_physical_dt9837_is_refused_and_never_simulated() {
     refused_on_the_card(&e);
     let s = c.ok("playback.state", json!({})).await;
     assert_eq!(s["end"]["outcome"], "arm_refused", "{s}");
-    assert!(c.of_topic("playback.live").is_empty());
+    // The service sends a run's last `playback.live` once it has ended, so a
+    // refused start may be followed by one frame; none shows a run that played.
+    for e in c.of_topic("playback.live") {
+        assert_eq!(e.data()["state"], "finished", "{}", e.data());
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
