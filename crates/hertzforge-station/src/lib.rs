@@ -771,10 +771,33 @@ pub fn scan_dt9837() -> Result<Vec<DiscoveredDevice>, StationBuildError> {
 }
 
 fn scan_dt9837_with(emulator: bool) -> Result<Vec<DiscoveredDevice>, StationBuildError> {
-    let _ = emulator;
-    Err(StationBuildError::Dt9837DriverUnavailable(
-        "the DT9837A backend is not built into this program".into(),
-    ))
+    use hertzforge_hal_dt9837::{enumerate, DriverChoice, DtError};
+    let cards = match enumerate(DriverChoice::Native) {
+        Ok(cards) => cards,
+        // The library is absent: the refusal it is, unless the emulator is listed.
+        Err(DtError::DriverNotAvailable { .. } | DtError::MissingSymbol { .. }) if emulator => {
+            Vec::new()
+        }
+        Err(e) => return Err(dt9837_error(e)),
+    };
+    if !emulator {
+        return Ok(cards);
+    }
+    let mut all = cards;
+    all.extend(enumerate(DriverChoice::Emulator).map_err(dt9837_error)?);
+    Ok(all)
+}
+
+/// A DT9837A driver error as the station's refusal: a missing library is its own
+/// cause, everything else is the driver's own text.
+fn dt9837_error(e: hertzforge_hal_dt9837::DtError) -> StationBuildError {
+    use hertzforge_hal_dt9837::DtError;
+    match e {
+        DtError::DriverNotAvailable { .. } | DtError::MissingSymbol { .. } => {
+            StationBuildError::Dt9837DriverUnavailable(e.to_string())
+        }
+        other => StationBuildError::Dt9837(other.to_string()),
+    }
 }
 
 /// What a DT9837A selection comes to against a scan, before anything is opened:
@@ -905,11 +928,49 @@ fn build_dt9837(
     block_frames: usize,
 ) -> Result<StationBackend, StationBuildError> {
     let binding = resolve_dt9837(scan, sel)?;
-    let _ = block_frames;
-    Err(StationBuildError::Dt9837(format!(
-        "the DT9837A backend is not built into this program ({})",
-        binding.device.id
-    )))
+    let Dt9837Binding {
+        device,
+        station,
+        inputs,
+        outputs,
+    } = binding;
+    // `configure` replaces every assignment from the channel table, as on NI; the
+    // station is built on the bound channels so `open()` is legal before it.
+    let cfg = hertzforge_hal_dt9837::DtConfig::from_physical(&inputs, &outputs)
+        .map_err(dt9837_error)?;
+    // The driver the scan found the device on: the emulator is never substituted
+    // for a card, and a card never for the emulator.
+    let choice = if device.simulated {
+        hertzforge_hal_dt9837::DriverChoice::Emulator
+    } else {
+        hertzforge_hal_dt9837::DriverChoice::Native
+    };
+    let acq = hertzforge_hal::AcquisitionConfig::new(DT9837_BUILD_RATE_HZ, block_frames.max(1));
+    let cal_devices = [hertzforge_calibration::record::Device {
+        device_id: device.id.clone(),
+        product: device.product.clone(),
+        serial: device.serial.clone(),
+    }];
+    let cal = calibration::resolve(&cal_devices, &inputs, &outputs)?;
+    Ok(StationBackend {
+        backend: calibration::wrap(
+            Box::new(hertzforge_hal_dt9837::Dt9837Backend::new(choice, cfg, acq)),
+            cal.plan,
+        ),
+        station,
+        provenance: ProvenanceBasis {
+            station_label: station.to_string(),
+            backend_kind: "hertzforge-hal-dt9837",
+            device_ids: vec![device.id.clone()],
+            serials: vec![device.serial.clone()],
+            driver_simulated: Some(device.simulated),
+            core_build: core_build(),
+            calibration: cal.stamp,
+            // Present only on an experimental station, where `resolve_dt9837` has
+            // already refused it unacknowledged.
+            experimental_acknowledged: is_experimental(station).then_some(true),
+        },
+    })
 }
 
 // =====================================================================================
@@ -1357,7 +1418,7 @@ pub const NI_BUILD_RATE_HZ: f64 = 51_200.0;
 /// The rate a DT9837A station is BUILT with, before any `configure`. Like
 /// [`NI_BUILD_RATE_HZ`], not the rate a run uses: `configure` programs the request
 /// and reads back what the card's clock gives.
-pub const DT9837_BUILD_RATE_HZ: f64 = 51_200.0;
+pub const DT9837_BUILD_RATE_HZ: f64 = hertzforge_hal_dt9837::DT_BUILD_RATE_HZ;
 
 /// Take the first `want_in` AI and `want_out` AO physical channels the scan
 /// reported, in the driver's own device order. `devices` is already restricted to

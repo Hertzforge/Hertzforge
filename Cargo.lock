@@ -1913,6 +1913,7 @@ dependencies = [
  "hertzforge-engine",
  "hertzforge-explorer-host",
  "hertzforge-hal",
+ "hertzforge-hal-dt9837",
  "hertzforge-hal-ni",
  "hertzforge-hal-sim",
  "hertzforge-module-abi",
