@@ -13,5 +13,7 @@ review, test data, papers) are in [`ACKNOWLEDGMENTS.md`](ACKNOWLEDGMENTS.md).
   eigensolution, which counts the modes below a frequency before it solves to that frequency and
   holds each BLAS thread pool to a share of the CPUs while it runs,
   from his contribution to Visual Dynamics.
+  Also the app's version at the foot of the workspace rail, marked when the updater says whether
+  a newer one is published.
 
 A merged pull request adds its author here, with one line saying what they wrote.

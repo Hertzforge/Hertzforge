@@ -28,7 +28,7 @@ These are not preferences. Each one exists because breaking it costs something t
 
 8. **A simulated run is always marked.** A run on the simulator carries `source: "SIM"` and is never presented as a hardware result.
 
-9. **No network requests beyond the app's own services.** Fonts and assets are bundled, because test labs run on closed networks.
+9. **No network requests beyond the app's own services**, except the update check the person asks for or turns on for each launch, which is off until they do. Fonts and assets are bundled, because test labs run on closed networks.
 
 10. **Secrets are the maintainers'.** Signing identities, notarization credentials, the updater's signing key, deployment tokens and the package index token are never read, entered or set by an agent. Checking that a secret exists by name is fine.
 
