@@ -739,6 +739,9 @@ impl Engine {
 
             // --- 5. PROCESS the block, timed for scheduling health. ---
             self.health.tick_start();
+            // The trait promises an empty vector; a step that only pushes must get
+            // this block's drive, not the first block's replayed.
+            self.drive_scratch.clear();
             process.process(
                 &self.in_scratch[..n_samples],
                 n_frames,

@@ -574,13 +574,13 @@ impl NiBackend {
 
     /// The IEPE inputs of the AI task, as the settle watches them, in task
     /// column order.
-    fn iepe_settle_channels(&self) -> Vec<crate::iepe_settle::SettleChannel> {
+    fn iepe_settle_channels(&self) -> Vec<hertzforge_hal::iepe_settle::SettleChannel> {
         self.cfg
             .ai_assignments
             .iter()
             .enumerate()
             .filter(|(_, a)| a.interface == AiInterface::Iepe)
-            .map(|(column, a)| crate::iepe_settle::SettleChannel {
+            .map(|(column, a)| hertzforge_hal::iepe_settle::SettleChannel {
                 physical: a.physical.clone(),
                 table_index: a.table_index,
                 column,
@@ -590,7 +590,7 @@ impl NiBackend {
     }
 
     /// Run the AI task ALONE, with nothing driving, until every IEPE input has
-    /// settled (`crate::iepe_settle`), then stop it back to committed for the
+    /// settled (`hertzforge_hal::iepe_settle`), then stop it back to committed for the
     /// run's own start. Nothing to do without IEPE inputs or without a driver.
     ///
     /// The AO task is committed but never started here, so no drive leaves the
@@ -613,11 +613,12 @@ impl NiBackend {
         let n_ch = self.cfg.n_input_channels().max(1);
         let frames = self.acq.block_frames.max(1);
         let timeout = self.read_timeout_s(frames);
-        let mut settle = crate::iepe_settle::IepeSettle::new(channels, n_ch, self.actual_rate_hz);
+        let mut settle =
+            hertzforge_hal::iepe_settle::IepeSettle::new(channels, n_ch, self.actual_rate_hz);
         let mut block = vec![0.0f64; frames * n_ch];
 
         let wall_limit =
-            std::time::Duration::from_secs_f64(crate::iepe_settle::SETTLE_LIMIT_S + 5.0);
+            std::time::Duration::from_secs_f64(hertzforge_hal::iepe_settle::SETTLE_LIMIT_S + 5.0);
         let started = std::time::Instant::now();
         d.start_task(ai).map_err(HalError::from)?;
         let outcome = loop {
@@ -647,9 +648,9 @@ impl NiBackend {
                 continue;
             }
             match settle.feed(&block[..got * n_ch], got) {
-                crate::iepe_settle::SettleState::Pending => {}
-                crate::iepe_settle::SettleState::Settled => break Ok(()),
-                crate::iepe_settle::SettleState::TimedOut => {
+                hertzforge_hal::iepe_settle::SettleState::Pending => {}
+                hertzforge_hal::iepe_settle::SettleState::Settled => break Ok(()),
+                hertzforge_hal::iepe_settle::SettleState::TimedOut => {
                     break Err(HalError::Config(settle.refusal()))
                 }
             }
@@ -1800,7 +1801,7 @@ impl Backend for NiBackend {
                 }
                 // SETTLE THE IEPE INPUTS before the run can be ready: the current
                 // coming on puts the sensor's bias across the AC coupling, and the
-                // channel reads its rail until that decays (`crate::iepe_settle`).
+                // channel reads its rail until that decays (`hertzforge_hal::iepe_settle`).
                 // After both commits, so the tasks are the ones the start will
                 // run; before the state turns Armed, so a module cannot start a
                 // drive on a channel still at its rail. A channel that does not

@@ -54,6 +54,10 @@ describe('what each page subscribes to', () => {
 		expect(sub.map((p) => [p.quantity, (p as { index: number }).index, p.points])).toEqual(labels.slice(0, 48).map((_, i) => ['psd', i, 150]));
 		expect(gridSettings(page('grid', { off: 'none' })).off).toBe('none');
 		expect(gridSettings(page('grid', { off: 'neither' })).off).toBe('coh_phase');
+		// the band width chosen is kept with the page, and one that is not a width is not
+		expect(gridSettings(page('grid', { spacing: 'bands', perOctave: 12 }))).toMatchObject({ spacing: 'bands', perOctave: 12 });
+		expect(gridSettings(page('grid', { perOctave: 60 })).perOctave).toBeNull();
+		expect(gridSettings(page('grid')).perOctave).toBeNull();
 		// a tile opened full size is its control's spectrum
 		const opened = wire(page('grid', { off: 'none', open: { row: 30, col: 30 } }), forty).at(-1)!;
 		expect([opened.quantity, (opened as { index: number }).index]).toEqual(['psd', 30]);
