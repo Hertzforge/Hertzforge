@@ -132,8 +132,12 @@ export interface MimoDraft {
 		level_ramp_s: number;
 		shutdown_ramp_s: number;
 		max_loops_out: number;
-		/** Lines (or bands, on bands) outside one control's abort lines that abort the run. */
+		/** Whether the lines out are sent as a count or as a percent of those judged. */
+		lines_out_as: 'count' | 'percent';
+		/** Lines (or bands, on bands) outside one control's abort lines that abort the run, as a count. */
 		max_lines_out: number;
+		/** The same as a percent of the lines (or bands) judged on the control. */
+		max_lines_out_percent: number;
 		/** The envelope judged on each line or on fractional-octave bands. */
 		abort_on: 'lines' | 'bands';
 		/** On bands: the bands to the octave; null for the law's own (a sixth for a law without bands). */
@@ -194,7 +198,7 @@ export function defaultMimoSetup(): MimoDraft {
 		// (HMI pass, 2026-12-14). 8192 points keep the lines 1.5625 Hz apart.
 		estimation: { fs_hz: 12800, n_pts: 8192, frames_per_loop: 8, window: 'hann', overlap: 0.5, memory_loops: 4 },
 		identification: { level_db: -20, frames: 32, noise_frames: 16, coherence_floor: 0.5, condition_limit: 1000, review: true },
-		control: { level_ramp_s: 3, shutdown_ramp_s: 3, max_loops_out: 5, max_lines_out: 10, abort_on: 'lines', abort_bands_per_octave: null, cap_up_db: 3.5, cap_down_db: 6, law_budget: 0.25, law_misses: 3 },
+		control: { level_ramp_s: 3, shutdown_ramp_s: 3, max_loops_out: 5, lines_out_as: 'percent', max_lines_out: 10, max_lines_out_percent: 10, abort_on: 'lines', abort_bands_per_octave: null, cap_up_db: 3.5, cap_down_db: 6, law_budget: 0.25, law_misses: 3 },
 		schedule: {
 			mode: 'auto',
 			levels: [
@@ -562,7 +566,7 @@ export function toWireSetup(d: MimoDraft, x: WireInputs): MimoSetup | null {
 			level_ramp_s: d.control.level_ramp_s,
 			shutdown_ramp_s: d.control.shutdown_ramp_s,
 			max_loops_out: d.control.max_loops_out,
-			max_lines_out: d.control.max_lines_out,
+			...(d.control.lines_out_as === 'percent' ? { max_lines_out_percent: d.control.max_lines_out_percent } : { max_lines_out: d.control.max_lines_out }),
 			abort_on: d.control.abort_on,
 			...(d.control.abort_on === 'bands' && d.control.abort_bands_per_octave !== null ? { abort_bands_per_octave: d.control.abort_bands_per_octave } : {}),
 			cap_up_db: d.control.cap_up_db,
@@ -739,7 +743,8 @@ export function settingErrors(d: MimoDraft): FieldErrors {
 	const c = d.control;
 	for (const k of ['level_ramp_s', 'shutdown_ramp_s', 'cap_up_db', 'cap_down_db', 'law_budget'] as const) need(out, `control.${k}`, c[k]);
 	need(out, 'control.max_loops_out', c.max_loops_out, true);
-	need(out, 'control.max_lines_out', c.max_lines_out, true);
+	if (c.lines_out_as === 'percent') need(out, 'control.max_lines_out_percent', c.max_lines_out_percent);
+	else need(out, 'control.max_lines_out', c.max_lines_out, true);
 	need(out, 'control.law_misses', c.law_misses, true);
 	if (d.frf === 'update') need(out, 'control.frf_blend', d.frf_blend);
 	const last = d.schedule.levels.length - 1;

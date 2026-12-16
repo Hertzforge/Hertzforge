@@ -125,3 +125,30 @@ fn the_example_sensor_specifications_load() {
     assert_eq!(b.nominal_mv_per_g, 10.0);
     assert_eq!(b.response_tolerance(1000.0).unwrap().upper, 5.0);
 }
+
+#[test]
+fn a_sensor_record_is_written_once_beside_the_station_records() {
+    use hertzforge_calibration::store;
+    let root = std::env::temp_dir().join(format!("hf-sensor-store-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let dir = store::sensor_dir(&root);
+    assert_eq!(dir, root.join("calibration").join("sensors"));
+    let r = sensor_common::record();
+    let (path, sha256) = store::write_new_sensor(&dir, &r).unwrap();
+    assert_eq!(path, dir.join(format!("{}.json", r.record_id)));
+    assert_eq!(sha256.len(), 64);
+    assert_eq!(
+        SensorRecord::from_json(&std::fs::read_to_string(&path).unwrap()).unwrap(),
+        r
+    );
+    let again = store::write_new_sensor(&dir, &r).unwrap_err();
+    assert!(again.contains("never replaced"), "{again}");
+    // A record that does not check is not written.
+    let mut bad = r.clone();
+    bad.record_id = "another".into();
+    bad.station_record = None;
+    bad.channel_swap = None;
+    assert!(store::write_new_sensor(&dir, &bad).is_err());
+    assert!(!dir.join("another.json").exists());
+    std::fs::remove_dir_all(&root).unwrap();
+}

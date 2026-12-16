@@ -2469,6 +2469,150 @@
         "simulated": {"type": "boolean"}
       }
     },
+    "calibrateSensorConfigureParams": {
+      "type": "object", "required": ["mode", "operator", "sensor", "reference", "mounting", "station"], "additionalProperties": false,
+      "description": "A sensor calibration's plan (docs/sensor-calibration.md). mode: sensor_check (one point, judged against the expected sensitivity), comparison (the reference point and the band against the reference gauge) or linearity (the reference frequency at several levels). sensor, reference and mounting are the sensor record's own entries; a spec named in sensor or reference is a built-in sensor specification or a file in calibration/sensors/specs/. channel_mv_per_g: the sensitivity the test sensor's channel row holds, for its as-found figure. options and settings are laid over the procedure's defaults member by member. Nothing is opened or driven.",
+      "properties": {
+        "mode": {"enum": ["sensor_check", "comparison", "linearity"]},
+        "operator": {"type": "string", "minLength": 1},
+        "ambient_c": {"type": ["number", "null"]},
+        "shaker": {"type": ["string", "null"]},
+        "sensor": {"type": "object"},
+        "channel_mv_per_g": {"type": ["number", "null"], "exclusiveMinimum": 0},
+        "reference": {"type": "object"},
+        "mounting": {"type": "object"},
+        "station": {"$ref": "#/$defs/calibrateSensorStationParams"},
+        "options": {
+          "type": ["object", "null"], "additionalProperties": false,
+          "properties": {
+            "channel_swap": {"type": "boolean"},
+            "remounts": {"type": "integer", "minimum": 0},
+            "blocks": {"type": "integer", "minimum": 2}
+          }
+        },
+        "settings": {
+          "type": ["object", "null"], "additionalProperties": false,
+          "properties": {
+            "reference_hz": {"type": "number", "exclusiveMinimum": 0},
+            "level_g": {"type": "number", "exclusiveMinimum": 0},
+            "band_hz": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+            "linearity_levels_g": {"type": "array", "items": {"type": "number"}},
+            "swap_at_band_ends": {"type": "boolean"},
+            "swap_residual_pct": {"type": ["number", "null"]},
+            "side_motion_pct": {"type": ["number", "null"]},
+            "dut_transverse_pct": {"type": ["number", "null"]},
+            "reference_transverse_pct": {"type": ["number", "null"]},
+            "resolution_pct": {"type": "number"},
+            "check_tolerance_pct": {"type": ["number", "null"]}
+          }
+        }
+      }
+    },
+    "calibrateSensorStationParams": {
+      "type": "object", "required": ["drive_limit_v"], "additionalProperties": false,
+      "description": "The station's side. reference_input and test_input (device/channel) are the inputs the reference and the test sensor are first connected to, and drive_output the shaker's drive; the stack's own on the simulator, else the first two inputs and the first output, when left out. drive_limit_v: the largest drive the shaker may take, volts peak; the drive is clamped to it, to the output's range and to 10 V, and a level the loop cannot reach under the clamp is refused. iepe: the two inputs supply IEPE current on the hardware (default: the sensor's interface is iepe). station_record: the station calibration in force and the two inputs' gain match from it, ± dB; without it the plan needs the channel swap.",
+      "properties": {
+        "reference_input": {"type": ["string", "null"]},
+        "test_input": {"type": ["string", "null"]},
+        "drive_output": {"type": ["string", "null"]},
+        "drive_limit_v": {"type": "number", "exclusiveMinimum": 0},
+        "iepe": {"type": ["boolean", "null"]},
+        "station_record": {
+          "oneOf": [
+            {"type": "null"},
+            {
+              "type": "object", "required": ["record_id", "gain_match_db"], "additionalProperties": false,
+              "properties": {
+                "record_id": {"type": "string", "minLength": 1},
+                "gain_match_db": {"type": "number", "minimum": 0}
+              }
+            }
+          ]
+        }
+      }
+    },
+    "calibrateSensorAcknowledgeParams": {
+      "type": "object", "required": ["statements"], "additionalProperties": false,
+      "description": "A person confirms the statements, word for word as the state's waiting shows them. Refused to an agent at every level. by names the person when not the seat's holder.",
+      "properties": {
+        "statements": {"type": "array", "items": {"type": "string"}},
+        "by": {"type": ["string", "null"]}
+      }
+    },
+    "calibrateSensorRunParams": {
+      "type": "object", "additionalProperties": false,
+      "description": "Measures the next step, or with all every step up to the next a person takes, on the run's own thread; refused unless the acknowledgment stands and a measurement is next. The station is at zero and closed once the measuring is done.",
+      "properties": {"all": {"type": ["boolean", "null"]}}
+    },
+    "calibrateSensorReviewParams": {
+      "type": "object", "required": ["accept"], "additionalProperties": false,
+      "description": "A person accepts (true) or declines (false) the sensitivity found. Refused to an agent at every level.",
+      "properties": {"accept": {"type": "boolean"}}
+    },
+    "calibrateSensorRecord": {
+      "type": "object", "required": ["record_id", "path", "sha256", "kind", "passed", "sensitivity_mv_per_g", "accepted"], "additionalProperties": false,
+      "properties": {
+        "record_id": {"type": "string", "minLength": 1},
+        "path": {"type": "string"},
+        "sha256": {"type": "string"},
+        "kind": {"type": "string"},
+        "passed": {"type": "boolean"},
+        "sensitivity_mv_per_g": {"type": "number"},
+        "accepted": {"type": "boolean"}
+      }
+    },
+    "calibrateSensorState": {
+      "oneOf": [
+        {
+          "type": "object", "required": ["run_id", "state"], "additionalProperties": false,
+          "description": "No sensor calibration is configured.",
+          "properties": {"run_id": {"type": "null"}, "state": {"const": "none"}}
+        },
+        {
+          "type": "object", "required": ["run_id", "mode", "state", "waiting", "acknowledged", "step", "steps", "plan", "progress", "results", "record", "run_folder", "station", "drive_limit_v", "message", "log_last"], "additionalProperties": false,
+          "description": "A sensor calibration run. state: configured (nothing opened, the acknowledgment not given), running (waiting on a person or on calibrate.sensor.run, with the station at zero and closed), measuring, finished, aborted or failed. waiting: what the procedure waits on (acknowledgment with its statements, connection, swap, remount, review with the sensitivity found, nothing when a measurement is next, finished); null once the run is over. progress: the last step measured. results: the procedure's results so far. record: the sensor record written. run_folder: the run's folder once the first measurement claimed it. drive_limit_v: the drive clamp, volts peak.",
+          "properties": {
+            "run_id": {"type": "string", "minLength": 1},
+            "mode": {"enum": ["sensor_check", "comparison", "linearity"]},
+            "state": {"enum": ["configured", "running", "measuring", "finished", "aborted", "failed"]},
+            "waiting": {
+              "oneOf": [
+                {"type": "null"},
+                {
+                  "type": "object", "required": ["kind"],
+                  "properties": {"kind": {"enum": ["acknowledgment", "connection", "swap", "remount", "review", "nothing", "finished"]}}
+                }
+              ]
+            },
+            "acknowledged": {"type": "boolean"},
+            "step": {"type": "integer", "minimum": 0},
+            "steps": {"type": "integer", "minimum": 0},
+            "plan": {"type": ["object", "null"]},
+            "progress": {"type": ["object", "null"]},
+            "results": {"type": ["object", "null"]},
+            "record": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/calibrateSensorRecord"}]},
+            "run_folder": {"type": ["string", "null"]},
+            "station": {"$ref": "#/$defs/calibrateStation"},
+            "drive_limit_v": {"type": "number", "exclusiveMinimum": 0},
+            "message": {"type": "string"},
+            "log_last": {"type": "integer", "minimum": 0}
+          }
+        }
+      ]
+    },
+    "calibrateSensorResultsResult": {
+      "type": "object", "required": ["run_id", "state", "results", "run_data", "record", "run_folder", "log"], "additionalProperties": false,
+      "description": "The procedure's results, its run data (events, every point with its per-block tones, the swap points), the record written and the run's log.",
+      "properties": {
+        "run_id": {"type": "string", "minLength": 1},
+        "state": {"enum": ["configured", "running", "measuring", "finished", "aborted", "failed"]},
+        "results": {"type": ["object", "null"]},
+        "run_data": {"type": ["object", "null"]},
+        "record": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/calibrateSensorRecord"}]},
+        "run_folder": {"type": ["string", "null"]},
+        "log": {"type": "array"}
+      }
+    },
     "instrumentLimitEvent": {
       "type": "object", "required": ["instrument", "reading", "value", "side", "bound", "at_unix", "unreadable", "stopping"], "additionalProperties": false,
       "description": "A reading crossed a limit, or a limit cannot be read (instrument.limit): when stopping, the service stops every live run with the safe stop, sent by \"the service (an instrument limit)\". An unreadable limit stops unless the instrument's on_fault is warn.",
@@ -3218,7 +3362,7 @@
         "at_loop": {"type": "integer", "minimum": 0}
       },
       "oneOf": [
-        {"properties": {"kind": {"const": "envelope"}, "abort_lines": {"type": "integer", "minimum": 0}, "worst_db": {"type": "number"}, "bands_per_octave": {"type": "integer", "minimum": 1, "maximum": 48, "description": "MIMO Random judged on bands: abort_lines counts bands of this width."}, "drive_ceiling_vrms": {"type": "number", "description": "Present when the drive ceiling held the drive down on the loop that tripped: the response fell short because the drive could not rise. Raise the ceiling or lower the reference."}},
+        {"properties": {"kind": {"const": "envelope"}, "abort_lines": {"type": "integer", "minimum": 0}, "judged": {"type": "integer", "minimum": 0, "description": "MIMO Random: the lines (or bands) on the control judged against an abort line."}, "worst_db": {"type": "number"}, "bands_per_octave": {"type": "integer", "minimum": 1, "maximum": 48, "description": "MIMO Random judged on bands: abort_lines counts bands of this width."}, "drive_ceiling_vrms": {"type": "number", "description": "Present when the drive ceiling held the drive down on the loop that tripped: the response fell short because the drive could not rise. Raise the ceiling or lower the reference."}},
          "required": ["abort_lines", "worst_db"]},
         {"properties": {"kind": {"const": "kinematic"}, "channel": {"type": "integer", "minimum": 0},
                         "axis": {"enum": ["accel", "velocity", "displacement"]},
@@ -3615,6 +3759,7 @@
             "shutdown_ramp_s": {"type": "number", "minimum": 0, "maximum": 60},
             "max_loops_out": {"type": "integer", "minimum": 0},
             "max_lines_out": {"type": "integer", "minimum": 1},
+            "max_lines_out_percent": {"type": "number", "exclusiveMinimum": 0, "maximum": 100, "description": "The lines (or bands) out that trip the envelope abort as a percent of those judged on a control; not given with max_lines_out. With neither, 10."},
             "abort_on": {"enum": ["lines", "bands"]},
             "abort_bands_per_octave": {"type": "integer", "minimum": 1, "maximum": 48}
           }

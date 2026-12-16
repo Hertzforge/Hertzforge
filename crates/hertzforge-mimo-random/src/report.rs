@@ -107,6 +107,9 @@ pub enum MimoTripKind {
         control: usize,
         /// Lines, or bands when `bands` is set, outside the abort lines.
         abort_lines: usize,
+        /// Lines (or bands) on the control judged against an abort limit.
+        #[serde(default)]
+        judged: usize,
         worst_db: f64,
         /// The bands to the octave the envelope was judged on; absent when it was
         /// judged line by line.
@@ -179,11 +182,13 @@ impl MimoTripKind {
             MimoTripKind::Envelope {
                 control,
                 abort_lines,
+                judged,
                 worst_db,
                 bands,
             } => format!(
-                "Control {control} was outside its abort lines on {} (worst {worst_db:+.1} dB).",
-                counted(*abort_lines, *bands)
+                "Control {control} was outside its abort lines on {abort_lines} of {} \
+                 (worst {worst_db:+.1} dB).",
+                counted(*judged, *bands)
             ),
             MimoTripKind::Divergence {
                 control,

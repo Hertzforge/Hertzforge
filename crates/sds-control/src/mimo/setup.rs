@@ -11,9 +11,13 @@ use crate::table::{unit_name, Item, Report};
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
 use hertzforge_law_host::{MimoManifest, ParamKind};
 use hertzforge_mimo_random::config::{
-    DriveSpec, Identification as CoreIdentification, DEFAULT_ENVELOPE_ABORT_LINES,
-    MAX_ENVELOPE_BANDS_PER_OCTAVE,
+    DriveSpec, Identification as CoreIdentification, MAX_ENVELOPE_BANDS_PER_OCTAVE,
 };
+
+/// The envelope abort's lines (or bands) out when a setup names neither a count nor
+/// a percent: a percent of those judged on a control, so the same default reads
+/// sensibly on two thousand lines and on thirty bands.
+pub const DEFAULT_LINES_OUT_PERCENT: f64 = 10.0;
 use hertzforge_random::RunMode;
 use hertzforge_sdm::law::MimoShape;
 use serde_json::{json, Map, Value};
@@ -171,8 +175,12 @@ pub struct Control {
     pub shutdown_ramp_s: f64,
     pub max_loops_out: u32,
     /// Lines (or bands, on bands) outside one control's abort lines that abort
-    /// the run (`protections.envelope_abort_lines`).
-    pub max_lines_out: u32,
+    /// the run (`protections.envelope_abort_lines`), when the setup gives a count.
+    pub max_lines_out: Option<u32>,
+    /// The same as a percent of the lines (or bands) judged on the control
+    /// (`protections.envelope_abort_percent`). Exactly one of the two is set:
+    /// [`DEFAULT_LINES_OUT_PERCENT`] when the setup gives neither.
+    pub max_lines_out_percent: Option<f64>,
     /// `true`: the envelope is judged on fractional-octave bands, not on each line.
     pub abort_on_bands: bool,
     /// On bands: the bands to the octave; `None` for the band average law's own,
@@ -513,6 +521,7 @@ fn members_known(setup: &Value) -> Result<(), MethodError> {
             "shutdown_ramp_s",
             "max_loops_out",
             "max_lines_out",
+            "max_lines_out_percent",
             "abort_on",
             "abort_bands_per_octave",
             "cap_up_db",
@@ -1343,11 +1352,20 @@ pub fn parse(setup: &Value, ctx: &SetupContext<'_>) -> Result<(MimoSetup, Report
              it is given only with \"abort_on\": \"bands\"",
         ));
     }
+    let max_lines_out = whole(&c, "max_lines_out", p)?.map(|n| n.min(u32::MAX as u64) as u32);
+    let max_lines_out_percent = number(&c, "max_lines_out_percent", p)?;
+    if max_lines_out.is_some() && max_lines_out_percent.is_some() {
+        return Err(bad(
+            "setup.control.max_lines_out_percent",
+            "the lines out before an abort are a count (\"max_lines_out\") or a percent of the \
+             lines judged (\"max_lines_out_percent\"), not both",
+        ));
+    }
     let control = Control {
         frf_update,
-        max_lines_out: whole(&c, "max_lines_out", p)?
-            .unwrap_or(DEFAULT_ENVELOPE_ABORT_LINES as u64)
-            .min(u32::MAX as u64) as u32,
+        max_lines_out,
+        max_lines_out_percent: max_lines_out_percent
+            .or(max_lines_out.is_none().then_some(DEFAULT_LINES_OUT_PERCENT)),
         abort_on_bands,
         abort_bands_per_octave,
         level_ramp_s: number(&c, "level_ramp_s", p)?.unwrap_or(3.0),
@@ -1372,11 +1390,18 @@ pub fn parse(setup: &Value, ctx: &SetupContext<'_>) -> Result<(MimoSetup, Report
             ));
         }
     }
-    let checks: [(&str, bool, &str); 8] = [
+    let checks: [(&str, bool, &str); 9] = [
         (
             "max_lines_out",
-            control.max_lines_out >= 1,
+            control.max_lines_out.is_none_or(|n| n >= 1),
             "The lines (or bands) out before an abort are 1 or more.",
+        ),
+        (
+            "max_lines_out_percent",
+            control
+                .max_lines_out_percent
+                .is_none_or(|x| x > 0.0 && x <= 100.0),
+            "The percent of lines (or bands) out before an abort is above 0 and at most 100.",
         ),
         (
             "abort_bands_per_octave",
@@ -1765,6 +1790,7 @@ pub fn setup_json(s: &MimoSetup) -> Value {
             "shutdown_ramp_s": num(s.control.shutdown_ramp_s),
             "max_loops_out": s.control.max_loops_out,
             "max_lines_out": s.control.max_lines_out,
+            "max_lines_out_percent": s.control.max_lines_out_percent.map(num),
             "abort_on": if s.control.abort_on_bands { "bands" } else { "lines" },
             "frf_blend": num(s.control.frf_blend),
             "cap_up_db": num(s.control.cap_up_db),

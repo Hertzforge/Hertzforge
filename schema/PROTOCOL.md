@@ -3590,7 +3590,7 @@ identification and goes to the gates. `{"identification"}` is
 | `law` | `{"id":"pinv_closed"}` | The control law, by its catalog `id` (see "Control Laws"), and values for the parameters its manifest declares |
 | `estimation` | as shown | The frame (`fs_hz` 256 to 204,800, `n_pts` a power of two from 64), frames per loop (1 to 1024), window (`hann` or `rectangular`), overlap (0 to 0.75) and how many loops the estimate remembers (1 to 64) |
 | `identification` | as shown | The identification level (-60 to 0 dB relative to the reference), its frames and the noise-floor frames, the gates (the smallest multiple coherence over the band, `coherence_floor`, and the largest FRF condition number, `condition_limit`), and whether to hold for review afterwards; `start_vrms`, the rms each drive starts the identification's level search at (default 0.01 V rms; given, it is above 0 and at most every drive's identification limit, a tenth of its ceiling, refused `out_of_range` at `setup.identification.start_vrms` otherwise; a drive ceiling under 0.1 V rms needs it, since the default start is then above the limit and the arm is refused) |
-| `control` | as shown | `frf` `hold` (the FRF from identification) or `update` (re-estimated each loop); ramp times; consecutive loops out of tolerance before the divergence abort; `max_lines_out` (lines, or bands when the abort is judged on bands, outside one control's abort lines in one loop that trip the envelope abort, 1 or more, default 10); `abort_on` (`lines`, the default: each line's response against its own alarm and abort lines; or `bands`: each fractional-octave band's mean response against the mean of its lines' alarm and abort lines, the bands the band average law places lines in, kept to the controlled band, with the alarm and the abort counting bands); `abort_bands_per_octave` (with `bands` only: the bands to the octave, 1 to 48; left out, the band average law's own `oct_order`, or 6 for another law). Under `bands` the trip carries `bands_per_octave` and its message counts bands. The drive's cap divergence keeps its own count of 10 lines whatever `max_lines_out` is; `frf_blend` (under `update`, the weight of each loop's estimate against identification's, above 0 and at most 1, default 0.5); `cap_up_db` and `cap_down_db` (the core's per-loop rise and fall caps on each drive's PSD, default 3.5 and 6 dB, the rise at most 6); `law_budget` (the law call's time budget, a fraction of the loop, default 0.25) and `law_misses` (unusable law calls in a row that stop the run, 1 to 100, default 3); `soft_start_db` (single-output Random's soft start: the loop engages this many dB below the lowest scheduled level and ramps to the first rung over the level ramp, or 5 s when that is 0, with the envelope's bands widened by 6 dB until it arrives; the first rung's dwell starts there; 0 to 30, default 9, 0 for none) |
+| `control` | as shown | `frf` `hold` (the FRF from identification) or `update` (re-estimated each loop); ramp times; consecutive loops out of tolerance before the divergence abort; `max_lines_out` (lines, or bands when the abort is judged on bands, outside one control's abort lines in one loop that trip the envelope abort, as a count, 1 or more) or `max_lines_out_percent` (the same as a percent of the lines, or bands, on the control that have an abort line on either side, above 0 and at most 100, rounded up and at least 1); a setup gives one of the two, and with neither the abort is at 10 % of the lines judged, so the same default holds on two thousand lines and on thirty bands. The trip carries `judged`, the lines or bands judged on the control, and its message says "13 of 120 lines"; `abort_on` (`lines`, the default: each line's response against its own alarm and abort lines; or `bands`: each fractional-octave band's mean response against the mean of its lines' alarm and abort lines, the bands the band average law places lines in, kept to the controlled band, with the alarm and the abort counting bands); `abort_bands_per_octave` (with `bands` only: the bands to the octave, 1 to 48; left out, the band average law's own `oct_order`, or 6 for another law). Under `bands` the trip carries `bands_per_octave` and its message counts bands. The drive's cap divergence keeps its own count of 10 lines whatever the lines out are; `frf_blend` (under `update`, the weight of each loop's estimate against identification's, above 0 and at most 1, default 0.5); `cap_up_db` and `cap_down_db` (the core's per-loop rise and fall caps on each drive's PSD, default 3.5 and 6 dB, the rise at most 6); `law_budget` (the law call's time budget, a fraction of the loop, default 0.25) and `law_misses` (unusable law calls in a row that stop the run, 1 to 100, default 3); `soft_start_db` (single-output Random's soft start: the loop engages this many dB below the lowest scheduled level and ramps to the first rung over the level ramp, or 5 s when that is 0, with the envelope's bands widened by 6 dB until it arrives; the first rung's dwell starts there; 0 to 30, default 9, 0 for none) |
 | `schedule` | (required) | Single-output Random's schedule |
 | `backend` | the selected station | `{"kind":"sim"}` or `{"kind":"ni"}`; must be the station selected (`backend_not_selected` otherwise) |
 | `operator`, `article`, `notes` | empty | The operator's words for the run's record (`docs/run-folder.md`) |
@@ -9525,6 +9525,59 @@ use. A hardware station runs at 51200 Hz for its calibration, so every one-secon
 whole number of 1 kHz periods.
 
 The event `calibrate.state` carries the state on every change.
+
+## Sensor Calibration
+
+An accelerometer is compared with a reference gauge on the station's shaker
+(docs/sensor-calibration.md). The methods run the sensor procedure of `hertzforge-calibration`
+beside the station calibration and under the same rules: one run at a time across every module,
+set up and walked by whoever holds the seat, interrupted or aborted by any connection.
+
+| Method | Seat class | What it does |
+|---|---|---|
+| `calibrate.sensor.configure` | prepare | A plan from the sensor, the reference and the station. Nothing is opened. |
+| `calibrate.sensor.state` | read | The plan, where the procedure is and what it waits on (`calibrateSensorState`). |
+| `calibrate.sensor.acknowledge` | person only | A person confirms the statements. |
+| `calibrate.sensor.confirm` | run | The connection, the channel swap or the remount waited on is made. |
+| `calibrate.sensor.run` | run | The next measuring step, or with `all` every one up to the next person's step. |
+| `calibrate.sensor.interrupt` | stop | The measurement under way ramps to zero; the acknowledgment is asked again. |
+| `calibrate.sensor.abort` | stop | The station takes its emergency stop and the run ends. |
+| `calibrate.sensor.review` | person only | A person accepts or declines the sensitivity found. |
+| `calibrate.sensor.results` | read | The results, the run data, the record and the log. |
+
+`calibrate.sensor.configure` takes `mode` (`sensor_check`, `comparison` or `linearity`),
+`operator`, `ambient_c`, `shaker`, the sensor record's own entries `sensor`, `reference` and
+`mounting`, `channel_mv_per_g`, `station` (`calibrateSensorStationParams`: the two inputs, the
+drive output, `drive_limit_v`, `iepe` and the station record in force) and `options` and
+`settings`, each laid over the procedure's defaults member by member.
+
+- **The acknowledgment.** Before anything is driven a person confirms the statements word for
+  word (`waiting.statements`). It is refused to an agent connection at every level, by the seat
+  and by the method itself (`person_only`). An interrupt, or a step that fails, puts the drive
+  at zero and asks it again.
+- **Connections, the swap and remounts.** `calibrate.sensor.confirm` says the change is made.
+  It is run level, as `calibrate.confirm` is: it states a change a person made at the bench and
+  drives nothing, and the drive is at zero and the station closed while it waits. On the
+  simulator a confirmed swap exchanges the simulated stack's two channels.
+- **Measuring.** Nothing is driven but on `calibrate.sensor.run`. Each point holds its level on
+  the reference input with a closed loop on the sine's amplitude, at most 8 corrections, and
+  reads whole cycles of both inputs, in volts, block by block. The drive is clamped to the
+  smallest of `drive_limit_v`, the output's range and 10 V; a level the loop cannot reach under
+  the clamp, or a reference input that shows no tone, is refused with the emergency stop. When
+  the measuring stops the drive ramps to zero and the station closes.
+- **The review.** A comparison or a linearity ends on the sensitivity found
+  (`waiting.kind` `review`); `calibrate.sensor.review` with `accept` true or false is a person's
+  alone.
+- **The record and the run folder.** A run that reaches its end writes the sensor record to
+  `calibration/sensors/` in the data folder, on the simulator to `calibration/sensors/simulated/`,
+  never replacing a file (`record` in the state). The first measurement claims a run folder
+  `<UTC stamp>_calibrate_sensor_<run id>` under the records folder (`run_folder` in the state);
+  a run whose folder cannot be made does not drive.
+
+The station is run raw, as for the station calibration: the inputs are read in volts, and the
+two inputs' mismatch is taken out by the channel swap or carried in the budget from the station
+record in force. The event `calibrate.sensor.state`
+carries the state on every change.
 
 ## Control Laws
 

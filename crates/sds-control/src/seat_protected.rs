@@ -76,6 +76,7 @@ pub const PROTECTED: &[Protected] = &[
             "condition_limit",        // the identification's gate on the plant's condition
             "max_loops_out",          // the divergence abort (`protections.divergence_loops`)
             "max_lines_out", // the envelope abort: lines (or bands) allowed outside the abort band
+            "max_lines_out_percent", // the same, as a percent of those judged
             "abort_on",      // whether the envelope abort judges lines or bands
             "abort_bands_per_octave", // the bands the envelope abort judges on
             "cap_up_db",     // the cap on each loop's drive rise
@@ -86,7 +87,7 @@ pub const PROTECTED: &[Protected] = &[
         ],
         defaults: &[
             ("control.max_loops_out", "5"),
-            ("control.max_lines_out", "10"),
+            ("control.max_lines_out_percent", "10.0"),
             ("control.abort_on", "\"lines\""),
             ("identification.condition_limit", "1000.0"),
         ],
@@ -736,8 +737,11 @@ mod tests {
         for m in crate::seat::TABLE {
             // A calibration's configure carries no protection to loosen: its drive
             // is set by the procedure's plan, not by the setup, and the person
-            // acknowledges every run before it drives (`calibrate.acknowledge`).
-            let configures = (m.name.ends_with(".configure") && m.name != "calibrate.configure")
+            // acknowledges every run before it drives (`calibrate.acknowledge`,
+            // `calibrate.sensor.acknowledge`).
+            let configures = (m.name.ends_with(".configure")
+                && m.name != "calibrate.configure"
+                && m.name != "calibrate.sensor.configure")
                 || m.name == "mimo_random.setup";
             assert_eq!(of(m.name).is_some(), configures, "{}", m.name);
         }

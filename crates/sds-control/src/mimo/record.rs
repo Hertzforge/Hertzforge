@@ -173,6 +173,7 @@ fn setup_json(f: &ArmFacts<'_>) -> Value {
                         "frf_blend": num(c.frf_blend), "level_ramp_s": num(c.level_ramp_s),
                         "shutdown_ramp_s": num(c.shutdown_ramp_s),
                         "max_loops_out": c.max_loops_out, "max_lines_out": c.max_lines_out,
+                        "max_lines_out_percent": c.max_lines_out_percent.map(num),
                         "abort_on": if c.abort_on_bands { "bands" } else { "lines" },
                         "abort_bands_per_octave": crate::mimo::setup::abort_bands(s),
                         "cap_up_db": num(c.cap_up_db),

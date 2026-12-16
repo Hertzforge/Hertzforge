@@ -1244,6 +1244,36 @@ identity, the build fields, the folders' paths and the station frames when
 the run ended. Each stream is cut to its first 1024 frames, 512 in the shaker
 folder (`cut_from_frames`); `scripts/make_golden_runs.sh` rewrites them.
 
+## What a Sensor Calibration Run Saves
+
+A sensor calibration (`calibrate.sensor.*`, docs/sensor-calibration.md) claims
+its folder, `<UTC stamp>_calibrate_sensor_<run id>` under the records folder, at
+its first `calibrate.sensor.run`, before the station is opened; a run whose
+folder cannot be made does not drive. A run ended before it measured has no
+folder. `run.json` has `test` `calibrate_sensor`, `source` (`SIM` on the
+simulated calibration stack, with `sim` naming the stack's model and its
+parameters; on NI devices from the devices selected), the station's devices,
+inputs and drive output, `grid.fs_hz`, `recording.streams` `off` with why, and at
+the end `sensor_record`: the record written (its id, path and SHA-256), or null.
+`table.json` is the two inputs and the drive output in volts, as the station is
+run raw. `setup.json` holds `config` as accepted and `resolved`: the plan and
+the drive clamp.
+
+| File | What |
+|---|---|
+| `results/points` | Every point as measured, before any correction: a line each (the role, frequency, level asked, connection, mount, the inputs, the drive, the ratio and the coherence) and its per-block tones, reference then test sensor, complex volts peak against the drive's phase (`kind` `sensor_points`) |
+| `results/swap_points` | The gain and phase mismatch the channel swap observed at each swap point, with the residual (`kind` `sensor_swap_points`); empty without the swap |
+| `end.json` | The end, with the outcome (`module` `calibrate_sensor`) and the record |
+
+The log holds the run's own lines (the acknowledgment, each confirmation, each
+step measured with its ratio, the loop's corrections, interrupts and the end)
+and the procedure's timeline as entries of kind `sensor_event`, each with the
+plan step it happened at in its `data`. There are no streams: the points' tones
+are what the record is computed from.
+
+The analysis side does not read this folder yet: there is no converter for a
+sensor calibration run and no golden folder.
+
 ## Reports and the Run Log
 
 A converted run's report reads its run record before anything else. The

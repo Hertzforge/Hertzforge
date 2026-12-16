@@ -185,6 +185,7 @@ sds-control             tests/mimo_service.rs                  mimo_random_a_sto
 # ------------------------------------------------------- run-thread failure
 hertzforge-engine       tests/delivery.rs                      an_output_that_never_accepts_is_a_faulted_stop            run-thread-failure  an output that never accepts ends the run as a fault
 hertzforge-engine       tests/delivery.rs                      an_output_that_accepts_zero_while_claiming_space_is_a_faulted_stop  run-thread-failure  an output that lies about its space ends the run
+hertzforge-engine       tests/delivery.rs                      a_step_that_only_pushes_gets_an_empty_drive_vector_each_block authority  the drive delivered is each block's own, never the first replayed
 hertzforge-engine       tests/safety_gates.rs                  an_eternally_silent_input_is_a_faulted_stop_not_a_clean_end  run-thread-failure  a silent input ends the run as a fault
 hertzforge-hal          src/stream.rs                          an_endless_no_data_yet_is_a_bounded_stall_error           run-thread-failure  a stream that never delivers is a bounded error
 hertzforge-hal          src/delegated/testing.rs               a_scripted_fault_faults_the_device_and_only_the_emergency_stop_clears_it  run-thread-failure  a device fault holds until the emergency stop
@@ -762,3 +763,7 @@ sds-control             src/mimo_twr/config.rs                 mimo_twr_a_config
 sds-control             tests/calibrate_sim_run.rs             a_calibration_drives_nothing_before_the_acknowledgment_and_writes_its_record  arm-gate  a station calibration opens nothing, let alone drives, before a person confirms the amplifier is disconnected
 sds-control             tests/calibrate_sim_run.rs             a_quick_check_needs_no_acknowledgment_drives_at_most_one_volt_and_writes_no_record  drive-ceiling  a calibration quick check drives no output past 1.0 V
 sds-control             tests/calibrate_sim_run.rs             a_stop_ramps_to_zero_and_an_abort_takes_the_emergency_stop  abort-to-zero  a stopped calibration ramps its station to zero and an aborted one takes the emergency stop
+sds-control             tests/calibrate_sensor_sim_run.rs      a_comparison_with_the_swap_and_a_remount_recovers_the_injected_sensitivity  arm-gate  a sensor calibration opens nothing, let alone drives, before a person's acknowledgment, and its drive stays under the clamp
+sds-control             tests/calibrate_sensor_sim_run.rs      an_interrupt_leaves_the_drive_at_zero_and_asks_the_acknowledgment_again  stop-ramp  an interrupted sensor calibration ramps its drive to zero and drives nothing until acknowledged again
+sds-control             tests/calibrate_sensor_sim_run.rs      a_dead_reference_channel_is_refused_with_the_emergency_stop_and_the_drive_bounded  divergence  a sensor calibration's loop never raises its drive into a reference input that reads no tone
+sds-control             tests/calibrate_sensor_sim_run.rs      a_level_above_the_drive_clamp_is_refused_and_the_drive_stays_under_it  drive-ceiling  a sensor calibration never drives past its clamp and refuses a level the clamp cannot reach

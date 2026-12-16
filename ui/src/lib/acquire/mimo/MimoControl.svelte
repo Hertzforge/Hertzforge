@@ -207,7 +207,15 @@
 				</p>
 			</div>
 			<div class="aq-fields">
-				<NumberField id="mc-max-lines-out" label={d.control.abort_on === 'bands' ? 'Bands out to abort' : 'Lines out to abort'} integer step={1} min={1} bind:value={d.control.max_lines_out} errors={errs('control.max_lines_out')} warnings={warns('control.max_lines_out')} help="{d.control.abort_on === 'bands' ? 'Bands' : 'Lines'} outside one control's abort lines in one loop that abort the run. Fewer show in the alarm. Usual: 10." disabled={locked} testid="mimo-max_lines_out" />
+				<div class="aq-seg" role="radiogroup" aria-label="The lines out are given as">
+					<button type="button" role="radio" aria-checked={d.control.lines_out_as === 'percent'} disabled={locked} onclick={() => (d.control.lines_out_as = 'percent')} data-testid="lines-out-percent">%</button>
+					<button type="button" role="radio" aria-checked={d.control.lines_out_as === 'count'} disabled={locked} onclick={() => (d.control.lines_out_as = 'count')} data-testid="lines-out-count">Count</button>
+				</div>
+				{#if d.control.lines_out_as === 'percent'}
+					<NumberField id="mc-max-lines-out-pct" label={d.control.abort_on === 'bands' ? 'Bands out to abort, %' : 'Lines out to abort, %'} step={1} min={0} max={100} bind:value={d.control.max_lines_out_percent} errors={errs('control.max_lines_out_percent')} warnings={warns('control.max_lines_out_percent')} help="Percent of the {d.control.abort_on === 'bands' ? 'bands' : 'lines'} with abort lines on one control that, outside them in one loop, abort the run; rounded up, at least 1. Fewer show in the alarm. Usual: 10." disabled={locked} testid="mimo-max_lines_out_percent" />
+				{:else}
+					<NumberField id="mc-max-lines-out" label={d.control.abort_on === 'bands' ? 'Bands out to abort' : 'Lines out to abort'} integer step={1} min={1} bind:value={d.control.max_lines_out} errors={errs('control.max_lines_out')} warnings={warns('control.max_lines_out')} help="{d.control.abort_on === 'bands' ? 'Bands' : 'Lines'} outside one control's abort lines in one loop that abort the run. Fewer show in the alarm." disabled={locked} testid="mimo-max_lines_out" />
+				{/if}
 				{#if d.control.abort_on === 'bands'}
 					<NumberField id="mc-abort-bands" label="Bands per octave" integer step={1} min={1} max={48} nullable="Law's own" fallback={6} bind:value={d.control.abort_bands_per_octave} errors={errs('control.abort_bands_per_octave')} help="1 to 48. With Law's own ticked: the band average law's own bands, or a sixth of an octave for another law." disabled={locked} testid="mimo-abort_bands_per_octave" />
 				{/if}
