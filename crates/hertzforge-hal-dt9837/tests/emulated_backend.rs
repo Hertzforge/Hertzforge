@@ -96,6 +96,44 @@ fn stop_tapers_the_drive_to_zero_over_250_ms() {
     assert!(!p.output_running());
 }
 
+/// The taper starts from what the pin played, not from what the caller
+/// asked for: drive past the ceiling is clipped before it is written, and a
+/// non-finite sample is written as 0 V.
+#[test]
+fn the_stop_taper_starts_from_the_clipped_drive_and_is_what_played() {
+    for (asked, from) in [(50.0f32, 2.0f32), (-50.0, -2.0), (f32::NAN, 0.0)] {
+        let mut cfg = in_out();
+        cfg.output.as_mut().unwrap().ceiling_v = 2.0;
+        let (mut b, p) = backend(params(1.0, 256), cfg, RATE, BLOCK);
+        b.open().unwrap();
+        b.arm().unwrap();
+        b.start().unwrap();
+        pump(&mut b, 0.3, asked);
+        b.stop().unwrap();
+        let taper = b.take_stop_drive();
+        let dac = p.dac_history();
+        assert!(
+            dac.iter().all(|v| v.abs() <= 2.0),
+            "the pin went past the ceiling"
+        );
+        if from == 0.0 {
+            assert!(taper.is_empty(), "a taper from 0 V: {:?}", &taper[..4]);
+            continue;
+        }
+        assert_eq!(taper[0], from, "asked {asked}");
+        assert!(taper.iter().all(|v| v.abs() <= 2.0));
+        let at = dac
+            .iter()
+            .rposition(|v| *v == f64::from(from))
+            .expect("the clipped drive never played");
+        let played: Vec<f32> = dac[at..at + taper.len()]
+            .iter()
+            .map(|v| *v as f32)
+            .collect();
+        assert_eq!(played, taper, "the taper record is not what played");
+    }
+}
+
 #[test]
 fn abort_tapers_the_drive_to_zero_within_25_ms() {
     let (mut b, p) = running(256);

@@ -100,7 +100,7 @@ pub(crate) struct OutputRing {
     ceiling_v: f64,
     /// Samples clipped at the ceiling since the last report.
     pub clipped: u64,
-    /// The last frame accepted.
+    /// The last frame written, as written (after the clip).
     pub last_frame: f32,
 }
 
@@ -189,6 +189,7 @@ impl OutputRing {
     pub fn write(&mut self, frames: &[f32]) -> usize {
         let n = frames.len().min(self.free());
         let c = self.ceiling_v;
+        let mut last = self.last_frame;
         for (k, &v) in frames[..n].iter().enumerate() {
             let mut x = f64::from(v);
             if !x.is_finite() {
@@ -200,10 +201,13 @@ impl OutputRing {
             }
             self.buf
                 .set(((self.write + k as u64) % self.cap) as usize, x);
+            last = x as f32;
         }
         if n > 0 {
             self.write += n as u64;
-            self.last_frame = frames[n - 1];
+            // What was written, after the clip: a taper starts from what
+            // the pin plays.
+            self.last_frame = last;
             self.last_write = Instant::now();
         }
         n
