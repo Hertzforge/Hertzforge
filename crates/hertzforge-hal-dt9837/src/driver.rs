@@ -13,11 +13,14 @@
 //! touches other slots. Its memory is laid out exactly as a `double[]`, which is
 //! what the library is handed.
 
+use crate::clock::DriverBinding;
 use crate::error::DtError;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 // The library's error codes this crate acts on (uldaq.h, `UlError`).
+// Read only by the uldaq binding, which Windows does not build.
+#[cfg_attr(windows, allow(dead_code))]
 pub(crate) const ERR_NO_ERROR: i32 = 0;
 pub(crate) const ERR_DEV_NOT_FOUND: i32 = 6;
 pub(crate) const ERR_DEV_NOT_CONNECTED: i32 = 7;
@@ -112,6 +115,9 @@ pub(crate) struct InputScanSpec {
     pub with_readback: bool,
     /// Requested rate, Hz.
     pub rate_hz: f64,
+    /// The loop's block, frames: a binding that moves input in buffers sizes
+    /// them from it.
+    pub block_frames: usize,
 }
 
 impl InputScanSpec {
@@ -165,6 +171,19 @@ pub(crate) trait DtDriver: Send {
     fn output_lead_frames(&self, rate_hz: f64) -> usize;
     /// Release the module. Safe from any state.
     fn close(&mut self);
+    /// The binding and start method this driver runs a drive with: the key
+    /// `clock.rs` looks a shared clock up by.
+    fn clock_binding(&self) -> (DriverBinding, &'static str);
+    /// False when the running input scan could not carry the output readback
+    /// it was asked for (its column then holds zeros and measures nothing).
+    fn readback_live(&self) -> bool {
+        true
+    }
+    /// What the driver had to do differently from what it was asked, for the
+    /// backend's warnings. Drained by the call.
+    fn take_notes(&mut self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// A circular host buffer a scan runs on: `f64` samples stored as bit patterns
@@ -208,7 +227,8 @@ impl ScanBuffer {
     }
 
     /// The buffer's memory as the library's `double*`. Valid for as long as a
-    /// clone of this buffer is alive.
+    /// clone of this buffer is alive. Used by the uldaq binding only.
+    #[cfg_attr(windows, allow(dead_code))]
     pub fn as_mut_ptr(&self) -> *mut f64 {
         self.0.as_ptr() as *mut f64
     }

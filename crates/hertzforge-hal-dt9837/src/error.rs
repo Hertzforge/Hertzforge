@@ -13,7 +13,10 @@ use std::fmt;
 ///   the library, surfaced as "no driver", never as simulated data.
 /// - [`DtError::MissingSymbol`]: the library loaded but lacks an entry point.
 /// - [`DtError::NoDevice`]: the driver works and found no usable module.
-/// - [`DtError::Driver`]: the driver refused, with its own code and text.
+/// - [`DtError::Driver`]: the `uldaq` driver refused, with its own code and text.
+/// - [`DtError::OpenLayers`]: DT-Open Layers refused, with its `ECODE` and text.
+///   Kept apart from `Driver` because the two libraries' numbers overlap and
+///   mean different things.
 /// - [`DtError::Disconnected`]: the module was live and the link is gone.
 /// - [`DtError::Overrun`] / [`DtError::Underrun`]: a scan lost data or ran dry.
 /// - [`DtError::Config`]: Hertzforge's own configuration is inconsistent; the
@@ -40,6 +43,13 @@ pub enum DtError {
         code: i32,
         text: String,
         /// What Hertzforge was doing, so the text has a subject.
+        context: String,
+    },
+    /// DT-Open Layers returned an error code.
+    OpenLayers {
+        code: u32,
+        text: String,
+        /// What Hertzforge was doing.
         context: String,
     },
     /// The module was live and the link to it is lost (USB unplug).
@@ -72,7 +82,7 @@ impl fmt::Display for DtError {
                 Ok(())
             }
             DtError::MissingSymbol { symbol, detail } => {
-                write!(f, "the uldaq library is missing symbol `{symbol}`")?;
+                write!(f, "the driver library is missing symbol `{symbol}`")?;
                 if !detail.is_empty() {
                     write!(f, ": {detail}")?;
                 }
@@ -85,6 +95,17 @@ impl fmt::Display for DtError {
                 context,
             } => {
                 write!(f, "DT9837A driver error {code} during {context}")?;
+                if !text.is_empty() {
+                    write!(f, ": {text}")?;
+                }
+                Ok(())
+            }
+            DtError::OpenLayers {
+                code,
+                text,
+                context,
+            } => {
+                write!(f, "DT9837A DT-Open Layers error {code} during {context}")?;
                 if !text.is_empty() {
                     write!(f, ": {text}")?;
                 }
@@ -112,6 +133,8 @@ impl From<DtError> for HalError {
                 HalError::Disconnected(e.to_string())
             }
             DtError::Driver { .. } => HalError::Io(e.to_string()),
+            // The binding maps its link-lost codes to `Disconnected` itself.
+            DtError::OpenLayers { .. } => HalError::Io(e.to_string()),
             // Its own stop class upstream: a run may be live with no link to command it.
             DtError::Disconnected(_) => HalError::Disconnected(e.to_string()),
             DtError::Overrun(_) | DtError::Underrun(_) => HalError::Io(e.to_string()),

@@ -922,6 +922,14 @@ impl DtDriver for Emulator {
             .unwrap_or_else(|| uldaq_output_lead_frames(rate_hz))
     }
 
+    /// The emulator models the `uldaq` binding and its start order.
+    fn clock_binding(&self) -> (crate::clock::DriverBinding, &'static str) {
+        (
+            crate::clock::DriverBinding::Uldaq,
+            crate::clock::START_SEPARATE_INPUT_FIRST,
+        )
+    }
+
     fn close(&mut self) {
         let mut s = self.lock();
         s.catch_up();
@@ -1001,6 +1009,7 @@ mod tests {
             channels: vec![(0, InputRange::Bip10V)],
             with_readback: true,
             rate_hz: rate,
+            block_frames: 0,
         };
         let inr = ScanBuffer::zeros(2 * 64);
         e.start_input_scan(&spec, &inr).unwrap();
@@ -1078,6 +1087,7 @@ mod tests {
             channels: vec![(1, InputRange::Bip1V)],
             with_readback: false,
             rate_hz: 1000.0,
+            block_frames: 0,
         };
         let ring = ScanBuffer::zeros(100_000);
         let rate = e.start_input_scan(&spec, &ring).unwrap();
@@ -1099,6 +1109,7 @@ mod tests {
             channels: vec![(0, InputRange::Bip10V)],
             with_readback: false,
             rate_hz: 10_000.0,
+            block_frames: 0,
         };
         e.start_input_scan(&spec, &ScanBuffer::zeros(64)).unwrap();
         e.start_output_scan(10_000.0, &ScanBuffer::zeros(64))

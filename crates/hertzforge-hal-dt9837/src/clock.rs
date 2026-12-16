@@ -19,7 +19,7 @@ use hertzforge_hal::ClockDomain;
 pub enum DriverBinding {
     /// `uldaq` on macOS and Linux.
     Uldaq,
-    /// DT-Open Layers on Windows (not built).
+    /// DT-Open Layers on Windows.
     OpenLayers,
 }
 
@@ -36,6 +36,12 @@ impl DriverBinding {
 /// starts, the input first (at arm, so the IEPE current never breaks) and
 /// the output at start.
 pub const START_SEPARATE_INPUT_FIRST: &str = "separate software starts, input then output";
+
+/// How the DT-Open Layers binding starts a drive: the input scan runs alone
+/// from arm (for the IEPE settle); at start it is stopped and restarted with
+/// the output from one simultaneous-start list.
+pub const START_SIMULTANEOUS_LIST: &str =
+    "simultaneous-start list, input restarted with the output";
 
 /// One bench-proven configuration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

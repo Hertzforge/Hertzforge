@@ -39,7 +39,7 @@
 //! 25 ms splice margin and the 25 ms taper. No bound is declared for a real
 //! card; the emulator states one.
 
-use crate::clock::{self, ClockKey, DriverBinding, START_SEPARATE_INPUT_FIRST};
+use crate::clock::{self, ClockKey};
 use crate::config::{plan_from_table, DtConfig, DtInterface, OUTPUT_RANGE_V};
 use crate::driver::{DtDriver, InputScanSpec, ScanBuffer};
 use crate::emulator::{Emulator, EmulatorParams, EMULATED_PREFIX, OUTPUT_MIN_HZ};
@@ -108,6 +108,8 @@ struct InputScan {
     /// The frame the current run's input starts at.
     base: u64,
     readback: bool,
+    /// The driver carries the readback it was asked for.
+    readback_live: bool,
 }
 
 /// An `hertzforge_hal::Backend` over a DT9837A.
@@ -328,16 +330,19 @@ impl Dt9837Backend {
             channels,
             with_readback: readback,
             rate_hz: self.acq.requested_rate_hz,
+            block_frames: self.acq.block_frames,
         };
         let cols = spec.columns();
         let frames = ((INPUT_RING_S * self.rate()).ceil() as usize)
             .max(8 * self.acq.block_frames)
             .max(1);
         let ring = ScanBuffer::zeros(frames * cols);
-        let rate = shared
-            .driver()
-            .start_input_scan(&spec, &ring)
-            .map_err(HalError::from)?;
+        let (rate, readback_live) = {
+            let mut d = shared.driver();
+            let rate = d.start_input_scan(&spec, &ring).map_err(HalError::from)?;
+            self.warnings.extend(d.take_notes());
+            (rate, d.readback_live())
+        };
         if rate != self.actual_rate_hz {
             let _ = shared.driver().stop_input_scan();
             return Err(HalError::Config(format!(
@@ -352,6 +357,7 @@ impl Dt9837Backend {
             pos: 0,
             base: 0,
             readback,
+            readback_live,
         });
         self.iepe_settled = false;
         Ok(())
@@ -868,6 +874,7 @@ impl Backend for Dt9837Backend {
             ))));
         };
         drv.open(&dev.id).map_err(HalError::from)?;
+        let (binding, start_method) = drv.clock_binding();
         let (product, serial, firmware) = match drv.identity() {
             Ok(i) => i,
             Err(e) => {
@@ -891,8 +898,8 @@ impl Backend for Dt9837Backend {
             &ClockKey {
                 product: product.clone(),
                 firmware: firmware.clone(),
-                binding: DriverBinding::Uldaq,
-                start_method: START_SEPARATE_INPUT_FIRST.into(),
+                binding,
+                start_method: start_method.into(),
             },
         );
         self.clock = clock;
@@ -1010,6 +1017,16 @@ impl Backend for Dt9837Backend {
         self.pad_frames = 0;
         self.meter = OffsetMeter::new();
         self.meter_reported = false;
+        if self.cfg.output.is_some() && self.input.as_ref().is_some_and(|i| !i.readback_live) {
+            // A readback column of zeros would line up with any shift: say the
+            // offset is unmeasured rather than measure it from nothing.
+            self.meter_reported = true;
+            self.warnings.push(
+                "output-to-input offset not measured: the input scan runs without the output \
+                 readback"
+                    .into(),
+            );
+        }
         self.offset = None;
         self.stop_drive.clear();
         self.state = State::Armed;
@@ -1046,9 +1063,9 @@ impl Backend for Dt9837Backend {
                 self.pad_frames = r.write(&pad) as u64;
             }
             let mut d = shared.driver();
-            let rate = d
-                .start_output_scan(self.actual_rate_hz, &r.buf)
-                .map_err(HalError::from)?;
+            let started = d.start_output_scan(self.actual_rate_hz, &r.buf);
+            self.warnings.extend(d.take_notes());
+            let rate = started.map_err(HalError::from)?;
             if rate != self.actual_rate_hz {
                 let _ = d.stop_output_scan();
                 let _ = d.write_output_value(0.0);
@@ -1357,6 +1374,7 @@ impl Dt9837Backend {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::clock::DriverBinding;
     use crate::driver::{DeviceDescriptor, InputSetup, ScanState};
 
     /// The emulator dressed as something else: its devices relabelled, its
@@ -1424,6 +1442,9 @@ mod tests {
         }
         fn close(&mut self) {
             self.inner.close()
+        }
+        fn clock_binding(&self) -> (DriverBinding, &'static str) {
+            self.inner.clock_binding()
         }
     }
 

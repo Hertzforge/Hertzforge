@@ -5,7 +5,8 @@
 //! the output read back inside the input stream. The module measures and
 //! generates; Hertzforge runs the control math.
 //!
-//! Drivers: `uldaq` on macOS and Linux, loaded at run time ([`uldaq`]), and an
+//! Drivers: `uldaq` on macOS and Linux, loaded at run time ([`uldaq`]),
+//! DT-Open Layers on Windows, loaded at run time ([`openlayers`]), and an
 //! emulator written from the module's manual ([`emulator`]). The output path's
 //! safety lives in the output ring and its service thread (`ring.rs`): drive the
 //! host stops writing is never replayed, and an underrun or a silent writer
@@ -14,11 +15,14 @@
 pub mod backend;
 pub mod clock;
 pub mod config;
+#[cfg(test)]
+mod conformance;
 pub(crate) mod driver;
 pub mod emulator;
 pub mod enumerate;
 pub mod error;
 pub(crate) mod offset;
+pub mod openlayers;
 pub mod ring;
 pub mod uldaq;
 
@@ -35,9 +39,9 @@ pub const DT_BUILD_RATE_HZ: f64 = 51_200.0;
 /// Which driver a backend or a scan uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DriverChoice {
-    /// The host's native driver: `uldaq` on macOS and Linux. On Windows the native
-    /// driver is DT-Open Layers, whose binding is not built yet, and this choice
-    /// answers `DriverNotAvailable`.
+    /// The host's native driver: `uldaq` on macOS and Linux, DT-Open Layers
+    /// (the DataAcq SDK's `oldaapi64.dll` and `olmem64.dll`) on Windows. Where
+    /// the library is not installed this answers `DriverNotAvailable`.
     Native,
     /// The emulator: a model of the module written from its manual's numbers.
     /// Every device it shows is marked simulated.

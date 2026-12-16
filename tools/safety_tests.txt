@@ -808,3 +808,19 @@ hertzforge-hal-dt9837   src/backend.rs                         a_service_that_ca
 hertzforge-hal-dt9837   tests/emulated_backend.rs              a_reader_one_sample_past_a_ring_behind_is_an_overrun      run-thread-failure  a DT9837A input one sample past a ring behind is an overrun
 hertzforge-hal-dt9837   tests/emulated_backend.rs              an_overload_stays_latched_across_starts_until_the_next_configure overload  a DT9837A overload stays latched until the next configure
 hertzforge-hal-dt9837   src/driver.rs                          only_the_link_lost_codes_count_as_device_gone             dropped-controller  every uldaq link-lost code counts as the module gone
+hertzforge-hal-dt9837   src/conformance.rs                     openlayers::stop_tapers_the_drive_to_zero_over_250_ms stop-ramp  a DT9837A stop on DT-Open Layers tapers the drive to zero at the pin
+hertzforge-hal-dt9837   src/conformance.rs                     openlayers::abort_tapers_the_drive_to_zero_within_25_ms abort-to-zero  a DT9837A abort on DT-Open Layers takes the drive to zero within 25 ms
+hertzforge-hal-dt9837   src/conformance.rs                     openlayers::a_stalled_writer_stops_the_output_at_zero_and_the_next_read_says_why underrun  a stalled DT9837A writer on DT-Open Layers ends at 0 V and the run hears why
+hertzforge-hal-dt9837   src/conformance.rs                     openlayers::a_device_underrun_ends_the_run_at_zero underrun  a DT9837A output that runs dry on DT-Open Layers ends the run at 0 V
+hertzforge-hal-dt9837   src/conformance.rs                     openlayers::an_unplug_mid_run_is_disconnected dropped-controller  a DT9837A unplugged mid-run on DT-Open Layers is Disconnected
+hertzforge-hal-dt9837   src/conformance.rs                     openlayers::an_input_overrun_is_an_error_not_skipped_data run-thread-failure  a DT9837A input overrun on DT-Open Layers ends the run, never skipped data
+hertzforge-hal-dt9837   src/conformance.rs                     openlayers::an_input_at_98_percent_of_its_range_latches_the_overload overload  a DT9837A input at 98 % of its range on DT-Open Layers latches its overload
+hertzforge-hal-dt9837   src/conformance.rs                     openlayers::a_row_over_ten_volts_is_refused arm-gate  a DT9837A row over 10 V is refused on DT-Open Layers
+hertzforge-hal-dt9837   src/openlayers/tests.rs                output_buffers_carry_the_rings_drive_and_zeros_where_unwritten underrun  DT-Open Layers output buffers carry the ring, zeros where unwritten, never old drive
+hertzforge-hal-dt9837   src/openlayers/tests.rs                a_dry_ready_queue_is_an_underrun underrun  a DT-Open Layers D/A whose ready queue runs dry is an underrun
+hertzforge-hal-dt9837   src/openlayers/tests.rs                stop_ends_at_a_zero_volt_single_value abort-to-zero  a DT-Open Layers stop leaves the D/A at a 0 V single value
+hertzforge-hal-dt9837   src/openlayers/tests.rs                device_removal_is_disconnected dropped-controller  a DT9837A removed under DT-Open Layers is Disconnected
+hertzforge-hal-dt9837   src/openlayers/tests.rs                input_buffers_arrive_in_order_and_an_overrun_is_an_error run-thread-failure  a DT-Open Layers A/D that stops on its own is an overrun error
+hertzforge-hal-dt9837   src/openlayers/tests.rs                lists_every_board_and_refuses_one_that_is_not_a_dt9837a_by_name arm-gate  DT-Open Layers refuses a board that is not a DT9837A, by name
+hertzforge-hal-dt9837   src/openlayers/tests.rs                an_sdk_whose_constants_do_not_match_refuses_to_open arm-gate  a DataAcq SDK whose constants do not match is refused at open
+hertzforge-hal-dt9837   src/openlayers/tests.rs                a_real_card_on_open_layers_is_keyed_by_its_binding_and_never_shared arm-gate  a DT9837A on DT-Open Layers never claims a shared clock

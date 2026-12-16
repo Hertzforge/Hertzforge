@@ -5,8 +5,7 @@
 //! `uldaq` is MIT licensed. Only the entry points below are used. The library
 //! is looked for at `HERTZFORGE_ULDAQ_PATH` when that is set, then under its
 //! usual names (see [`candidates`]). On Windows the module's driver is
-//! DT-Open Layers, whose binding is not built: the native choice answers
-//! `DriverNotAvailable` saying so.
+//! DT-Open Layers, and the native choice routes to [`crate::openlayers`].
 //!
 //! Input runs as one continuous `ulDaqInScan` of the analog inputs, plus the
 //! output readback when the output is configured, in volts. Output runs as one
@@ -46,12 +45,7 @@ pub fn candidates() -> Vec<String> {
 /// The native driver for this host.
 #[cfg(windows)]
 pub(crate) fn native_driver() -> Result<Box<dyn DtDriver>, DtError> {
-    Err(DtError::DriverNotAvailable {
-        tried: "DT-Open Layers".into(),
-        detail: "on Windows the DT9837A's driver is DT-Open Layers, and its binding is not built \
-                 yet"
-        .into(),
-    })
+    crate::openlayers::native_driver()
 }
 
 /// The native driver for this host.
@@ -63,6 +57,7 @@ pub(crate) fn native_driver() -> Result<Box<dyn DtDriver>, DtError> {
 #[cfg(not(windows))]
 mod imp {
     use super::candidates;
+    use crate::clock::{DriverBinding, START_SEPARATE_INPUT_FIRST};
     use crate::driver::{
         Coupling, DeviceDescriptor, DtDriver, InputRange, InputScanSpec, InputSetup, ScanBuffer,
         ScanState, ERR_DEV_NOT_FOUND, ERR_NO_ERROR, ERR_OVERRUN, ERR_UNDERRUN,
@@ -513,6 +508,7 @@ mod imp {
                 channels: vec![(0, InputRange::Bip10V)],
                 with_readback: false,
                 rate_hz,
+                block_frames: 0,
             };
             let ring = ScanBuffer::zeros(((rate_hz.max(1000.0)) as usize).max(4096));
             let input = self.in_scan(&spec, &ring);
@@ -587,6 +583,10 @@ mod imp {
 
         fn output_lead_frames(&self, rate_hz: f64) -> usize {
             uldaq_output_lead_frames(rate_hz)
+        }
+
+        fn clock_binding(&self) -> (DriverBinding, &'static str) {
+            (DriverBinding::Uldaq, START_SEPARATE_INPUT_FIRST)
         }
 
         fn close(&mut self) {
