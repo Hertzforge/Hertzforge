@@ -13,7 +13,10 @@
 //! - [`budget`]: a point's uncertainty budget and its result under the decision
 //!   rule the station records use;
 //! - [`record`]: the sensor calibration record
-//!   (`schema/sensor-calibration.schema.json`).
+//!   (`schema/sensor-calibration.schema.json`);
+//! - [`procedure`]: the plan of steps and the session that walks it, over a
+//!   station that holds a level on the reference and reads both sensors,
+//!   through to the record.
 //!
 //! Sensitivities are in mV/g throughout, with g the standard acceleration of
 //! gravity, [`STANDARD_GRAVITY`] m/s², for any conversion to or from SI.
@@ -27,6 +30,7 @@
 
 pub mod budget;
 pub mod math;
+pub mod procedure;
 pub mod record;
 pub mod reference;
 pub mod spec;

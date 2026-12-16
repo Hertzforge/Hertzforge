@@ -122,3 +122,59 @@ code knows no model; it reads these files.
 Two example files for generic gauges, 100 mV/g and 10 mV/g, ship with the crate
 (`specs/sensors/`). They are typical figures, not any maker's model. A sensor's own file is made
 from its specification sheet.
+
+## The Procedure
+
+The procedure (`hertzforge-calibration`, `sensor::procedure`) is a plan of steps and a session that
+walks it, beside the station calibration's (`docs/calibration-record.md`). It reads the station
+through one small interface: hold a sine of a set amplitude on the reference's input, then give the
+complex amplitude of each input at that frequency over a number of blocks. So it runs the same on a
+station and on the simulator's calibration stack in tests.
+
+| Mode | What it does | Review |
+|---|---|---|
+| `sensor_check` | One point, at 159.2 Hz or 100 Hz and 1 g by default. The sensitivity is compared with the channel table's, else with the model's nominal | None: a check writes no new sensitivity |
+| `comparison` | The reference point, then the third-octave preferred frequencies across a band (10 Hz to 2 kHz by default) at one level | A person accepts the sensitivity or does not |
+| `linearity` | The reference point, then the sensitivity at several levels at the reference frequency | The same |
+
+The plan is made from the test sensor (its identity, its specification file if any, and its channel
+table sensitivity), the reference, the mounting, the two inputs, the station calibration in force if
+any, and the settings. It refuses to run when:
+- no station calibration is in force and the channel swap is not used;
+- a frequency lies outside what the reference states, or the reference has one value and nothing
+  states its response there;
+- the shaker's side motion, or a gauge's transverse sensitivity with no specification file, is not
+  entered;
+- a point would be averaged over fewer than two blocks.
+
+The steps, in order:
+
+1. **The acknowledgment**: a person confirms, word for word, "The reference and the test sensor are
+   mounted and torqued.", "The shaker and its amplifier are ready." and "The drive level is limited
+   for this shaker and both sensors." The agent seat cannot give it. Nothing is driven before it. A
+   stop, an abort or a failed point zeroes the drive and asks for it again; the points already
+   measured stand.
+2. **The connection**: the reference on one input and the test sensor on the other.
+3. **The points**, each at its level on the reference, averaged over the blocks set (4 by default).
+4. **The channel swap**, where used: the operator exchanges the two cables at the chassis, and the
+   swap points are measured again. A comparison swaps at the reference point and at the lowest and
+   highest response points; the other modes at the reference point only.
+5. **Remounts**, where asked: the operator remounts the test sensor and the reference point is
+   measured again in each mount.
+6. **The review** (comparison and linearity): a person accepts the sensitivity found or does not.
+   The agent seat cannot.
+
+At a swap point the two connections' ratios are combined, which cancels the mismatch. At any other
+point the ratio is divided by the mismatch the swap observed, read linearly in frequency between swap
+points and held at the nearest one beyond them. The swap's residual is the spread of the gain
+mismatch across the swap points, as a standard uncertainty. With one swap point there is no spread to
+take, so the operator enters the residual, and the plan refuses without it.
+
+The sensitivity reported is the first mount's. The sensitivities found in each mount give every
+point's repeatability term.
+
+The session also gives the run's data the record does not hold (`run_data`): the timeline (the
+acknowledgment, the connection, the swap, each remount, any interruption and the review, each with
+the plan step it happened at), every point's level, drive and per-block tones, and the mismatch seen
+at each swap point. The record holds the mismatch at the reference frequency only. The procedure
+writes no files; nothing writes this data to a run folder yet.
