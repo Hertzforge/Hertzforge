@@ -17,6 +17,7 @@ publish = false
 hertzforge-random = { path = "../hertzforge-random" }
 hertzforge-random-laws = { path = "../hertzforge-random-laws" }
 hertzforge-mimo-laws = { path = "../hertzforge-mimo-laws" }
+hertzforge-law-band-average-math = { path = "../hertzforge-law-band-average-math" }
 hertzforge-law-host = { path = "../hertzforge-law-host" }
 hertzforge-sdm = { path = "../hertzforge-sdm" }
 hertzforge-dsp = { path = "../hertzforge-dsp" }

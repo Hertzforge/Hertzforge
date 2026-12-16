@@ -41,7 +41,15 @@ fn read_bin(name: &str) -> Vec<u8> {
 fn same(a: &Value, b: &Value, path: &str) {
     match (a, b) {
         (Value::Number(x), Value::Number(y)) => {
-            assert_eq!(x.as_f64(), y.as_f64(), "number differs at {path}")
+            // serde_json's default parser can land a long decimal one bit off the value
+            // the expected file was written from (an octave band's value); its
+            // `float_roundtrip` feature would fix that but, unified into every crate's
+            // tests, changes how other crates read their own data.
+            let (u, v) = (x.as_f64().unwrap(), y.as_f64().unwrap());
+            assert!(
+                u == v || (u - v).abs() <= 2.0 * f64::EPSILON * u.abs().max(v.abs()),
+                "number differs at {path}: {u} against {v}"
+            )
         }
         (Value::Object(x), Value::Object(y)) => {
             let kx: Vec<&String> = x.keys().collect();
