@@ -499,6 +499,15 @@ impl Service {
                     .collect();
                 (hardware_shape(&selected, &specs)?, None)
             }
+            // Station calibration plans from the NI station's shape and specification
+            // files; the DT9837A has neither yet, so it is refused by name rather than
+            // planned as if it were NI.
+            Selection::Dt9837 { .. } => {
+                return Err(refused(
+                    "plan_refused",
+                    "station calibration does not support the DT9837A station yet",
+                ));
+            }
         };
         let m = self.meter_for(a.meter.as_deref(), bench.as_ref(), flags)?;
         let spec_name = m
@@ -545,7 +554,8 @@ impl Service {
         // The corrections in force now, from the record that applies, where the
         // station's policy applies them: the as-found condition.
         let in_force = match &selection {
-            Selection::Sim => Vec::new(),
+            // Refused when the shape was planned, above.
+            Selection::Sim | Selection::Dt9837 { .. } => Vec::new(),
             Selection::Ni { .. } => {
                 let root = self.opts.data_root.clone();
                 let policy = hertzforge_station::calibration::StationPolicy::read(&root)

@@ -368,3 +368,24 @@ async fn runs_on_the_dt9837_emulator_are_stated_as_sim() {
     assert_eq!(configured["state"]["source"], "SIM", "{configured}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Station calibration plans from the NI station's shape; on a DT9837A it is
+/// refused by name rather than planned as if the card were NI.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn station_calibration_on_a_dt9837_is_refused_by_name() {
+    let emu = emulator();
+    let mut c = client(vec![emu.clone()]).await;
+    c.ok(
+        "station.select",
+        json!({"kind": "dt9837", "devices": [emu.id]}),
+    )
+    .await;
+    let e = c
+        .refused("calibrate.plan", json!({"mode": "calibrate"}))
+        .await;
+    assert_eq!(e["reason"], "plan_refused", "{e}");
+    assert!(
+        e["message"].as_str().unwrap_or("").contains("DT9837A"),
+        "{e}"
+    );
+}
