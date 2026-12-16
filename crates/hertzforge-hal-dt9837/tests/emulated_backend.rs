@@ -180,6 +180,39 @@ fn a_stalled_writer_stops_the_output_at_zero_and_the_next_read_says_why() {
     assert!(b.poll_status().faulted);
 }
 
+/// A writer that comes back after the driver passed the last frame it wrote
+/// hears the underrun at once, before the service thread's next look: the
+/// run is faulted, and no drive lands in slots that have already played.
+#[test]
+fn a_writer_back_after_the_frontier_passed_hears_the_underrun() {
+    let (mut b, p) = backend(params(0.0, 64), in_out(), RATE, BLOCK);
+    b.open().unwrap();
+    b.arm().unwrap();
+    b.start().unwrap();
+    let space = b.output_space().unwrap();
+    assert_eq!(b.write_drive(&vec![0.5; space]).unwrap(), space);
+    // The driver takes everything queued and more, and the writer writes
+    // again at once.
+    p.advance(1.0);
+    let e = b
+        .write_drive(&vec![0.5; BLOCK])
+        .expect_err("the underrun was hidden");
+    assert!(e.to_string().contains("underrun"), "{e}");
+    assert!(b.poll_status().faulted);
+    assert_eq!(b.output_space(), Some(0));
+
+    // The same when the writer first asks for space.
+    let (mut b, p) = backend(params(0.0, 64), in_out(), RATE, BLOCK);
+    b.open().unwrap();
+    b.arm().unwrap();
+    b.start().unwrap();
+    let space = b.output_space().unwrap();
+    b.write_drive(&vec![0.5; space]).unwrap();
+    p.advance(1.0);
+    assert_eq!(b.output_space(), Some(0));
+    assert!(b.poll_status().faulted, "output_space hid the underrun");
+}
+
 #[test]
 fn an_unplug_mid_run_is_disconnected() {
     let (mut b, p) = running(256);

@@ -174,9 +174,14 @@ impl OutputRing {
         self.zeroed = upto;
     }
 
-    /// Frames the writer may add now.
+    /// Frames the writer may add now. None once the driver has reached the
+    /// write position: a slot it has passed is never written, and that state
+    /// is an underrun for [`OutputRing::verdict`] to report.
     pub fn free(&self) -> usize {
         if self.tripped.is_some() || (self.closing && !self.started) {
+            return 0;
+        }
+        if self.started && self.device >= self.write {
             return 0;
         }
         let by_zero = (self.zeroed + self.cap).saturating_sub(self.write);
@@ -482,6 +487,25 @@ mod tests {
         probe.advance(9.5 / rate);
         ring.refresh(drv.as_mut()).unwrap();
         assert_eq!(ring.free(), 10);
+    }
+
+    /// Once the driver has reached the write position, nothing more is
+    /// written: those slots have played, and the state is an underrun.
+    #[test]
+    fn nothing_is_written_below_the_drivers_position_and_reaching_it_is_an_underrun() {
+        let (mut drv, probe, rate) = emu(8);
+        let mut ring = OutputRing::new(8, 32, rate, Duration::from_secs(60), 10.0);
+        ring.write(&[0.25; 40]);
+        start(&mut ring, drv.as_mut(), rate);
+        probe.advance(100.0 / rate);
+        ring.refresh(drv.as_mut()).unwrap();
+        assert!(
+            ring.device > ring.write,
+            "setup: the driver did not pass the frontier"
+        );
+        assert_eq!(ring.free(), 0);
+        assert_eq!(ring.write(&[0.5; 10]), 0);
+        assert!(matches!(ring.verdict(), Some(DtError::Underrun(_))));
     }
 
     #[test]

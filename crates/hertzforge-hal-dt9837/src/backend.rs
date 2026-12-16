@@ -534,6 +534,17 @@ impl Dt9837Backend {
                 if r.refresh(d.as_mut()).is_err() {
                     break;
                 }
+                if r.device >= r.write {
+                    // The drive ran dry before the taper was written: the
+                    // pin already plays zeros, and the rest would land in
+                    // slots that have played.
+                    self.warnings.push(
+                        "the drive ran dry before the stop taper was written; the output is \
+                         cut there"
+                            .into(),
+                    );
+                    break;
+                }
                 let first = r.write;
                 let took = r.write(&ramp[sent..]);
                 self.meter.note_drive(first, &ramp[sent..sent + took]);
@@ -1051,7 +1062,10 @@ impl Backend for Dt9837Backend {
             }
             if r.started {
                 let mut d = shared.driver();
-                if let Err(e) = r.refresh(d.as_mut()) {
+                // The verdict too, not only the refresh: a writer that comes
+                // back after the driver passed the frontier must hear the
+                // underrun, not fill slots that have already played.
+                if let Some(e) = r.refresh(d.as_mut()).err().or_else(|| r.verdict()) {
                     r.trip(d.as_mut(), e.clone());
                     self.faulted = true;
                     return Err(HalError::from(e));
@@ -1088,8 +1102,9 @@ impl Backend for Dt9837Backend {
         };
         if r.started {
             let mut d = shared.driver();
-            if let Err(e) = r.refresh(d.as_mut()) {
+            if let Some(e) = r.refresh(d.as_mut()).err().or_else(|| r.verdict()) {
                 r.trip(d.as_mut(), e);
+                self.faulted = true;
                 return Some(0);
             }
         }
