@@ -2,8 +2,13 @@
  * Check for Updates, in the desktop app: the Tauri updater reads the latest release's manifest
  * (`latest.json`, written by the release workflow), says through the native dialogs whether a
  * newer version is published, and on a yes downloads the signed archive, verifies it against the
- * key built into the app, installs it and relaunches. Asked from the app menu or the palette,
- * never at startup. In a browser there is no updater and the command is not offered.
+ * key built into the app, installs it and relaunches. Asked from the app menu or the palette.
+ * In a browser there is no updater and the command is not offered.
+ *
+ * When the person turns it on, the app also asks at launch whether a newer version is published
+ * (`publishedAtLaunch`), for the foot of the rail to mark beside the version. Every answer, at
+ * launch or from Check for Updates, is told to `onPublished`. The app marks itself up to date
+ * only when the updater answered so.
  *
  * From the yes to the relaunch the shell shows how far the update is (`updating`, drawn by
  * UpdateProgress): the bytes downloaded of the archive's size, then installing, then relaunching.
@@ -73,6 +78,90 @@ export function hasUpdater(): boolean {
 	return Boolean(tauri()?.updater);
 }
 
+/** What the updater says when the latest release is newer and holds no archive for this system. */
+const NOT_FOR_THIS_SYSTEM = /in the response `platforms` object/;
+
+function notForThisSystem(err: unknown): boolean {
+	return NOT_FOR_THIS_SYSTEM.test(err instanceof Error ? err.message : String(err));
+}
+
+/**
+ * What the updater answered: a newer version is published, this is the published version, or
+ * null when there was no answer (no updater, a closed network, any other error). Only an answer
+ * says the app is up to date; no answer says nothing.
+ */
+export type Published = 'newer' | 'current' | null;
+
+async function askPublished(): Promise<Published> {
+	const updater = tauri()?.updater;
+	if (!updater) return null;
+	try {
+		return (await updater.check()) ? 'newer' : 'current';
+	} catch (err) {
+		return notForThisSystem(err) ? 'newer' : null;
+	}
+}
+
+const heard = new Set<(found: Published) => void>();
+
+/** Hear every answer the updater gives, at launch or from Check for Updates; returns how to stop. */
+export function onPublished(hear: (found: Published) => void): () => void {
+	heard.add(hear);
+	return () => void heard.delete(hear);
+}
+
+function tell(found: Published): Published {
+	if (found) for (const hear of heard) hear(found);
+	return found;
+}
+
+/**
+ * Whether the app asks the updater as it opens. Off unless the person turns it on: test labs run
+ * on closed networks, and the app makes no request of its own beyond its services. Kept with the
+ * app's other preferences.
+ */
+export const ON_LAUNCH_KEY = 'hertzforge.updates.onLaunch';
+
+type Store = Pick<Storage, 'getItem' | 'setItem'>;
+
+function store(): Store | null {
+	try {
+		return globalThis.localStorage ?? null;
+	} catch {
+		return null;
+	}
+}
+
+export function checksOnLaunch(storage: Store | null = store()): boolean {
+	try {
+		return storage?.getItem(ON_LAUNCH_KEY) === 'true';
+	} catch {
+		return false;
+	}
+}
+
+let atLaunch: Promise<Published> | null = null;
+
+/** Turn the check at launch on or off. Turning it on asks now, once, if nothing has asked yet. */
+export function setChecksOnLaunch(on: boolean, storage: Store | null = store()): Promise<Published> {
+	try {
+		storage?.setItem(ON_LAUNCH_KEY, String(on));
+	} catch {
+		/* not kept; still applies until the app closes */
+	}
+	if (!on) return Promise.resolve(null);
+	return (atLaunch ??= askPublished().then(tell));
+}
+
+/**
+ * The answer at launch, asked once for as long as the app is open, and only when the person has
+ * turned the check on. It opens no dialog and downloads nothing.
+ */
+export function publishedAtLaunch(storage: Store | null = store()): Promise<Published> {
+	if (!checksOnLaunch(storage)) return Promise.resolve(null);
+	return (atLaunch ??= askPublished().then(tell));
+}
+
 const TITLE = 'Check for Updates';
 
 /** Ask the updater, tell the person what it found, and install on their yes. Returns what was said, for the log. */
@@ -84,11 +173,13 @@ export async function checkForUpdates(): Promise<string> {
 	try {
 		update = await t.updater.check();
 	} catch (err) {
+		if (notForThisSystem(err)) tell('newer');
 		const why = err instanceof Error ? err.message : String(err);
 		const said = /json|404|not found/i.test(why) ? 'No update is published yet.' : `Could not check for updates: ${why}`;
 		await say(said, 'warning');
 		return said;
 	}
+	tell(update ? 'newer' : 'current');
 	if (!update) {
 		const said = 'This is the latest version of Hertzforge.';
 		await say(said);
