@@ -5,19 +5,27 @@
 //! the output read back inside the input stream. The module measures and
 //! generates; Hertzforge runs the control math.
 //!
-//! Work in progress: this commit fixes the public surface; the bodies follow.
-
-#![allow(dead_code)]
+//! Drivers: `uldaq` on macOS and Linux, loaded at run time ([`uldaq`]), and an
+//! emulator written from the module's manual ([`emulator`]). The output path's
+//! safety lives in the output ring and its service thread (`ring.rs`): drive the
+//! host stops writing is never replayed, and an underrun or a silent writer
+//! stops the output at 0 V.
 
 pub mod backend;
+pub mod clock;
 pub mod config;
 pub(crate) mod driver;
+pub mod emulator;
 pub mod enumerate;
 pub mod error;
+pub(crate) mod offset;
+pub mod ring;
+pub mod uldaq;
 
 pub use backend::{DeviceIdentity, Dt9837Backend};
 pub use config::{plan_from_table, DtConfig, DtInput, DtInterface, DtOutput};
-pub use driver::{Coupling, InputRange, PRODUCT};
+pub use driver::{Coupling, InputRange, InputSetup, PRODUCT};
+pub use emulator::{Emulator, EmulatorParams, EmulatorProbe};
 pub use enumerate::enumerate;
 pub use error::DtError;
 

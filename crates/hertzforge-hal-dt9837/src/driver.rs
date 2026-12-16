@@ -80,7 +80,7 @@ pub enum Coupling {
 
 /// The front end of one input channel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct InputSetup {
+pub struct InputSetup {
     pub range: InputRange,
     pub coupling: Coupling,
     pub iepe: bool,
