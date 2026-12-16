@@ -993,6 +993,9 @@ dependencies = [
 name = "hertzforge-calibration"
 version = "0.1.51"
 dependencies = [
+ "hertzforge-channel-table",
+ "hertzforge-hal",
+ "hertzforge-hal-sim",
  "serde",
  "serde_json",
  "sha2",
@@ -1085,6 +1088,8 @@ dependencies = [
  "hertzforge-dsp",
  "hertzforge-hal",
  "hertzforge-sdm",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
