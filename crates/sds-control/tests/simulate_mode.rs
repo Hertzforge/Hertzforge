@@ -323,6 +323,7 @@ fn every_test_type_that_paces_a_run_reads_the_stations_speed() {
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let paced = [
         "server.rs",
+        "server_calibrate.rs",
         "server_mimo.rs",
         "server_mimo_mixed.rs",
         "server_mimo_sine.rs",
@@ -345,7 +346,12 @@ fn every_test_type_that_paces_a_run_reads_the_stations_speed() {
             continue;
         }
         let text = std::fs::read_to_string(src.join(&name)).expect("a source file");
-        let gives = text.matches("sim_speed: self.sim_speed()").count();
+        // Calibration opens its station in a closure, which takes the speed as a value.
+        let gives = if name == "server_calibrate.rs" {
+            text.matches("let speed = self.sim_speed();").count()
+        } else {
+            text.matches("sim_speed: self.sim_speed()").count()
+        };
         if paced.contains(&name.as_str()) {
             assert_eq!(gives, 1, "{name} gives its run the station's speed once");
         } else {
