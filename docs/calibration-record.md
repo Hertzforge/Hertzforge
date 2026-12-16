@@ -178,3 +178,41 @@ files.
 The files for devices a backend in this repository drives ship with the crate (`specs/`). Any other
 model's file is the station's own, and a device with no file is calibrated against limits the
 operator enters.
+
+## The Procedure
+
+The procedure (`hertzforge-calibration`, `procedure`) is a plan of steps and a session that walks
+it. It drives the station and reads the meter only through two small interfaces, so it runs the same
+on a station and on a simulated pair in tests.
+
+| Mode | What it does | Record |
+|---|---|---|
+| `calibrate` | As found, corrections on acceptance, as left | A calibration record |
+| `verify` | As found only | A verification record; the station's corrections are left alone |
+| `quick_check` | The same walk at no more than 1.0 V peak, no acknowledgment, no AC, no corrections | None: its points are indications |
+
+The steps, in order:
+
+1. **Limits** for any device with no specification file, entered by the operator. The record says so.
+2. **The acknowledgment** (`calibrate` and `verify`): a person confirms, word for word, "Calibration
+   is about to start." and "The drive outputs are disconnected from the amplifier." Nothing is driven
+   before it. A stop, an abort or a failed step zeroes the drive, goes back to the start of the
+   channel or group it was on, and asks for it again.
+3. **Each output**, with the meter alone on it and every other output at 0 V: DC at ±90 %, ±50 %,
+   ±10 % and 0 of the range, and a 1 kHz sine at two levels on the meter's AC volts.
+4. **Each group of inputs** on one node with a calibrated output and the meter. A group is as many
+   inputs as the output's rated current feeds at the top level, from the inputs' impedance. DC is
+   measured at ±80 %, ±40 % and 0 of the input range. An input that takes no DC is measured with a
+   1 kHz sine instead, for gain only, and its lower TUR is stated.
+5. **A review** after each output and each group (`calibrate` only). A gain and offset is proposed
+   where an as-found error passes a quarter of its tolerance. The operator accepts or declines it,
+   and every as-found point is measured again as left, an output's 1 kHz points with its DC ones, so
+   a correction fitted to DC is shown to hold at 1 kHz too. A fit outside the correction bounds is
+   refused, so a broken channel fails and is not corrected.
+
+The session commands and reads raw volts and applies corrections itself. The as-found is what the
+station does with the corrections in force, and a new correction is fitted to the raw values.
+
+Not yet in the procedure: AC flatness, channel-to-channel phase match, the AC coupling corner, the
+noise floor and overload mark, and the IEPE excitation fixture.
+
