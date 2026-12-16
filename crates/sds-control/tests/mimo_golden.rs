@@ -255,6 +255,102 @@ fn a_member_the_setup_does_not_take_is_refused_by_its_path() {
     }
 }
 
+/// The envelope abort's settings reach the run's protections: the lines out, lines
+/// or bands, and the bands' width (given, else the band average law's own, else a
+/// sixth). The drive's cap divergence keeps its own count whatever the lines out.
+#[test]
+fn the_envelope_abort_is_set_by_the_setup_on_lines_or_bands() {
+    let cat = catalog();
+    let lookup = |id: &str| cat.entry(id).map(|e| laws::law_info(&e));
+    let table = two_by_two();
+    let ctx = SetupContext {
+        table: &table,
+        selected_kind: "sim",
+        law: &lookup,
+    };
+    let base = golden("request_mimo_random_setup.json")["params"]["setup"].clone();
+    let protections = |s: &Value| {
+        let (s, report) = setup::parse(s, &ctx).unwrap();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        let reference = sds_control::mimo::adapter::reference_on_grid(&s).unwrap();
+        let choice = hertzforge_random_laws::LawChoice::new(s.law.id.clone(), Vec::new());
+        let (cfg, _) = sds_control::mimo::adapter::config_of(&s, &reference, choice).unwrap();
+        (cfg.protections, setup::setup_json(&s)["control"].clone())
+    };
+    let (p, echo) = protections(&base);
+    assert_eq!(
+        (
+            p.envelope_abort_lines,
+            p.envelope_bands,
+            p.cap_divergence_lines
+        ),
+        (10, None, 10)
+    );
+    assert_eq!(
+        (echo["max_lines_out"].clone(), echo["abort_on"].clone()),
+        (10.into(), "lines".into())
+    );
+
+    let mut s = base.clone();
+    s["control"]["max_lines_out"] = 40.into();
+    s["control"]["abort_on"] = "bands".into();
+    let (p, echo) = protections(&s);
+    assert_eq!(
+        (
+            p.envelope_abort_lines,
+            p.envelope_bands,
+            p.cap_divergence_lines
+        ),
+        (40, Some(6), 10)
+    );
+    assert!(echo.get("abort_bands_per_octave").is_none(), "{echo}");
+    s["law"] = serde_json::json!({"id": "band_average", "params": {"oct_order": 3}});
+    assert_eq!(
+        protections(&s).0.envelope_bands,
+        Some(3),
+        "the law's own bands"
+    );
+    s["control"]["abort_bands_per_octave"] = 12.into();
+    let (p, echo) = protections(&s);
+    assert_eq!(p.envelope_bands, Some(12), "the width given");
+    assert_eq!(echo["abort_bands_per_octave"], 12);
+
+    // A width with lines, or a judge that is neither, is refused by its path.
+    let refused = |edit: fn(&mut Value), path: &str| {
+        let mut s = base.clone();
+        edit(&mut s);
+        let e = setup::parse(&s, &ctx)
+            .err()
+            .unwrap_or_else(|| panic!("{path} accepted"));
+        let j = sds_control::protocol::error_response(1, &e);
+        assert_eq!(j["error"]["detail"]["param"], path, "{j}");
+    };
+    refused(
+        |s| s["control"]["abort_bands_per_octave"] = 6.into(),
+        "setup.control.abort_bands_per_octave",
+    );
+    refused(
+        |s| s["control"]["abort_on"] = "band".into(),
+        "setup.control.abort_on",
+    );
+    // Out of range is a finding on the field.
+    for (key, value) in [("max_lines_out", 0), ("abort_bands_per_octave", 49)] {
+        let mut s = base.clone();
+        s["control"]["abort_on"] = "bands".into();
+        s["control"][key] = value.into();
+        let (_, report) = setup::parse(&s, &ctx).unwrap();
+        let paths: Vec<Value> = report
+            .errors
+            .iter()
+            .map(|e| e.to_json()["field"].clone())
+            .collect();
+        assert!(
+            paths.contains(&Value::from(format!("setup.control.{key}"))),
+            "{key}: {paths:?}"
+        );
+    }
+}
+
 #[test]
 fn a_running_status_is_the_golden_event() {
     let want = golden("event_mimo_random_status.json");

@@ -172,7 +172,10 @@ fn setup_json(f: &ArmFacts<'_>) -> Value {
             "control": {"frf": if c.frf_update { "update" } else { "hold" },
                         "frf_blend": num(c.frf_blend), "level_ramp_s": num(c.level_ramp_s),
                         "shutdown_ramp_s": num(c.shutdown_ramp_s),
-                        "max_loops_out": c.max_loops_out, "cap_up_db": num(c.cap_up_db),
+                        "max_loops_out": c.max_loops_out, "max_lines_out": c.max_lines_out,
+                        "abort_on": if c.abort_on_bands { "bands" } else { "lines" },
+                        "abort_bands_per_octave": crate::mimo::setup::abort_bands(s),
+                        "cap_up_db": num(c.cap_up_db),
                         "cap_down_db": num(c.cap_down_db), "law_budget": num(c.law_budget),
                         "law_misses": c.law_misses, "soft_start_db": num(c.soft_start_db)},
             "schedule": {"mode": crate::random::view::mode_name(s.schedule.mode),
@@ -1056,10 +1059,12 @@ pub fn event_entry(e: &MimoEvent) -> (&'static str, String, Value) {
             control,
             lines,
             worst_db,
+            bands,
         } => (
             "alarm",
             format!(
-                "control {control} outside its alarm band on {lines} lines, worst {:.2} dB",
+                "control {control} outside its alarm band on {}, worst {:.2} dB",
+                hertzforge_mimo_random::report::counted(*lines, *bands),
                 worst_db
             ),
         ),

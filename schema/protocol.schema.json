@@ -2969,7 +2969,7 @@
         "at_loop": {"type": "integer", "minimum": 0}
       },
       "oneOf": [
-        {"properties": {"kind": {"const": "envelope"}, "abort_lines": {"type": "integer", "minimum": 0}, "worst_db": {"type": "number"}, "drive_ceiling_vrms": {"type": "number", "description": "Present when the drive ceiling held the drive down on the loop that tripped: the response fell short because the drive could not rise. Raise the ceiling or lower the reference."}},
+        {"properties": {"kind": {"const": "envelope"}, "abort_lines": {"type": "integer", "minimum": 0}, "worst_db": {"type": "number"}, "bands_per_octave": {"type": "integer", "minimum": 1, "maximum": 48, "description": "MIMO Random judged on bands: abort_lines counts bands of this width."}, "drive_ceiling_vrms": {"type": "number", "description": "Present when the drive ceiling held the drive down on the loop that tripped: the response fell short because the drive could not rise. Raise the ceiling or lower the reference."}},
          "required": ["abort_lines", "worst_db"]},
         {"properties": {"kind": {"const": "kinematic"}, "channel": {"type": "integer", "minimum": 0},
                         "axis": {"enum": ["accel", "velocity", "displacement"]},
@@ -3364,7 +3364,10 @@
             "soft_start_db": {"type": "number", "minimum": 0, "maximum": 30},
             "level_ramp_s": {"type": "number", "minimum": 0, "maximum": 60},
             "shutdown_ramp_s": {"type": "number", "minimum": 0, "maximum": 60},
-            "max_loops_out": {"type": "integer", "minimum": 0}
+            "max_loops_out": {"type": "integer", "minimum": 0},
+            "max_lines_out": {"type": "integer", "minimum": 1},
+            "abort_on": {"enum": ["lines", "bands"]},
+            "abort_bands_per_octave": {"type": "integer", "minimum": 1, "maximum": 48}
           }
         },
         "schedule": {"$ref": "#/$defs/schedule"},
