@@ -796,3 +796,15 @@ hertzforge-hal-dt9837   tests/emulated_backend.rs              a_row_over_ten_vo
 hertzforge-hal-dt9837   src/config.rs                          a_fifth_input_row_and_a_second_drive_row_are_refused      arm-gate  rows past the DT9837A's channels are refused
 hertzforge-hal-dt9837   src/config.rs                          a_row_with_no_physical_channel_left_is_refused_not_dropped arm-gate  a DT9837A row with no channel is refused, never dropped
 hertzforge-hal-dt9837   tests/emulated_backend.rs              another_variant_is_refused_by_name_and_a_missing_module_says_so arm-gate  other DT9837 variants are refused by name
+hertzforge-hal-dt9837   tests/emulated_backend.rs              a_writer_back_after_the_frontier_passed_hears_the_underrun underrun  a DT9837A writer back after the drive ran dry hears the underrun at once
+hertzforge-hal-dt9837   src/ring.rs                            nothing_is_written_below_the_drivers_position_and_reaching_it_is_an_underrun underrun  the DT9837A ring never writes slots the card has played
+hertzforge-hal-dt9837   src/ring.rs                            a_trip_whose_stop_fails_plays_zeros_and_the_stop_is_retried abort-to-zero  a DT9837A trip zeroes the buffer before the stop and retries a failed stop
+hertzforge-hal-dt9837   tests/emulated_backend.rs              an_output_that_will_not_stop_plays_zeros_and_the_stop_is_retried abort-to-zero  a DT9837A output that will not stop plays zeros, faults and is retried
+hertzforge-hal-dt9837   tests/emulated_backend.rs              an_abort_replaces_the_queued_drive_instead_of_playing_it_out abort-to-zero  a DT9837A abort replaces the queued drive with its taper
+hertzforge-hal-dt9837   src/ring.rs                            a_splice_replaces_the_queue_from_its_point_and_silences_the_rest abort-to-zero  the DT9837A abort splice silences the rest of the queue
+hertzforge-hal-dt9837   tests/emulated_backend.rs              the_stop_taper_starts_from_the_clipped_drive_and_is_what_played stop-ramp  a DT9837A stop tapers from the drive the pin played
+hertzforge-hal-dt9837   tests/emulated_backend.rs              a_panic_in_the_output_service_stops_the_output_and_faults_the_run run-thread-failure  a panic in the DT9837A output service stops the output at 0 V
+hertzforge-hal-dt9837   src/backend.rs                         a_service_that_cannot_start_leaves_no_output_running      run-thread-failure  a DT9837A output service that cannot start leaves no output running
+hertzforge-hal-dt9837   tests/emulated_backend.rs              a_reader_one_sample_past_a_ring_behind_is_an_overrun      run-thread-failure  a DT9837A input one sample past a ring behind is an overrun
+hertzforge-hal-dt9837   tests/emulated_backend.rs              an_overload_stays_latched_across_starts_until_the_next_configure overload  a DT9837A overload stays latched until the next configure
+hertzforge-hal-dt9837   src/driver.rs                          only_the_link_lost_codes_count_as_device_gone             dropped-controller  every uldaq link-lost code counts as the module gone
