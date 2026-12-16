@@ -12,8 +12,9 @@
 	 *
 	 * Keyboard: the arrow keys move the selected cell, `[` and `]` move the cursor's frequency,
 	 * Enter opens the cell full size, P pins or unpins the selected row's control, Page Up and Page
-	 * Down scroll the window. Line style carries each role (solid measured, dashed reference,
-	 * dotted alarm, dash-dot abort); color only follows.
+	 * Down scroll the window. Drawn as a report draws a channel against its reference: every
+	 * line solid, the reference wide and gray behind the measurement, the alarm and abort lines
+	 * as the zones they bound, and each line past abort marked red above or blue below.
 	 */
 	import type { SdmView, SpectrumView } from '$lib/protocol/types';
 	import { cssVar, theme } from '$lib/theme/theme.svelte';
@@ -38,6 +39,7 @@
 		type PreparedCell
 	} from './matrixGrid';
 	import { ROLE_STYLES, roleColorVar } from './roles';
+	import { MARK_ALPHA, RUN_REFERENCE, ZONE_ALPHA, ZONE_COLORS } from './runLook';
 
 	interface Props {
 		/** The window's controls, by name, in window order. */
@@ -48,6 +50,10 @@
 		/** Each window control's own spectrum, or null until it comes. */
 		spectra: (SpectrumView | null)[];
 		off?: OffDiagonal;
+		/** Each control's spectrum on its lines, or on octave bands with its lines translucent behind. */
+		spacing?: 'lines' | 'bands';
+		/** On bands: the bands to the octave chosen; null for the width the service opens on. */
+		perOctave?: number | null;
 		/** The selected cell. */
 		selected?: { r: number; c: number } | null;
 		/** The unit of a control's spectrum, for the readout. */
@@ -56,7 +62,7 @@
 		onpin?: (k: number) => void;
 		onscroll?: (by: number) => void;
 	}
-	let { labels, pinned = [], sdm, spectra, off = 'coh_phase', selected = $bindable(null), unit = 'g²/Hz', onopen, onpin, onscroll }: Props = $props();
+	let { labels, pinned = [], sdm, spectra, off = 'coh_phase', spacing = 'lines', perOctave = null, selected = $bindable(null), unit = 'g²/Hz', onopen, onpin, onscroll }: Props = $props();
 
 	const MATRIX_GUTTER = { left: 96, top: 26, bottom: 30 };
 	const TILE_GUTTER = { left: 4, top: 0, bottom: 30 };
@@ -72,7 +78,7 @@
 	const n = $derived(labels.length);
 	const tiles = $derived(off === 'none');
 	const GUTTER = $derived(tiles ? TILE_GUTTER : MATRIX_GUTTER);
-	const cells = $derived<CellData[]>(gridCells(n, off, sdm, spectra));
+	const cells = $derived<CellData[]>(gridCells(n, off, sdm, spectra, spacing, perOctave));
 	const xr = $derived(frequencyRange(cells));
 	const geom = $derived(tiles ? tileGeometry(width, height, n, TILE_GUTTER) : gridGeometry(width, height, n, MATRIX_GUTTER));
 	/** The drawing's height: the box's, or taller when the tiles need the page to scroll. */
@@ -167,17 +173,47 @@
 			}
 			ctx.stroke();
 
-			// curves, low roles first so the measured line stays on top
-			const order = [...p.paths].sort((a, b) => ROLE_STYLES[a.role].z - ROLE_STYLES[b.role].z);
+			// curves, a translucent one first, then low roles, so the measured line stays on top
+			const z = (q: (typeof p.paths)[number]) => (q.alpha !== undefined ? -1 : ROLE_STYLES[q.role].z);
+			const order = [...p.paths].sort((a, b) => z(a) - z(b));
 			ctx.save();
 			ctx.beginPath();
 			ctx.rect(rect.x, rect.y, rect.w, rect.h);
 			ctx.clip();
+			// the zones the limits bound, then the lines past abort, behind the curves (the report's look)
+			const fillZone = (z: (typeof p.zones)[number], alpha: number) => {
+				ctx.globalAlpha = alpha;
+				ctx.fillStyle = ZONE_COLORS[z.kind];
+				for (const poly of z.polys) {
+					ctx.beginPath();
+					for (let i = 0; i < poly.length; i += 2) {
+						if (i) ctx.lineTo(poly[i], poly[i + 1]);
+						else ctx.moveTo(poly[i], poly[i + 1]);
+					}
+					ctx.closePath();
+					ctx.fill();
+				}
+			};
+			for (const z of p.zones) fillZone(z, ZONE_ALPHA[z.kind]);
+			// a line past abort: its side's zone shaded again across its bin, from the abort line out
+			for (const m of p.marks) {
+				const z = p.zones.find((zone) => zone.kind === m.kind);
+				if (!z) continue;
+				ctx.save();
+				ctx.beginPath();
+				ctx.rect(m.x0, rect.y, Math.max(m.x1 - m.x0, 1), rect.h);
+				ctx.clip();
+				fillZone(z, MARK_ALPHA);
+				ctx.restore();
+			}
+			ctx.globalAlpha = 1;
 			for (const path of order) {
 				const st = ROLE_STYLES[path.role] ?? ROLE_STYLES.other;
-				ctx.strokeStyle = strokeFor(path.role);
-				ctx.lineWidth = Math.max(1, st.width * (cell < 90 ? 0.8 : 1));
-				ctx.setLineDash(st.dash);
+				const reference = path.role === 'reference';
+				ctx.strokeStyle = reference ? cssVar(RUN_REFERENCE.colorVar!) : strokeFor(path.role);
+				ctx.lineWidth = Math.max(1, (reference ? RUN_REFERENCE.width! : st.width) * (cell < 90 ? 0.8 : 1));
+				ctx.globalAlpha = path.alpha ?? 1;
+				ctx.setLineDash([]);
 				ctx.beginPath();
 				let pen = false;
 				const pts = path.pts;
@@ -194,6 +230,7 @@
 				}
 				ctx.stroke();
 			}
+			ctx.globalAlpha = 1;
 			ctx.setLineDash([]);
 			ctx.restore();
 
@@ -492,8 +529,10 @@
 	<div class="legend" aria-hidden="true">
 		<span><svg width="24" height="8"><line x1="0" y1="4" x2="24" y2="4" class="m" /></svg>measured</span>
 		<span><svg width="24" height="8"><line x1="0" y1="4" x2="24" y2="4" class="r" /></svg>reference</span>
-		<span><svg width="24" height="8"><line x1="0" y1="4" x2="24" y2="4" class="t" /></svg>alarm</span>
-		<span><svg width="24" height="8"><line x1="0" y1="4" x2="24" y2="4" class="a" /></svg>abort</span>
+		<span><i class="zone warning"></i>alarm to abort</span>
+		<span><i class="zone over"></i>above abort</span>
+		<span><i class="zone under"></i>below abort</span>
+		<span><i class="mark over"></i><i class="mark under"></i>line past abort</span>
 		<span class="sep">{tiles ? "Each control's autospectrum; the cross terms are off." : off === 'csd' ? 'Off the diagonal: cross-spectrum magnitude' : 'Above the diagonal: coherence, 0 to 1. Below: phase, -180 to 180 deg.'}</span>
 	</div>
 </div>
@@ -597,18 +636,39 @@
 	}
 
 	.legend .r {
-		stroke: var(--series-reference);
-		stroke-dasharray: 7 4;
+		stroke: var(--series-specification);
+		stroke-width: 3.2;
 	}
 
-	.legend .t {
-		stroke: var(--series-tolerance);
-		stroke-dasharray: 1.5 3.5;
+	/* the zones and marks in ZONE_COLORS at their canvas strengths (runLook.ts) */
+	.legend i {
+		display: inline-block;
+		width: 16px;
+		height: 9px;
 	}
 
-	.legend .a {
-		stroke: var(--series-abort);
-		stroke-dasharray: 9 3.5 1.5 3.5;
+	.legend .zone.warning {
+		background: rgb(217 164 65 / 0.3);
+	}
+
+	.legend .zone.over {
+		background: rgb(214 69 61 / 0.3);
+	}
+
+	.legend .zone.under {
+		background: rgb(61 127 214 / 0.3);
+	}
+
+	.legend .mark {
+		width: 6px;
+	}
+
+	.legend .mark.over {
+		background: rgb(214 69 61 / 0.7);
+	}
+
+	.legend .mark.under {
+		background: rgb(61 127 214 / 0.7);
 	}
 
 	.legend .sep {

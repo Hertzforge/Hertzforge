@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { markerIndices, minorSplits, panBy, zoomAbout } from './paneOptions';
+import { markerIndices, minorSplits, panBy, translucent, zoomAbout } from './paneOptions';
 import { DASH_STYLES, ROLE_STYLES, TRACE_COLORS, traceColor } from './roles';
 
 describe('minor grid lines', () => {
@@ -81,5 +81,13 @@ describe('the colours a line may be given', () => {
 		expect(DASH_STYLES.dashed.dash).toEqual(ROLE_STYLES.reference.dash);
 		expect(DASH_STYLES.dotted.dash).toEqual(ROLE_STYLES.tolerance.dash);
 		expect(DASH_STYLES.dashdot.dash).toEqual(ROLE_STYLES.abort.dash);
+	});
+});
+
+describe('a translucent line', () => {
+	it('takes its color at the opacity asked, from either hex form, and leaves any other color alone', () => {
+		expect(translucent('#1f6fb2', 0.35)).toBe('rgba(31, 111, 178, 0.35)');
+		expect(translucent(' #fa0 ', 0.5)).toBe('rgba(255, 170, 0, 0.5)');
+		expect(translucent('rgb(1, 2, 3)', 0.5)).toBe('rgb(1, 2, 3)');
 	});
 });

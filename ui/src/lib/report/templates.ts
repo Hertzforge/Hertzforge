@@ -8,6 +8,6 @@ import type { AcquireView } from '$lib/acquire/testTypes.svelte';
 
 /** The test Acquire & Control's screen `screen` is for, as `report.templates` names it; null off a test's screen. */
 export function testOfScreen(screen: AcquireView | null): string | null {
-	if (screen === null || screen === 'chooser' || screen === 'configure') return null;
+	if (screen === null || screen === 'chooser' || screen === 'configure' || screen === 'calibrate') return null;
 	return screen === 'shock' ? 'classical_shock' : screen;
 }

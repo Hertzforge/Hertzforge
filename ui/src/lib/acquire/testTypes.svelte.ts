@@ -105,7 +105,8 @@ export function typesIn(group: TestGroupId, types: readonly TestType[] = TEST_TY
 }
 
 /** What the workspace shows: the chooser, a test type's screen, or Configure (the station, for every test type). */
-export type AcquireView = 'chooser' | 'configure' | TestTypeId;
+/** Where the operator is: the chooser, Configure, Calibrate (opened from Configure) or a test type's screen. */
+export type AcquireView = 'chooser' | 'configure' | 'calibrate' | TestTypeId;
 
 /** The test type whose run is live; null when none is; undefined until the control service has said. */
 export type LiveTest = TestTypeId | null | undefined;
@@ -255,6 +256,11 @@ export class TestTypeView {
 	toConfigure(): void {
 		const here = this.screen;
 		if (here === null || here === 'configure') return;
+		if (here === 'calibrate') {
+			this.focusNext = true;
+			this.view = 'configure';
+			return;
+		}
 		this.configureFrom = here;
 		this.focusNext = true;
 		this.settling = false;
@@ -268,6 +274,20 @@ export class TestTypeView {
 		this.focusNext = true;
 		if (to === 'chooser') this.view = 'chooser';
 		else this.show(to, true);
+	}
+
+	/** Open Calibrate from Configure. */
+	toCalibrate(): void {
+		if (this.view !== 'configure') return;
+		this.focusNext = true;
+		this.view = 'calibrate';
+	}
+
+	/** Back from Calibrate to Configure. */
+	fromCalibrate(): void {
+		if (this.view !== 'calibrate') return;
+		this.focusNext = true;
+		this.view = 'configure';
 	}
 
 	/** The live run's screen, from wherever the operator is (the top bar's run pill). */

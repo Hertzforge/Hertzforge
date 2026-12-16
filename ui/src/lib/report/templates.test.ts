@@ -17,6 +17,7 @@ describe('the test a report template is chosen by', () => {
 	it('names no test off a test screen', () => {
 		expect(testOfScreen('chooser')).toBeNull();
 		expect(testOfScreen('configure')).toBeNull();
+		expect(testOfScreen('calibrate')).toBeNull();
 		expect(testOfScreen(null)).toBeNull();
 	});
 
