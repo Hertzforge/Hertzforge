@@ -1,0 +1,26 @@
+[package]
+name = "hertzforge-hal-dt9837"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+publish = false
+
+[dependencies]
+hertzforge-hal = { path = "../hertzforge-hal" }
+hertzforge-channel-table = { path = "../hertzforge-channel-table" }
+# Runtime binding to the `uldaq` library: no link-time dependency, nothing from
+# the library needed at build time on any host. libloading is ISC-licensed,
+# permissive, already in deny.toml's allow list and already used by the NI backend.
+libloading = "0.8"
+
+[dev-dependencies]
+# TEST-ONLY: the closed-loop smoke over the emulator runs the real engine.
+hertzforge-engine = { path = "../hertzforge-engine" }
+# TEST-ONLY. `hertzforge_dsp::eu::volts_to_eu` is the system's one EU conversion;
+# the backend duplicates the formula rather than depending on Layer 2 from a
+# Layer 3 backend, and a bit-equality test keeps the two from drifting apart.
+hertzforge-dsp = { path = "../hertzforge-dsp" }
+
+[[example]]
+name = "dt9837_selftest"
+path = "examples/dt9837_selftest.rs"

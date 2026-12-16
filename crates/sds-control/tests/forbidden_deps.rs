@@ -273,6 +273,11 @@ const REVIEWED_CONTROLLER_CRATES: &[&str] = &[
 /// calibration record, specification files, uncertainty budget, decision rule,
 /// corrections and status. Its `[dependencies]` are `serde`, `serde_json` and `sha2`
 /// (all MIT or Apache-2.0); it names no backend and reaches no hardware.
+///
+/// `hertzforge-hal-dt9837` was written here as well (2026-12-16): the DT9837A
+/// backend. Its `[dependencies]` are `hertzforge-hal`, `hertzforge-channel-table` and
+/// `libloading` (ISC), which loads the MIT-licensed `uldaq` library at run time; no
+/// native library is linked. deny.toml lets only the station factory name it.
 const IMPORTED_CONTROLLER_CRATES: &[&str] = &[
     "hertzforge-calibration",
     "hertzforge-automation",
@@ -286,6 +291,7 @@ const IMPORTED_CONTROLLER_CRATES: &[&str] = &[
     "hertzforge-engine",
     "hertzforge-explorer-host",
     "hertzforge-hal",
+    "hertzforge-hal-dt9837",
     "hertzforge-hal-ni",
     "hertzforge-hal-sim",
     "hertzforge-host",
