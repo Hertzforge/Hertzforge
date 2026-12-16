@@ -142,5 +142,6 @@ schema/make_interface.py            writes the description's analysis part from 
 schema/sequence.schema.json         the sequence file's schema; a sequence's runs reach the drive path through crates/sds-control
 schema/instruments.schema.json      the station instrument list's schema; its limits reach the drive path through crates/sds-instruments and crates/sds-control
 schema/calibration.schema.json      the calibration record's schema; its corrections reach the drive path through crates/hertzforge-calibration
+schema/sensor-calibration.schema.json   the sensor calibration record's schema; it sets nothing a drive or a run reads
 src/hertzforge                      the analysis service and the Python package; it has no route to a drive
 ui                                  the shell: a client of the control service, never the only protection (invariant 4)

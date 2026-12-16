@@ -19,7 +19,10 @@
 //! - [`status`]: which record applies to the hardware bound now, and whether it
 //!   is in date;
 //! - [`store`]: the station's records on disk;
-//! - [`date`]: calendar dates.
+//! - [`date`]: calendar dates;
+//! - [`sensor`]: accelerometers calibrated or checked by comparison with a
+//!   reference accelerometer, and their records
+//!   (`schema/sensor-calibration.schema.json`).
 //!
 //! Corrections are applied, and the status is acted on, by the station; the
 //! procedure that measures the points is the control service's. A record states
@@ -30,6 +33,7 @@
 pub mod correction;
 pub mod date;
 pub mod record;
+pub mod sensor;
 pub mod spec;
 pub mod status;
 pub mod store;

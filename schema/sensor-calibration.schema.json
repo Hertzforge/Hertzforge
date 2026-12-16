@@ -1,0 +1,256 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "hertzforge-sensor-calibration/1",
+  "title": "A Hertzforge sensor calibration record (one accelerometer compared with a reference accelerometer)",
+  "description": "One comparison of an accelerometer with a reference accelerometer on one shaker: the sensor, its mounting, the reference and the class of its calibration, what held the two channels' mismatch (the station calibration in force, the channel swap, or both), the sensitivity at the reference frequency and the response across frequency with each point's uncertainty budget and result, linearity, and the sensitivity a person accepted. Sensitivities are in mV/g, with g = 9.80665 m/s^2; uncertainties and tolerances in percent. The kind is check or calibration and follows the reference's class. Written once, never edited. The crate hertzforge-calibration reads and writes it; sensor specification files, which state one accelerometer model's published figures, are the definition sensor_spec.",
+  "$ref": "#/$defs/record",
+  "$defs": {
+    "date": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+    "record_id": {"type": "string", "pattern": "^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,119}$"},
+    "verdict": {"enum": ["pass", "fail", "conditional_pass", "conditional_fail", "indication"]},
+    "distribution": {
+      "oneOf": [
+        {"type": "object", "additionalProperties": false, "required": ["kind"],
+         "properties": {"kind": {"enum": ["rectangular", "standard"]}}},
+        {"type": "object", "additionalProperties": false, "required": ["kind", "k"],
+         "properties": {"kind": {"const": "normal"}, "k": {"type": "number", "exclusiveMinimum": 0}}}
+      ]
+    },
+    "term": {
+      "type": "object", "additionalProperties": false,
+      "required": ["name", "value", "distribution"],
+      "properties": {
+        "name": {"type": "string"},
+        "value": {"type": "number", "minimum": 0},
+        "distribution": {"$ref": "#/$defs/distribution"}
+      }
+    },
+    "tolerance": {
+      "type": "object", "additionalProperties": false,
+      "required": ["lower", "upper", "source"],
+      "properties": {
+        "lower": {"type": "number"},
+        "upper": {"type": "number"},
+        "source": {"type": "string"}
+      }
+    },
+    "stated_uncertainty": {
+      "type": "object", "additionalProperties": false,
+      "required": ["pct", "distribution"],
+      "properties": {
+        "pct": {"type": "number", "exclusiveMinimum": 0},
+        "distribution": {"$ref": "#/$defs/distribution"}
+      }
+    },
+    "reference": {
+      "type": "object", "additionalProperties": false,
+      "required": ["model", "reference_class", "sensitivity"],
+      "properties": {
+        "make": {"type": "string"},
+        "model": {"type": "string", "minLength": 1},
+        "serial": {"type": "string"},
+        "reference_class": {"enum": ["reference_standard", "calibrated_gauge", "working"]},
+        "certificate": {"type": "string"},
+        "calibrated_on": {"$ref": "#/$defs/date"},
+        "due_on": {"$ref": "#/$defs/date"},
+        "sensitivity": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["hz", "mv_per_g"],
+            "properties": {
+              "hz": {"type": "number", "exclusiveMinimum": 0},
+              "mv_per_g": {"type": "number", "exclusiveMinimum": 0},
+              "phase_deg": {"type": "number"},
+              "uncertainty": {"$ref": "#/$defs/stated_uncertainty"}
+            }
+          }
+        },
+        "uncertainty": {"$ref": "#/$defs/stated_uncertainty"},
+        "spec": {"type": "string"},
+        "response_pct": {"type": "number", "exclusiveMinimum": 0},
+        "source_record": {"$ref": "#/$defs/record_id"}
+      },
+      "if": {"properties": {"reference_class": {"const": "working"}}},
+      "then": {"required": ["source_record"]},
+      "else": {"not": {"required": ["source_record"]}}
+    },
+    "judged": {
+      "type": "object", "additionalProperties": false,
+      "required": ["error_pct", "terms", "expanded_pct", "verdict"],
+      "properties": {
+        "error_pct": {"type": "number"},
+        "tolerance": {"$ref": "#/$defs/tolerance"},
+        "terms": {"type": "array", "items": {"$ref": "#/$defs/term"}},
+        "expanded_pct": {"type": "number", "minimum": 0},
+        "tur": {"type": "number", "minimum": 0},
+        "verdict": {"$ref": "#/$defs/verdict"}
+      }
+    },
+    "frequency_point": {
+      "type": "object", "additionalProperties": false,
+      "required": ["hz", "level_g", "ratio", "ratio_phase_deg", "reference_mv_per_g",
+                   "sensitivity_mv_per_g", "deviation_pct", "deviation_db", "result"],
+      "properties": {
+        "hz": {"type": "number", "exclusiveMinimum": 0},
+        "level_g": {"type": "number", "exclusiveMinimum": 0},
+        "ratio": {"type": "number", "exclusiveMinimum": 0},
+        "ratio_phase_deg": {"type": "number"},
+        "reference_mv_per_g": {"type": "number", "exclusiveMinimum": 0},
+        "sensitivity_mv_per_g": {"type": "number", "exclusiveMinimum": 0},
+        "phase_deg": {"type": "number"},
+        "deviation_pct": {"type": "number"},
+        "deviation_db": {"type": "number"},
+        "coherence": {"type": "number", "minimum": 0, "maximum": 1},
+        "distortion_pct": {"type": "number", "minimum": 0},
+        "result": {"$ref": "#/$defs/judged"}
+      }
+    },
+    "record": {
+      "type": "object", "additionalProperties": false,
+      "required": ["format", "record_id", "kind", "procedure", "date", "written_at", "sensor",
+                   "mounting", "reference", "decision_rule", "results"],
+      "anyOf": [{"required": ["station_record"]}, {"required": ["channel_swap"]}],
+      "properties": {
+        "format": {"const": "hertzforge-sensor-calibration/1"},
+        "record_id": {"$ref": "#/$defs/record_id"},
+        "kind": {"enum": ["check", "calibration"]},
+        "procedure": {
+          "type": "object", "additionalProperties": false,
+          "required": ["name", "version", "software"],
+          "properties": {"name": {"type": "string"}, "version": {"type": "string"}, "software": {"type": "string"}}
+        },
+        "date": {"$ref": "#/$defs/date"},
+        "written_at": {"type": "string"},
+        "operator": {"type": "string"},
+        "ambient_c": {"type": "number"},
+        "sensor": {
+          "type": "object", "additionalProperties": false,
+          "required": ["model", "serial", "interface"],
+          "properties": {
+            "make": {"type": "string"},
+            "model": {"type": "string", "minLength": 1},
+            "serial": {"type": "string", "minLength": 1},
+            "interface": {"enum": ["iepe", "voltage"]},
+            "spec": {"type": "string"},
+            "teds": {"type": "object", "additionalProperties": {"type": "string"}}
+          }
+        },
+        "mounting": {
+          "type": "object", "additionalProperties": false,
+          "required": ["arrangement"],
+          "properties": {
+            "arrangement": {"enum": ["stacked_on_reference", "stacked_on_block", "side_by_side"]},
+            "torque_nm": {"type": "number", "exclusiveMinimum": 0},
+            "adapter": {"type": "string"},
+            "relative_motion_pct": {"type": "number", "minimum": 0},
+            "relative_motion_statement": {"type": "string"}
+          }
+        },
+        "reference": {"$ref": "#/$defs/reference"},
+        "station_record": {
+          "type": "object", "additionalProperties": false,
+          "required": ["record_id", "sha256"],
+          "properties": {
+            "record_id": {"$ref": "#/$defs/record_id"},
+            "sha256": {"type": "string", "pattern": "^[0-9a-fA-F]{64}$"}
+          }
+        },
+        "channel_swap": {
+          "type": "object", "additionalProperties": false,
+          "required": ["hz", "channel_gain_ratio", "channel_phase_deg", "residual_pct"],
+          "properties": {
+            "hz": {"type": "number", "exclusiveMinimum": 0},
+            "channel_gain_ratio": {"type": "number", "exclusiveMinimum": 0},
+            "channel_phase_deg": {"type": "number"},
+            "residual_pct": {"type": "number", "minimum": 0}
+          }
+        },
+        "shaker": {"type": "string"},
+        "decision_rule": {
+          "type": "object", "additionalProperties": false,
+          "required": ["coverage_k", "guard_band_below_tur"],
+          "properties": {
+            "coverage_k": {"type": "number", "exclusiveMinimum": 0},
+            "guard_band_below_tur": {"type": "number", "minimum": 0}
+          }
+        },
+        "results": {
+          "type": "object", "additionalProperties": false,
+          "required": ["reference_point"],
+          "properties": {
+            "nominal_mv_per_g": {"type": "number", "exclusiveMinimum": 0},
+            "reference_point": {"$ref": "#/$defs/frequency_point"},
+            "response": {"type": "array", "items": {"$ref": "#/$defs/frequency_point"}},
+            "linearity": {
+              "type": "object", "additionalProperties": false,
+              "required": ["hz", "levels", "mean_mv_per_g", "max_deviation_pct"],
+              "properties": {
+                "hz": {"type": "number", "exclusiveMinimum": 0},
+                "levels": {
+                  "type": "array", "minItems": 2,
+                  "items": {
+                    "type": "object", "additionalProperties": false,
+                    "required": ["level_g", "sensitivity_mv_per_g"],
+                    "properties": {
+                      "level_g": {"type": "number", "exclusiveMinimum": 0},
+                      "sensitivity_mv_per_g": {"type": "number", "exclusiveMinimum": 0}
+                    }
+                  }
+                },
+                "mean_mv_per_g": {"type": "number", "exclusiveMinimum": 0},
+                "max_deviation_pct": {"type": "number", "minimum": 0}
+              }
+            }
+          }
+        },
+        "acceptance": {
+          "type": "object", "additionalProperties": false,
+          "required": ["as_left_mv_per_g", "by", "at"],
+          "properties": {
+            "as_found_mv_per_g": {"type": "number", "exclusiveMinimum": 0},
+            "as_left_mv_per_g": {"type": "number", "exclusiveMinimum": 0},
+            "by": {"type": "string", "minLength": 1},
+            "at": {"type": "string"}
+          }
+        },
+        "statements": {"type": "array", "items": {"type": "string"}}
+      },
+      "allOf": [
+        {"if": {"properties": {"reference": {"properties": {"reference_class": {"const": "reference_standard"}}}}},
+         "then": {"properties": {"kind": {"const": "calibration"}}},
+         "else": {"properties": {"kind": {"const": "check"}}}}
+      ]
+    },
+    "sensor_spec": {
+      "type": "object", "additionalProperties": false,
+      "required": ["format", "model", "source", "nominal_mv_per_g", "sensitivity_tolerance_pct",
+                   "f_lo_hz", "f_hi_hz", "transverse_max_pct", "range_g"],
+      "properties": {
+        "format": {"const": "hertzforge-sensor-spec/1"},
+        "model": {"type": "string", "minLength": 1},
+        "source": {"type": "string"},
+        "nominal_mv_per_g": {"type": "number", "exclusiveMinimum": 0},
+        "sensitivity_tolerance_pct": {"type": "number", "exclusiveMinimum": 0},
+        "f_lo_hz": {"type": "number", "minimum": 0},
+        "f_hi_hz": {"type": "number", "exclusiveMinimum": 0},
+        "response": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["f_lo_hz", "f_hi_hz"],
+            "oneOf": [{"required": ["pct"]}, {"required": ["db"]}],
+            "properties": {
+              "f_lo_hz": {"type": "number", "minimum": 0},
+              "f_hi_hz": {"type": "number", "exclusiveMinimum": 0},
+              "pct": {"type": "number", "exclusiveMinimum": 0},
+              "db": {"type": "number", "exclusiveMinimum": 0}
+            }
+          }
+        },
+        "transverse_max_pct": {"type": "number", "minimum": 0},
+        "range_g": {"type": "number", "exclusiveMinimum": 0}
+      }
+    }
+  }
+}
