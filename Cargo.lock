@@ -1466,6 +1466,7 @@ dependencies = [
  "hertzforge-engine",
  "hertzforge-hal",
  "hertzforge-hal-sim",
+ "hertzforge-law-band-average-math",
  "hertzforge-law-host",
  "hertzforge-mimo-laws",
  "hertzforge-module-abi",

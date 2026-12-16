@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ChannelRow } from '$lib/protocol/types';
 import type { LawEntry, LawParam, MimoValidation } from '$lib/protocol/mimo';
+import { fromMimoSetup } from './mimoOpen';
 import {
 	assignRole,
 	breakpointParams,
@@ -279,6 +280,30 @@ describe('the setup on the wire', () => {
 		// The station is the service's (Configure): the setup names no backend.
 		expect('backend' in s).toBe(false);
 		expect(toWireSetup(d, { rows, space: PHYSICAL, reference: null, law: LAW })).toBeNull();
+	});
+
+	it('sends the envelope abort as set: the lines out, lines or bands, and a band width only on bands', () => {
+		const { rows, d } = bench();
+		const wire = () => toWireSetup(d, { rows, space: PHYSICAL, reference: { kind: 'file', path: '/r', sha256: 'b'.repeat(64) }, law: LAW })!.control!;
+		expect(wire()).toMatchObject({ max_lines_out: 10, abort_on: 'lines' });
+		expect('abort_bands_per_octave' in wire()).toBe(false);
+		d.control.max_lines_out = 40;
+		d.control.abort_on = 'bands';
+		// the law's own width: none sent
+		expect(wire()).toMatchObject({ max_lines_out: 40, abort_on: 'bands' });
+		expect('abort_bands_per_octave' in wire()).toBe(false);
+		d.control.abort_bands_per_octave = 12;
+		expect(wire().abort_bands_per_octave).toBe(12);
+		// back on lines, a width left in the form is not sent
+		d.control.abort_on = 'lines';
+		expect('abort_bands_per_octave' in wire()).toBe(false);
+		// and the setup opens again as it was sent
+		d.control.abort_on = 'bands';
+		const opened = fromMimoSetup(toWireSetup(d, { rows, space: PHYSICAL, reference: { kind: 'file', path: '/r', sha256: 'b'.repeat(64) }, law: LAW })!).draft.control;
+		expect(opened).toMatchObject({ max_lines_out: 40, abort_on: 'bands', abort_bands_per_octave: 12 });
+		// a lines-out count that is not a whole number is held in the form
+		d.control.max_lines_out = 2.5;
+		expect(settingErrors(d)['control.max_lines_out']).toBeTruthy();
 	});
 
 	it('under virtual control sends each degree of freedom its own bands, in their order', () => {
