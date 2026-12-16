@@ -248,6 +248,24 @@ fn an_output_that_will_not_stop_plays_zeros_and_the_stop_is_retried() {
     b.arm().unwrap();
 }
 
+/// A fault in the thread that watches the output stops the output at 0 V
+/// and faults the run; it is never swallowed.
+#[test]
+fn a_panic_in_the_output_service_stops_the_output_and_faults_the_run() {
+    let (mut b, p) = running(256);
+    pump(&mut b, 0.2, 1.0);
+    p.panic_on_output_status();
+    let t0 = Instant::now();
+    while p.output_running() && t0.elapsed() < Duration::from_secs(1) {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(!p.output_running(), "the output kept running unwatched");
+    assert_eq!(p.pin_v(), 0.0);
+    let st = b.poll_status();
+    assert!(st.faulted, "{}", st.message);
+    assert!(st.message.contains("panicked"), "{}", st.message);
+}
+
 #[test]
 fn an_unplug_mid_run_is_disconnected() {
     let (mut b, p) = running(256);

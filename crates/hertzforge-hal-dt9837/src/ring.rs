@@ -327,8 +327,39 @@ pub(crate) fn service_once(shared: &Shared) {
     }
 }
 
+fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
+    p.downcast_ref::<&str>()
+        .map(|s| s.to_string())
+        .or_else(|| p.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "no message".into())
+}
+
+/// A pass of the service panicked: whatever state the ring is in, nothing
+/// watches the output any more, so it is stopped at 0 V.
+fn trip_on_panic(shared: &Shared, what: String) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut ring = shared.ring();
+        let Some(r) = ring.as_mut() else {
+            return;
+        };
+        if r.tripped.is_some() {
+            return;
+        }
+        let mut drv = shared.driver();
+        r.trip(
+            drv.as_mut(),
+            DtError::Underrun(format!(
+                "the output service thread panicked ({what}); the output was stopped and set \
+                 to 0 V"
+            )),
+        );
+    }));
+}
+
 /// The service thread: [`service_once`] every [`SERVICE_POLL`] until told to
-/// stop. A panic inside one pass is caught and the thread goes on.
+/// stop. A panic inside a pass trips the output (zeroed, stopped, 0 V) and is
+/// recorded as the reason, so the run sees it; the thread goes on to retry a
+/// stop that failed.
 pub(crate) struct Service {
     stop: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
@@ -343,9 +374,12 @@ impl Service {
             .spawn(move || {
                 while !flag.load(Ordering::Acquire) {
                     std::thread::sleep(SERVICE_POLL);
-                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let pass = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         service_once(&shared)
                     }));
+                    if let Err(p) = pass {
+                        trip_on_panic(&shared, panic_text(p.as_ref()));
+                    }
                 }
             })?;
         Ok(Service {

@@ -280,6 +280,12 @@ impl EmulatorProbe {
         s.input.as_ref().map_or(0, |i| i.frames)
     }
 
+    /// Every output status call panics from now on (a fault in the code
+    /// that watches the output).
+    pub fn panic_on_output_status(&self) {
+        self.lock().status_panics = true;
+    }
+
     /// The next `n` output stops fail and leave the scan running (0 clears).
     pub fn fail_output_stops(&self, n: u32) {
         self.lock().failing_stops = n;
@@ -431,6 +437,8 @@ struct Sim {
     input_starts: usize,
     /// Output stops still to refuse.
     failing_stops: u32,
+    /// The output status call panics.
+    status_panics: bool,
 }
 
 impl Sim {
@@ -458,6 +466,7 @@ impl Sim {
             output_starts: 0,
             input_starts: 0,
             failing_stops: 0,
+            status_panics: false,
         }
     }
 
@@ -858,6 +867,10 @@ impl DtDriver for Emulator {
 
     fn output_status(&mut self) -> Result<ScanState, DtError> {
         let mut s = self.lock();
+        if s.status_panics {
+            drop(s);
+            panic!("emulated fault in the output status call");
+        }
         s.check("output status")?;
         s.catch_up();
         Ok(match s.output.as_ref() {
