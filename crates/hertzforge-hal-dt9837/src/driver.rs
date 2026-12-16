@@ -25,13 +25,15 @@ pub(crate) const ERR_DEAD_DEV: i32 = 8;
 pub(crate) const ERR_OVERRUN: i32 = 18;
 pub(crate) const ERR_UNDERRUN: i32 = 19;
 pub(crate) const ERR_BAD_RATE: i32 = 22;
+/// The link to the module could not be made or was lost mid-call.
+pub(crate) const ERR_NO_CONNECTION_ESTABLISHED: i32 = 73;
 
 /// True for the codes that mean the module is gone (unplugged, powered off) as
 /// opposed to a refusal: those map to `HalError::Disconnected`.
 pub(crate) fn is_device_gone(code: i32) -> bool {
     matches!(
         code,
-        ERR_DEV_NOT_CONNECTED | ERR_DEAD_DEV | ERR_DEV_NOT_FOUND
+        ERR_DEV_NOT_CONNECTED | ERR_DEAD_DEV | ERR_DEV_NOT_FOUND | ERR_NO_CONNECTION_ESTABLISHED
     )
 }
 
@@ -233,6 +235,9 @@ mod tests {
     fn only_the_link_lost_codes_count_as_device_gone() {
         assert!(is_device_gone(ERR_DEV_NOT_CONNECTED));
         assert!(is_device_gone(ERR_DEAD_DEV));
+        assert!(is_device_gone(ERR_DEV_NOT_FOUND));
+        assert!(is_device_gone(ERR_NO_CONNECTION_ESTABLISHED));
+        assert_eq!(ERR_NO_CONNECTION_ESTABLISHED, 73, "uldaq.h");
         assert!(!is_device_gone(ERR_OVERRUN));
         assert!(!is_device_gone(ERR_BAD_RATE));
         assert!(!is_device_gone(ERR_NO_ERROR));
