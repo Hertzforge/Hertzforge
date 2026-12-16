@@ -1,8 +1,10 @@
 /**
  * Check for Updates, in the desktop app: the Tauri updater reads the latest release's manifest
  * (`latest.json`, written by the release workflow), says through the native dialogs whether a
- * newer version is published, and on a yes downloads the signed archive, verifies it against the
- * key built into the app, installs it and relaunches. Asked from the app menu or the palette.
+ * newer version is published, and on a yes downloads the signed archive (the macOS app, or the
+ * Windows installer), verifies it against the key built into the app, installs it and relaunches.
+ * Between the download and the install the app takes its own step (`before_install`): on Windows
+ * it stops the services, and refuses while a run is live. Asked from the app menu or the palette.
  * In a browser there is no updater and the command is not offered.
  *
  * When the person turns it on, the app also asks at launch whether a newer version is published
@@ -56,10 +58,12 @@ interface Update {
 	version: string;
 	currentVersion: string;
 	body?: string | null;
-	downloadAndInstall(onEvent?: (said: DownloadEvent) => void): Promise<void>;
+	download(onEvent?: (said: DownloadEvent) => void): Promise<void>;
+	install(): Promise<void>;
 }
 
 interface TauriUpdates {
+	core?: { invoke(command: string): Promise<unknown> };
 	event?: { listen(name: string, handler: () => void): Promise<() => void> };
 	updater?: { check(): Promise<Update | null> };
 	process?: { relaunch(): Promise<void> };
@@ -190,7 +194,11 @@ export async function checkForUpdates(): Promise<string> {
 	let now: UpdateProgress = { version: update.version, phase: 'downloading', received: 0, total: null };
 	updating.now = now;
 	try {
-		await update.downloadAndInstall((said) => (updating.now = now = advanced(now, said)));
+		await update.download((said) => (updating.now = now = advanced(now, said)));
+		// The app's own step between the download and the install: on Windows it stops the services,
+		// whose programs the installer replaces, and refuses while a run is live.
+		await t.core?.invoke('before_install');
+		await update.install();
 	} catch (err) {
 		updating.now = null;
 		const why = err instanceof Error ? err.message : String(err);

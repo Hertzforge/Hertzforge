@@ -82,15 +82,28 @@ describe('an update on its way in', () => {
 		expect(progressWords(now)).toBe('Downloading 3.0 MB');
 	});
 
-	function updater(install: (onEvent?: (said: DownloadEvent) => void) => Promise<void>) {
+	function updater(
+		download: (onEvent?: (said: DownloadEvent) => void) => Promise<void>,
+		beforeInstall: () => Promise<unknown> = () => Promise.resolve(null)
+	) {
 		const seen: (UpdateProgress | null)[] = [];
 		const said: string[] = [];
+		const did: string[] = [];
 		(globalThis as { __TAURI__?: unknown }).__TAURI__ = {
-			updater: { check: () => Promise.resolve({ version: '9.9.9', currentVersion: '9.9.8', downloadAndInstall: install }) },
+			core: { invoke: (command: string) => (did.push(command), beforeInstall()) },
+			updater: {
+				check: () =>
+					Promise.resolve({
+						version: '9.9.9',
+						currentVersion: '9.9.8',
+						download: (onEvent?: (said: DownloadEvent) => void) => (did.push('download'), download(onEvent)),
+						install: () => (did.push('install'), Promise.resolve())
+					})
+			},
 			dialog: { ask: () => Promise.resolve(true), message: (text: string) => (said.push(text), Promise.resolve()) },
-			process: { relaunch: () => (seen.push(updating.now), Promise.resolve()) }
+			process: { relaunch: () => (did.push('relaunch'), seen.push(updating.now), Promise.resolve()) }
 		};
-		return { seen, said };
+		return { seen, said, did };
 	}
 
 	it('shows the download, the install and the relaunch, and nothing after', async () => {
@@ -106,6 +119,16 @@ describe('an update on its way in', () => {
 		expect(app.seen.map((now) => now?.phase)).toEqual(['downloading', 'downloading', 'installing', 'relaunching']);
 		expect(app.seen[0]).toMatchObject({ version: '9.9.9', received: 0, total: null });
 		expect(app.seen[1]).toMatchObject({ received: 4 * MB, total: 10 * MB });
+		expect(updating.now).toBeNull();
+		expect(app.did).toEqual(['download', 'before_install', 'install', 'relaunch']);
+	});
+
+	it('installs nothing when the app refuses between the download and the install', async () => {
+		const live = 'A Random run is live on the shaker.\n\nStop the test, then install the update.';
+		const app = updater(() => Promise.resolve(), () => Promise.reject(live));
+		expect(await checkForUpdates()).toBe(`The update did not install: ${live}`);
+		expect(app.did).toEqual(['download', 'before_install']);
+		expect(app.said).toEqual([`The update did not install: ${live}`]);
 		expect(updating.now).toBeNull();
 	});
 
@@ -156,7 +179,7 @@ describe('the check at launch', () => {
 	});
 
 	it('finds a newer version, and does nothing about it', async () => {
-		const app = await opened((did) => Promise.resolve({ version: '9.9.9', currentVersion: '9.9.8', downloadAndInstall: () => (did.push('install'), Promise.resolve()) }));
+		const app = await opened((did) => Promise.resolve({ version: '9.9.9', currentVersion: '9.9.8', download: () => Promise.resolve(), install: () => (did.push('install'), Promise.resolve()) }));
 		expect(await app.updates.publishedAtLaunch(app.on)).toBe('newer');
 		expect(app.did).toEqual(['check']);
 		expect(app.heard).toEqual(['newer']);
@@ -198,7 +221,7 @@ describe('the check at launch', () => {
 		const current = await opened(() => Promise.resolve(null));
 		await current.updates.checkForUpdates();
 		expect(current.heard).toEqual(['current']);
-		const newer = await opened(() => Promise.resolve({ version: '9.9.9', currentVersion: '9.9.8', downloadAndInstall: () => Promise.resolve() }));
+		const newer = await opened(() => Promise.resolve({ version: '9.9.9', currentVersion: '9.9.8', download: () => Promise.resolve(), install: () => Promise.resolve() }));
 		await newer.updates.checkForUpdates();
 		expect(newer.heard).toEqual(['newer']);
 		const silent = await opened(() => Promise.reject(new Error('error sending request')));
