@@ -29,6 +29,7 @@
 
 pub mod delegated;
 pub mod discovery;
+pub mod iepe_settle;
 pub mod stream;
 
 pub use discovery::{DiscoveredChannel, DiscoveredDevice};
