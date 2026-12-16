@@ -2017,6 +2017,7 @@ plain words: it never names a protocol method.
 | `mixed_simulated_and_real` | `refused` | The selection mixes driver-simulated and physical devices | `simulated`, `real` |
 | `mixed_timing_families` | `refused` | The selection spans devices that cannot share one sample clock | `families` |
 | `not_enough_channels` | `refused` | The selected devices have fewer channels than the table uses | `want_inputs`, `want_outputs`, `have_inputs`, `have_outputs` |
+| `calibration_refused` | `refused` | The station's calibration refused it: its policy refuses a station that is not in calibration, its policy file cannot be read, or its calibration record sets a correction too large to apply (docs/calibration-record.md). Nothing is driven | |
 | `hardware_busy` | `refused` | Another program holds the NI hardware | `holder` |
 | `start_withdrawn` | `refused` | `mimo_random.start`: the station was not ready within 60 s, so the start was withdrawn; nothing was driven, and the run ends `start_withdrawn` once the station is built (or its tasks made) and released | |
 | `record_unwritable` | `refused` | `random.arm`, `random.start`, `sine.arm`, `sine.start`, `shock.arm`, `shock.start`, `srs.arm`, `srs.start`, `twr.arm`, `twr.start`, `mimo_random.start`, `mimo_shock.arm`, `mimo_shock.start`, `explorer.start`, `recorder.start`, `mixed.arm` or `mixed.start`: the run's record (its folder, `run.json`, `table.json` or `setup.json`) cannot be written in the data folder; nothing is armed | `path`, `reason` |

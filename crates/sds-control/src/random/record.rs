@@ -177,7 +177,9 @@ fn station_json(f: &ArmFacts<'_>) -> Value {
 }
 
 /// The manifest's `station`: its kind and class, the station's label and backend,
-/// every device with its model and serial number, and its clock.
+/// every device with its model and serial number, its clock, and, for a hardware
+/// station on a service with a data folder, its `calibration` (the status, the
+/// record and the corrections in force; docs/calibration-record.md).
 pub fn station_member(
     sim: bool,
     class: StationClass,
@@ -202,14 +204,18 @@ pub fn station_member(
         hertzforge_hal::ClockDomain::Independent => "independent",
         _ => "unknown",
     };
-    json!({
+    let mut station = json!({
         "kind": if sim { "sim" } else { "ni" },
         "class": class_name(class),
         "label": provenance.station_label,
         "backend": provenance.backend_kind,
         "devices": listed,
         "clock": clock,
-    })
+    });
+    if let Some(cal) = &provenance.calibration {
+        station["calibration"] = serde_json::to_value(cal).unwrap_or(Value::Null);
+    }
+    station
 }
 
 fn sim_json(f: &ArmFacts<'_>) -> Option<Value> {

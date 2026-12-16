@@ -28,7 +28,9 @@
 		| 'system'
 		| 'trash'
 		| 'reset'
-		| 'chevron';
+		| 'chevron'
+		| 'check'
+		| 'update';
 </script>
 
 <script lang="ts">
@@ -106,6 +108,10 @@
 		<path d="M8 3H3v5M12 3h5v5M8 17H3v-5M12 17h5v-5" />
 	{:else if name === 'restore'}
 		<path d="M3 8h5V3M17 8h-5V3M3 12h5v5M17 12h-5v5" />
+	{:else if name === 'check'}
+		<path d="M4.5 10.5l3.5 3.5 7.5-8" />
+	{:else if name === 'update'}
+		<path d="M10 16V4.5M5 9.5l5-5 5 5" />
 	{:else if name === 'close'}
 		<path d="M5 5l10 10M15 5L5 15" />
 	{:else if name === 'tool'}
