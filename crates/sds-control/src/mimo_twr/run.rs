@@ -1119,7 +1119,10 @@ impl Actor {
                     hertzforge_station::lock::LockError::Held(h) => MethodError::named(
                         ErrorCode::Refused,
                         "hardware_busy",
-                        format!("Another program holds the station's hardware: {}", h.advice()),
+                        format!(
+                            "Another program holds the station's hardware: {}",
+                            h.advice()
+                        ),
                     )
                     .with_detail(json!({"holder": h.advice()})),
                     hertzforge_station::lock::LockError::Io(m) => refuse("arm_refused", m),
@@ -1172,12 +1175,7 @@ impl Actor {
         );
         let station_facts = crate::shock::record::StationFacts {
             source: crate::station::source_of(class),
-            station: rec::station_member(
-                class,
-                &provenance,
-                &ctx.devices,
-                &caps,
-            ),
+            station: rec::station_member(class, &provenance, &ctx.devices, &caps),
             sim: rec::sim_value(&ctx.station, class),
             build: rec::build_value(provenance.core_build),
             output_latency: match &caps.output_buffer {
@@ -2560,11 +2558,9 @@ mod tests {
         let s = structure(&spec).unwrap();
         let r = reference(&spec, s);
         let c = config(&spec, s, &r, "matrix", 1.0);
-        assert!(c
-            .channels
-            .iter()
-            .any(|ch| ch.role == hertzforge_mimo_twr::ChannelRole::Drive
-                && ch.ceiling_vpk.is_none()));
+        assert!(c.channels.iter().any(
+            |ch| ch.role == hertzforge_mimo_twr::ChannelRole::Drive && ch.ceiling_vpk.is_none()
+        ));
         let fs_hz = c.fs_hz;
         let plans = [
             StationPlan::Ni {
@@ -2593,7 +2589,13 @@ mod tests {
     #[test]
     fn mimo_twr_a_station_class_changed_between_the_law_gate_and_arm_refuses_the_arm() {
         use StationClass as C;
-        let all = [C::HertzforgeSim, C::NiSimulated, C::NiReal];
+        let all = [
+            C::HertzforgeSim,
+            C::NiSimulated,
+            C::NiReal,
+            C::Dt9837Emulated,
+            C::Dt9837Real,
+        ];
         for gate in all {
             for armed in all {
                 let r = same_station_class(gate, armed);

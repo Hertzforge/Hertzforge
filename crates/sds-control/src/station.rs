@@ -597,9 +597,8 @@ impl Stations {
                 Ok(devices) => {
                     let mut listed = devices_json(devices);
                     for (entry, d) in listed.iter_mut().zip(devices) {
-                        entry["experimental"] = Value::from(hertzforge_station::is_experimental(
-                            dt9837_class_of(d),
-                        ));
+                        entry["experimental"] =
+                            Value::from(hertzforge_station::is_experimental(dt9837_class_of(d)));
                     }
                     m.insert("available".into(), Value::from(true));
                     m.insert("unavailable".into(), Value::Null);
@@ -1101,7 +1100,11 @@ impl StationPlan {
     /// The hardware station `selection` arms on with `table` at `fs_hz`: its
     /// devices and the channels the table binds. `None` for the simulator, whose
     /// plan each test type states itself.
-    pub fn hardware(selection: &Selection, table: &ChannelTable, fs_hz: f64) -> Option<StationPlan> {
+    pub fn hardware(
+        selection: &Selection,
+        table: &ChannelTable,
+        fs_hz: f64,
+    ) -> Option<StationPlan> {
         let (inputs, outputs) = hertzforge_station::physical_from_table(table);
         match selection {
             Selection::Sim => None,
@@ -1575,6 +1578,34 @@ mod tests {
             "driver-simulated NI is not hardware"
         );
         assert_eq!(sel["source"], "SIM");
+    }
+
+    /// A view states its source from the class's protocol name: every class's name
+    /// reads back to the class, and to the source the class gives. Only physical
+    /// devices are HARDWARE.
+    #[test]
+    fn every_class_name_reads_back_to_its_class_and_source() {
+        use StationClass as C;
+        for class in [
+            C::HertzforgeSim,
+            C::NiSimulated,
+            C::NiReal,
+            C::Dt9837Emulated,
+            C::Dt9837Real,
+        ] {
+            let name = class_name(class);
+            assert_eq!(class_from_name(name), Some(class), "{name}");
+            assert_eq!(source_of_name(name), source_of(class), "{name}");
+            assert_eq!(source_of(class) == "HARDWARE", is_physical(class), "{name}");
+        }
+        assert_eq!(source_of(C::Dt9837Real), "HARDWARE");
+        assert_eq!(source_of(C::Dt9837Emulated), "SIM");
+        assert_eq!(class_from_name("dt9837"), None, "a kind is not a class");
+        assert_eq!(
+            source_of_name("dt9837"),
+            "HARDWARE",
+            "an unknown name is not SIM"
+        );
     }
 
     #[test]

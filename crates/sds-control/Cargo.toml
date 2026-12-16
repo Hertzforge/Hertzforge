@@ -177,4 +177,6 @@ nix = { version = "0.29", default-features = false, features = ["user"] }
 # This package with its test feature (see `[features]`).
 sds-control = { path = ".", features = ["seat-test-folder"] }
 hertzforge-engine = { path = "../hertzforge-engine" }
+# The DT9837A emulator's own scan, for the station tests (tests/dt9837_station.rs).
+hertzforge-hal-dt9837 = { path = "../hertzforge-hal-dt9837" }
 tokio-tungstenite = { version = "0.24", default-features = false, features = ["handshake", "connect"] }

@@ -827,14 +827,12 @@ pub fn resolve_dt9837(
     }
     let found = || all.iter().map(|d| d.id.clone()).collect::<Vec<_>>();
     let device = match &sel.device {
-        Some(want) => all
-            .iter()
-            .find(|d| &d.id == want)
-            .cloned()
-            .ok_or_else(|| StationBuildError::Dt9837DeviceAbsent {
+        Some(want) => all.iter().find(|d| &d.id == want).cloned().ok_or_else(|| {
+            StationBuildError::Dt9837DeviceAbsent {
                 missing: want.clone(),
                 found: found(),
-            })?,
+            }
+        })?,
         None if all.len() == 1 => all[0].clone(),
         None => return Err(StationBuildError::Dt9837DeviceNotChosen { found: found() }),
     };
@@ -936,8 +934,8 @@ fn build_dt9837(
     } = binding;
     // `configure` replaces every assignment from the channel table, as on NI; the
     // station is built on the bound channels so `open()` is legal before it.
-    let cfg = hertzforge_hal_dt9837::DtConfig::from_physical(&inputs, &outputs)
-        .map_err(dt9837_error)?;
+    let cfg =
+        hertzforge_hal_dt9837::DtConfig::from_physical(&inputs, &outputs).map_err(dt9837_error)?;
     // The driver the scan found the device on: the emulator is never substituted
     // for a card, and a card never for the emulator.
     let choice = if device.simulated {
@@ -2687,7 +2685,9 @@ mod tests {
     #[test]
     fn every_dt9837_refusal_is_typed() {
         let unavailable = resolve_dt9837(
-            Err(StationBuildError::Dt9837DriverUnavailable("no uldaq".into())),
+            Err(StationBuildError::Dt9837DriverUnavailable(
+                "no uldaq".into(),
+            )),
             &dt_sel("DT0"),
         );
         assert!(matches!(
@@ -2759,10 +2759,13 @@ mod tests {
             })
         );
         // The emulator is not experimental, so it needs no acknowledgment.
-        assert!(resolve_dt9837(Ok(vec![dt("emu0", true)]), &Dt9837Selection {
-            acknowledge_experimental: false,
-            ..dt_sel("emu0")
-        })
+        assert!(resolve_dt9837(
+            Ok(vec![dt("emu0", true)]),
+            &Dt9837Selection {
+                acknowledge_experimental: false,
+                ..dt_sel("emu0")
+            }
+        )
         .is_ok());
     }
 
@@ -2774,7 +2777,7 @@ mod tests {
     /// module services consult the same gate after `open`.
     ///
     /// RED-MUTATION: give `Dt9837Real` `is_hardware() == false` and the open-loop
-    /// refusal turns green-to-red; the capture-only line guards the other side.
+    /// refusal goes red; the capture-only line guards the other side.
     #[test]
     fn a_physical_dt9837_refuses_every_driven_run_and_allows_capture() {
         use hertzforge_module_abi::{arm_gate, Resolution, UnsupportedReason};
@@ -2796,7 +2799,13 @@ mod tests {
             assert!(refused.is_err(), "{module} armed on a physical DT9837A");
         }
         assert_eq!(
-            arm_gate(&caps, built.station, Resolution::host_open_loop(), None, rate),
+            arm_gate(
+                &caps,
+                built.station,
+                Resolution::host_open_loop(),
+                None,
+                rate
+            ),
             Err(UnsupportedReason::NoAbortLatencyBound {
                 station: StationClass::Dt9837Real
             })
@@ -2808,8 +2817,8 @@ mod tests {
         );
         // The emulator is built on the emulator driver, with its own class and
         // no acknowledgment.
-        let emu = dt9837_station_from_scan(vec![dt("emu0", true)], &dt_sel("emu0"), 256)
-            .expect("builds");
+        let emu =
+            dt9837_station_from_scan(vec![dt("emu0", true)], &dt_sel("emu0"), 256).expect("builds");
         assert_eq!(emu.station, StationClass::Dt9837Emulated);
         assert_eq!(emu.provenance.driver_simulated, Some(true));
         assert_eq!(emu.provenance.experimental_acknowledged, None);
