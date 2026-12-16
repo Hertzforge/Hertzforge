@@ -185,6 +185,7 @@ sds-control             tests/mimo_service.rs                  mimo_random_a_sto
 # ------------------------------------------------------- run-thread failure
 hertzforge-engine       tests/delivery.rs                      an_output_that_never_accepts_is_a_faulted_stop            run-thread-failure  an output that never accepts ends the run as a fault
 hertzforge-engine       tests/delivery.rs                      an_output_that_accepts_zero_while_claiming_space_is_a_faulted_stop  run-thread-failure  an output that lies about its space ends the run
+hertzforge-engine       tests/delivery.rs                      a_step_that_only_pushes_gets_an_empty_drive_vector_each_block authority  the drive delivered is each block's own, never the first replayed
 hertzforge-engine       tests/safety_gates.rs                  an_eternally_silent_input_is_a_faulted_stop_not_a_clean_end  run-thread-failure  a silent input ends the run as a fault
 hertzforge-hal          src/stream.rs                          an_endless_no_data_yet_is_a_bounded_stall_error           run-thread-failure  a stream that never delivers is a bounded error
 hertzforge-hal          src/delegated/testing.rs               a_scripted_fault_faults_the_device_and_only_the_emergency_stop_clears_it  run-thread-failure  a device fault holds until the emergency stop
