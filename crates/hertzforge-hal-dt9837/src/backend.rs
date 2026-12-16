@@ -927,7 +927,6 @@ impl Backend for Dt9837Backend {
                 HalError::Io(format!("could not start the output service thread: {e}"))
             })?);
         }
-        self.overloads = vec![false; self.cfg.inputs.len()];
         self.check_first_block = !self.settle_channels().is_empty();
         self.state = State::Running;
         Ok(())

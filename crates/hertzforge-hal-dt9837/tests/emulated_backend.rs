@@ -211,6 +211,56 @@ fn an_input_at_98_percent_of_its_range_latches_the_overload() {
     assert_eq!(overload_at(9.7), vec![false]);
 }
 
+/// The overload latches from configure to configure: a new start does not
+/// clear it, the next configure does.
+#[test]
+fn an_overload_stays_latched_across_starts_until_the_next_configure() {
+    let level = std::sync::Arc::new(std::sync::Mutex::new(9.9f64));
+    let (mut b, p) = backend(params(0.0, 64), in_only(), RATE, BLOCK);
+    let l = std::sync::Arc::clone(&level);
+    p.set_plant(Box::new(move |_t, _drive, inputs| {
+        inputs[0] = *l.lock().unwrap()
+    }));
+    let mut buf = vec![0.0f32; BLOCK];
+    b.open().unwrap();
+    b.arm().unwrap();
+    b.start().unwrap();
+    p.advance(0.05);
+    assert!(matches!(
+        b.read_input(&mut buf).unwrap(),
+        InputRead::Frames(_)
+    ));
+    assert_eq!(b.input_overloads(), vec![true]);
+    b.stop().unwrap();
+    // A quiet second run: still latched.
+    *level.lock().unwrap() = 0.1;
+    b.arm().unwrap();
+    b.start().unwrap();
+    p.advance(0.05);
+    assert!(matches!(
+        b.read_input(&mut buf).unwrap(),
+        InputRead::Frames(_)
+    ));
+    assert_eq!(b.input_overloads(), vec![true], "a start cleared the latch");
+    b.stop().unwrap();
+    let mut c = Channel::new(1);
+    c.role = ChannelRole::Control;
+    c.units = Units::VoltageV;
+    c.sensitivity_mv_per_eu = 1000.0;
+    c.range_max = 10.0;
+    let table = ChannelTable {
+        channels: vec![c],
+        ..ChannelTable::default()
+    };
+    b.configure(&table, &AcquisitionConfig::new(RATE, BLOCK))
+        .unwrap();
+    assert_eq!(
+        b.input_overloads(),
+        vec![false],
+        "configure did not clear it"
+    );
+}
+
 fn iepe_table(sens: f64, range: f64) -> ChannelTable {
     let mut c = Channel::new(1);
     c.role = ChannelRole::Control;
