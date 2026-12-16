@@ -140,6 +140,7 @@ pub const NAMED: &[(&str, &str, &[&str])] = &[
         &["calibrateSensorState"],
     ),
     ("calibrate.sensor.results", "params", &["ignoredParams"]),
+    ("calibrate.sensor.library", "params", &["ignoredParams"]),
     (
         "seat.setup_ready",
         "result",

@@ -755,6 +755,12 @@ impl Backend for TrackedBackend {
     fn output_step_v(&self) -> Option<f64> {
         self.inner.output_step_v()
     }
+    fn read_teds(
+        &mut self,
+        input: &str,
+    ) -> Result<Option<hertzforge_hal::Teds>, hertzforge_hal::HalError> {
+        self.inner.read_teds(input)
+    }
 }
 
 /// The HERTZFORGE-SIM station. Infallible: a software plant has nothing to fail at
@@ -1592,9 +1598,23 @@ mod tests {
             fn output_step_v(&self) -> Option<f64> {
                 Some(0.0003)
             }
+            fn read_teds(
+                &mut self,
+                _input: &str,
+            ) -> Result<Option<hertzforge_hal::Teds>, HalError> {
+                Ok(Some(hertzforge_hal::Teds::decode(43 | 3021 << 14).unwrap()))
+            }
         }
 
         let mut wrapped = TrackedBackend::wrap(Box::new(Reporting));
+        assert_eq!(
+            wrapped
+                .read_teds("Dev1/ai0")
+                .unwrap()
+                .map(|t| t.model_number),
+            Some(3021),
+            "the station wrapper swallowed the sensor's TEDS"
+        );
         assert_eq!(
             wrapped.take_stop_drive(),
             vec![0.1, 0.0],

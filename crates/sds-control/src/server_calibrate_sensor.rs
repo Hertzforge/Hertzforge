@@ -20,19 +20,23 @@ use crate::calibrate::sensor_run::{mode_name, FolderParts, Prepared, RecordParts
 use crate::calibrate::station::{EngineStation, Flags, Opened, Opener};
 use crate::protocol::{self, MethodError};
 use crate::station::{self, Selection};
+use crate::table;
 use hertzforge_calibration::procedure::PlanChannel;
 use hertzforge_calibration::record::{ChannelRef, Device, Direction};
+use hertzforge_calibration::sensor::library;
 use hertzforge_calibration::sensor::procedure::{
     Seat, SensorMode, SensorOptions, SensorPlanInput, SensorSession, SensorSettings,
     StationRecordInForce, StationSide, TestSensor,
 };
 use hertzforge_calibration::sensor::record::StationInForce;
 use hertzforge_calibration::sensor::record::{Interface as SensorInterface, Mounting, Sensor};
+use hertzforge_calibration::sensor::SensorRecord;
 use hertzforge_calibration::sensor::{spec as sensor_spec, ReferenceGauge, SensorSpec};
 use hertzforge_calibration::spec::Coupling;
 use hertzforge_calibration::store;
+use hertzforge_channel_table::ChannelTable;
 use hertzforge_channel_table::Interface;
-use hertzforge_hal::DiscoveredDevice;
+use hertzforge_hal::{DiscoveredDevice, HalError, Teds};
 use hertzforge_hal_sim::CalibrationStack;
 use hertzforge_module_abi::StationClass;
 use serde_json::{json, Map, Value};
@@ -356,7 +360,7 @@ impl Service {
             .unwrap_or("")
             .to_owned();
         let channel_mv_per_g = protocol::param_f64(params, "channel_mv_per_g")?;
-        let sensor: Sensor =
+        let mut sensor: Sensor =
             serde_json::from_value(entry(params, "sensor", "the sensor compared")?)
                 .map_err(bad("sensor", "the sensor compared"))?;
         let reference: ReferenceGauge =
@@ -478,6 +482,26 @@ impl Service {
         )?;
         let shape = narrowed(shape, r, t, o);
         let simulated = stack.is_some();
+        if [&sensor.make, &sensor.model, &sensor.serial]
+            .iter()
+            .any(|f| f.trim().is_empty())
+        {
+            let name = shape.input_names[1].clone();
+            let read = match &stack {
+                Some(s) => s.backend(self.sim_speed()).read_teds(&name),
+                None => {
+                    let mut open = self.calibration_opener(&shape, None);
+                    let n = name.clone();
+                    tokio::task::spawn_blocking(move || {
+                        let mut opened = open().map_err(HalError::Io)?;
+                        opened.backend.read_teds(&n)
+                    })
+                    .await
+                    .unwrap_or_else(|e| Err(HalError::Io(e.to_string())))
+                }
+            };
+            fill_from_teds(&mut sensor, &name, read, &mut notes);
+        }
         let records = store::dir(&self.opts.data_root);
         let station_dir = if simulated {
             records.join(SIMULATED_RECORDS)
@@ -516,6 +540,7 @@ impl Service {
                 })
             }
         };
+        let serial = sensor.serial.trim().to_owned();
         let input = SensorPlanInput {
             mode,
             test: TestSensor {
@@ -662,6 +687,7 @@ impl Service {
                 folder,
                 station_json: station_json(&shape),
                 notes,
+                serial: serial.clone(),
             },
             notify,
         );
@@ -838,6 +864,13 @@ impl Service {
     }
 
     /// `calibrate.sensor.review`: a person accepts the sensitivity found, or not.
+    /// An acceptance takes the sensitivity into the sensor library and, with
+    /// `apply_to_table`, into every channel table row bound to the sensor's serial
+    /// (its sensitivity in the row's unit, and its expiration the due date), the
+    /// way a person's edit of the table is made. Applying to the table is refused,
+    /// before anything is accepted, while another run is armed or running, when no
+    /// row is bound to the serial, and when a bound row's unit is not one an
+    /// accelerometer's sensitivity converts to.
     pub(super) async fn calibrate_sensor_review(
         &self,
         conn: &Conn,
@@ -846,14 +879,320 @@ impl Service {
         Self::calibration_person_only(conn, "Accepting a sensor's sensitivity")?;
         let accept = protocol::param_bool(params, "accept")?
             .ok_or_else(|| MethodError::bad_params("accept", "true to accept, false to decline"))?;
+        let apply = protocol::param_bool(params, "apply_to_table")?.unwrap_or(false);
+        if apply && !accept {
+            return Err(MethodError::bad_params(
+                "apply_to_table",
+                "A declined sensitivity is not applied to the channel table.",
+            ));
+        }
         let (run, by) = self.sensor_answering(conn).await?;
+        if apply {
+            let inner = self.inner.lock().await;
+            Self::table_open_to_change(&inner)?;
+            table_changes(&inner.table.table, &run.serial, 1.0)?;
+        }
         let r = run.clone();
         tokio::task::spawn_blocking(move || r.review(Seat::Person, &by, accept))
             .await
             .map_err(|e| refused("wrong_step", e.to_string()))?
             .map_err(|e| refused("wrong_step", e))?;
+        if accept {
+            self.take_acceptance(conn, &run, apply).await;
+        }
         Ok(run.state_json())
     }
+
+    /// Refused while a run other than the sensor calibration under review is
+    /// armed or running, or a simulation runs: the table a run uses is not
+    /// changed under it.
+    fn table_open_to_change(inner: &super::Inner) -> Result<(), MethodError> {
+        inner.run_active_beside(true)?;
+        if inner.sim_running() {
+            return Err(refused(
+                "run_active",
+                "A simulation is running; the channel table is not changed under it.",
+            ));
+        }
+        Ok(())
+    }
+
+    /// After an acceptance: the sensor library takes the record's value, and, when
+    /// asked, the channel table rows bound to the serial take it. What was done,
+    /// or why not, goes into the run's state as `applied`.
+    async fn take_acceptance(&self, conn: &Conn, run: &Arc<SensorRun>, apply: bool) {
+        let dir = {
+            let d = store::library_dir(&self.opts.data_root);
+            if run.stack().is_some() {
+                d.join(SIMULATED_RECORDS)
+            } else {
+                d
+            }
+        };
+        let read = run
+            .record_file()
+            .ok_or_else(|| "the record was not written".to_owned())
+            .and_then(|(path, sha)| {
+                std::fs::read_to_string(&path)
+                    .map_err(|e| format!("{}: {e}", path.display()))
+                    .and_then(|t| SensorRecord::from_json(&t))
+                    .map(|r| (r, sha))
+            });
+        let (library, record) = match read {
+            Err(e) => (json!({"error": e}), None),
+            Ok((record, sha)) => {
+                let d = dir.clone();
+                let rec = record.clone();
+                let written = tokio::task::spawn_blocking(move || library::accept(&d, &rec, &sha))
+                    .await
+                    .unwrap_or_else(|e| Err(e.to_string()));
+                match written {
+                    Ok(w) => (
+                        json!({"serial": w.entry.serial, "version": w.entry.version,
+                               "path": w.path.display().to_string(),
+                               "sensitivity_mv_per_g": w.entry.current.sensitivity_mv_per_g,
+                               "due_on": w.entry.current.due_on.map(|d| d.to_string())}),
+                        Some(record),
+                    ),
+                    Err(e) => (json!({"error": e}), Some(record)),
+                }
+            }
+        };
+        let table = match (apply, &record) {
+            (false, _) => Value::Null,
+            (true, None) => json!({"error": "the record could not be read, so no row was changed"}),
+            (true, Some(record)) => match self.apply_to_table(conn, record).await {
+                Ok(v) => v,
+                Err(e) => json!({"error": e.message}),
+            },
+        };
+        let mut words = match library.get("error") {
+            None => format!(
+                "the sensor library holds serial {} at version {}",
+                run.serial, library["version"]
+            ),
+            Some(e) => format!(
+                "the sensor library was not changed: {}",
+                e.as_str().unwrap_or("")
+            ),
+        };
+        if apply {
+            words.push_str(&match table.get("error") {
+                None => format!(
+                    "; channel table revision {} has the new sensitivity on {} row(s)",
+                    table["revision"],
+                    table["rows"].as_array().map_or(0, Vec::len)
+                ),
+                Some(e) => format!(
+                    "; the channel table was not changed: {}",
+                    e.as_str().unwrap_or("")
+                ),
+            });
+        }
+        run.set_applied(json!({"library": library, "table": table}), words);
+    }
+
+    /// The rows bound to the record's sensor take its accepted sensitivity, in
+    /// each row's unit, and its due date as their expiration, through the same
+    /// checks and the same keeping a person's edit of the table gets.
+    async fn apply_to_table(
+        &self,
+        conn: &Conn,
+        record: &SensorRecord,
+    ) -> Result<Value, MethodError> {
+        let a = record
+            .acceptance
+            .as_ref()
+            .ok_or_else(|| refused("not_accepted", "the record holds no acceptance"))?;
+        let due = a
+            .due_on
+            .ok_or_else(|| refused("no_due_date", "the record holds no due date"))?;
+        let mut inner = self.inner.lock().await;
+        inner.session.require_controller(conn.id)?;
+        Self::table_open_to_change(&inner)?;
+        let changes = table_changes(
+            &inner.table.table,
+            record.sensor.serial.trim(),
+            a.as_left_mv_per_g,
+        )?;
+        let mut t = inner.table.table.clone();
+        let mut rows = Vec::new();
+        for (i, mv_per_eu) in changes {
+            let c = &mut t.channels[i];
+            rows.push(json!({
+                "index": c.index,
+                "description": c.description,
+                "units": table::unit_name(&c.units),
+                "sensitivity_mv_per_eu": mv_per_eu,
+                "was_mv_per_eu": c.sensitivity_mv_per_eu,
+                "expiration": due.to_string(),
+                "was_expiration": c.analysis.expiration,
+            }));
+            c.sensitivity_mv_per_eu = mv_per_eu;
+            c.analysis.expiration = due.to_string();
+        }
+        let report = table::validate(&t, &inner.ctx());
+        if !report.errors.is_empty() {
+            return Err(refused(
+                "table_invalid",
+                format!(
+                    "the table with the new sensitivity does not check: {}",
+                    report.to_json()
+                ),
+            ));
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs_f64())
+            .unwrap_or(0.0);
+        inner.table.table = t;
+        inner.table.revision += 1;
+        inner.table.keep(now);
+        let revision = inner.table.revision;
+        self.emit("channels.changed", inner.table.get(&inner.ctx()));
+        Ok(json!({"revision": revision, "rows": rows}))
+    }
+
+    /// `calibrate.sensor.library`: the station's sensor library, the
+    /// simulator's apart, and the files that are not entries.
+    pub(super) async fn calibrate_sensor_library(&self) -> Value {
+        let root = store::library_dir(&self.opts.data_root);
+        tokio::task::spawn_blocking(move || {
+            let read = |dir: &Path| {
+                let l = library::load(dir);
+                let entries: Vec<Value> = l
+                    .entries
+                    .iter()
+                    .map(|s| {
+                        let mut v = serde_json::to_value(&s.entry).unwrap_or(Value::Null);
+                        v["path"] = Value::from(s.path.display().to_string());
+                        v
+                    })
+                    .collect();
+                let refused: Vec<Value> = l
+                    .refused
+                    .iter()
+                    .map(|(p, why)| json!({"path": p.display().to_string(), "why": why}))
+                    .collect();
+                (entries, refused)
+            };
+            let (entries, mut unusable) = read(&root);
+            let (simulated, more) = read(&root.join(SIMULATED_RECORDS));
+            unusable.extend(more);
+            json!({"entries": entries, "simulated": simulated, "unusable": unusable})
+        })
+        .await
+        .unwrap_or(Value::Null)
+    }
+}
+
+/// The rows of `table` bound to `serial` (by their serial number column), each
+/// with `mv_per_g` in its own unit; refused when none is bound or a bound row's
+/// unit is not one an accelerometer's sensitivity converts to.
+fn table_changes(
+    table: &ChannelTable,
+    serial: &str,
+    mv_per_g: f64,
+) -> Result<Vec<(usize, f64)>, MethodError> {
+    let serial = serial.trim();
+    let bound: Vec<usize> = table
+        .channels
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| !serial.is_empty() && c.analysis.serial_number.trim() == serial)
+        .map(|(i, _)| i)
+        .collect();
+    if bound.is_empty() {
+        return Err(refused(
+            "no_bound_rows",
+            format!(
+                "No channel table row is bound to serial {serial:?} (its serial number column); \
+                 accept without applying, or bind the row first."
+            ),
+        ));
+    }
+    bound
+        .into_iter()
+        .map(|i| {
+            let c = &table.channels[i];
+            library::mv_per_eu(mv_per_g, &table::unit_name(&c.units))
+                .map(|v| (i, v))
+                .map_err(|e| {
+                    refused(
+                        "unit_unknown",
+                        format!(
+                            "Channel {} is bound to serial {serial:?}, and {e}.",
+                            c.index
+                        ),
+                    )
+                })
+        })
+        .collect()
+}
+
+/// The sensor's identity from its TEDS where the operator left it blank, with a
+/// note of what was read or why nothing was.
+fn fill_from_teds(
+    sensor: &mut Sensor,
+    input: &str,
+    read: Result<Option<Teds>, HalError>,
+    notes: &mut Vec<String>,
+) {
+    let teds = match read {
+        Ok(Some(t)) => t,
+        Ok(None) => {
+            notes.push(format!(
+                "the test sensor on {input} has no TEDS; its identity is as entered"
+            ));
+            return;
+        }
+        Err(HalError::Unsupported(_)) => {
+            notes.push(
+                "this station does not read TEDS; the sensor's identity is as entered".into(),
+            );
+            return;
+        }
+        Err(e) => {
+            notes.push(format!(
+                "the TEDS of the test sensor on {input} could not be read ({e}); its identity is \
+                 as entered"
+            ));
+            return;
+        }
+    };
+    let mut filled = Vec::new();
+    if sensor.make.trim().is_empty() {
+        sensor.make = format!("TEDS manufacturer {}", teds.manufacturer_id);
+        filled.push("make".to_owned());
+    }
+    let mut fill = |field: &mut String, name: &str, value: String| {
+        if field.trim().is_empty() {
+            *field = value;
+            filled.push(name.to_owned());
+        } else if field.trim() != value {
+            notes.push(format!(
+                "the {name} entered, {:?}, is not the TEDS's, {value:?}; the record keeps the one \
+                 entered",
+                field.trim()
+            ));
+        }
+    };
+    fill(&mut sensor.model, "model", teds.model());
+    fill(&mut sensor.serial, "serial", teds.serial_number.to_string());
+    sensor.teds = Some(
+        teds.fields()
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v))
+            .collect(),
+    );
+    notes.push(if filled.is_empty() {
+        format!("the TEDS of the test sensor on {input} was read")
+    } else {
+        format!(
+            "the test sensor's {} came from its TEDS on {input}",
+            filled.join(", ")
+        )
+    });
 }
 
 /// For the shutdown: interrupts a measurement under way and waits, then takes

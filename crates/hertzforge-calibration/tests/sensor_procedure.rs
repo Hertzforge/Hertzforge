@@ -499,6 +499,24 @@ fn only_a_person_accepts_a_sensitivity() {
     let a = r.acceptance.unwrap();
     assert_eq!(a.as_left_mv_per_g, found);
     assert_eq!(a.as_found_mv_per_g, Some(100.0));
+    // Due a year from the record's date by default.
+    assert_eq!(a.due_on, Some(d("2026-12-15").add_days(365)));
+    // A shorter interval set for the procedure is the one taken.
+    let mut short = inp.clone();
+    short.settings.interval_days = 90;
+    let mut s90 = SensorSession::new(short).unwrap();
+    let mut sim90 = SimStation::new(stack.clone());
+    walk(&mut s90, &mut sim90, true);
+    assert_eq!(
+        s90.record(meta()).unwrap().acceptance.unwrap().due_on,
+        Some(d("2026-12-15").add_days(90))
+    );
+    let mut none = inp.clone();
+    none.settings.interval_days = 0;
+    let e = SensorSession::new(none)
+        .err()
+        .expect("an interval of no days is refused");
+    assert!(e.contains("interval"), "{e}");
     // Declined: no acceptance in the record.
     let mut s = SensorSession::new(inp).unwrap();
     let mut sim = SimStation::new(stack);
