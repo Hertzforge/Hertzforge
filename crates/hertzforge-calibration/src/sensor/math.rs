@@ -2,10 +2,11 @@
 //!
 //! Each channel's tone at one frequency is a complex amplitude in volts. The
 //! test sensor's sensitivity is the reference's times the magnitude of the
-//! ratio of the two, and its phase is the ratio's phase less the reference's
-//! own:
+//! ratio of the two, and its phase relative to the motion is the ratio's phase
+//! plus the reference's own (the reference's output leads its motion by
+//! `φ_ref(f)`, so the ratio's phase is `φ_dut − φ_ref(f)`):
 //!
-//! `S_dut = S_ref(f) × |V_dut| / |V_ref|`, `φ_dut = arg V_dut − arg V_ref − φ_ref(f)`.
+//! `S_dut = S_ref(f) × |V_dut| / |V_ref|`, `φ_dut = arg V_dut − arg V_ref + φ_ref(f)`.
 //!
 //! The ratio also carries the two channels' gain and phase mismatch. Measured
 //! once with the test sensor on channel A and the reference on B, and again
@@ -127,7 +128,7 @@ pub fn sensitivity(
 ) -> (f64, Option<f64>) {
     (
         reference_mv_per_g * ratio.magnitude,
-        reference_phase_deg.map(|p| wrap_deg(ratio.phase_deg - p)),
+        reference_phase_deg.map(|p| wrap_deg(ratio.phase_deg + p)),
     )
 }
 
@@ -178,9 +179,11 @@ mod tests {
         .unwrap();
         assert!((r.magnitude - 0.5).abs() < 1e-15);
         assert!((r.phase_deg + 15.0).abs() < 1e-9, "{}", r.phase_deg);
+        // The reference lags its motion by 1°, so the test sensor lags its
+        // motion by 1° more than the ratio says.
         let (s, p) = sensitivity(100.0, Some(-1.0), r);
         assert!((s - 50.0).abs() < 1e-12);
-        assert!((p.unwrap() + 14.0).abs() < 1e-9);
+        assert!((p.unwrap() + 16.0).abs() < 1e-9);
         assert_eq!(sensitivity(100.0, None, r).1, None);
     }
 

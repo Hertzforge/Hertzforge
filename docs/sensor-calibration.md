@@ -6,8 +6,8 @@ channels' voltages:
 
 `S_dut = S_ref(f) × |V_dut| / |V_ref|`
 
-Its phase is the ratio's phase less the reference's own, where the reference states one. This is the
-comparison method of ISO 16063-21.
+Its phase relative to the motion is the ratio's phase plus the reference's own, where the reference
+states one. This is the comparison method of ISO 16063-21.
 
 Each comparison leaves one record. A record is written once and never edited. The
 `hertzforge-calibration` crate reads and writes records, and `schema/sensor-calibration.schema.json`
