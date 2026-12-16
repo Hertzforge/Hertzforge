@@ -2001,6 +2001,7 @@ plain words: it never names a protocol method.
 | `mixed_simulated_and_real` | `refused` | The selection mixes driver-simulated and physical devices | `simulated`, `real` |
 | `mixed_timing_families` | `refused` | The selection spans devices that cannot share one sample clock | `families` |
 | `not_enough_channels` | `refused` | The selected devices have fewer channels than the table uses | `want_inputs`, `want_outputs`, `have_inputs`, `have_outputs` |
+| `calibration_refused` | `refused` | The station's calibration refused it: its policy refuses a station that is not in calibration, its policy file cannot be read, or its calibration record sets a correction too large to apply (docs/calibration-record.md). Nothing is driven | |
 | `hardware_busy` | `refused` | Another program holds the NI hardware | `holder` |
 | `start_withdrawn` | `refused` | `mimo_random.start`: the station was not ready within 60 s, so the start was withdrawn; nothing was driven, and the run ends `start_withdrawn` once the station is built (or its tasks made) and released | |
 | `record_unwritable` | `refused` | `random.arm`, `random.start`, `sine.arm`, `sine.start`, `shock.arm`, `shock.start`, `srs.arm`, `srs.start`, `twr.arm`, `twr.start`, `mimo_random.start`, `mimo_shock.arm`, `mimo_shock.start`, `explorer.start`, `recorder.start`, `mixed.arm` or `mixed.start`: the run's record (its folder, `run.json`, `table.json` or `setup.json`) cannot be written in the data folder; nothing is armed | `path`, `reason` |
@@ -2518,8 +2519,29 @@ protocol:
 
 - `driver` is `simulated_chamber` (settles toward its setpoint; commands `set_temperature {c}`,
   `fail`, `stall`, `recover`), `scpi` (raw TCP `{"tcp":"host:port"}`, serial
-  `{"serial":"/dev/...","baud"}` or USB `{"usb":"VVVV:PPPP"}`) or `visa` (not available in this
-  build; listed as a problem).
+  `{"serial":"/dev/...","baud"}` or USB `{"usb":"VVVV:PPPP"}`), `visa` (not available in this
+  build; listed as a problem), or a reference meter for station calibration: `scpi_meter`,
+  `simulated_meter` or `manual_meter`.
+- A reference meter takes one command set, whatever its driver: `identify`; `configure
+  {function, range, nplc, count, bandwidth_hz, autozero}` (`function` is `dc_voltage`,
+  `ac_voltage`, `frequency` or `dc_current`; a `range`, `nplc` or `bandwidth_hz` of 0 or less is
+  the meter's own choice, autorange for the range; `count` is its averaging count); `measure`
+  (one reading in V, V rms, Hz or A); and `reference` (its own calibration, or null). A meter
+  streams no readings.
+  - `scpi_meter` takes any SCPI `transport`, and its command lines are station data:
+    `"functions": {"dc_voltage": {"setup": [...], "autorange": [...], "read": "..."}}`, with
+    `identify` (`*IDN?`) and `before` (lines sent ahead of each `configure`). A setup line may
+    hold `{range}`, `{nplc}`, `{count}`, `{bandwidth_hz}` and `{autozero}`; a line holding a
+    setting left to the meter is not sent.
+  - `simulated_meter` reads `value` (or, in a simulated station calibration, the output it is on)
+    times `gain`, plus `offset`, plus `noise` (a standard deviation, divided by the root of the
+    count). It also takes `set_value {value}`.
+  - `manual_meter` adds `prompt` (what to set and read) and `enter {value}`. `measure` answers a
+    value entered since the last `configure`, once, and is a `timeout` until one is. An agent can
+    wait on it.
+  - Any meter may give `"reference": {"calibrated_on", "due_on", "certificate", "spec"}`, dates
+    as `YYYY-MM-DD`. A station calibration record carries it, and a calibration against a meter
+    with none says so.
 - A `usb` transport speaks the USB Test and Measurement Class (USBTMC) directly, with no vendor
   driver: the vendor and product ids in hexadecimal, and `:SERIAL` after them where two alike
   instruments share a station. Each exchange is bounded by `timeout_s`; a failure clears the

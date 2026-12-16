@@ -113,6 +113,44 @@ A record applies only to the devices it was made on.
 A record whose reference instrument has no calibration date entered, or was past its own due date
 on the record's date, is reported as not traceable, with the reason.
 
+## How a Station Uses Its Records
+
+The control service reads the records in its data folder each time it builds a hardware station,
+for the devices that station is bound to.
+
+**The policy.** It is `calibration_policy.json` in the data folder. Every member is optional:
+
+| Member | Default | What it does |
+|---|---|---|
+| `enforce` | `warn` | `off`: the status is recorded. `warn`: it is recorded and shown. `refuse`: a hardware station that is not current or due soon is refused with `calibration_refused`, before anything is driven |
+| `due_soon_days` | 30 | How long before the due date the status reads "due soon" |
+| `apply_corrections` | `true` | Whether the applying record's corrections are applied |
+
+A policy file that cannot be read is not taken as the defaults. The station is refused and the file
+named, so a station set to refuse never quietly stops refusing.
+
+**Corrections.** While a record applies, the station's backend is wrapped in its corrections:
+- An output commanded `v` is written as `(v − offset) / gain`.
+- A commanded zero is written as zero, so a stopped or idle output is never driven by its
+  correction.
+- Each input's reading is corrected in volts through its row's sensitivity.
+- Overload marks come from what the converter saw, so a correction cannot hide an overload.
+- A record that sets a correction beyond the bounds above is not applied, and the station is
+  refused.
+- The wrapper is the same for every backend; no backend carries calibration code.
+
+**The run.** Every run on a hardware station records its `station.calibration` in `run.json`:
+- the status;
+- the `record_id` and the `sha256` of the record it ran under;
+- the due date and the words the station showed;
+- the policy's `enforce`;
+- whether `corrections_applied`;
+- the `corrections` set on the station's channels;
+- any calibration file that could not be used.
+
+A run on the simulator states none, and a run that states none is reported as not judged, never as
+in calibration.
+
 ## Specification Files
 
 A specification file states the published accuracy of one hardware model: a station's drive
