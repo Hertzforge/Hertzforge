@@ -11,3 +11,8 @@ hertzforge-dsp = { path = "../hertzforge-dsp" }
 hertzforge-channel-table = { path = "../hertzforge-channel-table" }
 # `MatrixStack`: the FRF stacks a plant model plays and reports (its exact FRF).
 hertzforge-sdm = { path = "../hertzforge-sdm" }
+# The calibration stack's configuration is plain serde data.
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"
