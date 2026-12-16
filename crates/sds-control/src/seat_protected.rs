@@ -729,7 +729,11 @@ mod tests {
     #[test]
     fn every_configure_method_has_a_list_and_every_list_a_configure_method() {
         for m in crate::seat::TABLE {
-            let configures = m.name.ends_with(".configure") || m.name == "mimo_random.setup";
+            // A calibration's configure carries no protection to loosen: its drive
+            // is set by the procedure's plan, not by the setup, and the person
+            // acknowledges every run before it drives (`calibrate.acknowledge`).
+            let configures = (m.name.ends_with(".configure") && m.name != "calibrate.configure")
+                || m.name == "mimo_random.setup";
             assert_eq!(of(m.name).is_some(), configures, "{}", m.name);
         }
         for p in PROTECTED {

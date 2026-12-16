@@ -5779,6 +5779,252 @@
           "start_pending",
           "stop_condition"
         ]
+      },
+      {
+        "name": "calibrate.plan",
+        "class": "plan",
+        "min_level": 1,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/calibratePlanParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/calibratePlanResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "seat_folder"
+        ]
+      },
+      {
+        "name": "calibrate.configure",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/calibrateConfigureParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/calibrateState"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "seat_folder",
+          "start_pending"
+        ]
+      },
+      {
+        "name": "calibrate.start",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/calibrateState"
+        },
+        "agent_refusals": [
+          "approval_void",
+          "level_too_low",
+          "not_approved",
+          "not_controller",
+          "person_absent",
+          "sequence_bound",
+          "start_pending",
+          "stop_condition",
+          "walk_away_lapsed"
+        ]
+      },
+      {
+        "name": "calibrate.acknowledge",
+        "class": "person_only",
+        "min_level": null,
+        "person_only": true,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/calibrateAcknowledgeParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/calibrateState"
+        },
+        "agent_refusals": [
+          "not_approved",
+          "person_only",
+          "sequence_bound"
+        ]
+      },
+      {
+        "name": "calibrate.confirm",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/calibrateState"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_approved",
+          "not_controller",
+          "sequence_bound",
+          "start_pending",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "calibrate.limits",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/calibrateLimitsParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/calibrateState"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "seat_folder",
+          "start_pending",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "calibrate.review",
+        "class": "person_only",
+        "min_level": null,
+        "person_only": true,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/calibrateReviewParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/calibrateState"
+        },
+        "agent_refusals": [
+          "person_only"
+        ]
+      },
+      {
+        "name": "calibrate.stop",
+        "class": "stop",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/calibrateState"
+        },
+        "agent_refusals": [
+          "not_controller"
+        ]
+      },
+      {
+        "name": "calibrate.abort",
+        "class": "stop",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/calibrateState"
+        },
+        "agent_refusals": [
+          "not_controller"
+        ]
+      },
+      {
+        "name": "calibrate.state",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/calibrateState"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "calibrate.wait",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/calibrateWaitParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/calibrateState"
+        },
+        "agent_refusals": [
+          "seat_folder"
+        ]
+      },
+      {
+        "name": "calibrate.log",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/calibrateLogParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/calibrateLogResult"
+        },
+        "agent_refusals": [
+          "seat_folder"
+        ]
+      },
+      {
+        "name": "calibrate.clear",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/calibrateState"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "start_pending"
+        ]
+      },
+      {
+        "name": "calibrate.records",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/ignoredParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/calibrateRecordsResult"
+        },
+        "agent_refusals": []
       }
     ],
     "events": [
@@ -5846,6 +6092,12 @@
         "topic": "instrument.limit",
         "data": {
           "$ref": "protocol.schema.json#/$defs/instrumentLimitEvent"
+        }
+      },
+      {
+        "topic": "calibrate.state",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/calibrateState"
         }
       },
       {

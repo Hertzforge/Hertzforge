@@ -3072,6 +3072,7 @@ dependencies = [
  "base64 0.22.1",
  "futures-util",
  "hertzforge-breakpoints",
+ "hertzforge-calibration",
  "hertzforge-capture",
  "hertzforge-channel-table",
  "hertzforge-dsp",

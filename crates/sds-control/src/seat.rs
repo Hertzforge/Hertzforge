@@ -514,6 +514,26 @@ pub const TABLE: &[Method] = &[
     m("instrument.list", Read),
     m("instrument.read", Read),
     m("instrument.action", Run),
+    // Station calibration: the plan changes nothing; a run is set up, started and
+    // walked by whoever holds the seat. The acknowledgment that calibration is about
+    // to start with the drive outputs disconnected from the amplifier, and the
+    // acceptance of corrections, are a person's alone. A connection made and a
+    // device's limits entered are run level, so an agent can walk a run with a
+    // person at the bench.
+    m("calibrate.plan", Plan),
+    m("calibrate.configure", Prepare),
+    m("calibrate.start", Run),
+    m("calibrate.acknowledge", PersonOnly),
+    m("calibrate.confirm", Run),
+    m("calibrate.limits", Run),
+    m("calibrate.review", PersonOnly),
+    m("calibrate.stop", Stop),
+    m("calibrate.abort", Stop),
+    m("calibrate.state", Read),
+    m("calibrate.wait", Read),
+    m("calibrate.log", Read),
+    m("calibrate.clear", Prepare),
+    m("calibrate.records", Read),
 ];
 
 /// Calls a person alone may make in one form: the method with this member set
