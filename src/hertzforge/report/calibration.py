@@ -16,6 +16,12 @@ looks for it.
   with no date, which were not checked. With no test date entered, or a
   date or cell that cannot be read, it says calibration was not checked
   and why.
+- **The station.** Under the same paragraph, each run record in the
+  project that states its station's calibration (`run.json`
+  `station.calibration`, `core.station_record.run_words`) adds a line:
+  in calibration or not, the record it ran under, its due date and
+  whether corrections were applied. A run that states none (the
+  simulator) adds nothing, and is never read as in calibration.
 - **Setup and Method.** That section is the author's and is never
   generated. `draft` offers its equipment list with each sensor's
   calibration status as Markdown, a table the author may put in the
@@ -182,14 +188,15 @@ def apply(built: dict[str, Any], block: Mapping[str, Any],
     table = channel_table_of(block, objects, object_groups)
     if table is None:
         return built
+    station = station_lines(objects)
     try:
         span = span_for(block)
         found = check(table, span) if span is not None else None
     except ValueError as refused:
-        return [built, _paragraph([f'Calibration not checked: {refused}.'])]
+        return [built, _paragraph([f'Calibration not checked: {refused}.', *station])]
     if found is None:
         return [built, _paragraph([('Calibration not checked: no test date '
-                                   'is entered.')])]
+                                   'is entered.'), *station])]
     expiration = built['headers'].index('Expiration') \
         if 'Expiration' in built['headers'] else None
     built['headers'] = [*built['headers'], COLUMN]
@@ -207,7 +214,23 @@ def apply(built: dict[str, Any], block: Mapping[str, Any],
         marks.append(row)
     if found.lapsed:
         built['marks'] = marks
-    return [built, _paragraph(found.summary())]
+    return [built, _paragraph([*found.summary(), *station])]
+
+
+def station_lines(objects: Mapping[str, Any]) -> list[str]:
+    """One line for each run record in the project that states its
+    station's calibration, in the project's order: the station the run
+    was taken on, in calibration or not, and under which record. A run
+    that states none adds no line."""
+    from ..core.station_record import run_words
+    from .run_records import records
+
+    lines = []
+    for name in records(objects):
+        stamp = objects[name].station_calibration
+        if stamp:
+            lines.append(f'Station calibration for {name}: {run_words(stamp)}.')
+    return lines
 
 
 def _paragraph(lines: Sequence[str]) -> dict[str, Any]:
