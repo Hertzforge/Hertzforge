@@ -52,6 +52,7 @@
 //! Without it, `fill_status` would early-return "priming" for the whole bring-up
 //! and an operator watching a 27 s sysID could not tell it from a hung arm.
 
+use crate::config::StationDevices;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -422,7 +423,7 @@ pub struct SineHost {
     controller_timeout_s: f64,
     data_root: std::path::PathBuf,
     kind: BackendKind,
-    ni_devices: Vec<String>,
+    devices: StationDevices,
 }
 
 /// Clears [`SineHost::priming`] on EVERY exit path, refusals and panics included.
@@ -439,7 +440,7 @@ impl SineHost {
     /// until [`SineHost::set_profile`].
     pub fn new(
         kind: BackendKind,
-        ni_devices: Vec<String>,
+        devices: impl Into<StationDevices>,
         data_root: std::path::PathBuf,
         tx: tokio::sync::broadcast::Sender<DisplayBatch>,
         controller_timeout_s: f64,
@@ -471,7 +472,7 @@ impl SineHost {
             controller_timeout_s,
             data_root,
             kind,
-            ni_devices,
+            devices: devices.into(),
         }
     }
 
@@ -680,9 +681,10 @@ impl SineHost {
         let (phys_in, phys_out) = hertzforge_station::physical_from_table(&table);
         let station_rate = match self.kind {
             BackendKind::Ni => hertzforge_station::NI_BUILD_RATE_HZ,
-            _ => SimPlantSpec::default().sample_rate_hz,
+            BackendKind::Dt9837 => hertzforge_station::DT9837_BUILD_RATE_HZ,
+            BackendKind::Sim => SimPlantSpec::default().sample_rate_hz,
         };
-        let spec = StationSpec {
+        let spec = self.devices.complete(StationSpec {
             // The HERTZFORGE-SIM half is the LOCAL sine path's plant, transcribed
             // (`sine_sim_plant`): the demo resonance posture the SN4 end-to-end
             // gates were validated against, with `shared_clock` stated because
@@ -703,10 +705,11 @@ impl SineHost {
                 // answer still governs.
                 derive_outputs: if cola { 2 } else { 1 },
                 iepe: false,
-                restrict_devices: self.ni_devices.clone(),
+                restrict_devices: self.devices.ni.clone(),
             },
             ni_block_frames: hertzforge_hal::default_block_frames(station_rate),
-        };
+            ..StationSpec::default()
+        });
 
         // THE ONE CONSTRUCTION POINT - a refusal is typed all the way to the
         // remote operator, never a Sim substitution.

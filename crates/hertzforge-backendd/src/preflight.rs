@@ -110,8 +110,11 @@ impl Preflight {
 
 /// Run the preflight for a configured station.
 pub fn run(kind: BackendKind, ni_devices: &[String]) -> Preflight {
-    if kind != BackendKind::Ni {
-        return Preflight::NotApplicable;
+    match kind {
+        BackendKind::Ni => {}
+        // The simulator holds nothing to reserve. The DT9837A station is reserved
+        // when a module builds it, and a refusal there is typed to the operator.
+        BackendKind::Sim | BackendKind::Dt9837 => return Preflight::NotApplicable,
     }
 
     // ENUMERATE. A driver that is not installed is a distinct answer from a scan that

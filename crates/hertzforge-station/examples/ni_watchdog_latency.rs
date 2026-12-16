@@ -152,6 +152,7 @@ fn main() {
             ..Default::default()
         },
         ni_block_frames: hertzforge_hal::default_block_frames(NI_BUILD_RATE_HZ),
+        ..StationSpec::default()
     };
     let station = match try_build_station_backend(BackendKind::Ni, &spec) {
         Ok(s) => s,

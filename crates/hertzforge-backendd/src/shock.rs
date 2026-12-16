@@ -87,6 +87,7 @@
 //! 921 works only because both ends share the repo. Over the wire, time rides the
 //! scope and waveform streams; 921 stays a local wart, recorded as known.
 
+use crate::config::StationDevices;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -655,7 +656,7 @@ impl TransientTap {
 /// table's Drive rows, so this is the only place the refusal can be written.
 pub(crate) fn build_shock_station(
     kind: BackendKind,
-    ni_devices: &[String],
+    devices: &StationDevices,
     table: &ChannelTable,
     fs_hz: f64,
 ) -> Result<hertzforge_station::StationBackend, ProtocolError> {
@@ -707,7 +708,7 @@ pub(crate) fn build_shock_station(
     }
 
     let (phys_in, phys_out) = hertzforge_station::physical_from_table(table);
-    let spec = StationSpec {
+    let spec = devices.complete(StationSpec {
         // A WIRE, not a resonance plant - the same choice `explorer.rs` states and for
         // the same reason: the HERTZFORGE-SIM analogue of this bench is AO jumpered to AI
         // with nothing downstream, and a resonator would make every measured pulse
@@ -730,10 +731,11 @@ pub(crate) fn build_shock_station(
             derive_inputs: n_inputs.max(1),
             derive_outputs: 1,
             iepe: false,
-            restrict_devices: ni_devices.to_vec(),
+            restrict_devices: devices.ni.clone(),
         },
         ni_block_frames: hertzforge_hal::default_block_frames(fs_hz),
-    };
+        ..StationSpec::default()
+    });
     try_build_station_backend(kind, &spec).map_err(|e| {
         tracing::warn!(target: "hertzforge::backendd", "shock station refused: {e}");
         ProtocolError::Refused {
@@ -967,7 +969,7 @@ pub struct ShockHost {
     max_drive_vpk: Arc<Mutex<(f64, f64, f64)>>, // (ceiling_vpk, volts_per_eu, full_peak_eu)
     controller_timeout_s: f64,
     kind: BackendKind,
-    ni_devices: Vec<String>,
+    devices: StationDevices,
     data_root: std::path::PathBuf,
 }
 
@@ -976,7 +978,7 @@ impl ShockHost {
     /// [`ShockHost::set_profile`].
     pub fn new(
         kind: BackendKind,
-        ni_devices: Vec<String>,
+        devices: impl Into<StationDevices>,
         data_root: std::path::PathBuf,
         tx: tokio::sync::broadcast::Sender<DisplayBatch>,
         controller_timeout_s: f64,
@@ -1007,7 +1009,7 @@ impl ShockHost {
             ))),
             controller_timeout_s,
             kind,
-            ni_devices,
+            devices: devices.into(),
             data_root,
         }
     }
@@ -1103,7 +1105,7 @@ impl ShockHost {
         *self.svc.lock().expect("svc poisoned") = None;
 
         let cfg = translate_classical(&profile)?;
-        let station = build_shock_station(self.kind, &self.ni_devices, &table, cfg.fs_hz)?;
+        let station = build_shock_station(self.kind, &self.devices, &table, cfg.fs_hz)?;
         tracing::info!(target: "hertzforge::backendd", "{}", station.provenance.log_line());
 
         // ---- THE DRIVE CEILING, checked before anything is reserved --------------
@@ -2629,7 +2631,7 @@ mod tests {
         let mut t = ChannelTable::default_with_channels(4);
         t.channels[2].role = ChannelRole::Drive;
         t.channels[3].role = ChannelRole::Drive;
-        match build_shock_station(BackendKind::Sim, &[], &t, 5120.0) {
+        match build_shock_station(BackendKind::Sim, &StationDevices::default(), &t, 5120.0) {
             Err(ProtocolError::Refused { message }) => {
                 assert!(message.contains("2 enabled Drive rows"), "{message}");
                 assert!(message.contains("PutChannelTable"), "{message}");
@@ -2647,7 +2649,7 @@ mod tests {
         for c in t.channels.iter_mut().take(3) {
             c.role = ChannelRole::Monitor;
         }
-        match build_shock_station(BackendKind::Sim, &[], &t, 5120.0) {
+        match build_shock_station(BackendKind::Sim, &StationDevices::default(), &t, 5120.0) {
             Err(ProtocolError::Refused { message }) => {
                 assert!(message.contains("no enabled Control row"), "{message}");
             }

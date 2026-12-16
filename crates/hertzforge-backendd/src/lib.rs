@@ -117,13 +117,13 @@ pub fn build(cfg: config::DaemonConfig) -> Arc<server::Server> {
     let (frames, _) = tokio::sync::broadcast::channel(64);
     let recorder = Arc::new(recorder::RecorderHost::new(
         cfg.backend_kind(),
-        cfg.ni_devices.clone(),
+        cfg.station_devices(),
         data_root.clone(),
         frames.clone(),
     ));
     let random = Arc::new(random::RandomHost::new(
         cfg.backend_kind(),
-        cfg.ni_devices.clone(),
+        cfg.station_devices(),
         data_root.clone(),
         frames.clone(),
     ));
@@ -132,7 +132,7 @@ pub fn build(cfg: config::DaemonConfig) -> Arc<server::Server> {
     // daemon gives a vanished controller - see `ExplorerHost::set_profile`.
     let explorer = Arc::new(explorer::ExplorerHost::new(
         cfg.backend_kind(),
-        cfg.ni_devices.clone(),
+        cfg.station_devices(),
         frames.clone(),
         cfg.controller_timeout_s,
     ));
@@ -146,7 +146,7 @@ pub fn build(cfg: config::DaemonConfig) -> Arc<server::Server> {
     // the profile's nfft rather than by an operator slew.
     let shock = Arc::new(shock::ShockHost::new(
         cfg.backend_kind(),
-        cfg.ni_devices.clone(),
+        cfg.station_devices(),
         data_root.clone(),
         frames.clone(),
         cfg.controller_timeout_s,
@@ -156,14 +156,14 @@ pub fn build(cfg: config::DaemonConfig) -> Arc<server::Server> {
     // generation drain would outlast the window a vanished controller gets.
     let sine = Arc::new(sine::SineHost::new(
         cfg.backend_kind(),
-        cfg.ni_devices.clone(),
+        cfg.station_devices(),
         data_root.clone(),
         frames.clone(),
         cfg.controller_timeout_s,
     ));
     let srs = Arc::new(srs::SrsHost::new(
         cfg.backend_kind(),
-        cfg.ni_devices.clone(),
+        cfg.station_devices(),
         data_root.clone(),
         frames.clone(),
     ));
@@ -175,7 +175,7 @@ pub fn build(cfg: config::DaemonConfig) -> Arc<server::Server> {
     // `TwrHost::set_profile`.
     let twr = Arc::new(twr::TwrHost::new(
         cfg.backend_kind(),
-        cfg.ni_devices.clone(),
+        cfg.station_devices(),
         frames.clone(),
         cfg.controller_timeout_s,
     ));

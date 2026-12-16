@@ -245,12 +245,14 @@ impl Core {
     pub fn backends(&self) -> Vec<BackendInfo> {
         let id = match self.kind {
             BackendKind::Ni => BackendId::new("ni"),
-            _ => BackendId::new("sim"),
+            BackendKind::Dt9837 => BackendId::new("dt9837"),
+            BackendKind::Sim => BackendId::new("sim"),
         };
         vec![BackendInfo {
             label: match self.kind {
                 BackendKind::Ni => "NI-DAQmx (daemon)".into(),
-                _ => "Hertzforge-Sim (daemon)".into(),
+                BackendKind::Dt9837 => "DT9837A (daemon)".into(),
+                BackendKind::Sim => "Hertzforge-Sim (daemon)".into(),
             },
             vendor: "hertzforge-backendd".into(),
             tier: BackendTier::Available,
@@ -651,7 +653,8 @@ impl Core {
         let mut s = StatusReport::idle();
         s.backend = Some(match self.kind {
             BackendKind::Ni => BackendId::new("ni"),
-            _ => BackendId::new("sim"),
+            BackendKind::Dt9837 => BackendId::new("dt9837"),
+            BackendKind::Sim => BackendId::new("sim"),
         });
         if let Some(m) = self.live_module(Claim::Configured) {
             self.fill_module_status(m, &mut s);

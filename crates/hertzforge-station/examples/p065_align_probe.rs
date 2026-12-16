@@ -102,6 +102,7 @@ fn station() -> hertzforge_station::StationBackend {
             restrict_devices: vec![ai_dev(), ao_dev()],
         },
         ni_block_frames: hertzforge_hal::default_block_frames(NI_BUILD_RATE_HZ),
+        ..StationSpec::default()
     };
     let s = match try_build_station_backend(BackendKind::Ni, &spec) {
         Ok(s) => s,

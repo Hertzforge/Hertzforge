@@ -31,6 +31,7 @@
 //! cadence on every peer and turn the selectors into receiver-side filtering, which
 //! saves nothing on the wire - the thing the selectors exist to save.
 
+use crate::config::StationDevices;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -171,7 +172,7 @@ pub struct RecorderHost {
     data_root: std::path::PathBuf,
     /// The station this daemon was configured to build.
     kind: BackendKind,
-    ni_devices: Vec<String>,
+    devices: StationDevices,
     /// Per-channel control groups, captured at configure so the channel SELECTORS can
     /// resolve `ChannelSel::Group` against the live table.
     groups: Mutex<Vec<(u32, Option<u32>)>>,
@@ -185,7 +186,7 @@ impl RecorderHost {
     /// a connection subscribes once and receives whichever module is live.
     pub fn new(
         kind: BackendKind,
-        ni_devices: Vec<String>,
+        devices: impl Into<StationDevices>,
         data_root: std::path::PathBuf,
         tx: tokio::sync::broadcast::Sender<DisplayBatch>,
     ) -> Self {
@@ -198,7 +199,7 @@ impl RecorderHost {
             metrics: Arc::new(PumpMetrics::default()),
             data_root,
             kind,
-            ni_devices,
+            devices: devices.into(),
             groups: Mutex::new(Vec::new()),
         }
     }
@@ -240,7 +241,7 @@ impl RecorderHost {
             .count()
             .max(1);
 
-        let spec = StationSpec {
+        let spec = self.devices.complete(StationSpec {
             sim: SimPlantSpec {
                 max_input_channels: n_input as u32,
                 ..SimPlantSpec::default()
@@ -252,10 +253,11 @@ impl RecorderHost {
                 derive_inputs: n_input,
                 derive_outputs: 0,
                 iepe: false,
-                restrict_devices: self.ni_devices.clone(),
+                restrict_devices: self.devices.ni.clone(),
             },
             ni_block_frames: hertzforge_hal::default_block_frames(cfg.acq.native_rate_hz),
-        };
+            ..StationSpec::default()
+        });
 
         // THE ONE CONSTRUCTION POINT. A refusal here is a typed refusal all the way
         // to the remote operator - never a Sim substitution.

@@ -24,6 +24,7 @@
 //! the other is live is REFUSED with the module named - "half a recorder and half a
 //! random run" is not a state an operator can reason about from a remote status pane.
 
+use crate::config::StationDevices;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -113,7 +114,7 @@ pub struct RandomHost {
     pretest_segments: AtomicU64,
     data_root: std::path::PathBuf,
     kind: BackendKind,
-    ni_devices: Vec<String>,
+    devices: StationDevices,
 }
 
 impl RandomHost {
@@ -121,7 +122,7 @@ impl RandomHost {
     /// [`RandomHost::set_profile`].
     pub fn new(
         kind: BackendKind,
-        ni_devices: Vec<String>,
+        devices: impl Into<StationDevices>,
         data_root: std::path::PathBuf,
         tx: tokio::sync::broadcast::Sender<DisplayBatch>,
     ) -> Self {
@@ -140,7 +141,7 @@ impl RandomHost {
             actual_fs_bits: AtomicU64::new(0),
             data_root,
             kind,
-            ni_devices,
+            devices: devices.into(),
         }
     }
 
@@ -537,7 +538,7 @@ impl RandomHost {
                 _ => hertzforge_random::control::CompositeMode::WeightedAvg,
             };
         }
-        let spec = StationSpec {
+        let spec = self.devices.complete(StationSpec {
             // The HERTZFORGE-SIM half is the local app's Random plant, transcribed
             // (`random_sim_plant` in `ui/src-tauri/src/random.rs`): the two-mode
             // resonance plant the Random acceptance gates were validated against.
@@ -561,10 +562,11 @@ impl RandomHost {
                 derive_inputs: n_inputs.max(1) as usize,
                 derive_outputs: 1,
                 iepe: false,
-                restrict_devices: self.ni_devices.clone(),
+                restrict_devices: self.devices.ni.clone(),
             },
             ni_block_frames: hertzforge_hal::default_block_frames(loop_cfg.fs_hz),
-        };
+            ..StationSpec::default()
+        });
 
         // THE ONE CONSTRUCTION POINT - a refusal is typed all the way to the remote
         // operator, never a Sim substitution.

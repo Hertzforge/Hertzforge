@@ -53,6 +53,7 @@
 //!    convenience - it assesses feasibility, arms, runs the system ID and only then
 //!    fires - which would re-run the arm this host has already performed.
 
+use crate::config::StationDevices;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -125,7 +126,7 @@ pub struct SrsHost {
     last_profile: Mutex<Option<(SrsProfile, ChannelTable, String)>>,
     max_drive_vpk: Arc<Mutex<(f64, f64, f64)>>,
     kind: BackendKind,
-    ni_devices: Vec<String>,
+    devices: StationDevices,
     data_root: std::path::PathBuf,
 }
 
@@ -133,7 +134,7 @@ impl SrsHost {
     /// A host bound to a station kind and the shared display bus.
     pub fn new(
         kind: BackendKind,
-        ni_devices: Vec<String>,
+        devices: impl Into<StationDevices>,
         data_root: std::path::PathBuf,
         tx: tokio::sync::broadcast::Sender<DisplayBatch>,
     ) -> Self {
@@ -161,7 +162,7 @@ impl SrsHost {
                 0.0,
             ))),
             kind,
-            ni_devices,
+            devices: devices.into(),
             data_root,
         }
     }
@@ -261,7 +262,7 @@ impl SrsHost {
         // `ensure_open`. Stated here because the classical profile DOES carry a
         // requested rate and the asymmetry is deliberate (`SrsProfile`'s docs).
         let build_fs = (4.0 * profile.f_hi_hz).max(5_120.0);
-        let station = build_shock_station(self.kind, &self.ni_devices, &table, build_fs)?;
+        let station = build_shock_station(self.kind, &self.devices, &table, build_fs)?;
         tracing::info!(target: "hertzforge::backendd", "{}", station.provenance.log_line());
 
         let volts_per_eu = drive_volts_per_eu(&table);
