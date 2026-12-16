@@ -2159,6 +2159,16 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 			...mimoTwr.methods,
 			...mimoMixed.methods,
 			...modalTest.methods,
+			// Station calibration drives the station against a reference meter: the mock has
+			// neither, so it holds no calibration and no records.
+			'calibrate.state': () => ({ run_id: null, state: 'none' }),
+			'calibrate.records': () => ({ records: [], simulated: [], unusable: [] }),
+			'calibrate.plan': () => {
+				throw new MockError('refused', 'This demonstration service calibrates nothing: connect the control service to calibrate a station.');
+			},
+			'calibrate.configure': () => {
+				throw new MockError('refused', 'This demonstration service calibrates nothing: connect the control service to calibrate a station.');
+			},
 			// Playback reads a drive folder from the disk of the computer that runs the test: the
 			// mock has none, so it holds no run and checks no drive.
 			'playback.state': () => ({ run_id: null, state: 'unconfigured' }),

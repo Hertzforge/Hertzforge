@@ -207,6 +207,33 @@ describe('the chooser', () => {
 	});
 });
 
+describe('Calibrate', () => {
+	it('opens from Configure and goes back to it, and Configure still goes back to where it was opened', () => {
+		const { src, view } = viewOf(null);
+		view.settle(null);
+		view.choose('random');
+		// Not from a test type's screen: only from Configure.
+		view.toCalibrate();
+		expect(view.screen).toBe('random');
+		view.toConfigure();
+		view.toCalibrate();
+		expect(view.screen).toBe('calibrate');
+		expect(view.takeFocus()).toBe(true);
+		view.fromCalibrate();
+		expect(view.screen).toBe('configure');
+		view.fromConfigure();
+		expect(view.screen).toBe('random');
+		// Configure opened from Calibrate goes to Configure, not to a new place to come back to.
+		view.toConfigure();
+		view.toCalibrate();
+		view.toConfigure();
+		expect(view.screen).toBe('configure');
+		view.fromConfigure();
+		expect(view.screen).toBe('random');
+		expect(src.live).toBeNull();
+	});
+});
+
 describe('the chooser against the control service', () => {
 	async function screen(server: MockServer, name: string) {
 		const client = new ServiceClient({ service: 'control', url: 'ws://mock/', socketFactory: mockSocketFactory(server, 1) });
