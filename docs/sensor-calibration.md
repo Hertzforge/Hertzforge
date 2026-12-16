@@ -1,0 +1,124 @@
+# Sensor Calibration Records and Sensor Specification Files
+
+An accelerometer is calibrated by comparison: it is mounted with a reference accelerometer on one
+shaker, both are read at once, and its sensitivity is the reference's times the ratio of the two
+channels' voltages:
+
+`S_dut = S_ref(f) × |V_dut| / |V_ref|`
+
+Its phase relative to the motion is the ratio's phase plus the reference's own, where the reference
+states one. This is the comparison method of ISO 16063-21.
+
+Each comparison leaves one record. A record is written once and never edited. The
+`hertzforge-calibration` crate reads and writes records, and `schema/sensor-calibration.schema.json`
+defines them. The golden record `schema/golden/sensor_calibration_record.json` is a complete example.
+
+## Units
+
+Sensitivities are in mV/g, with g the standard acceleration of gravity, 9.80665 m/s². A sensitivity
+stated in mV/(m/s²) is multiplied by 9.80665. Uncertainties and tolerances of a sensitivity are in
+percent of it.
+
+## The Reference
+
+Any accelerometer can be the reference; the arithmetic is the same for all of them. Its class names
+the result and changes nothing else:
+
+| `reference_class` | What it is | The record's `kind` |
+|---|---|---|
+| `reference_standard` | A comparison standard with an accredited calibration across the band | `calibration` |
+| `calibrated_gauge` | An ordinary accelerometer with a current calibration card | `check` |
+| `working` | A gauge whose sensitivity was set by an earlier comparison; `source_record` names that record | `check` |
+
+The kind is never set on its own. A record whose kind disagrees with its reference's class is
+refused.
+
+- **Sensitivity.** One value, at the frequency it was calibrated at, applies across the band. A table
+  of frequency, sensitivity and, optionally, phase is read between its points by linear
+  interpolation on a logarithmic frequency axis. A frequency outside the table is refused, never
+  extrapolated.
+- **Uncertainty.** One figure for the table, or one per point, in percent with its distribution: a
+  tolerance with no confidence level is a rectangular half-width, and an expanded uncertainty is
+  given with its k. Between two points the larger of their figures applies.
+- **Dates.** A reference whose calibration date or due date was not entered, or that was past its
+  due date on the record's date, is reported as not traceable, with the reason.
+
+## What a Record Holds
+
+| Member | What it is |
+|---|---|
+| `kind`, `procedure`, `date`, `written_at`, `operator`, `ambient_c` | What the record is, the procedure and software that made it, and when |
+| `sensor` | Make, model, serial, `iepe` or `voltage`, the specification file it was judged against, and its TEDS content as read |
+| `mounting` | `stacked_on_reference`, `stacked_on_block` or `side_by_side`; the torque; the stud or adapter; the stack's relative motion |
+| `reference` | The reference, as above |
+| `station_record`, `channel_swap` | What held the two channels' mismatch: the station calibration in force (its record id and SHA-256), the channel swap, or both. A record with neither is refused |
+| `shaker` | The shaker and amplifier, as entered |
+| `results` | The sensitivity at the reference frequency; each other frequency's sensitivity, phase, deviation in percent and dB, coherence and distortion; linearity |
+| `acceptance` | The sensitivity in use before, the sensitivity accepted, who accepted it and when |
+| `statements` | What the certificate prints about traceability and accreditation |
+
+Each point keeps its error, the tolerance it was judged against, every term of its budget with its
+distribution, the expanded uncertainty, the test uncertainty ratio and the result.
+
+## The Channel Swap
+
+The ratio also carries the two channels' gain and phase mismatch. The swap measures it once with the
+test sensor on channel A and the reference on B, then again with the cables swapped. The mismatch
+enters the two ratios inversely:
+- the geometric mean of the two magnitudes, `√(|r1|·|r2|)`, and the mean of the two phases are free
+  of it;
+- half the difference of the two is the mismatch itself, which the record keeps.
+
+A phase mismatch is taken to lie within ±90°.
+
+## Uncertainty and Results
+
+Each point's budget, in percent:
+
+| Term | From | Distribution |
+|---|---|---|
+| Reference sensitivity | Its certificate or card | As stated |
+| Reference frequency response | Away from the one frequency of a single-value reference: its specification file's response limit there, else a figure the operator entered. With neither, the point is refused | Rectangular |
+| Ratio noise | The spread of repeated blocks | Standard deviation of the mean |
+| Channel match | The station record's gain match; when the channels were swapped, the swap's residual instead | Rectangular |
+| Repeatability | The sensitivities at each remount, where the sensor was remounted | Standard deviation |
+| Transverse | The shaker's side motion times the larger of the two gauges' transverse sensitivities | Rectangular |
+| Mounting relative motion | Entered for the stack. Zero only for a sensor on the reference's top face, with a statement | Rectangular |
+| Resolution | Half the step of the ratio's last digit | Rectangular |
+
+The terms combine root-sum-square and are expanded at k = 2. The decision rule is the station
+records' (`docs/calibration-record.md`):
+- the sensitivity at the reference frequency is judged against the model's tolerance on its nominal;
+- each other frequency's deviation is judged against the model's response limit there.
+
+A deviation carries its point's whole budget. The terms it shares with the reference-frequency point
+are not taken out.
+
+A gauge with only a card gives a larger uncertainty, not a refusal. For example, a card of ±2 % at
+100 Hz judges a ±10 % sensor at 100 Hz outright, at a TUR just over 4. Away from 100 Hz the gauge's
+own ±5 % flatness enters the budget, and the result there is conditional.
+
+## Sensor Specification Files
+
+A sensor specification file states one accelerometer model's published figures. The calibration
+code knows no model; it reads these files.
+
+```json
+{"format": "hertzforge-sensor-spec/1", "model": "Example 100 mV/g IEPE",
+ "source": "the maker's published specification sheet",
+ "nominal_mv_per_g": 100, "sensitivity_tolerance_pct": 10,
+ "f_lo_hz": 0.5, "f_hi_hz": 10000,
+ "response": [{"f_lo_hz": 1, "f_hi_hz": 4000, "pct": 5},
+              {"f_lo_hz": 0.5, "f_hi_hz": 10000, "db": 3}],
+ "transverse_max_pct": 5, "range_g": 50}
+```
+
+- **Response limits** are written as makers publish them, nested: a tight limit over a narrow band
+  and looser ones over wider bands. At a frequency the tightest band that holds it applies; a band
+  holds both its edges.
+- **A limit in dB** is the ratio it states, so ±3 dB is +41.3 % and −29.2 %.
+- **Each band** lies inside the model's band and gives `pct` or `db`, not both.
+
+Two example files for generic gauges, 100 mV/g and 10 mV/g, ship with the crate
+(`specs/sensors/`). They are typical figures, not any maker's model. A sensor's own file is made
+from its specification sheet.
