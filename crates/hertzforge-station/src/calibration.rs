@@ -112,6 +112,32 @@ fn context() -> Option<CalibrationContext> {
     CONTEXT.read().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+thread_local! {
+    /// Set while a station is built for its own calibration: see [`build_raw`].
+    static RAW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Builds a station for its own calibration: `build` runs with every station it
+/// builds left raw. Its stamp still says what the records say, but no correction
+/// is applied, a `refuse` policy does not refuse it (an out-of-calibration station
+/// must be calibratable), and a record whose corrections are out of bounds does not
+/// stop it being built. The calibration procedure applies corrections itself.
+pub fn build_raw<T>(build: impl FnOnce() -> T) -> T {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            RAW.with(|r| r.set(false));
+        }
+    }
+    RAW.with(|r| r.set(true));
+    let _reset = Reset;
+    build()
+}
+
+fn raw() -> bool {
+    RAW.with(std::cell::Cell::get)
+}
+
 /// Today's date, in UTC.
 pub fn today_utc() -> Date {
     let secs = std::time::SystemTime::now()
@@ -213,7 +239,8 @@ pub fn resolve_at(
             due_soon_days: policy.due_soon_days,
         },
     );
-    if policy.enforce == Enforce::Refuse && !assessment.state.is_in_calibration() {
+    let raw = raw();
+    if policy.enforce == Enforce::Refuse && !assessment.state.is_in_calibration() && !raw {
         return Err(StationBuildError::Calibration(format!(
             "this station's policy refuses a station that is not in calibration: {}",
             assessment.words()
@@ -256,7 +283,7 @@ pub fn resolve_at(
         let within = k.check().is_ok()
             && (k.gain - 1.0).abs() <= bounds.max_gain_deviation
             && k.offset_v.abs() <= bounds.max_offset_v;
-        if !within {
+        if !within && !raw {
             return Err(StationBuildError::Calibration(format!(
                 "calibration record {:?} sets gain {} and offset {} V on {}/{}, beyond what a \
                  correction may be (±{} % and ±{} V); the record is not applied and the station \
@@ -271,7 +298,7 @@ pub fn resolve_at(
             )));
         }
     }
-    let applied = policy.apply_corrections && !in_force.is_empty();
+    let applied = policy.apply_corrections && !in_force.is_empty() && !raw;
     let plan = applied.then(|| CorrectionPlan {
         inputs: inputs
             .iter()

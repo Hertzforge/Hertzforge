@@ -278,6 +278,7 @@ hidden: a time comparison's traces are titled with the station drawn.
             "autoscale":false}],
  "link":"frequency",
  "regions":[{"x0":0.5,"x1":0.9,"kind":"frame"|"cut","label":"..."}],
+ "octave":{"default":6,"widths":[{"per_octave":1,"x":{"$array":..},"edges":{"$array":..}},..]},
  "handles":[{"series":0,"x":100.0,"decibels":3.0,"label":"...","op":"...","params":{...}}]}
 ```
 
@@ -285,6 +286,21 @@ hidden: a time comparison's traces are titled with the station drawn.
 dashed, tolerance dotted, abort dash-dot, limit dash-dot-dot, drive thin solid. `limit` is a
 ceiling the controller holds a channel under; it never aborts. `link` (optional) names the cursor
 group; panes with the same `link` share a cursor position on x.
+
+`octave` (optional) is the control service's: the proportional bands a run's densities are
+drawn on when the person picks Bands over Lines. `widths` holds one entry for each width the
+person may pick, coarsest first: 1, 3, 6, 12 and 24 bands to the octave, and the law's own when
+it controls on bands of another width (1 to 48). In each, `x` holds each band's center and
+`edges` its edges, one more than there are bands, on the base-ten grid of `per_octave` bands to
+the octave that `hertzforge.core.octave` uses, each edge rounded to ten significant figures so
+every platform's power function gives the same bands. `default` is the width a plot opens on:
+the law's own bands when it controls on bands (the band average law's `oct_order`), else 6. A
+series drawn as `steps` then carries `octave` (optional), one array for each entry of `widths`
+in the same order, its values on those bands: the content of its lines' bins in each band divided by the band's
+whole width, so the area under the curve is unchanged, not a number for a band with no line
+that is a number under it. A density thinned to an envelope is banded from the run's own lines
+before it is thinned. Only what is drawn: the run judges its abort lines on its lines, and
+`regions` of kind `over` and `under` still mark lines.
 
 `regions` (optional) shade spans of x behind the curves: a `frame` is one frame its spectra are averaged from (frames that
 overlap shade darker where they do), and a `cut` is a span left out, such as the ends a truncation
@@ -9449,6 +9465,65 @@ step that leaves 1024 or fewer.
 Each run writes its folder `capture.run_name` under the local data root, a name already taken
 getting the first free `<name>-<n>`. The state names it from start on (`record.folder`). What the
 folder holds is "What a Modal Test Run Saves" in `docs/run-folder.md`.
+
+## Station Calibration
+
+The station's drive outputs are calibrated against a reference meter, and a calibrated output
+then calibrates the inputs (docs/calibration-record.md, "The Procedure"). The methods run the
+procedure of `hertzforge-calibration` on the selected station, beside the other modules' runs
+and under the same rules: one run at a time across every module, set up and started by whoever
+holds the seat, stopped by any connection.
+
+| Method | Seat class | What it does |
+|---|---|---|
+| `calibrate.plan` | plan | The steps a calibration would take, without opening the station. |
+| `calibrate.configure` | prepare | A run, configured. Nothing is opened. |
+| `calibrate.start` | run | The run's thread starts and waits on its first step. |
+| `calibrate.acknowledge` | person only | A person confirms the two statements. |
+| `calibrate.confirm` | run | The connection the step asks for is made. |
+| `calibrate.limits` | run | A device's limits, where it has no specification file. |
+| `calibrate.review` | person only | A person accepts or declines the corrections proposed. |
+| `calibrate.stop` | stop | The station ramps to zero and the run ends. |
+| `calibrate.abort` | stop | The station takes its emergency stop and the run ends. |
+| `calibrate.state` | read | The run's state (`calibrateState`). |
+| `calibrate.wait` | read | The state once it changes, at most 30 s. |
+| `calibrate.log` | read | The run's log from `since`. |
+| `calibrate.clear` | prepare | The run is forgotten; a live one is refused. |
+| `calibrate.records` | read | The station's records, newest first. |
+
+`calibrate.plan` and `calibrate.configure` take `mode` (`calibrate`, `verify` or
+`quick_check`), `meter` (the reference meter: an instrument of the station's list whose driver
+is a meter's), `source` (the output that feeds the inputs, `device/channel`; the first output by
+default), `operator` (required for `calibrate` and `verify`), `ambient_c` and `warm_up_min`.
+On the simulator the meter may be left out: the simulated calibration bench has its own.
+
+A run walks its plan. Whenever it waits on a person, every output is at 0 V and the station is
+closed; the station is opened at the first level the procedure drives, never before.
+
+- **The acknowledgment.** Before anything is driven, a person confirms, word for word, that
+  calibration is about to start and that the drive outputs are disconnected from the amplifier
+  (`waiting.statements`). It is refused to an agent connection at every level, by the seat and
+  by the method itself (`person_only`). A step that fails, a stop of the meter or a station
+  fault brings the run back to the start of its group with the drive at zero, and the
+  acknowledgment is asked again. A quick check drives at most 1 V and asks none.
+- **Connections.** Each group of channels starts with a connection step (`waiting.text`, the
+  outputs and inputs). `calibrate.confirm` says it is made. An agent may confirm, so a run can be
+  walked by an agent with a person at the bench.
+- **Corrections.** At the end of a group's as-found the run proposes corrections
+  (`waiting.proposals`); `calibrate.review` with `accept` true or false is a person's alone.
+  Accepted corrections are measured again, as left.
+- **The record.** A calibration or a verification that reaches its end writes its record to
+  `calibration/` in the data folder (`record` in the state: its id, path, SHA-256, whether it
+  passed and the next due date). On the simulator the record goes to `calibration/simulated/`,
+  so it never stands for the hardware's calibration. A quick check writes none.
+
+The station is calibrated raw: the corrections of the record in force are not applied by the
+station during its own calibration, and a `refuse` policy does not refuse it. The procedure
+applies the corrections in force itself, so the as-found points are what the station gave in
+use. A hardware station runs at 51200 Hz for its calibration, so every one-second window holds a
+whole number of 1 kHz periods.
+
+The event `calibrate.state` carries the state on every change.
 
 ## Control Laws
 

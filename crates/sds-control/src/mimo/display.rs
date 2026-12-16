@@ -457,19 +457,26 @@ pub fn nearest(freqs: &[f64], groups: &[Range<usize>], log: bool) -> Vec<usize> 
 /// drawn as steps: undecimated, each line across its own bin; decimated, each
 /// column across the union of its lines' bins, its envelope in `y` and `y_min`. A
 /// curve that is not a density keeps its lines, or one point per column at the
-/// column's center with the envelope.
+/// column's center with the envelope. A density also carries its run's lines on octave
+/// bands of every width a plot offers, opening on `own_bands` (the law's) when given.
 pub fn decimated_series(
     freqs: &[f64],
     c: &Curve,
     width: usize,
     log: bool,
     density: bool,
+    own_bands: Option<u32>,
 ) -> views::Series {
     let groups = columns(freqs, width, log);
     let undecimated = groups.len() == freqs.len();
     if undecimated {
         let s = views::Series::new(&c.name, c.role, freqs.to_vec(), c.y.clone());
-        return if density { s.stepped() } else { s };
+        if !density {
+            return s;
+        }
+        let mut s = s.stepped();
+        s.octave = crate::octave::band(&views::bin_edges(freqs), &c.y, own_bands);
+        return s;
     }
     let (hi, lo) = envelope(&c.y, &groups);
     let edges_all = views::bin_edges(freqs);
@@ -490,6 +497,8 @@ pub fn decimated_series(
         let mut e: Vec<f64> = groups.iter().map(|g| edges_all[g.start]).collect();
         e.push(edges_all[freqs.len()]);
         s.edges = Some(e);
+        // banded from the run's own lines, not from the columns' envelope
+        s.octave = crate::octave::band(&edges_all, &c.y, own_bands);
     }
     s
 }
@@ -505,6 +514,9 @@ pub struct PlotContext<'a> {
     /// Per control: alarm and abort bands, `[below, above]` dB.
     pub bands: Vec<([f64; 2], [f64; 2])>,
     pub df_hz: f64,
+    /// The law's bands to the octave when it controls on octave bands: a plot on bands opens
+    /// on them.
+    pub own_bands: Option<u32>,
 }
 
 fn freq_axis() -> Axis {
@@ -619,7 +631,9 @@ pub fn plot_labels(p: &MimoPlot, ctx: &PlotContext<'_>) -> Vec<String> {
     }
 }
 
-/// One spectrum view of curves on the run's lines, decimated to `width`.
+/// One spectrum view of curves on the run's lines, decimated to `width`, its densities on
+/// octave bands opening on `own_bands` (the law's bands to the octave) when there are any.
+#[allow(clippy::too_many_arguments)]
 fn spectrum_view(
     arrays: &mut Arrays,
     title: &str,
@@ -628,13 +642,70 @@ fn spectrum_view(
     curves: &[Curve],
     width: usize,
     density: bool,
+    own_bands: Option<u32>,
 ) -> Value {
-    let series = curves
+    let kept: Vec<&Curve> = curves
         .iter()
         .filter(|c| c.y.len() == freqs.len() && !c.y.is_empty())
-        .map(|c| decimated_series(freqs, c, width, true, density))
+        .collect();
+    let exceed = past_abort_by_column(freqs, &kept, width);
+    let series = kept
+        .iter()
+        .map(|c| {
+            let mut s = decimated_series(freqs, c, width, true, density, own_bands);
+            if c.role == Role::Measured {
+                s.exceed = exceed.clone();
+            }
+            s
+        })
         .collect();
     views::spectrum(arrays, title, &freq_axis(), &y, series, Some("frequency"))
+}
+
+/// Whether each column a plot `width` wide draws has a line of the one measured curve over
+/// its abort line (1), else under it (-1), else neither (0), judged line by line before the
+/// curves are decimated, so a single line out is marked however many lines a column holds.
+/// None without one measured curve and an abort line.
+fn past_abort_by_column(freqs: &[f64], curves: &[&Curve], width: usize) -> Option<Vec<i8>> {
+    let measured: Vec<&&Curve> = curves.iter().filter(|c| c.role == Role::Measured).collect();
+    let [m] = measured.as_slice() else {
+        return None;
+    };
+    let limit = |name: &str| {
+        curves
+            .iter()
+            .find(|c| c.role == Role::Abort && c.name == name)
+            .map(|c| c.y.as_slice())
+    };
+    let (hi, lo) = (limit("Abort high"), limit("Abort low"));
+    if hi.is_none() && lo.is_none() {
+        return None;
+    }
+    let line = |i: usize| -> i8 {
+        let y = m.y[i];
+        if hi.is_some_and(|h| h[i].is_finite() && y > h[i]) {
+            1
+        } else if lo.is_some_and(|l| l[i].is_finite() && y < l[i]) {
+            -1
+        } else {
+            0
+        }
+    };
+    Some(
+        columns(freqs, width, true)
+            .into_iter()
+            .map(|g| {
+                let states: Vec<i8> = g.map(line).collect();
+                if states.contains(&1) {
+                    1
+                } else if states.contains(&-1) {
+                    -1
+                } else {
+                    0
+                }
+            })
+            .collect(),
+    )
 }
 
 /// A heatmap of rows against frequency, the nearest line to each pixel column;
@@ -952,6 +1023,7 @@ pub fn plot_views(
                         &curves[..1],
                         p.points,
                         false,
+                        None,
                     ),
                     spectrum_view(
                         arrays,
@@ -961,6 +1033,7 @@ pub fn plot_views(
                         &curves[1..],
                         p.points,
                         false,
+                        None,
                     ),
                 ]
             }
@@ -980,6 +1053,7 @@ pub fn plot_views(
                     curves,
                     p.points,
                     false,
+                    None,
                 )]
             }
             Some(Some(Series::Scalar(x))) => {
@@ -1081,6 +1155,7 @@ pub fn plot_views(
                         &curves,
                         p.points,
                         density,
+                        ctx.own_bands,
                     )],
                     None => Vec::new(),
                 };
@@ -1094,6 +1169,7 @@ pub fn plot_views(
                     &curves,
                     p.points,
                     density,
+                    ctx.own_bands,
                 )],
                 None => Vec::new(),
             }
@@ -1119,6 +1195,19 @@ pub struct SetupDisplay {
     pub drive_labels: Vec<String>,
     pub unit: String,
     pub bands: Vec<([f64; 2], [f64; 2])>,
+    pub own_bands: Option<u32>,
+}
+
+/// The bands to the octave the band-average law controls on, as its setup sets them (its
+/// own default, 6, when the setup names none); None under any other law.
+pub fn law_bands(law: &crate::mimo::setup::LawSetup) -> Option<u32> {
+    if law.id != "band_average" {
+        return None;
+    }
+    match law.params.get("oct_order") {
+        None | Some(Value::Null) => Some(crate::octave::DEFAULT),
+        Some(v) => v.as_u64().and_then(|n| u32::try_from(n).ok()),
+    }
 }
 
 pub fn context(setup: &MimoSetup) -> SetupDisplay {
@@ -1134,6 +1223,7 @@ pub fn context(setup: &MimoSetup) -> SetupDisplay {
         drive_labels,
         unit,
         bands,
+        own_bands: law_bands(&setup.law),
     }
 }
 
@@ -1230,6 +1320,56 @@ mod tests {
         assert_eq!(refused(json!({"plots": [], "rate_hz": 20})), "rate_hz");
     }
 
+    /// One line over its abort line among the hundreds a column holds is still marked: the
+    /// column's envelope against the limit's could not say so, so the lines are judged
+    /// before they are decimated.
+    #[test]
+    fn one_line_out_in_a_decimated_column_is_marked() {
+        let freqs: Vec<f64> = (1..=4000).map(|k| k as f64).collect();
+        let n = freqs.len();
+        let mut control = vec![1.0; n];
+        control[2999] = 2.5;
+        control[499] = 0.3;
+        let curve = |name: &str, role: Role, y: Vec<f64>| Curve {
+            name: name.into(),
+            role,
+            y,
+        };
+        let curves = vec![
+            curve("Control", Role::Measured, control),
+            curve("Reference", Role::Reference, vec![1.0; n]),
+            curve("Abort high", Role::Abort, vec![2.0; n]),
+            curve("Abort low", Role::Abort, vec![0.5; n]),
+        ];
+        let mut arrays = Arrays::new();
+        let view = spectrum_view(
+            &mut arrays,
+            "Control",
+            Axis::new("PSD", Some("g²/Hz"), Scale::Log),
+            &freqs,
+            &curves,
+            200,
+            true,
+            None,
+        );
+        let regions = view["regions"].as_array().expect("regions");
+        let spans: Vec<(f64, f64, &str)> = regions
+            .iter()
+            .map(|r| {
+                (
+                    r["x0"].as_f64().unwrap(),
+                    r["x1"].as_f64().unwrap(),
+                    r["kind"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(spans.len(), 2, "{spans:?}");
+        let (x0, x1, kind) = spans[0];
+        assert!(kind == "under" && x0 <= 500.0 && x1 >= 500.0, "{spans:?}");
+        let (x0, x1, kind) = spans[1];
+        assert!(kind == "over" && x0 <= 3000.0 && x1 >= 3000.0, "{spans:?}");
+    }
+
     #[test]
     fn columns_cover_every_line_once_on_either_axis() {
         let freqs: Vec<f64> = (1..=1600).map(|k| k as f64 * 2.0).collect();
@@ -1266,7 +1406,7 @@ mod tests {
             y: y.clone(),
         };
         for (width, log) in [(256usize, true), (500, false), (64, true)] {
-            let s = decimated_series(&freqs, &c, width, log, true);
+            let s = decimated_series(&freqs, &c, width, log, true, None);
             let (edges, lo) = (s.edges.as_ref().unwrap(), s.y_min.as_ref().unwrap());
             assert!(s.y.len() <= width && s.y.len() == lo.len() && edges.len() == s.y.len() + 1);
             let mut b = 0;
@@ -1300,10 +1440,40 @@ mod tests {
             256,
             true,
             true,
+            None,
         );
         assert_eq!(s.x, freqs[..40].to_vec());
         assert!(s.y_min.is_none());
         assert_eq!(s.edges.unwrap(), views::bin_edges(&freqs[..40]));
+    }
+
+    /// A decimated density's octave bands are banded from the run's own lines: the same on
+    /// any plot width and either axis, and not from the columns' envelope. A curve that is
+    /// not a density has none.
+    #[test]
+    fn a_decimated_density_is_banded_from_its_own_lines() {
+        let freqs: Vec<f64> = (0..8193).map(|k| k as f64).collect();
+        let y: Vec<f64> = freqs
+            .iter()
+            .enumerate()
+            .map(|(k, f)| {
+                1e-3 * (1.0 + (f / 37.0).sin().powi(2)) * if k % 97 == 0 { 50.0 } else { 1.0 }
+            })
+            .collect();
+        let c = Curve {
+            name: "Control".into(),
+            role: Role::Measured,
+            y: y.clone(),
+        };
+        let own = crate::octave::band(&views::bin_edges(&freqs), &y, None).unwrap();
+        for (width, log) in [(256usize, true), (500, false), (64, true)] {
+            let s = decimated_series(&freqs, &c, width, log, true, None);
+            assert!(s.y_min.is_some());
+            assert_eq!(s.octave.as_ref(), Some(&own), "width {width}, log {log}");
+        }
+        assert!(decimated_series(&freqs, &c, 256, true, false, None)
+            .octave
+            .is_none());
     }
 
     #[test]
@@ -1318,5 +1488,64 @@ mod tests {
                 .clone()
                 .all(|k| (freqs[*l] - mid).abs() <= (freqs[k] - mid).abs()));
         }
+    }
+
+    /// The band-average law controls on its own bands to the octave (6 when the setup names
+    /// none), and a run's density plot then opens on them, with the widths every plot offers;
+    /// any other law sets none and the plot opens on a sixth.
+    #[test]
+    fn a_plot_opens_on_the_band_average_law_s_bands() {
+        use crate::mimo::setup::LawSetup;
+        let law = |id: &str, params: Value| LawSetup {
+            id: id.into(),
+            params: params.as_object().cloned().unwrap_or_default(),
+        };
+        assert_eq!(
+            law_bands(&law("band_average", json!({"oct_order": 3}))),
+            Some(3)
+        );
+        assert_eq!(law_bands(&law("band_average", json!({}))), Some(6));
+        assert_eq!(
+            law_bands(&law("pseudo_inverse", json!({"oct_order": 3}))),
+            None
+        );
+
+        let freqs: Vec<f64> = (1..=2000).map(|k| k as f64).collect();
+        let curves = vec![Curve {
+            name: "Control".into(),
+            role: Role::Measured,
+            y: vec![1e-3; freqs.len()],
+        }];
+        let axis = || Axis::new("PSD", Some("g²/Hz"), Scale::Log);
+        let opened = |own: Option<u32>| {
+            let mut arrays = Arrays::new();
+            let v = spectrum_view(&mut arrays, "t", axis(), &freqs, &curves, 256, true, own);
+            let widths: Vec<u64> = v["octave"]["widths"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|w| w["per_octave"].as_u64().unwrap())
+                .collect();
+            (v["octave"]["default"].as_u64().unwrap(), widths)
+        };
+        assert_eq!(opened(Some(3)), (3, vec![1, 3, 6, 12, 24]));
+        assert_eq!(opened(Some(8)), (8, vec![1, 3, 6, 8, 12, 24]));
+        assert_eq!(opened(None), (6, vec![1, 3, 6, 12, 24]));
+        // undecimated lines are banded the same way
+        let mut arrays = Arrays::new();
+        let v = spectrum_view(
+            &mut arrays,
+            "t",
+            axis(),
+            &freqs[..100],
+            &[Curve {
+                y: vec![1e-3; 100],
+                ..curves[0].clone()
+            }],
+            256,
+            true,
+            Some(12),
+        );
+        assert_eq!(v["octave"]["default"], 12);
     }
 }

@@ -481,3 +481,29 @@ fn corrections_can_be_switched_off_and_the_stamp_says_so() {
     assert_eq!(stamp.enforce, Enforce::Warn);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// A station built for its own calibration is raw: an expired station under a
+/// refusing policy is built, its stamp still says expired and carries the
+/// corrections the record set, and none is applied. Outside `build_raw` the same
+/// station is refused again.
+#[test]
+fn a_station_built_for_its_own_calibration_is_raw_and_not_refused() {
+    let root = folder("raw", Some(r#"{"enforce": "refuse"}"#), &[record(1.0004)]);
+    let (stamp, plan) =
+        hertzforge_station::calibration::build_raw(|| resolve(&root, "2027-12-16")).unwrap();
+    assert_eq!(stamp.assessment.state, State::Expired);
+    assert!(!stamp.corrections_applied && plan.is_none());
+    assert_eq!(
+        stamp.corrections.len(),
+        1,
+        "the corrections in force are named"
+    );
+    assert!(
+        resolve(&root, "2027-12-16").is_err(),
+        "raw only inside build_raw"
+    );
+    let big = folder("raw-big", None, &[record(1.05)]);
+    assert!(hertzforge_station::calibration::build_raw(|| resolve(&big, "2027-01-10")).is_ok());
+    std::fs::remove_dir_all(root).unwrap();
+    std::fs::remove_dir_all(big).unwrap();
+}
