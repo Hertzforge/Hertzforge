@@ -1085,6 +1085,8 @@ dependencies = [
  "hertzforge-dsp",
  "hertzforge-hal",
  "hertzforge-sdm",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
