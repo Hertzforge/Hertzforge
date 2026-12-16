@@ -488,8 +488,16 @@ mod tests {
         let rows: Vec<Channel> = (1..=5)
             .map(|i| row(i, ChannelRole::Monitor, 100.0, 10.0))
             .collect();
-        let e = plan_from_table(&table(rows), &ins(4), &[]).unwrap_err();
+        let e = plan_from_table(&table(rows.clone()), &ins(4), &[]).unwrap_err();
         assert!(e.to_string().contains("row 5"), "{e}");
+        // With a fifth channel named, the count itself refuses the row.
+        let mut five = ins(4);
+        five.push("emulated:DT9837A-0/ai4".to_string());
+        let e = plan_from_table(&table(rows), &five, &[]).unwrap_err();
+        assert!(
+            e.to_string().contains("row 5 is the 5th enabled input row"),
+            "{e}"
+        );
         let e = plan_from_table(
             &table(vec![iepe(1, 100.0, 10.0), drive(2, 5.0), drive(3, 5.0)]),
             &ins(1),
