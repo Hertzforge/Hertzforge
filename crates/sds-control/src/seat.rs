@@ -534,6 +534,18 @@ pub const TABLE: &[Method] = &[
     m("calibrate.log", Read),
     m("calibrate.clear", Prepare),
     m("calibrate.records", Read),
+    // Sensor calibration, likewise: the acknowledgment and the acceptance of a
+    // sensitivity are a person's alone; a connection, swap or remount confirmed and
+    // a measuring step run are run level; an interrupt and an abort are any seat's.
+    m("calibrate.sensor.configure", Prepare),
+    m("calibrate.sensor.state", Read),
+    m("calibrate.sensor.acknowledge", PersonOnly),
+    m("calibrate.sensor.confirm", Run),
+    m("calibrate.sensor.run", Run),
+    m("calibrate.sensor.interrupt", Stop),
+    m("calibrate.sensor.abort", Stop),
+    m("calibrate.sensor.review", PersonOnly),
+    m("calibrate.sensor.results", Read),
 ];
 
 /// Calls a person alone may make in one form: the method with this member set

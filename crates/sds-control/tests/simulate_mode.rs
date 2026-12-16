@@ -324,6 +324,7 @@ fn every_test_type_that_paces_a_run_reads_the_stations_speed() {
     let paced = [
         "server.rs",
         "server_calibrate.rs",
+        "server_calibrate_sensor.rs",
         "server_mimo.rs",
         "server_mimo_mixed.rs",
         "server_mimo_sine.rs",
@@ -347,7 +348,7 @@ fn every_test_type_that_paces_a_run_reads_the_stations_speed() {
         }
         let text = std::fs::read_to_string(src.join(&name)).expect("a source file");
         // Calibration opens its station in a closure, which takes the speed as a value.
-        let gives = if name == "server_calibrate.rs" {
+        let gives = if name == "server_calibrate.rs" || name == "server_calibrate_sensor.rs" {
             text.matches("let speed = self.sim_speed();").count()
         } else {
             text.matches("sim_speed: self.sim_speed()").count()

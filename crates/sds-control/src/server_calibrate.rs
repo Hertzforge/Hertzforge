@@ -48,7 +48,7 @@ pub const SIMULATED_RECORDS: &str = "simulated";
 /// The folder of the station's own specification files, under its records'.
 pub const SPECS_DIR: &str = "specs";
 
-fn refused(reason: &'static str, message: impl Into<String>) -> MethodError {
+pub(super) fn refused(reason: &'static str, message: impl Into<String>) -> MethodError {
     MethodError::named(ErrorCode::Refused, reason, message)
 }
 
@@ -152,16 +152,16 @@ fn largest_range(specs: &[Spec], product: &str, role: Role) -> Option<f64> {
 }
 
 /// The station a calibration runs on, as the planner and the record see it.
-struct Shape {
-    outputs: Vec<PlanChannel>,
-    inputs: Vec<PlanChannel>,
-    devices: Vec<Device>,
-    backend: &'static str,
-    fs: f64,
+pub(super) struct Shape {
+    pub(super) outputs: Vec<PlanChannel>,
+    pub(super) inputs: Vec<PlanChannel>,
+    pub(super) devices: Vec<Device>,
+    pub(super) backend: &'static str,
+    pub(super) fs: f64,
     /// Each device's id and the channels' `device/channel` names, for the hardware.
-    device_ids: Vec<String>,
-    output_names: Vec<String>,
-    input_names: Vec<String>,
+    pub(super) device_ids: Vec<String>,
+    pub(super) output_names: Vec<String>,
+    pub(super) input_names: Vec<String>,
 }
 
 fn trailing(id: &str) -> &str {
@@ -212,7 +212,10 @@ fn sim_shape(errors: &Errors) -> Shape {
     }
 }
 
-fn hardware_shape(devices: &[DiscoveredDevice], specs: &[Spec]) -> Result<Shape, MethodError> {
+pub(super) fn hardware_shape(
+    devices: &[DiscoveredDevice],
+    specs: &[Spec],
+) -> Result<Shape, MethodError> {
     let mut s = Shape {
         outputs: Vec::new(),
         inputs: Vec::new(),
@@ -279,7 +282,7 @@ fn hardware_shape(devices: &[DiscoveredDevice], specs: &[Spec]) -> Result<Shape,
 
 /// The channel table a calibration runs the station with: every input in volts at
 /// its range, then every output.
-fn table_for(shape: &Shape) -> ChannelTable {
+pub(super) fn table_for(shape: &Shape) -> ChannelTable {
     let mut channels = Vec::new();
     let row = |index: u32, c: &PlanChannel, role: ChannelRole| {
         let mut ch = Channel::new(index);
@@ -727,7 +730,7 @@ impl Service {
         Ok(state)
     }
 
-    fn calibration_opener(&self, shape: &Shape, bench: Option<Bench>) -> Opener {
+    pub(super) fn calibration_opener(&self, shape: &Shape, bench: Option<Bench>) -> Opener {
         match bench {
             Some(b) => {
                 let speed = self.sim_speed();
@@ -828,7 +831,7 @@ impl Service {
     }
 
     /// A person's answer: refused to an agent connection, whatever its seat.
-    fn calibration_person_only(conn: &Conn, what: &str) -> Result<(), MethodError> {
+    pub(super) fn calibration_person_only(conn: &Conn, what: &str) -> Result<(), MethodError> {
         if conn.agent.is_some() {
             return Err(refused(
                 "person_only",
@@ -1068,7 +1071,7 @@ fn interval_of(shape: &Shape, session: &Session) -> u32 {
         .unwrap_or(365)
 }
 
-fn station_json(shape: &Shape) -> Value {
+pub(super) fn station_json(shape: &Shape) -> Value {
     let name = |c: &PlanChannel| {
         json!({
             "channel": format!("{}/{}", c.channel.device_id, c.channel.channel),
