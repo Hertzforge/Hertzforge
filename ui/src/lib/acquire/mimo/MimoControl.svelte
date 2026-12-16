@@ -193,6 +193,27 @@
 			{@render fields(GATES)}
 		</div>
 
+		<div class="aq-group" data-testid="envelope-abort">
+			<h3>Envelope Abort</h3>
+			<div class="frf">
+				<div class="aq-seg" role="radiogroup" aria-label="The envelope abort judges">
+					<button type="button" role="radio" aria-checked={d.control.abort_on === 'lines'} disabled={locked} onclick={() => (d.control.abort_on = 'lines')} data-testid="abort-on-lines">Lines</button>
+					<button type="button" role="radio" aria-checked={d.control.abort_on === 'bands'} disabled={locked} onclick={() => (d.control.abort_on = 'bands')} data-testid="abort-on-bands">Bands</button>
+				</div>
+				<p class="aq-muted aq-small">
+					{d.control.abort_on === 'lines'
+						? "Each line of a control's response against its own alarm and abort lines."
+						: "Each fractional-octave band's mean response against the mean of its lines' alarm and abort lines, on the bands the band average law controls. The alarm counts bands too."}
+				</p>
+			</div>
+			<div class="aq-fields">
+				<NumberField id="mc-max-lines-out" label={d.control.abort_on === 'bands' ? 'Bands out to abort' : 'Lines out to abort'} integer step={1} min={1} bind:value={d.control.max_lines_out} errors={errs('control.max_lines_out')} warnings={warns('control.max_lines_out')} help="{d.control.abort_on === 'bands' ? 'Bands' : 'Lines'} outside one control's abort lines in one loop that abort the run. Fewer show in the alarm. Usual: 10." disabled={locked} testid="mimo-max_lines_out" />
+				{#if d.control.abort_on === 'bands'}
+					<NumberField id="mc-abort-bands" label="Bands per octave" integer step={1} min={1} max={48} nullable="Law's own" fallback={6} bind:value={d.control.abort_bands_per_octave} errors={errs('control.abort_bands_per_octave')} help="1 to 48. With Law's own ticked: the band average law's own bands, or a sixth of an octave for another law." disabled={locked} testid="mimo-abort_bands_per_octave" />
+				{/if}
+			</div>
+		</div>
+
 		<div class="aq-group">
 			<h3>Caps and Budgets</h3>
 			<p class="aq-lead">The core holds every law to these, whichever law it is.</p>

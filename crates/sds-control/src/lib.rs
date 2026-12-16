@@ -65,6 +65,7 @@ pub mod mimo_twr;
 pub mod mixed;
 pub mod modal_test;
 pub mod notify;
+pub mod octave;
 pub mod playback;
 pub mod prerun;
 pub mod profiles;

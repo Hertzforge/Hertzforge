@@ -580,6 +580,8 @@ pub fn config_of(
     cfg.full_level_duration_s =
         (setup.schedule.full_level_s > 0.0).then_some(setup.schedule.full_level_s);
     cfg.protections.divergence_loops = setup.control.max_loops_out.max(1);
+    cfg.protections.envelope_abort_lines = setup.control.max_lines_out.max(1) as usize;
+    cfg.protections.envelope_bands = crate::mimo::setup::abort_bands(setup).map(|n| n as usize);
     let mut lc = LoopConfig::demo_default();
     lc.fs_hz = setup.estimation.fs_hz;
     lc.nfft = setup.estimation.n_pts;
@@ -3526,11 +3528,15 @@ fn trip_json(t: &MimoTripRecord, setup: &MimoSetup) -> Value {
             control,
             abort_lines,
             worst_db,
+            bands,
         } => {
             m = base("envelope");
             m.insert("abort_lines".into(), json!(abort_lines));
             m.insert("worst_db".into(), json!(worst_db));
             m.insert("control".into(), json!(control));
+            if let Some(per) = bands {
+                m.insert("bands_per_octave".into(), json!(per));
+            }
         }
         MimoTripKind::Limit {
             channel_index,

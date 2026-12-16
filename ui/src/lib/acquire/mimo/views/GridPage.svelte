@@ -11,6 +11,8 @@
 	import MatrixGrid from '$lib/viz/MatrixGrid.svelte';
 	import SpectrumPane from '$lib/viz/SpectrumPane.svelte';
 	import { cellKind, CELL_WORDS, steppedCellView, gridGeometry, maxOffset, scrollWindow, shownWindow, tileGeometry, togglePin, windowControls, type GridWindowSpec, type OffDiagonal } from '$lib/viz/matrixGrid';
+	import { bandedView, bandWidth, bandWidths, hasBands, LINES_ALPHA, widthName } from '$lib/viz/bandView';
+	import { runLook } from '$lib/viz/runLook';
 	import type { MimoViewsState } from './mimoViews.svelte';
 	import { gridSettings, plotId } from './pages';
 
@@ -30,9 +32,19 @@
 	const sdm = $derived((views.plotData(plotId(page, 'sdm'))?.views[0] as SdmView | undefined) ?? null);
 	const spectra = $derived(win.map((i) => (views.plotData(plotId(page, `psd:${i}`))?.views[0] as SpectrumView | undefined) ?? null));
 	const unit = $derived(sdm?.unit ?? 'g²/Hz');
+	const bandable = $derived(spectra.some((v) => v && hasBands(v)));
+	// every control's spectrum is on the same widths: the first one with bands says which
+	const firstBanded = $derived(spectra.find((v): v is SpectrumView => !!v && hasBands(v)) ?? null);
+	const widths = $derived(firstBanded ? bandWidths(firstBanded) : []);
+	const width = $derived(firstBanded ? bandWidth(firstBanded, s.perOctave) : null);
 	const openView = $derived.by(() => {
 		const v = s.open ? (views.plotData(plotId(page, 'open'))?.views[0] as SpectrumView | undefined) : undefined;
-		return v && s.open ? steppedCellView(v, s.open.kind) : null;
+		if (!v || !s.open) return null;
+		// on octave bands when asked, the lines translucent behind (`bandView.ts`)
+		const drawn = s.spacing === 'bands' ? bandedView(v, s.perOctave) : { view: v, lines: 0 };
+		const run = runLook(steppedCellView(drawn.view, s.open.kind));
+		const n = run.view.series.length;
+		return { ...run, styles: run.styles.map((st, k) => (k >= n - drawn.lines ? { ...st, alpha: LINES_ALPHA } : st)) };
 	});
 	const openTitle = $derived(
 		s.open ? `${CELL_WORDS[s.open.kind]}: ${s.open.row === s.open.col ? labels[s.open.row] : `${labels[s.open.row]} with ${labels[s.open.col]}`}` : ''
@@ -62,6 +74,14 @@
 
 	function open(r: number, c: number) {
 		views.patch(page.id, { open: { row: win[r], col: win[c], kind: cellKind(r, c, s.off) } });
+	}
+
+	function setWidth(perOctave: number) {
+		views.patch(page.id, { perOctave });
+	}
+
+	function setSpacing(spacing: 'lines' | 'bands') {
+		views.patch(page.id, { spacing });
 	}
 
 	function close() {
@@ -139,11 +159,24 @@
 			<button role="radio" aria-checked={s.off === 'csd'} class:on={s.off === 'csd'} data-testid="grid-csd" onclick={() => setOff('csd')}>Cross Spectrum</button>
 			<button role="radio" aria-checked={s.off === 'none'} class:on={s.off === 'none'} data-testid="grid-asd" title="Each control's autospectrum as a tile of its own, the cross terms left out" onclick={() => setOff('none')}>ASDs Only</button>
 		</div>
+		{#if bandable}
+			<div class="seg" role="radiogroup" aria-label="Spectra drawn on">
+				<button role="radio" aria-checked={s.spacing === 'lines'} class:on={s.spacing === 'lines'} data-testid="grid-lines" title="Each spectral line" onclick={() => setSpacing('lines')}>Lines</button>
+				<button role="radio" aria-checked={s.spacing === 'bands'} class:on={s.spacing === 'bands'} data-testid="grid-bands" title="Octave bands, each control's lines translucent behind" onclick={() => setSpacing('bands')}>Bands</button>
+			</div>
+			{#if s.spacing === 'bands' && widths.length > 1}
+				<select class="field width" data-testid="grid-band-width" aria-label="Band width" title="The width of the bands drawn; the run is judged on its lines" value={width} onchange={(e) => setWidth(Number(e.currentTarget.value))}>
+					{#each widths as n (n)}
+						<option value={n}>{widthName(n)}</option>
+					{/each}
+				</select>
+			{/if}
+		{/if}
 	</div>
 
 	<div class="body" bind:this={box}>
 		{#if labels.length}
-			<MatrixGrid labels={names} pinned={pinnedFlags} {sdm} {spectra} off={s.off} {unit} bind:selected onopen={open} onpin={(k) => pin(names[k])} onscroll={scroll} />
+			<MatrixGrid labels={names} pinned={pinnedFlags} {sdm} {spectra} off={s.off} spacing={s.spacing} perOctave={s.perOctave} {unit} bind:selected onopen={open} onpin={(k) => pin(names[k])} onscroll={scroll} />
 		{:else}
 			<div class="waiting">The grid fills once the run has named its controls.</div>
 		{/if}
@@ -156,7 +189,7 @@
 				</div>
 				<div class="fullplot">
 					{#if openView}
-						<SpectrumPane view={openView} live minHeight={260} showTitle={false} yFixed={s.open.kind === 'coh' ? [0, 1.05] : s.open.kind === 'phase' ? [-180, 180] : null} />
+						<SpectrumPane view={openView.view} styles={openView.styles} live minHeight={260} showTitle={false} yFixed={s.open.kind === 'coh' ? [0, 1.05] : s.open.kind === 'phase' ? [-180, 180] : null} />
 					{:else}
 						<div class="waiting">Waiting for the run.</div>
 					{/if}
@@ -224,6 +257,11 @@
 		cursor: pointer;
 	}
 
+	/* as wide as its longest choice, beside Lines/Bands */
+	.width {
+		width: auto;
+		flex: none;
+	}
 	.seg {
 		display: inline-flex;
 		border: 1px solid var(--line-2);
