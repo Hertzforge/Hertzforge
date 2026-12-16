@@ -981,6 +981,80 @@ def test_drive_points_of_a_density_with_no_references_says_why(plate):
         plate.project.remove('Autos')
 
 
+def _measured_specification():
+    """Three channels on even lines, every cross term changing its coherence and its phase
+    from line to line, as a measured cross-spectral matrix does."""
+    f = np.arange(2.0, 201.0, 2.0)
+    dofs = ['1X+', '2X+', '3X+']
+    autos = [0.02 * np.ones(len(f)), 0.01 * (1.0 + f / 100.0), 0.03 * np.ones(len(f))]
+    response, reference, rows, upper, lower = [], [], [], [], []
+    for a in range(3):
+        for b in range(3):
+            response.append(dofs[a])
+            reference.append(dofs[b])
+            if a == b:
+                rows.append(autos[a].astype(complex))
+                upper.append(autos[a] * 10 ** 0.6)
+                lower.append(autos[a] * 10 ** -0.6)
+                continue
+            turn = np.radians((30.0 + 20.0 * (a + b)) * f / f[-1]) * (1 if a < b else -1)
+            coherence = 0.2 + 0.6 * f / f[-1]
+            rows.append(np.sqrt(coherence * autos[a] * autos[b]) * np.exp(1j * turn))
+            upper.append(np.full(len(f), np.nan))
+            lower.append(np.full(len(f), np.nan))
+    spec = Specification(f, np.array(rows), response_dof=response, reference_dof=reference,
+                         ordinate_dim='acceleration**2/frequency',
+                         abort_upper=np.array(upper), abort_lower=np.array(lower))
+    spec.interpolation = 'bin'
+    return spec
+
+
+def test_autospectra_picks_a_specifications_autospectra_and_edit_spec_edits_them(plate):
+    # the workflow: pick the specification, Autospectra picks its autospectra in the tree,
+    # and Edit Spec on those sets their abort band and leaves every cross term as it was
+    def typed(fill):
+        # a row's fill is text; the form sends the drawn channel as a number
+        return {**fill, 'drawn': int(fill['drawn'])}
+
+    plate.project.add('Measured', _measured_specification())
+    try:
+        whole = column(table(plate, 'Measured'), 'specification')
+        pick = next(r for r in whole['rows'] if r['id'] == 'project.drive_points')
+        assert pick['verb'] == 'Autospectra' and pick['ready']
+        assert pick['picks'] == {'Measured': [0, 4, 8]}
+        picked = column(table(plate, 'Measured', records=pick['picks']), 'specification')
+        edit = row(picked, 'Edit Spec')
+        # a sheet is of channels: the autospectra picked, by name, the first of them drawn
+        assert edit['ready'] and edit['fill']['channels'] == '1X+, 2X+, 3X+'
+        assert edit['fill']['drawn'] == '1'
+        before = np.array(plate.project['Measured'].ordinate)
+        op = OPS['project.edit_specification']
+        values = op.resolve({**typed(edit['fill']), 'abort': '-30, 30'},
+                            objects={n: projects.kind_of(o) for n, o in plate.project.items()})
+        op.run(plate.project, values)
+        after = plate.project['Measured']
+        assert after.num_records == 9, 'the six cross terms are still there'
+        assert np.allclose(after.ordinate, before, rtol=1e-12, atol=0)
+        for record in (0, 4, 8):
+            assert np.allclose(after.limits['abort_upper'][record],
+                               np.real(after.ordinate[record]) * 1e3)
+        # the later autospectra alone: their channels by name, not their record numbers
+        two = column(table(plate, 'Measured', records={'Measured': [4, 8]}), 'specification')
+        edit = row(two, 'Edit Spec')
+        assert edit['fill']['channels'] == '2X+, 3X+' and edit['fill']['drawn'] == '1'
+        assert _refusal(plate.project, edit['id'], typed(edit['fill'])) is None
+        # cross terms alone name no channel of a sheet
+        cross = column(table(plate, 'Measured', records={'Measured': [1, 2]}), 'specification')
+        edit = row(cross, 'Edit Spec')
+        assert not edit['ready']
+        assert edit['reason'] == 'It needs an autospectrum among the records picked'
+        none = next(r for r in cross['rows'] if r['id'] == 'project.drive_points')
+        assert none['verb'] == 'Autospectra'
+        assert none['reason'] == 'It has no autospectra among the records picked'
+    finally:
+        plate.project.remove('Measured')
+
+
 def test_remove_internal_nodes_is_offered_on_a_geometry_of_solids_alone(plate):
     from hertzforge.core.mesh import block
 

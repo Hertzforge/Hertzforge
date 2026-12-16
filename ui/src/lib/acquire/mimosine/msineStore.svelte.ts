@@ -58,6 +58,7 @@ import {
 	type MsineDraft,
 	type MsineSection
 } from './msineSetup';
+import { actionable } from '../table';
 import { msineBarActions, msineIsLive, msineModuleVerbs, msinePrimary, type MsineVerbContext, type MsineVerbId } from './msineVerbs';
 import { MSINE_OUTCOME_WORDS, MSINE_PHASE_WORDS, MSINE_STATE_WORDS } from './msineWords';
 
@@ -273,7 +274,7 @@ export class MimoSineStore {
 	}
 
 	get fieldWarnings(): FieldErrors {
-		return this.check && this.checkedKey === this.key ? msineByKey(this.check.warnings, this.setup) : {};
+		return this.check && this.checkedKey === this.key ? msineByKey(actionable(this.check.warnings), this.setup) : {};
 	}
 
 	get counts(): Record<MsineSection, { errors: number; warnings: number }> {
@@ -291,7 +292,8 @@ export class MimoSineStore {
 	/** The service's refusals and warnings of the draft as it stands, by name, for the review before arming. */
 	get findings(): { errors: MimoSineReportItem[]; warnings: MimoSineReportItem[] } {
 		if (!this.check || this.checkedKey !== this.key) return { errors: [], warnings: [] };
-		return { errors: this.check.errors, warnings: this.check.warnings };
+		// A drive row's advisory note is said on its row, not again as a warning.
+		return { errors: this.check.errors, warnings: actionable(this.check.warnings) };
 	}
 
 	get setupStatus(): SetupStatus {
@@ -364,7 +366,8 @@ export class MimoSineStore {
 			setup: this.setupStatus,
 			setupErrors: this.setupErrorCount,
 			busy: this.busy,
-			pending: this.pending
+			pending: this.pending,
+			tableRestored: !!this.acq.restored
 		};
 	}
 

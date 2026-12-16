@@ -36,7 +36,7 @@
    "direction": null,
    "sweeps": {
     "done": 0,
-    "of": 2
+    "of": 4
    },
    "steps": null,
    "held": false,
@@ -48,6 +48,7 @@
    "notch": false,
    "notch_scale": 1,
    "identification": null,
+   "identification_s": null,
    "review": null,
    "law": {
     "id": "matrix",
@@ -126,7 +127,7 @@
      "channel": 4
     }
    ],
-   "test_s": 259.3,
+   "test_s": 518.6,
    "identification_s": 200,
    "call_budget_s": 0.0025024,
    "stop_ramp_db_per_s": 120,

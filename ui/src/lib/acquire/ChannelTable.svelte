@@ -18,6 +18,8 @@
 	import Findings from './Findings.svelte';
 	import RestoredTable from './RestoredTable.svelte';
 	import TableHome from './TableHome.svelte';
+	import ProjectGrid from './ProjectGrid.svelte';
+	import { simulation } from '$lib/app/simulation.svelte';
 	import NumberField from './NumberField.svelte';
 	import type { AcquireState } from './store.svelte';
 	import { STATUS_WORDS, freeChannels, physicalKey, rolesFor, type RowCell, type RowEdit, type RowFinding } from './table';
@@ -46,6 +48,22 @@
 	let sel = $state<RowSelection>(NO_SELECTION);
 	let skippedNote = $state<string | null>(null);
 	let fileResults = $state<FileResult[]>([]);
+
+	// which table the panel edits: the open project's, in the grid Analysis edits it in, or the
+	// control service's own. The project's is the default wherever a project has one.
+	let projectTables = $state<string[]>([]);
+	let which = $state<'project' | 'service'>(localStorage.getItem('hertzforge.channelsFrom') === 'service' ? 'service' : 'project');
+	const fromProject = $derived(which === 'project' && projectTables.length > 0);
+	function setWhich(next: 'project' | 'service') {
+		which = next;
+		localStorage.setItem('hertzforge.channelsFrom', next);
+	}
+	// the table flagged for a simulation is the one shown; else the project's only one
+	const flagged = $derived(simulation.flags.table);
+	$effect(() => {
+		void simulation.stamp;
+		void acq.projectTableNames(flagged).then((names) => (projectTables = names));
+	});
 	let numberButtons = $state<HTMLButtonElement[]>([]);
 
 	// rows taken away or a table opened in place: the selection keeps only rows still there
@@ -154,8 +172,19 @@
 		</div>
 	{/if}
 
+	{#if projectTables.length}
+		<div class="aq-seg sm from" role="radiogroup" aria-label="Table edited" data-testid="channels-from">
+			<button type="button" role="radio" aria-checked={which === 'project'} onclick={() => setWhich('project')} data-testid="channels-from-project">Project's Table</button>
+			<button type="button" role="radio" aria-checked={which === 'service'} onclick={() => setWhich('service')} data-testid="channels-from-service">Control Service's Table</button>
+		</div>
+	{/if}
+
 	<RestoredTable {acq} />
-	<TableHome {acq} />
+	<TableHome {acq} bare={fromProject} />
+
+	{#if fromProject}
+		<ProjectGrid {acq} table={flagged} />
+	{:else}
 
 	{#if acq.tableChange}
 		{@const ch = acq.tableChange}
@@ -346,9 +375,13 @@
 			{rowsWord(onCount)} on of {sized.length}{#if missingCount}; {rowsWord(missingCount)} on hardware the station does not have{/if}
 		</p>
 	{/if}
+	{/if}
 </section>
 
 <style>
+	.from {
+		align-self: flex-start;
+	}
 	.edited {
 		display: inline-block;
 		margin-left: 8px;

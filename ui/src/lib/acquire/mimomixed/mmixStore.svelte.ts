@@ -52,6 +52,7 @@ import {
 	type MmixDraft,
 	type MmixSection
 } from './mmixSetup';
+import { actionable } from '../table';
 import { mmixBarActions, mmixIsLive, mmixModuleVerbs, mmixPartToggle, mmixPrimary, type MmixVerbContext, type MmixVerbId } from './mmixVerbs';
 import { MMIX_OUTCOME_WORDS, MMIX_PHASE_WORDS, MMIX_REFUSAL_WORDS, MMIX_STATE_WORDS, mmixRefusalFacts } from './mmixWords';
 
@@ -282,7 +283,7 @@ export class MimoMixedStore {
 	}
 
 	get fieldWarnings(): FieldErrors {
-		return this.check && this.checkedKey === this.key ? mmixByKey(this.setup, this.check.warnings) : {};
+		return this.check && this.checkedKey === this.key ? mmixByKey(this.setup, actionable(this.check.warnings)) : {};
 	}
 
 	get floorLawErrors(): LawErrors {
@@ -308,7 +309,8 @@ export class MimoMixedStore {
 	/** The service's refusals and warnings of the draft as it stands, by name. */
 	get findings(): { errors: MimoMixedReportItem[]; warnings: MimoMixedReportItem[] } {
 		if (!this.check || this.checkedKey !== this.key) return { errors: [], warnings: [] };
-		return { errors: this.check.errors, warnings: this.check.warnings };
+		// A drive row's advisory note is said on its row, not again as a warning.
+		return { errors: this.check.errors, warnings: actionable(this.check.warnings) };
 	}
 
 	get setupStatus(): SetupStatus {
@@ -368,7 +370,8 @@ export class MimoMixedStore {
 			setup: this.setupStatus,
 			setupErrors: this.setupErrorCount,
 			busy: this.busy,
-			pending: this.pending
+			pending: this.pending,
+			tableRestored: !!this.acq.restored
 		};
 	}
 

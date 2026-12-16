@@ -270,6 +270,10 @@ pub struct MsView {
     pub notch: bool,
     pub notch_scale: f64,
     pub identification: Option<Value>,
+    /// The identification's length at the rate the station runs, seconds, from
+    /// arm: the setup's estimate is at the rate asked, which a station may round
+    /// up (an NI 9234 runs 17066.67 Hz for 16384 and the records double).
+    pub identification_s: Option<f64>,
     pub review: Option<Value>,
     /// The law's identity and its parameters in force.
     pub law: Value,
@@ -329,7 +333,7 @@ pub fn state_json(v: Option<&MsView>) -> Value {
             "level_db": null, "rung": null, "frequency_hz": null, "direction": null,
             "sweeps": null, "steps": null, "held": false, "request_held": false,
             "elapsed_s": null, "at_level_s": null, "remaining_s": null, "alarm": false,
-            "notch": false, "notch_scale": 1, "identification": null, "review": null,
+            "notch": false, "notch_scale": 1, "identification": null, "identification_s": null, "review": null,
             "law": null, "feasibility": null, "end": null, "record": null,
         });
     };
@@ -387,6 +391,7 @@ pub fn state_json(v: Option<&MsView>) -> Value {
         "notch": v.notch,
         "notch_scale": num(round(v.notch_scale, 4)),
         "identification": v.identification.clone().unwrap_or(Value::Null),
+        "identification_s": opt(v.identification_s, 1),
         "review": v.review.clone().unwrap_or(Value::Null),
         "law": law,
         "feasibility": {"verdict": v.feasibility.0, "message": v.feasibility.1},

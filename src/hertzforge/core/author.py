@@ -562,14 +562,9 @@ class SpecificationDraft:
         # sheet remembers the spacing so the breakpoints it is edited
         # as can go back onto the same lines
         spacing = uniform_spacing(spec.abscissa)
-        # a few even points of a curve are breakpoints: opened as lines,
-        # the next edit would make them a density per line
-        lines_form = (spacing is not None and len(frequencies) > 2
-                      and (getattr(spec, 'interpolation', 'log_log') != 'log_log'
-                           or len(frequencies) >= spec.LINES_AT_LEAST))
         draft = cls(channels, dims, frequencies, levels, pairs, bands, notes,
                     [source] * len(channels) if source else [],
-                    'lines' if lines_form else 'breakpoints', spacing)
+                    cls.opened_form(spec, len(frequencies)), spacing)
         # A helper line — a hair before a breakpoint, carrying the left
         # segment's band up to it (`with_band_corners`) — is how the
         # object holds a band step, not a breakpoint anyone wrote. Read
@@ -583,6 +578,18 @@ class SpecificationDraft:
         for frequency in _helper_lines(frequencies):
             draft = draft.without_breakpoint(frequency)
         return draft
+
+    @staticmethod
+    def opened_form(spec: Specification, count: int) -> str:
+        """The form a sheet of `count` breakpoints opens in from `spec`:
+        'lines' when the specification is on evenly spaced lines, else
+        'breakpoints'."""
+        # a few even points of a curve are breakpoints: opened as lines,
+        # the next edit would make them a density per line
+        lines_form = (uniform_spacing(spec.abscissa) is not None and count > 2
+                      and (getattr(spec, 'interpolation', 'log_log') != 'log_log'
+                           or count >= spec.LINES_AT_LEAST))
+        return 'lines' if lines_form else 'breakpoints'
 
     @classmethod
     def across(cls, drafts: dict[str, SpecificationDraft]

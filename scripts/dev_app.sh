@@ -43,13 +43,23 @@ if [[ "$FROM" != "$ROOT/src" ]]; then
   exit 1
 fi
 
-echo "dev_app.sh: the control service"
-cargo build --release --locked -p sds-control
 CONTROL="${CARGO_TARGET_DIR:-$ROOT/target}/release/sds-control"
+# The control service carries a build stamp that cargo rebuilds whenever git rewrites
+# .git/index, which any `git status` can do, and every crate above the stamp rebuilds with
+# it: a minute of a release build with no source changed. The build is skipped when nothing
+# it reads is newer than the binary; a checkout or merge that changes a Rust file still
+# rebuilds it.
+if [[ -x "$CONTROL" && -z "$(find crates modules abi laws schema Cargo.toml Cargo.lock rust-toolchain.toml -newer "$CONTROL" -print -quit 2>/dev/null)" ]]; then
+  echo "dev_app.sh: the control service, unchanged since it was built"
+else
+  echo "dev_app.sh: the control service"
+  cargo build --release --locked -p sds-control
+fi
 
 [[ -d ui/node_modules ]] || npm --prefix ui ci --no-audit --no-fund
 [[ -d desktop/node_modules ]] || npm --prefix desktop ci --no-audit --no-fund
-[[ -f desktop/icons/icon.icns ]] || npm --prefix desktop run icons >/dev/null
+# made again whenever the source picture is newer than the icons made from it
+[[ desktop/icons/icon.icns -nt desktop/icon.png ]] || npm --prefix desktop run icons >/dev/null
 
 # the shell's development server, unless one is already serving
 if ! nc -z 127.0.0.1 "$PORT" 2>/dev/null; then

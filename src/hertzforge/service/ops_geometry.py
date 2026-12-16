@@ -166,10 +166,41 @@ def part_link(kind: str, name: str) -> str:
     return f'{kind}:{name}'
 
 
-def picked_rows(geometry: Any, kind: str, family: str = '', groups: str = '') -> np.ndarray | None:
-    """The rows, by index, of the part an entity table is about: a family's elements, or
-    element groups' elements or the groups themselves. None for every row."""
+#: the kinds of coordinate system a node can be placed in, each a node table of its own
+PLACEMENTS = ('cartesian', 'cylindrical', 'spherical')
+
+
+def node_placements(geometry: Any) -> np.ndarray:
+    """Per node, the kind of system it is placed in (`PLACEMENTS`): a node placed in a
+    system the geometry does not have is placed in global, cartesian, coordinates."""
+    kinds = {int(cs): int(code) for cs, code in zip(geometry.cs_id, geometry.cs_type,
+                                                     strict=True)}
+    held, back = np.unique(np.asarray(geometry.node_def_cs, dtype=np.int64),
+                           return_inverse=True)
+    words = np.array([PLACEMENTS[kinds.get(int(cs), 0)] for cs in held] or [''])
+    return words[back] if len(back) else np.zeros(0, dtype=words.dtype)
+
+
+def placements_shown(geometry: Any) -> list[str]:
+    """The node tables a geometry's Edit shows, one for each kind of system its nodes are
+    placed in, each with the coordinates that system has; a geometry of none but
+    cartesian ones, or of no nodes, has its one table."""
+    present = set(node_placements(geometry).tolist())
+    return [kind for kind in PLACEMENTS if kind in present] or ['cartesian']
+
+
+def picked_rows(geometry: Any, kind: str, family: str = '', groups: str = '',
+                placement: str = '') -> np.ndarray | None:
+    """The rows, by index, of the part an entity table is about: a family's elements,
+    element groups' elements or the groups themselves, or the nodes placed in one kind of
+    system (`placement`). None for every row."""
     from hertzforge.core.geometry import element_family
+
+    if kind == 'nodes' and placement:
+        if placement not in PLACEMENTS:
+            raise ValueError(f'a node is placed in a system that is one of '
+                             f'{", ".join(PLACEMENTS)}, not {placement!r}')
+        return np.flatnonzero(node_placements(geometry) == placement)
 
     if kind == 'elements' and family:
         codes = np.asarray(geometry.elem_type, dtype=int)
@@ -182,12 +213,17 @@ def picked_rows(geometry: Any, kind: str, family: str = '', groups: str = '') ->
     return None
 
 
-def entity_columns(geometry: Any, kind: str) -> list[str]:
-    """An entity table's column titles, lengths in the geometry's stored unit."""
+def entity_columns(geometry: Any, kind: str, placement: str = '') -> list[str]:
+    """An entity table's column titles, lengths in the geometry's stored unit. A node
+    table of the nodes placed in cylindrical or spherical systems names their coordinates
+    as those systems do, each in its own unit, angles in degrees."""
     unit = 'm' if geometry.units_defined else 'units undefined'
     if kind == 'nodes':
-        return ['Node', f'X [{unit}]', f'Y [{unit}]', f'Z [{unit}]', 'Placement CS',
-                'Displacement CS']
+        coordinates = {
+            'cylindrical': [f'R [{unit}]', 'θ [°]', f'Z [{unit}]'],
+            'spherical': [f'R [{unit}]', 'θ from Z [°]', 'φ [°]'],
+        }.get(placement, [f'X [{unit}]', f'Y [{unit}]', f'Z [{unit}]'])
+        return ['Node', *coordinates, 'Placement CS', 'Displacement CS']
     if kind == 'coordinate_systems':
         return ['CS', 'Name', 'Type', *(f'Origin {a} [{unit}]' for a in 'XYZ'),
                 *(f'Rotation {a} [°]' for a in 'XYZ')]
@@ -257,23 +293,24 @@ def _hex(index: int) -> str:
 
 
 def entity_table(geometry: Any, kind: str, title: str, name: str | None = None,
-                 family: str = '', groups: str = '') -> dict:
+                 family: str = '', groups: str = '', placement: str = '') -> dict:
     """One kind of a geometry's entities, lengths in the
     geometry's stored unit: meters once its units are declared. With the
     geometry's `name`, its cells are typed into in place
     (`project.set_entity_cell`), a column per field of `FIELDS`, Delete
     removes its rows (`project.delete_entities`), and past `PAGE_ROWS` rows
     it sends its first and its count, the rest asked for as they are
-    scrolled to. `family` or `groups` keeps a part's rows (`picked_rows`),
+    scrolled to. `family`, `groups` or `placement` keeps a part's rows (`picked_rows`),
     and its edits and pages say the same part, so a row is the part's."""
     from hertzforge.drawing.viz.geometry import color_index
 
-    picked = picked_rows(geometry, kind, family, groups)
+    picked = picked_rows(geometry, kind, family, groups, placement)
     count = len(getattr(geometry, ID_ARRAYS[kind])) if picked is None else len(picked)
     sent = min(count, PAGE_ROWS) if name is not None else count
     indices = np.arange(sent) if picked is None else picked[:sent]
     rows = entity_rows(geometry, kind, indices)
-    part = {key: value for key, value in (('family', family), ('groups', groups)) if value}
+    part = {key: value for key, value in (('family', family), ('groups', groups),
+                                          ('placement', placement)) if value}
     choices, kinds = (group_cells.choices(), None) if kind == 'groups' else (None, None)
     if kind == 'elements':
         choices, kinds = _element_choices(geometry, picked), {'type': 'choice', 'color': 'choice'}
@@ -289,7 +326,7 @@ def entity_table(geometry: Any, kind: str, title: str, name: str | None = None,
         # the first column
         edit['remove'] = {'op': 'project.delete_entities',
                           'params': {'geometry': name, 'kind': kind, **part}, 'column': 0}
-    table = v.table(title, entity_columns(geometry, kind), rows, edit)
+    table = v.table(title, entity_columns(geometry, kind, placement), rows, edit)
     if name is not None and kind in ('nodes', 'elements'):
         # its rows and the nodes or elements of the view beside it are marked together
         table['marks'] = {'link': part_link(kind, name), 'column': 0}
@@ -308,6 +345,17 @@ def entity_table(geometry: Any, kind: str, title: str, name: str | None = None,
     return table
 
 
+def _global_system(geometry: Any) -> int | None:
+    """The first of a geometry's coordinate systems that is the global one: cartesian,
+    unturned, at the origin. None when it has none."""
+    for k, cs in enumerate(geometry.cs_id):
+        matrix = np.asarray(geometry.cs_matrix[k], dtype=float)
+        if (int(geometry.cs_type[k]) == 0 and np.allclose(matrix[:3], np.eye(3))
+                and np.allclose(matrix[3], 0.0)):
+            return int(cs)
+    return None
+
+
 def _pick(name: str, geometry: Any, kind: str, element: dict[str, Any] | None) -> dict | None:
     """What a click in the view adds: a
     node or a coordinate system where the click lands, or an element on the
@@ -315,7 +363,12 @@ def _pick(name: str, geometry: Any, kind: str, element: dict[str, Any] | None) -
     Element's own params, or its defaults)."""
     ids = [int(n) for n in geometry.node_id]
     if kind == 'nodes':
-        return v.picking('project.add_node', {'geometry': name}, 'point',
+        # Add Node reads its coordinates in the placement system, and a click lands at a
+        # global point, so the node clicked is placed in the global system where the
+        # geometry has one
+        held = _global_system(geometry)
+        return v.picking('project.add_node', {'geometry': name, **(
+            {'placement_cs': held} if held is not None else {})}, 'point',
                          'Click in the view to place a node', ids=ids, in_display=True)
     if kind == 'coordinate_systems':
         return v.picking('project.add_coordinate_system', {'geometry': name}, 'point',
@@ -400,6 +453,19 @@ def _shown(name: str, geometry: Any, kind: str, said: str = '',
         if len(drawn['mark_sets'][0]['ids']) == MARKED_ELEMENTS:
             drawn['note'] = (f'Rows after the first {MARKED_ELEMENTS} are not highlighted '
                              'in the view.')
+    if kind == 'nodes':
+        # a table for each kind of system the nodes are placed in, so each column says
+        # what it holds and in what unit: R and theta in degrees, not X and Y (Brandon,
+        # 2026-12-14)
+        shown = placements_shown(geometry)
+        if shown == ['cartesian']:
+            return [drawn, entity_table(geometry, kind, title, name)]
+        tables = [entity_table(geometry, kind, f'{title} ({placement} placement)', name,
+                               placement=placement) for placement in shown]
+        for table, placement in zip(tables, shown, strict=True):
+            # each folds apart from the others, as its title would not tell them apart
+            table['pane'] = f'nodes.{placement}'
+        return [drawn, *tables]
     return [drawn, entity_table(geometry, kind, title, name, **part)]
 
 
@@ -564,20 +630,39 @@ DISPLACEMENT_CS = Param('displacement_cs', 'Displacement CS (0: the first, if no
 
 
 def add_node(project: Any, params: dict[str, Any]) -> list[dict]:
-    """`project.add_node`: a node at typed coordinates
-    (`Geometry.add_node`). The coordinates are the geometry's stored length unit,
-    meters once its units are declared."""
+    """`project.add_node`: a node at coordinates typed in its placement system
+    (`Geometry.add_node` with `local`), as the node table shows them: (r, theta, z) in a
+    cylindrical system and (r, theta, phi) in a spherical one, angles in degrees. The
+    lengths are the geometry's stored length unit, meters once its units are declared."""
     name = params['geometry']
     geometry = project[name]
     placed = _system(geometry, params['placement_cs'])
     moved = _system(geometry, params['displacement_cs'])
+    xyz = [float(params[a]) for a in 'xyz']
+    for k in _angle_axes(geometry, placed):
+        # the form takes each of X, Y and Z as a length typed in the display system and
+        # sends it in meters; an angle is degrees in any system, so it is taken back
+        xyz[k] *= _typed_scale(geometry)
     with core_refusals():
-        node = geometry.add_node((params['x'], params['y'], params['z']),
-                                 node_id=_optional_id(params['id']), def_cs=placed,
-                                 disp_cs=moved)
-    project.record_call(name, 'add_node', (params['x'], params['y'], params['z']),
-                        node_id=int(node), def_cs=placed, disp_cs=moved)
+        node = geometry.add_node(xyz, node_id=_optional_id(params['id']), def_cs=placed,
+                                 disp_cs=moved, local=True)
+    project.record_call(name, 'add_node', xyz, node_id=int(node), def_cs=placed,
+                        disp_cs=moved, local=True)
     return _shown(name, geometry, 'nodes', f'added node {node}')
+
+
+def _angle_axes(geometry: Any, cs: int) -> tuple[int, ...]:
+    """Which of a node's three coordinates in the system `cs` are angles in degrees: Y
+    (theta) in a cylindrical system, Y and Z (theta and phi) in a spherical one."""
+    rows = np.flatnonzero(np.asarray(geometry.cs_id) == int(cs))
+    kind = int(geometry.cs_type[rows[0]]) if len(rows) else 0
+    return {1: (1,), 2: (1, 2)}.get(kind, ())
+
+
+def _typed_scale(geometry: Any) -> float:
+    """What undoes the display system's length scaling of a typed number: a geometry
+    without units takes its numbers as they are."""
+    return display_units.words_in('length')[1] if geometry.units_defined else 1.0
 
 
 RX = Param('rx', 'Rotation about X', 'number', default=0.0, unit='°', step=1.0)
@@ -950,8 +1035,9 @@ def set_entity_cell(project: Any, params: dict[str, Any]) -> list[dict]:
     for the entity on that row."""
     geometry = project[params['geometry']]
     kind = params['kind']
-    part = {key: params.get(key, '') for key in ('family', 'groups')}
-    picked = picked_rows(geometry, kind, part['family'], part['groups'])
+    part = {key: params.get(key, '') for key in ('family', 'groups', 'placement')}
+    with core_refusals():
+        picked = picked_rows(geometry, kind, part['family'], part['groups'], part['placement'])
     count = len(getattr(geometry, ID_ARRAYS[kind])) if picked is None else len(picked)
     if not 1 <= params['row'] <= count:
         raise refused(f'the {LABELS[kind]} table has {count} rows; there is no row '
@@ -963,6 +1049,9 @@ def set_entity_cell(project: Any, params: dict[str, Any]) -> list[dict]:
 
 
 IDS = Param('ids', 'Ids, as 1-3, 7', 'string', default='')
+#: the kind of system the nodes of a node table are placed in ('': every node)
+PLACEMENT_PART = Param('placement', 'Kind of system the nodes the table shows are placed in',
+                       'string', default='')
 
 
 def delete_entities(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -1004,7 +1093,7 @@ def delete_entities(project: Any, params: dict[str, Any]) -> list[dict]:
     removed = ', '.join(f'{count} {singular[key]}{"s" * (count != 1)}'
                         for key, count in report.items() if count and key in singular)
     # the table the rows were deleted from: a family's or element groups' own
-    part = {key: params[key] for key in ('family', 'groups') if params[key]}
+    part = {key: params[key] for key in ('family', 'groups', 'placement') if params[key]}
     return _shown(name, geometry, kind, f'removed {removed}' if removed else '',
                   _family_element(part.get('family', '')), adds=False, **part)
 
@@ -1876,7 +1965,8 @@ OPERATIONS = (
            'data is measured at, and the last coordinate system, are kept.',
            (GEOMETRY, KIND, IDS,
             Param('family', 'Family whose elements the table shows', 'string', default=''),
-            Param('groups', 'Element groups the table shows', 'string', default='')),
+            Param('groups', 'Element groups the table shows', 'string', default=''),
+            PLACEMENT_PART),
            (*DRAWN, 'reading'), delete_entities),
     _model('project.rotate_coordinate_system', 'Rotate Coordinate System',
            'A coordinate system turned by a typed angle about one of its own axes.',
@@ -1947,7 +2037,8 @@ OPERATIONS = (
                 Param('column', 'Column', 'string', default='id'),
                 Param('value', 'Value', 'string', default=''),
                 Param('family', 'Family whose elements the table shows', 'string', default=''),
-                Param('groups', 'Element groups the table shows', 'string', default='')),
+                Param('groups', 'Element groups the table shows', 'string', default=''),
+                PLACEMENT_PART),
         outputs=('shape3d', 'table'), run=set_entity_cell, edits=True),
     *(Operation(
         id=f'project.work_up_{module}', title=f'Auto Compute {test}', workspace=module,

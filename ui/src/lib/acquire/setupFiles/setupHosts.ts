@@ -63,6 +63,12 @@ export interface SetupHost {
 	 * the operator picks; the value to put at the import's `set`, or null when it was not stored.
 	 */
 	importSeed?(imp: { method: string; params: Record<string, unknown> }): Promise<unknown>;
+	/**
+	 * The draft as a setup for a seed that brings its own reference to go into, on a screen whose
+	 * draft makes no setup until it holds a reference (MIMO Random): the draft with the reference
+	 * left empty, which the seed then sets. Null when the draft makes no setup for another reason.
+	 */
+	seedBase?(): Config | null;
 }
 
 /** What every test store offers the bar beyond its draft. */
@@ -246,6 +252,11 @@ function mimoHost(app: AppState, protocol: () => string | null): SetupHost {
 		module: 'mimo_random',
 		store: m,
 		config: () => (m.wire ? ($snapshot(m.wire) as unknown as Config) : null),
+		seedBase: () => {
+			const law = m.laws?.find((l) => l.id === m.setup.law.id) ?? null;
+			const out = toWireSetup($snapshot(m.setup), { rows: $snapshot(m.rows), space: m.space, reference: {} as never, law });
+			return out ? ($snapshot(out) as unknown as Config) : null;
+		},
 		key: () => m.key,
 		title: () => m.setup.title,
 		roundTrip: (c) => {

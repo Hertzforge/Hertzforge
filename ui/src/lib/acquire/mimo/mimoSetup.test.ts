@@ -197,7 +197,7 @@ describe('the pair table', () => {
 		expect(p.tables.map((t) => t.label)).toEqual(['Front', 'Rear']);
 		expect(p.tables[0].rows[0]).toEqual({ freq_hz: 20, psd_g2_hz: 0.001 });
 		expect(p.tables[0].rows[1]).toEqual({ freq_hz: 80, slope_db_oct: 3 });
-		expect(p.grid).toEqual({ fs_hz: 8192, n_pts: 4096 });
+		expect(p.grid).toEqual({ fs_hz: 12800, n_pts: 8192 });
 	});
 });
 

@@ -534,4 +534,17 @@ export interface ScheduleHost {
 	setup: { schedule: { mode: LadderMode; levels: LevelDraft[]; full_level_s: number } };
 	locked: boolean;
 	fieldErrors: FieldErrors;
+	/** The ladder keeps the mode it starts in: the test type has no way to hand a running manual ladder to automatic. */
+	fixedLadder?: boolean;
+}
+
+/**
+ * What a level's Holds For cell says in place of a time, or null when its time is typed. A manual
+ * ladder that cannot be handed to automatic holds each level until it is stepped and the last
+ * until the run is stopped, so no time there applies; one that can be handed back keeps its times,
+ * which apply from then on.
+ */
+export function holdWords(mode: LadderMode, fixedLadder: boolean, isLast: boolean): string | null {
+	if (mode !== 'manual' || !fixedLadder) return null;
+	return isLast ? 'until stopped' : 'until stepped';
 }

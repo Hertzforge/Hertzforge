@@ -271,7 +271,8 @@ export class MimoShockStore {
 			setupErrors: this.setupErrorCount,
 			busy: this.busy,
 			pending: this.pending,
-			acknowledgement: this.acknowledgement
+			acknowledgement: this.acknowledgement,
+			tableRestored: !!this.acq.restored
 		};
 	}
 

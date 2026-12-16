@@ -261,7 +261,13 @@ const REVIEWED_CONTROLLER_CRATES: &[&str] = &[
 /// `hertzforge-modal-test` was written here as well (2026-11-20): the Modal Test's
 /// setup, plan, windows, hit checks, averages and run host. It names no backend; the
 /// run service hands it a finished station, and the Sim is a dev-dependency only.
+///
+/// `hertzforge-calibration` was written here as well (2026-12-15): the station
+/// calibration record, specification files, uncertainty budget, decision rule,
+/// corrections and status. Its `[dependencies]` are `serde`, `serde_json` and `sha2`
+/// (all MIT or Apache-2.0); it names no backend and reaches no hardware.
 const IMPORTED_CONTROLLER_CRATES: &[&str] = &[
+    "hertzforge-calibration",
     "hertzforge-automation",
     "hertzforge-backendd",
     "hertzforge-breakpoints",

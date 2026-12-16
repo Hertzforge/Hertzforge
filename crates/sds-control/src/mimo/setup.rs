@@ -329,6 +329,196 @@ fn obj<'a>(v: &'a Value, path: &str) -> Result<&'a Map<String, Value>, MethodErr
         .ok_or_else(|| bad(path, format!("\"{path}\" is an object")))
 }
 
+/// `bad_params` for the first member of `m` that is not in `allowed`: the setup's
+/// objects are closed (`schema/protocol.schema.json`, `mimoSetup`), so a misspelled
+/// member (`peak_V`, `abort_vrm`) is refused rather than ignored and its default used.
+fn closed(m: &Map<String, Value>, allowed: &[&str], path: &str) -> Result<(), MethodError> {
+    match m.keys().find(|k| !allowed.contains(&k.as_str())) {
+        None => Ok(()),
+        Some(k) => Err(bad(
+            &format!("{path}.{k}"),
+            format!(
+                "\"{k}\" is not a member of {path}; it takes {}",
+                allowed
+                    .iter()
+                    .map(|a| format!("\"{a}\""))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        )),
+    }
+}
+
+/// [`closed`] on the object at `key` of `m`, when it is one (its type is checked
+/// where it is parsed).
+fn closed_at(
+    m: &Map<String, Value>,
+    key: &str,
+    allowed: &[&str],
+    path: &str,
+) -> Result<(), MethodError> {
+    match m.get(key).and_then(Value::as_object) {
+        Some(o) => closed(o, allowed, &format!("{path}.{key}")),
+        None => Ok(()),
+    }
+}
+
+/// [`closed`] on every object of the list at `key` of `m`.
+fn closed_each(
+    m: &Map<String, Value>,
+    key: &str,
+    allowed: &[&str],
+    path: &str,
+) -> Result<(), MethodError> {
+    for (k, v) in m
+        .get(key)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        if let Some(o) = v.as_object() {
+            closed(o, allowed, &format!("{path}.{key}[{k}]"))?;
+        }
+    }
+    Ok(())
+}
+
+/// Every member of the setup is one the protocol names (the schema's `mimoSetup`,
+/// every object of it closed). Checked before the setup is read.
+fn members_known(setup: &Value) -> Result<(), MethodError> {
+    const BANDS: &[&str] = &["alarm_db", "abort_db"];
+    const TRANSFORM: &[&str] = &["rows", "cols", "values"];
+    let Some(s) = setup.as_object() else {
+        return Ok(());
+    };
+    let p = "setup";
+    closed(
+        s,
+        &[
+            "title",
+            "channels",
+            "space",
+            "reference",
+            "law",
+            "estimation",
+            "identification",
+            "control",
+            "schedule",
+            "backend",
+            "operator",
+            "article",
+            "notes",
+            "specification",
+            "record",
+        ],
+        p,
+    )?;
+    if let Some(ch) = s.get("channels").and_then(Value::as_object) {
+        let p = "setup.channels";
+        closed(ch, &["controls", "drives", "limits", "article_mass_lb"], p)?;
+        closed_each(ch, "controls", &["channel", "alarm_db", "abort_db"], p)?;
+        closed_each(
+            ch,
+            "drives",
+            &[
+                "channel",
+                "ceiling_vrms",
+                "abort_vrms",
+                "peak_v",
+                "shaker",
+                "moving_mass_lb",
+            ],
+            p,
+        )?;
+        closed_each(ch, "limits", &["channel", "ceiling", "abort_margin_db"], p)?;
+    }
+    if let Some(sp) = s.get("space").and_then(Value::as_object) {
+        let p = "setup.space";
+        match sp.get("kind").and_then(Value::as_str) {
+            Some("physical") => closed(sp, &["kind"], p)?,
+            Some("virtual") => {
+                closed(
+                    sp,
+                    &[
+                        "kind",
+                        "dofs",
+                        "response_transform",
+                        "drive_transform",
+                        "dof_bands",
+                    ],
+                    p,
+                )?;
+                closed_at(sp, "response_transform", TRANSFORM, p)?;
+                closed_at(sp, "drive_transform", TRANSFORM, p)?;
+                closed_each(sp, "dof_bands", BANDS, p)?;
+            }
+            _ => {}
+        }
+    }
+    if let Some(r) = s.get("reference").and_then(Value::as_object) {
+        let p = "setup.reference";
+        match r.get("kind").and_then(Value::as_str) {
+            Some("inline") => closed(r, &["kind", "freqs_hz", "n", "re", "im"], p)?,
+            Some("file") => closed(r, &["kind", "path", "sha256"], p)?,
+            _ => {}
+        }
+    }
+    closed_at(s, "law", &["id", "params"], p)?;
+    closed_at(
+        s,
+        "estimation",
+        &[
+            "fs_hz",
+            "n_pts",
+            "frames_per_loop",
+            "window",
+            "overlap",
+            "memory_loops",
+        ],
+        p,
+    )?;
+    closed_at(
+        s,
+        "identification",
+        &[
+            "level_db",
+            "frames",
+            "noise_frames",
+            "coherence_floor",
+            "condition_limit",
+            "review",
+            "start_vrms",
+        ],
+        p,
+    )?;
+    closed_at(
+        s,
+        "control",
+        &[
+            "frf",
+            "frf_blend",
+            "level_ramp_s",
+            "shutdown_ramp_s",
+            "max_loops_out",
+            "cap_up_db",
+            "cap_down_db",
+            "law_budget",
+            "law_misses",
+            "soft_start_db",
+        ],
+        p,
+    )?;
+    if let Some(sc) = s.get("schedule").and_then(Value::as_object) {
+        closed(sc, &["mode", "levels", "full_level_s"], "setup.schedule")?;
+        closed_each(sc, "levels", &["db", "dwell_s"], "setup.schedule")?;
+    }
+    closed_at(s, "backend", &["kind"], p)?;
+    closed_at(s, "specification", &["document", "clause"], p)?;
+    closed_at(s, "record", &["streams"], p)?;
+    Ok(())
+}
+
 fn opt<'a>(m: &'a Map<String, Value>, key: &str) -> Option<&'a Value> {
     m.get(key).filter(|v| !v.is_null())
 }
@@ -468,6 +658,7 @@ pub struct LawInfo {
 /// filled in and the items found, or `bad_params` when its shape is wrong.
 pub fn parse(setup: &Value, ctx: &SetupContext<'_>) -> Result<(MimoSetup, Report), MethodError> {
     let s = obj(setup, "setup")?;
+    members_known(setup)?;
     let mut report = Report::default();
     let title = text(s, "title", "setup")?
         .unwrap_or("MIMO Random")

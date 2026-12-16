@@ -284,6 +284,31 @@ async fn a_real_run_goes_from_setup_to_full_level_and_a_ramped_stop() {
     let done = wait_mimo(&mut obs, "the end", |d| d["state"] == "finished").await;
     assert_eq!(done["end"]["outcome"], "operator_stop", "{done}");
     assert_eq!(done["phase"], "stopped");
+    // The finished run shows the last loop at level, not the stop ramp's last frame: its
+    // drives read what they ran at full level (HMI pass, 2026-12-14).
+    let at_level: Vec<f64> = obs
+        .of_topic("mimo_random.status")
+        .into_iter()
+        .rfind(|e| e.data()["phase"] == "full_level")
+        .map(|e| {
+            e.data()["drive_rms_v"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_f64().unwrap())
+                .collect()
+        })
+        .expect("a status at full level");
+    let ended: Vec<f64> = done["drive_rms_v"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_f64().unwrap())
+        .collect();
+    assert_eq!(
+        ended, at_level,
+        "the end shows the last loop at level: {done}"
+    );
     // No text words the sender of the stop or the abort as the operator.
     let log = record_log(&done).await;
     support::names_no_operator(&support::texts_of(&log, &done));
@@ -1349,4 +1374,118 @@ async fn mimo_random_a_take_back_during_an_agents_start_is_quick_and_nothing_dri
     let rep = obs.ok("mimo_random.report", json!({})).await["report"].clone();
     assert_eq!(rep["loops"], 0, "{rep}");
     eprintln!("take-back answered in {took:?}");
+}
+
+/// The names of a data frame's plot's curves, by plot id.
+fn curve_names(e: &support::Event, id: &str) -> Vec<String> {
+    e.data()["plots"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|p| p["id"] == id)
+        .flat_map(|p| p["views"].as_array().cloned().unwrap_or_default())
+        .flat_map(|v| v["series"].as_array().cloned().unwrap_or_default())
+        .filter_map(|s| s["name"].as_str().map(str::to_owned))
+        .collect()
+}
+
+#[tokio::test]
+async fn mimo_random_the_noise_floor_and_the_identification_are_drawn_as_they_are_measured() {
+    let svc = Service::with_options(real_options(
+        8.0,
+        Duration::from_secs(600),
+        Duration::from_secs(5),
+    ));
+    let addr = serve(svc).await;
+    let mut c = Client::connect(addr).await;
+    let mut obs = Client::connect(addr).await;
+    controller(&mut c).await;
+    let mut s = setup(json!([{"db": 0}]), 600.0, true);
+    s["identification"]["noise_frames"] = json!(96);
+    s["identification"]["frames"] = json!(192);
+    let set = c.ok("mimo_random.setup", json!({ "setup": s })).await;
+    assert_eq!(set["validation"]["ok"], true, "{set}");
+    obs.ok(
+        "mimo_random.subscribe",
+        json!({"rate_hz": 10, "plots": [
+            {"id": "p0", "quantity": "psd", "index": 0, "points": 256},
+            {"id": "fr", "quantity": "frf", "pair": [1, 2], "points": 256}
+        ]}),
+    )
+    .await;
+    c.ok("mimo_random.start", json!({})).await;
+    wait_mimo(&mut obs, "the review hold", |d| {
+        d["phase"] == "awaiting_review"
+    })
+    .await;
+
+    // What each data frame drew, by the phase the last status before it named.
+    let mut phase = String::new();
+    let (mut noise_floor, mut control_in_sysid, mut frf_in_sysid) = (false, false, false);
+    for e in &obs.events {
+        if e.topic() == "mimo_random.status" {
+            phase = e.data()["phase"].as_str().unwrap_or("").to_owned();
+        }
+        if e.topic() != "mimo_random.data" {
+            continue;
+        }
+        let p0 = curve_names(e, "p0");
+        match phase.as_str() {
+            "sysid_noise" => {
+                noise_floor |= p0.iter().any(|n| n == "Noise floor");
+                assert!(
+                    !p0.iter().any(|n| n == "Control"),
+                    "{p0:?} in the noise floor"
+                );
+            }
+            "sysid" => {
+                control_in_sysid |= p0.iter().any(|n| n == "Control");
+                frf_in_sysid |= !curve_names(e, "fr").is_empty();
+            }
+            _ => {}
+        }
+    }
+    assert!(
+        noise_floor,
+        "no noise floor drawn while it was measured: {:?}",
+        phases(&obs)
+    );
+    assert!(
+        control_in_sysid,
+        "no control PSD drawn during the identification"
+    );
+    assert!(frf_in_sysid, "no FRF drawn during the identification");
+    c.ok("mimo_random.abort", json!({})).await;
+}
+
+/// A stop in the middle of the identification ends the run at once, not once the
+/// whole identification is played.
+#[tokio::test]
+async fn mimo_random_a_stop_during_the_identification_ends_the_run_within_a_segment() {
+    let svc = Service::with_options(real_options(
+        1.0,
+        Duration::from_secs(600),
+        Duration::from_secs(5),
+    ));
+    let addr = serve(svc).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let mut s = setup(json!([{"db": 0}]), 600.0, true);
+    s["identification"]["noise_frames"] = json!(4);
+    // At real time the identification would take far longer than the wait allowed
+    // below for the abort to end the run.
+    s["identification"]["frames"] = json!(4000);
+    let set = c.ok("mimo_random.setup", json!({ "setup": s })).await;
+    assert_eq!(set["validation"]["ok"], true, "{set}");
+    c.ok("mimo_random.start", json!({})).await;
+    wait_mimo(&mut c, "the identification", |d| d["phase"] == "sysid").await;
+    let asked = std::time::Instant::now();
+    c.ok("mimo_random.stop", json!({})).await;
+    let done = wait_mimo(&mut c, "the end", |d| d["state"] == "finished").await;
+    let took = asked.elapsed();
+    assert_eq!(done["end"]["outcome"], "operator_stop", "{done}");
+    assert!(
+        took < Duration::from_secs(10),
+        "the stop ended the run {took:?} after it was asked"
+    );
 }

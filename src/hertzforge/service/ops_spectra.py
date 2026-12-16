@@ -44,8 +44,10 @@ TRANSFORMED = Param('density', 'Transformed density', 'enum', options_from='obje
 MEASURED = Param('source', 'Measured', 'enum', options_from='objects:psd|srs')
 SINE = Param('specification', 'Sine specification', 'enum',
              options_from='objects:sine_sweep_specification')
-DIAGONAL = Param('data', 'FRF or CPSD', 'enum', options_from='objects:frf|psd')
+DIAGONAL = Param('data', 'FRF or CPSD', 'enum', options_from='objects:frf|psd|specification')
 RECORD = Param('record', 'Record', 'integer', default=1, min=1, step=1)
+OCTAVE_KEEP = Param('keep', 'Add the banded object (else the preview)', 'boolean',
+                    default=False)
 RECORDS = Param('records', 'Records', 'string', default='')
 AT = Param('frequency', 'At', 'number', default=None, unit='Hz', min=0.0, step=1.0)
 TONE_WINDOW = Param('window', 'Window', 'enum', default='averaged', options=(
@@ -516,13 +518,21 @@ def field_limit(project: Any, params: dict[str, Any]) -> list[dict]:
 
 
 def octave_bands(project: Any, params: dict[str, Any]) -> list[dict]:
-    """`project.octave_bands`: the banded spectrum Compute Octave Bands
-    would make (`Psd.to_octave`), previewed as steps over the narrowband
-    record it integrates, with how many bands the spacing gives."""
+    """`project.octave_bands`: a spectrum or specification integrated onto
+    proportional octave bands (`Psd.to_octave`). Without `keep`, the first
+    record picked previewed as steps over the narrowband record it
+    integrates, with how many bands the spacing gives; with it, the
+    records picked banded and added (`Project.compute_octave`)."""
+    from .ops_project import _derived
+
     name = params['spectrum']
     psd = project[name]
-    record = _record(psd, params['record'], name)
     per_octave = int(params['per_octave'])
+    records = picked_records(project, name, params['records'])
+    if params['keep']:
+        return _derived(project, lambda: project.compute_octave(name, per_octave,
+                                                                records=records))
+    record = records[0] if records else 0
     with core_refusals():
         banded = psd.to_octave(per_octave)
     values = np.abs(np.asarray(banded.ordinate[record], dtype=complex)).real
@@ -815,9 +825,12 @@ OPERATIONS = (
         outputs=('spectrum', 'reading'), run=field_limit),
     Operation(
         id='project.octave_bands', title='Octave Bands', workspace='random',
-        summary='The octave bands a spectrum would be integrated onto, previewed as steps '
-                'over the narrowband record, before Compute Octave Bands makes them.',
-        params=(DENSITY, RECORD, BANDS), outputs=('spectrum', 'reading'), run=octave_bands),
+        summary='A PSD or specification integrated onto proportional octave bands, its '
+                'total power unchanged, previewed as steps over the first record picked; '
+                'Apply adds the banded records picked.',
+        params=(DENSITY, BANDS, RECORDS, OCTAVE_KEEP), outputs=('spectrum', 'reading', 'waterfall'),
+        run=octave_bands, previews=True, previews_in_place=True, commits='keep',
+        opens_previewed=True, edits_when=lambda params: params['keep']),
     Operation(
         id='project.sine_profile', title='Sine Profile', workspace='sine',
         summary='A sine tone read back as segments of constant displacement, velocity and '
@@ -839,8 +852,8 @@ OPERATIONS = (
     Operation(
         id='project.drive_points', title='Drive Points', workspace='modal',
         summary='Only the drive-point FRFs, response and reference at one node and '
-                'axis, either sign, or the autospectra of a cross-spectral matrix. In the '
-                'project tree it picks them.',
+                'axis, either sign, or the autospectra of a cross-spectral matrix or a '
+                'specification. In the project tree it picks them.',
         params=(DIAGONAL, COMPONENT, RECORDS), outputs=('spectrum', 'reading'),
         run=drive_points),
     Operation(

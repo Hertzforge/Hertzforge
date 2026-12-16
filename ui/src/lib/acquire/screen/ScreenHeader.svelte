@@ -12,8 +12,8 @@
 	import SeatControls from '$lib/agent/SeatControls.svelte';
 	import { agentSeatFeed } from '$lib/agent/context';
 	import StateChip from '../StateChip.svelte';
-	import { headerStation, nextStation, stationRestore } from './stationContext';
-	import { clock, db, phaseWord, stationWords } from '../words';
+	import StationChip from './StationChip.svelte';
+	import { clock, db, phaseWord } from '../words';
 
 	interface Props {
 		acq: RunBarHost;
@@ -43,13 +43,6 @@
 	}
 	let { acq, name, step = null, onsetup, onrun, runWhy = null, onleave = null, onconfigure = null, reason = null, ends = false, abortKeys, compact = false, nums, heading = $bindable(null) }: Props = $props();
 
-	/** Which station a run here drives, always in view: after a service restart the station is the
-	 * simulator again, and nothing on a test screen said so (2026-12-12). */
-	const next = nextStation();
-	const restoreOf = stationRestore();
-	const restore = $derived(restoreOf?.() ?? null);
-	const shownSource = $derived(headerStation(acq.isLive, acq.source, next?.()));
-	const where = $derived(stationWords(shownSource));
 	const run = $derived(acq.run);
 	const frame = $derived(acq.frame);
 	const levelNow = $derived(frame?.level_db ?? null);
@@ -63,14 +56,27 @@
 		return [reason, phase, named].filter((x): x is string => !!x).map((x) => x.replace(/\.$/, '')).join('. ') || undefined;
 	});
 
-	// The orphan countdown ticks on this screen between the service's events.
+	// Before a run reports station time (identification blocks the run's thread), Elapsed counts the
+	// wall clock from when this screen saw the run go live; it read "-" for minutes (HMI pass,
+	// 2026-12-14). Station time takes over once the run reports it.
+	const live = $derived(run?.state === 'armed' || run?.state === 'running' || run?.state === 'review');
+	let liveSince = $state<{ id: string; t: number } | null>(null);
+	$effect.pre(() => {
+		const id = run?.run_id ?? null;
+		if (!live || !id) liveSince = null;
+		else if (liveSince?.id !== id) liveSince = { id, t: Date.now() };
+	});
+	const wallOnly = $derived(acq.elapsed === null && liveSince !== null);
+
+	// The orphan countdown and the wall clock tick on this screen between the service's events.
 	let now = $state(Date.now());
 	$effect.pre(() => {
-		if (acq.orphanDeadline === null || !acq.isLive) return;
+		if (!((acq.orphanDeadline !== null && acq.isLive) || wallOnly)) return;
 		now = Date.now();
 		const t = setInterval(() => (now = Date.now()), 250);
 		return () => clearInterval(t);
 	});
+	const elapsed = $derived(acq.elapsed ?? (wallOnly && liveSince ? Math.max(0, (now - liveSince.t) / 1000) : null));
 	const orphanLeft = $derived(acq.orphanDeadline === null || !acq.isLive ? null : Math.max(0, Math.ceil((acq.orphanDeadline - now) / 1000)));
 
 	const seat = $derived(acq.session?.controller ?? null);
@@ -90,12 +96,7 @@
 			<span class="sep" aria-hidden="true">/</span>
 		{/if}
 		<h1 class="here" tabindex="-1" bind:this={heading}>{name}</h1>
-		{#if where}
-			<span class="where-chip" class:sim={where.sim} data-testid="screen-station" data-station={shownSource?.cls} title={where.sim ? 'Runs on this screen drive the simulator, not hardware. Choose a station in Configure.' : 'Runs on this screen drive the hardware station.'}>{where.text}</span>
-			{#if where.sim && restore}
-				<button type="button" class="restore" data-testid="screen-station-restore" aria-disabled={!!restore.why} title={restore.why ?? 'Choose the NI station this computer used last, as Configure would.'} onclick={() => { if (!restore.why) void restore.use(); }}>{restore.label}</button>
-			{/if}
-		{/if}
+		<StationChip live={acq.isLive} source={acq.source} />
 		{#if step}
 			<ol class="flow" aria-label="Steps">
 				<li>
@@ -118,7 +119,7 @@
 		<dl class="nums">
 			<div class="opt2">
 				<dt>Elapsed</dt>
-				<dd class="num" data-testid="run-elapsed">{clock(acq.elapsed)}</dd>
+				<dd class="num" data-testid="run-elapsed" title={wallOnly ? 'Wall clock since the run started; station time once the run reports it' : undefined}>{clock(elapsed)}</dd>
 			</div>
 			{#if !acq.levelHidden}
 				<div>
@@ -230,44 +231,6 @@
 		font-weight: var(--weight-strong);
 		color: var(--text-1);
 		white-space: nowrap;
-	}
-
-	.where-chip {
-		margin-left: var(--sp-2);
-		padding: 1px 8px;
-		font-size: var(--text-2xs);
-		font-weight: var(--weight-strong);
-		letter-spacing: 0.04em;
-		text-transform: uppercase;
-		color: var(--text-2);
-		border: 1px solid var(--line-2);
-		border-radius: 10px;
-		white-space: nowrap;
-	}
-
-	/* The simulator is the case to notice: dashed, filled, and named, not told by hue alone. */
-	.where-chip.sim {
-		color: var(--amber-1);
-		background: var(--amber-weak);
-		border: 1px dashed var(--amber-line);
-	}
-
-	.restore {
-		margin-left: 6px;
-		padding: 1px 8px;
-		border: 1px solid var(--blue-line, var(--line-2));
-		border-radius: 999px;
-		background: transparent;
-		color: var(--blue-1);
-		font-size: var(--text-xs);
-		font-weight: var(--weight-medium);
-		cursor: pointer;
-		white-space: nowrap;
-	}
-
-	.restore[aria-disabled='true'] {
-		opacity: 0.55;
-		cursor: default;
 	}
 
 	.here:focus {

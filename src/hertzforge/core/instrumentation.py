@@ -442,7 +442,6 @@ def local_shapes(shapes: Any, modes: Any, plan: Candidates,
     matrix = np.real(np.asarray(shapes.shape_matrix))[modes]       # (m, dofs)
     wanted = {int(n) for n in plan.source}
     row_of = {int(n): k for k, n in enumerate(geometry.node_id)}
-    system_of = {int(c): k for k, c in enumerate(geometry.cs_id)}
     # each translational DOF's node row, axis and sign, read once; a
     # vectorized pass then turns them all into global directions (a
     # lookup per DOF was 3 s on the Frame-Wing's 200,000 columns)
@@ -461,18 +460,13 @@ def local_shapes(shapes: Any, modes: Any, plan: Candidates,
         axes.append('XYZ'.index(axis.upper()))
         signs.append(-1.0 if sign == '-' else 1.0)
     rows = np.asarray(rows, dtype=np.int64)
-    systems = np.array([system_of.get(int(c), -1) for c in geometry.node_disp_cs[rows]],
-                       dtype=np.int64) if len(rows) else np.zeros(0, dtype=np.int64)
-    # a node measured in a system the geometry lacks is measured in the
-    # global one; a cylindrical or spherical one is not taken
-    cartesian = np.array([s < 0 or int(geometry.cs_type[s]) == 0 for s in systems], dtype=bool)
-    keep = cartesian
-    columns = np.asarray(columns, dtype=np.int64)[keep]
-    rows, axes = rows[keep], np.asarray(axes, dtype=np.int64)[keep]
-    signs, systems = np.asarray(signs)[keep], systems[keep]
-    directions = np.where((systems >= 0)[:, None],
-                          geometry.cs_matrix[np.maximum(systems, 0), axes],
-                          np.eye(3)[axes]) if len(rows) else np.zeros((0, 3))
+    columns = np.asarray(columns, dtype=np.int64)
+    axes, signs = np.asarray(axes, dtype=np.int64), np.asarray(signs)
+    # each DOF along its node's own direction, a cylindrical system's
+    # radial, tangential or axial one where the node is
+    held, back = np.unique(rows, return_inverse=True)
+    directions = (geometry.displacement_axes(held)[back, axes] if len(rows)
+                  else np.zeros((0, 3)))
     directions = directions / np.linalg.norm(directions, axis=1, keepdims=True) * signs[:, None]
     # every node's global translations: sum over its DOFs of direction x value
     node_index = {int(n): k for k, n in enumerate(sorted(wanted))}
@@ -480,7 +474,7 @@ def local_shapes(shapes: Any, modes: Any, plan: Candidates,
     global_at = np.zeros((len(node_index), 3, len(modes)))
     np.add.at(global_at, slot, directions[:, :, None] * matrix[:, columns].T[:, None, :])
     covered = np.zeros((len(node_index), 3), dtype=bool)
-    covered[slot, np.argmax(np.abs(directions), axis=1)] = True
+    covered[slot, axes] = True
     frames = plan.frames
     at = np.array([node_index[int(n)] for n in plan.source], dtype=np.int64)
     blocks = np.einsum('kij,kjm->kim', frames, global_at[at])

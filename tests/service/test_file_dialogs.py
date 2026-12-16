@@ -13,6 +13,8 @@ from websockets.asyncio.client import connect
 from hertzforge.service import dialogs, frames
 from hertzforge.service.server import Service, start
 
+from .conftest import next_response
+
 ALL = {'osascript': '/usr/bin/osascript', 'powershell': 'C:/ps.exe', 'zenity': '/usr/bin/zenity',
        'kdialog': '/usr/bin/kdialog'}
 
@@ -82,7 +84,7 @@ async def _ask(service, *params):
             for ident, one in enumerate(params, 1):
                 await socket.send(frames.encode_text({'type': 'request', 'id': ident,
                                                       'method': 'files.choose', 'params': one}))
-                out.append(frames.decode(await socket.recv()))
+                out.append(await next_response(socket))
     finally:
         server.close()
         await server.wait_closed()

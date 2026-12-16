@@ -2,11 +2,13 @@
 	/**
 	 * The level schedule: levels in dB relative to the reference, rising to full level. In the
 	 * automatic ladder each level holds for its dwell and full level for its time; in the manual
-	 * ladder the run starts at the first level and moves only when the operator steps it.
+	 * ladder the run starts at the first level and moves only when the operator steps it. Where a
+	 * manual ladder cannot be handed to automatic during the run, its times do not apply and the
+	 * cells say what holds instead (`holdWords`).
 	 */
 	import Findings from './Findings.svelte';
 	import NumberField from './NumberField.svelte';
-	import { under } from './setup';
+	import { holdWords, under } from './setup';
 	import type { ScheduleHost } from './setup';
 
 	interface Props {
@@ -18,6 +20,7 @@
 	const locked = $derived(acq.locked);
 	const E = $derived(acq.fieldErrors);
 	const last = $derived(s.levels.length - 1);
+	const held = (isLast: boolean) => holdWords(s.mode, !!acq.fixedLadder, isLast);
 
 	/** Findings on a level from the service name the level; the editor's name the cell. */
 	function levelFindings(i: number) {
@@ -68,7 +71,9 @@
 					<td class="aq-muted aq-small">{i === last ? 'Full level' : `Level ${i + 1}`}</td>
 					<td class="num"><NumberField id="lv-{i}-db" label="Level {i + 1}" compact unit="dB" bind:value={l.db} errors={E[`schedule.levels.${i}.db`] ?? []} disabled={locked} /></td>
 					<td class="num">
-						{#if i === last}
+						{#if held(i === last)}
+							<span class="aq-muted aq-small" data-testid={i === last ? 'full-level-held' : `lv-${i}-held`}>{held(i === last)}</span>
+						{:else if i === last}
 							<NumberField id="lv-full" label="Full level time" compact unit="s" bind:value={s.full_level_s} errors={E['schedule.full_level_s'] ?? []} disabled={locked} testid="full-level-s" />
 						{:else}
 							<NumberField id="lv-{i}-dw" label="Level {i + 1} dwell" compact unit="s" bind:value={l.dwell_s} errors={E[`schedule.levels.${i}.dwell_s`] ?? []} disabled={locked} />
@@ -88,7 +93,7 @@
 	</table>
 	<div class="aq-actions add">
 		<button class="btn sm" disabled={locked} onclick={addLevel}>Add Level</button>
-		{#if s.mode === 'manual'}<span class="aq-muted aq-small">Dwells apply if the ladder is handed back to automatic during the run.</span>{/if}
+		{#if s.mode === 'manual' && !acq.fixedLadder}<span class="aq-muted aq-small">Dwells apply if the ladder is handed back to automatic during the run.</span>{/if}
 	</div>
 </section>
 

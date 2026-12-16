@@ -6468,16 +6468,6 @@
         "min_level": 1
       },
       {
-        "id": "project.compute_octave",
-        "workspace": "random",
-        "params": [
-          "source",
-          "per_octave",
-          "records"
-        ],
-        "min_level": 1
-      },
-      {
         "id": "project.make_realizable",
         "workspace": "random",
         "params": [
@@ -7463,7 +7453,8 @@
           "kind",
           "ids",
           "family",
-          "groups"
+          "groups",
+          "placement"
         ],
         "min_level": 1
       },
@@ -7642,7 +7633,8 @@
           "column",
           "value",
           "family",
-          "groups"
+          "groups",
+          "placement"
         ],
         "min_level": 1
       },
@@ -8431,7 +8423,24 @@
           "delay",
           "noise",
           "name",
-          "modes"
+          "modes",
+          "specification"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.simulation_plant_frf",
+        "workspace": "simulate",
+        "params": [
+          "source",
+          "table",
+          "force_per_volt",
+          "sample_rate",
+          "block",
+          "delay",
+          "noise",
+          "name",
+          "records"
         ],
         "min_level": 1
       },
@@ -9012,8 +9021,9 @@
         "workspace": "random",
         "params": [
           "spectrum",
-          "record",
-          "per_octave"
+          "per_octave",
+          "records",
+          "keep"
         ],
         "min_level": 1
       },
@@ -9365,6 +9375,10 @@
         "min_level": 0
       },
       {
+        "name": "project.checksums",
+        "min_level": 0
+      },
+      {
         "name": "project.children",
         "min_level": 0
       },
@@ -9395,6 +9409,10 @@
       {
         "name": "project.import",
         "min_level": 1
+      },
+      {
+        "name": "project.join",
+        "min_level": null
       },
       {
         "name": "project.journal",

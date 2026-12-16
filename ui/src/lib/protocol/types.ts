@@ -359,6 +359,11 @@ export interface Shape3DView {
 	 */
 	overlay_triangles?: Uint32Array;
 	overlay_lines?: Uint32Array;
+	/**
+	 * With `overlay_triangles` and `overlay_lines`, the row in `nodes` where the second geometry's
+	 * nodes begin: its nodes no overlay face or line uses are dots the overlay moves.
+	 */
+	overlay_from?: number;
 	/** Overlay k goes with mode k, and stepping the modes steps the pairs (Matched Modes). */
 	paired?: boolean;
 	/** Ties playback to a spectrum of the same result with this link, which marks its time. */
@@ -563,6 +568,8 @@ export interface MatrixView {
 	selects?: 'shape3d';
 	/** [row, column] pairs already kept as matched modes, marked in red. */
 	matched?: [number, number][];
+	/** The [row, column] cell the shape view shows before any is clicked (two sets on two geometries). */
+	opens?: [number, number];
 }
 
 /** Rows of values against frequency, such as MIMO Random's error per control (`heatmap`). */
@@ -1471,12 +1478,42 @@ export interface SimModels {
 	twr_structure?: SimModel[];
 }
 
+/** One row of a plant the simulator holds from a file: where it is and what it reads. */
+export interface SimPlantRow {
+	dof: string;
+	quantity?: string;
+	unit: string;
+}
+
+/** A plant the simulator holds from a plant file (`docs/plant-file.md`), as `selected` states it. */
+export interface SimPlantHeld {
+	name: string;
+	kind: 'modal' | 'frf';
+	path: string;
+	sha256: string;
+	outputs: SimPlantRow[];
+	drives: SimPlantRow[];
+}
+
+/** What `project.plant_file` answers: the file the simulator is selected with. */
+export interface PlantFile {
+	path: string;
+	sha256: string;
+	name: string;
+	kind: string;
+	summary: string;
+	/** The channel table as a plant from modes plays it, for the control service; a plant from FRFs is put on the table as it stands. */
+	channels?: ChannelRow[];
+}
+
 /** The simulator's models a station names; null is "sized to the channel table". */
 export interface SimulatorChoice {
 	shock_plant: string | null;
 	sine_structure: string | null;
 	/** MIMO TWR's structure; the service names it only when it is set. */
 	twr_structure?: string | null;
+	/** A plant from a file, held in place of the named models; stated only while one is held. */
+	plant?: SimPlantHeld | null;
 	/**
 	 * Simulated seconds per second, 0 for a run that does not wait for the clock. Stated,
 	 * and taken by `station.select`, only by a control service that runs simulations only.

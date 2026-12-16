@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from websockets.asyncio.client import connect
 
-from hertzforge.service import frames, server
+from hertzforge.service import frames, projects, server
 from hertzforge.service.server import Service, start
 
 PLATE = Path(__file__).resolve().parents[2] / 'testdata' / 'plate'
@@ -164,5 +164,35 @@ def test_a_claim_names_its_page(session):
             assert message['error']['code'] == 'bad_request'
             assert message['error']['message'] == (
                 'project.claim "session" must be a string that names the page')
+
+    served(body)
+
+
+def test_a_second_connection_of_the_window_works_on_the_pages_project():
+    """The Simulate workspace's frame joins the page that claimed a session
+    (`project.join`): it reads the page's project, what it imports goes into that
+    project, and its closing ends nothing of it. A session no page claimed is refused."""
+
+    async def body(url, service):
+        page = await opened(url, 'page-1')
+        async with connect(url, max_size=None) as frame:
+            await frame.recv()
+            refused = await call(frame, 'project.join', {'session': 'page-9'})
+            assert refused['error']['code'] == 'refused'
+            assert 'none is connected under that name' in refused['error']['message']
+            joined = await call(frame, 'project.join', {'session': 'page-1'}, 2)
+            assert 'Time History' in names(joined)
+            imported = await call(frame, 'project.import', {'path': str(PLATE / 'modal.nc4')}, 3)
+            held = projects.summary(service.pages['page-1'].project)
+            assert [o['name'] for o in held['objects']] == names(imported)
+            assert len(names(imported)) > len(names(joined))
+            # a new project from the frame takes the page's place
+            await call(frame, 'project.new', {'title': 'Fresh'}, 4)
+            assert projects.summary(service.pages['page-1'].project)['objects'] == []
+        await ended(service, 1)
+        assert list(service.pages) == ['page-1'] and not service.kept
+        again = await call(page, 'project.import', {'path': str(PLATE / 'random.nc4')}, 3)
+        assert 'Time History' in names(again), 'the page still works on the project'
+        await page.close()
 
     served(body)

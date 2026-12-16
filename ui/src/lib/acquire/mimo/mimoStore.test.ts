@@ -195,6 +195,45 @@ describe('the MIMO Random store', () => {
 		expect(mimo.actions.apply.reason).toBe('Take control to apply the setup.');
 	});
 
+	it("does not count a drive row's advisory note as a warning on Channels", async () => {
+		const { mimo, answer } = await screen();
+		answer({
+			...VALIDATION,
+			ok: true,
+			errors: [],
+			warnings: [
+				{ reason: 'drive_channel_present', field: 'setup.channels', channel: 3, message: 'channel 3 is a drive output (sensitivity/range are advisory)' },
+				{ reason: 'out_of_range', field: 'setup.channels.drives[0].ceiling_vrms', message: 'A real warning.' }
+			]
+		} as MimoValidation);
+		mimo.setup.reference.acceptRepair = true;
+		await mimo.buildReference();
+		await mimo.checkSetup();
+		expect(Object.values(mimo.fieldWarnings).flat()).toContain('A real warning.');
+		expect(Object.values(mimo.fieldWarnings).flat().join(' ')).not.toMatch(/advisory/);
+		expect(mimo.counts.channels.warnings).toBe(1);
+	});
+
+	it('refuses Start while the channel table is restored and not applied, and offers Apply after a run ends', async () => {
+		const { acq, mimo } = await screen();
+		await acq.claim();
+		mimo.setup.reference.acceptRepair = true;
+		await mimo.buildReference();
+		acq.baseRows = JSON.parse(JSON.stringify(acq.rows)) as ChannelRow[];
+		const key = mimo.key;
+		mimo.held = { runId: 'm-0001', key };
+		mimo.status = { ...(mimo.status ?? {}), run_id: 'm-0001', state: 'configured', phase: 'idle' } as MimoStatus;
+		expect(mimo.actions.start.enabled).toBe(true);
+		acq.server = { ...acq.server!, restored: { source: 'kept', name: 'channel_table.json', at_unix: 0, at: '2026-12-13 19:44:35 UTC' } };
+		expect(mimo.actions.start.enabled).toBe(false);
+		expect(mimo.actions.start.reason).toMatch(/^Review and apply the channel table first/);
+		acq.server = { ...acq.server!, restored: undefined };
+		// The run ended on this setup: Apply makes the next run, not "already held".
+		mimo.status = { ...mimo.status!, state: 'finished', phase: 'stopped' } as MimoStatus;
+		expect(mimo.primary).toBe('apply');
+		expect(mimo.actions.apply.enabled).toBe(true);
+	});
+
 	it("sends the run record's words with the setup, and sizes an hour of its streams", async () => {
 		const { mimo, sent } = await screen();
 		mimo.setup.record = { operator: 'A. Operator', article: 'Bracket', notes: '', document: '', clause: '4.2', streams: true };
@@ -209,7 +248,7 @@ describe('the MIMO Random store', () => {
 		const setup = dry.params.setup as Record<string, unknown>;
 		expect([setup.operator, setup.article, setup.specification, setup.record]).toEqual(['A. Operator', 'Bracket', { document: 'Test procedure 12', clause: '4.2' }, { streams: true }]);
 		// four enabled rows at the setup's rate
-		expect([mimo.recordChannels, mimo.recordRateHz]).toEqual([4, 8192]);
+		expect([mimo.recordChannels, mimo.recordRateHz]).toEqual([4, 12800]);
 	});
 
 	it('says in words when the run\'s record cannot be written, and the run does not start', async () => {

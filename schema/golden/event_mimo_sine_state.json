@@ -36,7 +36,7 @@
   "direction": null,
   "sweeps": {
    "done": 0,
-   "of": 2
+   "of": 4
   },
   "steps": null,
   "held": false,
@@ -75,6 +75,7 @@
    "gate_coherence": 0.5,
    "passed": true
   },
+  "identification_s": 42.3,
   "review": {
    "resonances": [
     {

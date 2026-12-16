@@ -5966,7 +5966,7 @@ MSINE_CONFIG = {
     },
     'phase_specified': True,
     'test': {'kind': 'sweep', 'band_hz': [20, 400], 'rate': {'law': 'log', 'oct_per_min': 2},
-             'start_hz': 20, 'direction': 'up', 'end': {'sweeps': 2, 'duration_s': None}},
+             'start_hz': 20, 'direction': 'up', 'end': {'sweeps': 4, 'duration_s': None}},
     'acquisition': {'fs_hz': None, 'tick_ms': 10},
     'schedule': {'mode': 'auto', 'levels_db': [-12, -6, 0], 'start_db': -12,
                  'per_level': {'sweeps': 1}, 'full_level': {'sweeps': 2}},
@@ -6026,7 +6026,7 @@ MSINE_DERIVED = {
     'grid': _MSINE_GRID,
     'profiles': [{'crossovers': [], 'peak_accel_g': 1, 'peak_velocity_ips': 3.072,
                   'peak_disp_pp_in': 0.0489, 'channel': c} for c in MSINE_CONTROLS],
-    'test_s': 259.3, 'identification_s': 200, 'call_budget_s': 0.0025024,
+    'test_s': 518.6, 'identification_s': 200, 'call_budget_s': 0.0025024,
     'stop_ramp_db_per_s': 120, 'safe_stop_s': 1.05,
     'tracking': {'verdict': 'ok', 'ratio': 0.00361, 'at_hz': None, 'message': None},
     'law': {'id': 'matrix', 'name': 'matrix', 'version': '0.1.0', 'sha256': None,
@@ -6045,10 +6045,10 @@ def _msine_state(**over):
                     'structure': 'sine-base-article-6x4'},
         'grid': _MSINE_GRID, 'clock': None, 'test': 'sweep', 'shape': 'square',
         'phase_specified': True, 'mode': 'auto', 'levels_db': [-12, -6, 0], 'level_db': None,
-        'rung': None, 'frequency_hz': None, 'direction': None, 'sweeps': {'done': 0, 'of': 2},
+        'rung': None, 'frequency_hz': None, 'direction': None, 'sweeps': {'done': 0, 'of': 4},
         'steps': None, 'held': False, 'request_held': False, 'elapsed_s': None,
         'at_level_s': None, 'remaining_s': None, 'alarm': False, 'notch': False,
-        'notch_scale': 1, 'identification': None, 'review': None,
+        'notch_scale': 1, 'identification': None, 'identification_s': None, 'review': None,
         'law': {'id': 'matrix', 'name': 'matrix', 'version': '0.1.0', 'sha256': None,
                 'params': _MSINE_LAW_PARAMS, 'misses': 0, 'capped_ticks': 0,
                 'over_ceiling': 0, 'rotation_max_deg': 0,
@@ -6063,9 +6063,9 @@ _MSINE_ACTUAL = {**_MSINE_GRID, 'actual': True}
 
 MSINE_RUNNING = _msine_state(
     state='running', phase='engaged', grid=_MSINE_ACTUAL, clock='shared', level_db=-6,
-    rung=1, frequency_hz=97.25, direction='up', sweeps={'done': 1, 'of': 2}, elapsed_s=81.25,
-    at_level_s=12, remaining_s=178.1, notch=True, notch_scale=0.75,
-    identification=MSINE_IDENTIFICATION, review=MSINE_REVIEW,
+    rung=1, frequency_hz=97.25, direction='up', sweeps={'done': 1, 'of': 4}, elapsed_s=81.25,
+    at_level_s=12, remaining_s=437.4, notch=True, notch_scale=0.75,
+    identification=MSINE_IDENTIFICATION, identification_s=42.3, review=MSINE_REVIEW,
     law={'id': 'matrix', 'name': 'matrix', 'version': '0.1.0', 'sha256': None,
          'params': _MSINE_LAW_PARAMS, 'misses': 0, 'capped_ticks': 3, 'over_ceiling': 1,
          'rotation_max_deg': 4.25, 'requests': {'asked': 0, 'granted': 0}},
@@ -6073,7 +6073,7 @@ MSINE_RUNNING = _msine_state(
 
 MSINE_REVIEW_STATE = _msine_state(
     state='review', phase='awaiting_review', grid=_MSINE_ACTUAL, clock='shared',
-    identification=MSINE_IDENTIFICATION, review=MSINE_REVIEW, record=MSINE_RECORD)
+    identification=MSINE_IDENTIFICATION, identification_s=42.3, review=MSINE_REVIEW, record=MSINE_RECORD)
 
 MSINE_SUBSCRIBE_PLOTS = [
     {'id': 'ctl', 'quantity': 'control', 'channels': [1, 2]},
@@ -6173,8 +6173,8 @@ MSINE_RUN_READING = {'view': 'reading', 'title': 'Run', 'rows': [
     _msine_row('Level', -6.0, 'dB'), _msine_row('Notch', 0.75, None, 'warn'),
     _msine_row('Drive', 0.625, 'V'), _msine_row('Opposition', 1.063, None),
     _msine_row('Largest share', 0.313, None),
-    {'label': 'Sweeps', 'value': '1 of 2', 'unit': None, 'status': 'info'},
-    _msine_row('Elapsed', 81.3, 's'), _msine_row('Remaining', 178.1, 's')]}
+    {'label': 'Sweeps', 'value': '1 of 4', 'unit': None, 'status': 'info'},
+    _msine_row('Elapsed', 81.3, 's'), _msine_row('Remaining', 437.4, 's')]}
 
 _MSINE_VALUE_KEYS = ['gain', 'group_delay_s', 'condition', 'carried_share', 'rotation_deg',
                      'unseen_share', 'modes_kept', 'candidates_left_out']
@@ -6187,7 +6187,7 @@ MSINE_LIVE_HEAD = {
     'run_id': 'msine-0002', 'source': 'SIM', 'class': 'sim', 'state': 'running',
     'phase': 'engaged', 'test': 'sweep', 'mode': 'auto', 't_s': 81.25, 'elapsed_s': 81.25,
     'frequency_hz': 97.25, 'direction': 'up', 'sweep_rate_oct_per_min': 2,
-    'sweeps': {'done': 1, 'of': 2}, 'steps': None, 'held': False, 'request_held': False,
+    'sweeps': {'done': 1, 'of': 4}, 'steps': None, 'held': False, 'request_held': False,
     'level_db': -6, 'commanded_db': -6, 'notch': True, 'notch_scale': 0.75, 'alarm': False,
     'controls': [{'channel': c, 'description': f'Channel {c}', 'unit': 'g',
                   'amplitude': 0.5 + 0.0625 * k, 'phase_deg': -12.5, 'reference': 0.5,
@@ -6373,9 +6373,9 @@ MSINE_TEXT_GOLDENS = {
             'requests': {'asked': 0, 'granted': 0, 'held_s': 0},
             'identification': MSINE_IDENTIFICATION,
             'end': {'outcome': 'completed',
-                    'message': 'Test complete: the schedule ran its 259.3 s of test time and '
+                    'message': 'Test complete: the schedule ran its 518.6 s of test time and '
                                'every drive ramped down with the controlled stop.',
-                    'at_s': 259.3, 'level_db': 0, 'at_hz': 400, 'ramp_s': 1, 'trip': None}}},
+                    'at_s': 518.6, 'level_db': 0, 'at_hz': 400, 'ramp_s': 1, 'trip': None}}},
     },
 }
 

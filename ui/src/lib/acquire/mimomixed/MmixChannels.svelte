@@ -73,7 +73,6 @@
 								<td><NumberField compact id="mmix-drive-peak-{i}" label="Drive {x.channel} peak ceiling" unit="V pk" step={0.5} min={0} max={10} bind:value={x.peak_v} errors={errs(`drives.${i}.peak_v`)} disabled={locked} testid="mmix-drive-peak-{i}" /></td>
 								<td>
 									<NumberField compact id="mmix-drive-vpk-{i}" label="Drive {x.channel} peak abort" unit="V pk" step={0.5} min={0} max={10} nullable={Number.isFinite(x.peak_v) ? `${volts(abortVpkOf(x))}, +1 dB` : 'Ceiling +1 dB'} fallback={Number.isFinite(x.peak_v) ? Number(abortVpkOf(x).toFixed(3)) : 1} bind:value={x.abort_vpk} errors={errs(`drives.${i}.abort_vpk`)} disabled={locked} testid="mmix-drive-vpk-{i}" />
-									{#if x.abort_vpk === null && Number.isFinite(x.peak_v)}<span class="sub" data-testid="mmix-drive-vpk-default-{i}">Default: {volts(abortVpkOf(x))}, the peak ceiling plus 1 dB</span>{/if}
 								</td>
 								<td><NumberField compact id="mmix-drive-abort-{i}" label="Drive {x.channel} rms abort" unit="V rms" step={0.1} min={0} max={10} nullable="None" fallback={Number.isFinite(x.ceiling_vrms) ? x.ceiling_vrms * 1.2 : 1} bind:value={x.abort_vrms} errors={errs(`drives.${i}.abort_vrms`)} disabled={locked} testid="mmix-drive-abort-{i}" /></td>
 								<td><NumberField compact id="mmix-drive-pre-{i}" label="Drive {x.channel} identification at most" unit="V rms" step={0.05} min={0} max={10} bind:value={x.pretest_max_vrms} errors={errs(`drives.${i}.pretest_max_vrms`)} disabled={locked} testid="mmix-drive-pre-{i}" /></td>
@@ -91,12 +90,6 @@
 </div>
 
 <style>
-	.sub {
-		display: block;
-		color: var(--text-3);
-		font-size: var(--text-xs);
-	}
-
 	.stack {
 		display: flex;
 		flex-direction: column;

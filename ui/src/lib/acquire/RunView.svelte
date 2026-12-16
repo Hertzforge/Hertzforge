@@ -85,7 +85,7 @@
 		<div class="runcard">
 			<!-- The verbs first: Stop and Abort stay in view however short the card is. -->
 			<RunVerbs {acq} {onoverride} {abortKeys} {compact} layout="card" {omit} />
-			{#if record}<RunRecordLine {record} ended={!!end} />{/if}
+			{#if record}<RunRecordLine {record} ended={!!end} actions={!(end && opener && !compact)} />{/if}
 			{#if end}
 				<div class="line end {tone}" role={tone === 'fail' ? 'alert' : 'status'} data-testid="run-end" data-outcome={end.outcome}>
 					<span class="mk" aria-hidden="true">

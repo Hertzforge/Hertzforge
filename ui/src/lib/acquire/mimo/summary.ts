@@ -25,6 +25,8 @@ export interface SummaryInputs {
 	/** The reference request's answer for the draft as it stands, or null. */
 	ref: MimoReferenceResult | null;
 	refBusy: boolean;
+	/** The reference a setup opened or seeded from the project brought (the `field` method), held by the screen. */
+	held?: boolean;
 	law: LawEntry | null;
 	lawsLoaded: boolean;
 	/** The dry run for the setup as it stands, or null. */
@@ -73,12 +75,13 @@ export function summarize(x: SummaryInputs): SectionSummary[] {
 		const r = x.ref;
 		const method = d.reference.method;
 		let state = METHOD_WORDS[method];
-		if (x.refBusy) state += ', being built';
+		if (method === 'field' && x.held) state += ', held from the setup opened or the seed taken';
+		else if (x.refBusy) state += ', being built';
 		else if (r?.ok && r.reference) state += `: ${r.labels.length} by ${r.labels.length} on ${r.lines} lines`;
 		else if (r && !r.ok) state += ', not accepted';
 		else state += ', not built yet';
 		if (method === 'import' && !d.reference.importPath.trim()) missing.push('Give the path of the reference to import.');
-		else if (method === 'field') missing.push('Build the reference from the records, then import it.');
+		else if (method === 'field' && !x.held) missing.push('Build the reference from the records, then import it.');
 		else if (method === 'import' && !r && !x.refBusy) missing.push('Import the reference.');
 		else if (r && !r.ok && r.psd.violations > 0 && r.psd.repair && !r.psd.repair_accepted) missing.push('Accept the repair, or change the pairs that cannot hold.');
 		if (method === 'rigid' && !x.space.response) missing.push('Give the sensor geometry; the fit sets the six degrees of freedom.');

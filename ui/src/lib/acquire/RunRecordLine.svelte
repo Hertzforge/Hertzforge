@@ -14,8 +14,10 @@
 		record: RunRecordRef;
 		/** The run has ended. */
 		ended: boolean;
+		/** Show Folder and Copy Folder Path here; off where the open actions under the line carry them. */
+		actions?: boolean;
 	}
-	let { record, ended }: Props = $props();
+	let { record, ended, actions = true }: Props = $props();
 	const files = getApp().runFiles;
 </script>
 
@@ -25,7 +27,7 @@
 		<p class="recname"><span class="k">{ended ? 'Recorded in' : 'Recording to'}</span><strong title={record.folder} data-testid="record-folder">{folderName(record.folder)}</strong></p>
 		<p class="path" title={record.folder} data-testid="record-path">{record.folder}</p>
 		{#if record.streams === 'off'}<p class="msg" data-testid="record-streams-off">Time histories are not kept for this run.</p>{/if}
-		<div class="acts"><RunFolderActions folder={record.folder} {files} /></div>
+		{#if actions}<div class="acts"><RunFolderActions folder={record.folder} {files} /></div>{/if}
 	</div>
 </div>
 

@@ -31,10 +31,12 @@ import type {
 import { MIMO_TOPICS } from '$lib/protocol/mimo';
 import { MimoFeed } from '../display/mimoFeed.svelte';
 import { gridWindow, newMimoPlot, type MimoPlotSpec } from '../display/mimoLayout';
-import { LIVE_STATES, type ActionId, type ActionState, type SetupStatus } from '../actions';
+import { LIVE_STATES, TABLE_RESTORED_WAIT, type ActionId, type ActionState, type SetupStatus } from '../actions';
 import { errorCount, mergeErrors, type FieldErrors } from '../setup';
+import { actionable } from '../table';
 import type { AcquireState } from '../store.svelte';
 import { toRefusal, type Refusal } from '../words';
+import { lawWireParams } from '../law/lawForm';
 import {
 	breakpointParams,
 	byKey,
@@ -234,6 +236,9 @@ export class MimoState {
 		return !!this.status && LIVE_STATES.includes(this.status.state);
 	}
 
+	/** This screen has no control that changes a running ladder's mode: a manual run stays manual. */
+	readonly fixedLadder = true;
+
 	/** Setup, station and table are locked while a run is live. */
 	get locked(): boolean {
 		return this.isLive || this.acq.isLive;
@@ -358,7 +363,7 @@ export class MimoState {
 	}
 
 	get fieldWarnings(): FieldErrors {
-		const fromCheck = this.check && this.checkedKey === this.key ? byKey(this.check.warnings, this.wire) : {};
+		const fromCheck = this.check && this.checkedKey === this.key ? byKey(actionable(this.check.warnings), this.wire) : {};
 		const fromRef = this.ref && this.refKey === this.refInputKey ? byKey(this.ref.warnings, null) : {};
 		const fromRigid = this.setup.reference.method === 'rigid' && this.rigid?.warnings ? byKey(this.rigid.warnings, null) : {};
 		return mergeErrors(mergeErrors(fromCheck, fromRef), fromRigid);
@@ -412,9 +417,13 @@ export class MimoState {
 		const errors = this.setupErrorCount;
 		const errorWords = errors > 0 ? `Fix the ${errors === 1 ? 'error' : `${errors} errors`} in the setup first.` : null;
 		const status = this.setupStatus;
-		const apply = gate(!live && !this.acq.isLive, 'apply the setup', this.pending ?? errorWords ?? (status === 'applied' ? 'The service already holds this setup.' : null));
+		// After a run ends, Apply makes the next run from the same setup: refused as "already held", the
+		// screen had no way to a second run without an edit (HMI pass, 2026-12-14).
+		const apply = gate(!live && !this.acq.isLive, 'apply the setup', this.pending ?? errorWords ?? (status === 'applied' && state !== 'finished' ? 'The service already holds this setup.' : null));
 		const changed = status === 'changed' ? 'The setup changed since it was applied. Apply it first.' : null;
-		const start = gate(state === 'configured', 'start', changed);
+		// The service arms nothing on a table it restored across a restart: say so before Start, not after.
+		const unapplied = this.acq.restored ? TABLE_RESTORED_WAIT : null;
+		const start = gate(state === 'configured', 'start', unapplied ?? changed);
 		const p = s?.prediction ?? null;
 		const proceed = gate(
 			state === 'review',
@@ -837,7 +846,9 @@ export class MimoState {
 	 */
 	async iterate(withDraftLaw: boolean): Promise<boolean> {
 		const params: Record<string, unknown> = {};
-		if (withDraftLaw && this.wire?.law) params.law = this.wire.law;
+		// the draft's law as a setup holds it; a draft whose reference the service holds (a seed, a run
+		// joined after a reload) makes no setup, and its law is still the one shown
+		if (withDraftLaw) params.law = this.wire?.law ?? { id: this.setup.law.id, params: lawWireParams(this.law, this.setup.law.params) };
 		const res = await this.act<{ prediction: MimoStatus['prediction'] }>('Predict Again', 'mimo_random.iterate_prediction', params);
 		if (res && this.status) this.status = { ...this.status, prediction: res.prediction };
 		return res !== null;

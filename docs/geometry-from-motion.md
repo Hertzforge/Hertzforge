@@ -292,7 +292,8 @@ given the coordinate system the geometry measures that node in, and the other se
 to the motion again with those fixed, so they are placed against the known nodes where the
 geometry has them. A node measured along the global axes keeps the axes the data gives it, since a
 geometry that gives positions alone measures every node that way and says nothing of how a sensor
-there is turned; so does a node measured in a cylindrical or spherical system. To hold a sensor's
+there is turned. A node measured in a cylindrical or spherical system is held to that system's
+directions at the node: radial, tangential and axial in a cylinder. To hold a sensor's
 axes, measure its node in a coordinate system of its own. The held sensors are fitted with the directions the data gives their channels,
 so a channel that the geometry has turned the wrong way does not move the other sensors; it is
 said in the notes and in the Off column of the table, as for tests on a table, and the reading

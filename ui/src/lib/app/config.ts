@@ -5,6 +5,7 @@ import type { ThemePref } from '$lib/theme/theme.svelte';
 
 export const DEFAULT_ANALYSIS_URL = 'ws://127.0.0.1:8791/';
 export const DEFAULT_CONTROL_URL = 'ws://127.0.0.1:8792/';
+export const DEFAULT_SIMULATE_URL = 'ws://127.0.0.1:8793/';
 
 export interface ShellConfig {
 	/** `?mock=1`: in-process mock services with synthetic data. */
@@ -19,6 +20,15 @@ export interface ShellConfig {
 	 * out and nothing connects to control.
 	 */
 	control: boolean;
+	/** `?simulate=ws://host:port/`: the control service that runs simulations only. */
+	simulateUrl: string;
+	/**
+	 * `?embed=simulate`: this page is the Simulate workspace's own frame. It shows the test
+	 * screens alone, and its `control` is the simulations-only service.
+	 */
+	embed: boolean;
+	/** `?project=<page>`: with `embed`, the page whose project this frame works on (`project.join`). */
+	projectOf: string | null;
 	/** `?theme=dark|light|system` forces a theme for this load (screenshots, tests). */
 	theme: ThemePref | null;
 	/**
@@ -77,6 +87,9 @@ export function readConfig(search: string): ShellConfig {
 		analysisUrl: wsUrl(q.get('analysis'), DEFAULT_ANALYSIS_URL),
 		controlUrl: wsUrl(q.get('control'), DEFAULT_CONTROL_URL),
 		control: q.get('control') !== 'none',
+		simulateUrl: wsUrl(q.get('simulate'), DEFAULT_SIMULATE_URL),
+		embed: q.get('embed') === 'simulate',
+		projectOf: q.get('project'),
 		theme: theme === 'dark' || theme === 'light' || theme === 'system' ? theme : null,
 		popout: q.get('popout') === '1',
 		runLog: q.get('runlog') === '1',

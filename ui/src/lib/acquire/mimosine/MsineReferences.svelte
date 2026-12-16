@@ -75,7 +75,7 @@
 				<NumberField id="msine-abort-lo-{i}" label="Abort below" unit="dB" step={0.5} min={0} bind:value={c.profile.abort_db[0]} errors={errs(`controls.${i}.profile.abort_db`)} disabled={locked} />
 				<NumberField id="msine-abort-hi-{i}" label="Abort above" unit="dB" step={0.5} min={0} bind:value={c.profile.abort_db[1]} disabled={locked} />
 			</div>
-			<SineProfileTable rows={c.profile.rows} prefix="controls.{i}.profile.rows" errors={E} warnings={W} {locked} testid="msine-profile-{c.channel}" label="Control {c.channel} amplitude" />
+			<SineProfileTable rows={c.profile.rows} prefix="controls.{i}.profile.rows" errors={E} warnings={W} {locked} testid="msine-profile-{c.channel}" label="Control {c.channel} amplitude" unit={ms.rows.find((r) => r.index === c.channel)?.units || 'g'} />
 			{#if d.phase_specified}
 				<div class="aq-group">
 					<h3>Phase</h3>

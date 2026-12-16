@@ -587,3 +587,62 @@ async fn mimo_shock_an_imported_law_file_is_listed_chosen_and_run() {
         "the imported law fired no pulse: {end}"
     );
 }
+
+/// Over control channels in V the targets and the pulses are drawn in V, not
+/// g: the preview, the configured run's views and every pulse's view (HMI
+/// pass, 2026-12-14, on the NI loopback).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_shock_draws_targets_and_pulses_in_the_controls_unit() {
+    let addr = serve(Service::with_options(opts(Duration::from_secs(30)))).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c, 4, 4).await;
+    let got = c.ok("channels.get", json!({})).await;
+    let mut rows = got["channels"].as_array().unwrap().clone();
+    for r in rows.iter_mut().take(4) {
+        r["units"] = json!("V");
+    }
+    c.ok(
+        "channels.set",
+        json!({"revision": got["revision"], "channels": rows}),
+    )
+    .await;
+    // The unit, and the axis named for what a V channel measures (not "Acceleration").
+    let unit = |v: &Value| {
+        let y = &v["y"];
+        if y["label"] == "Amplitude" {
+            y["unit"].as_str().unwrap_or_default().to_owned()
+        } else {
+            format!("{} named {}", y["unit"], y["label"])
+        }
+    };
+    let mut cfg = classical("shock-linear-4x4", "auto");
+    cfg["schedule"]["levels_db"] = json!([0]);
+    let dry = c
+        .ok(
+            "mimo_shock.configure",
+            json!({"config": cfg.clone(), "dry_run": true}),
+        )
+        .await;
+    let preview = dry["views"].as_array().unwrap();
+    assert!(!preview.is_empty());
+    assert!(preview.iter().all(|v| unit(v) == "V"), "{preview:?}");
+    let id = configure(&mut c, cfg).await;
+    let config = c.ok("mimo_shock.config", json!({})).await;
+    assert!(config["views"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|v| unit(v) == "V"));
+    c.ok("mimo_shock.start", json!({})).await;
+    wait_end(&mut c, &id).await;
+    c.pump(Duration::from_millis(300)).await;
+    let events = c.of_topic("mimo_shock.pulse");
+    assert!(!events.is_empty());
+    for e in &events {
+        for v in e.data()["views"].as_array().unwrap() {
+            if v["title"].as_str().unwrap().starts_with("Pulse ") {
+                assert_eq!(unit(v), "V", "{v}");
+            }
+        }
+    }
+}

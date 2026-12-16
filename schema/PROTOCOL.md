@@ -430,8 +430,11 @@ and the shell draws it over that mode as the modes are stepped: a Matched Modes 
 `overlay_triangles` (u32 [T,3]) and `overlay_lines` (u32 [L,2]) (optional, together) are the mesh
 the overlays move when they are a second geometry's shapes: `nodes` then holds the first geometry's
 nodes followed by the second's, `triangles` and `lines` are the first's mesh alone, and a mode
-moves no node of the second geometry nor an overlay one of the first. Two shape sets on two
-geometries are shown so, a model's modes on the model and a test's on the test geometry over it.
+moves no node of the second geometry nor an overlay one of the first. `overlay_from` (integer) is
+then the row in `nodes` where the second geometry's nodes begin: those no overlay face or line uses
+are drawn as dots the overlay moves, as a test geometry of bare points is, and the first
+geometry's loose nodes are dots the mode moves. Two shape sets on two geometries are shown so, a
+model's modes on the model and a test's on the test geometry over it.
 
 `pick` (optional) says what a click in the view does. A click is a press and release in one place; a drag still turns the
 view. The shell runs `op` with `params` and what was clicked, and the views it answers with take
@@ -658,7 +661,9 @@ click.
 An axis that shows some of an object's items, such as the modes picked under each shape set, says
 which with `indices`, each row's or column's index in its object from 0. A pick on the grid is sent
 by those indices (Add Matches numbers a pair by its modes, not its cell), and `matched` names cells
-by position on the grid as drawn.
+by position on the grid as drawn. `opens` (optional), a cell as `[row, column]` on the grid as
+drawn, is the pair the shape view shows before any cell is clicked: the service sends it for two
+sets on two geometries, the cell of the largest MAC, so both sets are seen moving from the start.
 
 **`heatmap`** (rows of values against frequency, such as MIMO Random's error per control)
 
@@ -927,6 +932,7 @@ projects downloaded from hertzforge.com and opened like any other file.
 | `catalog.list` | `{}` | `{"operations":[descriptor...]}` |
 | `op.run` | `{"op","params":{...},"preview"?,"span"?}` | `{"views":[view...],"project"}` |
 | `project.claim` | `{"session"}` | `{"project"}`, `project` null when none was kept |
+| `project.join` | `{"session"}` | `{"project"}`: this connection works on the project of the connected page that claimed `session`, in place of one of its own |
 | `project.new` | `{"title"?}` | `{"project"}` |
 | `project.open` | `{"path"}` or `{"upload"}` | `{"project"}` |
 | `project.import` | `{"path"}` or `{"upload"}`, `"units"?`, `"reference_node"?` | `{"added":[name...],"project","ask"?}` |
@@ -946,7 +952,7 @@ projects downloaded from hertzforge.com and opened like any other file.
 | `project.children` | `{"name"}` | what the object holds (below) |
 | `project.averaging` | `{"name","averaging"?}` | `{"regions","note"}` |
 | `project.truncation` | `{"name","truncation"?}` | `{"regions","note"}` |
-| `project.entity_rows` | `{"geometry","kind","family"?,"groups"?,"start","count"}` | `{"rows"}`: more of an entity table that sent its first rows (its `more`) |
+| `project.entity_rows` | `{"geometry","kind","family"?,"groups"?,"placement"?,"start","count"}` | `{"rows"}`: more of an entity table that sent its first rows (its `more`) |
 | `project.mesh_size` | `{"geometry","solids","elements"}` (a Mesh form's values) | `{"value"}`: the element size those solids are likely to hold at, in the display units |
 | `project.show` | `{"objects","records"?,"part"?,"prefs"?,"span"?}` | `{"title","views","note","offers"}` |
 | `project.actions` | `{"objects","records"?,"part"?}` | `{"table"}` |
@@ -959,7 +965,8 @@ projects downloaded from hertzforge.com and opened like any other file.
 | `project.put_channel_table` | `{"name","channels":[row...],"environments"?,"replace"?}` | `{"name","project"}` |
 | `project.seeds` | `{"module"}` | `{"seeds":[...]}`: the objects that could fill part of that module's setup (Seeds below) |
 | `project.seed` | `{"name","module","channel"?,"record"?,"units"?,"tones"?}` | `{"module","sets","protective","imports","notes","origin"}` |
-| `project.plant_file` | `{"params"}` | `{"path","sha256","name","kind","summary"}`: a plant for the simulator, written as a plant file |
+| `project.checksums` | `{"names"}` | `{"checksums":{name: sha256}}`: the SHA-256 of each named object the project holds, the one a seed's `origin` carries; a name it does not hold is left out |
+| `project.plant_file` | `{"params"}` | `{"path","sha256","name","kind","summary","channels"?}`: a plant for the simulator, written as a plant file; a plant from modes adds `channels`, the table's rows as the control service is to take them for it (a drive made for each force reference of a table with no Drive row) |
 | `tables.save` | `{"kind","table_kind"?,"columns","rows","path","x_unit"?,"y_unit"?}` | `{"path"}` |
 | `tables.load` | `{"path","kind","table_kind"?,"x_unit"?,"y_unit"?}` | `{"kind","table_kind","columns","rows","warnings","x_unit"?,"y_unit"?}` |
 | `units.system` | `{"name"?}` | `{"name","systems","length":{"unit","to_si"},"quantities"}` |
@@ -1133,12 +1140,29 @@ numbers, and a `reading` of what the plant holds and what was changed in the set
 structure's, and the reading says so. `project.plant_file` takes the same `params`, builds the
 same plant and writes its file in a folder of the service's own, removed when the service stops;
 it answers the file's `path`, the `sha256` of its bytes, and the plant's `name`, `kind`
-(`modal`) and `summary`. The shell gives the path and the checksum to the control service's
+(`modal`, or `frf` for a plant from FRFs) and `summary`. The shell gives the path and the checksum to the control service's
 `station.select` (`simulator.plant`). Nothing is added to the project by either. A complex or
 unscaled set, a set with no mass unit, a row with no node or direction, a row the set has no
 coefficient at, an output that is neither an acceleration nor a drive's force, a table with no
 Drive row, and a mode at or above half of `sample_rate` are refused (`refused`), each with its
 cause.
+
+A plant is made from a set of FRFs the same way, with the operation
+`project.simulation_plant_frf`, and `project.plant_file` builds that plant when its `source` is
+FRFs. The plant plays the FRFs' matrix by convolution. Each output row reads the FRF of its own
+quantity at its DOF for the reference at every drive's DOF, in the row's unit, so it may be a
+displacement, a velocity or a strain as well as an acceleration or a force. `source` names the
+FRFs and `records` the records picked under them (every record when blank). `force_per_volt`
+scales FRFs per unit force and is refused when it is 0 for them; FRFs per volt of drive are
+played as they are, and it stays 0. `block` is the count of samples the simulator convolves at a
+time, a power of two, which is also the delay it adds; `table`, `sample_rate`, `delay`, `noise`
+and `name` are as above. The `reading` says how many lines the FRFs hold and to what frequency,
+where the plant has no response (below the FRFs' first line and above their last), and, with
+`sample_rate`, how much of the impulse response the simulator plays. FRFs with no declared
+units, lines that are not evenly spaced on a grid from 0 Hz, a drive the FRFs have no reference
+at, references that are forces at some drives and voltages at others, an output row the FRFs
+do not hold for a drive or hold twice, and a value that is not finite are refused, each with
+its cause.
 
 **The console.** `project.journal` gives the session as Python: every verb, settings change and
 import since the project was made or opened, as the line a script would make (`Project.journal`),
@@ -1445,7 +1469,7 @@ node asks for that node (`reference_node`), since some exporters write a channel
 each trace keeps its direction. A file with no such pairs, or with pairs at several reference
 nodes, asks nothing, and `reference_node` on a file that is not a UNV file is refused.
 `project.save` writes to `path`, or to the file the
-project came from; a `.vdyn` is opened but never written. `project.drag_out` writes the whole project (`"project": true`) or the objects `names` to files in a new temporary folder, for the desktop shell to drag out of the window, and answers their paths: the project as one `.hforge` named for its title, each object as a `.hforge` object named for itself. It is a copy: the project's `file` and `modified` are unchanged. `project.claim` names the page a connection serves, a string the page keeps across its reconnects. Each connection holds its own project, so when one breaks off without a closing handshake, its keepalive ping goes unanswered, or the browser closes it with any code but 1000 or 1001, the service keeps that connection's project under the session it claimed, for ten minutes. The page claims it again as the first request on its next connection, and takes it back as it was: `project` is its summary, or null when nothing was kept (the first connection, a service restarted, or a page away longer). A connection that never claimed a session, or one its page closed, keeps nothing. The service writes a line saying why each connection that was not closed that way ended. `project.new` replaces the project with an
+project came from; a `.vdyn` is opened but never written. `project.drag_out` writes the whole project (`"project": true`) or the objects `names` to files in a new temporary folder, for the desktop shell to drag out of the window, and answers their paths: the project as one `.hforge` named for its title, each object as a `.hforge` object named for itself. It is a copy: the project's `file` and `modified` are unchanged. `project.claim` names the page a connection serves, a string the page keeps across its reconnects. Each connection holds its own project, so when one breaks off without a closing handshake, its keepalive ping goes unanswered, or the browser closes it with any code but 1000 or 1001, the service keeps that connection's project under the session it claimed, for ten minutes. The page claims it again as the first request on its next connection, and takes it back as it was: `project` is its summary, or null when nothing was kept (the first connection, a service restarted, or a page away longer). A connection that never claimed a session, or one its page closed, keeps nothing. `project.join` lets a second connection of the same window, the Simulate workspace's frame, work on the project of the page that claimed `session`: every project request on it reads and changes that page's project, under the same one-at-a-time lock, and its closing ends nothing of the project. It is refused when no connected page claimed that session, or when the page named is itself joined to another. The service writes a line saying why each connection that was not closed that way ended. `project.new` replaces the project with an
 empty one; it takes an optional `title` and defaults it to "Project". `project.rename` gives the object `name` the name `to`, and every
 group, provenance record and report block that names it follows; a name in use is refused.
 With `index`, `project.rename` renames one photo of a Photos object instead (the photo at that
@@ -1957,7 +1981,7 @@ plain words: it never names a protocol method.
 
 | `reason` | `code` | Cause | `detail` |
 |---|---|---|---|
-| `bad_params` | `bad_request` | A parameter is missing, of the wrong type, or not one of its stated values; or, on a Random or Sine method whose params the map closes (`additionalProperties: false`), a member the call does not take | `param` |
+| `bad_params` | `bad_request` | A parameter is missing, of the wrong type, or not one of its stated values; or, on a Random, Sine or MIMO Random method whose params the map closes (`additionalProperties: false`), a member the call does not take; and a member a MIMO Random setup's object does not take, at any depth (`param` the member's path, such as `setup.channels.drives[0].peak_V`) | `param` |
 | `not_controller` | `refused` | A method that changes the station, the table or the run (other than `random.stop` and `random.abort`), from a connection that does not hold control | `holder` (null when nobody does) |
 | `controller_held` | `refused` | `session.claim` while another connected client holds control | `holder` |
 | `run_active` | `refused` | The call would change what a live run (armed, running, holding for review or stopping) depends on, or start a second run | `run_id` |
@@ -2493,8 +2517,16 @@ protocol:
 ```
 
 - `driver` is `simulated_chamber` (settles toward its setpoint; commands `set_temperature {c}`,
-  `fail`, `stall`, `recover`), `scpi` (raw TCP `{"tcp":"host:port"}` or serial
-  `{"serial":"/dev/...","baud"}`) or `visa` (not available in this build; listed as a problem).
+  `fail`, `stall`, `recover`), `scpi` (raw TCP `{"tcp":"host:port"}`, serial
+  `{"serial":"/dev/...","baud"}` or USB `{"usb":"VVVV:PPPP"}`) or `visa` (not available in this
+  build; listed as a problem).
+- A `usb` transport speaks the USB Test and Measurement Class (USBTMC) directly, with no vendor
+  driver: the vendor and product ids in hexadecimal, and `:SERIAL` after them where two alike
+  instruments share a station. Each exchange is bounded by `timeout_s`; a failure clears the
+  instrument and closes the link, and the next exchange opens it again and clears it first. On
+  Linux the kernel's `usbtmc` driver is detached while the link holds the instrument, and the user
+  needs write access to it (a udev rule). A Windows instrument bound to a vendor's VISA driver is
+  not reachable this way.
 - Each instrument runs on a thread of its own, sampling its readings every `period_s` (1 s); every
   exchange is bounded by its `timeout_s` (2 s), a TCP connection's host name lookup and connect
   together included. A list with a structural error is not used at all;
@@ -3604,7 +3636,10 @@ alarm, faults or prediction.
 channels, or degrees of freedom under virtual control) and the drives. `control_error_db` is
 each controlled quantity's rms over the band against the reference's, in dB (empty before the
 first loop). `gates` is null until identification has measured them. `caps` is each drive's
-cap factor this loop (1 when the core did not hold it down). `prediction`, once identification
+cap factor this loop (1 when the core did not hold it down). While the stop ramp runs, and
+once the run has ended, `control_error_db`, `drive_rms_v`, `caps` and `alarm` keep the last loop
+at level, and the display quantities keep that loop's spectra: a stopped run shows what it ran,
+not the ramp's last frame. `prediction`, once identification
 is done: `{"iteration","law","drive_rms_v","ceiling_vrms","error_db","drives_pass",
 "has_achievable","unreachable_db","drive_accel","accel_control","feasibility"}`, what the law
 would ask of each drive and leave on each control. `has_achievable` is true when controls
@@ -3676,6 +3711,12 @@ acceleration (`{"verdict","message"}`, `verdict` `pass`, `advisory`, `exceeded` 
  "drives":[{"channel","label","rms_v","ceiling_vrms","min_cap"}],
  "gates","override","end"}
 ```
+
+Each control's `rms` and `error_db` and each drive's `rms_v` are the run's last loop judged at a
+held level: a loop whose level moved (the soft start, a level step, the stop ramp) is not judged
+and never stands for the run. A run that ended before any loop was judged has none (`rms` 0,
+`error_db` and `rms_v` null). The status's `control_error_db` is the last loop's, whatever its
+level, for the screens.
 
 ### MIMO Random Reference
 
@@ -4603,7 +4644,11 @@ An SRS target replaces `target`:
 A configuration whose shape is wrong is refused `bad_params` naming the field; its content errors
 are refused `config_invalid` with the items, located by `field` or `channel`. A configuration
 that gives `capture` is refused `bad_params` at `config.capture`: every MIMO Shock run is
-recorded in its run folder (see "Run Folders"), and the module has no capture of its own.
+recorded in its run folder (see "Run Folders"), and the module has no capture of its own. A member the
+controller does not read is refused `bad_params` at its path (`config.schedule.rungs`), in a dry
+run as in a configure; a law's `params` are checked by its catalog entry (`law_param_unknown`), an
+SRS control's `target` and `synthesis` and the `bands` as SRS Shock's, and `simulator` is taken
+and not read (the plant is the station's).
 
 **Result.** `state` (`configured`), `derived` and `warnings`. `derived`:
 
@@ -4631,7 +4676,9 @@ control's synthesis table, as SRS Shock's), `verdict_needs_srs` (`global` with a
 target), `plant_unknown`, `law_unknown`, `law_wrong_world`, `law_wrong_target`,
 `law_param_unknown`, `law_param_invalid`, `band_cuts_velocity_change` (a classical control's
 target cut to the band keeps less than half of its velocity-change margin; the message gives both
-figures).
+figures). Warnings: `target_fails_in_band` at `target.pulses[i]` (a classical control
+whose target, cut to the band, fails its own judge: no pulse can pass at any level, and the review
+would hold the run `unreachable_target`; the message says why and what to change).
 
 ### Running a MIMO Shock Test
 
@@ -5516,7 +5563,11 @@ law.
 | `operator`, `article`, `notes`, `specification`, `record`, `metadata` | as Sine's | Sine's, for the run's record. None of them changes how the run drives |
 
 MIMO Sine takes no `capture` and no `cola`: a configuration that gives either is refused
-`bad_params` at `config.capture` or `config.cola`. A configuration whose shape is wrong is refused
+`bad_params` at `config.capture` or `config.cola`. A member the table above does not give, at any
+depth (a misspelt `peak_V` in a drive), is refused `bad_params` at its path
+(`config.channels.drives[0].peak_V`), not taken for its default; a law's `params` are checked
+against its catalog entry instead (`law_param_unknown`), and a `simulator` member, written before
+the structure became the station's, is taken and not read. A configuration whose shape is wrong is refused
 `bad_params` naming the field in `detail.param` as the request's own path; its content errors are
 refused `config_invalid` with the items, located by `field` (the path inside the configuration,
 `channels.drives[1].abort_vpk`, with no `config.` before it).
@@ -5653,7 +5704,7 @@ not name, or the drives out of the table's order), `limit_unknown_channel`,
  "frequency_hz":97.2,"direction":"up","sweeps":{"done":0,"of":1},"steps":null,"held":false,
  "request_held":false,"elapsed_s":81.3,"at_level_s":12.0,"remaining_s":258.3,
  "alarm":false,"notch":false,"notch_scale":1,
- "identification":{...},"review":{...},
+ "identification":{...},"identification_s":42.3,"review":{...},
  "law":{"id":"matrix","name":"matrix","version":"0.1.0","sha256":null,"params":{...},
         "misses":0,"capped_ticks":0,"over_ceiling":0,"rotation_max_deg":4.2,
         "requests":{"asked":0,"granted":0}},
@@ -5681,6 +5732,10 @@ not name, or the drives out of the table's order), `limit_unknown_channel`,
   reference down (the notch's depth under 1) or scale the drive vector down, and `notch_scale` the
   scale the whole drive vector was cut to on the last update (1 when none; how far the reference is
   held down is each control's `notch_depth_db` in the live frame).
+- `identification_s` is the identification's length in seconds at the rate the station runs, set when
+  the run arms (null before). The configure answer's `derived.identification_s` is at the rate the
+  configuration asks, which a station may round: an NI 9234 asked 16384 Hz runs 17066.67 Hz, and
+  its records double.
 - `identification` is null until the gate has run:
 
 ```
@@ -6005,7 +6060,9 @@ of the report: a channel that is not an enabled control or drive of the table
 tones an `exclusion_hz` under two of the grid's lines (`out_of_range` on `exclusion_hz`), a tone
 the model gives no finite drive for (`tone_model_not_finite`), a budget the schedule cannot fit
 (`budget_cannot_fit`); with any error the configuration is refused `config_invalid` with the
-report, and a configuration that cannot be read at all `config_unreadable`.
+report, and a configuration that cannot be read at all `config_unreadable`, as is a member the
+controller does not read (a misspelt `peak_V` in a drive), located by its path (`drives[0].peak_V`)
+rather than taken for its default; a null member is the default and is taken.
 
 Two members of the controller's configuration are worth naming. Each drive's `abort_vpk` is the
 peak at which the run aborts `drive_vpk`; absent, it is the drive's peak ceiling (`peak_v`) plus
@@ -6021,7 +6078,10 @@ arm is refused `law_not_checked` with `detail.role` before the station is touche
 the identification's coherence (`coherence_gate`). Every outcome holds for review in state
 `review`: a gate failure at phase `gate_failed`; a pass goes on to the prediction (the state's
 `prediction`), and holds at `awaiting_review` when every drive is within its ceilings, at
-`prediction_exceeded` when one is not. `mimo_mixed.proceed` is accepted at `awaiting_review` only,
+`prediction_exceeded` when one is not. A schedule whose budget forecast cannot fit holds at
+`awaiting_review` as well, since no override passes it: the prediction's `forecast.refused` says
+so, `mimo_mixed.proceed` is refused `budget_cannot_fit`, and the run can only be stopped and
+configured again. `mimo_mixed.proceed` is accepted at `awaiting_review` only,
 and refused `gate_failed` or `prediction_exceeded` at those holds. `mimo_mixed.override` is the
 operator's acknowledgement in words: `ack` (not empty, or `bad_params`) is kept with the client's
 name in the state's `overrides`, in a log entry of kind `override` and in `end.json`; `reason`,
@@ -6154,7 +6214,11 @@ down; one still live twice its stop ramp later (at least ten seconds) is aborted
   `tone_abort`, `tone_abort_at_ceiling`, `tone_unreadable`, `band_abort`, `limit_abort` or
   `station_stop`; `law_fault` for a law fault (its `part` the floor, a tone or a band); `run_error`
   or `run_thread_failure` for a fault. `part`, `control` and `drive` are what the end names.
-  `ramp_s` is the ramp down's length, null for an end that did not ramp.
+  `ramp_s` is the ramp down's length, null for an end that did not ramp. A band ends the run
+  `band_abort` after 3 floor loops in a row outside its abort band on a control. A band folded
+  into the floor's reference is the floor law's to raise: over its abort band counts from its
+  first judged loop, under it only once it has been read inside its abort band on that control
+  or after 10 judged loops, so a law that limits its step per loop has the loops to bring it up.
 - `record` appears once a run folder is claimed (Run Folders).
 
 ### MIMO Mixed Mode Run Folders
@@ -7666,8 +7730,12 @@ the whole record within (controls + monitors with a reference + limit channels +
 at most 16777216. `derived` states the grid (`fs_hz`, `record_len`, `df_hz`, `record_s`,
 `section_start`, `section_len`), the identification grid (`grid_points`, `grid_df_hz`), the
 segments a law file would be called in (`segmenting`: `{"segment_len","overlap","count"}` or null)
-and the time the identification is expected to take. Refusals are `bad_params` naming the key;
-content errors are `config_invalid` with the items, located by `field` (the envelope's bounds
+and the time the identification is expected to take. Refusals are `bad_params` naming the key,
+at any depth (a member the controller does not read, `ladder.levels_db` or `channels[4].peak_V`,
+is refused at its path);
+content errors are `config_invalid` with the items, located by `field` at the key the rule
+reads (`ladder.rungs_db`, `fs_hz`, `channels` for a control's weight under 0 or none above 0;
+`config` only for a rule of the whole) (the envelope's bounds
 under their own keys, as the `tolerances` row states); the law's are `law_shape_not_accepted`, `law_record_too_long`, `law_segmenting_not_accepted` and
 `law_file_over_cap`.
 

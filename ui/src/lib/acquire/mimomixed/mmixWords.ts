@@ -10,6 +10,11 @@ import type { MimoMixedEnd, MimoMixedIdentificationView, MimoMixedOutcome, MimoM
 import { formatNumber } from '$lib/viz/format';
 import { errDb, hz, partValue, PART_KIND_WORDS } from '../mixed/mixedWords';
 
+/** A drive by its name, said once: "Drive 5" or "Drive Shaker X", and a row named "drive 5" is not "Drive drive 5". */
+export function asDrive(name: string): string {
+	return /^drive\b/i.test(name) ? name[0].toUpperCase() + name.slice(1) : `Drive ${name}`;
+}
+
 export { errDb, hz, partValue, PART_KIND_WORDS };
 
 export const MMIX_OUTCOME_WORDS: Record<MimoMixedOutcome, string> = {
@@ -133,7 +138,7 @@ export function mmixRefusalFacts(reason: string | null, detail: Record<string, u
 			if (has('mode')) out.push(`The level schedule is in ${String(detail.mode)} mode`);
 			break;
 		case 'budget_cannot_fit':
-			if (has('drive')) out.push(`Drive ${names.channel(Number(detail.drive))} needs ${volts(Number(detail.need_v))} against its ${volts(Number(detail.ceiling_v))} ceiling${has('time_s') ? ` at ${String(detail.time_s)} s` : ''}`);
+			if (has('drive')) out.push(`${asDrive(names.channel(Number(detail.drive)))} needs ${volts(Number(detail.need_v))} against its ${volts(Number(detail.ceiling_v))} ceiling${has('time_s') ? ` at ${String(detail.time_s)} s` : ''}`);
 			break;
 		case 'tone_model_not_finite':
 			if (has('part')) out.push(`Part ${names.part(String(detail.part))}${has('f_hz') ? ` at ${hz(Number(detail.f_hz))}` : ''}`);

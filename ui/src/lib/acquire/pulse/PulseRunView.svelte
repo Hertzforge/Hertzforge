@@ -87,7 +87,8 @@
 		<div class="runcard">
 			<!-- The verbs first: Stop and Abort stay in view however short the card is. -->
 			<RunVerbs acq={host} {onoverride} {abortKeys} {compact} {verbs} layout="card" {omit} />
-			{#if record}<RunRecordLine {record} ended={!!end} />{/if}
+			<!-- A finished run's end line carries the folder verbs; the record line does not repeat them. -->
+			{#if record}<RunRecordLine {record} ended={!!end} actions={!(end && opener && !compact)} />{/if}
 			{#if holding}
 				<div class="line hold" role="status" data-testid="{prefix}-review">
 					<span class="mk" aria-hidden="true">

@@ -115,15 +115,21 @@ def test_a_channel_the_geometry_has_wrong_is_said_and_moves_no_other_sensor(layo
         reversed_z.notes)
 
 
-def test_a_node_in_a_cylindrical_system_is_held_with_the_axes_the_data_gives(layout, tests):
+def test_a_node_in_a_cylindrical_system_is_held_with_the_cylinders_directions(layout, tests):
+    """Node 20 measured in a cylinder whose axis is 0.1 m from it, at theta 90: radially,
+    tangentially and axially there, which is the sensor's true frame. The cylinder's own
+    X, Y and Z are not, so a sensor held to those would read 90 degrees off."""
     geometry = layout.geometry(FOUR)
+    frame = np.asarray(layout.frame[20])
     geometry.cs_type = np.array([0, 0, 1, 0, 0])
+    geometry.cs_matrix[2] = np.vstack([-frame[1], frame[0], frame[2],
+                                       layout.position[20] - 0.1 * frame[0]])
     found = _found(layout, tests, 'placed', geometry)
-    assert found.held == FOUR and not any(dof.startswith('20') for dof in found.off)
+    assert found.held == FOUR and {'20X+', '20Y+', '20Z+'} <= set(found.off), 'compared'
     assert np.array_equal(found.sensor(20).position, geometry.node_xyz[1])
-    angles = np.degrees(np.arccos(np.clip(np.sum(found.sensor(20).frame * layout.frame[20],
-                                                 axis=1), -1.0, 1.0)))
-    assert angles.max() < 0.25, 'turned as the data turns it'
+    angles = np.degrees(np.arccos(np.clip(np.sum(found.sensor(20).frame * frame, axis=1),
+                                          -1.0, 1.0)))
+    assert angles.max() < 0.25, 'held to the cylinder\'s directions at the node'
 
 
 def test_sensors_not_in_the_geometrys_frame_are_not_held(layout, tests):

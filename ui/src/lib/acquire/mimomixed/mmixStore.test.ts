@@ -275,7 +275,7 @@ describe('the MIMO Mixed Mode store', () => {
 		expect(mm.verbs.override.visible).toBe(false);
 		expect(await mm.proceed()).toBe(false);
 		expect(mm.refusal?.reason).toBe('budget_cannot_fit');
-		expect(mm.refusal?.facts[0]).toMatch(/^Drive drive 5 needs /);
+		expect(mm.refusal?.facts[0]).toMatch(/^Drive 5 needs /);
 		mm.acknowledgement = 'Go on.';
 		expect(await mm.override()).toBe(false);
 		expect(mm.refusal?.reason).toBe('override_not_needed');

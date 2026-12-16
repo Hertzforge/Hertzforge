@@ -1571,6 +1571,13 @@ pub fn quantity_of(
                     y: t.y,
                 }));
             }
+            if let Some(n) = get(MimoQuantity::Noise(*i)) {
+                out.extend(n.traces.into_iter().map(|t| Curve {
+                    name: "Noise floor".into(),
+                    role: Role::Other,
+                    y: t.y,
+                }));
+            }
             let names = [
                 ("reference", "Reference", Role::Reference),
                 ("alarm upper", "Alarm high", Role::Tolerance),
@@ -1985,8 +1992,10 @@ impl Actor {
             return;
         };
         let r: Result<Option<Result<(), MimoError>>, Panicked> = match state {
-            MimoState::NoiseFloor => self.call(|s| s.run_noise_floor()),
-            MimoState::SysId => self.call(|s| s.run_identification()),
+            // One segment a step, so the plots fill in and a stop is answered as the
+            // noise floor and the identification are measured.
+            MimoState::NoiseFloor => self.call(|s| s.noise_floor_step()),
+            MimoState::SysId => self.call(|s| s.identification_step()),
             MimoState::Gate | MimoState::Predict => self.call(|s| s.proceed()),
             MimoState::Engaged | MimoState::FullLevel => self.call(|s| s.loop_tick().map(|_| ())),
             MimoState::Stopped | MimoState::Aborted => {
@@ -3236,8 +3245,23 @@ impl Actor {
         drop(p);
         let snapshot = Arc::new(svc.quantity_snapshot());
         let mut p = lock(&self.shared.published);
+        // While the stop ramp runs, the readouts and plots keep the last loop at level: a
+        // finished run shows what it ran, not the ramp's last frame (HMI pass, 2026-12-14: a
+        // run held within 0.2 dB at full level ended reading +1.08 dB and drives at a third of
+        // their level). The report already takes the last judged loop.
+        let held = phase == "ramping_down"
+            && matches!(p.status.phase, "engaged" | "full_level" | "ramping_down");
+        let mut st = st;
+        if held {
+            st.control_error_db = p.status.control_error_db.clone();
+            st.drive_rms_v = p.status.drive_rms_v.clone();
+            st.caps = p.status.caps.clone();
+            st.alarm = p.status.alarm;
+        }
         p.status = st;
-        p.snapshot = Some(snapshot);
+        if !held {
+            p.snapshot = Some(snapshot);
+        }
         p.kept = self.kept.clone();
         if ident.is_some() {
             p.ident = ident;
@@ -3338,20 +3362,27 @@ impl Actor {
                 ((lo..hi).map(|l| g.get(l, i, i).re.max(0.0)).sum::<f64>() * df).sqrt()
             };
             let n = snap.reference().n();
+            // What the run ended at is its last loop judged at a held level, never
+            // the stop ramp's loop (read at full level from 30 dB down) or a level
+            // step's: the bench's 4 by 4 loopback held every control within 0.2 dB
+            // at full level and its report said 1.1 to 1.3 dB off and drives at a
+            // third of their level, from the ramp-down loop (2026-12-13).
+            let judged = svc.judged();
             MimoReport {
                 law: self.law.clone(),
                 end: Some(end.clone()),
                 loops: svc.loop_count(),
                 control_rms: self.on_setup_positions(
                     &(0..n)
-                        .map(|i| snap.response_full().map_or(0.0, |g| rms(g, i)))
+                        .map(|i| judged.map_or(0.0, |j| rms(&j.response_full, i)))
                         .collect::<Vec<_>>(),
                 ),
                 reference_rms: self.on_setup_positions(
                     &(0..n).map(|i| rms(snap.reference(), i)).collect::<Vec<_>>(),
                 ),
-                control_error_db: self.on_setup_positions(svc.error_db()),
-                drive_rms_v: svc.drive_rms().to_vec(),
+                control_error_db: self
+                    .on_setup_positions(judged.map_or(&[][..], |j| j.error_db.as_slice())),
+                drive_rms_v: judged.map_or_else(Vec::new, |j| j.drive_rms.clone()),
                 min_cap: self.min_cap.clone(),
                 gates: self.gates(),
                 override_ack: self.override_ack.clone(),

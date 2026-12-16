@@ -48,6 +48,15 @@
 	const qi = $derived(Math.min(q, Math.max(0, labels.length - 1)));
 	const label = $derived(labels[qi] ?? '');
 
+	// Breakpoints on the control channels are in their unit: the reference unit follows the
+	// channels' one unit (it stayed at g over channels in V, so the table read g²/Hz; HMI pass,
+	// 2026-12-14). Rigid body and imports keep the unit given for them.
+	$effect(() => {
+		if (locked || r.method !== 'breakpoints' || !physical) return;
+		const units = [...new Set(mimo.channels.controls.map((c) => c.units.trim()).filter(Boolean))];
+		if (units.length === 1 && units[0] !== r.unit) d.reference.unit = units[0];
+	});
+
 	// Every quantity has its table before an editor reads it.
 	$effect(() => {
 		if (locked) return;
