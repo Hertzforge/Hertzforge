@@ -11,6 +11,7 @@
 //! | [`PlantModel::Modal`] | A cross-coupled modal plant: each mode is one second-order resonator driven by the inner product of its input shape with the drive frame, seen by input `i` through its output shape. Independent noise per input | fixed by the model |
 //! | [`PlantModel::Frf`] | Plays any FRF matrix by partitioned overlap-save block convolution. Independent noise per input | fixed by the stack |
 //! | [`PlantModel::Jointed`] | A cross-coupled modal plant whose modes fall or rise in frequency (each by its own rule) and rise in damping with their own amplitude, with a delay per output ([`crate::jointed`]). Independent noise per input | fixed by the model |
+//! | [`PlantModel::CalibrationStack`] | A back-to-back accelerometer calibration stack: one drive to a shaker table, a reference and a test gauge read on two inputs, with each channel's gain, delay and noise ([`crate::calibration_stack`]). States its own noise and seed | its channels x 1 |
 //!
 //! Every model gives its exact frequency response ([`PlantModel::analytic_frf`]): the
 //! complex FRF of the discretized plant the backend actually steps, transport delay and
@@ -28,6 +29,7 @@
 //!   Reference row is not a sensor on the structure: it reads the commanded first
 //!   drive (see [`crate::SimBackend`]) and takes no plant output.
 
+use crate::calibration_stack::{CalibrationStack, StackRun};
 use crate::fitted::{FittedMode, Recorder, SofteningRun};
 use crate::jointed::{JointedPlant, JointedRun};
 use crate::{DelayLine, Resonator, Xorshift64};
@@ -60,6 +62,8 @@ pub enum PlantModel {
     Frf(FrfPlant),
     /// A modal plant whose modes change with their amplitude ([`crate::jointed`]).
     Jointed(JointedPlant),
+    /// A back-to-back accelerometer calibration stack ([`crate::calibration_stack`]).
+    CalibrationStack(CalibrationStack),
 }
 
 impl Default for PlantModel {
@@ -442,13 +446,15 @@ impl FrfTaps {
 }
 
 impl PlantModel {
-    /// A short name for messages: `resonators`, `modal`, `frf` or `jointed`.
+    /// A short name for messages: `resonators`, `modal`, `frf`, `jointed` or
+    /// `calibration-stack`.
     pub fn kind(&self) -> &'static str {
         match self {
             PlantModel::Resonators(_) => "resonators",
             PlantModel::Modal(_) => "modal",
             PlantModel::Frf(_) => "frf",
             PlantModel::Jointed(_) => "jointed",
+            PlantModel::CalibrationStack(_) => "calibration-stack",
         }
     }
 
@@ -463,6 +469,7 @@ impl PlantModel {
                 Some((r, c))
             }
             PlantModel::Jointed(j) => Some((j.n_inputs, j.n_drives)),
+            PlantModel::CalibrationStack(c) => Some((c.n_inputs(), 1)),
         }
     }
 
@@ -473,6 +480,7 @@ impl PlantModel {
             PlantModel::Modal(m) => m.transport_delay_samples,
             PlantModel::Frf(f) => f.transport_delay_samples,
             PlantModel::Jointed(j) => j.transport_delay_samples,
+            PlantModel::CalibrationStack(c) => c.transport_delay_samples,
         }
     }
 
@@ -483,6 +491,7 @@ impl PlantModel {
             PlantModel::Modal(m) => m.transport_delay_samples = n,
             PlantModel::Frf(f) => f.transport_delay_samples = n,
             PlantModel::Jointed(j) => j.transport_delay_samples = n,
+            PlantModel::CalibrationStack(c) => c.transport_delay_samples = n,
         }
     }
 
@@ -604,6 +613,7 @@ impl PlantModel {
             }
             PlantModel::Frf(f) => f.validate(fs_hz),
             PlantModel::Jointed(j) => j.validate(fs_hz),
+            PlantModel::CalibrationStack(c) => c.validate(fs_hz),
         }
     }
 
@@ -706,6 +716,15 @@ impl PlantModel {
                 out
             }
             PlantModel::Jointed(j) => j.frf_at_envelope(freqs_hz, fs_hz, &vec![0.0; j.modes.len()]),
+            PlantModel::CalibrationStack(c) => {
+                let mut out = MatrixStack::zeros(freqs_hz.len(), c.n_inputs(), 1);
+                for (k, &f) in freqs_hz.iter().enumerate() {
+                    for (i, h) in c.response_at(f, fs_hz).into_iter().enumerate() {
+                        out.set(k, i, 0, h);
+                    }
+                }
+                out
+            }
         }
     }
 }
@@ -794,6 +813,7 @@ pub(crate) enum Plant {
     Modal(Box<ModalRun>),
     Frf(Box<FrfRun>),
     Jointed(Box<JointedRun>),
+    CalibrationStack(Box<StackRun>),
 }
 
 impl Plant {
@@ -813,6 +833,9 @@ impl Plant {
             PlantModel::Jointed(j) => {
                 Plant::Jointed(Box::new(JointedRun::new(j, fs_hz, noise_level, seed)))
             }
+            PlantModel::CalibrationStack(c) => {
+                Plant::CalibrationStack(Box::new(StackRun::new(c, fs_hz)))
+            }
         })
     }
 
@@ -824,6 +847,7 @@ impl Plant {
             Plant::Modal(m) => m.n_out,
             Plant::Frf(f) => f.n_out,
             Plant::Jointed(j) => j.n_out,
+            Plant::CalibrationStack(c) => c.n_out,
         }
     }
 
@@ -836,6 +860,7 @@ impl Plant {
             Plant::Modal(m) => m.step(drive, out),
             Plant::Frf(f) => f.step(drive, out),
             Plant::Jointed(j) => j.step(drive, out),
+            Plant::CalibrationStack(c) => c.step(drive, out),
         }
     }
 
@@ -845,6 +870,7 @@ impl Plant {
             Plant::Modal(m) => m.reset(),
             Plant::Frf(f) => f.reset(),
             Plant::Jointed(j) => j.reset(),
+            Plant::CalibrationStack(c) => c.reset(),
         }
     }
 }
