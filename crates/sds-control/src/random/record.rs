@@ -977,4 +977,47 @@ mod tests {
         assert_ne!(a, b);
         assert!(a.starts_with("20261113-173005-"), "{a}");
     }
+
+    /// A physical DT9837A's run says it ran on an experimental station, with the
+    /// operator's acknowledgment; the emulator's run and an NI run carry neither.
+    ///
+    /// RED-MUTATION: drop the `is_experimental` block in `station_member` and the
+    /// first assertion reds.
+    #[test]
+    fn an_experimental_station_is_named_in_the_runs_station_member() {
+        use hertzforge_hal::{DiscoveredChannel, DiscoveredDevice};
+        let dt = |id: &str, simulated: bool| {
+            let mut d = DiscoveredDevice::new(id, hertzforge_station::DT9837_PRODUCT);
+            d.serial = format!("S-{id}");
+            d.simulated = simulated;
+            d.inputs = vec![DiscoveredChannel::new(format!("{id}/ai0"), "AI 0")];
+            d.outputs = vec![DiscoveredChannel::new(format!("{id}/ao0"), "AO 0")];
+            d
+        };
+        let member = |d: DiscoveredDevice| {
+            let sel = hertzforge_station::Dt9837Selection {
+                device: Some(d.id.clone()),
+                acknowledge_experimental: true,
+                ..Default::default()
+            };
+            let built = hertzforge_station::dt9837_station_from_scan(vec![d.clone()], &sel, 256)
+                .expect("builds");
+            station_member(
+                built.station,
+                &built.provenance,
+                &[d],
+                &built.backend.caps(),
+            )
+        };
+        let card = member(dt("DT0", false));
+        assert_eq!(card["class"], "dt9837_real");
+        assert_eq!(card["experimental"], true, "{card}");
+        assert_eq!(card["acknowledged_experimental"], true, "{card}");
+        assert_eq!(card["backend"], "hertzforge-hal-dt9837");
+        assert_eq!(card["devices"][0]["model"], "DT9837A");
+        let emu = member(dt("emu0", true));
+        assert_eq!(emu["class"], "dt9837_emulated");
+        assert!(emu.get("experimental").is_none(), "{emu}");
+        assert!(emu.get("acknowledged_experimental").is_none(), "{emu}");
+    }
 }
