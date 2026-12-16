@@ -38,6 +38,8 @@ pub(crate) trait Probe: Send + Sync {
     /// What the pin plays for a drive frame of `volts` (the converter's
     /// quantisation, if it has one).
     fn played(&self, volts: f32) -> f64;
+    /// Refuse the next `n` output stops.
+    fn fail_output_stops(&self, n: u32);
 }
 
 /// One driver the scenarios run over.
@@ -83,6 +85,9 @@ impl Probe for EmulatorProbe {
     fn played(&self, volts: f32) -> f64 {
         f64::from(volts)
     }
+    fn fail_output_stops(&self, n: u32) {
+        EmulatorProbe::fail_output_stops(self, n)
+    }
 }
 
 impl Probe for FakeProbe {
@@ -115,6 +120,9 @@ impl Probe for FakeProbe {
     }
     fn played(&self, volts: f32) -> f64 {
         crate::openlayers::fake::played(f64::from(volts))
+    }
+    fn fail_output_stops(&self, n: u32) {
+        FakeProbe::fail_output_stops(self, n)
     }
 }
 
@@ -268,6 +276,78 @@ pub(crate) fn abort_tapers_the_drive_to_zero_within_25_ms<R: Rig>() {
     assert!(dac[zero_by..].iter().all(|v| *v == 0.0));
     assert_eq!(p.pin_v(), 0.0);
     assert!(!p.output_running() && !p.input_running());
+}
+
+/// An abort does not play out the queued drive: it replaces what the
+/// driver has not taken, so the pin is at zero within the driver's lead, the
+/// splice margin and the 25 ms taper, however deep the queue.
+pub(crate) fn an_abort_replaces_the_queued_drive_instead_of_playing_it_out<R: Rig>() {
+    let mut cfg = in_out::<R>();
+    cfg.lookahead_blocks = 16; // 3200 frames queued: 320 ms
+    let (mut b, p) = R::make(1.0, cfg, RATE, BLOCK);
+    b.open().unwrap();
+    let rate = b.caps().sample_rate_hz;
+    let lead = b.output_lead_frames() as f64;
+    let la = b.caps().output_buffer.unwrap().min_lookahead_frames as f64;
+    b.arm().unwrap();
+    b.start().unwrap();
+    // Past the start's silence (the lead and the queue), so the pin plays
+    // the drive.
+    pump(&mut b, 0.3 + (lead + la) / rate, -2.0);
+    let at = p.dac_history().len();
+    assert_eq!(
+        p.dac_history().last().copied(),
+        Some(p.played(-2.0)),
+        "setup: the drive is not at the pin"
+    );
+    b.emergency_stop().unwrap();
+    let taper = b.take_stop_drive();
+    assert_eq!(taper[0], -2.0);
+    let dac = p.dac_history();
+    let last = dac.iter().rposition(|v| *v != 0.0).unwrap();
+    let frames = (last + 1 - at) as f64;
+    let bound = lead + 0.025 * rate + 0.025 * rate + 0.005 * rate;
+    assert!(
+        frames <= bound,
+        "the pin reached zero {frames} frames after the abort; bound {bound}"
+    );
+    let first = taper_start(p.as_ref(), &dac, &taper);
+    for (k, want) in taper.iter().enumerate() {
+        assert_eq!(dac[first + k], p.played(*want), "abort taper frame {k}");
+    }
+}
+
+/// A stop the device refuses leaves the output playing zeros, faults the
+/// backend, refuses the next arm, and is retried until it goes through.
+pub(crate) fn an_output_that_will_not_stop_plays_zeros_and_the_stop_is_retried<R: Rig>() {
+    let (mut b, p) = running::<R>();
+    let rate = b.caps().sample_rate_hz;
+    pump(&mut b, 0.3, 1.0);
+    p.fail_output_stops(u32::MAX);
+    b.stop().unwrap();
+    assert!(p.output_running(), "setup: the stop did not fail");
+    assert!(b.poll_status().faulted);
+    assert!(b.take_warnings().iter().any(|w| w.contains("did not stop")));
+    let at = p.dac_history().len();
+    std::thread::sleep(Duration::from_millis(1500));
+    let dac = p.dac_history();
+    assert!(
+        dac.len() as f64 > at as f64 + 1.2 * rate,
+        "setup: the scan did not keep running"
+    );
+    assert!(
+        dac[at..].iter().all(|v| *v == 0.0),
+        "old drive played after the failed stop"
+    );
+    assert!(b.arm().is_err(), "armed over a scan that never stopped");
+    p.fail_output_stops(0);
+    let t0 = Instant::now();
+    while p.output_running() && t0.elapsed() < Duration::from_secs(2) {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(!p.output_running(), "the stop was not retried");
+    assert_eq!(p.pin_v(), 0.0);
+    b.arm().unwrap();
 }
 
 pub(crate) fn a_stalled_writer_stops_the_output_at_zero_and_the_next_read_says_why<R: Rig>() {
@@ -471,6 +551,14 @@ mod emulator {
         super::abort_tapers_the_drive_to_zero_within_25_ms::<Emu>()
     }
     #[test]
+    fn an_abort_replaces_the_queued_drive_instead_of_playing_it_out() {
+        super::an_abort_replaces_the_queued_drive_instead_of_playing_it_out::<Emu>()
+    }
+    #[test]
+    fn an_output_that_will_not_stop_plays_zeros_and_the_stop_is_retried() {
+        super::an_output_that_will_not_stop_plays_zeros_and_the_stop_is_retried::<Emu>()
+    }
+    #[test]
     fn a_stalled_writer_stops_the_output_at_zero_and_the_next_read_says_why() {
         super::a_stalled_writer_stops_the_output_at_zero_and_the_next_read_says_why::<Emu>()
     }
@@ -515,6 +603,14 @@ mod openlayers {
     #[test]
     fn abort_tapers_the_drive_to_zero_within_25_ms() {
         super::abort_tapers_the_drive_to_zero_within_25_ms::<Ol>()
+    }
+    #[test]
+    fn an_abort_replaces_the_queued_drive_instead_of_playing_it_out() {
+        super::an_abort_replaces_the_queued_drive_instead_of_playing_it_out::<Ol>()
+    }
+    #[test]
+    fn an_output_that_will_not_stop_plays_zeros_and_the_stop_is_retried() {
+        super::an_output_that_will_not_stop_plays_zeros_and_the_stop_is_retried::<Ol>()
     }
     #[test]
     fn a_stalled_writer_stops_the_output_at_zero_and_the_next_read_says_why() {

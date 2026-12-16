@@ -513,6 +513,12 @@ impl Core {
         };
         let wait = two_buffers(inp.buf_frames, inp.rate_hz);
         let r = self.halt(ad, wait, "A/D");
+        if keep_on_failed_stop(&r) {
+            // The driver may still fill these buffers: keep them, and the
+            // scan, so the next stop tries again.
+            self.dev.as_mut().expect("checked above").input = Some(inp);
+            return r;
+        }
         self.release_pool(ad, &inp.pool);
         if !self
             .dev
@@ -537,6 +543,13 @@ impl Core {
         // brought the drive to zero, and past the frontier the ring is zeros).
         let wait = two_buffers(out.buf_samples, out.rate_hz);
         let r = self.halt(da, wait, "D/A");
+        if keep_on_failed_stop(&r) {
+            // The D/A may still read these buffers: keep them, and keep
+            // refilling them from the ring (zeros past the frontier), so the
+            // next stop tries again.
+            self.dev.as_mut().expect("checked above").output = Some(out);
+            return r;
+        }
         self.release_pool(da, &out.pool);
         r
     }
@@ -985,6 +998,12 @@ fn drain_input(
             .map_err(|c| ol(api, c, "returning an input buffer"))?;
     }
     Ok(())
+}
+
+/// A stop that failed while the module is still there leaves its scan (and
+/// buffers) in place for the next try; a module that is gone frees them.
+fn keep_on_failed_stop(r: &Result<(), DtError>) -> bool {
+    matches!(r, Err(e) if !matches!(e, DtError::Disconnected(_)))
 }
 
 /// Fill one output buffer from the ring at the running count. Slots the loop

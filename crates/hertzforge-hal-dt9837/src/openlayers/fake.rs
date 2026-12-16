@@ -43,6 +43,8 @@ const OLNOTPRESTARTED: Ecode = 107;
 const OLSSHANDLEALREADYONLIST: Ecode = 114;
 const OLBADSAMPLESIZE: Ecode = 208;
 const OLBADBUFFERHANDLE: Ecode = 202;
+/// The fake's answer to a D/A stop it was told to refuse.
+const FAKE_STOP_REFUSED: Ecode = 1;
 
 /// What the fake SDK looks like.
 pub(crate) struct FakeParams {
@@ -118,6 +120,8 @@ struct St {
     dac: Vec<f64>,
     input: InputFn,
     hold_done: bool,
+    /// D/A stops and aborts still to refuse.
+    failing_stops: u32,
 }
 
 fn name(s: usize) -> &'static str {
@@ -189,6 +193,17 @@ impl St {
                 da.done.push_back(b);
             }
         }
+    }
+
+    /// Whether to refuse this D/A stop or abort.
+    fn refuse_stop(&mut self) -> bool {
+        if self.failing_stops == 0 || !self.subs[DA].running {
+            return false;
+        }
+        if self.failing_stops != u32::MAX {
+            self.failing_stops -= 1;
+        }
+        true
     }
 
     fn step(&mut self) {
@@ -321,6 +336,7 @@ impl Fake {
             dac: Vec::new(),
             input: Box::new(|_, _| 0.0),
             hold_done: false,
+            failing_stops: 0,
         })))
     }
 
@@ -413,6 +429,11 @@ impl FakeProbe {
     /// empty, so nothing is returned to ready.
     pub fn hold_done(&self, on: bool) {
         self.st().hold_done = on;
+    }
+
+    /// Refuse the next `n` D/A stops and aborts.
+    pub fn fail_output_stops(&self, n: u32) {
+        self.st().failing_stops = n;
     }
 
     /// Take every buffer off the A/D's ready queue (as if the host never
@@ -661,6 +682,9 @@ impl OlApi for Fake {
     fn stop(&self, ss: Hdass) -> Result<(), Ecode> {
         self.with_sub(ss, |s, i| {
             s.calls.push(format!("olDaStop({})", name(i)));
+            if i == DA && s.refuse_stop() {
+                return Err(FAKE_STOP_REFUSED);
+            }
             let x = &mut s.subs[i];
             if !x.running {
                 return Ok(());
@@ -684,6 +708,9 @@ impl OlApi for Fake {
     fn abort(&self, ss: Hdass) -> Result<(), Ecode> {
         self.with_sub(ss, |s, i| {
             s.calls.push(format!("olDaAbort({})", name(i)));
+            if i == DA && s.refuse_stop() {
+                return Err(FAKE_STOP_REFUSED);
+            }
             let x = &mut s.subs[i];
             x.running = false;
             x.stopping = false;
