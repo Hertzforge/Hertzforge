@@ -349,6 +349,8 @@ struct Actor {
     pace_origin: Option<(Instant, f64)>,
     /// Station time of the first engaged chunk; `elapsed_s` counts holds out.
     held_s: f64,
+    /// Seconds at full level, holds left out: the level card's "At this level".
+    full_level_done_s: f64,
     last_t: Option<f64>,
     /// The level in force before any ramp down, for the end's `level_db`.
     driving_level: Option<f64>,
@@ -382,6 +384,7 @@ pub fn spawn(
             last_publish: None,
             pace_origin: None,
             held_s: 0.0,
+            full_level_done_s: 0.0,
             last_t: None,
             driving_level: None,
             keep: None,
@@ -936,11 +939,29 @@ impl Actor {
     // ---- identification and the gate --------------------------------------------------
 
     fn identify(&mut self) {
+        // The gain and coherence as they are measured, on the Identification plots,
+        // so a person reads the identification while the burst plays (Kevin,
+        // 2026-12-12: "it should be displaying the data as it comes in").
+        let band = self.plan.core.floor().and_then(|f| f.band());
+        let shared = self.shared.clone();
+        let base = self.view.clone();
         let Some(svc) = self.svc.as_mut() else {
             self.fault("the run lost its station before identification");
             return;
         };
+        let grid = svc.display().grid;
+        svc.set_ident_preview(Box::new(move |frf| {
+            let mut v = base.clone();
+            let d = hertzforge_mixed::MixedDisplay {
+                grid,
+                identification: Some(frf),
+                ..Default::default()
+            };
+            v.display = Some(Arc::new(view::on_band(d, band)));
+            shared.publish(v);
+        }));
         let r = svc.run_sysid(0);
+        svc.clear_ident_preview();
         self.forward_log_now();
         if self.shared.signal.load(Ordering::SeqCst) == ABORT {
             self.abort_now(&self.ender());
@@ -1211,6 +1232,19 @@ impl Actor {
         if let (Some(last), true) = (self.last_t, st.held) {
             self.held_s += (st.t_s - last).max(0.0);
         }
+        // Time at full level, so the card and the header say how far into the
+        // full-level time the run is and what is left; it was never filled, and
+        // read "-" for the whole of a run at full level (bench, 2026-12-12).
+        if self.view.phase == "full_level" {
+            if let (Some(last), false) = (self.last_t, st.held) {
+                if was == "full_level" {
+                    self.full_level_done_s += (st.t_s - last).max(0.0);
+                }
+            }
+            self.view.at_level_s = Some(self.full_level_done_s);
+            self.view.remaining_at_level_s =
+                Some((self.view.full_level_s - self.full_level_done_s).max(0.0));
+        }
         self.last_t = Some(st.t_s);
         self.view.elapsed_s = Some((st.t_s - self.held_s).max(0.0));
         self.view.tick_n = (st.t_s / self.view.grid.tick_s().max(1e-9)) as u64;
@@ -1232,8 +1266,14 @@ impl Actor {
                 l.floor.capped = f.capped;
             }
         }
+        // The inputs' rms hold through the ramp down, as the plots do: a finished
+        // run reads what it ran at, not the ramp's last frame.
+        let ramp = self.view.phase == "ramping_down" || self.view.state == State::Stopping;
         for c in &mut self.view.channels {
             c.overload = st.overloads.contains(&c.index);
+            if ramp && c.rms.is_some() {
+                continue;
+            }
             if let Some((_, rms)) = st.input_rms.iter().find(|(i, _)| *i == c.index) {
                 c.rms = rms.is_finite().then_some(rms.max(0.0));
             }
@@ -1242,6 +1282,14 @@ impl Actor {
     }
 
     fn refresh_display(&mut self) {
+        // The ramp down at the end of a run is not the test: the plots keep the
+        // last spectra before it, so a finished run shows what it ran at (bench,
+        // 2026-12-12: a completed run showed the ramp's last frame and an empty
+        // residual). The record keeps its own copy and is not touched here.
+        let ending = self.view.phase == "ramping_down" || self.view.state != State::Running;
+        if ending && self.view.display.is_some() {
+            return;
+        }
         if let Some(svc) = self.svc.as_ref() {
             let band = self.plan.core.floor().and_then(|f| f.band());
             self.view.display = Some(Arc::new(super::view::on_band(svc.display(), band)));

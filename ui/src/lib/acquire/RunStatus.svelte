@@ -53,10 +53,12 @@
 		<span class="phase" data-testid="run-phase">{acq.phaseWords?.[run.phase] ?? phaseWord(run.phase)}</span>
 	{/if}
 	<dl class="nums">
-		<div>
-			<dt>Elapsed</dt>
-			<dd class="num" data-testid="run-elapsed">{clock(acq.elapsed)}</dd>
-		</div>
+		{#if !acq.clockHidden}
+			<div>
+				<dt>Elapsed</dt>
+				<dd class="num" data-testid="run-elapsed">{clock(acq.elapsed)}</dd>
+			</div>
+		{/if}
 		{#if !acq.levelHidden}
 			<div>
 				<dt>Level</dt>

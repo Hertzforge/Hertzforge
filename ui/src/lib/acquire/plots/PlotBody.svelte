@@ -339,6 +339,7 @@
 							onlegend={onspec ? (k) => toggleTrace(p.view.series[k].name) : undefined}
 							xFixed={link?.x ?? p.xFixed}
 							yFixed={p.yFixed}
+							held={!!onspec && (display.x.range === 'held' || display.y.range === 'held')}
 							onZoom={onspec ? zoom : undefined}
 							{frozen}
 							marks={paneMarks(p.view, display, (k) => isShown(p.styles, k))}
@@ -349,6 +350,7 @@
 							xLabel={display.x.label}
 							yLabel={display.y.label}
 							envelope={time && display.timeRender === 'envelope'}
+							lowLine={time}
 							onPick={(x) => pick(x, logX)}
 							{marker}
 							{guides}

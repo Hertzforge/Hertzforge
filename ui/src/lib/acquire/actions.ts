@@ -161,6 +161,11 @@ export interface RunBarHost {
 	phaseWords?: Record<string, string>;
 	/** A test type with no level in dB (Explorer drives in volts): the bar shows no level readout. */
 	levelHidden?: boolean;
+	/**
+	 * A test type the service keeps no run clock for (a modal test waits on the user between
+	 * points): the bar shows no Elapsed readout rather than a dash for the whole run.
+	 */
+	clockHidden?: boolean;
 	release(): unknown;
 	claim(): unknown;
 	apply(): unknown;

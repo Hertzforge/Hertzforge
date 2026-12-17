@@ -5192,9 +5192,12 @@ EXPLORER_RUN_READING = {'view': 'reading', 'title': 'Run', 'rows': [
 
 
 def _explorer_survey_view(a: _Arr) -> dict:
-    return _spectrum('Survey', _FREQ, _axis('Level', 'g', 'log'),
+    view = _spectrum('Survey', _FREQ, _axis('Level', 'g', 'log'),
                      [a.series('Survey', 'measured', EXPLORER_SURVEY_HZ, EXPLORER_SURVEY_LEVEL)],
                      'frequency')
+    # It opens on the band, so the part not yet surveyed shows as such.
+    view['x_home'] = [20, 2000]
+    return view
 
 
 def _explorer_live_build() -> tuple[dict, dict]:

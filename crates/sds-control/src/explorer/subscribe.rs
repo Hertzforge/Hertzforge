@@ -365,7 +365,7 @@ pub fn data_json(
                             Points::N(n) => view::draw_survey(ctx.survey, v.band_hz, n),
                             _ => ctx.survey.to_vec(),
                         };
-                        vec![view::survey_view(&pts, &v.control_unit, arrays)]
+                        vec![view::survey_view(&pts, &v.control_unit, v.band_hz, arrays)]
                     }
                 }
                 Quantity::Spectrum => {

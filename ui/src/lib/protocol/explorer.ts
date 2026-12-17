@@ -151,7 +151,7 @@ export type ExplorerSweepDirection = 'up' | 'down';
 /** Absolute, added to the target frequency, or the target times 2 to that power. */
 export type ExplorerFrequencyPart = { hz: number } | { step_hz: number } | { step_oct: number };
 
-/** Absolute volts peak, or dB from the target level (refused `level_zero` from 0 V). */
+/** Absolute volts peak, or dB from the target level (up from 0 V: the first level, 0.1% of the ceiling). */
 export type ExplorerLevelPart = { vpk: number } | { step_db: number };
 
 /** One part, or one of each; both parts land in the same generated frame. */

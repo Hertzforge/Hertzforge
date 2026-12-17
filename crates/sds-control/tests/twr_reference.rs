@@ -316,3 +316,46 @@ fn a_record_past_the_cap_is_refused_by_name() {
     assert_eq!(p.target.len(), 4096);
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// A time column printed to 1 us at 10240 Hz moves each step by up to 1 %: it reads,
+/// at the rate its span gives, not the rounded median step's (bench, 2026-12-13: a
+/// CSV written to six decimals was refused, and its median step read 10204 Hz). A
+/// missing sample, a whole step, is still refused.
+#[test]
+fn a_time_column_printed_to_a_few_decimals_reads_at_its_true_rate() {
+    let root = scratch("rounded");
+    let fs = 10240.0;
+    let text: String = (0..4096)
+        .map(|k| format!("{:.6},{}\n", k as f64 / fs, (k as f64 * 0.01).sin()))
+        .collect();
+    let s = reference::import(
+        &root,
+        &ImportRequest {
+            source: Source::Text(text.clone()),
+            options: opts(None, 0),
+            name: None,
+        },
+    )
+    .unwrap();
+    // Exactly the rate it was written at: a station asked 10240.009 Hz runs at
+    // its next rate up.
+    assert_eq!(s.fs_hz, fs);
+    // Drop one sample from the middle: the stamps after it are a step off.
+    let gap: String = text
+        .lines()
+        .enumerate()
+        .filter(|(k, _)| *k != 2000)
+        .map(|(_, l)| format!("{l}\n"))
+        .collect();
+    let e = reference::import(
+        &root,
+        &ImportRequest {
+            source: Source::Text(gap),
+            options: opts(None, 0),
+            name: None,
+        },
+    )
+    .unwrap_err();
+    assert!(e.message.contains("evenly spaced"), "{}", e.message);
+    let _ = std::fs::remove_dir_all(root);
+}

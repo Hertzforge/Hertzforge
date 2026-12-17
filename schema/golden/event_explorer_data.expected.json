@@ -98,7 +98,11 @@
         }
        }
       ],
-      "link": "frequency"
+      "link": "frequency",
+      "x_home": [
+       20,
+       2000
+      ]
      }
     ]
    },

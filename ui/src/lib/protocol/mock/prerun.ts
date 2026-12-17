@@ -117,7 +117,7 @@ export function mockChecks(module: PreRunModule, ceiling = 5): PreRunCheck[] {
 					code: 'tone_products',
 					severity: 'warning',
 					message:
-						"4 products of the tones, at 20 dB under the tone they come from (30 dB for a third-order product), would put their lines past the floor's alarm band of +3.0 dB, and the floor law cannot take out what distortion puts there: 60.00 Hz (160.00 - 100.00 Hz), 7.0 dB over the reference; 200.00 Hz (2 x 100.00 Hz), 7.0 dB over the reference; 260.00 Hz (100.00 + 160.00 Hz), 7.0 dB over the reference; 320.00 Hz (2 x 160.00 Hz), 7.0 dB over the reference. 2 more products land on the floor's lines within the alarm band.",
+						"Tone distortion could set off the floor's alarm. If the shaker distorts 20 dB under each tone (30 dB for a third-order product), 4 products would pass the floor's alarm band of +3.0 dB, and the floor law cannot remove distortion: 60.00 Hz (160.00 - 100.00 Hz), 7.0 dB over the reference; 200.00 Hz (2 x 100.00 Hz), 7.0 dB over the reference; 260.00 Hz (100.00 + 160.00 Hz), 7.0 dB over the reference; 320.00 Hz (2 x 160.00 Hz), 7.0 dB over the reference. 2 more products land on the floor's lines within the alarm band.",
 					values: {
 						products: [
 							product(40, [100, 160], 'third_order', -3),

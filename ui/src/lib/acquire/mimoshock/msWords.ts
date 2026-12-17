@@ -29,7 +29,7 @@ export const MS_OUTCOME_WORDS: Record<MimoShockOutcome, string> = {
 	safe_stop: 'Stopped by a Guard',
 	aborted: 'Aborted by a Protection',
 	not_converged: 'Stopped: A Level Did Not Pass',
-	held: 'Held at Identification',
+	held: 'Stopped at Identification',
 	law_fault: 'Stopped: No Usable Drives From the Control Law',
 	fault: 'Stopped on a Fault'
 };
@@ -50,7 +50,7 @@ export const MS_PHASE_WORDS: Record<MimoShockPhase, string> = {
 	stopping: 'Stopping after this pulse',
 	stopped: 'Stopped',
 	aborted: 'Aborted',
-	held: 'Held at identification'
+	held: 'Stopped at identification'
 };
 
 export const MS_STATE_WORDS: Record<MimoShockRunState, string> = {

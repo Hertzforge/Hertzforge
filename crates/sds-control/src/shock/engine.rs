@@ -316,13 +316,47 @@ fn sig3(x: f64) -> serde_json::Value {
 /// The end message of a completed schedule. A limit that held full-level pulses under
 /// full level is said in it: the schedule finished, but not at the level it asked for.
 fn completed_message(svc: &Service) -> String {
-    completed_words(
-        svc.config().schedule.full_db(),
-        svc.report_data()
+    let full_db = svc.config().schedule.full_db();
+    let report = svc.report_data();
+    let mut words = completed_words(
+        full_db,
+        report
             .pulses
             .iter()
             .map(|p| (p.scheduled_level_db, p.drive_limit_scale)),
-    )
+    );
+    words.push_str(&full_level_pass_words(
+        full_db,
+        report
+            .pulses
+            .iter()
+            .map(|p| (p.scheduled_level_db, p.tolerance_overall)),
+    ));
+    words
+}
+
+/// How many of the judged full-level pulses passed, when not all did: a schedule
+/// that advances after its pulses finishes whatever they measured, and "the
+/// schedule finished" alone read as a test passed (bench, 2026-12-13: 7 fired, 0
+/// passed, "Completed"). Empty when every judged full-level pulse passed or none
+/// was judged.
+pub(crate) fn full_level_pass_words(
+    full_db: f64,
+    pulses: impl Iterator<Item = (f64, Option<bool>)>,
+) -> String {
+    let (judged, passed) = pulses
+        .filter(|&(db, _)| db >= full_db - 1e-9)
+        .filter_map(|(_, v)| v)
+        .fold((0usize, 0usize), |(j, p), ok| (j + 1, p + usize::from(ok)));
+    if judged == 0 || passed == judged {
+        return String::new();
+    }
+    if passed == 0 {
+        return format!(
+            " None of the {judged} full-level pulses passed the tolerance: the test was not met."
+        );
+    }
+    format!(" {passed} of the {judged} full-level pulses passed the tolerance.")
 }
 
 /// The words of a run whose schedule finished, for Classical and SRS Shock alike, from
@@ -363,6 +397,70 @@ fn held_words(svc: &Service, level_db: f64) -> String {
     format!(
         " A limit (the drive ceiling, the peak acceleration ceiling or a monitor) held {held} of \
          them under the level; a held pulse never counts as the level's pass."
+    )
+}
+
+/// Words for a run that did not converge at `level_db` on a rig whose control channel
+/// is noisy against that level's tolerance: read before the last pulse at that level
+/// was judged, with nothing fired, the noise alone can leave the tolerance band, and
+/// no correction of the law brings a pulse inside it. Empty when the noise is small
+/// against the band, or there is too little quiet record to read it from.
+fn noise_words(svc: &Service, level_db: f64) -> String {
+    let report = svc.report_data();
+    let Some(row) = report
+        .pulses
+        .iter()
+        .rev()
+        .find(|p| (p.scheduled_level_db - level_db).abs() < 1e-9)
+    else {
+        return String::new();
+    };
+    let Some(v) = svc.pulse_view(row.pulse) else {
+        return String::new();
+    };
+    noise_sentence(
+        &v.measured,
+        v.band.start,
+        v.band.upper.first().copied(),
+        v.band.lower.first().copied(),
+    )
+}
+
+/// The noise sentence from a measured record, the judged window's first sample and
+/// the band's edges at that sample (the quiet window: zero plus and minus the
+/// tolerance).
+fn noise_sentence(
+    measured: &[f64],
+    band_start: i64,
+    upper: Option<f64>,
+    lower: Option<f64>,
+) -> String {
+    const QUIET_MIN: usize = 512;
+    let quiet = usize::try_from(band_start).unwrap_or(0).min(measured.len());
+    let (Some(hi), Some(lo)) = (upper, lower) else {
+        return String::new();
+    };
+    let tol = 0.5 * (hi - lo);
+    if quiet < QUIET_MIN || tol.is_nan() || tol <= 0.0 {
+        return String::new();
+    }
+    let q = &measured[..quiet];
+    let mean = q.iter().sum::<f64>() / q.len() as f64;
+    let rms = (q.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / q.len() as f64).sqrt();
+    // Peaks of about three times the rms are common in noise: past the band's
+    // half-width, they alone fail the envelope.
+    if 3.0 * rms <= tol {
+        return String::new();
+    }
+    format!(
+        " Before the pulse, with nothing fired, the control channel already read {} g rms of \
+         noise, which alone reaches about {} g against a tolerance of plus or minus {} g at this \
+         level, so a pulse this low may never pass on this rig. Start the schedule at a higher \
+         level, or set When a Level Is Done to \"After its pulses\" so the low levels only shape \
+         the drive.",
+        sig3(rms),
+        sig3(3.0 * rms),
+        sig3(tol)
     )
 }
 
@@ -651,6 +749,7 @@ impl ServiceEngine {
                         let mut end = end_of_trip(t, self.predicted_db());
                         if svc.state() == RunState::NotConverged {
                             end.message.push_str(&held_words(svc, t.at_level_db));
+                            end.message.push_str(&noise_words(svc, t.at_level_db));
                         }
                         end
                     })
@@ -1496,5 +1595,61 @@ mod prerun_tests {
             "{}",
             checks[0].message
         );
+    }
+}
+
+#[cfg(test)]
+mod noise_tests {
+    use super::{full_level_pass_words, noise_sentence};
+
+    /// A finished schedule names the full-level pulses that failed; every pass, or
+    /// nothing judged, says nothing.
+    #[test]
+    fn a_finished_schedule_says_how_many_full_level_pulses_passed() {
+        let none = full_level_pass_words(
+            0.0,
+            [
+                (-12.0, Some(false)),
+                (0.0, Some(false)),
+                (0.0, Some(false)),
+                (0.0, Some(false)),
+            ]
+            .into_iter(),
+        );
+        assert_eq!(
+            none,
+            " None of the 3 full-level pulses passed the tolerance: the test was not met."
+        );
+        let some = full_level_pass_words(0.0, [(0.0, Some(true)), (0.0, Some(false))].into_iter());
+        assert_eq!(some, " 1 of the 2 full-level pulses passed the tolerance.");
+        assert!(
+            full_level_pass_words(0.0, [(-6.0, Some(false)), (0.0, Some(true))].into_iter())
+                .is_empty()
+        );
+        assert!(full_level_pass_words(0.0, [(0.0, None)].into_iter()).is_empty());
+    }
+
+    /// A quiet record of alternating plus and minus `a`: rms `a`, mean zero.
+    fn quiet(a: f64, n: usize) -> Vec<f64> {
+        (0..n).map(|k| if k % 2 == 0 { a } else { -a }).collect()
+    }
+
+    /// The bench of 2026-12-13: 0.086 g rms of noise against plus or minus 0.19 g
+    /// (15 % of a 1.26 g level) leaves the band, so the end says why.
+    #[test]
+    fn noise_past_the_band_is_named_with_what_to_do() {
+        let m = quiet(0.086, 4096);
+        let s = noise_sentence(&m, 4096, Some(0.19), Some(-0.19));
+        assert!(s.contains("0.086 g rms"), "{s}");
+        assert!(s.contains("plus or minus 0.19 g"), "{s}");
+        assert!(s.contains("After its pulses"), "{s}");
+    }
+
+    /// Noise well inside the band, or too little quiet record, says nothing.
+    #[test]
+    fn small_noise_or_no_quiet_record_says_nothing() {
+        assert!(noise_sentence(&quiet(0.02, 4096), 4096, Some(0.19), Some(-0.19)).is_empty());
+        assert!(noise_sentence(&quiet(0.086, 4096), 100, Some(0.19), Some(-0.19)).is_empty());
+        assert!(noise_sentence(&quiet(0.086, 4096), 4096, None, None).is_empty());
     }
 }

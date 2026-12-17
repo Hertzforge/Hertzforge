@@ -115,7 +115,7 @@ export interface Series {
 	/**
 	 * Present when the service decimated the series to the plot's width: each point stands for
 	 * an interval of the original lines, `y` its largest value and `y_min` its smallest. Drawn as
-	 * the band between them.
+	 * the band between them in envelope mode, and as a second line along `y_min` otherwise.
 	 */
 	y_min?: NumericArray;
 	/** Index of the series this one follows: a model's prediction of that measurement. */

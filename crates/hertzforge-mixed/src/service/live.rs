@@ -1329,14 +1329,23 @@ impl MixedService {
         if rt.ident.h_mag2.is_empty() {
             return None;
         }
-        Some(MixedFrf {
-            h_mag2: rt.ident.h_mag2.iter().map(|x| *x as f32).collect(),
-            coherence: rt.ident.coherence.iter().map(|x| *x as f32).collect(),
-            lag_frames: rt.ident.lag,
-            band_coherence: rt.ident.band_coherence,
-            trusted: rt.ident.trusted.clone(),
-            trusted_frac: rt.ident.trusted_frac,
-        })
+        Some(super::run::frf_of(&rt.ident))
+    }
+
+    /// Hand the identification to `sink` as it is measured (see
+    /// [`super::IdentPreviewSink`]). Kept until [`Self::clear_ident_preview`]; set
+    /// after arm, since arm builds the runtime that plays the burst.
+    pub fn set_ident_preview(&mut self, sink: super::IdentPreviewSink) {
+        if let Some(rt) = self.rt.as_mut() {
+            rt.ident_preview = Some(sink);
+        }
+    }
+
+    /// Drop the preview sink.
+    pub fn clear_ident_preview(&mut self) {
+        if let Some(rt) = self.rt.as_mut() {
+            rt.ident_preview = None;
+        }
     }
 
     /// The laws' counters; `None` before the laws are built.

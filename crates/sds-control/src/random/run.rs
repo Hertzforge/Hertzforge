@@ -916,11 +916,28 @@ impl Actor {
 
     fn identify(&mut self) {
         let segments = self.plan.config.control.pretest_averages.max(1) as usize;
+        // The band's coherence as it is measured, on the coherence plot, so a person
+        // reads the identification while it runs (Kevin, 2026-12-12).
+        let sink: hertzforge_random::service::SysidPreviewSink = {
+            let shared = self.shared.clone();
+            let base = self.view.clone();
+            let t0 = self.started;
+            Box::new(move |coh: &[f64]| {
+                let mut view = base.clone();
+                view.coherence = Some(Arc::new(coh.to_vec()));
+                if let Some(t) = t0 {
+                    view.elapsed_s = Some(t.elapsed().as_secs_f64());
+                }
+                shared.publish(view);
+            })
+        };
         let Some(svc) = self.svc.as_mut() else {
             self.fault("the run lost its station before system identification");
             return;
         };
+        svc.set_sysid_preview(sink);
         let r = svc.run_sysid(segments);
+        svc.clear_sysid_preview();
         let tripped = svc.state() == RunState::Aborted;
         self.forward_log_now();
         match r {
@@ -1292,8 +1309,13 @@ impl Actor {
             (true, Some(left)) => Some(left + st.elapsed_at_level_s),
             _ => None,
         };
-        self.view.reference_rms_g = Some(st.target_grms);
-        self.view.control_rms_g = st.measured_grms;
+        // While the shutdown ramp runs, the readouts keep the last level the test
+        // reached: a finished run shows its result, not the ramp's last frame
+        // (bench, 2026-12-12: a completed run read +2.64 dB at 0.005 g).
+        if self.view.state != State::Stopping {
+            self.view.reference_rms_g = Some(st.target_grms);
+            self.view.control_rms_g = st.measured_grms;
+        }
         if self.view.state == State::Running {
             // through `set`, so the change of phase is a log entry like any other
             let phase = driving_phase(svc);
@@ -1303,6 +1325,9 @@ impl Actor {
 
     fn after_loop(&mut self) {
         self.refresh_status();
+        // The shutdown ramp's spectra are not the test's: the plots keep the last
+        // loop at level, so a finished run shows what it ran.
+        let ramp = self.view.state == State::Stopping;
         let Some(svc) = self.svc.as_ref() else { return };
         let st = svc.status();
         let rep = svc.report_data();
@@ -1313,18 +1338,20 @@ impl Actor {
                 .map(|k| psd.get(k).copied().unwrap_or(0.0).max(0.0))
                 .collect()
         };
-        self.view.control_psd = rep
-            .final_composite_psd
-            .as_ref()
-            .map(|c| Arc::new(band(&c.psd)));
-        self.view.drive_psd = rep.final_drive_psd.as_ref().map(|d| Arc::new(band(&d.psd)));
-        self.view.drive_rms_v = rep.final_drive_psd.as_ref().map(|d| {
-            (d.psd.iter().filter(|p| **p > 0.0).sum::<f64>() * d.df_hz)
-                .max(0.0)
-                .sqrt()
-        });
-        self.view.lines_alarm = rep.final_alarm_lines;
-        self.view.lines_abort = rep.final_abort_lines;
+        if !ramp {
+            self.view.control_psd = rep
+                .final_composite_psd
+                .as_ref()
+                .map(|c| Arc::new(band(&c.psd)));
+            self.view.drive_psd = rep.final_drive_psd.as_ref().map(|d| Arc::new(band(&d.psd)));
+            self.view.drive_rms_v = rep.final_drive_psd.as_ref().map(|d| {
+                (d.psd.iter().filter(|p| **p > 0.0).sum::<f64>() * d.df_hz)
+                    .max(0.0)
+                    .sqrt()
+            });
+            self.view.lines_alarm = rep.final_alarm_lines;
+            self.view.lines_abort = rep.final_abort_lines;
+        }
         // The trust gate released lines this loop: the coherence view shows the
         // coherence it measured them at, at test level.
         let released = svc.trust_released_lines().len();
@@ -1362,6 +1389,7 @@ impl Actor {
             time: Vec::with_capacity(self.view.channels.len()),
             fs_hz: segment.map_or(svc.loop_fs_hz(), |(_, _, fs)| fs),
         };
+        let held_rms: Vec<Option<f64>> = self.view.channels.iter().map(|c| c.rms).collect();
         for ch in self.view.channels.iter_mut() {
             ch.overload = st
                 .overload_latches
@@ -1397,6 +1425,13 @@ impl Actor {
             data.psd.push(psd_band);
             data.time.push(samples.unwrap_or_default());
         }
+        if ramp {
+            // The shutdown ramp: the inputs keep the readings and plots of the last
+            // loop at level, so a finished run shows what it ran.
+            for (ch, rms) in self.view.channels.iter_mut().zip(held_rms) {
+                ch.rms = rms;
+            }
+        }
         // The loop's spectra, kept for the record at a level change and at the end.
         let drive_row = rec::drive_rows(&self.table).first().map(|c| c.index);
         self.last_at_full = self.view.phase == "full_level";
@@ -1421,7 +1456,9 @@ impl Actor {
                 .collect(),
             drive: drive_row.zip(rep.final_drive_psd.as_ref().map(|d| band(&d.psd))),
         });
-        self.view.inputs = Some(Arc::new(data));
+        if !ramp {
+            self.view.inputs = Some(Arc::new(data));
+        }
         let mut alarms = Vec::new();
         if st.alarm_active && rep.final_alarm_lines > 0 {
             let worst = svc.log().events().iter().rev().find_map(|e| match e.kind {
