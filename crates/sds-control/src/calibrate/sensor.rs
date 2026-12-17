@@ -439,6 +439,21 @@ impl Backend for StackBackend {
     fn output_step_v(&self) -> Option<f64> {
         self.stack.inner().sim.output_step_v()
     }
+
+    /// The TEDS the stack was given for the gauge on `input` (`<device>/ai<k>`),
+    /// decoded as a sensor's memory is.
+    fn read_teds(&mut self, input: &str) -> Result<Option<hertzforge_hal::Teds>, HalError> {
+        let k = input
+            .rsplit_once("/ai")
+            .and_then(|(_, k)| k.parse::<usize>().ok())
+            .ok_or_else(|| HalError::Config(format!("the stack has no input {input:?}")))?;
+        self.stack
+            .stack()
+            .teds_on(k)
+            .map(hertzforge_hal::Teds::decode)
+            .transpose()
+            .map_err(HalError::Io)
+    }
 }
 
 #[cfg(test)]

@@ -316,7 +316,14 @@
         }
        }
       ],
-      "link": "frequency"
+      "link": "frequency",
+      "regions": [
+       {
+        "x0": 150.0,
+        "x1": 200.0,
+        "kind": "over"
+       }
+      ]
      },
      {
       "view": "spectrum",
@@ -477,7 +484,14 @@
         }
        }
       ],
-      "link": "frequency"
+      "link": "frequency",
+      "regions": [
+       {
+        "x0": 150.0,
+        "x1": 200.0,
+        "kind": "over"
+       }
+      ]
      }
     ]
    },

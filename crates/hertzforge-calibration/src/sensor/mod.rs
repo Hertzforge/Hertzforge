@@ -17,6 +17,9 @@
 //! - [`procedure`]: the plan of steps and the session that walks it, over a
 //!   station that holds a level on the reference and reads both sensors,
 //!   through to the record.
+//! - [`library`]: the station's sensor library, one entry per serial with the
+//!   sensitivity in use, the record it came from and every value before it
+//!   (`schema/sensor-library.schema.json`).
 //!
 //! Sensitivities are in mV/g throughout, with g the standard acceleration of
 //! gravity, [`STANDARD_GRAVITY`] m/s², for any conversion to or from SI.
@@ -29,6 +32,7 @@
 //! laboratory that issues it is accredited for the work.
 
 pub mod budget;
+pub mod library;
 pub mod math;
 pub mod procedure;
 pub mod record;

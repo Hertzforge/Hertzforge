@@ -2169,6 +2169,12 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 			'calibrate.configure': () => {
 				throw new MockError('refused', 'This demonstration service calibrates nothing: connect the control service to calibrate a station.');
 			},
+			// Sensor calibration compares two gauges on a shaker: the mock has none, so it holds no
+			// sensor calibration.
+			'calibrate.sensor.state': () => ({ run_id: null, state: 'none' }),
+			'calibrate.sensor.configure': () => {
+				throw new MockError('refused', 'This demonstration service calibrates nothing: connect the control service to calibrate a sensor.');
+			},
 			// Playback reads a drive folder from the disk of the computer that runs the test: the
 			// mock has none, so it holds no run and checks no drive.
 			'playback.state': () => ({ run_id: null, state: 'unconfigured' }),

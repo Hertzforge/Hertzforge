@@ -106,6 +106,8 @@ pub struct Prepared {
     pub folder: FolderParts,
     pub station_json: Value,
     pub notes: Vec<String>,
+    /// The serial of the sensor compared, the key of its sensor library entry.
+    pub serial: String,
 }
 
 #[derive(Debug, Clone)]
@@ -147,12 +149,17 @@ struct Core {
     sent_events: usize,
     sent_points: usize,
     started_unix: Option<f64>,
+    /// What an acceptance changed beyond the record: the sensor library entry
+    /// and the channel table rows bound to the sensor. Null until then.
+    applied: Value,
 }
 
 /// A sensor calibration run.
 pub struct SensorRun {
     pub id: String,
     pub mode: SensorMode,
+    /// The serial of the sensor compared.
+    pub serial: String,
     core: Mutex<Core>,
     flags: Arc<Flags>,
     stack: Option<SimStack>,
@@ -200,6 +207,7 @@ impl SensorRun {
         let run = Arc::new(SensorRun {
             id: p.id,
             mode: p.mode,
+            serial: p.serial,
             core: Mutex::new(Core {
                 session: Some(p.session),
                 station: Some(p.station),
@@ -217,6 +225,7 @@ impl SensorRun {
                 sent_events: 0,
                 sent_points: 0,
                 started_unix: None,
+                applied: Value::Null,
             }),
             flags: p.flags,
             stack: p.stack,
@@ -307,7 +316,28 @@ impl SensorRun {
             "drive_limit_v": self.drive_limit_v,
             "message": g.message,
             "log_last": g.seq,
+            "applied": g.applied,
         })
+    }
+
+    /// The record's file and the SHA-256 of its bytes, once it is written.
+    pub fn record_file(&self) -> Option<(PathBuf, String)> {
+        let g = self.core();
+        let r = g.record.as_ref()?;
+        Some((
+            PathBuf::from(r["path"].as_str()?),
+            r["sha256"].as_str()?.to_owned(),
+        ))
+    }
+
+    /// What an acceptance changed beyond the record, with its line in the log.
+    pub fn set_applied(&self, applied: Value, line: String) {
+        {
+            let mut g = self.core();
+            Self::log_to(&mut g, "applied", line, Some(applied.clone()));
+            g.applied = applied;
+        }
+        (self.notify)();
     }
 
     /// The results, the run's data and the record, for `calibrate.sensor.results`.

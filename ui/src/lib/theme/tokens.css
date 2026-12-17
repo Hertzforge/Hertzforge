@@ -101,6 +101,8 @@
 	--series-measured-2: #a9d4f5;
 	--series-measured-3: #9aa8b6;
 	--series-reference: #dfe6ee;
+	/* a run's reference, drawn wide behind the measurement as the report draws it */
+	--series-specification: #9a9aa2;
 	--series-tolerance: #d39a3c;
 	--series-abort: #ffc65c;
 	--series-limit: #e0a8f0;
@@ -159,6 +161,7 @@
 		--series-measured-2: #5aa0d8;
 		--series-measured-3: #6b7a88;
 		--series-reference: #1f2a35;
+		--series-specification: #9a9aa2;
 		--series-tolerance: #b5730f;
 		--series-abort: #8a4f00;
 		--series-limit: #7a3d8f;
@@ -216,6 +219,7 @@
 	--series-measured-2: #5aa0d8;
 	--series-measured-3: #6b7a88;
 	--series-reference: #1f2a35;
+	--series-specification: #9a9aa2;
 	--series-tolerance: #b5730f;
 	--series-abort: #8a4f00;
 	--series-limit: #7a3d8f;

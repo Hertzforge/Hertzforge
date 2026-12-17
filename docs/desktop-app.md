@@ -253,8 +253,10 @@ expires. `desktop/packaging/verify_windows.ps1 -Require` then unpacks the instal
 fails the job unless the installer and every `.exe` and `.dll` in it carry a valid, timestamped
 signature as Windows reads it. The job summary gives the count by signer, so the signatures a
 release uses are on record. An unsigned build runs the same script without `-Require`, as a report.
-The Windows build makes no update archive, so there is no updater signature to keep in step with
-the signed installer.
+The installer is then signed again with the updater's key (`tauri signer sign`, which writes
+`<installer>.sig`): it is also what the app's updater runs on Windows. That signature is made last,
+over the installer as Azure signed it and `verify_windows.ps1` checked it, since any change to the
+file after it would make the app refuse the update.
 
 The job signs in through OIDC, with no stored password: a user-assigned managed identity trusts a
 federated credential whose subject is
@@ -342,7 +344,7 @@ the version, date and sizes from the GitHub API when the visitor's browser can r
 
 The tag workflow's `follow` job sees all of this through (`scripts/release.sh --follow <version>`).
 It watches the desktop run and reruns its failed jobs, twice at most, waits for the PyPI upload, and
-checks that the release is published with its 11 assets and that PyPI serves the version. A desktop
+checks that the release is published with its 12 assets and that PyPI serves the version. A desktop
 run that still fails stops it there, unless the release is published all the same: the release
 waits for the installers, and a failed check of the app's own code does not hold it back. Its run
 on `main` passes only when the release is out. `scripts/release.sh --check <version>` makes that
@@ -365,8 +367,15 @@ version alone.
 
 Check for Updates, in the shell's command palette, asks the Tauri updater: it reads the latest
 release's `latest.json`, says through a native dialog whether a newer version is published, and on
-Install downloads that release's `Hertzforge-macOS-<Arch>.app.tar.gz`, verifies it against the
-public key in `desktop/tauri.conf.json` (`plugins.updater.pubkey`), replaces the app and relaunches.
+Install downloads that release's `Hertzforge-macOS-<Arch>.app.tar.gz`, or on Windows its
+`Hertzforge-Windows-x64-setup.exe`, verifies it against the public key in `desktop/tauri.conf.json`
+(`plugins.updater.pubkey`), installs it and relaunches. On macOS the app is replaced in place. On
+Windows the updater runs the installer and ends the app at once, past the quit, and the installer
+cannot replace the services' programs while they run, so between the download and the install the
+app stops its services as a quit does (`before_install` in `desktop/src/main.rs`). A live run is
+never stopped for an update: Install then says the run is live and to stop the test first, and
+installs nothing. The installer, in passive mode, shows its progress, replaces the app for the
+current user without asking for an administrator, and starts it again. Linux has no update yet.
 From Install to the relaunch the shell shows a bar over the window: the megabytes downloaded of the
 archive's size, then installing, then relaunching.
 That is only when asked, or at launch when the person turned that on. The archive is the signed, stapled app
@@ -402,4 +411,5 @@ later app updates from.
   (`capabilities/main.json` grants the main window its events and the two dialogs; the display
   windows get nothing).
 - Windows on Arm.
-- Updates on Windows and Linux: the updater is wired for the macOS app only.
+- Updates on Linux: the updater is wired for the macOS and Windows apps only. The Windows update
+  has not yet been installed from one release to the next on a Windows machine.

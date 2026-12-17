@@ -1,0 +1,30 @@
+{
+  "format": "hertzforge-sensor-library/1",
+  "serial": "T-2291",
+  "make": "Generic",
+  "model": "Generic 10 mV/g IEPE",
+  "interface": "iepe",
+  "version": 2,
+  "current": {
+    "sensitivity_mv_per_g": 10.11,
+    "record_id": "SEN-2",
+    "record_sha256": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+    "kind": "check",
+    "calibrated_on": "2027-12-10",
+    "due_on": "2028-12-10",
+    "accepted_by": "operator",
+    "accepted_at": "2027-12-10T15:10:00Z"
+  },
+  "history": [
+    {
+      "sensitivity_mv_per_g": 10.04,
+      "record_id": "SEN-1",
+      "record_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "kind": "check",
+      "calibrated_on": "2026-12-15",
+      "due_on": "2027-12-15",
+      "accepted_by": "operator",
+      "accepted_at": "2026-12-15T15:10:00Z"
+    }
+  ]
+}

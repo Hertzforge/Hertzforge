@@ -6,9 +6,11 @@
  * interval's smallest and largest sample, both the service's.
  */
 
-import type { ReadingView, Series, SpectrumView, View } from '$lib/protocol/types';
+import type { NumericArray, ReadingView, Series, SpectrumView, View } from '$lib/protocol/types';
 import type { SeriesOverride } from '$lib/viz/paneOptions';
 import { DASH_STYLES, MARKER_ORDER, type MarkerShape } from '$lib/viz/roles';
+import { bandedView, bandWidth, bandWidths, hasBands, LINES_ALPHA } from '$lib/viz/bandView';
+import { overRunLook, runLook } from '$lib/viz/runLook';
 import { plotTitle } from './display';
 import { HELD_FAMILIES } from './hold';
 import type { AxisDisplay, LineFamily, PlotDisplay, PlotPanelSpec, PlotType, TraceStyle } from './types';
@@ -19,6 +21,11 @@ export interface Pane {
 	view: SpectrumView;
 	/** One per series of `view`, by index. */
 	styles: (SeriesOverride | undefined)[];
+	/** Whether the service sent the pane's densities on octave bands, so Lines/Bands applies. */
+	bandable: boolean;
+	/** The widths the pane's bands are offered on, bands to the octave, and the one drawn (or that Bands would draw). */
+	bandWidths: number[];
+	bandWidth: number | null;
 	xFixed: [number, number] | null;
 	yFixed: [number, number] | null;
 }
@@ -144,7 +151,13 @@ export function overlay(views: SpectrumView[], title: string, channels?: readonl
 			return out;
 		})
 	);
-	return { ...views[0], title, series, regions: undefined, handles: undefined, link: views[0].link };
+	// one set of band grids for the whole pane, or none
+	const first = views[0].octave;
+	const same = (a: NumericArray, b: NumericArray) => a.length === b.length && a.every((e, k) => e === b[k]);
+	const oneGrid =
+		!!first &&
+		views.every((v) => v.octave && v.octave.default === first.default && v.octave.widths.length === first.widths.length && v.octave.widths.every((w, k) => w.per_octave === first.widths[k].per_octave && same(w.edges, first.widths[k].edges)));
+	return { ...views[0], title, series, regions: undefined, handles: undefined, link: views[0].link, octave: oneGrid ? views[0].octave : undefined };
 }
 
 /** The x extent of the test's band: the reference's, or the specification lines' when there is none. */
@@ -245,11 +258,22 @@ export function present(
 	else if (channels) shown = shown.map((v, i) => (v.title ? v : { ...v, title: `Channel ${channels[i]}` }));
 	const band = opts.band ?? bandOf(spectra);
 	const panes = shown.map((v, i): Pane => {
-		const view = withScales(v, d);
+		// on octave bands when asked, the lines translucent behind; then the report's look: the
+		// limits as the zones they bound, every line solid
+		const bandable = !time && hasBands(v);
+		const banded = bandable && d.spacing === 'bands' ? bandedView(v, d.perOctave) : { view: v, lines: 0 };
+		const run = runLook(withScales(banded.view, d));
+		const view = run.view;
+		const styles = overRunLook(run.styles, traceOverrides(view, d.traces));
+		// the lines a banded view gains are its last series
+		for (let k = view.series.length - banded.lines; k < view.series.length; k++) styles[k] = { ...styles[k], alpha: LINES_ALPHA };
 		return {
 			key: overlaid ? 'overlay' : channels ? `channel ${channels[i]}` : `${i}:${v.title}`,
 			view,
-			styles: traceOverrides(view, d.traces),
+			bandable,
+			bandWidths: bandable ? bandWidths(v) : [],
+			bandWidth: bandable ? bandWidth(v, d.perOctave) : null,
+			styles,
 			xFixed: axisRange(d.x, view.x.scale === 'log', time ? null : band),
 			yFixed: axisRange(d.y, view.y.scale === 'log')
 		};

@@ -27,8 +27,10 @@
 	import { drawBox, drawMarker, haloText, labelRows, markerSvgPath, type Area, type BoxRow } from './paneDraw';
 	import { drawnEdges, heldIn, heldWithin, letGo, pressed, pressedPart, previewCuts, settled, spanText } from './keptSpan';
 	import { axesAt, CLICK_PX, dragScale, panFractions, wheelScale } from './mouseModel';
-	import { markerIndices, minorSplits, panBy, TICK_SPACE, zoomAbout, type Corner, type GridMode, type LegendMode, type PaneMarks, type PaneNote, type SeriesOverride, type TickDensity, type ZoomChange } from './paneOptions';
+	import { MARK_ALPHA, ZONE_ALPHA, ZONE_COLORS } from './runLook';
+	import { markerIndices, minorSplits, panBy, TICK_SPACE, translucent, zoomAbout, type Corner, type GridMode, type LegendMode, type PaneMarks, type PaneNote, type SeriesOverride, type TickDensity, type ZoomChange } from './paneOptions';
 	import { MARKER_WORDS, seriesLooks, type MarkerShape } from './roles';
+	import { widthName } from './bandView';
 	import { stepsPath } from './steps';
 	import { showsWhole, spanAsker, spanSeries } from './spanSource';
 
@@ -86,6 +88,19 @@
 		scaleToggle?: boolean;
 		/** What is plotted, as the choice of scales is kept: the kinds of the objects selected. */
 		scaleOf?: string;
+		/**
+		 * A run's density drawn on its lines or on octave bands: with `onspacing`, a Lines/Bands
+		 * choice above the plot. The caller draws the view the choice asks for (`bandView.ts`).
+		 */
+		spacing?: 'lines' | 'bands';
+		onspacing?: (spacing: 'lines' | 'bands') => void;
+		/**
+		 * On bands: the widths offered (bands to the octave, coarsest first) and the one drawn;
+		 * with `onbandwidth`, a choice of width beside Lines/Bands while Bands is picked.
+		 */
+		bandWidths?: number[];
+		bandWidth?: number | null;
+		onbandwidth?: (perOctave: number) => void;
 		/** Each series' look in place of its role's, by index into `view.series`. */
 		styles?: (SeriesOverride | undefined)[];
 		/** A legend entry pressed, by series index; with it the entries are buttons. */
@@ -139,6 +154,11 @@
 		readout = true,
 		copyButton = true,
 		scaleToggle = false,
+		spacing = 'lines',
+		onspacing,
+		bandWidths = [],
+		bandWidth = null,
+		onbandwidth,
 		scaleOf,
 		styles = [],
 		onlegend,
@@ -225,10 +245,15 @@
 			const look = looks[i];
 			const o = styles[i];
 			const style = o ? { ...look.style, width: o.width ?? look.style.width, dash: o.dash ? [...o.dash] : look.style.dash, styleName: o.dashName ?? look.style.styleName } : look.style;
+			// a translucent line is drawn behind every other
+			if (o?.alpha !== undefined) style.z = -1;
+			const colorVar = o?.colorVar ?? look.colorVar;
+			const plain = o?.color ?? look.color;
+			const color = o?.alpha !== undefined ? translucent(plain ?? cssVar(colorVar), o.alpha) : plain;
 			const markerShape: MarkerShape | null = o?.marker ?? null;
 			const styleWords = markerShape ? `${style.styleName}, ${MARKER_WORDS[markerShape]}` : style.styleName;
 			const kept = o?.visible !== false;
-			return { series: s, index: i, ...look, style, color: o?.color ?? look.color, markerShape, styleWords, kept, grouped: inGroup(i), shown: kept && inGroup(i) };
+			return { series: s, index: i, ...look, style, colorVar, color, markerShape, styleWords, kept, grouped: inGroup(i), shown: kept && inGroup(i) };
 		});
 	});
 
@@ -788,7 +813,7 @@
 	}
 
 	/** The zones a response must not be in (`view.bands`), shaded under the curves: warm past a warning limit, red over an abort and blue under one. */
-	const BAND_COLORS = { warning: '#d9a441', over: '#d6453d', under: '#3d7fd6' };
+	const BAND_COLORS = ZONE_COLORS;
 	function drawBands(u: uPlot) {
 		const bands = view.bands;
 		if (!bands?.length) return;
@@ -798,44 +823,62 @@
 		ctx.beginPath();
 		ctx.rect(left, top, width, height);
 		ctx.clip();
-		for (const band of bands) {
-			// shaded only where its edges are: each run of points where every edge it has is drawn,
-			// its far side the plot's own (its top, or its bottom) for a zone with one edge
-			const usable = (values: (number | null)[] | null, i: number) => {
-				if (!values) return true;
-				const value = values[i];
-				return value !== null && value !== undefined && Number.isFinite(value) && (!logY || value > 0);
-			};
-			const runs: number[][] = [];
-			let run: number[] = [];
-			band.x.forEach((x, i) => {
-				if (x !== null && !(logX && x <= 0) && usable(band.upper, i) && usable(band.lower, i)) run.push(i);
-				else if (run.length) (runs.push(run), (run = []));
-			});
-			if (run.length) runs.push(run);
-			const at = (values: (number | null)[] | null, i: number, fallback: number) =>
-				values ? u.valToPos(values[i] as number, 'y', true) : fallback;
-			for (const indices of runs) {
-				if (indices.length < 2) continue;
-				ctx.beginPath();
-				indices.forEach((i, k) => {
-					const x = u.valToPos(band.x[i] as number, 'x', true);
-					const y = at(band.upper, i, top);
-					if (k) ctx.lineTo(x, y);
-					else ctx.moveTo(x, y);
-				});
-				for (let k = indices.length - 1; k >= 0; k--) {
-					const i = indices[k];
-					ctx.lineTo(u.valToPos(band.x[i] as number, 'x', true), at(band.lower, i, top + height));
-				}
-				ctx.closePath();
-				ctx.globalAlpha = band.kind === 'warning' ? 0.16 : 0.2;
-				ctx.fillStyle = BAND_COLORS[band.kind];
-				ctx.fill();
-			}
+		for (const band of bands) fillBand(u, band, ZONE_ALPHA[band.kind]);
+		// a line past abort is marked from the abort line to the plot's edge, across its bin, as
+		// the report marks it: its own side's zone, shaded again over the bin
+		for (const r of shownRegions) {
+			if (r.kind !== 'over' && r.kind !== 'under') continue;
+			const band = bands.find((b) => b.kind === r.kind);
+			if (!band) continue;
+			const a = u.valToPos(r.x0, 'x', true);
+			const b = u.valToPos(r.x1, 'x', true);
+			ctx.save();
+			ctx.beginPath();
+			ctx.rect(Math.min(a, b), top, Math.max(Math.abs(b - a), 1), height);
+			ctx.clip();
+			fillBand(u, band, MARK_ALPHA);
+			ctx.restore();
 		}
 		ctx.globalAlpha = 1;
 		ctx.restore();
+	}
+
+	/** Shade one zone: each run of points where every edge it has is drawn, its far side the plot's own (its top, or its bottom) for a zone with one edge. */
+	function fillBand(u: uPlot, band: NonNullable<SpectrumView['bands']>[number], alpha: number) {
+		const ctx = u.ctx;
+		const { top, height } = u.bbox;
+		const usable = (values: (number | null)[] | null, i: number) => {
+			if (!values) return true;
+			const value = values[i];
+			return value !== null && value !== undefined && Number.isFinite(value) && (!logY || value > 0);
+		};
+		const runs: number[][] = [];
+		let run: number[] = [];
+		band.x.forEach((x, i) => {
+			if (x !== null && !(logX && x <= 0) && usable(band.upper, i) && usable(band.lower, i)) run.push(i);
+			else if (run.length) (runs.push(run), (run = []));
+		});
+		if (run.length) runs.push(run);
+		const at = (values: (number | null)[] | null, i: number, fallback: number) =>
+			values ? u.valToPos(values[i] as number, 'y', true) : fallback;
+		for (const indices of runs) {
+			if (indices.length < 2) continue;
+			ctx.beginPath();
+			indices.forEach((i, k) => {
+				const x = u.valToPos(band.x[i] as number, 'x', true);
+				const y = at(band.upper, i, top);
+				if (k) ctx.lineTo(x, y);
+				else ctx.moveTo(x, y);
+			});
+			for (let k = indices.length - 1; k >= 0; k--) {
+				const i = indices[k];
+				ctx.lineTo(u.valToPos(band.x[i] as number, 'x', true), at(band.lower, i, top + height));
+			}
+			ctx.closePath();
+			ctx.globalAlpha = alpha;
+			ctx.fillStyle = BAND_COLORS[band.kind];
+			ctx.fill();
+		}
 	}
 
 	/** A decimated series' band from its minimum to its maximum, under the lines. */
@@ -1220,6 +1263,8 @@
 		const veiled = list.some((r) => r.within);
 		list.forEach((r, k) => {
 			if (held && r.drag) return;
+			// a line past abort with its side's zone drawn is marked on the canvas, from the abort line out
+			if ((r.kind === 'over' || r.kind === 'under') && view.bands?.some((b) => b.kind === r.kind)) return;
 			const el = document.createElement('div');
 			el.className = `region ${r.kind}`;
 			if (r.label) el.title = r.label;
@@ -1522,7 +1567,7 @@
 				}
 			} else {
 				ctx.globalAlpha = 1;
-				if (region.kind === 'over' || region.kind === 'under') ctx.globalAlpha = 0.45;
+				if (region.kind === 'over' || region.kind === 'under') ctx.globalAlpha = MARK_ALPHA;
 				ctx.fillStyle = region.kind === 'over' || region.kind === 'under' ? BAND_COLORS[region.kind] : cssVar(region.kind === 'cut' ? '--region-cut' : '--region-frame');
 				ctx.fillRect(a, box.top, b - a, box.height);
 				ctx.globalAlpha = 1;
@@ -1663,7 +1708,7 @@
 	/** The marks' readout sits in a top corner the legend does not take. */
 	const marksCorner = $derived<Corner>(legend === 'inside' && legendCorner === 'top-left' ? 'top-right' : 'top-left');
 
-	const showHead = $derived(showTitle || copyButton || choosesX || choosesY || (legend === 'outside' && readout) || !!view.groups?.length);
+	const showHead = $derived(showTitle || copyButton || choosesX || choosesY || !!onspacing || (legend === 'outside' && readout) || !!view.groups?.length);
 
 	/** A note being dragged: where it is, as fractions of the plot area. */
 	let dragNote = $state<{ id: string; fx: number; fy: number } | null>(null);
@@ -1749,6 +1794,19 @@
 				<span class="group-readout" data-status={r.status}>{r.label}: <b>{r.text}</b> <span class="word">{r.status}</span></span>
 			{/each}
 		</span>
+		{/if}
+		{#if onspacing}
+		<div class="seg" role="radiogroup" aria-label="Spectrum drawn on">
+			<button role="radio" aria-checked={spacing === 'lines'} class:on={spacing === 'lines'} data-testid="spectrum-lines" title="Each spectral line" onclick={() => onspacing('lines')}>Lines</button>
+			<button role="radio" aria-checked={spacing === 'bands'} class:on={spacing === 'bands'} data-testid="spectrum-bands" title="{bandWidth ? widthName(bandWidth) : 'Octave'} bands, the lines translucent behind" onclick={() => onspacing('bands')}>Bands</button>
+		</div>
+		{#if spacing === 'bands' && onbandwidth && bandWidths.length > 1}
+		<select class="group" data-testid="spectrum-band-width" aria-label="Band width" title="The width of the bands drawn; the run is judged on its lines" value={bandWidth} onchange={(e) => onbandwidth(Number(e.currentTarget.value))}>
+			{#each bandWidths as n (n)}
+				<option value={n}>{widthName(n)}</option>
+			{/each}
+		</select>
+		{/if}
 		{/if}
 		{#if choosesX}
 		<div class="seg" role="radiogroup" aria-label="{view.x.label} scale">

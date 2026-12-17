@@ -284,6 +284,28 @@ fn mimo_mixed_refuses_unknown_rules_and_the_model_update() {
     let mut cfg = base(vec![floor("f")]);
     cfg.frf_mode = hertzforge_mimo_random::config::FrfMode::Update { blend: 0.1 };
     assert_eq!(name(&cfg), "frf_update_not_built");
+    // MIMO Random's band-judged envelope, percent of lines out and change-cap
+    // divergence count would do nothing on the floor: refused by their field,
+    // not taken.
+    for (field, edit) in [
+        (
+            "protections.envelope_bands",
+            (|c: &mut MimoMixedConfig| c.protections.envelope_bands = Some(6))
+                as fn(&mut MimoMixedConfig),
+        ),
+        ("protections.cap_divergence_lines", |c| {
+            c.protections.cap_divergence_lines = 40
+        }),
+        ("protections.envelope_abort_percent", |c| {
+            c.protections.envelope_abort_percent = Some(10.0)
+        }),
+    ] {
+        let mut cfg = base(vec![floor("f")]);
+        edit(&mut cfg);
+        let e = cfg.validate(Some(10_240.0)).unwrap_err();
+        assert_eq!(e.name(), "bad_config", "{field}");
+        assert!(e.to_string().contains(field), "{field}: {e}");
+    }
     // The builders refuse by the same names.
     assert_eq!(
         budget::ceiling_rule(&LawPick::new("allocate"))

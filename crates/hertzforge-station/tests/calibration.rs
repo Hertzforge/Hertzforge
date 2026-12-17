@@ -283,6 +283,20 @@ impl Backend for Recorder {
     fn emergency_stop(&mut self) -> Result<(), HalError> {
         Ok(())
     }
+    fn read_teds(&mut self, input: &str) -> Result<Option<hertzforge_hal::Teds>, HalError> {
+        Ok((input == "In1/ai0").then(|| hertzforge_hal::Teds::decode(43 | 3021 << 14).unwrap()))
+    }
+}
+
+#[test]
+fn the_corrected_station_forwards_a_sensors_teds() {
+    let mut b = CalibratedBackend::new(Box::new(Recorder), plan(&[]));
+    assert_eq!(
+        b.read_teds("In1/ai0").unwrap().map(|t| t.model_number),
+        Some(3021),
+        "the corrected station swallowed the sensor's TEDS"
+    );
+    assert_eq!(b.read_teds("In1/ai1").unwrap(), None);
 }
 
 // ---------------------------------------------------------------------------

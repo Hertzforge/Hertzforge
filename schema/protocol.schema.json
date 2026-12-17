@@ -92,6 +92,7 @@
         "y_min": {"$ref": "#/$defs/arrayRef"},
         "shape": {"enum": ["line", "steps", "law"]},
         "edges": {"$ref": "#/$defs/arrayRef"},
+        "octave": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/arrayRef"}},
         "follows": {"type": "integer", "minimum": 0},
         "color": {"type": "string", "pattern": "^#[0-9a-f]{6}$"},
         "autoscale": {"const": false}
@@ -110,6 +111,7 @@
         "series": {"type": "array", "items": {"$ref": "#/$defs/series"}},
         "link": {"type": "string"},
         "regions": {"type": "array", "items": {"$ref": "#/$defs/region"}},
+        "octave": {"type": "object", "required": ["default", "widths"], "additionalProperties": false, "properties": {"default": {"type": "integer", "minimum": 1, "maximum": 48}, "widths": {"type": "array", "minItems": 1, "items": {"type": "object", "required": ["per_octave", "x", "edges"], "additionalProperties": false, "properties": {"per_octave": {"type": "integer", "minimum": 1, "maximum": 48}, "x": {"$ref": "#/$defs/arrayRef"}, "edges": {"$ref": "#/$defs/arrayRef"}}}}}},
         "handles": {"type": "array", "items": {
           "type": "object", "required": ["series", "x", "decibels", "label", "op", "params"],
           "additionalProperties": false,
@@ -2501,7 +2503,8 @@
             "dut_transverse_pct": {"type": ["number", "null"]},
             "reference_transverse_pct": {"type": ["number", "null"]},
             "resolution_pct": {"type": "number"},
-            "check_tolerance_pct": {"type": ["number", "null"]}
+            "check_tolerance_pct": {"type": ["number", "null"]},
+            "interval_days": {"type": "integer", "minimum": 1, "description": "Days from the record's date to its due date, set at acceptance (default 365)."}
           }
         }
       }
@@ -2544,8 +2547,8 @@
     },
     "calibrateSensorReviewParams": {
       "type": "object", "required": ["accept"], "additionalProperties": false,
-      "description": "A person accepts (true) or declines (false) the sensitivity found. Refused to an agent at every level.",
-      "properties": {"accept": {"type": "boolean"}}
+      "description": "A person accepts (true) or declines (false) the sensitivity found. Refused to an agent at every level. An acceptance writes the record with its due date (the record's date plus settings.interval_days) and the next version of the sensor's entry in the station's sensor library. apply_to_table (with accept only): every row of the loaded channel table whose serial_number is the sensor's takes the accepted sensitivity in the row's unit and the due date as its expiration, as a person's edit of the table would; refused, before anything is accepted, while a run is armed or running, when no row is bound to the serial or a bound row's unit does not convert from g.",
+      "properties": {"accept": {"type": "boolean"}, "apply_to_table": {"type": ["boolean", "null"]}}
     },
     "calibrateSensorRecord": {
       "type": "object", "required": ["record_id", "path", "sha256", "kind", "passed", "sensitivity_mv_per_g", "accepted"], "additionalProperties": false,
@@ -2593,7 +2596,61 @@
             "station": {"$ref": "#/$defs/calibrateStation"},
             "drive_limit_v": {"type": "number", "exclusiveMinimum": 0},
             "message": {"type": "string"},
-            "log_last": {"type": "integer", "minimum": 0}
+            "log_last": {"type": "integer", "minimum": 0},
+            "applied": {"$ref": "#/$defs/calibrateSensorApplied"}
+          }
+        }
+      ]
+    },
+    "calibrateSensorApplied": {
+      "description": "What an acceptance changed: null until a sensitivity is accepted. library: the sensor's library entry written (serial, version, path, sensitivity_mv_per_g, due_on) or the error that kept it unchanged. table: null unless apply_to_table was asked; else the channel table revision and each bound row changed with its value before, or the error that kept the table unchanged.",
+      "oneOf": [
+        {"type": "null"},
+        {
+          "type": "object", "required": ["library", "table"], "additionalProperties": false,
+          "properties": {
+            "library": {
+              "oneOf": [
+                {
+                  "type": "object", "required": ["serial", "version", "path", "sensitivity_mv_per_g", "due_on"], "additionalProperties": false,
+                  "properties": {
+                    "serial": {"type": "string", "minLength": 1},
+                    "version": {"type": "integer", "minimum": 1},
+                    "path": {"type": "string"},
+                    "sensitivity_mv_per_g": {"type": "number"},
+                    "due_on": {"type": ["string", "null"]}
+                  }
+                },
+                {"type": "object", "required": ["error"], "additionalProperties": false, "properties": {"error": {"type": "string"}}}
+              ]
+            },
+            "table": {
+              "oneOf": [
+                {"type": "null"},
+                {
+                  "type": "object", "required": ["revision", "rows"], "additionalProperties": false,
+                  "properties": {
+                    "revision": {"type": "integer", "minimum": 0},
+                    "rows": {
+                      "type": "array",
+                      "items": {
+                        "type": "object", "required": ["index", "description", "units", "sensitivity_mv_per_eu", "was_mv_per_eu", "expiration", "was_expiration"], "additionalProperties": false,
+                        "properties": {
+                          "index": {"type": "integer"},
+                          "description": {"type": "string"},
+                          "units": {"type": "string"},
+                          "sensitivity_mv_per_eu": {"type": "number"},
+                          "was_mv_per_eu": {"type": "number"},
+                          "expiration": {"type": "string"},
+                          "was_expiration": {"type": "string"}
+                        }
+                      }
+                    }
+                  }
+                },
+                {"type": "object", "required": ["error"], "additionalProperties": false, "properties": {"error": {"type": "string"}}}
+              ]
+            }
           }
         }
       ]
@@ -2609,6 +2666,35 @@
         "record": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/calibrateSensorRecord"}]},
         "run_folder": {"type": ["string", "null"]},
         "log": {"type": "array"}
+      }
+    },
+    "calibrateSensorLibraryResult": {
+      "type": "object", "required": ["entries", "simulated", "unusable"], "additionalProperties": false,
+      "description": "The station's sensor library: one entry per sensor, by serial, each with its current accepted sensitivity, due date and the history of the records accepted before (schema/sensor-library.schema.json), and the file it is read from. simulated: the simulator's entries, kept apart. unusable: files in the library folders that are not entries, with why.",
+      "properties": {
+        "entries": {"type": "array", "items": {"$ref": "#/$defs/calibrateSensorLibraryEntry"}},
+        "simulated": {"type": "array", "items": {"$ref": "#/$defs/calibrateSensorLibraryEntry"}},
+        "unusable": {
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["path", "why"], "additionalProperties": false,
+            "properties": {"path": {"type": "string"}, "why": {"type": "string"}}
+          }
+        }
+      }
+    },
+    "calibrateSensorLibraryEntry": {
+      "type": "object", "required": ["format", "serial", "make", "model", "interface", "version", "current", "history", "path"],
+      "properties": {
+        "format": {"const": "hertzforge-sensor-library/1"},
+        "serial": {"type": "string", "minLength": 1},
+        "make": {"type": "string"},
+        "model": {"type": "string"},
+        "interface": {"type": "string"},
+        "version": {"type": "integer", "minimum": 1},
+        "current": {"type": "object", "required": ["sensitivity_mv_per_g", "record_id"]},
+        "history": {"type": "array", "items": {"type": "object", "required": ["sensitivity_mv_per_g", "record_id"]}},
+        "path": {"type": "string"}
       }
     },
     "instrumentLimitEvent": {
@@ -3360,7 +3446,7 @@
         "at_loop": {"type": "integer", "minimum": 0}
       },
       "oneOf": [
-        {"properties": {"kind": {"const": "envelope"}, "abort_lines": {"type": "integer", "minimum": 0}, "worst_db": {"type": "number"}, "drive_ceiling_vrms": {"type": "number", "description": "Present when the drive ceiling held the drive down on the loop that tripped: the response fell short because the drive could not rise. Raise the ceiling or lower the reference."}},
+        {"properties": {"kind": {"const": "envelope"}, "abort_lines": {"type": "integer", "minimum": 0}, "judged": {"type": "integer", "minimum": 0, "description": "MIMO Random: the lines (or bands) on the control judged against an abort line."}, "worst_db": {"type": "number"}, "bands_per_octave": {"type": "integer", "minimum": 1, "maximum": 48, "description": "MIMO Random judged on bands: abort_lines counts bands of this width."}, "drive_ceiling_vrms": {"type": "number", "description": "Present when the drive ceiling held the drive down on the loop that tripped: the response fell short because the drive could not rise. Raise the ceiling or lower the reference."}},
          "required": ["abort_lines", "worst_db"]},
         {"properties": {"kind": {"const": "kinematic"}, "channel": {"type": "integer", "minimum": 0},
                         "axis": {"enum": ["accel", "velocity", "displacement"]},
@@ -3755,7 +3841,11 @@
             "soft_start_db": {"type": "number", "minimum": 0, "maximum": 30},
             "level_ramp_s": {"type": "number", "minimum": 0, "maximum": 60},
             "shutdown_ramp_s": {"type": "number", "minimum": 0, "maximum": 60},
-            "max_loops_out": {"type": "integer", "minimum": 0}
+            "max_loops_out": {"type": "integer", "minimum": 0},
+            "max_lines_out": {"type": "integer", "minimum": 1},
+            "max_lines_out_percent": {"type": "number", "exclusiveMinimum": 0, "maximum": 100, "description": "The lines (or bands) out that trip the envelope abort as a percent of those judged on a control; not given with max_lines_out. With neither, 10."},
+            "abort_on": {"enum": ["lines", "bands"]},
+            "abort_bands_per_octave": {"type": "integer", "minimum": 1, "maximum": 48}
           }
         },
         "schedule": {"$ref": "#/$defs/schedule"},

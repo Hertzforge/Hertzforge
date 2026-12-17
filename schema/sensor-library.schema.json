@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "hertzforge-sensor-library/1",
+  "title": "A Hertzforge sensor library entry (one accelerometer, keyed by its serial number)",
+  "description": "One file per sensor in the station's sensors/ folder (sensors/simulated/ for the simulator's), named for its serial: the sensor's identity, the sensitivity in use with the sensor record it was accepted from, and every earlier value, the oldest first. Written only when a person accepts a sensitivity: each change is a new version, written once to versions/<serial>/v<version>.json and then over the entry's file by a rename. Sensitivities are in mV/g, with g = 9.80665 m/s^2. The crate hertzforge-calibration reads and writes it.",
+  "$ref": "#/$defs/entry",
+  "$defs": {
+    "date": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+    "accepted": {
+      "type": "object", "additionalProperties": false,
+      "required": ["sensitivity_mv_per_g", "record_id", "record_sha256", "kind", "calibrated_on",
+                   "accepted_by", "accepted_at"],
+      "properties": {
+        "sensitivity_mv_per_g": {"type": "number", "exclusiveMinimum": 0},
+        "record_id": {"type": "string", "pattern": "^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,119}$"},
+        "record_sha256": {"type": "string", "pattern": "^[0-9a-fA-F]{64}$"},
+        "kind": {"enum": ["check", "calibration"]},
+        "calibrated_on": {"$ref": "#/$defs/date"},
+        "due_on": {"$ref": "#/$defs/date"},
+        "accepted_by": {"type": "string", "pattern": "\\S"},
+        "accepted_at": {"type": "string"}
+      }
+    },
+    "entry": {
+      "type": "object", "additionalProperties": false,
+      "required": ["format", "serial", "model", "interface", "version", "current"],
+      "properties": {
+        "format": {"const": "hertzforge-sensor-library/1"},
+        "serial": {"type": "string", "pattern": "\\S"},
+        "make": {"type": "string"},
+        "model": {"type": "string", "pattern": "\\S"},
+        "interface": {"enum": ["iepe", "voltage"]},
+        "version": {"type": "integer", "minimum": 1},
+        "current": {"$ref": "#/$defs/accepted"},
+        "history": {"type": "array", "items": {"$ref": "#/$defs/accepted"}}
+      }
+    }
+  }
+}

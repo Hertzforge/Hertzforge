@@ -211,7 +211,8 @@
             "as_found_mv_per_g": {"type": "number", "exclusiveMinimum": 0},
             "as_left_mv_per_g": {"type": "number", "exclusiveMinimum": 0},
             "by": {"type": "string", "minLength": 1},
-            "at": {"type": "string"}
+            "at": {"type": "string"},
+            "due_on": {"$ref": "#/$defs/date"}
           }
         },
         "statements": {"type": "array", "items": {"type": "string"}}

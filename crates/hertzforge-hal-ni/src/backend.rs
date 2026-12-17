@@ -574,13 +574,13 @@ impl NiBackend {
 
     /// The IEPE inputs of the AI task, as the settle watches them, in task
     /// column order.
-    fn iepe_settle_channels(&self) -> Vec<crate::iepe_settle::SettleChannel> {
+    fn iepe_settle_channels(&self) -> Vec<hertzforge_hal::iepe_settle::SettleChannel> {
         self.cfg
             .ai_assignments
             .iter()
             .enumerate()
             .filter(|(_, a)| a.interface == AiInterface::Iepe)
-            .map(|(column, a)| crate::iepe_settle::SettleChannel {
+            .map(|(column, a)| hertzforge_hal::iepe_settle::SettleChannel {
                 physical: a.physical.clone(),
                 table_index: a.table_index,
                 column,
@@ -590,7 +590,7 @@ impl NiBackend {
     }
 
     /// Run the AI task ALONE, with nothing driving, until every IEPE input has
-    /// settled (`crate::iepe_settle`), then stop it back to committed for the
+    /// settled (`hertzforge_hal::iepe_settle`), then stop it back to committed for the
     /// run's own start. Nothing to do without IEPE inputs or without a driver.
     ///
     /// The AO task is committed but never started here, so no drive leaves the
@@ -613,11 +613,12 @@ impl NiBackend {
         let n_ch = self.cfg.n_input_channels().max(1);
         let frames = self.acq.block_frames.max(1);
         let timeout = self.read_timeout_s(frames);
-        let mut settle = crate::iepe_settle::IepeSettle::new(channels, n_ch, self.actual_rate_hz);
+        let mut settle =
+            hertzforge_hal::iepe_settle::IepeSettle::new(channels, n_ch, self.actual_rate_hz);
         let mut block = vec![0.0f64; frames * n_ch];
 
         let wall_limit =
-            std::time::Duration::from_secs_f64(crate::iepe_settle::SETTLE_LIMIT_S + 5.0);
+            std::time::Duration::from_secs_f64(hertzforge_hal::iepe_settle::SETTLE_LIMIT_S + 5.0);
         let started = std::time::Instant::now();
         d.start_task(ai).map_err(HalError::from)?;
         let outcome = loop {
@@ -647,9 +648,9 @@ impl NiBackend {
                 continue;
             }
             match settle.feed(&block[..got * n_ch], got) {
-                crate::iepe_settle::SettleState::Pending => {}
-                crate::iepe_settle::SettleState::Settled => break Ok(()),
-                crate::iepe_settle::SettleState::TimedOut => {
+                hertzforge_hal::iepe_settle::SettleState::Pending => {}
+                hertzforge_hal::iepe_settle::SettleState::Settled => break Ok(()),
+                hertzforge_hal::iepe_settle::SettleState::TimedOut => {
                     break Err(HalError::Config(settle.refusal()))
                 }
             }
@@ -1800,7 +1801,7 @@ impl Backend for NiBackend {
                 }
                 // SETTLE THE IEPE INPUTS before the run can be ready: the current
                 // coming on puts the sensor's bias across the AC coupling, and the
-                // channel reads its rail until that decays (`crate::iepe_settle`).
+                // channel reads its rail until that decays (`hertzforge_hal::iepe_settle`).
                 // After both commits, so the tasks are the ones the start will
                 // run; before the state turns Armed, so a module cannot start a
                 // drive on a channel still at its rail. A channel that does not
@@ -2366,6 +2367,72 @@ impl Backend for NiBackend {
     fn take_stop_drive(&mut self) -> Vec<f32> {
         std::mem::take(&mut self.stop_drive)
     }
+    /// The basic TEDS of the sensor on `input`, read through the driver
+    /// (`DAQmxConfigureTEDS`, then the physical channel's TEDS attributes). Refused
+    /// while the tasks are configured, armed or running: the read takes the input
+    /// over. Nothing is written to the sensor. Not yet run on a device.
+    fn read_teds(&mut self, input: &str) -> Result<Option<hertzforge_hal::Teds>, HalError> {
+        if !matches!(self.state, State::Closed | State::Open | State::Stopped) {
+            return Err(HalError::Config(format!(
+                "TEDS is read with the station idle, not while it is {:?}",
+                self.state
+            )));
+        }
+        if self.driver.is_none() {
+            self.driver = Some(Driver::load().map_err(HalError::from)?);
+        }
+        let d = self.driver.as_ref().expect("loaded above");
+        d.configure_teds(input).map_err(HalError::from)?;
+        let small = |what: &str, v: u32, max: u32| {
+            if v <= max {
+                Ok(v)
+            } else {
+                Err(HalError::Io(format!(
+                    "the TEDS of {input} gives a {what} of {v}, wider than the basic TEDS holds"
+                )))
+            }
+        };
+        let letter = d.teds_version_letter(input).map_err(HalError::from)?;
+        let version_letter = match letter.trim() {
+            "" => None,
+            l if l.len() == 1 && ('A'..='_').contains(&l.chars().next().unwrap_or(' ')) => {
+                l.chars().next()
+            }
+            l => {
+                return Err(HalError::Io(format!(
+                    "the TEDS of {input} gives the version letter {l:?}"
+                )))
+            }
+        };
+        let teds = hertzforge_hal::Teds {
+            manufacturer_id: small(
+                "manufacturer id",
+                d.teds_mfg_id(input).map_err(HalError::from)?,
+                (1 << 14) - 1,
+            )? as u16,
+            model_number: small(
+                "model number",
+                d.teds_model_num(input).map_err(HalError::from)?,
+                (1 << 15) - 1,
+            )? as u16,
+            version_letter,
+            version_number: small(
+                "version number",
+                d.teds_version_num(input).map_err(HalError::from)?,
+                (1 << 6) - 1,
+            )? as u8,
+            serial_number: small(
+                "serial number",
+                d.teds_serial_num(input).map_err(HalError::from)?,
+                (1 << 24) - 1,
+            )?,
+        };
+        // The same checks a word read from the sensor's memory gets.
+        let word = teds.encode().map_err(HalError::Io)?;
+        hertzforge_hal::Teds::decode(word)
+            .map(Some)
+            .map_err(HalError::Io)
+    }
     fn output_step_v(&self) -> Option<f64> {
         let devices = self.cfg.output_devices();
         if devices.is_empty() {
@@ -2462,6 +2529,25 @@ mod tests {
 
     fn backend(n_in: usize, n_out: usize) -> NiBackend {
         NiBackend::new(cfg(n_in, n_out), acq())
+    }
+
+    #[test]
+    fn teds_is_read_through_the_driver_or_refused_never_made_up() {
+        // With the station idle the read goes to the driver: on a host with no
+        // NI-DAQmx that is the driver's absence, and with one, the driver's
+        // answer for a device that does not exist. Never "unsupported", and
+        // never a TEDS.
+        let mut b = backend(1, 1);
+        match b.read_teds("NoSuchMod/ai0") {
+            Err(HalError::Unsupported(_)) | Ok(_) => panic!("TEDS was not asked of the driver"),
+            Err(_) => {}
+        }
+        // While the tasks hold the input, it is refused before the driver.
+        for state in [State::Configured, State::Armed, State::Running] {
+            b.state = state;
+            let e = b.read_teds("Mod1/ai0").unwrap_err();
+            assert!(e.to_string().contains("idle"), "{e}");
+        }
     }
 
     /// The settle watches the IEPE inputs only, each at its own task column and
