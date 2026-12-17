@@ -551,6 +551,9 @@ impl Backend for CalibratedBackend {
     fn output_step_v(&self) -> Option<f64> {
         self.inner.output_step_v()
     }
+    fn read_teds(&mut self, input: &str) -> Result<Option<hertzforge_hal::Teds>, HalError> {
+        self.inner.read_teds(input)
+    }
 }
 
 /// Wraps a freshly built hardware backend in its corrections, when it has any,

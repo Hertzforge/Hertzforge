@@ -332,7 +332,8 @@ pub(crate) const METHODS: &str = "session.state, session.claim, session.release,
     calibrate.wait, calibrate.log, calibrate.clear, calibrate.records, \
     calibrate.sensor.configure, calibrate.sensor.state, calibrate.sensor.acknowledge, \
     calibrate.sensor.confirm, calibrate.sensor.run, calibrate.sensor.interrupt, \
-    calibrate.sensor.abort, calibrate.sensor.review and calibrate.sensor.results";
+    calibrate.sensor.abort, calibrate.sensor.review, calibrate.sensor.results and \
+    calibrate.sensor.library";
 
 /// Refuse to serve anywhere but loopback. `localhost` and any loopback address pass.
 pub fn check_loopback(host: &str) -> Result<(), String> {
@@ -817,6 +818,12 @@ impl Inner {
     }
 
     fn run_active(&self) -> Result<(), MethodError> {
+        self.run_active_beside(false)
+    }
+
+    /// [`Inner::run_active`], leaving out the sensor calibration when
+    /// `beside_sensor`: the run a sensor calibration's own review asks about.
+    fn run_active_beside(&self, beside_sensor: bool) -> Result<(), MethodError> {
         if let Some(r) = &self.random {
             let v = r.view();
             if v.state.is_live() {
@@ -1033,7 +1040,7 @@ impl Inner {
                 .with_detail(json!({"run_id": c.id})));
             }
         }
-        if let Some(c) = &self.sensor_calibration {
+        if let Some(c) = self.sensor_calibration.as_ref().filter(|_| !beside_sensor) {
             let phase = c.phase();
             if phase.is_live() {
                 return Err(MethodError::named(
@@ -2811,6 +2818,7 @@ impl Service {
             "calibrate.sensor.abort" => self.calibrate_sensor_abort(conn).await,
             "calibrate.sensor.review" => self.calibrate_sensor_review(conn, params).await,
             "calibrate.sensor.results" => self.calibrate_sensor_results().await,
+            "calibrate.sensor.library" => Ok(self.calibrate_sensor_library().await),
 
             "station.list" => self.station_list(params).await,
             "station.select" => self.station_select(conn, params).await,

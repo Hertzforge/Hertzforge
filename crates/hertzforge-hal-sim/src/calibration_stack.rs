@@ -371,6 +371,13 @@ pub struct CalibrationStack {
     pub seed: u64,
     /// Transport delay from drive to table, whole samples. Default 0.
     pub transport_delay_samples: usize,
+    /// The reference gauge's basic TEDS (IEEE 1451.4), the 64-bit word its memory
+    /// holds, read on the input it is on. Default `None`, a gauge without TEDS.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reference_teds: Option<u64>,
+    /// The test gauge's basic TEDS, likewise. Default `None`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub test_teds: Option<u64>,
 }
 
 impl Default for CalibrationStack {
@@ -395,6 +402,8 @@ impl Default for CalibrationStack {
             test_input: 1,
             seed: DEFAULT_STACK_SEED,
             transport_delay_samples: 0,
+            reference_teds: None,
+            test_teds: None,
         }
     }
 }
@@ -403,6 +412,18 @@ impl CalibrationStack {
     /// Measurement inputs the plant has: one per channel.
     pub fn n_inputs(&self) -> usize {
         self.channels.len()
+    }
+
+    /// The basic TEDS word of the gauge on `input`, where that gauge has one: a
+    /// gauge's TEDS goes with it through a swap.
+    pub fn teds_on(&self, input: usize) -> Option<u64> {
+        if input == self.test_input {
+            self.test_teds
+        } else if input == self.reference_input {
+            self.reference_teds
+        } else {
+            None
+        }
     }
 
     /// Exchange the inputs the reference and the test gauge are on.

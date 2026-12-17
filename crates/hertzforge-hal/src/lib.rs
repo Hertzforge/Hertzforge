@@ -31,9 +31,11 @@ pub mod delegated;
 pub mod discovery;
 pub mod iepe_settle;
 pub mod stream;
+pub mod teds;
 
 pub use discovery::{DiscoveredChannel, DiscoveredDevice};
 pub use stream::{play_block_wise, BlockPlay, StreamError};
+pub use teds::Teds;
 
 // ---------------------------------------------------------------------------------
 // Acquisition-block policy
@@ -456,6 +458,15 @@ pub trait Backend: Send {
     fn output_step_v(&self) -> Option<f64> {
         None
     }
+    /// The basic TEDS (IEEE 1451.4) of the sensor on `input`, the physical input
+    /// as the station names it (`device/channel`). `Ok(None)` when the backend
+    /// reads TEDS and the input has none. Reading never writes the sensor and
+    /// drives nothing. A backend that cannot read TEDS keeps this default,
+    /// [`HalError::Unsupported`].
+    fn read_teds(&mut self, input: &str) -> Result<Option<Teds>, HalError> {
+        let _ = input;
+        Err(HalError::Unsupported("this station does not read TEDS"))
+    }
 }
 
 /// The fraction of an input's configured range at which a sample counts as an
@@ -574,6 +585,9 @@ impl<T: Backend + ?Sized> Backend for Box<T> {
     fn output_step_v(&self) -> Option<f64> {
         (**self).output_step_v()
     }
+    fn read_teds(&mut self, input: &str) -> Result<Option<Teds>, HalError> {
+        (**self).read_teds(input)
+    }
 }
 
 // NOTE: the old `resolve_loop_owner(caps) -> LoopOwner` free function that lived here was
@@ -666,9 +680,17 @@ mod tests {
             fn output_step_v(&self) -> Option<f64> {
                 Some(20.0 / 65_536.0)
             }
+            fn read_teds(&mut self, input: &str) -> Result<Option<Teds>, HalError> {
+                Ok((input == "Dev1/ai0").then(|| Teds::decode(43 | 3021 << 14).unwrap()))
+            }
         }
 
         let mut boxed: Box<dyn Backend> = Box::new(Talkative);
+        assert_eq!(
+            boxed.read_teds("Dev1/ai0").unwrap().map(|t| t.model_number),
+            Some(3021),
+            "the Box impl swallowed the sensor's TEDS"
+        );
         assert_eq!(
             boxed.take_stop_drive(),
             vec![0.5, 0.25],
@@ -863,6 +885,15 @@ mod tests {
         fn emergency_stop(&mut self) -> Result<(), HalError> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn a_backend_that_does_not_read_teds_says_unsupported() {
+        let mut b = SpacedBackend { space: 1, stops: 0 };
+        assert!(matches!(
+            b.read_teds("Dev1/ai0"),
+            Err(HalError::Unsupported(_))
+        ));
     }
 
     /// RED-MUTATION: delete the `output_space` forward from

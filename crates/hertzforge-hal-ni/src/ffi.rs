@@ -435,6 +435,7 @@ type FnGetDevI32Attr = unsafe extern "C" fn(*const c_char, *mut i32) -> Status;
 type FnGetDevF64Attr = unsafe extern "C" fn(*const c_char, *mut f64) -> Status;
 type FnGetDevBoolAttr = unsafe extern "C" fn(*const c_char, *mut Bool32) -> Status;
 type FnGetDevF64ArrAttr = unsafe extern "C" fn(*const c_char, *mut f64, u32) -> Status;
+type FnConfigureTeds = unsafe extern "C" fn(*const c_char, *const c_char) -> Status;
 
 type FnCreateTask = unsafe extern "C" fn(*const c_char, *mut TaskHandleRaw) -> Status;
 type FnTaskOnly = unsafe extern "C" fn(TaskHandleRaw) -> Status;
@@ -785,6 +786,46 @@ impl Driver {
             .map(|&[lo, hi]| (lo, hi))
             .filter(|&(lo, hi)| hi > lo)
             .collect())
+    }
+
+    // --- TEDS (IEEE 1451.4), read only ---------------------------------------
+    //
+    // `int32 DAQmxConfigureTEDS(const char physicalChannel[], const char filePath[])`
+    // reads the sensor's TEDS into the driver for that physical channel (an empty
+    // path reads the sensor itself); the `DAQmxGetPhysicalChanTEDS*` attributes then
+    // give its basic TEDS. None of these touches a task, and nothing here writes the
+    // sensor's memory. UNVERIFIED on a device: written from the NI C reference's
+    // names and signatures, not yet run against a TEDS sensor.
+
+    /// Reads the TEDS of the sensor on `physical` into the driver.
+    pub fn configure_teds(&self, physical: &str) -> Result<(), NiError> {
+        const SYM: &str = "DAQmxConfigureTEDS";
+        let cphys = cstr(physical)?;
+        let empty = cstr("")?;
+        // SAFETY: signature matches
+        // `int32 DAQmxConfigureTEDS(const char[], const char[])`.
+        let st = unsafe {
+            let f: FnConfigureTeds = self.sym(SYM)?;
+            f(cphys.as_ptr(), empty.as_ptr())
+        };
+        self.check(st, &format!("{SYM}({physical})"))
+    }
+    pub fn teds_mfg_id(&self, physical: &str) -> Result<u32, NiError> {
+        self.dev_u32("DAQmxGetPhysicalChanTEDSMfgID", physical)
+    }
+    pub fn teds_model_num(&self, physical: &str) -> Result<u32, NiError> {
+        self.dev_u32("DAQmxGetPhysicalChanTEDSModelNum", physical)
+    }
+    pub fn teds_serial_num(&self, physical: &str) -> Result<u32, NiError> {
+        self.dev_u32("DAQmxGetPhysicalChanTEDSSerialNum", physical)
+    }
+    pub fn teds_version_num(&self, physical: &str) -> Result<u32, NiError> {
+        self.dev_u32("DAQmxGetPhysicalChanTEDSVersionNum", physical)
+    }
+    /// `int32 DAQmxGetPhysicalChanTEDSVersionLetter(const char[], char*, uInt32)`,
+    /// the same shape as a device's string attribute.
+    pub fn teds_version_letter(&self, physical: &str) -> Result<String, NiError> {
+        self.dev_str("DAQmxGetPhysicalChanTEDSVersionLetter", physical)
     }
 
     // --- task lifecycle ------------------------------------------------------

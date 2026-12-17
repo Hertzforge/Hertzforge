@@ -30,7 +30,7 @@ The lowest level each method needs. The tool for a method is its name with `_` f
 - run: `run.outcome`, `run.note`
 - sequence: `sequence.status`
 - instrument: `instrument.list`, `instrument.read`
-- calibrate: `calibrate.state`, `calibrate.wait`, `calibrate.log`, `calibrate.records`, `calibrate.sensor.state`, `calibrate.sensor.results`
+- calibrate: `calibrate.state`, `calibrate.wait`, `calibrate.log`, `calibrate.records`, `calibrate.sensor.state`, `calibrate.sensor.results`, `calibrate.sensor.library`
 
 ## Level 1, plan
 

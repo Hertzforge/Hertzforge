@@ -611,3 +611,23 @@ fn the_stack_is_selected_as_a_plant_and_refuses_what_it_cannot_be() {
     );
     assert!(bad(|s| s.triax = Some(TriaxSide::default())).is_ok());
 }
+
+#[test]
+fn a_gauges_teds_is_on_its_input_and_follows_it_through_a_swap() {
+    let s = CalibrationStack {
+        reference_teds: Some(0x1111),
+        test_teds: Some(0x2222),
+        ..CalibrationStack::default()
+    };
+    assert_eq!(
+        (s.teds_on(0), s.teds_on(1), s.teds_on(2)),
+        (Some(0x1111), Some(0x2222), None)
+    );
+    let w = s.clone().swapped();
+    assert_eq!((w.teds_on(0), w.teds_on(1)), (Some(0x2222), Some(0x1111)));
+    // A stack with none says nothing of TEDS in its parameters.
+    let json = serde_json::to_string(&CalibrationStack::default()).unwrap();
+    assert!(!json.contains("teds"), "{json}");
+    let read: CalibrationStack = serde_json::from_str(r#"{"test_teds": 8738}"#).unwrap();
+    assert_eq!(read.test_teds, Some(0x2222));
+}

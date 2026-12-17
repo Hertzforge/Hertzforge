@@ -9544,12 +9544,18 @@ set up and walked by whoever holds the seat, interrupted or aborted by any conne
 | `calibrate.sensor.abort` | stop | The station takes its emergency stop and the run ends. |
 | `calibrate.sensor.review` | person only | A person accepts or declines the sensitivity found. |
 | `calibrate.sensor.results` | read | The results, the run data, the record and the log. |
+| `calibrate.sensor.library` | read | The station's sensor library: each sensor's accepted sensitivity, due date and history (`calibrateSensorLibraryResult`). |
 
 `calibrate.sensor.configure` takes `mode` (`sensor_check`, `comparison` or `linearity`),
 `operator`, `ambient_c`, `shaker`, the sensor record's own entries `sensor`, `reference` and
 `mounting`, `channel_mv_per_g`, `station` (`calibrateSensorStationParams`: the two inputs, the
 drive output, `drive_limit_v`, `iepe` and the station record in force) and `options` and
-`settings`, each laid over the procedure's defaults member by member.
+`settings`, each laid over the procedure's defaults member by member. `settings.interval_days`
+(default 365) sets the due date an acceptance writes: the record's date plus the interval. When
+the sensor's make, model or serial is left blank and the station reads the test sensor's IEEE
+1451.4 basic TEDS (the simulator when its stack is given one; the NI station through DAQmx), the
+blank entries are filled from it and the plan's notes say so; a TEDS that differs from what was
+entered is noted, never laid over it. Nothing is written to a TEDS.
 
 - **The acknowledgment.** Before anything is driven a person confirms the statements word for
   word (`waiting.statements`). It is refused to an agent connection at every level, by the seat
@@ -9568,6 +9574,17 @@ drive output, `drive_limit_v`, `iepe` and the station record in force) and `opti
 - **The review.** A comparison or a linearity ends on the sensitivity found
   (`waiting.kind` `review`); `calibrate.sensor.review` with `accept` true or false is a person's
   alone.
+- **Acceptance.** An accepted sensitivity is written to the record's `acceptance` with its
+  `due_on`, and as the next version of the sensor's entry in the station's sensor library,
+  `sensors/<serial>.json` in the data folder (the simulator's under `sensors/simulated/`); each
+  version is also kept as its own file under `sensors/versions/`, never replaced. With
+  `apply_to_table` true, every row of the loaded channel table whose `serial_number` is the
+  sensor's takes the sensitivity in the row's unit (`g`, `m/s**2`, `mm/s**2`, `in/s**2`) and the
+  due date as its `expiration`, checked, kept and announced (`channels.changed`) as a person's
+  edit of the table is. It is the controller's, a person's alone, and refused before anything is
+  accepted while a run is armed or running (`run_active`), when no row is bound to the serial
+  (`no_bound_rows`) or a bound row's unit does not convert (`unit_unknown`). What changed is in
+  the state's `applied` (`calibrateSensorApplied`).
 - **The record and the run folder.** A run that reaches its end writes the sensor record to
   `calibration/sensors/` in the data folder, on the simulator to `calibration/sensors/simulated/`,
   never replacing a file (`record` in the state). The first measurement claims a run folder
