@@ -973,3 +973,64 @@ async fn a_series_scopes_seat_returns_note_waits_for_a_record_that_closes_late()
     );
     assert_eq!(notes[0]["kind"], "note", "{}", notes[0]);
 }
+
+/// A series starts its next run only once the last run's record has closed. The
+/// closing notes are kept by test kind, and the next step sets its own before its
+/// start: a record still closing then would take them, so the seat's note and the
+/// next step's end would land in the first run's folder and the first step's end
+/// in none. The first record's close is held shut past the run's end, as on a busy
+/// machine, so the order is certain.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_series_starts_its_next_run_once_the_last_record_has_closed() {
+    let gate = CloseGate::default();
+    gate.shut();
+    let (_svc, people, agents) = service_closing(gate.clone()).await;
+    let mut p = Client::connect(people).await;
+    let mut a = Client::connect(agents).await;
+    configured(&mut p, &short(1.0)).await;
+    connected(&mut p).await;
+    hand_off(&mut p, "series", json!([])).await;
+    let seq = sequence(
+        "held close",
+        json!([run_step(&short(1.0)), run_step(&short(1.5))]),
+    );
+    approved_sequence(&mut p, &mut a, &seq).await;
+    a.ok("sequence.start", json!({})).await;
+    let until = Instant::now() + LONG;
+    let first = loop {
+        let st = p.ok("random.state", json!({})).await;
+        if st["end"].is_object() {
+            break st["record"]["folder"].as_str().unwrap().to_owned();
+        }
+        assert!(Instant::now() < until, "the first run never ended: {st}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let st = p.ok("random.state", json!({})).await;
+    assert_eq!(
+        st["record"]["folder"].as_str(),
+        Some(first.as_str()),
+        "no second run while the first record is closing: {st}"
+    );
+    gate.open();
+    let done = status_until(&mut p, ended).await;
+    assert_eq!(done["state"], "completed", "{done}");
+    let folder = last_folder(&mut p).await;
+    let logs = sequence_folders(&folder, "held close");
+    assert_eq!(logs.len(), 2, "{done}");
+    let seat_notes = |log: &[Value]| {
+        log.iter()
+            .filter(|e| e["data"]["action"] == "series_scope_ended")
+            .count()
+    };
+    assert_eq!(seat_notes(&logs[0]), 0, "the first folder: {:?}", logs[0]);
+    assert_eq!(seat_notes(&logs[1]), 1, "the last folder: {:?}", logs[1]);
+    for (step, log) in logs.iter().enumerate() {
+        let ends: Vec<&Value> = log
+            .iter()
+            .filter(|e| e["data"]["action"] == "sequence_step_end")
+            .collect();
+        assert_eq!(ends.len(), 1, "step {step}'s folder: {log:?}");
+        assert_eq!(ends[0]["data"]["step"], step, "{}", ends[0]);
+    }
+}

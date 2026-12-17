@@ -33,7 +33,7 @@ use crate::sequence::{
 };
 use serde_json::{json, Map, Value};
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -66,7 +66,7 @@ const LOOK: Duration = Duration::from_millis(100);
 /// How long the runner waits for a run's approval to be seen ended.
 const SETTLE: Duration = Duration::from_secs(5);
 
-/// How long a confirm step waits for the record of the run it judges to end.
+/// How long a confirm step, or the next run step, waits for a run's record to end.
 const RECORD_END: Duration = Duration::from_secs(30);
 
 /// The loaded sequence and its series.
@@ -1146,22 +1146,9 @@ impl Service {
             let f = self.confirm_folder(r)?;
             inputs.insert(k.clone(), json!(f.display().to_string()));
         }
-        // A run's record ends (end.json) a moment after the run does.
         if let Some(f) = &run {
-            let until = Instant::now() + RECORD_END;
-            while !f.join("end.json").is_file() {
-                if Self::stopping(stop) {
-                    return Err(self.stop_words());
-                }
-                if Instant::now() >= until {
-                    return Err(format!(
-                        "confirmation {name}: the record of {} did not end within {} s",
-                        f.display(),
-                        RECORD_END.as_secs()
-                    ));
-                }
-                Self::look(stop).await;
-            }
+            self.record_ended(f, &format!("confirmation {name}: "), stop)
+                .await?;
         }
         self.owner_check().await?;
         let folder = run.as_ref().map(|f| f.display().to_string());
@@ -1266,6 +1253,32 @@ impl Service {
         Ok(())
     }
 
+    /// Wait for the record in `folder` to end (its `end.json`): a run's record
+    /// closes a moment after the run does, later on a slow disk or a busy machine.
+    /// `Err`, its words after `what`, when it has not ended within [`RECORD_END`].
+    async fn record_ended(
+        &self,
+        folder: &Path,
+        what: &str,
+        stop: &mut tokio::sync::watch::Receiver<bool>,
+    ) -> Result<(), String> {
+        let until = Instant::now() + RECORD_END;
+        while !folder.join("end.json").is_file() {
+            if Self::stopping(stop) {
+                return Err(self.stop_words());
+            }
+            if Instant::now() >= until {
+                return Err(format!(
+                    "{what}the record of {} did not end within {} s",
+                    folder.display(),
+                    RECORD_END.as_secs()
+                ));
+            }
+            Self::look(stop).await;
+        }
+        Ok(())
+    }
+
     /// A run step: its setup configured, its start, its review holds, its hooks and
     /// its end. `Ok` with the run's outcome when it completed.
     async fn run_run_step(
@@ -1286,6 +1299,24 @@ impl Service {
             return Err("not a run step".into());
         };
         let n = seq.steps.len();
+        // The closing notes are kept by test kind, and this step sets its own before
+        // its start: a record of the last run still closing would take them, and the
+        // seat's and this step's notes would land in that run's folder.
+        let last = self
+            .seq_slot()
+            .run
+            .as_ref()
+            .and_then(|r| {
+                r.folders
+                    .iter()
+                    .filter(|(j, _)| **j < i)
+                    .max_by_key(|(j, _)| **j)
+            })
+            .map(|(_, f)| PathBuf::from(f));
+        if let Some(f) = last {
+            let what = format!("step {} of {n} was not started: ", i + 1);
+            self.record_ended(&f, &what, stop).await?;
+        }
         let p = seat_protected::of_module(module).ok_or("not a module with a setup")?;
         let mut params = Map::new();
         params.insert(p.param.into(), setup.clone());
