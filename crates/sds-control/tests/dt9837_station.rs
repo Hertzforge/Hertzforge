@@ -389,3 +389,51 @@ async fn station_calibration_on_a_dt9837_is_refused_by_name() {
         "{e}"
     );
 }
+
+/// Accelerometer calibration plans from the NI station's shape; on a DT9837A it
+/// is refused by name rather than planned as if the card were NI.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn accelerometer_calibration_on_a_dt9837_is_refused_by_name() {
+    let emu = emulator();
+    let mut c = client(vec![emu.clone()]).await;
+    c.ok(
+        "station.select",
+        json!({"kind": "dt9837", "devices": [emu.id]}),
+    )
+    .await;
+    let points: Vec<Value> = [80.0, 100.0, 159.2, 1000.0]
+        .iter()
+        .map(|&f| json!({"hz": f, "mv_per_g": 10.0, "phase_deg": 0.0}))
+        .collect();
+    let config = json!({
+        "mode": "sensor_check",
+        "operator": "Operator",
+        "ambient_c": 22.0,
+        "shaker": "a shaker",
+        "sensor": {
+            "make": "Generic", "model": "Generic 100 mV/g IEPE", "serial": "T-1",
+            "interface": "iepe", "spec": "Generic 100 mV/g IEPE"
+        },
+        "reference": {
+            "make": "Generic", "model": "Generic 10 mV/g IEPE", "serial": "R-1",
+            "reference_class": "reference_standard", "certificate": "C-1",
+            "calibrated_on": "2026-06-01", "due_on": "2027-06-01",
+            "sensitivity": points,
+            "uncertainty": {"pct": 0.5, "distribution": {"kind": "normal", "k": 2.0}},
+            "spec": "Generic 10 mV/g IEPE"
+        },
+        "mounting": {
+            "arrangement": "stacked_on_reference", "torque_nm": 2.0, "adapter": "10-32 stud",
+            "relative_motion_statement": "the test sensor is on the reference's top face"
+        },
+        "station": {"drive_limit_v": 1.0},
+        "options": {"channel_swap": true, "remounts": 0, "blocks": 4},
+        "settings": {"band_hz": [80.0, 1000.0], "side_motion_pct": 1.0, "swap_residual_pct": 0.1}
+    });
+    let e = c.refused("calibrate.sensor.configure", config).await;
+    assert_eq!(e["reason"], "plan_refused", "{e}");
+    assert!(
+        e["message"].as_str().unwrap_or("").contains("DT9837A"),
+        "{e}"
+    );
+}
