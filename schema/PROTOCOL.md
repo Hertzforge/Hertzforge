@@ -2107,7 +2107,10 @@ does. The run log and `end.message` name the client that stopped or aborted the 
 holds control. `name` is how other clients see the holder; it defaults to the peer address.
 `orphan_s` is null, or the seconds left before an unattended run is stopped (below). A claim
 while another connected client holds control is refused `controller_held`; there is no forced
-takeover.
+takeover. The holder's own `lease` is the exception: a claim that presents it moves the seat to
+the new connection (`resumed: true`) even while the old connection still counts as present.
+That is the same screen back on a new connection before the service saw the old one go, such as
+a reloaded page.
 
 **Heartbeat.** The service sends a WebSocket ping every `heartbeat_s` (5 s). Any inbound frame
 shows a connection is alive, and browsers answer pings on their own, so a client sends nothing

@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { ChannelRow, NiDevice, StationList } from '$lib/protocol/types';
-import { bulkEdit, fitToHardware, freeChannels, hardwareKey, hardwareOf, hardwareRow, materialize, moveOnto, newRow, rolesFor, sizeTable, untouched, type Hardware } from './table';
+import { applyEdit, bulkEdit, fitToHardware, freeChannels, hardwareKey, hardwareOf, hardwareRow, materialize, moveOnto, newRow, rolesFor, sizeTable, untouched, type Hardware } from './table';
 
 const ch = (prefix: string, n: number) => Array.from({ length: n }, (_, k) => ({ id: `${prefix}${k}`, label: `${prefix}${k}` }));
 
@@ -282,3 +282,15 @@ describe('fitting the table to a station it was not made on', () => {
 
 const bound_ = (row: ChannelRow, device: string, channel: string): ChannelRow => ({ ...row, physical: { device, channel } });
 const physicalKey = (r: ChannelRow) => (r.physical ? `${r.physical.device}/${r.physical.channel}` : null);
+
+describe('a unit change', () => {
+	it('leaves the stated channel type unsaid, so it is read from the new unit; the same unit keeps it', () => {
+		const row: ChannelRow = { ...newRow(1, 'control'), units: 'g', channel_type: 'acceleration', node: 12, direction: 'Z+' };
+		applyEdit(row, { field: 'units', value: 'g' });
+		expect(row.channel_type).toBe('acceleration');
+		applyEdit(row, { field: 'units', value: 'V' });
+		expect(row.units).toBe('V');
+		expect(row.channel_type).toBeUndefined();
+		expect([row.node, row.direction]).toEqual([12, 'Z+']);
+	});
+});

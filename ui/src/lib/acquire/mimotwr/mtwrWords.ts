@@ -192,12 +192,13 @@ export function repeatWords(s: Pick<MimoTwrState, 'plays'> | null): string {
 }
 
 /**
- * Identification under way: how long it has run, against the service's estimate when there is one.
- * Past the estimate it says so rather than counting down below zero.
+ * Identification under way: how long it has run, against the service's bound when there is one.
+ * The bound counts every step of the level search, so a structure that answers at the first level
+ * finishes well inside it (the NI loopback: 1:45 against 2:46).
  */
 export function identificationWords(ranS: number, takesS: number | null): string {
 	const ran = clock(Math.max(0, ranS));
 	if (takesS === null || !(takesS > 0)) return `Running, ${ran}`;
-	if (ranS > takesS) return `Running, ${ran}, past the ${clock(takesS)} estimated`;
-	return `Running, ${ran} of about ${clock(takesS)}`;
+	if (ranS > takesS) return `Running, ${ran}, past the ${clock(takesS)} it was bounded by`;
+	return `Running, ${ran} of at most ${clock(takesS)}`;
 }

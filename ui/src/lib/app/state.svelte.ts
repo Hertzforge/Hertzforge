@@ -3431,3 +3431,14 @@ export function getApp(): AppState {
 	}
 	return instance;
 }
+
+// A hot update that reaches this module makes a new AppState with its own connections; the old
+// ones are closed with it, or they stay open, answer the service's pings and keep the seat
+// (2026-12-13: an edit during a run left the old connection holding control).
+if (import.meta.hot) {
+	import.meta.hot.dispose(() => {
+		instance?.control.close();
+		instance?.analysis.close();
+		instance = null;
+	});
+}
