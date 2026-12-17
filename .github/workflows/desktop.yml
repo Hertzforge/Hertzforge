@@ -182,6 +182,24 @@ jobs:
           } else {
             ./desktop/packaging/verify_windows.ps1 $installer.FullName
           }
+      # The installer the app's updater runs: the installer as signed and checked above, signed
+      # again with the updater's own key so the app refuses an installer the release process did
+      # not make, as the Mac archives are. Only when the key is set; without it the release has
+      # an installer to download and no Windows update to offer.
+      - name: The update signature
+        if: github.repository == 'Hertzforge/Hertzforge'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "TAURI_SIGNING_PRIVATE_KEY is not set: no update signature" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          installer=$(cygpath -m "$(ls "$PWD"/target/release/bundle/nsis/*-setup.exe)")
+          (cd desktop && npx --no-install tauri signer sign -k "$TAURI_SIGNING_PRIVATE_KEY" \
+            -p "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" "$installer")
+          ls -l "$installer" "$installer.sig"
       - name: Size
         run: du -h target/release/bundle/nsis/*-setup.exe | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
@@ -189,7 +207,9 @@ jobs:
           name: hertzforge-windows-x64
           if-no-files-found: error
           retention-days: 14
-          path: target/release/bundle/nsis/*-setup.exe
+          path: |
+            target/release/bundle/nsis/*-setup.exe
+            target/release/bundle/nsis/*-setup.exe.sig
 
   # One job per architecture, each on a runner of that architecture. The `release`
   # environment holds the signing secrets and admits only a v* tag or main, so a
@@ -297,6 +317,7 @@ jobs:
               *x86_64*.app.tar.gz) mv "$f" Hertzforge-macOS-Intel.app.tar.gz ;;
               *arm64*.app.tar.gz.sig) mv "$f" Hertzforge-macOS-AppleSilicon.app.tar.gz.sig ;;
               *x86_64*.app.tar.gz.sig) mv "$f" Hertzforge-macOS-Intel.app.tar.gz.sig ;;
+              *-setup.exe.sig) mv "$f" Hertzforge-Windows-x64-setup.exe.sig ;;
               *-setup.exe) mv "$f" Hertzforge-Windows-x64-setup.exe ;;
               *.deb) mv "$f" Hertzforge-Linux-x64.deb ;;
               *.AppImage) mv "$f" Hertzforge-Linux-x64.AppImage ;;

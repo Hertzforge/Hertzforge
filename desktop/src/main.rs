@@ -13,6 +13,9 @@
 //! services' inputs, the control service ends the run with its controlled stop and
 //! exits, and only then does the app exit. If the app dies instead, the operating
 //! system closes those inputs and the control service does the same on its own.
+//!
+//! An update on Windows stops the services the same way before its installer runs
+//! (`before_install`), and is refused while a run is live.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -102,6 +105,81 @@ impl Quit {
             app.exit(0);
         });
     }
+}
+
+/// Check for Updates calls this once an update has downloaded and before it installs. On
+/// Windows the updater runs the installer and then ends the app with `process::exit`, past
+/// the quit, and the installer cannot replace the services' programs while they run, so
+/// they stop here first, as on a quit. A live run is never stopped for an update: the
+/// person is told to stop it first. On macOS and Linux the app is replaced in place and
+/// the relaunch quits as usual, so nothing is done.
+#[tauri::command]
+async fn before_install(app: AppHandle) -> Result<(), String> {
+    if !cfg!(windows) {
+        return Ok(());
+    }
+    tauri::async_runtime::spawn_blocking(move || stop_for_install(&app))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn stop_for_install(app: &AppHandle) -> Result<(), String> {
+    let Some(services) = app.try_state::<Running>().map(|r| r.services.clone()) else {
+        return Ok(());
+    };
+    let asked = [&services.control, &services.simulate].map(|s| {
+        probe::live_run(s.port).inspect_err(|e| {
+            log(app).say(&format!(
+                "could not ask the {} service about a live run: {e}",
+                s.name
+            ))
+        })
+    });
+    if let Some(refusal) = install_refused(&asked) {
+        log(app).say(&format!("update not installed: {refusal}"));
+        return Err(refusal);
+    }
+    let quit = app.state::<Quit>();
+    if quit.busy.swap(true, Ordering::SeqCst) {
+        return Err("Hertzforge is already quitting.".into());
+    }
+    log(app).say("stopping the services to install an update");
+    services.stop(|line| log(app).say(line));
+    // The services are gone: a quit from here exits at once.
+    quit.done.store(true, Ordering::SeqCst);
+    let running: Vec<&str> = [&services.control, &services.simulate, &services.analysis]
+        .into_iter()
+        .filter(|s| !s.has_exited())
+        .map(|s| s.name)
+        .collect();
+    match still_running(&running) {
+        Some(why) => Err(why),
+        None => Ok(()),
+    }
+}
+
+/// Why an update may not install, given what the control and Simulate services said
+/// about a live run: a live run refuses it. A service that could not be asked does
+/// not, as it does not hold up a quit: the stop that follows is the controlled one.
+fn install_refused(asked: &[Result<Option<String>, String>]) -> Option<String> {
+    asked.iter().find_map(|a| match a {
+        Ok(Some(what)) => Some(format!("{what}\n\nStop the test, then install the update.")),
+        _ => None,
+    })
+}
+
+/// What to say when a service has not exited after the stop, so the installer could
+/// not replace its program.
+fn still_running(names: &[&str]) -> Option<String> {
+    let which = match names {
+        [] => return None,
+        [one] => format!("The {one} service has"),
+        _ => format!("The {} services have", names.join(" and ")),
+    };
+    Some(format!(
+        "{which} not exited yet, so the update cannot replace them. Quit Hertzforge, open \
+         it again and check for updates."
+    ))
 }
 
 /// Ask whether to stop the live run and quit. True: stop it.
@@ -411,7 +489,8 @@ fn main() {
         run_files::data_folder,
         run_files::set_data_folder,
         run_files::show_folder,
-        run_files::opened_files
+        run_files::opened_files,
+        before_install
     ]);
     #[cfg(all(target_os = "macos", feature = "e2e"))]
     let builder = builder.invoke_handler(tauri::generate_handler![
@@ -423,7 +502,8 @@ fn main() {
         run_files::data_folder,
         run_files::set_data_folder,
         run_files::show_folder,
-        run_files::opened_files
+        run_files::opened_files,
+        before_install
     ]);
     #[cfg(all(not(target_os = "macos"), feature = "e2e"))]
     let builder = builder.invoke_handler(tauri::generate_handler![
@@ -433,7 +513,8 @@ fn main() {
         run_files::data_folder,
         run_files::set_data_folder,
         run_files::show_folder,
-        run_files::opened_files
+        run_files::opened_files,
+        before_install
     ]);
     #[cfg(all(not(target_os = "macos"), not(feature = "e2e")))]
     let builder = builder.invoke_handler(tauri::generate_handler![
@@ -441,7 +522,8 @@ fn main() {
         run_files::data_folder,
         run_files::set_data_folder,
         run_files::show_folder,
-        run_files::opened_files
+        run_files::opened_files,
+        before_install
     ]);
     let app = builder
         .build(tauri::generate_context!())
@@ -496,6 +578,46 @@ mod tests {
             ),
             "?analysis=ws%3A%2F%2F127.0.0.1%3A1%2F&control=ws%3A%2F%2F127.0.0.1%3A2%2F\
              &simulate=ws%3A%2F%2F127.0.0.1%3A3%2F"
+        );
+    }
+}
+
+#[cfg(test)]
+mod install_tests {
+    use super::{install_refused, still_running};
+
+    #[test]
+    fn a_live_run_refuses_the_install_and_says_which_run() {
+        let live = Ok(Some("A Random run is live on the shaker.".to_string()));
+        let said = install_refused(&[Ok(None), live]).expect("refused");
+        assert!(
+            said.starts_with("A Random run is live on the shaker."),
+            "{said}"
+        );
+        assert!(
+            said.ends_with("Stop the test, then install the update."),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn nothing_live_or_a_service_that_cannot_be_asked_lets_it_install() {
+        assert_eq!(install_refused(&[Ok(None), Ok(None)]), None);
+        assert_eq!(install_refused(&[Err("refused".into()), Ok(None)]), None);
+    }
+
+    #[test]
+    fn a_service_still_running_after_the_stop_is_named() {
+        assert_eq!(still_running(&[]), None);
+        let said = still_running(&["control"]).expect("named");
+        assert!(
+            said.starts_with("The control service has not exited yet"),
+            "{said}"
+        );
+        let said = still_running(&["control", "simulate"]).expect("named");
+        assert!(
+            said.starts_with("The control and simulate services have not exited yet"),
+            "{said}"
         );
     }
 }

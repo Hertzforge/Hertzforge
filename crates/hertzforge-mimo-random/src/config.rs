@@ -30,6 +30,11 @@ pub const DEFAULT_IDENT_BELOW_REFERENCE_DB: f64 = 20.0;
 pub const DEFAULT_SNAPSHOT_EVERY_S: f64 = 30.0;
 /// Default lines outside the abort lines, on one control, that abort the run.
 pub const DEFAULT_ENVELOPE_ABORT_LINES: usize = 10;
+/// Default drive lines held back by the change cap, on one drive, that abort the
+/// run (`Protections::cap_divergence_lines`).
+pub const DEFAULT_CAP_DIVERGENCE_LINES: usize = 10;
+/// The finest fractional-octave bands the envelope may be judged on.
+pub const MAX_ENVELOPE_BANDS_PER_OCTAVE: usize = 48;
 /// The soft start's depth below the lowest scheduled level, dB (single-output
 /// Random's default).
 pub const DEFAULT_SOFT_START_DB: f64 = 9.0;
@@ -279,8 +284,33 @@ impl Default for Caps {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Protections {
     /// Lines outside a control's abort lines (in band, one control) that abort
-    /// the run.
+    /// the run; bands, when the envelope is judged on bands. Not read when
+    /// `envelope_abort_percent` is set.
     pub envelope_abort_lines: usize,
+    /// `Some(p)`: the lines (or bands) out that abort the run are `p` percent of
+    /// those judged on the control (those with an abort limit on either side),
+    /// rounded up, and at least 1, so one count reads the same on 2000 lines as
+    /// on 30 bands. `None`: `envelope_abort_lines` is the count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub envelope_abort_percent: Option<f64>,
+    /// `Some(n)`: the envelope (alarm and abort) is judged on 1/n-octave bands by
+    /// the band average law's rule (`band_line_ranges`, kept to the controlled
+    /// band as a law's declared bands are), each band's mean response against
+    /// the mean of its lines' limits, and bands are counted. `None`: each line is
+    /// judged against its own limits. A law that holds a band's average leaves
+    /// the lines inside it free to scatter about it, so its own lines can fall
+    /// outside a line's limits while every band is on its reference.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub envelope_bands: Option<usize>,
+    /// Drive lines held back by the change cap in `divergence_loops` of the last
+    /// `2 * divergence_loops` loops, on one drive, that abort the run. Kept apart
+    /// from `envelope_abort_lines` so a budget of lines past abort set for a test
+    /// does not loosen the cap's own judgement.
+    #[serde(
+        default = "default_cap_divergence_lines",
+        skip_serializing_if = "is_default_cap_divergence_lines"
+    )]
+    pub cap_divergence_lines: usize,
     /// Loops in a row with a growing in-band error on one control, at or above
     /// `divergence_floor_db`, that abort the run.
     pub divergence_loops: u32,
@@ -294,10 +324,21 @@ pub struct Protections {
     pub settle_loops: u32,
 }
 
+fn default_cap_divergence_lines() -> usize {
+    DEFAULT_CAP_DIVERGENCE_LINES
+}
+
+fn is_default_cap_divergence_lines(n: &usize) -> bool {
+    *n == DEFAULT_CAP_DIVERGENCE_LINES
+}
+
 impl Default for Protections {
     fn default() -> Self {
         Protections {
             envelope_abort_lines: DEFAULT_ENVELOPE_ABORT_LINES,
+            envelope_abort_percent: None,
+            envelope_bands: None,
+            cap_divergence_lines: DEFAULT_CAP_DIVERGENCE_LINES,
             divergence_loops: 5,
             divergence_floor_db: 3.0,
             overload_fraction: 0.9,
@@ -732,8 +773,25 @@ impl MimoConfig {
             }
         }
         let p = &self.protections;
-        if p.envelope_abort_lines == 0 || p.divergence_loops == 0 {
-            return err("the envelope abort lines and divergence loops must be at least 1");
+        if p.envelope_abort_lines == 0 || p.divergence_loops == 0 || p.cap_divergence_lines == 0 {
+            return err(
+                "the envelope abort lines, the cap divergence lines and the divergence loops must be at least 1",
+            );
+        }
+        if let Some(pct) = p.envelope_abort_percent {
+            if !(pct > 0.0 && pct <= 100.0) {
+                return err("the envelope abort's percent of lines is above 0 and at most 100");
+            }
+            if p.envelope_abort_lines != DEFAULT_ENVELOPE_ABORT_LINES {
+                return err(
+                    "the envelope abort is a count of lines or a percent of them, not both",
+                );
+            }
+        }
+        if let Some(n) = p.envelope_bands {
+            if !(1..=MAX_ENVELOPE_BANDS_PER_OCTAVE).contains(&n) {
+                return err("the envelope's bands are 1 to 48 to the octave");
+            }
         }
         if !(p.overload_fraction > 0.0 && p.overload_fraction <= 1.0) {
             return err("the overload fraction must be above 0 and at most 1");

@@ -420,6 +420,9 @@ fn main() {
     cfg.full_level_duration_s = Some(num("full_level_s"));
     cfg.protections = Protections {
         envelope_abort_lines: usize::MAX,
+        envelope_abort_percent: None,
+        envelope_bands: None,
+        cap_divergence_lines: usize::MAX,
         divergence_loops: 16,
         divergence_floor_db: 1000.0,
         overload_fraction: 1.0,

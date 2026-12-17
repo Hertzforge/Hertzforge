@@ -394,3 +394,60 @@ fn mimo_sine_the_engine_states_what_its_prefill_put_in_the_device() {
     assert_eq!(engine.prefill_output(&mut backend).unwrap(), 0);
     assert_eq!(engine.output_prefill_frames(), 0);
 }
+
+/// Emits the same counter as `CountingStep` but only pushes, relying on the
+/// trait's promise that `drive_out` arrives empty.
+struct PushOnlyStep {
+    next: f32,
+}
+
+impl hertzforge_engine::ProcessStep for PushOnlyStep {
+    fn process(&mut self, _input: &[f32], n_frames: usize, out: &mut Vec<f32>) {
+        for _ in 0..n_frames {
+            self.next += 1.0;
+            out.push(self.next);
+        }
+    }
+}
+
+/// The engine clears the drive vector before each step, as the trait says. A
+/// step that only pushes must have every block's drive delivered, not the first
+/// block replayed forever.
+///
+/// RED-MUTATION: remove the `self.drive_scratch.clear()` before the process call
+/// and this test reds - the second block delivered repeats 1.0, 2.0, ...
+#[test]
+fn a_step_that_only_pushes_gets_an_empty_drive_vector_each_block() {
+    let table = table_1ch();
+    let mut backend = MockBackend::new(1)
+        .with_rate(1000.0)
+        .with_script(script(5, 8));
+    backend.open().unwrap();
+    backend.arm().unwrap();
+    backend.start().unwrap();
+
+    let mut engine = Engine::new(cfg(8), &table, &backend);
+    let mut proc = PushOnlyStep { next: 0.0 };
+    let mut sink = VecCaptureSink::new();
+    let report = engine.run(&mut backend, &mut proc, &mut sink, 100);
+
+    assert_eq!(report.reason, StopReason::InputEnded);
+    let stream: Vec<f32> = backend
+        .captured_drive
+        .iter()
+        .copied()
+        .filter(|&v| v != 0.0)
+        .collect();
+    assert_eq!(
+        stream.len(),
+        40 - 4,
+        "frames_in minus the contracted lookahead"
+    );
+    for (i, &v) in stream.iter().enumerate() {
+        assert_eq!(
+            v,
+            (i + 1) as f32,
+            "drive frame {i} replayed or out of order"
+        );
+    }
+}

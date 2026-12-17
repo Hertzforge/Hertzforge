@@ -25,6 +25,7 @@
 	} from './calibrateWords';
 	import { draftProblem } from './calibrateStore.svelte';
 	import type { CalibrateMode } from '$lib/protocol/calibrate';
+	import SensorCalibrate from './SensorCalibrate.svelte';
 
 	interface Props {
 		app: AppState;
@@ -32,6 +33,21 @@
 	let { app }: Props = $props();
 
 	const cal = $derived(app.calibrate);
+	const sensor = $derived(app.calibrateSensor);
+	const TABS = [
+		{ id: 'station', label: 'Station' },
+		{ id: 'accelerometer', label: 'Accelerometer' }
+	] as const;
+	let tablist = $state<HTMLElement | null>(null);
+	function onTabKey(e: KeyboardEvent) {
+		const i = TABS.findIndex((t) => t.id === sensor.tab);
+		const n = TABS.length;
+		const next = e.key === 'ArrowRight' ? TABS[(i + 1) % n].id : e.key === 'ArrowLeft' ? TABS[(i - 1 + n) % n].id : e.key === 'Home' ? TABS[0].id : e.key === 'End' ? TABS[n - 1].id : null;
+		if (!next) return;
+		e.preventDefault();
+		sensor.tab = next;
+		tablist?.querySelector<HTMLButtonElement>(`[data-tab="${next}"]`)?.focus();
+	}
 	const tests = $derived(app.tests);
 	const acq = $derived(app.acquire);
 	const run = $derived(cal.run);
@@ -82,14 +98,24 @@
 
 <div class="calibrate" data-testid="calibrate-screen">
 	<header class="head">
-		<button class="btn ghost sm back" data-testid="calibrate-back" disabled={cal.isLive} onclick={() => tests.fromCalibrate()}>
+		<button class="btn ghost sm back" data-testid="calibrate-back" disabled={cal.isLive || sensor.isLive} onclick={() => tests.fromCalibrate()}>
 			<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M7.5 2.5L4 6l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
 			Configure
 		</button>
 		<span class="sep" aria-hidden="true">/</span>
 		<h1 class="here" tabindex="-1" bind:this={heading}>Calibrate</h1>
-		<span class="aq-sub">The station's drive outputs against a reference meter, then its inputs against a calibrated output.</span>
+		<span class="aq-sub">{sensor.tab === 'accelerometer' ? 'An accelerometer against a reference gauge on the station’s shaker.' : "The station's drive outputs against a reference meter, then its inputs against a calibrated output."}</span>
 	</header>
+
+	<div class="tabs" role="tablist" aria-label="What is calibrated" bind:this={tablist} tabindex="-1" onkeydown={onTabKey}>
+		{#each TABS as t (t.id)}
+			<button role="tab" id="cal-tab-{t.id}" data-tab={t.id} data-testid="calibrate-tab-{t.id}" aria-selected={sensor.tab === t.id} tabindex={sensor.tab === t.id ? 0 : -1} class:on={sensor.tab === t.id} onclick={() => (sensor.tab = t.id)}>{t.label}</button>
+		{/each}
+	</div>
+
+	{#if sensor.tab === 'accelerometer'}
+	<SensorCalibrate {app} />
+	{:else}
 
 	<div class="body">
 		{#if cal.syncError}<p class="aq-small" role="alert" data-testid="calibrate-sync-error">{cal.syncError}</p>{/if}
@@ -222,6 +248,7 @@
 			{#if cal.records?.unusable.length}<p class="aq-small" data-testid="calibrate-unusable">Not read: {cal.records.unusable.map((u) => `${u.path} (${u.why})`).join('; ')}</p>{/if}
 		</section>
 	</div>
+	{/if}
 </div>
 
 <style>
@@ -250,6 +277,49 @@
 
 	.sep {
 		color: var(--text-4);
+	}
+
+	.tabs {
+		display: flex;
+		align-items: flex-end;
+		gap: 2px;
+		margin: var(--sp-3) var(--sp-5) 0;
+		border-bottom: 1px solid var(--line-2);
+	}
+
+	.tabs button {
+		position: relative;
+		height: 34px;
+		padding: 0 14px;
+		font-size: var(--text-sm);
+		font-weight: var(--weight-medium);
+		color: var(--text-3);
+		background: transparent;
+		border: 0;
+		border-radius: var(--radius-md) var(--radius-md) 0 0;
+		cursor: pointer;
+	}
+
+	.tabs button:hover {
+		color: var(--text-1);
+		background: var(--bg-2);
+	}
+
+	/* The tab shown: bold words and a bar under them, not a colour alone. */
+	.tabs button.on {
+		color: var(--text-1);
+		font-weight: var(--weight-strong);
+	}
+
+	.tabs button.on::after {
+		content: '';
+		position: absolute;
+		left: 8px;
+		right: 8px;
+		bottom: -1px;
+		height: 3px;
+		background: var(--blue-2);
+		border-radius: 2px 2px 0 0;
 	}
 
 	.here {

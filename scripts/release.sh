@@ -23,7 +23,7 @@
 # release is not out, watches that run, rerunning its failed jobs twice at most
 # (a Mac runner's `hdiutil: Resource busy` fails a job now and then and passes on
 # a rerun), waits for the release workflow's PyPI publish, then checks as --check
-# does: the release is published with its 11 assets and PyPI serves the version.
+# does: the release is published with its 12 assets and PyPI serves the version.
 # A desktop run that still fails after its reruns stops it, unless the release
 # is published all the same: the release waits for the installers, and a failed
 # check of the app's own code or dependencies does not hold it back.
@@ -32,7 +32,7 @@ set -euo pipefail
 
 REPO=${REPO:-Hertzforge/Hertzforge}
 PUSH_REMOTE=${PUSH_REMOTE:-fork}
-ASSETS=${ASSETS:-11}
+ASSETS=${ASSETS:-12}
 TOOLS=$(cd "$(dirname "$0")/../tools" && pwd)
 USAGE='usage: scripts/release.sh X.Y.Z notes.md | --follow X.Y.Z | --check X.Y.Z'
 
