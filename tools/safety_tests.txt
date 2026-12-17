@@ -291,7 +291,7 @@ sds-control             tests/srs_law_check.rs                 a_misbehaving_law
 sds-control             tests/twr_law_check.rs                 a_misbehaving_twr_law_fails_a_good_one_is_recorded_and_an_unchecked_one_cannot_arm_on_hardware  law-guard  an unchecked waveform law cannot arm on hardware
 sds-control             tests/mixed_law_record.rs              an_imported_floor_law_arms_on_hardware_only_through_its_mixed_record  law-guard  an imported Mixed law arms on hardware only when checked
 sds-control             src/mimo/adapter.rs                    hardware_arms_only_with_a_checked_law_and_the_simulator_with_any  law-guard  hardware arms a multiple-output law only when checked
-sds-control             tests/mimo_setup_fields.rs             a_law_budget_too_small_for_the_law_stops_the_run_before_it_drives  law-guard  a law budget too small stops the run before it drives
+sds-control             tests/mimo_setup_fields.rs             a_law_budget_too_small_for_the_law_ends_the_run_in_a_law_fault    law-guard  a law budget too small ends the run in a law fault
 sds-control             tests/sine_sim_run.rs                  sim_6_a_law_that_runs_late_three_times_ends_law_fault_with_the_drive_held_then_ramped  law-guard  a late Sine law ends the run with the drive held, then ramped
 sds-control             tests/twr_sim_run.rs                   sim_6_a_law_past_its_budget_misses_three_times_then_the_run_ends  law-guard  a late waveform law ends the run
 sds-control             tests/shock_sim_run.rs                 a_slow_law_ends_the_run_after_three_misses                law-guard      a slow shock law ends the run
