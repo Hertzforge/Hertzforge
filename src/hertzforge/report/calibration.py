@@ -25,8 +25,9 @@ looks for it.
 - **The sensors.** Each channel whose serial number has a sensor
   calibration record (`core.sensor_record`) adds a line beside the
   expiration check: the record, its kind (calibration or check), its
-  date, whether it passed, the sensitivity accepted, and that the record
-  states no due date. Records are found in the data folder's
+  date, whether it passed, the sensitivity accepted, and its due date
+  judged against the test's dates as the Expiration is (in date through
+  the due date), or that the record states none. Records are found in the data folder's
   `calibration/sensors/` (and, labelled as on the simulator,
   `calibration/sensors/simulated/`) and where a run record in the
   project cites one (`run.json` `sensor_record`); a serial's newest
@@ -197,12 +198,13 @@ def apply(built: dict[str, Any], block: Mapping[str, Any],
     table = channel_table_of(block, objects, object_groups)
     if table is None:
         return built
-    beside = [*sensor_lines(table, objects), *station_lines(objects)]
     try:
         span = span_for(block)
         found = check(table, span) if span is not None else None
     except ValueError as refused:
+        beside = [*sensor_lines(table, objects), *station_lines(objects)]
         return [built, _paragraph([f'Calibration not checked: {refused}.', *beside])]
+    beside = [*sensor_lines(table, objects, span=span), *station_lines(objects)]
     if found is None:
         return [built, _paragraph([('Calibration not checked: no test date '
                                    'is entered.'), *beside])]
@@ -243,10 +245,11 @@ def station_lines(objects: Mapping[str, Any]) -> list[str]:
 
 
 def sensor_lines(table: Any, objects: Mapping[str, Any],
-                 root: str | None = None) -> list[str]:
+                 root: str | None = None, span: DateSpan | None = None) -> list[str]:
     """One line for each channel of `table` whose serial number has a
     sensor calibration record, in the table's order: the record, its kind,
-    its date and its result (`core.sensor_record.report_words`).
+    its date, its result, and its due date judged against the test's dates
+    `span` (`core.sensor_record.report_words`).
 
     Records are read from the data folder `root` (`io.data_folder.data_root`
     when None) and from the paths the project's run records cite. A channel
@@ -274,7 +277,7 @@ def sensor_lines(table: Any, objects: Mapping[str, Any],
         if serial and serial in found:
             record, simulated = found[serial][0]
             lines.append(f'Sensor calibration for channel {channel}, serial {serial}: '
-                         f'{report_words(record, simulated)}.')
+                         f'{report_words(record, simulated, span)}.')
     return lines
 
 

@@ -19,18 +19,22 @@ the station records' rule: every point's result a pass, a pass in the guard
 band, or an indication. A result is always printed in words with its own shape
 beside it, never by colour alone.
 
-The record states no due date of the sensor's own, and the certificate says
-so rather than invent one.
+A record whose acceptance gives the date the sensor is due again (`due_on`)
+has it printed as the next due date, and a report judges the sensor by it
+against the test's dates. A record without one (written before it, or with no
+sensitivity accepted) is said to state none; no due date is invented.
 
 `read` and `check` refuse, by name, a record the schema refuses in the ways
 that matter to a reader: another form, a missing member, a kind that does not
 follow the reference's class, neither the station record nor the channel swap,
-or a point without its sensitivity, deviation, uncertainty or result.
+a point without its sensitivity, deviation, uncertainty or result, or a due date
+not written YYYY-MM-DD or not after the record's date.
 `find` lists the records of a data folder by sensor serial, for the report.
 """
 
 from __future__ import annotations
 
+import datetime as _datetime
 import math
 import os
 import re
@@ -38,6 +42,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
+from .calibration import EXPIRED, LAPSES, DateSpan, judge
 from .station_record import PASSING, VERDICTS, _e, _facts, _table, load, page
 
 #: the record's file form
@@ -141,6 +146,21 @@ def check(record: Any, where: str = 'the record') -> dict[str, Any]:
                                 'a plain name')
     if not isinstance(record['date'], str) or not _DATE.match(record['date']):
         raise SensorRecordError(f'{where} has a date {record["date"]!r} not written YYYY-MM-DD')
+    accepted = record.get('acceptance')
+    if isinstance(accepted, Mapping) and 'due_on' in accepted:
+        due = accepted['due_on']
+        if not isinstance(due, str) or not _DATE.match(due):
+            raise SensorRecordError(f'{where} has a due date {due!r} not written YYYY-MM-DD')
+        try:
+            after = _datetime.date.fromisoformat(due) > \
+                _datetime.date.fromisoformat(record['date'])
+        except ValueError:
+            raise SensorRecordError(f'{where} has a due date {due!r} or a date '
+                                    f'{record["date"]!r} that is not a day of the calendar'
+                                    ) from None
+        if not after:
+            raise SensorRecordError(f'{where} has a due date {due} that is not after its '
+                                    f'date, {record["date"]}')
     if record['kind'] not in KINDS:
         raise SensorRecordError(f'{where} is of kind {record["kind"]!r}, neither a calibration '
                                 'nor a check')
@@ -245,9 +265,33 @@ def find(root: str | os.PathLike | None = None, cited: Iterable[tuple[str, bool]
     return found
 
 
-def report_words(record: Mapping[str, Any], simulated: bool = False) -> str:
+def due_on(record: Mapping[str, Any]) -> str | None:
+    """The date the record's acceptance says the sensor is due again
+    (YYYY-MM-DD), or None when it states none."""
+    accepted = record.get('acceptance')
+    due = accepted.get('due_on') if isinstance(accepted, Mapping) else None
+    return due if isinstance(due, str) else None
+
+
+def due_words(due: str, span: DateSpan | None) -> str:
+    """The due date `due` judged against the test's dates `span` as the
+    channel table's expiration is judged (`core.calibration.judge`): the
+    sensor is in date through its due date."""
+    if span is None:
+        return f'due {due}, not judged: no test date'
+    status, days = judge(_datetime.date.fromisoformat(due), span)
+    if status == EXPIRED:
+        return f'due {due}, expired {days} day{"s" * (days != 1)} before the test'
+    if status == LAPSES:
+        return f'due {due}, lapses during the test'
+    return f'due {due}, in date for the test'
+
+
+def report_words(record: Mapping[str, Any], simulated: bool = False,
+                 span: DateSpan | None = None) -> str:
     """A sensor record in a report's words: its kind, its id, its date, its
-    result, the sensitivity accepted, and that it states no due date."""
+    result, the sensitivity accepted, and its due date judged against the
+    test's dates `span` (`due_words`), or that it states none."""
     parts = [f'{kind_words(record).lower()} record {record.get("record_id")}'
              + (' (on the simulator)' if simulated else ''),
              f'dated {record.get("date")}',
@@ -257,7 +301,8 @@ def report_words(record: Mapping[str, Any], simulated: bool = False) -> str:
         parts.append(f'{accepted["as_left_mv_per_g"]:.4g} mV/g accepted')
     else:
         parts.append('no sensitivity accepted')
-    parts.append('no due date stated by the record')
+    due = due_on(record)
+    parts.append(due_words(due, span) if due else 'no due date stated by the record')
     return ', '.join(parts)
 
 
@@ -522,7 +567,7 @@ def certificate_html(record: Mapping[str, Any]) -> str:
                          if _number(accepted.get('as_found_mv_per_g')) else '')
                       + f', by {accepted.get("by")} at {accepted.get("at")}')
          if accepted else 'No sensitivity was accepted from this comparison'),
-        ('Next due', 'Not stated by this record' if accepted
+        ('Next due', (due_on(record) or 'Not stated by this record') if accepted
          else 'Not stated: no sensitivity was accepted'),
         ('Record', record.get('record_id')),
         ('Date', record.get('date')),

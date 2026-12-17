@@ -6,9 +6,11 @@ The certificate shows what the record holds: the kind of result in words
 reference frequency with its expanded uncertainty, each point's result in
 words and a shape (never by colour alone), the response figure, linearity,
 what held the channels' mismatch, the mounting, the budget, the method and the
-record's own statements. A record the schema refuses in a way a reader relies
-on is refused by name. In a report, a channel whose serial has a sensor record
-gains a line under the channel table's calibration paragraph."""
+record's own statements, and the next due date when the record gives one. A
+record the schema refuses in a way a reader relies on is refused by name. In a
+report, a channel whose serial has a sensor record gains a line under the
+channel table's calibration paragraph, its due date judged against the test's
+dates."""
 
 from __future__ import annotations
 
@@ -51,6 +53,13 @@ def _failing():
     return record
 
 
+def _undated():
+    # a record written before the due date was kept
+    record = copy.deepcopy(GOLDEN)
+    record['acceptance'].pop('due_on')
+    return record
+
+
 def _valid(record):
     return [e.message for e in jsonschema.Draft202012Validator(SCHEMA).iter_errors(record)]
 
@@ -75,7 +84,8 @@ def test_the_certificate_shows_a_check_in_words_and_shapes():
     # the sensitivity at the reference frequency with its expanded uncertainty
     assert '10.0388 mV/g at 100 Hz and 1 g, expanded uncertainty ±2.47 % (k = 2.0)' in page
     assert '10.04 mV/g as left, 10.12 mV/g as found, by operator' in page
-    assert 'Not stated by this record' in page
+    assert '<tr><th>Next due</th><td>2027-12-15</td></tr>' in page
+    assert 'Not stated by this record' not in page
     # each point's result in words with the shape beside it
     assert '<span class="mark" aria-hidden="true">✓</span> Pass' in page
     assert '<span class="mark" aria-hidden="true">◐</span> Pass (in guard band)' in page
@@ -109,6 +119,16 @@ def test_a_calibration_and_a_failing_record_say_so():
     record.pop('acceptance')
     page = sr.certificate_html(record)
     assert 'No sensitivity was accepted from this comparison' in page
+
+
+def test_a_record_without_a_due_date_says_it_states_none():
+    record = _undated()
+    assert _valid(record) == []
+    assert sr.due_on(record) is None and sr.due_on(GOLDEN) == '2027-12-15'
+    page = sr.certificate_html(record)
+    assert '<tr><th>Next due</th><td>Not stated by this record</td></tr>' in page
+    assert sr.report_words(record).endswith('10.04 mV/g accepted, no due date stated by '
+                                            'the record')
 
 
 def test_a_working_gauge_with_one_response_point_and_no_swap_is_drawn():
@@ -162,6 +182,8 @@ def _bad(change):
     (lambda r: (r.pop('station_record'), r.pop('channel_swap')), 'neither the station'),
     (lambda r: r.update(record_id='../escape'), 'plain name'),
     (lambda r: r.update(date='12/15/2026'), 'YYYY-MM-DD'),
+    (lambda r: r['acceptance'].update(due_on='12/15/2027'), 'due date .* not written'),
+    (lambda r: r['acceptance'].update(due_on=20271215), 'due date .* not written'),
     (lambda r: r['sensor'].update(serial=''), 'serial'),
     (lambda r: r['reference'].update(reference_class='gauge'), 'class is not one of'),
     (lambda r: r['results'].update(response={}), 'not a list of points'),
@@ -175,6 +197,20 @@ def test_a_malformed_record_is_refused_by_name_as_the_schema_refuses_it(change, 
     assert _valid(record), 'the schema accepts the change, so it is no falsification'
     with pytest.raises(sr.SensorRecordError, match=words.replace('(', r'\(')):
         sr.check(record)
+
+
+@pytest.mark.parametrize('due, words', [
+    ('2026-12-15', 'not after its date'),
+    ('2026-12-14', 'not after its date'),
+    ('2027-13-40', 'not a day of the calendar'),
+])
+def test_a_due_date_the_schema_takes_but_a_reader_cannot_is_refused(due, words):
+    record = _bad(lambda r: r['acceptance'].update(due_on=due))
+    assert _valid(record) == [], 'the schema refuses it, so the reader is not what refuses it'
+    with pytest.raises(sr.SensorRecordError, match=words):
+        sr.check(record)
+    # the day after the record's date is the first it may be due
+    sr.check(_bad(lambda r: r['acceptance'].update(due_on='2026-12-16')))
 
 
 def test_a_file_that_is_not_a_record_is_refused(tmp_path):
@@ -247,7 +283,7 @@ def test_the_report_names_a_bound_serials_sensor_record(tmp_path, monkeypatch):
     _shown, under = rc.apply(_built(2), block, {'Channels': table})
     line = ('- Sensor calibration for channel 1, serial T-2291: check record '
             '2026-12-15_sensor_T-2291, dated 2026-12-15, passed, 10.04 mV/g accepted, '
-            'no due date stated by the record.')
+            'due 2027-12-15, in date for the test.')
     assert line in under['text']
     # beside the expiration check, which still judges every channel
     assert 'in date' in under['text']
@@ -257,6 +293,36 @@ def test_the_report_names_a_bound_serials_sensor_record(tmp_path, monkeypatch):
     _shown, under = rc.apply(_built(2), {'kind': 'table', 'source': 'Channels'},
                              {'Channels': table})
     assert 'serial T-2291: check record' in under['text']
+    assert '10.04 mV/g accepted, due 2027-12-15, not judged: no test date.' in under['text']
+
+
+@pytest.mark.parametrize('start, end, words', [
+    # in date through the due date, as the channel table's Expiration is
+    ('2027-12-15', None, 'due 2027-12-15, in date for the test.'),
+    ('2027-12-16', None, 'due 2027-12-15, expired 1 day before the test.'),
+    ('2028-01-14', None, 'due 2027-12-15, expired 30 days before the test.'),
+    ('2027-12-14', '2027-12-17', 'due 2027-12-15, lapses during the test.'),
+    ('2027-12-10', '2027-12-15', 'due 2027-12-15, in date for the test.'),
+])
+def test_the_report_judges_the_due_date_against_the_test_dates(tmp_path, monkeypatch,
+                                                              start, end, words):
+    monkeypatch.setenv('HERTZFORGE_DATA_ROOT', str(tmp_path))
+    _store(tmp_path, GOLDEN)
+    block = {'kind': 'table', 'source': 'Channels', rc.START: start}
+    if end:
+        block[rc.END] = end
+    _shown, under = rc.apply(_built(1), block, {'Channels': _table(['T-2291'])})
+    line = next(x for x in under['text'].splitlines() if 'serial T-2291' in x)
+    assert line.endswith('10.04 mV/g accepted, ' + words), line
+
+
+def test_the_report_says_a_record_without_a_due_date_states_none(tmp_path, monkeypatch):
+    monkeypatch.setenv('HERTZFORGE_DATA_ROOT', str(tmp_path))
+    _store(tmp_path, _undated())
+    block = {'kind': 'table', 'source': 'Channels', rc.START: '2026-12-16'}
+    _shown, under = rc.apply(_built(1), block, {'Channels': _table(['T-2291'])})
+    assert ('10.04 mV/g accepted, no due date stated by the record.' in under['text'])
+    assert 'due 2027' not in under['text']
 
 
 def test_a_newer_calibration_is_named_and_a_simulated_record_is_labelled(tmp_path):
@@ -271,7 +337,7 @@ def test_a_newer_calibration_is_named_and_a_simulated_record_is_labelled(tmp_pat
     lines = rc.sensor_lines(_table(['T-2291']), {}, root=str(only_sim))
     assert lines == [('Sensor calibration for channel 1, serial T-2291: calibration record '
                      '2026-12-16_sensor_T-2291 (on the simulator), dated 2026-12-16, passed, '
-                     '10.04 mV/g accepted, no due date stated by the record.')]
+                     '10.04 mV/g accepted, due 2027-12-15, not judged: no test date.')]
 
 
 def test_a_record_a_run_cites_is_found_and_an_unreadable_one_states_nothing(tmp_path):

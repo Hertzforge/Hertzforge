@@ -137,4 +137,4 @@ def test_a_sensor_calibration_run_opens_with_its_points_and_its_record(tmp_path)
     assert rc.sensor_lines(serial, {'Run Record': record}, root=str(tmp_path / 'none')) == [
         ('Sensor calibration for channel 1, serial T-2291: check record '
         '2026-12-15_sensor_T-2291 (on the simulator), dated 2026-12-15, passed, '
-        '10.04 mV/g accepted, no due date stated by the record.')]
+        '10.04 mV/g accepted, due 2027-12-15, not judged: no test date.')]
