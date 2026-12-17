@@ -53,6 +53,13 @@
 		<span class="aq-sub">Where the run's inputs and drive come from.</span>
 		<span class="aq-spacer"></span>
 		{#if why}<span class="aq-muted aq-small">{why}</span>{/if}
+		{#if ni && !ni.available}
+			<!-- The device table, and its Rescan, show only once NI is available; a chassis
+			     plugged in after the first scan needs a way back without a restart. -->
+			<button class="btn sm" data-testid="rescan-unavailable" onclick={() => acq.rescan()} disabled={acq.scanning || !acq.connected}>
+				{acq.scanning ? 'Scanning' : 'Rescan for NI Devices'}
+			</button>
+		{/if}
 	</div>
 
 	<div class="kinds" role="radiogroup" aria-label="Station">
