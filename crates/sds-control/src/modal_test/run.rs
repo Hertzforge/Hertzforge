@@ -1142,14 +1142,8 @@ impl ModalRun {
                         }
                         for e in &ev {
                             if let Event::Taken { point, at } = e {
-                                let f = frame_show(
-                                    session,
-                                    *point,
-                                    *at,
-                                    &whole,
-                                    burst_len,
-                                    drive_lead,
-                                );
+                                let f =
+                                    frame_show(session, *point, *at, &whole, burst_len, drive_lead);
                                 if f.is_some() {
                                     lock(&self.display).frame = f;
                                 }
