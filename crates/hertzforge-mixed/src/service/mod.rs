@@ -25,6 +25,11 @@ pub mod status;
 pub(crate) mod step;
 pub use step::{ABORT_RAMP_S, TONE_ABORT_DEBOUNCE_S, TONE_MISS_NAMES};
 
+/// Receives the identification as it is measured: the plant estimated from the
+/// record so far, about once a second while the burst plays, so a person can read
+/// it before it ends. What the run uses is the estimate from the whole record.
+pub type IdentPreviewSink = Box<dyn FnMut(display::MixedFrf) + Send>;
+
 use crate::parts::{ConfigError, MixedConfig, MixedLawGuards};
 use crate::schedule::PartClock;
 use hertzforge_channel_table::ChannelTable;

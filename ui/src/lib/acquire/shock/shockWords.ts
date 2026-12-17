@@ -17,7 +17,7 @@ export const SHOCK_OUTCOME_WORDS: Record<ShockOutcome, string> = {
 	safe_stop: 'Stopped: Nobody Held Control',
 	aborted: 'Aborted by a Protection',
 	not_converged: 'Stopped: The Pulse Did Not Converge',
-	held: 'Held at Identification',
+	held: 'Stopped at Identification',
 	law_fault: 'Stopped: No Usable Drive From the Control Law',
 	fault: 'Stopped on a Fault'
 };
@@ -39,7 +39,7 @@ export const SHOCK_PHASE_WORDS: Record<ShockState['phase'], string> = {
 	stopping: 'Stopping after this pulse',
 	stopped: 'Stopped',
 	aborted: 'Aborted',
-	held: 'Held at identification'
+	held: 'Stopped at identification'
 };
 
 export const SHOCK_TRIP_WORDS: Record<ShockTrip['kind'], string> = {

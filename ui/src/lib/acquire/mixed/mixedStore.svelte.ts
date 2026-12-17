@@ -17,6 +17,7 @@
 
 import { regresses } from '../runOrder';
 import { untrack } from 'svelte';
+import { actionable } from '$lib/acquire/table';
 import type { ServiceClient } from '$lib/protocol/client.svelte';
 import type { ChannelRow, LadderMode, StationClass } from '$lib/protocol/types';
 import type { LawEntry, LawsListResult } from '$lib/protocol/mimo';
@@ -273,7 +274,7 @@ export class MixedStore {
 	}
 
 	get fieldWarnings(): FieldErrors {
-		return this.check && this.checkedKey === this.key ? mixedByKey(this.setup, this.check.warnings) : {};
+		return this.check && this.checkedKey === this.key ? mixedByKey(this.setup, actionable(this.check.warnings)) : {};
 	}
 
 	/** The two law panels' findings. */

@@ -372,6 +372,7 @@ export class ModalTestStore {
 	/** No level in dB: the bar shows no level readout. */
 	readonly frame = null;
 	readonly levelHidden = true;
+	readonly clockHidden = true;
 
 	readonly outcomeWords: Record<string, string> = MODAL_OUTCOME_WORDS;
 	readonly stateWords: Record<string, string> = MODAL_CHIP_WORDS;

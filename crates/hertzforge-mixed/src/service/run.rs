@@ -39,6 +39,8 @@ const SYSID_RAMP_S: f64 = 0.25;
 const SYSID_FRAMES: usize = 48;
 /// Hops a level probe of the identification reads its gain on.
 const PROBE_FRAMES: usize = 8;
+/// The identification preview sums at most this many blocks between two batches.
+const PREVIEW_BLOCKS_PER_BATCH: usize = 2;
 /// Longest pipeline lag the identification searches, seconds.
 const MAX_LAG_S: f64 = 0.25;
 /// A floor line is judged against its envelope at this many degrees of freedom.
@@ -134,6 +136,9 @@ pub(crate) struct Runtime {
     /// stream, so the run's drive is the same realization from its seed
     /// however many probes the article's gain took.
     probe_synth: ColaSynth,
+    /// The identification as it is measured, for a host to draw (see
+    /// [`super::IdentPreviewSink`]); none by default.
+    pub(crate) ident_preview: Option<super::IdentPreviewSink>,
     hop: usize,
     // Analysis.
     res_buf: Vec<VecDeque<f64>>,
@@ -391,6 +396,7 @@ impl Runtime {
             scratch: Vec::with_capacity(nfft),
             synth: ColaSynth::with_seed(nfft, 0.5, fs, 0x4D49_5845_445F_0001),
             probe_synth: ColaSynth::with_seed(nfft, 0.5, fs, 0x4D49_5845_5052_0001),
+            ident_preview: None,
             hop: nfft / 2,
             res_buf: vec![VecDeque::new(); n_ctrl],
             ctl_buf: vec![VecDeque::new(); n_ctrl],
@@ -590,6 +596,14 @@ impl Runtime {
         let mut recorded = 0usize;
         let skip = ramp as usize + self.batch_frames();
         let mut stopping = false;
+        // The preview: the whole record so far, again once a second of new record
+        // has arrived, from when a second of it and a block are in.
+        // Summed a few blocks a batch, so the station's loop never waits on it
+        // (a whole-record estimate each second stalled the NI loop: PeriodJitter,
+        // bench 2026-12-12).
+        let preview_every = (self.fs as usize).max(4 * self.hop);
+        let mut previewed = 0usize;
+        let mut preview: Option<(usize, H1Sums)> = None;
         self.restart()?;
         loop {
             while self.step.ring.len() < 4 * self.batch_frames() + self.hop {
@@ -616,6 +630,24 @@ impl Runtime {
                 recorded += r.drive.len();
             }
             clear(r);
+            if store
+                && !stopping
+                && self.ident_preview.is_some()
+                && drive.len() >= self.fs as usize + self.nfft + max_lag
+            {
+                let (lag, sums) = preview.get_or_insert_with(|| {
+                    let lag = lag_of(&drive, &resp, self.fs, max_lag);
+                    (lag, H1Sums::new(resp.len(), self.nfft))
+                });
+                sums.add(&drive, &resp, *lag, PREVIEW_BLOCKS_PER_BATCH);
+                if drive.len() >= previewed + preview_every && sums.start > 0 {
+                    previewed = drive.len();
+                    let id = sums.ident(weights, self.band, trust, *lag);
+                    if let Some(sink) = self.ident_preview.as_mut() {
+                        sink(frf_of(&id));
+                    }
+                }
+            }
             if cancel.load(std::sync::atomic::Ordering::Acquire) && !stopping {
                 self.step.random.go(0.0, ramp);
                 stopping = true;
@@ -1446,6 +1478,19 @@ fn clear(r: &mut super::step::Records) {
 /// overlap; the composite `|H|^2`, `|H|` and coherence weighted as the
 /// control channels are.
 #[allow(clippy::too_many_arguments)]
+/// The identification as the display carries it.
+pub(crate) fn frf_of(id: &Ident) -> super::display::MixedFrf {
+    super::display::MixedFrf {
+        h_mag2: id.h_mag2.iter().map(|x| *x as f32).collect(),
+        coherence: id.coherence.iter().map(|x| *x as f32).collect(),
+        lag_frames: id.lag,
+        band_coherence: id.band_coherence,
+        trusted: id.trusted.clone(),
+        trusted_frac: id.trusted_frac,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn estimate_plant(
     drive: &[f64],
     resp: &[Vec<f64>],
@@ -1456,9 +1501,15 @@ fn estimate_plant(
     max_lag: usize,
     trust: (f64, f64),
 ) -> Ident {
-    let lines = nfft / 2 + 1;
-    // The lag: the largest cross-correlation of the drive with the first
-    // control channel, over a second of record.
+    let lag = lag_of(drive, resp, fs, max_lag);
+    let mut h1 = H1Sums::new(resp.len(), nfft);
+    h1.add(drive, resp, lag, usize::MAX);
+    h1.ident(weights, band, trust, lag)
+}
+
+/// The lag: the largest cross-correlation of the drive with the first control
+/// channel, over a second of record.
+fn lag_of(drive: &[f64], resp: &[Vec<f64>], fs: f64, max_lag: usize) -> usize {
     let n = drive.len().saturating_sub(max_lag).min(fs as usize);
     let mut best = (0usize, f64::MIN);
     for l in 0..max_lag.min(drive.len()) {
@@ -1472,73 +1523,123 @@ fn estimate_plant(
             best = (l, s);
         }
     }
-    let lag = best.0;
-    let win = hann(nfft);
-    let hop = nfft / 2;
-    let mut per_h2 = vec![vec![0.0; lines]; resp.len()];
-    let mut per_g = vec![vec![0.0; lines]; resp.len()];
-    let mut per_coh = vec![vec![0.0; lines]; resp.len()];
-    let mut per_h = vec![vec![(0.0, 0.0); lines]; resp.len()];
-    for (c, y) in resp.iter().enumerate() {
-        let (mut sxx, mut syy) = (vec![0.0; lines], vec![0.0; lines]);
-        let mut sxy = vec![(0.0, 0.0); lines];
-        let mut start = 0;
-        let mut fx = vec![(0.0, 0.0); nfft];
-        let mut fy = vec![(0.0, 0.0); nfft];
-        while start + nfft + lag <= y.len().min(drive.len() + lag) && start + nfft <= drive.len() {
-            for i in 0..nfft {
-                fx[i] = (drive[start + i] * win[i], 0.0);
-                fy[i] = (y[start + lag + i] * win[i], 0.0);
-            }
-            hertzforge_dsp::fft::fft_in_place(&mut fx);
-            hertzforge_dsp::fft::fft_in_place(&mut fy);
-            for k in 0..lines {
-                let (a, b) = fx[k];
-                let (c2, d) = fy[k];
-                sxx[k] += a * a + b * b;
-                syy[k] += c2 * c2 + d * d;
-                // conj(X) Y
-                sxy[k].0 += a * c2 + b * d;
-                sxy[k].1 += a * d - b * c2;
-            }
-            start += hop;
-        }
-        for k in 0..lines {
-            let m2 = sxy[k].0 * sxy[k].0 + sxy[k].1 * sxy[k].1;
-            if sxx[k] > 0.0 {
-                per_h2[c][k] = m2 / (sxx[k] * sxx[k]);
-                per_g[c][k] = per_h2[c][k].sqrt();
-                // The transform above has the positive exponent, so its
-                // conj(X) Y is the conjugate of the standard one: conjugated
-                // once here, the file's convention (a delay lags).
-                per_h[c][k] = (sxy[k].0 / sxx[k], -sxy[k].1 / sxx[k]);
-            }
-            if sxx[k] > 0.0 && syy[k] > 0.0 {
-                per_coh[c][k] = (m2 / (sxx[k] * syy[k])).clamp(0.0, 1.0);
-            }
+    best.0
+}
+
+/// The H1 estimate's running sums, a Hann block at a time with half overlap, so
+/// the identification can be read while its record grows (each block is summed
+/// once) and the estimate from the whole record is the same sums.
+struct H1Sums {
+    nfft: usize,
+    win: Vec<f64>,
+    /// The next block's first frame of the drive.
+    start: usize,
+    sxx: Vec<Vec<f64>>,
+    syy: Vec<Vec<f64>>,
+    sxy: Vec<Vec<(f64, f64)>>,
+    fx: Vec<(f64, f64)>,
+    fy: Vec<(f64, f64)>,
+}
+
+impl H1Sums {
+    fn new(channels: usize, nfft: usize) -> Self {
+        let lines = nfft / 2 + 1;
+        Self {
+            nfft,
+            win: hann(nfft),
+            start: 0,
+            sxx: vec![vec![0.0; lines]; channels],
+            syy: vec![vec![0.0; lines]; channels],
+            sxy: vec![vec![(0.0, 0.0); lines]; channels],
+            fx: vec![(0.0, 0.0); nfft],
+            fy: vec![(0.0, 0.0); nfft],
         }
     }
-    let h_mag2 = composite(&per_h2, weights);
-    let gain = composite(&per_g, weights);
-    let coherence = composite(&per_coh, weights);
-    let (lo, hi) = band;
-    let peak = gain[lo..hi.max(lo)].iter().copied().fold(0.0, f64::max);
-    let trusted: Vec<bool> = (0..lines)
-        .map(|k| k >= lo && k < hi && coherence[k] >= trust.0 && gain[k] >= trust.1 * peak)
-        .collect();
-    let in_band = (hi - lo).max(1) as f64;
-    let band_coherence = coherence[lo..hi].iter().sum::<f64>() / in_band;
-    let trusted_frac = trusted[lo..hi].iter().filter(|t| **t).count() as f64 / in_band;
-    Ident {
-        h_mag2,
-        gain,
-        coherence,
-        trusted,
-        lag,
-        band_coherence,
-        trusted_frac,
-        h: per_h,
-        coherence_by: per_coh,
+
+    /// Sum the blocks the record now holds, at most `most` of them. Answers how
+    /// many were summed.
+    fn add(&mut self, drive: &[f64], resp: &[Vec<f64>], lag: usize, most: usize) -> usize {
+        let nfft = self.nfft;
+        let lines = nfft / 2 + 1;
+        let hop = nfft / 2;
+        let mut done = 0;
+        while done < most
+            && self.start + nfft <= drive.len()
+            && resp
+                .iter()
+                .all(|y| self.start + nfft + lag <= y.len().min(drive.len() + lag))
+        {
+            for (c, y) in resp.iter().enumerate() {
+                for i in 0..nfft {
+                    self.fx[i] = (drive[self.start + i] * self.win[i], 0.0);
+                    self.fy[i] = (y[self.start + lag + i] * self.win[i], 0.0);
+                }
+                hertzforge_dsp::fft::fft_in_place(&mut self.fx);
+                hertzforge_dsp::fft::fft_in_place(&mut self.fy);
+                let (sxx, syy, sxy) = (&mut self.sxx[c], &mut self.syy[c], &mut self.sxy[c]);
+                for k in 0..lines {
+                    let (a, b) = self.fx[k];
+                    let (c2, d) = self.fy[k];
+                    sxx[k] += a * a + b * b;
+                    syy[k] += c2 * c2 + d * d;
+                    // conj(X) Y
+                    sxy[k].0 += a * c2 + b * d;
+                    sxy[k].1 += a * d - b * c2;
+                }
+            }
+            self.start += hop;
+            done += 1;
+        }
+        done
+    }
+
+    /// The plant the sums read so far.
+    fn ident(&self, weights: &[f64], band: (usize, usize), trust: (f64, f64), lag: usize) -> Ident {
+        let lines = self.nfft / 2 + 1;
+        let n = self.sxx.len();
+        let mut per_h2 = vec![vec![0.0; lines]; n];
+        let mut per_g = vec![vec![0.0; lines]; n];
+        let mut per_coh = vec![vec![0.0; lines]; n];
+        let mut per_h = vec![vec![(0.0, 0.0); lines]; n];
+        for c in 0..n {
+            let (sxx, syy, sxy) = (&self.sxx[c], &self.syy[c], &self.sxy[c]);
+            for k in 0..lines {
+                let m2 = sxy[k].0 * sxy[k].0 + sxy[k].1 * sxy[k].1;
+                if sxx[k] > 0.0 {
+                    per_h2[c][k] = m2 / (sxx[k] * sxx[k]);
+                    per_g[c][k] = per_h2[c][k].sqrt();
+                    // The transform above has the positive exponent, so its
+                    // conj(X) Y is the conjugate of the standard one: conjugated
+                    // once here, the file's convention (a delay lags).
+                    per_h[c][k] = (sxy[k].0 / sxx[k], -sxy[k].1 / sxx[k]);
+                }
+                if sxx[k] > 0.0 && syy[k] > 0.0 {
+                    per_coh[c][k] = (m2 / (sxx[k] * syy[k])).clamp(0.0, 1.0);
+                }
+            }
+        }
+        let h_mag2 = composite(&per_h2, weights);
+        let gain = composite(&per_g, weights);
+        let coherence = composite(&per_coh, weights);
+        let (lo, hi) = band;
+        let peak = gain[lo..hi.max(lo)].iter().copied().fold(0.0, f64::max);
+        let trusted: Vec<bool> = (0..lines)
+            .map(|k| k >= lo && k < hi && coherence[k] >= trust.0 && gain[k] >= trust.1 * peak)
+            .collect();
+        let in_band = (hi - lo).max(1) as f64;
+        let band_coherence = coherence[lo..hi].iter().sum::<f64>() / in_band;
+        let trusted_frac = trusted[lo..hi].iter().filter(|t| **t).count() as f64 / in_band;
+        Ident {
+            h_mag2,
+            gain,
+            coherence,
+            trusted,
+            lag,
+            band_coherence,
+            trusted_frac,
+            h: per_h,
+            coherence_by: per_coh,
+        }
     }
 }
 

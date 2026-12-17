@@ -38,7 +38,19 @@
 				<strong data-testid="restored-label">Channel Table Not Applied</strong>
 				<span data-testid="restored-words">{restoredWords(restored)}</span>
 			</p>
-			{#if reviewing}
+			{#if reviewing && compact}
+				<!-- Beside Arm the panel is narrow: one block a row, every field in words, not a nine-column table
+				     squeezed to unreadable (bench, 2026-12-12). -->
+				<ul class="review-list" data-testid="restored-review" aria-label="Revision {acq.server?.revision}: every row a run would arm with">
+					{#each rows as r (r.channel)}
+						<li data-testid="restored-row" class:off={!r.enabled}>
+							<span class="ch num">{r.channel}</span>
+							<span class="what"><strong>{r.description || `Channel ${r.channel}`}</strong>{r.enabled ? '' : ' (off)'}<br /><span class="aq-small">{r.role}, {r.unit}, {r.sensitivity}, {r.range}, {r.polarity}{r.abort && r.abort !== 'none' ? `, aborts: ${r.abort}` : ''}</span></span>
+						</li>
+					{/each}
+				</ul>
+				{#if applyWhy}<p class="aq-small" data-testid="restored-apply-why">{applyWhy}</p>{/if}
+			{:else if reviewing}
 				<div class="aq-scroll review">
 					<table class="aq-table" data-testid="restored-review">
 						<caption class="aq-small">Revision {acq.server?.revision}: every row a run would arm with.</caption>
@@ -82,6 +94,29 @@
 {/if}
 
 <style>
+	.review-list {
+		list-style: none;
+		margin: var(--sp-2) 0 0;
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		max-height: 320px;
+		overflow-y: auto;
+	}
+	.review-list li {
+		display: flex;
+		gap: var(--sp-2);
+		align-items: baseline;
+	}
+	.review-list li.off {
+		color: var(--text-3);
+	}
+	.review-list .ch {
+		min-width: 1.5em;
+		text-align: right;
+		color: var(--text-2);
+	}
 	.restored {
 		align-items: flex-start;
 	}
@@ -102,5 +137,8 @@
 	}
 	.compact {
 		margin: 4px 0 0;
+		/* beside Arm the panel is narrow: the words take its width, the buttons go under them */
+		flex-direction: column;
+		align-items: stretch;
 	}
 </style>

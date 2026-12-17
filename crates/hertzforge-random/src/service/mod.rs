@@ -154,7 +154,7 @@ impl std::fmt::Display for ServiceError {
         match self {
             ServiceError::Config(e) => write!(f, "{e}"),
             ServiceError::BadState(s) => write!(f, "bad state: {s}"),
-            ServiceError::Plant(s) => write!(f, "plant error: {s}"),
+            ServiceError::Plant(s) => write!(f, "station error: {s}"),
             ServiceError::Io(s) => write!(f, "io error: {s}"),
             ServiceError::SysIdLevelUnreachable {
                 level_db,
@@ -275,6 +275,10 @@ pub const MIN_ENVELOPE_DOF: f64 = 16.0;
 
 /// The host-side Random run service (Path B). Owns the control law + the plant
 /// loop + the protection engines + capture + the event log.
+/// Receives the identification's running band coherence, after each segment, on
+/// the thread measuring it ([`RandomService::set_sysid_preview`]).
+pub type SysidPreviewSink = Box<dyn FnMut(&[f64]) + Send>;
+
 pub struct RandomService {
     cfg: RandomTestConfig,
     loop_cfg: LoopConfig,
@@ -434,6 +438,9 @@ pub struct RandomService {
     /// manufacture a phase error out of nothing. Stored rather than
     /// re-measured per loop because it is a queue depth, not a variable.
     sysid_lag_frames: usize,
+    /// Where the identification's running coherence goes while it measures
+    /// ([`RandomService::set_sysid_preview`]); `None` when nobody watches.
+    sysid_preview: Option<SysidPreviewSink>,
     /// The referenced identification's level steps, in the order they ran.
     sysid_level_steps: Vec<LevelStep>,
     /// The last synthesized drive record, kept so a DRIVE-referenced FRF pair
@@ -685,6 +692,7 @@ impl RandomService {
             frf_pairs: Vec::new(),
             frf_results: Vec::new(),
             sysid_lag_frames: 0,
+            sysid_preview: None,
             sysid_level_steps: Vec::new(),
             last_drive_record: Vec::new(),
             trust_release: trust::TrustRelease::default(),
@@ -1119,6 +1127,57 @@ impl RandomService {
     /// monitor was not fed at all: on the bench a 0.4 g abort sat under 48
     /// blocks peaking at 0.608 g for the whole identification and nothing
     /// tripped.
+    /// Watch the identification while it measures: `sink` is given the band's
+    /// coherence (one value a control line, as [`Self::coherence_curve`] over the
+    /// band) from the record so far, after each segment. The final estimate is made
+    /// as before, from the whole record (Kevin, 2026-12-12: identification "should
+    /// be displaying the data as it comes in for the user to evaluate").
+    pub fn set_sysid_preview(&mut self, sink: SysidPreviewSink) {
+        self.sysid_preview = Some(sink);
+    }
+
+    /// Stop watching the identification (the sink is dropped).
+    pub fn clear_sysid_preview(&mut self) {
+        self.sysid_preview = None;
+    }
+
+    /// The running coherence over the band from the record so far, given to the
+    /// preview sink: aligned by the lag measured on the record, H1 at the loop's
+    /// block length. Nothing when no sink watches or the record is under two blocks.
+    fn publish_sysid_preview(&mut self, drive: &[f64], resp: &[f64]) {
+        if self.sysid_preview.is_none() {
+            return;
+        }
+        let nfft = self.loop_cfg.nfft;
+        let n = drive.len().min(resp.len());
+        if n < 2 * nfft {
+            return;
+        }
+        let (lo, hi) = self.loop_cfg.band_bins();
+        let fs = self.loop_cfg.fs_hz;
+        let (lag, ..) = measured_pipeline_lag(
+            &drive[..n],
+            &resp[..n],
+            fs,
+            hi as f64 * self.df_hz,
+            self.loop_cfg.window_len(),
+            false,
+        );
+        let lag = if lag < n.saturating_sub(nfft) { lag } else { 0 };
+        let (_, coh) = hertzforge_dsp::frf::h_estimate_h1_with_coherence(
+            &drive[..n - lag],
+            &resp[lag..n],
+            fs,
+            nfft,
+        );
+        if coh.len() < hi || lo >= hi {
+            return;
+        }
+        if let Some(sink) = self.sysid_preview.as_mut() {
+            sink(&coh[lo..hi]);
+        }
+    }
+
     pub fn run_sysid(&mut self, pretest_segments: usize) -> Result<(), ServiceError> {
         if !matches!(self.state, RunState::SysId) {
             return Err(ServiceError::BadState(format!(
@@ -1266,6 +1325,7 @@ impl RandomService {
             all_resp.extend(r);
             all_drive.extend(drive);
             ran += 1;
+            self.publish_sysid_preview(&all_drive, &all_resp);
         }
         if all_drive.len() < min_record {
             self.log.push(EventKind::Note {

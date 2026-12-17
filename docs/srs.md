@@ -252,5 +252,5 @@ resumes the run; otherwise it ends with a safe stop.
 | Stopped: nobody held control | No screen held control for the timeout, or the service shut down |
 | Aborted by a protection | A band outside the abort envelope, kinematics, drive, peak acceleration, or a monitor |
 | Stopped: the spectrum did not converge | Too many pulses at one level without a pass, or the run's pulse cap |
-| Held at identification | The coherence was too low |
+| Stopped at identification | The coherence was too low |
 | Stopped: no usable gains from the control law | The law missed too many calls in a row, or its first gains were not usable |

@@ -58,9 +58,9 @@ describe('the Explorer verbs', () => {
 		expect(explorerSteerVerbs(ctx('configured')).frequency.visible).toBe(false);
 	});
 
-	it('waits an Explorer dB step until there is a level to step from, and offers hold while a sweep moves', () => {
+	it('steps an Explorer level up from 0 V, and offers hold while a sweep moves', () => {
 		const quiet = explorerSteerVerbs(ctx('running', 'quiet', {}, { target_vpk: 0 }));
-		expect(quiet.levelStep.reason).toBe('The level is 0 V: set a level in volts first, then step it in dB.');
+		expect(quiet.levelStep.enabled).toBe(true);
 		expect(quiet.levelVolts.enabled).toBe(true);
 		const sweeping = explorerSteerVerbs(ctx('running', 'sweeping', {}, { sweep: { direction: 'up', rate_oct_per_min: 4, halted: false } }));
 		expect(sweeping.hold.enabled).toBe(true);

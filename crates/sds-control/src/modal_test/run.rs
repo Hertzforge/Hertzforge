@@ -946,6 +946,10 @@ impl ModalRun {
             record: Some(record),
             run_uid,
             hardware,
+            output_lookahead: caps
+                .output_buffer
+                .as_ref()
+                .map_or(0, |b| u64::from(b.min_lookahead_frames)),
             decay_warned: HashSet::new(),
             _guard: guard,
         };
@@ -1061,6 +1065,18 @@ impl ModalRun {
         } else {
             st0.block_frames as u64
         };
+        // How far the drives in a frame lead the inputs that answer them: on hardware, the
+        // drive written ahead into the station's output and into the service's own queue
+        // (two lookaheads, as Explorer's pipeline counts it) plus the input group delay.
+        // Only the display uses it: the measurement's own frames align on `input_delay`.
+        let drive_lead = if facts.hardware {
+            crate::explorer::config::pipeline_frames(
+                u32::try_from(facts.output_lookahead).unwrap_or(u32::MAX),
+                st0.group_delay_frames,
+            )
+        } else {
+            input_delay
+        };
         let lead_in = st0.lead_in_frames;
         {
             let mut d = lock(&self.display);
@@ -1129,14 +1145,8 @@ impl ModalRun {
                         }
                         for e in &ev {
                             if let Event::Taken { point, at } = e {
-                                let f = frame_show(
-                                    session,
-                                    *point,
-                                    *at,
-                                    &whole,
-                                    burst_len,
-                                    input_delay,
-                                );
+                                let f =
+                                    frame_show(session, *point, *at, &whole, burst_len, drive_lead);
                                 if f.is_some() {
                                     lock(&self.display).frame = f;
                                 }
@@ -1612,6 +1622,9 @@ struct Facts {
     record: Option<RunRecord>,
     run_uid: String,
     hardware: bool,
+    /// The drive the station writes ahead of what it plays, in frames: the drives in a frame
+    /// are recorded as written, this far ahead of the inputs that answer them.
+    output_lookahead: u64,
     /// The points whose measurement in progress has logged its decay warning.
     decay_warned: HashSet<usize>,
     _guard: Option<hertzforge_station::lock::LockGuard>,

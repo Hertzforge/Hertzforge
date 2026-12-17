@@ -50,7 +50,9 @@ These hold in every build, whoever changes what.
    arming. Control law files run only in the sandboxed law host. A channel table the service kept
    across a restart, or took from a project or a file, is refused at every module's arm until the
    operator applies it (`table_not_applied`, "Restored Tables" in `schema/PROTOCOL.md`); the one
-   check is `Table::arm_gate` in `crates/sds-control/src/table.rs`.
+   check is `Table::arm_gate` in `crates/sds-control/src/table.rs`. The desktop app applies a
+   restored table by itself only when its rows equal, value for value, the last table applied on
+   that computer.
 7. **The loop thread does no unbounded work.** File reading, the network and anything else that
    can block stay off it.
 

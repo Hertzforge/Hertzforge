@@ -48,5 +48,6 @@ pub use service::status::{
 };
 #[cfg(feature = "service")]
 pub use service::{
-    LawRole, MixedAdjustRefusal, MixedError, MixedLawFactories, MixedReport, MixedService,
+    IdentPreviewSink, LawRole, MixedAdjustRefusal, MixedError, MixedLawFactories, MixedReport,
+    MixedService,
 };

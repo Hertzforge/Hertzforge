@@ -117,10 +117,12 @@
 	<div class="state">
 		<span class="chip" title={chipTitle}><StateChip {run} words={acq.outcomeWords} stateWords={acq.stateWords} /></span>
 		<dl class="nums">
-			<div class="opt2">
-				<dt>Elapsed</dt>
-				<dd class="num" data-testid="run-elapsed" title={wallOnly ? 'Wall clock since the run started; station time once the run reports it' : undefined}>{clock(elapsed)}</dd>
-			</div>
+			{#if !acq.clockHidden}
+				<div class="opt2">
+					<dt>Elapsed</dt>
+					<dd class="num" data-testid="run-elapsed" title={wallOnly ? 'Wall clock since the run started; station time once the run reports it' : undefined}>{clock(elapsed)}</dd>
+				</div>
+			{/if}
 			{#if !acq.levelHidden}
 				<div>
 					<dt>Level</dt>

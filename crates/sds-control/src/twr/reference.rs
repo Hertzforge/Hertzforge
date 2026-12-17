@@ -38,8 +38,11 @@ pub const MAX_IMPORT_SAMPLES: usize = 1 << 23;
 /// The points the import's view is decimated to.
 pub const IMPORT_POINTS: usize = 2048;
 
-/// The largest step deviation a time column may have from its median step, a
-/// fraction of the step.
+/// The largest distance a time stamp may sit from the evenly spaced grid fitted
+/// through the column's first and last stamps, a fraction of the step. Measured on
+/// the stamps, not between them, so a column printed to a few decimals (a 10240 Hz
+/// record to 1 us, which moves a step by up to 1 %) reads, and a missing or
+/// doubled sample (a whole step) does not.
 const TIME_UNIFORMITY: f64 = 0.01;
 
 /// The unit a record is in when none is named.
@@ -260,23 +263,39 @@ fn read_delimited(
     let fs = match fs_hz {
         Some(f) => f,
         None => {
-            let mut steps: Vec<f64> = times.windows(2).map(|w| w[1] - w[0]).collect();
-            steps.sort_by(f64::total_cmp);
-            let median = steps[steps.len() / 2];
-            if median.is_nan() || median <= 0.0 {
+            let n = times.len();
+            let span = times[n - 1] - times[0];
+            if span.is_nan() || span <= 0.0 || times.windows(2).any(|w| w[1] <= w[0]) {
                 return Err("the time column does not increase".into());
             }
-            let worst = steps
+            // The rate is the span over the steps: exact to the stamps' printing,
+            // where the median step of a rounded column is off by the rounding.
+            let step = span / (n - 1) as f64;
+            let worst = times
                 .iter()
-                .map(|s| (s - median).abs() / median)
+                .enumerate()
+                .map(|(k, t)| (t - (times[0] + k as f64 * step)).abs() / step)
                 .fold(0.0f64, f64::max);
             if worst > TIME_UNIFORMITY {
                 return Err(format!(
-                    "the time column is not evenly spaced (a step is {}% off the median step)",
+                    "the time column is not evenly spaced (a stamp is {}% of a step off an \
+                     even spacing)",
                     num(sig(100.0 * worst, 3))
                 ));
             }
-            1.0 / median
+            // A column printed to a few decimals leaves the fitted rate a little off
+            // the rate it was written at (10240.009 Hz from a 10240 Hz record to 1
+            // us), and a station that runs at or above the rate it is asked then
+            // picks its next rate up. Where the whole-hertz rate is within what the
+            // printing allows, it is the rate.
+            let worst_s = worst * step;
+            let fs = 1.0 / step;
+            let allowed = fs * 2.0 * worst_s / span;
+            if (fs - fs.round()).abs() <= allowed {
+                fs.round()
+            } else {
+                fs
+            }
         }
     };
     Ok((fs, values))

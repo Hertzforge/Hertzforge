@@ -503,8 +503,14 @@ def text_layout(path: str | os.PathLike, *, delimiter: str | None = None,
     trailing = delimiter != ' ' and fields > 1 and all(
         len(parts) == fields and not parts[-1] for parts in sample)
 
+    def header_parts(i):
+        # a file of one column has no delimiter in its data, and its header
+        # ('Drive (V)') is one name, spaces and all, not words to count
+        return ([lines[i].strip()] if fields == 1 else
+                _split(lines[i], delimiter))
+
     def header_like(i):
-        parts = _split(lines[i], delimiter)
+        parts = header_parts(i)
         return (len(parts) == fields or trailing and len(parts) == fields - 1
                 ) and not _numeric(parts, decimal)
 
@@ -515,7 +521,7 @@ def text_layout(path: str | os.PathLike, *, delimiter: str | None = None,
             over = [i for i in above if i < units_at and header_like(i)]
             names_at = over[-1] if over else None
         elif nearest is not None and header_like(nearest):
-            parts = _split(lines[nearest], delimiter)
+            parts = header_parts(nearest)
             second = above[-2] if len(above) > 1 else None
             if (units_line is None and second is not None
                     and header_like(second) and any(parts)
@@ -528,8 +534,7 @@ def text_layout(path: str | os.PathLike, *, delimiter: str | None = None,
             raise ValueError(f'{label} {at + 1} is not above the data, which '
                              f'start on line {start + 1}')
 
-    headers = (_split(lines[names_at], delimiter) if names_at is not None
-               else [])
+    headers = (header_parts(names_at) if names_at is not None else [])
     if trailing and (len(headers) < fields or not headers[-1]):
         fields -= 1
     headers = (headers + [''] * fields)[:fields]
@@ -539,7 +544,7 @@ def text_layout(path: str | os.PathLike, *, delimiter: str | None = None,
         columns.append(column or f'column {k + 1}')
         units.append(unit)
     if units_at is not None:
-        row = (_split(lines[units_at], delimiter) + [''] * fields)[:fields]
+        row = (header_parts(units_at) + [''] * fields)[:fields]
         units = [cell.strip().strip('()[]') or units[k]
                  for k, cell in enumerate(row)]
     rate, rate_line, rate_problem = _preamble_rate(

@@ -330,7 +330,7 @@ the run has not earned.
 | A drive went over its abort | A drive's peak past its abort voltage |
 | A limit channel, or a kinematic limit | A monitored peak, or a control's velocity or displacement, over its limit |
 | The control law gave no usable drives | The law's answers were unusable (late, failed, or refused by a guard) too many times in a row, or it failed outright; the reason is named |
-| Held at identification | Too little coherence, or too little of a target on trusted lines |
+| Stopped at identification | Too little coherence, or too little of a target on trusted lines |
 | Stopped or aborted on command | Stop finishes the pulse in flight; Abort takes every drive down at once |
 | Nobody held control | Firing pauses when nobody holds control, and the run stops if nobody claims it in time |
 

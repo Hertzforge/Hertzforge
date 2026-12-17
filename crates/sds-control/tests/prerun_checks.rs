@@ -332,6 +332,49 @@ async fn a_classical_shock_review_hold_reports_the_pulse_coverage() {
     stop_and_read_the_record(&mut c, "shock", &checks).await;
 }
 
+/// An identification band that starts above most of the pulse's energy: the run
+/// holds before any pulse, and its end gives the check's words, which name the
+/// lines and what to change, not only the share (bench, 2026-12-13: the end read
+/// "the pulse has content outside the correctable band" with no way forward).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_classical_shock_held_at_identification_says_what_to_change() {
+    let mut o = options(
+        FixedScanner(Err(StationBuildError::NiDriverUnavailable(
+            "not installed on this test host".into(),
+        ))),
+        0.0,
+        Duration::from_secs(30),
+        Duration::from_secs(5),
+    );
+    o.shock_engine = None;
+    o.mimo_driver = None;
+    let addr = serve(Service::with_options(o)).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let config = json!({
+        "title": "Shock Held",
+        "pulse": {"shape": "half_sine", "amplitude_g": 1, "duration_ms": 11},
+        "acquisition": {"fs_hz": 20480},
+        "schedule": {"mode": "manual", "levels_db": [-12, 0], "pulses": [1, 1],
+                     "advance": "on_pass", "max_pulses_per_level": 5},
+        "spacing": {"cooling_s": 0.05, "settling_s": 0, "compute_s": 0},
+        "identification": {"duration_s": 2, "nfft": 1024, "band_hz": [300, 5000],
+                           "review": true},
+        "limits": {"drive_vpk_ceiling": 2, "drive_vpk_abort": 3}
+    });
+    c.ok("shock.configure", json!({ "config": config })).await;
+    c.ok("shock.start", json!({})).await;
+    let end = module_state(&mut c, "shock", "finished").await;
+    assert_eq!(end["end"]["outcome"], "held", "{end}");
+    let words = end["end"]["message"].as_str().unwrap();
+    assert!(words.contains("The most uncovered energy is at"), "{words}");
+    assert!(words.contains("Raise the identification drive"), "{words}");
+    assert!(
+        words.contains("choose a longer block (now 1024 points"),
+        "{words}"
+    );
+}
+
 /// The controller's own SRS service: the check reads every band centre against the
 /// identification.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

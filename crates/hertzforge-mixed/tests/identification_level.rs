@@ -71,3 +71,59 @@ fn the_identification_reaches_its_level_on_the_article_not_in_volts() {
         );
     }
 }
+
+/// The identification is handed out while it is measured: more than one estimate
+/// before the burst ends, each over more of the record, the last close to the plant,
+/// and none from the level probes (they are not the identification).
+#[test]
+fn the_identification_is_handed_out_while_the_burst_plays() {
+    use std::sync::{Arc, Mutex};
+    let gain = 2.0;
+    let c = config(vec![floor(0.01), tone("t1", fixed(250.0), 0.5)]);
+    let mut s = MixedService::new(
+        c,
+        table(),
+        flat_plant(gain),
+        hertzforge_module_abi::StationClass::HertzforgeSim,
+        1,
+        None,
+    )
+    .unwrap()
+    .with_block_frames(BLOCK);
+    s.arm().unwrap();
+    let seen: Arc<Mutex<Vec<hertzforge_mixed::MixedFrf>>> = Arc::default();
+    let into = seen.clone();
+    s.set_ident_preview(Box::new(move |f| into.lock().unwrap().push(f)));
+    s.run_sysid(0).unwrap();
+    s.clear_ident_preview();
+    let seen = seen.lock().unwrap();
+    assert!(
+        seen.len() >= 2,
+        "{} previews: the identification was not shown as it ran",
+        seen.len()
+    );
+    let last = seen.last().unwrap();
+    let fin = s.frf().unwrap();
+    assert_eq!(
+        last.lag_frames, fin.lag_frames,
+        "the preview's lag is the identification's"
+    );
+    let in_band: Vec<f32> = last
+        .h_mag2
+        .iter()
+        .zip(&fin.trusted)
+        .filter(|(_, t)| **t)
+        .map(|(h, _)| h.sqrt())
+        .collect();
+    assert!(!in_band.is_empty());
+    let mean = in_band.iter().sum::<f32>() / in_band.len() as f32;
+    assert!(
+        (mean as f64 - gain).abs() < 0.1 * gain,
+        "the last preview reads {mean} g/V on a {gain} g/V article"
+    );
+    assert!(
+        last.band_coherence > 0.9,
+        "the last preview's band coherence {}",
+        last.band_coherence
+    );
+}

@@ -23,6 +23,8 @@
 	const now = $derived(explorer.now);
 	const steps = $derived(explorer.setup.steps);
 	const any = $derived(Object.values(v).some((s) => s.visible));
+	/** The level is moving to a target other than the drive now. */
+	const moving = $derived(now?.target_vpk !== null && now?.target_vpk !== undefined && now.drive_vpk !== null && Math.abs(now.target_vpk - now.drive_vpk) > 5e-4);
 	let hintId = $state<ExplorerVerbId | null>(null);
 	const hint = $derived(hintId && v[hintId].visible && !v[hintId].enabled ? v[hintId].reason : null);
 	let gotoText = $state('');
@@ -95,7 +97,9 @@
 			<div class="head">
 				<h3>Level</h3>
 				<span class="big num" data-testid="explorer-steer-vpk">{vpk(now?.drive_vpk)}</span>
-				{#if now?.target_vpk !== null && now?.target_vpk !== undefined && now.drive_vpk !== null && Math.abs(now.target_vpk - now.drive_vpk) > 5e-4}<span class="sub num">to {vpk(now.target_vpk)}</span>{/if}
+				<!-- Always laid out, shown only while the level moves: the buttons under it never jump
+				     between a press and the next (bench, 2026-12-12). -->
+				<span class="sub num" class:idle={!moving} aria-hidden={!moving}>to {vpk(moving ? now?.target_vpk : (now?.drive_vpk ?? 0))}</span>
 			</div>
 			<div class="row" role="group" aria-label="Step the level">
 				<button class="btn sm" data-testid="explorer-level-coarse-down" aria-label="Down {dbStep(steps.coarse_db)}" aria-disabled={!v.levelStep.enabled} class:off={!v.levelStep.enabled} onclick={() => go('levelStep', () => explorer.stepLevel(-steps.coarse_db))} {...tip('levelStep')}>-{dbStep(steps.coarse_db)}</button>
@@ -157,6 +161,7 @@
 
 	.head {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: baseline;
 		gap: var(--sp-2);
 	}
@@ -175,12 +180,19 @@
 		font-size: 20px;
 		font-weight: var(--weight-strong);
 		color: var(--text-1);
+		/* a value never breaks between its number and its unit in the narrow panel */
+		white-space: nowrap;
 	}
 
 	.sub,
 	.unit {
 		font-size: var(--text-sm);
 		color: var(--text-3);
+		white-space: nowrap;
+	}
+
+	.sub.idle {
+		visibility: hidden;
 	}
 
 	.row {

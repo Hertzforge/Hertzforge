@@ -387,7 +387,16 @@ impl ServiceEngine {
                 trip: None,
             }),
             TwrState::Aborted => {
-                let message = sentence(st.abort_reason.as_deref().unwrap_or("the run aborted"));
+                let mut message = sentence(st.abort_reason.as_deref().unwrap_or("the run aborted"));
+                if let Some(TripKind::NotConverged { gate_pct, .. }) =
+                    st.trip.as_ref().map(|t| &t.kind)
+                {
+                    message.push_str(&noise_words(
+                        &svc.target_time(),
+                        svc.achieved_time(),
+                        *gate_pct,
+                    ));
+                }
                 Some(match st.trip.as_ref() {
                     Some(t) => end_of_trip(t, message),
                     None => EngineEnd {
@@ -500,6 +509,47 @@ pub fn level_words(level_db: f64) -> String {
 }
 
 /// The end a core trip makes, with its facts on the wire.
+/// Words for a level that did not gate on a rig whose control channel is noisy
+/// against that level's target: read in the record's quiet lead-in, with nothing
+/// played, the noise alone puts the rms error near the gate, and no correction of
+/// the law takes it out. Empty when the noise is small against the gate, or the
+/// lead-in is too short to read.
+pub(crate) fn noise_words(target: &[f64], achieved: &[f64], gate_pct: f64) -> String {
+    const QUIET_MIN: usize = 256;
+    let lead = target
+        .iter()
+        .take_while(|v| v.abs() < 1e-12)
+        .count()
+        .min(achieved.len());
+    let section: Vec<f64> = target
+        .iter()
+        .copied()
+        .filter(|v| v.abs() >= 1e-12)
+        .collect();
+    if lead < QUIET_MIN || section.is_empty() || gate_pct.is_nan() || gate_pct <= 0.0 {
+        return String::new();
+    }
+    let q = &achieved[..lead];
+    let mean = q.iter().sum::<f64>() / q.len() as f64;
+    let noise = (q.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / q.len() as f64).sqrt();
+    let target_rms = (section.iter().map(|x| x * x).sum::<f64>() / section.len() as f64).sqrt();
+    if target_rms <= 0.0 {
+        return String::new();
+    }
+    let noise_pct = 100.0 * noise / target_rms;
+    if noise_pct < 0.5 * gate_pct {
+        return String::new();
+    }
+    format!(
+        " Before the record, with nothing played, the control channel already read {} g rms \
+         of noise, {} % of this level's target rms, against a gate of {} %, so this level may \
+         never gate on this rig. Start the schedule at a higher level, or set a wider gate.",
+        num(sig(noise, 3)),
+        num(sig(noise_pct, 3)),
+        num(sig(gate_pct, 3))
+    )
+}
+
 pub fn end_of_trip(t: &TwrTrip, message: String) -> EngineEnd {
     let trip = |facts| {
         Some(Trip {
@@ -1672,5 +1722,27 @@ mod tests {
             (0, 0),
             "nothing played"
         );
+    }
+}
+
+#[cfg(test)]
+mod noise_tests {
+    use super::noise_words;
+
+    /// The bench of 2026-12-13: a lead-in of 0.1 g rms noise against a target of
+    /// 0.45 g rms is 22 % of it, over a 10 % gate: the end says why.
+    #[test]
+    fn noise_near_the_gate_is_named() {
+        let mut target = vec![0.0; 512];
+        target.extend((0..4096).map(|k| if k % 2 == 0 { 0.45 } else { -0.45 }));
+        let mut achieved: Vec<f64> = (0..512)
+            .map(|k| if k % 2 == 0 { 0.1 } else { -0.1 })
+            .collect();
+        achieved.extend(target[512..].iter().copied());
+        let s = noise_words(&target, &achieved, 10.0);
+        assert!(s.contains("0.1 g rms"), "{s}");
+        assert!(s.contains("22.2 %"), "{s}");
+        assert!(noise_words(&target, &achieved, 60.0).is_empty());
+        assert!(noise_words(&target[400..], &achieved[400..], 10.0).is_empty());
     }
 }
