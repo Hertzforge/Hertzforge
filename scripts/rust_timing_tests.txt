@@ -713,3 +713,51 @@ sds-control  test:mimo_sine_law_check  mimo_sine_a_case_line_carries_the_law_cal
 sds-control  test:mimo_sine_law_check  mimo_sine_check_followed_poles_through_the_service
 sds-control  test:mimo_sine_sim_run  mimo_sine_a_dwell_on_the_linear_four_by_four_completes_under_matrix
 hertzforge-sine-laws  test:law_file_check  on_the_checks_cpu_clock_a_busy_law_file_still_fails_and_the_same_file_behaving_passes
+
+# The DT9837A backend on its emulator and on the fake DT-Open Layers SDK: the output
+# service thread checks the drive writer against the wall clock (a 200 ms silence limit,
+# a 2 ms service period), so a loaded runner starves the test's writer and the service
+# trips as it should on hardware (merge-queue run for #793, 2026-12-17, macOS).
+hertzforge-hal-dt9837  lib  conformance::emulator::a_device_underrun_ends_the_run_at_zero
+hertzforge-hal-dt9837  lib  conformance::emulator::a_stalled_writer_stops_the_output_at_zero_and_the_next_read_says_why
+hertzforge-hal-dt9837  lib  conformance::emulator::abort_tapers_the_drive_to_zero_within_25_ms
+hertzforge-hal-dt9837  lib  conformance::emulator::an_abort_replaces_the_queued_drive_instead_of_playing_it_out
+hertzforge-hal-dt9837  lib  conformance::emulator::an_input_at_98_percent_of_its_range_latches_the_overload
+hertzforge-hal-dt9837  lib  conformance::emulator::an_input_overrun_is_an_error_not_skipped_data
+hertzforge-hal-dt9837  lib  conformance::emulator::an_output_that_will_not_stop_plays_zeros_and_the_stop_is_retried
+hertzforge-hal-dt9837  lib  conformance::emulator::an_unplug_mid_run_is_disconnected
+hertzforge-hal-dt9837  lib  conformance::emulator::stop_tapers_the_drive_to_zero_over_250_ms
+hertzforge-hal-dt9837  lib  conformance::emulator::the_output_to_input_offset_is_measured_at_each_start_and_kept_steady
+hertzforge-hal-dt9837  lib  conformance::openlayers::a_device_underrun_ends_the_run_at_zero
+hertzforge-hal-dt9837  lib  conformance::openlayers::a_stalled_writer_stops_the_output_at_zero_and_the_next_read_says_why
+hertzforge-hal-dt9837  lib  conformance::openlayers::abort_tapers_the_drive_to_zero_within_25_ms
+hertzforge-hal-dt9837  lib  conformance::openlayers::an_abort_replaces_the_queued_drive_instead_of_playing_it_out
+hertzforge-hal-dt9837  lib  conformance::openlayers::an_input_at_98_percent_of_its_range_latches_the_overload
+hertzforge-hal-dt9837  lib  conformance::openlayers::an_input_overrun_is_an_error_not_skipped_data
+hertzforge-hal-dt9837  lib  conformance::openlayers::an_output_that_will_not_stop_plays_zeros_and_the_stop_is_retried
+hertzforge-hal-dt9837  lib  conformance::openlayers::an_unplug_mid_run_is_disconnected
+hertzforge-hal-dt9837  lib  conformance::openlayers::stop_tapers_the_drive_to_zero_over_250_ms
+hertzforge-hal-dt9837  lib  conformance::openlayers::the_output_to_input_offset_is_measured_at_each_start_and_kept_steady
+hertzforge-hal-dt9837  lib  backend::tests::a_service_that_cannot_start_leaves_no_output_running
+hertzforge-hal-dt9837  lib  ring::tests::a_trip_whose_stop_fails_plays_zeros_and_the_stop_is_retried
+hertzforge-hal-dt9837  lib  ring::tests::the_service_thread_stops_the_output_and_writes_zero_on_a_silent_writer
+hertzforge-hal-dt9837  lib  ring::tests::the_service_thread_stops_the_output_and_writes_zero_on_underrun
+hertzforge-hal-dt9837  lib  openlayers::tests::a_buffer_handed_past_the_loops_frontier_is_an_underrun
+hertzforge-hal-dt9837  lib  openlayers::tests::a_dry_ready_queue_is_an_underrun
+hertzforge-hal-dt9837  lib  openlayers::tests::the_keeper_thread_keeps_the_input_moving_when_nobody_reads
+hertzforge-hal-dt9837  test:emulated_backend  a_panic_in_the_output_service_stops_the_output_and_faults_the_run
+hertzforge-hal-dt9837  test:emulated_backend  a_reader_one_sample_past_a_ring_behind_is_an_overrun
+hertzforge-hal-dt9837  test:emulated_backend  a_stalled_writer_stops_the_output_at_zero_and_the_next_read_says_why
+hertzforge-hal-dt9837  test:emulated_backend  a_writer_back_after_the_frontier_passed_hears_the_underrun
+hertzforge-hal-dt9837  test:emulated_backend  abort_tapers_the_drive_to_zero_within_25_ms
+hertzforge-hal-dt9837  test:emulated_backend  an_abort_replaces_the_queued_drive_instead_of_playing_it_out
+hertzforge-hal-dt9837  test:emulated_backend  an_input_at_98_percent_of_its_range_latches_the_overload
+hertzforge-hal-dt9837  test:emulated_backend  an_input_overrun_is_an_error_not_skipped_data
+hertzforge-hal-dt9837  test:emulated_backend  an_output_that_will_not_stop_plays_zeros_and_the_stop_is_retried
+hertzforge-hal-dt9837  test:emulated_backend  an_overload_stays_latched_across_starts_until_the_next_configure
+hertzforge-hal-dt9837  test:emulated_backend  an_unplug_mid_run_is_disconnected
+hertzforge-hal-dt9837  test:emulated_backend  iepe_inputs_settle_before_arm_returns
+hertzforge-hal-dt9837  test:emulated_backend  stop_tapers_the_drive_to_zero_over_250_ms
+hertzforge-hal-dt9837  test:emulated_backend  the_output_to_input_offset_is_measured_at_each_start_and_kept_steady
+hertzforge-hal-dt9837  test:emulated_backend  the_stop_taper_starts_from_the_clipped_drive_and_is_what_played
+hertzforge-hal-dt9837  test:engine_loopback  a_sine_servo_converges_in_loopback_and_the_end_tapers_to_zero
