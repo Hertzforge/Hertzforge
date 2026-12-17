@@ -39,7 +39,7 @@ use crate::random::view::{End, RecordRef, State};
 use crate::record::tap::{self, Recording};
 use crate::record::{LogHandle, ProblemFn, RecordOptions, RecordStatus, RunRecord};
 use crate::sim_plant::PlantFile;
-use crate::station::{self, NiScanner, StationPlan};
+use crate::station::{self, NiScanner};
 use crate::table::{Item, Report};
 use crate::views::Role;
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
@@ -2209,13 +2209,7 @@ impl Actor {
             hertzforge_station::try_build_station_backend(BackendKind::Sim, &spec)
                 .map_err(station::build_refusal)?
         } else {
-            let (ins, outs) = hertzforge_station::physical_from_table(&table);
-            let plan = StationPlan::Ni {
-                devices: ctx.ni_devices.clone(),
-                inputs: ins,
-                outputs: outs,
-                fs_hz: fs,
-            };
+            let plan = station::hardware_plan(&ctx.selection, &table, fs)?;
             station::build(&plan, &*self.opts.scanner)?
         };
         if let Some(f) = &self.opts.station_built {
@@ -2232,7 +2226,10 @@ impl Actor {
                 .map_err(|e| match e {
                     hertzforge_station::lock::LockError::Held(h) => refused(
                         "hardware_busy",
-                        format!("Another program holds the NI hardware: {}", h.advice()),
+                        format!(
+                            "Another program holds the station's hardware: {}",
+                            h.advice()
+                        ),
                     ),
                     hertzforge_station::lock::LockError::Io(m) => {
                         refused("arm_refused", format!("The station refused to arm: {m}"))

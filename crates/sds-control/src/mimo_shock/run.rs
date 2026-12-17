@@ -534,7 +534,10 @@ impl Actor {
                     hertzforge_station::lock::LockError::Held(h) => MethodError::named(
                         ErrorCode::Refused,
                         "hardware_busy",
-                        format!("Another program holds the NI hardware: {}", h.advice()),
+                        format!(
+                            "Another program holds the station's hardware: {}",
+                            h.advice()
+                        ),
                     )
                     .with_detail(json!({"holder": h.advice()})),
                     hertzforge_station::lock::LockError::Io(m) => refuse("arm_refused", m),
@@ -574,13 +577,7 @@ impl Actor {
         );
         let station_facts = crate::shock::record::StationFacts {
             source: crate::station::source_of(class),
-            station: rec::station_member(
-                matches!(&ctx.station, StationPlan::Sim { .. }),
-                class,
-                &provenance,
-                &ctx.devices,
-                &caps,
-            ),
+            station: rec::station_member(class, &provenance, &ctx.devices, &caps),
             sim: rec::sim_value(&ctx.station, class),
             build: rec::build_value(provenance.core_build),
             output_latency: match &caps.output_buffer {
@@ -619,11 +616,7 @@ impl Actor {
         self.view.actual = true;
         self.view.clock = Some("shared");
         self.view.station = crate::shock::view::StationRef {
-            kind: if matches!(ctx.station, StationPlan::Sim { .. }) {
-                "sim"
-            } else {
-                "ni"
-            },
+            kind: ctx.station.kind(),
             class: crate::station::class_name(class),
             devices: provenance
                 .device_ids

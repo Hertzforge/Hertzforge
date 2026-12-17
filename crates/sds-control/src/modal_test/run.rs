@@ -719,7 +719,10 @@ impl ModalRun {
                 .map_err(|e| match e {
                     hertzforge_station::lock::LockError::Held(h) => refuse(
                         "hardware_busy",
-                        format!("Another program holds the NI hardware: {}", h.advice()),
+                        format!(
+                            "Another program holds the station's hardware: {}",
+                            h.advice()
+                        ),
                     ),
                     hertzforge_station::lock::LockError::Io(m) => {
                         refuse("arm_refused", format!("The station refused to arm: {m}"))

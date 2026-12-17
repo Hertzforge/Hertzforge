@@ -237,6 +237,11 @@ describe('stationWords', () => {
 		expect(stationWords({ source: 'HARDWARE', cls: 'ni_real' })).toEqual({ text: 'NI hardware', sim: false });
 		expect(stationWords(null)).toBeNull();
 	});
+
+	it('names a DT9837A by its class: the emulator is simulated, a card is experimental hardware', () => {
+		expect(stationWords({ source: 'SIM', cls: 'dt9837_emulated' })).toEqual({ text: 'DT9837A emulator', sim: true });
+		expect(stationWords({ source: 'HARDWARE', cls: 'dt9837_real' })).toEqual({ text: 'DT9837A hardware, experimental', sim: false });
+	});
 });
 
 describe('readyNote', () => {

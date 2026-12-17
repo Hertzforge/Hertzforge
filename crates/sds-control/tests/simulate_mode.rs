@@ -85,6 +85,13 @@ async fn the_simulator_is_the_only_station_and_ni_is_never_scanned_for() {
         e["message"].as_str().unwrap().contains("--simulate"),
         "the refusal says why: {e}"
     );
+    let e = c
+        .refused(
+            "station.select",
+            json!({"kind": "dt9837", "devices": ["DT9837A-1"], "acknowledge_experimental": true}),
+        )
+        .await;
+    assert_eq!(e["reason"], "simulate_only", "{e}");
     assert_eq!(
         c.ok("station.list", json!({})).await["selected"]["kind"],
         "sim"
@@ -95,8 +102,9 @@ async fn the_simulator_is_the_only_station_and_ni_is_never_scanned_for() {
     let (mut c, scans) = client(false, 0.0).await;
     let list = c.ok("station.list", json!({})).await;
     let stations = list["stations"].as_array().unwrap();
-    assert_eq!(stations.len(), 2, "{list}");
+    assert_eq!(stations.len(), 3, "{list}");
     assert_eq!(stations[1]["kind"], "ni");
+    assert_eq!(stations[2]["kind"], "dt9837");
     let e = c
         .refused(
             "station.select",
@@ -609,7 +617,7 @@ async fn the_process_not_in_simulate_mode_keeps_them_in_the_data_folder() {
             .as_array()
             .unwrap()
             .len(),
-        2
+        3
     );
     let folder = table_and_run(&mut c, None).await;
     assert_eq!(

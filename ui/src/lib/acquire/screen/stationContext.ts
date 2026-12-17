@@ -3,9 +3,10 @@
  * workspace. While no run is live the header names this station, not the last run's, so a screen
  * whose last run was on the simulator does not say Simulator once NI is chosen (2026-12-12).
  */
+import type { StationClass } from '$lib/protocol/types';
 import { getContext, setContext } from 'svelte';
 
-export type StationSource = { source: 'SIM' | 'HARDWARE'; cls: 'sim' | 'ni_simulated' | 'ni_real' };
+export type StationSource = { source: 'SIM' | 'HARDWARE'; cls: StationClass };
 
 const KEY = Symbol('hertzforge-next-station');
 

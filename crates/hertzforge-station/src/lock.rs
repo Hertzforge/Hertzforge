@@ -60,8 +60,10 @@ pub struct LockHolder {
     pub bind: String,
     /// Unix seconds at acquisition.
     pub since_unix: u64,
-    /// The station it claimed (`"sim"` / `"ni"`). A Sim holder does NOT block the
-    /// app's NI station - it holds no devices - and saying which it is lets the
+    /// The station it claimed: the daemon writes its configured kind (`"sim"`,
+    /// `"ni"`, `"dt9837"`), the control service the built station's label
+    /// (`"NI-REAL"`, `"DT9837-REAL"`, ...). A Sim holder does NOT block the app's
+    /// hardware station - it holds no devices - and saying which it is lets the
     /// reader make that distinction.
     pub station: String,
 }
@@ -81,8 +83,13 @@ impl LockHolder {
     /// Does this holder claim HARDWARE? A Sim holder blocks nothing on the DAQmx
     /// side, and reporting it as a blocker would train the operator to ignore the
     /// message that matters.
+    ///
+    /// Only the simulator's two names (its kind and its label) answer no. Every
+    /// other name, a station added later included, answers yes: a holder wrongly
+    /// reported as a blocker costs a look, one wrongly waved through costs a
+    /// refused arm with no explanation.
     pub fn holds_hardware(&self) -> bool {
-        self.station == "ni"
+        !matches!(self.station.as_str(), "sim" | "HERTZFORGE-SIM")
     }
 }
 
@@ -446,5 +453,40 @@ mod tests {
             station: "sim".into(),
         };
         assert!(!sim.holds_hardware());
+        let sim_label = LockHolder {
+            station: "HERTZFORGE-SIM".into(),
+            ..sim.clone()
+        };
+        assert!(!sim_label.holds_hardware());
+    }
+
+    /// The control service takes the lock with the station's LABEL (`NI-REAL`,
+    /// `DT9837-REAL`, ...) and the daemon with its configured KIND (`ni`,
+    /// `dt9837`); both name hardware, and a holder that names a station this
+    /// build does not know is reported as holding hardware rather than waved
+    /// through as a simulator.
+    ///
+    /// RED-MUTATION: compare the station with `"ni"` alone and every label, and
+    /// the `dt9837` kind, read as "holds no hardware".
+    #[test]
+    fn every_hardware_station_name_claims_hardware() {
+        for station in [
+            "ni",
+            "dt9837",
+            "NI-REAL",
+            "NI-SIM (driver-simulated)",
+            "DT9837-REAL",
+            "DT9837-EMU (emulated)",
+            "a-station-added-later",
+        ] {
+            let h = LockHolder {
+                pid: 1,
+                host: "h".into(),
+                bind: "x:1".into(),
+                since_unix: 1,
+                station: station.into(),
+            };
+            assert!(h.holds_hardware(), "{station} holds hardware");
+        }
     }
 }

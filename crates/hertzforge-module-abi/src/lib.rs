@@ -414,18 +414,27 @@ pub enum StationClass {
     NiSimulated,
     /// The NI backend on physical hardware (serial badge).
     NiReal,
+    /// The DT9837A backend on its emulator: the backend's own driver contract
+    /// played by a model of the card. Held to every hardware rule (it is a
+    /// hardware station), and its runs are marked SIM.
+    Dt9837Emulated,
+    /// The DT9837A backend on a physical card. Runs are marked HARDWARE.
+    Dt9837Real,
 }
 
 impl StationClass {
-    /// Is this a HARDWARE station (`NI-SIM` union `NI-REAL`)? The abort-latency rule
-    /// binds these and exempts `HertzforgeSim`.
+    /// Is this a HARDWARE station (`NI-SIM`, `NI-REAL`, `DT9837-EMU`, `DT9837-REAL`)?
+    /// The abort-latency rule binds these and exempts `HertzforgeSim`.
     ///
     /// Written as a full match with no wildcard on purpose: a station class added
     /// later does not compile until it is placed here, so it can never fall through
     /// to the simulator's exemption from the abort-latency rule.
     pub fn is_hardware(&self) -> bool {
         match self {
-            StationClass::NiSimulated | StationClass::NiReal => true,
+            StationClass::NiSimulated
+            | StationClass::NiReal
+            | StationClass::Dt9837Emulated
+            | StationClass::Dt9837Real => true,
             StationClass::HertzforgeSim => false,
         }
     }
@@ -437,6 +446,8 @@ impl fmt::Display for StationClass {
             StationClass::HertzforgeSim => write!(f, "HERTZFORGE-SIM"),
             StationClass::NiSimulated => write!(f, "NI-SIM (driver-simulated)"),
             StationClass::NiReal => write!(f, "NI-REAL"),
+            StationClass::Dt9837Emulated => write!(f, "DT9837-EMU (emulated)"),
+            StationClass::Dt9837Real => write!(f, "DT9837-REAL"),
         }
     }
 }
@@ -1352,7 +1363,12 @@ mod tests {
     #[test]
     fn a_hardware_station_with_a_drive_path_refuses_without_an_abort_bound() {
         let caps = host_caps(); // abort_latency_bound: None
-        for station in [StationClass::NiSimulated, StationClass::NiReal] {
+        for station in [
+            StationClass::NiSimulated,
+            StationClass::NiReal,
+            StationClass::Dt9837Emulated,
+            StationClass::Dt9837Real,
+        ] {
             let err = arm_gate(
                 &caps,
                 station,
@@ -1374,7 +1390,12 @@ mod tests {
             abort_latency_bound: Some(std::time::Duration::from_millis(160)),
             ..host_caps()
         };
-        for station in [StationClass::NiSimulated, StationClass::NiReal] {
+        for station in [
+            StationClass::NiSimulated,
+            StationClass::NiReal,
+            StationClass::Dt9837Emulated,
+            StationClass::Dt9837Real,
+        ] {
             assert_eq!(
                 arm_gate(
                     &bounded,
@@ -1408,6 +1429,8 @@ mod tests {
         assert!(!StationClass::HertzforgeSim.is_hardware());
         assert!(StationClass::NiSimulated.is_hardware());
         assert!(StationClass::NiReal.is_hardware());
+        assert!(StationClass::Dt9837Emulated.is_hardware());
+        assert!(StationClass::Dt9837Real.is_hardware());
     }
 
     /// A capture-only run has no drive path, so the abort rule does not bind it

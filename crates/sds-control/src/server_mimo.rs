@@ -12,7 +12,7 @@ use crate::mimo::{view as mview, MimoRun};
 use crate::protocol::{self, ErrorCode, MethodError};
 use crate::random::config::Grid;
 use crate::random::view::{State, StationRef};
-use crate::station::{self, Selection};
+use crate::station;
 use crate::table::{self, Report};
 use hertzforge_random_laws::LawCatalog;
 use serde_json::{json, Map, Value};
@@ -94,18 +94,15 @@ impl Service {
         ),
         MethodError,
     > {
-        let (table, kind, class, table_report, ni_devices, plant) = {
+        let (table, kind, class, table_report, selection, plant) = {
             let inner = self.inner.lock().await;
-            let kind = match inner.stations.selected() {
-                Selection::Sim => "sim",
-                Selection::Ni { .. } => "ni",
-            };
+            let kind = inner.stations.selected().kind();
             (
                 inner.table.table.clone(),
                 kind,
                 station::class_name(inner.stations.class()),
                 table::validate(&inner.table.table, &inner.ctx()),
-                ni_devices(inner.stations.selected()),
+                inner.stations.selected().clone(),
                 inner.stations.given_plant().cloned(),
             )
         };
@@ -133,7 +130,7 @@ impl Service {
             class,
             kind,
             table: Some(table_now),
-            ni_devices,
+            selection,
             plant,
             run_id: String::new(),
             revision: 0,
@@ -179,27 +176,9 @@ impl Service {
         inner.mimo_runs += 1;
         let id = format!("m-{:04}", inner.mimo_runs);
         let station = StationRef {
-            kind: match inner.stations.selected() {
-                Selection::Sim => "sim",
-                Selection::Ni { .. } => "ni",
-            },
+            kind: inner.stations.selected().kind(),
             class: station::class_name(inner.stations.class()),
-            devices: match inner.stations.selected() {
-                Selection::Sim => Vec::new(),
-                Selection::Ni { devices } => devices
-                    .iter()
-                    .map(|d| {
-                        let sn = inner
-                            .stations
-                            .devices()
-                            .iter()
-                            .find(|x| &x.id == d)
-                            .map(|x| x.serial.clone())
-                            .unwrap_or_default();
-                        (d.clone(), sn)
-                    })
-                    .collect(),
-            },
+            devices: inner.stations.device_serials(),
         };
         let grid = Grid {
             fs_hz: parsed.estimation.fs_hz,
@@ -299,12 +278,9 @@ impl Service {
             }
             let ctx = StartContext {
                 class: station::class_name(inner.stations.class()),
-                kind: match inner.stations.selected() {
-                    Selection::Sim => "sim",
-                    Selection::Ni { .. } => "ni",
-                },
+                kind: inner.stations.selected().kind(),
                 table: Some(inner.table.table.clone()),
-                ni_devices: ni_devices(inner.stations.selected()),
+                selection: inner.stations.selected().clone(),
                 plant: inner.stations.given_plant().cloned(),
                 run_id: run.id.clone(),
                 revision: inner.table.revision,
@@ -865,14 +841,6 @@ impl Service {
             }
             Err(e) => eprintln!("sds-control: mimo_random.data frame not encoded: {e}"),
         }
-    }
-}
-
-/// The NI devices a station selection names.
-fn ni_devices(sel: &Selection) -> Vec<String> {
-    match sel {
-        Selection::Sim => Vec::new(),
-        Selection::Ni { devices } => devices.clone(),
     }
 }
 

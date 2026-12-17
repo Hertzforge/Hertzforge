@@ -1069,6 +1069,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "hertzforge-hal-dt9837"
+version = "0.1.52"
+dependencies = [
+ "hertzforge-channel-table",
+ "hertzforge-dsp",
+ "hertzforge-engine",
+ "hertzforge-hal",
+ "libloading",
+]
+
+[[package]]
 name = "hertzforge-hal-ni"
 version = "0.1.52"
 dependencies = [
@@ -1902,6 +1913,7 @@ dependencies = [
  "hertzforge-engine",
  "hertzforge-explorer-host",
  "hertzforge-hal",
+ "hertzforge-hal-dt9837",
  "hertzforge-hal-ni",
  "hertzforge-hal-sim",
  "hertzforge-module-abi",

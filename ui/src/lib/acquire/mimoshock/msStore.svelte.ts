@@ -17,7 +17,7 @@
 import { actionable } from '$lib/acquire/table';
 import { untrack } from 'svelte';
 import type { ServiceClient } from '$lib/protocol/client.svelte';
-import type { ChannelRow, LogEntry, RunRecordRef, View } from '$lib/protocol/types';
+import type { ChannelRow, LogEntry, RunRecordRef, View, StationClass } from '$lib/protocol/types';
 import type { LawsListResult } from '$lib/protocol/mimo';
 import {
 	MIMO_SHOCK_TOPICS,
@@ -382,7 +382,7 @@ export class MimoShockStore {
 		return this.status?.elapsed_s ?? null;
 	}
 
-	get source(): { source: 'SIM' | 'HARDWARE'; cls: 'sim' | 'ni_simulated' | 'ni_real' } | null {
+	get source(): { source: 'SIM' | 'HARDWARE'; cls: StationClass } | null {
 		const s = this.status;
 		if (s?.source && s.station) return { source: s.source, cls: s.station.class };
 		return this.acq.source;

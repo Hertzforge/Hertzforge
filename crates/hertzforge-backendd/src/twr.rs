@@ -106,6 +106,7 @@
 //! The staged record SURVIVES `SetProfile` (that is the point of keying by digest) and
 //! dies at `Reset`.
 
+use crate::config::StationDevices;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -599,7 +600,7 @@ pub struct TwrHost {
     /// safe-stop has to finish inside.
     controller_timeout_s: f64,
     kind: BackendKind,
-    ni_devices: Vec<String>,
+    devices: StationDevices,
 }
 
 /// One unit of work the pump performs under the service mutex.
@@ -639,7 +640,7 @@ impl TwrHost {
     /// parameter that looks like a capability.
     pub fn new(
         kind: BackendKind,
-        ni_devices: Vec<String>,
+        devices: impl Into<StationDevices>,
         tx: tokio::sync::broadcast::Sender<DisplayBatch>,
         controller_timeout_s: f64,
     ) -> Self {
@@ -673,7 +674,7 @@ impl TwrHost {
             tap_dropped: Arc::new(AtomicU64::new(0)),
             controller_timeout_s,
             kind,
-            ni_devices,
+            devices: devices.into(),
         }
     }
 
@@ -790,9 +791,10 @@ impl TwrHost {
         // there at configure, exactly as every other module's does.
         let build_fs = match self.kind {
             BackendKind::Ni => hertzforge_station::NI_BUILD_RATE_HZ,
-            _ => staged.fs_hz,
+            BackendKind::Dt9837 => hertzforge_station::DT9837_BUILD_RATE_HZ,
+            BackendKind::Sim => staged.fs_hz,
         };
-        let station = build_twr_station(self.kind, &self.ni_devices, &table, build_fs)?;
+        let station = build_twr_station(self.kind, &self.devices, &table, build_fs)?;
         tracing::info!(target: "hertzforge::backendd", "{}", station.provenance.log_line());
         let station_class = station.station;
 
@@ -1429,7 +1431,8 @@ impl TwrHost {
         // is said here so the operator learns at upload rather than minutes later.
         let build_fs = match self.kind {
             BackendKind::Ni => hertzforge_station::NI_BUILD_RATE_HZ,
-            _ => fs_hz,
+            BackendKind::Dt9837 => hertzforge_station::DT9837_BUILD_RATE_HZ,
+            BackendKind::Sim => fs_hz,
         };
         if fs_hz > build_fs * (1.0 + 1e-9) {
             return Err(ProtocolError::Refused {
@@ -2554,7 +2557,7 @@ fn now_ms() -> u64 {
 /// module they are not running.
 fn build_twr_station(
     kind: BackendKind,
-    ni_devices: &[String],
+    devices: &StationDevices,
     table: &ChannelTable,
     fs_hz: f64,
 ) -> Result<hertzforge_station::StationBackend, ProtocolError> {
@@ -2607,7 +2610,7 @@ fn build_twr_station(
     }
 
     let (phys_in, phys_out) = hertzforge_station::physical_from_table(table);
-    let spec = StationSpec {
+    let spec = devices.complete(StationSpec {
         // A WIRE, not a resonance plant - the choice `shock.rs` and `explorer.rs` both
         // state: the HERTZFORGE-SIM analogue of this bench is AO jumpered to AI with nothing
         // downstream, and a resonator would make every replicated record a statement
@@ -2629,10 +2632,11 @@ fn build_twr_station(
             derive_inputs: n_inputs.max(1),
             derive_outputs: 1,
             iepe: false,
-            restrict_devices: ni_devices.to_vec(),
+            restrict_devices: devices.ni.clone(),
         },
         ni_block_frames: hertzforge_hal::default_block_frames(fs_hz),
-    };
+        ..StationSpec::default()
+    });
     try_build_station_backend(kind, &spec).map_err(|e| {
         tracing::warn!(target: "hertzforge::backendd", "twr station refused: {e}");
         ProtocolError::Refused {

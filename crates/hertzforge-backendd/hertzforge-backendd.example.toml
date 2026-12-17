@@ -12,11 +12,18 @@ bind = "127.0.0.1:8765"
 # The shared admission token every front end presents at the handshake. Change it.
 token = "change-me"
 
-# The station this daemon builds for its modules: "sim" or "ni".
+# The station this daemon builds for its modules: "sim", "ni" or "dt9837".
 station = "sim"
 
 # Which NI devices to bind when station = "ni". Empty = every device the scan finds.
 # ni_devices = ["cDAQ9178Sim1Mod1", "cDAQ9178Sim1Mod2"]
+
+# Which DT9837A device to bind when station = "dt9837". Unset = the scan's only device.
+# A physical DT9837A is an experimental station: inputs are supported for recording
+# and modal acquisition; output and closed-loop runs stay refused until it is verified
+# on the bench. The daemon builds one only with acknowledge_experimental = true.
+# dt9837_device = "DT9837A-1"
+# acknowledge_experimental = false
 
 # Seconds between heartbeat pings; three missed beats and the peer is treated as gone.
 heartbeat_s = 5.0

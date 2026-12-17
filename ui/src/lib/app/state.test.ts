@@ -2054,3 +2054,16 @@ describe('what the selection can take', () => {
 		expect(a.actionsError, 'an answer takes the reason down').toBeNull();
 	});
 });
+
+describe('the mock DT9837A scan', () => {
+	it('lists a card, the emulator, both or neither from mock_dt9837', () => {
+		const of = (q: string) => {
+			const m = readConfig(q).mockControl;
+			return [m.dt9837Card ?? false, m.dt9837Emulator ?? false];
+		};
+		expect(of('')).toEqual([false, false]);
+		expect(of('?mock_dt9837=card')).toEqual([true, false]);
+		expect(of('?mock_dt9837=emulator')).toEqual([false, true]);
+		expect(of('?mock_dt9837=both')).toEqual([true, true]);
+	});
+});

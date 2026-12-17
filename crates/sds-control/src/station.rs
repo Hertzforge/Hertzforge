@@ -1,13 +1,14 @@
-//! Stations (schema/PROTOCOL.md, "Stations"): the simulator and NI-DAQmx hardware.
+//! Stations (schema/PROTOCOL.md, "Stations"): the simulator, NI-DAQmx hardware and
+//! the DT9837A.
 //!
 //! Every station is built through `hertzforge-station`, the controller's one
 //! construction point, and never falls back to the simulator: a missing, busy or
-//! refused NI selection is refused by name. Selecting opens nothing; the station is
-//! built when a run arms ([`build`]).
+//! refused hardware selection is refused by name. Selecting opens nothing; the
+//! station is built when a run arms ([`build`]).
 //!
-//! The NI scan sits behind [`NiScanner`] so the selection and binding rules are
-//! tested on a computer with no NI driver ([`FixedScanner`]). The real scanner is
-//! the station crate's own scan.
+//! The hardware scans sit behind [`NiScanner`] so the selection and binding rules are
+//! tested on a computer with no driver ([`FixedScanner`], [`FixedScans`]). The real
+//! scanner is the station crate's own scans.
 
 use crate::protocol::{ErrorCode, MethodError};
 use crate::sim_plant::PlantFile;
@@ -15,8 +16,8 @@ use hertzforge_channel_table::ChannelTable;
 use hertzforge_hal::DiscoveredDevice;
 use hertzforge_module_abi::StationClass;
 use hertzforge_station::{
-    BackendKind, NiSelection, SimPlant, SimPlantSpec, SimTwrStructure, StationBackend,
-    StationBuildError, StationSpec,
+    BackendKind, Dt9837Selection, NiSelection, SimPlant, SimPlantSpec, SimTwrStructure,
+    StationBackend, StationBuildError, StationSpec,
 };
 use serde_json::{json, Map, Value};
 use std::path::Path;
@@ -30,17 +31,31 @@ pub const SIM_OUTPUTS: u32 = 1;
 /// plant the controller's Random acceptance gates were validated against.
 pub const SIM_RESONANCES: [(f64, f64); 2] = [(200.0, 2.5), (550.0, 2.5)];
 
-/// The NI-DAQmx scan.
+/// The hardware scans: NI-DAQmx ([`NiScanner::scan`]) and the DT9837A
+/// ([`NiScanner::scan_dt9837`]).
 pub trait NiScanner: Send + Sync {
     fn scan(&self) -> Result<Vec<DiscoveredDevice>, StationBuildError>;
+
+    /// The DT9837A scan. A scanner that does not scan for the DT9837A answers that
+    /// its driver is unavailable: a refusal, never an empty success that reads as
+    /// "no device attached".
+    fn scan_dt9837(&self) -> Result<Vec<DiscoveredDevice>, StationBuildError> {
+        Err(StationBuildError::Dt9837DriverUnavailable(
+            "this scanner does not scan for the DT9837A".into(),
+        ))
+    }
 }
 
-/// The driver's own scan, through the station crate.
+/// The drivers' own scans, through the station crate.
 pub struct DriverScanner;
 
 impl NiScanner for DriverScanner {
     fn scan(&self) -> Result<Vec<DiscoveredDevice>, StationBuildError> {
         hertzforge_station::scan_ni()
+    }
+
+    fn scan_dt9837(&self) -> Result<Vec<DiscoveredDevice>, StationBuildError> {
+        hertzforge_station::scan_dt9837()
     }
 }
 
@@ -53,11 +68,55 @@ impl NiScanner for FixedScanner {
     }
 }
 
+/// Fixed NI and DT9837A scans, for tests and demonstrations without either driver.
+pub struct FixedScans {
+    pub ni: Result<Vec<DiscoveredDevice>, StationBuildError>,
+    pub dt9837: Result<Vec<DiscoveredDevice>, StationBuildError>,
+}
+
+impl NiScanner for FixedScans {
+    fn scan(&self) -> Result<Vec<DiscoveredDevice>, StationBuildError> {
+        self.ni.clone()
+    }
+
+    fn scan_dt9837(&self) -> Result<Vec<DiscoveredDevice>, StationBuildError> {
+        self.dt9837.clone()
+    }
+}
+
 /// The kind of station selected.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Selection {
     Sim,
-    Ni { devices: Vec<String> },
+    Ni {
+        devices: Vec<String>,
+    },
+    /// One DT9837A, and whether the operator acknowledged that a physical card is
+    /// an experimental station (`acknowledge_experimental` at select).
+    Dt9837 {
+        device: String,
+        acknowledged: bool,
+    },
+}
+
+impl Selection {
+    /// The protocol's `kind`: `sim`, `ni` or `dt9837`.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Selection::Sim => "sim",
+            Selection::Ni { .. } => "ni",
+            Selection::Dt9837 { .. } => "dt9837",
+        }
+    }
+
+    /// The device ids the selection binds; empty for the simulator.
+    pub fn devices(&self) -> Vec<String> {
+        match self {
+            Selection::Sim => Vec::new(),
+            Selection::Ni { devices } => devices.clone(),
+            Selection::Dt9837 { device, .. } => vec![device.clone()],
+        }
+    }
 }
 
 /// The simulator's models for the multiple-drive modules, set with the station
@@ -260,7 +319,7 @@ pub struct Scan {
     pub result: Result<Vec<DiscoveredDevice>, ScanFailure>,
 }
 
-/// Why the NI station is unavailable.
+/// Why a hardware station is unavailable.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScanFailure {
     pub reason: &'static str,
@@ -278,12 +337,16 @@ impl ScanFailure {
 pub struct Stations {
     scanner: Arc<dyn NiScanner>,
     last: Option<Scan>,
+    /// The latest DT9837A scan.
+    last_dt9837: Option<Scan>,
     selected: Selection,
     /// The simulator's models, kept while NI is selected so returning to the
     /// simulator states them again.
     sim_models: SimModels,
     /// The class of the NI selection, from the scan it was checked against.
     ni_class: StationClass,
+    /// The class of the DT9837A selection, from the scan it was checked against.
+    dt9837_class: StationClass,
     /// The service is in Simulate mode: the simulator is its only station.
     simulate: bool,
 }
@@ -293,9 +356,11 @@ impl Stations {
         Stations {
             scanner,
             last: None,
+            last_dt9837: None,
             selected: Selection::Sim,
             sim_models: SimModels::default(),
             ni_class: StationClass::NiSimulated,
+            dt9837_class: StationClass::Dt9837Emulated,
             simulate: false,
         }
     }
@@ -325,12 +390,40 @@ impl Stations {
         self.last.as_ref()
     }
 
-    /// The devices of the latest successful scan (empty when none).
+    /// The latest DT9837A scan.
+    pub fn last_dt9837_scan(&self) -> Option<&Scan> {
+        self.last_dt9837.as_ref()
+    }
+
+    /// The devices of the latest successful scan of the selected kind: the DT9837A
+    /// scan when a DT9837A is selected, the NI scan otherwise (empty when none).
     pub fn devices(&self) -> &[DiscoveredDevice] {
-        match &self.last {
+        let scan = match self.selected {
+            Selection::Dt9837 { .. } => &self.last_dt9837,
+            Selection::Sim | Selection::Ni { .. } => &self.last,
+        };
+        match scan {
             Some(Scan { result: Ok(d), .. }) => d,
             _ => &[],
         }
+    }
+
+    /// The selected devices with their serial numbers from the latest scan of their
+    /// kind (an empty serial when the scan has none); empty for the simulator.
+    pub fn device_serials(&self) -> Vec<(String, String)> {
+        self.selected
+            .devices()
+            .into_iter()
+            .map(|id| {
+                let sn = self
+                    .devices()
+                    .iter()
+                    .find(|d| d.id == id)
+                    .map(|d| d.serial.clone())
+                    .unwrap_or_default();
+                (id, sn)
+            })
+            .collect()
     }
 
     /// Record a scan taken off the async runtime.
@@ -338,11 +431,17 @@ impl Stations {
         self.last = Some(scan);
     }
 
+    /// Record a DT9837A scan taken off the async runtime.
+    pub fn record_dt9837_scan(&mut self, scan: Scan) {
+        self.last_dt9837 = Some(scan);
+    }
+
     /// The selected station's class.
     pub fn class(&self) -> StationClass {
         match self.selected {
             Selection::Sim => StationClass::HertzforgeSim,
             Selection::Ni { .. } => self.ni_class,
+            Selection::Dt9837 { .. } => self.dt9837_class,
         }
     }
 
@@ -366,7 +465,7 @@ impl Stations {
     pub fn given_plant(&self) -> Option<&Arc<PlantFile>> {
         match self.selected {
             Selection::Sim => self.sim_models.plant.as_ref(),
-            Selection::Ni { .. } => None,
+            Selection::Ni { .. } | Selection::Dt9837 { .. } => None,
         }
     }
 
@@ -420,7 +519,7 @@ impl Stations {
             return Err(MethodError::named(
                 ErrorCode::Refused,
                 "hardware_busy",
-                format!("Another program holds the NI hardware: {holder}"),
+                format!("Another program holds the station's hardware: {holder}"),
             )
             .with_detail(json!({ "holder": holder })));
         }
@@ -429,14 +528,95 @@ impl Stations {
         Ok(())
     }
 
+    /// Select a DT9837A, checked against `scan` (fresh) and the hardware lock. A
+    /// physical card is experimental and needs `acknowledged`; the emulator does not.
+    pub fn select_dt9837(
+        &mut self,
+        device: String,
+        acknowledged: bool,
+        scan: Scan,
+        busy: Option<String>,
+    ) -> Result<(), MethodError> {
+        if self.simulate {
+            return Err(no_hardware());
+        }
+        self.last_dt9837 = Some(scan.clone());
+        let found = scan.result.map_err(|f| f.to_error())?;
+        let sel = Dt9837Selection {
+            device: Some(device.clone()),
+            derive_inputs: 1,
+            derive_outputs: 0,
+            acknowledge_experimental: acknowledged,
+            ..Dt9837Selection::default()
+        };
+        let binding = hertzforge_station::resolve_dt9837(Ok(found), &sel).map_err(build_refusal)?;
+        if let Some(holder) = busy {
+            return Err(MethodError::named(
+                ErrorCode::Refused,
+                "hardware_busy",
+                format!("Another program holds the station's hardware: {holder}"),
+            )
+            .with_detail(json!({ "holder": holder })));
+        }
+        self.selected = Selection::Dt9837 {
+            device,
+            acknowledged,
+        };
+        self.dt9837_class = binding.station;
+        Ok(())
+    }
+
     /// The `station.list` result.
     pub fn list(&self) -> Value {
         let stations = if self.simulate {
             vec![sim_station()]
         } else {
-            vec![sim_station(), self.ni_station()]
+            vec![sim_station(), self.ni_station(), self.dt9837_station()]
         };
         json!({"stations": stations, "selected": self.selected_json()})
+    }
+
+    fn dt9837_station(&self) -> Value {
+        let mut m = Map::new();
+        m.insert("kind".into(), Value::from("dt9837"));
+        m.insert("title".into(), Value::from("DT9837A"));
+        // The kind's physical class is experimental; each device says whether it is.
+        m.insert("experimental".into(), Value::from(true));
+        match &self.last_dt9837 {
+            None => {
+                m.insert("available".into(), Value::from(false));
+                m.insert(
+                    "unavailable".into(),
+                    json!({"reason": "scan_failed",
+                           "message": "The DT9837A has not been scanned for yet; rescan."}),
+                );
+                m.insert("scanned_unix".into(), Value::Null);
+                m.insert("devices".into(), json!([]));
+            }
+            Some(scan) => match &scan.result {
+                Ok(devices) => {
+                    let mut listed = devices_json(devices);
+                    for (entry, d) in listed.iter_mut().zip(devices) {
+                        entry["experimental"] =
+                            Value::from(hertzforge_station::is_experimental(dt9837_class_of(d)));
+                    }
+                    m.insert("available".into(), Value::from(true));
+                    m.insert("unavailable".into(), Value::Null);
+                    m.insert("scanned_unix".into(), Value::from(scan.at_unix));
+                    m.insert("devices".into(), Value::Array(listed));
+                }
+                Err(f) => {
+                    m.insert("available".into(), Value::from(false));
+                    m.insert(
+                        "unavailable".into(),
+                        json!({"reason": f.reason, "message": f.message}),
+                    );
+                    m.insert("scanned_unix".into(), Value::from(scan.at_unix));
+                    m.insert("devices".into(), json!([]));
+                }
+            },
+        }
+        Value::Object(m)
     }
 
     fn ni_station(&self) -> Value {
@@ -504,17 +684,44 @@ impl Stations {
                     "timing_family": family,
                 })
             }
+            Selection::Dt9837 {
+                device,
+                acknowledged,
+            } => {
+                let chosen = self.devices().iter().find(|d| &d.id == device);
+                let class = self.dt9837_class;
+                json!({
+                    "kind": "dt9837",
+                    "devices": [device],
+                    "class": class_name(class),
+                    "source": source_of(class),
+                    "inputs": chosen.map_or(0, |d| d.inputs.len()),
+                    "outputs": chosen.map_or(0, |d| d.outputs.len()),
+                    "timing_family": null,
+                    "experimental": hertzforge_station::is_experimental(class),
+                    "acknowledged_experimental": acknowledged,
+                })
+            }
         }
     }
 }
 
-/// The refusal of an NI selection by a service in Simulate mode.
+/// The class a DT9837A scan gives a device: its `simulated` flag, never its name.
+pub fn dt9837_class_of(d: &DiscoveredDevice) -> StationClass {
+    if d.simulated {
+        StationClass::Dt9837Emulated
+    } else {
+        StationClass::Dt9837Real
+    }
+}
+
+/// The refusal of a hardware selection by a service in Simulate mode.
 pub fn no_hardware() -> MethodError {
     MethodError::named(
         ErrorCode::Refused,
         "simulate_only",
         "This control service was started with --simulate: the simulator is its only \
-         station. NI hardware is selected on the control service started without it.",
+         station. Hardware is selected on the control service started without it.",
     )
 }
 
@@ -555,25 +762,68 @@ pub fn sim_model_list() -> Value {
     json!({"shock_plant": shock, "sine_structure": sine, "twr_structure": twr})
 }
 
+/// The protocol's station `kind` a class belongs to: `sim`, `ni` or `dt9837`.
+pub fn kind_of(class: StationClass) -> &'static str {
+    match class {
+        StationClass::HertzforgeSim => "sim",
+        StationClass::NiSimulated | StationClass::NiReal => "ni",
+        StationClass::Dt9837Emulated | StationClass::Dt9837Real => "dt9837",
+    }
+}
+
 /// The protocol name of a station class.
 pub fn class_name(class: StationClass) -> &'static str {
     match class {
         StationClass::NiReal => "ni_real",
         StationClass::NiSimulated => "ni_simulated",
+        StationClass::Dt9837Real => "dt9837_real",
+        StationClass::Dt9837Emulated => "dt9837_emulated",
         StationClass::HertzforgeSim => "sim",
     }
 }
 
-/// `source` follows the class: only physical NI devices give HARDWARE.
+/// The station class a protocol name ([`class_name`]) names, `None` for a name no
+/// class has. A run's view carries its class by name; its source is read back
+/// through this and [`source_of`], so the label has the one rule.
+pub fn class_from_name(name: &str) -> Option<StationClass> {
+    match name {
+        "ni_real" => Some(StationClass::NiReal),
+        "ni_simulated" => Some(StationClass::NiSimulated),
+        "dt9837_real" => Some(StationClass::Dt9837Real),
+        "dt9837_emulated" => Some(StationClass::Dt9837Emulated),
+        "sim" => Some(StationClass::HertzforgeSim),
+        _ => None,
+    }
+}
+
+/// The source a run's view states for its class by name: [`source_of`] the class.
+/// A name no class has is stated as HARDWARE: class names come from
+/// [`class_name`] alone, so it cannot happen, and if it did a data set that may be a
+/// measurement must not be presented as the simulator's.
+pub fn source_of_name(name: &str) -> &'static str {
+    class_from_name(name).map_or("HARDWARE", source_of)
+}
+
+/// `source` follows the class: only physical devices (NI or DT9837A) give HARDWARE;
+/// driver-simulated NI devices and the DT9837A emulator are SIM, held to the
+/// hardware rules all the same.
 ///
 /// No wildcard arm, here or in [`class_name`]: a station class added later does not
 /// compile until it is given its own source, so its runs cannot be marked `SIM` by
 /// default.
 pub fn source_of(class: StationClass) -> &'static str {
     match class {
-        StationClass::NiReal => "HARDWARE",
-        StationClass::NiSimulated | StationClass::HertzforgeSim => "SIM",
+        StationClass::NiReal | StationClass::Dt9837Real => "HARDWARE",
+        StationClass::NiSimulated | StationClass::Dt9837Emulated | StationClass::HertzforgeSim => {
+            "SIM"
+        }
     }
+}
+
+/// Whether `class` is physical hardware: a run's data is a measurement, and a
+/// control law must have passed its check before it drives. [`source_of`] decides.
+pub fn is_physical(class: StationClass) -> bool {
+    source_of(class) == "HARDWARE"
 }
 
 /// Take a scan now (blocking: call it off the async runtime).
@@ -599,6 +849,34 @@ pub fn take_scan(scanner: &dyn NiScanner) -> Scan {
         Err(e) => Err(ScanFailure {
             reason: "scan_failed",
             message: format!("The NI-DAQmx driver refused the scan: {e}"),
+        }),
+    };
+    Scan { at_unix, result }
+}
+
+/// Take a DT9837A scan now (blocking: call it off the async runtime).
+pub fn take_dt9837_scan(scanner: &dyn NiScanner) -> Scan {
+    let at_unix = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let result = match scanner.scan_dt9837() {
+        Ok(d) if d.is_empty() => Err(ScanFailure {
+            reason: "no_dt9837_devices",
+            message: "The DT9837A scan found no device. Check that the module is connected \
+                      by USB, then rescan."
+                .into(),
+        }),
+        Ok(d) => Ok(d),
+        Err(StationBuildError::Dt9837DriverUnavailable(_)) => Err(ScanFailure {
+            reason: "dt9837_driver_unavailable",
+            message: "The DT9837A driver library is not installed on this computer, so no \
+                      DT9837A station can be used. Install it, or run on the Simulator."
+                .into(),
+        }),
+        Err(e) => Err(ScanFailure {
+            reason: "scan_failed",
+            message: format!("The DT9837A driver refused the scan: {e}"),
         }),
     };
     Scan { at_unix, result }
@@ -748,9 +1026,107 @@ pub enum StationPlan {
         outputs: Vec<String>,
         fs_hz: f64,
     },
+    /// One DT9837A, with the channels the table binds and the operator's
+    /// acknowledgment of an experimental station.
+    Dt9837 {
+        device: String,
+        inputs: Vec<String>,
+        outputs: Vec<String>,
+        fs_hz: f64,
+        acknowledged: bool,
+    },
+}
+
+/// [`StationPlan::hardware`] for a selection the caller has matched as hardware; the
+/// simulator here is a caller's mistake, refused rather than built.
+pub fn hardware_plan(
+    selection: &Selection,
+    table: &ChannelTable,
+    fs_hz: f64,
+) -> Result<StationPlan, MethodError> {
+    StationPlan::hardware(selection, table, fs_hz)
+        .ok_or_else(|| MethodError::internal("the simulator has no hardware plan"))
 }
 
 impl StationPlan {
+    /// The protocol's station `kind` of the plan: `sim`, `ni` or `dt9837`.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            StationPlan::Sim { .. } => "sim",
+            StationPlan::Ni { .. } => "ni",
+            StationPlan::Dt9837 { .. } => "dt9837",
+        }
+    }
+
+    /// Whether the plan is a hardware station: anything but the simulator.
+    pub fn is_hardware(&self) -> bool {
+        match self {
+            StationPlan::Sim { .. } => false,
+            StationPlan::Ni { .. } | StationPlan::Dt9837 { .. } => true,
+        }
+    }
+
+    /// The same plan with no output channels: a capture-only run opens none.
+    pub fn without_outputs(self) -> StationPlan {
+        match self {
+            StationPlan::Sim { .. } => self,
+            StationPlan::Ni {
+                devices,
+                inputs,
+                fs_hz,
+                ..
+            } => StationPlan::Ni {
+                devices,
+                inputs,
+                outputs: Vec::new(),
+                fs_hz,
+            },
+            StationPlan::Dt9837 {
+                device,
+                inputs,
+                fs_hz,
+                acknowledged,
+                ..
+            } => StationPlan::Dt9837 {
+                device,
+                inputs,
+                outputs: Vec::new(),
+                fs_hz,
+                acknowledged,
+            },
+        }
+    }
+
+    /// The hardware station `selection` arms on with `table` at `fs_hz`: its
+    /// devices and the channels the table binds. `None` for the simulator, whose
+    /// plan each test type states itself.
+    pub fn hardware(
+        selection: &Selection,
+        table: &ChannelTable,
+        fs_hz: f64,
+    ) -> Option<StationPlan> {
+        let (inputs, outputs) = hertzforge_station::physical_from_table(table);
+        match selection {
+            Selection::Sim => None,
+            Selection::Ni { devices } => Some(StationPlan::Ni {
+                devices: devices.clone(),
+                inputs,
+                outputs,
+                fs_hz,
+            }),
+            Selection::Dt9837 {
+                device,
+                acknowledged,
+            } => Some(StationPlan::Dt9837 {
+                device: device.clone(),
+                inputs,
+                outputs,
+                fs_hz,
+                acknowledged: *acknowledged,
+            }),
+        }
+    }
+
     /// The simulator every single-output run arms on: the resonator bank, one output.
     pub fn sim(fs_hz: f64) -> StationPlan {
         StationPlan::Sim {
@@ -1008,6 +1384,29 @@ pub fn build(plan: &StationPlan, scanner: &dyn NiScanner) -> Result<StationBacke
             )
             .map_err(build_refusal)
         }
+        StationPlan::Dt9837 {
+            device,
+            inputs,
+            outputs,
+            fs_hz,
+            acknowledged,
+        } => {
+            let scan = scanner.scan_dt9837().map_err(build_refusal)?;
+            let sel = Dt9837Selection {
+                device: Some(device.clone()),
+                inputs: inputs.clone(),
+                outputs: outputs.clone(),
+                derive_inputs: inputs.len().max(1),
+                derive_outputs: outputs.len(),
+                acknowledge_experimental: *acknowledged,
+            };
+            hertzforge_station::dt9837_station_from_scan(
+                scan,
+                &sel,
+                hertzforge_hal::default_block_frames(*fs_hz),
+            )
+            .map_err(build_refusal)
+        }
     }
 }
 
@@ -1045,6 +1444,32 @@ pub fn build_refusal(e: StationBuildError) -> MethodError {
         StationBuildError::Calibration(_) => {
             MethodError::named(ErrorCode::Refused, "calibration_refused", text)
         }
+        StationBuildError::Dt9837DriverUnavailable(_) => {
+            MethodError::named(ErrorCode::Refused, "dt9837_driver_unavailable", text)
+        }
+        StationBuildError::NoDt9837Devices => {
+            MethodError::named(ErrorCode::Refused, "no_dt9837_devices", text)
+        }
+        StationBuildError::Dt9837DeviceAbsent { missing, found } => {
+            MethodError::named(ErrorCode::Refused, "devices_absent", text)
+                .with_detail(json!({"missing": [missing], "found": found}))
+        }
+        StationBuildError::Dt9837DeviceNotChosen { found } => {
+            MethodError::named(ErrorCode::Refused, "device_not_chosen", text)
+                .with_detail(json!({"found": found}))
+        }
+        StationBuildError::Dt9837Channels(_) => {
+            MethodError::named(ErrorCode::Refused, "not_enough_channels", text)
+        }
+        StationBuildError::UnsupportedDt9837Product { device, product } => {
+            MethodError::named(ErrorCode::Refused, "unsupported_product", text)
+                .with_detail(json!({"device": device, "product": product}))
+        }
+        StationBuildError::Dt9837NotAcknowledged { device } => {
+            MethodError::named(ErrorCode::Refused, "experimental_not_acknowledged", text)
+                .with_detail(json!({"device": device}))
+        }
+        StationBuildError::Dt9837(_) => MethodError::named(ErrorCode::Refused, "arm_refused", text),
     }
 }
 
@@ -1153,6 +1578,34 @@ mod tests {
             "driver-simulated NI is not hardware"
         );
         assert_eq!(sel["source"], "SIM");
+    }
+
+    /// A view states its source from the class's protocol name: every class's name
+    /// reads back to the class, and to the source the class gives. Only physical
+    /// devices are HARDWARE.
+    #[test]
+    fn every_class_name_reads_back_to_its_class_and_source() {
+        use StationClass as C;
+        for class in [
+            C::HertzforgeSim,
+            C::NiSimulated,
+            C::NiReal,
+            C::Dt9837Emulated,
+            C::Dt9837Real,
+        ] {
+            let name = class_name(class);
+            assert_eq!(class_from_name(name), Some(class), "{name}");
+            assert_eq!(source_of_name(name), source_of(class), "{name}");
+            assert_eq!(source_of(class) == "HARDWARE", is_physical(class), "{name}");
+        }
+        assert_eq!(source_of(C::Dt9837Real), "HARDWARE");
+        assert_eq!(source_of(C::Dt9837Emulated), "SIM");
+        assert_eq!(class_from_name("dt9837"), None, "a kind is not a class");
+        assert_eq!(
+            source_of_name("dt9837"),
+            "HARDWARE",
+            "an unknown name is not SIM"
+        );
     }
 
     #[test]

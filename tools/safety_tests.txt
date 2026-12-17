@@ -767,3 +767,63 @@ sds-control             tests/calibrate_sensor_sim_run.rs      a_comparison_with
 sds-control             tests/calibrate_sensor_sim_run.rs      an_interrupt_leaves_the_drive_at_zero_and_asks_the_acknowledgment_again  stop-ramp  an interrupted sensor calibration ramps its drive to zero and drives nothing until acknowledged again
 sds-control             tests/calibrate_sensor_sim_run.rs      a_dead_reference_channel_is_refused_with_the_emergency_stop_and_the_drive_bounded  divergence  a sensor calibration's loop never raises its drive into a reference input that reads no tone
 sds-control             tests/calibrate_sensor_sim_run.rs      a_level_above_the_drive_clamp_is_refused_and_the_drive_stays_under_it  drive-ceiling  a sensor calibration never drives past its clamp and refuses a level the clamp cannot reach
+
+# ---------------------------------------------------------------- DT9837A backend
+hertzforge-hal-dt9837   src/ring.rs                            a_stalled_writer_hears_silence_past_the_frontier_never_old_drive underrun  a stalled DT9837A writer leaves zeros at the pin, never old drive
+hertzforge-hal-dt9837   src/ring.rs                            zero_run_outlasts_detection_at_every_rate_and_block_the_backend_accepts underrun  the DT9837A ring's zeros outlast the time to detect a stall
+hertzforge-hal-dt9837   src/ring.rs                            the_writer_never_overwrites_a_slot_the_driver_has_not_taken underrun  the DT9837A writer never overwrites drive the card has not taken
+hertzforge-hal-dt9837   src/ring.rs                            the_service_thread_stops_the_output_and_writes_zero_on_underrun underrun  a DT9837A output that runs dry is stopped at 0 V
+hertzforge-hal-dt9837   src/ring.rs                            the_service_thread_stops_the_output_and_writes_zero_on_a_silent_writer underrun  a DT9837A output whose writer goes silent is stopped at 0 V
+hertzforge-hal-dt9837   tests/emulated_backend.rs              a_stalled_writer_stops_the_output_at_zero_and_the_next_read_says_why underrun  a stalled DT9837A writer ends at 0 V and the run hears why
+hertzforge-hal-dt9837   src/ring.rs                            drive_past_the_ceiling_is_clipped_and_counted             drive-ceiling  DT9837A drive past the row's ceiling is clipped
+hertzforge-hal-dt9837   src/config.rs                          the_drive_ceiling_is_the_rows_volts_and_never_past_ten    drive-ceiling  the DT9837A drive ceiling is the row's volts and never past 10 V
+hertzforge-hal-dt9837   tests/emulated_backend.rs              stop_tapers_the_drive_to_zero_over_250_ms                 stop-ramp  a DT9837A stop tapers the drive to zero at the pin
+hertzforge-hal-dt9837   tests/engine_loopback.rs               a_sine_servo_converges_in_loopback_and_the_end_tapers_to_zero stop-ramp  an engine run on the DT9837A ends with the drive tapered to zero
+hertzforge-hal-dt9837   tests/emulated_backend.rs              abort_tapers_the_drive_to_zero_within_25_ms               abort-to-zero  a DT9837A abort takes the drive to zero within 25 ms
+hertzforge-hal-dt9837   tests/emulated_backend.rs              an_input_at_98_percent_of_its_range_latches_the_overload  overload  a DT9837A input at 98 % of its range latches its overload
+hertzforge-hal-dt9837   tests/emulated_backend.rs              an_input_overrun_is_an_error_not_skipped_data             run-thread-failure  a DT9837A input overrun ends the run, never skipped data
+hertzforge-hal-dt9837   tests/emulated_backend.rs              an_unplug_mid_run_is_disconnected                         dropped-controller  a DT9837A unplugged mid-run is Disconnected
+hertzforge-hal-dt9837   src/error.rs                           a_device_gone_code_maps_to_disconnected_and_an_ordinary_one_to_io dropped-controller  the uldaq link-lost codes map to Disconnected
+hertzforge-hal-dt9837   src/backend.rs                         a_real_card_never_claims_a_shared_clock_or_an_abort_bound arm-gate  a real DT9837A never claims a shared clock or an abort bound
+hertzforge-hal-dt9837   src/clock.rs                           a_real_module_is_unknown_while_the_table_is_empty         arm-gate  a real DT9837A's clock is unknown until proven
+hertzforge-hal-dt9837   src/clock.rs                           only_an_exact_match_is_shared                             arm-gate  only an exact proven DT9837A key claims a shared clock
+hertzforge-hal-dt9837   src/backend.rs                         caps_before_open_claim_nothing                            arm-gate  a DT9837A backend claims nothing before it is open
+hertzforge-hal-dt9837   src/backend.rs                         a_drive_configuration_with_split_or_sub_10_khz_rates_is_refused arm-gate  a DT9837A drive plan at split or sub-10 kHz rates is refused
+hertzforge-hal-dt9837   tests/emulated_backend.rs              a_drive_configuration_below_10_khz_is_refused_with_its_reason arm-gate  a DT9837A drive plan below 10 kHz is refused by name
+hertzforge-hal-dt9837   tests/emulated_backend.rs              iepe_inputs_settle_before_arm_returns                     arm-gate  DT9837A IEPE inputs settle before arm returns
+hertzforge-hal-dt9837   src/config.rs                          a_row_needing_more_than_ten_volts_is_refused_by_name      arm-gate  a DT9837A row needing more than 10 V is refused
+hertzforge-hal-dt9837   tests/emulated_backend.rs              a_row_over_ten_volts_is_refused                           arm-gate  a DT9837A row over 10 V is refused at configure
+hertzforge-hal-dt9837   src/config.rs                          a_fifth_input_row_and_a_second_drive_row_are_refused      arm-gate  rows past the DT9837A's channels are refused
+hertzforge-hal-dt9837   src/config.rs                          a_row_with_no_physical_channel_left_is_refused_not_dropped arm-gate  a DT9837A row with no channel is refused, never dropped
+hertzforge-hal-dt9837   tests/emulated_backend.rs              another_variant_is_refused_by_name_and_a_missing_module_says_so arm-gate  other DT9837 variants are refused by name
+hertzforge-hal-dt9837   tests/emulated_backend.rs              a_writer_back_after_the_frontier_passed_hears_the_underrun underrun  a DT9837A writer back after the drive ran dry hears the underrun at once
+hertzforge-hal-dt9837   src/ring.rs                            nothing_is_written_below_the_drivers_position_and_reaching_it_is_an_underrun underrun  the DT9837A ring never writes slots the card has played
+hertzforge-hal-dt9837   src/ring.rs                            a_trip_whose_stop_fails_plays_zeros_and_the_stop_is_retried abort-to-zero  a DT9837A trip zeroes the buffer before the stop and retries a failed stop
+hertzforge-hal-dt9837   tests/emulated_backend.rs              an_output_that_will_not_stop_plays_zeros_and_the_stop_is_retried abort-to-zero  a DT9837A output that will not stop plays zeros, faults and is retried
+hertzforge-hal-dt9837   tests/emulated_backend.rs              an_abort_replaces_the_queued_drive_instead_of_playing_it_out abort-to-zero  a DT9837A abort replaces the queued drive with its taper
+hertzforge-hal-dt9837   src/ring.rs                            a_splice_replaces_the_queue_from_its_point_and_silences_the_rest abort-to-zero  the DT9837A abort splice silences the rest of the queue
+hertzforge-hal-dt9837   tests/emulated_backend.rs              the_stop_taper_starts_from_the_clipped_drive_and_is_what_played stop-ramp  a DT9837A stop tapers from the drive the pin played
+hertzforge-hal-dt9837   tests/emulated_backend.rs              a_panic_in_the_output_service_stops_the_output_and_faults_the_run run-thread-failure  a panic in the DT9837A output service stops the output at 0 V
+hertzforge-hal-dt9837   src/backend.rs                         a_service_that_cannot_start_leaves_no_output_running      run-thread-failure  a DT9837A output service that cannot start leaves no output running
+hertzforge-hal-dt9837   tests/emulated_backend.rs              a_reader_one_sample_past_a_ring_behind_is_an_overrun      run-thread-failure  a DT9837A input one sample past a ring behind is an overrun
+hertzforge-hal-dt9837   tests/emulated_backend.rs              an_overload_stays_latched_across_starts_until_the_next_configure overload  a DT9837A overload stays latched until the next configure
+hertzforge-hal-dt9837   src/driver.rs                          only_the_link_lost_codes_count_as_device_gone             dropped-controller  every uldaq link-lost code counts as the module gone
+hertzforge-hal-dt9837   src/conformance.rs                     openlayers::stop_tapers_the_drive_to_zero_over_250_ms stop-ramp  a DT9837A stop on DT-Open Layers tapers the drive to zero at the pin
+hertzforge-hal-dt9837   src/conformance.rs                     openlayers::abort_tapers_the_drive_to_zero_within_25_ms abort-to-zero  a DT9837A abort on DT-Open Layers takes the drive to zero within 25 ms
+hertzforge-hal-dt9837   src/conformance.rs                     openlayers::an_abort_replaces_the_queued_drive_instead_of_playing_it_out abort-to-zero  a DT9837A abort on DT-Open Layers replaces the queued drive, never plays it out
+hertzforge-hal-dt9837   src/conformance.rs                     openlayers::an_output_that_will_not_stop_plays_zeros_and_the_stop_is_retried underrun  a DT-Open Layers output that will not stop plays zeros and the stop is retried
+hertzforge-hal-dt9837   src/conformance.rs                     openlayers::a_stalled_writer_stops_the_output_at_zero_and_the_next_read_says_why underrun  a stalled DT9837A writer on DT-Open Layers ends at 0 V and the run hears why
+hertzforge-hal-dt9837   src/conformance.rs                     openlayers::a_device_underrun_ends_the_run_at_zero underrun  a DT9837A output that runs dry on DT-Open Layers ends the run at 0 V
+hertzforge-hal-dt9837   src/conformance.rs                     openlayers::an_unplug_mid_run_is_disconnected dropped-controller  a DT9837A unplugged mid-run on DT-Open Layers is Disconnected
+hertzforge-hal-dt9837   src/conformance.rs                     openlayers::an_input_overrun_is_an_error_not_skipped_data run-thread-failure  a DT9837A input overrun on DT-Open Layers ends the run, never skipped data
+hertzforge-hal-dt9837   src/conformance.rs                     openlayers::an_input_at_98_percent_of_its_range_latches_the_overload overload  a DT9837A input at 98 % of its range on DT-Open Layers latches its overload
+hertzforge-hal-dt9837   src/conformance.rs                     openlayers::a_row_over_ten_volts_is_refused arm-gate  a DT9837A row over 10 V is refused on DT-Open Layers
+hertzforge-hal-dt9837   src/openlayers/tests.rs                output_buffers_carry_the_rings_drive_and_zeros_where_unwritten underrun  DT-Open Layers output buffers carry the ring, zeros where unwritten, never old drive
+hertzforge-hal-dt9837   src/openlayers/tests.rs                a_dry_ready_queue_is_an_underrun underrun  a DT-Open Layers D/A whose ready queue runs dry is an underrun
+hertzforge-hal-dt9837   src/openlayers/tests.rs                a_buffer_handed_past_the_loops_frontier_is_an_underrun underrun  a DT-Open Layers D/A handed frames the loop never wrote is an underrun, not silent zeros
+hertzforge-hal-dt9837   src/openlayers/tests.rs                stop_ends_at_a_zero_volt_single_value abort-to-zero  a DT-Open Layers stop leaves the D/A at a 0 V single value
+hertzforge-hal-dt9837   src/openlayers/tests.rs                device_removal_is_disconnected dropped-controller  a DT9837A removed under DT-Open Layers is Disconnected
+hertzforge-hal-dt9837   src/openlayers/tests.rs                input_buffers_arrive_in_order_and_an_overrun_is_an_error run-thread-failure  a DT-Open Layers A/D that stops on its own is an overrun error
+hertzforge-hal-dt9837   src/openlayers/tests.rs                lists_every_board_and_refuses_one_that_is_not_a_dt9837a_by_name arm-gate  DT-Open Layers refuses a board that is not a DT9837A, by name
+hertzforge-hal-dt9837   src/openlayers/tests.rs                an_sdk_whose_constants_do_not_match_refuses_to_open arm-gate  a DataAcq SDK whose constants do not match is refused at open
+hertzforge-hal-dt9837   src/openlayers/tests.rs                a_real_card_on_open_layers_is_keyed_by_its_binding_and_never_shared arm-gate  a DT9837A on DT-Open Layers never claims a shared clock

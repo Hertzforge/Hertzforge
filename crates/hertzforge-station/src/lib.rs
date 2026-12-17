@@ -110,6 +110,9 @@ pub enum BackendKind {
     Sim,
     /// The NI-DAQmx station (NI-SIM or NI-REAL - the driver decides which).
     Ni,
+    /// The DT9837A station (DT9837-EMU or DT9837-REAL - the scan's `simulated`
+    /// flag decides which).
+    Dt9837,
 }
 
 /// A constructed station: the backend, the class the arm gate is given, and the
@@ -174,6 +177,12 @@ pub struct ProvenanceBasis {
     /// process that named no data folder ([`calibration::set_context`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub calibration: Option<calibration::CalibrationStamp>,
+    /// On an EXPERIMENTAL station ([`is_experimental`]), whether the operator
+    /// acknowledged it when it was selected; `None` on every other station. The
+    /// factory refuses an experimental station without the acknowledgment, so a
+    /// built one says `Some(true)`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub experimental_acknowledged: Option<bool>,
 }
 
 impl ProvenanceBasis {
@@ -430,6 +439,71 @@ impl Default for NiSelection {
     }
 }
 
+/// Which DT9837A device and physical channels a station binds to.
+///
+/// The DT9837A is one module with four inputs and one output, so the operator binds
+/// ONE device; `inputs` and `outputs` come from the channel table's `physical`
+/// column (`<device>/ai0`..`ai3`, `<device>/ao0`), derived from the device when the
+/// table binds none, as NI's are.
+#[derive(Debug, Clone)]
+pub struct Dt9837Selection {
+    /// The device id the operator chose. `None` takes the scan's only device, and
+    /// refuses when it has more than one (no guess between two cards).
+    pub device: Option<String>,
+    /// Explicit physical input channels. Empty = derive.
+    pub inputs: Vec<String>,
+    /// Explicit physical output channels. Empty = derive.
+    pub outputs: Vec<String>,
+    /// How many inputs to take when deriving.
+    pub derive_inputs: usize,
+    /// How many outputs to take when deriving.
+    pub derive_outputs: usize,
+    /// The operator acknowledged that a physical card is an experimental station.
+    /// A physical card is refused without it ([`StationBuildError::Dt9837NotAcknowledged`]);
+    /// the emulator does not need it.
+    pub acknowledge_experimental: bool,
+}
+
+impl Default for Dt9837Selection {
+    fn default() -> Self {
+        Dt9837Selection {
+            device: None,
+            inputs: Vec::new(),
+            outputs: Vec::new(),
+            derive_inputs: 1,
+            derive_outputs: 1,
+            acknowledge_experimental: false,
+        }
+    }
+}
+
+/// The product the DT9837A station supports, as the driver names it. The B and C
+/// variants differ in ways not modeled here and are refused by name.
+pub const DT9837_PRODUCT: &str = "DT9837A";
+
+/// The environment variable that switches the DT9837A emulator on: `1` lists it in
+/// the DT9837A scan. Off by default, so an operator never sees a pretend device; for
+/// development and tests. Read in one place, [`dt9837_emulator_enabled`].
+pub const DT9837_EMULATOR_ENV: &str = "HERTZFORGE_DT9837_EMULATOR";
+
+/// Whether the DT9837A scan lists the emulator ([`DT9837_EMULATOR_ENV`] is `1`).
+pub fn dt9837_emulator_enabled() -> bool {
+    std::env::var(DT9837_EMULATOR_ENV).is_ok_and(|v| v.trim() == "1")
+}
+
+/// Whether a station class is EXPERIMENTAL: selectable for inputs, its output refused
+/// by its own backend until bench evidence lifts the label. A physical DT9837A is;
+/// everything else is not. Written as a full match so a class added later is placed.
+pub fn is_experimental(class: StationClass) -> bool {
+    match class {
+        StationClass::Dt9837Real => true,
+        StationClass::HertzforgeSim
+        | StationClass::NiSimulated
+        | StationClass::NiReal
+        | StationClass::Dt9837Emulated => false,
+    }
+}
+
 /// Everything the factory needs beyond the [`BackendKind`].
 ///
 /// One struct with a per-kind half, rather than an enum, because the CALLER does
@@ -445,6 +519,10 @@ pub struct StationSpec {
     /// The rate + block the NI task is BUILT with. `Backend::configure` replaces
     /// both at arm; this is what the tasks exist as until then.
     pub ni_block_frames: usize,
+    /// Consulted only when the kind is [`BackendKind::Dt9837`].
+    pub dt9837: Dt9837Selection,
+    /// The block the DT9837A station is built with; `configure` replaces it.
+    pub dt9837_block_frames: usize,
 }
 
 // =====================================================================================
@@ -493,6 +571,25 @@ pub enum StationBuildError {
     /// is not in calibration, the policy file cannot be read, or the applying
     /// record sets a correction too large to apply.
     Calibration(String),
+    /// The DT9837A driver library is not installed on this host.
+    Dt9837DriverUnavailable(String),
+    /// The DT9837A scan completed and found no device.
+    NoDt9837Devices,
+    /// The station is bound to a DT9837A the scan does not report.
+    Dt9837DeviceAbsent { missing: String, found: Vec<String> },
+    /// No device was named and the scan found more than one: the station does not
+    /// choose between cards.
+    Dt9837DeviceNotChosen { found: Vec<String> },
+    /// The bindings ask for more channels than the device has, or name a channel
+    /// that is not on it.
+    Dt9837Channels(String),
+    /// The device is not the product this station supports.
+    UnsupportedDt9837Product { device: String, product: String },
+    /// A physical card is an experimental station, and the selection did not
+    /// acknowledge it.
+    Dt9837NotAcknowledged { device: String },
+    /// The DT9837A backend refused its own construction.
+    Dt9837(String),
 }
 
 impl std::fmt::Display for StationBuildError {
@@ -551,6 +648,47 @@ impl std::fmt::Display for StationBuildError {
             ),
             StationBuildError::Ni(m) => write!(f, "the NI backend refused construction: {m}"),
             StationBuildError::Calibration(m) => write!(f, "{m}"),
+            StationBuildError::Dt9837DriverUnavailable(d) => write!(
+                f,
+                "the DT9837A driver library is not available on this host, so no DT9837A \
+                 station can be built: {d}. There is no fallback to the simulator. Install \
+                 the driver library, or select another station."
+            ),
+            StationBuildError::NoDt9837Devices => write!(
+                f,
+                "the DT9837A scan completed and found no device. Check that the module is \
+                 connected by USB, then rescan."
+            ),
+            StationBuildError::Dt9837DeviceAbsent { missing, found } => write!(
+                f,
+                "the selected DT9837A {missing} is not present. The scan reports {}. A \
+                 different device is not a substitute for the one that was selected; \
+                 reconnect it, or select another.",
+                if found.is_empty() {
+                    "no devices".to_string()
+                } else {
+                    found.join(", ")
+                }
+            ),
+            StationBuildError::Dt9837DeviceNotChosen { found } => write!(
+                f,
+                "the DT9837A scan reports {} devices ({}) and none was selected; select one.",
+                found.len(),
+                found.join(", ")
+            ),
+            StationBuildError::Dt9837Channels(m) => write!(f, "{m}"),
+            StationBuildError::UnsupportedDt9837Product { device, product } => write!(
+                f,
+                "{device} is a {product}; this station supports the {DT9837_PRODUCT} only."
+            ),
+            StationBuildError::Dt9837NotAcknowledged { device } => write!(
+                f,
+                "{device} is an experimental station and its selection was not acknowledged; \
+                 select it again and acknowledge it."
+            ),
+            StationBuildError::Dt9837(m) => {
+                write!(f, "the DT9837A backend refused construction: {m}")
+            }
         }
     }
 }
@@ -621,6 +759,218 @@ pub fn ni_station_from_scan(
     build_ni(Ok(scan), sel, block_frames)
 }
 
+/// The DT9837A scan: the physical cards the driver library reports, and the
+/// emulator when [`dt9837_emulator_enabled`].
+///
+/// With the emulator off, a missing driver library is the refusal it is. With it on,
+/// the emulator is listed whether or not the library loads: development and tests
+/// run where the library is not installed. Devices arrive in the driver's order,
+/// the cards before the emulator, with `simulated` asserted by the backend.
+pub fn scan_dt9837() -> Result<Vec<DiscoveredDevice>, StationBuildError> {
+    scan_dt9837_with(dt9837_emulator_enabled())
+}
+
+fn scan_dt9837_with(emulator: bool) -> Result<Vec<DiscoveredDevice>, StationBuildError> {
+    use hertzforge_hal_dt9837::{enumerate, DriverChoice, DtError};
+    let cards = match enumerate(DriverChoice::Native) {
+        Ok(cards) => cards,
+        // The library is absent: the refusal it is, unless the emulator is listed.
+        Err(DtError::DriverNotAvailable { .. } | DtError::MissingSymbol { .. }) if emulator => {
+            Vec::new()
+        }
+        Err(e) => return Err(dt9837_error(e)),
+    };
+    if !emulator {
+        return Ok(cards);
+    }
+    let mut all = cards;
+    all.extend(enumerate(DriverChoice::Emulator).map_err(dt9837_error)?);
+    Ok(all)
+}
+
+/// A DT9837A driver error as the station's refusal: a missing library is its own
+/// cause, everything else is the driver's own text.
+fn dt9837_error(e: hertzforge_hal_dt9837::DtError) -> StationBuildError {
+    use hertzforge_hal_dt9837::DtError;
+    match e {
+        DtError::DriverNotAvailable { .. } | DtError::MissingSymbol { .. } => {
+            StationBuildError::Dt9837DriverUnavailable(e.to_string())
+        }
+        other => StationBuildError::Dt9837(other.to_string()),
+    }
+}
+
+/// What a DT9837A selection comes to against a scan, before anything is opened:
+/// the device, the class the scan gives it, and the channels bound.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Dt9837Binding {
+    pub device: DiscoveredDevice,
+    pub station: StationClass,
+    pub inputs: Vec<String>,
+    pub outputs: Vec<String>,
+}
+
+/// Resolve a DT9837A selection against a scan.
+///
+/// Every refusal is typed, and none falls back: no driver, no device, the chosen
+/// device absent, two devices and none chosen, a product other than the
+/// [`DT9837_PRODUCT`], a channel not on the device or more channels than it has, and a
+/// physical card whose experimental status was not acknowledged. The class is the
+/// scan's `simulated` flag: the emulator is `Dt9837Emulated`, a card `Dt9837Real`.
+pub fn resolve_dt9837(
+    scan: Result<Vec<DiscoveredDevice>, StationBuildError>,
+    sel: &Dt9837Selection,
+) -> Result<Dt9837Binding, StationBuildError> {
+    let all = scan?;
+    if all.is_empty() {
+        return Err(StationBuildError::NoDt9837Devices);
+    }
+    let found = || all.iter().map(|d| d.id.clone()).collect::<Vec<_>>();
+    let device = match &sel.device {
+        Some(want) => all.iter().find(|d| &d.id == want).cloned().ok_or_else(|| {
+            StationBuildError::Dt9837DeviceAbsent {
+                missing: want.clone(),
+                found: found(),
+            }
+        })?,
+        None if all.len() == 1 => all[0].clone(),
+        None => return Err(StationBuildError::Dt9837DeviceNotChosen { found: found() }),
+    };
+    if !device.product.trim().eq_ignore_ascii_case(DT9837_PRODUCT) {
+        return Err(StationBuildError::UnsupportedDt9837Product {
+            device: device.id.clone(),
+            product: device.product.clone(),
+        });
+    }
+    let pick = |bound: &[String],
+                derive: usize,
+                have: &[hertzforge_hal::DiscoveredChannel],
+                what: &str|
+     -> Result<Vec<String>, StationBuildError> {
+        let ids: Vec<&str> = have.iter().map(|c| c.id.as_str()).collect();
+        if bound.is_empty() {
+            if derive > ids.len() {
+                return Err(StationBuildError::Dt9837Channels(format!(
+                    "{} has {} {what} channel(s); this station needs {derive}.",
+                    device.id,
+                    ids.len()
+                )));
+            }
+            return Ok(ids[..derive].iter().map(|c| c.to_string()).collect());
+        }
+        if let Some(stray) = bound.iter().find(|b| !ids.contains(&b.as_str())) {
+            return Err(StationBuildError::Dt9837Channels(format!(
+                "{stray} is not an {what} channel of {}; it has {}.",
+                device.id,
+                ids.join(", ")
+            )));
+        }
+        let mut unique = bound.to_vec();
+        unique.sort();
+        unique.dedup();
+        if unique.len() != bound.len() {
+            return Err(StationBuildError::Dt9837Channels(format!(
+                "an {what} channel of {} is bound to more than one row; channels are never \
+                 shared.",
+                device.id
+            )));
+        }
+        if bound.len() > ids.len() {
+            return Err(StationBuildError::Dt9837Channels(format!(
+                "{} has {} {what} channel(s); the table binds {}.",
+                device.id,
+                ids.len(),
+                bound.len()
+            )));
+        }
+        Ok(bound.to_vec())
+    };
+    let inputs = pick(
+        &sel.inputs,
+        sel.derive_inputs.max(1),
+        &device.inputs,
+        "input",
+    )?;
+    let outputs = pick(&sel.outputs, sel.derive_outputs, &device.outputs, "output")?;
+    let station = if device.simulated {
+        StationClass::Dt9837Emulated
+    } else {
+        StationClass::Dt9837Real
+    };
+    if is_experimental(station) && !sel.acknowledge_experimental {
+        return Err(StationBuildError::Dt9837NotAcknowledged {
+            device: device.id.clone(),
+        });
+    }
+    Ok(Dt9837Binding {
+        device,
+        station,
+        inputs,
+        outputs,
+    })
+}
+
+/// The DT9837A station from a scan the caller already holds: [`resolve_dt9837`],
+/// then the backend on the device it resolved to.
+pub fn dt9837_station_from_scan(
+    scan: Vec<DiscoveredDevice>,
+    sel: &Dt9837Selection,
+    block_frames: usize,
+) -> Result<StationBackend, StationBuildError> {
+    build_dt9837(Ok(scan), sel, block_frames)
+}
+
+fn build_dt9837(
+    scan: Result<Vec<DiscoveredDevice>, StationBuildError>,
+    sel: &Dt9837Selection,
+    block_frames: usize,
+) -> Result<StationBackend, StationBuildError> {
+    let binding = resolve_dt9837(scan, sel)?;
+    let Dt9837Binding {
+        device,
+        station,
+        inputs,
+        outputs,
+    } = binding;
+    // `configure` replaces every assignment from the channel table, as on NI; the
+    // station is built on the bound channels so `open()` is legal before it.
+    let cfg =
+        hertzforge_hal_dt9837::DtConfig::from_physical(&inputs, &outputs).map_err(dt9837_error)?;
+    // The driver the scan found the device on: the emulator is never substituted
+    // for a card, and a card never for the emulator.
+    let choice = if device.simulated {
+        hertzforge_hal_dt9837::DriverChoice::Emulator
+    } else {
+        hertzforge_hal_dt9837::DriverChoice::Native
+    };
+    let acq = hertzforge_hal::AcquisitionConfig::new(DT9837_BUILD_RATE_HZ, block_frames.max(1));
+    let cal_devices = [hertzforge_calibration::record::Device {
+        device_id: device.id.clone(),
+        product: device.product.clone(),
+        serial: device.serial.clone(),
+    }];
+    let cal = calibration::resolve(&cal_devices, &inputs, &outputs)?;
+    Ok(StationBackend {
+        backend: calibration::wrap(
+            Box::new(hertzforge_hal_dt9837::Dt9837Backend::new(choice, cfg, acq)),
+            cal.plan,
+        ),
+        station,
+        provenance: ProvenanceBasis {
+            station_label: station.to_string(),
+            backend_kind: "hertzforge-hal-dt9837",
+            device_ids: vec![device.id.clone()],
+            serials: vec![device.serial.clone()],
+            driver_simulated: Some(device.simulated),
+            core_build: core_build(),
+            calibration: cal.stamp,
+            // Present only on an experimental station, where `resolve_dt9837` has
+            // already refused it unacknowledged.
+            experimental_acknowledged: is_experimental(station).then_some(true),
+        },
+    })
+}
+
 // =====================================================================================
 // The factory
 // =====================================================================================
@@ -642,6 +992,7 @@ pub fn try_build_station_backend(
             &spec.ni,
             spec.ni_block_frames,
         ),
+        BackendKind::Dt9837 => build_dt9837(scan_dt9837(), &spec.dt9837, spec.dt9837_block_frames),
     }
 }
 
@@ -821,6 +1172,7 @@ fn build_sim(plant: &SimPlantSpec) -> StationBackend {
             driver_simulated: None,
             core_build: core_build(),
             calibration: None,
+            experimental_acknowledged: None,
         },
     }
 }
@@ -1047,6 +1399,7 @@ fn build_ni(
             driver_simulated: Some(station == StationClass::NiSimulated),
             core_build: core_build(),
             calibration: cal.stamp,
+            experimental_acknowledged: None,
         },
     })
 }
@@ -1059,6 +1412,11 @@ fn build_ni(
 /// back what the driver actually programmed. `pub` so the registry row reports
 /// the same number rather than a second one written in the UI.
 pub const NI_BUILD_RATE_HZ: f64 = 51_200.0;
+
+/// The rate a DT9837A station is BUILT with, before any `configure`. Like
+/// [`NI_BUILD_RATE_HZ`], not the rate a run uses: `configure` programs the request
+/// and reads back what the card's clock gives.
+pub const DT9837_BUILD_RATE_HZ: f64 = hertzforge_hal_dt9837::DT_BUILD_RATE_HZ;
 
 /// Take the first `want_in` AI and `want_out` AO physical channels the scan
 /// reported, in the driver's own device order. `devices` is already restricted to
@@ -2285,5 +2643,198 @@ mod tests {
         // table authored on the Sim station (no physical channels exist to bind).
         let plain = ChannelTable::default_with_channels(2);
         assert_eq!(physical_from_table(&plain), (Vec::new(), Vec::new()));
+    }
+
+    // -------------------------------------------------------------------------
+    // The DT9837A station
+    // -------------------------------------------------------------------------
+
+    fn dt(id: &str, simulated: bool) -> DiscoveredDevice {
+        let mut d = dev(id, "SN1", simulated, 4, 1);
+        d.product = DT9837_PRODUCT.into();
+        d
+    }
+
+    fn dt_sel(device: &str) -> Dt9837Selection {
+        Dt9837Selection {
+            device: Some(device.into()),
+            acknowledge_experimental: true,
+            ..Dt9837Selection::default()
+        }
+    }
+
+    /// The class is the scan's `simulated` flag, never the device's name: the
+    /// emulator is DT9837-EMU, a card DT9837-REAL.
+    ///
+    /// RED-MUTATION: build every DT9837A as `Dt9837Real` (or `Dt9837Emulated`) and one
+    /// of the two assertions reds.
+    #[test]
+    fn a_dt9837_class_is_the_scans_simulated_flag() {
+        let emu = resolve_dt9837(Ok(vec![dt("emu0", true)]), &dt_sel("emu0")).expect("resolves");
+        assert_eq!(emu.station, StationClass::Dt9837Emulated);
+        let real = resolve_dt9837(Ok(vec![dt("DT0", false)]), &dt_sel("DT0")).expect("resolves");
+        assert_eq!(real.station, StationClass::Dt9837Real);
+        assert_eq!(real.inputs, vec!["DT0/ai0".to_string()]);
+        assert_eq!(real.outputs, vec!["DT0/ao0".to_string()]);
+    }
+
+    /// Every DT9837A refusal is typed and none is a simulator: no driver, no device,
+    /// the chosen device absent, two devices and none chosen, another product, a
+    /// channel not on the device, more channels than it has, and a physical card whose
+    /// experimental status was not acknowledged.
+    #[test]
+    fn every_dt9837_refusal_is_typed() {
+        let unavailable = resolve_dt9837(
+            Err(StationBuildError::Dt9837DriverUnavailable(
+                "no uldaq".into(),
+            )),
+            &dt_sel("DT0"),
+        );
+        assert!(matches!(
+            unavailable,
+            Err(StationBuildError::Dt9837DriverUnavailable(_))
+        ));
+        assert_eq!(
+            resolve_dt9837(Ok(vec![]), &dt_sel("DT0")),
+            Err(StationBuildError::NoDt9837Devices)
+        );
+        assert_eq!(
+            resolve_dt9837(Ok(vec![dt("DT1", false)]), &dt_sel("DT0")),
+            Err(StationBuildError::Dt9837DeviceAbsent {
+                missing: "DT0".into(),
+                found: vec!["DT1".into()],
+            })
+        );
+        let none_chosen = Dt9837Selection {
+            device: None,
+            ..dt_sel("x")
+        };
+        assert_eq!(
+            resolve_dt9837(Ok(vec![dt("DT0", false), dt("DT1", false)]), &none_chosen),
+            Err(StationBuildError::Dt9837DeviceNotChosen {
+                found: vec!["DT0".into(), "DT1".into()],
+            })
+        );
+        let mut b = dt("DT0", false);
+        b.product = "DT9837B".into();
+        assert_eq!(
+            resolve_dt9837(Ok(vec![b]), &dt_sel("DT0")),
+            Err(StationBuildError::UnsupportedDt9837Product {
+                device: "DT0".into(),
+                product: "DT9837B".into(),
+            })
+        );
+        let stray = Dt9837Selection {
+            inputs: vec!["DT1/ai0".into()],
+            ..dt_sel("DT0")
+        };
+        assert!(matches!(
+            resolve_dt9837(Ok(vec![dt("DT0", false)]), &stray),
+            Err(StationBuildError::Dt9837Channels(m)) if m.contains("DT1/ai0")
+        ));
+        let two_outputs = Dt9837Selection {
+            derive_outputs: 2,
+            ..dt_sel("DT0")
+        };
+        assert!(matches!(
+            resolve_dt9837(Ok(vec![dt("DT0", false)]), &two_outputs),
+            Err(StationBuildError::Dt9837Channels(_))
+        ));
+        let twice = Dt9837Selection {
+            inputs: vec!["DT0/ai1".into(), "DT0/ai1".into()],
+            ..dt_sel("DT0")
+        };
+        assert!(matches!(
+            resolve_dt9837(Ok(vec![dt("DT0", false)]), &twice),
+            Err(StationBuildError::Dt9837Channels(_))
+        ));
+        let unacknowledged = Dt9837Selection {
+            acknowledge_experimental: false,
+            ..dt_sel("DT0")
+        };
+        assert_eq!(
+            resolve_dt9837(Ok(vec![dt("DT0", false)]), &unacknowledged),
+            Err(StationBuildError::Dt9837NotAcknowledged {
+                device: "DT0".into()
+            })
+        );
+        // The emulator is not experimental, so it needs no acknowledgment.
+        assert!(resolve_dt9837(
+            Ok(vec![dt("emu0", true)]),
+            &Dt9837Selection {
+                acknowledge_experimental: false,
+                ..dt_sel("emu0")
+            }
+        )
+        .is_ok());
+    }
+
+    /// A physical DT9837A built through the factory claims no abort bound and no
+    /// shared clock, so the arm gate refuses every run that drives it (Random and
+    /// Sine close the loop on the host, Playback plays open loop) and lets a
+    /// capture-only run (the Recorder) through. Checked on the backend as built,
+    /// before `open`, because no driver library is installed where this runs; the
+    /// module services consult the same gate after `open`.
+    ///
+    /// RED-MUTATION: give `Dt9837Real` `is_hardware() == false` and the open-loop
+    /// refusal goes red; the capture-only line guards the other side.
+    #[test]
+    fn a_physical_dt9837_refuses_every_driven_run_and_allows_capture() {
+        use hertzforge_module_abi::{arm_gate, Resolution, UnsupportedReason};
+        let built = dt9837_station_from_scan(vec![dt("DT0", false)], &dt_sel("DT0"), 256)
+            .expect("builds without opening");
+        assert_eq!(built.station, StationClass::Dt9837Real);
+        assert_eq!(built.provenance.backend_kind, "hertzforge-hal-dt9837");
+        assert_eq!(built.provenance.driver_simulated, Some(false));
+        assert_eq!(built.provenance.experimental_acknowledged, Some(true));
+        let caps = built.backend.caps();
+        assert_eq!(caps.abort_latency_bound, None, "a card never claims one");
+        let rate = DT9837_BUILD_RATE_HZ;
+        for (module, request) in [
+            ("random", Resolution::host_closed_loop()),
+            ("sine", Resolution::host_closed_loop()),
+            ("playback", Resolution::host_open_loop()),
+        ] {
+            let refused = arm_gate(&caps, built.station, request, None, rate);
+            assert!(refused.is_err(), "{module} armed on a physical DT9837A");
+        }
+        assert_eq!(
+            arm_gate(
+                &caps,
+                built.station,
+                Resolution::host_open_loop(),
+                None,
+                rate
+            ),
+            Err(UnsupportedReason::NoAbortLatencyBound {
+                station: StationClass::Dt9837Real
+            })
+        );
+        assert_eq!(
+            arm_gate(&caps, built.station, Resolution::capture_only(), None, rate),
+            Ok(Resolution::capture_only()),
+            "the recorder is not refused"
+        );
+        // The emulator is built on the emulator driver, with its own class and
+        // no acknowledgment.
+        let emu =
+            dt9837_station_from_scan(vec![dt("emu0", true)], &dt_sel("emu0"), 256).expect("builds");
+        assert_eq!(emu.station, StationClass::Dt9837Emulated);
+        assert_eq!(emu.provenance.driver_simulated, Some(true));
+        assert_eq!(emu.provenance.experimental_acknowledged, None);
+    }
+
+    /// Only a physical DT9837A is experimental.
+    #[test]
+    fn only_a_physical_dt9837_is_experimental() {
+        assert!(is_experimental(StationClass::Dt9837Real));
+        for c in [
+            StationClass::HertzforgeSim,
+            StationClass::NiSimulated,
+            StationClass::NiReal,
+            StationClass::Dt9837Emulated,
+        ] {
+            assert!(!is_experimental(c), "{c}");
+        }
     }
 }

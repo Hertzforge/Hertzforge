@@ -349,18 +349,26 @@ pub enum StationClass {
     NiSimulated,
     /// The NI backend on physical hardware (serial badge).
     NiReal,
+    /// The DT9837A backend on its emulator. A hardware station by every rule; its
+    /// runs are marked SIM.
+    Dt9837Emulated,
+    /// The DT9837A backend on a physical card. Runs are marked HARDWARE.
+    Dt9837Real,
 }
 
 impl StationClass {
-    /// Is this a HARDWARE station (`NI-SIM` union `NI-REAL`)? The abort-latency rule
-    /// binds these and exempts `HertzforgeSim`.
+    /// Is this a HARDWARE station (`NI-SIM`, `NI-REAL`, `DT9837-EMU`, `DT9837-REAL`)?
+    /// The abort-latency rule binds these and exempts `HertzforgeSim`.
     ///
     /// Written as a full match with no wildcard on purpose: a station class added
     /// later does not compile until it is placed here, so it can never fall through
     /// to the simulator's exemption from the abort-latency rule.
     pub fn is_hardware(&self) -> bool {
         match self {
-            StationClass::NiSimulated | StationClass::NiReal => true,
+            StationClass::NiSimulated
+            | StationClass::NiReal
+            | StationClass::Dt9837Emulated
+            | StationClass::Dt9837Real => true,
             StationClass::HertzforgeSim => false,
         }
     }
@@ -1155,5 +1163,14 @@ mod tests {
         );
         let text = serde_json::to_string(&StationClass::NiSimulated).unwrap();
         assert_eq!(text, "\"ni_simulated\"");
+        assert!(StationClass::Dt9837Emulated.is_hardware());
+        assert!(StationClass::Dt9837Real.is_hardware());
+        for (class, wire) in [
+            (StationClass::Dt9837Emulated, "\"dt9837_emulated\""),
+            (StationClass::Dt9837Real, "\"dt9837_real\""),
+        ] {
+            assert_eq!(serde_json::to_string(&class).unwrap(), wire);
+            assert_eq!(serde_json::from_str::<StationClass>(wire).unwrap(), class);
+        }
     }
 }

@@ -16,7 +16,7 @@ import { actionable } from '$lib/acquire/table';
 import { regresses } from '../runOrder';
 import { untrack } from 'svelte';
 import type { ServiceClient } from '$lib/protocol/client.svelte';
-import type { ChannelRow } from '$lib/protocol/types';
+import type { ChannelRow, StationClass } from '$lib/protocol/types';
 import {
 	RECORDER_TOPICS,
 	type RecorderArmResult,
@@ -413,7 +413,7 @@ export class RecorderStore {
 		return this.frameOfRun?.t_s ?? this.status?.t_s ?? null;
 	}
 
-	get source(): { source: 'SIM' | 'HARDWARE'; cls: 'sim' | 'ni_simulated' | 'ni_real' } | null {
+	get source(): { source: 'SIM' | 'HARDWARE'; cls: StationClass } | null {
 		const l = this.frameOfRun;
 		if (l) return { source: l.source, cls: l.class };
 		const s = this.status;

@@ -1023,7 +1023,7 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 			refuse('refused', 'law_not_checked', `${r.law.name} ${r.law.version} has not passed the law check (${MIMO_TWR_CHECK_VERSION})${r.law.builtin ? '' : ' for this exact file'}, so it may not drive hardware. Check it, or run it on the simulator. A passed check covers the file at its default parameters, as the check runs it; the values a setup gives are not checked.`, { law: r.law.id, check_version: MIMO_TWR_CHECK_VERSION });
 		const p = lawProblem(r.law, r.config, r.derived);
 		if (p) refuse('refused', p.reason, p.message, { law: r.law.id });
-		if (st.ref.kind === 'ni') {
+		if (st.ref.kind !== 'sim') {
 			const missing = r.config.channels.map((x, i) => ({ x, i })).filter(({ x }) => x.role === 'drive' && (x.ceiling_vpk ?? null) === null);
 			if (missing.length) {
 				const names = missing.map(({ x }) => x.channel);

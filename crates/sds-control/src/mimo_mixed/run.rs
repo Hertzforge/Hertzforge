@@ -674,7 +674,10 @@ impl Actor {
                 .map_err(|e| match e {
                     hertzforge_station::lock::LockError::Held(h) => refuse(
                         "hardware_busy",
-                        format!("Another program holds the NI hardware: {}", h.advice()),
+                        format!(
+                            "Another program holds the station's hardware: {}",
+                            h.advice()
+                        ),
                     )
                     .with_detail(json!({"holder": h.advice()})),
                     hertzforge_station::lock::LockError::Io(m) => arm_refused(m),
@@ -741,11 +744,7 @@ impl Actor {
         self.view.grid.df_hz = fs / self.view.grid.n_pts.max(1) as f64;
         self.view.grid.actual = true;
         self.view.station = StationRef {
-            kind: if matches!(ctx.station, StationPlan::Sim { .. }) {
-                "sim"
-            } else {
-                "ni"
-            },
+            kind: ctx.station.kind(),
             class: class_name(class),
             devices: provenance
                 .device_ids

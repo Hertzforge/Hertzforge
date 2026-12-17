@@ -163,6 +163,50 @@
       ]
      }
     ]
+   },
+   {
+    "kind": "dt9837",
+    "title": "DT9837A",
+    "experimental": true,
+    "available": true,
+    "unavailable": null,
+    "scanned_unix": 1793577600,
+    "devices": [
+     {
+      "id": "DT9837A-1",
+      "product": "DT9837A",
+      "serial": "1D2E3F4A",
+      "simulated": false,
+      "parent": null,
+      "slot": null,
+      "timing_family": null,
+      "inputs": [
+       {
+        "id": "DT9837A-1/ai0",
+        "label": "ai0"
+       },
+       {
+        "id": "DT9837A-1/ai1",
+        "label": "ai1"
+       },
+       {
+        "id": "DT9837A-1/ai2",
+        "label": "ai2"
+       },
+       {
+        "id": "DT9837A-1/ai3",
+        "label": "ai3"
+       }
+      ],
+      "outputs": [
+       {
+        "id": "DT9837A-1/ao0",
+        "label": "ao0"
+       }
+      ],
+      "experimental": true
+     }
+    ]
    }
   ],
   "selected": {

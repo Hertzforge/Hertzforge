@@ -327,7 +327,8 @@ export function createRecorderMock(host: RecorderMockHost): RecorderMock {
 
 	// ---- the station's figures and the derived numbers ------------------------------------------
 
-	const isNi = () => host.station().ref.kind !== 'sim';
+	// NI's module ladder and its filter's delay; the simulator and the DT9837A take the rate asked (the mock does not model the card's clock).
+	const isNi = () => host.station().ref.kind === 'ni';
 
 	function figuresAt(fs: number) {
 		const block = blockFramesAt(fs);

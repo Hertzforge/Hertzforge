@@ -26,6 +26,7 @@ fn main() {
             ..Default::default()
         },
         ni_block_frames: hertzforge_hal::default_block_frames(cfg.fs_hz),
+        ..StationSpec::default()
     };
     let station = try_build_station_backend(BackendKind::Ni, &spec).expect("station");
     println!("station: {}", station.provenance.log_line());

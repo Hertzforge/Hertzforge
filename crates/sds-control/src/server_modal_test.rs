@@ -86,12 +86,12 @@ impl Service {
             let inner = self.inner.lock().await;
             let tbl = inner.table.table.clone();
             let report = table::validate(&tbl, &inner.ctx());
-            let sim = *inner.stations.selected() == Selection::Sim;
+            let class = inner.stations.class();
             (
                 tbl,
                 report,
-                if sim { "SIM" } else { "HARDWARE" },
-                station::class_name(inner.stations.class()),
+                station::source_of(class),
+                station::class_name(class),
             )
         };
         let (r, plan) = config::check(&w, &tbl);
@@ -255,15 +255,8 @@ impl Service {
                     inner.stations.no_given_plant("Modal Test")?;
                     sim_plan(fs, s.mode, &tbl)
                 }
-                Selection::Ni { devices } => {
-                    let (inputs, outputs) =
-                        hertzforge_station::physical_from_table(&station_table(s.mode, &tbl));
-                    StationPlan::Ni {
-                        devices: devices.clone(),
-                        inputs,
-                        outputs,
-                        fs_hz: fs,
-                    }
+                selected @ (Selection::Ni { .. } | Selection::Dt9837 { .. }) => {
+                    station::hardware_plan(selected, &station_table(s.mode, &tbl), fs)?
                 }
             };
             run.mark_starting();

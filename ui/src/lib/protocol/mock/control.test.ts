@@ -21,6 +21,7 @@ import type {
 	StationList
 } from '../types';
 import { createControlServer, type ControlServerOptions } from './control';
+import { dt9837StationOf, niStationOf } from '../types';
 import { mockSocketFactory, type MockServer } from './socket';
 
 const until = async (cond: () => boolean, ms = 5000) => {
@@ -160,9 +161,9 @@ describe('stations', () => {
 	it('lists the simulator and the NI chassis, and never tags driver-simulated devices HARDWARE', async () => {
 		const { c } = await setup();
 		const list = await c.request<StationList>('station.list');
-		expect(list.stations.map((s) => s.kind)).toEqual(['sim', 'ni']);
+		expect(list.stations.map((s) => s.kind)).toEqual(['sim', 'ni', 'dt9837']);
 		expect(list.selected).toMatchObject({ kind: 'sim', class: 'sim', source: 'SIM' });
-		const [, ni] = list.stations;
+		const ni = niStationOf(list)!;
 		expect(ni.devices.map((d) => [d.id, d.parent, d.timing_family, d.simulated])).toEqual([
 			['cDAQ1', null, 'cDAQ1', true],
 			['cDAQ1Mod1', 'cDAQ1', 'cDAQ1', true],
@@ -179,7 +180,7 @@ describe('stations', () => {
 	it('names a missing driver, and tags physical devices HARDWARE', async () => {
 		const none = await setup({ niInstalled: false });
 		const list = await none.c.request<StationList>('station.list');
-		expect(list.stations[1]).toMatchObject({ available: false, unavailable: { reason: 'ni_driver_unavailable' }, devices: [] });
+		expect(niStationOf(list)).toMatchObject({ available: false, unavailable: { reason: 'ni_driver_unavailable' }, devices: [] });
 		expect((await refusal(none.c.request('station.select', { kind: 'ni', devices: ['cDAQ1Mod1'] }))).reason).toBe('ni_driver_unavailable');
 		none.c.close();
 
@@ -187,6 +188,34 @@ describe('stations', () => {
 		const { selected } = await real.c.request<{ selected: StationList['selected'] }>('station.select', { kind: 'ni', devices: ['cDAQ1Mod1', 'cDAQ1Mod2'] });
 		expect([selected.class, selected.source]).toEqual(['ni_real', 'HARDWARE']);
 		real.c.close();
+	});
+
+	it('lists the DT9837A as unavailable without its driver, and refuses selecting it by name', async () => {
+		const { c } = await setup();
+		const list = await c.request<StationList>('station.list');
+		expect(dt9837StationOf(list)).toMatchObject({ experimental: true, available: false, unavailable: { reason: 'dt9837_driver_unavailable' }, devices: [] });
+		expect((await refusal(c.request('station.select', { kind: 'dt9837', devices: ['DT9837A-1'] }))).reason).toBe('dt9837_driver_unavailable');
+		c.close();
+	});
+
+	it('lists the DT9837A emulator only when it is on, and selects it as SIM without an acknowledgment', async () => {
+		const { c } = await setup({ dt9837Emulator: true });
+		const dt = dt9837StationOf(await c.request<StationList>('station.list'))!;
+		expect(dt.devices.map((d) => [d.id, d.simulated, d.experimental])).toEqual([['DT9837A-EMU', true, false]]);
+		expect(dt.devices[0].inputs.map((x) => x.id)).toEqual(['DT9837A-EMU/ai0', 'DT9837A-EMU/ai1', 'DT9837A-EMU/ai2', 'DT9837A-EMU/ai3']);
+		const { selected } = await c.request<{ selected: StationList['selected'] }>('station.select', { kind: 'dt9837', devices: ['DT9837A-EMU'] });
+		expect(selected).toMatchObject({ kind: 'dt9837', class: 'dt9837_emulated', source: 'SIM', inputs: 4, outputs: 1, experimental: false });
+		expect((await refusal(c.request('station.select', { kind: 'dt9837', devices: ['DT9837A-EMU', 'DT9837A-1'] }))).reason).toBe('bad_params');
+		c.close();
+	});
+
+	it('selects a physical DT9837A only with the acknowledgment, as experimental HARDWARE', async () => {
+		const { c } = await setup({ dt9837Card: true });
+		const refused = await refusal(c.request('station.select', { kind: 'dt9837', devices: ['DT9837A-1'] }));
+		expect([refused.reason, refused.detail?.device]).toEqual(['experimental_not_acknowledged', 'DT9837A-1']);
+		const { selected } = await c.request<{ selected: StationList['selected'] }>('station.select', { kind: 'dt9837', devices: ['DT9837A-1'], acknowledge_experimental: true });
+		expect(selected).toMatchObject({ kind: 'dt9837', class: 'dt9837_real', source: 'HARDWARE', experimental: true, acknowledged_experimental: true });
+		c.close();
 	});
 });
 
@@ -433,6 +462,35 @@ describe('a Random run', () => {
 		});
 		await c.request('random.abort');
 		c.close();
+	});
+
+	it('refuses to arm a Random run on a physical DT9837A, and takes the rate asked on the emulator', async () => {
+		for (const [options, device] of [
+			[{ dt9837Card: true }, 'DT9837A-1'],
+			[{ dt9837Emulator: true }, 'DT9837A-EMU']
+		] as const) {
+			const { c } = await setup(options);
+			await c.request('station.select', { kind: 'dt9837', devices: [device], acknowledge_experimental: true });
+			const t = await c.request<ChannelTable>('channels.get');
+			await c.request('channels.set', {
+				revision: t.revision,
+				channels: [
+					{ ...t.channels[0], physical: { device, channel: `${device}/ai0` } },
+					{ ...t.channels[1], physical: { device, channel: `${device}/ao0` } }
+				]
+			});
+			const configured = await c.request<RandomConfigureResult>('random.configure', { config: config() });
+			if (device === 'DT9837A-1') {
+				expect(configured.state.source).toBe('HARDWARE');
+				expect((await refusal(c.request('random.arm'))).reason).toBe('arm_refused');
+			} else {
+				const armed = await c.request<RandomState>('random.arm');
+				expect(armed.station).toMatchObject({ kind: 'dt9837', class: 'dt9837_emulated' });
+				expect(armed.grid?.fs_hz).toBe(config().acquisition.fs_hz);
+				await c.request('random.abort');
+			}
+			c.close();
+		}
 	});
 
 	it('safe-stops a run whose controller went away and nobody claimed, and lets the holder resume', async () => {

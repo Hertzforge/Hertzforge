@@ -44,7 +44,7 @@ heartbeat_s = 5.0
 # window closes with no reconnect, the stop is the CONTROLLED ramp-down path.
 controller_timeout_s = 30.0
 
-# "sim" (the HERTZFORGE-SIM physics plant) or "ni" (NI-DAQmx). NAMED, not discovered: a
+# "sim" (the HERTZFORGE-SIM physics plant), "ni" (NI-DAQmx) or "dt9837" (DT9837A). NAMED, not discovered: a
 # headless daemon has no operator to ask, and "whatever is attached" is exactly the
 # substitution the station factory exists to refuse. A delegated controller is
 # owned by its module and is not servable headless.
@@ -54,6 +54,13 @@ station = "sim"
 # the scan finds, which is a development convenience and not a claim that the first
 # device is the right device.
 ni_devices = []
+
+# The DT9837A device id, when station = "dt9837". Unset takes the scan's only device.
+# A physical DT9837A is an experimental station (inputs for recording and modal
+# acquisition; output and closed-loop runs stay refused until it is verified on the
+# bench), built only with acknowledge_experimental = true.
+# dt9837_device = "DT9837A-1"
+acknowledge_experimental = false
 
 # Refuse to start when the NI preflight cannot RESERVE the configured devices.
 preflight_required = true

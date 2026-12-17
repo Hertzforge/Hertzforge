@@ -64,7 +64,7 @@ pub struct DaemonConfig {
     #[serde(default = "default_controller_timeout_s")]
     pub controller_timeout_s: f64,
 
-    /// The station the daemon builds for its modules: `"sim"` or `"ni"`.
+    /// The station the daemon builds for its modules: `"sim"`, `"ni"` or `"dt9837"`.
     ///
     /// Named rather than discovered. The Tauri app reads the operator's live
     /// selection from a running UI; a headless daemon has no operator to ask, and
@@ -78,6 +78,18 @@ pub struct DaemonConfig {
     /// convenience, not a claim that the first device is the right device.
     #[serde(default)]
     pub ni_devices: Vec<String>,
+
+    /// The DT9837A device id the station binds, when `station = "dt9837"`. Unset
+    /// takes the scan's only device and refuses when there is more than one.
+    #[serde(default)]
+    pub dt9837_device: Option<String>,
+
+    /// `station = "dt9837"` on a physical card is an experimental station: inputs are
+    /// supported for recording and modal acquisition; output and closed-loop runs stay
+    /// refused until it is verified on the bench. The daemon builds it only when this
+    /// is `true`. The emulator does not need it.
+    #[serde(default)]
+    pub acknowledge_experimental: bool,
 
     /// Refuse to start when the NI preflight cannot reserve the configured devices.
     ///
@@ -211,11 +223,11 @@ impl DaemonConfig {
             )));
         }
         match self.station.as_str() {
-            "sim" | "ni" => {}
+            "sim" | "ni" | "dt9837" => {}
             other => {
                 return Err(ConfigError::Invalid(format!(
-                    "`station` must be \"sim\" (the HERTZFORGE-SIM physics plant) or \"ni\" \
-                     (the NI-DAQmx station); got {other:?}."
+                    "`station` must be \"sim\" (the HERTZFORGE-SIM physics plant), \"ni\" \
+                     (the NI-DAQmx station) or \"dt9837\" (the DT9837A station); got {other:?}."
                 )))
             }
         }
@@ -239,11 +251,62 @@ impl DaemonConfig {
         match self.station.as_str() {
             "ni" => hertzforge_station::BackendKind::Ni,
             "sim" => hertzforge_station::BackendKind::Sim,
+            "dt9837" => hertzforge_station::BackendKind::Dt9837,
             // `validate` refuses every other name at load, so this arm is never
             // reached. It does not default to the simulator: a station name added to
             // `validate` but not here stops the daemon instead of running it as SIM.
             other => unreachable!("station {other:?} passed validation but has no backend kind"),
         }
+    }
+
+    /// The devices the configured station binds, as every module host takes them.
+    pub fn station_devices(&self) -> StationDevices {
+        StationDevices {
+            ni: self.ni_devices.clone(),
+            dt9837: self.dt9837_device.clone(),
+            acknowledge_experimental: self.acknowledge_experimental,
+        }
+    }
+}
+
+/// The devices a configured station binds: the NI device ids, or the DT9837A device
+/// and the operator's acknowledgment that a physical card is experimental.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StationDevices {
+    /// The NI device ids (`ni_devices`). Empty = every device the scan finds.
+    pub ni: Vec<String>,
+    /// The DT9837A device id (`dt9837_device`). `None` = the scan's only device.
+    pub dt9837: Option<String>,
+    /// `acknowledge_experimental`.
+    pub acknowledge_experimental: bool,
+}
+
+impl From<Vec<String>> for StationDevices {
+    fn from(ni: Vec<String>) -> Self {
+        StationDevices {
+            ni,
+            ..StationDevices::default()
+        }
+    }
+}
+
+impl StationDevices {
+    /// Fill a module's station spec with the DT9837A half: the same channels and
+    /// counts the module asked of the NI half, on the configured DT9837A device.
+    pub fn complete(
+        &self,
+        mut spec: hertzforge_station::StationSpec,
+    ) -> hertzforge_station::StationSpec {
+        spec.dt9837 = hertzforge_station::Dt9837Selection {
+            device: self.dt9837.clone(),
+            inputs: spec.ni.inputs.clone(),
+            outputs: spec.ni.outputs.clone(),
+            derive_inputs: spec.ni.derive_inputs,
+            derive_outputs: spec.ni.derive_outputs,
+            acknowledge_experimental: self.acknowledge_experimental,
+        };
+        spec.dt9837_block_frames = spec.ni_block_frames;
+        spec
     }
 }
 
@@ -341,7 +404,7 @@ token = "s3cret"
     /// A station the daemon cannot serve is refused by name, which beats a confusing failure
     /// three layers down.
     #[test]
-    fn only_sim_and_ni_are_servable_stations() {
+    fn only_sim_ni_and_dt9837_are_servable_stations() {
         let text = "bind = \"127.0.0.1:8765\"\ntoken = \"x\"\nstation = \"unknown\"\n";
         let err = DaemonConfig::parse(text, &p()).unwrap_err();
         assert!(err.to_string().contains("\"sim\""), "{err}");
@@ -349,5 +412,38 @@ token = "s3cret"
         let text = "bind = \"127.0.0.1:8765\"\ntoken = \"x\"\nstation = \"ni\"\n";
         let c = DaemonConfig::parse(text, &p()).expect("ni is servable");
         assert_eq!(c.backend_kind(), hertzforge_station::BackendKind::Ni);
+
+        let text = "bind = \"127.0.0.1:8765\"\ntoken = \"x\"\nstation = \"dt9837\"\n";
+        let c = DaemonConfig::parse(text, &p()).expect("dt9837 is servable");
+        assert_eq!(c.backend_kind(), hertzforge_station::BackendKind::Dt9837);
+        assert!(!c.station_devices().acknowledge_experimental);
+    }
+
+    #[test]
+    fn the_dt9837_half_takes_the_modules_channels_and_the_configured_device() {
+        let text = "bind = \"127.0.0.1:8765\"\ntoken = \"x\"\nstation = \"dt9837\"\n\
+                    dt9837_device = \"DT9837A-1\"\nacknowledge_experimental = true\n";
+        let c = DaemonConfig::parse(text, &p()).expect("parses");
+        let spec = c
+            .station_devices()
+            .complete(hertzforge_station::StationSpec {
+                ni: hertzforge_station::NiSelection {
+                    inputs: vec!["DT9837A-1/ai1".into()],
+                    outputs: Vec::new(),
+                    derive_inputs: 3,
+                    derive_outputs: 0,
+                    ..hertzforge_station::NiSelection::default()
+                },
+                ni_block_frames: 512,
+                ..hertzforge_station::StationSpec::default()
+            });
+        assert_eq!(spec.dt9837.device.as_deref(), Some("DT9837A-1"));
+        assert_eq!(spec.dt9837.inputs, vec!["DT9837A-1/ai1".to_string()]);
+        assert_eq!(
+            (spec.dt9837.derive_inputs, spec.dt9837.derive_outputs),
+            (3, 0)
+        );
+        assert!(spec.dt9837.acknowledge_experimental);
+        assert_eq!(spec.dt9837_block_frames, 512);
     }
 }

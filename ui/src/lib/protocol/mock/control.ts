@@ -43,6 +43,9 @@ import type {
 	LogKind,
 	NiDevice,
 	NiStation,
+	Dt9837Device,
+	Dt9837Station,
+	StationKind,
 	RandomConfig,
 	RandomData,
 	RandomLive,
@@ -112,6 +115,10 @@ export interface ControlServerOptions {
 	niReal?: boolean;
 	/** The NI-DAQmx runtime is installed. Default true. */
 	niInstalled?: boolean;
+	/** A physical DT9837A is attached, with its driver installed. Default false. */
+	dt9837Card?: boolean;
+	/** The DT9837A scan lists the emulator, as the service does with `HERTZFORGE_DT9837_EMULATOR=1`. Default false. */
+	dt9837Emulator?: boolean;
 	/** Run seconds after engaging at which a resonance near 420 Hz grows until the envelope abort trips. */
 	abortDemoAtS?: number;
 	/** Feasibility, when given, comes back exceeded, so the blocked path and the override can be seen. */
@@ -248,6 +255,35 @@ function scanDevices(real: boolean): NiDevice[] {
 		{ id: 'cDAQ1Mod1', product: 'NI 9234', serial: sn('01A2B3C4'), simulated: !real, parent: 'cDAQ1', slot: 1, timing_family: 'cDAQ1', inputs: ch('ai'), outputs: [] },
 		{ id: 'cDAQ1Mod2', product: 'NI 9263', serial: sn('01A2B3C5'), simulated: !real, parent: 'cDAQ1', slot: 2, timing_family: 'cDAQ1', inputs: [], outputs: ch('ao') }
 	];
+}
+
+/**
+ * The DT9837A scan the mock reports: a physical card, and the emulator when it is listed. Four
+ * inputs and one output each, bound as `<device>/ai0` to `<device>/ai3` and `<device>/ao0`.
+ */
+function dt9837Devices(card: boolean, emulator: boolean): Dt9837Device[] {
+	const dev = (id: string, serial: string, simulated: boolean): Dt9837Device => ({
+		id,
+		product: 'DT9837A',
+		serial,
+		simulated,
+		parent: null,
+		slot: null,
+		timing_family: null,
+		inputs: [0, 1, 2, 3].map((k) => ({ id: `${id}/ai${k}`, label: `ai${k}` })),
+		outputs: [{ id: `${id}/ao0`, label: 'ao0' }],
+		experimental: !simulated
+	});
+	return [...(card ? [dev('DT9837A-1', '1D2E3F4A', false)] : []), ...(emulator ? [dev('DT9837A-EMU', 'EMU0001', true)] : [])];
+}
+
+/**
+ * The rate a station programs for a request: NI's module ladder, or the request as asked on the
+ * simulator and the DT9837A. The mock does not model the DT9837A's clock; the service reports
+ * the rate the card programmed when the run arms.
+ */
+function stationRate(kind: StationKind, fs: number): number {
+	return kind === 'ni' ? coerceRate(fs) : fs;
 }
 
 /** The input module's rate ladder: 51.2 kHz divided by 1 to 31. */
@@ -424,8 +460,10 @@ function simModelsOf(v: unknown): SimulatorChoice {
 }
 
 export interface Selection {
-	kind: 'sim' | 'ni';
+	kind: StationKind;
 	devices: string[];
+	/** A physical DT9837A was selected with the operator's acknowledgment that it is experimental. */
+	acknowledged?: boolean;
 }
 
 /** The channel table's unit vocabulary (PROTOCOL.md, "Channel Table"): every name all three sides read as one quantity. */
@@ -496,12 +534,13 @@ export function validateTable(rows: ChannelRow[], selection: Selection, scan: Ni
 	if (reference > 0 && control === 0) {
 		errors.push(item('reference_without_control', 'reference channels exist but no control channel closes the loop', { channel: null }));
 	}
-	if (selection.kind === 'ni') {
+	if (selection.kind !== 'sim') {
 		const used = new Map<string, number>();
+		const on = selection.kind === 'ni' ? 'NI hardware' : 'the DT9837A';
 		for (const r of rows.filter((x) => x.enabled)) {
 			const where = { channel: r.index };
 			if (!r.physical) {
-				errors.push(item('channel_unbound', `channel ${r.index} is not bound to a physical channel; on NI hardware every enabled channel must be bound to one`, where));
+				errors.push(item('channel_unbound', `channel ${r.index} is not bound to a physical channel; on ${on} every enabled channel must be bound to one`, where));
 				continue;
 			}
 			const key = `${r.physical.device}/${r.physical.channel}`;
@@ -1046,7 +1085,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		rows: () => rows,
 		station: () => {
 			const sel = selected();
-			const devices = scan.filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
+			const devices = scanOf(sel.kind).filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
 			return { source: sel.source, ref: { kind: sel.kind, class: sel.class, devices } };
 		},
 		clientName,
@@ -1067,7 +1106,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		rows: () => rows,
 		station: () => {
 			const sel = selected();
-			const devices = scan.filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
+			const devices = scanOf(sel.kind).filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
 			return { source: sel.source, ref: { kind: sel.kind, class: sel.class, devices } };
 		},
 		clientName,
@@ -1084,7 +1123,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		rows: () => rows,
 		station: () => {
 			const sel = selected();
-			const devices = scan.filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
+			const devices = scanOf(sel.kind).filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
 			return { source: sel.source, ref: { kind: sel.kind, class: sel.class, devices } };
 		},
 		clientName,
@@ -1104,7 +1143,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		rows: () => rows,
 		station: () => {
 			const sel = selected();
-			const devices = scan.filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
+			const devices = scanOf(sel.kind).filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
 			return { source: sel.source, ref: { kind: sel.kind, class: sel.class, devices } };
 		},
 		clientName,
@@ -1124,7 +1163,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		rows: () => rows,
 		station: () => {
 			const sel = selected();
-			const devices = scan.filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
+			const devices = scanOf(sel.kind).filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
 			return { source: sel.source, ref: { kind: sel.kind, class: sel.class, devices } };
 		},
 		clientName,
@@ -1143,7 +1182,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		rows: () => rows,
 		station: () => {
 			const sel = selected();
-			const devices = scan.filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
+			const devices = scanOf(sel.kind).filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
 			return { source: sel.source, ref: { kind: sel.kind, class: sel.class, devices } };
 		},
 		clientName,
@@ -1161,7 +1200,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		rows: () => rows,
 		station: () => {
 			const sel = selected();
-			const devices = scan.filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
+			const devices = scanOf(sel.kind).filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
 			return { source: sel.source, ref: { kind: sel.kind, class: sel.class, devices } };
 		},
 		clientName,
@@ -1182,7 +1221,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		rows: () => rows,
 		station: () => {
 			const sel = selected();
-			const devices = scan.filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
+			const devices = scanOf(sel.kind).filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
 			return { source: sel.source, ref: { kind: sel.kind, class: sel.class, devices } };
 		},
 		models: () => ({ ...simModels }),
@@ -1202,7 +1241,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		rows: () => rows,
 		station: () => {
 			const sel = selected();
-			const devices = scan.filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
+			const devices = scanOf(sel.kind).filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
 			return { source: sel.source, ref: { kind: sel.kind, class: sel.class, devices } };
 		},
 		models: () => ({ ...simModels }),
@@ -1221,7 +1260,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		rows: () => rows,
 		station: () => {
 			const sel = selected();
-			const devices = scan.filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
+			const devices = scanOf(sel.kind).filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
 			return { source: sel.source, ref: { kind: sel.kind, class: sel.class, devices } };
 		},
 		models: () => ({ ...simModels }),
@@ -1241,7 +1280,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		rows: () => rows,
 		station: () => {
 			const sel = selected();
-			const devices = scan.filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
+			const devices = scanOf(sel.kind).filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
 			return { source: sel.source, ref: { kind: sel.kind, class: sel.class, devices } };
 		},
 		structure: () => (selection.kind === 'sim' ? (simModels.twr_structure ?? null) : null),
@@ -1261,7 +1300,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		rows: () => rows,
 		station: () => {
 			const sel = selected();
-			const devices = scan.filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
+			const devices = scanOf(sel.kind).filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
 			return { source: sel.source, ref: { kind: sel.kind, class: sel.class, devices } };
 		},
 		clientName,
@@ -1274,6 +1313,9 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 	/** The simulator's models, kept while NI is selected so returning to the simulator states them again. */
 	let simModels: SimulatorChoice = { shock_plant: null, sine_structure: null };
 	const scan = niInstalled ? scanDevices(niReal) : [];
+	const dtScan = dt9837Devices(options.dt9837Card ?? false, options.dt9837Emulator ?? false);
+	/** The scan of a station kind: NI's or the DT9837A's; the simulator has no devices. */
+	const scanOf = (kind: StationKind): NiDevice[] => (kind === 'ni' ? scan : kind === 'dt9837' ? dtScan : []);
 	const scannedAt = Math.floor(Date.now() / 1000);
 	let revision = 1;
 	let rows: ChannelRow[] = [newRow(1, 'Control', 'control', 'g'), newRow(2, 'Drive', 'drive', 'V')];
@@ -1300,8 +1342,38 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		return { kind: 'ni', title: 'NI-DAQmx', available: true, unavailable: null, scanned_unix: scannedAt, devices: scan };
 	}
 
+	function dt9837Station(): Dt9837Station {
+		if (dtScan.length === 0) {
+			return {
+				kind: 'dt9837',
+				title: 'DT9837A',
+				experimental: true,
+				available: false,
+				unavailable: { reason: 'dt9837_driver_unavailable', message: 'The DT9837A driver is not installed on this computer, so no DT9837A can be used.' },
+				scanned_unix: null,
+				devices: []
+			};
+		}
+		return { kind: 'dt9837', title: 'DT9837A', experimental: true, available: true, unavailable: null, scanned_unix: scannedAt, devices: dtScan };
+	}
+
 	function selected(): StationSelected {
 		if (selection.kind === 'sim') return { kind: 'sim', devices: [], class: 'sim', source: 'SIM', inputs: simInputs, outputs: simOutputs, timing_family: null, simulator: { ...simModels } };
+		if (selection.kind === 'dt9837') {
+			const d = dtScan.find((x) => x.id === selection.devices[0]);
+			const real = !!d && !d.simulated;
+			return {
+				kind: 'dt9837',
+				devices: [...selection.devices],
+				class: real ? 'dt9837_real' : 'dt9837_emulated',
+				source: real ? 'HARDWARE' : 'SIM',
+				inputs: d?.inputs.length ?? 0,
+				outputs: d?.outputs.length ?? 0,
+				timing_family: null,
+				experimental: real,
+				acknowledged_experimental: !!selection.acknowledged
+			};
+		}
 		const devices = scan.filter((d) => selection.devices.includes(d.id));
 		const cls = niClass();
 		return {
@@ -1315,8 +1387,8 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 		};
 	}
 
-	const stationList = (): StationList => ({ stations: [simStation, niStation()], selected: selected() });
-	const tableReport = () => validateTable(rows, selection, scan);
+	const stationList = (): StationList => ({ stations: [simStation, niStation(), dt9837Station()], selected: selected() });
+	const tableReport = () => validateTable(rows, selection, scanOf(selection.kind));
 	const channelsResult = () => ({ revision, channels: structuredClone(rows), report: tableReport(), ...(restored ? { restored: { ...restored } } : {}) });
 
 	const utcWords = (unix: number) => `${new Date(Math.floor(unix) * 1000).toISOString().slice(0, 19).replace('T', ' ')} UTC`;
@@ -1469,7 +1541,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 
 	function newRun(config: RandomConfig, derived: Derived): RandomRun {
 		const sel = selected();
-		const devices = scan.filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
+		const devices = scanOf(sel.kind).filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
 		const ctl = withDefaults(config.control);
 		return {
 			id: `r-${String(++runCount).padStart(4, '0')}`,
@@ -1548,13 +1620,17 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 			r.feasibility = { verdict: 'not_evaluated', message: 'No shaker was given, so the profile was not checked against shaker ratings.' };
 		}
 		if (ack !== undefined) addLog('override', `acknowledgement from ${by}: ${ack}`);
-		if (r.station.kind === 'ni') {
+		if (r.station.kind !== 'sim') {
 			const report = tableReport();
 			if (report.errors.length > 0) {
 				refuse('bad_request', 'table_invalid', `The channel table has ${report.errors.length} error(s) on this station, so the run cannot arm.`, { ...report });
 			}
 		}
-		const fs = r.station.kind === 'ni' ? coerceRate(r.config.acquisition.fs_hz) : r.config.acquisition.fs_hz;
+		// A physical DT9837A has no measured abort latency: a run that drives it is refused, as the service's arm gate does.
+		if (r.station.class === 'dt9837_real') {
+			refuse('refused', 'arm_refused', 'arm refused: the DT9837A station is experimental and has no measured abort latency, so a run that drives it stays refused until it is verified on the bench.');
+		}
+		const fs = stationRate(r.station.kind, r.config.acquisition.fs_hz);
 		const grid = gridFor(r.config, r.derived.band_hz, fs, true);
 		if (r.derived.band_hz[1] > fs / 2.56) {
 			refuse(
@@ -2303,8 +2379,27 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 						refuse('refused', 'devices_absent', `Selected device not present: ${missing.join(', ')}. The scan reports ${found.join(', ')}.`, { missing, found });
 					}
 					selection = { kind: 'ni', devices: [...(devices as string[])] };
+				} else if (kind === 'dt9837') {
+					if (params.simulator !== undefined && params.simulator !== null) {
+						refuse('bad_request', 'bad_params', "The simulator's models are set with the simulator, not with the DT9837A.", { param: 'simulator' });
+					}
+					const devices = params.devices;
+					if (!Array.isArray(devices) || devices.length !== 1 || typeof devices[0] !== 'string') {
+						refuse('bad_request', 'bad_params', 'Selecting the DT9837A needs exactly one device.', { param: 'devices' });
+					}
+					const station = dt9837Station();
+					if (!station.available) refuse('refused', 'dt9837_driver_unavailable', station.unavailable?.message ?? 'The DT9837A driver is not installed.');
+					const id = (devices as string[])[0];
+					const found = dtScan.map((d) => d.id);
+					const device = dtScan.find((d) => d.id === id);
+					if (!device) refuse('refused', 'devices_absent', `Selected device not present: ${id}. The scan reports ${found.join(', ')}.`, { missing: [id], found });
+					const acknowledged = params.acknowledge_experimental === true;
+					if (device.experimental && !acknowledged) {
+						refuse('refused', 'experimental_not_acknowledged', `${id} is a physical DT9837A, an experimental station: confirm it before selecting it.`, { device: id });
+					}
+					selection = { kind: 'dt9837', devices: [id], acknowledged: device.experimental && acknowledged };
 				} else {
-					refuse('bad_request', 'bad_params', `"kind" is "sim" or "ni", not ${JSON.stringify(kind)}.`, { param: 'kind' });
+					refuse('bad_request', 'bad_params', `"kind" is "sim", "ni" or "dt9837", not ${JSON.stringify(kind)}.`, { param: 'kind' });
 				}
 				broadcast('station.changed', stationList() as unknown as Record<string, unknown>);
 				broadcast('channels.changed', channelsResult());
@@ -2324,7 +2419,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 				if (source !== null && (typeof source !== 'object' || (source.kind !== 'project' && source.kind !== 'file') || typeof source.name !== 'string' || !source.name.trim())) {
 					refuse('bad_request', 'bad_params', '"source" is {"kind": "project" or "file", "name": the table\'s or the file\'s name}.', { param: 'source' });
 				}
-				const report = validateTable(p.channels, selection, scan);
+				const report = validateTable(p.channels, selection, scanOf(selection.kind));
 				if (p.dry_run) return { revision, report };
 				own(conn);
 				notWhileLive('changing the channel table');

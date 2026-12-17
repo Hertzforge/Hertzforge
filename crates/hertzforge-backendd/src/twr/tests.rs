@@ -682,7 +682,12 @@ fn the_station_refusals_name_what_a_twr_run_needs() {
     let mut d = Channel::new(2);
     d.role = ChannelRole::Drive;
     no_control.channels.push(d);
-    match build_twr_station(BackendKind::Sim, &[], &no_control, FS) {
+    match build_twr_station(
+        BackendKind::Sim,
+        &crate::config::StationDevices::default(),
+        &no_control,
+        FS,
+    ) {
         Err(ProtocolError::Refused { message }) => {
             assert!(message.contains("CONTROL ACCELEROMETER"), "{message}");
             assert!(!message.contains("shock"), "{message}");
@@ -694,7 +699,12 @@ fn the_station_refusals_name_what_a_twr_run_needs() {
     let mut d2 = Channel::new(3);
     d2.role = ChannelRole::Drive;
     two_drive.channels.push(d2);
-    match build_twr_station(BackendKind::Sim, &[], &two_drive, FS) {
+    match build_twr_station(
+        BackendKind::Sim,
+        &crate::config::StationDevices::default(),
+        &two_drive,
+        FS,
+    ) {
         Err(ProtocolError::Refused { message }) => {
             assert!(message.contains("2 enabled Drive rows"), "{message}");
             assert!(message.contains("half rate"), "{message}");

@@ -34,13 +34,14 @@
 	const POLARITIES = ['positive', 'negative'] as const;
 
 	const locked = $derived(acq.locked);
-	const onNi = $derived(acq.selected?.kind === 'ni');
+	/** On a hardware station every enabled row is bound to one of its channels. */
+	const onHardware = $derived(!!acq.selected && acq.selected.kind !== 'sim');
 	const sized = $derived(acq.sized);
 	const findings = $derived(acq.findings);
 	const applyWhy = $derived(
 		!acq.connected ? 'The control service is not connected.' : !acq.isController ? 'Take control to apply the table.' : locked ? 'The table is locked while a run is live.' : acq.tableChange ? 'The service has a newer table; choose what to keep first.' : null
 	);
-	const unbound = $derived(onNi && sized.some((s) => s.status === 'unbound' && s.row.enabled));
+	const unbound = $derived(onHardware && sized.some((s) => s.status === 'unbound' && s.row.enabled));
 	const onCount = $derived(sized.filter((s) => s.row.enabled).length);
 	const missingCount = $derived(sized.filter((s) => s.status === 'missing').length);
 
@@ -282,7 +283,7 @@
 						</td>
 						<td>
 							<div class="phys-cell">
-								{#if !onNi}
+								{#if !onHardware}
 									<span class="aq-muted aq-small mono">{physicalKey(row) ?? 'Simulator'}</span>
 								{:else if s.status === 'present'}
 									<span class="mono phys-key" data-testid="channel-physical-{i}">{physicalKey(row)}</span>
@@ -332,7 +333,7 @@
 								<button class="aq-icon-btn" aria-expanded={!!open[i]} aria-label="More for channel {row.index}: number, polarity, control group, abort limits" data-testid="channel-more-{i}" onclick={() => (open[i] = !open[i])}>
 									<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" style:transform={open[i] ? 'rotate(90deg)' : ''}><path d="M4.5 2.5L8 6l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
 								</button>
-								{#if !s.virtual && (s.status !== 'present' || !onNi)}
+								{#if !s.virtual && (s.status !== 'present' || !onHardware)}
 									<button class="aq-icon-btn" aria-label="Remove channel {row.index}" data-testid="channel-remove-{i}" disabled={locked} onclick={() => remove(i)}>
 										<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
 									</button>

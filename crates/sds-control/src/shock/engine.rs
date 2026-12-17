@@ -983,7 +983,10 @@ impl ShockEngine for ServiceEngine {
                     hertzforge_station::lock::LockError::Held(h) => MethodError::named(
                         ErrorCode::Refused,
                         "hardware_busy",
-                        format!("Another program holds the NI hardware: {}", h.advice()),
+                        format!(
+                            "Another program holds the station's hardware: {}",
+                            h.advice()
+                        ),
                     )
                     .with_detail(json!({"holder": h.advice()})),
                     hertzforge_station::lock::LockError::Io(m) => arm_refused(m),
@@ -1022,7 +1025,6 @@ impl ShockEngine for ServiceEngine {
         self.station_facts = Some(StationFacts {
             source: station::source_of(class),
             station: crate::random::record::station_member(
-                matches!(&plan.station, station::StationPlan::Sim { .. }),
                 class,
                 &provenance,
                 &plan.devices,
@@ -1112,11 +1114,7 @@ impl ShockEngine for ServiceEngine {
             fs_hz: adopted,
             record_len,
             station: StationRef {
-                kind: if matches!(plan.station, StationPlan::Sim { .. }) {
-                    "sim"
-                } else {
-                    "ni"
-                },
+                kind: plan.station.kind(),
                 class: class_name(class),
                 devices: provenance
                     .device_ids

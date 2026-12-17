@@ -18,6 +18,7 @@
 # Hardware and the simulator
 crates/hertzforge-hal               the backend trait every output is written through, its stop and emergency stop
 crates/hertzforge-hal-ni            the hardware backend: output tasks, the stop taper and the zero write
+crates/hertzforge-hal-dt9837        the DT9837A backend: its output ring, the stop taper and the zero write
 crates/hertzforge-hal-sim           the simulator every drive-path change is proven on before hardware
 crates/hertzforge-station           builds the station a run drives, and refuses mixed or unproven ones
 

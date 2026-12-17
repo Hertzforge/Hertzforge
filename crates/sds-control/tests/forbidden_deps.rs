@@ -26,8 +26,10 @@ use std::process::Command;
 ///
 /// Hardware comes in through one door: `hertzforge-station`, the controller's station
 /// factory, which alone names the NI-DAQmx backend (`hertzforge-hal-ni`, loaded at run
-/// time from NI's public driver; deny.toml allows no other crate to name it) and the
-/// build stamp every run's provenance carries (`hertzforge-buildinfo`).
+/// time from NI's public driver; deny.toml allows no other crate to name it), the
+/// DT9837A backend (`hertzforge-hal-dt9837`, which loads the MIT-licensed `uldaq`
+/// library at run time; the same deny.toml rule) and the build stamp every run's
+/// provenance carries (`hertzforge-buildinfo`).
 const REVIEWED_CONTROLLER_CRATES: &[&str] = &[
     "hertzforge-breakpoints",
     "hertzforge-buildinfo",
@@ -36,6 +38,7 @@ const REVIEWED_CONTROLLER_CRATES: &[&str] = &[
     "hertzforge-dsp",
     "hertzforge-engine",
     "hertzforge-hal",
+    "hertzforge-hal-dt9837",
     "hertzforge-hal-ni",
     "hertzforge-hal-sim",
     "hertzforge-module-abi",
@@ -273,6 +276,11 @@ const REVIEWED_CONTROLLER_CRATES: &[&str] = &[
 /// calibration record, specification files, uncertainty budget, decision rule,
 /// corrections and status. Its `[dependencies]` are `serde`, `serde_json` and `sha2`
 /// (all MIT or Apache-2.0); it names no backend and reaches no hardware.
+///
+/// `hertzforge-hal-dt9837` was written here as well (2026-12-16): the DT9837A
+/// backend. Its `[dependencies]` are `hertzforge-hal`, `hertzforge-channel-table` and
+/// `libloading` (ISC), which loads the MIT-licensed `uldaq` library at run time; no
+/// native library is linked. deny.toml lets only the station factory name it.
 const IMPORTED_CONTROLLER_CRATES: &[&str] = &[
     "hertzforge-calibration",
     "hertzforge-automation",
@@ -286,6 +294,7 @@ const IMPORTED_CONTROLLER_CRATES: &[&str] = &[
     "hertzforge-engine",
     "hertzforge-explorer-host",
     "hertzforge-hal",
+    "hertzforge-hal-dt9837",
     "hertzforge-hal-ni",
     "hertzforge-hal-sim",
     "hertzforge-host",

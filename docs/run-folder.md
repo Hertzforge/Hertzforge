@@ -63,7 +63,9 @@ given), `source` (`SIM` or `HARDWARE`, from the station's class, never absent),
 `seed`; for a plant given as a file, `docs/plant-file.md`, also `plant` with
 the file's `name`, `kind` and `sha256`), `station` (`kind`, `class`, `devices` each with `id`, `model` and
 `serial`, `clock`, and on a hardware station `calibration`: its status, the record it ran under and
-the corrections in force, `docs/calibration-record.md`), `grid` (the rate asked for and the rate the station
+the corrections in force, `docs/calibration-record.md`; on an experimental station, a physical DT9837A,
+`experimental: true` and `acknowledged_experimental`, the operator's acknowledgment when the station
+was selected), `grid` (the rate asked for and the rate the station
 programmed, the FFT length, averages, line spacing and lines), `build`
 (`version`, `commit`, `dirty`), `armed` and `start` (`unix` seconds,
 `utc_offset_s`, and `start.station_frame`, the station frame at that instant),

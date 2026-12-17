@@ -455,6 +455,15 @@ impl Service {
                 );
                 (hardware_shape(&selected, &specs)?, None, class, 0, 1)
             }
+            // The plan is built from the NI station's shape and specification files;
+            // the DT9837A has neither yet, so it is refused by name rather than
+            // planned as if it were NI.
+            Selection::Dt9837 { .. } => {
+                return Err(refused(
+                    "plan_refused",
+                    "accelerometer calibration does not support the DT9837A station yet",
+                ));
+            }
         };
         let r = find(
             &shape.input_names,

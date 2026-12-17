@@ -42,6 +42,7 @@
 //!   Random; `SetLevel { Db }` is the mirror image. Each host refuses the other's basis
 //!   by name rather than silently reinterpreting it.
 
+use crate::config::StationDevices;
 use std::sync::{Arc, Mutex};
 
 use hertzforge_explorer_host::analysis::SpectrumFrame;
@@ -123,7 +124,7 @@ pub struct ExplorerHost {
     /// finish inside. See [`ExplorerHost::set_profile`] for the arithmetic.
     controller_timeout_s: f64,
     kind: BackendKind,
-    ni_devices: Vec<String>,
+    devices: StationDevices,
 }
 
 impl ExplorerHost {
@@ -131,7 +132,7 @@ impl ExplorerHost {
     /// [`ExplorerHost::set_profile`].
     pub fn new(
         kind: BackendKind,
-        ni_devices: Vec<String>,
+        devices: impl Into<StationDevices>,
         tx: tokio::sync::broadcast::Sender<DisplayBatch>,
         controller_timeout_s: f64,
     ) -> Self {
@@ -142,7 +143,7 @@ impl ExplorerHost {
             input_indices: Mutex::new(Vec::new()),
             controller_timeout_s,
             kind,
-            ni_devices,
+            devices: devices.into(),
         }
     }
 
@@ -277,7 +278,7 @@ impl ExplorerHost {
         // ---- table -> StationSpec (mirrors random.rs:544-571) ------------------
         let n_inputs = inputs.len();
         let (phys_in, phys_out) = hertzforge_station::physical_from_table(&table);
-        let spec = StationSpec {
+        let spec = self.devices.complete(StationSpec {
             // The HERTZFORGE-SIM half is a WIRE, not a resonance plant: no resonators, unity
             // feedthrough, no noise. That is the software analogue of the bench this
             // module is aimed at (AO jumpered to AI, nothing downstream), and it is what
@@ -304,10 +305,11 @@ impl ExplorerHost {
                 derive_inputs: n_inputs.max(1),
                 derive_outputs: 1,
                 iepe: false,
-                restrict_devices: self.ni_devices.clone(),
+                restrict_devices: self.devices.ni.clone(),
             },
             ni_block_frames: hertzforge_hal::default_block_frames(cfg.fs_hz),
-        };
+            ..StationSpec::default()
+        });
 
         // THE ONE CONSTRUCTION POINT - a refusal is typed all the way to the remote
         // operator, never a Sim substitution.

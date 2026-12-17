@@ -2013,13 +2013,18 @@ plain words: it never names a protocol method.
 | `arm_refused` | `refused` | The station refused to arm: the rate it programmed, the analysis grid at that rate, its sample clock, or the driver. The message is the controller's own | |
 | `ni_driver_unavailable` | `refused` | The NI-DAQmx runtime is not installed on this computer | |
 | `no_ni_devices` | `refused` | The scan found no NI devices | |
+| `dt9837_driver_unavailable` | `refused` | The DT9837A driver library is not installed on this computer | |
+| `no_dt9837_devices` | `refused` | The scan found no DT9837A | |
+| `device_not_chosen` | `refused` | The DT9837A scan found more than one device and the selection named none | `found` |
+| `unsupported_product` | `refused` | The selected device is not a DT9837A (another variant) | `device`, `product` |
+| `experimental_not_acknowledged` | `refused` | A physical DT9837A was selected without `acknowledge_experimental` | `device` |
 | `scan_failed` | `refused` | The driver refused the scan | |
 | `devices_absent` | `refused` | Selected devices are not in the latest scan | `missing`, `found` |
 | `mixed_simulated_and_real` | `refused` | The selection mixes driver-simulated and physical devices | `simulated`, `real` |
 | `mixed_timing_families` | `refused` | The selection spans devices that cannot share one sample clock | `families` |
 | `not_enough_channels` | `refused` | The selected devices have fewer channels than the table uses | `want_inputs`, `want_outputs`, `have_inputs`, `have_outputs` |
 | `calibration_refused` | `refused` | The station's calibration refused it: its policy refuses a station that is not in calibration, its policy file cannot be read, or its calibration record sets a correction too large to apply (docs/calibration-record.md). Nothing is driven | |
-| `hardware_busy` | `refused` | Another program holds the NI hardware | `holder` |
+| `hardware_busy` | `refused` | Another program holds the station's hardware | `holder` |
 | `start_withdrawn` | `refused` | `mimo_random.start`: the station was not ready within 60 s, so the start was withdrawn; nothing was driven, and the run ends `start_withdrawn` once the station is built (or its tasks made) and released | |
 | `record_unwritable` | `refused` | `random.arm`, `random.start`, `sine.arm`, `sine.start`, `shock.arm`, `shock.start`, `srs.arm`, `srs.start`, `twr.arm`, `twr.start`, `mimo_random.start`, `mimo_shock.arm`, `mimo_shock.start`, `explorer.start`, `recorder.start`, `mixed.arm` or `mixed.start`: the run's record (its folder, `run.json`, `table.json` or `setup.json`) cannot be written in the data folder; nothing is armed | `path`, `reason` |
 | `stale_revision` | `refused` | `channels.set` or `channels.apply` quoted a revision that is no longer current | `current`, `provided` |
@@ -2646,8 +2651,8 @@ operator's action or the controller's event.
 
 | Method | Params | Result |
 |---|---|---|
-| `station.list` | `{"rescan"}` (optional, default false) | `{"stations":[sim, ni],"selected"}` |
-| `station.select` | `{"kind":"sim","simulator"}` (`simulator` optional) or `{"kind":"ni","devices":[id...]}` | `{"selected"}` |
+| `station.list` | `{"rescan"}` (optional, default false) | `{"stations":[sim, ni, dt9837],"selected"}` |
+| `station.select` | `{"kind":"sim","simulator"}` (`simulator` optional), `{"kind":"ni","devices":[id...]}` or `{"kind":"dt9837","devices":[id],"acknowledge_experimental"}` | `{"selected"}` |
 
 The station is the one hardware and simulation setup every module runs on: no module's
 configuration names a station or a simulator model, and each takes the selection when it
@@ -2663,12 +2668,26 @@ by name instead.
  "devices":[{"id":"cDAQ1Mod1","product":"NI 9234","serial":"01A2B3C4","simulated":false,
              "parent":"cDAQ1","slot":1,"timing_family":"cDAQ1",
              "inputs":[{"id":"ai0","label":"ai0"}],"outputs":[]}]}
+{"kind":"dt9837","title":"DT9837A","experimental":true,"available":true,"unavailable":null,
+ "scanned_unix":1793577600,
+ "devices":[{"id":"DT9837A-1","product":"DT9837A","serial":"1D2E3F4A","simulated":false,
+             "parent":null,"slot":null,"timing_family":null,
+             "inputs":[{"id":"DT9837A-1/ai0","label":"ai0"}, ...],
+             "outputs":[{"id":"DT9837A-1/ao0","label":"ao0"}],"experimental":true}]}
 ```
 
 - The simulator is a fixed plant with two resonances (near 200 and 550 Hz) on one shared sample
   clock, paced in real time at the configured rate.
 - `available` false on `ni` comes with `unavailable: {"reason","message"}`, using the station
-  reasons above (`ni_driver_unavailable`, `no_ni_devices`, `scan_failed`).
+  reasons above (`ni_driver_unavailable`, `no_ni_devices`, `scan_failed`); on `dt9837`,
+  `dt9837_driver_unavailable`, `no_dt9837_devices` or `scan_failed`.
+- The DT9837A station is experimental: inputs are supported for recording and modal
+  acquisition; output and closed-loop runs stay refused until it is verified on the bench (a
+  drive run on it is refused `arm_refused` when it arms). Its entry carries
+  `experimental: true`, and each device says whether it is experimental: a physical card is, the
+  emulator is not. The emulator (`simulated: true`) is listed only when the service runs with
+  `HERTZFORGE_DT9837_EMULATOR=1`. A device's channels are its four inputs and its output, bound
+  in the channel table as `<device>/ai0` to `<device>/ai3` and `<device>/ao0`.
 - `simulated` is the driver's own statement that no physical device is behind the id. It is
   never inferred from a name.
 - A chassis is listed as a device without channels; its modules name it as `parent` with their
@@ -2731,14 +2750,20 @@ its record (`run.json` `sim`: `model` `plant_file`, and `plant` with the file's 
 and `sha256`).
 
 `class` is `sim` (the simulator's plant), `ni_simulated` (driver-simulated NI devices: the real
-driver and tasks, no physical signal) or `ni_real` (physical NI devices). `source` follows from
-it. `devices` is empty and `timing_family` null for the simulator.
+driver and tasks, no physical signal), `ni_real` (physical NI devices), `dt9837_emulated` (the
+DT9837A emulator) or `dt9837_real` (a physical DT9837A). `source` follows from it: `HARDWARE` for
+`ni_real` and `dt9837_real`, `SIM` otherwise. `devices` is empty and `timing_family` null for the
+simulator. On `dt9837`, `selected` also carries `experimental` (the device is a physical card)
+and `acknowledged_experimental` (the operator acknowledged it when selecting).
 
 `station.select` checks the selection against a fresh scan. Refusals: `bad_params` (an unknown
-kind, or `ni` with no devices), `not_controller`, `run_active`, `ni_driver_unavailable`,
-`no_ni_devices`, `scan_failed`, `devices_absent`, `mixed_simulated_and_real`,
-`mixed_timing_families`, `hardware_busy`, and `simulate_only` for `ni` on a service in Simulate
-mode. Selecting opens nothing: devices are opened when a run
+kind, `ni` with no devices, or `dt9837` without exactly one device), `not_controller`,
+`run_active`, `ni_driver_unavailable`, `no_ni_devices`, `scan_failed`, `devices_absent`,
+`mixed_simulated_and_real`, `mixed_timing_families`, `hardware_busy`, and `simulate_only` for
+`ni` or `dt9837` on a service in Simulate mode. On `dt9837` also `dt9837_driver_unavailable`,
+`no_dt9837_devices`, `unsupported_product` and `experimental_not_acknowledged`: a physical card
+is selected only with `acknowledge_experimental: true`, which a client sends after the operator
+has confirmed it. Selecting opens nothing: devices are opened when a run
 arms. `station.changed` (text event, to every connection when the selection or the scan
 changes) carries the `station.list` result.
 
@@ -3592,7 +3617,7 @@ identification and goes to the gates. `{"identification"}` is
 | `identification` | as shown | The identification level (-60 to 0 dB relative to the reference), its frames and the noise-floor frames, the gates (the smallest multiple coherence over the band, `coherence_floor`, and the largest FRF condition number, `condition_limit`), and whether to hold for review afterwards; `start_vrms`, the rms each drive starts the identification's level search at (default 0.01 V rms; given, it is above 0 and at most every drive's identification limit, a tenth of its ceiling, refused `out_of_range` at `setup.identification.start_vrms` otherwise; a drive ceiling under 0.1 V rms needs it, since the default start is then above the limit and the arm is refused) |
 | `control` | as shown | `frf` `hold` (the FRF from identification) or `update` (re-estimated each loop); ramp times; consecutive loops out of tolerance before the divergence abort; `max_lines_out` (lines, or bands when the abort is judged on bands, outside one control's abort lines in one loop that trip the envelope abort, as a count, 1 or more) or `max_lines_out_percent` (the same as a percent of the lines, or bands, on the control that have an abort line on either side, above 0 and at most 100, rounded up and at least 1); a setup gives one of the two, and with neither the abort is at 10 % of the lines judged, so the same default holds on two thousand lines and on thirty bands. The trip carries `judged`, the lines or bands judged on the control, and its message says "13 of 120 lines"; `abort_on` (`lines`, the default: each line's response against its own alarm and abort lines; or `bands`: each fractional-octave band's mean response against the mean of its lines' alarm and abort lines, the bands the band average law places lines in, kept to the controlled band, with the alarm and the abort counting bands); `abort_bands_per_octave` (with `bands` only: the bands to the octave, 1 to 48; left out, the band average law's own `oct_order`, or 6 for another law). Under `bands` the trip carries `bands_per_octave` and its message counts bands. The drive's cap divergence keeps its own count of 10 lines whatever the lines out are; `frf_blend` (under `update`, the weight of each loop's estimate against identification's, above 0 and at most 1, default 0.5); `cap_up_db` and `cap_down_db` (the core's per-loop rise and fall caps on each drive's PSD, default 3.5 and 6 dB, the rise at most 6); `law_budget` (the law call's time budget, a fraction of the loop, default 0.25) and `law_misses` (unusable law calls in a row that stop the run, 1 to 100, default 3); `soft_start_db` (single-output Random's soft start: the loop engages this many dB below the lowest scheduled level and ramps to the first rung over the level ramp, or 5 s when that is 0, with the envelope's bands widened by 6 dB until it arrives; the first rung's dwell starts there; 0 to 30, default 9, 0 for none) |
 | `schedule` | (required) | Single-output Random's schedule |
-| `backend` | the selected station | `{"kind":"sim"}` or `{"kind":"ni"}`; must be the station selected (`backend_not_selected` otherwise) |
+| `backend` | the selected station | `{"kind":"sim"}`, `{"kind":"ni"}` or `{"kind":"dt9837"}`; must be the station selected (`backend_not_selected` otherwise) |
 | `operator`, `article`, `notes` | empty | The operator's words for the run's record (`docs/run-folder.md`) |
 | `specification` | none | `{"document","clause"}`: the test document the run answers, for its record |
 | `record` | `{"streams":true}` | `streams` false: the run's record keeps no time histories |

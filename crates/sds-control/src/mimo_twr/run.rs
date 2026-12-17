@@ -156,6 +156,21 @@ pub fn refuse(reason: &'static str, message: impl Into<String>) -> MethodError {
     MethodError::named(ErrorCode::Refused, reason, message)
 }
 
+/// The guards a run on a hardware station passes before anything is opened: a
+/// ceiling on every drive and the unseen drive's stops stated. Every station that
+/// is not the simulator is hardware ([`StationPlan::is_hardware`]), so a station
+/// kind added later is guarded without being named here.
+pub fn hardware_station_guards(
+    station: &StationPlan,
+    config: &hertzforge_mimo_twr::MimoTwrConfig,
+) -> Result<(), MethodError> {
+    if station.is_hardware() {
+        every_drive_has_a_ceiling(config)?;
+        setup_states_its_unseen_guard(config)?;
+    }
+    Ok(())
+}
+
 /// On a hardware station every drive has a ceiling: without one the engine
 /// bounds the drive at the hardware's full scale only. The simulator takes
 /// a drive with none. Refused `ceiling_missing`, naming each drive and its
@@ -1081,10 +1096,7 @@ impl Actor {
             whole_call,
         )
         .map_err(|e| refuse("arm_refused", format!("The run could not be built: {e}.")))?;
-        if matches!(ctx.station, StationPlan::Ni { .. }) {
-            every_drive_has_a_ceiling(&cfg.config)?;
-            setup_states_its_unseen_guard(&cfg.config)?;
-        }
+        hardware_station_guards(&ctx.station, &cfg.config)?;
         // A law file is timed on this run's record before anything is
         // opened, on every station; a built-in law is not.
         let law_timing = engine.time_law_file();
@@ -1107,7 +1119,10 @@ impl Actor {
                     hertzforge_station::lock::LockError::Held(h) => MethodError::named(
                         ErrorCode::Refused,
                         "hardware_busy",
-                        format!("Another program holds the NI hardware: {}", h.advice()),
+                        format!(
+                            "Another program holds the station's hardware: {}",
+                            h.advice()
+                        ),
                     )
                     .with_detail(json!({"holder": h.advice()})),
                     hertzforge_station::lock::LockError::Io(m) => refuse("arm_refused", m),
@@ -1139,11 +1154,7 @@ impl Actor {
         // under a lock the loop only tries (MIMO Sine's time tap).
         #[cfg(debug_assertions)]
         let inner = {
-            let kind = if matches!(ctx.station, StationPlan::Sim { .. }) {
-                "sim"
-            } else {
-                "ni"
-            };
+            let kind = ctx.station.kind();
             let (b, fail) = fault_injection::station(&self.view.title, kind, built.backend);
             self.fail_station = fail;
             b
@@ -1164,13 +1175,7 @@ impl Actor {
         );
         let station_facts = crate::shock::record::StationFacts {
             source: crate::station::source_of(class),
-            station: rec::station_member(
-                matches!(&ctx.station, StationPlan::Sim { .. }),
-                class,
-                &provenance,
-                &ctx.devices,
-                &caps,
-            ),
+            station: rec::station_member(class, &provenance, &ctx.devices, &caps),
             sim: rec::sim_value(&ctx.station, class),
             build: rec::build_value(provenance.core_build),
             output_latency: match &caps.output_buffer {
@@ -1236,11 +1241,7 @@ impl Actor {
         self.view.actual = true;
         self.view.source = Some(crate::station::source_of(class));
         self.view.station = crate::shock::view::StationRef {
-            kind: if matches!(ctx.station, StationPlan::Sim { .. }) {
-                "sim"
-            } else {
-                "ni"
-            },
+            kind: ctx.station.kind(),
             class: crate::station::class_name(class),
             devices: provenance
                 .device_ids
@@ -2544,12 +2545,57 @@ mod tests {
         );
     }
 
+    /// The hardware guards (a ceiling on every drive, the unseen drive's stops)
+    /// bind every station that is not the simulator: NI and the DT9837A, emulated
+    /// or physical. The simulator takes a drive with no ceiling.
+    ///
+    /// RED-MUTATION: guard only `StationPlan::Ni` (the rule before the DT9837A
+    /// was added) and the DT9837A plan arms with no ceiling on its drive.
+    #[test]
+    fn mimo_twr_every_hardware_station_needs_a_ceiling_on_every_drive() {
+        use crate::mimo_twr::law_check::{config, reference, structure};
+        let spec = hertzforge_mimo_twr_laws::check::MimoTwrCheckCase::LimitChannel.spec();
+        let s = structure(&spec).unwrap();
+        let r = reference(&spec, s);
+        let c = config(&spec, s, &r, "matrix", 1.0);
+        assert!(c.channels.iter().any(
+            |ch| ch.role == hertzforge_mimo_twr::ChannelRole::Drive && ch.ceiling_vpk.is_none()
+        ));
+        let fs_hz = c.fs_hz;
+        let plans = [
+            StationPlan::Ni {
+                devices: vec!["Dev1".into()],
+                inputs: vec![],
+                outputs: vec![],
+                fs_hz,
+            },
+            StationPlan::Dt9837 {
+                device: "DT0".into(),
+                inputs: vec![],
+                outputs: vec![],
+                fs_hz,
+                acknowledged: true,
+            },
+        ];
+        for plan in &plans {
+            let e = hardware_station_guards(plan, &c).expect_err("no ceiling on a drive");
+            assert_eq!(e.reason, Some("ceiling_missing"), "{plan:?}: {}", e.message);
+        }
+        assert!(hardware_station_guards(&StationPlan::sim(fs_hz), &c).is_ok());
+    }
+
     /// A station class found at arm other than the one the law gate read
     /// refuses the arm by name, saying both; the same class arms.
     #[test]
     fn mimo_twr_a_station_class_changed_between_the_law_gate_and_arm_refuses_the_arm() {
         use StationClass as C;
-        let all = [C::HertzforgeSim, C::NiSimulated, C::NiReal];
+        let all = [
+            C::HertzforgeSim,
+            C::NiSimulated,
+            C::NiReal,
+            C::Dt9837Emulated,
+            C::Dt9837Real,
+        ];
         for gate in all {
             for armed in all {
                 let r = same_station_class(gate, armed);

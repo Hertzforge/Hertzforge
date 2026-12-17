@@ -17,7 +17,8 @@ import type {
 	RandomState,
 	RefusalReason,
 	Status,
-	Trip
+	Trip,
+	StationClass
 } from '$lib/protocol/types';
 import { formatNumber } from '$lib/viz/format';
 
@@ -280,6 +281,11 @@ const REFUSAL_TITLES: Record<RefusalReason, string> = {
 	arm_refused: 'The Station Refused to Arm',
 	ni_driver_unavailable: 'NI-DAQmx Is Not Installed',
 	no_ni_devices: 'No NI Devices Found',
+	dt9837_driver_unavailable: 'The DT9837A Driver Is Not Installed',
+	no_dt9837_devices: 'No DT9837A Found',
+	device_not_chosen: 'Choose a Device',
+	unsupported_product: 'Not a DT9837A',
+	experimental_not_acknowledged: 'Confirm the Experimental Station',
 	scan_failed: 'The Device Scan Failed',
 	devices_absent: 'Devices Not Found',
 	mixed_simulated_and_real: 'Simulated and Physical Devices Mixed',
@@ -470,11 +476,20 @@ export function toRefusal(verb: string, err: unknown): Refusal {
 }
 
 /** The station a test screen's runs drive, for its header: the simulator is named as such. */
-export function stationWords(source: { source: 'SIM' | 'HARDWARE'; cls: 'sim' | 'ni_simulated' | 'ni_real' } | null): { text: string; sim: boolean } | null {
+export function stationWords(source: { source: 'SIM' | 'HARDWARE'; cls: StationClass } | null): { text: string; sim: boolean } | null {
 	if (!source) return null;
-	if (source.cls === 'sim') return { text: 'Simulator', sim: true };
-	if (source.cls === 'ni_simulated') return { text: 'NI simulated device', sim: true };
-	return { text: 'NI hardware', sim: false };
+	switch (source.cls) {
+		case 'sim':
+			return { text: 'Simulator', sim: true };
+		case 'ni_simulated':
+			return { text: 'NI simulated device', sim: true };
+		case 'ni_real':
+			return { text: 'NI hardware', sim: false };
+		case 'dt9837_emulated':
+			return { text: 'DT9837A emulator', sim: true };
+		case 'dt9837_real':
+			return { text: 'DT9837A hardware, experimental', sim: false };
+	}
 }
 
 /**

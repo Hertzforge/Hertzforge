@@ -75,28 +75,9 @@ impl Service {
     fn station_ref(inner: &super::Inner) -> StationRef {
         let selected = inner.stations.selected().clone();
         StationRef {
-            kind: if selected == Selection::Sim {
-                "sim"
-            } else {
-                "ni"
-            },
+            kind: selected.kind(),
             class: station::class_name(inner.stations.class()),
-            devices: match &selected {
-                Selection::Sim => Vec::new(),
-                Selection::Ni { devices } => devices
-                    .iter()
-                    .map(|id| {
-                        let sn = inner
-                            .stations
-                            .devices()
-                            .iter()
-                            .find(|d| &d.id == id)
-                            .map(|d| d.serial.clone())
-                            .unwrap_or_default();
-                        (id.clone(), sn)
-                    })
-                    .collect(),
-            },
+            devices: inner.stations.device_serials(),
         }
     }
 
@@ -370,19 +351,10 @@ impl Service {
                     inner.stations.no_given_plant("Classical Shock")?;
                     (StationPlan::sim(fs_hz), false)
                 }
-                Selection::Ni { devices } => {
-                    let (inputs, outputs) =
-                        hertzforge_station::physical_from_table(&inner.table.table);
-                    (
-                        StationPlan::Ni {
-                            devices: devices.clone(),
-                            inputs,
-                            outputs,
-                            fs_hz,
-                        },
-                        station::class_name(inner.stations.class()) == "ni_real",
-                    )
-                }
+                selected @ (Selection::Ni { .. } | Selection::Dt9837 { .. }) => (
+                    station::hardware_plan(selected, &inner.table.table, fs_hz)?,
+                    station::is_physical(inner.stations.class()),
+                ),
             };
             (
                 inner.table.table.clone(),

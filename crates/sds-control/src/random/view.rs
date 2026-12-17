@@ -67,12 +67,9 @@ pub struct StationRef {
 }
 
 impl StationRef {
+    /// The run's source, from its class by the one rule ([`crate::station::source_of`]).
     pub fn source(&self) -> &'static str {
-        if self.class == "ni_real" {
-            "HARDWARE"
-        } else {
-            "SIM"
-        }
+        crate::station::source_of_name(self.class)
     }
 
     fn to_json(&self) -> Value {
