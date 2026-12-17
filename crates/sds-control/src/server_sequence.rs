@@ -1334,7 +1334,22 @@ impl Service {
                 }
             }
         }
+        // Only a run that ended and lets the series go on; a step that stops the series
+        // starts no next step, and a held run keeps its record open.
+        let has_record = result.is_ok() && more.contains_key("folder");
         self.seq_entry_with(seq, Some(i), ended, by, more).await;
+        // The step's closing note is the run record's to take when it closes. The
+        // record can close after the service has seen the run end (a slow disk), and
+        // the next step's note would replace this one before it was taken: the run's
+        // log would end without its step's end and the next run's would have none.
+        // So the next step waits for this record to take its note.
+        if has_record {
+            self.opts.record.closing.mark_ended(SEQUENCE_NOTE);
+            let until = Instant::now() + RECORD_END;
+            while self.opts.record.closing.get(SEQUENCE_NOTE).is_some() && Instant::now() < until {
+                tokio::time::sleep(LOOK).await;
+            }
+        }
         // The run's approval is seen ended before the next run starts.
         let until = Instant::now() + SETTLE;
         while Instant::now() < until {
