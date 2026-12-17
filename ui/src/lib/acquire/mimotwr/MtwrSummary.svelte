@@ -45,7 +45,7 @@
 		<dl data-testid="mtwr-summary-derived">
 			<div><dt>Record</dt><dd class="num">{dry.grid.record_len} frames at {formatNumber(dry.grid.fs_hz, 6)} Hz, {formatNumber(dry.grid.record_s, 4)} s{dry.grid.actual ? '' : ', until the station arms'}</dd></div>
 			<div><dt>Grid</dt><dd class="num">{dry.grid_points} points, {formatNumber(dry.grid_df_hz, 4)} Hz</dd></div>
-			<div><dt>Identification</dt><dd class="num">About {clock(dry.identification_s)}</dd></div>
+			<div><dt>Identification</dt><dd class="num">At most {clock(dry.identification_s)}</dd></div>
 			{#if dry.segmenting}<div><dt>Law calls</dt><dd class="num">{dry.segmenting.count} segments of {dry.segmenting.segment_len} frames</dd></div>{/if}
 		</dl>
 	{:else if mt.checking}

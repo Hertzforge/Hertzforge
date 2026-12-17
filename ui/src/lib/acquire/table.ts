@@ -381,7 +381,7 @@ export function canTake(s: SizedRow, edit: RowEdit): boolean {
 	}
 }
 
-/** Apply an edit to one row, in place, with what it brings: an output carries no IEPE, and a row that changes direction loses its binding. */
+/** Apply an edit to one row, in place, with what it brings: an output carries no IEPE, a row that changes direction loses its binding, and a row that changes unit loses its stated channel type. */
 export function applyEdit(row: ChannelRow, edit: RowEdit): void {
 	switch (edit.field) {
 		case 'role': {
@@ -406,6 +406,13 @@ export function applyEdit(row: ChannelRow, edit: RowEdit): void {
 			return;
 		case 'abort_displacement_mil':
 			row.abort.displacement_mil = edit.value;
+			return;
+		case 'units':
+			// The stated channel type is the unit said another way: a new unit leaves it unsaid, and
+			// the analysis side reads it from the unit (2026-12-13: rows changed to V kept
+			// "acceleration" and reached Analysis as "acceleration, V").
+			if (edit.value.trim() !== row.units.trim()) delete row.channel_type;
+			row.units = edit.value;
 			return;
 		default:
 			(row as unknown as Record<string, unknown>)[edit.field] = edit.value;

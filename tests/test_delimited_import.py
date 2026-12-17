@@ -542,3 +542,17 @@ def test_sep005_follows_the_same_rule():
                                           'unit_str': ['g', 'Gs']})
     assert history.ordinate_unit == ['g', None]
     assert history.dimension_hint[1] == 'Gs'
+
+
+def test_a_time_s_column_is_the_clock(tmp_path):
+    # A reference written by a script names its clock time_s (the MIMO TWR
+    # loopback, 2026-12-13): it was read as a data column, and the converter
+    # refused the file as stating no rate.
+    path = tmp_path / 'ref.csv'
+    t = np.arange(400) / 12800.0
+    path.write_text('time_s,a_V\n' + ''.join(f'{x:.12f},{np.sin(k / 10):.6f}\n' for k, x in enumerate(t)))
+    assert text_layout(str(path)).time_column == 0
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        history = read_delimited(str(path))
+    assert history.sample_rate == pytest.approx(12800.0)

@@ -402,8 +402,12 @@ impl Session {
 
     /// `session.claim`. A claim while another CONNECTED client holds control is
     /// refused `controller_held`; there is no forced takeover. A claim that presents
-    /// an absent holder's lease within the timeout resumes it; any other claim takes
-    /// the seat with a new lease.
+    /// the holder's own lease resumes it, whether the holder's old connection is
+    /// absent within the timeout or still counted present: the lease is the same
+    /// screen's, come back on a new connection before the service saw the old one
+    /// go (a reloaded page, 2026-12-13: the seat stayed with the dead page's socket
+    /// and Take Control was refused until the app was restarted). Any other claim
+    /// takes the seat with a new lease.
     pub fn claim(
         &mut self,
         conn: ConnId,
@@ -421,6 +425,21 @@ impl Session {
                     return Ok(Claimed {
                         lease: seat.lease.clone(),
                         resumed: false,
+                    });
+                }
+                if lease == Some(seat.lease.as_str()) {
+                    let lease = seat.lease.clone();
+                    let name = name.map_or_else(|| seat.name.clone(), str::to_owned);
+                    self.seat = Some(Seat {
+                        conn: Some(conn),
+                        name,
+                        lease: lease.clone(),
+                        agent: None,
+                    });
+                    self.deadline = None;
+                    return Ok(Claimed {
+                        lease,
+                        resumed: true,
                     });
                 }
                 return Err(MethodError::named(
@@ -597,6 +616,32 @@ mod tests {
         assert_eq!(e.detail.unwrap()["holder"], "Shell");
         let e = s.require_controller(2).unwrap_err();
         assert_eq!(e.reason, Some("not_controller"));
+    }
+
+    #[test]
+    fn the_holders_lease_takes_the_seat_from_its_stale_connection() {
+        // A reloaded page claims on its new connection before the service has seen the
+        // old one go: its lease is the holder's, so the seat moves; a wrong lease does not.
+        let mut s = session();
+        let t = Instant::now();
+        let lease = s.claim(1, Some("Shell"), None, "peer", t).unwrap().lease;
+        let e = s
+            .claim(2, None, Some("not-the-lease"), "peer2", t)
+            .unwrap_err();
+        assert_eq!(e.reason, Some("controller_held"));
+        let c = s.claim(2, None, Some(&lease), "peer2", t).unwrap();
+        assert!(c.resumed);
+        assert_eq!(c.lease, lease);
+        assert!(s.is_controller(2) && !s.is_controller(1));
+        assert_eq!(
+            s.controller_view(),
+            json!({"name": "Shell", "present": true})
+        );
+        assert!(
+            !s.dropped(1, t),
+            "the old connection's close no longer drops the seat"
+        );
+        assert!(s.is_controller(2));
     }
 
     #[test]

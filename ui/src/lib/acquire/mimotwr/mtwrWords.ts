@@ -21,6 +21,7 @@ import type {
 } from '$lib/protocol/mimoTwr';
 import type { Status } from '$lib/protocol/types';
 import { formatNumber } from '$lib/viz/format';
+import { clock } from '../words';
 
 export const MTWR_OUTCOME_WORDS: Record<MimoTwrOutcome, string> = {
 	completed: 'Completed',
@@ -188,4 +189,16 @@ export function repeatWords(s: Pick<MimoTwrState, 'plays'> | null): string {
 	if (!s) return '-';
 	const p = s.plays;
 	return p.of_repeats === null ? `${p.repeats}` : `${p.repeats} of ${p.of_repeats}`;
+}
+
+/**
+ * Identification under way: how long it has run, against the service's bound when there is one.
+ * The bound counts every step of the level search, so a structure that answers at the first level
+ * finishes well inside it (the NI loopback: 1:45 against 2:46).
+ */
+export function identificationWords(ranS: number, takesS: number | null): string {
+	const ran = clock(Math.max(0, ranS));
+	if (takesS === null || !(takesS > 0)) return `Running, ${ran}`;
+	if (ranS > takesS) return `Running, ${ran}, past the ${clock(takesS)} it was bounded by`;
+	return `Running, ${ran} of at most ${clock(takesS)}`;
 }

@@ -111,6 +111,21 @@ describe('controller and observers', () => {
 		other.close();
 	});
 
+	it("the holder's lease moves the seat to a new connection while the old one is still present", async () => {
+		// A reloaded page: its new connection claims before the old one is seen to go.
+		const { server, c, claim } = await setup();
+		const again = connect(server);
+		await again.whenOpen();
+		const wrong = await refusal(again.request('session.claim', { lease: 'L-999' }));
+		expect(wrong.reason).toBe('controller_held');
+		const back = await again.request<SessionClaimResult>('session.claim', { lease: claim.lease });
+		expect(back).toMatchObject({ role: 'controller', resumed: true, lease: claim.lease });
+		const e = await refusal(c.request('station.select', { kind: 'sim' }));
+		expect(e.reason).toBe('not_controller');
+		c.close();
+		again.close();
+	});
+
 	it('observers may stop and abort, nothing else', async () => {
 		const { server, c, states, logs } = await setup();
 		const long = config({ schedule: { mode: 'auto', levels: [{ db: 0 }], full_level_s: 600 }, control: { review_after_sysid: false } });

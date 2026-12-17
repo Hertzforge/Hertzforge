@@ -2319,6 +2319,14 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 					claimsWhileAgent++;
 					return takeBack(conn, params.name as string | undefined);
 				}
+				// The holder's own lease moves the seat to a new connection even while the old one is
+				// still present: the same screen, back before the service saw it go.
+				if (seat?.conn && seat.conn !== conn && seat.conn !== AGENT && params.lease === seat.lease) {
+					seat = { conn, name: typeof params.name === 'string' ? params.name : seat.name, lease: seat.lease };
+					disarmSeatClock();
+					sessionChanged();
+					return { role: 'controller', lease: seat.lease, resumed: true, heartbeat_s: HEARTBEAT_S, timeout_s: timeoutS };
+				}
 				if (seat?.conn && seat.conn !== conn) {
 					refuse('refused', 'controller_held', `Another client controls this service (${seat.name}). Close that client, or wait for it to release control.`, { holder: seat.name });
 				}

@@ -3059,7 +3059,11 @@ export class AppState {
 			setupTitle: () => this.mimoTwr.status?.title ?? (config.popout ? null : this.mimoTwr.setup.title),
 			showing: () => mimoTwrPopout || (!config.popout && this.workspace === 'acquire' && this.tests.screen === 'mimo_twr' && this.mimoTwr.step === 'run'),
 			page: mimoTwrPopout ? config.page : null
-		}, () => (this.mimoTwr.status ? this.mimoTwr.status.run_id : undefined));
+		}, () => (this.mimoTwr.status ? this.mimoTwr.status.run_id : undefined), () => {
+			const chs = (this.mimoTwr.served?.config ?? this.mimoTwr.wire).channels;
+			const of = (role: string) => chs.filter((c) => c.role === role).map((c) => c.channel);
+			return chs.length ? { controls: of('control'), drives: of('drive'), limits: of('limit') } : null;
+		});
 		const srsPopout = config.popout && config.popoutTest === 'srs';
 		this.srsViews = new SrsViewsState(
 			this.control,
@@ -3426,4 +3430,15 @@ export function getApp(): AppState {
 		instance = new AppState(config);
 	}
 	return instance;
+}
+
+// A hot update that reaches this module makes a new AppState with its own connections; the old
+// ones are closed with it, or they stay open, answer the service's pings and keep the seat
+// (2026-12-13: an edit during a run left the old connection holding control).
+if (import.meta.hot) {
+	import.meta.hot.dispose(() => {
+		instance?.control.close();
+		instance?.analysis.close();
+		instance = null;
+	});
 }

@@ -2112,7 +2112,10 @@ does. The run log and `end.message` name the client that stopped or aborted the 
 holds control. `name` is how other clients see the holder; it defaults to the peer address.
 `orphan_s` is null, or the seconds left before an unattended run is stopped (below). A claim
 while another connected client holds control is refused `controller_held`; there is no forced
-takeover.
+takeover. The holder's own `lease` is the exception: a claim that presents it moves the seat to
+the new connection (`resumed: true`) even while the old connection still counts as present.
+That is the same screen back on a new connection before the service saw the old one go, such as
+a reloaded page.
 
 **Heartbeat.** The service sends a WebSocket ping every `heartbeat_s` (5 s). Any inbound frame
 shows a connection is alive, and browsers answer pings on their own, so a client sends nothing
@@ -6755,7 +6758,9 @@ guards, and `no_floor`, `too_many_floors`, `unknown_part_kind`, `duplicate_part_
 - **`mixed.level`** and **`mixed.mode`** are `random.level` and `random.mode` for Mixed Mode,
   with the same refusals (`manual_mode_required`, `not_a_rung`): every part moves by the same dB
   over `level_ramp_s`. A level change re-opens each tone's settle window, as Sine's does. Each is
-  logged with its sender.
+  logged with its sender. A `delta_db` steps from the level the run is going to, whether the run
+  has taken that level up yet or not, so two steps asked for in quick succession add up; the
+  answer's `level_db` is the level taken, held to the schedule's range.
 - **`mixed.hold`** freezes the test's progress: parts time, every part's schedule clock and
   window, and the level clock stop, and every part stays at its frequency and level, still under
   control (`held` true). **`mixed.resume`** starts them again. Neither is a run state, and
@@ -6765,7 +6770,9 @@ guards, and `no_floor`, `too_many_floors`, `unknown_part_kind`, `duplicate_part_
   its own schedule clock; one switched off holds it. Switching on a part whose window has closed
   or whose `end` has been reached, or switching off the floor, is refused `part_refused` with
   `detail.id` and `detail.why` (`unknown_part`, `floor`, `window_closed`, `schedule_ended`);
-  asking for the state a part is already in answers with it, unchanged.
+  asking for the state a part is already in answers with it, unchanged. The state a part is in
+  counts every switch already answered, whether the run has taken it up yet or not: `off`
+  followed at once by `on` leaves the part on, and `on` followed at once by `off` leaves it off.
 - **`mixed.adjust`** is `sine.adjust` for the tone law: it changes one live parameter of every
   tone's law instance, from the next tick, and is logged (`law`). Refused `adjust_refused` as
   Sine's. The floor law has no live parameters.
@@ -8065,7 +8072,7 @@ channel). `points` is for the time quantities only. `{"default":true}` brings th
 | `envelope` | a control | one `spectrum` (time) | **Envelope**: the last play's response with the alarm (`tolerance`) and abort (`abort`) bands about the centre the play was watched against |
 | `drive` | a drive | one `spectrum` (time) | **Drive**: the last play's drive as played, V |
 | `limit` | a limit channel | one `spectrum` (time) | **Limit**: the last play's limit channel with its bounds |
-| `frf` | a control or limit channel | **Identification Gain**, **Identification Phase** (`spectrum`s, x `Frequency` Hz log) | `abs(H)` to each drive and its phase, on the identification grid |
+| `frf` | a control or limit channel | **Identification Gain**, **Identification Phase** (`spectrum`s, x `Frequency` Hz log) | `abs(H)` to each drive and its phase, on the identification grid; a path's phase is left out (NaN) on a line where its gain is under 0.01 of the line's largest to the channel |
 | `coherence` | a control or limit channel | one `spectrum` | **Coherence**: the channel's multiple coherence with `coherence_floor` |
 | `condition` | none | one `spectrum` | **Conditioning**: the condition number by line, in the band |
 | `prediction` | none | one `table` | The prediction's rows, held controls first |
