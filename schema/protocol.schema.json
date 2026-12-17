@@ -92,6 +92,7 @@
         "y_min": {"$ref": "#/$defs/arrayRef"},
         "shape": {"enum": ["line", "steps", "law"]},
         "edges": {"$ref": "#/$defs/arrayRef"},
+        "octave": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/arrayRef"}},
         "follows": {"type": "integer", "minimum": 0},
         "color": {"type": "string", "pattern": "^#[0-9a-f]{6}$"},
         "autoscale": {"const": false}
@@ -110,6 +111,7 @@
         "series": {"type": "array", "items": {"$ref": "#/$defs/series"}},
         "link": {"type": "string"},
         "regions": {"type": "array", "items": {"$ref": "#/$defs/region"}},
+        "octave": {"type": "object", "required": ["default", "widths"], "additionalProperties": false, "properties": {"default": {"type": "integer", "minimum": 1, "maximum": 48}, "widths": {"type": "array", "minItems": 1, "items": {"type": "object", "required": ["per_octave", "x", "edges"], "additionalProperties": false, "properties": {"per_octave": {"type": "integer", "minimum": 1, "maximum": 48}, "x": {"$ref": "#/$defs/arrayRef"}, "edges": {"$ref": "#/$defs/arrayRef"}}}}}},
         "handles": {"type": "array", "items": {
           "type": "object", "required": ["series", "x", "decibels", "label", "op", "params"],
           "additionalProperties": false,
@@ -1596,7 +1598,7 @@
                "feasibility_exceeded", "override_not_needed", "arm_refused",
                "ni_driver_unavailable", "no_ni_devices", "scan_failed", "devices_absent",
                "mixed_simulated_and_real", "mixed_timing_families", "not_enough_channels",
-               "hardware_busy", "stale_revision", "table_invalid", "table_not_applied", "nothing_to_apply", "config_invalid",
+               "calibration_refused", "hardware_busy", "stale_revision", "table_invalid", "table_not_applied", "nothing_to_apply", "config_invalid",
                "shaker_record_invalid", "setup_invalid", "gate_failed", "prediction_exceeded", "identification_mismatch", "law_import_failed",
                "catalog_unavailable", "law_unknown", "law_params_invalid", "law_check_unsupported",
                "law_check_running", "law_check_not_recorded", "law_not_checked", "law_simulator_only", "structure_not_chosen", "level_not_available", "play_unknown", "reference_unknown", "drive_vpk", "shutting_down", "not_yet", "wrong_mode", "drive_ceiling", "not_a_sweep", "out_of_band", "adjust_refused", "reference_unreadable", "not_converged", "coherence_hold", "level_zero", "not_enough_space", "record_unwritable", "start_withdrawn",
@@ -2062,16 +2064,7 @@
             "limits": {"type": "array", "items": {"$ref": "#/$defs/instrumentLimit"}},
             "on_fault": {"enum": ["stop", "warn"], "description": "When a limit cannot be read: stop a live run (the default) or only warn."},
             "bounds": {"$ref": "#/$defs/instrumentBounds"},
-            "transport": {
-              "oneOf": [
-                {"type": "object", "required": ["tcp"], "additionalProperties": false,
-                 "properties": {"tcp": {"type": "string", "minLength": 1, "description": "host:port, raw SCPI (port 5025 style)."}}},
-                {"type": "object", "required": ["serial"], "additionalProperties": false,
-                 "properties": {"serial": {"type": "string", "minLength": 1}, "baud": {"type": "integer", "minimum": 1}}},
-                {"type": "object", "required": ["usb"], "additionalProperties": false,
-                 "properties": {"usb": {"type": "string", "pattern": "^(0[xX])?[0-9A-Fa-f]{1,4}:(0[xX])?[0-9A-Fa-f]{1,4}(:[^\\u0000-\\u001F]+)?$", "description": "USBTMC: vendor and product ids in hexadecimal, VVVV:PPPP, and the serial number (VVVV:PPPP:SERIAL) where two alike share a station."}}}
-              ]
-            },
+            "transport": {"$ref": "#/$defs/scpiTransport"},
             "terminator": {"enum": ["\n", "\r\n"]},
             "check_errors": {"type": "boolean", "description": "Ask SYST:ERR? after each command and fail on any error the instrument reports."},
             "readings": {
@@ -2110,8 +2103,95 @@
             "bounds": {"$ref": "#/$defs/instrumentBounds"},
             "resource": {"type": "string", "minLength": 1}
           }
+        },
+        {
+          "type": "object", "required": ["name", "driver", "transport", "functions"], "additionalProperties": false,
+          "description": "A reference meter on SCPI (any transport). Its command lines are station data. It takes the meter command set: identify, configure, measure, reference.",
+          "properties": {
+            "name": {"$ref": "#/$defs/instrumentName"}, "driver": {"const": "scpi_meter"},
+            "title": {"type": "string"}, "period_s": {"type": "number", "exclusiveMinimum": 0},
+            "timeout_s": {"type": "number", "exclusiveMinimum": 0},
+            "limits": {"type": "array", "items": {"$ref": "#/$defs/instrumentLimit"}},
+            "on_fault": {"enum": ["stop", "warn"], "description": "When a limit cannot be read: stop a live run (the default) or only warn."},
+            "bounds": {"$ref": "#/$defs/instrumentBounds"},
+            "transport": {"$ref": "#/$defs/scpiTransport"},
+            "terminator": {"enum": ["\n", "\r\n"]},
+            "check_errors": {"type": "boolean", "description": "Ask SYST:ERR? after each line and fail on any error the meter reports."},
+            "identify": {"$ref": "#/$defs/meterLine"},
+            "before": {"type": "array", "items": {"$ref": "#/$defs/meterLine"}, "description": "Sent before each configure's own lines."},
+            "functions": {
+              "type": "object", "minProperties": 1, "additionalProperties": false,
+              "properties": {
+                "dc_voltage": {"$ref": "#/$defs/meterFunctionLines"},
+                "ac_voltage": {"$ref": "#/$defs/meterFunctionLines"},
+                "frequency": {"$ref": "#/$defs/meterFunctionLines"},
+                "dc_current": {"$ref": "#/$defs/meterFunctionLines"}
+              }
+            },
+            "reference": {"$ref": "#/$defs/meterReference"}
+          }
+        },
+        {
+          "type": "object", "required": ["name", "driver"], "additionalProperties": false,
+          "description": "A simulated reference meter: each reading is the true value times gain, plus offset, plus noise (a standard deviation, divided by the root of the averaging count).",
+          "properties": {
+            "name": {"$ref": "#/$defs/instrumentName"}, "driver": {"const": "simulated_meter"},
+            "title": {"type": "string"}, "period_s": {"type": "number", "exclusiveMinimum": 0},
+            "timeout_s": {"type": "number", "exclusiveMinimum": 0},
+            "limits": {"type": "array", "items": {"$ref": "#/$defs/instrumentLimit"}},
+            "on_fault": {"enum": ["stop", "warn"], "description": "When a limit cannot be read: stop a live run (the default) or only warn."},
+            "bounds": {"$ref": "#/$defs/instrumentBounds"},
+            "gain": {"type": "number", "exclusiveMinimum": 0},
+            "offset": {"type": "number"},
+            "noise": {"type": "number", "minimum": 0},
+            "value": {"type": "number", "description": "The true value read when no simulated station is attached."},
+            "seed": {"type": "integer", "minimum": 0},
+            "reference": {"$ref": "#/$defs/meterReference"}
+          }
+        },
+        {
+          "type": "object", "required": ["name", "driver"], "additionalProperties": false,
+          "description": "Manual entry: the operator reads a meter and enters the value (prompt, enter); measure answers only a value entered since the last configure.",
+          "properties": {
+            "name": {"$ref": "#/$defs/instrumentName"}, "driver": {"const": "manual_meter"},
+            "title": {"type": "string"}, "period_s": {"type": "number", "exclusiveMinimum": 0},
+            "timeout_s": {"type": "number", "exclusiveMinimum": 0},
+            "limits": {"type": "array", "items": {"$ref": "#/$defs/instrumentLimit"}},
+            "on_fault": {"enum": ["stop", "warn"], "description": "When a limit cannot be read: stop a live run (the default) or only warn."},
+            "bounds": {"$ref": "#/$defs/instrumentBounds"},
+            "reference": {"$ref": "#/$defs/meterReference"}
+          }
         }
       ]
+    },
+    "scpiTransport": {
+      "oneOf": [
+        {"type": "object", "required": ["tcp"], "additionalProperties": false,
+         "properties": {"tcp": {"type": "string", "minLength": 1, "description": "host:port, raw SCPI (port 5025 style)."}}},
+        {"type": "object", "required": ["serial"], "additionalProperties": false,
+         "properties": {"serial": {"type": "string", "minLength": 1}, "baud": {"type": "integer", "minimum": 1}}},
+        {"type": "object", "required": ["usb"], "additionalProperties": false,
+         "properties": {"usb": {"type": "string", "pattern": "^(0[xX])?[0-9A-Fa-f]{1,4}:(0[xX])?[0-9A-Fa-f]{1,4}(:[^\\u0000-\\u001F]+)?$", "description": "USBTMC: vendor and product ids in hexadecimal, VVVV:PPPP, and the serial number (VVVV:PPPP:SERIAL) where two alike share a station."}}}
+      ]
+    },
+    "meterLine": {"type": "string", "minLength": 1, "pattern": "^[^;\\u0000-\\u001F]+$", "description": "One SCPI line, with no second command. It may hold {range}, {nplc}, {count}, {bandwidth_hz} and {autozero}."},
+    "meterFunctionLines": {
+      "type": "object", "required": ["read"], "additionalProperties": false,
+      "properties": {
+        "setup": {"type": "array", "items": {"$ref": "#/$defs/meterLine"}, "description": "Sent in order by configure; a line holding a setting left to the meter (range, nplc or bandwidth_hz of 0 or less) is left out."},
+        "autorange": {"type": "array", "items": {"$ref": "#/$defs/meterLine"}, "description": "Sent when the range is left to the meter."},
+        "read": {"$ref": "#/$defs/meterLine"}
+      }
+    },
+    "meterReference": {
+      "type": "object", "required": ["calibrated_on", "due_on"], "additionalProperties": false,
+      "description": "The meter's own calibration, which a station calibration record carries for traceability.",
+      "properties": {
+        "calibrated_on": {"type": "string", "format": "date"},
+        "due_on": {"type": "string", "format": "date"},
+        "certificate": {"type": "string", "minLength": 1},
+        "spec": {"type": "string", "minLength": 1, "description": "The meter's specification file in the station's data folder."}
+      }
     },
     "instrumentBounds": {
       "type": "object",
@@ -2216,6 +2296,405 @@
         "answer": {"description": "The instrument's answer: null for a command with none, text or a number for a query."},
         "at_unix": {"type": "number"},
         "by": {"type": "string", "minLength": 1}
+      }
+    },
+    "calibrateSetupParams": {
+      "type": "object", "required": ["mode"], "additionalProperties": false,
+      "description": "A station calibration's setup (docs/calibration-record.md, The Procedure). mode: calibrate (as found, corrections on acceptance, as left; a calibration record), verify (as found only; a verification record) or quick_check (at most 1 V, no acknowledgment, no record). meter names the reference meter, an instrument of the station's list; on the simulator it may be left out for the bench's own. source names the output (device/channel) that feeds the inputs; the first output when left out. operator is required for a calibration and a verification.",
+      "properties": {
+        "mode": {"enum": ["calibrate", "verify", "quick_check"]},
+        "meter": {"type": ["string", "null"]},
+        "source": {"type": ["string", "null"]},
+        "operator": {"type": ["string", "null"]},
+        "ambient_c": {"type": ["number", "null"]},
+        "warm_up_min": {"type": ["number", "null"]}
+      }
+    },
+    "calibratePlanParams": {"$ref": "#/$defs/calibrateSetupParams"},
+    "calibratePlanResult": {
+      "type": "object", "required": ["mode", "plan", "station", "meter", "corrections_in_force", "notes"], "additionalProperties": false,
+      "description": "The steps a calibration would take on the selected station, without opening it: the plan, the station's channels, what the meter says of itself, the corrections in force now (the as-found condition) and notes.",
+      "properties": {
+        "mode": {"enum": ["calibrate", "verify", "quick_check"]},
+        "plan": {"type": "object"},
+        "station": {"$ref": "#/$defs/calibrateStation"},
+        "meter": {"type": "object"},
+        "corrections_in_force": {"type": "array"},
+        "notes": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "calibrateConfigureParams": {"$ref": "#/$defs/calibrateSetupParams"},
+    "calibrateStation": {
+      "type": "object", "required": ["kind", "devices", "outputs", "inputs", "rate_hz"], "additionalProperties": false,
+      "properties": {
+        "kind": {"enum": ["sim", "ni"]},
+        "devices": {"type": "array"},
+        "outputs": {"type": "array"},
+        "inputs": {"type": "array"},
+        "rate_hz": {"type": "number"}
+      }
+    },
+    "calibrateWaiting": {
+      "type": "object", "required": ["kind"],
+      "description": "What the run waits on: acknowledgment (statements, to confirm word for word, a person's alone), limits (a device with no specification file), connection (text, the outputs and inputs to connect), review (the corrections proposed; a person accepts or declines), nothing (a measurement is next or under way) or finished.",
+      "properties": {
+        "kind": {"enum": ["acknowledgment", "limits", "connection", "review", "nothing", "finished"]},
+        "statements": {"type": "array", "items": {"type": "string"}},
+        "product": {"type": "string"},
+        "text": {"type": "string"},
+        "outputs": {"type": "array"},
+        "inputs": {"type": "array"},
+        "proposals": {"type": "array"}
+      }
+    },
+    "calibrateState": {
+      "oneOf": [
+        {
+          "type": "object", "required": ["run_id", "state"], "additionalProperties": false,
+          "description": "No calibration is configured.",
+          "properties": {"run_id": {"type": "null"}, "state": {"const": "none"}}
+        },
+        {
+          "type": "object", "required": ["run_id", "mode", "state", "waiting", "meter_waiting", "acknowledged", "step", "steps", "plan", "points", "proposals", "record", "station", "message", "log_last"], "additionalProperties": false,
+          "description": "A calibration run. state: configured (nothing opened), running (waiting on a person with the station at zero and closed, or about to measure), measuring, finished, stopped, aborted or failed. meter_waiting: a meter the operator reads waits on the value entered. record: the record written, null before the end and for a quick check. decided: on calibrate.review, the proposals as decided. version: on calibrate.wait, the number to wait from next.",
+          "properties": {
+            "run_id": {"type": "string", "minLength": 1},
+            "mode": {"enum": ["calibrate", "verify", "quick_check"]},
+            "state": {"enum": ["configured", "running", "measuring", "finished", "stopped", "aborted", "failed"]},
+            "waiting": {"oneOf": [{"$ref": "#/$defs/calibrateWaiting"}, {"type": "null"}]},
+            "meter_waiting": {"type": "boolean"},
+            "acknowledged": {"type": "boolean"},
+            "step": {"type": "integer", "minimum": 0},
+            "steps": {"type": "integer", "minimum": 0},
+            "plan": {"type": ["object", "null"]},
+            "points": {"type": ["array", "null"]},
+            "proposals": {"type": ["array", "null"]},
+            "record": {
+              "oneOf": [
+                {"type": "null"},
+                {
+                  "type": "object", "required": ["record_id", "path", "sha256", "passed", "due_on"], "additionalProperties": false,
+                  "properties": {
+                    "record_id": {"type": "string", "minLength": 1},
+                    "path": {"type": "string"},
+                    "sha256": {"type": "string"},
+                    "passed": {"type": "boolean"},
+                    "due_on": {"type": ["string", "null"]}
+                  }
+                }
+              ]
+            },
+            "station": {"$ref": "#/$defs/calibrateStation"},
+            "message": {"type": "string"},
+            "log_last": {"type": "integer", "minimum": 0},
+            "decided": {"type": "array"},
+            "version": {"type": "integer", "minimum": 0}
+          }
+        }
+      ]
+    },
+    "calibrateAcknowledgeParams": {
+      "type": "object", "required": ["statements"], "additionalProperties": false,
+      "description": "A person confirms the two statements, word for word as the state's waiting shows them. Refused to an agent at every level. by names the person when not the seat's holder.",
+      "properties": {
+        "statements": {"type": "array", "items": {"type": "string"}},
+        "by": {"type": ["string", "null"]}
+      }
+    },
+    "calibrateLimitsParams": {
+      "type": "object", "required": ["product", "pct_reading"], "additionalProperties": false,
+      "description": "The limits of a device with no specification file, as percentages of the reading and of the range, for DC and AC alike. The record says they were entered.",
+      "properties": {
+        "product": {"type": "string", "minLength": 1},
+        "pct_reading": {"type": "number", "exclusiveMinimum": 0},
+        "pct_range": {"type": ["number", "null"], "minimum": 0}
+      }
+    },
+    "calibrateReviewParams": {
+      "type": "object", "required": ["accept"], "additionalProperties": false,
+      "description": "A person accepts (true) or declines (false) the corrections proposed. Refused to an agent at every level.",
+      "properties": {"accept": {"type": "boolean"}}
+    },
+    "calibrateWaitParams": {
+      "type": "object", "additionalProperties": false,
+      "description": "Waits until the run's state changes from version (the current one when left out), at most timeout_s (default and most 30).",
+      "properties": {
+        "timeout_s": {"type": ["number", "null"], "minimum": 0},
+        "version": {"type": ["integer", "null"], "minimum": 0}
+      }
+    },
+    "calibrateLogParams": {
+      "type": "object", "additionalProperties": false,
+      "properties": {"since": {"type": ["integer", "null"], "minimum": 0}}
+    },
+    "calibrateLogResult": {
+      "type": "object", "required": ["run_id", "lines", "last"], "additionalProperties": false,
+      "properties": {
+        "run_id": {"type": "string", "minLength": 1},
+        "lines": {
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["seq", "at", "kind", "text"], "additionalProperties": false,
+            "properties": {
+              "seq": {"type": "integer", "minimum": 1},
+              "at": {"type": "string"},
+              "kind": {"type": "string"},
+              "text": {"type": "string"}
+            }
+          }
+        },
+        "last": {"type": "integer", "minimum": 0}
+      }
+    },
+    "calibrateRecordsResult": {
+      "type": "object", "required": ["records", "simulated", "unusable"], "additionalProperties": false,
+      "description": "The station's calibration and verification records, newest first; simulated: the simulator's, kept apart so they never stand for the hardware's; unusable: files that are not records, with why.",
+      "properties": {
+        "records": {"type": "array", "items": {"$ref": "#/$defs/calibrateRecordRow"}},
+        "simulated": {"type": "array", "items": {"$ref": "#/$defs/calibrateRecordRow"}},
+        "unusable": {"type": "array"}
+      }
+    },
+    "calibrateRecordRow": {
+      "type": "object", "required": ["record_id", "kind", "date", "due_on", "passed", "operator", "sha256", "path", "simulated"], "additionalProperties": false,
+      "properties": {
+        "record_id": {"type": "string", "minLength": 1},
+        "kind": {"enum": ["calibration", "verification"]},
+        "date": {"type": "string"},
+        "due_on": {"type": ["string", "null"]},
+        "passed": {"type": "boolean"},
+        "operator": {"type": "string"},
+        "sha256": {"type": "string"},
+        "path": {"type": "string"},
+        "simulated": {"type": "boolean"}
+      }
+    },
+    "calibrateSensorConfigureParams": {
+      "type": "object", "required": ["mode", "operator", "sensor", "reference", "mounting", "station"], "additionalProperties": false,
+      "description": "A sensor calibration's plan (docs/sensor-calibration.md). mode: sensor_check (one point, judged against the expected sensitivity), comparison (the reference point and the band against the reference gauge) or linearity (the reference frequency at several levels). sensor, reference and mounting are the sensor record's own entries; a spec named in sensor or reference is a built-in sensor specification or a file in calibration/sensors/specs/. channel_mv_per_g: the sensitivity the test sensor's channel row holds, for its as-found figure. options and settings are laid over the procedure's defaults member by member. Nothing is opened or driven.",
+      "properties": {
+        "mode": {"enum": ["sensor_check", "comparison", "linearity"]},
+        "operator": {"type": "string", "minLength": 1},
+        "ambient_c": {"type": ["number", "null"]},
+        "shaker": {"type": ["string", "null"]},
+        "sensor": {"type": "object"},
+        "channel_mv_per_g": {"type": ["number", "null"], "exclusiveMinimum": 0},
+        "reference": {"type": "object"},
+        "mounting": {"type": "object"},
+        "station": {"$ref": "#/$defs/calibrateSensorStationParams"},
+        "options": {
+          "type": ["object", "null"], "additionalProperties": false,
+          "properties": {
+            "channel_swap": {"type": "boolean"},
+            "remounts": {"type": "integer", "minimum": 0},
+            "blocks": {"type": "integer", "minimum": 2}
+          }
+        },
+        "settings": {
+          "type": ["object", "null"], "additionalProperties": false,
+          "properties": {
+            "reference_hz": {"type": "number", "exclusiveMinimum": 0},
+            "level_g": {"type": "number", "exclusiveMinimum": 0},
+            "band_hz": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+            "linearity_levels_g": {"type": "array", "items": {"type": "number"}},
+            "swap_at_band_ends": {"type": "boolean"},
+            "swap_residual_pct": {"type": ["number", "null"]},
+            "side_motion_pct": {"type": ["number", "null"]},
+            "dut_transverse_pct": {"type": ["number", "null"]},
+            "reference_transverse_pct": {"type": ["number", "null"]},
+            "resolution_pct": {"type": "number"},
+            "check_tolerance_pct": {"type": ["number", "null"]},
+            "interval_days": {"type": "integer", "minimum": 1, "description": "Days from the record's date to its due date, set at acceptance (default 365)."}
+          }
+        }
+      }
+    },
+    "calibrateSensorStationParams": {
+      "type": "object", "required": ["drive_limit_v"], "additionalProperties": false,
+      "description": "The station's side. reference_input and test_input (device/channel) are the inputs the reference and the test sensor are first connected to, and drive_output the shaker's drive; the stack's own on the simulator, else the first two inputs and the first output, when left out. drive_limit_v: the largest drive the shaker may take, volts peak; the drive is clamped to it, to the output's range and to 10 V, and a level the loop cannot reach under the clamp is refused. iepe: the two inputs supply IEPE current on the hardware (default: the sensor's interface is iepe). station_record: the station calibration in force and the two inputs' gain match from it, ± dB; without it the plan needs the channel swap.",
+      "properties": {
+        "reference_input": {"type": ["string", "null"]},
+        "test_input": {"type": ["string", "null"]},
+        "drive_output": {"type": ["string", "null"]},
+        "drive_limit_v": {"type": "number", "exclusiveMinimum": 0},
+        "iepe": {"type": ["boolean", "null"]},
+        "station_record": {
+          "oneOf": [
+            {"type": "null"},
+            {
+              "type": "object", "required": ["record_id", "gain_match_db"], "additionalProperties": false,
+              "properties": {
+                "record_id": {"type": "string", "minLength": 1},
+                "gain_match_db": {"type": "number", "minimum": 0}
+              }
+            }
+          ]
+        }
+      }
+    },
+    "calibrateSensorAcknowledgeParams": {
+      "type": "object", "required": ["statements"], "additionalProperties": false,
+      "description": "A person confirms the statements, word for word as the state's waiting shows them. Refused to an agent at every level. by names the person when not the seat's holder.",
+      "properties": {
+        "statements": {"type": "array", "items": {"type": "string"}},
+        "by": {"type": ["string", "null"]}
+      }
+    },
+    "calibrateSensorRunParams": {
+      "type": "object", "additionalProperties": false,
+      "description": "Measures the next step, or with all every step up to the next a person takes, on the run's own thread; refused unless the acknowledgment stands and a measurement is next. The station is at zero and closed once the measuring is done.",
+      "properties": {"all": {"type": ["boolean", "null"]}}
+    },
+    "calibrateSensorReviewParams": {
+      "type": "object", "required": ["accept"], "additionalProperties": false,
+      "description": "A person accepts (true) or declines (false) the sensitivity found. Refused to an agent at every level. An acceptance writes the record with its due date (the record's date plus settings.interval_days) and the next version of the sensor's entry in the station's sensor library. apply_to_table (with accept only): every row of the loaded channel table whose serial_number is the sensor's takes the accepted sensitivity in the row's unit and the due date as its expiration, as a person's edit of the table would; refused, before anything is accepted, while a run is armed or running, when no row is bound to the serial or a bound row's unit does not convert from g.",
+      "properties": {"accept": {"type": "boolean"}, "apply_to_table": {"type": ["boolean", "null"]}}
+    },
+    "calibrateSensorRecord": {
+      "type": "object", "required": ["record_id", "path", "sha256", "kind", "passed", "sensitivity_mv_per_g", "accepted"], "additionalProperties": false,
+      "properties": {
+        "record_id": {"type": "string", "minLength": 1},
+        "path": {"type": "string"},
+        "sha256": {"type": "string"},
+        "kind": {"type": "string"},
+        "passed": {"type": "boolean"},
+        "sensitivity_mv_per_g": {"type": "number"},
+        "accepted": {"type": "boolean"}
+      }
+    },
+    "calibrateSensorState": {
+      "oneOf": [
+        {
+          "type": "object", "required": ["run_id", "state"], "additionalProperties": false,
+          "description": "No sensor calibration is configured.",
+          "properties": {"run_id": {"type": "null"}, "state": {"const": "none"}}
+        },
+        {
+          "type": "object", "required": ["run_id", "mode", "state", "waiting", "acknowledged", "step", "steps", "plan", "progress", "results", "record", "run_folder", "station", "drive_limit_v", "message", "log_last"], "additionalProperties": false,
+          "description": "A sensor calibration run. state: configured (nothing opened, the acknowledgment not given), running (waiting on a person or on calibrate.sensor.run, with the station at zero and closed), measuring, finished, aborted or failed. waiting: what the procedure waits on (acknowledgment with its statements, connection, swap, remount, review with the sensitivity found, nothing when a measurement is next, finished); null once the run is over. progress: the last step measured. results: the procedure's results so far. record: the sensor record written. run_folder: the run's folder once the first measurement claimed it. drive_limit_v: the drive clamp, volts peak.",
+          "properties": {
+            "run_id": {"type": "string", "minLength": 1},
+            "mode": {"enum": ["sensor_check", "comparison", "linearity"]},
+            "state": {"enum": ["configured", "running", "measuring", "finished", "aborted", "failed"]},
+            "waiting": {
+              "oneOf": [
+                {"type": "null"},
+                {
+                  "type": "object", "required": ["kind"],
+                  "properties": {"kind": {"enum": ["acknowledgment", "connection", "swap", "remount", "review", "nothing", "finished"]}}
+                }
+              ]
+            },
+            "acknowledged": {"type": "boolean"},
+            "step": {"type": "integer", "minimum": 0},
+            "steps": {"type": "integer", "minimum": 0},
+            "plan": {"type": ["object", "null"]},
+            "progress": {"type": ["object", "null"]},
+            "results": {"type": ["object", "null"]},
+            "record": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/calibrateSensorRecord"}]},
+            "run_folder": {"type": ["string", "null"]},
+            "station": {"$ref": "#/$defs/calibrateStation"},
+            "drive_limit_v": {"type": "number", "exclusiveMinimum": 0},
+            "message": {"type": "string"},
+            "log_last": {"type": "integer", "minimum": 0},
+            "applied": {"$ref": "#/$defs/calibrateSensorApplied"}
+          }
+        }
+      ]
+    },
+    "calibrateSensorApplied": {
+      "description": "What an acceptance changed: null until a sensitivity is accepted. library: the sensor's library entry written (serial, version, path, sensitivity_mv_per_g, due_on) or the error that kept it unchanged. table: null unless apply_to_table was asked; else the channel table revision and each bound row changed with its value before, or the error that kept the table unchanged.",
+      "oneOf": [
+        {"type": "null"},
+        {
+          "type": "object", "required": ["library", "table"], "additionalProperties": false,
+          "properties": {
+            "library": {
+              "oneOf": [
+                {
+                  "type": "object", "required": ["serial", "version", "path", "sensitivity_mv_per_g", "due_on"], "additionalProperties": false,
+                  "properties": {
+                    "serial": {"type": "string", "minLength": 1},
+                    "version": {"type": "integer", "minimum": 1},
+                    "path": {"type": "string"},
+                    "sensitivity_mv_per_g": {"type": "number"},
+                    "due_on": {"type": ["string", "null"]}
+                  }
+                },
+                {"type": "object", "required": ["error"], "additionalProperties": false, "properties": {"error": {"type": "string"}}}
+              ]
+            },
+            "table": {
+              "oneOf": [
+                {"type": "null"},
+                {
+                  "type": "object", "required": ["revision", "rows"], "additionalProperties": false,
+                  "properties": {
+                    "revision": {"type": "integer", "minimum": 0},
+                    "rows": {
+                      "type": "array",
+                      "items": {
+                        "type": "object", "required": ["index", "description", "units", "sensitivity_mv_per_eu", "was_mv_per_eu", "expiration", "was_expiration"], "additionalProperties": false,
+                        "properties": {
+                          "index": {"type": "integer"},
+                          "description": {"type": "string"},
+                          "units": {"type": "string"},
+                          "sensitivity_mv_per_eu": {"type": "number"},
+                          "was_mv_per_eu": {"type": "number"},
+                          "expiration": {"type": "string"},
+                          "was_expiration": {"type": "string"}
+                        }
+                      }
+                    }
+                  }
+                },
+                {"type": "object", "required": ["error"], "additionalProperties": false, "properties": {"error": {"type": "string"}}}
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "calibrateSensorResultsResult": {
+      "type": "object", "required": ["run_id", "state", "results", "run_data", "record", "run_folder", "log"], "additionalProperties": false,
+      "description": "The procedure's results, its run data (events, every point with its per-block tones, the swap points), the record written and the run's log.",
+      "properties": {
+        "run_id": {"type": "string", "minLength": 1},
+        "state": {"enum": ["configured", "running", "measuring", "finished", "aborted", "failed"]},
+        "results": {"type": ["object", "null"]},
+        "run_data": {"type": ["object", "null"]},
+        "record": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/calibrateSensorRecord"}]},
+        "run_folder": {"type": ["string", "null"]},
+        "log": {"type": "array"}
+      }
+    },
+    "calibrateSensorLibraryResult": {
+      "type": "object", "required": ["entries", "simulated", "unusable"], "additionalProperties": false,
+      "description": "The station's sensor library: one entry per sensor, by serial, each with its current accepted sensitivity, due date and the history of the records accepted before (schema/sensor-library.schema.json), and the file it is read from. simulated: the simulator's entries, kept apart. unusable: files in the library folders that are not entries, with why.",
+      "properties": {
+        "entries": {"type": "array", "items": {"$ref": "#/$defs/calibrateSensorLibraryEntry"}},
+        "simulated": {"type": "array", "items": {"$ref": "#/$defs/calibrateSensorLibraryEntry"}},
+        "unusable": {
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["path", "why"], "additionalProperties": false,
+            "properties": {"path": {"type": "string"}, "why": {"type": "string"}}
+          }
+        }
+      }
+    },
+    "calibrateSensorLibraryEntry": {
+      "type": "object", "required": ["format", "serial", "make", "model", "interface", "version", "current", "history", "path"],
+      "properties": {
+        "format": {"const": "hertzforge-sensor-library/1"},
+        "serial": {"type": "string", "minLength": 1},
+        "make": {"type": "string"},
+        "model": {"type": "string"},
+        "interface": {"type": "string"},
+        "version": {"type": "integer", "minimum": 1},
+        "current": {"type": "object", "required": ["sensitivity_mv_per_g", "record_id"]},
+        "history": {"type": "array", "items": {"type": "object", "required": ["sensitivity_mv_per_g", "record_id"]}},
+        "path": {"type": "string"}
       }
     },
     "instrumentLimitEvent": {
@@ -2967,7 +3446,7 @@
         "at_loop": {"type": "integer", "minimum": 0}
       },
       "oneOf": [
-        {"properties": {"kind": {"const": "envelope"}, "abort_lines": {"type": "integer", "minimum": 0}, "worst_db": {"type": "number"}, "drive_ceiling_vrms": {"type": "number", "description": "Present when the drive ceiling held the drive down on the loop that tripped: the response fell short because the drive could not rise. Raise the ceiling or lower the reference."}},
+        {"properties": {"kind": {"const": "envelope"}, "abort_lines": {"type": "integer", "minimum": 0}, "judged": {"type": "integer", "minimum": 0, "description": "MIMO Random: the lines (or bands) on the control judged against an abort line."}, "worst_db": {"type": "number"}, "bands_per_octave": {"type": "integer", "minimum": 1, "maximum": 48, "description": "MIMO Random judged on bands: abort_lines counts bands of this width."}, "drive_ceiling_vrms": {"type": "number", "description": "Present when the drive ceiling held the drive down on the loop that tripped: the response fell short because the drive could not rise. Raise the ceiling or lower the reference."}},
          "required": ["abort_lines", "worst_db"]},
         {"properties": {"kind": {"const": "kinematic"}, "channel": {"type": "integer", "minimum": 0},
                         "axis": {"enum": ["accel", "velocity", "displacement"]},
@@ -3362,7 +3841,11 @@
             "soft_start_db": {"type": "number", "minimum": 0, "maximum": 30},
             "level_ramp_s": {"type": "number", "minimum": 0, "maximum": 60},
             "shutdown_ramp_s": {"type": "number", "minimum": 0, "maximum": 60},
-            "max_loops_out": {"type": "integer", "minimum": 0}
+            "max_loops_out": {"type": "integer", "minimum": 0},
+            "max_lines_out": {"type": "integer", "minimum": 1},
+            "max_lines_out_percent": {"type": "number", "exclusiveMinimum": 0, "maximum": 100, "description": "The lines (or bands) out that trip the envelope abort as a percent of those judged on a control; not given with max_lines_out. With neither, 10."},
+            "abort_on": {"enum": ["lines", "bands"]},
+            "abort_bands_per_octave": {"type": "integer", "minimum": 1, "maximum": 48}
           }
         },
         "schedule": {"$ref": "#/$defs/schedule"},

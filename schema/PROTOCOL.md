@@ -278,6 +278,7 @@ hidden: a time comparison's traces are titled with the station drawn.
             "autoscale":false}],
  "link":"frequency",
  "regions":[{"x0":0.5,"x1":0.9,"kind":"frame"|"cut","label":"..."}],
+ "octave":{"default":6,"widths":[{"per_octave":1,"x":{"$array":..},"edges":{"$array":..}},..]},
  "handles":[{"series":0,"x":100.0,"decibels":3.0,"label":"...","op":"...","params":{...}}]}
 ```
 
@@ -285,6 +286,22 @@ hidden: a time comparison's traces are titled with the station drawn.
 dashed, tolerance dotted, abort dash-dot, limit dash-dot-dot, drive thin solid. `limit` is a
 ceiling the controller holds a channel under; it never aborts. `link` (optional) names the cursor
 group; panes with the same `link` share a cursor position on x.
+
+`octave` (optional) is the control service's: the proportional bands a run's densities are
+drawn on when the person picks Bands over Lines. `widths` holds one entry for each width the
+person may pick, coarsest first: 1, 3, 6, 12 and 24 bands to the octave, and the law's own when
+it controls on bands of another width (1 to 48). In each, `x` holds each band's center and
+`edges` its edges, one more than there are bands, on the base-ten grid of `per_octave` bands to
+the octave that `hertzforge.core.octave` uses, each edge rounded to ten significant figures so
+every platform's power function gives the same bands. `default` is the width a plot opens on:
+the law's own bands when it controls on bands (the band average law's `oct_order`), else 6. A
+series drawn as `steps` then carries `octave` (optional), one array for each entry of `widths`
+in the same order, its values on those bands: the content of its lines' bins in each band divided by the band's
+whole width, so the area under the curve is unchanged, not a number for a band with no line
+that is a number under it. A density thinned to an envelope is banded from the run's own lines
+before it is thinned. Only what is drawn: the run judges its abort lines as its setup says
+(on lines, or on bands for MIMO Random's `control.abort_on`), whatever width is drawn, and
+`regions` of kind `over` and `under` still mark lines.
 
 `regions` (optional) shade spans of x behind the curves: a `frame` is one frame its spectra are averaged from (frames that
 overlap shade darker where they do), and a `cut` is a span left out, such as the ends a truncation
@@ -2001,6 +2018,7 @@ plain words: it never names a protocol method.
 | `mixed_simulated_and_real` | `refused` | The selection mixes driver-simulated and physical devices | `simulated`, `real` |
 | `mixed_timing_families` | `refused` | The selection spans devices that cannot share one sample clock | `families` |
 | `not_enough_channels` | `refused` | The selected devices have fewer channels than the table uses | `want_inputs`, `want_outputs`, `have_inputs`, `have_outputs` |
+| `calibration_refused` | `refused` | The station's calibration refused it: its policy refuses a station that is not in calibration, its policy file cannot be read, or its calibration record sets a correction too large to apply (docs/calibration-record.md). Nothing is driven | |
 | `hardware_busy` | `refused` | Another program holds the NI hardware | `holder` |
 | `start_withdrawn` | `refused` | `mimo_random.start`: the station was not ready within 60 s, so the start was withdrawn; nothing was driven, and the run ends `start_withdrawn` once the station is built (or its tasks made) and released | |
 | `record_unwritable` | `refused` | `random.arm`, `random.start`, `sine.arm`, `sine.start`, `shock.arm`, `shock.start`, `srs.arm`, `srs.start`, `twr.arm`, `twr.start`, `mimo_random.start`, `mimo_shock.arm`, `mimo_shock.start`, `explorer.start`, `recorder.start`, `mixed.arm` or `mixed.start`: the run's record (its folder, `run.json`, `table.json` or `setup.json`) cannot be written in the data folder; nothing is armed | `path`, `reason` |
@@ -2518,8 +2536,29 @@ protocol:
 
 - `driver` is `simulated_chamber` (settles toward its setpoint; commands `set_temperature {c}`,
   `fail`, `stall`, `recover`), `scpi` (raw TCP `{"tcp":"host:port"}`, serial
-  `{"serial":"/dev/...","baud"}` or USB `{"usb":"VVVV:PPPP"}`) or `visa` (not available in this
-  build; listed as a problem).
+  `{"serial":"/dev/...","baud"}` or USB `{"usb":"VVVV:PPPP"}`), `visa` (not available in this
+  build; listed as a problem), or a reference meter for station calibration: `scpi_meter`,
+  `simulated_meter` or `manual_meter`.
+- A reference meter takes one command set, whatever its driver: `identify`; `configure
+  {function, range, nplc, count, bandwidth_hz, autozero}` (`function` is `dc_voltage`,
+  `ac_voltage`, `frequency` or `dc_current`; a `range`, `nplc` or `bandwidth_hz` of 0 or less is
+  the meter's own choice, autorange for the range; `count` is its averaging count); `measure`
+  (one reading in V, V rms, Hz or A); and `reference` (its own calibration, or null). A meter
+  streams no readings.
+  - `scpi_meter` takes any SCPI `transport`, and its command lines are station data:
+    `"functions": {"dc_voltage": {"setup": [...], "autorange": [...], "read": "..."}}`, with
+    `identify` (`*IDN?`) and `before` (lines sent ahead of each `configure`). A setup line may
+    hold `{range}`, `{nplc}`, `{count}`, `{bandwidth_hz}` and `{autozero}`; a line holding a
+    setting left to the meter is not sent.
+  - `simulated_meter` reads `value` (or, in a simulated station calibration, the output it is on)
+    times `gain`, plus `offset`, plus `noise` (a standard deviation, divided by the root of the
+    count). It also takes `set_value {value}`.
+  - `manual_meter` adds `prompt` (what to set and read) and `enter {value}`. `measure` answers a
+    value entered since the last `configure`, once, and is a `timeout` until one is. An agent can
+    wait on it.
+  - Any meter may give `"reference": {"calibrated_on", "due_on", "certificate", "spec"}`, dates
+    as `YYYY-MM-DD`. A station calibration record carries it, and a calibration against a meter
+    with none says so.
 - A `usb` transport speaks the USB Test and Measurement Class (USBTMC) directly, with no vendor
   driver: the vendor and product ids in hexadecimal, and `:SERIAL` after them where two alike
   instruments share a station. Each exchange is bounded by `timeout_s`; a failure clears the
@@ -3551,7 +3590,7 @@ identification and goes to the gates. `{"identification"}` is
 | `law` | `{"id":"pinv_closed"}` | The control law, by its catalog `id` (see "Control Laws"), and values for the parameters its manifest declares |
 | `estimation` | as shown | The frame (`fs_hz` 256 to 204,800, `n_pts` a power of two from 64), frames per loop (1 to 1024), window (`hann` or `rectangular`), overlap (0 to 0.75) and how many loops the estimate remembers (1 to 64) |
 | `identification` | as shown | The identification level (-60 to 0 dB relative to the reference), its frames and the noise-floor frames, the gates (the smallest multiple coherence over the band, `coherence_floor`, and the largest FRF condition number, `condition_limit`), and whether to hold for review afterwards; `start_vrms`, the rms each drive starts the identification's level search at (default 0.01 V rms; given, it is above 0 and at most every drive's identification limit, a tenth of its ceiling, refused `out_of_range` at `setup.identification.start_vrms` otherwise; a drive ceiling under 0.1 V rms needs it, since the default start is then above the limit and the arm is refused) |
-| `control` | as shown | `frf` `hold` (the FRF from identification) or `update` (re-estimated each loop); ramp times; consecutive loops out of tolerance before the divergence abort; `frf_blend` (under `update`, the weight of each loop's estimate against identification's, above 0 and at most 1, default 0.5); `cap_up_db` and `cap_down_db` (the core's per-loop rise and fall caps on each drive's PSD, default 3.5 and 6 dB, the rise at most 6); `law_budget` (the law call's time budget, a fraction of the loop, default 0.25) and `law_misses` (unusable law calls in a row that stop the run, 1 to 100, default 3); `soft_start_db` (single-output Random's soft start: the loop engages this many dB below the lowest scheduled level and ramps to the first rung over the level ramp, or 5 s when that is 0, with the envelope's bands widened by 6 dB until it arrives; the first rung's dwell starts there; 0 to 30, default 9, 0 for none) |
+| `control` | as shown | `frf` `hold` (the FRF from identification) or `update` (re-estimated each loop); ramp times; consecutive loops out of tolerance before the divergence abort; `max_lines_out` (lines, or bands when the abort is judged on bands, outside one control's abort lines in one loop that trip the envelope abort, as a count, 1 or more) or `max_lines_out_percent` (the same as a percent of the lines, or bands, on the control that have an abort line on either side, above 0 and at most 100, rounded up and at least 1); a setup gives one of the two, and with neither the abort is at 10 % of the lines judged, so the same default holds on two thousand lines and on thirty bands. The trip carries `judged`, the lines or bands judged on the control, and its message says "13 of 120 lines"; `abort_on` (`lines`, the default: each line's response against its own alarm and abort lines; or `bands`: each fractional-octave band's mean response against the mean of its lines' alarm and abort lines, the bands the band average law places lines in, kept to the controlled band, with the alarm and the abort counting bands); `abort_bands_per_octave` (with `bands` only: the bands to the octave, 1 to 48; left out, the band average law's own `oct_order`, or 6 for another law). Under `bands` the trip carries `bands_per_octave` and its message counts bands. The drive's cap divergence keeps its own count of 10 lines whatever the lines out are; `frf_blend` (under `update`, the weight of each loop's estimate against identification's, above 0 and at most 1, default 0.5); `cap_up_db` and `cap_down_db` (the core's per-loop rise and fall caps on each drive's PSD, default 3.5 and 6 dB, the rise at most 6); `law_budget` (the law call's time budget, a fraction of the loop, default 0.25) and `law_misses` (unusable law calls in a row that stop the run, 1 to 100, default 3); `soft_start_db` (single-output Random's soft start: the loop engages this many dB below the lowest scheduled level and ramps to the first rung over the level ramp, or 5 s when that is 0, with the envelope's bands widened by 6 dB until it arrives; the first rung's dwell starts there; 0 to 30, default 9, 0 for none) |
 | `schedule` | (required) | Single-output Random's schedule |
 | `backend` | the selected station | `{"kind":"sim"}` or `{"kind":"ni"}`; must be the station selected (`backend_not_selected` otherwise) |
 | `operator`, `article`, `notes` | empty | The operator's words for the run's record (`docs/run-folder.md`) |
@@ -9427,6 +9466,135 @@ step that leaves 1024 or fewer.
 Each run writes its folder `capture.run_name` under the local data root, a name already taken
 getting the first free `<name>-<n>`. The state names it from start on (`record.folder`). What the
 folder holds is "What a Modal Test Run Saves" in `docs/run-folder.md`.
+
+## Station Calibration
+
+The station's drive outputs are calibrated against a reference meter, and a calibrated output
+then calibrates the inputs (docs/calibration-record.md, "The Procedure"). The methods run the
+procedure of `hertzforge-calibration` on the selected station, beside the other modules' runs
+and under the same rules: one run at a time across every module, set up and started by whoever
+holds the seat, stopped by any connection.
+
+| Method | Seat class | What it does |
+|---|---|---|
+| `calibrate.plan` | plan | The steps a calibration would take, without opening the station. |
+| `calibrate.configure` | prepare | A run, configured. Nothing is opened. |
+| `calibrate.start` | run | The run's thread starts and waits on its first step. |
+| `calibrate.acknowledge` | person only | A person confirms the two statements. |
+| `calibrate.confirm` | run | The connection the step asks for is made. |
+| `calibrate.limits` | run | A device's limits, where it has no specification file. |
+| `calibrate.review` | person only | A person accepts or declines the corrections proposed. |
+| `calibrate.stop` | stop | The station ramps to zero and the run ends. |
+| `calibrate.abort` | stop | The station takes its emergency stop and the run ends. |
+| `calibrate.state` | read | The run's state (`calibrateState`). |
+| `calibrate.wait` | read | The state once it changes, at most 30 s. |
+| `calibrate.log` | read | The run's log from `since`. |
+| `calibrate.clear` | prepare | The run is forgotten; a live one is refused. |
+| `calibrate.records` | read | The station's records, newest first. |
+
+`calibrate.plan` and `calibrate.configure` take `mode` (`calibrate`, `verify` or
+`quick_check`), `meter` (the reference meter: an instrument of the station's list whose driver
+is a meter's), `source` (the output that feeds the inputs, `device/channel`; the first output by
+default), `operator` (required for `calibrate` and `verify`), `ambient_c` and `warm_up_min`.
+On the simulator the meter may be left out: the simulated calibration bench has its own.
+
+A run walks its plan. Whenever it waits on a person, every output is at 0 V and the station is
+closed; the station is opened at the first level the procedure drives, never before.
+
+- **The acknowledgment.** Before anything is driven, a person confirms, word for word, that
+  calibration is about to start and that the drive outputs are disconnected from the amplifier
+  (`waiting.statements`). It is refused to an agent connection at every level, by the seat and
+  by the method itself (`person_only`). A step that fails, a stop of the meter or a station
+  fault brings the run back to the start of its group with the drive at zero, and the
+  acknowledgment is asked again. A quick check drives at most 1 V and asks none.
+- **Connections.** Each group of channels starts with a connection step (`waiting.text`, the
+  outputs and inputs). `calibrate.confirm` says it is made. An agent may confirm, so a run can be
+  walked by an agent with a person at the bench.
+- **Corrections.** At the end of a group's as-found the run proposes corrections
+  (`waiting.proposals`); `calibrate.review` with `accept` true or false is a person's alone.
+  Accepted corrections are measured again, as left.
+- **The record.** A calibration or a verification that reaches its end writes its record to
+  `calibration/` in the data folder (`record` in the state: its id, path, SHA-256, whether it
+  passed and the next due date). On the simulator the record goes to `calibration/simulated/`,
+  so it never stands for the hardware's calibration. A quick check writes none.
+
+The station is calibrated raw: the corrections of the record in force are not applied by the
+station during its own calibration, and a `refuse` policy does not refuse it. The procedure
+applies the corrections in force itself, so the as-found points are what the station gave in
+use. A hardware station runs at 51200 Hz for its calibration, so every one-second window holds a
+whole number of 1 kHz periods.
+
+The event `calibrate.state` carries the state on every change.
+
+## Sensor Calibration
+
+An accelerometer is compared with a reference gauge on the station's shaker
+(docs/sensor-calibration.md). The methods run the sensor procedure of `hertzforge-calibration`
+beside the station calibration and under the same rules: one run at a time across every module,
+set up and walked by whoever holds the seat, interrupted or aborted by any connection.
+
+| Method | Seat class | What it does |
+|---|---|---|
+| `calibrate.sensor.configure` | prepare | A plan from the sensor, the reference and the station. Nothing is opened. |
+| `calibrate.sensor.state` | read | The plan, where the procedure is and what it waits on (`calibrateSensorState`). |
+| `calibrate.sensor.acknowledge` | person only | A person confirms the statements. |
+| `calibrate.sensor.confirm` | run | The connection, the channel swap or the remount waited on is made. |
+| `calibrate.sensor.run` | run | The next measuring step, or with `all` every one up to the next person's step. |
+| `calibrate.sensor.interrupt` | stop | The measurement under way ramps to zero; the acknowledgment is asked again. |
+| `calibrate.sensor.abort` | stop | The station takes its emergency stop and the run ends. |
+| `calibrate.sensor.review` | person only | A person accepts or declines the sensitivity found. |
+| `calibrate.sensor.results` | read | The results, the run data, the record and the log. |
+| `calibrate.sensor.library` | read | The station's sensor library: each sensor's accepted sensitivity, due date and history (`calibrateSensorLibraryResult`). |
+
+`calibrate.sensor.configure` takes `mode` (`sensor_check`, `comparison` or `linearity`),
+`operator`, `ambient_c`, `shaker`, the sensor record's own entries `sensor`, `reference` and
+`mounting`, `channel_mv_per_g`, `station` (`calibrateSensorStationParams`: the two inputs, the
+drive output, `drive_limit_v`, `iepe` and the station record in force) and `options` and
+`settings`, each laid over the procedure's defaults member by member. `settings.interval_days`
+(default 365) sets the due date an acceptance writes: the record's date plus the interval. When
+the sensor's make, model or serial is left blank and the station reads the test sensor's IEEE
+1451.4 basic TEDS (the simulator when its stack is given one; the NI station through DAQmx), the
+blank entries are filled from it and the plan's notes say so; a TEDS that differs from what was
+entered is noted, never laid over it. Nothing is written to a TEDS.
+
+- **The acknowledgment.** Before anything is driven a person confirms the statements word for
+  word (`waiting.statements`). It is refused to an agent connection at every level, by the seat
+  and by the method itself (`person_only`). An interrupt, or a step that fails, puts the drive
+  at zero and asks it again.
+- **Connections, the swap and remounts.** `calibrate.sensor.confirm` says the change is made.
+  It is run level, as `calibrate.confirm` is: it states a change a person made at the bench and
+  drives nothing, and the drive is at zero and the station closed while it waits. On the
+  simulator a confirmed swap exchanges the simulated stack's two channels.
+- **Measuring.** Nothing is driven but on `calibrate.sensor.run`. Each point holds its level on
+  the reference input with a closed loop on the sine's amplitude, at most 8 corrections, and
+  reads whole cycles of both inputs, in volts, block by block. The drive is clamped to the
+  smallest of `drive_limit_v`, the output's range and 10 V; a level the loop cannot reach under
+  the clamp, or a reference input that shows no tone, is refused with the emergency stop. When
+  the measuring stops the drive ramps to zero and the station closes.
+- **The review.** A comparison or a linearity ends on the sensitivity found
+  (`waiting.kind` `review`); `calibrate.sensor.review` with `accept` true or false is a person's
+  alone.
+- **Acceptance.** An accepted sensitivity is written to the record's `acceptance` with its
+  `due_on`, and as the next version of the sensor's entry in the station's sensor library,
+  `sensors/<serial>.json` in the data folder (the simulator's under `sensors/simulated/`); each
+  version is also kept as its own file under `sensors/versions/`, never replaced. With
+  `apply_to_table` true, every row of the loaded channel table whose `serial_number` is the
+  sensor's takes the sensitivity in the row's unit (`g`, `m/s**2`, `mm/s**2`, `in/s**2`) and the
+  due date as its `expiration`, checked, kept and announced (`channels.changed`) as a person's
+  edit of the table is. It is the controller's, a person's alone, and refused before anything is
+  accepted while a run is armed or running (`run_active`), when no row is bound to the serial
+  (`no_bound_rows`) or a bound row's unit does not convert (`unit_unknown`). What changed is in
+  the state's `applied` (`calibrateSensorApplied`).
+- **The record and the run folder.** A run that reaches its end writes the sensor record to
+  `calibration/sensors/` in the data folder, on the simulator to `calibration/sensors/simulated/`,
+  never replacing a file (`record` in the state). The first measurement claims a run folder
+  `<UTC stamp>_calibrate_sensor_<run id>` under the records folder (`run_folder` in the state);
+  a run whose folder cannot be made does not drive.
+
+The station is run raw, as for the station calibration: the inputs are read in volts, and the
+two inputs' mismatch is taken out by the channel swap or carried in the budget from the station
+record in force. The event `calibrate.sensor.state`
+carries the state on every change.
 
 ## Control Laws
 

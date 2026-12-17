@@ -22,7 +22,7 @@
 //! command's number arguments' `min` and `max` at this station). Names a Windows
 //! file system reserves (`CON`, `NUL`, `COM1`, ...) and names that differ only by
 //! case are refused. The rest are the driver's own
-//! ([`crate::sim`], [`crate::scpi`], [`crate::visa`]).
+//! ([`crate::sim`], [`crate::scpi`], [`crate::meter`], [`crate::visa`]).
 //!
 //! A file that cannot be read or does not follow this form is not used at all, and
 //! the service says why. An instrument whose driver cannot be made (VISA, or a limit
@@ -30,6 +30,9 @@
 //! when it has limits, [`crate::Bank::unenforced`] names it too, and the service
 //! arms no run while any is.
 
+use crate::meter::{
+    ManualMeter, Reference, ScpiMeter, ScpiMeterSettings, SimMeterSettings, SimulatedMeter,
+};
 use crate::scpi::{Scpi, ScpiSettings};
 use crate::sim::{ChamberSettings, SimulatedChamber};
 use crate::{ArgType, CommandSpec, Error, Instrument, Limit, Side};
@@ -209,7 +212,24 @@ pub fn parse(v: &Value) -> Result<Vec<Entry>, String> {
                 "commands",
             ],
             crate::visa::DRIVER => &["resource"],
-            _ => return Err(at("\"driver\" is simulated_chamber, scpi or visa".into())),
+            crate::meter::SCPI_DRIVER => &[
+                "transport",
+                "terminator",
+                "check_errors",
+                "identify",
+                "before",
+                "functions",
+                "reference",
+            ],
+            crate::meter::SIM_DRIVER => &["gain", "offset", "noise", "value", "seed", "reference"],
+            crate::meter::MANUAL_DRIVER => &["reference"],
+            _ => {
+                return Err(at(
+                    "\"driver\" is simulated_chamber, scpi, visa, scpi_meter, \
+                               simulated_meter or manual_meter"
+                        .into(),
+                ))
+            }
         };
         if let Some(x) = e
             .keys()
@@ -323,6 +343,15 @@ pub fn parse(v: &Value) -> Result<Vec<Entry>, String> {
             crate::scpi::DRIVER => {
                 ScpiSettings::from_entry(e, Duration::from_secs_f64(timeout_s)).map_err(at)?;
             }
+            crate::meter::SCPI_DRIVER => {
+                ScpiMeterSettings::from_entry(e, Duration::from_secs_f64(timeout_s)).map_err(at)?;
+            }
+            crate::meter::SIM_DRIVER => {
+                SimMeterSettings::from_entry(e).map_err(at)?;
+            }
+            crate::meter::MANUAL_DRIVER => {
+                Reference::from_entry(e).map_err(at)?;
+            }
             _ => {
                 e.get("resource")
                     .and_then(Value::as_str)
@@ -354,6 +383,16 @@ pub fn build(e: &Entry) -> Result<Box<dyn Instrument>, Error> {
         crate::scpi::DRIVER => Box::new(Scpi::new(
             ScpiSettings::from_entry(&e.members, Duration::from_secs_f64(e.timeout_s))
                 .map_err(Error::BadCommand)?,
+        )),
+        crate::meter::SCPI_DRIVER => Box::new(ScpiMeter::new(
+            ScpiMeterSettings::from_entry(&e.members, Duration::from_secs_f64(e.timeout_s))
+                .map_err(Error::BadCommand)?,
+        )),
+        crate::meter::SIM_DRIVER => Box::new(SimulatedMeter::new(
+            SimMeterSettings::from_entry(&e.members).map_err(Error::BadCommand)?,
+        )),
+        crate::meter::MANUAL_DRIVER => Box::new(ManualMeter::new(
+            Reference::from_entry(&e.members).map_err(Error::BadCommand)?,
         )),
         crate::visa::DRIVER => {
             return crate::visa::open(

@@ -113,6 +113,44 @@ A record applies only to the devices it was made on.
 A record whose reference instrument has no calibration date entered, or was past its own due date
 on the record's date, is reported as not traceable, with the reason.
 
+## How a Station Uses Its Records
+
+The control service reads the records in its data folder each time it builds a hardware station,
+for the devices that station is bound to.
+
+**The policy.** It is `calibration_policy.json` in the data folder. Every member is optional:
+
+| Member | Default | What it does |
+|---|---|---|
+| `enforce` | `warn` | `off`: the status is recorded. `warn`: it is recorded and shown. `refuse`: a hardware station that is not current or due soon is refused with `calibration_refused`, before anything is driven |
+| `due_soon_days` | 30 | How long before the due date the status reads "due soon" |
+| `apply_corrections` | `true` | Whether the applying record's corrections are applied |
+
+A policy file that cannot be read is not taken as the defaults. The station is refused and the file
+named, so a station set to refuse never quietly stops refusing.
+
+**Corrections.** While a record applies, the station's backend is wrapped in its corrections:
+- An output commanded `v` is written as `(v − offset) / gain`.
+- A commanded zero is written as zero, so a stopped or idle output is never driven by its
+  correction.
+- Each input's reading is corrected in volts through its row's sensitivity.
+- Overload marks come from what the converter saw, so a correction cannot hide an overload.
+- A record that sets a correction beyond the bounds above is not applied, and the station is
+  refused.
+- The wrapper is the same for every backend; no backend carries calibration code.
+
+**The run.** Every run on a hardware station records its `station.calibration` in `run.json`:
+- the status;
+- the `record_id` and the `sha256` of the record it ran under;
+- the due date and the words the station showed;
+- the policy's `enforce`;
+- whether `corrections_applied`;
+- the `corrections` set on the station's channels;
+- any calibration file that could not be used.
+
+A run on the simulator states none, and a run that states none is reported as not judged, never as
+in calibration.
+
 ## Specification Files
 
 A specification file states the published accuracy of one hardware model: a station's drive
@@ -140,3 +178,87 @@ files.
 The files for devices a backend in this repository drives ship with the crate (`specs/`). Any other
 model's file is the station's own, and a device with no file is calibrated against limits the
 operator enters.
+
+## The Procedure
+
+The procedure (`hertzforge-calibration`, `procedure`) is a plan of steps and a session that walks
+it. It drives the station and reads the meter only through two small interfaces, so it runs the same
+on a station and on a simulated pair in tests.
+
+| Mode | What it does | Record |
+|---|---|---|
+| `calibrate` | As found, corrections on acceptance, as left | A calibration record |
+| `verify` | As found only | A verification record; the station's corrections are left alone |
+| `quick_check` | The same walk at no more than 1.0 V peak, no acknowledgment, no AC, no corrections | None: its points are indications |
+
+The steps, in order:
+
+1. **Limits** for any device with no specification file, entered by the operator. The record says so.
+2. **The acknowledgment** (`calibrate` and `verify`): a person confirms, word for word, "Calibration
+   is about to start." and "The drive outputs are disconnected from the amplifier." Nothing is driven
+   before it. A stop, an abort or a failed step zeroes the drive, goes back to the start of the
+   channel or group it was on, and asks for it again.
+3. **Each output**, with the meter alone on it and every other output at 0 V: DC at ±90 %, ±50 %,
+   ±10 % and 0 of the range, and a 1 kHz sine at two levels on the meter's AC volts.
+4. **Each group of inputs** on one node with a calibrated output and the meter. A group is as many
+   inputs as the output's rated current feeds at the top level, from the inputs' impedance. DC is
+   measured at ±80 %, ±40 % and 0 of the input range. An input that takes no DC is measured with a
+   1 kHz sine instead, for gain only, and its lower TUR is stated.
+5. **A review** after each output and each group (`calibrate` only). A gain and offset is proposed
+   where an as-found error passes a quarter of its tolerance. The operator accepts or declines it,
+   and every as-found point is measured again as left, an output's 1 kHz points with its DC ones, so
+   a correction fitted to DC is shown to hold at 1 kHz too. A fit outside the correction bounds is
+   refused, so a broken channel fails and is not corrected.
+
+The session commands and reads raw volts and applies corrections itself. The as-found is what the
+station does with the corrections in force, and a new correction is fitted to the raw values.
+
+Not yet in the procedure: AC flatness, channel-to-channel phase match, the AC coupling corner, the
+noise floor and overload mark, and the IEPE excitation fixture.
+
+
+## Running a Calibration
+
+The control service runs the procedure on the selected station (schema/PROTOCOL.md, "Station
+Calibration"): `calibrate.plan` shows the steps without opening anything, `calibrate.configure`
+and `calibrate.start` set a run going, and the run waits on each step a person (or, for a
+connection or a device's limits, an agent) answers. The acknowledgment and the acceptance of
+corrections are a person's alone: the seat refuses them to an agent, and so does the method.
+
+- **The station** is opened at the first level the procedure drives and closed whenever the run
+  waits on a person, with every output ramped to 0 V first. It is built raw (the record in force
+  is not applied, and a `refuse` policy does not refuse it); the procedure applies the
+  corrections in force itself. Each change of level is a ramp, and the settling time is counted
+  from when the level reaches the output, past the engine's lookahead and the station's buffer.
+- **The meter** is an instrument of the station's list (`scpi_meter`, `simulated_meter` or
+  `manual_meter`). Its entry's `reference` gives its own calibration dates and names its
+  specification file, which the station keeps in `calibration/specs/` beside any device
+  specifications of its own. A meter the operator reads waits on each value entered.
+- **On the simulator** the run is on the simulated calibration bench: two outputs and four inputs
+  with known errors, a node the connection steps wire, and a simulated meter on the node. Its
+  records go to `calibration/simulated/`, so a simulated record never stands for the hardware's.
+- **A stop** ramps the station to zero and ends the run with no record; **an abort** takes the
+  station's emergency stop. An input that overloads ends the station the same way.
+
+
+## The Certificate and the Report
+
+`hertzforge certificate <record.json> -o <file>` draws a record as a certificate
+(`hertzforge.core.station_record`): a PDF printed in headless Chrome for a `.pdf` file, else the
+HTML page. It shows what the record holds and nothing it does not: the station and its devices,
+the reference instruments and their own calibration, the conditions, the acknowledgment, the
+decision rule, each point as found and as left with its tolerance, uncertainty, TUR and result,
+the corrections, and the record's statements. Each result is printed in words with its own shape
+(✓ Pass, ◐ Pass in the guard band, ◑ Fail in the guard band, ✗ Fail, • Indication), never by
+colour alone. The record passes when every point's standing result (as left where it was measured
+again, else as found) is a pass, a pass in the guard band, or an indication. A record of another
+form, or one missing a member, is refused by name.
+The same command draws a sensor calibration record, told apart by its format
+(`docs/sensor-calibration.md`, "The Certificate and the Report").
+
+In a report with the `calibration_in_date` feature on, the paragraph under the channel table
+gains a line for each run record in the project that states its station's calibration
+(`run.json` `station.calibration`): in calibration or not, the record it ran under, its due date
+and whether corrections were applied. A run that states none, such as a simulator run, adds no
+line and is never read as in calibration. A template's text can name it for a run as
+`{{@basis:RunRecord.station_calibration}}`.

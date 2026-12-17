@@ -1042,6 +1042,9 @@ pub fn build_refusal(e: StationBuildError) -> MethodError {
             MethodError::named(ErrorCode::Refused, "mixed_timing_families", text)
         }
         StationBuildError::Ni(_) => MethodError::named(ErrorCode::Refused, "arm_refused", text),
+        StationBuildError::Calibration(_) => {
+            MethodError::named(ErrorCode::Refused, "calibration_refused", text)
+        }
     }
 }
 

@@ -51,6 +51,7 @@
 pub mod agent_client;
 pub mod agent_seat;
 pub mod approvals;
+pub mod calibrate;
 pub mod codec;
 pub mod confirm_recipes;
 pub mod explorer;
@@ -64,6 +65,7 @@ pub mod mimo_twr;
 pub mod mixed;
 pub mod modal_test;
 pub mod notify;
+pub mod octave;
 pub mod playback;
 pub mod prerun;
 pub mod profiles;

@@ -62,7 +62,8 @@ given), `source` (`SIM` or `HARDWARE`, from the station's class, never absent),
 `sim` for a simulated run (the plant's `model`, its `parameters` and its
 `seed`; for a plant given as a file, `docs/plant-file.md`, also `plant` with
 the file's `name`, `kind` and `sha256`), `station` (`kind`, `class`, `devices` each with `id`, `model` and
-`serial`, and `clock`), `grid` (the rate asked for and the rate the station
+`serial`, `clock`, and on a hardware station `calibration`: its status, the record it ran under and
+the corrections in force, `docs/calibration-record.md`), `grid` (the rate asked for and the rate the station
 programmed, the FFT length, averages, line spacing and lines), `build`
 (`version`, `commit`, `dirty`), `armed` and `start` (`unix` seconds,
 `utc_offset_s`, and `start.station_frame`, the station frame at that instant),
@@ -1242,6 +1243,40 @@ What follows the wall clock is normalized: the wall times, the run's unique
 identity, the build fields, the folders' paths and the station frames when
 the run ended. Each stream is cut to its first 1024 frames, 512 in the shaker
 folder (`cut_from_frames`); `scripts/make_golden_runs.sh` rewrites them.
+
+## What a Sensor Calibration Run Saves
+
+A sensor calibration (`calibrate.sensor.*`, docs/sensor-calibration.md) claims
+its folder, `<UTC stamp>_calibrate_sensor_<run id>` under the records folder, at
+its first `calibrate.sensor.run`, before the station is opened; a run whose
+folder cannot be made does not drive. A run ended before it measured has no
+folder. `run.json` has `test` `calibrate_sensor`, `source` (`SIM` on the
+simulated calibration stack, with `sim` naming the stack's model and its
+parameters; on NI devices from the devices selected), the station's devices,
+inputs and drive output, `grid.fs_hz`, `recording.streams` `off` with why, and at
+the end `sensor_record`: the record written (its id, path and SHA-256), or null.
+`table.json` is the two inputs and the drive output in volts, as the station is
+run raw. `setup.json` holds `config` as accepted and `resolved`: the plan and
+the drive clamp.
+
+| File | What |
+|---|---|
+| `results/points` | Every point as measured, before any correction: a line each (the role, frequency, level asked, connection, mount, the inputs, the drive, the ratio and the coherence) and its per-block tones, reference then test sensor, complex volts peak against the drive's phase (`kind` `sensor_points`) |
+| `results/swap_points` | The gain and phase mismatch the channel swap observed at each swap point, with the residual (`kind` `sensor_swap_points`); empty without the swap |
+| `end.json` | The end, with the outcome (`module` `calibrate_sensor`) and the record |
+
+The log holds the run's own lines (the acknowledgment, each confirmation, each
+step measured with its ratio, the loop's corrections, interrupts and the end)
+and the procedure's timeline as entries of kind `sensor_event`, each with the
+plan step it happened at in its `data`. There are no streams: the points' tones
+are what the record is computed from.
+
+The converter opens the folder as it opens any run: the channel table and the
+run record, which keeps every point's line and per-block tones, the swap points
+and the `sensor_record` the run cites. No analysis class holds a sensitivity, so
+the points stay as named arrays; the record itself is read and drawn by
+`hertzforge.core.sensor_record` (docs/sensor-calibration.md, "The Certificate and
+the Report"). There is no golden folder for a sensor calibration run yet.
 
 ## Reports and the Run Log
 

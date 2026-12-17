@@ -882,9 +882,16 @@ FIELDS = {
     'steering': lambda r, f: events_text([e for e in f.events if e.kind == 'intent']),
     'recordings': lambda r, f: recordings_text(r),
     'row_statistics': lambda r, f: row_statistics_text(r),
+    'station_calibration': lambda r, f: _station_calibration(r),
     'pulses': lambda r, f: events_text([e for e in f.events if e.kind == 'pulse']),
     'plays': lambda r, f: events_text([e for e in f.events if e.kind == 'play']),
 }
+
+
+def _station_calibration(record: Any) -> str:
+    from ..core.station_record import run_words
+
+    return run_words(record.station_calibration)
 
 
 def field_value(record: Any, name: str) -> str | None:

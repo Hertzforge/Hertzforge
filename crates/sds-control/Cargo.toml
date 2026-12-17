@@ -123,6 +123,11 @@ serde_json.workspace = true
 # interface, the instrument list, the simulated chamber and the SCPI driver. This
 # repository's own; it names no backend and is never in the control loop.
 sds-instruments = { path = "../sds-instruments" }
+# Station calibration (src/calibrate/): the procedure, the record and its store
+# (written here, as the station's own crate reads them), and the engine the
+# calibration's station runs on. Plain math, files and the engine; no backend.
+hertzforge-calibration = { path = "../hertzforge-calibration" }
+hertzforge-engine = { path = "../hertzforge-engine" }
 # A TWR reference is kept in the data folder under the SHA-256 of its record (MIT
 # or Apache-2.0, as the reference reader already has it).
 sha2 = "0.10"

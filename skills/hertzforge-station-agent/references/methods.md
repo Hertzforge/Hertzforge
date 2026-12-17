@@ -30,6 +30,7 @@ The lowest level each method needs. The tool for a method is its name with `_` f
 - run: `run.outcome`, `run.note`
 - sequence: `sequence.status`
 - instrument: `instrument.list`, `instrument.read`
+- calibrate: `calibrate.state`, `calibrate.wait`, `calibrate.log`, `calibrate.records`, `calibrate.sensor.state`, `calibrate.sensor.results`, `calibrate.sensor.library`
 
 ## Level 1, plan
 
@@ -41,6 +42,7 @@ The lowest level each method needs. The tool for a method is its name with `_` f
 - twr: `twr.reference.preview`
 - laws: `laws.check`
 - sequence: `sequence.validate`
+- calibrate: `calibrate.plan`
 
 ## Level 2, prepare
 
@@ -61,6 +63,7 @@ The lowest level each method needs. The tool for a method is its name with `_` f
 - playback: `playback.configure`, `playback.reset`, `playback.clear`
 - modal_test: `modal_test.configure`, `modal_test.reset`, `modal_test.clear`
 - sequence: `sequence.load`
+- calibrate: `calibrate.configure`, `calibrate.clear`, `calibrate.sensor.configure`
 
 ## Level 3, run
 
@@ -82,6 +85,7 @@ The lowest level each method needs. The tool for a method is its name with `_` f
 - seat: `seat.request`
 - sequence: `sequence.start`
 - instrument: `instrument.action`
+- calibrate: `calibrate.start`, `calibrate.confirm`, `calibrate.limits`, `calibrate.sensor.confirm`, `calibrate.sensor.run`
 
 ## Stop and Abort
 
@@ -103,6 +107,7 @@ Open at every level while you hold the seat.
 - playback: `playback.stop`, `playback.abort`
 - modal_test: `modal_test.disarm`, `modal_test.drive_stop`, `modal_test.end`, `modal_test.abort`
 - sequence: `sequence.stop`
+- calibrate: `calibrate.stop`, `calibrate.abort`, `calibrate.sensor.interrupt`, `calibrate.sensor.abort`
 
 ## Never Call These
 
@@ -117,3 +122,4 @@ A person's alone, or never an agent's. Ask the person when one is needed.
 - laws: `laws.import`
 - sim: `sim.start`, `sim.stop`
 - seat: `seat.hand_off`, `seat.take_back`, `seat.clients`, `seat.approve`, `seat.decline`, `seat.why`, `seat.setup_ready`
+- calibrate: `calibrate.acknowledge`, `calibrate.review`, `calibrate.sensor.acknowledge`, `calibrate.sensor.review`

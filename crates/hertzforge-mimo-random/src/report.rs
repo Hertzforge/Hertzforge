@@ -105,8 +105,16 @@ pub enum MimoTripKind {
     Envelope {
         /// Index in the control space.
         control: usize,
+        /// Lines, or bands when `bands` is set, outside the abort lines.
         abort_lines: usize,
+        /// Lines (or bands) on the control judged against an abort limit.
+        #[serde(default)]
+        judged: usize,
         worst_db: f64,
+        /// The bands to the octave the envelope was judged on; absent when it was
+        /// judged line by line.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bands: Option<usize>,
     },
     /// The core's own judgement: a control's in-band error grew loop after loop.
     Divergence {
@@ -156,6 +164,17 @@ pub enum MimoTripKind {
     Plant { message: String },
 }
 
+/// A count of what the envelope judged, in words: "10 lines", or "3 1/6-octave
+/// bands" when it was judged on bands.
+pub fn counted(n: usize, bands: Option<usize>) -> String {
+    let s = if n == 1 { "" } else { "s" };
+    match bands {
+        None => format!("{n} line{s}"),
+        Some(1) => format!("{n} octave band{s}"),
+        Some(per) => format!("{n} 1/{per}-octave band{s}"),
+    }
+}
+
 impl MimoTripKind {
     /// The trip in a sentence for the operator.
     pub fn words(&self) -> String {
@@ -163,10 +182,13 @@ impl MimoTripKind {
             MimoTripKind::Envelope {
                 control,
                 abort_lines,
+                judged,
                 worst_db,
+                bands,
             } => format!(
-                "Control {control} was outside its abort lines on {abort_lines} lines (worst \
-                 {worst_db:+.1} dB)."
+                "Control {control} was outside its abort lines on {abort_lines} of {} \
+                 (worst {worst_db:+.1} dB).",
+                counted(*judged, *bands)
             ),
             MimoTripKind::Divergence {
                 control,
@@ -256,8 +278,11 @@ pub enum MimoEventKind {
     },
     EnvelopeAlarm {
         control: usize,
+        /// Lines, or bands when `bands` is set, outside the alarm lines.
         lines: usize,
         worst_db: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bands: Option<usize>,
     },
     OverloadLatch {
         channel_index: u32,

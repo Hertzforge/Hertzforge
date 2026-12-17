@@ -65,24 +65,30 @@ pub const PROTECTED: &[Protected] = &[
         method: "mimo_random.setup",
         param: "setup",
         keys: &[
-            "abort_db",        // each control's abort band
-            "abort_margin_db", // each response limit's abort margin
-            "ceiling_vrms",    // each drive's ceiling
-            "abort_vrms",      // each drive's abort
-            "peak_v",          // each drive's peak, the clip
-            "limits",          // the response limits
-            "dof_bands",       // the degrees of freedom's bands
-            "max_vrms",        // the identification's drive ceiling
-            "condition_limit", // the identification's gate on the plant's condition
-            "max_loops_out",   // the divergence abort (`protections.divergence_loops`)
-            "cap_up_db",       // the cap on each loop's drive rise
-            "cap_down_db",     // the cap on each loop's drive fall
-            "law_budget",      // the law's time budget, past which the run stops
-            "law_misses",      // the law misses allowed before the run stops
-            "review",          // the review holds
+            "abort_db",               // each control's abort band
+            "abort_margin_db",        // each response limit's abort margin
+            "ceiling_vrms",           // each drive's ceiling
+            "abort_vrms",             // each drive's abort
+            "peak_v",                 // each drive's peak, the clip
+            "limits",                 // the response limits
+            "dof_bands",              // the degrees of freedom's bands
+            "max_vrms",               // the identification's drive ceiling
+            "condition_limit",        // the identification's gate on the plant's condition
+            "max_loops_out",          // the divergence abort (`protections.divergence_loops`)
+            "max_lines_out", // the envelope abort: lines (or bands) allowed outside the abort band
+            "max_lines_out_percent", // the same, as a percent of those judged
+            "abort_on",      // whether the envelope abort judges lines or bands
+            "abort_bands_per_octave", // the bands the envelope abort judges on
+            "cap_up_db",     // the cap on each loop's drive rise
+            "cap_down_db",   // the cap on each loop's drive fall
+            "law_budget",    // the law's time budget, past which the run stops
+            "law_misses",    // the law misses allowed before the run stops
+            "review",        // the review holds
         ],
         defaults: &[
             ("control.max_loops_out", "5"),
+            ("control.max_lines_out_percent", "10.0"),
+            ("control.abort_on", "\"lines\""),
             ("identification.condition_limit", "1000.0"),
         ],
     },
@@ -729,7 +735,14 @@ mod tests {
     #[test]
     fn every_configure_method_has_a_list_and_every_list_a_configure_method() {
         for m in crate::seat::TABLE {
-            let configures = m.name.ends_with(".configure") || m.name == "mimo_random.setup";
+            // A calibration's configure carries no protection to loosen: its drive
+            // is set by the procedure's plan, not by the setup, and the person
+            // acknowledges every run before it drives (`calibrate.acknowledge`,
+            // `calibrate.sensor.acknowledge`).
+            let configures = (m.name.ends_with(".configure")
+                && m.name != "calibrate.configure"
+                && m.name != "calibrate.sensor.configure")
+                || m.name == "mimo_random.setup";
             assert_eq!(of(m.name).is_some(), configures, "{}", m.name);
         }
         for p in PROTECTED {

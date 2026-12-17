@@ -111,9 +111,40 @@ pub fn load(dir: &Path) -> Loaded {
 /// already on file.
 pub fn write_new(dir: &Path, record: &Record) -> Result<Stored, String> {
     record.check()?;
+    let (path, sha256) = write_once(dir, &record.record_id, &record.to_json())?;
+    Ok(Stored {
+        record: record.clone(),
+        sha256,
+        path,
+    })
+}
+
+/// The folder a station's sensor records live in, under its records'.
+pub fn sensor_dir(data_root: &Path) -> PathBuf {
+    dir(data_root).join("sensors")
+}
+
+/// The folder a station's sensor library lives in (`crate::sensor::library`):
+/// `sensors/` in its data folder.
+pub fn library_dir(data_root: &Path) -> PathBuf {
+    data_root.join("sensors")
+}
+
+/// Writes a new sensor record (`crate::sensor::record`) under the same rule as a
+/// station record: one that does not check is refused, and so is a record id
+/// already on file. Gives the file's path and the SHA-256 of its bytes.
+pub fn write_new_sensor(
+    dir: &Path,
+    record: &crate::sensor::SensorRecord,
+) -> Result<(PathBuf, String), String> {
+    record.check()?;
+    write_once(dir, &record.record_id, &record.to_json())
+}
+
+/// `<dir>/<record_id>.json`, created new: never replaces a file.
+fn write_once(dir: &Path, record_id: &str, text: &str) -> Result<(PathBuf, String), String> {
     fs::create_dir_all(dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
-    let path = dir.join(format!("{}.json", record.record_id));
-    let text = record.to_json();
+    let path = dir.join(format!("{record_id}.json"));
     let mut f = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -121,8 +152,7 @@ pub fn write_new(dir: &Path, record: &Record) -> Result<Stored, String> {
         .map_err(|e| {
             if e.kind() == std::io::ErrorKind::AlreadyExists {
                 format!(
-                    "calibration record {:?} already exists; a record is never replaced",
-                    record.record_id
+                    "calibration record {record_id:?} already exists; a record is never replaced"
                 )
             } else {
                 format!("cannot write {}: {e}", path.display())
@@ -131,9 +161,5 @@ pub fn write_new(dir: &Path, record: &Record) -> Result<Stored, String> {
     f.write_all(text.as_bytes())
         .and_then(|_| f.sync_all())
         .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
-    Ok(Stored {
-        record: record.clone(),
-        sha256: hex(text.as_bytes()),
-        path,
-    })
+    Ok((path, hex(text.as_bytes())))
 }

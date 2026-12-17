@@ -11,6 +11,7 @@ Each `*.bin` is one binary frame exactly as it crosses the socket. Each
 
 from __future__ import annotations
 
+import itertools
 import json
 import math
 import pathlib
@@ -49,6 +50,123 @@ def expected(message: dict, arrays: dict) -> dict:
             return [walk(item) for item in node]
         return node
     return walk(message)
+
+
+#: Bands to the octave a control service's plot offers, and the one it opens on when the
+#: law sets none (`sds-control` octave.rs, `OFFERED` and `DEFAULT`).
+OCTAVE_OFFERED = (1, 3, 6, 12, 24)
+OCTAVE_DEFAULT = 6
+
+
+def _octave_edges(low: float, high: float, per: int = OCTAVE_DEFAULT) -> list:
+    """The base-ten band edges that overlap `low` to `high`, as `hertzforge.core.octave.edges`
+    gives them (a test holds the two together), each to 10 significant figures as the
+    control service rounds them, so the edges do not depend on the platform's `pow`."""
+    step = 0.3 / per
+    offset = 0.5 if per % 2 else 0.0
+    first = math.floor(math.log10(low) / step - offset + 1e-9)
+    last = math.ceil(math.log10(high) / step - offset - 1e-9)
+    return [float(f'{10.0 ** (step * (k + offset)):.9e}') for k in range(first, last + 1)]
+
+
+def _octave_resample(line_edges: list, values: list, bands: list) -> list:
+    """`values` on the bands whose edges are `bands`: each band's share of every line's bin
+    times the line's value, over the band's whole width; a band with no line that is a number
+    under it is not a number (`hertzforge.core.octave.resample`)."""
+    out = []
+    for lo, hi in itertools.pairwise(bands):
+        content, covered = 0.0, False
+        for i, v in enumerate(values):
+            overlap = min(line_edges[i + 1], hi) - max(line_edges[i], lo)
+            if overlap > 0.0 and math.isfinite(v):
+                content += v * overlap
+                covered = True
+        out.append(content / (hi - lo) if covered else math.nan)
+    return out
+
+
+def _octave_band(line_edges: list, values: list, per: int = OCTAVE_DEFAULT):
+    """(edges, values) of a density on the bands of `per` from its lowest bin edge above zero
+    to its highest, or None when its bins reach no range above zero."""
+    above = [e for e in line_edges[:-1] if e > 0.0]
+    if not above or not line_edges[-1] > above[0]:
+        return None
+    bands = _octave_edges(above[0], line_edges[-1], per)
+    return bands, _octave_resample(line_edges, values, bands)
+
+
+def _with_octave(message: dict, arrays: dict) -> tuple[dict, dict]:
+    """`message` with every spectrum view's densities on octave bands, as the control service
+    sends them: each series drawn as steps (and not thinned to an envelope) gains `octave`,
+    its values on the bands of each width a plot offers, after its edges, and the view gains
+    `octave` with the width it opens on and each width's band centers and edges, after its
+    link (or its series) and before any regions. The arrays are named again in traversal
+    order."""
+    def values(ref):
+        return arrays[ref['$array']][2]
+
+    extra: dict = {}
+
+    def band_view(view):
+        grid = None
+        series = []
+        def new(data):
+            ident = f'new{len(extra)}'
+            extra[ident] = ('f64', [len(data)], data)
+            return {'$array': ident}
+
+        for one in view['series']:
+            if one.get('shape') == 'steps' and 'y_min' not in one:
+                banded = [_octave_band(values(one['edges']), values(one['y']), per)
+                          for per in OCTAVE_OFFERED]
+                edges = [b[0] for b in banded] if all(banded) else None
+                if edges and (grid is None or edges == grid):
+                    grid = edges
+                    one = {**one, 'octave': [new(b[1]) for b in banded]}
+            series.append(one)
+        if grid is None:
+            return view
+        out = {**view, 'series': series}
+        widths = []
+        for per, edges in zip(OCTAVE_OFFERED, grid, strict=True):
+            centers = [math.sqrt(a * b) for a, b in itertools.pairwise(edges)]
+            widths.append({'per_octave': per, 'x': new(centers), 'edges': new(edges)})
+        octave = {'default': OCTAVE_DEFAULT, 'widths': widths}
+        after = 'link' if 'link' in out else 'series'
+        placed = {}
+        for k, v in out.items():
+            placed[k] = v
+            if k == after:
+                placed['octave'] = octave
+        return placed
+
+    def walk(node):
+        if isinstance(node, dict):
+            if node.get('view') == 'spectrum' and 'series' in node:
+                node = band_view(node)
+            return {k: walk(v) for k, v in node.items()}
+        if isinstance(node, list):
+            return [walk(v) for v in node]
+        return node
+
+    banded = walk(message)
+    pool = {**arrays, **extra}
+    renamed: dict = {}
+
+    def rename(node):
+        if isinstance(node, dict):
+            if set(node) == {'$array'}:
+                old = node['$array']
+                if old not in renamed:
+                    renamed[old] = f'a{len(renamed)}'
+                return {'$array': renamed[old]}
+            return {k: rename(v) for k, v in node.items()}
+        if isinstance(node, list):
+            return [rename(v) for v in node]
+        return node
+
+    out = rename(banded)
+    return out, {new: pool[old] for old, new in renamed.items()}
 
 
 def write(name: str, message: dict, arrays: dict) -> None:
@@ -132,7 +250,7 @@ def _random_live_build() -> tuple[dict, dict]:
 
 
 def random_live() -> dict:
-    return _random_live_build()[0]
+    return _with_octave(*_random_live_build())[0]
 
 
 #: Two channels' PSDs on the four lines; channel 2 is limited on the middle two
@@ -211,15 +329,15 @@ def _random_data_build() -> tuple[dict, dict]:
 
 
 def random_data() -> dict:
-    return _random_data_build()[0]
+    return _with_octave(*_random_data_build())[0]
 
 
 def random_data_arrays() -> dict:
-    return _random_data_build()[1]
+    return _with_octave(*_random_data_build())[1]
 
 
 def random_live_arrays() -> dict:
-    return _random_live_build()[1]
+    return _with_octave(*_random_live_build())[1]
 
 
 def _row(index, description, role, physical, units, range_max, accel_abort=None):
@@ -6117,9 +6235,40 @@ _MSINE_BANDS = [('Alarm high', 'tolerance', 1.5), ('Alarm low', 'tolerance', -1.
                 ('Abort high', 'abort', 6.0), ('Abort low', 'abort', -6.0)]
 
 
+def _past_abort(x, series):
+    """The `over` and `under` regions the control service sends with a plot whose one
+    measured curve has lines past its abort lines: each run of neighboring lines on one side,
+    from the midpoint before its first line to the midpoint after its last (an end line to its
+    own frequency)."""
+    measured = [v for _, r, v in series if r == 'measured']
+    high = [v for n, r, v in series if r == 'abort' and n == 'Abort high']
+    low = [v for n, r, v in series if r == 'abort' and n == 'Abort low']
+    if len(measured) != 1:
+        return []
+    y, n = measured[0], len(x)
+    side = [1 if high and y[i] > high[0][i] else -1 if low and y[i] < low[0][i] else 0
+            for i in range(n)]
+    out, i = [], 0
+    while i < n:
+        if not side[i]:
+            i += 1
+            continue
+        start = i
+        while i + 1 < n and side[i + 1] == side[i]:
+            i += 1
+        x0 = 0.5 * (x[start - 1] + x[start]) if start > 0 else x[start]
+        x1 = 0.5 * (x[i] + x[i + 1]) if i + 1 < n else x[i]
+        if x1 > x0:
+            out.append({'x0': x0, 'x1': x1, 'kind': 'over' if side[i] > 0 else 'under'})
+        i += 1
+    return out
+
+
 def _msine_spec(a, title, y, series):
-    return _spectrum(title, _MSINE_LOG_X, y,
+    view = _spectrum(title, _MSINE_LOG_X, y,
                      [a.series(n, r, _MSINE_REACHED, v) for n, r, v in series], 'frequency')
+    regions = _past_abort(list(_MSINE_REACHED), series)
+    return {**view, 'regions': regions} if regions else view
 
 
 def _msine_pass_views(a, want=None):
@@ -7136,7 +7285,8 @@ def main() -> None:
 
     # Mixed Mode: the live frame and a subscription's data
     for name, (message, arrays) in MIXED_BUILT_BINARY.items():
-        write(name, message, {k: (t, list(sh), list(v)) for k, (t, sh, v) in arrays.items()})
+        write(name, *_with_octave(
+            message, {k: (t, list(sh), list(v)) for k, (t, sh, v) in arrays.items()}))
 
     # TWR: the live frame, a subscription's data, an import and a preview
     write('event_twr_live', *_twr_live_build())

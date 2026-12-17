@@ -56,6 +56,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod calibration;
 pub mod lock;
 
 use hertzforge_hal::Backend;
@@ -140,7 +141,7 @@ impl std::fmt::Debug for StationBackend {
 /// DATA, not presentation: the UI renders it (badges, the station panel, the capture
 /// sidecar). Nothing here is computed at render time, so what a report says about a
 /// run is what the factory recorded when the run was built.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProvenanceBasis {
     /// The station class, rendered (`HERTZFORGE-SIM`, `NI-SIM (driver-simulated)`,
@@ -168,6 +169,11 @@ pub struct ProvenanceBasis {
     /// The core build this run was produced by (`hertzforge-buildinfo`'s git sha, with
     /// `-dirty` when the tree had uncommitted tracked changes at build time).
     pub core_build: &'static str,
+    /// The station's calibration as it was built: its status, the record it ran
+    /// under and the corrections in force. `None` for the simulator, and for a
+    /// process that named no data folder ([`calibration::set_context`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub calibration: Option<calibration::CalibrationStamp>,
 }
 
 impl ProvenanceBasis {
@@ -483,6 +489,10 @@ pub enum StationBuildError {
     MixedTimingFamilies(String),
     /// The NI backend refused its own construction.
     Ni(String),
+    /// The station's calibration refused it: its policy refuses a station that
+    /// is not in calibration, the policy file cannot be read, or the applying
+    /// record sets a correction too large to apply.
+    Calibration(String),
 }
 
 impl std::fmt::Display for StationBuildError {
@@ -540,6 +550,7 @@ impl std::fmt::Display for StationBuildError {
                  channel in the run sits in one family, or select a device set that does."
             ),
             StationBuildError::Ni(m) => write!(f, "the NI backend refused construction: {m}"),
+            StationBuildError::Calibration(m) => write!(f, "{m}"),
         }
     }
 }
@@ -744,6 +755,12 @@ impl Backend for TrackedBackend {
     fn output_step_v(&self) -> Option<f64> {
         self.inner.output_step_v()
     }
+    fn read_teds(
+        &mut self,
+        input: &str,
+    ) -> Result<Option<hertzforge_hal::Teds>, hertzforge_hal::HalError> {
+        self.inner.read_teds(input)
+    }
 }
 
 /// The HERTZFORGE-SIM station. Infallible: a software plant has nothing to fail at
@@ -803,6 +820,7 @@ fn build_sim(plant: &SimPlantSpec) -> StationBackend {
             // There is no driver to ask, which is a different answer from "no".
             driver_simulated: None,
             core_build: core_build(),
+            calibration: None,
         },
     }
 }
@@ -1006,8 +1024,19 @@ fn build_ni(
 
     let device_ids: Vec<String> = bound.iter().map(|d| d.id.clone()).collect();
     let serials: Vec<String> = bound.iter().map(|d| d.serial.clone()).collect();
+    // The station's calibration: its status, a refusal under a policy that
+    // refuses an out-of-calibration station, and the corrections in force.
+    let cal_devices: Vec<hertzforge_calibration::record::Device> = bound
+        .iter()
+        .map(|d| hertzforge_calibration::record::Device {
+            device_id: d.id.clone(),
+            product: d.product.clone(),
+            serial: d.serial.clone(),
+        })
+        .collect();
+    let cal = calibration::resolve(&cal_devices, &inputs, &outputs)?;
     Ok(StationBackend {
-        backend: TrackedBackend::wrap(Box::new(NiBackend::new(cfg, acq))),
+        backend: calibration::wrap(Box::new(NiBackend::new(cfg, acq)), cal.plan),
         station,
         provenance: ProvenanceBasis {
             station_label: station.to_string(),
@@ -1017,6 +1046,7 @@ fn build_ni(
             // All-or-None: the mixed case was refused above.
             driver_simulated: Some(station == StationClass::NiSimulated),
             core_build: core_build(),
+            calibration: cal.stamp,
         },
     })
 }
@@ -1568,9 +1598,23 @@ mod tests {
             fn output_step_v(&self) -> Option<f64> {
                 Some(0.0003)
             }
+            fn read_teds(
+                &mut self,
+                _input: &str,
+            ) -> Result<Option<hertzforge_hal::Teds>, HalError> {
+                Ok(Some(hertzforge_hal::Teds::decode(43 | 3021 << 14).unwrap()))
+            }
         }
 
         let mut wrapped = TrackedBackend::wrap(Box::new(Reporting));
+        assert_eq!(
+            wrapped
+                .read_teds("Dev1/ai0")
+                .unwrap()
+                .map(|t| t.model_number),
+            Some(3021),
+            "the station wrapper swallowed the sensor's TEDS"
+        );
         assert_eq!(
             wrapped.take_stop_drive(),
             vec![0.1, 0.0],

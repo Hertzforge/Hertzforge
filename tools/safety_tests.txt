@@ -185,6 +185,7 @@ sds-control             tests/mimo_service.rs                  mimo_random_a_sto
 # ------------------------------------------------------- run-thread failure
 hertzforge-engine       tests/delivery.rs                      an_output_that_never_accepts_is_a_faulted_stop            run-thread-failure  an output that never accepts ends the run as a fault
 hertzforge-engine       tests/delivery.rs                      an_output_that_accepts_zero_while_claiming_space_is_a_faulted_stop  run-thread-failure  an output that lies about its space ends the run
+hertzforge-engine       tests/delivery.rs                      a_step_that_only_pushes_gets_an_empty_drive_vector_each_block authority  the drive delivered is each block's own, never the first replayed
 hertzforge-engine       tests/safety_gates.rs                  an_eternally_silent_input_is_a_faulted_stop_not_a_clean_end  run-thread-failure  a silent input ends the run as a fault
 hertzforge-hal          src/stream.rs                          an_endless_no_data_yet_is_a_bounded_stall_error           run-thread-failure  a stream that never delivers is a bounded error
 hertzforge-hal          src/delegated/testing.rs               a_scripted_fault_faults_the_device_and_only_the_emergency_stop_clears_it  run-thread-failure  a device fault holds until the emergency stop
@@ -354,6 +355,11 @@ hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_the_watc
 
 # ------------------------------------------------------------ kinematic limits
 hertzforge-breakpoints  src/tests.rs                           kinematics_positive_and_consistent_units                  kinematic      reference kinematics are positive and in consistent units
+hertzforge-calibration  tests/procedure.rs                     nothing_is_driven_before_the_acknowledgment               arm-gate       a station calibration drives nothing before a person confirms the amplifier is disconnected
+hertzforge-calibration  tests/procedure.rs                     an_interruption_zeroes_the_drive_and_asks_for_the_acknowledgment_again  abort-to-zero  a stopped or aborted calibration zeroes the drive and drives nothing until acknowledged again
+hertzforge-calibration  tests/procedure.rs                     a_failed_step_zeroes_the_drive_and_needs_the_acknowledgment  run-thread-failure  a calibration step that fails zeroes the drive and needs the acknowledgment again
+hertzforge-calibration  tests/procedure.rs                     a_quick_check_stays_at_or_under_one_volt                  drive-ceiling  an unattended quick check never drives past 1.0 V
+hertzforge-calibration  tests/procedure.rs                     a_broken_channel_fails_and_is_not_corrected               checked-input  a correction is never fitted to a broken channel
 hertzforge-shaker-db    src/tests.rs                           feasibility_displacement_limited_low_freq_profile_trips   kinematic      a profile past the shaker's stroke is caught
 hertzforge-random       tests/service_acceptance.rs            acceptance_e_kinematic_abort_on_tight_monitor_limit       kinematic      a Random kinematic abort
 hertzforge-random       tests/sysid_protection.rs              a_kinematic_abort_trips_during_identification             kinematic      the kinematic abort during identification
@@ -525,6 +531,11 @@ hertzforge-station      src/lib.rs                             an_absent_ni_driv
 hertzforge-station      src/lib.rs                             a_mixed_simulated_and_real_set_is_refused                 arm-gate       a station mixing simulated and real devices is refused
 hertzforge-station      src/lib.rs                             a_set_spanning_two_timing_families_is_refused_at_station_build  arm-gate  a station spanning two clocks is refused
 hertzforge-station      src/lock.rs                            a_second_holder_is_refused_and_the_refusal_names_the_first  arm-gate     a second holder of the station is refused
+hertzforge-station      tests/calibration.rs                   a_zero_commanded_is_written_as_zero                       abort-to-zero  a calibration correction never drives an output commanded to zero
+hertzforge-station      tests/calibration.rs                   a_record_with_a_correction_too_large_is_not_applied_and_the_station_is_refused  checked-input  a calibration record cannot scale or offset a drive past the correction bounds
+hertzforge-station      tests/calibration.rs                   a_policy_that_refuses_refuses_an_expired_station_and_names_why  arm-gate  a station whose policy refuses an out-of-calibration station is refused before it drives
+hertzforge-station      tests/calibration.rs                   a_policy_file_that_cannot_be_read_refuses_the_station_rather_than_defaulting  arm-gate  an unreadable calibration policy never quietly stops refusing
+hertzforge-station      tests/calibration.rs                   overload_marks_are_the_converters_not_the_corrected_values  overload  a correction never hides an input overload
 hertzforge-hal-ni       src/config.rs                          a_row_asking_more_volts_than_its_module_measures_is_refused_by_name  arm-gate  a row asking more volts than its module has is refused
 hertzforge-hal-ni       src/timing.rs                          drive_on_a_different_family_than_the_inputs_is_refused    arm-gate       a drive on another clock than its inputs is refused
 hertzforge-hal-ni       src/iepe_settle.rs                     a_block_at_the_rail_is_not_quiet                          arm-gate  an IEPE input at its rail is never ready to run
@@ -749,3 +760,10 @@ sds-control             tests/mimo_twr_sim_run.rs              mimo_twr_a_drive_
 sds-control             src/mimo_twr/run.rs                    mimo_twr_a_station_class_changed_between_the_law_gate_and_arm_refuses_the_arm  arm-gate  a MIMO TWR station whose class changed after the law gate read it is refused at arm
 sds-control             src/mimo_twr/reference.rs              mimo_twr_a_reference_set_is_refused_by_its_rule  checked-input  a MIMO TWR reference set is refused by the rule it breaks before it reaches a run
 sds-control             src/mimo_twr/config.rs                 mimo_twr_a_configuration_key_is_refused_by_its_name  checked-input  a MIMO TWR configuration key the service does not know is refused by its name
+sds-control             tests/calibrate_sim_run.rs             a_calibration_drives_nothing_before_the_acknowledgment_and_writes_its_record  arm-gate  a station calibration opens nothing, let alone drives, before a person confirms the amplifier is disconnected
+sds-control             tests/calibrate_sim_run.rs             a_quick_check_needs_no_acknowledgment_drives_at_most_one_volt_and_writes_no_record  drive-ceiling  a calibration quick check drives no output past 1.0 V
+sds-control             tests/calibrate_sim_run.rs             a_stop_ramps_to_zero_and_an_abort_takes_the_emergency_stop  abort-to-zero  a stopped calibration ramps its station to zero and an aborted one takes the emergency stop
+sds-control             tests/calibrate_sensor_sim_run.rs      a_comparison_with_the_swap_and_a_remount_recovers_the_injected_sensitivity  arm-gate  a sensor calibration opens nothing, let alone drives, before a person's acknowledgment, and its drive stays under the clamp
+sds-control             tests/calibrate_sensor_sim_run.rs      an_interrupt_leaves_the_drive_at_zero_and_asks_the_acknowledgment_again  stop-ramp  an interrupted sensor calibration ramps its drive to zero and drives nothing until acknowledged again
+sds-control             tests/calibrate_sensor_sim_run.rs      a_dead_reference_channel_is_refused_with_the_emergency_stop_and_the_drive_bounded  divergence  a sensor calibration's loop never raises its drive into a reference input that reads no tone
+sds-control             tests/calibrate_sensor_sim_run.rs      a_level_above_the_drive_clamp_is_refused_and_the_drive_stays_under_it  drive-ceiling  a sensor calibration never drives past its clamp and refuses a level the clamp cannot reach

@@ -314,6 +314,23 @@ Checked once identification is done:
 A failed gate holds the run until it is overridden in the operator's own words or the setup is
 changed.
 
+### Envelope Abort
+
+The envelope abort stops the run when too much of one control's response is outside its abort
+lines in one loop. Lines judges each line's response against that line's own alarm and abort lines.
+Bands judges each fractional-octave band's mean response against the mean of its lines' alarm and
+abort lines, on the bands the band average law controls unless a width is given (1 to 48 bands to
+the octave; a sixth for a law without bands). A law that holds band averages leaves the lines
+inside a band free to scatter about the average, so its own lines can fall outside a line's abort
+lines while every band is on its reference.
+
+How much is too much is a percent of the lines (or bands) judged on the control, those with an
+abort line on either side, 10 % by default, or a fixed count. A percent is rounded up and is at
+least 1, so 10 % is 12 of 120 lines, 3 of 25 bands and 1 of 3. The trip's message gives both
+numbers, as in "Control 2 was outside its abort lines on 13 of 120 lines". Fewer than the count
+are reported in the alarm. The drive's cap divergence check keeps its own count of 10 lines
+whatever is set here.
+
 ### Caps and Budgets
 
 The controller holds every law to these, whichever law it is:

@@ -180,6 +180,20 @@ class RunRecord:
         value = stamp.get('sha256') if isinstance(stamp, Mapping) else None
         return value if isinstance(value, str) and value else None
 
+    @property
+    def station_calibration(self) -> dict[str, Any] | None:
+        """The station's calibration as the run was built (`run.json`
+        `station.calibration`): its `state` ('current', 'due_soon',
+        'expired', 'out_of_tolerance', 'not_calibrated' or
+        'does_not_match'), the `record_id` and `sha256` of the record it ran
+        under, `due_on`, the `words` the station showed, whether
+        `corrections_applied`, and the `corrections` in force. None for a run
+        on the simulator, or one whose service named no data folder: nothing
+        was judged, and that is not 'in calibration'."""
+        station = self.manifest.get('station')
+        cal = station.get('calibration') if isinstance(station, Mapping) else None
+        return dict(cal) if isinstance(cal, Mapping) else None
+
     def describe(self) -> str:
         """A few words on the run: its test, its outcome and its log.
 

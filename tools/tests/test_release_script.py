@@ -55,7 +55,7 @@ GH = textwrap.dedent('''\
         if args[2] == state['desktop']:
             conclusion = state['conclusions'].pop(0)
             if conclusion == 'success':
-                state['release'] = 'false 11'
+                state['release'] = 'false 12'
         else:
             conclusion = state.get('publish_conclusion', 'success')
             if conclusion == 'success':
@@ -75,7 +75,7 @@ CURL = textwrap.dedent('''\
     print(json.loads((here / 'state.json').read_text())['pypi'], end='')
     ''')
 
-OUT = {'tag': 'v0.1.34', 'tagged': True, 'release': 'false 11', 'desktop': '7',
+OUT = {'tag': 'v0.1.34', 'tagged': True, 'release': 'false 12', 'desktop': '7',
        'conclusions': ['success'], 'publish': '9', 'pypi': '200'}
 
 
@@ -106,16 +106,16 @@ def reruns(calls):
 def test_check_passes_a_release_that_is_out(tmp_path):
     code, said, calls = run(tmp_path, '--check')
     assert code == 0
-    assert 'Hertzforge 0.1.34 released: v0.1.34' in said and '11 assets' in said
+    assert 'Hertzforge 0.1.34 released: v0.1.34' in said and '12 assets' in said
     assert not started(calls) and not reruns(calls)
 
 
 @pytest.mark.parametrize('state, why', [
     ({'tagged': False}, 'v0.1.34 does not exist'),
     ({'release': None}, 'v0.1.34 has no release'),
-    ({'release': 'true 11'}, 'still a draft'),
-    ({'release': 'false 10'}, 'has 10 assets, not 11'),
-    ({'release': 'false 0'}, 'has 0 assets, not 11'),
+    ({'release': 'true 12'}, 'still a draft'),
+    ({'release': 'false 11'}, 'has 11 assets, not 12'),
+    ({'release': 'false 0'}, 'has 0 assets, not 12'),
     ({'pypi': '404'}, 'PyPI does not serve hertzforge 0.1.34'),
 ])
 def test_check_says_what_is_missing(tmp_path, state, why):

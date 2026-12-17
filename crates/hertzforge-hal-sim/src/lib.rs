@@ -28,6 +28,10 @@
 //! - **[`PlantModel::Jointed`].** A cross-coupled modal plant whose modes fall in
 //!   frequency (as a bolted structure's do) or rise (as a stiffening spring's do), each
 //!   by its own rule, and rise in damping with their own amplitude, with a delay per output ([`jointed`]). Its `analytic_frf` is the small-signal FRF.
+//! - **[`PlantModel::CalibrationStack`].** A back-to-back accelerometer calibration
+//!   stack: one drive to a shaker table, a reference and a test gauge with their own
+//!   sensitivities and responses, side motion, the stack's relative motion, and each
+//!   input channel's gain, delay and noise ([`calibration_stack`]).
 //! - **Noise floor.** Additive Gaussian noise from a deterministic xorshift PRNG
 //!   ([`Xorshift64`]) seeded from config, so tests are reproducible.
 //! - **Exact truth.** [`PlantModel::analytic_frf`] is the complex FRF of the discretized
@@ -66,11 +70,13 @@
 #![allow(dead_code)]
 
 pub mod bench_network;
+pub mod calibration_stack;
 mod fitted;
 pub mod jointed;
 pub mod plant;
 pub mod plants;
 
+pub use calibration_stack::CalibrationStack;
 pub use hertzforge_sdm::{MatrixStack, C64};
 pub use jointed::{
     DelayedPath, JointLaw, JointedMode, JointedPlant, JointedStep, LevelRule, Simulated, Stepper,
@@ -438,13 +444,14 @@ impl SimConfig {
     }
 
     /// Broadband feedthrough of a resonator bank, a modal plant or a jointed plant. An FRF plant plays
-    /// its stack as given and has none, so this does not change it.
+    /// its stack as given and has none, so this does not change it; nor does a calibration
+    /// stack, which has none.
     pub fn feedthrough(mut self, g: f64) -> Self {
         match &mut self.plant {
             PlantModel::Resonators(b) => b.feedthrough = g,
             PlantModel::Modal(m) => m.feedthrough = g,
             PlantModel::Jointed(j) => j.feedthrough = g,
-            PlantModel::Frf(_) => {}
+            PlantModel::Frf(_) | PlantModel::CalibrationStack(_) => {}
         }
         self
     }
@@ -641,6 +648,26 @@ impl SimBackend {
     /// Number of drive (output) channels currently configured.
     pub fn n_drive_channels(&self) -> usize {
         self.map.as_ref().map_or(0, |m| m.n_drive)
+    }
+
+    /// Exchange the inputs the reference and the test gauge of a calibration stack are on,
+    /// as an operator exchanging the two cables does: on the running plant at once (the
+    /// table keeps moving and every filter keeps its state) and in the model, so a later
+    /// `configure` keeps the exchange. Refused, with the reason, on any other plant.
+    pub fn swap_calibration_channels(&mut self) -> Result<(), String> {
+        match &mut self.cfg.plant {
+            PlantModel::CalibrationStack(s) => s.swap_channels(),
+            other => {
+                return Err(format!(
+                    "the {} plant has no calibration channels to exchange",
+                    other.kind()
+                ))
+            }
+        }
+        if let Some(Plant::CalibrationStack(run)) = self.plant.as_mut() {
+            run.swap_channels();
+        }
+        Ok(())
     }
 
     /// Drive FRAMES currently buffered in the output FIFO (test observability).

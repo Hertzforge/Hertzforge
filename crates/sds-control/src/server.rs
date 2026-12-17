@@ -74,6 +74,10 @@ mod sine_methods;
 mod agent_methods;
 #[path = "server_approvals.rs"]
 mod approval_methods;
+#[path = "server_calibrate.rs"]
+mod calibrate_methods;
+#[path = "server_calibrate_sensor.rs"]
+mod calibrate_sensor_methods;
 #[path = "server_explorer.rs"]
 mod explorer_methods;
 #[path = "server_instruments.rs"]
@@ -118,7 +122,11 @@ const SHUTDOWN_POLL: Duration = Duration::from_millis(50);
 /// The calls that end or stop a run. None takes a path, and none waits on the
 /// seat-folder guard ([`Service::refuse_seat_paths`]): stopping is never delayed
 /// by a look at the file system.
-pub const PATHLESS_METHODS: [&str; 32] = [
+pub const PATHLESS_METHODS: [&str; 36] = [
+    "calibrate.stop",
+    "calibrate.abort",
+    "calibrate.sensor.interrupt",
+    "calibrate.sensor.abort",
     "sim.stop",
     "random.stop",
     "random.abort",
@@ -155,7 +163,13 @@ pub const PATHLESS_METHODS: [&str; 32] = [
 
 /// The methods that could start a drive or raise one. Once shutdown has begun
 /// ([`Service::shutdown`]) they are refused; one already under way finishes first.
-pub(crate) const DRIVE_METHODS: [&str; 83] = [
+pub(crate) const DRIVE_METHODS: [&str; 89] = [
+    "calibrate.start",
+    "calibrate.confirm",
+    "calibrate.acknowledge",
+    "calibrate.sensor.run",
+    "calibrate.sensor.confirm",
+    "calibrate.sensor.acknowledge",
     "random.arm",
     "random.start",
     "random.proceed",
@@ -312,7 +326,14 @@ pub(crate) const METHODS: &str = "session.state, session.claim, session.release,
     sim.start, sim.stop, sim.state, seat.hand_off, seat.take_back, seat.request, \
     seat.approve, seat.decline, seat.why, seat.answer, seat.setup_ready, run.outcome, \
     run.note, sequence.load, sequence.validate, sequence.start, sequence.status, \
-    sequence.stop, instrument.list, instrument.read and instrument.action";
+    sequence.stop, instrument.list, instrument.read, instrument.action, calibrate.plan, \
+    calibrate.configure, calibrate.start, calibrate.acknowledge, calibrate.confirm, \
+    calibrate.limits, calibrate.review, calibrate.stop, calibrate.abort, calibrate.state, \
+    calibrate.wait, calibrate.log, calibrate.clear, calibrate.records, \
+    calibrate.sensor.configure, calibrate.sensor.state, calibrate.sensor.acknowledge, \
+    calibrate.sensor.confirm, calibrate.sensor.run, calibrate.sensor.interrupt, \
+    calibrate.sensor.abort, calibrate.sensor.review, calibrate.sensor.results and \
+    calibrate.sensor.library";
 
 /// Refuse to serve anywhere but loopback. `localhost` and any loopback address pass.
 pub fn check_loopback(host: &str) -> Result<(), String> {
@@ -665,6 +686,12 @@ struct Inner {
     /// been sent.
     playback: Option<Arc<crate::playback::run::PlaybackRun>>,
     playback_runs: u64,
+    /// The station calibration and its run (`calibrate.*`).
+    calibration: Option<Arc<crate::calibrate::run::CalibrationRun>>,
+    calibrate_runs: u64,
+    /// The sensor calibration and its run (`calibrate.sensor.*`).
+    sensor_calibration: Option<Arc<crate::calibrate::sensor_run::SensorRun>>,
+    sensor_runs: u64,
     playback_state_key: String,
     playback_log_sent: (String, u64),
     /// The Modal Test's configuration and its run, and what of it has been sent.
@@ -791,6 +818,12 @@ impl Inner {
     }
 
     fn run_active(&self) -> Result<(), MethodError> {
+        self.run_active_beside(false)
+    }
+
+    /// [`Inner::run_active`], leaving out the sensor calibration when
+    /// `beside_sensor`: the run a sensor calibration's own review asks about.
+    fn run_active_beside(&self, beside_sensor: bool) -> Result<(), MethodError> {
         if let Some(r) = &self.random {
             let v = r.view();
             if v.state.is_live() {
@@ -996,6 +1029,32 @@ impl Inner {
                 .with_detail(json!({"run_id": s.id})));
             }
         }
+        if let Some(c) = &self.calibration {
+            let phase = c.phase();
+            if phase.is_live() {
+                return Err(MethodError::named(
+                    ErrorCode::Refused,
+                    "run_active",
+                    format!("Calibration {} is {}; stop it first.", c.id, phase.name()),
+                )
+                .with_detail(json!({"run_id": c.id})));
+            }
+        }
+        if let Some(c) = self.sensor_calibration.as_ref().filter(|_| !beside_sensor) {
+            let phase = c.phase();
+            if phase.is_live() {
+                return Err(MethodError::named(
+                    ErrorCode::Refused,
+                    "run_active",
+                    format!(
+                        "Sensor calibration {} is {}; interrupt or abort it first.",
+                        c.id,
+                        phase.name()
+                    ),
+                )
+                .with_detail(json!({"run_id": c.id})));
+            }
+        }
         Ok(())
     }
 
@@ -1132,6 +1191,12 @@ pub struct Service {
     /// The signal a Recorder run on the simulator carries (the stated source unless a
     /// test installs another).
     recorder_signal: recorder_methods::SignalSlot,
+    /// The simulated bench a calibration on the simulator runs on (the default bench
+    /// unless a test installs another).
+    calibration_bench: std::sync::Mutex<Option<crate::calibrate::bench::Bench>>,
+    /// The simulated stack a sensor calibration on the simulator runs on (the
+    /// default stack unless a test installs another).
+    sensor_calibration_stack: std::sync::Mutex<Option<hertzforge_hal_sim::CalibrationStack>>,
     /// The control-law catalog, opened on first use.
     catalog: Arc<std::sync::Mutex<Option<hertzforge_random_laws::LawCatalog>>>,
     /// Set when shutdown begins: [`DRIVE_METHODS`] are refused from then on.
@@ -1336,6 +1401,10 @@ impl Service {
                 recorder_log_sent: (String::new(), 0),
                 playback: None,
                 playback_runs: 0,
+                calibration: None,
+                calibrate_runs: 0,
+                sensor_calibration: None,
+                sensor_runs: 0,
                 playback_state_key: String::new(),
                 playback_log_sent: (String::new(), 0),
                 modal_test: None,
@@ -1389,6 +1458,8 @@ impl Service {
             recorder_notify,
             recorder_notices: std::sync::Mutex::new(Some(recorder_notices)),
             recorder_signal: std::sync::Mutex::new(None),
+            calibration_bench: std::sync::Mutex::new(None),
+            sensor_calibration_stack: std::sync::Mutex::new(None),
             playback_notify,
             playback_notices: std::sync::Mutex::new(Some(playback_notices)),
             modal_test_notify,
@@ -1975,6 +2046,30 @@ impl Service {
                 })
             }
         };
+        let calibration = self.inner.lock().await.calibration.clone();
+        // A calibration takes its controlled stop (the ramp to zero), and its abort
+        // when still live after its patience.
+        let calibration_said = match calibration.filter(|c| c.phase().is_live()) {
+            None => None,
+            Some(c) => tokio::task::spawn_blocking(move || {
+                calibrate_methods::stop_calibration(&c, rrun::SHUTDOWN_BY)
+            })
+            .await
+            .ok()
+            .flatten(),
+        };
+        let sensor_calibration = self.inner.lock().await.sensor_calibration.clone();
+        // A sensor calibration's measurement takes its ramp to zero, and its
+        // emergency stop when still measuring after its patience.
+        let sensor_said = match sensor_calibration.filter(|c| c.phase().is_live()) {
+            None => None,
+            Some(c) => tokio::task::spawn_blocking(move || {
+                calibrate_sensor_methods::stop_sensor_calibration(&c, rrun::SHUTDOWN_BY)
+            })
+            .await
+            .ok()
+            .flatten(),
+        };
         let modal = self.inner.lock().await.modal_test.clone();
         // A Modal Test takes its controlled end (in shaker mode the shared stop ramp).
         // Should it still be live well after, it is aborted.
@@ -2282,7 +2377,9 @@ impl Service {
                 .or(explorer_said)
                 .or(recorder_said)
                 .or(playback_said)
-                .or(modal_said);
+                .or(modal_said)
+                .or(calibration_said)
+                .or(sensor_said);
         };
         let ramp_s = rconfig::parse(&run.config)
             .map_or(rconfig::Control::default().shutdown_ramp_s, |c| {
@@ -2698,6 +2795,30 @@ impl Service {
             "instrument.list" => Ok(self.instrument_list()),
             "instrument.read" => self.instrument_read(params),
             "instrument.action" => self.instrument_action(conn, params).await,
+            "calibrate.plan" => self.calibrate_plan(params).await,
+            "calibrate.configure" => self.calibrate_configure(conn, params).await,
+            "calibrate.start" => self.calibrate_start(conn).await,
+            "calibrate.acknowledge" => self.calibrate_acknowledge(conn, params).await,
+            "calibrate.confirm" => self.calibrate_confirm(conn).await,
+            "calibrate.limits" => self.calibrate_limits(conn, params).await,
+            "calibrate.review" => self.calibrate_review(conn, params).await,
+            "calibrate.stop" => self.calibrate_end(conn, false).await,
+            "calibrate.abort" => self.calibrate_end(conn, true).await,
+            "calibrate.state" => Ok(self.calibrate_state_now().await),
+            "calibrate.wait" => self.calibrate_wait(params).await,
+            "calibrate.log" => self.calibrate_log(params).await,
+            "calibrate.clear" => self.calibrate_clear(conn).await,
+            "calibrate.records" => Ok(self.calibrate_records().await),
+            "calibrate.sensor.configure" => self.calibrate_sensor_configure(conn, params).await,
+            "calibrate.sensor.state" => Ok(self.calibrate_sensor_state().await),
+            "calibrate.sensor.acknowledge" => self.calibrate_sensor_acknowledge(conn, params).await,
+            "calibrate.sensor.confirm" => self.calibrate_sensor_confirm(conn).await,
+            "calibrate.sensor.run" => self.calibrate_sensor_run(conn, params).await,
+            "calibrate.sensor.interrupt" => self.calibrate_sensor_interrupt(conn).await,
+            "calibrate.sensor.abort" => self.calibrate_sensor_abort(conn).await,
+            "calibrate.sensor.review" => self.calibrate_sensor_review(conn, params).await,
+            "calibrate.sensor.results" => self.calibrate_sensor_results().await,
+            "calibrate.sensor.library" => Ok(self.calibrate_sensor_library().await),
 
             "station.list" => self.station_list(params).await,
             "station.select" => self.station_select(conn, params).await,

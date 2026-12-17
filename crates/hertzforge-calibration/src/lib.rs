@@ -19,17 +19,24 @@
 //! - [`status`]: which record applies to the hardware bound now, and whether it
 //!   is in date;
 //! - [`store`]: the station's records on disk;
-//! - [`date`]: calendar dates.
+//! - [`procedure`]: the plan of steps and the session that walks it, over a
+//!   station and a meter it is handed, through to the record;
+//! - [`date`]: calendar dates;
+//! - [`sensor`]: accelerometers calibrated or checked by comparison with a
+//!   reference accelerometer, and their records
+//!   (`schema/sensor-calibration.schema.json`).
 //!
 //! Corrections are applied, and the status is acted on, by the station; the
-//! procedure that measures the points is the control service's. A record states
+//! control service runs the procedure against the real station and meter. A record states
 //! that it is traceable through the reference instruments it names. It is not
 //! an accredited certificate unless the laboratory that issues it is accredited
 //! for the work.
 
 pub mod correction;
 pub mod date;
+pub mod procedure;
 pub mod record;
+pub mod sensor;
 pub mod spec;
 pub mod status;
 pub mod store;

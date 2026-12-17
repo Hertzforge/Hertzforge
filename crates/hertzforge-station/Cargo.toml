@@ -37,6 +37,9 @@ hertzforge-dsp = { path = "../hertzforge-dsp" }
 hertzforge-engine = { path = "../hertzforge-engine" }
 # The core build sha that stamps every run's provenance.
 hertzforge-buildinfo = { path = "../hertzforge-buildinfo" }
+# Calibration records: the station's status, and the corrections the factory
+# wraps a hardware backend in (`calibration.rs`).
+hertzforge-calibration = { path = "../hertzforge-calibration" }
 serde = { version = "1", features = ["derive"] }
 # The advisory lockfile (`lock.rs`) is JSON, so BOTH readers - the daemon that writes
 # it and the Tauri app that reports its holder - parse one definition instead of two
