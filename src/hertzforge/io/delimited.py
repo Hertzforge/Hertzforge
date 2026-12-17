@@ -117,7 +117,7 @@ MISSING = frozenset({'', 'nan', '+nan', '-nan', 'na', 'n/a', '#n/a', 'null'})
 #: instrument-software text export.
 TIME_NAMES = frozenset({'time', 't', 'times', 'sec', 'secs', 'second',
                         'seconds', 'elapsed', 'elapsed time', 'x_value',
-                        'time stamp', 'relative time'})
+                        'time stamp', 'relative time', 'time_s', 'time_sec'})
 
 #: words after a preamble's rate that mean samples per second, compared
 #: lower-cased; any other word must read as a frequency

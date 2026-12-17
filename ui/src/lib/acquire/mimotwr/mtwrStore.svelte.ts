@@ -137,6 +137,11 @@ export interface MtwrOptions {
 	drafts?: boolean;
 }
 
+/** The phases that run with no play in flight, so with no live frame to carry the clock. */
+const QUIET_PHASES = new Set<string>(['sysid', 'predicting']);
+/** How often the clock is read in those phases, ms. */
+const CLOCK_MS = 1000;
+
 export class MimoTwrStore {
 	readonly control: ServiceClient;
 	private readonly localStore: Storage | null;
@@ -493,7 +498,25 @@ export class MimoTwrStore {
 					if (this.drafts && key && key !== this.checkedKey) this.scheduleCheck();
 				});
 			});
+			// Identification and the prediction run for minutes with no play in flight, so no live
+			// frame and no state event comes; the clock is read once a second meanwhile (the NI
+			// loopback, 2026-12-13: Elapsed read 0.0 s through the whole identification).
+			$effect(() => {
+				const s = this.status;
+				if (!s || s.state !== 'running' || !QUIET_PHASES.has(s.phase)) return;
+				const timer = setInterval(() => void this.readClock(), CLOCK_MS);
+				return () => clearInterval(timer);
+			});
 		});
+	}
+
+	private async readClock(): Promise<void> {
+		try {
+			const s = await this.control.request<MimoTwrState>('mimo_twr.state');
+			if (s) this.onStatus(s);
+		} catch {
+			/* the next tick reads it */
+		}
 	}
 
 	async sync(): Promise<void> {

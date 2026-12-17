@@ -2,20 +2,33 @@
 	/**
 	 * Where the run is: its phase, the ladder with each rung's plays and whether it passed (the rung
 	 * in play marked), the repeats at full level, identification's verdict in a line, and the law in
-	 * force. When the run has ended on a trip, what stopped it in plain words, naming the channel.
+	 * force. While identification runs, how long it has run against how long the service said it
+	 * takes (the NI loopback, 2026-12-13: two and a half minutes passed with nothing moving). When the
+	 * run has ended on a trip, what stopped it in plain words, naming the channel.
 	 */
 	import type { MimoTwrPlayRow, MimoTwrState } from '$lib/protocol/mimoTwr';
 	import { formatNumber } from '$lib/viz/format';
 	import { db } from '../words';
-	import { endWords, ladderRungs, MTWR_PHASE_WORDS, repeatWords, rungVerdict } from './mtwrWords';
+	import { endWords, identificationWords, ladderRungs, MTWR_PHASE_WORDS, repeatWords, rungVerdict } from './mtwrWords';
 
 	interface Props {
 		status: MimoTwrState | null;
 		rows: MimoTwrPlayRow[];
 		maxPlays: number | null;
 		fsHz: number | null;
+		/** How long identification takes, s, as the service stated it at configure. */
+		identificationS?: number | null;
 	}
-	let { status, rows, maxPlays, fsHz }: Props = $props();
+	let { status, rows, maxPlays, fsHz, identificationS = null }: Props = $props();
+
+	// The station time identification started at: the first time this card saw the phase.
+	let idFrom = $state<{ run: string | null; t: number } | null>(null);
+	$effect(() => {
+		const s = status;
+		if (s?.phase !== 'sysid' || s.t_s === null) return;
+		if (!idFrom || idFrom.run !== s.run_id) idFrom = { run: s.run_id, t: s.t_s };
+	});
+	const identifying = $derived(status?.phase === 'sysid' && idFrom && status.t_s !== null ? identificationWords(status.t_s - idFrom.t, identificationS) : null);
 
 	const rungs = $derived(status ? ladderRungs(status.levels_db, rows, status.rung) : []);
 	const id = $derived(status?.identification ?? null);
@@ -26,6 +39,7 @@
 	<dl class="facts">
 		<div><dt>Phase</dt><dd data-testid="mtwr-phase">{status ? (MTWR_PHASE_WORDS[status.phase] ?? status.phase) : '-'}</dd></div>
 		<div><dt>Repeats</dt><dd class="num" data-testid="mtwr-repeats-done">{repeatWords(status)}</dd></div>
+		{#if identifying}<div><dt>Identification</dt><dd class="num" data-testid="mtwr-id-progress">{identifying}</dd></div>{/if}
 		{#if id}<div><dt>Identification</dt><dd>{id.passed ? 'Passed' : 'Not passed'}, {id.grid_points} points, {formatNumber(id.grid_df_hz, 3)} Hz</dd></div>{/if}
 		{#if status?.alarm}<div><dt>Envelope</dt><dd class="alarm" data-testid="mtwr-alarm">A control is outside its alarm band</dd></div>{/if}
 	</dl>

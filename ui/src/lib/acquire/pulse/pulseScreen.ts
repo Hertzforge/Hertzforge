@@ -35,6 +35,8 @@ export interface QuantityWords {
 	help: string;
 	group: PlotType['group'];
 	families?: LineFamily[];
+	/** What a plot on every channel is titled for its channels (`PlotType.allWords`). */
+	allWords?: string;
 }
 
 /** A test type's screen on the pulse page layer. */
@@ -58,6 +60,7 @@ export function pulsePlotTypes<K extends string, Q extends string>(spec: PulseSc
 		const t: PlotType = { id, words: w.words, help: w.help, group: w.group, channels, time: spec.pages.timeQuantities.includes(id) };
 		if (w.families) t.families = [...w.families];
 		if (channels && spec.selectors) t.selectors = [...spec.selectors];
+		if (channels && w.allWords) t.allWords = w.allWords;
 		return t;
 	});
 }

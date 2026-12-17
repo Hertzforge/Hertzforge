@@ -61,21 +61,21 @@ export const MTWR_PAGES: PulsePageSet<MtwrPageKind, MimoTwrQuantity> = {
 export const MTWR_SCREEN: PulseScreenSpec<MtwrPageKind, MimoTwrQuantity> = {
 	pages: MTWR_PAGES,
 	plots: [
-		['envelope', { words: 'Envelope', help: "Each control's measured record over its reference at the rung played, with the envelope's alarm and abort bands.", group: 'time', families: ['measured', 'reference', 'tolerance', 'abort'] }],
-		['response', { words: 'Response', help: "A control's or a monitor's measured record over its reference.", group: 'time', families: ['measured', 'reference'] }],
-		['reference', { words: 'Reference', help: "A control's or a monitor's reference at the rung.", group: 'time', families: ['reference'] }],
-		['error', { words: 'Error', help: 'The last play\'s response less its reference.', group: 'time', families: ['measured'] }],
+		['envelope', { words: 'Envelope', help: "Each control's measured record over its reference at the rung played, with the envelope's alarm and abort bands.", group: 'time', families: ['measured', 'reference', 'tolerance', 'abort'], allWords: 'every control' }],
+		['response', { words: 'Response', help: "A control's or a monitor's measured record over its reference.", group: 'time', families: ['measured', 'reference'], allWords: 'every control' }],
+		['reference', { words: 'Reference', help: "A control's or a monitor's reference at the rung.", group: 'time', families: ['reference'], allWords: 'every control' }],
+		['error', { words: 'Error', help: 'The last play\'s response less its reference.', group: 'time', families: ['measured'], allWords: 'every control' }],
 		['error_by_play', { words: 'Convergence', help: "Each control's rms error against the play, with the gate.", group: 'numbers', families: ['measured', 'tolerance'] }],
-		['drive', { words: 'Drive', help: 'Each drive as played, in volts.', group: 'time', families: ['drive'] }],
-		['limit', { words: 'Limit', help: 'Each limit channel as measured, with its bounds.', group: 'time', families: ['measured', 'limit'] }],
-		['frf', { words: 'Identification', help: 'The identified gain and phase from every drive to a channel.', group: 'frequency', families: ['measured'] }],
-		['coherence', { words: 'Coherence', help: "A channel's multiple coherence, with the floor.", group: 'frequency', families: ['measured', 'tolerance'] }],
+		['drive', { words: 'Drive', help: 'Each drive as played, in volts.', group: 'time', families: ['drive'], allWords: 'every drive' }],
+		['limit', { words: 'Limit', help: 'Each limit channel as measured, with its bounds.', group: 'time', families: ['measured', 'limit'], allWords: 'every limit channel' }],
+		['frf', { words: 'Identification', help: 'The identified gain and phase from every drive to a channel.', group: 'frequency', families: ['measured'], allWords: 'every control' }],
+		['coherence', { words: 'Coherence', help: "A channel's multiple coherence, with the floor.", group: 'frequency', families: ['measured', 'tolerance'], allWords: 'every control' }],
 		['condition', { words: 'Conditioning', help: 'The condition number of the identification by line, in the band.', group: 'frequency', families: ['measured'] }],
 		['prediction', { words: 'Prediction', help: "Each control's unreachable part against its gate, and each drive's predicted peak and rms against its ceiling.", group: 'numbers' }],
 		['law', { words: 'Law Values', help: "The control law's named values on its last call.", group: 'numbers' }],
 		['readings', { words: 'Readings', help: 'The run in numbers.', group: 'numbers' }],
 		['plays', { words: 'Play Rows', help: 'Every play, in a table.', group: 'numbers' }],
-		['scope', { words: 'Scope', help: 'A control during the play in flight.', group: 'time', families: ['measured'] }]
+		['scope', { words: 'Scope', help: 'A control during the play in flight.', group: 'time', families: ['measured'], allWords: 'every control' }]
 	],
 	cards: ['run', 'level', 'errors', 'drives', 'limits', 'table'],
 	pageCards: { errors: ['errors'], drives: ['drives'], limits: ['limits'], readings: ['table'] },
@@ -84,21 +84,56 @@ export const MTWR_SCREEN: PulseScreenSpec<MtwrPageKind, MimoTwrQuantity> = {
 
 export const MTWR_PLOT_TYPES: PlotType[] = pulsePlotTypes(MTWR_SCREEN);
 
+/** The run's channels by kind, by channel table id: what a plot on every channel is drawn for. */
+export interface MtwrChannels {
+	controls: string[];
+	drives: string[];
+	limits: string[];
+}
+
+/** The kind of channel each per-channel quantity is drawn for. */
+const CHANNEL_KIND: Record<string, keyof MtwrChannels> = {
+	reference: 'controls',
+	response: 'controls',
+	error: 'controls',
+	envelope: 'controls',
+	scope: 'controls',
+	frf: 'controls',
+	coherence: 'controls',
+	drive: 'drives',
+	limit: 'limits'
+};
+
+/** The most plots one subscription holds (the service's limit). */
+export const MAX_SUBSCRIBED = 64;
+
+/** The id a plot on every channel is sent under for one of them. */
+export const channelPlotId = (id: string, channel: string) => `${id}@${channel}`;
+
 /**
  * What a window sends for the plots it shows, or the default subscription when it shows none. A
- * per-channel plot that picked channels asks for the first one it picked, by its channel table id
- * (the service draws one channel or every one), and a time history its point count.
+ * per-channel plot that picked channels asks for the first one it picked, by its channel table id.
+ * The service draws one channel per plot, so a per-channel plot left on every channel is sent once
+ * for each channel of its kind, under `channelPlotId` (the loopback bench, 2026-12-13: a 4 by 4
+ * run's Controls page, titled "all inputs", drew control 1 only). Before the run's channels are
+ * known, or past the service's plot limit, it is sent once and the service draws the first. A
+ * time history carries its point count.
  */
-export function mtwrSubscription(plots: PlotPanel[], rate: number): Record<string, unknown> {
+export function mtwrSubscription(plots: PlotPanel[], rate: number, channels: MtwrChannels | null = null): Record<string, unknown> {
 	if (!plots.length) return { default: true };
-	return {
-		rate_hz: rate,
-		plots: plots.map((p) => {
-			const out: Record<string, unknown> = { id: p.id, quantity: p.plot.quantity };
-			const c = p.plot.channels;
-			if ((MTWR_CHANNEL_QUANTITIES as readonly string[]).includes(p.plot.quantity) && Array.isArray(c) && c.length) out.channel = String(c[0]);
-			if ((MTWR_TIME_QUANTITIES as readonly string[]).includes(p.plot.quantity)) out.points = p.plot.points;
-			return out;
-		})
-	};
+	const sent = mtwrPlots(plots, channels);
+	return { rate_hz: rate, plots: sent.length > MAX_SUBSCRIBED ? mtwrPlots(plots, null) : sent };
+}
+
+function mtwrPlots(plots: PlotPanel[], channels: MtwrChannels | null): Record<string, unknown>[] {
+	return plots.flatMap((p) => {
+		const out: Record<string, unknown> = { id: p.id, quantity: p.plot.quantity };
+		const c = p.plot.channels;
+		const perChannel = (MTWR_CHANNEL_QUANTITIES as readonly string[]).includes(p.plot.quantity);
+		if ((MTWR_TIME_QUANTITIES as readonly string[]).includes(p.plot.quantity)) out.points = p.plot.points;
+		if (perChannel && Array.isArray(c) && c.length) return [{ ...out, channel: String(c[0]) }];
+		const kind = CHANNEL_KIND[p.plot.quantity];
+		const every = perChannel && kind && channels ? channels[kind] : [];
+		return every.length ? every.map((ch) => ({ ...out, id: channelPlotId(p.id, ch), channel: ch })) : [out];
+	});
 }

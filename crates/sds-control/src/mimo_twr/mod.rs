@@ -131,22 +131,30 @@ pub struct MtRun {
 
 impl MtRun {
     /// The view as published: a stop asked for shows as `stopping` until the
-    /// run has ended, and the play in flight shows its frames.
+    /// run has ended, the play in flight shows its frames, and a live run's
+    /// clock reads the station's frames now. The run thread publishes between
+    /// steps only, so without this the clock held its last value through a
+    /// step: 0.0 s through the whole identification (about 2.5 minutes on the
+    /// NI loopback, 2026-12-13).
     pub fn view(&self) -> Arc<MtView> {
         let v = self.shared.view();
         let stopping = self.shared.signals.cancelled() && v.state.is_live();
         let playing = v.state == MtState::Running && v.progress.is_some();
-        if !stopping && !playing {
+        let clock = v.state.is_live() && v.t_s.is_some() && v.fs_hz > 0.0;
+        if !stopping && !playing && !clock {
             return v;
         }
         let mut v = (*v).clone();
-        if let Some((start, of)) = v.progress {
-            let now = self
-                .shared
-                .station_frame
-                .load(std::sync::atomic::Ordering::Relaxed);
-            if now != crate::random::run::NO_FRAME {
+        let now = self
+            .shared
+            .station_frame
+            .load(std::sync::atomic::Ordering::Relaxed);
+        if now != crate::random::run::NO_FRAME {
+            if let Some((start, of)) = v.progress {
                 v.progress = Some((now.saturating_sub(start).min(of), of));
+            }
+            if clock {
+                v.t_s = Some((now as f64 / v.fs_hz).max(v.t_s.unwrap_or(0.0)));
             }
         }
         if stopping {
