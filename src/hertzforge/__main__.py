@@ -215,10 +215,10 @@ def main(argv: list[str] | None = None) -> int:
                              "and a column a direction")
     certificate = commands.add_parser(
         "certificate",
-        help="write a station calibration record as a certificate: a PDF (needs Chrome, "
-             "Chromium or Edge) or, for any other suffix, the HTML page")
+        help="write a station or sensor calibration record as a certificate: a PDF (needs "
+             "Chrome, Chromium or Edge) or, for any other suffix, the HTML page")
     certificate.add_argument("record", help="the calibration record (.json) the control "
-                                            "service wrote")
+                                            "service wrote, a station's or a sensor's")
     certificate.add_argument("-o", "--output", required=True,
                              help="the certificate to write (.pdf, or .html)")
     args, rest = parser.parse_known_args(argv)
@@ -422,12 +422,13 @@ def _figure(args: argparse.Namespace) -> int:
 
 def _certificate(args: argparse.Namespace) -> int:
     """`hertzforge certificate`: a calibration record drawn as a certificate."""
+    from hertzforge.core.sensor_record import SensorRecordError
     from hertzforge.core.station_record import StationRecordError, write_certificate
     from hertzforge.record import RecordError
 
     try:
         out = write_certificate(args.record, args.output)
-    except (StationRecordError, RecordError, OSError) as error:
+    except (StationRecordError, SensorRecordError, RecordError, OSError) as error:
         print(f"hertzforge certificate: {error}")
         return 1
     print(f"wrote {out}")

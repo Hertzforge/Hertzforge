@@ -56,15 +56,21 @@ def read(path: str | os.PathLike) -> dict[str, Any]:
     Raises `StationRecordError` for a file that is not JSON, not a record
     of this form, or missing a member a certificate needs.
     """
+    return check(load(path), str(path))
+
+
+def load(path: str | os.PathLike, error: type[ValueError] | None = None) -> Any:
+    """The JSON at `path`, as parsed; `error` (`StationRecordError` by
+    default), in words, for a file that cannot be read or is not JSON."""
+    error = error or StationRecordError
     try:
         text = Path(path).read_text(encoding='utf-8')
-    except OSError as error:
-        raise StationRecordError(f'{path}: {error.strerror or error}') from None
+    except OSError as failed:
+        raise error(f'{path}: {failed.strerror or failed}') from None
     try:
-        record = json.loads(text)
-    except json.JSONDecodeError as error:
-        raise StationRecordError(f'{path} is not JSON: {error.msg}, line {error.lineno}') from None
-    return check(record, str(path))
+        return json.loads(text)
+    except json.JSONDecodeError as failed:
+        raise error(f'{path} is not JSON: {failed.msg}, line {failed.lineno}') from None
 
 
 def check(record: Any, where: str = 'the record') -> dict[str, Any]:
@@ -242,9 +248,14 @@ def certificate_html(record: Mapping[str, Any]) -> str:
     if statements:
         parts.append('<h2>Statements</h2><ul>' + ''.join(f'<li>{_e(s)}</li>' for s in statements)
                      + '</ul>')
-    body = '\n'.join(parts)
+    return page(f'{title} {record["record_id"]}', '\n'.join(parts))
+
+
+def page(title: str, body: str, style: str = '') -> str:
+    """A certificate's printable page (HTML, letter paper) around `body`;
+    `style` adds rules to the page's own."""
     return f"""<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><title>{_e(title)} {_e(record['record_id'])}</title>
+<html lang="en"><head><meta charset="utf-8"><title>{_e(title)}</title>
 <style>
 @page {{ size: letter; margin: 0.6in; }}
 body {{ font-family: -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; font-size: 10pt;
@@ -262,7 +273,7 @@ table.facts th {{ padding-right: 14pt; }}
 .result {{ font-size: 11pt; }}
 .small {{ font-size: 8.5pt; color: #444; }}
 tr {{ break-inside: avoid; }}
-</style></head>
+{style}</style></head>
 <body><main data-testid="report-page">
 {body}
 </main></body></html>
@@ -272,15 +283,27 @@ tr {{ break-inside: avoid; }}
 def write_certificate(record_path: str | os.PathLike, output: str | os.PathLike) -> Path:
     """The record at `record_path` written as a certificate to `output`: a
     PDF printed in headless Chrome when `output` ends in .pdf, else the HTML
-    page. Its path."""
-    page = certificate_html(read(record_path))
+    page. Its path. A station record or a sensor record
+    (`core.sensor_record`), told apart by its format."""
+    record = load(record_path)
+    if isinstance(record, Mapping) and record.get('format') != FORMAT:
+        from . import sensor_record
+
+        if record.get('format') == sensor_record.FORMAT:
+            html_page = sensor_record.certificate_html(sensor_record.check(record,
+                                                                           str(record_path)))
+            return _write(html_page, output)
+    return _write(certificate_html(check(record, str(record_path))), output)
+
+
+def _write(html_page: str, output: str | os.PathLike) -> Path:
     output = Path(output)
     if output.suffix.lower() == '.pdf':
         from ..figure import print_pdf
 
-        return print_pdf(page, output)
+        return print_pdf(html_page, output)
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(page, encoding='utf-8')
+    output.write_text(html_page, encoding='utf-8')
     return output
 
 

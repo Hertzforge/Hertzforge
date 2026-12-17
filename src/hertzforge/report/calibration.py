@@ -22,6 +22,15 @@ looks for it.
   in calibration or not, the record it ran under, its due date and
   whether corrections were applied. A run that states none (the
   simulator) adds nothing, and is never read as in calibration.
+- **The sensors.** Each channel whose serial number has a sensor
+  calibration record (`core.sensor_record`) adds a line beside the
+  expiration check: the record, its kind (calibration or check), its
+  date, whether it passed, the sensitivity accepted, and that the record
+  states no due date. Records are found in the data folder's
+  `calibration/sensors/` (and, labelled as on the simulator,
+  `calibration/sensors/simulated/`) and where a run record in the
+  project cites one (`run.json` `sensor_record`); a serial's newest
+  record not made on the simulator is named first.
 - **Setup and Method.** That section is the author's and is never
   generated. `draft` offers its equipment list with each sensor's
   calibration status as Markdown, a table the author may put in the
@@ -188,15 +197,15 @@ def apply(built: dict[str, Any], block: Mapping[str, Any],
     table = channel_table_of(block, objects, object_groups)
     if table is None:
         return built
-    station = station_lines(objects)
+    beside = [*sensor_lines(table, objects), *station_lines(objects)]
     try:
         span = span_for(block)
         found = check(table, span) if span is not None else None
     except ValueError as refused:
-        return [built, _paragraph([f'Calibration not checked: {refused}.', *station])]
+        return [built, _paragraph([f'Calibration not checked: {refused}.', *beside])]
     if found is None:
         return [built, _paragraph([('Calibration not checked: no test date '
-                                   'is entered.'), *station])]
+                                   'is entered.'), *beside])]
     expiration = built['headers'].index('Expiration') \
         if 'Expiration' in built['headers'] else None
     built['headers'] = [*built['headers'], COLUMN]
@@ -214,7 +223,7 @@ def apply(built: dict[str, Any], block: Mapping[str, Any],
         marks.append(row)
     if found.lapsed:
         built['marks'] = marks
-    return [built, _paragraph([*found.summary(), *station])]
+    return [built, _paragraph([*found.summary(), *beside])]
 
 
 def station_lines(objects: Mapping[str, Any]) -> list[str]:
@@ -230,6 +239,42 @@ def station_lines(objects: Mapping[str, Any]) -> list[str]:
         stamp = objects[name].station_calibration
         if stamp:
             lines.append(f'Station calibration for {name}: {run_words(stamp)}.')
+    return lines
+
+
+def sensor_lines(table: Any, objects: Mapping[str, Any],
+                 root: str | None = None) -> list[str]:
+    """One line for each channel of `table` whose serial number has a
+    sensor calibration record, in the table's order: the record, its kind,
+    its date and its result (`core.sensor_record.report_words`).
+
+    Records are read from the data folder `root` (`io.data_folder.data_root`
+    when None) and from the paths the project's run records cite. A channel
+    with no serial, or none with a record, adds no line."""
+    from ..core.sensor_record import find, report_words
+    from ..io.data_folder import data_root
+    from .run_records import records
+
+    try:
+        serials = [str(v if v is not None else '').strip() for v in table['serial_number']]
+        channels = list(table['channel'])
+    except (KeyError, TypeError):
+        return []
+    if not any(serials):
+        return []
+    cited = []
+    for name in records(objects):
+        run = objects[name]
+        held = run.manifest.get('sensor_record')
+        if isinstance(held, Mapping) and isinstance(held.get('path'), str):
+            cited.append((held['path'], run.source == 'SIM'))
+    found = find(data_root() if root is None else root, cited)
+    lines = []
+    for channel, serial in zip(channels, serials, strict=True):
+        if serial and serial in found:
+            record, simulated = found[serial][0]
+            lines.append(f'Sensor calibration for channel {channel}, serial {serial}: '
+                         f'{report_words(record, simulated)}.')
     return lines
 
 
