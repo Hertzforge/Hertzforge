@@ -20,7 +20,7 @@ use hertzforge_mimo_random::law::builtin_factory;
 use hertzforge_mimo_random::{
     DivergenceMeasure, MimoConfig, MimoRandomService, MimoState, MimoTripKind,
 };
-use hertzforge_random_laws::{ChoiceError, LawChoice, MimoLawFactory};
+use hertzforge_random_laws::{ChoiceError, LawBudgets, LawChoice, MimoLawFactory};
 use hertzforge_sdm::law::{
     LawError, MimoControlLaw, MimoInput, MimoLoopInputs, MimoLoopOutputs, MimoSetup, MimoShape,
     Tolerances,
@@ -48,7 +48,7 @@ fn banded_test() -> (MimoConfig, ChannelTable, NamedPlant, Grid) {
     };
     let bands = builtin_factory(&cfg.law, n)
         .expect("the law is built in")
-        .build(&setup, Duration::from_secs(1))
+        .build(&setup, LawBudgets::same(Duration::from_secs(1)))
         .expect("the law builds")
         .control_bands()
         .expect("the band-average law declares its bands");
@@ -164,10 +164,10 @@ impl MimoLawFactory for DriftingFactory {
     fn build(
         &self,
         setup: &MimoSetup,
-        budget: Duration,
+        budgets: LawBudgets,
     ) -> Result<Box<dyn MimoControlLaw + Send>, ChoiceError> {
         Ok(Box::new(Drifting {
-            inner: self.0.build(setup, budget)?,
+            inner: self.0.build(setup, budgets)?,
             first: None,
             loops: 0,
         }))

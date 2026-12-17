@@ -2662,7 +2662,10 @@ impl MimoMixedService {
             .floor
             .build(
                 &setup,
-                std::time::Duration::from_secs_f64(budget_s.max(1e-3)),
+                // One budget here, for the floor law's first solve and every call.
+                hertzforge_random_laws::LawBudgets::same(std::time::Duration::from_secs_f64(
+                    budget_s.max(1e-3),
+                )),
             )
             .map_err(|e| MimoMixedError::Law(format!("floor law: {e}")))?;
         let shape = MimoShape::of(n, m);

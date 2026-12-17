@@ -703,7 +703,7 @@ impl hertzforge_random_laws::MimoLawFactory for FaultyFloor {
     fn build(
         &self,
         setup: &hertzforge_sdm::law::MimoSetup,
-        budget: std::time::Duration,
+        budget: hertzforge_random_laws::LawBudgets,
     ) -> Result<
         Box<dyn hertzforge_sdm::law::MimoControlLaw + Send>,
         hertzforge_random_laws::ChoiceError,
