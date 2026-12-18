@@ -538,6 +538,7 @@
         "down_db": 6.0
       },
       "law_budget": 1.0,
+      "seed_budget_s": 120.0,
       "soft_start_db": 0.0,
       "law_misses": 3
     },

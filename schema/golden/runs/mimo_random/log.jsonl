@@ -3,11 +3,13 @@
 {"seq":2,"at_unix":1794240002.25,"frame":0,"kind":"state","text":"idle to noise floor","data":{"from":"idle","to":"noise_floor"}}
 {"seq":3,"at_unix":1794240003.25,"frame":24576,"kind":"note","text":"Noise floor measured over 20 frames."}
 {"seq":4,"at_unix":1794240004.25,"frame":24576,"kind":"state","text":"noise floor to sys id","data":{"from":"noise_floor","to":"sys_id"}}
-{"seq":5,"at_unix":1794240005.25,"frame":135168,"kind":"note","text":"Identification measured: 65 frames, controls at -21.8 dB against the reference, lag 323 frames."}
-{"seq":6,"at_unix":1794240006.25,"frame":135168,"kind":"state","text":"sys id to gate","data":{"from":"sys_id","to":"gate"}}
-{"seq":7,"at_unix":1794240007.25,"frame":135168,"kind":"state","text":"gate to predict","data":{"from":"gate","to":"predict"}}
-{"seq":8,"at_unix":1794240008.25,"frame":135168,"kind":"state","text":"predict to engaged","data":{"from":"predict","to":"engaged"}}
-{"seq":9,"at_unix":1794240009.25,"frame":141312,"kind":"state","text":"engaged to full level","data":{"from":"engaged","to":"full_level"}}
-{"seq":10,"at_unix":1794240010.25,"frame":153600,"kind":"note","text":"Controlled stop: ramping down over 0.5 s, then stopping."}
-{"seq":11,"at_unix":1794240011.25,"frame":159744,"kind":"state","text":"full level to stopped","data":{"from":"full_level","to":"stopped"}}
-{"seq":12,"at_unix":1794240012.25,"frame":159744,"kind":"operator","text":"finished: completed","data":{"outcome":"completed","by":null}}
+{"seq":5,"at_unix":1794240005.25,"frame":135168,"kind":"note","text":"Identification is recorded: the outputs are ramped to zero and stopped until the loop engages."}
+{"seq":6,"at_unix":1794240006.25,"frame":135168,"kind":"note","text":"Identification measured: 65 frames, controls at -21.8 dB against the reference, lag 323 frames."}
+{"seq":7,"at_unix":1794240007.25,"frame":135168,"kind":"state","text":"sys id to gate","data":{"from":"sys_id","to":"gate"}}
+{"seq":8,"at_unix":1794240008.25,"frame":135168,"kind":"note","text":"The law's first solve took 0.0 s of its 120 s budget, with the outputs stopped."}
+{"seq":9,"at_unix":1794240009.25,"frame":135168,"kind":"state","text":"gate to predict","data":{"from":"gate","to":"predict"}}
+{"seq":10,"at_unix":1794240010.25,"frame":135168,"kind":"state","text":"predict to engaged","data":{"from":"predict","to":"engaged"}}
+{"seq":11,"at_unix":1794240011.25,"frame":141312,"kind":"state","text":"engaged to full level","data":{"from":"engaged","to":"full_level"}}
+{"seq":12,"at_unix":1794240012.25,"frame":153600,"kind":"note","text":"Controlled stop: ramping down over 0.5 s, then stopping."}
+{"seq":13,"at_unix":1794240013.25,"frame":159744,"kind":"state","text":"full level to stopped","data":{"from":"full_level","to":"stopped"}}
+{"seq":14,"at_unix":1794240014.25,"frame":159744,"kind":"operator","text":"finished: completed","data":{"outcome":"completed","by":null}}
