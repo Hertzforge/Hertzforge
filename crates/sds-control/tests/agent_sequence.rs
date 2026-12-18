@@ -973,3 +973,57 @@ async fn a_series_scopes_seat_returns_note_waits_for_a_record_that_closes_late()
     );
     assert_eq!(notes[0]["kind"], "note", "{}", notes[0]);
 }
+
+/// Each run's record ends with its own step's end, even when the first record
+/// closes after the service has seen its run end (a slow disk). The first
+/// record's close is held shut until the first run has finished and a second
+/// would have started: before the fix the second step's closing note replaced
+/// the first's, the first record took it, and the second record had none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn each_runs_record_ends_with_its_own_step_when_a_record_closes_late() {
+    let gate = CloseGate::default();
+    gate.shut();
+    let (_svc, people, agents) = service_closing(gate.clone()).await;
+    let mut p = Client::connect(people).await;
+    let mut a = Client::connect(agents).await;
+    configured(&mut p, &short(1.0)).await;
+    connected(&mut p).await;
+    hand_off(&mut p, "until_taken_back", json!([])).await;
+    let seq = sequence(
+        "late close",
+        json!([run_step(&short(1.0)), run_step(&short(1.0))]),
+    );
+    approved_sequence(&mut p, &mut a, &seq).await;
+    a.ok("sequence.start", json!({})).await;
+    // The first run ends as the service sees it while its record is held.
+    let until = Instant::now() + LONG;
+    loop {
+        let rs = p.ok("random.state", json!({})).await;
+        if rs["state"] == "finished" {
+            break;
+        }
+        assert!(Instant::now() < until, "the first run never finished: {rs}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    gate.open();
+    let done = status_until(&mut a, ended).await;
+    assert_eq!(done["state"], "completed", "{done}");
+    let folder = last_folder(&mut a).await;
+    let logs = sequence_folders(&folder, "late close");
+    assert_eq!(logs.len(), 2, "both runs' folders have the series' entries");
+    for (i, log) in logs.iter().enumerate() {
+        let ends: Vec<&Value> = log
+            .iter()
+            .filter(|e| e["data"]["action"] == "sequence_step_end")
+            .collect();
+        assert_eq!(ends.len(), 1, "run {i}'s log has one step end: {log:?}");
+        assert_eq!(
+            ends[0]["data"]["step"], i,
+            "run {i} ends with its own step: {}",
+            ends[0]
+        );
+        assert_eq!(log.last().unwrap()["data"]["action"], "sequence_step_end");
+    }
+    p.ok("seat.take_back", json!({})).await;
+}
