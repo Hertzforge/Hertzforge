@@ -133,7 +133,9 @@ def test_four_triaxial_sensors_fit_from_any_basis_of_their_motion(random_test):
     by the last digits of the data, as a change of basis or of thread
     count leaves them: its refine stopped in a minimum near the warning
     level, and a sound sensor was said to have every axis wrong. The
-    result must not depend on which basis is given."""
+    result must not depend on which basis is given, nor the starts it
+    takes: while they did, now and then a basis had every start end in a
+    wrong minimum."""
     from dataclasses import replace
 
     from scipy.stats import special_ortho_group
@@ -143,11 +145,27 @@ def test_four_triaxial_sensors_fit_from_any_basis_of_their_motion(random_test):
     history = random_test['BARC Random']
     rows = [row for row, dof in enumerate(history.response_dof) if parse_dof(dof)[0] in (1, 2, 3, 4)]
     motion = mg.rigid_motion([history], records=[rows])
-    misfits, said = [], []
+    misfits, starts, said = [], [], []
     for seed in range(24):
         turn = special_ortho_group.rvs(mg.MOTIONS, random_state=seed)
         found = mg.fit_poses(replace(motion, basis=motion.basis @ turn))
         misfits.append(found.misfit)
+        starts.append(found.starts)
         said.extend(found.notes + found.left_out)
     assert max(misfits) < mg.GOOD_MISFIT, misfits
+    assert len(set(starts)) == 1, starts
     assert said == []
+
+
+def test_four_triaxial_sensors_fit_where_the_first_two_dozen_starts_all_miss(random_test):
+    """A start finds the layout of four tri-axial sensors three times in
+    ten, so two dozen of them all end in a wrong minimum once in some
+    thousands of fits, at a misfit of 0.14 where the layout's is 0.0013.
+    This seed draws such a run of starts."""
+    from hertzforge.core.data import parse_dof
+
+    history = random_test['BARC Random']
+    rows = [row for row, dof in enumerate(history.response_dof) if parse_dof(dof)[0] in (1, 2, 3, 4)]
+    found = mg.fit_poses(mg.rigid_motion([history], records=[rows]), seed=6893)
+    assert found.misfit < mg.GOOD_MISFIT and not found.notes
+    assert found.starts > 24
