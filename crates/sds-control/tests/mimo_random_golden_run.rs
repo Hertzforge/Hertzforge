@@ -5,7 +5,8 @@
 //! `tests/test_run_folder_golden_mimo_random.py`.
 //!
 //! Normalized means: the wall times, the run's unique identity and the build fields
-//! fixed; each loop's measured durations (`timing`, wall-clock figures) set to zero;
+//! fixed; each loop's measured durations (`timing`, wall-clock figures) set to zero,
+//! as is the law's first solve time in its log note;
 //! and each stream cut to its first [`CUT_FRAMES`] frames, its `stream.json` and the
 //! end's counts saying so (`cut_from_frames`, the frames the run recorded). The cut
 //! is the golden folder's alone.
@@ -146,7 +147,7 @@ fn normalized(folder: &Path, golden: bool) -> BTreeMap<String, Vec<u8>> {
                 }
                 pretty(&v)
             }
-            "log.jsonl" => lines_at(bytes, START_UNIX),
+            "log.jsonl" => first_solve_untimed(lines_at(bytes, START_UNIX)),
             "results/control_spectra.jsonl" | "results/drive_spectra.jsonl" if !golden => {
                 zero_timing(bytes)
             }
@@ -169,6 +170,26 @@ fn normalized(folder: &Path, golden: bool) -> BTreeMap<String, Vec<u8>> {
         out.insert(name, fixed);
     }
     out
+}
+
+/// The log note of the law's first solve with its measured time read as 0.0 s: the
+/// solve takes milliseconds on this plant, and a loaded machine taking 50 ms would
+/// print 0.1 s.
+fn first_solve_untimed(bytes: Vec<u8>) -> Vec<u8> {
+    const NOTE: &str = "The law's first solve took ";
+    let mut text = Vec::new();
+    for line in String::from_utf8(bytes).unwrap().lines() {
+        let mut v: Value = serde_json::from_str(line).unwrap();
+        if let Some(said) = v["text"].as_str() {
+            if let Some(rest) = said.strip_prefix(NOTE) {
+                let after = &rest[rest.find(" s of its ").unwrap()..];
+                v["text"] = json!(format!("{NOTE}0.0{after}"));
+            }
+        }
+        text.extend(serde_json::to_vec(&v).unwrap());
+        text.push(b'\n');
+    }
+    text
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

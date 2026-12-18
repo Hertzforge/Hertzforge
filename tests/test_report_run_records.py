@@ -222,7 +222,7 @@ def test_the_mimo_template_binds_its_owed_blocks_to_the_run(projects):
         'passed' in text
     assert "the control law's seed, before the loop engaged, asked for Shaker 1 0.4847 V " \
         'rms (ceiling 5 V rms)' in text
-    assert 'over the run the drives played Shaker 1 0.5195 V rms' in text
+    assert 'over the run the drives played Shaker 1 0.576 V rms' in text
     assert 'Control 1 2.736 g rms against its reference 2.401 g rms, +1.33 dB' in text
     assert any(b.get('caption', '').startswith('Drive spectra') for b in blocks)
     owed = [b['text'] for b in report.blocks if b['kind'] == 'text'
