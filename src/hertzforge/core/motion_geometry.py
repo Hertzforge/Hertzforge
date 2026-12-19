@@ -56,7 +56,7 @@ the data has under its translations, with the geometry's nodes held
 from __future__ import annotations
 
 import itertools
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -94,6 +94,9 @@ SUB_BANDS = 6
 SUB_BAND_LINES = 4
 #: a channel with this little of the strongest channel's mean square does not move
 DEAD = 1e-12
+#: a direction of a fit's steps that changes what is fitted by less than this share of what
+#: the strongest does, squares of both, changes nothing: over the rounding of an eigenvalue
+NULL = 1e-12
 #: a random start that ends this close to the measured subspace ends the search
 GOOD_MISFIT = 0.01
 #: a fit further than this from the measured subspace is warned of
@@ -115,8 +118,9 @@ AGREES = 15.0
 #: the pairs of one-axis sensors tried for the turn onto a known geometry, at most
 PAIRS = 60
 #: random starts tried when there is no linear one, and after a poor linear one, which
-#: random starts seldom better
-STARTS = 24
+#: random starts seldom better. One start in three or four finds the layout of three or four
+#: tri-axial sensors, so twenty-four miss it once in some thousands of data sets
+STARTS = 96
 AFTER_LINEAR = 6
 
 #: the share of the three weaker motions a layout must give back as rigid motion for its
@@ -959,26 +963,94 @@ def _lines(poses: np.ndarray, sensors: Mapping[int, list], count: int,
 
 
 def _refine(basis: np.ndarray, sensors: Mapping[int, list], start: np.ndarray,
-            evaluations: int = 200) -> tuple[np.ndarray, float]:
+            steps: int = 200) -> tuple[np.ndarray, float]:
     """Least squares on the poses: what of the measured subspace does not
     lie in the span of the lines the poses give. Returns the poses and
-    the misfit, the part left over, 0 to 1. `evaluations` a parameter
-    bounds the work."""
-    count = basis.shape[0]
+    the misfit, the part left over, 0 to 1. `steps` bounds the work.
+
+    Moving, turning or scaling the whole layout changes nothing that is
+    fitted, nor does sliding a sensor of one axis along it or turning it
+    about it, so the derivatives have directions that are exactly null.
+    The steps are damped least squares on the exact derivatives with those
+    directions dropped. A start of tri-axial sensors then ends in the same
+    poses whichever basis the subspace is given in; with sensors of one
+    and two axes a few starts still part by the last digits."""
+    # not scipy's `lm`: its steps along the null directions were large and set by the last
+    # digits of the data, and from nine starts in ten the bases of one subspace ended in
+    # different minima. The damping here keeps those steps small, and dropping the directions
+    # keeps the layout from drifting along them
     layout = _layout(sensors)
     size = float(np.sqrt(np.mean(start.reshape(-1, 6)[:, 3:] ** 2))) or 1.0
+    poses = start.reshape(-1, 6).copy()
+    left, derivatives = _spanned(basis, sensors, poses, layout, size)
+    cost = float(np.sum(left ** 2))
+    damping, growth = None, 2.0
+    for _ in range(steps):
+        slopes = derivatives()
+        # not the singular values of the derivatives: with null directions that many, their
+        # decomposition does not always converge
+        value, along = np.linalg.eigh(slopes.T @ slopes)
+        kept = value > NULL * value[-1]
+        value, along = value[kept], along[:, kept]
+        toward = along.T @ (slopes.T @ left.ravel())
+        if damping is None:
+            damping = 1e-2 * value[-1]
+        while True:
+            step = -(along @ (toward / (value + damping))).reshape(-1, 6)
+            small = np.linalg.norm(step) <= 1e-10 * np.linalg.norm(poses)
+            moved = np.hstack([(Rotation.from_rotvec(step[:, :3])
+                                * Rotation.from_rotvec(poses[:, :3])).as_rotvec(),
+                               poses[:, 3:] + step[:, 3:]])
+            left_there, derivatives_there = _spanned(basis, sensors, moved, layout, size)
+            there = float(np.sum(left_there ** 2))
+            if there < cost or small:
+                break
+            damping *= growth
+            growth *= 2.0
+        if there >= cost:
+            break
+        # how much of the fall the derivatives foretold came about sets the damping
+        share = damping / (value + damping)
+        foretold = float(np.sum((1.0 - share ** 2) * toward ** 2 / value))
+        damping *= max(1.0 / 3.0, 1.0 - (2.0 * min((cost - there) / foretold, 1.0) - 1.0) ** 3)
+        growth = 2.0
+        settled = small or cost - there <= 1e-12 * cost
+        poses, left, derivatives, cost = moved, left_there, derivatives_there, there
+        if settled:
+            break
+    return poses.ravel(), float(np.sqrt(cost / MOTIONS))
 
-    def left_over(poses: np.ndarray) -> np.ndarray:
-        lines = _lines(poses, sensors, count, layout)
-        # the two halves of a line are a number and a length: brought to one size, or the
-        # projection is taken in a badly scaled basis
-        lines[:, 3:] /= size
-        q, _r = np.linalg.qr(lines)
-        return (basis - q @ (q.T @ basis)).ravel()
 
-    fit = least_squares(left_over, start, method='lm', x_scale='jac',
-                        max_nfev=evaluations * len(start))
-    return fit.x, float(np.sqrt(2.0 * fit.cost / MOTIONS))
+def _spanned(basis: np.ndarray, sensors: Mapping[int, list], poses: np.ndarray, layout: tuple,
+             size: float) -> tuple[np.ndarray, Callable[[], np.ndarray]]:
+    """What of `basis` the lines of `poses` (sensors, 6) do not span, and
+    a function that works out its derivatives: a row per number of it, a
+    column per number of a step, which is a small rotation and a move of
+    each sensor."""
+    count = basis.shape[0]
+    lines = _lines(poses.ravel(), sensors, count, layout)
+    # the two halves of a line are a number and a length: brought to one size, or the
+    # projection is taken in a badly scaled basis
+    lines[:, 3:] /= size
+    q, r = np.linalg.qr(lines)
+    left = basis - q @ (q.T @ basis)
+
+    def derivatives() -> np.ndarray:
+        outside = np.eye(count) - q @ q.T
+        inverse = np.linalg.solve(r, q.T)
+        within = inverse @ basis
+        out = np.zeros((count, MOTIONS, len(poses), 6))
+        for row, place, _axis, _sign in zip(*layout, strict=True):
+            across = -_skew(lines[row, :3])
+            line = np.zeros((MOTIONS, 6))
+            line[:3, :3] = across
+            line[3:, :3] = _skew(poses[place, 3:]) @ across / size
+            line[3:, 3:] = across / size
+            out[:, :, place] -= (outside[:, row, None, None] * (within.T @ line)
+                                 + (inverse.T @ line)[:, None, :] * left[row][:, None])
+        return out.reshape(count * MOTIONS, -1)
+
+    return left, derivatives
 
 
 def _started(basis: np.ndarray, groups: Mapping[Any, list], rng: np.random.Generator | None,
