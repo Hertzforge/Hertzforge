@@ -26,7 +26,10 @@ use hertzforge_channel_table::{Channel, ChannelRole, ChannelTable, Units};
 use hertzforge_dsp::cola::ColaSynth;
 use hertzforge_dsp::frf::h_estimate_hv_with_coherence;
 use hertzforge_dsp::spectrum::psd_welch;
-use hertzforge_engine::{Engine, EngineConfig, ProcessStep, StopReason, VecCaptureSink};
+use hertzforge_engine::{
+    Engine, EngineConfig, ProcessStep, StopReason, VecCaptureSink, TEST_DISABLE_JITTER_GUARD,
+    TEST_RELAX_COMPUTE_BUDGET,
+};
 use hertzforge_hal::Backend;
 use hertzforge_hal_sim::{SimBackend, SimConfig};
 use hertzforge_random::control::{ControlLaw, HinvConfig, HinvLaw, LoopInputs, NotchSet};
@@ -154,45 +157,45 @@ impl ProcessStep for PlaybackStep {
     }
 }
 
-fn clone_cfg(c: &EngineConfig) -> EngineConfig {
-    let mut e = EngineConfig::new(c.in_channels, c.out_channels);
-    e.frames_per_tick = c.frames_per_tick;
-    e.ring_frames = c.ring_frames;
-    e.watchdog_hp_hz = c.watchdog_hp_hz;
-    e.watchdog_sustain = c.watchdog_sustain;
-    e.jitter_frac = c.jitter_frac;
+/// The engine settings every segment runs under.
+///
+/// Both wall-clock guards are relaxed by name, as the engine asks of a simulator harness:
+/// the loop runs flat out, so neither the spacing of its ticks nor a pause inside one says
+/// anything about the control math. Under the default budget, one 122 us tick, a loaded
+/// machine stopped segments part way, and the loop measured what was left of the record.
+fn engine_config() -> EngineConfig {
+    let mut e = EngineConfig::new(1, 1);
+    e.frames_per_tick = 1;
+    e.ring_frames = 256;
+    e.watchdog_sustain = 64;
+    e.jitter_frac = TEST_DISABLE_JITTER_GUARD;
+    e.compute_budget = Some(TEST_RELAX_COMPUTE_BUDGET);
     e
 }
 
-/// Run one segment through the real engine, retrying spurious wall-clock scheduling
-/// overruns (a deterministic-harness timing artifact, per the hertzforge-demo notes).
+/// Run one segment through the real engine, to its last frame.
+///
+/// A segment that stops early fails the test here, by its stop reason. Its record must
+/// not reach the loop: a response shorter than one Welch frame measures as an all-zero
+/// PSD, 280 dB under the target, and reads as a control failure.
 fn run_segment(
     backend: &mut SimBackend,
     table: &ChannelTable,
-    ecfg: &EngineConfig,
-    drive: Vec<f64>,
+    step: &mut dyn ProcessStep,
     window_len: u64,
-) -> (Vec<f64>, f64) {
-    for _ in 0..8 {
-        let _ = backend.arm();
-        let _ = backend.start();
-        let mut engine = Engine::new(clone_cfg(ecfg), table, backend);
-        let mut step = PlaybackStep::new(drive.clone());
-        let mut sink = VecCaptureSink::new();
-        let report = engine.run(backend, &mut step, &mut sink, window_len);
-        if matches!(report.reason, StopReason::SchedulingFault(_)) {
-            continue;
-        }
-        return (step.response, step.drive_peak);
-    }
-    // Give up retrying: return whatever the last attempt produced.
+) {
+    // The engine stops the backend at the end of a run. Both calls are refused, and do
+    // nothing, on the first segment, which finds it already running.
     let _ = backend.arm();
     let _ = backend.start();
-    let mut engine = Engine::new(clone_cfg(ecfg), table, backend);
-    let mut step = PlaybackStep::new(drive);
+    let mut engine = Engine::new(engine_config(), table, backend);
     let mut sink = VecCaptureSink::new();
-    let _ = engine.run(backend, &mut step, &mut sink, window_len);
-    (step.response, step.drive_peak)
+    let report = engine.run(backend, step, &mut sink, window_len);
+    assert_eq!(
+        (&report.reason, report.frames_in),
+        (&StopReason::InputEnded, window_len),
+        "the segment stopped before its last frame"
+    );
 }
 
 /// A synthesizer that turns a drive PSD into a continuous COLA stream segment.
@@ -280,11 +283,6 @@ fn run_loop(
     backend.arm().expect("sim arm");
     backend.start().expect("sim start");
 
-    let mut ecfg = EngineConfig::new(1, 1);
-    ecfg.frames_per_tick = 1;
-    ecfg.ring_frames = 256;
-    ecfg.watchdog_sustain = 64;
-    ecfg.jitter_frac = 1e12;
     let window_len = plant.window_len() as u64;
 
     let mut synth = DriveSynth::new(plant);
@@ -299,9 +297,10 @@ fn run_loop(
     let mut last_resp = Vec::new();
     for _ in 0..3 {
         let drive = synth.segment(&pretest_psd);
-        let (resp, _dpk) = run_segment(&mut backend, &table, &ecfg, drive.clone(), window_len);
+        let mut step = PlaybackStep::new(drive.clone());
+        run_segment(&mut backend, &table, &mut step, window_len);
         last_drive = drive;
-        last_resp = resp;
+        last_resp = step.response;
     }
 
     // System-ID: |H|^2 + coherence from the last pretest segment.
@@ -339,7 +338,9 @@ fn run_loop(
     for iter in 0..n_loops {
         // Synthesize + run the segment.
         let drive = synth.segment(&drive_psd);
-        let (resp, dpk) = run_segment(&mut backend, &table, &ecfg, drive, window_len);
+        let mut step = PlaybackStep::new(drive);
+        run_segment(&mut backend, &table, &mut step, window_len);
+        let (resp, dpk) = (step.response, step.drive_peak);
         max_drive_peak = max_drive_peak.max(dpk);
 
         // Measure the response PSD.
@@ -419,6 +420,44 @@ fn final_band_mean_db(r: &RunResult) -> f64 {
     let mean_meas: f64 = r.final_measured[lo..hi].iter().sum::<f64>() / (hi - lo) as f64;
     let mean_tgt: f64 = r.target[lo..hi].iter().sum::<f64>() / (hi - lo) as f64;
     10.0 * (mean_meas.max(1e-30) / mean_tgt.max(1e-30)).log10()
+}
+
+// ===========================================================================
+// The harness itself
+// ===========================================================================
+
+/// Plays a drive as [`PlaybackStep`] does, and pauses once for longer than a tick, as a
+/// loaded machine does when it takes the core away inside a `process` call.
+struct PausedStep {
+    inner: PlaybackStep,
+    pause_at: usize,
+}
+impl ProcessStep for PausedStep {
+    fn process(&mut self, input: &[f32], n_frames: usize, drive_out: &mut Vec<f32>) {
+        if self.inner.pos == self.pause_at {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        self.inner.process(input, n_frames, drive_out);
+    }
+}
+
+#[test]
+fn a_pause_inside_a_tick_does_not_cut_a_segment_short() {
+    let plant = Plant::default();
+    let table = plant.channel_table(100.0);
+    let mut backend = plant.build_backend();
+    backend.open().expect("sim open");
+    let acq = hertzforge_hal::AcquisitionConfig::new(backend.caps().sample_rate_hz, 1);
+    backend.configure(&table, &acq).expect("sim configure");
+
+    let n = plant.window_len();
+    // Before one Welch frame is in, where a cut record measured as all zeros.
+    let mut step = PausedStep {
+        inner: PlaybackStep::new(vec![0.01; n]),
+        pause_at: plant.nfft / 2,
+    };
+    run_segment(&mut backend, &table, &mut step, n as u64);
+    assert_eq!(step.inner.response.len(), n);
 }
 
 // ===========================================================================
