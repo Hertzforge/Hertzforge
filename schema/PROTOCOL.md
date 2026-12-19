@@ -1395,7 +1395,7 @@ operation that reads an object whole whatever is picked under it says why in the
 
 The first column has `"current": true` and is the selection; each other column is the selection with one
 more object of the last type in its `kinds`, `"*"` meaning any object. A row is
-`{"id","verb","kind","ready","reason"?,"modules"?,"fill"?,"candidates"?,"part"?,"omit"?,"instant"?,"picks"?,"live"?,"shows"?,"opens"?,"labels"?,"formats"?,"under"?,"open"?}`. `kind` is `group`
+`{"id","verb","kind","ready","reason"?,"modules"?,"fill"?,"candidates"?,"part"?,"omit"?,"instant"?,"picks"?,"live"?,"shows"?,"opens"?,"labels"?,"formats"?,"under"?,"open"?,"reads"?}`. `kind` is `group`
 for a row that is not an action and holds the ones `under` it, `default`
 for what the selection draws by itself (`id` starting `show.`), `run` for an operation (`id` is the
 operation's) or another of a lone shape set's views (`id` starting `show.`), and `self` for an act on the selection that is not an operation (`id` starting
@@ -1409,7 +1409,13 @@ an element family (the family filled in; its elements are added in Edit's Add mo
 properties, merges, aligns or mates them, with every group picked filled into `groups`, and on
 solids what edits, moves, patterns, takes apart, meshes or deletes them, with every solid picked filled into
 `solids`. Element groups or solids picked together come as `{"kind": "group", "id", "ids"}` (or
-`"solid"`), `ids` every one picked. With a part picked, the first column has `parts`, the part's kind
+`"solid"`), `ids` every one picked. Element groups picked beside an object solved on their geometry are
+also taken by the actions on that object that read some of the model's groups (Strain and Stress, Color
+By, Play Strain/Stress, Plan Instrumentation), filled into `groups` or `color_groups`, blank for every
+group when none is picked, and named in `omit` either way. Such a row's `reads`,
+`{"groups":["Beam (800 elements)"],"picked","size"?,"over"?}`, is what its form shows in place of the
+field: the groups it would take, by name, whether they were picked in the tree, and for Strain and
+Stress the size of the set it would make, `over` when that is past what a set may hold. With a part picked, the first column has `parts`, the part's kind
 once for each one picked, and the only other column is that part with one more of its kind (`parts`
 one longer): what two or more picked together offer (merging, aligning and mating element groups;
 combining solids), its `candidates` the ids of the geometry's other groups or standing solids. Picked

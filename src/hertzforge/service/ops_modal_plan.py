@@ -25,6 +25,7 @@ from .descriptors import Operation, Option, Param
 from .mesh import drawn_mesh
 from .mode_pairs import FIRST_MODES, SECOND_MODES, mode_axis, modes_param, paired, translations
 from .op_progress import hook
+from .ops_element_shapes import elements_of, groups_text
 from .ops_model import _family, _groups
 from .ops_project import MATCH as TOLERANCE
 from .ops_project import _shape_view
@@ -53,7 +54,7 @@ PLAN_NAME = Param('name', 'Name (blank: the set\'s, with Plan)', 'string', defau
 KEEP = Param('keep', 'Keep: add the geometry, channels and shapes', 'boolean', default=False)
 
 
-def _plannable_groups(geometry: Any, text: str) -> tuple[list[int], bool]:
+def plannable_groups(geometry: Any, text: str) -> tuple[list[int], bool]:
     """The element groups sensors may go on, and whether that is every
     group with solids, plates or beams: the groups the
     pane lists, all checked when opened."""
@@ -185,7 +186,7 @@ def plan_instrumentation(project: Any, params: dict[str, Any]) -> list[dict]:
     modes = parse_optional_picks(params['modes'], shapes.num_shapes, 'mode') or elastic(shapes)
     if not modes:
         raise refused('every mode is a rigid-body mode at 0 Hz: name the modes to measure')
-    groups, every_group = _plannable_groups(geometry, params['groups'])
+    groups, every_group = plannable_groups(geometry, params['groups'])
     if not groups:
         raise refused(f'{geometry_name} has no solids, plates or beams to place sensors on')
     angle = float(params['edge_angle'])
@@ -227,6 +228,8 @@ def plan_instrumentation(project: Any, params: dict[str, Any]) -> list[dict]:
     rows = [v.row('Shape set', f'{source}, on {geometry_name}', None, 'info'),
             v.row('Measuring', f'{len(modes)} mode{"s" * (len(modes) != 1)} ({picks_text(modes)}), '
                   f'{low:,.4g} to {high:,.4g} Hz: {how}', None, 'info'),
+            v.row('Element groups', groups_text(geometry, elements_of(geometry, groups)),
+                  None, 'info'),
             v.row('Surfaces', f'sensors on {len(kept)} of {len(offered)}', None, 'info'),
             v.row('Sensors', f'{len(placement.triaxial)} tri-axial and '
                   f'{len(placement.uniaxial)} uni-axial'

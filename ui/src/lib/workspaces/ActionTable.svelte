@@ -191,6 +191,18 @@
 				<button class="btn ghost sm" onclick={() => a.resetParams()} title="Reset every field to its default">Defaults</button>
 			</div>
 			{#if a.op.summary}<p class="psum">{a.op.summary}</p>{/if}
+			{#if a.formRow?.reads}
+				{@const reads = a.formRow.reads}
+				<dl class="reads" data-testid="form-reads">
+					<dt>Element Groups</dt>
+					{#each reads.groups as group (group)}<dd>{group}</dd>{/each}
+					{#if !reads.picked && reads.groups.length > 1}<dd class="muted">{isMac ? 'Cmd' : 'Ctrl'}-click groups in the project tree to use only those.</dd>{/if}
+					{#if reads.size}
+						<dt>Size</dt>
+						<dd class:over={reads.over} data-testid="form-size">{reads.size}</dd>
+					{/if}
+				</dl>
+			{/if}
 			<ParamForm params={a.formParams} bind:values={a.values[a.op.id]} showAllErrors={a.triedRun} idPrefix={a.op.id.replace('.', '-')} oncommit={liveForm ? () => a.applyLive() : undefined} onsuggest={(p) => a.suggest(p)} />
 			{#if liveForm}
 				{#if a.formRow?.shows}
@@ -351,6 +363,32 @@
 	.pane.form > :global(*:not(.phead)) {
 		margin-left: var(--sp-3);
 		margin-right: var(--sp-3);
+	}
+	.reads {
+		margin: 0 0 var(--sp-4);
+		font-size: var(--text-sm);
+	}
+	.reads dt {
+		margin-bottom: 4px;
+		color: var(--text-2);
+		font-size: var(--text-xs);
+		font-weight: var(--weight-medium);
+	}
+	.reads dd {
+		margin: 0;
+		color: var(--text-1);
+		overflow-wrap: anywhere;
+	}
+	.reads dd + dt {
+		margin-top: var(--sp-3);
+	}
+	.reads dd.muted {
+		padding: 4px 0 0;
+		color: var(--text-3);
+		font-size: var(--text-xs);
+	}
+	.reads dd.over {
+		color: var(--amber-2);
 	}
 	.psum {
 		margin-bottom: var(--sp-3);

@@ -911,6 +911,18 @@ export interface ActionRow {
 	formats?: ExportFormat[];
 	/** The words a param's options read in this row, by param and option value (Project's directions, named after the two sets); for a param with no options of its own, the options it offers (Wavelet's records). */
 	labels?: Record<string, Record<string, string>>;
+	/** The element groups it would take, by name, for its form to show: they are picked in the tree, not typed. */
+	reads?: ActionReads;
+}
+
+export interface ActionReads {
+	groups: string[];
+	/** The groups are the ones picked in the tree; otherwise every group it can take. */
+	picked: boolean;
+	/** The size of what it would make, in words. */
+	size?: string;
+	/** That size is past what it may make, so running it would be refused. */
+	over?: true;
 }
 
 /** One column: the selection (`current`), or the selection with one more object of the last kind ('*' for any). */

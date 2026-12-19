@@ -755,10 +755,14 @@ class AnalyzeState {
 	/**
 	 * Whether the objects picked are still those the open form opened on. Picks under them
 	 * (records, modes, parts) keep it; any other object picked, added or left out returns the
-	 * pane to the table, so it always offers what the selection can take.
+	 * pane to the table, so it always offers what the selection can take. Element groups picked
+	 * beside the objects bring their geometry into the selection, and that keeps it too:
+	 * `loadActions` closes a form whose operation takes no groups.
 	 */
 	private formFollows(): boolean {
-		return this.formFor === objectsKey(this.app.project.selection.objects);
+		const { objects, part } = this.app.project.selection;
+		if (this.formFor === objectsKey(objects)) return true;
+		return part?.kind === 'group' && this.formFor === objectsKey(objects.filter((name) => name !== part.name));
 	}
 
 	/** Back from a form to the table; a preview it had drawn goes with it, since nothing ran. */

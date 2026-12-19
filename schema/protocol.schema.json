@@ -880,7 +880,12 @@
           "type": "object", "required": ["value", "label", "suffix"], "additionalProperties": false,
           "properties": {"value": {"type": "string"}, "label": {"type": "string"}, "suffix": {"type": "string"}}
         }},
-        "labels": {"type": "object", "additionalProperties": {"type": "object", "additionalProperties": {"type": "string"}}}
+        "labels": {"type": "object", "additionalProperties": {"type": "object", "additionalProperties": {"type": "string"}}},
+        "reads": {
+          "type": "object", "required": ["groups", "picked"], "additionalProperties": false,
+          "properties": {"groups": {"type": "array", "items": {"type": "string"}}, "picked": {"type": "boolean"},
+            "size": {"type": "string"}, "over": {"const": true}}
+        }
       }
     },
     "solidRow": {

@@ -329,6 +329,36 @@ def test_a_set_too_large_is_refused_with_its_size(monkeypatch):
     assert es.element_shapes(geometry, shapes, modes=[6]).num_shapes == 1
 
 
+def test_a_set_too_large_says_what_would_fit(monkeypatch):
+    """The refusal names how many modes fit and the groups that take the most, largest
+    first, so what to leave out can be chosen: and what it says fits does, one more not."""
+    geometry = _cells(along=4)
+    shapes = Model.from_geometry(geometry).eigensolution(num_modes=8)
+    # 3 bricks at 9 points and 2 wedges at 7, 96 bytes a point and mode: 3936 a mode
+    monkeypatch.setattr(es, 'LIMIT', 3 * 3936)
+    with pytest.raises(ValueError) as refused:
+        es.element_shapes(geometry, shapes)
+    assert str(refused.value).endswith(
+        'Up to 3 modes would fit. The largest groups are bricks (3 elements, 20.2 kB), '
+        'wedges (2 elements, 10.5 kB)')
+    assert es.element_shapes(geometry, shapes, modes=[5, 6, 7]).num_shapes == 3
+    with pytest.raises(ValueError, match='Up to 3 modes would fit'):
+        es.element_shapes(geometry, shapes, modes=[4, 5, 6, 7])
+    # one group read: there is no other to leave out, so none is named
+    bricks = int(geometry.group_id[list(geometry.group_name).index('bricks')])
+    monkeypatch.setattr(es, 'LIMIT', 3 * 9 * 96)
+    with pytest.raises(ValueError, match=r'Up to 1 mode would fit$'):
+        es.element_shapes(geometry, shapes, groups=[bricks])
+    monkeypatch.setattr(es, 'LIMIT', 1000)
+    with pytest.raises(ValueError, match=r'Not even one mode would fit$'):
+        es.element_shapes(geometry, shapes, groups=[bricks])
+
+
+def test_sizes_are_said_in_the_units_the_limit_is():
+    assert [es.size_text(n) for n in (2048, 26 * 2 ** 20, 1.59 * 2 ** 30)] == [
+        '2.0 kB', '26.0 MB', '1.6 GB']
+
+
 def _project():
     import hertzforge
 

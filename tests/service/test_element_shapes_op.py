@@ -30,9 +30,9 @@ def _state():
     return state
 
 
-def _row(state, objects, op, records=None):
+def _row(state, objects, op, records=None, part=None):
     columns = projects.actions(state, {'objects': objects, 'records': records or {},
-                                       'part': None})['table']['columns']
+                                       'part': part})['table']['columns']
     return next((row for column in columns for row in column['rows'] if row['id'] == op),
                 None)
 
@@ -198,3 +198,165 @@ def test_with_its_shape_set_gone_the_set_is_drawn_still():
     assert all(np.abs(m['shape']).max() == 0 for m in view['modes'])
     assert 'was read from is gone, so its modes are drawn still' in view['note']
     assert np.abs(view['element_values']['shapes']).max() > 0
+
+
+def _group(state, *names):
+    """Element groups of Cells picked in the tree, as the shell sends them."""
+    cells = state.project['Cells']
+    ids = [int(cells.group_id[list(cells.group_name).index(name)]) for name in names]
+    return {'kind': 'group', 'id': ids[0], **({'ids': ids} if len(ids) > 1 else {})}
+
+
+def _rows(views):
+    return {row['label']: row['value'] for view in views if view['view'] == 'reading'
+            for row in view['rows']}
+
+
+def test_the_element_groups_picked_in_the_tree_are_the_ones_read():
+    """Picked beside the shape set, with the modes picked under it: the form has no field
+    for them, since the tree does not show a named group's number."""
+    state = _state()
+    wedges = _group(state, 'wedges')
+    row = _row(state, ['Cells', 'Cells Modes'], OP, {'Cells Modes': [6]}, wedges)
+    assert row is not None and row['ready']
+    assert row['fill'] == {'source': 'Cells Modes', 'groups': str(wedges['id']), 'modes': '7'}
+    assert {'groups', 'modes'} <= set(row['omit'])
+    views = _run(state, OP, row['fill'])
+    rows = _rows(views)
+    assert rows['Element groups'] == 'wedges (2 elements)'
+    # 2 wedges at 7 points, 12 values of 8 bytes each, one mode
+    assert rows['Size'] == '1.3 kB of the 1 GB a set may hold'
+    assert len(state.project[rows['Added']].elements) == 2
+    both = _row(state, ['Cells', 'Cells Modes'], OP, None, _group(state, 'bricks', 'wedges'))
+    assert both['fill']['groups'] == '1, 2'
+
+
+def test_with_no_group_picked_every_group_of_solids_is_read_and_named():
+    state = _state()
+    for objects in (['Cells Modes'], ['Cells', 'Cells Modes']):
+        row = _row(state, objects, OP)
+        assert row['ready'] and row['fill']['groups'] == '' and 'groups' in row['omit']
+    rows = _rows(_run(state, OP, row['fill']))
+    assert rows['Element groups'] == 'bricks (3 elements), wedges (2 elements)'
+
+
+def test_groups_picked_alone_do_not_offer_to_read_strain():
+    """With no shape set picked there is nothing to read."""
+    state = _state()
+    for op in (OP, 'project.color_element_shapes', 'project.plan_instrumentation'):
+        assert _row(state, ['Cells'], op, None, _group(state, 'bricks')) is None
+
+
+def test_groups_of_another_geometry_are_refused_with_both_named():
+    state = _state()
+    state.project.add('Other', _cells(along=4))
+    row = _row(state, ['Other', 'Cells Modes'], OP, None, _group(state, 'bricks'))
+    assert row is not None and not row['ready']
+    assert row['reason'] == 'The element groups picked are on Other, and Cells Modes is on Cells'
+
+
+def test_groups_with_no_solids_are_refused_before_the_form_opens():
+    state = _state()
+    cells = state.project['Cells']
+    cells.elem_type = np.where(cells.elem_type == 112, 161, cells.elem_type)
+    cells.elem_conn = [c[:1] if t == 161 else c
+                       for c, t in zip(cells.elem_conn, cells.elem_type, strict=True)]
+    assert _row(state, ['Cells', 'Cells Modes'], OP, None, _group(state, 'bricks'))['ready']
+    row = _row(state, ['Cells', 'Cells Modes'], OP, None, _group(state, 'wedges'))
+    assert not row['ready'] and row['reason'] == 'It has no solid elements'
+
+
+def test_color_by_colors_the_groups_picked_and_names_them():
+    state = _state()
+    added = state.project.element_shapes('Cells Modes', modes=[6, 7])
+    wedges = _group(state, 'wedges')
+    op = 'project.color_element_shapes'
+    row = _row(state, ['Cells', added], op, {added: [1]}, wedges)
+    assert row['ready'] and row['live'] and row['shows']
+    assert row['fill'] == {'object': added, 'color_groups': str(wedges['id']), 'modes': '2'}
+    assert {'color_groups', 'modes'} <= set(row['omit'])
+    (view,) = _run(state, op, row['fill'])
+    assert view['element_values']['elements'] == 2
+    assert view['note'] == 'colored: wedges (2 elements)'
+    whole = _row(state, [added], op)
+    (view,) = _run(state, op, whole['fill'])
+    assert view['element_values']['elements'] == 5 and 'note' not in view
+
+
+def test_play_strain_and_stress_colors_the_groups_picked():
+    from hertzforge.core.data import TimeHistory
+
+    state = _state()
+    added = state.project.element_shapes('Cells Modes', modes=[6])
+    state.project.add('Clip', TimeHistory(np.arange(3) / 10.0, [[0.0, 1e-6, 0.0]], ['M7'],
+                                          ordinate_dim='modal_length'))
+    op = 'project.play_element_shapes'
+    row = _row(state, ['Cells', added, 'Clip'], op, None, _group(state, 'wedges'))
+    assert row['ready'] and row['fill']['color_groups'] == str(_group(state, 'wedges')['id'])
+    assert 'color_groups' in row['omit']
+    view = _run(state, op, {**row['fill'], 'component': 'von_mises'})[0]
+    assert view['element_values']['elements'] == 2
+    assert view['note'].startswith('colored: wedges (2 elements)')
+
+
+def test_plan_instrumentation_takes_the_groups_picked():
+    state = _state()
+    op = 'project.plan_instrumentation'
+    bricks = _group(state, 'bricks')
+    row = _row(state, ['Cells', 'Cells Modes'], op, None, bricks)
+    assert row['ready'] and row['fill']['groups'] == str(bricks['id'])
+    assert 'groups' in row['omit']
+    assert _rows(_run(state, op, {**row['fill'], 'edge_distance': 0.0}))[
+        'Element groups'] == 'bricks (3 elements)'
+
+
+def test_a_reading_of_many_groups_names_the_first_and_counts_the_rest():
+    from hertzforge.core.mesh import assemble, block
+    from hertzforge.service.ops_element_shapes import groups_text
+
+    model = assemble(*(block([2 * k, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], 1.0, f'B{k}')
+                       for k in range(8)))
+    said = groups_text(model, model.elem_id)
+    assert said.startswith('B0 (1 element), B1 (1 element)') and said.endswith(
+        'B5 (1 element), 2 more groups')
+
+
+def test_the_form_says_what_it_would_read_and_its_size_before_it_is_run(validate, monkeypatch):
+    """The groups by name, whether they were picked, and the set's size, which follow the
+    picks; a set past the limit says so before it is run."""
+    from hertzforge.core import element_shapes as es
+
+    state = _state()
+    whole = _row(state, ['Cells Modes'], OP)['reads']
+    # 3 bricks at 9 points and 2 wedges at 7, 96 bytes a point, for 9 modes
+    assert whole == {'groups': ['bricks (3 elements)', 'wedges (2 elements)'], 'picked': False,
+                     'size': '34.6 kB of the 1 GB a set may hold'}
+    picked = _row(state, ['Cells', 'Cells Modes'], OP, {'Cells Modes': [6]},
+                  _group(state, 'wedges'))
+    assert picked['reads'] == {'groups': ['wedges (2 elements)'], 'picked': True,
+                               'size': '1.3 kB of the 1 GB a set may hold'}
+    read = state.project[_rows(_run(state, OP, picked['fill']))['Added']]
+    assert read.strain.nbytes + read.stress.nbytes == es.read_size(
+        state.project['Cells'], [_group(state, 'wedges')['id']], 1).total
+    validate(projects.actions(state, {'objects': ['Cells Modes'], 'records': {}, 'part': None}),
+             'actions')
+    monkeypatch.setattr(es, 'LIMIT', 3 * 3936)
+    over = _row(state, ['Cells Modes'], OP)['reads']
+    assert over['over'] is True
+    assert over['size'].endswith('GB a set may hold. Up to 3 modes would fit')
+    assert 'over' not in _row(state, ['Cells Modes'], OP, {'Cells Modes': [6, 7, 8]})['reads']
+
+
+def test_the_coloring_and_planning_forms_name_their_groups_too():
+    state = _state()
+    added = state.project.element_shapes('Cells Modes', groups=['bricks'], modes=[6])
+    color = 'project.color_element_shapes'
+    # what the set holds, not what the model has
+    assert _row(state, [added], color)['reads'] == {
+        'groups': ['bricks (3 elements)'], 'picked': False}
+    missed = _row(state, ['Cells', added], color, None, _group(state, 'wedges'))
+    assert not missed['ready']
+    assert missed['reason'] == f'{added} read no element of wedges; it read bricks'
+    plan = _row(state, ['Cells', 'Cells Modes'], 'project.plan_instrumentation', None,
+                _group(state, 'wedges'))
+    assert plan['reads'] == {'groups': ['wedges (2 elements)'], 'picked': True}

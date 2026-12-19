@@ -40,7 +40,7 @@ over when no groups are named.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 
@@ -59,6 +59,8 @@ QUANTITIES = ('strain', 'stress')
 #: at nine points each, for sixty modes, are 2.7 GB, so a set this size
 #: is refused with the count, and its groups or modes chosen instead
 LIMIT = 2 ** 30
+#: a solid's stress points, by its node count: its centroid and then its volume rule's
+_POINTS = {8: 9, 6: 7, 4: 2, 10: 28}
 #: how many elements are read at once, which bounds the working arrays
 CHUNK = 4096
 #: the kinds of element group that hold no strain field, passed over
@@ -289,6 +291,76 @@ def _elements_chosen(geometry: Geometry, groups: Sequence[int] | None) -> np.nda
     return np.asarray(rows, dtype=np.int64)
 
 
+def size_text(size: float) -> str:
+    """A size in bytes in words, in the units `LIMIT` is stated in."""
+    if size >= 0.1 * 2 ** 30:
+        return f'{size / 2 ** 30:.1f} GB'
+    if size >= 0.1 * 2 ** 20:
+        return f'{size / 2 ** 20:.1f} MB'
+    return f'{size / 2 ** 10:.1f} kB'
+
+
+class ReadSize(NamedTuple):
+    """What reading a model's strain and stress would hold (`read_size`)."""
+
+    #: the elements read in each group, by group id, in the geometry's order
+    elements: dict[int, int]
+    #: the bytes of strain and stress of each of those groups
+    group_bytes: dict[int, int]
+    #: the bytes of them all, held against `LIMIT`
+    total: int
+    #: how many modes of these groups `LIMIT` would hold
+    modes_that_fit: int
+
+    def modes_text(self) -> str:
+        """How many modes would fit, as the refusal and the form say it."""
+        if not self.modes_that_fit:
+            return 'Not even one mode would fit'
+        return f'Up to {self.modes_that_fit:,} mode{"s" * (self.modes_that_fit != 1)} would fit'
+
+
+def read_size(geometry: Geometry, groups: Sequence[int] | None, modes: int) -> ReadSize:
+    """The size of the set `element_shapes` would read from the solids of `groups` (every
+    group when None) for this many modes, from the element types alone: nothing is read."""
+    from .fem import SOLID_CODES
+
+    kinds, at = np.unique(np.asarray(geometry.elem_type, dtype=np.int64), return_inverse=True)
+    per_kind = [_POINTS[count] if shape == 'volume' and count in SOLID_CODES else 0
+                for _name, count, shape in (ELEMENT_TYPES.get(int(k), ('', 0, '')) for k in kinds)]
+    points = np.asarray(per_kind, dtype=np.int64)[at]
+    read = points > 0
+    group_of = np.asarray(geometry.elem_group, dtype=np.int64)
+    if groups is not None:
+        read &= np.isin(group_of, [int(g) for g in groups])
+    ids, where = np.unique(group_of[read], return_inverse=True)
+    counts = np.bincount(where, minlength=len(ids)).tolist()
+    held = np.bincount(where, weights=points[read], minlength=len(ids)).astype(np.int64).tolist()
+    per_point = 2 * len(COMPONENTS) * 8
+    order = [int(g) for g in geometry.group_id]
+    found = {g: k for k, g in enumerate(ids.tolist())}
+    inside = [g for g in order if g in found]
+    total_points = sum(held)
+    return ReadSize({g: counts[found[g]] for g in inside},
+                    {g: held[found[g]] * per_point * modes for g in inside},
+                    total_points * per_point * modes,
+                    LIMIT // (total_points * per_point) if total_points else 0)
+
+
+def _what_fits(geometry: Geometry, size: ReadSize) -> str:
+    """What would bring a set past `LIMIT` under it: how many modes fit with the groups
+    it reads, and the largest of those groups with their sizes."""
+    said = [size.modes_text()]
+    if len(size.elements) > 1:
+        names = {int(g): str(name).strip()
+                 for g, name in zip(geometry.group_id, geometry.group_name)}
+        largest = sorted(size.group_bytes, key=lambda g: -size.group_bytes[g])[:3]
+        said.append('The largest groups are ' + ', '.join(
+            f'{names.get(g) or f"element group {g}"} ({size.elements[g]:,} '
+            f'element{"s" * (size.elements[g] != 1)}, {size_text(size.group_bytes[g])})'
+            for g in largest))
+    return '. '.join(said)
+
+
 def _translations(shapes: ShapeSet, geometry: Geometry, nodes: np.ndarray,
                   modes: np.ndarray) -> np.ndarray:
     """(nodes, 3, modes): each node's global translations in each mode.
@@ -366,8 +438,7 @@ def element_shapes(geometry: Geometry, shapes: ShapeSet,
     picked = _picked_modes(shapes, modes)
     rows = _elements_chosen(geometry, groups)
     sizes = np.array([len(geometry.elem_conn[r]) for r in rows])
-    # a centroid and then the rule's points: 9, 7, 2 and 28 rows
-    per_element = {8: 9, 6: 7, 4: 2, 10: 28}
+    per_element = _POINTS
     total = int(sum(per_element[n] for n in sizes))
     needed = 2 * total * 6 * len(picked) * 8
     if needed > LIMIT:
@@ -375,7 +446,8 @@ def element_shapes(geometry: Geometry, shapes: ShapeSet,
             f'{len(rows):,} elements at {total:,} stress points for {len(picked)} modes '
             f'is {needed / 2 ** 30:.1f} GB of strain and stress, past the '
             f'{LIMIT / 2 ** 30:.0f} GB an element shape set holds: choose fewer element '
-            'groups or fewer modes')
+            f'groups or fewer modes. '
+            f'{_what_fits(geometry, read_size(geometry, groups, len(picked)))}')
 
     properties = dict(getattr(geometry, 'group_properties', {}) or {})
     group_of = np.asarray(geometry.elem_group, dtype=np.int64)

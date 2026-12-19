@@ -106,7 +106,7 @@ def test_a_principal_stress_scale_runs_over_its_largest_magnitude():
     ({'quantity': 'strain', 'component': 'von_mises'}, 'von mises is a stress; strain is colored'),
     ({'quantity': 'strain', 'component': 'xx', 'color_max': 1.0},
      'a stated color scale is a stress'),
-    ({'color_groups': '7'}, r'read no element of group 7; it read groups 1, 2'),
+    ({'color_groups': '7'}, r'read no element of Element group 7; it read bricks, wedges$'),
 ])
 def test_a_coloring_that_cannot_be_read_one_way_is_refused(fill, said):
     state = _state()
@@ -156,7 +156,9 @@ def test_the_action_is_offered_with_the_set_and_its_clip_picked_and_drawn_live(t
     added = _clip(state)
     row = _row(state, [added, 'Clip'], PLAY)
     assert row is not None and row['ready']
-    assert row['fill'] == {'object': added, 'data': 'Clip', 'data_records': ''}
+    assert row['fill'] == {'object': added, 'data': 'Clip', 'data_records': '',
+                           'color_groups': ''}
+    assert 'color_groups' in row['omit'], 'the groups are picked in the tree, not typed'
     assert row['live'] and row['shows']
     color = _row(state, [added], 'project.color_element_shapes')
     assert color['live'] and color['shows']

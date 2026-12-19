@@ -16,6 +16,7 @@ the nodes. The rest of the model is drawn gray.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
@@ -152,10 +153,60 @@ def colored_elements(geometry: Any, name: str, shapes: Any, groups: str) -> np.n
     held = np.array([group_of[int(e)] for e in elements], dtype=np.int64)
     mask = np.isin(held, wanted)
     if not mask.any():
-        have = ', '.join(str(g) for g in sorted(set(held.tolist())))
-        raise ValueError(f'{name} read no element of group {", ".join(map(str, wanted))}; '
-                         f'it read groups {have}')
+        names = _group_names(geometry)
+        raise ValueError(f'{name} read no element of {", ".join(names(g) for g in wanted)}; '
+                         f'it read {", ".join(names(g) for g in sorted(set(held.tolist())))}')
     return mask
+
+
+#: how many element groups a reading or a note names before it counts the rest
+NAMED = 6
+
+
+def _group_names(geometry: Any) -> Callable[[int], str]:
+    """What each element group is called, as the tree lists it: its name, or its number
+    when it has none."""
+    names = {int(g): str(n).strip() for g, n in
+             zip(geometry.group_id, geometry.group_name, strict=True)}
+    return lambda group: names.get(int(group)) or f'Element group {int(group)}'
+
+
+def group_words(geometry: Any, elements: Any) -> list[str]:
+    """The element groups `elements` (ids) are in, by name, with how many of them each
+    holds, in the geometry's own order; past `NAMED` of them, the rest are counted."""
+    wanted = np.isin(np.asarray(geometry.elem_id), np.asarray(elements))
+    ids, counts = np.unique(np.asarray(geometry.elem_group)[wanted], return_counts=True)
+    held = dict(zip(ids.tolist(), counts.tolist(), strict=True))
+    names = _group_names(geometry)
+    said = [f'{names(g)} ({held[g]:,} element{"s" * (held[g] != 1)})'
+            for g in (int(g) for g in geometry.group_id) if g in held]
+    more = len(said) - NAMED
+    return said[:NAMED] + ([f'{more} more group{"s" * (more != 1)}'] if more > 0 else [])
+
+
+def groups_text(geometry: Any, elements: Any) -> str:
+    """`group_words` in one line."""
+    return ', '.join(group_words(geometry, elements))
+
+
+def elements_of(geometry: Any, groups: Any) -> np.ndarray:
+    """The ids of the elements in these element groups."""
+    return np.asarray(geometry.elem_id)[
+        np.isin(np.asarray(geometry.elem_group), [int(g) for g in groups])]
+
+
+def strain_reads(geometry: Any, groups: list[int] | None, modes: int) -> dict[str, Any]:
+    """What Strain and Stress would read, for its form to show before it is run: the
+    element groups by name, and the set's size, `over` when it is past what one holds."""
+    from hertzforge.core.element_shapes import LIMIT, read_size, size_text
+
+    size = read_size(geometry, groups, modes)
+    over = size.total > LIMIT
+    limit = f'{LIMIT / 2 ** 30:.0f} GB a set may hold'
+    said = (f'{size_text(size.total)}, past the {limit}. {size.modes_text()}' if over
+            else f'{size_text(size.total)} of the {limit}')
+    return {'groups': group_words(geometry, elements_of(geometry, size.elements)),
+            'size': said, **({'over': True} if over else {})}
 
 
 def element_field(geometry: Any, name: str, shapes: Any, rows: list[int], quantity: str,
@@ -260,6 +311,8 @@ def element_view(project: Any, name: str, picked: list[int] | None = None,
     # the geometry's own view, so a model built with Y up opens upright, as `show` draws it
     _home(project, [out], [geometry_name])
     notes = []
+    if color_groups.strip():
+        notes.append(f'colored: {groups_text(geometry, shapes.elements[mask])}')
     if any(shapes.frequency[k] == 0.0 for k in picks):
         notes.append('a rigid-body mode at 0 Hz strains nothing, and is drawn at zero')
     if modal is None:
@@ -289,9 +342,14 @@ def played_rows(project: Any, name: str, basis: str, played: list[int]) -> list[
     return [where[s] for s in played]
 
 
-def _read_rows(shapes: Any) -> list[dict]:
+def _read_rows(geometry: Any, shapes: Any) -> list[dict]:
+    from hertzforge.core.element_shapes import LIMIT, size_text
+
     energy = shapes.strain_energy()
-    return [v.row('Elements', float(len(shapes.elements)), '', 'info'),
+    return [v.row('Element groups', groups_text(geometry, shapes.elements), None, 'info'),
+            v.row('Size', f'{size_text(shapes.strain.nbytes + shapes.stress.nbytes)} of the '
+                  f'{LIMIT / 2 ** 30:.0f} GB a set may hold', None, 'info'),
+            v.row('Elements', float(len(shapes.elements)), '', 'info'),
             v.row('Stress points', float(shapes.num_points), '', 'info'),
             v.row('Modes', float(shapes.num_shapes), '', 'info'),
             v.row('Largest strain energy', float(energy.max()) if len(energy) else 0.0,
@@ -325,7 +383,7 @@ def element_shapes(project: Any, params: dict[str, Any]) -> list[dict]:
     shapes = project[added]
     view = element_view(project, added, None, params['quantity'], params['component'])
     return [view, v.reading(f'{added}: strain and stress at {len(shapes.elements):,} elements',
-                            [v.row('Added', added, None, 'info'), *_read_rows(shapes)])]
+                            [v.row('Added', added, None, 'info'), *_read_rows(geometry, shapes)])]
 
 
 def color_element_shapes(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -362,6 +420,10 @@ def play_element_shapes(project: Any, params: dict[str, Any]) -> list[dict]:
     views, notes = modal_motion_of(project, found[0], data, picks, source, coloring)
     if not views:
         raise refused(notes[0] if notes else f'{data} holds no modal coordinates to play')
+    if params.get('color_groups', '').strip():
+        held = project[name]
+        mask = colored_elements(found[1], name, held, params['color_groups'])
+        notes = [f'colored: {groups_text(found[1], held.elements[mask])}', *notes]
     if notes:
         views[0]['note'] = '; '.join(notes)
     return views

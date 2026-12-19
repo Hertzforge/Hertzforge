@@ -9,11 +9,16 @@ element variables, and keeps them as an element shape set beside the shape set t
 
 In the app, pick a shape set solved on a model of solids (Solve Modes) and run Strain and Stress.
 The form previews the model with each element colored by one component while you type; Apply adds
-the set to the shape set's group. Leave Element groups blank to read every group of solids, or give
-the groups wanted, by number. Pick modes in the tree to read only those. Strain and stress of a
-large model take a lot of memory: the RC plate's 52,000 bricks at nine stress points each, for 38
-modes, are 1.6 GB, and a set past 1 GB is refused with its size, so pick the groups the question is
-about (the RC's channels and beam are 800 bricks).
+the set to the shape set's group. It reads what is picked in the tree: every mode unless some are
+picked under the shape set, and every group of solids unless element groups are picked beside it. To
+pick them, Cmd-click (Ctrl-click on Windows and Linux) each group under the model's geometry with
+the shape set still picked; the form can be open while you do. The form names the groups it will
+read and says how large the set will be before you run it.
+
+Strain and stress of a large model take a lot of memory: the RC plate's 52,000 bricks at nine stress
+points each, for 38 modes, are 1.6 GB. A set past 1 GB is refused with its size, how many modes
+would fit and the groups that take the most, so pick the groups the question is about (the RC's
+channels and beam are 800 bricks).
 
 From Python:
 
@@ -95,9 +100,10 @@ values, dofs, report = project.gauge_strains('RC Plate Modes', 'RC Plate Channel
 The set opens on its model, animated in the modes picked, with each element read drawn in its own
 flat color at its centroid, in the display system's units (psi in the inch systems); the rest of
 the model is drawn gray. Color By draws it by another quantity and scalar: one component of the
-strain, or for stress also von Mises, Tresca or a principal stress. It can limit the colors to some
-of the element groups read, and state the top of the color scale. Each mode's scalar is formed
-from its tensor at each point of its cycle, so the colors swing with the shape; a component runs
+strain, or for stress also von Mises, Tresca or a principal stress. With element groups picked in
+the tree beside the set, only theirs are colored, and the view's note names them. Its form can state
+the top of the color scale. Each mode's scalar is formed from its tensor at each point of its cycle,
+so the colors swing with the shape; a component runs
 from minus the mode's largest value to plus it, von Mises and Tresca from zero. The view reads the
 displacement from the shape set the strain was read from; with that set gone, the modes are drawn
 still.
@@ -106,9 +112,9 @@ still.
 
 Modal coordinates played on the model color the elements the same way. Pick the geometry, the
 shape set, the modal displacements and the element shape set together, or pick the element shape
-set and the clip and run Play Strain/Stress, whose form says what to color by, which groups, and
-the top of the scale. At every frame each element's tensor is the sum over the played modes of its
-stress shape times the mode's coordinate at that instant, and the color is the scalar of that sum:
+set and the clip and run Play Strain/Stress, whose form says what to color by and the top of the
+scale; element groups picked beside them are the ones colored. At every frame each element's tensor
+is the sum over the played modes of its stress shape times the mode's coordinate at that instant, and the color is the scalar of that sum:
 the service sends each mode's tensors once, and the 3-D view sums them as it sums the displacement,
 so a long clip on a large model is never stored element by element in time. The scale is the
 clip's largest value of the scalar over every element and frame, or the value stated, so every

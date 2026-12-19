@@ -159,6 +159,15 @@ PICKED = {'project.synthesize_modal_frfs': {'modes': 'source'},
           'project.projection_overlay': _TWO_SETS,
                 'project.mac': _TWO_SETS}
 
+#: the actions on an object solved or read on a model that also take some of the model's
+#: element groups: the param naming the object, and the one that takes the groups. The groups
+#: are the ones picked in the tree beside the object, every one when none is, and the form
+#: has no field for them: a group's number is not shown beside its name
+GROUPS_BESIDE = {'project.element_shapes': ('source', 'groups'),
+                 'project.color_element_shapes': ('object', 'color_groups'),
+                 'project.play_element_shapes': ('object', 'color_groups'),
+                 'project.plan_instrumentation': ('source', 'groups')}
+
 #: the actions that read an object's Residual item, by the param naming the object: its
 #: `residual` param is filled from the tree, true when the Residual is picked or the object is
 #: selected whole and has one (`tree.residual_index`), and left off the form
@@ -277,6 +286,55 @@ def _holds_solids(geometry: Any, groups: list[Any]) -> bool:
     wanted = {int(g) for g in groups}
     return any(int(group) in wanted and ELEMENT_TYPES[int(code)][2] == 'volume'
                for code, group in zip(geometry.elem_type, geometry.elem_group, strict=True))
+
+
+def _groups_beside(project: Any, op: Operation, fill: dict[str, str], kinds: list[str],
+                   names: list[str], picked: list[Any]) -> str:
+    """Why `op` (`GROUPS_BESIDE`) cannot take the element groups `picked` with the object
+    it reads: they are another geometry's, or hold nothing it reads; '' when it can."""
+    holder = fill[GROUPS_BESIDE[op.id][0]]
+    stage = next(name for name, kind in zip(names, kinds, strict=True) if kind == 'geometry')
+    found = project.geometry_for(holder)
+    if found is None or found[0] != stage:
+        return (f'The element groups picked are on {stage}, and {holder} is on '
+                f'{found[0] if found else "no geometry"}')
+    if op.id == 'project.element_shapes' and not _holds_solids(project[stage], picked):
+        return f'{"They have" if len(picked) > 1 else "It has"} no solid elements'
+    if GROUPS_BESIDE[op.id][1] == 'color_groups':
+        from .ops_element_shapes import colored_elements
+
+        try:
+            colored_elements(project[stage], holder, project[holder],
+                             ', '.join(str(i) for i in picked))
+        except ValueError as error:
+            return str(error)
+    return ''
+
+
+def _reads(project: Any, op: Operation, fill: dict[str, str], modes: int,
+           picked: list[Any]) -> dict[str, Any]:
+    """What an action in `GROUPS_BESIDE` would take, for its form to show in place of the
+    field it has none of: the element groups by name, `picked` when they are the ones
+    picked in the tree, and for Strain and Stress the size of the set it would make."""
+    from .ops_element_shapes import colored_elements, elements_of, group_words, strain_reads
+    from .ops_modal_plan import plannable_groups
+
+    holder, key = GROUPS_BESIDE[op.id]
+    name = fill[holder]
+    found = project.geometry_for(name)
+    if found is None:
+        return {}
+    geometry, groups = found[1], [int(i) for i in picked]
+    if op.id == 'project.element_shapes':
+        said = strain_reads(geometry, groups or None, modes or project[name].num_shapes)
+    elif key == 'color_groups':
+        held = project[name]
+        said = {'groups': group_words(geometry, held.elements[
+            colored_elements(geometry, name, held, fill[key])])}
+    else:
+        said = {'groups': group_words(geometry, elements_of(
+            geometry, plannable_groups(geometry, fill[key])[0]))}
+    return {'reads': {**said, 'picked': bool(groups)}}
 
 
 def _made_of(project: Any, geometry: str, ids: list[Any]) -> bool:
@@ -757,7 +815,9 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
     where = verbs.part_key(part)
     for op in _rows_of(OPERATIONS):
         homes = verbs.homes_of(op.id)
-        if op.id in verbs.UNOFFERED or (where not in homes if homes else bool(where)):
+        beside = where == 'group' and op.id in GROUPS_BESIDE
+        if op.id in verbs.UNOFFERED or (
+                not beside and (where not in homes if homes else bool(where))):
             continue
         if not chosen:
             if not _object_params(op):
@@ -816,7 +876,11 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
         for param in op.params:
             if param.name in explicit:
                 continue
-            if param.name in PICKED_LISTS and param.type == 'string':
+            if param.name == GROUPS_BESIDE.get(op.id, ('', ''))[1]:
+                fill[param.name] = (', '.join(str(i) for i in verbs.picked_ids(part))
+                                    if beside else '')
+                unasked.append(param.name)
+            elif param.name in PICKED_LISTS and param.type == 'string':
                 fill[param.name] = picks_text(picked) if picked else ''
                 unasked.append(param.name)
             elif op.id in SETS_OF_HISTORIES and param.name in ('first_more', 'second_more'):
@@ -878,7 +942,12 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
             # a row's fill is text, a boolean's 'true' or 'false' (`Param.coerce`)
             fill['residual'] = 'true' if carried else 'false'
             unasked.append('residual')
-        if where in ('mate', 'solid', 'group') and part:
+        if beside:
+            said = _groups_beside(project, op, fill, kinds, names, verbs.picked_ids(part))
+            if said:
+                rows.append(_op_row(op, said, fill=fill, part=True))
+                continue
+        elif where in ('mate', 'solid', 'group') and part:
             # what is picked in the tree is what the row acts on
             picked = verbs.picked_ids(part)
             if op.id in verbs.TOGETHER.get(where, ()) and len(picked) < 2:
@@ -900,7 +969,11 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
                 continue
         if where == 'family' and any(p.name == 'family' for p in op.params):
             fill['family'] = str(part['id'])
-        more: dict[str, Any] = {'part': True} if homes else {}
+        more: dict[str, Any] = {'part': True} if homes or beside else {}
+        if op.id in GROUPS_BESIDE:
+            holder = fill[GROUPS_BESIDE[op.id][0]]
+            more.update(_reads(project, op, fill, len(records.get(holder, [])),
+                               verbs.picked_ids(part) if beside else []))
         if unasked:
             more['omit'] = list(dict.fromkeys(unasked))
         if named:

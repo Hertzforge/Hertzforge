@@ -122,6 +122,40 @@ describe('a form that previews', () => {
 		expect(a.reading).toBeNull();
 	});
 
+	it('stays open as element groups are picked beside its object, filled with them, and closes where it takes none', async () => {
+		const { app, a } = make();
+		const stub = app.analysis as unknown as { request: (method: string, params: Sent) => Promise<unknown> };
+		const answer = stub.request;
+		const strain = { ...addBlock, id: 'project.element_shapes', title: 'Strain and Stress', params: [{ name: 'groups', label: 'Element groups', type: 'string', default: '' }] } as unknown as OperationDescriptor;
+		app.catalog = { operations: [strain] } as never;
+		let takes = true;
+		Object.defineProperty(app.analysis, 'isOpen', { get: () => true });
+		const strainRow = (groups: string) => ({ ...row(strain), fill: { groups }, omit: ['groups'] }) as unknown as ActionRow;
+		stub.request = async (method, params) => {
+			if (method !== 'project.actions') return answer(method, params);
+			const part = (params as unknown as { part: { id: number; ids?: number[] } | null }).part;
+			return { table: { columns: [{ ...column, rows: takes ? [strainRow(part ? (part.ids ?? [part.id]).join(', ') : '')] : [] }] } };
+		};
+		const pick = async (act: () => void) => {
+			act();
+			await a.showSelection();
+			await vi.advanceTimersByTimeAsync(0);
+		};
+		await pick(() => app.project.clickObject('H', ['G', 'H']));
+		await a.perform(strainRow(''), column);
+		a.openForm();
+		await pick(() => app.project.clickPart('G', 'group', 2, { toggle: true }));
+		expect(app.project.selection.objects).toEqual(['G', 'H']);
+		expect(a.formOpen).toBe(true);
+		expect(a.currentValues.groups).toBe('2');
+		await pick(() => app.project.clickPart('G', 'group', 5, { toggle: true }));
+		expect(a.formOpen).toBe(true);
+		expect(a.currentValues.groups).toBe('2, 5');
+		takes = false;
+		await pick(() => app.project.clickPart('G', 'group', 7, { toggle: true }));
+		expect(a.formOpen).toBe(false);
+	});
+
 	it('Back takes a preview off the stage', async () => {
 		const { a } = make();
 		await a.perform(row(addBlock), column);
