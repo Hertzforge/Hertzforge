@@ -750,6 +750,52 @@ def test_sensors_short_of_independent_conditions_get_no_start_from_measured_moti
     assert max(misfits) < mg.GOOD_MISFIT, misfits
 
 
+@pytest.mark.parametrize('count', [3, 4])
+def test_a_start_ends_in_the_same_poses_from_any_basis_of_the_motion(count):
+    """Moving, turning or scaling a layout changes nothing that is fitted.
+    Steps along those directions were set by the last digits of the data,
+    and one start ended in a different minimum from each basis."""
+    from scipy.stats import special_ortho_group
+
+    sensors, basis = _random_layout((3,) * count)
+    rng = np.random.default_rng(3)
+    for _ in range(6):
+        start = rng.standard_normal(6 * count)
+        ends = [mg._refine(basis @ special_ortho_group.rvs(mg.MOTIONS, random_state=seed),
+                           sensors, start, 40) for seed in range(4)]
+        assert np.ptp([misfit for _poses, misfit in ends]) < 1e-6
+        assert np.ptp([poses for poses, _misfit in ends], axis=0).max() < 1e-6
+
+
+def _random_layout(kinds):
+    """Sensors of as many axes as `kinds` says, at places and turns drawn
+    once, and the subspace their motion spans with a little noise."""
+    rows = iter(range(sum(kinds)))
+    sensors = {node: [(next(rows), axis, 1.0) for axis in range(axes)]
+               for node, axes in enumerate(kinds)}
+    rng = np.random.default_rng(1)
+    lines = mg._lines(rng.standard_normal(6 * len(kinds)), sensors, sum(kinds))
+    return sensors, np.linalg.qr(lines + 2e-3 * rng.standard_normal(lines.shape))[0]
+
+
+def test_the_derivatives_of_a_fit_are_those_of_what_it_leaves():
+    """Against central differences of small turns and moves of each sensor."""
+    sensors, basis = _random_layout((3, 2, 1, 3))
+    poses = np.random.default_rng(5).standard_normal((4, 6))
+    layout, size, small = mg._layout(sensors), 1.7, 1e-6
+    given = mg._spanned(basis, sensors, poses, layout, size)[1]()
+    for column in range(poses.size):
+        ends = []
+        for way in (small, -small):
+            step = np.zeros(poses.size)
+            step[column] = way
+            step = step.reshape(-1, 6)
+            turned = Rotation.from_rotvec(step[:, :3]) * Rotation.from_rotvec(poses[:, :3])
+            moved = np.hstack([turned.as_rotvec(), poses[:, 3:] + step[:, 3:]])
+            ends.append(mg._spanned(basis, sensors, moved, layout, size)[0].ravel())
+        np.testing.assert_allclose(given[:, column], (ends[0] - ends[1]) / (2 * small), atol=1e-8)
+
+
 def test_too_few_sensors_to_look_into_a_poor_fit_say_only_that_it_is_poor():
     """Three tri-axial sensors and one of two axes have no linear start, so
     a poor fit of them is not looked into and a wrong label is not named:
