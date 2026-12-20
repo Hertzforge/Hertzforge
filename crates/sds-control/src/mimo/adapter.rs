@@ -28,7 +28,8 @@ use super::check::Validation;
 use super::driver::{
     Curve, DriveVerdict, Fault, Gates, IdentificationInfo, LawRef, MimoReport, MimoRunDriver,
     MimoRunHandle, MimoStatus, OverrideAck, OverrideReason, PackedBlock, Prediction,
-    QuantitySelector, Series, StartContext, StartWait, StopOutcome,
+    QuantitySelector, Series, StartContext, StartWait, StopOutcome, LIMITS_DIFFER, OVER_OWN_ABORT,
+    UNDER_OWN_ABORT,
 };
 use super::record::{self as mrec, Names};
 use super::setup::{ControlSpace, MimoSetup, RealMatrix, Reference};
@@ -1712,6 +1713,9 @@ pub fn quantity_of(
                 ("alarm lower", "Alarm low", Role::Tolerance),
                 ("abort upper", "Abort high", Role::Abort),
                 ("abort lower", "Abort low", Role::Abort),
+                ("over own abort", OVER_OWN_ABORT, Role::Other),
+                ("under own abort", UNDER_OWN_ABORT, Role::Other),
+                ("limits differ", LIMITS_DIFFER, Role::Other),
             ],
         )),
         QuantitySelector::OutOfTolerance => Some(lines_of(

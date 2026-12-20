@@ -10,7 +10,10 @@
 //! for heatmap rows and matrix blocks, nothing for numbers. A 72 by 72 matrix is
 //! never streamed whole.
 
-use super::driver::{Curve, MimoStatus, PackedBlock, QuantitySelector, Series};
+use super::driver::{
+    Curve, MimoStatus, PackedBlock, QuantitySelector, Series, LIMITS_DIFFER, OVER_OWN_ABORT,
+    UNDER_OWN_ABORT,
+};
 use super::setup::MimoSetup;
 use crate::codec::{Array, ArrayData, Arrays};
 use crate::protocol::{num, MethodError};
@@ -669,8 +672,11 @@ fn spectrum_view(
 }
 
 /// The error spread: each curve flat across its band or line ([`stepped_series`]), and its
-/// columns past abort where the highest control is over its abort line or the lowest is under
-/// it, so the view marks a bin where any control is out, as the matrix grid marks a control's.
+/// columns past abort where some control is past its own abort line ([`OVER_OWN_ABORT`],
+/// [`UNDER_OWN_ABORT`]), as the matrix grid marks a control's. The lines drawn are the
+/// tightest control's on each side; where the controls' limits differ ([`LIMITS_DIFFER`]) a
+/// curve past them may be inside its own control's, and the lines are named the tightest
+/// control's, before the name, so the shell still reads each line's side from its end.
 fn spread_view(
     arrays: &mut Arrays,
     title: &str,
@@ -679,40 +685,41 @@ fn spread_view(
     curves: &[Curve],
     width: usize,
 ) -> Value {
-    let kept: Vec<&Curve> = curves
+    let flags = [OVER_OWN_ABORT, UNDER_OWN_ABORT, LIMITS_DIFFER];
+    let flag = |name: &str| {
+        curves
+            .iter()
+            .find(|c| c.name == name && c.y.len() == x.len())
+            .map(|c| c.y.as_slice())
+    };
+    let differ = flag(LIMITS_DIFFER).is_some_and(|d| d.iter().any(|v| *v > 0.5));
+    let kept: Vec<Curve> = curves
         .iter()
-        .filter(|c| c.y.len() == x.len() && !c.y.is_empty())
+        .filter(|c| c.y.len() == x.len() && !c.y.is_empty() && !flags.contains(&c.name.as_str()))
+        .map(|c| {
+            let mut c = c.clone();
+            if differ && matches!(c.role, Role::Tolerance | Role::Abort) {
+                c.name = format!("Tightest control: {}", c.name);
+            }
+            c
+        })
         .collect();
     let groups = columns(x, width, true);
-    let of = |name: &str| kept.iter().find(|c| c.name == name).map(|c| c.y.as_slice());
-    let exceed = match (of("Highest control"), of("Lowest control")) {
-        (Some(hi), Some(lo)) => {
-            let (over, under) = (of("Abort high"), of("Abort low"));
-            let out = |i: usize| -> i8 {
-                if over.is_some_and(|a| a[i].is_finite() && hi[i] > a[i]) {
-                    1
-                } else if under.is_some_and(|a| a[i].is_finite() && lo[i] < a[i]) {
-                    -1
-                } else {
-                    0
-                }
-            };
-            Some(
-                groups
-                    .iter()
-                    .map(|g| {
-                        let states: Vec<i8> = g.clone().map(out).collect();
-                        if states.contains(&1) {
-                            1
-                        } else if states.contains(&-1) {
-                            -1
-                        } else {
-                            0
-                        }
-                    })
-                    .collect::<Vec<i8>>(),
-            )
-        }
+    let exceed = match (flag(OVER_OWN_ABORT), flag(UNDER_OWN_ABORT)) {
+        (Some(over), Some(under)) => Some(
+            groups
+                .iter()
+                .map(|g| {
+                    if g.clone().any(|i| over[i] > 0.5) {
+                        1
+                    } else if g.clone().any(|i| under[i] > 0.5) {
+                        -1
+                    } else {
+                        0
+                    }
+                })
+                .collect::<Vec<i8>>(),
+        ),
         _ => None,
     };
     let series = kept
@@ -1528,9 +1535,10 @@ mod tests {
         assert!(kind == "over" && x0 <= 3000.0 && x1 >= 3000.0, "{spans:?}");
     }
 
-    /// The spread marks a bin where the highest control is over its abort line or the lowest
-    /// under it, though its median never is; one control out among the lines a column holds
-    /// is still marked; and every curve is drawn flat across its bins, not banded.
+    /// The spread marks a bin where some control is past its own abort line, though its median
+    /// never is; one control out among the lines a column holds is still marked; a curve past
+    /// the drawn line marks nothing when no control is past its own; and every curve is drawn
+    /// flat across its bins, not banded.
     #[test]
     fn the_spread_marks_a_bin_where_any_control_is_out_and_is_drawn_flat() {
         let x: Vec<f64> = (1..=4000).map(|k| k as f64).collect();
@@ -1538,8 +1546,14 @@ mod tests {
         let n = x.len();
         let mut highest = vec![0.5; n];
         highest[2999] = 3.0;
+        // past the drawn line here, inside its own control's looser line
+        highest[1999] = 3.0;
         let mut lowest = vec![-0.5; n];
         lowest[499] = -3.0;
+        let mut over = vec![0.0; n];
+        over[2999] = 1.0;
+        let mut under = vec![0.0; n];
+        under[499] = 1.0;
         let curve = |name: &str, role: Role, y: Vec<f64>| Curve {
             name: name.into(),
             role,
@@ -1553,6 +1567,9 @@ mod tests {
             curve("Alarm low", Role::Tolerance, vec![-1.0; n]),
             curve("Abort high", Role::Abort, vec![2.0; n]),
             curve("Abort low", Role::Abort, vec![-2.0; n]),
+            curve(OVER_OWN_ABORT, Role::Other, over),
+            curve(UNDER_OWN_ABORT, Role::Other, under),
+            curve(LIMITS_DIFFER, Role::Other, vec![1.0; n]),
         ];
         for width in [200, 8000] {
             let mut arrays = Arrays::new();
@@ -1574,11 +1591,35 @@ mod tests {
             assert!(kind == "under" && x0 <= 500.0 && x1 >= 500.0, "{spans:?}");
             let (x0, x1, kind) = spans[1];
             assert!(kind == "over" && x0 <= 3000.0 && x1 >= 3000.0, "{spans:?}");
+            let names: Vec<&str> = view["series"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|s| s["name"].as_str().unwrap())
+                .collect();
+            // the flags are not drawn, and the lines say whose they are
+            assert_eq!(
+                names,
+                [
+                    "Lowest control",
+                    "Median",
+                    "Highest control",
+                    "Tightest control: Alarm high",
+                    "Tightest control: Alarm low",
+                    "Tightest control: Abort high",
+                    "Tightest control: Abort low",
+                ]
+            );
             for s in view["series"].as_array().unwrap() {
                 assert_eq!(s["shape"], "steps", "{}", s["name"]);
                 assert!(s.get("octave").is_none(), "{} is not banded", s["name"]);
             }
         }
+        // with every control's limits the same, the lines keep their names
+        let mut same = curves.clone();
+        same.last_mut().unwrap().y = vec![0.0; n];
+        let view = spread_view(&mut Arrays::new(), "Spread", &x, &edges, &same, 8000);
+        assert_eq!(view["series"][5]["name"], "Abort high");
         let groups = columns(&x, 200, true);
         let hi = stepped_series(&x, &edges, &curves[2], &groups);
         let e = hi.edges.as_ref().expect("edges");

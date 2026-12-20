@@ -14,6 +14,7 @@ use super::check::{self, Validation};
 use super::driver::{
     Curve, Fault, Gates, LawRef, MimoReport, MimoRunDriver, MimoStatus, OverrideAck,
     OverrideReason, PackedBlock, Prediction, QuantitySelector, Series, StartContext, StopOutcome,
+    LIMITS_DIFFER, OVER_OWN_ABORT, UNDER_OWN_ABORT,
 };
 use super::setup::{MimoSetup, Reference};
 use crate::protocol::{ErrorCode, MethodError};
@@ -1027,14 +1028,28 @@ impl MimoRunDriver for SimulatedMimoDriver {
                     e
                 };
                 let pick = |f: fn(&[f64]) -> f64| (0..lines).map(|l| f(&sorted(l))).collect();
+                // each control's own [below, above] bands, the tightest drawn on each side
+                let rows = &self.setup().controls;
+                let band = |i: usize| rows.get(i).map(|c| (c.alarm_db, c.abort_db));
                 let tightest = |f: fn(&super::setup::ControlRow) -> f64| {
-                    self.setup()
-                        .controls
-                        .iter()
-                        .map(f)
-                        .fold(f64::INFINITY, f64::min)
+                    rows.iter().map(f).fold(f64::INFINITY, f64::min)
                 };
-                let (al, ab) = (tightest(|c| c.alarm_db[1]), tightest(|c| c.abort_db[1]));
+                let (al_lo, al_hi) = (tightest(|c| c.alarm_db[0]), tightest(|c| c.alarm_db[1]));
+                let (ab_lo, ab_hi) = (tightest(|c| c.abort_db[0]), tightest(|c| c.abort_db[1]));
+                let past = |l: usize, above: bool| {
+                    let out = (0..n).any(|i| {
+                        let e = self.error_db(i, l, k);
+                        band(i).is_some_and(|(_, b)| if above { e > b[1] } else { e < -b[0] })
+                    });
+                    if out {
+                        1.0
+                    } else {
+                        0.0
+                    }
+                };
+                let differ = rows
+                    .windows(2)
+                    .any(|w| w[0].alarm_db != w[1].alarm_db || w[0].abort_db != w[1].abort_db);
                 Some(Series::Steps {
                     x: freqs.clone(),
                     edges: Arc::new(crate::views::bin_edges(&freqs)),
@@ -1042,10 +1057,25 @@ impl MimoRunDriver for SimulatedMimoDriver {
                         curve("Lowest control", Role::Other, pick(|e| e[0])),
                         curve("Median", Role::Measured, pick(|e| e[e.len() / 2])),
                         curve("Highest control", Role::Other, pick(|e| e[e.len() - 1])),
-                        curve("Alarm high", Role::Tolerance, vec![al; lines]),
-                        curve("Alarm low", Role::Tolerance, vec![-al; lines]),
-                        curve("Abort high", Role::Abort, vec![ab; lines]),
-                        curve("Abort low", Role::Abort, vec![-ab; lines]),
+                        curve("Alarm high", Role::Tolerance, vec![al_hi; lines]),
+                        curve("Alarm low", Role::Tolerance, vec![-al_lo; lines]),
+                        curve("Abort high", Role::Abort, vec![ab_hi; lines]),
+                        curve("Abort low", Role::Abort, vec![-ab_lo; lines]),
+                        curve(
+                            OVER_OWN_ABORT,
+                            Role::Other,
+                            (0..lines).map(|l| past(l, true)).collect(),
+                        ),
+                        curve(
+                            UNDER_OWN_ABORT,
+                            Role::Other,
+                            (0..lines).map(|l| past(l, false)).collect(),
+                        ),
+                        curve(
+                            LIMITS_DIFFER,
+                            Role::Other,
+                            vec![if differ { 1.0 } else { 0.0 }; lines],
+                        ),
                     ],
                 })
             }
