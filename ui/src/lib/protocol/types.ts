@@ -302,7 +302,17 @@ export interface ElementValues {
 	max: number[];
 	/** Whether `max` was stated rather than taken from the largest value shown. */
 	stated?: boolean;
+	/** What the elements can be colored by, in the menu's order, on a view the window can ask for another of. */
+	choices?: { value: string; label: string; group: string }[];
+	/** The one of `choices` these are. */
+	choice?: string;
 }
+
+/** `project.element_values`: another choice's colors for a drawing already there, without its faces. */
+export type ElementColors = Omit<ElementValues, 'triangles' | 'owner'>;
+
+/** The top of an element color scale as it was typed, in the unit it was typed in; null for the largest value shown. */
+export type ElementMax = { value: number; unit: string } | null;
 
 export interface Shape3DView {
 	view: 'shape3d';
@@ -913,16 +923,14 @@ export interface ActionRow {
 	labels?: Record<string, Record<string, string>>;
 	/** The element groups it would take, by name, for its form to show: they are picked in the tree, not typed. */
 	reads?: ActionReads;
+	/** What to know before clicking a row that has no form, shown on hover. */
+	tip?: string;
 }
 
 export interface ActionReads {
 	groups: string[];
 	/** The groups are the ones picked in the tree; otherwise every group it can take. */
 	picked: boolean;
-	/** The size of what it would make, in words. */
-	size?: string;
-	/** That size is past what it may make, so running it would be refused. */
-	over?: true;
 }
 
 /** One column: the selection (`current`), or the selection with one more object of the last kind ('*' for any). */
@@ -1002,6 +1010,10 @@ export interface ShowPrefs {
 	coherence_reading: 'curves' | 'map';
 	/** The quantity a data object's stage draws when it holds several; null for the largest. Not kept. */
 	quantity: string | null;
+	/** What an element shape set's elements are colored by: 'stress:von_mises', 'strain:xx'. */
+	element_color: string;
+	/** The top of their scale, as typed. Not kept. */
+	element_max: ElementMax;
 	/** A MAC as 3-D bars (the default) or the flat grid. The shell's own; not sent. */
 	bars: boolean;
 }

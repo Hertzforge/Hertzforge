@@ -99,6 +99,8 @@ VERB_WHEN: dict[str, tuple[tuple[str, ...], str]] = {
 
 #: the operations on the project row that run at once, asking nothing (Brandon, 2026-11-10)
 INSTANT = frozenset({'project.new_geometry', 'project.new_channel_table'})
+#: the operations on an object that run at once: everything they act on is picked in the tree
+PICKED_INSTANT = frozenset({'project.merge', 'project.element_shapes'})
 #: forms whose changes are stored as they are made, and drawn where they are seen. One that
 #: also makes something (Truncation, whose Apply adds the truncated history) keeps its Apply
 #: for that alone; the rest have none
@@ -106,8 +108,7 @@ LIVE = frozenset({'project.set_averaging', 'project.set_projection',
                   'project.set_time_comparison_window', 'project.set_truncation'})
 #: readings whose form has no Apply either: drawn as the form opens and again after each change,
 #: since running them changes nothing. Live rows that carry `shows`
-SHOWN_LIVE = frozenset({'project.wavelet', 'project.color_element_shapes',
-                        'project.play_element_shapes', 'project.shocks', 'project.cmif',
+SHOWN_LIVE = frozenset({'project.wavelet', 'project.shocks', 'project.cmif',
                         'project.reciprocal_pairs', 'project.rigid_body_check',
                         # a comparison's Scores: it keeps a window only when it is changed
                         'project.set_time_comparison_window'})
@@ -132,7 +133,6 @@ PICKED_ONE = frozenset({'record', 'drawn'})
 _TWO_SETS = {'first_modes': 'first', 'second_modes': 'second'}
 PICKED = {'project.synthesize_modal_frfs': {'modes': 'source'},
           'project.element_shapes': {'modes': 'source'},
-          'project.color_element_shapes': {'modes': 'object'},
           'project.transform': {'modes': 'shapes'},
           'project.project_onto_basis': {'modes': 'source'},
           'project.remove_internal_nodes': {'modes': 'shapes'},
@@ -164,8 +164,6 @@ PICKED = {'project.synthesize_modal_frfs': {'modes': 'source'},
 #: are the ones picked in the tree beside the object, every one when none is, and the form
 #: has no field for them: a group's number is not shown beside its name
 GROUPS_BESIDE = {'project.element_shapes': ('source', 'groups'),
-                 'project.color_element_shapes': ('object', 'color_groups'),
-                 'project.play_element_shapes': ('object', 'color_groups'),
                  'project.plan_instrumentation': ('source', 'groups')}
 
 #: the actions that read an object's Residual item, by the param naming the object: its
@@ -300,41 +298,25 @@ def _groups_beside(project: Any, op: Operation, fill: dict[str, str], kinds: lis
                 f'{found[0] if found else "no geometry"}')
     if op.id == 'project.element_shapes' and not _holds_solids(project[stage], picked):
         return f'{"They have" if len(picked) > 1 else "It has"} no solid elements'
-    if GROUPS_BESIDE[op.id][1] == 'color_groups':
-        from .ops_element_shapes import colored_elements
-
-        try:
-            colored_elements(project[stage], holder, project[holder],
-                             ', '.join(str(i) for i in picked))
-        except ValueError as error:
-            return str(error)
     return ''
 
 
-def _reads(project: Any, op: Operation, fill: dict[str, str], modes: int,
-           picked: list[Any]) -> dict[str, Any]:
+def _reads(project: Any, op: Operation, fill: dict[str, str], picked: list[Any]
+           ) -> dict[str, Any]:
     """What an action in `GROUPS_BESIDE` would take, for its form to show in place of the
     field it has none of: the element groups by name, `picked` when they are the ones
-    picked in the tree, and for Strain and Stress the size of the set it would make."""
-    from .ops_element_shapes import colored_elements, elements_of, group_words, strain_reads
+    picked in the tree. One with no form says where they are picked, in the row's `tip`."""
+    from .ops_element_shapes import PICK, elements_of, group_words
     from .ops_modal_plan import plannable_groups
 
     holder, key = GROUPS_BESIDE[op.id]
-    name = fill[holder]
-    found = project.geometry_for(name)
+    found = project.geometry_for(fill[holder])
     if found is None:
         return {}
-    geometry, groups = found[1], [int(i) for i in picked]
-    if op.id == 'project.element_shapes':
-        said = strain_reads(geometry, groups or None, modes or project[name].num_shapes)
-    elif key == 'color_groups':
-        held = project[name]
-        said = {'groups': group_words(geometry, held.elements[
-            colored_elements(geometry, name, held, fill[key])])}
-    else:
-        said = {'groups': group_words(geometry, elements_of(
-            geometry, plannable_groups(geometry, fill[key])[0]))}
-    return {'reads': {**said, 'picked': bool(groups)}}
+    if op.id in PICKED_INSTANT:
+        return {'tip': PICK}
+    groups = elements_of(found[1], plannable_groups(found[1], fill[key])[0])
+    return {'reads': {'groups': group_words(found[1], groups), 'picked': bool(picked)}}
 
 
 def _made_of(project: Any, geometry: str, ids: list[Any]) -> bool:
@@ -467,6 +449,8 @@ def defaults(project: Any, kinds: list[str], names: list[str],
 
         if _picked_data(project, names, records):
             return ['Stack'] if _together(project, names, records, PREFS) else []
+    if len(kinds) > 1 and 'element_shape_set' in kinds:
+        return ['Animate'] if _elements_drawn(project, kinds, names) else []
     if len(kinds) == 1:
         kind = kinds[0]
         if kind == 'shape_set':
@@ -492,6 +476,29 @@ def defaults(project: Any, kinds: list[str], names: list[str],
         history = next((n for n, k in zip(names, kinds, strict=False) if k == 'time_history'), None)
         return ['Animate'] if history is None or _holds_modal(project, history) else []
     return []
+
+
+def _elements_drawn(project: Any, kinds: list[str], names: list[str]) -> bool:
+    """Whether an element shape set draws with the rest of a selection
+    (`show._element_pick`): modal coordinates it plays, its geometry, and the shape set it
+    was read from."""
+    if sorted(set(kinds)) != sorted(kinds) or not set(kinds) <= {
+            'element_shape_set', 'time_history', 'geometry', 'shape_set'}:
+        return False
+    from .show import _element_source
+
+    if 'shape_set' in kinds and 'time_history' not in kinds:
+        return False
+    if len(names) != len(kinds):
+        return True
+    of = dict(zip(kinds, names, strict=True))
+    held = of['element_shape_set']
+    found = project.geometry_for(held)
+    if found is None or ('geometry' in of and of['geometry'] != found[0]):
+        return False
+    if 'shape_set' in of and of['shape_set'] != _element_source(project, held):
+        return False
+    return 'time_history' not in of or _holds_modal(project, of['time_history'])
 
 
 def _holds_modal(project: Any, name: str) -> bool:
@@ -971,9 +978,7 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
             fill['family'] = str(part['id'])
         more: dict[str, Any] = {'part': True} if homes or beside else {}
         if op.id in GROUPS_BESIDE:
-            holder = fill[GROUPS_BESIDE[op.id][0]]
-            more.update(_reads(project, op, fill, len(records.get(holder, [])),
-                               verbs.picked_ids(part) if beside else []))
+            more.update(_reads(project, op, fill, verbs.picked_ids(part) if beside else []))
         if unasked:
             more['omit'] = list(dict.fromkeys(unasked))
         if named:
@@ -1006,9 +1011,11 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
                 and not _shells_among(project[fill['geometry']], verbs.picked_ids(part))):
             # a thickness is a shell's: a group of solid or beam elements is not asked for one
             more['omit'] = [*more.get('omit', []), 'thickness']
-        if op.id in _ONE_TYPE:
-            # the objects picked are all a merge needs: it runs at once (Brandon, 2026-12-02)
+        if op.id in PICKED_INSTANT:
+            # what is picked is all it needs: it runs at once (Brandon, 2026-12-02 for Merge,
+            # 2026-12-20 for Strain/Stress)
             more['instant'] = True
+        if op.id in _ONE_TYPE:
             more['omit'] = list(dict.fromkeys([*more.get('omit', []), 'first', 'second']))
         if where == 'solids' and op.id in _adds():
             # a shape is made at once and then edited (Brandon, 2026-11-10)

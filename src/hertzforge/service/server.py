@@ -95,7 +95,8 @@ PROJECT_METHODS = ('project.claim', 'project.join', 'project.new', 'project.open
                    'project.duplicate', 'project.refresh',
                    'project.units', 'project.define_units', 'project.children', 'project.entity_rows',
                    'project.mesh_size', 'project.journal',
-                   'project.show', 'project.averaging', 'project.truncation',
+                   'project.show', 'project.element_values', 'project.averaging',
+                   'project.truncation',
                    'project.actions',
                    'project.setups', 'project.save_setup', 'project.open_setup',
                    'project.channel_table', 'project.put_channel_table',
@@ -105,7 +106,7 @@ PROJECT_METHODS = ('project.claim', 'project.join', 'project.new', 'project.open
 #: them; any other request forgets them as it starts and as it ends
 #: (`viz.geometry.drawing_once`)
 KEEPS_DRAWINGS = frozenset({'catalog.list', 'units.system', 'op.cancel', 'project.show',
-                            'project.actions', 'project.children'})
+                            'project.element_values', 'project.actions', 'project.children'})
 
 #: the requests that can bring objects into the project, after which what the action
 #: table will ask of them is read ahead (`Service.read_ahead`); an operation that changed
@@ -733,6 +734,11 @@ class Connection:
                 # the solids table says its lengths in words, as Move Part's own answer does
                 display_units.say_lengths(shown['views'], self.units)
             return shown
+        if method == 'project.element_values':
+            _only(params, ('objects', 'records', 'part', 'prefs'), method)
+            found = await call(projects.element_values, self.project, params)
+            return {'element_values': display_units.element_colors_in(
+                found['element_values'], found['motion_unit'], self.units)}
         if method == 'project.define_units':
             _only(params, ('name', 'units'), method)
             converted = await call(projects.define_units, self.project, params)
@@ -1077,7 +1083,7 @@ class Connection:
                                   'result': result})
             elif method in PROJECT_METHODS:
                 result = await self.project_request(method, params)
-                if method == 'project.show':
+                if method in ('project.show', 'project.element_values'):
                     # its views carry arrays, as an operation's do
                     frame = await self.service.in_worker(
                         frames.pack, {'type': 'response', 'id': ident, 'result': result})

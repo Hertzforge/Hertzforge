@@ -139,8 +139,8 @@ def animation_view(project: Any, geometry: str, data: str | None = None,
     `records` of `data` picked when given), or AnimationError saying why there is none. With
     `coloring` (`service.show.element_coloring`), an element shape set's elements are colored
     by their strain or stress as the model moves: the modal coordinates `data` played through
-    their shape set, or with no data the set's own modes, as the app's Play Strain and Stress
-    and Color By draw them."""
+    their shape set, or with no data the set's own modes, as the app draws them
+    when they are picked together."""
     from .service import show as showing
     from .service.protocol import ProtocolError
 

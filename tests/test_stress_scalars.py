@@ -111,3 +111,31 @@ def test_an_unknown_scalar_and_a_short_tensor_are_refused_by_name():
         von_mises([1.0, 2.0, 3.0])
     with pytest.raises(ValueError, match='2 stress shapes for 3 modal coordinates'):
         modal_stress(np.zeros((2, 1, 6)), np.zeros(3))
+
+
+@pytest.mark.parametrize('scalar', SCALARS)
+def test_a_peak_is_the_one_every_tensor_gives(scalar):
+    """The principal stresses are solved only where they could be the peak: the same peak, to the
+    bit, as solving every tensor, and for the cases the bounds meet exactly (one axis, pure
+    shear, equal all round) and those with nothing in them."""
+    rng = np.random.default_rng(5)
+    shapes = rng.standard_normal((4, 700, 6)) * rng.lognormal(0, 2, (4, 700, 1))
+    uniaxial, shear, round_ = np.zeros((3, 200, 6))
+    uniaxial[:, 1] = rng.standard_normal(200)
+    shear[:, 4] = rng.standard_normal(200)
+    round_[:, :3] = rng.standard_normal((200, 1))
+    for tensors in (*shapes, uniaxial, -np.abs(uniaxial), shear, round_, np.zeros((5, 6)),
+                    np.zeros((0, 6))):
+        every = np.abs(stress_scalar(tensors, scalar)).max(initial=0.0)
+        assert mode_peaks(tensors[None], scalar)[0] == pytest.approx(every, rel=1e-13)
+    # tensors nearly alike in von Mises, whose largest scalar is seldom where von Mises is largest
+    alike = rng.standard_normal((20, 700, 6))
+    alike[..., :3] -= alike[..., :3].mean(axis=-1, keepdims=True)
+    alike *= (rng.uniform(1.0, 1.001, (20, 700)) / von_mises(alike))[..., None]
+    every = np.abs(stress_scalar(alike, scalar)).max(axis=1)
+    np.testing.assert_allclose(mode_peaks(alike, scalar), every, rtol=1e-13)
+    coordinates = rng.standard_normal((4, 90))
+    coordinates[2, 40] = np.nan
+    good = np.delete(coordinates, 40, axis=1)
+    every = np.abs(stress_scalar(modal_stress(shapes, good), scalar)).max()
+    assert clip_peak(shapes, coordinates, scalar) == pytest.approx(every, rel=1e-12)

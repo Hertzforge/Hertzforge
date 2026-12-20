@@ -478,7 +478,7 @@ def _coloring_arguments(command: argparse.ArgumentParser) -> None:
                          help="the scalar of the summed tensor (default von_mises)")
     command.add_argument("--color-max", type=float,
                          help="the top of the color scale, a stress in --units' pressure "
-                              "(default: the largest value shown)")
+                              "or a strain (default: the largest value shown)")
     command.add_argument("--color-groups", nargs="+", metavar="GROUP",
                          help="the element groups colored (default: every element read)")
     command.add_argument("--units", default="m-kg-N-s",

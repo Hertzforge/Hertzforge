@@ -370,6 +370,53 @@ def test_schema6_holds_an_element_shape_set_and_measured_points():
                                rtol=1e-9)
 
 
+def test_an_element_shape_set_that_stored_its_stress_opens_with_its_elasticity(tmp_path):
+    """Schemas 6 and 7 stored the stress. It is dropped for the elasticity that gives it back,
+    6061's here, and kept as it was when no isotropic elasticity does."""
+    path = os.path.join(CORPUS, 'schema6.hforge')
+    read = native.load(path)['Brick Modes Strain and Stress']
+    with h5py.File(path) as f:
+        group = next(g for g in f['objects'].values() if g.attrs['kind'] == 'element_shapes')
+        strain, stress = group['strain'][()], group['stress'][()]
+        assert 'lame' not in group
+    assert read.stated_stress is None
+    np.testing.assert_array_equal(read.strain, strain)
+    np.testing.assert_allclose(read.stress, stress, rtol=0, atol=1e-12 * np.abs(stress).max())
+    E, nu = 68.9e9, 0.33
+    np.testing.assert_allclose(read.shear, E / (2 * (1 + nu)), rtol=1e-12)
+    np.testing.assert_allclose(read.lame, E * nu / ((1 + nu) * (1 - 2 * nu)), rtol=1e-12)
+
+    other = tmp_path / 'other.hforge'
+    shutil.copy(path, other)
+    with h5py.File(other, 'r+') as f:
+        group = next(g for g in f['objects'].values() if g.attrs['kind'] == 'element_shapes')
+        group['stress'][:, :, 0] *= 1.5
+    project = Project.open(other)
+    kept = project['Brick Modes Strain and Stress']
+    assert kept.lame is None
+    np.testing.assert_array_equal(kept.stress[:, :, 0], 1.5 * stress[:, :, 0])
+    project.save(tmp_path / 'again.hforge')
+    assert Project.open(tmp_path / 'again.hforge')['Brick Modes Strain and Stress'] == kept
+
+
+def test_schema8_holds_an_element_shape_set_with_no_stress_stored():
+    """The schema 8 file is the schema 7 project, its element shape set stored as strain and
+    elasticity: the numbers it reads are schema 7's."""
+    held = native.load(os.path.join(CORPUS, 'schema8.hforge'))
+    older = native.load(os.path.join(CORPUS, 'schema7.hforge'))
+    with h5py.File(os.path.join(CORPUS, 'schema8.hforge')) as f:
+        assert f.attrs[native.STAMP] == native.STRAIN_SHAPES_SCHEMA
+        group = next(g for g in f['objects'].values() if g.attrs['kind'] == 'element_shapes')
+        assert {'strain', 'lame', 'shear'} <= set(group) and 'stress' not in group
+    assert len(held) == len(older)
+    read, was = held['Brick Modes Strain/Stress'], older['Brick Modes Strain and Stress']
+    # the two files' modes were solved on two days, and a mode's sign is the solver's
+    np.testing.assert_allclose(np.abs(read.stress), np.abs(was.stress), rtol=0,
+                               atol=1e-6 * np.abs(was.stress).max())
+    np.testing.assert_allclose(read.strain_energy(), (2 * np.pi * read.frequency) ** 2 / 2,
+                               rtol=1e-9)
+
+
 def test_schema7_holds_a_time_comparison():
     """The schema 7 file is the schema 6 project plus a time comparison:
     a model half the test's size, one station reversed, scored over 0.1

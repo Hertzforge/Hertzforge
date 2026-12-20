@@ -78,7 +78,7 @@ describe('decodeFrame against golden frames', () => {
 		const hello = readFileSync(golden('hello.json'), 'utf-8');
 		expect(decodeFrame(hello)).toEqual({ type: 'hello', protocol: 'sds/1', service: 'analysis', version: '0.1.0', interface: '1.1' });
 		const analysis = decodeFrame(readFileSync(golden('hello_analysis.json'), 'utf-8'));
-		expect(analysis).toEqual({ type: 'hello', protocol: 'sds/1', service: 'analysis', version: '0.1.0', interface: '1.2', working_s: 2 });
+		expect(analysis).toEqual({ type: 'hello', protocol: 'sds/1', service: 'analysis', version: '0.1.0', interface: '1.3', working_s: 2 });
 		const working = decodeFrame(readFileSync(golden('event_request_working.json'), 'utf-8'));
 		expect(working).toEqual({ type: 'event', topic: WORKING_TOPIC, seq: 12, data: { ids: [31, 32] } });
 		const err = decodeFrame(readFileSync(golden('response_error.json'), 'utf-8'));

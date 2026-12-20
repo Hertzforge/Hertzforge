@@ -5,10 +5,12 @@ displacement's derivative, and in a finite element model that derivative
 is continuous inside an element and jumps from one element to the next,
 so strain and stress belong to the elements, not the nodes. An element
 shape set holds them that way, as an Exodus file holds element
-variables: for every mode, the six strain components and the six stress
-components at each solid element's centroid and at the points of the
-volume rule its stiffness was integrated with, in the global axes and
-in SI.
+variables: for every mode, the six strain components at each solid
+element's centroid and at the points of the volume rule its stiffness
+was integrated with, in the global axes and in SI, and each element's
+elasticity. Its stress is that elasticity times its strain, so it is
+formed when it is asked for rather than held beside the strain, which
+would double the set.
 
 The values come from the element's own strain matrix and elasticity
 (`fem._solid_strains_many`, the gradients its stiffness is built from),
@@ -54,10 +56,10 @@ from .validate import NotFound
 COMPONENTS = ('xx', 'yy', 'zz', 'xy', 'yz', 'xz')
 #: what an element shape set holds of each component
 QUANTITIES = ('strain', 'stress')
-#: the most an element shape set's strain and stress may take together,
-#: in bytes. A whole model is large: the RC plate's 52,000 bricks read
-#: at nine points each, for sixty modes, are 2.7 GB, so a set this size
-#: is refused with the count, and its groups or modes chosen instead
+#: the most an element shape set's strain may take, in bytes. A whole
+#: model is large: the RC plate's 52,000 bricks read at nine points
+#: each, for sixty modes, are 1.3 GB, so a set this size is refused with
+#: the count, and its groups or modes chosen instead
 LIMIT = 2 ** 30
 #: a solid's stress points, by its node count: its centroid and then its volume rule's
 _POINTS = {8: 9, 6: 7, 4: 2, 10: 28}
@@ -90,7 +92,13 @@ class ElementShapeSet:
             the centroid, and summing over an element to its volume.
         strain: (modes, rows, 6), the components in `COMPONENTS` order,
             per unit modal coordinate.
-        stress: (modes, rows, 6), Pa per unit modal coordinate.
+        lame: Each row's first Lame parameter, Pa: the elasticity of the
+            material its element was solved with, which does not change
+            when the geometry's material does.
+        shear: Each row's shear modulus, Pa.
+        stress: (modes, rows, 6), Pa per unit modal coordinate, formed
+            from the strain each time it is read: ask `tensors` for the
+            rows or modes wanted when the set is large.
         mass_unit: The mass unit the modes were normalized against, or
             None when it was not declared.
         length_unit: The geometry's length unit, or None when it was not
@@ -99,9 +107,10 @@ class ElementShapeSet:
     """
 
     def __init__(self, frequency: Any, damping: Any, element: Any, point: Any,
-                 xyz: Any, weight: Any, strain: Any, stress: Any,
-                 mass_unit: str | None = None, length_unit: str | None = None,
-                 comment: str = '') -> None:
+                 xyz: Any, weight: Any, strain: Any, lame: Any = None,
+                 shear: Any = None, mass_unit: str | None = None,
+                 length_unit: str | None = None, comment: str = '',
+                 stress: Any = None) -> None:
         self.frequency: np.ndarray = np.asarray(frequency, dtype=np.float64).reshape(-1)
         self.damping: np.ndarray = np.asarray(damping, dtype=np.float64).reshape(-1)
         self.element: np.ndarray = np.asarray(element, dtype=np.int64).reshape(-1)
@@ -109,17 +118,26 @@ class ElementShapeSet:
         self.xyz: np.ndarray = np.asarray(xyz, dtype=np.float64).reshape(-1, 3)
         self.weight: np.ndarray = np.asarray(weight, dtype=np.float64).reshape(-1)
         self.strain: np.ndarray = np.asarray(strain)
-        self.stress: np.ndarray = np.asarray(stress)
+        if (lame is None or shear is None) == (stress is None):
+            raise ValueError('a set takes each stress point\'s elasticity (lame and shear), or '
+                             'its stress where that is not known, and not both')
+        self.lame: np.ndarray | None = (
+            None if lame is None else np.asarray(lame, dtype=np.float64).reshape(-1))
+        self.shear: np.ndarray | None = (
+            None if shear is None else np.asarray(shear, dtype=np.float64).reshape(-1))
+        #: the stress itself, only for a set read from a file whose stress is
+        #: no isotropic elasticity times its strain (`io.native.load_element_shapes`)
+        self.stated_stress: np.ndarray | None = None if stress is None else np.asarray(stress)
         rows, modes = len(self.element), len(self.frequency)
         if len(self.damping) != modes:
             raise ValueError(f'{modes} frequencies but {len(self.damping)} damping values')
-        for name in ('point', 'xyz', 'weight'):
-            if len(getattr(self, name)) != rows:
-                raise ValueError(f'{rows} elements but {len(getattr(self, name))} '
-                                 f'{name} rows')
-        for name in QUANTITIES:
-            if getattr(self, name).shape != (modes, rows, 6):
-                raise ValueError(f'{name} is {getattr(self, name).shape}, not '
+        for name in ('point', 'xyz', 'weight', 'lame', 'shear'):
+            held = getattr(self, name)
+            if held is not None and len(held) != rows:
+                raise ValueError(f'{rows} elements but {len(held)} {name} rows')
+        for name, held in (('strain', self.strain), ('stress', self.stated_stress)):
+            if held is not None and held.shape != (modes, rows, 6):
+                raise ValueError(f'{name} is {held.shape}, not '
                                  f'({modes}, {rows}, 6): modes, stress points, components')
         self.mass_unit: str | None = mass_unit or None
         self.length_unit: str | None = length_unit or None
@@ -139,6 +157,45 @@ class ElementShapeSet:
     def elements(self) -> np.ndarray:
         """The element ids, each once, in the order the rows hold them."""
         return self.element[self.point == 0]
+
+    @property
+    def stress(self) -> np.ndarray:
+        """The stress of every mode at every stress point, formed from the strain."""
+        return self.tensors('stress')
+
+    def tensors(self, quantity: str, rows: Any = None, modes: Any = None) -> np.ndarray:
+        """The strain or stress tensors of some stress points and modes.
+
+        Only what is asked for is formed, so the stress at the centroids of
+        a large set does not form it at every point of every element.
+
+        Parameters
+        ----------
+        quantity : {'strain', 'stress'}
+        rows : array_like, optional
+            The stress points: row indices, or a mask over them. Every one
+            when omitted.
+        modes : array_like of int, optional
+            The modes, from 0. Every one when omitted.
+
+        Returns
+        -------
+        numpy.ndarray
+            (modes, rows, 6), the components in `COMPONENTS` order.
+        """
+        if quantity not in QUANTITIES:
+            raise ValueError(f'{quantity!r} is not strain or stress')
+        stated = self.stated_stress if quantity == 'stress' else None
+        held = self.strain if stated is None else stated
+        if modes is not None:
+            held = held[np.asarray(modes, dtype=np.int64)]
+        if rows is not None:
+            held = held[:, np.asarray(rows)]
+        if quantity == 'strain' or stated is not None:
+            return held
+        assert self.lame is not None and self.shear is not None
+        at = slice(None) if rows is None else np.asarray(rows)
+        return isotropic_stress(held, self.lame[at], self.shear[at])
 
     def rows_of(self, element: int) -> np.ndarray:
         """The rows of one element, its centroid first.
@@ -186,8 +243,8 @@ class ElementShapeSet:
             raise IndexError(f'mode {int(mode) + 1} of {self.num_shapes}')
         if at not in ('centroid', 'points'):
             raise ValueError(f'{at!r} is not centroid or points')
-        held = getattr(self, quantity)[int(mode), :, COMPONENTS.index(component)]
-        return held[self.point == 0] if at == 'centroid' else held
+        rows = np.flatnonzero(self.point == 0) if at == 'centroid' else None
+        return self.tensors(quantity, rows, [int(mode)])[0, :, COMPONENTS.index(component)]
 
     def strain_energy(self) -> np.ndarray:
         """Each mode's strain energy over the elements held: half the
@@ -200,8 +257,12 @@ class ElementShapeSet:
         numpy.ndarray
             One value per mode, J per unit modal coordinate squared.
         """
-        products = np.real(np.conj(self.stress) * self.strain).sum(axis=2)
-        return 0.5 * products @ self.weight
+        out = np.empty(self.num_shapes)
+        # a mode at a time: the stress of a whole set is as large as the set
+        for k in range(self.num_shapes):
+            products = np.real(np.conj(self.tensors('stress', modes=[k])[0]) * self.strain[k])
+            out[k] = 0.5 * products.sum(axis=1) @ self.weight
+        return out
 
     def kept(self, modes: Sequence[int] | None) -> ElementShapeSet:
         """A copy with only these modes, in this order; every mode when None."""
@@ -209,8 +270,12 @@ class ElementShapeSet:
                   else np.asarray([int(m) for m in modes], dtype=np.int64))
         return ElementShapeSet(self.frequency[chosen], self.damping[chosen],
                                self.element.copy(), self.point.copy(), self.xyz.copy(),
-                               self.weight.copy(), self.strain[chosen], self.stress[chosen],
-                               self.mass_unit, self.length_unit, self.comment)
+                               self.weight.copy(), self.strain[chosen],
+                               None if self.lame is None else self.lame.copy(),
+                               None if self.shear is None else self.shear.copy(),
+                               self.mass_unit, self.length_unit, self.comment,
+                               None if self.stated_stress is None
+                               else self.stated_stress[chosen])
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, ElementShapeSet):
@@ -219,13 +284,60 @@ class ElementShapeSet:
                 and self.length_unit == other.length_unit
                 and all(np.array_equal(getattr(self, name), getattr(other, name))
                         for name in ('frequency', 'damping', 'element', 'point', 'xyz',
-                                     'weight', 'strain', 'stress')))
+                                     'weight', 'strain', 'lame', 'shear', 'stated_stress')))
 
     __hash__ = None  # type: ignore[assignment]
 
     def __repr__(self) -> str:
         return (f'ElementShapeSet({self.num_shapes} modes, {len(self.elements)} elements, '
                 f'{self.num_points} stress points)')
+
+
+def isotropic_stress(strain: Any, lame: Any, shear: Any) -> np.ndarray:
+    """The stress of strains (..., rows, 6) in an isotropic material, `lame` and `shear`
+    its moduli at each row: what `fem._solid_strains_many` reads beside the strain."""
+    strain = np.asarray(strain)
+    lame, shear = np.asarray(lame)[:, None], np.asarray(shear)[:, None]
+    stress = np.empty_like(strain)
+    volumetric = lame * strain[..., :3].sum(axis=-1, keepdims=True)
+    stress[..., :3] = volumetric + 2.0 * shear * strain[..., :3]
+    stress[..., 3:] = shear * strain[..., 3:]
+    return stress
+
+
+def moduli_from(element: Any, strain: Any, stress: Any) -> tuple[np.ndarray, np.ndarray] | None:
+    """Each row's (lame, shear), found from a set's strain and the stress stored with it.
+
+    A set written before the stress was formed from the strain holds both and
+    no elasticity. The shear modulus is the least-squares ratio of each
+    element's deviatoric stress to its deviatoric strain, and the bulk modulus
+    that of their traces, over the element's points and modes. An element that
+    never strains has neither and takes zeros, which give back its zero stress.
+
+    Returns None when those moduli do not give the stored stress back, to a
+    part in a billion of the set's largest: it is not an isotropic material's.
+    """
+    strain, stress = np.asarray(strain), np.asarray(stress)
+    _ids, owner = np.unique(np.asarray(element), return_inverse=True)
+    count = int(owner.max(initial=-1)) + 1
+    above = np.zeros((2, count))
+    below = np.zeros((2, count))
+    for e, s in zip(strain, stress, strict=True):
+        dilation, pressure = e[:, :3].sum(axis=1), s[:, :3].sum(axis=1)
+        # what the shear modulus multiplies: twice the deviatoric strain, and the shears
+        turned = np.hstack([2.0 * (e[:, :3] - dilation[:, None] / 3.0), e[:, 3:]])
+        pulled = np.hstack([s[:, :3] - pressure[:, None] / 3.0, s[:, 3:]])
+        for k, (a, b) in enumerate(((pulled, turned), (pressure[:, None], dilation[:, None]))):
+            above[k] += np.bincount(owner, np.real(a * np.conj(b)).sum(axis=1), count)
+            below[k] += np.bincount(owner, (np.abs(b) ** 2).sum(axis=1), count)
+    shear, bulk = np.divide(above, below, out=np.zeros_like(above), where=below > 0)
+    bulk /= 3.0
+    lame, shear = (bulk - 2.0 * shear / 3.0)[owner], shear[owner]
+    largest = max((float(np.abs(s).max(initial=0.0)) for s in stress), default=0.0)
+    for e, s in zip(strain, stress, strict=True):
+        if np.abs(isotropic_stress(e, lame, shear) - s).max(initial=0.0) > 1e-9 * largest:
+            return None
+    return lame, shear
 
 
 def _picked_modes(shapes: ShapeSet, modes: Sequence[int] | None) -> np.ndarray:
@@ -291,6 +403,10 @@ def _elements_chosen(geometry: Geometry, groups: Sequence[int] | None) -> np.nda
     return np.asarray(rows, dtype=np.int64)
 
 
+class TooLarge(ValueError):
+    """A set past `LIMIT`: fewer element groups or modes would fit."""
+
+
 def size_text(size: float) -> str:
     """A size in bytes in words, in the units `LIMIT` is stated in."""
     if size >= 0.1 * 2 ** 30:
@@ -305,7 +421,7 @@ class ReadSize(NamedTuple):
 
     #: the elements read in each group, by group id, in the geometry's order
     elements: dict[int, int]
-    #: the bytes of strain and stress of each of those groups
+    #: the bytes of strain of each of those groups
     group_bytes: dict[int, int]
     #: the bytes of them all, held against `LIMIT`
     total: int
@@ -313,7 +429,7 @@ class ReadSize(NamedTuple):
     modes_that_fit: int
 
     def modes_text(self) -> str:
-        """How many modes would fit, as the refusal and the form say it."""
+        """How many modes would fit, as the refusal says it."""
         if not self.modes_that_fit:
             return 'Not even one mode would fit'
         return f'Up to {self.modes_that_fit:,} mode{"s" * (self.modes_that_fit != 1)} would fit'
@@ -335,7 +451,7 @@ def read_size(geometry: Geometry, groups: Sequence[int] | None, modes: int) -> R
     ids, where = np.unique(group_of[read], return_inverse=True)
     counts = np.bincount(where, minlength=len(ids)).tolist()
     held = np.bincount(where, weights=points[read], minlength=len(ids)).astype(np.int64).tolist()
-    per_point = 2 * len(COMPONENTS) * 8
+    per_point = len(COMPONENTS) * 8
     order = [int(g) for g in geometry.group_id]
     found = {g: k for k, g in enumerate(ids.tolist())}
     inside = [g for g in order if g in found]
@@ -403,8 +519,8 @@ def element_shapes(geometry: Geometry, shapes: ShapeSet,
                    groups: Sequence[int] | None = None,
                    modes: Sequence[int] | None = None,
                    comment: str = '') -> ElementShapeSet:
-    """The strain and stress of a solved model's modes at each solid
-    element's stress points.
+    """The strain of a solved model's modes at each solid element's
+    stress points, with the elasticity that makes it stress.
 
     Each element is read at its centroid and at its volume rule's points
     from its own strain matrix and elasticity (`fem._solid_strains_many`),
@@ -433,18 +549,18 @@ def element_shapes(geometry: Geometry, shapes: ShapeSet,
     -------
     ElementShapeSet
     """
-    from .fem import _solid_strains_many, mated_ties
+    from .fem import _lame, _solid_strains_many, mated_ties
 
     picked = _picked_modes(shapes, modes)
     rows = _elements_chosen(geometry, groups)
     sizes = np.array([len(geometry.elem_conn[r]) for r in rows])
     per_element = _POINTS
     total = int(sum(per_element[n] for n in sizes))
-    needed = 2 * total * 6 * len(picked) * 8
+    needed = total * 6 * len(picked) * 8
     if needed > LIMIT:
-        raise ValueError(
+        raise TooLarge(
             f'{len(rows):,} elements at {total:,} stress points for {len(picked)} modes '
-            f'is {needed / 2 ** 30:.1f} GB of strain and stress, past the '
+            f'is {needed / 2 ** 30:.1f} GB of strain, past the '
             f'{LIMIT / 2 ** 30:.0f} GB an element shape set holds: choose fewer element '
             f'groups or fewer modes. '
             f'{_what_fits(geometry, read_size(geometry, groups, len(picked)))}')
@@ -473,7 +589,7 @@ def element_shapes(geometry: Geometry, shapes: ShapeSet,
 
     count, dtype = len(picked), motion.dtype
     strain = np.empty((count, total, 6), dtype=dtype)
-    stress = np.empty((count, total, 6), dtype=dtype)
+    lame, shear = np.empty(total), np.empty(total)
     element = np.empty(total, dtype=np.int64)
     point = np.empty(total, dtype=np.int64)
     xyz = np.empty((total, 3))
@@ -492,16 +608,16 @@ def element_shapes(geometry: Geometry, shapes: ShapeSet,
             local = np.vectorize(where.__getitem__, otypes=[np.int64])(conn)
             u = motion[local].reshape(len(chunk), 3 * nodes, count)
             node_rows = np.vectorize(index.__getitem__, otypes=[np.int64])(conn)
-            e, s, p, w = _solid_strains_many(material, positions[node_rows], u)
+            e, _s, p, w = _solid_strains_many(material, positions[node_rows], u)
             at = (starts[chunk][:, None] + np.arange(width)).ravel()
             strain[:, at] = e.reshape(-1, 6, count).transpose(2, 0, 1)
-            stress[:, at] = s.reshape(-1, 6, count).transpose(2, 0, 1)
+            lame[at], shear[at] = _lame(material)
             xyz[at] = p.reshape(-1, 3)
             weight[at] = w.ravel()
             element[at] = np.repeat(np.asarray(geometry.elem_id)[rows[chunk]], width)
             point[at] = np.tile(np.arange(width), len(chunk))
     return ElementShapeSet(shapes.frequency[picked], shapes.damping[picked], element,
-                           point, xyz, weight, strain, stress,
+                           point, xyz, weight, strain, lame, shear,
                            mass_unit=shapes.mass_unit,
                            length_unit=geometry.length_unit if geometry.units_defined else None,
                            comment=comment)

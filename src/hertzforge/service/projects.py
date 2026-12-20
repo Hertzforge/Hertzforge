@@ -14,7 +14,7 @@ import os
 import re
 import shutil
 import tempfile
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -846,14 +846,14 @@ def _numbers_of(held: Any, fields: Sequence[str]) -> bool:
         for value in held.values())
 
 
-def show(state: OpenProject | None, params: Mapping[str, Any]) -> dict[str, Any]:
-    """`project.show`: what a selection in the tree shows (`service.show`)."""
-    from . import show as showing
-
-    state = _open(state, 'project.show')
+def _selected(state: OpenProject, params: Mapping[str, Any], method: str,
+              takes: Iterable[str]) -> tuple[list[str], Mapping, Any, Mapping]:
+    """What is selected in the tree and how it is read, as `project.show` and
+    `project.element_values` are sent it: the objects, the records and the part picked, and
+    `prefs`, some of `takes`."""
     objects = params.get('objects')
     if not isinstance(objects, list) or not objects or not all(isinstance(n, str) for n in objects):
-        raise bad_request('project.show needs "objects", the selected objects\' names')
+        raise bad_request(f'{method} needs "objects", the selected objects\' names')
     missing = [n for n in objects if n not in state.project]
     if missing:
         raise not_found(f'no object named {missing[0]!r}')
@@ -861,14 +861,48 @@ def show(state: OpenProject | None, params: Mapping[str, Any]) -> dict[str, Any]
     if not isinstance(records, Mapping) or not all(
             isinstance(v, list) and all(isinstance(i, int) and i >= 0 for i in v)
             for v in records.values()):
-        raise bad_request('project.show "records" maps an object\'s name to its picked record '
+        raise bad_request(f'{method} "records" maps an object\'s name to its picked record '
                           'indices')
     part = params.get('part')
     if part is not None and not (isinstance(part, Mapping) and isinstance(part.get('kind'), str)):
-        raise bad_request('project.show "part" is {"kind", "id"} or null')
+        raise bad_request(f'{method} "part" is {{"kind", "id"}} or null')
     prefs = params.get('prefs') or {}
-    if not isinstance(prefs, Mapping) or set(prefs) - set(showing.PREFS):
-        raise bad_request('project.show "prefs" takes ' + ', '.join(showing.PREFS))
+    if not isinstance(prefs, Mapping) or set(prefs) - set(takes):
+        raise bad_request(f'{method} "prefs" takes ' + ', '.join(takes))
+    if 'element_color' in prefs:
+        from .ops_element_shapes import color_choices
+
+        if prefs['element_color'] not in [choice['value'] for choice in color_choices()]:
+            raise bad_request(f'{method} "element_color" is one of '
+                              + ', '.join(choice['value'] for choice in color_choices()))
+    top = prefs.get('element_max')
+    if top is not None and not (
+            isinstance(top, Mapping) and set(top) <= {'value', 'unit'}
+            and isinstance(top.get('value'), (int, float)) and not isinstance(top['value'], bool)
+            and 0 < top['value'] < float('inf') and isinstance(top.get('unit', ''), str)):
+        raise bad_request(f'{method} "element_max" is null or {{"value", "unit"}}, the value '
+                          'above 0')
+    return objects, records, part, prefs
+
+
+def element_values(state: OpenProject | None, params: Mapping[str, Any]) -> dict[str, Any]:
+    """`project.element_values`: the colors alone of the element shape set a selection draws
+    (`service.show.element_values`)."""
+    from . import show as showing
+
+    state = _open(state, 'project.element_values')
+    objects, records, part, prefs = _selected(state, params, 'project.element_values',
+                                              ('element_color', 'element_max'))
+    return showing.element_values(state.project, objects, dict(records),
+                                  dict(part) if part else None, dict(prefs))
+
+
+def show(state: OpenProject | None, params: Mapping[str, Any]) -> dict[str, Any]:
+    """`project.show`: what a selection in the tree shows (`service.show`)."""
+    from . import show as showing
+
+    state = _open(state, 'project.show')
+    objects, records, part, prefs = _selected(state, params, 'project.show', showing.PREFS)
     if 'component' in prefs and prefs['component'] not in ('magnitude', 'real', 'imag', 'phase'):
         raise bad_request('project.show "component" is magnitude, real, imag or phase')
     if prefs.get('line') is not None and not isinstance(prefs['line'], (int, float)):

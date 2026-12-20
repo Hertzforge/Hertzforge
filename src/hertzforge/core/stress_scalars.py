@@ -30,8 +30,8 @@ LABELS = {'von_mises': 'Von Mises stress', 'tresca': 'Tresca stress',
           'max_principal': 'Largest principal stress', 'mid_principal': 'Middle principal stress',
           'min_principal': 'Smallest principal stress',
           **{c: f'Stress {c}' for c in COMPONENTS}}
-#: how many samples of a clip are summed at once when its peak is found, which bounds the work array
-CHUNK = 256
+#: how many tensors of a clip are summed at once when its peak is found, which bounds the work arrays
+CHUNK = 500_000
 
 
 def signed(scalar: str) -> bool:
@@ -103,22 +103,67 @@ def modal_stress(shapes: Any, coordinates: Any) -> np.ndarray:
     return np.einsum('ms,mec->sec', q, s)
 
 
+def _reach(tensor: np.ndarray, scalar: str) -> np.ndarray:
+    """No less than a principal scalar's magnitude at each tensor (..., 6), and cheap to find:
+    a principal stress is the mean stress plus at most two thirds of von Mises (a third for the
+    middle one), and Tresca is at most 2/sqrt(3) of von Mises."""
+    mises = von_mises(tensor)
+    if scalar == 'tresca':
+        return mises * (2 / np.sqrt(3))
+    mean = np.abs(tensor[..., 0] + tensor[..., 1] + tensor[..., 2]) / 3
+    return mean + mises * (1 / 3 if scalar == 'mid_principal' else 2 / 3)
+
+
+def _peak(tensor: np.ndarray, scalar: str, above: float = 0.0) -> float:
+    """The largest magnitude of a scalar over tensors (n, 6), or `above` when none is past it.
+    The principal stresses are an eigenvalue solve each, so they are found only where `_reach`
+    says one could be past the largest found so far; the answer is the one solving every tensor
+    gives. A tensor that is not finite is passed over."""
+    if scalar == 'von_mises' or scalar in COMPONENTS:
+        values = np.abs(stress_scalar(tensor, scalar))
+        return max(above, float(np.max(values, initial=0.0, where=np.isfinite(values))))
+    reach = _reach(tensor, scalar)
+    reach[~np.isfinite(reach)] = 0.0
+    while reach.size:
+        # the tensors that reach furthest first: their peak rules most of the others out
+        few = np.argpartition(reach, -64)[-64:] if reach.size > 64 else np.arange(reach.size)
+        above = max(above, float(np.abs(stress_scalar(tensor[few], scalar))[reach[few] > 0].max(
+            initial=0.0)))
+        reach[few] = 0.0
+        # the bound is met exactly in pure shear and the like, where round-off decides
+        left = reach * (1 + 1e-12) > above
+        tensor, reach = tensor[left], reach[left]
+    return above
+
+
 def clip_peak(shapes: Any, coordinates: Any, scalar: str) -> float:
     """The largest value of a scalar over every element and every sample of a clip, its magnitude
     for a scalar that can be negative: the top of a color scale every frame of the clip shares.
     The samples are summed a chunk at a time, so a long clip never holds every frame at once.
     NaN samples are passed over; 0.0 when nothing is finite."""
     scalar = _checked(scalar)
+    s = _tensor(shapes)
     q = np.asarray(coordinates, dtype=np.float64)
     if q.ndim == 1:
         q = q[:, None]
+    if s.ndim != 3 or q.shape[0] != s.shape[0]:
+        raise ValueError(f'{s.shape[0] if s.ndim == 3 else "no"} stress shapes for '
+                         f'{q.shape[0]} modal coordinates')
+    one = scalar in COMPONENTS
+    if one:
+        s = s[..., COMPONENTS.index(scalar)]
+    flat = s.reshape(s.shape[0], -1)
+    samples = max(1, CHUNK // max(1, s.shape[1]))
     peak = 0.0
-    for start in range(0, q.shape[1], CHUNK):
-        values = stress_scalar(modal_stress(shapes, q[:, start:start + CHUNK]), scalar)
-        values = np.abs(values) if signed(scalar) else values
-        finite = values[np.isfinite(values)]
-        if finite.size:
-            peak = max(peak, float(finite.max()))
+    for start in range(0, q.shape[1], samples):
+        # a matrix product, many times faster than `modal_stress`, which keeps the sample axis
+        with np.errstate(all='ignore'):
+            summed = q[:, start:start + samples].T @ flat
+        if one:
+            values = np.abs(summed)
+            peak = max(peak, float(np.max(values, initial=0.0, where=np.isfinite(values))))
+        else:
+            peak = _peak(summed.reshape(-1, 6), scalar, peak)
     return peak
 
 
@@ -126,14 +171,11 @@ def mode_peaks(shapes: Any, scalar: str, shapes_imag: Any = None) -> np.ndarray:
     """Each mode's largest value of a scalar over its elements and its cycle: a mode's own color
     scale. A real mode's stress is its shape times the sine of the phase, so its peak is the
     shape's; a complex mode's tensor turns through its cycle, which is sampled at 64 points."""
+    scalar = _checked(scalar)
     s = _tensor(shapes)
     if shapes_imag is None:
-        values = stress_scalar(s, scalar)
-        values = np.abs(values) if signed(scalar) else values
-        return np.nan_to_num(values, nan=0.0).max(axis=1, initial=0.0)
+        return np.array([_peak(mode, scalar) for mode in s])
     im = _tensor(shapes_imag)
     theta = np.linspace(0, 2 * np.pi, 64, endpoint=False)
-    turned = (np.sin(theta)[:, None, None, None] * s[None] + np.cos(theta)[:, None, None, None] * im[None])
-    values = stress_scalar(turned, scalar)
-    values = np.abs(values) if signed(scalar) else values
-    return np.nan_to_num(values, nan=0.0).max(axis=(0, 2), initial=0.0)
+    return np.array([clip_peak(np.stack([s[m], im[m]]), np.stack([np.sin(theta), np.cos(theta)]),
+                               scalar) for m in range(len(s))])

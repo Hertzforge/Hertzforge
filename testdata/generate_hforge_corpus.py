@@ -226,7 +226,8 @@ def add_time_comparison(project: hertzforge.Project) -> None:
 
 
 def add_element_shapes(project: hertzforge.Project) -> None:
-    """Schema 6 is the element shape set. A free brick 20 x 10 x 10 mm
+    """Schema 6 is the element shape set, and schema 8 the same set with
+    each element's elasticity in place of its stress. A free brick 20 x 10 x 10 mm
     of 6061, solved, and its two lowest elastic modes read at its
     centroid and eight rule points; measured points ride along, the
     schema 5 geometry a project saved now holds."""

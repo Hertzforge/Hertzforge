@@ -161,10 +161,11 @@ error from the hardware and Random methods carries a `reason` (see "Refusals" be
 `major.minor`. The minor number goes up for an additive change: a new method, a new optional
 member, a new event topic. The major number goes up for a breaking one: a method removed or
 renamed, a member removed, renamed or made required, a value's meaning changed. Both services
-The control service sends `1.1` and the analysis service `1.2`. `1.1` added sequences,
+The control service sends `1.1` and the analysis service `1.3`. `1.1` added sequences,
 instruments, agent notes, notifications and `seat.clients` to the control service, and recipes and
 the agent listener to the analysis service, each beside what `1.0` had. The analysis service's
-`1.2` added `hello`'s `working_s` and the `request.working` event ("Requests Still Working").
+`1.2` added `hello`'s `working_s` and the `request.working` event ("Requests Still Working"), and its
+`1.3` added `project.element_values`.
 
 `protocol` is unchanged by this and keeps its rule: the client compares it for an exact match
 and closes the connection on any difference. The shell checks `protocol` only. A client built on
@@ -551,7 +552,10 @@ elements by their strain or stress as the model moves (`element_values`):
           "shapes":{"$array":.. f32 [M,E,6]},      each mode's tensor at each element's centroid
           "shapes_imag":{"$array":.. f32 [M,E,6]}, optional: a complex mode's imaginary part
           "max":[180.0],                           the top of the color scale, in `unit`
-          "stated":true}                           optional: `max` was stated, not found
+          "stated":true,                           optional: `max` was stated, not found
+          "choices":[{"value":"stress:von_mises","label":"Von Mises","group":"Stress"}],
+                                                   optional: what the elements can be colored by
+          "choice":"stress:von_mises"}             optional: the one of `choices` these are
 ```
 
 `quantity` is `stress` or `strain`. The six components are xx, yy, zz, xy, yz, xz per unit modal
@@ -792,9 +796,13 @@ every element in its own palette color over the gray surface. A see-through surf
 colors at its opacity, in place of the gray surface, and a wireframe leaves them off. A mode
 shape's view colors by deflection and carries none.
 
-An element shape set's view (`project.element_shapes`, `project.color_element_shapes`, the set
-picked) is its modes, animated by the shape set it was read from, carrying `element_values` (see
-the motion's): the elements read, colored by the scalar chosen over each mode's cycle.
+An element shape set's view (`project.element_shapes`, the set picked) is its modes, animated by the
+shape set it was read from, carrying `element_values` (see the motion's): the elements read, colored
+by the scalar chosen over each mode's cycle. Picked with a time history of those modes' coordinates,
+it is the clip, colored as it plays. A selection's view has `choices`, which the shell draws as a menu
+over the view, by `group`; another chosen, or the top of the scale typed, asks
+`project.element_values` for those colors and puts them on the view that is there, so the model is
+not sent again and keeps moving.
 
 A `shape3d` drawn on a geometry with a view of its own (`Geometry.view`) carries `home`:
 `{"eye":[x,y,z],"up":[x,y,z]}`, the direction from the model to the camera and the way up on
@@ -969,6 +977,7 @@ projects downloaded from hertzforge.com and opened like any other file.
 | `project.children` | `{"name"}` | what the object holds (below) |
 | `project.averaging` | `{"name","averaging"?}` | `{"regions","note"}` |
 | `project.truncation` | `{"name","truncation"?}` | `{"regions","note"}` |
+| `project.element_values` | `{"objects","records"?,"part"?,"prefs"?}` | `{"element_values"}`: the colors alone of the element shape set the selection draws (see `choices`), without `triangles` and `owner`, which do not change with them |
 | `project.entity_rows` | `{"geometry","kind","family"?,"groups"?,"placement"?,"start","count"}` | `{"rows"}`: more of an entity table that sent its first rows (its `more`) |
 | `project.mesh_size` | `{"geometry","solids","elements"}` (a Mesh form's values) | `{"value"}`: the element size those solids are likely to hold at, in the display units |
 | `project.show` | `{"objects","records"?,"part"?,"prefs"?,"span"?}` | `{"title","views","note","offers"}` |
@@ -1243,7 +1252,10 @@ read at (null for the loudest line), and `quantity`, the quantity a data object'
 records hold more than one (a `waterfall`'s `quantities` value; null, or one the object does not hold,
 draws the largest), and `coherence_reading` (`curves`, or `map`: a coherence or multiple
 coherence alone on the flat plot drawn as a `heatmap`, a row per record, as a report's coherence
-figure is); `offers` says which of them the selection can take (`flat` for a
+figure is), and `element_color`, what an element shape set's elements are colored by (a value of
+`element_values.choices`; `stress:von_mises` when absent), and `element_max`, the top of their scale
+as `{"value","unit"}`, the unit the one the scale was drawn in and `''` for a strain (null for the
+largest value shown); `offers` says which of them the selection can take (`flat` for a
 data object, `complex` for complex frequency data, `coherence_map` for a coherence alone). A
 frequency axis is made linear or log on the plot itself, as the stage's is. A
 `shape3d` that reads at a line carries `cursor: "frequency"`, and its plot carries `link: "frequency"`,
@@ -1395,7 +1407,7 @@ operation that reads an object whole whatever is picked under it says why in the
 
 The first column has `"current": true` and is the selection; each other column is the selection with one
 more object of the last type in its `kinds`, `"*"` meaning any object. A row is
-`{"id","verb","kind","ready","reason"?,"modules"?,"fill"?,"candidates"?,"part"?,"omit"?,"instant"?,"picks"?,"live"?,"shows"?,"opens"?,"labels"?,"formats"?,"under"?,"open"?,"reads"?}`. `kind` is `group`
+`{"id","verb","kind","ready","reason"?,"modules"?,"fill"?,"candidates"?,"part"?,"omit"?,"instant"?,"picks"?,"live"?,"shows"?,"opens"?,"labels"?,"formats"?,"under"?,"open"?,"reads"?,"tip"?}`. `kind` is `group`
 for a row that is not an action and holds the ones `under` it, `default`
 for what the selection draws by itself (`id` starting `show.`), `run` for an operation (`id` is the
 operation's) or another of a lone shape set's views (`id` starting `show.`), and `self` for an act on the selection that is not an operation (`id` starting
@@ -1410,12 +1422,12 @@ properties, merges, aligns or mates them, with every group picked filled into `g
 solids what edits, moves, patterns, takes apart, meshes or deletes them, with every solid picked filled into
 `solids`. Element groups or solids picked together come as `{"kind": "group", "id", "ids"}` (or
 `"solid"`), `ids` every one picked. Element groups picked beside an object solved on their geometry are
-also taken by the actions on that object that read some of the model's groups (Strain and Stress, Color
-By, Play Strain/Stress, Plan Instrumentation), filled into `groups` or `color_groups`, blank for every
-group when none is picked, and named in `omit` either way. Such a row's `reads`,
-`{"groups":["Beam (800 elements)"],"picked","size"?,"over"?}`, is what its form shows in place of the
-field: the groups it would take, by name, whether they were picked in the tree, and for Strain and
-Stress the size of the set it would make, `over` when that is past what a set may hold. With a part picked, the first column has `parts`, the part's kind
+also taken by the actions on that object that read some of the model's groups (Strain/Stress, Plan
+Instrumentation), filled into `groups`, blank for every group when none is picked, and named in
+`omit` either way. Plan Instrumentation's row has `reads`, `{"groups":["Beam (800 elements)"],"picked"}`,
+which its form shows in place of the field: the groups it would take, by name, and whether they were
+picked in the tree. Strain/Stress has no form: its row is `instant`, and `tip` is what to know before
+clicking it, shown on hover. With a part picked, the first column has `parts`, the part's kind
 once for each one picked, and the only other column is that part with one more of its kind (`parts`
 one longer): what two or more picked together offer (merging, aligning and mating element groups;
 combining solids), its `candidates` the ids of the geometry's other groups or standing solids. Picked

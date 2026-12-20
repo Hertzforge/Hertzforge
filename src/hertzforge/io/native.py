@@ -71,10 +71,12 @@ STAMP = 'hertzforge_schema'
 #: setup; schema 5 adds measured points: elements of a geometry
 #: (`MEASURED_POINT`), and for a few days a `scan/` group, which is
 #: still read (as a geometry) and no longer written; schema 6 adds the
-#: element shape set; schema 7 adds the time comparison. The schema grows by addition, and a file is stamped
-#: with the earliest version that holds everything in it, so an older
-#: build opens every file that does not need a later one.
-SCHEMA_VERSION = 7
+#: element shape set; schema 7 adds the time comparison; schema 8 stores
+#: an element shape set's elasticity in place of its stress. The schema
+#: grows by addition, and a file is stamped with the earliest version that
+#: holds everything in it, so an older build opens every file that does not
+#: need a later one.
+SCHEMA_VERSION = 8
 
 #: the stamp of a file with no object held by reference
 BASE_SCHEMA = 1
@@ -98,8 +100,9 @@ SCAN_SCHEMA = 5
 #: element type a build that reads up to schema 4 does not know
 MEASURED_POINT_SCHEMA = 5
 
-#: the stamp of a file holding an element shape set
-#: (`core.element_shapes`), strain and stress per mode element by element
+#: the stamp a file holding an element shape set (`core.element_shapes`)
+#: had while the set stored its stress beside its strain; no build writes
+#: it any more
 ELEMENT_SHAPES_SCHEMA = 6
 
 #: the stamp of a file holding a time comparison (`core.time_compare`),
@@ -108,6 +111,11 @@ ELEMENT_SHAPES_SCHEMA = 6
 #: only up to schema 6 refuses it by name rather than opening it as a time
 #: history and losing its pairs
 TIME_COMPARISON_SCHEMA = 7
+
+#: the stamp of a file holding an element shape set, its stress left out
+#: and each stress point's elasticity stored instead: a build that reads
+#: only up to schema 7 looks for the stress, and is told to update
+STRAIN_SHAPES_SCHEMA = 8
 
 #: the smallest object, in bytes stored, that a project imported from
 #: another `.hforge` holds by reference rather than copying: the size a
@@ -1101,7 +1109,9 @@ def load_shapes(group: h5py.Group) -> ShapeSet:
 def save_element_shapes(shapes: Any, group: h5py.Group) -> None:
     """Write an element shape set into `group`: the modes' frequencies and
     damping, each stress point's element, point, position and weight,
-    and the strain and stress (modes x points x 6), with its units."""
+    elasticity (lame and shear) and strain (modes x points x 6), with its
+    units. The stress is the elasticity times the strain, and is written
+    only for a set that has no elasticity (`load_element_shapes`)."""
     group.attrs['mass_unit'] = shapes.mass_unit or ''
     group.attrs['length_unit'] = shapes.length_unit or ''
     group.attrs['comment'] = shapes.comment
@@ -1112,19 +1122,35 @@ def save_element_shapes(shapes: Any, group: h5py.Group) -> None:
     _write_array(group, 'xyz', shapes.xyz)
     _write_array(group, 'weight', shapes.weight)
     _write_array(group, 'strain', shapes.strain)
-    _write_array(group, 'stress', shapes.stress)
+    if shapes.stated_stress is None:
+        _write_array(group, 'lame', shapes.lame)
+        _write_array(group, 'shear', shapes.shear)
+    else:
+        _write_array(group, 'stress', shapes.stated_stress)
 
 
 def load_element_shapes(group: h5py.Group) -> Any:
     """Read an element shape set written by `save_element_shapes`; an
-    empty unit reads back as None."""
-    from ..core.element_shapes import ElementShapeSet
+    empty unit reads back as None. A set from before schema 8 holds its
+    stress and no elasticity: the elasticity is found from the two
+    (`core.element_shapes.moduli_from`) and the stress is dropped, or kept
+    when no isotropic elasticity gives it back."""
+    from ..core.element_shapes import ElementShapeSet, moduli_from
 
+    strain = _read_array(group['strain'])
+    held: dict[str, Any]
+    if 'stress' in group:
+        stress = _read_array(group['stress'])
+        found = moduli_from(group['element'][()], strain, stress)
+        held = {'stress': stress} if found is None else dict(zip(('lame', 'shear'), found,
+                                                                 strict=True))
+    else:
+        held = {name: _read_array(group[name]) for name in ('lame', 'shear')}
     return ElementShapeSet(
         frequency=group['frequency'][()], damping=group['damping'][()],
         element=group['element'][()], point=group['point'][()],
         xyz=_read_array(group['xyz']), weight=_read_array(group['weight']),
-        strain=_read_array(group['strain']), stress=_read_array(group['stress']),
+        strain=strain, **held,
         mass_unit=group.attrs['mass_unit'] or None,
         length_unit=group.attrs['length_unit'] or None,
         comment=str(group.attrs.get('comment', '')))
@@ -1696,8 +1722,8 @@ def schema_for(kinds: Iterable[str], references: bool = False,
     Returns
     -------
     int
-        `TIME_COMPARISON_SCHEMA` when any is a time comparison, otherwise
-        `ELEMENT_SHAPES_SCHEMA` when any is an element shape set,
+        `STRAIN_SHAPES_SCHEMA` when any is an element shape set, otherwise
+        `TIME_COMPARISON_SCHEMA` when any is a time comparison,
         otherwise `MEASURED_POINT_SCHEMA` when a geometry holds measured points,
         otherwise `TEST_SETUP_SCHEMA` when any is a test setup, otherwise
         `RUN_RECORD_SCHEMA` when any is a run record, otherwise
@@ -1705,10 +1731,10 @@ def schema_for(kinds: Iterable[str], references: bool = False,
         `BASE_SCHEMA`.
     """
     kinds = set(kinds)
+    if 'element_shapes' in kinds:
+        return STRAIN_SHAPES_SCHEMA
     if 'time_comparison' in kinds:
         return TIME_COMPARISON_SCHEMA
-    if 'element_shapes' in kinds:
-        return ELEMENT_SHAPES_SCHEMA
     if measured_points:
         return MEASURED_POINT_SCHEMA
     if 'test_setup' in kinds:

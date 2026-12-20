@@ -435,6 +435,9 @@
 									ongizmo={v.view === 'shape3d' && v.gizmo ? (act, patch) => a.dragOnSelection(act, patch) : undefined}
 									onpick={v.view === 'shape3d' && clickDraws(v, views) ? (patch) => a.pickInShown(v.pick!, patch) : undefined}
 									onparams={v.view === 'waterfall' && v.quantities ? (patch) => { if (typeof patch.quantity === 'string') a.setPref('quantity', patch.quantity); } : undefined}
+									chosenColors={v.view === 'shape3d' && v.element_values?.choices && !a.reading ? a.elementColors : null}
+									onelementcolor={v.view === 'shape3d' && v.element_values?.choices ? (choice) => a.colorElements(choice) : undefined}
+									onelementmax={v.view === 'shape3d' && v.element_values?.choices ? (max) => a.scaleElements(max) : undefined}
 									line={v.view === 'spectrum' && readsAtLine ? a.stageLine : null}
 									online={v.view === 'spectrum' && readsAtLine ? (x) => a.moveLine(x) : undefined}
 									regions={v.view === 'spectrum' || v.view === 'waterfall' ? a.settingRegions : null}
@@ -463,7 +466,7 @@
 					<div class="svviews panes" class:several={views.length > 1} class:folded={beside.length > 0 && views.some((v) => v.view === 'shape3d') && beside.every(isFolded)}
 						style:--rows={Math.max(1, beside.length)}
 						style:--rows-wide={beside.length ? beside.map((v) => (v.view === 'table' || isFolded(v) ? 'auto' : 'minmax(0, 1fr)')).join(' ') : 'minmax(0, 1fr)'}
-						style:--rows-stacked={views.map((v) => (v.view === 'table' || isFolded(v) ? 'max-content' : v.view === 'shape3d' ? 'minmax(440px, 1fr)' : 'minmax(360px, 1fr)')).join(' ')}>
+						style:--rows-stacked={views.map((v) => (v.view === 'table' || isFolded(v) ? 'max-content' : v.view === 'shape3d' ? 'minmax(440px, 1fr)' : v.view === 'reading' ? 'fit-content(360px)' : 'minmax(360px, 1fr)')).join(' ')}>
 						{#each views as v, i (i)}{@render pane(v, i)}{/each}
 					</div>
 					{/if}
