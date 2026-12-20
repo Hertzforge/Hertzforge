@@ -10,6 +10,7 @@
 
 import type { Series, SpectrumView } from '$lib/protocol/types';
 import type { SeriesOverride } from './paneOptions';
+import { snappedRange } from './axes';
 import { limitSide } from './roles';
 
 export type Zone = NonNullable<SpectrumView['bands']>[number];
@@ -160,6 +161,36 @@ export function runLook(view: SpectrumView): { view: SpectrumView; styles: (Seri
 export function limitLook(view: SpectrumView): { view: SpectrumView; styles: (SeriesOverride | undefined)[] } {
 	const looked = runLook(view);
 	return looked.view.bands?.length ? looked : { view, styles: [] };
+}
+
+/**
+ * The looks of the shares outside tolerance, in the colors of the limits they are outside of:
+ * amber for alarm, which stops nothing, red for abort. The worst control's share, the one that
+ * reaches the zone when the run aborts, is the boldest; all controls' is dashed beside it.
+ */
+export const SHARE_LOOKS: Record<'measured' | 'reference' | 'other', SeriesOverride> = {
+	measured: { width: 1.5, dash: [], dashName: 'solid', colorVar: '--series-tolerance' },
+	reference: { width: 1.25, dash: [4, 3], dashName: 'dashed', colorVar: '--series-abort' },
+	other: { width: 2.5, dash: [], dashName: 'bold', colorVar: '--series-abort' }
+};
+
+/**
+ * The y range of shares in percent: from zero to past the largest share and the level a limit
+ * trips at, at most 100, so the room left before the limit can be read even while the shares
+ * are far under it. The limit is drawn as a zone, which the plot's own range does not count.
+ */
+export function shareRange(view: Pick<SpectrumView, 'series'>): [number, number] {
+	let top = 0;
+	for (const s of view.series) for (const y of s.y) if (Number.isFinite(y) && y > top) top = y;
+	return [0, top > 0 ? Math.min(100, snappedRange(0, top)[1]) : 1];
+}
+
+/**
+ * Whether a live view's x axis grows with the run (its x is run time, not frequency), so the
+ * pane must range it anew on each update instead of keeping the range it first drew.
+ */
+export function growsWithRun(view: Pick<SpectrumView, 'x'>): boolean {
+	return view.x.unit === 's';
 }
 
 /** A person's looks laid over the run's: what they chose for a line wins. */

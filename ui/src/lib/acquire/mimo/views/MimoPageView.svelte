@@ -8,6 +8,7 @@
 	import HeatmapPage from './HeatmapPage.svelte';
 	import type { MimoViewsState } from './mimoViews.svelte';
 	import PlantPage from './PlantPage.svelte';
+	import SpreadPage from './SpreadPage.svelte';
 
 	interface Props {
 		views: MimoViewsState;
@@ -27,6 +28,8 @@
 			<GridPage {views} {page} />
 		{:else if page.kind === 'heatmap'}
 			<HeatmapPage {views} {page} />
+		{:else if page.kind === 'spread'}
+			<SpreadPage {views} {page} />
 		{:else if page.kind === 'plant'}
 			<PlantPage {views} {page} {ceilings} {diagnostics} />
 		{:else}

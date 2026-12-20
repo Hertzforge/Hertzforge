@@ -422,12 +422,14 @@ fn plot_views(ctx: &DataContext<'_>, p: &Plot, arrays: &mut Arrays) -> (Value, V
                         &title,
                         &Axis::new("Frequency", Some("Hz"), Scale::Linear),
                         &Axis::new("PSD", Some(&format!("{}²/Hz", s.unit)), Scale::Log),
+                        // a density per line, drawn flat across each line's bin
                         vec![Series::new(
                             &format!("Channel {}", s.index),
                             Role::Measured,
                             x,
                             s.psd.clone(),
-                        )],
+                        )
+                        .stepped()],
                         Some("frequency"),
                     )
                 })

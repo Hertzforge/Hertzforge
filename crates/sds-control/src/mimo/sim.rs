@@ -1020,6 +1020,54 @@ impl MimoRunDriver for SimulatedMimoDriver {
             QuantitySelector::LawDiag(key, _) if measured && key == "condition" => {
                 self.quantity(&QuantitySelector::Cond)
             }
+            QuantitySelector::ErrorSpread if measured && n > 0 => {
+                let sorted = |l: usize| {
+                    let mut e: Vec<f64> = (0..n).map(|i| self.error_db(i, l, k)).collect();
+                    e.sort_by(f64::total_cmp);
+                    e
+                };
+                let pick = |f: fn(&[f64]) -> f64| (0..lines).map(|l| f(&sorted(l))).collect();
+                let tightest = |f: fn(&super::setup::ControlRow) -> f64| {
+                    self.setup()
+                        .controls
+                        .iter()
+                        .map(f)
+                        .fold(f64::INFINITY, f64::min)
+                };
+                let (al, ab) = (tightest(|c| c.alarm_db[1]), tightest(|c| c.abort_db[1]));
+                Some(Series::Steps {
+                    x: freqs.clone(),
+                    edges: Arc::new(crate::views::bin_edges(&freqs)),
+                    curves: vec![
+                        curve("Lowest control", Role::Other, pick(|e| e[0])),
+                        curve("Median", Role::Measured, pick(|e| e[e.len() / 2])),
+                        curve("Highest control", Role::Other, pick(|e| e[e.len() - 1])),
+                        curve("Alarm high", Role::Tolerance, vec![al; lines]),
+                        curve("Alarm low", Role::Tolerance, vec![-al; lines]),
+                        curve("Abort high", Role::Abort, vec![ab; lines]),
+                        curve("Abort low", Role::Abort, vec![-ab; lines]),
+                    ],
+                })
+            }
+            QuantitySelector::OutOfTolerance if k >= 1.0 => {
+                // One point a loop, converging as the error does.
+                let loops: Vec<f64> = (1..=k.floor() as usize).map(|j| j as f64).collect();
+                let at = |out: f64| {
+                    loops
+                        .iter()
+                        .map(|j| 100.0 * out * CONVERGENCE.powf(*j))
+                        .collect()
+                };
+                Some(Series::Lines {
+                    freqs: Arc::new(loops.iter().map(|j| j * self.loop_s()).collect()),
+                    curves: vec![
+                        curve("Outside alarm, all controls", Role::Measured, at(0.6)),
+                        curve("Outside abort, all controls", Role::Reference, at(0.2)),
+                        curve("Outside abort, worst control", Role::Other, at(0.4)),
+                        curve("Abort trips, upper", Role::Abort, vec![10.0; loops.len()]),
+                    ],
+                })
+            }
             _ => None,
         }
     }

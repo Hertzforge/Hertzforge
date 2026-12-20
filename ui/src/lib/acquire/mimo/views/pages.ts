@@ -193,6 +193,13 @@ export function pagePlots(page: MimoPageSpec, ctx: PageContext): MimoPlotSpec[] 
 			if (s.diag) out.push({ ...newMimoPlot(plotId(page, 'diag'), 'law_diag', { kind: 'key', key: s.diag, index: s.diagIndex }), points: half });
 			return out;
 		}
+		case 'spread': {
+			const main = pts(ctx, 'main', 1024);
+			return [
+				{ ...newMimoPlot(plotId(page, 'spread'), 'error_spread'), points: main },
+				{ ...newMimoPlot(plotId(page, 'outside'), 'out_of_tolerance'), points: main }
+			];
+		}
 		case 'geometry':
 			return ctx.space === 'virtual' ? [{ ...newMimoPlot(plotId(page, 'dof'), 'dof_rms'), points: 64 }] : [];
 	}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Series, SpectrumView } from '$lib/protocol/types';
-import { limitLook, limitZones, overRunLook, RUN_MEASURED, RUN_REFERENCE, runLook, stackedAlpha, ZONE_ALPHA, zoneCount } from './runLook';
+import { growsWithRun, limitLook, limitZones, overRunLook, RUN_MEASURED, RUN_REFERENCE, runLook, SHARE_LOOKS, shareRange, stackedAlpha, ZONE_ALPHA, zoneCount } from './runLook';
 
 const lines = Float64Array.from([10, 12, 14]);
 const edges = Float64Array.from([9, 11, 13, 15]);
@@ -140,5 +140,90 @@ describe('a plot drawn in the run look only where it has limits', () => {
 			expect(laid).toBeCloseTo(ZONE_ALPHA[kind], 12);
 			expect(stackedAlpha(kind, 48)).toBeLessThan(ZONE_ALPHA[kind] / 10);
 		}
+	});
+});
+
+describe('the error spread in the run look', () => {
+	// the names and roles the control service sends the spread under (display.rs, spread_view)
+	const spread: SpectrumView = {
+		view: 'spectrum',
+		title: 'Error Spread, on the Bands Judged',
+		x: { label: 'Frequency', unit: 'Hz', scale: 'log' },
+		y: { label: 'Control error', unit: 'dB', scale: 'linear' },
+		series: [
+			stepped('Lowest control', 'other', -2),
+			stepped('Median', 'measured', 0),
+			stepped('Highest control', 'other', 3),
+			stepped('Alarm high', 'tolerance', 1),
+			stepped('Alarm low', 'tolerance', -1),
+			stepped('Abort high', 'abort', 2),
+			stepped('Abort low', 'abort', -2)
+		],
+		regions: [{ x0: 9, x1: 15, kind: 'over' }]
+	};
+
+	it('shades its alarm and abort lines as the matrix grid does, keeps its three controls as lines, and keeps its past-abort marks', () => {
+		const { view } = runLook(spread);
+		expect(view.series.map((s) => s.name)).toEqual(['Lowest control', 'Median', 'Highest control']);
+		expect(view.bands?.map((z) => z.kind).sort()).toEqual(['over', 'under', 'warning', 'warning']);
+		const warm = view.bands!.filter((z) => z.kind === 'warning');
+		expect(warm.map((z) => [z.lower?.[0], z.upper?.[0]]).sort()).toEqual([
+			[-2, -1],
+			[1, 2]
+		]);
+		expect(view.bands!.find((z) => z.kind === 'over')!.x).toEqual([9, 11, 11, 13, 13, 15]);
+		expect(view.regions).toEqual(spread.regions);
+	});
+});
+
+describe('the outside-tolerance history in the run look', () => {
+	// the names and roles the control service sends the history under (adapter.rs, OutOfTolerance)
+	const times = Float64Array.from([1, 2, 3]);
+	const at = (name: string, role: Series['role'], v: number): Series => ({ name, role, x: times, y: times.map(() => v) });
+	const history: SpectrumView = {
+		view: 'spectrum',
+		title: 'Outside Tolerance',
+		x: { label: 'Run time', unit: 's', scale: 'linear' },
+		y: { label: 'Share outside', unit: '%', scale: 'linear' },
+		series: [
+			at('Outside alarm, all controls', 'measured', 5),
+			at('Outside abort, all controls', 'reference', 1),
+			at('Outside abort, worst control', 'other', 3),
+			at('Abort trips, upper', 'abort', 10)
+		]
+	};
+
+	it('shades above the level the abort trips at, as above a high abort line, and keeps the three shares as lines', () => {
+		const { view } = runLook(history);
+		expect(view.series.map((s) => s.name)).toEqual(['Outside alarm, all controls', 'Outside abort, all controls', 'Outside abort, worst control']);
+		expect(view.bands).toHaveLength(1);
+		const [zone] = view.bands!;
+		expect(zone.kind).toBe('over');
+		expect(zone.x).toEqual([1, 2, 3]);
+		expect(zone.lower).toEqual([10, 10, 10]);
+		expect(zone.upper).toBeNull();
+	});
+
+	it('tells the share outside alarm, which stops nothing, from the two outside abort', () => {
+		const [alarm, all, worst] = runLook(history).view.series.map((s) => SHARE_LOOKS[s.role as keyof typeof SHARE_LOOKS]);
+		expect(alarm.colorVar).not.toBe(worst.colorVar);
+		expect(all.colorVar).toBe(worst.colorVar);
+		expect(all.dash).not.toEqual(worst.dash);
+	});
+
+	it('keeps the level the abort trips at in view, from zero, however small the shares are', () => {
+		const [low, high] = shareRange(history);
+		expect(low).toBe(0);
+		expect(high).toBeGreaterThan(10);
+		expect(high).toBeLessThan(20);
+		// shares past the trip level are in view too, and nothing past 100 %
+		expect(shareRange({ series: [at('Outside alarm, all controls', 'measured', 42), history.series[3]] })[1]).toBeGreaterThan(42);
+		expect(shareRange({ series: [at('Abort trips, upper', 'abort', 100)] })).toEqual([0, 100]);
+		expect(shareRange({ series: [at('Outside alarm, all controls', 'measured', NaN)] })).toEqual([0, 1]);
+	});
+
+	it('has an axis that grows with the run, where a spectrum keeps its own', () => {
+		expect(growsWithRun(runLook(history).view)).toBe(true);
+		expect(growsWithRun(control())).toBe(false);
 	});
 });

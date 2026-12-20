@@ -95,6 +95,9 @@ pub struct Series {
     /// A density's values on octave bands of every width a plot offers, taken from the run's
     /// own lines ([`crate::octave::band`]); [`spectrum`] bands an undecimated density itself.
     pub octave: Option<crate::octave::Octaves>,
+    /// A stepped curve is a density unless this is false: one that is not (an error in dB)
+    /// is drawn flat across its bins but never banded.
+    pub density: bool,
 }
 
 impl Series {
@@ -108,6 +111,7 @@ impl Series {
             edges: None,
             exceed: None,
             octave: None,
+            density: true,
         }
     }
 
@@ -243,7 +247,7 @@ pub fn spectrum(
     let regions = past_abort(&series);
     let mut series = series;
     for s in series.iter_mut() {
-        if s.octave.is_none() && s.y_min.is_none() {
+        if s.density && s.octave.is_none() && s.y_min.is_none() {
             if let Some(e) = &s.edges {
                 s.octave = crate::octave::band(e, &s.y, None);
             }

@@ -21,6 +21,8 @@
 //! its content hash, and travels back by path and hash.
 
 use crate::codec::Arrays;
+use crate::mimo::display::decimated_series;
+use crate::mimo::driver::Curve;
 use crate::mimo::setup::MAX_INLINE_VALUES;
 use crate::protocol::{num, MethodError};
 use crate::table::{Item, Report};
@@ -466,13 +468,18 @@ fn views_of(
     let freq = Axis::new("Frequency", Some("Hz"), Scale::Log);
     let mut views = Vec::new();
 
-    // Every PSD on one plot.
+    // Every PSD on one plot, each a density drawn flat across its bins: thinned to the
+    // preview's columns, a column spans its lines' bins and holds their highest and
+    // lowest value, as the run's own plots do.
     let unit2 = format!("{}²/Hz", out.unit);
     let series = (0..g.n())
         .map(|i| {
-            let y: Vec<f64> = (lo..hi).map(|k| g.diagonal(k)[i]).collect();
-            let (x, y) = reduce(&f, &y, true);
-            Series::new(&out.labels[i], Role::Measured, x, y)
+            let curve = Curve {
+                name: out.labels[i].clone(),
+                role: Role::Measured,
+                y: (lo..hi).map(|k| g.diagonal(k)[i]).collect(),
+            };
+            decimated_series(&f, &curve, PREVIEW_POINTS, true, true, None)
         })
         .collect();
     views.push(views::spectrum(
@@ -1084,6 +1091,27 @@ mod tests {
         let d = std::env::temp_dir().join(format!("sds-mimo-reference-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn every_psd_is_drawn_flat_across_its_bins_whole_or_thinned() {
+        // 256 points give 61 band lines, drawn whole; 16384 give 3841, thinned to columns
+        for (n_pts, thinned) in [(256, false), (16384, true)] {
+            let p = params(json!({"grid": {"fs_hz": 2048, "n_pts": n_pts},
+                "tables": [flat("A", 0.01), flat("B", 0.02)]}));
+            let (v, _arrays) = build_breakpoints(&p, &root()).unwrap();
+            let every = &v["views"][0];
+            assert_eq!(every["title"], "Every PSD");
+            for s in every["series"].as_array().unwrap() {
+                assert_eq!(s["shape"], "steps", "{n_pts} points: {s}");
+                assert!(s.get("edges").is_some(), "{n_pts} points: {s}");
+                assert_eq!(
+                    s.get("y_min").is_some(),
+                    thinned,
+                    "a thinned column holds its lowest line too"
+                );
+            }
+        }
     }
 
     #[test]

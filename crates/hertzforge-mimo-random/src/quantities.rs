@@ -67,6 +67,27 @@ pub enum MimoQuantity {
     /// A law diagnostic by its declared key; `index` picks a control or a drive
     /// for the per-control and per-drive layouts.
     LawDiagnostic { key: String, index: Option<usize> },
+    /// The spread of the controls' errors on what the envelope abort judges (each
+    /// line, or each band of `protections.envelope_bands`): per group, the lowest,
+    /// median and highest control error, dB, with the tightest control's alarm and
+    /// abort lines in dB, widened as the envelope widens them during the soft start.
+    ErrorSpread,
+    /// Each judged loop's share of the envelope outside its lines, over the run
+    /// ([`ToleranceLoop`]), percent against run time.
+    OutOfTolerance,
+}
+
+/// One judged loop's envelope, as a share of what it judged: the run time it ended
+/// at, the percent of all controls' judged lines (or bands) outside the alarm lines
+/// and outside the abort lines, and for the control nearest its abort the percent
+/// outside its abort lines and the percent at which its abort trips.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ToleranceLoop {
+    pub time_s: f64,
+    pub outside_alarm_pct: f64,
+    pub outside_abort_pct: f64,
+    pub worst_outside_abort_pct: f64,
+    pub trip_pct: f64,
 }
 
 /// One trace.
@@ -114,6 +135,11 @@ pub(crate) struct View<'a> {
     pub caps: Option<&'a DriveFactors>,
     pub prediction: Option<&'a Prediction>,
     pub diagnostics: &'a [DiagnosticValue],
+    /// What the envelope judges at once: each line, or each band.
+    pub envelope_groups: &'a [(usize, usize)],
+    /// How far the envelope's lines are widened now, dB (the soft start's).
+    pub envelope_relax_db: f64,
+    pub tolerance: &'a [ToleranceLoop],
 }
 
 /// An owned copy of what the quantities read, taken after a loop so a display can
@@ -140,6 +166,9 @@ pub struct QuantitySnapshot {
     pub(crate) caps: Option<DriveFactors>,
     pub(crate) prediction: Option<Prediction>,
     pub(crate) diagnostics: Vec<DiagnosticValue>,
+    pub(crate) envelope_groups: std::sync::Arc<Vec<(usize, usize)>>,
+    pub(crate) envelope_relax_db: f64,
+    pub(crate) tolerance: Vec<ToleranceLoop>,
 }
 
 impl QuantitySnapshot {
@@ -164,6 +193,9 @@ impl QuantitySnapshot {
             caps: self.caps.as_ref(),
             prediction: self.prediction.as_ref(),
             diagnostics: &self.diagnostics,
+            envelope_groups: &self.envelope_groups,
+            envelope_relax_db: self.envelope_relax_db,
+            tolerance: &self.tolerance,
         }
     }
 
@@ -304,6 +336,9 @@ impl MimoRandomService {
             caps: v.caps.cloned(),
             prediction: v.prediction.cloned(),
             diagnostics: v.diagnostics.to_vec(),
+            envelope_groups: self.envelope_groups_shared(),
+            envelope_relax_db: v.envelope_relax_db,
+            tolerance: v.tolerance.to_vec(),
         }
     }
 }
@@ -527,6 +562,43 @@ impl View<'_> {
                     ],
                 })
             }
+            MimoQuantity::ErrorSpread => {
+                let r = v.response_full?;
+                let spread = error_spread(v, r)?;
+                Some(Series {
+                    name: "error_spread".into(),
+                    unit: "dB".into(),
+                    x: spread.x,
+                    edges: spread.edges,
+                    traces: vec![
+                        t("lowest", spread.lowest),
+                        t("median", spread.median),
+                        t("highest", spread.highest),
+                        t("alarm upper", spread.alarm_upper),
+                        t("alarm lower", spread.alarm_lower),
+                        t("abort upper", spread.abort_upper),
+                        t("abort lower", spread.abort_lower),
+                    ],
+                })
+            }
+            MimoQuantity::OutOfTolerance => {
+                if v.tolerance.is_empty() {
+                    return None;
+                }
+                let of = |f: fn(&ToleranceLoop) -> f64| v.tolerance.iter().map(f).collect();
+                Some(Series {
+                    name: "out_of_tolerance".into(),
+                    unit: "%".into(),
+                    x: of(|l| l.time_s),
+                    edges: Vec::new(),
+                    traces: vec![
+                        t("outside alarm", of(|l| l.outside_alarm_pct)),
+                        t("outside abort", of(|l| l.outside_abort_pct)),
+                        t("worst outside abort", of(|l| l.worst_outside_abort_pct)),
+                        t("trip", of(|l| l.trip_pct)),
+                    ],
+                })
+            }
             MimoQuantity::Trace => {
                 let r = v.response_full?;
                 Some(v.grid(
@@ -622,4 +694,130 @@ impl MimoRandomService {
             "law_diagnostic",
         ]
     }
+}
+
+/// The error spread's columns, one per envelope group, each flat across its group's lines
+/// (`edges`, one more than the columns). Groups that do not meet are kept apart by a column of
+/// NaN across the lines between them, so no step is drawn over lines that were not judged.
+struct Spread {
+    x: Vec<f64>,
+    edges: Vec<f64>,
+    lowest: Vec<f64>,
+    median: Vec<f64>,
+    highest: Vec<f64>,
+    alarm_upper: Vec<f64>,
+    alarm_lower: Vec<f64>,
+    abort_upper: Vec<f64>,
+    abort_lower: Vec<f64>,
+}
+
+/// Per envelope group, each control's error as the envelope judges it (the group's
+/// mean response against its mean reference, dB), and its spread across the
+/// controls. A control's limits are the means of its lines' limits, in dB against
+/// its mean reference; the lines drawn are the tightest control's on each side,
+/// widened by the soft start's relaxation. `None` when nothing could be judged.
+fn error_spread(v: &View<'_>, r: &HermitianStack) -> Option<Spread> {
+    let n_r = v.n_r;
+    let tol = v.tolerances;
+    let relax = v.envelope_relax_db;
+    let mut out = Spread {
+        x: Vec::new(),
+        edges: Vec::new(),
+        lowest: Vec::new(),
+        median: Vec::new(),
+        highest: Vec::new(),
+        alarm_upper: Vec::new(),
+        alarm_lower: Vec::new(),
+        abort_upper: Vec::new(),
+        abort_lower: Vec::new(),
+    };
+    let mean = |it: &mut dyn Iterator<Item = f64>| {
+        let (sum, n) = it
+            .filter(|x| !x.is_nan())
+            .fold((0.0, 0usize), |(s, n), x| (s + x, n + 1));
+        if n == 0 {
+            f64::NAN
+        } else {
+            sum / n as f64
+        }
+    };
+    for &(first, end) in v.envelope_groups {
+        let mut errors = Vec::with_capacity(n_r);
+        let (mut au, mut al, mut bu, mut bl) = (
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+        );
+        for i in 0..n_r {
+            let reference = mean(&mut (first..end).map(|l| v.reference.get(l, i, i).re));
+            if reference.is_nan() || reference <= 0.0 {
+                continue;
+            }
+            let response = mean(&mut (first..end).map(|l| r.get(l, i, i).re));
+            let e = db(response / reference);
+            if e.is_finite() {
+                errors.push(e);
+            }
+            let side = |limits: &[f64]| {
+                db(mean(&mut (first..end).map(|l| limits[l * n_r + i])) / reference)
+            };
+            let up = |acc: &mut f64, x: f64| {
+                if x.is_finite() {
+                    *acc = acc.min(x)
+                }
+            };
+            let down = |acc: &mut f64, x: f64| {
+                if x.is_finite() {
+                    *acc = acc.max(x)
+                }
+            };
+            up(&mut au, side(&tol.alarm_upper));
+            down(&mut al, side(&tol.alarm_lower));
+            up(&mut bu, side(&tol.abort_upper));
+            down(&mut bl, side(&tol.abort_lower));
+        }
+        if errors.is_empty() {
+            continue;
+        }
+        errors.sort_by(f64::total_cmp);
+        let k = errors.len();
+        let median = if k % 2 == 1 {
+            errors[k / 2]
+        } else {
+            0.5 * (errors[k / 2 - 1] + errors[k / 2])
+        };
+        let wide = |x: f64, by: f64| if x.is_finite() { x + by } else { f64::NAN };
+        let (lower, upper) = ((first as f64 - 0.5) * v.df_hz, (end as f64 - 0.5) * v.df_hz);
+        match out.edges.last().copied() {
+            None => out.edges.push(lower),
+            Some(last) if last < lower => {
+                out.x.push(0.5 * (last + lower));
+                out.edges.push(lower);
+                for col in [
+                    &mut out.lowest,
+                    &mut out.median,
+                    &mut out.highest,
+                    &mut out.alarm_upper,
+                    &mut out.alarm_lower,
+                    &mut out.abort_upper,
+                    &mut out.abort_lower,
+                ] {
+                    col.push(f64::NAN);
+                }
+            }
+            Some(_) => {}
+        }
+        out.edges.push(upper);
+        out.x
+            .push(mean(&mut (first..end).map(|l| l as f64 * v.df_hz)));
+        out.lowest.push(errors[0]);
+        out.median.push(median);
+        out.highest.push(errors[k - 1]);
+        out.alarm_upper.push(wide(au, relax));
+        out.alarm_lower.push(wide(al, -relax));
+        out.abort_upper.push(wide(bu, relax));
+        out.abort_lower.push(wide(bl, -relax));
+    }
+    (!out.x.is_empty()).then_some(out)
 }
