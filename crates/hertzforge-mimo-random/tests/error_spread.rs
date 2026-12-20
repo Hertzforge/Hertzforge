@@ -24,6 +24,18 @@ fn run_notched(
     notch: Option<(usize, usize)>,
     tag: &str,
 ) -> (MimoRandomService, Grid) {
+    run_limited(bands, notch, &[1.0; 4], &[1.0; 4], tag)
+}
+
+/// [`run_notched`] with each control's own limits: `above` and `below` scale the
+/// alarm and abort limits, dB, over and under its reference.
+fn run_limited(
+    bands: Option<usize>,
+    notch: Option<(usize, usize)>,
+    above: &[f64; 4],
+    below: &[f64; 4],
+    tag: &str,
+) -> (MimoRandomService, Grid) {
     let grid = Grid::standard();
     let p = StandardPlant::Modal4x4.build();
     let (mut cfg, table): (MimoConfig, _) = physical_config(&p, &grid, 0.5);
@@ -36,7 +48,20 @@ fn run_notched(
             .scale_lines(&factors)
             .expect("one factor a line");
     }
-    cfg.reference.tolerances = tolerances(&cfg.reference.sdm, &grid, ALARM_DB, ABORT_DB);
+    let mut tol = tolerances(&cfg.reference.sdm, &grid, ALARM_DB, ABORT_DB);
+    let (lo, hi) = grid.band();
+    for l in lo..hi {
+        for i in 0..4 {
+            let p = cfg.reference.sdm.get(l, i, i).re;
+            let at = |by: f64| p * 10f64.powf(by / 10.0);
+            let k = l * 4 + i;
+            tol.alarm_upper[k] = at(ALARM_DB * above[i]);
+            tol.alarm_lower[k] = at(-ALARM_DB * below[i]);
+            tol.abort_upper[k] = at(ABORT_DB * above[i]);
+            tol.abort_lower[k] = at(-ABORT_DB * below[i]);
+        }
+    }
+    cfg.reference.tolerances = tol;
     cfg.protections.envelope_abort_percent = Some(100.0);
     cfg.protections.envelope_bands = bands;
     let mut svc = service(cfg, table, &p, &grid, tag);
@@ -105,6 +130,34 @@ fn on_lines_the_spread_is_each_lines_lowest_median_and_highest_control_error() {
         .map(|k| trace(&s, "highest")[k] - trace(&s, "lowest")[k])
         .sum();
     assert!(spread > 0.0, "the controls' errors differ somewhere");
+}
+
+/// Controls with limits of their own: the spread is drawn inside the tightest on each
+/// side, so a curve over the alarm or the abort line is past some control's limit.
+///
+/// Mutation: take the loosest control's limit, or one control's for both sides, in
+/// `error_spread`.
+#[test]
+fn the_limits_drawn_are_the_tightest_controls_on_each_side() {
+    let (svc, _) = run_limited(
+        None,
+        None,
+        &[3.0, 1.0, 2.0, 4.0],
+        &[2.0, 4.0, 3.0, 1.5],
+        "spread-tightest",
+    );
+    let s = svc.quantity(&MimoQuantity::ErrorSpread).expect("a spread");
+    for k in 0..s.x.len() {
+        for (label, want) in [
+            ("alarm upper", ALARM_DB),
+            ("alarm lower", -1.5 * ALARM_DB),
+            ("abort upper", ABORT_DB),
+            ("abort lower", -1.5 * ABORT_DB),
+        ] {
+            let got = trace(&s, label)[k];
+            assert!((got - want).abs() < 1e-9, "{label}, column {k}: {got}");
+        }
+    }
 }
 
 /// Mutation: judge the spread line by line whatever `envelope_bands` says.
