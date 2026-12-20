@@ -53,6 +53,8 @@ export const MIMO_QUANTITY_ORDER: MimoQuantity[] = [
 	'coh_error',
 	'sdm',
 	'trace',
+	'error_spread',
+	'out_of_tolerance',
 	'drive_psd',
 	'drive_coh',
 	'cap',
@@ -78,6 +80,8 @@ export const MIMO_QUANTITY_WORDS: Record<MimoQuantity, string> = {
 	coh_error: 'Coherence Error Heatmap',
 	sdm: 'Matrix Grid',
 	trace: 'Overall Level',
+	error_spread: 'Error Spread',
+	out_of_tolerance: 'Outside Tolerance',
 	drive_psd: 'Drive Spectrum',
 	drive_coh: 'Drive Coherence',
 	cap: 'Drive Caps',
@@ -107,6 +111,8 @@ export const SELECTOR_KINDS: Record<MimoQuantity, SelectorKind[]> = {
 	coh_error: ['rows'],
 	sdm: ['block'],
 	trace: ['none'],
+	error_spread: ['none'],
+	out_of_tolerance: ['none'],
 	drive_psd: ['index', 'diagonal'],
 	drive_coh: ['pair'],
 	cap: ['diagonal', 'index'],
@@ -333,17 +339,18 @@ export function readMimoPlot(v: unknown): MimoPlotSpec | null {
 // ---- the MIMO run views' pages ----------------------------------------------------------------
 
 /**
- * The four kinds of page the MIMO run view offers. A page of each kind draws its own view and
+ * The kinds of page the MIMO run view offers. A page of each kind draws its own view and
  * holds its own choices (the grid's window, the heatmap's mode, the pair a plant plot shows); the
  * plots it subscribes to follow from those choices and its size on screen.
  */
-export type MimoPageKind = 'grid' | 'heatmap' | 'plant' | 'geometry';
+export type MimoPageKind = 'grid' | 'heatmap' | 'spread' | 'plant' | 'geometry';
 
-export const MIMO_PAGE_KINDS: MimoPageKind[] = ['grid', 'heatmap', 'plant', 'geometry'];
+export const MIMO_PAGE_KINDS: MimoPageKind[] = ['grid', 'heatmap', 'spread', 'plant', 'geometry'];
 
 export const MIMO_PAGE_WORDS: Record<MimoPageKind, string> = {
 	grid: 'Matrix Grid',
 	heatmap: 'Error Heatmap',
+	spread: 'Error Spread',
 	plant: 'Drive and Plant',
 	geometry: 'Geometry'
 };
@@ -376,7 +383,7 @@ export const MIMO_DEFAULT_RATE = 5;
 export const MAX_MIMO_PAGES = 12;
 
 /**
- * The MIMO Random pages until the operator changes them: the four views, one page each. On one
+ * The MIMO Random pages until the operator changes them: the five views, one page each. On one
  * monitor the window opens on the error heatmap, the overview of every control at once. On two,
  * the main window opens on the matrix grid and the second on the heatmap, so the overview stays
  * up while the grid is worked; a third and fourth monitor take the drive and plant page and the
@@ -386,12 +393,13 @@ export function defaultMimoLayout(monitors = 1): MimoWindows {
 	const layout: MimoLayout = {
 		version: 1,
 		rate: MIMO_DEFAULT_RATE,
-		serial: 4,
+		serial: 5,
 		pages: [
 			{ id: 'mp-1', name: MIMO_PAGE_WORDS.heatmap, kind: 'heatmap', settings: {} },
 			{ id: 'mp-2', name: MIMO_PAGE_WORDS.grid, kind: 'grid', settings: {} },
 			{ id: 'mp-3', name: MIMO_PAGE_WORDS.plant, kind: 'plant', settings: {} },
-			{ id: 'mp-4', name: MIMO_PAGE_WORDS.geometry, kind: 'geometry', settings: {} }
+			{ id: 'mp-4', name: MIMO_PAGE_WORDS.geometry, kind: 'geometry', settings: {} },
+			{ id: 'mp-5', name: MIMO_PAGE_WORDS.spread, kind: 'spread', settings: {} }
 		]
 	};
 	const m = Math.min(4, Math.max(1, Math.round(monitors) || 1));

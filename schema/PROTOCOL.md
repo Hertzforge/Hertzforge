@@ -3843,8 +3843,10 @@ The reference result:
 negative eigenvalue of the matrix as entered relative to its line's largest. `transforms` carry a
 response or drive transformation the reference brings (`{"rows","cols","values","row_labels",
 "col_labels","condition"}`), and `provenance` how it was made. `views` are four `spectrum` views
-on the band lines, reduced to at most 512 points (each point the chunk's extreme): every PSD on
-one plot, the smallest eigenvalue per line against the refusal threshold, and the preview pair's
+on the band lines, reduced to at most 512 points: every PSD on one plot, each a density drawn
+flat across its bins (`shape` `steps` with `edges`; thinned, a column spans its lines' bins, `y`
+the highest and `y_min` the lowest of them), the smallest eigenvalue per line against the
+refusal threshold (each point the chunk's extreme), and the preview pair's
 coherence and phase (as entered and, when a repair was accepted, after it). A result with views
 travels as a binary frame.
 
@@ -3914,6 +3916,8 @@ once when the run has streamed.
 | `pred_sdm` | `block` | one `sdm`: the block of the achievable reference `P G_ref P^H` at full level (as `measured`) and the reference's, after identification, when controls outnumber drives |
 | `pred_drive_accel` | `index` or `diagonal` (default) | one `reading`: each drive's predicted acceleration at its shaker, marked by its shaker's verdict |
 | `readings` | none | one `reading`: the run's numbers (loop, level, largest error, gates, elapsed) |
+| `error_spread` | none | one `spectrum`: on what the envelope abort judges (each line, or each band when `control.abort_on` is `"bands"`), the lowest, median and highest control error, dB, a group's mean response against its mean reference, with the tightest control's alarm and abort lines in dB, widened while the soft start relaxes them. Every series is `shape: "steps"`, flat across its line or band (`edges`), a group with nothing to judge a gap of NaN, and never carries `octave`; the view's `over` and `under` regions mark a group where the highest control is over its abort line or the lowest under it. After the first judged loop |
+| `out_of_tolerance` | none | one `spectrum` against run time, s: for each judged loop, the percent of all controls' judged lines (or bands) outside the alarm lines and outside the abort lines, the percent outside its abort lines of the control with the largest share outside them, and the percent at which that control's envelope abort trips |
 
 **Decimation.** The service reduces every quantity to the plot's width before it is framed:
 a spectrum to one point per pixel column (columns spaced on the plot's frequency axis), each the
@@ -8984,7 +8988,7 @@ sample, and null for the rest.
 | `quantity` | Views | What they show |
 |---|---|---|
 | `time` | one `spectrum` | **Time**: each resolved row's last `seconds` of samples, x `Time` s of station time, y `Amplitude` in the rows' unit, linear: `Channel <index>` (`measured`), an envelope at `points` (`y` the largest and `y_min` the smallest sample of each interval) |
-| `spectrum` | one `spectrum` per resolved row | Titled `Channel <index>: <description>` (the role when there is no description), x `Frequency` Hz linear from 0 to the analysis span at the line spacing, y `PSD` in the row's unit squared per Hz, log: `Channel <index>` (`measured`), the average so far; `link` `frequency` |
+| `spectrum` | one `spectrum` per resolved row | Titled `Channel <index>: <description>` (the role when there is no description), x `Frequency` Hz linear from 0 to the analysis span at the line spacing, y `PSD` in the row's unit squared per Hz, log: `Channel <index>` (`measured`), the average so far, a density drawn flat across each line's bin (`shape` `steps`, `edges` a line spacing apart, with its `octave` bands); `link` `frequency` |
 | `frf` | three `spectrum` | For the configured pair, each x `Frequency` Hz linear over the analysis span, `link` `frequency`: **FRF** (y `Magnitude`, the response row's unit over the reference row's, log: `H1`), **Phase** (y `Phase` degrees, linear: `H1`) and **Coherence** (y `Coherence`, 0 to 1, linear) |
 | `readings` | one `reading` | The live frame's **Run** reading |
 

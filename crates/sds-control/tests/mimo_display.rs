@@ -218,6 +218,8 @@ async fn every_quantity_routes_to_its_own_views() {
         {"id": "rd", "quantity": "readings"},
         {"id": "gone", "quantity": "psd", "index": 500},
         {"id": "rows", "quantity": "error_db", "rows": [70, 71, 99]},
+        {"id": "spread", "quantity": "error_spread", "points": 128},
+        {"id": "outside", "quantity": "out_of_tolerance"},
     ]);
     ctl.ok(
         "mimo_random.subscribe",
@@ -296,5 +298,47 @@ async fn every_quantity_routes_to_its_own_views() {
     let heat = &rows["views"][0];
     assert_eq!(d.array(&heat["values"]).unwrap().shape[0], 2);
     assert_eq!(heat["row_bands"].as_array().unwrap().len(), 2);
+    let spread = &by("spread")["views"][0];
+    assert_eq!(spread["view"], "spectrum");
+    assert_eq!(spread["title"], "Error Spread, on the Lines Judged");
+    assert_eq!(spread["y"]["unit"], "dB");
+    let roles: Vec<&str> = spread["series"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["role"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        roles,
+        [
+            "other",
+            "measured",
+            "other",
+            "tolerance",
+            "tolerance",
+            "abort",
+            "abort"
+        ]
+    );
+    let outside = &by("outside")["views"][0];
+    assert_eq!(outside["title"], "Outside Tolerance");
+    assert_eq!(outside["x"]["label"], "Run time");
+    assert_eq!(outside["x"]["scale"], "linear");
+    // the shell shades the trip level as a zone by the end of its name
+    let named: Vec<&str> = outside["series"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        named,
+        [
+            "Outside alarm, all controls",
+            "Outside abort, all controls",
+            "Outside abort, worst control",
+            "Abort trips, upper"
+        ]
+    );
     ctl.ok("mimo_random.abort", json!({})).await;
 }

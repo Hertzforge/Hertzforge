@@ -479,7 +479,9 @@ export type MimoQuantity =
 	| 'sdm'
 	| 'readings'
 	| 'pred_sdm'
-	| 'pred_drive_accel';
+	| 'pred_drive_accel'
+	| 'error_spread'
+	| 'out_of_tolerance';
 
 /**
  * Which part of a quantity a plot shows. Positions count the setup's controlled quantities (or

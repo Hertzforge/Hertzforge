@@ -4572,7 +4572,7 @@
     "mimoQuantity": {"enum": ["psd", "coh", "phase", "csd_mag", "error_db", "coh_error", "drive_psd", "drive_coh",
                               "frf", "sv", "cond", "mcoh", "cap", "dof_rms", "trace", "pred_drive_rms",
                               "pred_error_db", "law_diag", "sdm", "readings", "pred_sdm",
-                              "pred_drive_accel"]},
+                              "pred_drive_accel", "error_spread", "out_of_tolerance"]},
     "mimoPosition": {"type": "integer", "minimum": 0},
     "mimoSelector": {
       "type": "object", "additionalProperties": false,

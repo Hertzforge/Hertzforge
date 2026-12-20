@@ -19,7 +19,7 @@ use serde_json::{json, Map, Value};
 use std::ops::Range;
 
 /// The quantities MIMO Random offers, in the order the result lists them.
-pub const MIMO_QUANTITIES: [&str; 22] = [
+pub const MIMO_QUANTITIES: [&str; 24] = [
     "psd",
     "coh",
     "phase",
@@ -42,6 +42,8 @@ pub const MIMO_QUANTITIES: [&str; 22] = [
     "readings",
     "pred_sdm",
     "pred_drive_accel",
+    "error_spread",
+    "out_of_tolerance",
 ];
 
 /// Frames per second: the default and its bounds (as Random's).
@@ -517,6 +519,8 @@ pub struct PlotContext<'a> {
     /// The law's bands to the octave when it controls on octave bands: a plot on bands opens
     /// on them.
     pub own_bands: Option<u32>,
+    /// The envelope abort judges bands, not lines (`control.abort_on`).
+    pub abort_on_bands: bool,
 }
 
 fn freq_axis() -> Axis {
@@ -575,6 +579,8 @@ pub fn resolve(p: &MimoPlot, controls: usize, drives: usize) -> Vec<QuantitySele
         ("mcoh", Selector::Diagonal) => (0..controls).map(QuantitySelector::Mcoh).collect(),
         ("dof_rms", _) => (0..controls).map(QuantitySelector::Psd).collect(),
         ("trace", _) => q(QuantitySelector::Trace),
+        ("error_spread", _) => q(QuantitySelector::ErrorSpread),
+        ("out_of_tolerance", _) => q(QuantitySelector::OutOfTolerance),
         ("pred_error_db", Selector::Index(i)) if c(*i) => q(QuantitySelector::PredErrorDb(*i)),
         ("sdm", Selector::Block(b)) if b.iter().all(|i| c(*i)) => {
             q(QuantitySelector::SdmBlock(b.clone()))
@@ -660,6 +666,130 @@ fn spectrum_view(
         })
         .collect();
     views::spectrum(arrays, title, &freq_axis(), &y, series, Some("frequency"))
+}
+
+/// The error spread: each curve flat across its band or line ([`stepped_series`]), and its
+/// columns past abort where the highest control is over its abort line or the lowest is under
+/// it, so the view marks a bin where any control is out, as the matrix grid marks a control's.
+fn spread_view(
+    arrays: &mut Arrays,
+    title: &str,
+    x: &[f64],
+    edges: &[f64],
+    curves: &[Curve],
+    width: usize,
+) -> Value {
+    let kept: Vec<&Curve> = curves
+        .iter()
+        .filter(|c| c.y.len() == x.len() && !c.y.is_empty())
+        .collect();
+    let groups = columns(x, width, true);
+    let of = |name: &str| kept.iter().find(|c| c.name == name).map(|c| c.y.as_slice());
+    let exceed = match (of("Highest control"), of("Lowest control")) {
+        (Some(hi), Some(lo)) => {
+            let (over, under) = (of("Abort high"), of("Abort low"));
+            let out = |i: usize| -> i8 {
+                if over.is_some_and(|a| a[i].is_finite() && hi[i] > a[i]) {
+                    1
+                } else if under.is_some_and(|a| a[i].is_finite() && lo[i] < a[i]) {
+                    -1
+                } else {
+                    0
+                }
+            };
+            Some(
+                groups
+                    .iter()
+                    .map(|g| {
+                        let states: Vec<i8> = g.clone().map(out).collect();
+                        if states.contains(&1) {
+                            1
+                        } else if states.contains(&-1) {
+                            -1
+                        } else {
+                            0
+                        }
+                    })
+                    .collect::<Vec<i8>>(),
+            )
+        }
+        _ => None,
+    };
+    let series = kept
+        .iter()
+        .map(|c| {
+            let mut s = stepped_series(x, edges, c, &groups);
+            if c.role == Role::Measured {
+                s.exceed = exceed.clone();
+            }
+            s
+        })
+        .collect();
+    views::spectrum(
+        arrays,
+        title,
+        &freq_axis(),
+        &Axis::new("Control error", Some("dB"), Scale::Linear),
+        series,
+        Some("frequency"),
+    )
+}
+
+/// A curve whose values are each flat across a bin of its own (`edges`, one more than the
+/// values), in `groups` of neighboring bins: each group flat across the union of its bins at
+/// its envelope (`y` the largest, `y_min` the smallest), a group with no finite value a gap.
+/// Not a density, so no octave bands.
+fn stepped_series(x: &[f64], edges: &[f64], c: &Curve, groups: &[Range<usize>]) -> views::Series {
+    let gap = |v: f64| if v.is_finite() { v } else { f64::NAN };
+    if groups.len() == x.len() {
+        let mut s = views::Series::new(&c.name, c.role, x.to_vec(), c.y.clone());
+        s.edges = Some(edges.to_vec());
+        s.density = false;
+        return s;
+    }
+    let (hi, lo) = envelope(&c.y, groups);
+    let centers = groups
+        .iter()
+        .map(|g| {
+            let (a, b) = (edges[g.start], edges[g.end]);
+            if a > 0.0 {
+                (a * b).sqrt()
+            } else {
+                0.5 * (a + b)
+            }
+        })
+        .collect();
+    let mut s = views::Series::new(&c.name, c.role, centers, hi.into_iter().map(gap).collect());
+    s.y_min = Some(lo.into_iter().map(gap).collect());
+    s.density = false;
+    let mut e: Vec<f64> = groups.iter().map(|g| edges[g.start]).collect();
+    e.push(edges[x.len()]);
+    s.edges = Some(e);
+    s
+}
+
+/// A view of curves against run time, decimated to `width` columns spaced evenly in time.
+fn history_view(
+    arrays: &mut Arrays,
+    title: &str,
+    y: Axis,
+    times: &[f64],
+    curves: &[Curve],
+    width: usize,
+) -> Value {
+    let series = curves
+        .iter()
+        .filter(|c| c.y.len() == times.len() && !c.y.is_empty())
+        .map(|c| decimated_series(times, c, width, false, false, None))
+        .collect();
+    views::spectrum(
+        arrays,
+        title,
+        &Axis::new("Run time", Some("s"), Scale::Linear),
+        &y,
+        series,
+        None,
+    )
 }
 
 /// Whether each column a plot `width` wide draws has a line of the one measured curve over
@@ -1039,6 +1169,32 @@ pub fn plot_views(
             }
             _ => Vec::new(),
         },
+        "error_spread" => match data.first() {
+            Some(Some(Series::Steps { x, edges, curves })) => vec![spread_view(
+                arrays,
+                if ctx.abort_on_bands {
+                    "Error Spread, on the Bands Judged"
+                } else {
+                    "Error Spread, on the Lines Judged"
+                },
+                x,
+                edges,
+                curves,
+                p.points,
+            )],
+            _ => Vec::new(),
+        },
+        "out_of_tolerance" => match data.first().and_then(lines_of) {
+            Some((times, curves)) => vec![history_view(
+                arrays,
+                "Outside Tolerance",
+                Axis::new("Share outside", Some("%"), Scale::Linear),
+                &times,
+                &curves,
+                p.points,
+            )],
+            None => Vec::new(),
+        },
         "law_diag" => match data.first() {
             Some(Some(Series::Lines { freqs, curves })) => {
                 let key = match &p.selector {
@@ -1196,6 +1352,7 @@ pub struct SetupDisplay {
     pub unit: String,
     pub bands: Vec<([f64; 2], [f64; 2])>,
     pub own_bands: Option<u32>,
+    pub abort_on_bands: bool,
 }
 
 /// The bands to the octave the band-average law controls on, as its setup sets them (its
@@ -1224,6 +1381,7 @@ pub fn context(setup: &MimoSetup) -> SetupDisplay {
         unit,
         bands,
         own_bands: law_bands(&setup.law),
+        abort_on_bands: setup.control.abort_on_bands,
     }
 }
 
@@ -1368,6 +1526,70 @@ mod tests {
         assert!(kind == "under" && x0 <= 500.0 && x1 >= 500.0, "{spans:?}");
         let (x0, x1, kind) = spans[1];
         assert!(kind == "over" && x0 <= 3000.0 && x1 >= 3000.0, "{spans:?}");
+    }
+
+    /// The spread marks a bin where the highest control is over its abort line or the lowest
+    /// under it, though its median never is; one control out among the lines a column holds
+    /// is still marked; and every curve is drawn flat across its bins, not banded.
+    #[test]
+    fn the_spread_marks_a_bin_where_any_control_is_out_and_is_drawn_flat() {
+        let x: Vec<f64> = (1..=4000).map(|k| k as f64).collect();
+        let edges = views::bin_edges(&x);
+        let n = x.len();
+        let mut highest = vec![0.5; n];
+        highest[2999] = 3.0;
+        let mut lowest = vec![-0.5; n];
+        lowest[499] = -3.0;
+        let curve = |name: &str, role: Role, y: Vec<f64>| Curve {
+            name: name.into(),
+            role,
+            y,
+        };
+        let curves = vec![
+            curve("Lowest control", Role::Other, lowest),
+            curve("Median", Role::Measured, vec![0.0; n]),
+            curve("Highest control", Role::Other, highest),
+            curve("Alarm high", Role::Tolerance, vec![1.0; n]),
+            curve("Alarm low", Role::Tolerance, vec![-1.0; n]),
+            curve("Abort high", Role::Abort, vec![2.0; n]),
+            curve("Abort low", Role::Abort, vec![-2.0; n]),
+        ];
+        for width in [200, 8000] {
+            let mut arrays = Arrays::new();
+            let view = spread_view(&mut arrays, "Spread", &x, &edges, &curves, width);
+            let spans: Vec<(f64, f64, &str)> = view["regions"]
+                .as_array()
+                .expect("regions")
+                .iter()
+                .map(|r| {
+                    (
+                        r["x0"].as_f64().unwrap(),
+                        r["x1"].as_f64().unwrap(),
+                        r["kind"].as_str().unwrap(),
+                    )
+                })
+                .collect();
+            assert_eq!(spans.len(), 2, "{width} columns: {spans:?}");
+            let (x0, x1, kind) = spans[0];
+            assert!(kind == "under" && x0 <= 500.0 && x1 >= 500.0, "{spans:?}");
+            let (x0, x1, kind) = spans[1];
+            assert!(kind == "over" && x0 <= 3000.0 && x1 >= 3000.0, "{spans:?}");
+            for s in view["series"].as_array().unwrap() {
+                assert_eq!(s["shape"], "steps", "{}", s["name"]);
+                assert!(s.get("octave").is_none(), "{} is not banded", s["name"]);
+            }
+        }
+        let groups = columns(&x, 200, true);
+        let hi = stepped_series(&x, &edges, &curves[2], &groups);
+        let e = hi.edges.as_ref().expect("edges");
+        assert_eq!(e.len(), hi.y.len() + 1);
+        assert_eq!((e[0], e[hi.y.len()]), (edges[0], edges[n]));
+        let k = (0..hi.y.len())
+            .find(|&k| e[k] <= 3000.0 && 3000.0 < e[k + 1])
+            .unwrap();
+        assert_eq!(hi.y[k], 3.0, "the column keeps its highest control's peak");
+        let whole = stepped_series(&x, &edges, &curves[2], &columns(&x, 8000, true));
+        assert_eq!(whole.edges.as_deref(), Some(edges.as_slice()));
     }
 
     #[test]

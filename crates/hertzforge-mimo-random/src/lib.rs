@@ -37,7 +37,7 @@ pub use config::{
     Caps, ConfigError, ControlSpace, DriveSpec, Estimation, FrfMode, Gates, Identification,
     LimitSpec, MimoConfig, Protections, Records, ReferenceSpec,
 };
-pub use quantities::{MimoQuantity, Series, Trace};
+pub use quantities::{MimoQuantity, Series, ToleranceLoop, Trace};
 pub use report::{
     DivergenceMeasure, GateReport, LawLine, MimoEvent, MimoEventKind, MimoFaultReason, MimoReport,
     MimoState, MimoStatus, MimoTripKind, MimoTripRecord, Prediction,

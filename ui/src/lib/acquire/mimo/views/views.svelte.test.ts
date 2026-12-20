@@ -94,6 +94,13 @@ describe('what each page subscribes to', () => {
 		expect(one[1]).toMatchObject({ pair: [71, 0] });
 	});
 
+	it('the error spread: the spread and the share outside tolerance, each the whole run at the page width', () => {
+		expect(wire(page('spread'), ctx({ widths: { main: 700 } }))).toEqual([
+			{ id: 'mp-9:spread', quantity: 'error_spread', points: 700 },
+			{ id: 'mp-9:outside', quantity: 'out_of_tolerance', points: 700 }
+		]);
+	});
+
 	it('the geometry: the degree-of-freedom rms under virtual control, nothing under physical', () => {
 		expect(wire(page('geometry'), ctx({ space: 'virtual' }))).toEqual([{ id: 'mp-9:dof', quantity: 'dof_rms', points: 64 }]);
 		expect(wire(page('geometry'))).toEqual([]);
@@ -101,14 +108,16 @@ describe('what each page subscribes to', () => {
 });
 
 describe('the default layouts', () => {
-	it('one monitor: the four views, opening on the error heatmap', () => {
+	it('one monitor: the five views, opening on the error heatmap', () => {
 		const d = defaultMimoLayout(1);
 		expect(d.layout.pages.map((p) => [p.kind, p.name])).toEqual([
 			['heatmap', 'Error Heatmap'],
 			['grid', 'Matrix Grid'],
 			['plant', 'Drive and Plant'],
-			['geometry', 'Geometry']
+			['geometry', 'Geometry'],
+			['spread', 'Error Spread']
 		]);
+		expect(d.layout.serial).toBe(5);
 		expect(d.windows).toEqual(['mp-1']);
 	});
 

@@ -856,6 +856,7 @@ pub fn mimo_data_json(
         unit,
         bands,
         own_bands,
+        abort_on_bands,
     } = display::context(&run.setup);
     let ctx = display::PlotContext {
         labels: &labels,
@@ -864,6 +865,7 @@ pub fn mimo_data_json(
         bands,
         df_hz: run.setup.df_hz(),
         own_bands,
+        abort_on_bands,
     };
     let (n, nd) = (labels.len(), drive_labels.len());
     let mut arrays = Arrays::new();

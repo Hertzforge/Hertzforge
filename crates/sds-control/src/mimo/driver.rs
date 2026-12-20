@@ -235,6 +235,12 @@ pub enum QuantitySelector {
     /// A law diagnostic by its key, at a control or drive for a per-channel
     /// layout.
     LawDiag(String, Option<usize>),
+    /// The spread of the controls' errors on what the envelope abort judges, with
+    /// the tightest control's alarm and abort lines (`error_spread`).
+    ErrorSpread,
+    /// Each judged loop's share of the envelope outside its lines, over the run
+    /// (`out_of_tolerance`).
+    OutOfTolerance,
 }
 
 /// One named curve on the lines of a [`Series::Lines`].
@@ -261,6 +267,13 @@ pub enum Series {
     /// Curves against the run's lines.
     Lines {
         freqs: Arc<Vec<f64>>,
+        curves: Vec<Curve>,
+    },
+    /// Curves whose values are each flat across a bin of its own (`edges`, one more than
+    /// the values, a bin a line or a band of lines), not a density.
+    Steps {
+        x: Arc<Vec<f64>>,
+        edges: Arc<Vec<f64>>,
         curves: Vec<Curve>,
     },
     /// Rows of values against the run's lines (a heatmap).

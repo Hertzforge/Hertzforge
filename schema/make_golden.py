@@ -5491,6 +5491,8 @@ RECORDER_TIME_HI = {1: [0.125 + (i % 4) / 64 for i in range(64)],
 RECORDER_TIME_LO = {k: [-v for v in vals] for k, vals in RECORDER_TIME_HI.items()}
 RECORDER_BINS = [0.0, 6.25, 12.5, 18.75]
 RECORDER_PSD_1 = [0.0009765625, 0.001953125, 0.00048828125, 0.000244140625]
+#: the bins the PSD's lines stand for, df wide, the first centered on 0 Hz
+RECORDER_PSD_EDGES = [-3.125, 3.125, 9.375, 15.625, 21.875]
 RECORDER_FRF_MAG = [0.5, 0.5, 0.5, 0.5]
 RECORDER_FRF_PHASE = [0.0, -0.17578125, -0.3515625, -0.52734375]
 RECORDER_FRF_COH = [0.0, 0.9990234375, 0.998046875, 0.9970703125]
@@ -5528,7 +5530,9 @@ def _recorder_data_build() -> tuple[dict, dict]:
         {'id': 's', 'quantity': 'spectrum', 'channels': [1], 'first_frame': None,
          'views': [_spectrum('Channel 1: Table', _axis('Frequency', 'Hz', 'linear'),
                              _axis('PSD', 'g²/Hz', 'log'),
-                             [a.series('Channel 1', 'measured', RECORDER_BINS, RECORDER_PSD_1)],
+                             [{**a.series('Channel 1', 'measured', RECORDER_BINS,
+                                          RECORDER_PSD_1),
+                               'shape': 'steps', 'edges': a.push(RECORDER_PSD_EDGES)}],
                              'frequency')]},
         {'id': 'f', 'quantity': 'frf', 'channels': None, 'first_frame': None,
          'views': _recorder_frf_views(a)},
@@ -7325,7 +7329,7 @@ def main() -> None:
     # Recorder: the live frame and a subscription's data (its golden run folder,
     # schema/golden/runs/recorder/, is written by the control service's own test)
     write('event_recorder_live', *_recorder_live_build())
-    write('event_recorder_data', *_recorder_data_build())
+    write('event_recorder_data', *_with_octave(*_recorder_data_build()))
 
     # Playback: the live frame (its golden run folder, schema/golden/runs/playback/, is
     # written by the control service's own test)

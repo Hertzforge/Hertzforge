@@ -1541,6 +1541,19 @@ fn lines_of(s: hertzforge_mimo_random::Series, names: &[(&str, &str, Role)]) -> 
     Series::Lines { freqs, curves }
 }
 
+/// [`lines_of`] for a quantity whose values are each flat across a bin of its own.
+fn steps_of(s: hertzforge_mimo_random::Series, names: &[(&str, &str, Role)]) -> Series {
+    let edges = Arc::new(s.edges.clone());
+    match lines_of(s, names) {
+        Series::Lines { freqs, curves } => Series::Steps {
+            x: freqs,
+            edges,
+            curves,
+        },
+        other => other,
+    }
+}
+
 fn rows_of(s: hertzforge_mimo_random::Series, rows: &[usize]) -> Option<Series> {
     let all = s.traces;
     let picked = rows
@@ -1689,6 +1702,39 @@ pub fn quantity_of(
         }
         QuantitySelector::SdmBlock(idx) => sdm_block(snap, idx),
         QuantitySelector::PredSdmBlock(idx) => achievable_block(snap, idx),
+        QuantitySelector::ErrorSpread => Some(steps_of(
+            get(MimoQuantity::ErrorSpread)?,
+            &[
+                ("lowest", "Lowest control", Role::Other),
+                ("median", "Median", Role::Measured),
+                ("highest", "Highest control", Role::Other),
+                ("alarm upper", "Alarm high", Role::Tolerance),
+                ("alarm lower", "Alarm low", Role::Tolerance),
+                ("abort upper", "Abort high", Role::Abort),
+                ("abort lower", "Abort low", Role::Abort),
+            ],
+        )),
+        QuantitySelector::OutOfTolerance => Some(lines_of(
+            get(MimoQuantity::OutOfTolerance)?,
+            &[
+                (
+                    "outside alarm",
+                    "Outside alarm, all controls",
+                    Role::Measured,
+                ),
+                (
+                    "outside abort",
+                    "Outside abort, all controls",
+                    Role::Reference,
+                ),
+                (
+                    "worst outside abort",
+                    "Outside abort, worst control",
+                    Role::Other,
+                ),
+                ("trip", "Abort trips, upper", Role::Abort),
+            ],
+        )),
     }
 }
 

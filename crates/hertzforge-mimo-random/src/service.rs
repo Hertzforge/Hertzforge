@@ -24,6 +24,7 @@ use crate::estimate::{Estimate, SdmEstimator};
 use crate::guards::{self, DriveFactors};
 use crate::law::{guarded_call, Miss};
 use crate::pool;
+use crate::quantities::ToleranceLoop;
 use crate::report::*;
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
 use hertzforge_hal::Backend;
@@ -195,6 +196,8 @@ struct LoopState {
     drive_rms: Vec<f64>,
     /// The last loop judged at a held level.
     judged: Option<JudgedLoop>,
+    /// Each judged loop's envelope as a share of what it judged, over the run.
+    tolerance: Vec<ToleranceLoop>,
 }
 
 /// A loop judged at a held level (see [`MimoRandomService::judged`]).
@@ -228,7 +231,7 @@ pub struct MimoRandomService {
     band: (usize, usize),
     /// What the envelope judges at once, as half-open line ranges inside `band`:
     /// each line alone, or the bands of `protections.envelope_bands`.
-    envelope_groups: Vec<(usize, usize)>,
+    envelope_groups: Arc<Vec<(usize, usize)>>,
     n_c: usize,
     n_d: usize,
     n_l: usize,
@@ -509,6 +512,7 @@ impl MimoRandomService {
             diagnostics: Vec::new(),
             drive_rms: vec![0.0; n_d],
             judged: None,
+            tolerance: Vec::new(),
         };
         let tolerances_shared = Arc::new(cfg.reference.tolerances.clone());
         let envelope_groups = envelope_groups(cfg.protections.envelope_bands, df, lines, band);
@@ -526,7 +530,7 @@ impl MimoRandomService {
             lines,
             df_hz: df,
             band,
-            envelope_groups,
+            envelope_groups: Arc::new(envelope_groups),
             n_c,
             n_d,
             n_l,
@@ -768,6 +772,10 @@ impl MimoRandomService {
 
     pub(crate) fn tolerances_shared(&self) -> Arc<hertzforge_sdm::law::Tolerances> {
         self.tolerances_shared.clone()
+    }
+
+    pub(crate) fn envelope_groups_shared(&self) -> Arc<Vec<(usize, usize)>> {
+        self.envelope_groups.clone()
     }
 
     /// Per drive, the smallest power factor the change cap and the ceiling applied
@@ -2908,22 +2916,31 @@ impl MimoRandomService {
         let bands = self.cfg.protections.envelope_bands;
         // While the soft start climbs, the bands are widened (alarm and abort alike).
         let relax = 10f64.powf(self.envelope_relax_db() / 10.0);
-        for i in 0..n {
-            let at = |l: usize| l * n + i;
-            let (abort, alarm, worst, judged) = envelope_counts(
-                &self.envelope_groups,
-                |l| resp.get(l, i, i).re,
-                |l| self.ref_diag[at(l)],
-                |l| EnvelopeLimits {
-                    abort_upper: tol.abort_upper[at(l)],
-                    abort_lower: tol.abort_lower[at(l)],
-                    alarm_upper: tol.alarm_upper[at(l)],
-                    alarm_lower: tol.alarm_lower[at(l)],
-                },
-                relax,
-            );
-            let p = &self.cfg.protections;
-            if abort >= abort_count(p.envelope_abort_lines, p.envelope_abort_percent, judged) {
+        let p = self.cfg.protections;
+        let counts: Vec<(usize, usize, f64, usize)> = (0..n)
+            .map(|i| {
+                let at = |l: usize| l * n + i;
+                envelope_counts(
+                    &self.envelope_groups,
+                    |l| resp.get(l, i, i).re,
+                    |l| self.ref_diag[at(l)],
+                    |l| EnvelopeLimits {
+                        abort_upper: tol.abort_upper[at(l)],
+                        abort_lower: tol.abort_lower[at(l)],
+                        alarm_upper: tol.alarm_upper[at(l)],
+                        alarm_lower: tol.alarm_lower[at(l)],
+                    },
+                    relax,
+                )
+            })
+            .collect();
+        let trip = |judged| abort_count(p.envelope_abort_lines, p.envelope_abort_percent, judged);
+        let time_s = self.loop_count as f64 * self.loop_cfg.segment_seconds();
+        if let Some(t) = tolerance_loop(time_s, &counts, trip) {
+            self.ls.tolerance.push(t);
+        }
+        for (i, &(abort, alarm, worst, judged)) in counts.iter().enumerate() {
+            if abort >= trip(judged) {
                 self.abort(MimoTripKind::Envelope {
                     control: i,
                     abort_lines: abort,
@@ -3429,6 +3446,9 @@ impl MimoRandomService {
             caps: self.ls.caps.as_ref(),
             prediction: self.prediction.as_ref(),
             diagnostics: &self.ls.diagnostics,
+            envelope_groups: &self.envelope_groups,
+            envelope_relax_db: self.envelope_relax_db(),
+            tolerance: &self.ls.tolerance,
         }
     }
 
@@ -3651,6 +3671,36 @@ fn abort_count(lines: usize, percent: Option<f64>, judged: usize) -> usize {
     }
 }
 
+/// A judged loop's envelope as a share of what it judged, from each control's
+/// [`envelope_counts`]: all controls' groups outside the alarm lines and outside the
+/// abort lines, and the control with the largest share outside its abort lines,
+/// with the share outside at which `trip` (the count that aborts, of the groups
+/// judged) stops the run. `None` when no group was judged.
+fn tolerance_loop(
+    time_s: f64,
+    counts: &[(usize, usize, f64, usize)],
+    trip: impl Fn(usize) -> usize,
+) -> Option<ToleranceLoop> {
+    let judged: usize = counts.iter().map(|c| c.3).sum();
+    if judged == 0 {
+        return None;
+    }
+    let outside = |out: usize, of: usize| (100.0 * out as f64 / of as f64).clamp(0.0, 100.0);
+    let alarm: usize = counts.iter().map(|c| c.1).sum();
+    let abort: usize = counts.iter().map(|c| c.0).sum();
+    let &(worst_abort, _, _, worst_judged) = counts
+        .iter()
+        .filter(|c| c.3 > 0)
+        .max_by(|a, b| (a.0 as f64 / a.3 as f64).total_cmp(&(b.0 as f64 / b.3 as f64)))?;
+    Some(ToleranceLoop {
+        time_s,
+        outside_alarm_pct: outside(alarm, judged),
+        outside_abort_pct: outside(abort, judged),
+        worst_outside_abort_pct: outside(worst_abort, worst_judged),
+        trip_pct: outside(trip(worst_judged), worst_judged),
+    })
+}
+
 /// One control's envelope over `groups` (each line, or each band): the groups
 /// outside the abort lines, those outside the alarm lines, the worst dB error
 /// of those outside the alarm lines, and the groups judged against an abort
@@ -3734,7 +3784,10 @@ fn round_rate(hz: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{abort_count, checked_bands, envelope_counts, envelope_groups, EnvelopeLimits};
+    use super::{
+        abort_count, checked_bands, envelope_counts, envelope_groups, tolerance_loop,
+        EnvelopeLimits,
+    };
     use hertzforge_law_band_average_math::band_line_ranges;
 
     /// Reference 1 on every line, abort lines at 6 dB and alarm lines at 3 dB
@@ -3873,6 +3926,26 @@ mod tests {
             alarm_lower: f64::NAN,
         };
         assert_eq!(envelope_counts(&band, |_| 3.1, |_| 1.0, none, 1.0).3, 0);
+    }
+
+    /// Mutation: share the abort counts over the alarm's, pick the control with the
+    /// fewest lines out as the nearest to its abort, or take the trip from the count
+    /// of all controls' lines judged, in `tolerance_loop`.
+    #[test]
+    fn the_share_outside_counts_every_control_and_marks_the_nearest_to_its_abort() {
+        let trip = |judged| abort_count(10, Some(10.0), judged);
+        let t = tolerance_loop(
+            12.5,
+            &[(3, 5, 0.0, 100), (10, 20, 0.0, 100), (0, 0, 0.0, 0)],
+            trip,
+        )
+        .expect("judged");
+        assert_eq!(t.time_s, 12.5);
+        assert!((t.outside_alarm_pct - 12.5).abs() < 1e-12, "{t:?}");
+        assert!((t.outside_abort_pct - 6.5).abs() < 1e-12, "{t:?}");
+        assert!((t.worst_outside_abort_pct - 10.0).abs() < 1e-12, "{t:?}");
+        assert!((t.trip_pct - 10.0).abs() < 1e-12, "{t:?}");
+        assert_eq!(tolerance_loop(1.0, &[(0, 0, 0.0, 0)], trip), None);
     }
 
     #[test]
