@@ -95,6 +95,19 @@ SCALED_DRIVE_VRMS = 1.0
 #: the lines a specification given by breakpoints is read on for `scale_to`
 SCALE_LINES = 1600
 
+#: the seconds of response each new frequency of a softening mode is read from,
+#: and the weight of the newest read in the running mean square it follows
+SOFTENING_READ_S = 0.5
+SOFTENING_SMOOTHING = 0.25
+
+#: the share of a line's largest singular value under which a direction is left
+#: out of the drives a softening mode's reference is read from. The directions
+#: under a tenth take most of the drive and add little of the response, and a
+#: control law holds them back: kept down to a hundredth, the RC plate's modes
+#: are moved 2.7 times as far as a controlled run moves them, for 0.4 dB more
+#: response
+SOFTENING_TRUNCATION = 0.1
+
 #: what the FRFs of an FRF plant are per unit of, at a drive
 REFERENCE_QUANTITIES = ('force', 'voltage')
 
@@ -147,6 +160,39 @@ class _Written:
         return hashlib.sha256(data).hexdigest()
 
 
+@dataclass(frozen=True)
+class Softening:
+    """How a plant's modes soften as they respond: after each read a
+    mode's natural frequency is `f0 (1 - fraction r² / (1 + r²))`, with
+    `r` its running rms modal displacement over its reference. At its
+    reference a mode is down half of `fraction`.
+
+    Attributes:
+        modes: The softening modes, by their place in the plant, from 0.
+        reference_rms: Each one's rms modal displacement at r = 1, SI.
+        fraction: The largest fractional drop, which a mode approaches as
+            it responds far above its reference.
+        read_samples: The samples in a read, or None for the simulator's
+            own count.
+    """
+
+    modes: np.ndarray
+    reference_rms: np.ndarray
+    fraction: float
+    read_samples: int | None = None
+
+    def as_file(self) -> dict[str, Any]:
+        """The plant file's `softening`."""
+        said: dict[str, Any] = {
+            'modes': [int(k) for k in self.modes],
+            'reference_rms': [float(v) for v in self.reference_rms],
+            'fraction': float(self.fraction),
+            'smoothing': SOFTENING_SMOOTHING}
+        if self.read_samples is not None:
+            said['read_samples'] = int(self.read_samples)
+        return said
+
+
 @dataclass
 class ModalPlant(_Written):
     """A modal plant on a channel table's rows, as the plant file holds it.
@@ -171,6 +217,10 @@ class ModalPlant(_Written):
             the plant was made for, `half_rate_hz`. A plant with a
             fitted band plays such a mode without its resonance, as what
             it adds below it.
+        rigid_hz: The rigid frequency: a mode at or below it is a
+            rigid-body mode, and never softens.
+        softening: How the modes soften with level (`soften`), or None
+            for a linear plant.
     """
 
     name: str
@@ -189,6 +239,8 @@ class ModalPlant(_Written):
     dropped: int = 0
     above: int = 0
     half_rate_hz: float | None = None
+    rigid_hz: float = 0.0
+    softening: Softening | None = None
 
     #: the plant file's kind
     kind = 'modal'
@@ -207,6 +259,8 @@ class ModalPlant(_Written):
             said += (f'; {self.above} mode{"s" * (self.above != 1)} at or above '
                      f'{self.half_rate_hz:g} Hz, half the sample rate, kept for what '
                      f'{"they add" if self.above != 1 else "it adds"} below it')
+        if self.softening is not None:
+            said += f'; {self.softens()}'
         units = ', '.join(dict.fromkeys(row.unit for row in self.outputs))
         driven = getattr(self, 'driven', '')
         if self.band_hz is not None:
@@ -215,6 +269,18 @@ class ModalPlant(_Written):
                 said += f' at {2.0 * self.half_rate_hz:g} Hz'
         return (f'{said}; ' + (f'driven {driven}; ' if driven else '')
                 + f'outputs in {units} per {getattr(self, "per", "volt")}')
+
+    def softens(self) -> str:
+        """What softens in the plant, in words; empty for a linear one."""
+        if self.softening is None:
+            return ''
+        soft = self.softening
+        low = self.frequency[soft.modes]
+        return (f'{len(soft.modes)} mode{"s" * (len(soft.modes) != 1)} from '
+                f'{low.min():.4g} to {low.max():.4g} Hz soften'
+                f'{"s" * (len(soft.modes) == 1)} with level, up to '
+                f'{100.0 * soft.fraction:.3g} % lower, about half of that at the '
+                "specification's full level")
 
     def delay_samples(self) -> int:
         """The samples every path is delayed by: the transport delay,
@@ -229,7 +295,8 @@ class ModalPlant(_Written):
 
         Without `sample_rate` this is the structure's own response: the
         sum over the modes the plant file states, with the residual,
-        and no delay.
+        and no delay. A plant that softens has this response at a level
+        far below its reference, before any mode has moved.
 
         With `sample_rate`, in Hz, it is the response the simulator
         plays at that rate. The plain filter is each mode's bilinear
@@ -277,6 +344,8 @@ class ModalPlant(_Written):
             said['residual'] = [float(v) for v in self.residual.ravel()]
         if self.band_hz is not None:
             said['discretization'] = {'kind': 'fitted', 'band_hz': float(self.band_hz)}
+        if self.softening is not None:
+            said['softening'] = self.softening.as_file()
         if self.noise_seed is not None:
             said['noise_seed'] = int(self.noise_seed)
         return said
@@ -484,20 +553,21 @@ def _drives_from_references(rows: list[dict[str, Any]]
     return out, force
 
 
-def drive_volts(plant: ModalPlant, specification: Any,
-                sample_rate: float | None = None) -> np.ndarray | None:
-    """The rms of each drive, in volts, that would make `specification` at the
-    plant's rows through the plant as it stands, at full level and open loop:
-    `conj(Z) S Z^T` summed over the lines the specification is written at, with
-    `Z` the truncated inverse `predict_drives` makes by default. A pair of
-    channels the specification does not hold moves independently here. The
-    plant's FRFs are the ones played at `sample_rate` when it is given.
+def _drives_asked(plant: ModalPlant, specification: Any, sample_rate: float | None,
+                  tolerance: float | None = None) -> tuple[np.ndarray, float, np.ndarray] | None:
+    """(the lines `specification` is written at, their spacing, the drives'
+    spectral density matrix at each, V²/Hz) that would make it at the plant's
+    rows through the plant as it stands, at full level and open loop:
+    `conj(Z) S Z^T`, with `Z` the truncated inverse `predict_drives` makes, at its
+    own tolerance when none is given. A pair of channels the specification does not hold moves
+    independently here. The plant's FRFs are the ones played at `sample_rate`
+    when it is given.
 
     None when the specification asks nothing the plant can be scaled by: a
     channel that is not an acceleration row of the plant, or no line below half
     the sample rate where every channel is written."""
     from .compliance import record_on_lines
-    from .drive_prediction import regularized_inverse, through
+    from .drive_prediction import TRUNCATION, regularized_inverse, through
     from .matrix_checks import matrix_entries
 
     entries = matrix_entries(specification)
@@ -541,10 +611,72 @@ def drive_volts(plant: ModalPlant, specification: Any,
     unit = np.array([si_factor(plant.outputs[k].unit, plant.outputs[k].quantity) for k in at])
     through_plant = (plant.frf(lines[written], sample_rate)[:, at, :]
                      * (unit * np.array(signs))[None, :, None])
-    inverse, _kept = regularized_inverse(through_plant)
-    density = np.real(np.einsum('lii->li', through(inverse, target[written])))
-    volts = np.sqrt(np.maximum(density, 0.0).sum(axis=0) * (lines[1] - lines[0]))
+    inverse, _kept = regularized_inverse(
+        through_plant, tolerance=TRUNCATION if tolerance is None else tolerance)
+    return lines[written], float(lines[1] - lines[0]), through(inverse, target[written])
+
+
+def drive_volts(plant: ModalPlant, specification: Any,
+                sample_rate: float | None = None) -> np.ndarray | None:
+    """The rms of each drive, in volts, that `specification` asks for at full
+    level (`_drives_asked`), or None when it asks nothing the plant can be
+    scaled by."""
+    asked = _drives_asked(plant, specification, sample_rate)
+    if asked is None:
+        return None
+    _lines, spacing, drives = asked
+    density = np.real(np.einsum('lii->li', drives))
+    volts = np.sqrt(np.maximum(density, 0.0).sum(axis=0) * spacing)
     return volts if np.all(np.isfinite(volts)) and volts.max() > 0.0 else None
+
+
+def soften(plant: ModalPlant, specification: Any, fraction: float, *,
+           above_hz: float | None = None, sample_rate: float | None = None) -> None:
+    """Make the plant's modes soften as they respond (`Softening`), each by
+    `fraction` at most.
+
+    A mode's reference is its rms modal displacement at `specification`'s full
+    level: the drives the specification asks for of the plant before it
+    softens, with the directions it hardly responds in left out
+    (`SOFTENING_TRUNCATION`), through the mode's drive shape and
+    `1 / (s² + s ω / Q + ω²)`. So a softening mode is about half of `fraction`
+    down at full level, more or less as the law drives it, and within a
+    hundredth of `fraction` of its own frequency 20 dB below it.
+
+    A rigid-body mode has no stiffness to lose: no mode at or below the
+    plant's rigid frequency softens, nor one at or below `above_hz`, which is
+    for a structure on soft supports, whose rigid-body modes are above it. A
+    mode at or above half the sample rate is played without its resonance and
+    does not soften either, and nor does one the drives do not reach."""
+    if not (np.isfinite(fraction) and 0.0 < fraction < 1.0):
+        raise ValueError('the softening is the largest drop of a mode\'s frequency as a '
+                         'fraction of it, above 0 and below 1')
+    if plant.band_hz is None:
+        raise ValueError('a plant that softens is played from modes fitted over a band; '
+                         'give the band')
+    asked = _drives_asked(plant, specification, sample_rate, SOFTENING_TRUNCATION)
+    if asked is None:
+        raise ValueError('the softening is set by how far each mode moves at the '
+                         "specification's full level, and the specification asks nothing of "
+                         "this plant: its channels are not all accelerations the plant reads, "
+                         'or it has no line below half the sample rate')
+    lines, spacing, drives = asked
+    floor = max(plant.rigid_hz, 0.0 if above_hz is None else float(above_hz))
+    elastic = plant.frequency > floor
+    if plant.half_rate_hz is not None:
+        elastic &= plant.frequency < plant.half_rate_hz
+    s, w = 2j * np.pi * lines[:, None], 2.0 * np.pi * plant.frequency[None, :]
+    moved = plant.drive_shape[None, :, :] / (s ** 2 + s * w / plant.q + w ** 2)[:, :, None]
+    density = np.real(np.einsum('lri,lij,lrj->lr', np.conj(moved), drives, moved))
+    rms = np.sqrt(np.maximum(density, 0.0).sum(axis=0) * spacing)
+    modes = np.flatnonzero(elastic & (rms > 0.0))
+    if not len(modes):
+        raise ValueError(f'no mode of the plant can soften: none above {floor:g} Hz is '
+                         'reached by the drives')
+    rate = None if plant.half_rate_hz is None else 2.0 * plant.half_rate_hz
+    plant.softening = Softening(
+        modes=modes, reference_rms=rms[modes], fraction=float(fraction),
+        read_samples=None if rate is None else max(1, round(SOFTENING_READ_S * rate)))
 
 
 def scale_to(plant: ModalPlant, specification: Any,
@@ -906,7 +1038,8 @@ def modal_plant(shapes: ShapeSet, table: ChannelTable, *,
                       noise_rms=float(noise_rms), noise_seed=noise_seed,
                       lifted=int(np.count_nonzero(rigid)),
                       dropped=int(np.count_nonzero(~keep)),
-                      above=int(np.count_nonzero(over)), half_rate_hz=nyquist)
+                      above=int(np.count_nonzero(over)), half_rate_hz=nyquist,
+                      rigid_hz=float(rigid_frequency))
     # the table as the control service takes it for this plant: its rows in order, a
     # drive made from a reference among them
     # a test writes its reference by a control's name, and the rows of a tri-axial sensor

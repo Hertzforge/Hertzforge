@@ -53,8 +53,14 @@ DELAY = Param('delay', 'Delay', 'integer', default=0, unit='samples', min=0, ste
 NOISE = Param('noise', 'Noise on every output (rms, in its unit)', 'number', default=1e-4,
               min=0.0)
 NAME = Param('name', 'Name (blank: the shape set\'s)', 'string', default='')
+SOFTENING = Param('softening', 'Largest frequency drop as the modes respond (0: linear)',
+                  'number', default=0.0, unit='%', min=0.0, max=90.0, step=1.0)
+#: over the rigid-body modes of a structure on soft supports; those at or below `rigid`
+#: never soften
+SOFTENS_ABOVE = Param('softening_above', 'Modes that soften are above', 'number', default=0.0,
+                      unit='Hz', min=0.0, step=1.0)
 PARAMS = (SOURCE, TABLE, FORCE, MAXIMUM, RIGID, RATE, BAND, DELAY, NOISE, NAME, MODES,
-          SPECIFICATION)
+          SPECIFICATION, SOFTENING, SOFTENS_ABOVE)
 
 FRFS = Param('source', 'FRFs', 'enum', options_from='objects:frf')
 #: filled from the records picked under the FRFs
@@ -136,6 +142,8 @@ def _plant(project: Any, params: dict[str, Any]) -> Any:
             rigid_frequency=float(params['rigid']),
             sample_rate=float(params['sample_rate']) or None,
             band_hz=float(params['band']) or None,
+            softening=float(params['softening']) / 100.0 or None,
+            softening_above=float(params['softening_above']) or None,
             transport_delay_samples=int(params['delay']),
             noise_rms=float(params['noise']))
 
@@ -279,6 +287,9 @@ def simulation_plant(project: Any, params: dict[str, Any]) -> list[dict]:
         rows.append(v.row('Filter', f'fitted to {plant.band_hz:g} Hz; above it the plant is '
                           'not held to these FRFs', None,
                           'warn' if top > plant.band_hz else 'info'))
+    if plant.softening is not None:
+        rows.append(v.row('Softening', f'{plant.softens()}; these are its FRFs before any mode '
+                          'has moved', None, 'warn'))
     if rate is None:
         rows.append(v.row('Note', "these are the structure's FRFs; with the run's sample rate "
                           'they are the ones the simulator plays, and a mode at or above half '

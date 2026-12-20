@@ -5,7 +5,7 @@
 	 * on the simulator, the NI station this computer used last is offered back. Shared by the screen
 	 * header and the screens with their own header line (MIMO Random).
 	 */
-	import { headerStation, nextStation, stationRestore, type StationSource } from './stationContext';
+	import { headerStation, nextStation, softeningWords, stationRestore, type StationSource } from './stationContext';
 	import { stationWords } from '../words';
 
 	interface Props {
@@ -21,10 +21,12 @@
 	const restore = $derived(restoreOf?.() ?? null);
 	const shown = $derived(headerStation(live, source, next?.()));
 	const where = $derived(stationWords(shown));
+	const softening = $derived(softeningWords(next?.()));
 </script>
 
 {#if where}
 	<span class="where-chip" class:sim={where.sim} data-testid="screen-station" data-station={shown?.cls} title={where.sim ? 'Runs on this screen drive the simulator, not hardware. Choose a station in Configure.' : 'Runs on this screen drive the hardware station.'}>{where.text}</span>
+	{#if where.sim && softening}<span class="where-chip sim" data-testid="screen-softening" title={softening.title}>{softening.text}</span>{/if}
 	{#if where.sim && restore}
 		<button type="button" class="restore" data-testid="screen-station-restore" aria-disabled={!!restore.why} title={restore.why ?? 'Choose the NI station this computer used last, as Configure would.'} onclick={() => { if (!restore.why) void restore.use(); }}>{restore.label}</button>
 	{/if}

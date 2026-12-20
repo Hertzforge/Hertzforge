@@ -55,7 +55,7 @@
 	// The screen headers name the station the next run drives.
 	provideNextStation(() => {
 		const sel = app.acquire.selected;
-		return sel ? { source: sel.source, cls: sel.class } : null;
+		return sel ? { source: sel.source, cls: sel.class, softening: app.acquire.plantHeld?.softening } : null;
 	});
 	// The last NI station comes back by itself once this window holds control.
 	$effect(() => {

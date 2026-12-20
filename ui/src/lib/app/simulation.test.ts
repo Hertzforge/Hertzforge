@@ -6,12 +6,13 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppState } from './state.svelte';
-import { simulation, type SimulationFlags } from './simulation.svelte';
+import { NO_FLAGS, simulation, SOFTENING, type SimulationFlags } from './simulation.svelte';
 
-const FLAGS: SimulationFlags = { plant: { source: 'Modes', modes: null }, table: 'Channels', specification: 'Spec', speed: 1 };
+const FLAGS: SimulationFlags = { plant: { source: 'Modes', modes: null }, table: 'Channels', specification: 'Spec', softening: null, speed: 1 };
 
 function frame(sums: Record<string, string>) {
 	const calls: string[] = [];
+	const asked: Record<string, unknown>[] = [];
 	const acquire = {
 		connected: true,
 		stations: {},
@@ -24,8 +25,9 @@ function frame(sums: Record<string, string>) {
 			calls.push(`checksums ${names.join(',')}`);
 			return Object.fromEntries(names.filter((n) => n in sums).map((n) => [n, sums[n]]));
 		},
-		usePlant: async () => {
+		usePlant: async (params: Record<string, unknown>) => {
 			calls.push('plant');
+			asked.push(params);
 			acquire.plantHeld = {};
 			return { name: 'Modes', summary: '3 modes', channels: [] };
 		},
@@ -36,7 +38,7 @@ function frame(sums: Record<string, string>) {
 		useSpeed: async () => true,
 		claim: async () => true
 	};
-	return { app: { acquire } as unknown as AppState, calls, acquire };
+	return { app: { acquire } as unknown as AppState, calls, asked, acquire };
 }
 
 const settled = async () => {
@@ -111,5 +113,58 @@ describe('a flagged object that changes in the project', () => {
 		simulation.changed(app);
 		await settled();
 		expect(simulation.stamp).toBe(stamp);
+	});
+});
+
+describe('softening modes', () => {
+	beforeEach(() => {
+		vi.stubGlobal('window', { parent: { postMessage: () => undefined } });
+		vi.stubGlobal('location', { origin: 'http://localhost' });
+	});
+	afterEach(() => vi.unstubAllGlobals());
+
+	it('is off until it is turned on, and the plant is then asked for with nothing of it', async () => {
+		expect(NO_FLAGS.softening).toBeNull();
+		const { app, asked } = frame({ Modes: 'm1', Channels: 'c1', Spec: 's1' });
+		simulation.take(app, FLAGS);
+		await settled();
+		expect(asked).toEqual([{ source: 'Modes', table: 'Channels', modes: '', specification: 'Spec' }]);
+	});
+
+	it('builds the plant again when it is turned on, changed or turned off, and not when the speed is', async () => {
+		const { app, calls, asked } = frame({ Modes: 'm1', Channels: 'c1', Spec: 's1' });
+		simulation.take(app, FLAGS);
+		await settled();
+		simulation.take(app, { ...FLAGS, softening: SOFTENING });
+		await settled();
+		expect(asked.at(-1)).toMatchObject({ softening: SOFTENING.percent, softening_above: 1 });
+		simulation.take(app, { ...FLAGS, softening: { percent: 8, above: 12 } });
+		await settled();
+		expect(asked.at(-1)).toMatchObject({ softening: 8, softening_above: 12 });
+		calls.length = 0;
+		simulation.take(app, { ...FLAGS, softening: { percent: 8, above: 12 }, speed: 0 });
+		await settled();
+		expect(calls).toEqual([]);
+		simulation.take(app, FLAGS);
+		await settled();
+		expect(calls).toContain('plant');
+		expect(asked.at(-1)).not.toHaveProperty('softening');
+	});
+
+	it('keeps the setup typed on a test screen, which a flagging seeds again', async () => {
+		const { app } = frame({ Modes: 'm1', Channels: 'c1', Spec: 's1' });
+		simulation.take(app, FLAGS);
+		await settled();
+		const stamp = simulation.stamp;
+		simulation.take(app, { ...FLAGS, softening: SOFTENING });
+		simulation.take(app, { ...FLAGS, softening: SOFTENING, speed: 0 });
+		await settled();
+		expect(simulation.stamp).toBe(stamp);
+		// flagging the same objects again seeds again, and so does another object
+		simulation.take(app, { ...FLAGS, softening: SOFTENING, speed: 0 });
+		expect(simulation.stamp).toBe(stamp + 1);
+		simulation.take(app, { ...FLAGS, specification: null });
+		expect(simulation.stamp).toBe(stamp + 2);
+		await settled();
 	});
 });

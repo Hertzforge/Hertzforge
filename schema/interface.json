@@ -8824,7 +8824,9 @@
           "noise",
           "name",
           "modes",
-          "specification"
+          "specification",
+          "softening",
+          "softening_above"
         ],
         "min_level": 1
       },

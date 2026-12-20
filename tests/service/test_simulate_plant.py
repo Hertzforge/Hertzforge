@@ -438,3 +438,43 @@ def test_a_plant_file_for_a_specification_takes_its_rate_and_band_and_the_rows_t
     # a plant from FRFs is put on the table as it stands, and sends no rows of its own
     project.add('Measured', _frfs(project['Modes'], np.arange(0.0, 1025.0, 2.0)))
     assert 'channels' not in plant_file(project, frf_values(project))
+
+
+def _specified(project):
+    lines = np.arange(0.0, 513.0)
+    level = np.where((lines >= 20.0) & (lines <= 400.0), 0.01 * si_factor('g') ** 2, 0.0)
+    project.add('Spec', hertzforge.Specification(
+        abscissa=lines, ordinate=level[None, :].astype(complex), response_dof=['2X+'],
+        reference_dof=['2X+'], ordinate_dim=['acceleration**2/frequency']))
+
+
+def test_a_plant_file_softens_by_the_percent_given_and_not_by_itself(project):
+    _specified(project)
+    linear = plant_file(project, values(project, specification='Spec'))
+    held = json.loads(Path(linear['path']).read_text(encoding='utf-8'))
+    assert 'softening' not in held and 'soften' not in linear['summary']
+    said = plant_file(project, values(project, specification='Spec', softening=12.0))
+    held = json.loads(Path(said['path']).read_text(encoding='utf-8'))
+    # the 0 Hz mode is rigid, and the one at 900 Hz is above half the run's 1024 Hz
+    assert held['softening']['modes'] == [1, 2]
+    assert held['softening']['fraction'] == pytest.approx(0.12)
+    assert held['softening']['read_samples'] == 512
+    assert '2 modes from 50 to 120 Hz soften with level, up to 12 % lower' in said['summary']
+    above = plant_file(project, values(project, specification='Spec', softening=12.0,
+                                       softening_above=60.0))
+    held = json.loads(Path(above['path']).read_text(encoding='utf-8'))
+    assert held['softening']['modes'] == [2]
+    with pytest.raises(ProtocolError, match='give the specification') as refused:
+        plant_file(project, values(project, softening=12.0))
+    assert refused.value.code == 'refused'
+
+
+def test_the_preview_says_the_plant_softens(project):
+    _specified(project)
+    _spectrum, _table_view, reading = run(project, specification='Spec', softening=12.0,
+                                          sample_rate=2048.0, band=950.0)
+    rows = {row['label']: (row['value'], row['status']) for row in reading['rows']}
+    assert rows['Softening'][1] == 'warn'
+    assert rows['Softening'][0].startswith('3 modes from 50 to 900 Hz soften')
+    _spectrum, _table_view, reading = run(project, specification='Spec')
+    assert 'Softening' not in {row['label'] for row in reading['rows']}

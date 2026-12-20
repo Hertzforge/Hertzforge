@@ -27,6 +27,7 @@ from hertzforge.core.plant import (
     drive_volts,
     modal_plant,
     scale_to,
+    soften,
 )
 from hertzforge.io.run_convert import rows_from_channel_table
 from hertzforge.units import si_factor
@@ -559,3 +560,101 @@ def test_a_specification_puts_control_at_its_channels_and_scales_the_drives_to_i
     with pytest.raises(ValueError, match='no enabled acceleration row at 4Y, where the '
                                          'specification asks for control'):
         project.simulation_plant('Modes', 'Channels', specification='Elsewhere')
+
+
+# ---- modes that soften -------------------------------------------------------------
+
+def _softening(**settings):
+    """The fixture's plant fitted to 1200 Hz for a run at 4096 Hz, softening by up to 16 %
+    against the flat specification at 2X+."""
+    project = hertzforge.Project()
+    project.add('Modes', _shapes())
+    project.add('Channels', _table())
+    project.add('Spec', _flat_specification())
+    given = {'specification': 'Spec', 'maximum_frequency': 2000.0, 'sample_rate': 4096.0,
+             'band_hz': 1200.0, 'softening': 0.16, **settings}
+    return project.simulation_plant('Modes', 'Channels', **given)
+
+
+def test_a_plant_is_linear_unless_it_is_asked_to_soften():
+    plant = _softening(softening=None)
+    assert plant.softening is None and 'softening' not in plant.as_file()
+    assert 'soften' not in plant.summary() and plant.softens() == ''
+
+
+def test_the_elastic_modes_soften_and_the_rigid_one_does_not():
+    plant = _softening()
+    said = plant.as_file()['softening']
+    # the rigid mode is the plant's first, moved up from 0 Hz to 1 Hz
+    assert plant.frequency[0] == 1.0 and said['modes'] == [1, 2, 3]
+    assert len(said['reference_rms']) == 3 and min(said['reference_rms']) > 0.0
+    assert said['fraction'] == 0.16
+    # a new frequency every half second of the run
+    assert said['read_samples'] == 2048
+    assert set(said) == {'modes', 'reference_rms', 'fraction', 'smoothing', 'read_samples'}
+    assert '3 modes from 50 to 900 Hz soften with level, up to 16 % lower' in plant.summary()
+    # the response before any mode has moved is the linear plant's
+    assert np.array_equal(plant.frf(LINES), _softening(softening=None).frf(LINES))
+
+
+def test_a_modes_reference_is_its_displacement_at_the_specifications_full_level():
+    """Worked out here line by line: one control and two drives, so the least drive that
+    makes the specification is x = conj(h) y / |h|², and a mode moves by g·x through
+    1 / (s² + s ω / Q + ω²)."""
+    plant = _softening()
+    lines = np.arange(20.0, 501.0, 2.0)
+    level = np.full(len(lines), 0.01)
+    level[[0, -1]] = 0.005
+    row = [r.dof for r in plant.outputs].index('2X+')
+    h = plant.frf(lines, 4096.0)[:, row, :]
+    for at, mode in enumerate(plant.softening.modes):
+        s, w = 2j * np.pi * lines, 2.0 * np.pi * plant.frequency[mode]
+        x = np.conj(h) / np.sum(np.abs(h) ** 2, axis=1, keepdims=True)
+        moved = (x @ plant.drive_shape[mode]) / (s ** 2 + s * w / plant.q[mode] + w ** 2)
+        truth = np.sqrt(np.sum(level * np.abs(moved) ** 2) * 2.0)
+        assert plant.softening.reference_rms[at] == pytest.approx(truth, rel=1e-9)
+
+
+def test_the_reference_follows_the_level_and_not_the_drives_gain():
+    plant = _softening()
+    reference = plant.softening.reference_rms
+    soften(plant, _flat_specification(level=0.04), 0.16, sample_rate=4096.0)
+    assert np.allclose(plant.softening.reference_rms, 2.0 * reference, rtol=1e-9)
+    given = _softening(force_per_volt=PER_VOLT[0], force_unit='lbf')
+    assert np.allclose(given.softening.reference_rms, reference, rtol=1e-9)
+
+
+@pytest.mark.parametrize('settings, modes', [
+    # rigid-body modes on soft supports are above the rigid frequency: the floor is over them
+    ({'softening_above': 50.0}, [2, 3]),
+    # a floor under the rigid frequency frees no rigid-body mode
+    ({'softening_above': 0.5}, [1, 2, 3]),
+    # at or below the rigid frequency a mode is rigid, moved up to it or not
+    ({'rigid_frequency': 50.0}, [2, 3]),
+    # a mode at or above half the sample rate has no resonance to lower
+    ({'sample_rate': 1600.0, 'band_hz': 700.0}, [1, 2]),
+])
+def test_what_never_softens(settings, modes):
+    assert _softening(**settings).as_file()['softening']['modes'] == modes
+
+
+def test_a_mode_the_drives_do_not_reach_does_not_soften():
+    shapes = _shapes()
+    shapes.shape_matrix = np.array(shapes.shape_matrix)
+    shapes.shape_matrix[2, [0, 3]] = 0.0
+    plant = _plant(shapes=shapes, sample_rate=4096.0, band_hz=1200.0)
+    soften(plant, _flat_specification(), 0.16, sample_rate=4096.0)
+    assert list(plant.softening.modes) == [1, 3]
+
+
+@pytest.mark.parametrize('settings, message', [
+    ({'softening': 0.0}, 'above 0 and below 1'),
+    ({'softening': 1.0}, 'above 0 and below 1'),
+    ({'softening': float('nan')}, 'above 0 and below 1'),
+    ({'band_hz': None}, 'fitted over a band; give the band'),
+    ({'specification': None}, "a specification's full level; give the specification"),
+    ({'softening_above': 900.0}, 'no mode of the plant can soften: none above 900 Hz'),
+])
+def test_a_softening_that_cannot_be_set_is_refused(settings, message):
+    with pytest.raises(ValueError, match=message):
+        _softening(**settings)
