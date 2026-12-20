@@ -1522,6 +1522,8 @@ export interface SimPlantHeld {
 	sha256: string;
 	outputs: SimPlantRow[];
 	drives: SimPlantRow[];
+	/** Stated only for a plant whose modes soften: how many, and the largest drop of their frequencies as a fraction. */
+	softening?: { modes: number; fraction: number };
 }
 
 /** What `project.plant_file` answers: the file the simulator is selected with. */

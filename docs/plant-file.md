@@ -184,6 +184,34 @@ the lines' period is a power of two samples and no more than the 8192 samples th
 plays. A longer period is cut to 8192 samples with a tapered tail, which plays a narrow peak
 wider and lower than the FRFs hold it; `plant.played_samples(sample_rate)` gives both lengths.
 
+### Softening Modes
+
+```python
+plant = project.simulation_plant('Modes', 'Channel Table', specification='Specification',
+                                 sample_rate=16384.0, band_hz=4400.0, softening=0.16)
+```
+
+`softening` writes the file's `softening` block: the modes fall in frequency as they respond, by
+the fraction given at most. Without it the plant is linear. It needs the fitted band and a
+specification, since each mode's `reference_rms` is how far the mode moves at the
+specification's full level. That is worked out on the linear plant, from the drives the
+specification asks for with the directions the plant hardly responds in left out: those under a
+tenth of a line's strongest, which a control law holds back too. At full level a mode is then down
+about half of `softening`, more or less as the law in use drives it, and 20 dB below full level it
+is within a hundredth of `softening` of its own frequency.
+
+Rigid-body modes never soften: no mode at or below `rigid_frequency` does. The rigid-body modes of
+a structure on soft supports are above that frequency and look like any other mode here, so give
+`softening_above` a frequency over them. A mode at or above half the sample rate is played without
+its resonance and does not soften. Nor does one the drives do not reach.
+`plant.summary()` says how many modes soften and from what frequency to what frequency.
+`plant.frf` is the response before any mode has moved.
+
+In Simulate, **Softening Modes** under the flags does the same. It is off until it is turned on,
+and asks for the largest drop in percent and the frequency the modes that soften are above. A
+test's screen then says Softening plant beside Simulator. Turning it on or off keeps the setup on
+the test's screen, so the same setup can be run on both plants.
+
 In the analysis service, the operations `project.simulation_plant` (from a shape set) and
 `project.simulation_plant_frf` (from FRFs) preview the plant, and the request
 `project.plant_file` writes its file and answers the path and the checksum to select the station

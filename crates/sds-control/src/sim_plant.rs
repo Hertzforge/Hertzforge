@@ -129,14 +129,20 @@ impl PlantFile {
 
     /// The plant as `station.select` and `station.list` state it.
     pub fn to_json(&self) -> Value {
-        json!({
+        let mut said = json!({
             "name": self.name,
             "kind": self.kind(),
             "path": self.path.display().to_string(),
             "sha256": self.sha256,
             "outputs": self.outputs.iter().map(PlantRow::to_json).collect::<Vec<_>>(),
             "drives": self.drives.iter().map(PlantRow::to_json).collect::<Vec<_>>(),
-        })
+        });
+        if let PlantModel::Modal(m) = &self.model {
+            if let Some(soft) = m.softening.as_ref().filter(|s| !s.modes.is_empty()) {
+                said["softening"] = json!({"modes": soft.modes.len(), "fraction": soft.fraction});
+            }
+        }
+        said
     }
 
     /// The plant on `table`'s rows: its enabled measurement rows (every role but
@@ -735,6 +741,22 @@ mod tests {
             said["drives"][0],
             json!({"dof": "5Z+", "quantity": "", "unit": "V"})
         );
+        // The station says its plant softens, and a linear plant says nothing of it.
+        assert_eq!(said["softening"], json!({"modes": 1, "fraction": 0.1}));
+        let linear = MODAL.replace(
+            r#""modes": [0], "reference_rms": [1e-6]"#,
+            r#""modes": [], "reference_rms": []"#,
+        );
+        assert!(load(&dir, &linear)
+            .unwrap()
+            .to_json()
+            .get("softening")
+            .is_none());
+        assert!(load(&dir, FRF)
+            .unwrap()
+            .to_json()
+            .get("softening")
+            .is_none());
         std::fs::remove_dir_all(&dir).ok();
     }
 

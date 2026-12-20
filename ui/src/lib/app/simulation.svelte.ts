@@ -11,11 +11,23 @@
  */
 import type { AppState } from './state.svelte';
 
+export interface Softening {
+	/** The largest drop of a mode's frequency, in percent of it; a mode is about half of it down at the specification's full level. */
+	percent: number;
+	/** No mode at or below this frequency softens, in Hz. The service never softens one at or below 1 Hz, whatever this is. */
+	above: number;
+}
+
+/** What Softening Modes starts from when it is turned on. */
+export const SOFTENING: Softening = { percent: 16, above: 1 };
+
 export interface SimulationFlags {
 	/** The shape set, and the modes picked under it (0-based), or null for every mode. */
 	plant: { source: string; modes: number[] | null } | null;
 	table: string | null;
 	specification: string | null;
+	/** How the plant's modes soften as they respond, or null for a linear plant. */
+	softening: Softening | null;
 	/** 1 is real time, 0 as fast as it computes. */
 	speed: number;
 }
@@ -28,9 +40,10 @@ export interface SimulationReport {
 	problem: string | null;
 }
 
-export const NO_FLAGS: SimulationFlags = { plant: null, table: null, specification: null, speed: 1 };
+export const NO_FLAGS: SimulationFlags = { plant: null, table: null, specification: null, softening: null, speed: 1 };
 const NOTHING: SimulationReport = { busy: null, plant: null, table: null, problem: null };
 
+const sameObjects = (a: SimulationFlags, b: SimulationFlags) => JSON.stringify([a.plant, a.table, a.specification]) === JSON.stringify([b.plant, b.table, b.specification]);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 class Simulation {
@@ -45,10 +58,16 @@ class Simulation {
 	private taken: Record<string, string> | null = null;
 	private queue: Promise<void> = Promise.resolve();
 
-	/** The frame: take the flags the window sent, one set at a time. */
+	/**
+	 * The frame: take the flags the window sent, one set at a time. A change of the softening or the
+	 * speed alone is not a flagging: the setup typed on a test's screen is kept, so one setup can be
+	 * run on the plant as it is and as it softens.
+	 */
 	take(app: AppState, flags: SimulationFlags): void {
+		const was = this.flags;
+		const set = JSON.stringify([was.softening, was.speed]) !== JSON.stringify([flags.softening, flags.speed]);
 		this.flags = flags;
-		this.stamp++;
+		if (!set || !sameObjects(was, flags)) this.stamp++;
 		this.queue = this.queue.then(() => this.apply(app, flags)).catch(() => undefined);
 	}
 
@@ -102,8 +121,7 @@ class Simulation {
 				return;
 			}
 		}
-		const same = (a: SimulationFlags, b: SimulationFlags) => JSON.stringify([a.plant, a.table, a.specification]) === JSON.stringify([b.plant, b.table, b.specification]);
-		if (same(was, flags) && acq.plantHeld && this.report.plant) {
+		if (sameObjects(was, flags) && JSON.stringify(was.softening) === JSON.stringify(flags.softening) && acq.plantHeld && this.report.plant) {
 			// the speed alone changed: the plant and the table stand
 			if (was.speed !== flags.speed && !(await acq.useSpeed(flags.speed))) {
 				this.say({ ...this.report, problem: acq.refusal?.message ?? 'The speed was not set.' });
@@ -117,7 +135,13 @@ class Simulation {
 		// read before the plant is built: a change made while it builds is then seen as one
 		const taking = await acq.projectChecksums(this.names(flags));
 		const file = await acq.usePlant(
-			{ source: flags.plant.source, table: flags.table, modes: flags.plant.modes ? flags.plant.modes.map((m) => m + 1).join(', ') : '', specification: flags.specification ?? '' },
+			{
+				source: flags.plant.source,
+				table: flags.table,
+				modes: flags.plant.modes ? flags.plant.modes.map((m) => m + 1).join(', ') : '',
+				specification: flags.specification ?? '',
+				...(flags.softening ? { softening: flags.softening.percent, softening_above: flags.softening.above } : {})
+			},
 			flags.speed
 		);
 		if (!file) {

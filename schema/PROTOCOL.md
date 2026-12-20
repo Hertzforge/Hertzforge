@@ -1149,7 +1149,10 @@ modes at or above it (0 keeps every mode), `rigid` is the frequency a mode below
 to, `sample_rate` is the run's (0 when it is not set yet), `band` is the top of the band the
 modes' filters are fitted over (0 for the plain filter), `delay` is a count of samples, `noise`
 is the rms added to every output in its unit, `name` is the plant's (the shape set's when blank)
-and `modes` the modes picked under the set (every mode when blank). It answers a `spectrum` of
+and `modes` the modes picked under the set (every mode when blank). `softening` is the largest
+drop of a mode's frequency as it responds, in percent (0 for a linear plant); it needs `band` and
+`specification`, the object whose full level each mode's reference displacement is read at, and
+no mode at or below `softening_above` or `rigid` softens. It answers a `spectrum` of
 the FRFs the plant plays, each in its output's unit per volt (every element of a plant of 24 or
 fewer, else each drive's drive point), a `table` of the plant's rows by the table's channel
 numbers, and a `reading` of what the plant holds and what was changed in the set to make it. With
@@ -2735,7 +2738,9 @@ models: `{"path","sha256"}`, a plant file (`docs/plant-file.md`) by its full pat
 that runs the test and the SHA-256 of its bytes, in hex. The service reads the file when it is
 selected and holds the plant until the simulator is selected again; `selected` then states it
 under `simulator.plant`: `{"name","kind","path","sha256","outputs","drives"}`, `kind` `modal` or
-`frf`, and each of `outputs` and `drives` a list of the plant's rows, `{"dof","quantity","unit"}`.
+`frf`, and each of `outputs` and `drives` a list of the plant's rows, `{"dof","quantity","unit"}`. A plant
+whose modes soften also has `softening`, `{"modes","fraction"}`: how many of them do, and the
+largest fractional drop of their frequencies.
 A file that cannot be read, whose bytes do not have that SHA-256, that is named by a relative
 path or that is not a plant file is refused `bad_params` (`detail.param` `simulator.plant`) with
 the reason, and so is a plant given together with a named model.

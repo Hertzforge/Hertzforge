@@ -8,7 +8,7 @@
 	 * (`simulation.svelte.ts`).
 	 */
 	import { PAGE_SESSION, type AppState } from '$lib/app/state.svelte';
-	import { simulation, type SimulationFlags, type SimulationReport } from '$lib/app/simulation.svelte';
+	import { simulation, SOFTENING, type SimulationFlags, type SimulationReport } from '$lib/app/simulation.svelte';
 	import ProjectPanel from '$lib/project/ProjectPanel.svelte';
 
 	interface Props {
@@ -58,6 +58,12 @@
 	function flagPicked() {
 		send({ ...flags, ...picked });
 	}
+	/** The number typed in `field`, or `was`, put back in it, when it is none the field takes. */
+	function numberIn(field: HTMLInputElement, was: number): number {
+		if (field.value !== '' && field.checkValidity()) return Number(field.value);
+		field.value = String(was);
+		return was;
+	}
 	const anyFlagged = $derived(!!(flags.plant || flags.table || flags.specification));
 
 	// a flagged object that has left the project is no longer flagged
@@ -97,6 +103,22 @@
 			<p class="muted">Pick a shape set, a channel table and a specification in the tree, then flag them. The plant is driven at the table's Drive rows, or at its force references when it has none; modes picked under the shape set are the only ones it keeps.</p>
 			<button class="btn primary sm" data-testid="sim-flag" disabled={!pickedWords.length} title={pickedWords.length ? `Flag ${pickedWords.join(', ')}` : 'Pick a shape set, a channel table or a specification in the tree.'} onclick={flagPicked}>Flag Picked</button>
 			<button class="btn ghost sm" data-testid="sim-clear" disabled={!anyFlagged} onclick={() => send({ ...flags, plant: null, table: null, specification: null })}>Clear Flags</button>
+			<label class="check">
+				<input type="checkbox" data-testid="sim-softening" checked={!!flags.softening} onchange={(e) => send({ ...flags, softening: e.currentTarget.checked ? SOFTENING : null })} />
+				<span>Softening Modes</span>
+			</label>
+			{#if flags.softening}
+				{@const softening = flags.softening}
+				<label class="fld">
+					<span>Largest Frequency Drop [%]</span>
+					<input class="field" type="number" min="1" max="90" step="1" data-testid="sim-softening-percent" value={softening.percent} onchange={(e) => send({ ...flags, softening: { ...softening, percent: numberIn(e.currentTarget, softening.percent) } })} />
+				</label>
+				<label class="fld">
+					<span>Modes That Soften Are Above [Hz]</span>
+					<input class="field" type="number" min="1" step="1" data-testid="sim-softening-above" value={softening.above} onchange={(e) => send({ ...flags, softening: { ...softening, above: numberIn(e.currentTarget, softening.above) } })} />
+				</label>
+				<p class="muted">A mode's frequency falls as it responds: by about half the largest drop at the specification's full level, and hardly at all 20 dB below it. Rigid-body modes do not soften: for a structure on soft supports, give a frequency above them.</p>
+			{/if}
 			<label class="fld">
 				<span>Speed</span>
 				<select class="field" data-testid="sim-speed-flag" value={String(flags.speed)} onchange={(e) => send({ ...flags, speed: Number(e.currentTarget.value) })}>
@@ -150,6 +172,13 @@
 		display: flex;
 		flex-direction: column;
 		gap: 2px;
+		font-size: var(--fs-sm, 12px);
+	}
+
+	.check {
+		display: flex;
+		align-items: center;
+		gap: var(--sp-2);
 		font-size: var(--fs-sm, 12px);
 	}
 

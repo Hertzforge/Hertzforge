@@ -8895,6 +8895,8 @@ class Project(dict):
                          rigid_frequency: float | None = None,
                          sample_rate: float | None = None,
                          band_hz: float | None = None,
+                         softening: float | None = None,
+                         softening_above: float | None = None,
                          block_frames: int | None = None,
                          transport_delay_samples: int = 0,
                          noise_rms: float = 1e-4,
@@ -8956,6 +8958,17 @@ class Project(dict):
         band_hz : float, optional
             The top of the band each mode's filter is fitted over, in
             Hz. The file's plain filter when omitted.
+        softening : float, optional
+            The largest drop of a mode's natural frequency as it
+            responds, as a fraction of it: 0.16 for modes that fall by up
+            to 16 %. Each mode is down about half of it at the full level of
+            `specification`, which it needs, as it needs `band_hz`
+            (`core.plant.soften`). The plant is linear when omitted.
+        softening_above : float, optional
+            No mode at or below this frequency, in Hz, softens. Rigid-body
+            modes never do: those at or below `rigid_frequency` are left
+            out whatever this is, and a structure on soft supports, whose
+            rigid-body modes are above it, needs this set over them.
         block_frames : int, optional
             The samples the simulator convolves FRFs in at a time, a
             power of two, which is also the delay it adds. 256 when
@@ -8983,7 +8996,7 @@ class Project(dict):
             shape set is given no force per volt; or if a setting of the
             other kind of source is given.
         """
-        from .core.plant import FRF_BLOCK_FRAMES, frf_plant, modal_plant, scale_to
+        from .core.plant import FRF_BLOCK_FRAMES, frf_plant, modal_plant, scale_to, soften
 
         source_name, table_name = self.name_of(source), self.name_of(table)
         held = self[source_name]
@@ -8999,7 +9012,8 @@ class Project(dict):
         if isinstance(held, Frf):
             given = {'modes': modes, 'maximum_frequency': maximum_frequency,
                      'rigid_frequency': rigid_frequency, 'band_hz': band_hz,
-                     'specification': specification}
+                     'specification': specification, 'softening': softening,
+                     'softening_above': softening_above}
             other = [key for key, value in given.items() if value is not None]
             if other:
                 raise ValueError(f'a plant from FRFs takes no {" or ".join(other)}: '
@@ -9013,6 +9027,9 @@ class Project(dict):
         if other:
             raise ValueError(f'a plant from modes takes no {" or ".join(other)}: '
                              'that is a setting of a plant from FRFs')
+        if softening is not None and specification is None:
+            raise ValueError('the softening is set by how far each mode moves at a '
+                             "specification's full level; give the specification")
         controls = None
         if specification is not None:
             # the specification says where control is: the channels of its autospectra
@@ -9029,6 +9046,8 @@ class Project(dict):
         if specification is not None and force_per_volt is None:
             # no gain was given: the one a test would be set up with for this specification
             scale_to(plant, spec, sample_rate)
+        if softening is not None:
+            soften(plant, spec, softening, above_hz=softening_above, sample_rate=sample_rate)
         return plant
 
     def generate_report(self, template: str = 'modal',
