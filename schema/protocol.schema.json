@@ -357,25 +357,7 @@
         "overlay_triangles": {"$ref": "#/$defs/arrayRef"},
         "overlay_lines": {"$ref": "#/$defs/arrayRef"},
         "overlay_from": {"type": "integer", "minimum": 0},
-        "element_values": {
-          "type": "object",
-          "required": ["quantity", "label", "unit", "scalar", "elements", "triangles", "owner", "shapes", "max"],
-          "additionalProperties": false,
-          "properties": {
-            "quantity": {"enum": ["strain", "stress"]},
-            "label": {"type": "string"},
-            "unit": {"type": "string"},
-            "scalar": {"enum": ["von_mises", "tresca", "max_principal", "mid_principal", "min_principal",
-                                "xx", "yy", "zz", "xy", "yz", "xz"]},
-            "elements": {"type": "integer", "minimum": 0},
-            "triangles": {"$ref": "#/$defs/arrayRef"},
-            "owner": {"$ref": "#/$defs/arrayRef"},
-            "shapes": {"$ref": "#/$defs/arrayRef"},
-            "shapes_imag": {"$ref": "#/$defs/arrayRef"},
-            "max": {"type": "array", "items": {"type": "number", "minimum": 0}, "minItems": 1},
-            "stated": {"type": "boolean"}
-          }
-        },
+        "element_values": {"allOf": [{"$ref": "#/$defs/elementValues"}, {"required": ["triangles", "owner"]}]},
         "element_colors": {
           "type": "object", "required": ["triangles", "triangle_colors", "lines", "line_colors"],
           "additionalProperties": false,
@@ -813,6 +795,36 @@
       }
     },
     "truncationDrawn": {"$ref": "#/$defs/averagingDrawn"},
+    "elementValues": {
+      "type": "object",
+      "required": ["quantity", "label", "unit", "scalar", "elements", "shapes", "max"],
+      "additionalProperties": false,
+      "properties": {
+        "quantity": {"enum": ["strain", "stress"]},
+        "label": {"type": "string"},
+        "unit": {"type": "string"},
+        "scalar": {"enum": ["von_mises", "tresca", "max_principal", "mid_principal", "min_principal",
+                            "xx", "yy", "zz", "xy", "yz", "xz"]},
+        "elements": {"type": "integer", "minimum": 0},
+        "triangles": {"$ref": "#/$defs/arrayRef"},
+        "owner": {"$ref": "#/$defs/arrayRef"},
+        "shapes": {"$ref": "#/$defs/arrayRef"},
+        "shapes_imag": {"$ref": "#/$defs/arrayRef"},
+        "max": {"type": "array", "items": {"type": "number", "minimum": 0}, "minItems": 1},
+        "stated": {"type": "boolean"},
+        "choices": {"type": "array", "items": {
+          "type": "object", "required": ["value", "label", "group"], "additionalProperties": false,
+          "properties": {"value": {"type": "string"}, "label": {"type": "string"}, "group": {"type": "string"}}}},
+        "choice": {"type": "string"}
+      }
+    },
+    "elementColors": {
+      "type": "object", "required": ["element_values"], "additionalProperties": false,
+      "properties": {
+        "element_values": {"allOf": [{"$ref": "#/$defs/elementValues"},
+          {"not": {"anyOf": [{"required": ["triangles"]}, {"required": ["owner"]}]}}]}
+      }
+    },
     "shown": {
       "type": "object", "required": ["title", "views", "note"], "additionalProperties": false,
       "properties": {
@@ -880,7 +892,12 @@
           "type": "object", "required": ["value", "label", "suffix"], "additionalProperties": false,
           "properties": {"value": {"type": "string"}, "label": {"type": "string"}, "suffix": {"type": "string"}}
         }},
-        "labels": {"type": "object", "additionalProperties": {"type": "object", "additionalProperties": {"type": "string"}}}
+        "labels": {"type": "object", "additionalProperties": {"type": "object", "additionalProperties": {"type": "string"}}},
+        "reads": {
+          "type": "object", "required": ["groups", "picked"], "additionalProperties": false,
+          "properties": {"groups": {"type": "array", "items": {"type": "string"}}, "picked": {"type": "boolean"}}
+        },
+        "tip": {"type": "string"}
       }
     },
     "solidRow": {

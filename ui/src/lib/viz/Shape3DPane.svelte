@@ -75,7 +75,7 @@
 	} from 'three';
 	import { TrackballControls } from './trackball';
 	import { TransformControls } from 'three/addons/controls/TransformControls.js';
-	import type { Shape3DView } from '$lib/protocol/types';
+	import type { ElementColors, ElementMax, Shape3DView } from '$lib/protocol/types';
 	import { AXIS_COLORS, AXIS_HEX } from './pick';
 	import { arrowMatrices, arrowMesh, arrowPicked, cubeFaceUnder, drawViewCube, labelPlaces, labelPoints, moveArrows, nodeNow, placeCubeLetters, riddenOffsets, triadScene, turnArrowPaths, turnArrowUnder } from './arrows';
 	import type { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
@@ -123,9 +123,15 @@
 		ongizmo?: (act: { op: string; params: Record<string, unknown> }, patch: Record<string, unknown>) => void;
 		/** The amplitude the view opens at, a multiple of the app's own (an exported animation's `--scale`). */
 		startAmplitude?: number;
+		/** The elements' colors by another choice than the view came with, put on as it moves. */
+		chosenColors?: ElementColors | null;
+		/** Another of `element_values.choices` picked; the menu is drawn only with it. */
+		onelementcolor?: (choice: string) => void;
+		/** The top of the elements' color scale typed, or cleared to the largest value shown. */
+		onelementmax?: (max: ElementMax) => void;
 	}
 
-	let { view, mode = $bindable(0), overlay = undefined, colors = null, legend, scope, onpick, ongizmo, startAmplitude = 1 }: Props = $props();
+	let { view, mode = $bindable(0), overlay = undefined, colors = null, legend, scope, onpick, ongizmo, startAmplitude = 1, chosenColors = null, onelementcolor, onelementmax }: Props = $props();
 
 	// kept across the view each drag answers with
 	let gizmoMode = $state<'translate' | 'rotate'>(lastGizmoMode);
@@ -352,7 +358,7 @@
 	/** Color by deflection, or one color for the surface (the colormap toggle). */
 	let colored = $state(true);
 	/** Elements colored by strain or stress (`view.element_values`): with the colormap on, they color the elements named and the rest of the surface is gray. */
-	const stress = $derived(view.element_values);
+	const stress = $derived(view.element_values && chosenColors ? { ...chosenColors, triangles: view.element_values.triangles, owner: view.element_values.owner } : view.element_values);
 	const stressShown = $derived(colored && !!stress?.triangles.length && !colors);
 	/** The labeled axes about the model (the Plot axes): a box at the model's bounds, one edge per
 	 * axis ticked with values and titled with the unit. */
@@ -1745,6 +1751,22 @@
 		loadOverlay();
 	});
 
+	// the elements colored by another stress or strain: drawn where the motion is, playing or paused
+	$effect(() => {
+		void stress;
+		stressAt = '';
+		shownSample = -1;
+		dirty = true;
+	});
+
+	/** The choices by their group, as the menu lists them. */
+	const colorGroups = $derived([...new Set((stress?.choices ?? []).map((c) => c.group))].map((group) => ({ group, items: (stress?.choices ?? []).filter((c) => c.group === group) })));
+
+	function typeMax(text: string) {
+		const value = Number(text);
+		onelementmax?.(text.trim() && Number.isFinite(value) && value > 0 ? { value, unit: stress?.unit ?? '' } : null);
+	}
+
 	$effect(() => {
 		void theme.version;
 		applyTheme();
@@ -2217,6 +2239,15 @@
 			{#if moves}
 			<button class="btn sm toggle" data-testid="shape3d-color" class:on={colored} aria-pressed={colored} onclick={() => (colored = !colored)} title={stress ? `Color the elements by ${stress.quantity}` : 'Color by deflection'}>Color</button>
 			{/if}
+			{#if stressShown && stress?.choices && onelementcolor}
+				<select class="field colorby" data-testid="shape3d-element-color" aria-label="Color the elements by" title="Color the elements by" value={stress.choice} onchange={(e) => onelementcolor(e.currentTarget.value)}>
+					{#each colorGroups as { group, items } (group)}
+						<optgroup label={group}>
+							{#each items as c (c.value)}<option value={c.value}>{c.label}</option>{/each}
+						</optgroup>
+					{/each}
+				</select>
+			{/if}
 			<button class="btn sm toggle" data-testid="shape3d-bounds" class:on={bounds} aria-pressed={bounds} onclick={() => (bounds = !bounds)} title="Plot axes: a box at the model's bounds, one edge per axis ticked and titled">Axes</button>
 			{#if view.node_ids && view.node_ids.length <= NUMBERED_MODEL}
 				<button class="btn sm toggle" data-testid="shape3d-node-numbers-toggle" class:on={numbersShown} aria-pressed={numbersShown} onclick={toggleNodeNumbers} title="Node numbers: each node's number beside it, once few enough are in the picture to read">Node Numbers</button>
@@ -2310,6 +2341,13 @@
 			<div class="ticks num" data-testid="shape3d-legend-ticks">
 				{#each legendTicks as t, i (i)}<span>{t}</span>{/each}
 			</div>
+			{#if stressShown && stress?.choices && onelementmax}
+				<label class="maxrow" title="The top of the color scale; blank for the largest value shown">
+					<span>Max</span>
+					<input class="field mono num" data-testid="shape3d-element-max" type="number" min="0" step="any" placeholder="Largest" value={stress.stated ? Number(stress.max[0].toPrecision(6)) : ''} onchange={(e) => typeMax(e.currentTarget.value)} aria-label="The top of the color scale{stress.unit ? `, in ${stress.unit}` : ''}; blank for the largest value shown" />
+					{#if stress.unit}<span>{stress.unit}</span>{/if}
+				</label>
+			{/if}
 		</div>
 		{/if}
 
@@ -2519,6 +2557,12 @@
 		backdrop-filter: blur(6px);
 	}
 
+	.colorby {
+		width: auto;
+		padding: 2px 4px;
+		font-size: var(--text-xs);
+	}
+
 	.scale {
 		display: inline-flex;
 		align-items: center;
@@ -2694,6 +2738,21 @@
 		margin-top: 3px;
 		font-size: var(--text-2xs);
 		color: var(--text-2);
+	}
+
+	.maxrow {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		margin-top: 4px;
+		font-size: var(--text-2xs);
+		color: var(--text-2);
+	}
+
+	.maxrow input {
+		width: 88px;
+		padding: 1px 4px;
+		font-size: var(--text-xs);
 	}
 
 	.triad {

@@ -5978,15 +5978,17 @@ class Project(dict):
     def element_shapes(self, shapes: Any, *, groups: Sequence[Any] | None = None,
                        modes: Sequence[int] | None = None,
                        name: str | None = None) -> str:
-        """Read a solved model's modes as strain and stress at each solid
-        element's centroid and rule points (Strain and Stress), as an
-        element shape set beside the shape set.
+        """Read a solved model's modes as strain at each solid element's
+        centroid and rule points (Strain/Stress), as an element shape set
+        beside the shape set.
 
         The model is the geometry in the shape set's group, its element
         groups carrying their materials. Each element is read through its
-        own strain matrix and elasticity (`core.element_shapes`): the six
-        strain and six stress components, global axes, SI, per unit modal
-        coordinate. Only solids are read: bricks, wedges and tetrahedra.
+        own strain matrix (`core.element_shapes`): the six strain
+        components, global axes, SI, per unit modal coordinate. The set
+        keeps each element's elasticity beside its strain and gives the
+        stress from the two when it is asked for. Only solids are read:
+        bricks, wedges and tetrahedra.
 
         Parameters
         ----------
@@ -5999,7 +6001,7 @@ class Project(dict):
             Which modes, by index from zero; all of them when omitted.
         name : str, optional
             What to call the result. Defaults to the set's name followed
-            by 'Strain and Stress'.
+            by 'Strain/Stress'.
 
         Returns
         -------
@@ -6031,7 +6033,7 @@ class Project(dict):
         if modes is not None:
             params['modes'] = [int(k) for k in modes]
         return self._derive(source, _read_in_elements(self, source, params),
-                            name or f'{source} Strain and Stress',
+                            name or f'{source} Strain/Stress',
                             recipe=('element_shapes', params))
 
     def merge_coincident_nodes(self, source: Any,

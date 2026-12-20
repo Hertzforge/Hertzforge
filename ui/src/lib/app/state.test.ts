@@ -69,6 +69,103 @@ const column = { kinds: ['geometry'], current: true, rows: [] } as unknown as Ac
 const said = (a: ReturnType<typeof make>['a']) => (a.reading?.views[0] as { title?: string } | undefined)?.title;
 const rest = () => vi.advanceTimersByTimeAsync(400);
 
+describe('the colors of an element shape set', () => {
+	const drawn = { quantity: 'stress', scalar: 'von_mises', max: [2] };
+	function set() {
+		const made = make();
+		const asked: { method: string; params: { prefs: Record<string, unknown> } }[] = [];
+		const waiting: ((v: unknown) => void)[] = [];
+		const stub = made.app.analysis as unknown as { request: (method: string, params: never) => Promise<unknown> };
+		const answer = stub.request;
+		Object.defineProperty(made.app.analysis, 'isOpen', { get: () => true });
+		stub.request = async (method, params) => {
+			if (method !== 'project.show' && method !== 'project.element_values') return answer(method, params);
+			asked.push({ method, params });
+			if (method === 'project.element_values') return new Promise((done) => waiting.push(done));
+			return { title: 'set', views: [{ view: 'shape3d', element_values: drawn }], note: '' };
+		};
+		return { ...made, asked, waiting };
+	}
+	const kept = new Map<string, string>();
+	beforeEach(() => {
+		kept.clear();
+		vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v) });
+	});
+	afterEach(() => void vi.unstubAllGlobals());
+
+	it('change on the drawing that is there, without the selection being shown again', async () => {
+		const { app, a, asked, waiting } = set();
+		app.project.clickObject('H', ['G', 'H']);
+		await a.showSelection();
+		const shown = a.shown;
+		asked.length = 0;
+		a.colorElements('strain:xy');
+		a.colorElements('stress:tresca');
+		expect(asked.map((q) => q.method)).toEqual(['project.element_values', 'project.element_values']);
+		expect(asked[1].params.prefs).toEqual({ element_color: 'stress:tresca', element_max: null });
+		// the answers come out of order: the last asked for is drawn
+		const arrives = async (k: number, scalar: string) => {
+			waiting[k]({ element_values: { scalar } });
+			await new Promise((r) => setTimeout(r));
+		};
+		await new Promise((r) => setTimeout(r));
+		await arrives(1, 'tresca');
+		await arrives(0, 'xy');
+		expect(a.elementColors).toEqual({ scalar: 'tresca' });
+		expect(a.shown).toBe(shown);
+	});
+
+	it('are drawn with the selection where the service has no one set of colors to send', async () => {
+		const { app, a, asked } = set();
+		app.project.clickObject('H', ['G', 'H']);
+		await a.showSelection();
+		const stub = app.analysis as unknown as { request: (method: string, params: never) => Promise<unknown> };
+		const answer = stub.request;
+		stub.request = async (method, params) => {
+			if (method === 'project.element_values') throw new RequestError('refused', 'the selection draws no element shape set', method);
+			return answer(method, params);
+		};
+		asked.length = 0;
+		a.colorElements('stress:tresca');
+		await vi.waitFor(() => expect(asked.length).toBe(1));
+		expect(asked[0].method).toBe('project.show');
+		expect(asked[0].params.prefs).toMatchObject({ element_color: 'stress:tresca' });
+	});
+
+	it('are kept for the next set, with the scale typed for this one let go', async () => {
+		const { app, a, asked } = set();
+		app.project.clickObject('H', ['G', 'H']);
+		await a.showSelection();
+		a.colorElements('stress:max_principal');
+		a.scaleElements({ value: 3, unit: 'MPa' });
+		expect(asked.at(-1)?.params.prefs).toEqual({ element_color: 'stress:max_principal', element_max: { value: 3, unit: 'MPa' } });
+		app.project.clickObject('G', ['G', 'H']);
+		await a.showSelection();
+		expect(asked.at(-1)?.method).toBe('project.show');
+		expect(asked.at(-1)?.params.prefs).toMatchObject({ element_color: 'stress:max_principal', element_max: null });
+		expect(a.elementColors).toBeNull();
+		// another quantity has another scale
+		a.scaleElements({ value: 3, unit: 'MPa' });
+		a.colorElements('strain:xx');
+		expect(a.prefs.element_max).toBeNull();
+		expect(make().a.prefs).toMatchObject({ element_color: 'strain:xx', element_max: null });
+	});
+});
+
+describe('an action that runs on a click', () => {
+	it('runs with what is picked in the tree when it adds no part of a geometry', async () => {
+		const { app, a, runs } = make();
+		const strain = { id: 'project.element_shapes', title: 'Strain/Stress', workspace: 'modal', params: [{ name: 'source', label: 'Shape set', type: 'string', default: '' }, { name: 'groups', label: 'Element groups', type: 'string', default: '' }, { name: 'modes', label: 'Modes', type: 'string', default: '' }] } as unknown as OperationDescriptor;
+		app.catalog = { operations: [strain] } as never;
+		// element groups picked beside the shape set make it an action on that part too
+		const picked = { id: strain.id, verb: strain.title, kind: 'run', ready: true, instant: true, part: true, fill: { source: 'H', groups: '2, 5', modes: '1' }, omit: ['groups', 'modes'] } as unknown as ActionRow;
+		await a.perform(picked, column);
+		await vi.waitFor(() => expect(runs.length).toBe(1));
+		expect(runs[0]).toMatchObject({ op: strain.id, params: { source: 'H', groups: '2, 5', modes: '1' } });
+		expect(a.formOpen).toBe(false);
+	});
+});
+
 describe('a form that previews', () => {
 	beforeEach(() => void vi.useFakeTimers());
 	afterEach(() => void vi.useRealTimers());
@@ -120,6 +217,40 @@ describe('a form that previews', () => {
 		await vi.advanceTimersByTimeAsync(0);
 		expect(a.formOpen).toBe(false);
 		expect(a.reading).toBeNull();
+	});
+
+	it('stays open as element groups are picked beside its object, filled with them, and closes where it takes none', async () => {
+		const { app, a } = make();
+		const stub = app.analysis as unknown as { request: (method: string, params: Sent) => Promise<unknown> };
+		const answer = stub.request;
+		const plan = { ...addBlock, id: 'project.plan_instrumentation', title: 'Plan Instrumentation', params: [{ name: 'groups', label: 'Element groups', type: 'string', default: '' }] } as unknown as OperationDescriptor;
+		app.catalog = { operations: [plan] } as never;
+		let takes = true;
+		Object.defineProperty(app.analysis, 'isOpen', { get: () => true });
+		const planRow = (groups: string) => ({ ...row(plan), fill: { groups }, omit: ['groups'] }) as unknown as ActionRow;
+		stub.request = async (method, params) => {
+			if (method !== 'project.actions') return answer(method, params);
+			const part = (params as unknown as { part: { id: number; ids?: number[] } | null }).part;
+			return { table: { columns: [{ ...column, rows: takes ? [planRow(part ? (part.ids ?? [part.id]).join(', ') : '')] : [] }] } };
+		};
+		const pick = async (act: () => void) => {
+			act();
+			await a.showSelection();
+			await vi.advanceTimersByTimeAsync(0);
+		};
+		await pick(() => app.project.clickObject('H', ['G', 'H']));
+		await a.perform(planRow(''), column);
+		a.openForm();
+		await pick(() => app.project.clickPart('G', 'group', 2, { toggle: true }));
+		expect(app.project.selection.objects).toEqual(['G', 'H']);
+		expect(a.formOpen).toBe(true);
+		expect(a.currentValues.groups).toBe('2');
+		await pick(() => app.project.clickPart('G', 'group', 5, { toggle: true }));
+		expect(a.formOpen).toBe(true);
+		expect(a.currentValues.groups).toBe('2, 5');
+		takes = false;
+		await pick(() => app.project.clickPart('G', 'group', 7, { toggle: true }));
+		expect(a.formOpen).toBe(false);
 	});
 
 	it('Back takes a preview off the stage', async () => {

@@ -52,7 +52,7 @@ import { createAnalysisServer } from '$lib/protocol/mock/analysis';
 import { createControlServer } from '$lib/protocol/mock/control';
 import { openerMock, shareMock } from '$lib/protocol/mock/shared';
 import { mockSocketFactory } from '$lib/protocol/mock/socket';
-import type { ActionColumn, ActionRow, Actions, ExportFormat, Region, ShapeView, ProjectChildren, ShowPrefs, Shown,
+import type { ActionColumn, ActionRow, Actions, ElementColors, ElementMax, ExportFormat, Region, ShapeView, ProjectChildren, ShowPrefs, Shown,
 	Catalog,
 	DisplayEvent,
 	OperationDescriptor,
@@ -123,6 +123,9 @@ class AnalyzeState {
 	runError = $state<string | null>(null);
 	/** What the tree's selection shows, in place of a result run by hand; null with nothing selected. */
 	shown = $state.raw<Shown | null>(null);
+	/** An element shape set's colors by the choice made on its drawing, over the ones `shown` came with: the model is not sent again and keeps moving. */
+	elementColors = $state.raw<ElementColors | null>(null);
+	private elementSeq = 0;
 	/** The bar's choices, remembered across launches. */
 	prefs = $state<ShowPrefs>(readPrefs());
 	/** The tables folded down to their headers, by what they list ('Nodes', 'Solids'), so the
@@ -339,6 +342,8 @@ class AnalyzeState {
 			this.shapeView = null;
 			// each selection opens as it is: Projection is asked for again, not carried over
 			if (this.prefs.projection) this.prefs = { ...this.prefs, projection: false };
+			// a scale typed for one set's stress is not another's
+			if (this.prefs.element_max) this.prefs = { ...this.prefs, element_max: null };
 		}
 		// a redraw of the same selection (the Averaging form typed into) offers what it did
 		if (!redraw) void this.loadActions();
@@ -347,6 +352,7 @@ class AnalyzeState {
 			this.showError = null;
 			return;
 		}
+		const coloring = this.elementPrefs;
 		try {
 			const res = await this.app.analysis.request<Shown>(
 				'project.show',
@@ -373,6 +379,7 @@ class AnalyzeState {
 						sine_reading: this.prefs.sine_reading,
 						coherence_reading: this.prefs.coherence_reading,
 						quantity: this.prefs.quantity,
+						...coloring,
 						averaging: this.draftFor('averaging'),
 						truncation: this.draftFor('truncation')
 					}
@@ -380,6 +387,10 @@ class AnalyzeState {
 			);
 			if (seq !== this.showSeq) return;
 			this.shown = res;
+			this.elementSeq++;
+			this.elementColors = null;
+			// another color chosen while this was on its way
+			if (JSON.stringify(coloring) !== JSON.stringify(this.elementPrefs)) void this.drawElementColors();
 			// two sets on two geometries: both are seen moving from the start, on the pair the
 			// service opens on; it is shown, not picked, so Add Matches keeps only what was clicked
 			const compared = res.views.find((v): v is MatrixView => v.view === 'matrix' && v.selects === 'shape3d');
@@ -571,7 +582,7 @@ class AnalyzeState {
 			this.app.project.pickRecords(row.picks);
 			if (!row.shows) return;
 		}
-		if (row.instant && row.part) {
+		if (row.instant && row.part && row.fill?.geometry) {
 			await this.addThenEdit(row);
 			return;
 		}
@@ -755,10 +766,14 @@ class AnalyzeState {
 	/**
 	 * Whether the objects picked are still those the open form opened on. Picks under them
 	 * (records, modes, parts) keep it; any other object picked, added or left out returns the
-	 * pane to the table, so it always offers what the selection can take.
+	 * pane to the table, so it always offers what the selection can take. Element groups picked
+	 * beside the objects bring their geometry into the selection, and that keeps it too:
+	 * `loadActions` closes a form whose operation takes no groups.
 	 */
 	private formFollows(): boolean {
-		return this.formFor === objectsKey(this.app.project.selection.objects);
+		const { objects, part } = this.app.project.selection;
+		if (this.formFor === objectsKey(objects)) return true;
+		return part?.kind === 'group' && this.formFor === objectsKey(objects.filter((name) => name !== part.name));
 	}
 
 	/** Back from a form to the table; a preview it had drawn goes with it, since nothing ran. */
@@ -819,17 +834,58 @@ class AnalyzeState {
 		return null;
 	}
 
+	private get elementPrefs(): Pick<ShowPrefs, 'element_color' | 'element_max'> {
+		return { element_color: this.prefs.element_color, element_max: this.prefs.element_max };
+	}
+
+	/** Color the elements drawn by another stress or strain: kept for the next set too. A scale typed for the last one goes, since it is another quantity's. */
+	colorElements(choice: string): void {
+		this.prefs = { ...this.prefs, element_color: choice, element_max: null };
+		this.keepPrefs();
+		void this.drawElementColors();
+	}
+
+	/** The top of the elements' color scale, typed beside it; null for the largest value shown. */
+	scaleElements(max: ElementMax): void {
+		this.prefs = { ...this.prefs, element_max: max };
+		void this.drawElementColors();
+	}
+
+	/** The elements' colors by what is chosen now, put on the drawing that is there (`project.element_values`). */
+	private async drawElementColors(): Promise<void> {
+		const selection = this.app.project.selection;
+		const seq = ++this.elementSeq;
+		try {
+			const res = await this.app.analysis.request<{ element_values: ElementColors }>('project.element_values', {
+				objects: selection.objects,
+				records: selection.records,
+				part: partForService(selection),
+				prefs: this.elementPrefs
+			});
+			if (seq === this.elementSeq) this.elementColors = res.element_values;
+		} catch {
+			// objects drawn each on its own (two sets, or a set and a history it cannot play) have
+			// no one set of colors to ask for: the selection is drawn again by the new choice,
+			// which also says why a scale typed was refused
+			if (seq === this.elementSeq) void this.showSelection();
+		}
+	}
+
+	private keepPrefs(): void {
+		try {
+			localStorage.setItem(PREFS_KEY, JSON.stringify(this.prefs));
+		} catch {
+			// kept for this session only
+		}
+	}
+
 	/** One of the bar's choices changed: kept, and the selection read again. */
 	setPref<K extends keyof ShowPrefs>(key: K, value: ShowPrefs[K]): void {
 		// moving the force is the same question asked of another point: the line shown is kept,
 		// where a cursor never moved would leave each force at its own strongest line
 		if (key === 'drive' && this.line === null) this.line = this.shownLine();
 		this.prefs = { ...this.prefs, [key]: value };
-		try {
-			localStorage.setItem(PREFS_KEY, JSON.stringify(this.prefs));
-		} catch {
-			// kept for this session only
-		}
+		this.keepPrefs();
 		// the shell's own choices redraw what is already here; the rest are the service's to answer.
 		// A reading on show stays: its own 3D/2D toggle sets `flat` too
 		if (key !== 'bars') void this.showSelection(false, this.reading !== null);
@@ -1934,7 +1990,9 @@ function readPrefs(): ShowPrefs {
 		tone: null,
 		sine_reading: 'curves',
 		coherence_reading: 'curves',
-		quantity: null
+		quantity: null,
+		element_color: 'stress:von_mises',
+		element_max: null
 	};
 	try {
 		const kept = JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}') as Partial<ShowPrefs>;
@@ -1944,6 +2002,7 @@ function readPrefs(): ShowPrefs {
 			if (typeof kept[key] === 'boolean') prefs[key] = kept[key];
 		}
 		if (kept.values_form && ['shapes', 'response', 'reference'].includes(kept.values_form)) prefs.values_form = kept.values_form;
+		if (typeof kept.element_color === 'string' && /^(stress|strain):\w+$/.test(kept.element_color)) prefs.element_color = kept.element_color;
 		if (kept.arrow_role && ['all', 'control', 'reference', 'response', 'monitor'].includes(kept.arrow_role)) prefs.arrow_role = kept.arrow_role;
 		if (kept.component && ['magnitude', 'real', 'imag', 'phase'].includes(kept.component)) prefs.component = kept.component;
 		if (kept.coherence_reading && ['curves', 'map'].includes(kept.coherence_reading)) prefs.coherence_reading = kept.coherence_reading;

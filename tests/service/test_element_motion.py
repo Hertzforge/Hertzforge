@@ -10,13 +10,12 @@ import pytest
 
 from hertzforge.core.data import TimeHistory
 from hertzforge.core.stress_scalars import modal_stress, von_mises
-from hertzforge.service import display_units, projects
+from hertzforge.service import display_units, frames, projects
 from hertzforge.service.protocol import ProtocolError
 
 from .conftest import wire_views
-from .test_element_shapes_op import _run, _state
+from .test_element_shapes_op import _group, _state
 
-PLAY = 'project.play_element_shapes'
 SAMPLES = 40
 
 
@@ -36,11 +35,20 @@ def _stage(out):
     return next(v for v in out['views'] if v['view'] == 'shape3d')
 
 
+def _played(state, added, data='Clip', choice=None, top=None, groups=None, records=None):
+    """What the set and a clip picked together show, with the model's element groups picked
+    too when given."""
+    prefs = {'element_color': choice} if choice else {}
+    if top is not None:
+        prefs['element_max'] = top
+    return projects.show(state, {'objects': [*(['Cells'] if groups else []), added, data],
+                                 'records': records or {}, 'part': groups, 'prefs': prefs})
+
+
 def test_the_clip_plays_with_each_played_modes_tensors_and_the_clips_largest_von_mises(validate):
     state = _state()
     added = _clip(state)
-    out = projects.show(state, {'objects': ['Cells', 'Cells Modes', 'Clip', added],
-                                'records': {}, 'prefs': {}})
+    out = _played(state, added)
     wire_views(out['views'], validate)
     stage = _stage(out)
     held = stage['element_values']
@@ -62,38 +70,43 @@ def test_the_clip_plays_with_each_played_modes_tensors_and_the_clips_largest_von
     assert held['max'] == pytest.approx([float(every.max())], rel=1e-6)
     assert 'stated' not in held
     assert held['triangles'].max() < len(stage['nodes'])
-    assert 'colored by von Mises stress' in out['note']
+    assert out['views'][1]['y']['label'] == 'Modal length'
+    # neither the model nor its mode shapes need to be picked too; picked, they change nothing
+    for more in (['Cells'], ['Cells', 'Cells Modes'], ['Cells Modes']):
+        again = projects.show(state, {'objects': [*more, 'Clip', added], 'records': {},
+                                      'prefs': {}})
+        np.testing.assert_array_equal(_stage(again)['element_values']['shapes'], held['shapes'])
+        assert again['note'] == out['note']
 
 
 def test_a_stated_scale_is_the_top_and_reads_in_the_display_systems_pressure():
     state = _state()
     added = _clip(state)
-    views = _run(state, PLAY, {'object': added, 'data': 'Clip', 'quantity': 'stress',
-                               'component': 'von_mises', 'color_max': 2.5e6})
-    held = _stage({'views': views})['element_values']
+    out = _played(state, added, top={'value': 2.5, 'unit': 'MPa'})
+    held = _stage(out)['element_values']
     assert held['max'] == [2.5e6] and held['stated'] is True
-    display_units.convert(views, 'mm-kg-N-s')
+    display_units.convert(out['views'], 'mm-kg-N-s')
     assert held['unit'] == 'MPa' and held['max'] == [pytest.approx(2.5)]
 
 
-def test_the_colored_elements_are_those_of_the_groups_named():
+def test_the_colored_elements_are_those_of_the_groups_picked():
     state = _state()
     added = _clip(state)
-    every = _stage({'views': _run(state, PLAY, {'object': added, 'data': 'Clip'})})
-    wedges = _stage({'views': _run(state, PLAY, {'object': added, 'data': 'Clip',
-                                                 'color_groups': '2'})})
+    every = _stage(_played(state, added))
+    out = _played(state, added, groups=_group(state, 'wedges'))
+    wedges = _stage(out)
     # four cells along: three of bricks and one of two wedges
     assert every['element_values']['elements'] == 5
     assert wedges['element_values']['elements'] == 2
     assert wedges['element_values']['shapes'].shape[1] == 2
     assert wedges['element_values']['owner'].max() == 1
+    assert out['note'].startswith('colored: wedges (2 elements)')
 
 
 def test_a_principal_stress_scale_runs_over_its_largest_magnitude():
     state = _state()
     added = _clip(state)
-    views = _run(state, PLAY, {'object': added, 'data': 'Clip', 'component': 'min_principal'})
-    held = _stage({'views': views})['element_values']
+    held = _stage(_played(state, added, choice='stress:min_principal'))['element_values']
     from hertzforge.core.stress_scalars import principal_stresses
     read = state.project[added]
     tensors = np.einsum('ms,mec->sec', state.project['Clip'].ordinate,
@@ -102,35 +115,43 @@ def test_a_principal_stress_scale_runs_over_its_largest_magnitude():
                                            rel=1e-6)
 
 
-@pytest.mark.parametrize(('fill', 'said'), [
-    ({'quantity': 'strain', 'component': 'von_mises'}, 'von mises is a stress; strain is colored'),
-    ({'quantity': 'strain', 'component': 'xx', 'color_max': 1.0},
-     'a stated color scale is a stress'),
-    ({'color_groups': '7'}, r'read no element of group 7; it read groups 1, 2'),
+@pytest.mark.parametrize(('prefs', 'said'), [
+    ({'element_color': 'strain:von_mises'}, '"element_color" is one of stress:von_mises'),
+    ({'element_max': {'value': 0, 'unit': 'Pa'}}, 'the value above 0'),
+    ({'element_max': 2.0}, '"element_max" is null or'),
+    ({'element_max': {'value': 2.0, 'unit': 'g'}}, "a stress is in Pa, .*; not 'g'"),
+    ({'element_color': 'strain:xx', 'element_max': {'value': 2.0, 'unit': 'MPa'}},
+     'a strain has no unit'),
 ])
-def test_a_coloring_that_cannot_be_read_one_way_is_refused(fill, said):
+def test_a_coloring_that_cannot_be_read_one_way_is_refused(prefs, said):
     state = _state()
     added = _clip(state)
-    with pytest.raises(ProtocolError, match=said):
-        _run(state, PLAY, {'object': added, 'data': 'Clip', **fill})
+    for ask in (projects.show, projects.element_values):
+        with pytest.raises(ProtocolError, match=said):
+            ask(state, {'objects': [added, 'Clip'], 'records': {}, 'prefs': prefs})
 
 
-def test_a_clip_of_modal_velocity_is_refused():
-    state = _state()
-    added = _clip(state, dim='modal_velocity')
-    with pytest.raises(ProtocolError, match='strain and stress follow modal displacement, and '
-                                            'Clip holds modal velocity'):
-        _run(state, PLAY, {'object': added, 'data': 'Clip'})
+def _alone(state, added, data, said):
+    """The set and a clip it cannot play: the reason said, and each drawn on its own."""
+    out = _played(state, added, data)
+    assert said in out['note']
+    assert 'motion' not in _stage(out) and 'element_values' in _stage(out)
 
 
-def test_a_played_mode_the_set_did_not_read_is_refused_by_number():
+def test_a_clip_the_set_cannot_play_says_why():
     state = _state()
     project = state.project
-    added = project.element_shapes('Cells Modes', modes=[6, 7])
-    project.add('Clip', TimeHistory(np.arange(4) / 100.0, np.ones((1, 4)), ['M9'],
-                                    ordinate_dim='modal_length'))
-    with pytest.raises(ProtocolError, match='holds no strain or stress for mode 9 of Cells Modes'):
-        _run(state, PLAY, {'object': added, 'data': 'Clip'})
+    added = _clip(state, dim='modal_velocity')
+    _alone(state, added, 'Clip', 'strain and stress follow modal displacement, and Clip holds '
+                                 'modal velocity')
+    time = np.arange(4) / 100.0
+    project.add('Sixth', TimeHistory(time, np.ones((1, 4)), ['M6'], ordinate_dim='modal_length'))
+    _alone(state, added, 'Sixth', 'holds no strain or stress for mode 6 of Cells Modes')
+    project.add('Gauge', TimeHistory(time, np.ones((1, 4)), ['1X+'], ordinate_dim='length'))
+    _alone(state, added, 'Gauge', f'Gauge holds no modal coordinates to play {added} by')
+    project.add('Ninth', TimeHistory(time, np.ones((1, 4)), ['M9'], ordinate_dim='modal_length'))
+    project.remove('Cells Modes')
+    _alone(state, added, 'Ninth', 'was read from a shape set that is gone')
 
 
 def test_four_objects_that_are_not_a_clip_and_an_element_shape_set_show_as_before():
@@ -144,51 +165,92 @@ def test_four_objects_that_are_not_a_clip_and_an_element_shape_set_show_as_befor
     assert not any(v.get('element_values') for v in out['views'])
 
 
-def test_the_action_is_offered_with_the_set_and_its_clip_picked_and_drawn_live(tmp_path):
-    """Play Strain/Stress: picked with an element shape set and a clip, its form is filled with
-    both and drawn as it opens and after each change (a live reading, changing nothing)."""
-    import asyncio
-
+def test_the_set_and_a_clip_are_animated_by_being_picked():
+    """Playing them asks nothing, so it is what picking them draws, and no action."""
     from .test_element_shapes_op import _row
-    from .test_projects import _exchange
 
     state = _state()
     added = _clip(state)
-    row = _row(state, [added, 'Clip'], PLAY)
-    assert row is not None and row['ready']
-    assert row['fill'] == {'object': added, 'data': 'Clip', 'data_records': ''}
-    assert row['live'] and row['shows']
-    color = _row(state, [added], 'project.color_element_shapes')
-    assert color['live'] and color['shows']
-    path = tmp_path / 'cells.hforge'
-    state.project.save(str(path))
-    params = {'object': added, 'data': 'Clip', 'quantity': 'stress', 'component': 'von_mises',
-              'color_groups': '', 'color_max': 0.0}
-    responses = asyncio.run(_exchange([
-        ('project.open', {'path': str(path)}),
-        ('op.run', {'op': PLAY, 'params': params}),
-    ]))
-    ran = responses[1][-1]['result']
-    stage = next(v for v in ran['views'] if v['view'] == 'shape3d')
-    assert stage['element_values']['scalar'] == 'von_mises' and 'motion' in stage
-    names = [o['name'] for o in ran.get('project', {}).get('objects', [])] or None
-    assert names is None or sorted(names) == sorted(state.project), 'it adds nothing'
+    state.project.add('Gauge', TimeHistory(np.arange(4) / 100.0, np.ones((1, 4)), ['1X+']))
+    assert _row(state, [added, 'Clip'], 'show.animate')['kind'] == 'default'
+    assert _row(state, ['Cells', added, 'Clip'], 'show.animate')
+    assert _row(state, ['Cells', added], 'show.animate', None, _group(state, 'wedges'))
+    for objects in ([added, 'Gauge'], [added, 'Cells Modes']):
+        columns = projects.actions(state, {'objects': objects, 'records': {}})['table']['columns']
+        current = next(c for c in columns if c.get('current'))
+        assert 'show.animate' not in [row['id'] for row in current['rows']], objects
+    # the set alone says what it plays: the clip, and not a history that is not modal
+    columns = projects.actions(state, {'objects': [added], 'records': {}})['table']['columns']
+    play = next(row for c in columns if c['kinds'] == ['element_shape_set', 'time_history']
+                for row in c['rows'] if row['id'] == 'show.animate')
+    assert play['candidates'] == ['Clip']
 
 
-def test_color_by_states_one_scale_for_every_mode_and_colors_the_groups_named():
+def test_one_scale_stated_is_every_modes():
     state = _state()
     added = state.project.element_shapes('Cells Modes', modes=[6, 7, 8])
-    (view,) = _run(state, 'project.color_element_shapes',
-                   {'object': added, 'quantity': 'stress', 'component': 'von_mises',
-                    'color_groups': '1', 'color_max': 4.0e7})
-    held = view['element_values']
+    shown = {'objects': [added], 'records': {}}
+    held = _stage(projects.show(state, {**shown, 'prefs': {
+        'element_max': {'value': 40.0, 'unit': 'MPa'}}}))['element_values']
     assert held['max'] == [4.0e7] * 3 and held['stated'] is True
-    assert held['elements'] == 3, 'the three bricks of group 1'
-    (own,) = _run(state, 'project.color_element_shapes',
-                  {'object': added, 'quantity': 'stress', 'component': 'von_mises'})
+    own = _stage(projects.show(state, {**shown, 'prefs': {}}))['element_values']
     read = state.project[added]
-    assert own['element_values']['max'] == pytest.approx(
+    assert own['max'] == pytest.approx(
         [float(von_mises(read.stress[k, read.point == 0]).max()) for k in range(3)], rel=1e-6)
+    # a strain's is a number with no unit
+    strained = _stage(projects.show(state, {**shown, 'prefs': {
+        'element_color': 'strain:xx', 'element_max': {'value': 1e-3, 'unit': ''}}}))
+    assert strained['element_values']['max'] == [1e-3] * 3
+
+
+@pytest.mark.parametrize('units', ['m-kg-N-s', 'in-slinch-lbf-s'])
+@pytest.mark.parametrize('choice', ['stress:max_principal', 'stress:xy', 'strain:yz'])
+def test_the_colors_alone_are_the_ones_the_whole_view_would_bring(choice, units, validate):
+    """Another choice made on the drawing sends its colors and not the model: the same colors,
+    in the same units, as the selection drawn again."""
+    state = _state()
+    added = _clip(state)
+    top = {'value': 3.0, 'unit': 'MPa'} if choice == 'stress:xy' else None
+    for objects, records, part in (([added], {added: [0, 2]}, None), ([added, 'Clip'], {}, None),
+                                   (['Cells', added, 'Clip'], {}, _group(state, 'wedges')),
+                                   ([added, 'Clip'], {'Clip': [1]}, None)):
+        asked = {'objects': objects, 'records': records, 'part': part,
+                 'prefs': {'element_color': choice, 'element_max': top}}
+        whole = projects.show(state, asked)
+        display_units.convert(whole['views'], units)
+        want = dict(_stage(whole)['element_values'])
+        found = projects.element_values(state, asked)
+        got = display_units.element_colors_in(found['element_values'], found['motion_unit'],
+                                              units)
+        wire, _arrays = frames.to_wire({'element_values': got})
+        validate(wire, 'elementColors')
+        del want['triangles'], want['owner']
+        assert got.keys() == want.keys() and got['choice'] == choice
+        np.testing.assert_allclose(got.pop('shapes'), want.pop('shapes'), rtol=1e-6)
+        assert got.pop('max') == pytest.approx(want.pop('max'), rel=1e-6)
+        assert got == want
+
+
+def test_the_colors_alone_are_only_an_element_shape_sets():
+    state = _state()
+    with pytest.raises(ProtocolError, match='draws no element shape set'):
+        projects.element_values(state, {'objects': ['Cells Modes']})
+
+
+def test_sets_drawn_each_on_its_own_have_no_one_set_of_colors():
+    """Two sets, or a set and a history it cannot play, are drawn again whole by another
+    choice: every drawing by it."""
+    state = _state()
+    added = _clip(state)
+    other = state.project.element_shapes('Cells Modes', modes=[6])
+    state.project.add('Gauge', TimeHistory(np.arange(4) / 100.0, np.ones((1, 4)), ['1X+']))
+    for objects, count in (([added, other], 2), ([added, 'Gauge'], 1)):
+        asked = {'objects': objects, 'records': {}, 'prefs': {'element_color': 'strain:xy'}}
+        with pytest.raises(ProtocolError):
+            projects.element_values(state, asked)
+        drawn = [view['element_values'] for view in projects.show(state, asked)['views']
+                 if 'element_values' in view]
+        assert [held['choice'] for held in drawn] == ['strain:xy'] * count
 
 
 def test_a_dead_clip_says_it_strains_nothing_and_a_nan_sample_is_passed_over():
@@ -196,17 +258,16 @@ def test_a_dead_clip_says_it_strains_nothing_and_a_nan_sample_is_passed_over():
     added = _clip(state)
     state.project.add('Still', TimeHistory(np.arange(8) / 1000.0, np.zeros((2, 8)), ['M9', 'M7'],
                                            ordinate_dim='modal_length'))
-    views = _run(state, PLAY, {'object': added, 'data': 'Still'})
-    stage = _stage({'views': views})
-    assert stage['element_values']['max'] == [0.0]
-    assert 'Still never strains these elements: they are drawn at zero' in stage['note']
+    out = _played(state, added, 'Still')
+    assert _stage(out)['element_values']['max'] == [0.0]
+    assert 'Still never strains these elements: they are drawn at zero' in out['note']
     clip = state.project['Clip']
-    clean = _stage({'views': _run(state, PLAY, {'object': added, 'data': 'Clip'})})
+    clean = _stage(_played(state, added))
     held = np.array(clip.ordinate)
     held[0, 0] = np.nan
     state.project.add('Holed', TimeHistory(clip.abscissa, held, list(clip.response_dof),
                                            ordinate_dim='modal_length'))
-    holed = _stage({'views': _run(state, PLAY, {'object': added, 'data': 'Holed'})})
+    holed = _stage(_played(state, added, 'Holed'))
     assert holed['element_values']['max'][0] == pytest.approx(clean['element_values']['max'][0],
                                                               rel=1e-6)
 
@@ -217,7 +278,7 @@ def test_in_inches_the_summed_stress_is_the_same_stress_in_psi():
     coordinates at an instant is the SI stress in psi, not 39.37 times it."""
     state = _state()
     added = _clip(state)
-    views = _run(state, PLAY, {'object': added, 'data': 'Clip'})
+    views = _played(state, added)['views']
     stage = _stage({'views': views})
     k = 21
     pascals = modal_stress(stage['element_values']['shapes'], stage['motion']['values'][:, k])
@@ -233,16 +294,7 @@ def test_in_inches_the_summed_stress_is_the_same_stress_in_psi():
 def test_the_modal_coordinates_picked_under_the_clip_are_the_modes_played():
     state = _state()
     added = _clip(state)
-    row = _row_of(state, [added, 'Clip'], {'Clip': [1]})
-    assert row['fill']['data_records'] == '2'
-    views = _run(state, PLAY, {'object': added, 'data': 'Clip', 'data_records': '2'})
-    held = _stage({'views': views})['element_values']
+    held = _stage(_played(state, added, records={'Clip': [1]}))['element_values']
     read = state.project[added]
     # record 2 is M7, the first mode the set was read at
     np.testing.assert_allclose(held['shapes'], read.stress[[0]][:, read.point == 0], rtol=1e-6)
-
-
-def _row_of(state, objects, records):
-    from .test_element_shapes_op import _row
-
-    return _row(state, objects, PLAY, records)

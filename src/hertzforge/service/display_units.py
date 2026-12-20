@@ -307,7 +307,6 @@ def _shape(view: dict, system: Any) -> None:
         pick = view.get('pick')
         if pick is not None and pick.get('target') == 'point' and not pick.get('in_display'):
             pick['to_si'] = [change[0], change[1]]
-    _element_values(view, system)
     true = view.get('true_shape')
     if true is not None:
         # shapes at their true values, in the system's unit: a length per force in its length
@@ -327,18 +326,15 @@ def _shape(view: dict, system: Any) -> None:
             motion['values'] = _values(motion['values'], values)
             motion['peak'] = abs(float(_values(motion['peak'], values)))
             motion['value_unit'] = values[2]
-            held = view.get('element_values')
-            if held is not None:
-                # the shell sums each element's tensors times these modal coordinates, now
-                # in the system's length: the tensors take the length's scale back, so the
-                # sum is the same stress
-                held['shapes'] = (np.asarray(held['shapes']) * values[0]).astype(np.float32)
+    if 'element_values' in view:
+        _element_values(view['element_values'], system, MOTION if motion is not None else None)
 
 
-def _element_values(view: dict, system: Any) -> None:
-    held = view.get('element_values')
-    if held is None:
-        return
+#: what a clip's modal coordinates are in, in SI, when elements are colored by them
+MOTION = 'm'
+
+
+def _element_values(held: dict, system: Any, motion_unit: str | None = None) -> None:
     # each element's stress tensors and the top of their color scale, in the system's
     # pressure; strain has no unit
     values = _change(held.get('unit'), system)
@@ -349,6 +345,12 @@ def _element_values(view: dict, system: Any) -> None:
                                              dtype=np.float32)
         held['max'] = [abs(float(_values(m, values))) for m in held['max']]
         held['unit'] = values[2]
+    lengths = _change(motion_unit, system)
+    if lengths is not None:
+        # the shell sums each element's tensors times the modal coordinates, which are in
+        # the system's length: the tensors take the length's scale back, so the sum is the
+        # same stress
+        held['shapes'] = (np.asarray(held['shapes']) * lengths[0]).astype(np.float32)
 
 
 def element_values_in(view: dict, name: str) -> dict:
@@ -356,13 +358,31 @@ def element_values_in(view: dict, name: str) -> dict:
     nothing else of it: a recording draws the model in meters and says its stress in the
     system chosen. Returned for chaining."""
     if name != DEFAULT:
-        _element_values(view, _system(name))
+        _element_values(view['element_values'], _system(name))
     return view
+
+
+def element_colors_in(held: dict, motion_unit: str | None, name: str) -> dict:
+    """`element_values` sent on their own (`show.element_values`) put into the system
+    `name`, in place, for a drawing already in it. Returned for chaining."""
+    if name != DEFAULT:
+        _element_values(held, _system(name), motion_unit)
+    return held
 
 
 def pressure_to_si(value: float, name: str) -> float:
     """A stress typed in the system `name`, in pascals."""
     return float(value) * float(_system(name).transform('pressure')[0])
+
+
+def stress_to_si(value: float, unit: str) -> float:
+    """A stress in one of the display systems' pressure units, in pascals; ValueError naming
+    those units for any other."""
+    known = {_system(name).label_text('pressure'): _system(name).transform('pressure')[0]
+             for name in systems()}
+    if unit not in known:
+        raise ValueError(f'a stress is in {", ".join(known)}; not {unit or "no unit"!r}')
+    return float(value) * float(known[unit])
 
 
 def convert(views: list[dict], name: str) -> list[dict]:

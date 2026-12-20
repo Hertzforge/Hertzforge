@@ -4,7 +4,7 @@
 	 * charts. Unknown kinds render a short note instead of failing the page.
 	 */
 	import type { ParamValues } from '$lib/forms/params';
-	import type { Region, View, SpectrumHandle, TableEdit } from '$lib/protocol/types';
+	import type { ElementColors, ElementMax, Region, View, SpectrumHandle, TableEdit } from '$lib/protocol/types';
 	import BarsPane from './BarsPane.svelte';
 	import CoherenceMapPane from './CoherenceMapPane.svelte';
 	import ImagePane from './ImagePane.svelte';
@@ -70,9 +70,13 @@
 		/** A spectrum's frequency line, dragged or clicked to a new place: the line a stage beside it is drawn at. */
 		line?: number | null;
 		online?: (x: number) => void;
+		/** A `shape3d` of an element shape set: the colors chosen on it since it was drawn, and what choosing another, or typing the top of its scale, does. */
+		chosenColors?: ElementColors | null;
+		onelementcolor?: (choice: string) => void;
+		onelementmax?: (max: ElementMax) => void;
 	}
 
-	let { view, live = false, layout = 'list', showTitle = true, minHeight = 180, lowLine = false, mode = $bindable(0), onparams, selected = null, picks = [], onselect, bars = false, overlay = undefined, scope, scaleToggle = false, scaleOf, onedit, onnested, onremove, onrows, onrowpick, onspan, onspanmove, regions = null, onpick, onhandle, ongizmo, whole = false, line = null, online }: Props = $props();
+	let { view, live = false, layout = 'list', showTitle = true, minHeight = 180, lowLine = false, mode = $bindable(0), onparams, selected = null, picks = [], onselect, bars = false, overlay = undefined, scope, scaleToggle = false, scaleOf, onedit, onnested, onremove, onrows, onrowpick, onspan, onspanmove, regions = null, onpick, onhandle, ongizmo, whole = false, line = null, online, chosenColors = null, onelementcolor, onelementmax }: Props = $props();
 
 	// three.js is most of the bundle; load it only when a shape view first appears.
 	const shape3d = () => import('./Shape3DPane.svelte');
@@ -93,7 +97,7 @@
 		<div class="loading">Loading the 3-D view.</div>
 	{:then { default: Shape3DPane }}
 		{#key view}
-			<Shape3DPane {view} bind:mode {overlay} {scope} {onpick} {ongizmo} />
+			<Shape3DPane {view} bind:mode {overlay} {scope} {onpick} {ongizmo} {chosenColors} {onelementcolor} {onelementmax} />
 		{/key}
 	{:catch err}
 		<p class="unknown">The 3-D view failed to load: {err.message}</p>

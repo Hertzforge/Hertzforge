@@ -245,6 +245,100 @@ def test_a_cantilever_of_bricks_bends_as_beam_theory_says():
     assert abs(stress[middle].sum()) < 1e-6 * np.abs(stress).sum()
 
 
+def _two_materials(along=4):
+    """The bar of cells with its wedges of steel and its bricks of aluminum."""
+    from hertzforge.core.fem import Material
+
+    geometry = _cells(along=along)
+    steel = Material('steel', 205e9, 7850.0, 0.29)
+    wedges = int(geometry.group_id[list(geometry.group_name).index('wedges')])
+    geometry.group_properties[wedges] = GroupProperties(steel)
+    return geometry, {'wedges': steel, 'bricks': ALUMINUM}
+
+
+def test_the_stress_is_the_one_each_elements_own_elasticity_gives():
+    """The set holds the strain and each element's elasticity, and its stress is the one read
+    with the strain (`fem._solid_strains_many`), to round-off, for each material."""
+    geometry, materials = _two_materials()
+    shapes = Model.from_geometry(geometry).eigensolution(num_modes=9)
+    read = es.element_shapes(geometry, shapes, modes=[6, 7, 8])
+    assert read.stated_stress is None
+    index = {int(n): k for k, n in enumerate(geometry.node_id)}
+    for row, element in enumerate(geometry.elem_id):
+        conn = [int(n) for n in geometry.elem_conn[row]]
+        group = int(geometry.elem_group[row])
+        material = materials[geometry.group_name[list(geometry.group_id).index(group)]]
+        motion = np.array([[shapes.shape_matrix[m, shapes._dof_lookup()[f'{n}{a}'][0]]
+                            for m in (6, 7, 8)] for n in conn for a in 'XYZ'])
+        _strain, stress, _xyz, _weight = fem._solid_strains_many(
+            material, geometry.node_xyz[[index[n] for n in conn]][None], motion[None])
+        got = read.stress[:, read.rows_of(element)]
+        np.testing.assert_allclose(got, stress[0].transpose(2, 0, 1), rtol=0,
+                                   atol=1e-12 * np.abs(stress).max())
+
+
+def test_the_stress_keeps_the_material_the_modes_were_solved_with():
+    from hertzforge.core.fem import Material
+
+    geometry, _materials = _two_materials()
+    shapes = Model.from_geometry(geometry).eigensolution(num_modes=8)
+    read = es.element_shapes(geometry, shapes)
+    before = read.stress
+    for group in geometry.group_properties:
+        geometry.group_properties[group] = GroupProperties(Material('lead', 16e9, 11300.0, 0.44))
+    np.testing.assert_array_equal(read.stress, before)
+
+
+def test_the_stress_of_some_rows_and_modes_is_that_part_of_the_whole():
+    geometry, _materials = _two_materials()
+    shapes = Model.from_geometry(geometry).eigensolution(num_modes=9)
+    read = es.element_shapes(geometry, shapes)
+    rows = np.flatnonzero(read.point == 0)
+    for quantity in ('strain', 'stress'):
+        whole = getattr(read, quantity)
+        np.testing.assert_array_equal(read.tensors(quantity, rows, [8, 6]),
+                                      whole[[8, 6]][:, rows])
+        np.testing.assert_array_equal(read.tensors(quantity, read.point == 0), whole[:, rows])
+    kept = read.kept([8, 6])
+    np.testing.assert_array_equal(kept.stress, read.stress[[8, 6]])
+    assert kept != read and read.kept(None) == read
+    with pytest.raises(ValueError, match="'energy' is not strain or stress"):
+        read.tensors('energy')
+
+
+def test_the_elasticity_is_found_from_a_strain_and_its_stress():
+    """What opens a set saved with its stress: each element's own moduli, a still element's
+    stress left at zero, and None for a stress no isotropic elasticity gives."""
+    geometry, _materials = _two_materials()
+    shapes = Model.from_geometry(geometry).eigensolution(num_modes=9)
+    read = es.element_shapes(geometry, shapes)
+    strain, stress = read.strain.copy(), read.stress
+    lame, shear = es.moduli_from(read.element, strain, stress)
+    np.testing.assert_allclose(lame, read.lame, rtol=1e-9)
+    np.testing.assert_allclose(shear, read.shear, rtol=1e-9)
+    still = read.element == read.elements[0]
+    strain[:, still] = stress[:, still] = 0.0
+    lame, shear = es.moduli_from(read.element, strain, stress)
+    assert np.all(lame[still] == 0.0) and np.all(shear[still] == 0.0)
+    np.testing.assert_allclose(es.isotropic_stress(strain, lame, shear), stress, rtol=0,
+                               atol=1e-9 * np.abs(stress).max())
+    stress[..., 0] *= 1.001
+    assert es.moduli_from(read.element, strain, stress) is None
+
+
+def test_a_set_is_made_with_its_elasticity_or_its_stress():
+    geometry, _materials = _two_materials()
+    read = es.element_shapes(geometry, Model.from_geometry(geometry).eigensolution(num_modes=7))
+    parts = [read.frequency, read.damping, read.element, read.point, read.xyz, read.weight,
+             read.strain]
+    for more in ({}, {'lame': read.lame}, {'lame': read.lame, 'shear': read.shear,
+                                           'stress': read.stress}):
+        with pytest.raises(ValueError, match='and not both'):
+            es.ElementShapeSet(*parts, **more)
+    with pytest.raises(ValueError, match=r'\d+ elements but 3 shear rows'):
+        es.ElementShapeSet(*parts, read.lame, read.shear[:3])
+
+
 def test_one_value_per_element_or_per_point():
     geometry = _cells(along=4)
     shapes = Model.from_geometry(geometry).eigensolution(num_modes=8)
@@ -329,6 +423,36 @@ def test_a_set_too_large_is_refused_with_its_size(monkeypatch):
     assert es.element_shapes(geometry, shapes, modes=[6]).num_shapes == 1
 
 
+def test_a_set_too_large_says_what_would_fit(monkeypatch):
+    """The refusal names how many modes fit and the groups that take the most, largest
+    first, so what to leave out can be chosen: and what it says fits does, one more not."""
+    geometry = _cells(along=4)
+    shapes = Model.from_geometry(geometry).eigensolution(num_modes=8)
+    # 3 bricks at 9 points and 2 wedges at 7, 48 bytes a point and mode: 1968 a mode
+    monkeypatch.setattr(es, 'LIMIT', 3 * 1968)
+    with pytest.raises(ValueError) as refused:
+        es.element_shapes(geometry, shapes)
+    assert str(refused.value).endswith(
+        'Up to 3 modes would fit. The largest groups are bricks (3 elements, 10.1 kB), '
+        'wedges (2 elements, 5.2 kB)')
+    assert es.element_shapes(geometry, shapes, modes=[5, 6, 7]).num_shapes == 3
+    with pytest.raises(ValueError, match='Up to 3 modes would fit'):
+        es.element_shapes(geometry, shapes, modes=[4, 5, 6, 7])
+    # one group read: there is no other to leave out, so none is named
+    bricks = int(geometry.group_id[list(geometry.group_name).index('bricks')])
+    monkeypatch.setattr(es, 'LIMIT', 3 * 9 * 48)
+    with pytest.raises(ValueError, match=r'Up to 1 mode would fit$'):
+        es.element_shapes(geometry, shapes, groups=[bricks])
+    monkeypatch.setattr(es, 'LIMIT', 500)
+    with pytest.raises(ValueError, match=r'Not even one mode would fit$'):
+        es.element_shapes(geometry, shapes, groups=[bricks])
+
+
+def test_sizes_are_said_in_the_units_the_limit_is():
+    assert [es.size_text(n) for n in (2048, 26 * 2 ** 20, 1.59 * 2 ** 30)] == [
+        '2.0 kB', '26.0 MB', '1.6 GB']
+
+
 def _project():
     import hertzforge
 
@@ -348,7 +472,7 @@ def test_the_project_reads_a_set_beside_its_modes_and_keeps_it_current(tmp_path)
     project, modes = _project()
     assert 'element_shapes' in [verb for verb, _ in project.verbs(modes)]
     added = project.element_shapes(modes, groups=['bricks'], modes=[6, 7, 8])
-    assert added == 'Cells Modes Strain and Stress'
+    assert added == 'Cells Modes Strain/Stress'
     read = project[added]
     assert read.num_shapes == 3 and len(read.elements) == 3
     assert added in project.object_group_of(modes)

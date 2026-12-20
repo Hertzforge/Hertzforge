@@ -163,6 +163,18 @@
 	{#if markup}<svg class="glyph" viewBox="0 0 64 64" width="14" height="14" aria-hidden="true">{@html markup}</svg>{/if}
 {/snippet}
 
+{#snippet progress()}
+	{#if a.running && slow}
+		<div class="oprogress" class:bare={!a.formOpen} data-testid="op-progress">
+			<span class="obar" class:busy={share === null} role="progressbar" aria-label="{a.formTitle} progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={share === null ? undefined : Math.round(share * 100)}>
+				<span style:width={share === null ? undefined : `${(share * 100).toFixed(1)}%`}></span>
+			</span>
+			<span class="onum">{share === null ? 'Working' : `${Math.round(share * 100)}%`}</span>
+			<button class="btn sm" data-testid="cancel-op" onclick={() => a.cancel()} disabled={a.cancelling} title="Stop it; the project is left as it was">{a.cancelling ? 'Cancelling' : 'Cancel'}</button>
+		</div>
+	{/if}
+{/snippet}
+
 <div class="column" data-testid="action-column">
 	{#if a.picking}
 		<p class="banner" role="status" data-testid="action-picking">
@@ -191,6 +203,14 @@
 				<button class="btn ghost sm" onclick={() => a.resetParams()} title="Reset every field to its default">Defaults</button>
 			</div>
 			{#if a.op.summary}<p class="psum">{a.op.summary}</p>{/if}
+			{#if a.formRow?.reads}
+				{@const reads = a.formRow.reads}
+				<dl class="reads" data-testid="form-reads">
+					<dt>Element Groups</dt>
+					{#each reads.groups as group (group)}<dd>{group}</dd>{/each}
+					{#if !reads.picked && reads.groups.length > 1}<dd class="muted">{isMac ? 'Cmd' : 'Ctrl'}-click groups in the project tree to use only those.</dd>{/if}
+				</dl>
+			{/if}
 			<ParamForm params={a.formParams} bind:values={a.values[a.op.id]} showAllErrors={a.triedRun} idPrefix={a.op.id.replace('.', '-')} oncommit={liveForm ? () => a.applyLive() : undefined} onsuggest={(p) => a.suggest(p)} />
 			{#if liveForm}
 				{#if a.formRow?.shows}
@@ -213,19 +233,13 @@
 				</button>
 				<span class="keys"><kbd>{isMac ? 'Cmd' : 'Ctrl'}</kbd><kbd>Enter</kbd></span>
 			</div>
-			{#if a.running && slow}
-				<div class="oprogress" data-testid="op-progress">
-					<span class="obar" class:busy={share === null} role="progressbar" aria-label="{a.formTitle} progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={share === null ? undefined : Math.round(share * 100)}>
-						<span style:width={share === null ? undefined : `${(share * 100).toFixed(1)}%`}></span>
-					</span>
-					<span class="onum">{share === null ? 'Working' : `${Math.round(share * 100)}%`}</span>
-					<button class="btn sm" data-testid="cancel-op" onclick={() => a.cancel()} disabled={a.cancelling} title="Stop it; the project is left as it was">{a.cancelling ? 'Cancelling' : 'Cancel'}</button>
-				</div>
-			{/if}
+			{@render progress()}
 			{/if}
 			{#if a.runError}<p class="error" role="alert">{a.runError}</p>{/if}
 		</section>
 	{:else if current}
+		<!-- an action with no form that takes a while says so here -->
+		{@render progress()}
 		{#if a.runError}<p class="error" role="alert">{a.runError}</p>{/if}
 		<div class="wrap">
 			<div class="scroll" bind:this={scroller} onscroll={measure} data-testid="action-table">
@@ -271,7 +285,7 @@
 									{#if row.kind === 'group'}
 										<button class="verb grouphead" aria-expanded={row.opened} data-testid="action-{row.id}" onclick={() => toggleOpen(row)}>{row.label}</button>
 									{:else}
-										<button class="verb" class:default={row.kind === 'default'} class:on={a.readingId === row.id || (column.current && row.id === `show.${a.shapeView}`)} data-testid="action-{row.id}" title={column.current ? undefined : column.parts ? `Adds another ${partWords(column.parts[column.parts.length - 1])}` : `Adds a ${kindWords(column.kinds[column.kinds.length - 1])}`} onclick={() => a.perform(row, column)}>{@render glyph(row)}{row.label}</button>
+										<button class="verb" class:default={row.kind === 'default'} class:on={a.readingId === row.id || (column.current && row.id === `show.${a.shapeView}`)} data-testid="action-{row.id}" title={column.current ? row.tip : column.parts ? `Adds another ${partWords(column.parts[column.parts.length - 1])}` : `Adds a ${kindWords(column.kinds[column.kinds.length - 1])}`} onclick={() => a.perform(row, column)}>{@render glyph(row)}{row.label}</button>
 									{/if}
 								</div>
 							{:else}
@@ -352,6 +366,26 @@
 		margin-left: var(--sp-3);
 		margin-right: var(--sp-3);
 	}
+	.reads {
+		margin: 0 0 var(--sp-4);
+		font-size: var(--text-sm);
+	}
+	.reads dt {
+		margin-bottom: 4px;
+		color: var(--text-2);
+		font-size: var(--text-xs);
+		font-weight: var(--weight-medium);
+	}
+	.reads dd {
+		margin: 0;
+		color: var(--text-1);
+		overflow-wrap: anywhere;
+	}
+	.reads dd.muted {
+		padding: 4px 0 0;
+		color: var(--text-3);
+		font-size: var(--text-xs);
+	}
 	.psum {
 		margin-bottom: var(--sp-3);
 		color: var(--text-3);
@@ -370,6 +404,10 @@
 		margin-top: var(--sp-2);
 		font-size: var(--text-xs);
 		color: var(--text-2);
+	}
+	.oprogress.bare {
+		margin: 0;
+		padding: var(--sp-2) var(--sp-3);
 	}
 	.obar {
 		position: relative;

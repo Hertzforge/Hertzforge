@@ -67,8 +67,8 @@ class Recording:
     'max_principal', 'mid_principal', 'min_principal' (stress), a component ('xx' ... 'xz'), or
     'largest', the component that reaches furthest. `color_groups` names the element groups
     colored (every element read when None). `color_max` states the top of the color scale, a
-    stress in `units`' pressure (MPa for 'mm-kg-N-s', psi for 'in-slinch-lbf-s'), so recordings
-    of one model under different loads read on the same colors; the clip's largest value, or
+    stress in `units`' pressure (MPa for 'mm-kg-N-s', psi for 'in-slinch-lbf-s') or a strain,
+    which has no unit, so recordings of one model under different loads read on the same colors; the clip's largest value, or
     each mode's own, when None. The legend, drawn into every frame, names the scalar, its unit
     in `units`, and a stated scale.
     """
@@ -131,7 +131,9 @@ def coloring(project: Any, recording: Recording) -> dict[str, Any] | None:
     if recording.color_max is not None:
         if not recording.color_max > 0:
             raise RecordError(f'the top of the color scale is above 0, not {recording.color_max}')
-        top = display_units.pressure_to_si(recording.color_max, recording.units)
+        # a strain has no unit to convert
+        top = (float(recording.color_max) if recording.quantity == 'strain'
+               else display_units.pressure_to_si(recording.color_max, recording.units))
     return element_coloring(recording.strain_stress, recording.quantity, recording.color,
                             groups, top)
 

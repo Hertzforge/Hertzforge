@@ -23,7 +23,7 @@ else shows each object on its own, and the note says what was left out.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 
@@ -74,7 +74,8 @@ PREFS = {'flat': False, 'component': 'magnitude', 'line': None,
          'sensors': True,
          'averaging': None, 'truncation': None,
          'environment': None, 'table_view': 'channels', 'tone': None, 'sine_reading': 'curves',
-         'quantity': None, 'coherence_reading': 'curves'}
+         'quantity': None, 'coherence_reading': 'curves',
+         'element_color': 'stress:von_mises', 'element_max': None}
 
 TABLE_VIEWS = ('channels', 'response', 'reference')
 
@@ -577,16 +578,7 @@ def _alone(project: Any, name: str, picks: list[int],
     from hertzforge.core.report import Report
 
     if isinstance(obj, ElementShapeSet):
-        # on its model, colored by its stress's largest component until Color
-        # By picks another; the modes picked in the tree are the ones drawn
-        from .ops_element_shapes import element_view
-
-        if _geometry_for(project, name) is None:
-            return [], [f'{name} has no geometry to be drawn on: link it with its model']
-        picked = sorted({int(i) for i in picks if 0 <= int(i) < obj.num_shapes})
-        notes = [f'mode {picked[0] + 1} picked' if len(picked) == 1 else
-                 f'{len(picked)} modes picked'] if picked else []
-        return [element_view(project, name, picked or None)], notes
+        return _element_stage(project, name, picks, _coloring_of(name, prefs))
     if isinstance(obj, Report):
         blocks = len(getattr(obj, 'blocks', ()) or ())
         return [v.reading(name, [
@@ -1067,11 +1059,8 @@ def _frames(data_name: str, abscissa: np.ndarray, values: np.ndarray
 def _three_played(project: Any, objects: list[str], records: dict[str, list[int]]
                   ) -> tuple[list[dict], list[str]] | None:
     """A geometry, a shape set and modal coordinates selected together: the coordinates
-    played through that set, with the elements of an element shape set selected as well
-    colored by the von Mises stress of their tensor summed each frame, on the clip's largest
-    value (Play Strain/Stress chooses otherwise). None for any other three or four."""
+    played through that set. None for any other three."""
     from hertzforge.core.data import TimeHistory
-    from hertzforge.core.element_shapes import ElementShapeSet
     from hertzforge.core.geometry import Geometry
     from hertzforge.core.shapes import ShapeSet
 
@@ -1082,14 +1071,191 @@ def _three_played(project: Any, objects: list[str], records: dict[str, list[int]
     geometry, shapes, history = only(Geometry), only(ShapeSet), only(TimeHistory)
     if not (geometry and shapes and history):
         return None
-    coloring = None
-    if len(objects) == 4:
-        held = only(ElementShapeSet)
-        if held is None:
+    return modal_motion_of(project, geometry, history, records.get(history, []), shapes)
+
+
+class _ElementPick(NamedTuple):
+    """An element shape set among the objects selected, and what it is drawn with
+    (`_element_pick`)."""
+
+    name: str
+    #: the modal coordinates it plays, None to swing its own modes
+    history: str | None
+    #: the element groups colored, as text; '' for every one it was read at
+    groups: str
+
+
+def _element_pick(project: Any, objects: list[str], part: dict[str, Any] | None
+                  ) -> _ElementPick | None:
+    """The element shape set a selection draws: alone, with modal coordinates to play, or
+    with element groups of its geometry picked to color those alone. It holds the model and
+    the modes it was read from, so neither is picked too, and picking them changes nothing.
+    None when the selection draws something else."""
+    from hertzforge.core.data import TimeHistory
+    from hertzforge.core.element_shapes import ElementShapeSet
+    from hertzforge.core.geometry import Geometry
+    from hertzforge.core.shapes import ShapeSet
+
+    from .verbs import part_key, picked_ids
+
+    by_type: dict[Any, list[str]] = {}
+    for name in objects:
+        kind = next((cls for cls in (ElementShapeSet, TimeHistory, Geometry, ShapeSet)
+                     if isinstance(project[name], cls)), None)
+        by_type.setdefault(kind, []).append(name)
+    if (None in by_type or len(by_type.get(ElementShapeSet, ())) != 1
+            or any(len(names) > 1 for names in by_type.values())):
+        return None
+    name = by_type[ElementShapeSet][0]
+    history = by_type.get(TimeHistory, [None])[0]
+    if ShapeSet in by_type and (history is None
+                                or by_type[ShapeSet][0] != _element_source(project, name)):
+        # mode shapes beside the set: each is drawn on its own
+        return None
+    geometry = by_type.get(Geometry, [None])[0]
+    if geometry is not None:
+        found = project.geometry_for(name)
+        if found is None or found[0] != geometry:
             return None
-        coloring = element_coloring(held)
-    return modal_motion_of(project, geometry, history, records.get(history, []), shapes,
-                           coloring)
+    picked = picked_ids(part) if geometry and part and part_key(part) == 'group' else []
+    return _ElementPick(name, history, ', '.join(str(i) for i in picked))
+
+
+def _coloring_of(name: str, prefs: dict[str, Any], groups: str = '') -> dict[str, Any]:
+    """`element_coloring` as the window's choices ask: `prefs.element_color`, and the top of
+    the scale typed beside it, in the unit it was typed in (`prefs.element_max`)."""
+    from .display_units import stress_to_si
+
+    quantity, component = str(prefs['element_color']).split(':', 1)
+    stated = prefs.get('element_max')
+    top = 0.0
+    if stated is not None:
+        unit = str(stated.get('unit') or '')
+        if quantity == 'strain' and unit:
+            raise refused(f'a strain has no unit: the top of its scale is not in {unit}')
+        top = float(stated['value'])
+        if quantity == 'stress':
+            with core_refusals():
+                top = stress_to_si(top, unit)
+    return element_coloring(name, quantity, component, groups, top)
+
+
+def _element_stage(project: Any, name: str, picks: list[int], coloring: dict[str, Any]
+                   ) -> tuple[list[dict], list[str]]:
+    """An element shape set on its model, the modes picked in the tree or every one, with
+    what it was read at beside it."""
+    from .ops_element_shapes import element_view, read_rows
+
+    found = project.geometry_for(name)
+    if found is None:
+        return [], [f'{name} has no geometry to be drawn on: link it with its model']
+    held = project[name]
+    picked = sorted({int(i) for i in picks if 0 <= int(i) < held.num_shapes})
+    notes = [f'mode {picked[0] + 1} picked' if len(picked) == 1 else
+             f'{len(picked)} modes picked'] if picked else []
+    stage = element_view(project, name, picked or None, coloring['quantity'],
+                         coloring['component'], f'{name} on {found[0]}',
+                         color_groups=coloring['groups'], color_max=coloring['color_max'])
+    return [_with_choices(stage, coloring),
+            v.reading(f'{name}: what it holds', read_rows(found[1], held))], notes
+
+
+def _with_choices(stage: dict, coloring: dict[str, Any]) -> dict:
+    """A view's `element_values` with what its menu offers, and the one chosen."""
+    from .ops_element_shapes import color_choices
+
+    stage['element_values']['choices'] = color_choices()
+    stage['element_values']['choice'] = f'{coloring["quantity"]}:{coloring["component"]}'
+    return stage
+
+
+def _element_source(project: Any, name: str) -> str | None:
+    """The shape set an element shape set was read from, None when it is gone."""
+    source = ((getattr(project, 'provenance', {}) or {}).get(name) or {}).get('source')
+    return source if source in project else None
+
+
+def _elements_shown(project: Any, picked: _ElementPick, records: dict[str, list[int]],
+                    prefs: dict[str, Any]) -> tuple[list[dict], list[str]]:
+    """What a selection with an element shape set draws (`_element_pick`): no views, with a
+    note saying why, when it cannot play the history picked."""
+    from .ops_element_shapes import colored_elements, groups_text
+
+    name, history = picked.name, picked.history
+    coloring = _coloring_of(name, prefs, picked.groups)
+    if history is None:
+        return _element_stage(project, name, records.get(name, []), coloring)
+    found, source = project.geometry_for(name), _element_source(project, name)
+    if found is None or source is None:
+        gone = ('has no geometry to be drawn on' if found is None
+                else 'was read from a shape set that is gone, so nothing plays through it')
+        return [], [f'{name} {gone}']
+    played = modal_motion_of(project, found[0], history, records.get(history, []), source,
+                             coloring)
+    if played is None:
+        return [], [f'{history} holds no modal coordinates to play {name} by']
+    views, notes = played
+    if views and 'element_values' in views[0]:
+        _with_choices(views[0], coloring)
+        if picked.groups:
+            mask = colored_elements(found[1], name, project[name], picked.groups)
+            notes = [f'colored: {groups_text(found[1], project[name].elements[mask])}', *notes]
+    return views, notes
+
+
+def element_values(project: Any, objects: list[str], records: dict[str, list[int]],
+                   part: dict[str, Any] | None, prefs: dict[str, Any] | None = None
+                   ) -> dict[str, Any]:
+    """The colors alone of what `show` draws for an element shape set, for another choice of
+    stress or strain or another top of the scale: `element_values` without its faces, and the
+    `motion_unit` its modal coordinates were sent in, None for modes. The window puts them on
+    the drawing it has, so the model is not sent again and keeps moving. Refused for a
+    selection `show` draws another way (two sets, a history the set cannot play)."""
+    from hertzforge.core.validate import modal_coordinate
+
+    from .ops_element_shapes import colored_elements, element_colors
+
+    picked = _element_pick(project, objects, part)
+    if picked is None:
+        raise refused('the selection draws no element shape set')
+    name = picked.name
+    held, found = project[name], project.geometry_for(name)
+    if found is None:
+        raise refused(f'{name} has no geometry to be drawn on: link it with its model')
+    coloring = _coloring_of(name, {**PREFS, **(prefs or {})}, picked.groups)
+    unit = None
+    with core_refusals():
+        if picked.history is None:
+            rows = sorted({int(i) for i in records.get(name, []) if 0 <= int(i) < held.num_shapes})
+            colors = element_colors(
+                held, rows or list(range(held.num_shapes)), coloring['quantity'],
+                coloring['component'],
+                colored_elements(found[1], name, held, coloring['groups']),
+                coloring['color_max'])
+        else:
+            basis = _element_source(project, name)
+            if basis is None:
+                raise refused(f'the shape set {name} was read from is gone')
+            data = project[picked.history]
+            chosen, _quantity, _notes = _played(data, records.get(picked.history, []))
+            modal = [i for i in chosen if modal_coordinate(data.response_dof[i]) is not None]
+            played, values, dim = _modes_played(data, modal, project[basis].num_shapes)
+            colors = _element_field(project, found[1], basis, picked.history, played, dim,
+                                    values, coloring, faces=False)
+            unit = 'm'
+    return {'element_values': _with_choices({'element_values': colors}, coloring)[
+        'element_values'], 'motion_unit': unit}
+
+
+def _modes_played(data: Any, modal: list[int], num_shapes: int) -> tuple[list[int], Any, str]:
+    """The modal coordinates among the records `modal` that a set of `num_shapes` modes can
+    play, their values, and what they are: the modal factors cancel, since a mass-normalized
+    shape times its coordinate is the motion."""
+    from hertzforge.core.validate import modal_coordinate
+
+    played = [i for i in modal if modal_coordinate(data.response_dof[i]) <= num_shapes]
+    return (played, np.asarray(data.ordinate)[played].real,
+            data.known_dim(played[0]).removeprefix('modal_') if played else '')
 
 
 def element_coloring(name: str, quantity: str = 'stress', component: str = 'von_mises',
@@ -1145,10 +1311,7 @@ def _modal_motion(project: Any, geometry_name: str, data_name: str, picks: list[
         deflection = modal_deflection(geometry, project[basis], data, modal)
     except ValueError as error:
         return [], [f'{data_name}: {error}']
-    played = [i for i in modal if modal_coordinate(data.response_dof[i]) <= project[basis].num_shapes]
-    values = np.asarray(data.ordinate)[played].real
-    # the modal factors cancel: a mass-normalized shape times its coordinate is the motion
-    dim = data.known_dim(played[0]).removeprefix('modal_')
+    played, values, dim = _modes_played(data, modal, project[basis].num_shapes)
     drawn_rows, triangles, lines, drawn = _drawn_rows(geometry)
     field = None
     # a zoomed plot asks for its samples again and takes the plot alone from the answer
@@ -1168,8 +1331,9 @@ def _modal_motion(project: Any, geometry_name: str, data_name: str, picks: list[
     fields = deflection.fields.reshape(len(played), -1, 3)[:, shown, :]
     abscissa = np.asarray(data.abscissa, dtype=float)
     title = f'{data_name} on {geometry_name}'
+    spoken = quantity.removeprefix('modal_').replace('_', ' ')
     plot = v.spectrum(title, v.axis('Time', 's', 'linear'),
-                      v.axis(f'Modal {quantity}', unit_text(data.known_dim(played[0])) or None,
+                      v.axis(f'Modal {spoken}', unit_text(data.known_dim(played[0])) or None,
                              'linear'),
                       _played_traces(data, played, abscissa, values), link='time')
     if spanned:
@@ -1190,23 +1354,24 @@ def _modal_motion(project: Any, geometry_name: str, data_name: str, picks: list[
     notes += said
     if field is not None:
         stage['element_values'] = field
-        scale = 'stated' if field.get('stated') else "the clip's largest"
-        notes.append(f'{field["elements"]:,} elements of {coloring["name"]} colored by '
-                     f'{field["label"][0].lower()}{field["label"][1:]}, summed over the modes '
-                     f'at each instant, on {scale} value')
+        # what they are colored by is the legend's to say: it is chosen on the drawing, which
+        # this note stays under
+        notes.append(f'{field["elements"]:,} elements of {coloring["name"]} colored by the '
+                     'strain or stress chosen, summed over the modes at each instant')
         if not field.get('stated') and not field['max'][0] > 0:
             notes.append(f'{data_name} never strains these elements: they are drawn at zero')
     return [stage, plot], notes
 
 
 def _element_field(project: Any, geometry: Any, basis: str, data_name: str, played: list[int],
-                   dim: str, values: Any, coloring: dict[str, Any]) -> dict:
+                   dim: str, values: Any, coloring: dict[str, Any], faces: bool = True) -> dict:
     """The `element_values` of a modal motion (`ops_element_shapes.element_field`): the
     element shape set's tensors for the modes the records play, in their order, scaled by the
-    clip. ValueError saying why the set cannot color this clip."""
+    clip; without `faces`, the colors alone (`element_colors`). ValueError saying why the set
+    cannot color this clip."""
     from hertzforge.core.validate import modal_coordinate
 
-    from .ops_element_shapes import colored_elements, element_field, played_rows
+    from .ops_element_shapes import colored_elements, element_colors, element_field, played_rows
 
     name = coloring['name']
     held = project[name]
@@ -1217,8 +1382,11 @@ def _element_field(project: Any, geometry: Any, basis: str, data_name: str, play
     sources = [modal_coordinate(data.response_dof[i]) - 1 for i in played]
     rows = played_rows(project, name, basis, sources)
     mask = colored_elements(geometry, name, held, coloring.get('groups', ''))
-    return element_field(geometry, name, held, rows, coloring['quantity'],
-                         coloring['component'], mask, coloring.get('color_max', 0.0), values)
+    how = (coloring['quantity'], coloring['component'], mask, coloring.get('color_max', 0.0),
+           values)
+    if not faces:
+        return element_colors(held, rows, *how)
+    return element_field(geometry, name, held, rows, *how)
 
 
 def _motion(project: Any, geometry_name: str, data_name: str, picks: list[int]
@@ -1928,11 +2096,13 @@ def show(project: Any, objects: list[str], records: dict[str, list[int]],
             # whole objects (an overlay of every shared channel, a check against a
             # specification) stands in for them
             views, notes = _together(project, objects, records, prefs) or ([], [])
+        elif (elements := _element_pick(project, objects, part)) is not None:
+            views, notes = _elements_shown(project, elements, records, prefs)
         elif len(objects) == 2:
             paired = _pair(project, objects[0], objects[1], records, prefs)
             if paired is not None:
                 views, notes = paired
-        elif len(objects) in (3, 4) and (played := _three_played(project, objects, records)):
+        elif len(objects) == 3 and (played := _three_played(project, objects, records)):
             views, notes = played
         elif (driven := _driven(project, objects, records, prefs, residual)) is not None:
             views, notes = driven
@@ -1948,7 +2118,7 @@ def show(project: Any, objects: list[str], records: dict[str, list[int]],
             for name in objects:
                 more, said = _alone(project, name, records.get(name, []), prefs)
                 views += more
-                notes += said
+                notes += [note for note in said if note not in notes]
             if len(objects) > 1 and views:
                 notes.append('each object on its own')
     except ProtocolError as error:

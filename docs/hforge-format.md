@@ -21,7 +21,7 @@ moves across by opening it and saving it.
 
 Every file stamps one root attribute:
 
-    hertzforge_schema = 1, 2, 3, 4, 5, 6 or 7   (integer)
+    hertzforge_schema = 1, 2, 3, 4, 5, 6, 7 or 8   (integer)
 
 Schema 1 holds everything `.vdyn` schema 3 held. Schema 2 adds objects
 held by reference to another file (below), and only a file with such an
@@ -34,9 +34,11 @@ holding them is stamped 5, so a build from before them says to update
 where it would otherwise stop at an element type it does not know. For a
 few days in November 2026 schema 5 held measured points as a group of their
 own (`scan/`, below). It is read and no longer written. Schema 6 adds the
-element shape set (`element_shapes/`, below), and only a file holding one
-is stamped 6. Schema 7 adds the time comparison (`time_comparison/`, below),
-and only a file holding one is stamped 7.
+element shape set (`element_shapes/`, below) with its stress stored, which
+is read and no longer written. Schema 7 adds the time comparison (`time_comparison/`, below),
+and only a file holding one is stamped 7. Schema 8 stores an element shape
+set's elasticity in place of its stress, and only a file holding a set is
+stamped 8.
 
 The schema changes by addition. New datasets and attributes are
 optional, with a default when they are absent, and existing ones are
@@ -369,7 +371,8 @@ this same attribute, and it is read as a time comparison.
 
 ## `element_shapes/`
 
-A solved model's modes read as strain and stress element by element
+A solved model's modes read as strain element by element, with the
+elasticity that makes it stress
 (`core.element_shapes`): one row per stress point, an element at its
 centroid (point 0) or at one of the points of the volume rule its
 stiffness was integrated with (points 1 on).
@@ -381,12 +384,25 @@ stiffness was integrated with (points 1 on).
             weight                      each point's share of its
                                         element's volume, m³; 0 at the
                                         centroid
-            strain, stress              modes × stress points × 6, in
+            strain                      modes × stress points × 6, in
                                         the order xx yy zz xy yz xz,
-                                        global axes; strain with
-                                        engineering shears, stress in
-                                        Pa, both per unit modal
+                                        global axes, engineering
+                                        shears, per unit modal
                                         coordinate
+            lame, shear                 one per stress point: Lamé's first
+                                        parameter and the shear modulus
+                                        of its element's material when
+                                        the modes were solved, Pa
+            stress                      in place of lame and shear, only
+                                        for a set from an earlier file
+                                        whose stress no isotropic
+                                        material gives: as strain, Pa,
+                                        the tensor's own shears
+
+The stress is worked out when it is asked for: lame times the sum of the
+three normal strains, plus twice shear times each normal strain; shear
+times each shear strain. A schema 6 or 7 file stores `strain` and `stress`
+and no elasticity. Its elasticity is found from the two when it is opened.
 
 ## `channel_table/`
 
