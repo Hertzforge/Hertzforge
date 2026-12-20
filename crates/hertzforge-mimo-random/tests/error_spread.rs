@@ -125,6 +125,16 @@ fn on_lines_the_spread_is_each_lines_lowest_median_and_highest_control_error() {
         assert!((trace(&s, "alarm lower")[k] + ALARM_DB).abs() < 1e-9);
         assert!((trace(&s, "abort upper")[k] - ABORT_DB).abs() < 1e-9);
         assert!((trace(&s, "abort lower")[k] + ABORT_DB).abs() < 1e-9);
+        // every control's limits the same: out is past the drawn lines
+        assert_eq!(
+            trace(&s, "over own abort")[k],
+            f64::from(u8::from(e[3] > ABORT_DB))
+        );
+        assert_eq!(
+            trace(&s, "under own abort")[k],
+            f64::from(u8::from(e[0] < -ABORT_DB))
+        );
+        assert_eq!(trace(&s, "limits differ")[k], 0.0);
     }
     let spread: f64 = (0..s.x.len())
         .map(|k| trace(&s, "highest")[k] - trace(&s, "lowest")[k])
@@ -132,20 +142,17 @@ fn on_lines_the_spread_is_each_lines_lowest_median_and_highest_control_error() {
     assert!(spread > 0.0, "the controls' errors differ somewhere");
 }
 
-/// Controls with limits of their own: the spread is drawn inside the tightest on each
-/// side, so a curve over the alarm or the abort line is past some control's limit.
+/// Controls with limits of their own: the lines drawn are the tightest on each side, and
+/// a line is marked out where some control is past its own abort line, which a control
+/// past the drawn line need not be.
 ///
-/// Mutation: take the loosest control's limit, or one control's for both sides, in
+/// Mutation: take the loosest control's limit, or one control's for both sides, judge
+/// the controls against the drawn lines, or never say the limits differ, in
 /// `error_spread`.
 #[test]
 fn the_limits_drawn_are_the_tightest_controls_on_each_side() {
-    let (svc, _) = run_limited(
-        None,
-        None,
-        &[3.0, 1.0, 2.0, 4.0],
-        &[2.0, 4.0, 3.0, 1.5],
-        "spread-tightest",
-    );
+    let (above, below) = ([3.0, 1.0, 2.0, 4.0], [2.0, 4.0, 3.0, 1.5]);
+    let (svc, grid) = run_limited(None, None, &above, &below, "spread-tightest");
     let s = svc.quantity(&MimoQuantity::ErrorSpread).expect("a spread");
     for k in 0..s.x.len() {
         for (label, want) in [
@@ -158,6 +165,32 @@ fn the_limits_drawn_are_the_tightest_controls_on_each_side() {
             assert!((got - want).abs() < 1e-9, "{label}, column {k}: {got}");
         }
     }
+    let (lo, _) = grid.band();
+    let (mut past_drawn_only, mut out) = (0, 0);
+    for k in 0..s.x.len() {
+        let e = errors_at(&svc, lo + k);
+        let own_over = (0..4).any(|i| e[i] > ABORT_DB * above[i]);
+        let own_under = (0..4).any(|i| e[i] < -ABORT_DB * below[i]);
+        assert_eq!(
+            trace(&s, "over own abort")[k],
+            f64::from(u8::from(own_over)),
+            "column {k}: {e:?}"
+        );
+        assert_eq!(
+            trace(&s, "under own abort")[k],
+            f64::from(u8::from(own_under)),
+            "column {k}: {e:?}"
+        );
+        assert_eq!(trace(&s, "limits differ")[k], 1.0);
+        let drawn = trace(&s, "highest")[k] > ABORT_DB || trace(&s, "lowest")[k] < -1.5 * ABORT_DB;
+        past_drawn_only += usize::from(drawn && !own_over && !own_under);
+        out += usize::from(own_over || own_under);
+    }
+    // the run has lines of both kinds, so the flags are not read off the drawn lines
+    assert!(
+        past_drawn_only > 0 && out > 0,
+        "{past_drawn_only} past the drawn lines only, {out} out"
+    );
 }
 
 /// Mutation: judge the spread line by line whatever `envelope_bands` says.

@@ -71,6 +71,9 @@ pub enum MimoQuantity {
     /// line, or each band of `protections.envelope_bands`): per group, the lowest,
     /// median and highest control error, dB, with the tightest control's alarm and
     /// abort lines in dB, widened as the envelope widens them during the soft start.
+    /// Each control is judged against its own abort lines: `over own abort` and
+    /// `under own abort` are 1 where some control is past its own, and `limits
+    /// differ` is 1 where the controls' lines are not all the same.
     ErrorSpread,
     /// Each judged loop's share of the envelope outside its lines, over the run
     /// ([`ToleranceLoop`]), percent against run time.
@@ -578,6 +581,9 @@ impl View<'_> {
                         t("alarm lower", spread.alarm_lower),
                         t("abort upper", spread.abort_upper),
                         t("abort lower", spread.abort_lower),
+                        t("over own abort", spread.over),
+                        t("under own abort", spread.under),
+                        t("limits differ", spread.differ),
                     ],
                 })
             }
@@ -709,13 +715,19 @@ struct Spread {
     alarm_lower: Vec<f64>,
     abort_upper: Vec<f64>,
     abort_lower: Vec<f64>,
+    over: Vec<f64>,
+    under: Vec<f64>,
+    differ: Vec<f64>,
 }
 
 /// Per envelope group, each control's error as the envelope judges it (the group's
 /// mean response against its mean reference, dB), and its spread across the
 /// controls. A control's limits are the means of its lines' limits, in dB against
 /// its mean reference; the lines drawn are the tightest control's on each side,
-/// widened by the soft start's relaxation. `None` when nothing could be judged.
+/// widened by the soft start's relaxation. Where the controls' limits differ, a
+/// control past the drawn line can be inside its own, so each control's error is
+/// also judged against its own abort lines, and that is what marks a group out.
+/// `None` when nothing could be judged.
 fn error_spread(v: &View<'_>, r: &HermitianStack) -> Option<Spread> {
     let n_r = v.n_r;
     let tol = v.tolerances;
@@ -730,6 +742,9 @@ fn error_spread(v: &View<'_>, r: &HermitianStack) -> Option<Spread> {
         alarm_lower: Vec::new(),
         abort_upper: Vec::new(),
         abort_lower: Vec::new(),
+        over: Vec::new(),
+        under: Vec::new(),
+        differ: Vec::new(),
     };
     let mean = |it: &mut dyn Iterator<Item = f64>| {
         let (sum, n) = it
@@ -748,6 +763,14 @@ fn error_spread(v: &View<'_>, r: &HermitianStack) -> Option<Spread> {
             f64::NEG_INFINITY,
             f64::INFINITY,
             f64::NEG_INFINITY,
+        );
+        let (mut over, mut under) = (false, false);
+        // each side's loosest line, against the tightest kept above
+        let (mut au_w, mut al_w, mut bu_w, mut bl_w) = (
+            f64::NEG_INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::INFINITY,
         );
         for i in 0..n_r {
             let reference = mean(&mut (first..end).map(|l| v.reference.get(l, i, i).re));
@@ -772,11 +795,27 @@ fn error_spread(v: &View<'_>, r: &HermitianStack) -> Option<Spread> {
                     *acc = acc.max(x)
                 }
             };
-            up(&mut au, side(&tol.alarm_upper));
-            down(&mut al, side(&tol.alarm_lower));
-            up(&mut bu, side(&tol.abort_upper));
-            down(&mut bl, side(&tol.abort_lower));
+            let (a_u, a_l, b_u, b_l) = (
+                side(&tol.alarm_upper),
+                side(&tol.alarm_lower),
+                side(&tol.abort_upper),
+                side(&tol.abort_lower),
+            );
+            up(&mut au, a_u);
+            down(&mut al, a_l);
+            up(&mut bu, b_u);
+            down(&mut bl, b_l);
+            down(&mut au_w, a_u);
+            up(&mut al_w, a_l);
+            down(&mut bu_w, b_u);
+            up(&mut bl_w, b_l);
+            if e.is_finite() {
+                over |= b_u.is_finite() && e > b_u + relax;
+                under |= b_l.is_finite() && e < b_l - relax;
+            }
         }
+        let apart = |tight: f64, loose: f64| tight.is_finite() && loose - tight > 1e-6;
+        let differ = apart(au, au_w) || apart(al_w, al) || apart(bu, bu_w) || apart(bl_w, bl);
         if errors.is_empty() {
             continue;
         }
@@ -802,6 +841,9 @@ fn error_spread(v: &View<'_>, r: &HermitianStack) -> Option<Spread> {
                     &mut out.alarm_lower,
                     &mut out.abort_upper,
                     &mut out.abort_lower,
+                    &mut out.over,
+                    &mut out.under,
+                    &mut out.differ,
                 ] {
                     col.push(f64::NAN);
                 }
@@ -818,6 +860,10 @@ fn error_spread(v: &View<'_>, r: &HermitianStack) -> Option<Spread> {
         out.alarm_lower.push(wide(al, -relax));
         out.abort_upper.push(wide(bu, relax));
         out.abort_lower.push(wide(bl, -relax));
+        let flag = |b: bool| if b { 1.0 } else { 0.0 };
+        out.over.push(flag(over));
+        out.under.push(flag(under));
+        out.differ.push(flag(differ));
     }
     (!out.x.is_empty()).then_some(out)
 }

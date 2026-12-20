@@ -243,6 +243,12 @@ pub enum QuantitySelector {
     OutOfTolerance,
 }
 
+/// The error spread's flags, curves of 1 and 0 a column that are not drawn: some control
+/// over or under its own abort line, and the controls' lines not all the same.
+pub const OVER_OWN_ABORT: &str = "Over own abort";
+pub const UNDER_OWN_ABORT: &str = "Under own abort";
+pub const LIMITS_DIFFER: &str = "Limits differ";
+
 /// One named curve on the lines of a [`Series::Lines`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct Curve {
