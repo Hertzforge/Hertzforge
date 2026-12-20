@@ -18,6 +18,7 @@ import {
 	shownWindow,
 	steppedCellView,
 	TILE_MAX,
+	TILE_COLS,
 	TILE_MIN,
 	TILE_TITLE,
 	tileGeometry,
@@ -339,30 +340,60 @@ describe('ASDs only: every control a tile of its own', () => {
 		expect(cells[2].curves).toEqual([]);
 	});
 
-	it('48 tiles fit a 1500 by 800 page, each named above, and a point maps to its tile', () => {
+	it('48 tiles are four across, the page scrolling down to the rest; each named above, and a point maps to its tile', () => {
 		const g = tileGeometry(1500, 800, 48, { left: 4, top: 0, bottom: 30 });
-		expect(g.cols).toBeGreaterThanOrEqual(6);
-		expect(g.cell).toBeGreaterThanOrEqual(TILE_MIN.w);
-		expect(g.cellH).toBeGreaterThanOrEqual(TILE_MIN.h);
-		expect(contentHeight(g, 30)).toBeLessThanOrEqual(800);
+		expect(g.cols).toBe(TILE_COLS);
+		expect(TILE_COLS).toBe(4);
+		expect(g.cell).toBe(Math.floor((1500 - 8 + 6) / 4) - 6);
 		expect(g.cols * (g.cell + g.gap) - g.gap).toBeLessThanOrEqual(1500 - 4 - 4);
+		expect(g.cellH).toBe(Math.ceil(g.cell / 2.2));
+		expect(contentHeight(g, 30)).toBe(12 * (g.cellH + TILE_TITLE + g.gap) - g.gap + 30);
 		// tile 13: its row and column, its name strip above it
 		const r = cellRect(g, 13, 13);
-		expect(r.x).toBe(4 + (13 % g.cols) * (g.cell + g.gap));
-		expect(r.y).toBe(Math.floor(13 / g.cols) * (g.cellH + TILE_TITLE + g.gap) + TILE_TITLE);
+		expect(r.x).toBe(4 + 1 * (g.cell + g.gap));
+		expect(r.y).toBe(3 * (g.cellH + TILE_TITLE + g.gap) + TILE_TITLE);
 		expect(cellAtPoint(g, r.x + 1, r.y + 1)).toEqual({ r: 13, c: 13, fx: 1 / g.cell });
 		expect(cellAtPoint(g, r.x + 1, r.y - 4)).toBeNull();
-		expect(cellAtPoint(g, 4 + (48 % g.cols) * (g.cell + g.gap) + 1, r.y + 1 + 99 * g.cellH)).toBeNull();
-	});
-
-	it('on a small page the tiles keep a readable size and the page scrolls', () => {
-		const g = tileGeometry(600, 300, 48, { left: 4, top: 0, bottom: 30 });
-		expect(g.cell).toBeGreaterThanOrEqual(TILE_MIN.w);
-		expect(g.cellH).toBe(TILE_MIN.h);
-		expect(contentHeight(g, 30)).toBeGreaterThan(300);
-		// every tile still has its place, the last one too
+		expect(cellAtPoint(g, 4 + 1 * (g.cell + g.gap) + 1, r.y + 1 + 99 * g.cellH)).toBeNull();
+		// every tile has its place, the last one too
 		const last = cellRect(g, 47, 47);
 		expect(cellAtPoint(g, last.x + 2, last.y + 2)?.r).toBe(47);
+	});
+
+	it('48 tiles on a smaller page are still four across, not one column of the smallest tiles', () => {
+		const g = tileGeometry(1100, 600, 48, { left: 4, top: 0, bottom: 30 });
+		expect(g.cols).toBe(4);
+		expect(g.cell).toBeGreaterThan(2 * TILE_MIN.w);
+		expect(contentHeight(g, 30)).toBeGreaterThan(600);
+	});
+
+	it('two controls are two columns across the page, three are three; fewer rows fill the height without scrolling', () => {
+		const page = { left: 4, top: 0, bottom: 30 };
+		const two = tileGeometry(1400, 800, 2, page);
+		expect(two.cols).toBe(2);
+		expect(two.cell).toBe(Math.floor((1400 - 8 + 6) / 2) - 6);
+		expect(two.cellH).toBe(two.cell);
+		expect(tileGeometry(1400, 500, 2, page).cellH).toBe(500 - 30 - TILE_TITLE);
+		expect(contentHeight(two, 30)).toBeLessThanOrEqual(800);
+		expect(tileGeometry(1400, 800, 3, page).cols).toBe(3);
+		expect(tileGeometry(1400, 800, 5, page).cols).toBe(4);
+		const one = tileGeometry(1600, 400, 1, page);
+		expect(one.cols).toBe(1);
+		expect(contentHeight(one, 30)).toBeLessThanOrEqual(400);
+		const eight = tileGeometry(1400, 800, 8, page);
+		const many = tileGeometry(1400, 800, 48, page);
+		expect(eight.cell).toBe(many.cell);
+		expect(eight.cellH).toBeLessThanOrEqual(eight.cell);
+		expect(eight.cellH).toBeGreaterThan(many.cellH);
+		expect(contentHeight(eight, 30)).toBeLessThanOrEqual(800);
+	});
+
+	it('a page too narrow for four takes fewer across, each tile still readable', () => {
+		const g = tileGeometry(300, 300, 48, { left: 4, top: 0, bottom: 30 });
+		expect(g.cols).toBe(2);
+		expect(g.cell).toBeGreaterThanOrEqual(TILE_MIN.w);
+		expect(g.cellH).toBeGreaterThanOrEqual(TILE_MIN.h);
+		expect(tileGeometry(100, 300, 48, { left: 4, top: 0, bottom: 30 }).cols).toBe(1);
 	});
 
 	it('48 tiles of 256 points prepare inside a 30 frames per second budget', () => {

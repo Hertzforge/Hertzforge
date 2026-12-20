@@ -343,32 +343,29 @@ export function gridGeometry(width: number, height: number, n: number, gutter: {
 
 /** The strip above a tile its control's name is written in, CSS pixels. */
 export const TILE_TITLE = 16;
-/** The smallest tile: below this the page scrolls rather than shrink the tiles further. */
+/** Tiles across. The rest are in rows below, and the page scrolls down to them. */
+export const TILE_COLS = 4;
+/** The smallest tile: a page too narrow for four of these takes fewer across. */
 export const TILE_MIN = { w: 120, h: 64 };
 
 /**
- * `n` tiles in the space after the gutters: the count across that gives the largest tiles, no
- * wider than 2.2 times their height nor taller than their width. When even the best count leaves
- * a tile smaller than `TILE_MIN`, the tiles keep that size and `contentHeight` is taller than
- * `height`, for the page to scroll.
+ * `n` tiles, one column each up to `TILE_COLS` across, the rest in rows below (fewer across when
+ * the width leaves a tile narrower than `TILE_MIN.w`). A tile is tall enough for the rows to fill
+ * the height, but no taller than it is wide; when there is more than one row, no flatter than 2.2
+ * to 1 either, and when the rows then do not fit, `contentHeight` is taller than `height` and the
+ * page scrolls.
  */
 export function tileGeometry(width: number, height: number, n: number, gutter: { left: number; top: number; bottom: number }): GridGeometry {
 	const gap = 6;
 	const availW = Math.max(0, width - gutter.left - 4);
 	const availH = Math.max(0, height - gutter.top - gutter.bottom);
-	let best = { cols: 1, w: 0, h: 0, area: -1 };
-	for (let cols = 1; cols <= Math.max(1, n); cols++) {
-		const rows = Math.ceil(n / cols);
-		let w = Math.floor((availW + gap) / cols) - gap;
-		let h = Math.floor((availH + gap) / rows) - gap - TILE_TITLE;
-		w = Math.min(w, Math.floor(Math.max(h, TILE_MIN.h) * 2.2));
-		h = Math.min(h, w);
-		if (w < TILE_MIN.w && cols > 1) continue;
-		h = Math.max(h, TILE_MIN.h);
-		const area = w * h;
-		if (area > best.area) best = { cols, w, h, area };
-	}
-	return { n, cols: best.cols, x0: gutter.left, y0: gutter.top, cell: Math.max(0, best.w), cellH: Math.max(0, best.h), gap };
+	const cols = Math.max(1, Math.min(TILE_COLS, n, Math.floor((availW + gap) / (TILE_MIN.w + gap))));
+	const rows = Math.max(1, Math.ceil(n / cols));
+	const w = Math.max(0, Math.floor((availW + gap) / cols) - gap);
+	const fill = Math.floor((availH + gap) / rows) - gap - TILE_TITLE;
+	const fitted = Math.max(TILE_MIN.h, Math.min(fill, w));
+	const h = rows === 1 ? fitted : Math.max(fitted, Math.ceil(w / 2.2));
+	return { n, cols, x0: gutter.left, y0: gutter.top, cell: w, cellH: h, gap };
 }
 
 /** How tall the drawing is: the matrix's rows, or the tiles' rows with their name strips. */
