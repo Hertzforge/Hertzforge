@@ -46,6 +46,8 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 from numpy.typing import ArrayLike
 
+from .limit_words import pair_word
+
 if TYPE_CHECKING:                                    # pragma: no cover
     from .data import Psd, Specification
 
@@ -631,9 +633,9 @@ def _band(specification: Specification, j: int,
                  for edge, values in edges.items() if values is not None}
         if not edges:
             raise ValueError(
-                f'the specification carries no {band} limits to judge the '
+                f'the specification carries no {pair_word(band)} limits to judge the '
                 f'{name} against; give the band in dB')
-        text = f'the {band} limits'
+        text = f'the {pair_word(band)} limits'
     else:
         try:
             below, above = (float(v) for v in band)

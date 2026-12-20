@@ -150,6 +150,22 @@ export function levelRange(z: ArrayLike<number>, log: boolean, pinned?: [number,
 	return [lo, hi];
 }
 
+/**
+ * The abscissa range the stage spans: the range the view sends, which covers only the points
+ * drawn. On a log axis a range that starts at or below zero starts instead at the first positive
+ * abscissa; a range sent from 20 Hz keeps 20 Hz, though the records carry lines from 1 Hz with
+ * nothing drawn on them.
+ */
+export function abscissaRange(range: [number, number], x: ArrayLike<number>, log: boolean): [number, number] {
+	const [a, b] = range;
+	if (!log) return a < b ? [a, b] : [a, a + 1];
+	const top = b > 0 ? b : 1;
+	if (a > 0 && a < top) return [a, top];
+	let lo = Infinity;
+	for (let i = 0; i < x.length; i++) if (x[i] > 0 && x[i] < lo) lo = x[i];
+	return [Math.min(Number.isFinite(lo) ? lo : top / 10, top / 1.0001), top];
+}
+
 /** A value's place on an axis span, 0 at `range[0]` and 1 at `range[1]`, in log10 when `log`. */
 export function fraction(v: number, range: [number, number], log: boolean): number {
 	if (log) {

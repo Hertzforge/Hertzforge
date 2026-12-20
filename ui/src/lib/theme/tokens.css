@@ -101,10 +101,15 @@
 	--series-measured-2: #a9d4f5;
 	--series-measured-3: #9aa8b6;
 	--series-reference: #dfe6ee;
+	/* a run's measurement and its reference, as a run's plots draw them (runLook.ts) */
+	--series-run-measured: #2ee6c5;
+	--series-run-reference: #7d8996;
 	/* a run's reference, drawn wide behind the measurement as the report draws it */
 	--series-specification: #9a9aa2;
-	--series-tolerance: #d39a3c;
-	--series-abort: #ffc65c;
+	/* the zones' colors (viz/runLook.ts ZONE_COLORS), so a limit drawn as a line reads as its zone */
+	--series-tolerance: #d9a441;
+	--series-abort: #d6453d;
+	--series-abort-low: #3d7fd6;
 	--series-limit: #e0a8f0;
 	--series-drive: #7f93a8;
 	--series-other: #8ac6f2;
@@ -161,9 +166,12 @@
 		--series-measured-2: #5aa0d8;
 		--series-measured-3: #6b7a88;
 		--series-reference: #1f2a35;
+		--series-run-measured: #007a69;
+		--series-run-reference: #98a1ab;
 		--series-specification: #9a9aa2;
-		--series-tolerance: #b5730f;
-		--series-abort: #8a4f00;
+		--series-tolerance: #d9a441;
+		--series-abort: #d6453d;
+		--series-abort-low: #3d7fd6;
 		--series-limit: #7a3d8f;
 		--series-drive: #6b7f93;
 		--series-other: #3d8bd0;
@@ -219,9 +227,12 @@
 	--series-measured-2: #5aa0d8;
 	--series-measured-3: #6b7a88;
 	--series-reference: #1f2a35;
+	--series-run-measured: #007a69;
+	--series-run-reference: #98a1ab;
 	--series-specification: #9a9aa2;
-	--series-tolerance: #b5730f;
-	--series-abort: #8a4f00;
+	--series-tolerance: #d9a441;
+	--series-abort: #d6453d;
+	--series-abort-low: #3d7fd6;
 	--series-limit: #7a3d8f;
 	--series-drive: #6b7f93;
 	--series-other: #3d8bd0;

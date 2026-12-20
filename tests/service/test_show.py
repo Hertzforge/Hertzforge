@@ -1148,7 +1148,7 @@ def test_a_specifications_limits_are_drawn_on_its_plot_and_turned_off(validate):
     assert out['offers']['limits'] is True
     # the control channel's four limits after the records; the other record has none
     assert lines == [('1X+', 'measured'), ('2Y+', 'measured'),
-                     ('1X+: Warning, lower', 'tolerance'), ('1X+: Warning, upper', 'tolerance'),
+                     ('1X+: Alarm, lower', 'tolerance'), ('1X+: Alarm, upper', 'tolerance'),
                      ('1X+: Abort, lower', 'abort'), ('1X+: Abort, upper', 'abort')]
     spec, upper = out['views'][0]['series'][0], out['views'][0]['series'][5]
     # drawn as the specification is: the same points along the power law, twice as high
@@ -1159,6 +1159,61 @@ def test_a_specifications_limits_are_drawn_on_its_plot_and_turned_off(validate):
     assert plain['offers']['limits'] is False and len(lines) == 2
     with pytest.raises(ProtocolError, match='"limits"'):
         drawn('Spec', limits='yes')
+
+
+def test_a_specifications_limits_are_shaded_at_each_records_depth_on_the_stage(validate):
+    f = np.array([20.0, 80.0, 350.0, 2000.0])
+    level = np.array([[0.01, 0.04, 0.04, 0.007], [0.02, 0.02, 0.02, 0.02],
+                      [0.03, 0.03, 0.01, 0.01]])
+    nothing = np.full(4, np.nan)
+    limits = {'warning_lower': np.array([level[0] * 0.7, nothing, level[2] * 0.7]),
+              'warning_upper': np.array([level[0] * 1.4, nothing, level[2] * 1.4]),
+              'abort_lower': np.array([level[0] * 0.5, nothing, level[2] * 0.5]),
+              'abort_upper': np.array([level[0] * 2.0, nothing, level[2] * 2.0])}
+    held = projects.new({'title': 'Stage limits'})
+    held.project.add('Spec', Specification(f, level, ['1X+', '2Y+', '3Z+'],
+                                           ordinate_dim='acceleration', ordinate_unit='g',
+                                           **limits))
+
+    def staged(records=(), **prefs):
+        out = projects.show(held, {'objects': ['Spec'], 'records': {'Spec': list(records)},
+                                   'part': None, 'prefs': {'flat': False, **prefs}})
+        wire_views(out['views'], validate)
+        validate({**out, 'views': []}, 'shown')
+        return out, out['views'][0]
+
+    out, view = staged()
+    assert out['offers']['limits'] is True
+    # four zones for each record with limits, at its own depth; the middle record has none
+    found = sorted((z['station'], z['kind'], z['side']) for z in view['zones'])
+    assert found == sorted((s, kind, side) for s in (0, 2) for kind in ('abort', 'warning')
+                           for side in ('upper', 'lower'))
+
+    def zone(station, kind, side):
+        return next(z for z in view['zones']
+                    if (z['station'], z['kind'], z['side']) == (station, kind, side))
+
+    # each zone's edges are the record's own limits, drawn as its curve is and in its units:
+    # the alarm zone runs from the alarm limit to the abort limit, the abort zone to the top
+    start, stop = view['offsets'][2], view['offsets'][3]
+    curve = np.asarray(view['z_values'][start:stop], dtype=float)
+    alarm = zone(2, 'warning', 'upper')
+    assert np.allclose(alarm['x'], view['x_values'][start:stop])
+    assert np.allclose(alarm['inner'], 1.4 * curve) and np.allclose(alarm['outer'], 2.0 * curve)
+    assert np.allclose(zone(2, 'abort', 'lower')['inner'], 0.5 * curve)
+    assert 'outer' not in zone(2, 'abort', 'upper')
+    # the records picked stand at depths of their own, and their zones go with them
+    _out, picked = staged([2])
+    assert {z['station'] for z in picked['zones']} == {0}
+    # Limits off leaves the stage unshaded
+    _out, off = staged(limits=False)
+    assert 'zones' not in off
+    # two specifications on one stage: the second's records stand after the first's
+    held.project.add('Again', held.project['Spec'])
+    out = projects.show(held, {'objects': ['Spec', 'Again'], 'records': {}, 'part': None,
+                               'prefs': {'flat': False}})
+    wire_views(out['views'], validate)
+    assert {z['station'] for z in out['views'][0]['zones']} == {0, 2, 3, 5}
 
 
 def test_a_psd_is_drawn_flat_across_its_bins_on_the_2d_plot_too(validate):
@@ -1179,6 +1234,16 @@ def test_a_psd_is_drawn_flat_across_its_bins_on_the_2d_plot_too(validate):
     assert np.allclose(first['y'], level[0])
     # and it opens on log frequency and log level
     assert plot['x']['scale'] == 'log' and plot['y']['scale'] == 'log'
+    # a bin with nothing to draw on the log axis (zero, as a specification is outside its
+    # band) is not a reason to send the curve as a line through the bins; at the ends such
+    # bins are left off, so the axis spans what is drawn
+    held.project.add('Banded', Psd(f, np.where((f > 50) & (f < 150), 0.01, 0.0)[None, :],
+                                   ['1X+'], ordinate_dim='acceleration', ordinate_unit='g'))
+    banded = projects.show(held, {'objects': ['Banded'], 'records': {}, 'part': None,
+                                  'prefs': {'flat': True}})['views'][0]['series'][0]
+    assert banded['shape'] == 'steps' and len(banded['y']) == 9
+    assert np.allclose(banded['edges'], np.arange(55.0, 150.0, 10.0))
+    assert np.allclose(banded['y'], 0.01)
     # a value at a frequency stays a line
     other = projects.show(held, {'objects': ['Response'], 'records': {}, 'part': None,
                                  'prefs': {'flat': True}})
@@ -1318,3 +1383,28 @@ def test_the_averaging_note_says_what_the_frames_give_the_level(overlap, frames,
     from hertzforge.service.show import statistics_said
 
     assert statistics_said(Averaging(1024, overlap, 'hann', frames, 0.0)) == said
+
+
+def test_a_specification_on_a_controllers_lines_is_plotted_from_its_first_written_line(validate):
+    """A controller's lines start at 0 Hz and the specification asks for nothing below 20 Hz:
+    the 2-D plot's curves, limits included, start at the 20 Hz line's bin, so the frequency
+    axis opens there and not at 1 Hz. A gap inside the span is kept."""
+    f = np.arange(0.0, 101.0)
+    level = np.where((f >= 20) & (f <= 80), 0.01, 0.0)
+    level[50] = 0.0
+    level = np.array([level, level])
+    held = projects.new({'title': 'Lines'})
+    spec = Specification(abscissa=f, ordinate=level, response_dof=['1Z+', '2Z+'],
+                         ordinate_unit=['g**2/Hz'] * 2, abort_lower=level * 0.25,
+                         abort_upper=level * 4.0)
+    spec.interpolation = 'bin'
+    held.project.add('Spec', spec)
+    out = projects.show(held, {'objects': ['Spec'], 'records': {'Spec': []}, 'part': None,
+                               'prefs': {'flat': True}})
+    wire_views(out['views'], validate)
+    series = out['views'][0]['series']
+    assert {s['role'] for s in series} == {'measured', 'abort'}
+    for s in series:
+        assert s['shape'] == 'steps'
+        assert (s['edges'][0], s['edges'][-1]) == (19.5, 80.5), s['name']
+        assert np.isnan(s['y'][50 - 20]), 'the gap at 50 Hz stays'

@@ -10,6 +10,7 @@
 	import { PAGE_SESSION, type AppState } from '$lib/app/state.svelte';
 	import { simulation, type SimulationFlags, type SimulationReport } from '$lib/app/simulation.svelte';
 	import ProjectPanel from '$lib/project/ProjectPanel.svelte';
+	import Icon from '$lib/shell/Icon.svelte';
 
 	interface Props {
 		app: AppState;
@@ -17,6 +18,25 @@
 	let { app }: Props = $props();
 
 	let frame = $state<HTMLIFrameElement | null>(null);
+
+	// the tree and its flags, put away by the tree's close button so the test screens take the
+	// window, and remembered apart from the Analysis workspace's tree
+	const SIDE_KEY = 'hertzforge.simulateTree';
+	let sideAway = $state((() => {
+		try {
+			return JSON.parse(localStorage.getItem(SIDE_KEY) ?? '{}').away === true;
+		} catch {
+			return false;
+		}
+	})());
+	function keepSide(away: boolean) {
+		sideAway = away;
+		try {
+			localStorage.setItem(SIDE_KEY, JSON.stringify({ away }));
+		} catch {
+			// kept for this session only
+		}
+	}
 
 	const src = $derived.by(() => {
 		const q = new URLSearchParams({ analysis: app.config.analysisUrl, control: app.config.simulateUrl, embed: 'simulate', project: PAGE_SESSION });
@@ -89,9 +109,9 @@
 	});
 </script>
 
-<div class="simulate">
+<div class="simulate" class:away={sideAway}>
 	<aside class="side" aria-label="The project">
-		<div class="tree"><ProjectPanel {app} /></div>
+		<div class="tree"><ProjectPanel {app} onaway={() => keepSide(true)} /></div>
 		<section class="flags" aria-labelledby="sim-flags-title" data-testid="sim-flags">
 			<h2 class="eyebrow" id="sim-flags-title">Simulation</h2>
 			<p class="muted">Pick a shape set, a channel table and a specification in the tree, then flag them. The plant is driven at the table's Drive rows, or at its force references when it has none; modes picked under the shape set are the only ones it keeps.</p>
@@ -112,7 +132,14 @@
 			{#if report.table}<p class="said" data-testid="sim-applied">Channel table applied: {report.table}.</p>{/if}
 		</section>
 	</aside>
-	<iframe class="frame" title="Simulate" {src} bind:this={frame} data-testid="simulate-frame"></iframe>
+	<div class="main">
+		{#if sideAway}
+			<div class="chips">
+				<button class="btn ghost sm chip" data-testid="project-tree-back" title="Bring the project tree back" onclick={() => keepSide(false)}><Icon name="chevron" size={12} /> Project</button>
+			</div>
+		{/if}
+		<iframe class="frame" title="Simulate" {src} bind:this={frame} data-testid="simulate-frame"></iframe>
+	</div>
 </div>
 
 <style>
@@ -121,6 +148,40 @@
 		grid-template-columns: 316px minmax(0, 1fr);
 		height: 100%;
 		min-height: 0;
+	}
+
+	/* put away, the side keeps its place and its state and takes no room; the frame is never
+	   moved or reloaded, so a simulation running in it carries on */
+	.simulate.away {
+		grid-template-columns: 0 minmax(0, 1fr);
+	}
+	.simulate.away .side {
+		visibility: hidden;
+		overflow: hidden;
+	}
+
+	.main {
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+		min-height: 0;
+	}
+
+	.chips {
+		display: flex;
+		padding: var(--sp-1) var(--sp-2);
+		border-bottom: 1px solid var(--line-1);
+	}
+
+	.chip {
+		display: inline-flex;
+		gap: 4px;
+		align-items: center;
+		border: 1px dashed var(--line-2);
+	}
+
+	.chip :global(svg) {
+		transform: rotate(180deg);
 	}
 
 	.side {
@@ -171,8 +232,9 @@
 
 	.frame {
 		display: block;
+		flex: 1;
 		width: 100%;
-		height: 100%;
+		min-height: 0;
 		border: 0;
 	}
 </style>

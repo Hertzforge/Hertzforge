@@ -384,7 +384,7 @@ def zone_key(zones: set, exceeded: set, found: Mapping[str, Any]
     any of 'warning', 'above' and 'below', and `exceeded` any of
     'exceed_over' and 'exceed_under'. When the specification holds a
     band at one value, its level in decibels is added to the name, as in
-    'warning band (±3 dB)'. `found` is the decibel values gathered by
+    'alarm band (±3 dB)'. `found` is the decibel values gathered by
     `_zone_decibels`.
 
     The report's legends are named by this.
@@ -406,7 +406,7 @@ def zone_key(zones: set, exceeded: set, found: Mapping[str, Any]
 
     entries = []
     if 'warning' in zones:
-        entries.append(('warning', 'warning band'
+        entries.append(('warning', 'alarm band'
                         + db_note('warning_upper', 'warning_lower')))
     if 'above' in zones:
         entries.append(('above', 'above abort' + db_note('abort_upper')))

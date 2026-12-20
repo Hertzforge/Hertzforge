@@ -13,8 +13,10 @@
 
 	interface Props {
 		app: AppState;
+		/** Put the panel away; with it the header has a close button, as the action table's does. */
+		onaway?: () => void;
 	}
-	let { app }: Props = $props();
+	let { app, onaway }: Props = $props();
 
 	const p = $derived(app.project);
 	/** An unresolved reference whose drop waits on a second click. */
@@ -94,6 +96,9 @@
 				<button class="btn ghost sm" data-testid="panel-open" onclick={() => p.fileAct('open')} disabled={!app.analysis.isOpen || p.busy !== null}>Open</button>
 				<button class="btn ghost sm" data-testid="panel-import" onclick={() => p.fileAct('import')} disabled={!app.analysis.isOpen || p.busy !== null}>Import</button>
 			</div>
+		{/if}
+		{#if onaway}
+			<button class="btn ghost icon sm away" data-testid="project-tree-away" aria-label="Put the project tree away" title="Put the project tree away" onclick={onaway}><Icon name="close" size={12} /></button>
 		{/if}
 	</div>
 
@@ -397,5 +402,14 @@
 	.counts {
 		color: var(--text-3);
 		font-size: var(--text-xs);
+	}
+
+	.away {
+		flex: none;
+	}
+
+	.head .counts {
+		margin-left: auto;
+		margin-right: var(--sp-2);
 	}
 </style>

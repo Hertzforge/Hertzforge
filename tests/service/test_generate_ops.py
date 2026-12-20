@@ -70,6 +70,8 @@ def test_random_from_a_specification_is_added_at_its_level(validate):
     assert found['RMS, 101Z+']['value'] == pytest.approx(asked, rel=0.05)
     assert found['Seed']['value'] == 7.0
     assert {'reference', 'measured'} == {line['role'] for line in plot['series']}
+    # the generated PSD and its target are densities, drawn flat across their bins
+    assert all(line['shape'] == 'steps' for line in plot['series'])
 
 
 def test_an_impulse_from_a_channel_table_and_a_kind_it_does_not_make():

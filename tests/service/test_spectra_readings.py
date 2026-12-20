@@ -320,8 +320,26 @@ def test_the_drive_points_are_the_frfs_at_their_own_reference(modal_project, val
     wire_views([view, sign], validate)
     assert list(rows(sign)) == ['101Z+/101Z+', '1310Z+/1310Z+']
     assert [s['name'] for s in view['series']] == ['101Z+/101Z+', '1310Z+/1310Z+']
+    assert all(s.get('shape', 'line') == 'line' for s in view['series']), \
+        'an FRF is a value at a frequency, not a density'
     with pytest.raises(ProtocolError, match='no references'):
         run(modal_project, 'project.drive_points', data='Time History PSDs')
+
+
+def test_the_autospectra_of_a_cross_spectral_matrix_are_drawn_flat_across_their_bins(validate):
+    from hertzforge.core.data import Psd
+    f = np.arange(10.0, 110.0, 10.0)
+    one = np.ones(f.size, complex)
+    held = projects.new({'title': 'Autospectra'})
+    held.project.add('CPSD', Psd(f, np.array([one, 0.5 * one, 2 * one]),
+                                 response_dof=['1X+', '2X+', '2X+'],
+                                 reference_dof=['1X+', '1X+', '2X+'],
+                                 ordinate_dim='acceleration**2/frequency'))
+    (view,) = run(held.project, 'project.drive_points', data='CPSD')
+    wire_views([view], validate)
+    assert [s['shape'] for s in view['series']] == ['steps', 'steps']
+    assert np.allclose(view['series'][0]['edges'], np.arange(5.0, 110.0, 10.0))
+    assert np.allclose(view['series'][1]['y'], 2.0)
 
 
 def test_a_drive_point_measured_opposite_its_force_is_a_drive_point():

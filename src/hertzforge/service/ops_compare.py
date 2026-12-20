@@ -172,7 +172,7 @@ def spec_spectra(project: Any, params: dict[str, Any]) -> list[dict]:
                 continue
             status = (_status(compliance.lines_state(percent)) if pair == 'abort' else 'info')
             label_text = (f'Lines outside abort (at most {compliance.LINES_PERCENT:g} %)'
-                          if pair == 'abort' else 'Lines outside warning')
+                          if pair == 'abort' else 'Lines outside alarm')
             found.append(v.row(label_text, _db(float(percent)), '%', status))
         found.append(v.row('Lines judged', float(result['lines']), '', 'info'))
     else:
@@ -343,7 +343,7 @@ STRATEGY = Param('strategy', 'Strategy', 'enum', default='average',
                      ('maximum', 'Maximum'), ('minimum', 'Minimum'))))
 WEIGHTS = Param('weights', 'Weights (weighted only)', 'string', default='')
 BANDS = tuple(Option(key, label) for key, label in (
-    ('warning', 'Spec warning limits'), ('abort', 'Spec abort limits'), ('db', 'dB band')))
+    ('warning', 'Spec alarm limits'), ('abort', 'Spec abort limits'), ('db', 'dB band')))
 COMPOSITE_BAND = Param('composite_band', 'Composite band', 'enum', default='warning',
                        options=BANDS)
 COMPOSITE_LOW = Param('composite_low', 'Composite band, below', 'number', default=-3.0,

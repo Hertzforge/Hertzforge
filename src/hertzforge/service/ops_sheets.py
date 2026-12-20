@@ -319,7 +319,7 @@ PAIRS = Param('pairs', 'Cross terms: "channel, channel, coherence, phase" per li
               default='')
 ALL_PAIRS = Param('all_pairs', 'Every pair: "coherence, phase" (blank: keep)', 'string',
                   default='')
-WARNING = Param('warning', 'Warning band: "below, above" (blank: keep)', 'string',
+WARNING = Param('warning', 'Alarm band: "below, above" (blank: keep)', 'string',
                 default='', unit='dB')
 ABORT = Param('abort', 'Abort band: "below, above" (blank: keep)', 'string', default='',
               unit='dB')
@@ -989,10 +989,10 @@ OPERATIONS = (
         outputs=('spectrum', 'table', 'reading'), run=scale_specification, edits=True),
     Operation(
         id='project.set_band_edge', title='Set Band Edge', workspace='specify',
-        summary='One edge of a warning or abort band set to a level in decibels from the '
+        summary='One edge of an alarm or abort band set to a level in decibels from the '
                 'target. Dragging the band on the plot runs it.',
         params=(SPECIFICATION, Param('kind', 'Band', 'enum', default='abort', options=(
-            Option('warning', 'Warning'), Option('abort', 'Abort'))),
+            Option('warning', 'Alarm'), Option('abort', 'Abort'))),
             Param('side', 'Edge', 'enum', default='upper', options=(
                 Option('lower', 'Lower'), Option('upper', 'Upper'))),
             Param('segments', 'Segments, as "0, 1"', 'string', default='0'),

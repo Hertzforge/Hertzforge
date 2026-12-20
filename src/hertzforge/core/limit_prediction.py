@@ -86,6 +86,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from ..units import UNKNOWN
+from .limit_words import pair_word
 
 if TYPE_CHECKING:                                    # pragma: no cover
     from ..units import UnitSystem
@@ -338,12 +339,12 @@ class Notch:
     def tolerance_words(self, pair: str) -> str:
         """Whether it leaves the tolerance, in words."""
         if self.outside is None:
-            return f'the {pair} tolerance is not written over it'
+            return f'the {pair_word(pair)} tolerance is not written over it'
         if self.outside:
-            return (f'outside the {pair} tolerance at {self.outside_lines} '
+            return (f'outside the {pair_word(pair)} tolerance at {self.outside_lines} '
                     f'line{"s" * (self.outside_lines != 1)}, by up to '
                     f'{self.beyond_db:.1f} dB')
-        return f'inside the {pair} tolerance'
+        return f'inside the {pair_word(pair)} tolerance'
 
     def describe(self, dimension: str, pair: str,
                  unit_system: UnitSystem | None = None) -> str:
@@ -855,7 +856,7 @@ def predict_limits(transmissibility: Frf, specification: Specification,
                      'exists on this setup is a question for the '
                      "requirement's owner before the run")
     if lower is None and notches:
-        notes.append(f'the specification carries no lower {tolerance} limit '
+        notes.append(f'the specification carries no lower {pair_word(tolerance)} limit '
                      f'at {control}, so no notch is read against a tolerance')
     return LimitPrediction(
         frequency=f, reference=np.where(predicted, reference, np.nan),

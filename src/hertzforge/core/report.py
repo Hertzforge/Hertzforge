@@ -2165,7 +2165,7 @@ def _sine_level_blocks(objects: Mapping[str, Any]) -> list[dict[str, Any]]:
         'frequencies on its own clock and overlaying them would draw '
         'different requirements over each other. Each shows the level '
         'extracted from the recording against the amplitude that tone '
-        'was required to hold, with the warning and abort bands drawn '
+        'was required to hold, with the alarm and abort bands drawn '
         'around it.\n\n'
         'The frequency coverage in each figure is the coverage: a '
         'sweep stopped early, or a tone the instructions windowed, '
@@ -2986,7 +2986,7 @@ def _random_control_blocks(objects: Mapping[str, Any],
                 'laid out by control channel — a row per node, a column '
                 'per direction ({{figure:Control against specification}}). ')
             + 'Each carries the requirement with it — the target '
-            'drawn through the measurement, its warning and abort '
+            'drawn through the measurement, its alarm and abort '
             'limits shaded around it — so the specification is read '
             'where the response is. Each opens on the '
             'specification\'s own frequency band; the measurement '
@@ -3030,7 +3030,7 @@ def _random_control_blocks(objects: Mapping[str, Any],
                             ' and following, one per control channel) ',
                             ', by node and direction) ')
             + 'against the specification banded the same way, its '
-            'warning and abort limits banded with it, and the same '
+            'alarm and abort limits banded with it, and the same '
             'two readings of them. The bands are wider as the frequency '
             'rises, which is how a response is usually specified and '
             'how it is usually read.\n\n'
@@ -3587,7 +3587,7 @@ def mimo_template(objects: Mapping[str, Any],
                 'specification}}). ')
             + "Each is a control channel's autospectrum, its level, "
             'judged exactly as a single channel is: the target drawn '
-            'through the measurement with its warning and abort limits '
+            'through the measurement with its alarm and abort limits '
             'shaded around it. **RMS error** '
             '({{figure:RMS error by control channel}}) is how far each '
             'channel sits from the level asked for, and **lines outside '
@@ -3717,7 +3717,7 @@ def specify_template(objects: Mapping[str, Any],
         {'kind': 'text', 'text':
             '## Random\n\n'
             'The random specification ({{figure:Random specification}}) is drawn one '
-            'control channel at a time, with its warning and abort limits; the list '
+            'control channel at a time, with its alarm and abort limits; the list '
             'over the plot reaches the other channels. Its octave-band form follows '
             'where the project holds one.'},
         {'kind': 'plot', 'source': random, 'mode': 'curves',

@@ -6724,7 +6724,8 @@
           "data",
           "component",
           "page",
-          "quantity"
+          "quantity",
+          "limits"
         ],
         "min_level": 1
       },

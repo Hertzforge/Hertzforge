@@ -214,7 +214,7 @@ def test_the_composite_is_judged_by_the_comparison_every_reading_uses():
     assert reading.result['measured_rms'] == direct['measured_rms']
     assert reading.result['outside_lines'] == direct['warning_lines']
     assert reading.result['outside_percent'] == direct['warning_percent']
-    assert reading.composite_text == 'the warning limits'
+    assert reading.composite_text == 'the alarm limits'
 
 
 def test_a_band_in_db_reads_the_same_as_limits_written_at_it():

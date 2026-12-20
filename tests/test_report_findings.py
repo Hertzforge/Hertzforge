@@ -297,7 +297,7 @@ def test_a_line_below_its_limit_with_no_power_is_infinitely_far():
 def test_what_the_comparison_refuses_the_reading_refuses():
     with pytest.raises(ValueError, match='abort or warning|warning or abort'):
         cf.excursions(spec(), measured(bumped()), pair='red')
-    with pytest.raises(ValueError, match='carries no warning limits'):
+    with pytest.raises(ValueError, match='carries no alarm limits'):
         cf.excursions(spec(), measured(bumped()), pair='warning')
     with pytest.raises(ValueError, match='carries no abort limits'):
         cf.excursions(spec(limits=False), measured(bumped()))
