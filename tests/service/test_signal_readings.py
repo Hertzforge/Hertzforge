@@ -250,7 +250,7 @@ def test_a_power_exactly_on_a_limit_is_inside(offset_db):
     found = rows(run(project, 'project.spec_spectra', specification='Spec', spectrum='Run'))
     assert found['Lines outside abort (at most 10 %)']['value'] == 0.0
     if abs(offset_db) == 3.0:
-        assert found['Lines outside warning']['value'] == 0.0
+        assert found['Lines outside alarm']['value'] == 0.0
 
 
 def test_a_flagged_line_the_spec_only_partly_reaches_says_so():

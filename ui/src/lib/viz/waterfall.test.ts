@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { niceTicks } from './axes';
 import {
+	abscissaRange,
 	STAGE,
 	axisTicks,
 	exceedTriangles,
@@ -88,6 +89,17 @@ describe('levelRange', () => {
 		expect(lo).toBeLessThan(2);
 		expect(hi).toBeGreaterThan(2);
 		expect(levelRange([NaN], false)).toEqual([0, 1]);
+	});
+});
+
+describe('abscissaRange', () => {
+	it('spans the range sent, though the records carry lines below it with nothing drawn', () => {
+		const lines = Float64Array.from({ length: 4097 }, (_, i) => i);
+		expect(abscissaRange([19.5, 4000.5], lines, true)).toEqual([19.5, 4000.5]);
+		expect(abscissaRange([19.5, 4000.5], lines, false)).toEqual([19.5, 4000.5]);
+	});
+	it('starts a log axis at the first positive abscissa when the range starts at zero', () => {
+		expect(abscissaRange([0, 100], [0, 5, 10, 100], true)).toEqual([5, 100]);
 	});
 });
 

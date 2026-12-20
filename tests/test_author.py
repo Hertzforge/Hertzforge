@@ -102,7 +102,7 @@ def test_a_specification_without_limits_opens_wearing_the_defaults_and_says_so()
     assert draft.bands[0]['abort'] == [(-6.0, 6.0)] * 15
     assert draft.notes == [], 'the saying is about the object, not the sheet'
     assert band_notes(bare) == [
-        ('no warning band on the specification — the sheet shows -3/+3 dB, '
+        ('no alarm band on the specification — the sheet shows -3/+3 dB, '
          'written with the first edit'),
         ('no abort band on the specification — the sheet shows -6/+6 dB, '
          'written with the first edit')]

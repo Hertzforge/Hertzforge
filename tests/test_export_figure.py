@@ -218,8 +218,8 @@ def test_shared_indices_leave_a_short_record_whole_and_refuse_too_few():
 def test_a_trimmed_figure_keeps_its_peaks_and_one_grid(tmp_path):
     """Thinned to 200 points, the comparison keeps the spike and the dip
     a uniform stride would step over, every array on the plot's grid is
-    still the grid's length, the stepped drawing becomes a line (its bin
-    edges no longer describe the bins kept), and the figure says it was
+    still the grid's length, the density stays flat across its bins (each
+    kept bin drawn out to the next one kept), and the figure says it was
     thinned."""
     psd, spec = _pair(lines=4000, spike=1234, dip=2711)
     full = json.loads(pathlib.Path(hertzforge.export_figure(
@@ -232,17 +232,52 @@ def test_a_trimmed_figure_keeps_its_peaks_and_one_grid(tmp_path):
     assert len(trimmed['x']) <= 200
     lengths = {where: len(values) for where, values in
                _arrays_of(trimmed).items() if len(values) > 2}
-    assert set(lengths.values()) == {len(trimmed['x'])}, lengths
+    # every array on the grid is its length; bin edges are one longer
+    assert {n for where, n in lengths.items() if not where.endswith('.edges')} \
+        == {len(trimmed['x'])}, lengths
+    assert {n for where, n in lengths.items() if where.endswith('.edges')} \
+        == {len(trimmed['x']) + 1}, lengths
     response = next(c for c in trimmed['curves'] if not c.get('gray'))['y']
     original = next(c for c in full['curves'] if not c.get('gray'))['y']
     assert max(response) == max(original), 'the spike'
     assert min(response) == min(original), 'the dip'
     assert trimmed['x'][0] == full['x'][0] and trimmed['x'][-1] == full['x'][-1]
-    assert 'edges' not in trimmed and trimmed['steps'] is False
+    assert trimmed['steps'] is True and len(trimmed['edges']) == len(trimmed['x']) + 1
+    assert trimmed['edges'][0] == full['edges'][0] and trimmed['edges'][-1] == full['edges'][-1]
+    assert all(a < b for a, b in zip(trimmed['edges'], trimmed['edges'][1:], strict=False))
+    # the spike is drawn across its own bin: the kept bin holding it spans that bin's edges
+    at = response.index(max(response))
+    assert trimmed['edges'][at] <= full['edges'][1234] and trimmed['edges'][at + 1] >= full['edges'][1235]
     assert trimmed['note'].startswith('Thinned for the file:')
     assert '4000' in trimmed['note']
     # the readouts are the whole record's, worked out before thinning
     assert trimmed['channels'][0]['readouts'] == full['channels'][0]['readouts']
+
+
+def test_a_density_longer_than_a_figure_holds_is_thinned_flat_across_its_bins(tmp_path):
+    """A PSD of more lines than one curve of a figure may carry is thinned
+    to the bins that keep its extremes, and still drawn as a staircase: the
+    curve brings its own edges, and the page draws it stepped."""
+    from hertzforge.report import MAX_POINTS_PER_CURVE
+    from hertzforge.report.views import _plot
+
+    lines = MAX_POINTS_PER_CURVE + 5000
+    f = np.linspace(1.0, float(lines), lines)
+    level = 1e-3 * (1.0 + 0.2 * np.sin(np.arange(lines) * 0.37))
+    level[60_000] = 9e-3
+    psd = Psd(f, level[np.newaxis], response_dof=['101Z+'], reference_dof=['101Z+'],
+              ordinate_dim=['acceleration**2/frequency'])
+    [block] = json.loads(pathlib.Path(hertzforge.export_figure(
+        tmp_path / 'long.json', psd)).read_text())['blocks']
+    [curve] = block['curves']
+    assert len(curve['y']) <= MAX_POINTS_PER_CURVE
+    assert len(curve['edges']) == len(curve['x']) + 1
+    # nine times the level around it, in whatever unit the figure draws in
+    assert max(curve['y']) - float(np.median(curve['y'])) == pytest.approx(
+        np.log10(9.0), abs=0.02), 'the peak is kept'
+    assert block['note'].startswith('Thinned for the file:')
+    [drawn] = _plot(block, 'Long')['series']
+    assert drawn['shape'] == 'steps' and len(drawn['edges']) == len(drawn['y']) + 1
 
 
 def test_a_figure_under_the_limit_is_left_whole(tmp_path):

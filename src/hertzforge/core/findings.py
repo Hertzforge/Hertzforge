@@ -34,6 +34,8 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from .limit_words import pair_word
+
 if TYPE_CHECKING:                                    # pragma: no cover
     from .data import DataArray, Specification
 
@@ -435,7 +437,7 @@ def excursions(specification: Specification, measured: DataArray,
              in (('upper', True), ('lower', False))
              if specification.limits.get(f'{pair}_{edge}') is not None]
     if not edges:
-        raise ValueError(f'the specification carries no {pair} limits')
+        raise ValueError(f'the specification carries no {pair_word(pair)} limits')
     band = band_of(band)
     if scale_db is None:
         scale_db = comparison_scale_db(specification, measured)

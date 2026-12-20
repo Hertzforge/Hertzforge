@@ -27,7 +27,7 @@
 	import { drawBox, drawMarker, haloText, labelRows, markerSvgPath, type Area, type BoxRow } from './paneDraw';
 	import { drawnEdges, heldIn, heldWithin, letGo, pressed, pressedPart, previewCuts, settled, spanText } from './keptSpan';
 	import { axesAt, CLICK_PX, dragScale, panFractions, wheelScale } from './mouseModel';
-	import { MARK_ALPHA, ZONE_ALPHA, ZONE_COLORS } from './runLook';
+	import { MARK_ALPHA, stackedAlpha, ZONE_COLORS, zoneCount } from './runLook';
 	import { markerIndices, minorSplits, panBy, TICK_SPACE, translucent, zoomAbout, type Corner, type GridMode, type LegendMode, type PaneMarks, type PaneNote, type SeriesOverride, type TickDensity, type ZoomChange } from './paneOptions';
 	import { MARKER_WORDS, seriesLooks, type MarkerShape } from './roles';
 	import { widthName } from './bandView';
@@ -259,7 +259,8 @@
 			const markerShape: MarkerShape | null = o?.marker ?? null;
 			const styleWords = markerShape ? `${style.styleName}, ${MARKER_WORDS[markerShape]}` : style.styleName;
 			const kept = o?.visible !== false;
-			return { series: s, index: i, ...look, style, colorVar, color, markerShape, styleWords, kept, grouped: inGroup(i), shown: kept && inGroup(i) };
+			const halo = o?.halo === true;
+			return { series: s, index: i, ...look, style, colorVar, color, markerShape, styleWords, kept, halo, grouped: inGroup(i), shown: kept && inGroup(i) };
 		});
 	});
 
@@ -518,6 +519,7 @@
 			],
 			hooks: {
 				drawAxes: [drawMinorGrid, drawBands, drawEnvelopes],
+				drawSeries: [(u, si) => drawHalo(u, si, ordered)],
 				draw: [placePlayLine, placeMarker, placeGuides, placeRegions, placeHandles, drawSeriesMarkers, drawMarks],
 				setScale: [
 					(u, key) => {
@@ -820,7 +822,7 @@
 		ctx.restore();
 	}
 
-	/** The zones a response must not be in (`view.bands`), shaded under the curves: warm past a warning limit, red over an abort and blue under one. */
+	/** The zones a response must not be in (`view.bands`), shaded under the curves: warm past an alarm limit, red over an abort and blue under one. */
 	const BAND_COLORS = ZONE_COLORS;
 	function drawBands(u: uPlot) {
 		const bands = view.bands;
@@ -831,7 +833,9 @@
 		ctx.beginPath();
 		ctx.rect(left, top, width, height);
 		ctx.clip();
-		for (const band of bands) fillBand(u, band, ZONE_ALPHA[band.kind]);
+		// several records' zones over one another add up to one record's shade, not a solid block
+		const count = zoneCount(bands);
+		for (const band of bands) fillBand(u, band, stackedAlpha(band.kind, count));
 		// a line past abort is marked from the abort line to the plot's edge, across its bin, as
 		// the report marks it: its own side's zone, shaded again over the bin
 		for (const r of shownRegions) {
@@ -968,6 +972,32 @@
 				drawMarker(ctx, o.markerShape as MarkerShape, u.valToPos(xs[i], 'x', true), u.valToPos(y, 'y', true), 3.6 * r);
 			}
 		});
+		ctx.restore();
+	}
+
+	/**
+	 * The gap around a line drawn with a halo: its own path, wider, in the plot's background,
+	 * stroked once the series before it is drawn (uPlot builds every path before it draws any),
+	 * so the line stands apart from the ones under it. A line drawn first has nothing under it.
+	 */
+	function drawHalo(u: uPlot, si: number, ordered: typeof drawOrder) {
+		const next = ordered[si];
+		if (!next?.halo || !next.shown) return;
+		const path = (u.series[si + 1] as { _paths?: { stroke?: unknown } | null })._paths?.stroke;
+		if (!(path instanceof Path2D)) return;
+		const r = devicePixelRatio || 1;
+		const { left, top, width, height } = u.bbox;
+		const ctx = u.ctx;
+		ctx.save();
+		ctx.beginPath();
+		ctx.rect(left, top, width, height);
+		ctx.clip();
+		ctx.setLineDash([]);
+		ctx.lineJoin = 'round';
+		ctx.lineCap = 'round';
+		ctx.lineWidth = (next.style.width + 2.5) * r;
+		ctx.strokeStyle = cssVar('--bg-plot');
+		ctx.stroke(path);
 		ctx.restore();
 	}
 
@@ -2071,7 +2101,9 @@
 		gap: 2px var(--sp-4);
 		flex: 0 1 auto;
 		min-height: 0;
-		max-height: 40%;
+		/* about four rows, and never more than a quarter of the pane: the rest scrolls, so a
+		   plot of many records keeps its room */
+		max-height: min(25%, 5.5rem);
 		overflow-y: auto;
 		margin: 0;
 		padding: var(--sp-2) var(--sp-1) 0;

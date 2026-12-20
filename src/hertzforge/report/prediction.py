@@ -151,13 +151,24 @@ def _figure(channel: Any, comparison: Any, measured: Any, us: Any,
     """One channel's figure: the measurement over its prediction scaled
     to the level run, on log-log axes, the prediction dashed so the two
     read apart in a monochrome copy."""
-    from . import _decades, _decimate, _finite
+    from ..decimate import kept_edges, shared_peak_indices
+    from . import MAX_POINTS_PER_CURVE, _compact, _decades, _decimate, _finite
 
     prediction = channel.prediction
     record = channel.record
     label, shown = _display(measured, record, us)
     values = np.abs(np.asarray(measured.display_ordinate(us, [record])[0]))
-    cx, cy = _decimate(grid['decades'], _logs(values[grid['keep']]))
+    logs = _logs(values[grid['keep']])
+    own_edges = None
+    if grid['edges'] is not None and logs.size > MAX_POINTS_PER_CURVE:
+        # a density thinned for the file stays flat across its bins: the
+        # bins that keep its extremes, each drawn out to the next one kept
+        keep = shared_peak_indices(logs[np.newaxis], MAX_POINTS_PER_CURVE)
+        cx = [_compact(v) for v in np.asarray(grid['decades'])[keep]]
+        cy = [_compact(v) for v in logs[keep]]
+        own_edges = kept_edges(grid['edges'], keep)
+    else:
+        cx, cy = _decimate(grid['decades'], logs)
     measured_curve: dict[str, Any] = {
         'label': f'{channel.label} measured', 'x': None, 'y': _finite(cy),
         'ink': True}
@@ -166,8 +177,10 @@ def _figure(channel: Any, comparison: Any, measured: Any, us: Any,
         'xlabel': f'frequency [{us.label_text("frequency")}]',
         'ylabel': label, 'curves': [measured_curve]}
     if len(cx) != len(grid['x']):
-        # thinned for the file: on its own lines, drawn through them
+        # thinned for the file: on its own lines, a density still stepped
         measured_curve['x'] = _finite(cx)
+        if own_edges is not None:
+            measured_curve['edges'] = own_edges
     elif grid['edges'] is not None:
         built['steps'] = True
         built['edges'] = list(grid['edges'])

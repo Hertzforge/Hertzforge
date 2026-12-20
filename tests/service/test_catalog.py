@@ -116,7 +116,8 @@ VERBS = {'Noise': ['compute_srs', 'compute_psds'], 'PSDs': []}
 
 def test_resolve_fills_defaults_and_the_first_object():
     values = OPS['project.waterfall'].resolve({}, objects=OBJECTS)
-    assert values == {'data': 'Noise', 'component': 'magnitude', 'page': 1, 'quantity': ''}
+    assert values == {'data': 'Noise', 'component': 'magnitude', 'page': 1, 'quantity': '',
+                      'limits': True}
     values = OPS['project.compute_srs'].resolve({}, objects=OBJECTS, verbs=VERBS)
     assert values['source'] == 'Noise'
     assert set(values) == {'source', 'per_octave', 'q', 'kind', 'low', 'high', 'records'}

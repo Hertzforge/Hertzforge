@@ -1,6 +1,6 @@
 /**
  * How a run's plots look: the report's way of drawing a channel against its reference. Every
- * line is solid; the reference is drawn wide and gray behind the measurement; the alarm and abort
+ * line is solid; the reference is drawn thin and gray, the measurement bold in teal over it; the alarm and abort
  * lines are not drawn as lines but as the zones they bound, shaded behind the curves: warm
  * between an alarm line and its abort line, red above the high abort line and blue below the low
  * one. The lines past abort are marked by the service (`regions` of kind `over` and `under`).
@@ -10,6 +10,7 @@
 
 import type { Series, SpectrumView } from '$lib/protocol/types';
 import type { SeriesOverride } from './paneOptions';
+import { limitSide } from './roles';
 
 export type Zone = NonNullable<SpectrumView['bands']>[number];
 
@@ -19,15 +20,33 @@ export const ZONE_COLORS = { warning: '#d9a441', over: '#d6453d', under: '#3d7fd
 export const ZONE_ALPHA = { warning: 0.16, over: 0.2, under: 0.2 } as const;
 export const MARK_ALPHA = 0.45;
 
-/** The reference's look on a run's plot: the report's wide gray line, behind the measurement. */
-export const RUN_REFERENCE: SeriesOverride = { width: 3.2, dash: [], dashName: 'wide solid', colorVar: '--series-specification' };
-const SOLID: SeriesOverride = { dash: [], dashName: 'solid' };
-
-/** A limit curve's side, from the name it is sent under ("Abort high", "Tolerance low"). */
-function sideOf(s: Pick<Series, 'name'>): 'high' | 'low' | null {
-	const name = s.name.trim().toLowerCase();
-	return name.endsWith(' high') ? 'high' : name.endsWith(' low') ? 'low' : null;
+/**
+ * How strongly each of a plot's zones is shaded when several records' zones lie over one
+ * another: the shade that `count` zones laid over each other add up to `ZONE_ALPHA`, so a
+ * plot of many records reads as one of a single record where all of them agree, and fainter
+ * where only some do. `count` is the records whose zones are drawn.
+ */
+export function stackedAlpha(kind: keyof typeof ZONE_ALPHA, count: number): number {
+	return 1 - (1 - ZONE_ALPHA[kind]) ** (1 / Math.max(1, count));
 }
+
+/** The records whose zones a view's bands hold: each has at most one zone a side past abort. */
+export function zoneCount(bands: readonly Zone[]): number {
+	const of = (kind: Zone['kind']) => bands.filter((b) => b.kind === kind).length;
+	return Math.max(1, of('over'), of('under'), Math.ceil(of('warning') / 2));
+}
+
+/**
+ * The reference's look on a run's plot: a thin gray line, so the measurement over it and the
+ * zones behind it stay readable.
+ */
+export const RUN_REFERENCE: SeriesOverride = { width: 1.25, dash: [], dashName: 'thin solid', colorVar: '--series-run-reference' };
+/**
+ * The measurement's look on a run's plot: the boldest line, in teal, a hue none of the zones
+ * use, with a thin gap in the background color parting it from the reference under it.
+ */
+export const RUN_MEASURED: SeriesOverride = { width: 2, dash: [], dashName: 'solid', colorVar: '--series-run-measured', halo: true };
+const SOLID: SeriesOverride = { dash: [], dashName: 'solid' };
 
 /**
  * A limit curve's points as a zone's edge: across each line's bin for a density, else at its
@@ -58,32 +77,43 @@ const sameX = (a: number[], b: number[]) => a.length === b.length && a.every((v,
 
 /**
  * The zones a view's alarm (`tolerance`) and abort lines bound, and the indices of the lines
- * turned into them. A pair is read by its names' ends, high and low. The warning zones run from
- * each alarm line to its abort line, or to the plot's edge where there is no abort line; the
- * abort zones from each abort line to the plot's edge. A line whose points do not match the
- * other edge of its zone is left drawn as a line.
+ * turned into them. Each record's limits are paired among themselves: a plot of several
+ * records names each limit after its record ("101X+/101X+: Alarm, upper"), and the part before
+ * the last ": " says whose it is. A pair is read by its names' ends, high and low. The alarm
+ * zones run from each alarm line to its abort line, or to the plot's edge where there is no
+ * abort line; the abort zones from each abort line to the plot's edge. A line whose points do
+ * not match the other edge of its zone, or that its record has two of, is left drawn as a line.
  */
 export function limitZones(series: readonly Series[]): { zones: Zone[]; limits: number[] } {
-	const find = (role: Series['role'], side: 'high' | 'low') => {
-		const matches = series.flatMap((s, i) => (s.role === role && sideOf(s) === side ? [i] : []));
-		return matches.length === 1 ? matches[0] : -1;
-	};
-	const alarm = { high: find('tolerance', 'high'), low: find('tolerance', 'low') };
-	const abort = { high: find('abort', 'high'), low: find('abort', 'low') };
-	const edge = (i: number, side: 'high' | 'low') => (i < 0 ? null : edgeOf(series[i], side));
+	const owners = new Map<string, number[]>();
+	series.forEach((s, i) => {
+		if (s.role !== 'tolerance' && s.role !== 'abort') return;
+		const cut = s.name.lastIndexOf(': ');
+		const owner = cut < 0 ? '' : s.name.slice(0, cut);
+		owners.set(owner, [...(owners.get(owner) ?? []), i]);
+	});
 	const zones: Zone[] = [];
 	const limits = new Set<number>();
-	for (const side of ['high', 'low'] as const) {
-		const al = edge(alarm[side], side);
-		const ab = edge(abort[side], side);
-		if (ab) {
-			zones.push(side === 'high' ? { kind: 'over', x: ab.x, lower: ab.y, upper: null } : { kind: 'under', x: ab.x, lower: null, upper: ab.y });
-			limits.add(abort[side]);
-		}
-		if (al && (!ab || sameX(al.x, ab.x))) {
-			const far = ab ? ab.y : null;
-			zones.push(side === 'high' ? { kind: 'warning', x: al.x, lower: al.y, upper: far } : { kind: 'warning', x: al.x, lower: far, upper: al.y });
-			limits.add(alarm[side]);
+	for (const own of owners.values()) {
+		const find = (role: Series['role'], side: 'high' | 'low') => {
+			const matches = own.filter((i) => series[i].role === role && limitSide(series[i]) === side);
+			return matches.length === 1 ? matches[0] : -1;
+		};
+		const alarm = { high: find('tolerance', 'high'), low: find('tolerance', 'low') };
+		const abort = { high: find('abort', 'high'), low: find('abort', 'low') };
+		const edge = (i: number, side: 'high' | 'low') => (i < 0 ? null : edgeOf(series[i], side));
+		for (const side of ['high', 'low'] as const) {
+			const al = edge(alarm[side], side);
+			const ab = edge(abort[side], side);
+			if (ab) {
+				zones.push(side === 'high' ? { kind: 'over', x: ab.x, lower: ab.y, upper: null } : { kind: 'under', x: ab.x, lower: null, upper: ab.y });
+				limits.add(abort[side]);
+			}
+			if (al && (!ab || sameX(al.x, ab.x))) {
+				const far = ab ? ab.y : null;
+				zones.push(side === 'high' ? { kind: 'warning', x: al.x, lower: al.y, upper: far } : { kind: 'warning', x: al.x, lower: far, upper: al.y });
+				limits.add(alarm[side]);
+			}
 		}
 	}
 	return { zones, limits: [...limits].sort((a, b) => a - b) };
@@ -116,8 +146,20 @@ export function runLook(view: SpectrumView): { view: SpectrumView; styles: (Seri
 			shown = { ...view, series, bands: zones };
 		}
 	}
-	const styles = shown.series.map((s) => (s.role === 'reference' ? RUN_REFERENCE : SOLID));
+	// one measurement (with any line that follows it) is the run's teal; several keep their own
+	// colors, so each can be told apart
+	const one = shown.series.filter((s) => s.role === 'measured' && s.follows === undefined).length === 1;
+	const styles = shown.series.map((s) => (s.role === 'reference' ? RUN_REFERENCE : s.role === 'measured' && one ? RUN_MEASURED : SOLID));
 	return { view: shown, styles };
+}
+
+/**
+ * A view in the run look where it has limits to shade (its own zones, or each record's alarm
+ * and abort lines), else as it was sent: a plot with no limits keeps its own lines.
+ */
+export function limitLook(view: SpectrumView): { view: SpectrumView; styles: (SeriesOverride | undefined)[] } {
+	const looked = runLook(view);
+	return looked.view.bands?.length ? looked : { view, styles: [] };
 }
 
 /** A person's looks laid over the run's: what they chose for a line wins. */

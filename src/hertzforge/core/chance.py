@@ -85,6 +85,8 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 import numpy as np
 from numpy.typing import ArrayLike
 
+from .limit_words import pair_word
+
 if TYPE_CHECKING:                                    # pragma: no cover
     from .data import DataArray, Specification
 
@@ -485,12 +487,12 @@ def describe_chance(result: dict[str, Any], pair: str) -> str:
     below, 0.8 above)'. Groups are named as groups when lines were
     combined. A pair the result does not carry is said to be absent."""
     if f'{pair}_lines' not in result:
-        return f'no {pair} band'
+        return f'no {pair_word(pair)} band'
     unit = 'line' if result.get('combine', 1) == 1 else 'group'
     judged = result['lines']
     count = result[f'{pair}_lines']
     return (f'{count} of {judged} {unit}{"s" * (judged != 1)} outside the '
-            f'{pair} band ({result[f"{pair}_below"]} below, '
+            f'{pair_word(pair)} band ({result[f"{pair}_below"]} below, '
             f'{result[f"{pair}_above"]} above), '
             f'{expected_text(result[f"{pair}_expected"])} expected by chance '
             f'({expected_text(result[f"{pair}_expected_below"])} below, '

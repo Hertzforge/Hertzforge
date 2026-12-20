@@ -39,7 +39,7 @@
 		type PreparedCell
 	} from './matrixGrid';
 	import { ROLE_STYLES, roleColorVar } from './roles';
-	import { MARK_ALPHA, RUN_REFERENCE, ZONE_ALPHA, ZONE_COLORS } from './runLook';
+	import { MARK_ALPHA, RUN_MEASURED, RUN_REFERENCE, ZONE_ALPHA, ZONE_COLORS } from './runLook';
 
 	interface Props {
 		/** The window's controls, by name, in window order. */
@@ -207,11 +207,12 @@
 				ctx.restore();
 			}
 			ctx.globalAlpha = 1;
+			const shrink = cell < 90 ? 0.8 : 1;
 			for (const path of order) {
 				const st = ROLE_STYLES[path.role] ?? ROLE_STYLES.other;
-				const reference = path.role === 'reference';
-				ctx.strokeStyle = reference ? cssVar(RUN_REFERENCE.colorVar!) : strokeFor(path.role);
-				ctx.lineWidth = Math.max(1, (reference ? RUN_REFERENCE.width! : st.width) * (cell < 90 ? 0.8 : 1));
+				// the run look (runLook.ts): the reference thin and gray, the measurement bold in teal
+				const look = path.role === 'reference' ? RUN_REFERENCE : path.role === 'measured' ? RUN_MEASURED : null;
+				const lineWidth = Math.max(1, (look?.width ?? st.width) * shrink);
 				ctx.globalAlpha = path.alpha ?? 1;
 				ctx.setLineDash([]);
 				ctx.beginPath();
@@ -228,6 +229,14 @@
 					else ctx.moveTo(x, y);
 					pen = true;
 				}
+				if (look?.halo && diag) {
+					// a thin gap in the tile's own background parts the measurement from the reference
+					ctx.strokeStyle = cssVar('--bg-3');
+					ctx.lineWidth = lineWidth + 2.5 * shrink;
+					ctx.stroke();
+				}
+				ctx.strokeStyle = look?.colorVar ? cssVar(look.colorVar) : strokeFor(path.role);
+				ctx.lineWidth = lineWidth;
 				ctx.stroke();
 			}
 			ctx.globalAlpha = 1;
@@ -632,12 +641,13 @@
 	}
 
 	.legend .m {
-		stroke: var(--series-measured);
+		stroke: var(--series-run-measured);
+		stroke-width: 2;
 	}
 
 	.legend .r {
-		stroke: var(--series-specification);
-		stroke-width: 3.2;
+		stroke: var(--series-run-reference);
+		stroke-width: 1.25;
 	}
 
 	/* the zones and marks in ZONE_COLORS at their canvas strengths (runLook.ts) */

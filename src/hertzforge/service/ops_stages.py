@@ -254,7 +254,7 @@ OPERATIONS = (
         run=paired_stage),
     Operation(
         id='project.spec_stage', title='Specification Stage', workspace='random',
-        summary='A specification\'s every channel in 3-D with its warning and abort bands; '
+        summary='A specification\'s every channel in 3-D with its alarm and abort bands; '
                 'with a measured PSD, each channel\'s measurement and the lines it went past '
                 'an abort limit.',
         params=(SPECIFICATION, MEASURED, picks_param('specification'),

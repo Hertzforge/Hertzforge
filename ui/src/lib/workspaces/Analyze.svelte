@@ -51,6 +51,23 @@
 			return { width: 320, away: false };
 		}
 	}
+	// the project tree, put away by its close button as the action table is, and remembered
+	const TREE_KEY = 'hertzforge.projectTree';
+	let treeAway = $state((() => {
+		try {
+			return JSON.parse(localStorage.getItem(TREE_KEY) ?? '{}').away === true;
+		} catch {
+			return false;
+		}
+	})());
+	function keepTree(away: boolean) {
+		treeAway = away;
+		try {
+			localStorage.setItem(TREE_KEY, JSON.stringify({ away }));
+		} catch {
+			// kept for this session only
+		}
+	}
 	let tableWidth = $state(remembered().width);
 	let tableAway = $state(remembered().away);
 	function keepTable() {
@@ -165,9 +182,9 @@
 
 <svelte:window onkeydown={onKey} />
 
-<div class="analyze" style="--table-width: {replacing || tableAway || !a.onProject ? 0 : tableWidth}px">
-	<aside class="side" aria-label="The project">
-		<ProjectPanel {app} />
+<div class="analyze" style="--table-width: {replacing || tableAway || !a.onProject ? 0 : tableWidth}px; --tree-width: {treeAway ? 0 : 316}px">
+	<aside class="side" class:away={treeAway} aria-label="The project">
+		<ProjectPanel {app} onaway={() => keepTree(true)} />
 		{#if !app.catalog}
 			<section class="block">
 				<h2 class="eyebrow">Analysis</h2>
@@ -193,8 +210,15 @@
 	{/if}
 
 	<main class="shown" aria-label="What the selection shows">
-		{#if a.onProject && tableAway}
-			<button class="btn ghost sm chip tablechip" data-testid="action-table-back" title="Bring the action table back" onclick={() => { tableAway = false; keepTable(); }}><Icon name="chevron" size={12} /> Actions</button>
+		{#if treeAway || (a.onProject && tableAway)}
+			<div class="chips">
+				{#if treeAway}
+					<button class="btn ghost sm chip" data-testid="project-tree-back" title="Bring the project tree back" onclick={() => keepTree(false)}><Icon name="chevron" size={12} /> Project</button>
+				{/if}
+				{#if a.onProject && tableAway}
+					<button class="btn ghost sm chip" data-testid="action-table-back" title="Bring the action table back" onclick={() => { tableAway = false; keepTable(); }}><Icon name="chevron" size={12} /> Actions</button>
+				{/if}
+			</div>
 		{/if}
 		{#if a.reading}
 			{@const readViews = shownForms(a.reading.views, a.prefs.flat)}
@@ -269,8 +293,8 @@
 									<button role="radio" aria-checked={a.prefs.flat} class:on={a.prefs.flat} data-testid="read-flat" title="The 2-D plot, every record as a curve" onclick={() => !a.prefs.flat && a.setPref('flat', true)}>2D</button>
 								</div>
 							{/if}
-							{#if offers.limits && a.prefs.flat}
-								<button class="btn ghost sm" class:on={a.prefs.limits} aria-pressed={a.prefs.limits} data-testid="read-limits" title="Draw the specification's warning and abort limits on the plot" onclick={() => a.setPref('limits', !a.prefs.limits)}>Limits</button>
+							{#if offers.limits}
+								<button class="btn ghost sm" class:on={a.prefs.limits} aria-pressed={a.prefs.limits} data-testid="read-limits" title="Shade the specification's alarm and abort limits, on the plot and on the stage" onclick={() => a.setPref('limits', !a.prefs.limits)}>Limits</button>
 							{/if}
 							{#if offers.complex}
 								<select class="field sm" aria-label="Component" data-testid="read-component" value={a.prefs.component} onchange={(e) => a.setPref('component', (e.currentTarget as HTMLSelectElement).value as typeof a.prefs.component)}>
@@ -494,18 +518,27 @@
 	.edge:hover {
 		background: var(--blue-line);
 	}
-	.tablechip {
+	.chips {
 		position: sticky;
 		top: 0;
 		z-index: 4;
 		align-self: flex-start;
+		display: flex;
+		gap: var(--sp-2);
 		margin-bottom: var(--sp-2);
 	}
 	.analyze {
 		display: grid;
-		grid-template-columns: 316px var(--table-width) minmax(0, 1fr);
+		grid-template-columns: var(--tree-width) var(--table-width) minmax(0, 1fr);
 		height: 100%;
 		min-height: 0;
+	}
+
+	/* put away, the tree keeps its place in the grid and its state (a picked record, an open
+	   grid) and takes no room */
+	.side.away {
+		visibility: hidden;
+		overflow: hidden;
 	}
 
 	.side {
@@ -662,6 +695,11 @@
 	.field.sm {
 		padding: 2px 6px;
 		font-size: var(--text-xs);
+	}
+
+	/* a field is as wide as its row everywhere else; here it sits beside the toggles */
+	.selected header .bar .field {
+		width: auto;
 	}
 
 	.svviews {

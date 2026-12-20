@@ -107,3 +107,18 @@ def test_the_report_steps_on_the_bands_own_edges():
     assert built.get('logx') is True
     assert np.allclose(built['edges'], np.log10(expected), atol=1e-6), \
         'the bands, not the midpoints between their centers'
+
+
+def test_the_legend_names_the_inner_band_the_alarm_band_as_the_control_side_does():
+    """The report's legend and the app's say alarm, the control service's name for the
+    inner limits, with the band's level where it is one number everywhere."""
+    from hertzforge.drawing.plot import zone_key
+
+    target = np.full(4, 0.01)
+    found: dict = {}
+    from hertzforge.drawing.plot import _zone_decibels
+
+    _zone_decibels(found, {'warning_upper': target * 10 ** 0.3, 'warning_lower': target / 10 ** 0.3,
+                           'abort_upper': target * 10 ** 0.6}, target, 'acceleration**2/frequency')
+    entries = dict(zone_key({'warning', 'above'}, set(), found))
+    assert entries == {'warning': 'alarm band (\u00b13 dB)', 'above': 'above abort (+6 dB)'}

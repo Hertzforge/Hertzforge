@@ -37,6 +37,8 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 import numpy as np
 from numpy.typing import ArrayLike
 
+from .limit_words import pair_word
+
 if TYPE_CHECKING:                                    # pragma: no cover
     from .data import DataArray, Specification
     from .sine import SineLevel, SineLevelSet, SineSweepSpecification
@@ -2238,7 +2240,7 @@ def srs_band_text(inner: tuple[Any, Any],
     def pair(band, name):
         below, above = band
         if np.ndim(below) or np.ndim(above):
-            return f'the {name} limits'
+            return f'the {pair_word(name)} limits'
         top = 'up' if np.isinf(above) else f'{above:+g}'
         return f'{below:+g}/{top} dB'.replace('-', '−')
 

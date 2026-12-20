@@ -10,6 +10,7 @@
 	import ImagePane from './ImagePane.svelte';
 	import MatrixPane from './MatrixPane.svelte';
 	import ReadingPane from './ReadingPane.svelte';
+	import { limitLook } from './runLook';
 	import SpectrumPane from './SpectrumPane.svelte';
 	import TablePane from './TablePane.svelte';
 
@@ -80,7 +81,8 @@
 </script>
 
 {#if view.view === 'spectrum'}
-	<SpectrumPane {view} {live} {showTitle} {minHeight} {lowLine} {scope} {scaleToggle} {scaleOf} {onspan} {onspanmove} {onhandle} {regions}
+	{@const looked = limitLook(view)}
+	<SpectrumPane view={looked.view} styles={looked.styles} {live} {showTitle} {minHeight} {lowLine} {scope} {scaleToggle} {scaleOf} {onspan} {onspanmove} {onhandle} {regions}
 		marker={online ? line : null}
 		onMarkerDrag={online ? (x, _fraction, moved) => { if (moved.x) online(x); } : undefined}
 		onPick={online} />

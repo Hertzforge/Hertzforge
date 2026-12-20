@@ -168,14 +168,18 @@ def generate_signal(project: Any, params: dict[str, Any]) -> list[dict]:
         drawn = refusing(made.compute_psds)
         target = target_at(target_of(source, chosen), drawn.abscissa)
         f = np.asarray(drawn.abscissa, dtype=float)
+        def flat(psd: Any, k: int, name: str, role: str) -> dict:
+            # a density, flat across its bins; a bin with nothing above zero a gap
+            level = np.real(np.asarray(psd.ordinate[k])).astype(float)
+            return v.shaped(name, role, psd, f, np.where(level > 0.0, level, np.nan))
+
         lines = []
         for k in range(drawn.num_records):
             dof = str(drawn.response_dof[k])
-            lines.append(_positive(f'{dof} generated', 'measured', f, drawn.ordinate[k]))
+            lines.append(flat(drawn, k, f'{dof} generated', 'measured'))
             at = [j for j in range(target.num_records) if str(target.response_dof[j]) == dof]
             if at:
-                lines.append(_positive(f'{dof} target', 'reference', f,
-                                       target.ordinate[at[0]]))
+                lines.append(flat(target, at[0], f'{dof} target', 'reference'))
         unit = unit_text(str(drawn.ordinate_dim[0]))
         views.append(v.spectrum(f'{added}: {what} over its target', FREQUENCY,
                                 v.axis('PSD', unit, 'log'), lines, link='frequency'))
@@ -804,7 +808,7 @@ TRANSMISSIBILITY = Param('frf', 'Transmissibility', 'enum', options_from='object
 PROFILES = Param('profiles', 'Limit profiles, the specification for its own', 'enum',
                  options_from='objects:specification|psd')
 PAIR = Param('tolerance', 'Tolerance', 'enum', default='abort', options=(
-    Option('abort', 'Abort'), Option('warning', 'Warning')))
+    Option('abort', 'Abort'), Option('warning', 'Alarm')))
 
 
 def notch_prediction(project: Any, params: dict[str, Any]) -> list[dict]:

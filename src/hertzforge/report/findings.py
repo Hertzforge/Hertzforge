@@ -58,6 +58,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from ..core import findings as core
+from ..core.limit_words import pair_word
 from . import skeleton
 
 #: the feature's key in `report.features`
@@ -498,7 +499,7 @@ def _reach(low: float, high: float) -> str:
 
 
 def _stretch(excursion: core.Excursion, pair: str) -> str:
-    return (f'{excursion.side} its {pair} limit '
+    return (f'{excursion.side} its {pair_word(pair)} limit '
             f'{_reach(excursion.low, excursion.high)} '
             f'{_size(excursion.worst_db)} ({_lines(excursion.lines)})')
 
@@ -512,7 +513,7 @@ def fact_text(channel: str, reading: core.ExcursionReading, pair: str,
     reading inside its limits is not a fact about a finding."""
     found = reading.excursions
     if not found:
-        raise ValueError(f'{channel} is inside its {pair} limits wherever it '
+        raise ValueError(f'{channel} is inside its {pair_word(pair)} limits wherever it '
                          f'was judged, {_hz(reading.low)} to '
                          f'{_hz(reading.high)} Hz; there is no excursion to '
                          'draft a fact from')

@@ -69,6 +69,7 @@
 	import { colormap, colormapGradient } from './colormap';
 	import { formatCount, formatNumber, formatTick, withUnit } from './format';
 	import { ROLE_STYLES } from './roles';
+	import { MARK_ALPHA, stackedAlpha, ZONE_ALPHA, ZONE_COLORS } from './runLook';
 	import {
 		STAGE,
 		axisTicks,
@@ -76,6 +77,7 @@
 		fraction,
 		levelAt,
 		levelRange,
+		abscissaRange,
 		rangedLevels,
 		namedRecords,
 		pickedPoint,
@@ -123,15 +125,22 @@
 	/** The roles drawn in their own color, in the order of the shader's `uTones`; 'measured' is 0, by level. */
 	const TONES: Role[] = ['reference', 'tolerance', 'abort', 'limit', 'drive', 'other'];
 
-	/** The stage's marks, by what they mean: their color variable and how much they show through. */
+	/**
+	 * The stage's marks, by what they mean: their color and how much they show through. The
+	 * limit bands and the lines past abort are the flat plots' (`runLook`), so a stage reads as
+	 * the 2-D plot of the same run or specification does.
+	 */
 	const MARKS = {
-		warning: { colorVar: '--series-tolerance', opacity: 0.12, label: 'Between warning and abort' },
-		over: { colorVar: '--series-abort', opacity: 0.1, label: 'Past abort, above' },
-		under: { colorVar: '--blue-2', opacity: 0.1, label: 'Past abort, below' },
-		overHit: { colorVar: '--series-abort', opacity: 0.6, label: 'Lines above the abort limit' },
-		underHit: { colorVar: '--blue-2', opacity: 0.6, label: 'Lines below the abort limit' },
+		warning: { color: ZONE_COLORS.warning, opacity: ZONE_ALPHA.warning, label: 'Between alarm and abort' },
+		over: { color: ZONE_COLORS.over, opacity: ZONE_ALPHA.over, label: 'Past abort, above' },
+		under: { color: ZONE_COLORS.under, opacity: ZONE_ALPHA.under, label: 'Past abort, below' },
+		overHit: { color: ZONE_COLORS.over, opacity: MARK_ALPHA, label: 'Lines above the abort limit' },
+		underHit: { color: ZONE_COLORS.under, opacity: MARK_ALPHA, label: 'Lines below the abort limit' },
 		wall: { colorVar: '--text-3', opacity: 0.14, label: 'Cone of influence' }
 	} as const;
+	const markColor = (kind: MarkKind): string => ('color' in MARKS[kind] ? (MARKS[kind] as { color: string }).color : cssVar((MARKS[kind] as { colorVar: string }).colorVar));
+	/** A tone that draws nothing: a limit line where the stage shades the zones it bounds. */
+	const HIDDEN = 99;
 	type MarkKind = keyof typeof MARKS;
 
 	type Facing = NonNullable<WaterfallView['facing']>;
@@ -180,16 +189,7 @@
 	const stationCount = $derived(view.stations?.length ?? view.records.length);
 	const depthLabels = $derived(view.stations ?? view.records);
 	const pointCount = $derived(view.x_values.length);
-	const xRange = $derived.by((): [number, number] => {
-		const [a, b] = view.x_range;
-		if (!logX) return a < b ? [a, b] : [a, a + 1];
-		// a log abscissa starts at the first positive value drawn
-		let lo = Infinity;
-		const x = view.x_values;
-		for (let i = 0; i < x.length; i++) if (x[i] > 0 && x[i] < lo) lo = x[i];
-		const top = b > 0 ? b : 1;
-		return [Math.min(Number.isFinite(lo) ? lo : top / 10, top / 1.0001), top];
-	});
+	const xRange = $derived(abscissaRange(view.x_range, view.x_values, logX));
 	const zRange = $derived(levelRange(rangedLevels(view.z_values, view.offsets, view.autoscale), logZ, view.z_range));
 	const xTicks = $derived(axisTicks(xRange, logX).filter((t) => t >= xRange[0] && t <= xRange[1]));
 	const zTicks = $derived(axisTicks(zRange, logZ).filter((t) => t >= zRange[0] * (1 - 1e-9) && t <= zRange[1] * (1 + 1e-9)));
@@ -202,8 +202,11 @@
 		if (view.walls?.length) kinds.add('wall');
 		return [...kinds];
 	});
+	/** Limit lines are drawn as the zones they bound wherever the stage has zones, as on a flat plot. */
+	const zoned = $derived(!!view.zones?.length);
+	const shaded = (role: Role | undefined) => zoned && (role === 'tolerance' || role === 'abort');
 	/** The roles drawn in a color of their own, for the key. */
-	const toneRoles = $derived(TONES.filter((r) => view.roles?.includes(r)));
+	const toneRoles = $derived(TONES.filter((r) => view.roles?.includes(r) && !shaded(r)));
 
 	// three.js objects (not reactive)
 	let renderer: WebGLRenderer | null = null;
@@ -296,6 +299,7 @@
 		out vec4 outColor;
 		void main() {
 			int tone = int(vTone + 0.5);
+			if (tone == ${HIDDEN}) discard;
 			outColor = vec4(tone > 0 ? uTones[tone - 1] : texture(uMap, vec2(vLevel, 0.5)).rgb, 1.0);
 		}`;
 
@@ -306,6 +310,7 @@
 		flat in float vTone;
 		out vec4 outColor;
 		void main() {
+			if (int(vTone + 0.5) == ${HIDDEN}) discard;
 			outColor = vec4(uvec4(vId, vId >> 8u, vId >> 16u, vId >> 24u) & 255u) / 255.0;
 		}`;
 
@@ -659,14 +664,18 @@
 			(mesh.material as Material).dispose();
 			marks.delete(kind);
 		}
+		// the zones of many stations stand one behind another, but seen at a slant only some of them
+		// overlap: each is shaded as if the square root of their count lay over one another, so
+		// many stations' zones do not fill the stage, and each still shows
+		const stations = Math.sqrt(new Set((view.zones ?? []).map((z) => z.station)).size);
 		for (const [kind, positions] of found) {
 			if (!positions.length) continue;
 			const g = new BufferGeometry();
 			g.setAttribute('position', new BufferAttribute(new Float32Array(positions), 3));
 			const material = new MeshBasicMaterial({
-				color: new Color(cssVar(MARKS[kind].colorVar)),
+				color: new Color(markColor(kind)),
 				transparent: true,
-				opacity: MARKS[kind].opacity,
+				opacity: kind === 'warning' || kind === 'over' || kind === 'under' ? stackedAlpha(kind, stations) : MARKS[kind].opacity,
 				side: DoubleSide,
 				depthWrite: false
 			});
@@ -681,7 +690,7 @@
 		if (!renderer) return;
 		frameMaterial.color = new Color(cssVar('--line-2'));
 		TONES.forEach((role, k) => uniforms.uTones.value[k].set(cssVar(ROLE_STYLES[role].colorVar)));
-		for (const [kind, mesh] of marks) (mesh.material as MeshBasicMaterial).color.set(cssVar(MARKS[kind].colorVar));
+		for (const [kind, mesh] of marks) (mesh.material as MeshBasicMaterial).color.set(markColor(kind));
 		// the handles' faces are painted in the theme's color: the regions are built again
 		if (regionFaces) buildRegions();
 		// the colormap starts further in on the dark theme: the shader's copy is made again
@@ -753,7 +762,12 @@
 		geometry.setAttribute('ay', new BufferAttribute(along, 1));
 		uniforms.uPath.value = pathed ? 1 : 0;
 		const tones = new Float32Array(view.x_values.length);
-		if (view.roles) for (let i = 0; i < tones.length; i++) tones[i] = TONES.indexOf(view.roles[records[i]]) + 1;
+		if (view.roles) {
+			for (let i = 0; i < tones.length; i++) {
+				const role = view.roles[records[i]];
+				tones[i] = shaded(role) ? HIDDEN : TONES.indexOf(role) + 1;
+			}
+		}
 		geometry.setAttribute('atone', new BufferAttribute(tones, 1));
 		colorTexture = mapTexture();
 		uniforms.uMap.value = colorTexture;
@@ -1128,10 +1142,10 @@
 		{#if markKinds.length || toneRoles.length}
 			<ul class="key" aria-label="Key" data-testid="waterfall-key">
 				{#each toneRoles as role (role)}
-					<li><span class="line" style:background="var({ROLE_STYLES[role].colorVar})"></span>{role === 'reference' ? 'Reference' : role === 'tolerance' ? 'Warning limits' : role === 'abort' ? 'Abort limits' : role}</li>
+					<li><span class="line" style:background="var({ROLE_STYLES[role].colorVar})"></span>{role === 'reference' ? 'Reference' : role === 'tolerance' ? 'Alarm limits' : role === 'abort' ? 'Abort limits' : role}</li>
 				{/each}
 				{#each markKinds as kind (kind)}
-					<li><span class="swatch" style:background="var({MARKS[kind].colorVar})" style:opacity={Math.max(0.45, MARKS[kind].opacity)}></span>{MARKS[kind].label}</li>
+					<li><span class="swatch" style:background={markColor(kind)} style:opacity={Math.max(0.45, MARKS[kind].opacity)}></span>{MARKS[kind].label}</li>
 				{/each}
 			</ul>
 		{/if}

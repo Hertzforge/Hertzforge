@@ -928,7 +928,7 @@ OPERATIONS = (
         params=(REPORT, MEASURED_PICKS, SPECIFICATION_PICKS, NUMBER, MEASURED_PSD, SPECIFICATION,
                 Param('dof', 'Channel', 'string', default=''),
                 Param('limits', 'Limits', 'enum', default='abort', options=(
-                    Option('abort', 'Abort limits'), Option('warning', 'Warning limits')))),
+                    Option('abort', 'Abort limits'), Option('warning', 'Alarm limits')))),
         outputs=('reading', 'table'), run=draft_finding_fact, edits=True),
     Operation(
         id='project.draft_finding_from_requirement', title='Draft Fact from the Requirement',

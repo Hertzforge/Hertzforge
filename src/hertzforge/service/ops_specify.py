@@ -6,8 +6,6 @@ from __future__ import annotations
 
 from typing import Any
 
-import numpy as np
-
 from . import views as v
 from .descriptors import Operation, Option, Param
 from .op_progress import hook
@@ -62,6 +60,8 @@ def derive_specification(project: Any, params: dict[str, Any]) -> list[dict]:
     import hertzforge as hz
     from hertzforge.drawing.viz.waterfall import waterfall_arrays, waterfall_group
 
+    from .ops_project import _curve
+
     name = params['source']
     data = project[name]
     named = chosen_records(params['records'], data.num_records) if params['records'].strip() \
@@ -75,13 +75,12 @@ def derive_specification(project: Any, params: dict[str, Any]) -> list[dict]:
             dof=params['dof'].strip() or None, progress=hook())
     measured = waterfall_arrays(data, records, unit_system=hz.SI, exponents=False)
     derived = waterfall_arrays(project[added], unit_system=hz.SI, exponents=False)
-    lines = []
-    for record, (x, y) in zip(measured['drawn'], measured['curves'], strict=True):
-        kept = np.isfinite(x) & np.isfinite(y)
-        lines.append(v.series(data.record_label(record), 'measured', x[kept], y[kept]))
-    for (x, y) in derived['curves'][:1]:
-        kept = np.isfinite(x) & np.isfinite(y)
-        lines.append(v.series(added, 'reference', x[kept], y[kept]))
+    # each drawn as its object is: measured PSDs flat across their bins, the derived
+    # specification along its power law between breakpoints
+    lines = [_curve(data.record_label(record), 'measured', data, x, y, 'magnitude')
+             for record, (x, y) in zip(measured['drawn'], measured['curves'], strict=True)]
+    lines += [_curve(added, 'reference', project[added], x, y, 'magnitude')
+              for (x, y) in derived['curves'][:1]]
     return [v.spectrum(f'{added} over {len(records)} records of {name}',
                        *axes(data, measured['drawn'][0], 'magnitude', measured), lines)]
 

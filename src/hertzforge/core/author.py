@@ -56,6 +56,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from ..units import UNKNOWN
+from .limit_words import pair_word
 from .matrix_checks import entries_refusal
 from .transform import MOTIONS, _modal_dim, modal_dofs
 
@@ -763,7 +764,7 @@ class SpecificationDraft:
             for kind in ('warning', 'abort'):
                 pairs = entry[kind]
                 if len(pairs) != segments:
-                    raise ValueError(f'{name} has {len(pairs)} {kind} bands '
+                    raise ValueError(f'{name} has {len(pairs)} {pair_word(kind)} bands '
                                      f'for {segments} segments')
                 if not pairs:
                     continue
@@ -775,10 +776,10 @@ class SpecificationDraft:
                 if len(wrong):
                     low, high = pairs[wrong[0]]
                     raise ValueError(
-                        f'the {kind} band of {name} is {low:g} to '
+                        f'the {pair_word(kind)} band of {name} is {low:g} to '
                         f'{high:g} dB; it lies below and above the target')
                 if entry['symmetric'] and not np.allclose(arr[:, 0], -arr[:, 1]):
-                    raise ValueError(f'{name} is symmetric, and its {kind} '
+                    raise ValueError(f'{name} is symmetric, and its {pair_word(kind)} '
                                      'band is not')
                 if entry['uniform'] and not np.allclose(arr, arr[0]):
                     raise ValueError(f'{name} is uniform, and its {kind} '
@@ -1973,7 +1974,7 @@ def band_notes(spec: Specification) -> list[str]:
     # Brandon, 2026-09-06: where there are none, the sheet is where
     # they are added.
     limits = getattr(spec, 'limits', None) or {}
-    return [f'no {kind} band on the specification — the sheet shows '
+    return [f'no {pair_word(kind)} band on the specification — the sheet shows '
             f'{low:+.0f}/{high:+.0f} dB, written with the first edit'
             for kind, (low, high) in (('warning', WARNING_DB),
                                       ('abort', ABORT_DB))

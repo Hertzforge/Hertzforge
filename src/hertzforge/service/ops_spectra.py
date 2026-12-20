@@ -678,6 +678,7 @@ def drive_points(project: Any, params: dict[str, Any]) -> list[dict]:
     from hertzforge.core.modal_fit import drive_point_signs, drive_point_warnings
     from hertzforge.drawing.viz.waterfall import waterfall_arrays
 
+    from .ops_project import _curve
     from .waterfalls import axes
 
     name = params['data']
@@ -693,10 +694,9 @@ def drive_points(project: Any, params: dict[str, Any]) -> list[dict]:
                       'at one node and axis')
     arrays = waterfall_arrays(data, records, unit_system=hz.SI, exponents=False,
                               component=params['component'])
-    lines = []
-    for record, (x, y) in zip(arrays['drawn'], arrays['curves'], strict=True):
-        kept = np.isfinite(x) & np.isfinite(y)
-        lines.append(v.series(data.record_label(record), 'measured', x[kept], y[kept]))
+    # an autospectrum is a density, drawn flat across its bins as the plot of the object is
+    lines = [_curve(data.record_label(record), 'measured', data, x, y, params['component'])
+             for record, (x, y) in zip(arrays['drawn'], arrays['curves'], strict=True)]
     left = len(records) - len(arrays['drawn'])
     title = f'{what.capitalize()} of {name}: {len(records)} of {data.num_records} records'
     if left:

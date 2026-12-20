@@ -886,6 +886,21 @@ def test_a_psd_steps_across_its_bins_and_a_transmissibility_is_a_line():
                                     'over its prediction')
 
 
+def test_a_psd_thinned_for_the_file_still_steps_across_its_bins():
+    from hertzforge.report import MAX_POINTS_PER_CURVE
+    from hertzforge.report.prediction import build
+    from hertzforge.report.views import _plot
+
+    measured = response_psd([(385.0, 12.0)], df=0.02)
+    assert measured.abscissa.size > MAX_POINTS_PER_CURVE
+    block, *_rest = build({'kind': 'prediction', 'source': 'P', 'measured': 'M', 'level': -12.0},
+                          {'P': Predictions([asd_prediction()]), 'M': measured}, hertzforge.SI)
+    curve = block['curves'][0]
+    assert len(curve['y']) <= MAX_POINTS_PER_CURVE
+    assert len(curve['edges']) == len(curve['x']) + 1
+    assert _plot(block, 'P')['series'][0]['shape'] == 'steps'
+
+
 def test_a_predicted_curve_is_drawn_scaled_to_the_level_run():
     from hertzforge.report.prediction import build
 

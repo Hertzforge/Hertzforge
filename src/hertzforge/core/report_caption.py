@@ -66,6 +66,8 @@ from typing import Any, ClassVar
 
 import numpy as np
 
+from .limit_words import pair_word
+
 #: the rows of a caption, in the order they are read: what was
 #: measured and where, what data, how it was analyzed, and against what
 ROWS = ('Channel', 'Location and axis', 'Run', 'Estimate', 'Resolution',
@@ -351,7 +353,7 @@ class RecordCaption:
     def _requirement(self) -> str:
         if self.requirement is None:
             return 'none drawn'
-        drawn = ' and '.join(self.limits)
+        drawn = ' and '.join(pair_word(pair) for pair in self.limits)
         said = (f'{self.requirement}, reference with its {drawn} limits drawn'
                 if drawn else f'{self.requirement}, reference drawn')
         if self.measured_rms is not None and self.reference_rms is not None:

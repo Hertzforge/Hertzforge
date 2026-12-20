@@ -13,7 +13,7 @@ from . import views as v
 #: limit curve -> the line role the viz kit styles it with
 ROLES = {'warning_lower': 'tolerance', 'warning_upper': 'tolerance',
          'abort_lower': 'abort', 'abort_upper': 'abort'}
-NAMES = {'warning_lower': 'Warning, lower', 'warning_upper': 'Warning, upper',
+NAMES = {'warning_lower': 'Alarm, lower', 'warning_upper': 'Alarm, upper',
          'abort_lower': 'Abort, lower', 'abort_upper': 'Abort, upper'}
 
 FREQUENCY = v.axis('Frequency', 'Hz', 'log')

@@ -44,14 +44,16 @@ GEOMETRY = Param('geometry', 'Geometry', 'enum', options_from='objects:geometry'
 
 def waterfall(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.waterfall`: any data object with every record at its own
-    depth (`waterfalls.waterfall_view`)."""
+    depth (`waterfalls.waterfall_view`), a specification's alarm and abort
+    limits shaded at each record's depth with `limits`."""
     name = params['data']
     return [waterfall_view(name, project[name], params['page'],
-                           params['component'], params['quantity'])]
+                           params['component'], params['quantity'],
+                           shade_limits=params.get('limits', True))]
 
 
 RECORDS = Param('records', 'Records', 'string', default='')
-LIMITS = Param('limits', 'Warning and abort limits', 'boolean', default=True)
+LIMITS = Param('limits', 'Alarm and abort limits', 'boolean', default=True)
 
 #: the records a plot draws when none are named
 FIRST_RECORDS = 8
@@ -100,16 +102,26 @@ def _curve(name: str, role: Any, data: Any, x: np.ndarray, y: np.ndarray,
     bins' edges, flat across each bin, so the area drawn is the area the values stand
     for. The stage's arrays give such a curve as an outline, two points a bin on its
     edges; sent as points, the plot merged the two at each shared edge and drew a line
-    through the bins (Brandon, 2026-11-17). Anything else is its finite points."""
+    through the bins (Brandon, 2026-11-17). A bin with no drawable value (zero on a log
+    reading, which the arrays give as NaN) is a NaN bin, a gap in the steps, never a reason
+    to fall back to points. Anything else is its finite points."""
     from hertzforge.drawing.plot import drawing_shape
 
     x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
     outlined = (drawing_shape(data, component != 'magnitude') == 'steps' and x.size >= 4
                 and x.size % 2 == 0 and np.array_equal(x[1:-1:2], x[2::2])
                 and np.array_equal(y[::2], y[1::2], equal_nan=True))
-    if outlined and np.isfinite(x).all() and np.isfinite(y).all():
+    if outlined and np.isfinite(x).all():
         edges = np.concatenate([x[:1], x[1::2]])
-        return v.series(name, role, 0.5 * (edges[:-1] + edges[1:]), y[::2], 'steps', edges)
+        values = y[::2]
+        # the bins with nothing to draw at either end are left off, so the axis spans what is
+        # drawn: a specification from 20 Hz kept its empty bins from 0 Hz, and the plot opened
+        # at 1 Hz; gaps inside the span stay
+        drawn = np.flatnonzero(np.isfinite(values))
+        if drawn.size:
+            first, last = drawn[[0, -1]]
+            values, edges = values[first:last + 1], edges[first:last + 2]
+        return v.series(name, role, 0.5 * (edges[:-1] + edges[1:]), values, 'steps', edges)
     kept = np.isfinite(x) & np.isfinite(y)
     return v.series(name, role, x[kept], y[kept])
 
@@ -357,7 +369,7 @@ def convert_to_psd(project: Any, params: dict[str, Any]) -> list[dict]:
     if used is not None:
         rows.append(v.row('Spacing', float(used), 'Hz', 'info'))
     if limits:
-        rows.append(v.row('Limits', 'its warning and abort limits were left out', None,
+        rows.append(v.row('Limits', 'its alarm and abort limits were left out', None,
                           'warn'))
     rows += [v.row('Note', note[0].upper() + note[1:], None, 'info') for note in notes if note]
     return [*views, v.reading(f'{name} converted to a {kind}', rows)]
@@ -1161,13 +1173,13 @@ OPERATIONS = (
         id='project.waterfall', title='Waterfall', workspace='signals', everywhere=True,
         summary='Any data object with every record at its own depth, colored '
                 'by level; an FRF as magnitude, a part or phase.',
-        params=(DATA, COMPONENT, PAGE, QUANTITY), outputs=('waterfall',),
+        params=(DATA, COMPONENT, PAGE, QUANTITY, LIMITS), outputs=('waterfall',),
         run=waterfall),
     Operation(
         id='project.plot', title='Plot Records', workspace='signals', everywhere=True,
         summary='Chosen records of any data object as curves on one plot, numbered from 1 '
                 'as "1-3, 7"; the first eight when none are named. A specification\'s '
-                'warning and abort limits are drawn with it.',
+                'alarm and abort limits are drawn with it.',
         params=(DATA, RECORDS, COMPONENT, LIMITS), outputs=('spectrum',), run=plot),
     Operation(
         id='project.compute_psds', title='Compute PSDs', workspace='random',

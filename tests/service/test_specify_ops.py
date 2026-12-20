@@ -39,6 +39,9 @@ def test_a_specification_is_derived_over_one_quantitys_records(project, validate
     roles = [s['role'] for s in view['series']]
     assert roles.count('reference') == 1 and roles.count('measured') == 8, \
         'the eight accelerometers, not the force gauges'
+    measured = [s for s in view['series'] if s['role'] == 'measured']
+    assert all(s['shape'] == 'steps' for s in measured), 'PSDs are drawn flat across their bins'
+    assert len(measured[0]['edges']) == len(measured[0]['y']) + 1
     assert view['y']['scale'] == 'log'
 
 

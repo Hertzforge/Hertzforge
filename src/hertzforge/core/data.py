@@ -5373,7 +5373,7 @@ class Specification(Bounded, Psd):
         """
         if self.limits and not drop_limits:
             raise ValueError(
-                'it carries warning or abort limits, which a PSD cannot '
+                'it carries alarm or abort limits, which a PSD cannot '
                 'hold; take one out with limit(name) instead')
         plain = _recast(self, Psd)
         plain.__dict__.pop('limits', None)

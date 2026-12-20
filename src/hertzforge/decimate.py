@@ -28,9 +28,10 @@ and the record's outline everywhere else.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
+from typing import Any
 
 import numpy as np
 from numpy.typing import ArrayLike
@@ -168,6 +169,19 @@ def _part(rows: np.ndarray, indices: np.ndarray, budget: int) -> list[np.ndarray
     if indices.size <= budget:
         return [indices] * rows.shape[0]
     return [indices[keep] for keep in _extreme_indices(rows[:, indices], max(1, budget // 2))]
+
+
+def kept_edges(edges: Sequence[Any], keep: Sequence[int]) -> list[Any]:
+    """The bin edges of a stepped curve thinned to the bins `keep` (sorted).
+
+    A density is drawn flat across each bin; once bins are dropped, each
+    kept one is drawn flat from its own left edge to the next kept bin's,
+    the first from the curve's first edge and the last to its last. Every
+    kept value then covers its own bin, a peak is drawn where it was, and
+    the curve is still a staircase over the whole span rather than a line
+    through bin centers. One more edge than there are bins kept."""
+    keep = [int(i) for i in keep]
+    return [edges[0], *(edges[i] for i in keep[1:]), edges[-1]]
 
 
 def shared_peak_indices(rows: ArrayLike, budget: int) -> np.ndarray:

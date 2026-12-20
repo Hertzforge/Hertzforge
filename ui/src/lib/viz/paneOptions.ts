@@ -26,6 +26,8 @@ export interface SeriesOverride {
 	marker?: MarkerShape | null;
 	/** Drawn translucent at this opacity (0 to 1), behind every other line. */
 	alpha?: number;
+	/** A thin gap in the plot's background color drawn around the line, parting it from the lines under it. */
+	halo?: boolean;
 }
 
 /** A `#rrggbb` or `#rgb` color at `alpha` opacity; any other color as it is. */

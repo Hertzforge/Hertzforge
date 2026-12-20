@@ -62,6 +62,41 @@ describe('series looks', () => {
 	});
 });
 
+describe('limits drawn as lines', () => {
+	it('draws alarm and abort lines thin and solid in their zones’ colors, a lower abort blue', () => {
+		// the names each service sends its limits under: the control service's high and low, the
+		// analysis service's upper and lower, a channel's name in front on a plot of several
+		const looks = seriesLooks([
+			{ role: 'measured', name: '101X+' },
+			{ role: 'tolerance', name: '101X+: Alarm, lower' },
+			{ role: 'tolerance', name: '101X+: Alarm, upper' },
+			{ role: 'abort', name: '101X+: Abort, lower' },
+			{ role: 'abort', name: '101X+: Abort, upper' },
+			{ role: 'abort', name: 'Abort low' },
+			{ role: 'abort', name: 'Abort high' }
+		]);
+		expect(looks.slice(1).map((l) => l.colorVar)).toEqual([
+			'--series-tolerance',
+			'--series-tolerance',
+			'--series-abort-low',
+			'--series-abort',
+			'--series-abort-low',
+			'--series-abort'
+		]);
+		expect(looks.slice(1).every((l) => l.style.dash.length === 0 && l.style.width === 1.25)).toBe(true);
+	});
+
+	it('takes the limit colors from the zones', async () => {
+		const { readFileSync } = await import('node:fs');
+		const { ZONE_COLORS } = await import('./runLook');
+		const css = readFileSync(new URL('../theme/tokens.css', import.meta.url), 'utf8');
+		const all = (name: string) => [...css.matchAll(new RegExp(`${name}:\\s*(#[0-9a-f]{6})`, 'g'))].map((m) => m[1]);
+		expect(all('--series-tolerance')).toEqual([ZONE_COLORS.warning, ZONE_COLORS.warning, ZONE_COLORS.warning]);
+		expect(all('--series-abort')).toEqual([ZONE_COLORS.over, ZONE_COLORS.over, ZONE_COLORS.over]);
+		expect(all('--series-abort-low')).toEqual([ZONE_COLORS.under, ZONE_COLORS.under, ZONE_COLORS.under]);
+	});
+});
+
 describe('many measured curves', () => {
 	it('gives each its own color along viridis once the blue family runs out', () => {
 		const series = Array.from({ length: 5 }, () => ({ role: 'measured' as const }));

@@ -40,6 +40,7 @@ from typing import Any
 
 import numpy as np
 
+from ..core.limit_words import pair_word
 from ..units import UNKNOWN, dimension_of, si_transform
 
 #: one g, in m/s²
@@ -255,7 +256,7 @@ def random_profile(spec: Any, channel: str | None = None, *,
         out['limits'].append(kind)
         pairs = np.array([(-lo, hi) for lo, hi in draft.bands[0][kind]], dtype=float)
         if np.any(pairs < 0):
-            raise ConversionRefused(f'its {kind} limit crosses the target, so it is no band '
+            raise ConversionRefused(f'its {pair_word(kind)} limit crosses the target, so it is no band '
                                     'around it')
         if _uniform(pairs):
             out[wire] = _wire_db(pairs[0])
@@ -434,12 +435,12 @@ def sine_profile(spec: Any) -> dict[str, Any]:
         out['limits'].append(kind)
         pairs = _db_pairs(target, lower[order, 0], upper[order, 0], 20.0)
         if not np.all(np.isfinite(pairs)) or np.any(pairs < 0):
-            raise ConversionRefused(f'its {kind} limit is no band around the tone')
+            raise ConversionRefused(f'its {pair_word(kind)} limit is no band around the tone')
         segments = pairs[:-1] if len(pairs) > 1 else pairs
         if _uniform(pairs):
             out[wire] = _wire_db(pairs[0])
         else:
-            notes.append(f'its {kind} band varies; each row holds its own, from that row to '
+            notes.append(f'its {pair_word(kind)} band varies; each row holds its own, from that row to '
                          'the next')
             for row, pair in zip(rows, segments, strict=False):
                 row[wire] = _wire_db(pair)
@@ -550,9 +551,9 @@ def srs_target(spec: Any, channel: str | None = None) -> dict[str, Any]:
         pairs = _db_pairs(level, np.real(spec.limits[f'{kind}_lower'][record]),
                           np.real(spec.limits[f'{kind}_upper'][record]), 20.0)
         if not np.all(np.isfinite(pairs)) or np.any(pairs < 0):
-            raise ConversionRefused(f'its {kind} limit is no band around the target')
+            raise ConversionRefused(f'its {pair_word(kind)} limit is no band around the target')
         if not _uniform(pairs):
-            raise ConversionRefused(f'its {kind} band varies from point to point, and the SRS '
+            raise ConversionRefused(f'its {pair_word(kind)} band varies from point to point, and the SRS '
                                     'module holds one band over the target')
         out[wire] = _wire_db(pairs[0])
     return out

@@ -560,7 +560,8 @@ def _alone(project: Any, name: str, picks: list[int],
             # the sub-items picked on the stage, as the whole object is: 3D is the choice
             # the bar shows, picks or none (Brandon, 2026-11-14)
             view = waterfall_view(name, obj, component=component,
-                                  quantity=prefs['quantity'] or '', records=sorted(set(picks)))
+                                  quantity=prefs['quantity'] or '', records=sorted(set(picks)),
+                                  shade_limits=bool(prefs['limits']))
             _faced([view], obj)
             return [view], _drive_notes(obj, picks)
         if prefs['flat']:
@@ -569,7 +570,7 @@ def _alone(project: Any, name: str, picks: list[int],
                         records=picks_text(list(range(int(obj.num_records)))),
                         component=component, limits=bool(prefs['limits'])), []
         views = _run(project, 'project.waterfall', data=name, component=component,
-                     quantity=prefs['quantity'] or '')
+                     quantity=prefs['quantity'] or '', limits=bool(prefs['limits']))
         _faced(views, obj)
         return views, []
     from hertzforge.core.element_shapes import ElementShapeSet
@@ -775,7 +776,7 @@ def _together(project: Any, names: list[str], records: dict[str, list[int]],
     from hertzforge.drawing.viz.waterfall import drawn_span, waterfall_arrays
 
     from .ops_project import _curve, _limit_lines
-    from .waterfalls import axes
+    from .waterfalls import axes, limit_zones
 
     objects = [project[name] for name in names]
     if len(objects) < 2 or not all(_is_data(obj) for obj in objects):
@@ -797,6 +798,7 @@ def _together(project: Any, names: list[str], records: dict[str, list[int]],
     lines: list[dict] = []
     labels: list[str] = []
     curves: list[tuple[Any, Any]] = []
+    zones: list[dict] = []
     for name, data, picks in zip(names, objects, chosen, strict=True):
         arrays = waterfall_arrays(data, picks, unit_system=hz.SI, exponents=False,
                                   component=component)
@@ -815,6 +817,8 @@ def _together(project: Any, names: list[str], records: dict[str, list[int]],
             z_labels.append(z['label'])
         other += len(arrays['left_out'])
         paged += len(picks) - len(arrays['left_out']) - len(arrays['drawn'])
+        if not flat and prefs['limits'] and component == 'magnitude':
+            zones += limit_zones(data, arrays['drawn'], len(labels))
         for record, (cx, cz) in zip(arrays['drawn'], arrays['curves'], strict=True):
             label = f'{name}: {data.record_label(record)}'
             if flat:
@@ -843,6 +847,8 @@ def _together(project: Any, names: list[str], records: dict[str, list[int]],
     view = v.waterfall(title, x_axis, z_axis, labels, curves, drawn_span(curves),
                        z_range=None if limits is None or z_axis['scale'] == 'log' or signed
                        else limits)
+    if zones:
+        view['zones'] = zones
     _faced([view], first)
     return [view], notes
 
@@ -1899,7 +1905,7 @@ def _offers(project: Any, objects: list[str], prefs: dict[str, Any],
         'sensors': bool(placed),
         'projection': apart,
         'flat': bool(data),
-        # an object with warning and abort limits to draw on the 2-D plot, or leave off
+        # an object with alarm and abort limits to shade on the plot and the stage, or leave off
         'limits': any(bool(getattr(obj, 'limits', None)) for obj in data),
         'complex': any(getattr(obj, 'abscissa_dim', '') == 'frequency'
                        and np.iscomplexobj(obj.ordinate) for obj in data),

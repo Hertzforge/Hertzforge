@@ -1,7 +1,9 @@
 /**
  * Series roles: line style first, color second, so no meaning rests on hue alone.
- * measured solid, reference dashed, tolerance dotted, abort dash-dot, limit dash-dot-dot (a
- * ceiling the controller holds a channel under; it never aborts), drive thin solid.
+ * measured solid, reference dashed, limit dash-dot-dot (a ceiling the controller holds a
+ * channel under; it never aborts), drive thin solid. Alarm and abort limits are shaded as the
+ * zones they bound (runLook.ts); one that cannot be paired into a zone is drawn thin and solid
+ * in its zone's color: alarm yellow, an upper abort red, a lower one blue.
  */
 
 import type { Role, Series } from '$lib/protocol/types';
@@ -22,8 +24,8 @@ export interface RoleStyle {
 export const ROLE_STYLES: Record<Role, RoleStyle> = {
 	measured: { dash: [], width: 1.6, colorVar: '--series-measured', styleName: 'solid', z: 5 },
 	reference: { dash: [7, 4], width: 1.6, colorVar: '--series-reference', styleName: 'dashed', z: 4 },
-	tolerance: { dash: [1.5, 3.5], width: 1.6, colorVar: '--series-tolerance', styleName: 'dotted', z: 2 },
-	abort: { dash: [9, 3.5, 1.5, 3.5], width: 1.5, colorVar: '--series-abort', styleName: 'dash-dot', z: 3 },
+	tolerance: { dash: [], width: 1.25, colorVar: '--series-tolerance', styleName: 'thin solid', z: 2 },
+	abort: { dash: [], width: 1.25, colorVar: '--series-abort', styleName: 'thin solid', z: 3 },
 	limit: { dash: [10, 3, 1.5, 3, 1.5, 3], width: 1.7, colorVar: '--series-limit', styleName: 'dash-dot-dot', z: 3 },
 	drive: { dash: [], width: 1, colorVar: '--series-drive', styleName: 'thin solid', z: 1 },
 	other: { dash: [], width: 1.4, colorVar: '--series-other', styleName: 'solid', z: 1 }
@@ -31,6 +33,22 @@ export const ROLE_STYLES: Record<Role, RoleStyle> = {
 
 /** Extra measured series in one pane step through the blue family, then gray. */
 const MEASURED_VARIANTS = ['--series-measured', '--series-measured-2', '--series-measured-3'];
+
+/**
+ * Which side of its line a limit is, from its name: the control service names its lines
+ * "... high" and "... low", the analysis service "..., upper" and "..., lower", and a level
+ * crossed downward "... below". Null when the name says neither.
+ */
+export function limitSide(s: Pick<Series, 'name'>): 'high' | 'low' | null {
+	const name = s.name.trim().toLowerCase();
+	if (['high', 'upper', 'above'].some((w) => name.endsWith(` ${w}`))) return 'high';
+	return ['low', 'lower', 'below'].some((w) => name.endsWith(` ${w}`)) ? 'low' : null;
+}
+
+/** A lower abort line is drawn in the color of the zone below it, as the zone is shaded. */
+function limitColorVar(s: Pick<Series, 'role'> & { name?: string }, nth: number): string {
+	return s.role === 'abort' && limitSide({ name: s.name ?? '' }) === 'low' ? '--series-abort-low' : roleColorVar(s.role, nth);
+}
 
 export function roleColorVar(role: Role, nthOfRole: number): string {
 	if (role === 'measured' || role === 'other') return MEASURED_VARIANTS[nthOfRole % MEASURED_VARIANTS.length];
@@ -79,7 +97,7 @@ export const PAIR_COLORS: readonly [string, string] = [stopColor(0.4), stopColor
  * a comparison of the two: both are drawn solid, in `PAIR_COLORS`, and both are listed. A
  * `follows` that names no such series is ignored. A `color` the service sends replaces the role's.
  */
-export function seriesLooks(series: Pick<Series, 'role' | 'follows' | 'color'>[]): SeriesLook[] {
+export function seriesLooks(series: (Pick<Series, 'role' | 'follows' | 'color'> & { name?: string })[]): SeriesLook[] {
 	const counts: Partial<Record<Role, number>> = {};
 	const looks: SeriesLook[] = [];
 	// more measured curves than the blue family has colors: each its own, along viridis, since
@@ -103,7 +121,7 @@ export function seriesLooks(series: Pick<Series, 'role' | 'follows' | 'color'>[]
 		}
 		const nth = (counts[s.role] = (counts[s.role] ?? -1) + 1);
 		const color = s.color ?? (spread && s.role === 'measured' ? viridisColor(nth, measured) : undefined);
-		looks.push({ style: ROLE_STYLES[s.role] ?? ROLE_STYLES.other, colorVar: roleColorVar(s.role, nth), color, follows: false });
+		looks.push({ style: ROLE_STYLES[s.role] ?? ROLE_STYLES.other, colorVar: limitColorVar(s, nth), color, follows: false });
 	});
 	return looks;
 }

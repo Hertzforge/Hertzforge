@@ -2241,6 +2241,16 @@ def _plot_block(block, source, objects, us):
     # it has no `interpolation` field and no way to know.
     shape = drawing_shape(source, bool(tag))
     rounded_x = [_compact(v) for v in x]
+    full_edges = None
+    if shape == 'steps':
+        # the object's *own* edges, not midpoints between centers: an
+        # octave band's center is the geometric mean of its edges, so
+        # midpoints miss them by several percent of a band. The JS
+        # cannot work these out — it never sees `bandwidth`.
+        own = getattr(source, 'bin_edges', None)
+        widths = own() if own is not None and getattr(
+            source, 'bandwidth', None) is not None else None
+        full_edges = bin_edges(x, widths)
     curves = []
     thinned_from = thinned_to = 0
     for position, i in enumerate(wanted):
@@ -2264,7 +2274,20 @@ def _plot_block(block, source, objects, us):
             with np.errstate(divide='ignore', invalid='ignore'):
                 y = np.where(y > 0.0, np.log10(np.maximum(y, 1e-300)),
                              np.nan)
-        cx, cy = _decimate(law_x, np.asarray(y, dtype=float), budget)
+        limit = MAX_POINTS_PER_CURVE if budget is None else int(budget)
+        stepped_edges = None
+        if full_edges is not None and len(law_x) > limit:
+            # a density thinned stays flat across its bins: the bins that
+            # keep its extremes, each drawn out to the next one kept
+            # (`decimate.kept_edges`), with edges of its own
+            from ..decimate import kept_edges, shared_peak_indices
+
+            keep = shared_peak_indices(np.asarray(y, dtype=float)[np.newaxis], limit)
+            cx = [_compact(v) for v in np.asarray(law_x)[keep]]
+            cy = [_compact(v) for v in np.asarray(y, dtype=float)[keep]]
+            stepped_edges = _finite(_decades(kept_edges(full_edges, keep), logx))
+        else:
+            cx, cy = _decimate(law_x, np.asarray(y, dtype=float), budget)
         thinned_from = max(thinned_from, len(law_x))
         thinned_to = max(thinned_to, len(cx))
         # a curve claims its own grid only when it really is on one —
@@ -2281,6 +2304,8 @@ def _plot_block(block, source, objects, us):
                              if len(cx) != len(x)
                              or not np.array_equal(cx, rounded_x) else None),
                        'y': _finite(cy)})
+        if stepped_edges is not None:
+            curves[-1]['edges'] = stepped_edges
     dropped = 0 if paged or 'page' in block else available - len(wanted)
     if dropped:
         caption = (caption + f' (first {len(wanted)} of '
@@ -2321,14 +2346,7 @@ def _plot_block(block, source, objects, us):
     # drew as the staircase it is not.
     if shape == 'steps':
         built['steps'] = True
-        # the object's *own* edges, not midpoints between centers: an
-        # octave band's center is the geometric mean of its edges, so
-        # midpoints miss them by several percent of a band. The JS
-        # cannot work these out — it never sees `bandwidth`.
-        own = getattr(source, 'bin_edges', None)
-        widths = own() if own is not None and getattr(
-            source, 'bandwidth', None) is not None else None
-        built['edges'] = _finite(_decades(bin_edges(x, widths), logx))
+        built['edges'] = _finite(_decades(full_edges, logx))
     if bounded:
         # a target filled in as a power law is drawn on a grid of its
         # own, and the page draws the picked channel's values against
@@ -3902,11 +3920,11 @@ def _lists_of_length(node: Any, length: int, found: list) -> None:
 
 
 def _thin_together(values: list, riders: list, budget: int
-                   ) -> tuple[int, int]:
+                   ) -> tuple[int, int, np.ndarray]:
     """Thin `values` and `riders`, all on one abscissa, in place to the
     same points: those that keep every extreme of every one of `values`
     (`decimate.shared_peak_indices`). The riders, an abscissa, go along.
-    Returns (drawn, held)."""
+    Returns (drawn, held, the indices kept)."""
     from ..decimate import shared_peak_indices
 
     held = len(values[0])
@@ -3915,26 +3933,26 @@ def _thin_together(values: list, riders: list, budget: int
     keep = shared_peak_indices(rows, budget)
     for array in values + riders:
         array[:] = [array[i] for i in keep]
-    return len(keep), held
+    return len(keep), held, keep
 
 
-def _unstep(node: Any, held: int) -> None:
-    """Draw thinned densities as lines: a stepped curve is flat across
-    each of its bins, between bin edges one longer than its values, and
-    once most bins are gone the edges left describe none of them. Past
-    a few hundred lines a line through the kept centers draws the same
-    picture."""
+def _restep(node: Any, held: int, keep: np.ndarray) -> None:
+    """Keep thinned densities flat across their bins: every list of bin
+    edges one longer than the `held` values becomes the edges of the bins
+    kept, each drawn out to the next one kept (`decimate.kept_edges`), so
+    a stepped curve is still a staircase and not a line through the kept
+    centers."""
+    from ..decimate import kept_edges
+
     if isinstance(node, dict):
-        edges = node.get('edges')
-        if _numeric_list(edges) and len(edges) == held + 1:
-            del node['edges']
-        if node.get('steps'):
-            node['steps'] = False
-        for value in node.values():
-            _unstep(value, held)
+        for key, value in node.items():
+            if key == 'edges' and _numeric_list(value) and len(value) == held + 1:
+                value[:] = kept_edges(list(value), keep)
+            else:
+                _restep(value, held, keep)
     elif isinstance(node, list):
         for value in node:
-            _unstep(value, held)
+            _restep(value, held, keep)
 
 
 def _trim_plot(block: dict, budget: int) -> None:
@@ -3957,8 +3975,8 @@ def _trim_plot(block: dict, budget: int) -> None:
             # its own, thinned above) is thinned on its own values;
             # carried as a rider as well it was cut twice
             values, riders = [abscissa], []
-        drawn, held = _thin_together(values, riders, budget)
-        _unstep(node, held)
+        drawn, held, keep = _thin_together(values, riders, budget)
+        _restep(node, held, keep)
         return drawn, held
 
     thinned = [thin(curve, curve['x']) for curve in block.get('curves', [])

@@ -483,7 +483,7 @@ def test_a_specification_without_bands_has_nothing_to_count():
                             scale_db=0)
     assert result['lines'] == 389
     assert not any(key.startswith(('warning', 'abort')) for key in result)
-    assert describe_chance(result, 'warning') == 'no warning band'
+    assert describe_chance(result, 'warning') == 'no alarm band'
 
 
 def test_one_pair_alone_is_read_alone():
@@ -495,7 +495,7 @@ def test_the_reading_in_words():
     db = at_cells({10: -2.0, 50: -2.0, 300: -2.0, 200: 3.5})
     result = compare_chance(flat_spec(), lines(db), scale_db=0)
     assert describe_chance(result, 'warning') == (
-        '4 of 389 lines outside the warning band (3 below, 1 above), '
+        '4 of 389 lines outside the alarm band (3 below, 1 above), '
         '3.3 expected by chance (2.5 below, 0.8 above)')
     # the line 3.5 dB high adds to 0.6 dB over in its group of eight
     combined = compare_chance(flat_spec(), lines(db), scale_db=0, combine=8)
