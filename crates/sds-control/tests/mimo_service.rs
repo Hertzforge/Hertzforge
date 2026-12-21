@@ -384,10 +384,13 @@ async fn an_abort_on_the_ladder_takes_the_drive_down_at_once() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_lost_controller_during_a_run_ends_in_the_safe_stop() {
+    // The service's own heartbeat. The controller here is lost by its socket closing,
+    // which the service sees at once; a short heartbeat would only let the service drop
+    // it earlier, on a host that stalls for three of them before the loop drives.
     let svc = Service::with_options(real_options(
         8.0,
         Duration::from_millis(1500),
-        Duration::from_millis(300),
+        Duration::from_secs(5),
     ));
     let addr = serve(svc).await;
     {

@@ -1233,6 +1233,33 @@ async fn a_silent_connection_is_gone_after_three_heartbeats() {
     drop(c);
 }
 
+/// The test client's own rule: a wait on a connection the service has dropped says so
+/// at once. Waiting out its whole time instead would report a run that ended safely,
+/// out of the client's sight, as one that never began.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[should_panic(expected = "the service closed the connection")]
+async fn a_wait_on_a_dropped_connection_says_it_was_dropped() {
+    let svc = Service::with_options(options(
+        no_driver(),
+        1.0,
+        Duration::from_secs(30),
+        Duration::from_millis(100),
+    ));
+    let addr = serve(svc).await;
+    let mut c = Client::connect(addr).await;
+    let mut o = Client::connect(addr).await;
+    c.ok("session.claim", json!({"name": "Shell"})).await;
+    // `c` stops reading until the service has given it up.
+    o.wait_for("the silent holder dropped", Duration::from_secs(5), |e| {
+        e.topic() == "session.changed" && e.data()["controller"]["present"] == false
+    })
+    .await;
+    c.wait_for("an event that cannot come", Duration::from_secs(5), |_| {
+        false
+    })
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn sim_and_random_share_the_one_run_slot() {
     let svc = Service::with_options(options(
