@@ -147,6 +147,11 @@ pub async fn serve(service: Arc<Service>) -> SocketAddr {
     addr
 }
 
+/// What a wait on a connection the service has closed panics with. The service
+/// drops a client it has not heard from for three heartbeats, and whatever its run
+/// does then never reaches the client: without this a drop reads as a run that hung.
+pub const CLOSED: &str = "the service closed the connection";
+
 pub struct Client {
     pub ws: Ws,
     next_id: i64,
@@ -159,6 +164,8 @@ pub struct Client {
     /// The next request's params are sent off the description on purpose
     /// ([`Client::ok_off_description`]): only its answer is checked.
     off_description: bool,
+    /// The service closed this connection: nothing more comes on it.
+    closed: bool,
 }
 
 impl Client {
@@ -181,13 +188,19 @@ impl Client {
             events: Vec::new(),
             pending: HashMap::new(),
             off_description: false,
+            closed: false,
         }
     }
 
-    /// Read one frame within `wait`; events are recorded. `None` on timeout.
+    /// Read one frame within `wait`; events are recorded. `None` on timeout, and
+    /// at once when the service has closed the connection (`closed`).
     pub async fn read(&mut self, wait: Duration) -> Option<Value> {
-        let msg = tokio::time::timeout(wait, self.ws.next()).await.ok()??;
-        match msg.expect("frame ok") {
+        let Some(msg) = tokio::time::timeout(wait, self.ws.next()).await.ok()? else {
+            self.closed = true;
+            return None;
+        };
+        // A pong written to a connection the service has closed fails here.
+        match msg.unwrap_or_else(|e| panic!("{CLOSED}: {e}")) {
             Message::Text(t) => {
                 let v: Value = serde_json::from_str(&t).unwrap();
                 self.answered(&v);
@@ -288,10 +301,10 @@ impl Client {
         let deadline = Instant::now() + Duration::from_secs(60);
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
-            let m = self
-                .read(left)
-                .await
-                .unwrap_or_else(|| panic!("no answer to {method} within 60 s"));
+            let Some(m) = self.read(left).await else {
+                assert!(!self.closed, "{CLOSED} before it answered {method}");
+                panic!("no answer to {method} within 60 s");
+            };
             if m["type"] == "response" && m["id"] == id {
                 return m;
             }
@@ -394,7 +407,7 @@ impl Client {
         let deadline = start + wait;
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
+            if left.is_zero() || self.closed {
                 // Say what was seen, so a run that ended some other way (a fault, a
                 // refusal, a stop) is told apart from one that never answered.
                 let seen = self.events.len();
@@ -414,6 +427,10 @@ impl Client {
                         )
                     })
                     .unwrap_or_else(|| "no events at all".into());
+                assert!(
+                    !self.closed,
+                    "{CLOSED} before an event for {what}; {seen} events seen, {last}"
+                );
                 panic!("no event for {what} within {wait:?}; {seen} events seen, {last}");
             }
             if self.read(left).await.is_some() {
