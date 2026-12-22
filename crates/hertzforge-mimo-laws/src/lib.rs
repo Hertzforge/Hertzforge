@@ -10,7 +10,7 @@
 //! inputs once, as a [`LawSpec`]; the law file's manifest and the controller's
 //! catalog entry are both built from it.
 //!
-//! The nine built-in laws ([`BuiltinMimo`]). All but the sixth and the ninth
+//! The ten built-in laws ([`BuiltinMimo`]). All but the sixth and the ninth
 //! are from the published literature, each cited in its module by author,
 //! title and venue:
 //!
@@ -50,6 +50,13 @@
 //!   which keeps the coherence between drives, solved through a sensitivity
 //!   that a damped Broyden secant update corrects from what each step did.
 //!
+//! The tenth is from the published literature:
+//!
+//! - [`LCurveTikhonovLaw`]: Tikhonov regularization with its parameter at the
+//!   corner of the L-curve on each line (Hansen), applied to the reference or
+//!   the buzz-test reference, designed once and held (open loop) or, with
+//!   `redesign`, again every loop from the plant estimate.
+//!
 //! And [`ZeroLaw`]: always the zero drive. It proves the path a law takes; it
 //! controls nothing.
 
@@ -61,6 +68,7 @@ mod broyden;
 mod buzz;
 mod factor;
 mod independent;
+mod lcurve;
 mod min_drive;
 mod open_loop;
 mod pareto;
@@ -85,6 +93,7 @@ pub use independent::{
     IndependentConfig, IndependentDrivesLaw, IndependentLevels, LevelSolve,
     NearlyIndependentConfig, NearlyIndependentLaw, Nnls, SolveOptions, NNLS_ITERATIONS_PER_UNKNOWN,
 };
+pub use lcurve::{LCurveConfig, LCurveTikhonovLaw};
 pub use min_drive::{MinimumDriveConfig, MinimumDriveLaw};
 pub use open_loop::{OpenLoopConfig, OpenLoopLaw};
 pub use pinv::{PseudoInverseConfig, PseudoInverseLaw};
@@ -119,11 +128,14 @@ pub enum BuiltinMimo {
     NearlyIndependent,
     /// N. Hunter's Broyden congruence law.
     BroydenCongruence,
+    /// Tikhonov regularization at the L-curve corner on each line, designed once
+    /// or, with `redesign`, every loop from the plant estimate.
+    LCurveTikhonov,
 }
 
 impl BuiltinMimo {
     /// Every built-in law, the default first.
-    pub const ALL: [BuiltinMimo; 9] = [
+    pub const ALL: [BuiltinMimo; 10] = [
         BuiltinMimo::PseudoInverse,
         BuiltinMimo::OpenLoop,
         BuiltinMimo::ShapeConstrained,
@@ -133,6 +145,7 @@ impl BuiltinMimo {
         BuiltinMimo::Independent,
         BuiltinMimo::NearlyIndependent,
         BuiltinMimo::BroydenCongruence,
+        BuiltinMimo::LCurveTikhonov,
     ];
 
     /// The stable id a choice of law names it by.
@@ -147,6 +160,7 @@ impl BuiltinMimo {
             BuiltinMimo::Independent => "independent",
             BuiltinMimo::NearlyIndependent => "nearly_independent",
             BuiltinMimo::BroydenCongruence => "broyden_congruence",
+            BuiltinMimo::LCurveTikhonov => "lcurve_tikhonov",
         }
     }
 
@@ -167,6 +181,7 @@ impl BuiltinMimo {
             BuiltinMimo::Independent => IndependentDrivesLaw::spec(),
             BuiltinMimo::NearlyIndependent => NearlyIndependentLaw::spec(),
             BuiltinMimo::BroydenCongruence => BroydenCongruenceLaw::spec(),
+            BuiltinMimo::LCurveTikhonov => LCurveTikhonovLaw::spec(),
         }
     }
 
@@ -186,6 +201,7 @@ impl BuiltinMimo {
             BuiltinMimo::Independent => Box::new(IndependentDrivesLaw::build(setup, params)?),
             BuiltinMimo::NearlyIndependent => Box::new(NearlyIndependentLaw::build(setup, params)?),
             BuiltinMimo::BroydenCongruence => Box::new(BroydenCongruenceLaw::build(setup, params)?),
+            BuiltinMimo::LCurveTikhonov => Box::new(LCurveTikhonovLaw::build(setup, params)?),
         })
     }
 }
