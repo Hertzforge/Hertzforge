@@ -393,6 +393,7 @@ const LAW_CRATES: &[&str] = &[
     "hertzforge-law-mimo-broyden-congruence",
     "hertzforge-law-mimo-buzz",
     "hertzforge-law-mimo-independent",
+    "hertzforge-law-mimo-lcurve-tikhonov",
     "hertzforge-law-mimo-min-drive",
     "hertzforge-law-mimo-nearly-independent",
     "hertzforge-law-mimo-open-loop",

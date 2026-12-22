@@ -13,6 +13,7 @@
 //! - Law 4's achieved coherence and phase match the identification's.
 //! - Law 1's per-loop change never exceeds its cap.
 //! - Every law's drive is positive semi-definite on every line, every loop.
+//! - The L-curve law with `redesign` follows an FRF update; without it, holds.
 
 // Index loops over lines and channels mirror the matrix algebra they check.
 #![allow(clippy::needless_range_loop)]
@@ -21,8 +22,8 @@ mod common;
 
 use common::*;
 use hertzforge_mimo_laws::{
-    buzz_reference, BuiltinMimo, BuiltinMimoLaw, BuzzMatchedLaw, OpenLoopLaw, ParamVal,
-    PseudoInverseLaw, ShapeConstrainedLaw,
+    buzz_reference, BuiltinMimo, BuiltinMimoLaw, BuzzMatchedLaw, LCurveTikhonovLaw, OpenLoopLaw,
+    ParamVal, PseudoInverseLaw, ShapeConstrainedLaw,
 };
 use hertzforge_sdm::law::MimoControlLaw;
 use hertzforge_sdm::linalg::{self, Regularization};
@@ -617,4 +618,67 @@ fn the_closed_loop_carries_its_correction_across_an_frf_update() {
         );
         assert!(last_db < 0.5, "{last_db} dB after the update");
     }
+}
+
+#[test]
+fn the_lcurve_law_with_redesign_follows_an_frf_update_and_without_it_holds() {
+    // The estimate changes at loop 10. With redesign the drive from then on is
+    // exactly the design a fresh law makes from the new estimate; before it, and
+    // with redesign off throughout, it is the seed's design.
+    let (nc, nd, seed) = (6usize, 4usize, 710u64);
+    let plant = well_conditioned(seed, nc, nd, LINES);
+    let reference = reachable_reference(&plant, seed, BAND);
+    let s = run_on(
+        seed,
+        plant.clone(),
+        perturbed(&plant, seed, 0.05),
+        reference,
+        BAND,
+        0.01,
+    );
+    let mut s2 = Synthetic::with_plant(seed, s.plant.clone(), BAND, 0.01);
+    s2.frf = perturbed(&plant, seed + 1, 0.05);
+    s2.setup.reference = s.setup.reference.clone();
+    let fresh = |run: &Synthetic| {
+        let csd = cross(&run.plant, &run.sysid_drive);
+        LCurveTikhonovLaw::build(&run.setup, &[])
+            .expect("builds")
+            .seed(&run.inputs(&run.sysid_response, &run.sysid_drive, &csd, 0, &[]))
+            .expect("seeds")
+            .drive
+    };
+    let (first, second) = (fresh(&s), fresh(&s2));
+    for redesign in [false, true] {
+        let params = [("redesign".to_string(), ParamVal::Toggle(redesign))];
+        let mut law = LCurveTikhonovLaw::build(&s.setup, &params).expect("builds");
+        let mut response = s.sysid_response.clone();
+        let mut last = s.sysid_drive.clone();
+        for l in 0..=15u64 {
+            let run = if l < 10 { &s } else { &s2 };
+            let csd = cross(&run.plant, &last);
+            let inputs = run.inputs(&response, &last, &csd, l, &[]);
+            let out = if l == 0 {
+                law.seed(&inputs)
+            } else {
+                law.iterate(&inputs)
+            }
+            .expect("runs");
+            last = out.drive.clone();
+            response = run.respond(&last, l + 1);
+            let want = if redesign && l >= 10 { &second } else { &first };
+            for line in BAND.0..BAND.1 {
+                assert!(
+                    line_rel(&last, want, line) < 1e-12,
+                    "redesign {redesign}, loop {l}, line {line}"
+                );
+            }
+        }
+    }
+    let moved = (BAND.0..BAND.1)
+        .map(|line| line_rel(&first, &second, line))
+        .fold(0.0, f64::max);
+    assert!(
+        moved > 1e-3,
+        "the two estimates give the same drive ({moved})"
+    );
 }

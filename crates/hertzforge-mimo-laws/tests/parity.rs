@@ -115,6 +115,7 @@ fn file_of(law: BuiltinMimo) -> &'static str {
         BuiltinMimo::Independent => "hertzforge_law_mimo_independent",
         BuiltinMimo::NearlyIndependent => "hertzforge_law_mimo_nearly_independent",
         BuiltinMimo::BroydenCongruence => "hertzforge_law_mimo_broyden_congruence",
+        BuiltinMimo::LCurveTikhonov => "hertzforge_law_mimo_lcurve_tikhonov",
     }
 }
 
@@ -232,6 +233,14 @@ fn non_default(law: BuiltinMimo) -> (Given, OnePercent) {
                 ("effective_averages", num(19.0)),
             ],
             ("broyden_gain", 0.5, 0.505),
+        ),
+        BuiltinMimo::LCurveTikhonov => (
+            vec![
+                ("cross_terms", choice("buzz")),
+                ("coherence_floor", num(0.3)),
+                ("redesign", ParamVal::Toggle(true)),
+            ],
+            ("coherence_floor", 0.3, 0.303),
         ),
     }
 }

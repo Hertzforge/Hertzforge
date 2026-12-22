@@ -75,6 +75,7 @@ laws/mimo-band-average              a law file: computes a drive
 laws/mimo-broyden-congruence        a law file: computes a drive
 laws/mimo-buzz                      a law file: computes a drive
 laws/mimo-independent               a law file: computes a drive
+laws/mimo-lcurve-tikhonov           a law file: computes a drive
 laws/mimo-min-drive                 a law file: computes a drive
 laws/mimo-nearly-independent        a law file: computes a drive
 laws/mimo-open-loop                 a law file: computes a drive
