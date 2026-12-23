@@ -3,6 +3,8 @@ revision, replaying it, and what an agent may do of that."""
 
 from __future__ import annotations
 
+import asyncio
+
 import numpy as np
 import pytest
 
@@ -34,6 +36,29 @@ def run(project, op_id, agent=None, **given):
     values = op.resolve(given, objects={name: projects.kind_of(obj)
                                         for name, obj in project.items()})
     return acting.running_as(agent, op.run, project, values)
+
+
+def request(project, monkeypatch, agent=None):
+    """A connection to the service with `project` open, and a call of its `op.run`."""
+    from types import SimpleNamespace
+
+    from hertzforge.service.server import Connection, Service
+
+    connection = Connection(Service(workers=1), None)
+    connection.project = projects.OpenProject(project)
+    connection.agent = None if agent is None else SimpleNamespace(name=agent)
+
+    async def still(_op):
+        return None
+
+    monkeypatch.setattr(connection, 'heartbeat', still)
+
+    def call(params):
+        try:
+            return asyncio.run(connection.project_op(params))
+        finally:
+            connection.service.close()
+    return call
 
 
 @pytest.fixture
@@ -102,6 +127,44 @@ def test_several_sources_are_read_as_one_set_and_recorded(project, validate):
     assert 'derivation' not in step['params']
     assert step['chosen']['margin_db'] == {'by': 'person'}
     assert step['chosen']['coverage'] == {'by': 'default'}
+
+
+@pytest.mark.parametrize(('agent', 'who'), [
+    (None, {'by': 'person'}), ('helper', {'by': 'agent', 'name': 'helper'})])
+def test_a_default_that_was_sent_was_chosen_and_one_left_out_was_not(project, monkeypatch, agent,
+                                                                     who):
+    """Through a request, as a client makes one: only there is what was sent known."""
+    op = request(project, monkeypatch, agent)
+    defaults = {p.name: p.default for p in OPS[DERIVE].params}
+    params = {'source': 'Flight 1', 'derivation': 'Record', 'margin_db': defaults['margin_db'],
+              'statistic': defaults['statistic'], 'confidence': 0.9}
+    op({'op': DERIVE, 'params': params})
+    (step,) = project['Record'].steps
+    assert step['params']['margin_db'] == defaults['margin_db']
+    sent = {name for name, by in step['chosen'].items() if by == who}
+    assert sent == {'source', 'margin_db', 'statistic', 'confidence'}
+    assert all(by == {'by': 'default'} for name, by in step['chosen'].items()
+               if name not in sent)
+    assert step['params']['coverage'] == defaults['coverage'], 'left out, and still recorded'
+
+
+def test_a_step_is_not_recorded_from_params_that_do_not_say_what_was_sent(project):
+    with pytest.raises(TypeError, match='what was sent'), \
+            env.step_of(project, DERIVE, {'derivation': 'Record'}, 'combine', {}):
+        pass
+
+
+def test_lengths_typed_in_other_units_keep_what_was_sent():
+    from hertzforge.service import display_units
+    from hertzforge.service.descriptors import Operation, Param
+
+    op = Operation('a.b', 'A', 'specify', '', (
+        Param('size', 'Size', 'number', default=1.0, length=True),
+        Param('count', 'Count', 'integer', default=2)), (), lambda *_: [])
+    values = op.resolve({'size': 1.0})
+    scaled = display_units.typed_lengths(op.params, values, 'in-slinch-lbf-s', None)
+    assert scaled['size'] == pytest.approx(0.0254) and values['size'] == 1.0
+    assert scaled.given == {'size'}
 
 
 def test_a_result_of_several_sources_is_simulated_when_any_is(project):

@@ -220,6 +220,20 @@ def json_type(value: Any) -> str:
     return type(value).__name__
 
 
+class Resolved(dict):
+    """An operation's params ready to run, by name, and which of them the request sent
+    (`given`). The rest are what the operation takes when it is told nothing, and a request that
+    sends a param its default's own value has still chosen it (`ops_environment.chosen_by`)."""
+
+    def __init__(self, values: Mapping[str, Any], given: Collection[str] = ()) -> None:
+        super().__init__(values)
+        self.given: frozenset[str] = frozenset(given)
+
+    def with_values(self, values: Mapping[str, Any]) -> Resolved:
+        """Other values of the same request's params, the same of them sent."""
+        return Resolved(values, self.given)
+
+
 @dataclass(frozen=True)
 class Operation:
     """An operation's descriptor, plus the function that runs it.
@@ -282,9 +296,9 @@ class Operation:
 
     def resolve(self, given: Any, objects: Mapping[str, str] | None = None,
                 verbs: Mapping[str, Collection[str]] | None = None
-                ) -> dict[str, Any]:
-        """The params to run with: each given value checked, each missing
-        one its default. An `options_from` param with no default takes the
+                ) -> Resolved:
+        """The params to run with, and which were given: each given value
+        checked, each missing one its default. An `options_from` param with no default takes the
         first of its choices: the names in `objects` (name to kind, the
         project's order) of the kinds it takes, or the names in `verbs`
         (name to the verbs that apply to it) its verb applies to."""
@@ -320,7 +334,7 @@ class Operation:
             else:
                 raise bad_request(f'{self.id} needs param "{param.name}" '
                                   f'({param.label})')
-        return out
+        return Resolved(out, given)
 
 
 #: the channels picked in the tree, sent to an operation that acts on one channel so that

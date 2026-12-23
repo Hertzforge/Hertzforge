@@ -37,6 +37,8 @@ from typing import Any
 
 import numpy as np
 
+from .descriptors import Resolved
+
 #: the system every view is computed in: nothing to convert
 DEFAULT = 'm-kg-N-s'
 
@@ -232,7 +234,7 @@ def typed_lengths(params: Any, values: dict[str, Any], name: str, geometry: Any)
     def scaled(found: re.Match) -> str:
         return found.group(1) or repr(float(found.group(2)) * scale)
 
-    out = dict(values)
+    out = values.with_values(values) if isinstance(values, Resolved) else dict(values)
     for param in params:
         if param.length:
             held = out[param.name]

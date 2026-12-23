@@ -8,7 +8,7 @@ record named: the operation, its params, who chose each, and the hashes of what 
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from typing import Any
 
@@ -18,7 +18,7 @@ from hertzforge.core.fingerprint import DIFFERS, IDENTICAL, TOLERANCE
 
 from . import acting
 from . import views as v
-from .descriptors import Operation, Option, Param
+from .descriptors import Operation, Option, Param, Resolved
 from .protocol import bad_request, core_refusals, refused
 
 ENVIRONMENT = Param('environment', 'Environment', 'enum', options_from='objects:environment')
@@ -69,18 +69,13 @@ def _operation(op_id: str) -> Operation:
     raise KeyError(op_id)
 
 
-def chosen_by(op_id: str, params: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
-    """Who chose each of these params: `default` for one that is the operation's own default,
-    and otherwise whoever asked for the operation, a person or the agent by name. A person who
-    typed the default's value reads as the default, since the request does not say which."""
+def chosen_by(params: Iterable[str], given: Collection[str]) -> dict[str, dict[str, Any]]:
+    """Who chose each of these params, by name: whoever asked for the operation, a person or the
+    agent by name, for one the request sent (`given`), its default's own value included, and
+    `default` for one it left out. A form that sends every field says a person chose every one."""
     agent = acting.agent()
     who = choice('person') if agent is None else choice('agent', agent)
-    try:
-        defaults = {param.name: param.default for param in _operation(op_id).params}
-    except KeyError:
-        defaults = {}
-    return {name: choice('default') if name in defaults and defaults[name] == value else who
-            for name, value in params.items()}
+    return {name: who if name in given else choice('default') for name in params}
 
 
 class Step:
@@ -99,7 +94,8 @@ def step_of(project: Any, op_id: str, params: Mapping[str, Any], stage: str,
     """Run the body of an operation as a step of the derivation its `derivation` param names,
     and record it when it succeeds; with none named, just run it.
 
-    `params` are the operation's resolved params and `reads` the objects it reads, by the param
+    `params` are the operation's params as `Operation.resolve` gave them, which say what the
+    request sent (`Resolved.given`), and `reads` the objects it reads, by the param
     that names them. They are hashed before the body runs, and an issued derivation is refused
     before it, so a refused step leaves nothing behind."""
     step = Step()
@@ -107,6 +103,9 @@ def step_of(project: Any, op_id: str, params: Mapping[str, Any], stage: str,
     if not name:
         yield step
         return
+    if not isinstance(params, Resolved):
+        raise TypeError('a step is recorded from the params `Operation.resolve` gives, which say '
+                        'what was sent; a plain mapping does not')
     record = project[name]
     if record.frozen:
         raise refused(f'{name} was issued as revision {record.revision} and takes no more '
@@ -118,7 +117,7 @@ def step_of(project: Any, op_id: str, params: Mapping[str, Any], stage: str,
     # the record is not a param of the step: a replay runs the operation outside one
     held = {key: value for key, value in params.items() if key != 'derivation'}
     with core_refusals():
-        project.append_step(name, stage, op_id, held, chosen_by(op_id, held), read,
+        project.append_step(name, stage, op_id, held, chosen_by(held, params.given), read,
                             step.produced, step.note, step.references)
 
 
@@ -303,7 +302,7 @@ def append_step(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.add_derivation_step`: a step recorded by hand, for work no operation recorded
     itself.
 
-    What `chosen` leaves out is as `chosen_by` finds it. An agent may say a value is a default
+    What `chosen` leaves out was chosen by whoever records the step. An agent may say a value is a default
     or its own, never that a person chose it or approved it."""
     given = _json(params['params'], 'params')
     said = _json(params['chosen'], 'chosen')
@@ -319,7 +318,7 @@ def append_step(project: Any, params: dict[str, Any]) -> list[dict]:
     with core_refusals():
         try:
             project.append_step(params['derivation'], params['stage'], params['operation'], given,
-                                {**chosen_by(params['operation'], given), **said},
+                                {**chosen_by(given, given), **said},
                                 _named(project, params['reads']),
                                 _named(project, params['produced']), params['note'])
         except TypeError as error:
