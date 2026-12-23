@@ -13,7 +13,7 @@ use sds_control::server::{Service, ServiceOptions};
 use sds_control::station::FixedScanner;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use support::schema::Schema;
 use support::{options, serve, Client};
 
@@ -213,6 +213,23 @@ fn run_folder(root: &Path) -> PathBuf {
     walk(root).expect("the run recorded its settings")
 }
 
+/// The run's folder once its record is written in full: the run reads as finished before that.
+fn complete_run_folder(root: &Path) -> PathBuf {
+    let folder = run_folder(root);
+    let t0 = Instant::now();
+    while !(folder.join("end.json").is_file()
+        && read_json(&folder.join("run.json"))["complete"] == true)
+    {
+        assert!(
+            t0.elapsed() < Duration::from_secs(120),
+            "the record of {} did not complete",
+            folder.display()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    folder
+}
+
 fn read_json(path: &Path) -> Value {
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
@@ -342,7 +359,7 @@ async fn a_virtual_limit_aborts_the_run_past_its_ceiling() {
         done["end"]["message"].as_str().unwrap().contains("Lean"),
         "{done}"
     );
-    let end = read_json(&run_folder(&root).join("end.json"));
+    let end = read_json(&complete_run_folder(&root).join("end.json"));
     assert!(end.to_string().contains("Lean"), "{end}");
 }
 
@@ -408,7 +425,7 @@ async fn a_virtual_limit_is_shown_before_arming_and_recorded_with_where_it_acted
     c.ok("mimo_random.stop", json!({})).await;
     let done = wait_mimo(&mut c, "the end", |d| d["state"] == "finished").await;
     assert_eq!(done["end"]["outcome"], "operator_stop", "{done}");
-    let run = run_folder(&root);
+    let run = complete_run_folder(&root);
     let recorded = read_json(&run.join("setup.json"));
     assert_eq!(
         &recorded["resolved"]["channels"]["virtual_limits"], shown,
@@ -1191,7 +1208,7 @@ async fn a_reference_folder_the_analysis_side_wrote_is_read_and_its_limits_held(
             assert_ne!(at["state"], "finished", "{folder} {held}: {at}");
             c.ok("mimo_random.stop", json!({})).await;
             wait_mimo(&mut c, "the end", |d| d["state"] == "finished").await;
-            let run = run_folder(&root);
+            let run = complete_run_folder(&root);
             let d = read_json(&run.join("results/virtual_limits.json"));
             levels.push((
                 array(&run, &d, "psd_last"),
