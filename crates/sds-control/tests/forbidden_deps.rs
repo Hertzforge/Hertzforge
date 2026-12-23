@@ -284,8 +284,8 @@ const REVIEWED_CONTROLLER_CRATES: &[&str] = &[
 ///
 /// `hertzforge-article-model` was written here as well (2026-12-23): the stored
 /// measurement of a test article and its check ledger. Its `[dependencies]` are
-/// `hertzforge-capture`, `hertzforge-sdm`, `serde`, `serde_json` and `sha2` (all MIT
-/// or Apache-2.0); it names no backend and reaches no hardware.
+/// `hertzforge-capture`, `hertzforge-sdm`, `num-complex`, `serde`, `serde_json` and
+/// `sha2` (all MIT or Apache-2.0); it names no backend and reaches no hardware.
 const IMPORTED_CONTROLLER_CRATES: &[&str] = &[
     "hertzforge-calibration",
     "hertzforge-article-model",

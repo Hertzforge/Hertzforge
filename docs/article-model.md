@@ -324,6 +324,43 @@ difference between the measured and the stored response over the magnitude of th
 after one common delay is removed. It has no unit. A reader shows a reading and does not work it out
 again.
 
+**`response_change/1`** is the check's method. With `H_s` the stored H1 response and `H_m` the
+burst's, and `V` the directions the burst measured on that line (columns, as in Measured and Carried
+Directions; every direction when none are given), the measure on the line at `f` is
+
+```
+r(f) = |(H_m e^(+j 2 pi f d) - H_s) V|_F / |H_s V|_F
+```
+
+The norms are Frobenius norms over the gauges compared and those directions, so gauges in different
+units are first scaled to comparable size. A line with no measured direction, or no stored response
+in one, is not judged. The delay `d` is positive when the burst's response is the later. With
+`c = sum conj(H_s V) (H_m V)` over a line's elements and `w = |c| / (|H_s V|_F |H_m V|_F)`, it is the
+`d` within 50 ms, and within half a turn a line, that maximizes
+`|sum_f w (c / |c|) e^(+j 2 pi f d)| / sum_f w`.
+
+- **Third-octave bands** have centers `10^(k/10)` Hz and edges `10^((k - 1/2)/10)` and
+  `10^((k + 1/2)/10)`. A band with fewer than five lines joins the next one up, and what is left at
+  the top joins the band below it. The merged band has the nominal center of the band it joined.
+- **Resonances** are fitted alike in both responses, on the lines around each:
+  `H_e(f) = N_e(f) / (k - f^2 + j c f)`, with one `k` and `c` for every gauge and drive and a
+  quadratic `N_e` for each pair. The frequency is `sqrt(k)` and the damping ratio
+  `c / (2 sqrt(k))`. A resonance is looked for within 10 percent of its stored frequency and known
+  by its shape over the gauges and drives. `f_before_hz` is the stored response's fit, not the
+  table's value. `shift_bandwidths` uses the table's damping ratio.
+- **Appeared and gone** are given only when the one response shows the resonance clearly: the pole
+  leaves a tenth or less of the squared variation a quadratic alone leaves. A resonance of the table
+  that the stored response itself does not show that clearly, and that is not found now, is in no
+  list. An appeared one has no pole there in the stored response and is not a stored resonance that
+  moved. `f_hz` of a gone one is the table's.
+- **A line is significant** when `|(H_m e^(+j 2 pi f d) - H_s) V|_F^2` is over the 99th percentile of
+  what noise makes. A gauge's row of a response has the expected squared error
+  `m (1 - g2) / ((n - D) g2)` times its own squared size, with `g2` its multiple coherence, `n` the
+  averages, `D` the drives and `m` the directions measured. `N_i` is the sum of gauge `i`'s for the
+  two responses, and the percentile is `sum N_i` times that of chi-square over its degrees of
+  freedom, `2 m (sum N_i)^2 / sum N_i^2`. The formula takes the drives to be uncorrelated and equal
+  in level.
+
 | Field | Type | Required | Content |
 |---|---|---|---|
 | `method` | string | yes | The definition used: its name, a slash and its version |
