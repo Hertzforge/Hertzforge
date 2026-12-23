@@ -1235,7 +1235,7 @@ before one can be derived, what has been `issued` from it, and its `sources`, ea
 first table has a row for each of the seven stages: the state ("Not started", "In work", "Done" or
 "Needs a person"), a line on what was done, the ids of the operations offered there for the
 event's kind, comma separated, and how many findings wait. The second lists the findings, each
-with what is done about it unless a person says otherwise. Of a derivation there are two more: a
+with what is done about it unless a person says otherwise and whether accepting it settles it. Of a derivation there are two more: a
 row per step, and a row per value with who chose it, `PERSON`, `DEFAULT`, `AGENT` or `APPROVED`
 (an agent's choice a person approved). The shell finds the cells by their column headings. What
 is offered at each stage is one table, `STAGE_OPERATIONS` in `service/ops_environment.py`, whose

@@ -627,6 +627,7 @@ def test_what_an_agent_chose_waits_for_a_person_and_is_then_approved(project):
     assert stages['Check and issue']['State'] == 'Needs a person'
     assert stages['Check and issue']['Waiting'] == '1'
     assert 'margin_db in step 1' in waiting[0]['Finding']
+    assert waiting[0]['Can be accepted'] == 'No'
     assert ('AGENT', 'helper') in {(row['Chosen by'], row['Name']) for row in chosen}
     run(project, 'project.issue_derivation', by='A. Person', approve_agent=True)
     _, waiting, _, chosen = stage_rows(project, derivation='Record')
@@ -641,6 +642,7 @@ def test_a_source_that_changed_waits_until_it_is_accepted_or_the_step_is_done_ag
     assert stages['Sources']['State'] == stages['Combine']['State'] == 'Needs a person'
     assert [row['Stage'] for row in waiting] == ['Sources', 'Combine']
     assert waiting[1]['Default action'] == 'Do the step again'
+    assert {row['Can be accepted'] for row in waiting} == {'Yes'}
     for row in waiting:
         run(project, 'project.accept_derivation_finding', finding=row['Finding'],
             by='A. Person')
@@ -661,6 +663,7 @@ def test_a_specification_edited_outside_its_record_waits(project):
     _, waiting, *_ = stage_rows(project, derivation='Record')
     assert [(row['Stage'], row['Finding'].split(' (')[0]) for row in waiting] == [
         ('Combine', f'{added} changed since step 1 made it')]
+    assert waiting[0]['Can be accepted'] == 'No', 'issuing refuses it whatever was accepted'
 
 
 def test_the_table_of_stages_offers_what_exists_and_leaves_no_specify_operation_out():
@@ -697,3 +700,13 @@ def test_the_summary_lists_the_events_and_what_a_record_derives(project, validat
     assert event['sources'][1] == {'object': 'Flight 2', 'class': 'lab', 'label': HARDWARE}
     assert said['Record']['derives'] == {'environment': 'Life', 'event': 'Cruise',
                                          'revision': None}
+
+
+def test_what_the_specify_form_leaves_out_is_recorded_as_a_default(project, monkeypatch):
+    """The params are the ones `ui/src/lib/app/specify.test.ts` holds that form to sending."""
+    params = {'source': 'Flight 1', 'more': 'Flight 2', 'margin_db': 6, 'derivation': 'Record'}
+    request(project, monkeypatch)({'op': DERIVE, 'params': params})
+    chosen = project['Record'].steps[0]['chosen']
+    assert {name for name, by in chosen.items() if by == {'by': 'person'}} \
+        == {'source', 'more', 'margin_db'}
+    assert {by['by'] for name, by in chosen.items() if name not in params} == {'default'}

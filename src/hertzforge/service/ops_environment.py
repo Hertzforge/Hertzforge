@@ -462,10 +462,10 @@ STAGE_OPERATIONS: dict[str, tuple[Offered, ...]] = {
               Offered('project.specification_areas', _DENSITY), _BY_HAND),
     'margin_duration': (Offered('project.fatigue', (*_DENSITY, 'replication')),
                         Offered('project.scale_specification', _DENSITY), _BY_HAND),
-    'check_issue': (Offered('project.drive_prediction', _DENSITY),
-                    Offered('project.notch_prediction', _DENSITY),
-                    Offered('project.plan_specifications'),
+    'check_issue': (Offered('project.plan_specifications'),
                     Offered('project.replay_derivation'),
+                    Offered('project.drive_prediction', _DENSITY),
+                    Offered('project.notch_prediction', _DENSITY),
                     Offered('project.accept_derivation_finding'),
                     Offered('project.issue_derivation'), _BY_HAND),
 }
@@ -494,9 +494,10 @@ def _op_title(op_id: str) -> str:
 
 
 def findings_of(project: Any, life: Environment | None, event: Mapping[str, Any] | None,
-                record: DerivationRecord | None) -> list[tuple[str, str, str]]:
+                record: DerivationRecord | None) -> list[tuple[str, str, str, bool]]:
     """What waits for a person in a derivation: (stage, the finding, what is done about it
-    unless a person says otherwise), in the order of the stages.
+    unless a person says otherwise, whether accepting it by name settles it), in the order of the
+    stages.
 
     One accepted in the record by its name no longer waits. A finding on an object names its
     content, so accepting one change does not accept the next. A step whose inputs changed
@@ -504,25 +505,25 @@ def findings_of(project: Any, life: Environment | None, event: Mapping[str, Any]
     if record is not None and record.frozen:
         return [] if record.intact else [
             ('check_issue', 'The record was changed after it was issued',
-             'Start the next revision from it')]
-    out: list[tuple[str, str, str]] = []
+             'Start the next revision from it', False)]
+    out: list[tuple[str, str, str, bool]] = []
 
     def now(name: str) -> str:
         return content_hash(project[name])[:8]
 
     if record is not None and life is None:
         out.append(('sources', f'The environment {record.environment} is not in the project',
-                    'Put it back, or start the derivation again'))
+                    'Put it back, or start the derivation again', True))
     elif record is not None and event is None:
         out.append(('sources', f'{record.environment} has no event {record.event} now',
-                    'Add the event again, or start the derivation again'))
+                    'Add the event again, or start the derivation again', True))
     if life is not None and event is not None:
         for (_event, name), state in life.source_states(project, event['name']).items():
             if state == MISSING:
-                out.append(('sources', f'{name} is not in the project', 'Remove the source'))
+                out.append(('sources', f'{name} is not in the project', 'Remove the source', True))
             elif state == CHANGED:
                 out.append(('sources', f'{name} changed since it was added ({now(name)})',
-                            'Remove the source and add it as it is now'))
+                            'Remove the source and add it as it is now', True))
     if record is None:
         return out
     steps = record.steps
@@ -535,22 +536,22 @@ def findings_of(project: Any, life: Environment | None, event: Mapping[str, Any]
             continue
         out.append((steps[k]['stage'], (f'Step {k + 1} rests on what has changed since ('
                     f'{digest(current)[:8]})'),
-                    'Do the step again'))
+                    'Do the step again', True))
     latest = {entry['name']: (k, entry['sha256']) for k, step in enumerate(steps)
               for entry in step['produced']}
     for name, (k, recorded) in latest.items():
         if name in project and content_hash(project[name]) != recorded:
             out.append((steps[k]['stage'], (f'{name} changed since step {k + 1} made it '
                                            f'({now(name)})'),
-                        'Record the change as a step, or do the step again'))
+                        'Record the change as a step, or do the step again', False))
     accepted = {each['finding'] for each in record.acceptances}
-    out = [each for each in out if each[1] not in accepted]
+    out = [each for each in out if not (each[3] and each[1] in accepted)]
     waiting = record.unapproved()
     if waiting:
-        # not one to accept by name: issuing asks for it whatever was accepted
+        # accepting it by name would not do: issuing asks for the approval all the same
         out.append(('check_issue', 'An agent chose ' + ', '.join(
             f'{param} in step {k + 1}' for k, param in waiting),
-            'Look at each, and approve them to issue'))
+            'Look at each, and approve them to issue', False))
     order = {stage: k for k, stage in enumerate(STAGES)}
     return sorted(out, key=lambda each: order[each[0]])
 
@@ -624,8 +625,9 @@ def stages(project: Any, params: dict[str, Any]) -> list[dict]:
         rows.append([STAGE_LABELS[stage], state, '; '.join(said),
                      ', '.join(offered_at(stage, kind)), str(waiting[stage] or '')])
     views = [v.table('Stages', ('Stage', 'State', 'Summary', 'Operations', 'Waiting'), rows),
-             v.table('Waiting for a person', ('Stage', 'Finding', 'Default action'),
-                     [[STAGE_LABELS[stage], said, action] for stage, said, action in findings])]
+             v.table('Waiting for a person', ('Stage', 'Finding', 'Default action', 'Can be accepted'),
+                     [[STAGE_LABELS[stage], said, action, 'Yes' if accepts else 'No']
+                      for stage, said, action, accepts in findings])]
     if record is not None:
         views += [v.table(f'{name}, {record.describe()}',
                           ('Step', 'Stage', 'Done', 'Operation', 'Read', 'Made', 'Note'),
