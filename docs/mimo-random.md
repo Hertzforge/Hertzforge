@@ -378,6 +378,12 @@ with a weight of 1 is the same as a limit channel on that response.
   them on this page yet: they are sent in the setup by a client of the control service. A setup
   file that has them and is opened here is not carried whole, and the page names what it left out.
 - A limit is held on what the controls measure. Motion the controls do not see is not limited.
+- The measured abort judges one loop's own estimate, which scatters. A level held exactly at its
+  ceiling reads past the margin now and then by that scatter alone, and stops a run that is within
+  its limit: with 8 frames per loop and a 3 dB margin, one line does in about 1 loop in 80, and
+  some line of 20 in 1 loop in 5. The setup's check works this out for limit channels and virtual
+  limits and warns when the chance over 100 loops, with 20 lines at the ceiling, is above 1 %. It
+  states the frames per loop or the margin that would bring it under, and changes neither.
 
 A limit, of either kind, that has to hold the drive down on 10 or more lines for many loops can end
 the run. The default law keeps asking for the drive the limit takes away, and the cap divergence

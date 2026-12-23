@@ -31,6 +31,7 @@ pub mod quantities;
 pub mod records;
 pub mod replay;
 pub mod report;
+pub mod scatter;
 pub mod service;
 
 pub use config::{

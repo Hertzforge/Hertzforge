@@ -1129,7 +1129,7 @@ pub fn parse(setup: &Value, ctx: &SetupContext<'_>) -> Result<(MimoSetup, Report
             "frames_per_loop",
             estimation.frames_per_loop as f64,
             1.0,
-            1024.0,
+            super::check::MAX_FRAMES_PER_LOOP as f64,
         ),
         ("overlap", estimation.overlap, 0.0, 0.75),
         ("memory_loops", estimation.memory_loops as f64, 1.0, 64.0),

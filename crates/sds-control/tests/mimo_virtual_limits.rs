@@ -849,3 +849,103 @@ async fn set_rows(c: &mut Client, rows: &Value) {
     c.ok("channels.set", json!({"revision": rev, "channels": rows}))
         .await;
 }
+
+fn warned(v: &Value, reason: &str) -> Vec<String> {
+    v["validation"]["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|w| w["reason"] == reason)
+        .map(|w| w["message"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// A limit held exactly at its ceiling reads past its margin now and then, by the scatter
+/// of one loop's estimate. The setup check says how often and what would lower it, and
+/// changes nothing: the margin, the frames and the setup's acceptance are the operator's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_margin_the_estimate_scatters_past_is_warned_about_and_not_changed() {
+    let svc = Service::with_options(real_options());
+    let addr = serve(svc).await;
+    let mut c = Client::connect(addr).await;
+    // Rows 1 to 4 are controls, 5 to 12 monitors, 13 to 18 drives.
+    controller(&mut c, table(4, 8, 6)).await;
+    let schema = Schema::load();
+    let with = |frames: u64, physical: Option<f64>, lean: Option<f64>| {
+        let mut s = setup(false);
+        s["channels"]["drives"] = json!((13..=18)
+            .map(|d| json!({"channel": d, "ceiling_vrms": 5}))
+            .collect::<Vec<_>>());
+        s["estimation"]["frames_per_loop"] = json!(frames);
+        if let Some(m) = physical {
+            s["channels"]["limits"] =
+                json!([{"channel": 5, "ceiling": 1, "abort_margin_db": m}]);
+        }
+        if let Some(m) = lean {
+            s["channels"]["virtual_limits"] = json!([{"label": "Lean", "weights": [1, -1, 0, 0], "ceiling": 1,
+                        "abort_margin_db": m}]);
+        }
+        s
+    };
+    const REASON: &str = "limit_trips_by_scatter";
+    // Limits, and the words the warning must have: the frames and margin as set, the
+    // chance on one line and for 20 lines per loop, and what brings it under 1 %.
+    for (frames, physical, lean, words) in [
+        (
+            8,
+            None,
+            Some(3.0),
+            &[
+                "\"Lean\"",
+                "8 frames",
+                "3 dB",
+                "1.2 %",
+                "21 %",
+                "33 frames",
+                "5.4 dB",
+            ][..],
+        ),
+        (16, None, Some(3.0), &["0.089 %", "1.8 %", "83 %"]),
+        (32, None, Some(3.0), &["32 frames", "33 frames"]),
+        (8, Some(3.0), None, &["channel 5", "1.2 %"]),
+        (8, Some(3.0), Some(3.0), &["channel 5", "\"Lean\""]),
+    ] {
+        let sent = with(frames, physical, lean);
+        let r = c.ok("mimo_random.setup", json!({ "setup": sent })).await;
+        schema.assert_valid(&r["validation"], Some("mimoValidation"));
+        assert_eq!(r["validation"]["ok"], true);
+        let said = warned(&r, REASON);
+        eprintln!("{said:?}");
+        assert_eq!(said.len(), 1, "{frames}: {r}");
+        for w in words {
+            assert!(said[0].contains(w), "{w}: {}", said[0]);
+        }
+        // What the setup asked for is what is held.
+        let loop_s = (NPTS as f64 + (frames - 1) as f64 * NPTS as f64 / 2.0) / FS;
+        assert_eq!(r["state"]["grid"]["loop_s"], json!(loop_s));
+        if lean.is_some() {
+            assert_eq!(r["validation"]["virtual_limits"][0]["abort_margin_db"], 3);
+        }
+    }
+    for (frames, physical, lean) in [
+        (64, Some(3.0), Some(3.0)),
+        (8, Some(6.0), Some(6.0)),
+        (8, None, None),
+    ] {
+        let r = c
+            .ok(
+                "mimo_random.setup",
+                json!({"setup": with(frames, physical, lean)}),
+            )
+            .await;
+        assert!(warned(&r, REASON).is_empty(), "{frames}: {r}");
+    }
+    // Two margins, two sentences.
+    let r = c
+        .ok(
+            "mimo_random.setup",
+            json!({"setup": with(8, Some(2.0), Some(3.0))}),
+        )
+        .await;
+    assert_eq!(warned(&r, REASON).len(), 2);
+}

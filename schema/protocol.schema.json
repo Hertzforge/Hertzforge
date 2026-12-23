@@ -1647,6 +1647,7 @@
                "max_lines_out_zero", "abort_above_ceiling",
                "limit_unknown_channel", "limit_rows_not_ascending",
                "virtual_limit_shape", "virtual_limit_refused",
+               "limit_trips_by_scatter",
                "out_of_range",
                "control_unknown_channel", "drive_unknown_channel", "duplicate_channel",
                "no_drive_channel", "transform_shape", "transform_rank_deficient",

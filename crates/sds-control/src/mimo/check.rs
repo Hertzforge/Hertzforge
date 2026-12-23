@@ -10,6 +10,8 @@ use super::driver::LawRef;
 use super::setup::{shape_name, ControlSpace, MimoSetup, RealMatrix, Reference};
 use crate::protocol::{num, opt_num};
 use crate::table::{Item, Report};
+use hertzforge_mimo_random::config::EstimationWindow;
+use hertzforge_mimo_random::scatter::{any_of, Scatter};
 use hertzforge_sdm::linalg;
 use hertzforge_sdm::{Complex, HermitianStack, MatrixStack};
 use serde_json::{json, Value};
@@ -21,6 +23,15 @@ pub const CONDITION_WARN: f64 = 100.0;
 pub const RANK_TOL: f64 = 1e-10;
 /// The diagonal of a reference must be real to this fraction of its magnitude.
 pub const DIAG_IMAG_TOL: f64 = 1e-9;
+
+/// The lines taken to sit at a limit's ceiling, and the loops, over which the chance that
+/// its measured check trips by scatter alone is stated; and the chance over them above
+/// which the setup check warns. This project's own defaults: no standard sets them.
+pub const SCATTER_LINES: u32 = 20;
+pub const SCATTER_LOOPS: u32 = 100;
+pub const SCATTER_WARN: f64 = 0.01;
+/// The most frames per loop a setup may ask for.
+pub const MAX_FRAMES_PER_LOOP: usize = 1024;
 
 /// A transformation's readout.
 #[derive(Debug, Clone, PartialEq)]
@@ -219,6 +230,7 @@ pub fn numeric(setup: &MimoSetup, mut report: Report, law: Option<LawRef>) -> Va
         }
     };
     let reference = Some(reference_check(setup, &mut report));
+    limit_scatter(setup, &mut report);
     let feasibility = setup
         .drives
         .iter()
@@ -245,6 +257,91 @@ pub fn numeric(setup: &MimoSetup, mut report: Report, law: Option<LawRef>) -> Va
         law_admitted,
         virtual_limits: Vec::new(),
         report,
+    }
+}
+
+/// Warn of a limit whose measured check would trip by the scatter of one loop's estimate
+/// with the true level exactly at the ceiling, where the prediction holds it
+/// ([`hertzforge_mimo_random::scatter`]): one item for each margin in use. Only said:
+/// neither the margin nor the frames are changed, and the setup is not refused.
+fn limit_scatter(setup: &MimoSetup, report: &mut Report) {
+    let channels = setup
+        .limits
+        .iter()
+        .map(|l| (l.abort_margin_db, format!("limit channel {}", l.channel)));
+    let rows = setup
+        .virtual_limits
+        .iter()
+        .map(|l| (l.abort_margin_db, format!("\"{}\"", l.label)));
+    let beside = setup.reference_limits.iter().map(|r| {
+        (
+            r.abort_margin_db,
+            "the reference's limited motions".to_owned(),
+        )
+    });
+    let mut by_margin: Vec<(f64, Vec<String>)> = Vec::new();
+    for (margin, name) in channels.chain(rows).chain(beside) {
+        match by_margin.iter_mut().find(|(m, _)| *m == margin) {
+            Some((_, names)) => names.push(name),
+            None => by_margin.push((margin, vec![name])),
+        }
+    }
+    let est = &setup.estimation;
+    let frames = est.frames_per_loop;
+    // A margin or a grid out of range is refused by its own item.
+    if by_margin.is_empty() || !(1..=MAX_FRAMES_PER_LOOP).contains(&frames) || est.n_pts < 2 {
+        return;
+    }
+    let window = match est.window.as_str() {
+        "rectangular" => EstimationWindow::Rectangular,
+        _ => EstimationWindow::Hann,
+    };
+    let scatter = Scatter::new(est.n_pts, est.overlap, window);
+    let run = |frames: usize, margin: f64| {
+        any_of(
+            scatter.trip_chance(frames, margin),
+            SCATTER_LINES * SCATTER_LOOPS,
+        )
+    };
+    let percent = |p: f64| {
+        if p > 0.99 {
+            "over 99 %".to_owned()
+        } else {
+            format!("{} %", sig(100.0 * p, 2))
+        }
+    };
+    for (margin, names) in by_margin {
+        if !(margin > 0.0 && margin.is_finite()) || run(frames, margin) <= SCATTER_WARN {
+            continue;
+        }
+        let line = scatter.trip_chance(frames, margin);
+        let more = (frames + 1..=MAX_FRAMES_PER_LOOP)
+            .find(|&k| run(k, margin) <= SCATTER_WARN)
+            .map(|k| format!("average about {k} frames per loop"));
+        let wider = (1..=200)
+            .map(|k| ((margin * 10.0).floor() + f64::from(k)) / 10.0)
+            .find(|&m| run(frames, m) <= SCATTER_WARN)
+            .map(|m| {
+                format!("set a margin of about {m} dB, which lets the level go that far over")
+            });
+        let ways: Vec<String> = more.into_iter().chain(wider).collect();
+        report.warnings.push(Item::field(
+            "limit_trips_by_scatter",
+            "setup.estimation.frames_per_loop",
+            format!(
+                "With {frames} frames per loop and a {margin} dB abort margin, a level held \
+                 exactly at its ceiling can stop the run by the scatter of the measurement \
+                 alone ({}). One line reads past the margin in {} of loops; with \
+                 {SCATTER_LINES} lines at the ceiling, some line does in {} of loops, and in \
+                 {SCATTER_LOOPS} loops the chance is {}. To bring that under {} %, {}.",
+                names.join(", "),
+                percent(line),
+                percent(any_of(line, SCATTER_LINES)),
+                percent(run(frames, margin)),
+                100.0 * SCATTER_WARN,
+                ways.join(", or ")
+            ),
+        ));
     }
 }
 
