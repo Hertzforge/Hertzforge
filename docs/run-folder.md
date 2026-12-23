@@ -48,6 +48,7 @@ gives (`capture.run_name`). The run's state names the folder from arm on
   streams/<name>/     telemetry.f32 and stream.json
   results/<name>.json, <name>.bin, <name>.jsonl
   instruments/<name>.jsonl  a station instrument's samples, one per line
+  model/              the article model a run made, when it made one (docs/article-model.md)
   end.json            written once, at the end
 ```
 
