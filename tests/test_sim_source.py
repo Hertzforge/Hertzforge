@@ -4,18 +4,21 @@ A Rattlesnake run says what it drove in its `hardware` attribute. What
 it measured is labeled `SIM` or `HARDWARE` from that on import, what a
 project derives from it carries the same label, and the label is saved
 with the object, so a result from a simulated plant can never pass for a
-measurement.
+measurement. A result made from several objects is simulated when any of
+them is.
 """
 
 import shutil
 
 import h5py
 import netCDF4
+import numpy as np
 import pytest
 from conftest import fixture_path
 
 import hertzforge
-from hertzforge.core.data import HARDWARE, SIM
+from hertzforge.core.data import HARDWARE, SIM, Psd, TimeHistory
+from hertzforge.core.shapes import ShapeSet
 from hertzforge.io import native, rattlesnake
 
 RUN = fixture_path('plate', 'random.nc4')
@@ -75,3 +78,94 @@ def test_the_hardware_number_decides(tmp_path, value, label):
 def test_a_file_from_before_the_label_reads_unknown():
     project = native.load(str(fixture_path('hforge_corpus', 'schema1.hforge')))
     assert project['Time History'].source is None
+
+
+# ---- a result made from several objects --------------------------------------
+
+def field_set(*labels):
+    """A project of one PSD per label, `Flight 1` on, all at one DOF."""
+    project = hertzforge.Project('field')
+    f = np.linspace(20.0, 2000.0, 100)
+    for k, label in enumerate(labels, 1):
+        psd = Psd(f, np.full((1, f.size), 0.01 * k), '1Z+',
+                  ordinate_dim='acceleration**2/frequency')
+        psd.source = label
+        project.add(f'Flight {k}', psd)
+    return project
+
+
+@pytest.mark.parametrize('labels,label', [
+    ((HARDWARE, SIM), SIM), ((SIM, HARDWARE), SIM), ((None, SIM), SIM),
+    ((HARDWARE, HARDWARE, SIM), SIM),
+    ((HARDWARE, HARDWARE), HARDWARE), ((None, None), None)])
+@pytest.mark.parametrize('form', ['names', 'pairs'])
+def test_a_specification_from_several_sets_is_simulated_when_any_is(labels, label, form):
+    project = field_set(*labels)
+    names = [f'Flight {k}' for k in range(1, len(labels) + 1)]
+    spec = project.derive_specification(
+        names if form == 'names' else [(name, 0) for name in names])
+    assert project[spec].source == label
+
+
+def shapes(label=None):
+    held = ShapeSet(frequency=[10.0, 20.0], damping=[0.01, 0.01],
+                    coordinate=['1X+', '2X+'], shape_matrix=np.eye(2),
+                    modal_mass=[1.0, 1.0], mass_unit='kg')
+    held.source = label
+    return held
+
+
+def history(label=None):
+    t = np.arange(4096) / 1024.0
+    held = TimeHistory(t, np.random.default_rng(0).normal(size=(2, t.size)), ['1X+', '2X+'])
+    held.define_units('g')
+    held.source = label
+    return held
+
+
+def test_a_measurement_read_through_simulated_shapes_is_simulated():
+    project = hertzforge.Project('modal')
+    project.add('Measured', history(HARDWARE))
+    project.add('Simulated Modes', shapes(SIM))
+    project.add('Measured Modes', shapes(HARDWARE))
+    assert project[project.transform('Measured', 'Simulated Modes')].source == SIM
+    assert project[project.transform('Measured', 'Measured Modes')].source == HARDWARE
+
+
+def test_shapes_expanded_through_a_model_keep_the_tests_label():
+    """The result is filed under the model's set, which has no label of its own."""
+    from test_correlate import _two_geometries
+
+    project = _two_geometries()
+    project['Test Shapes'].source = SIM
+    assert getattr(project['FEM Shapes'], 'source', None) is None
+    assert project[project.expand_modes('Test Shapes', onto='FEM Shapes')].source == SIM
+
+
+def test_a_simulated_sweep_specification_does_not_relabel_a_measurement():
+    """It says where to look for the tones; the levels are the recording's."""
+    from test_extract_sine import _recording, _spec
+
+    project = hertzforge.Project('sine')
+    project.add('Run', _recording(_spec()))
+    project['Run'].source = HARDWARE
+    project.add('Sweep', _spec())
+    project['Sweep'].source = SIM
+    levels, = project.extract_sine('Run', 'Sweep')
+    assert project[levels].source == HARDWARE
+
+
+@pytest.mark.parametrize('labels', [(HARDWARE, SIM), (SIM, HARDWARE)])
+def test_a_refreshed_specification_keeps_the_label(labels):
+    project = field_set(*labels)
+    spec = project.derive_specification(['Flight 1', 'Flight 2'])
+    project.refresh(spec)
+    assert project[spec].source == SIM
+
+
+def test_a_refresh_keeps_the_label():
+    project = hertzforge.Project('refreshed')
+    project.add('Run', history(SIM))
+    psds = project.compute_psds('Run')
+    project.refresh(psds)
+    assert project[psds].source == SIM

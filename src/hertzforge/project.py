@@ -27,6 +27,7 @@ import numpy as np
 from .core.calibration import CalibrationCheck
 from .core.channel_table import ChannelTable
 from .core.data import (
+    SIM,
     DataArray,
     Frf,
     Psd,
@@ -278,6 +279,23 @@ def _renamed(value: Any, mapping: Mapping[str, str]) -> Any:
     if isinstance(value, (list, tuple)):
         return [_renamed(each, mapping) for each in value]
     return value
+
+
+def _names_read(verb: str, params: Mapping[str, Any]) -> list[str]:
+    """The objects a recipe's params name whose values are in its result."""
+    def names(value: Any) -> list[str]:
+        if isinstance(value, str):
+            return [value]
+        if isinstance(value, (list, tuple)):
+            return [name for each in value for name in names(each)]
+        return []
+
+    # a sweep specification says where the tones are looked for; the
+    # levels found are the recording's own, so its label is not theirs
+    found = [name for key in _PARAMS_NAMING.get(verb, ()) if key != 'specification'
+             for name in names(params.get(key))]
+    draft = params.get('draft')
+    return found + (names(draft.get('sources')) if isinstance(draft, dict) else [])
 
 
 def _detects_frames(history: Any) -> bool:
@@ -8183,7 +8201,8 @@ class Project(dict):
             report = projected.projection_report
             projected = projected.kept(list(modes))
             projected.projection_report = report
-        return self._derive(basis_name, projected, name or named)
+        return self._derive(basis_name, projected, name or named,
+                            others=[self.name_of(source)])
 
     def projected(self, source: str, onto: str, *, tolerance: float = 0.02,
                   distance: float | None = None) -> ShapeSet:
@@ -8657,7 +8676,7 @@ class Project(dict):
         source, onto = self.name_of(source), self.name_of(onto)
         expanded = self._expanded(source, onto, modes=modes, basis=basis, tolerance=tolerance,
                                   distance=distance)
-        return self._derive(onto, expanded, name or f'{source} @ {onto}')
+        return self._derive(onto, expanded, name or f'{source} @ {onto}', others=[source])
 
     def _expanded(self, source, onto, *, modes=None, basis=None, tolerance=0.02,
                   distance=None):
@@ -11569,14 +11588,27 @@ class Project(dict):
                              recipe=('extract_sine', self._with_records(
                                  {'specification': spec_name}, records)))]
 
-    def _derive(self, source: str, obj: Any, name: str,
-                recipe: tuple[str, dict[str, Any]] | None = None,
-                link: bool = True) -> str:
+    def _carry_label(self, obj: Any, sources: Sequence[str],
+                     recipe: tuple[str, Mapping[str, Any]] | None = None) -> None:
+        """Label a made object with where its sources' values came from:
+        `SIM` when any of `sources`, or of the objects `recipe` names, is
+        simulated, otherwise the first source's label."""
         # what a simulated run gives is simulated, however far it is
         # carried: simulated data stays labeled
-        if getattr(obj, 'source', None) is None and getattr(
-                self[source], 'source', None) is not None:
-            obj.source = self[source].source
+        read = [*sources, *(() if recipe is None else _names_read(*recipe))]
+        if any(getattr(self.get(each), 'source', None) == SIM for each in read):
+            obj.source = SIM
+        elif getattr(obj, 'source', None) is None:
+            label = getattr(self[sources[0]], 'source', None)
+            if label is not None:
+                obj.source = label
+
+    def _derive(self, source: str, obj: Any, name: str,
+                recipe: tuple[str, dict[str, Any]] | None = None,
+                link: bool = True, others: Sequence[str] = ()) -> str:
+        """Add what a verb made from `source`. `others` names what else
+        it was made from, where no recipe names it."""
+        self._carry_label(obj, [source, *others], recipe)
         added = self.add(name, obj)
         if link:
             try:
@@ -11847,6 +11879,7 @@ class Project(dict):
                 f"{name!r} was computed from {source!r}, which is gone")
         verb, params = record['verb'], record.get('params', {})
         rebuilt = _RECOMPUTE[verb](self, source, params)
+        self._carry_label(rebuilt, [source], (verb, params))
         # what was set on the object itself is the user's, not the
         # recipe's: a comparison scale lost on a refresh put a -6 dB run
         # back on detection and the report read it as an under-test
