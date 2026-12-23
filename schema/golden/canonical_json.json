@@ -1,0 +1,40 @@
+{
+  "vectors": [
+    {
+      "json": "{\"b\": [1, 0.1, -0.0, 1e-7, null, true], \"a\": {\"é\": \"line\\n\\\"q\\\" \\\\ /\"}}",
+      "canonical": "{\"a\":{\"é\":\"line\\n\\\"q\\\" \\\\ /\"},\"b\":[#3ff0000000000000,#3fb999999999999a,#0000000000000000,#3e7ad7f29abcaf48,null,true]}",
+      "sha256": "f7464feab0cf8051b8a0a6639a1964529353d6a8504369c96acc129e866ecc77"
+    },
+    {
+      "json": "[9007199254740991, -9007199254740991, 5, 5.0, 5e0]",
+      "canonical": "[#433fffffffffffff,#c33fffffffffffff,#4014000000000000,#4014000000000000,#4014000000000000]",
+      "sha256": "3d7f40fc4d0aa05299fb698c4f1fabb7f3ab9ea35a597f635b7fb4933ea8553f"
+    },
+    {
+      "json": "[5e-324, 2.2250738585072011e-308, 1e-400]",
+      "canonical": "[#0000000000000001,#000fffffffffffff,#0000000000000000]",
+      "sha256": "1f048e01ff0ffd3c8d4d5fa282a6ac29ad99e98c701dcd8ee73fb36af14a6fee"
+    },
+    {
+      "json": "\"\\u0000\\u0001\\b\\t\\n\\u000b\\f\\r\\u001f\\u007f\\u00e9\\/\"",
+      "canonical": "\"\\u0000\\u0001\\b\\t\\n\\u000b\\f\\r\\u001fé/\"",
+      "sha256": "3e1ca942365c3f3c4b90f0c9e700476302ceac57cc9b088c1a78c8a2da9b6159"
+    },
+    {
+      "json": "{\"\\ud800\\udc00\": 1, \"\\uffff\": 2, \"B\": 3, \"a\": 4, \"\": 5}",
+      "canonical": "{\"\":#4014000000000000,\"B\":#4008000000000000,\"a\":#4010000000000000,\"￿\":#4000000000000000,\"𐀀\":#3ff0000000000000}",
+      "sha256": "f0231f0db4d106df9e9cbb7d1a71bcb32db5a6f3abfdee3e574e775fcb33e950"
+    }
+  ],
+  "refused": [
+    {"why": "a whole number of 2^53 or more", "json": "[9007199254740992]"},
+    {"why": "a whole number that rounds to 2^53", "json": "[9007199254740993]"},
+    {"why": "the same, spelled as a decimal", "json": "[-9007199254740992.0]"},
+    {"why": "a number too large to be exact", "json": "[1e300]"},
+    {"why": "a number that is not finite as a float64", "json": "[1e400]"},
+    {"why": "a word that is not JSON", "json": "[NaN]"},
+    {"why": "a name twice in one object", "json": "{\"a\": 1, \"a\": 1}"},
+    {"why": "a name twice, spelled two ways", "json": "{\"a\": 1, \"\\u0061\": 1}"},
+    {"why": "half of a surrogate pair", "json": "[\"\\ud800\"]"}
+  ]
+}
