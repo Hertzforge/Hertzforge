@@ -666,6 +666,28 @@ class DerivationRecord:
     __hash__ = None                                      # type: ignore[assignment]
 
 
+def _life_changed(steps: Sequence[Mapping[str, Any]], environment: Any, own: str
+                  ) -> list[tuple[int, str]]:
+    """(step, what is said) for each event of a life, other than the
+    derivation's `own`, whose duration or count is not what a step used: an
+    `event` in the step's quality."""
+    now_held = {event['name']: event for event in environment.events}
+    out = []
+    for k, step in enumerate(steps):
+        for entry in step.get('quality', ()):
+            used = entry.get('event')
+            if not isinstance(used, Mapping) or used.get('name') == own:
+                continue
+            event = now_held.get(used.get('name'))
+            now_is = (None if event is None else
+                      (float(event['duration_s']), float(event['occurrences'])))
+            if now_is != (float(used['duration_s']), float(used['occurrences'])):
+                out.append((k, f'The event {used["name"]} was changed after step {k + 1} used it ('
+                            + ('not listed now' if now_is is None else
+                               f'{now_is[0]:g} s, {now_is[1]:g} times now') + ')'))
+    return out
+
+
 def findings(objects: Mapping[str, Any], record: DerivationRecord | None,
              environment: Any = None, event: Mapping[str, Any] | None = None
              ) -> list[tuple[str, str, str, bool]]:
@@ -761,6 +783,10 @@ def findings(objects: Mapping[str, Any], record: DerivationRecord | None,
                             (f'{what} was changed after step{"s" * (len(waits) != 1)} {numbers} '
                             f'used it ({"not listed now" if sha256 is None else sha256[:8]})'),
                             'Do the step again', True))
+    if environment is not None:
+        # mission and damage: the other events of the life a step used
+        out += [(steps[k]['stage'], said, 'Do the step again', True)
+                for k, said in _life_changed(steps, environment, record.event) if left([k])]
     latest = {entry['name']: (k, entry['sha256']) for k, step in enumerate(steps)
               for entry in step['produced']}
     for name, (k, recorded) in latest.items():
@@ -1061,7 +1087,8 @@ def replay(project: Any, record: DerivationRecord,
             continue
         beside, how = _looked_up(scratch, step)
         said['linked'] = _links_apart(step, beside)
-        key = StageCache.key(step, hashes, [beside, how])
+        # what the step kept of the service life it used is part of what its result rests on
+        key = StageCache.key(step, hashes, [beside, how, step.get('quality')])
         made = cache.get(key) if cache is not None else None
         if made is not None:
             said['cached'] = True
@@ -1076,6 +1103,8 @@ def replay(project: Any, record: DerivationRecord,
         else:
             before = set(scratch)
             alone = True
+            # an operation that reads the environment finds here what this step used of it
+            scratch.replaying = (record, k)
             try:
                 run(scratch, step['operation'], copy.deepcopy(step['params']))
             except KeyError as error:

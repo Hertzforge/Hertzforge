@@ -690,3 +690,25 @@ def test_a_file_with_an_environment_or_a_record_says_it_needs_this_schema(tmp_pa
     p.save(tmp_path / 'p.hforge')
     with h5py.File(tmp_path / 'p.hforge') as f:
         assert f.attrs['hertzforge_schema'] == 9
+
+
+def test_a_replayed_operation_finds_the_step_it_is_and_the_cache_holds_what_it_kept():
+    """An operation that reads the environment has none in a replay: it reads what its own
+    step recorded, which is then part of what the result rests on."""
+    p = Project()
+    p.add('One', flat(1.0))
+    p.add('Out', flat(3.0))
+    p.add('Record', DerivationRecord())
+    p.append_step('Record', 'reduce', 'any', {}, {}, ['One'], ['Out'],
+                  quality=[{'record': 'One', 'level': 3.0}])
+
+    def run(project, _operation, _params):
+        record, k = project.replaying
+        project.add('Out', flat(record.steps[k]['quality'][0]['level']))
+
+    cache = StageCache()
+    assert replay(p, p['Record'], run, cache)['matches']
+    assert replay(p, p['Record'], run, cache)['steps'][0]['cached']
+    p['Record']._steps[0]['quality'][0]['level'] = 4.0
+    said = replay(p, p['Record'], run, cache)
+    assert not said['steps'][0]['cached'] and not said['matches']

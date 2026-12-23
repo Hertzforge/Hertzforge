@@ -902,3 +902,9 @@ def test_the_ladder_lists_each_step_and_its_decibels():
         == ['environment limit', 'after duration']
     with pytest.raises(ValueError, match='starts at'):
         m.ladder(None, profile)
+
+
+def test_a_spectrum_written_here_says_how_far_it_is_over_the_service_it_stands_for():
+    assert m.over_service(_spec()) is None, 'service itself stands for nothing'
+    ratio, _where, _level, rms = m.over_service(_shortened(_steady(), level_db=3.0).asd)
+    assert ratio == pytest.approx(10.0 ** 0.3) and rms == pytest.approx(10.0 ** 0.15)

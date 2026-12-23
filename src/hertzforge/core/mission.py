@@ -335,6 +335,18 @@ def _over_service(asd: Psd, service: Sequence[Service], frequency: np.ndarray
     return float(ratio[at]), float(f[at]), float(highest[at]), rms
 
 
+def over_service(asd: Psd) -> tuple[float, float, float, float] | None:
+    """How far a spectrum written here is over the service it stands for, at
+    every line or breakpoint of its own: the largest ratio on the ASD
+    (infinite where service has no level), the frequency it is at, the
+    service level there, and the ratio on the overall rms against the
+    loudest event. None for a spectrum that is service itself."""
+    service = _stands_for(asd)
+    if not service:
+        return None
+    return _over_service(asd, service, np.asarray(asd.abscissa, dtype=float))
+
+
 def _judged(ratio: float, rms: float, where: str,
             acceptance: Acceptance | None, instead: str = '') -> str | None:
     """What the notes say of a test over the caps that somebody accepted,
