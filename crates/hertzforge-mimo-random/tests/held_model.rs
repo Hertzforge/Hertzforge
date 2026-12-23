@@ -174,6 +174,34 @@ fn a_start_at_level_goes_by_the_start_level_to_full_level() {
 }
 
 #[test]
+fn one_control_that_is_not_the_model_s_puts_the_own_schedule_back() {
+    let (mut svc, h) = at_sysid("held-one", FrfMode::Hold);
+    svc.begin_check_burst(&h, &[0.05; 4]).unwrap();
+    let b = recorded(burst(&mut svc));
+    // The model is 4 dB low at one control of four, on a twelfth of the lines: 2 percent
+    // of the lines of all the controls together.
+    let mut low = h;
+    let (lo, hi) = svc.band();
+    let cols = low.dims().2;
+    for l in lo..lo + (hi - lo) / 12 {
+        for j in 0..cols {
+            let v = low.get(l, 2, j) * C64::new(0.63, 0.0);
+            low.set(l, 2, j, v);
+        }
+    }
+    svc.adopt_model(low, None, &b).unwrap();
+    svc.start_at_level().unwrap();
+    let levels = run_to_full(&mut svc);
+    assert!(levels.contains(&-3.0), "the setup's own rungs: {levels:?}");
+    let checks = svc.start_checks();
+    assert_eq!(checks.len(), 1);
+    assert!(
+        !checks[0].passed && checks[0].lines_out > 0.08,
+        "{checks:?}"
+    );
+}
+
+#[test]
 fn a_response_that_is_not_the_model_s_puts_the_own_schedule_back() {
     let (mut svc, h) = at_sysid("held-drop", FrfMode::Hold);
     svc.begin_check_burst(&h, &[0.05; 4]).unwrap();
