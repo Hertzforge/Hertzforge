@@ -4,7 +4,6 @@
 	import FileBar from '$lib/project/FileBar.svelte';
 	import { hasFileMenu } from '$lib/project/files';
 	import type { AppState } from '$lib/app/state.svelte';
-	import { workspaceInfo } from '$lib/app/workspaces';
 	import { theme } from '$lib/theme/theme.svelte';
 	import ConnectionPill from './ConnectionPill.svelte';
 	import { db, STATE_WORDS } from '$lib/acquire/words';
@@ -45,7 +44,7 @@
 		</svg>
 		<span class="name">Hertzforge</span>
 		<span class="sep" aria-hidden="true">/</span>
-		<span class="ws">{workspaceInfo(app.workspace).title}</span>
+		<span class="ws">{app.info.title}</span>
 	</div>
 
 	<button class="trigger" data-testid="palette-trigger" onclick={() => (app.paletteOpen = true)} aria-keyshortcuts={isMac ? 'Meta+K' : 'Control+K'}>

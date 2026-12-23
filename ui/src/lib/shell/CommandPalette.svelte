@@ -6,7 +6,7 @@
 	import { checkForUpdates, hasUpdater } from './updates';
 	import { tick } from 'svelte';
 	import type { AppState } from '$lib/app/state.svelte';
-	import { workspaceInfo } from '$lib/app/workspaces';
+	import { moduleOf, workspaceInfo } from '$lib/app/workspaces';
 	import { theme } from '$lib/theme/theme.svelte';
 	import { fuzzyMatch, highlightRuns } from './fuzzy';
 	import Icon, { type IconName } from './Icon.svelte';
@@ -188,7 +188,8 @@
 	function openTool(opId: string) {
 		const op = app.catalog?.operations.find((o) => o.id === opId);
 		if (!op) return;
-		app.go(op.workspace);
+		// the form it opens is in the analysis module, for an operation Specify offers as well
+		app.go(moduleOf(op.workspace));
 		app.analyze.selectOp(op.id);
 		app.analyze.formRow = null;
 		app.analyze.openForm();

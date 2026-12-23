@@ -5,10 +5,10 @@
 	import { onMount } from 'svelte';
 	import { getApp } from '$lib/app/state.svelte';
 	import { hasFileMenu, listenForDrops, listenForFileMenu, listenForOpenedFiles } from '$lib/project/files';
-	import { workspaceInfo } from '$lib/app/workspaces';
 	import { theme } from '$lib/theme/theme.svelte';
 	import Acquire from '$lib/workspaces/Acquire.svelte';
 	import Analysis from '$lib/workspaces/Analysis.svelte';
+	import Specify from '$lib/workspaces/Specify.svelte';
 	import Simulate from '$lib/workspaces/Simulate.svelte';
 	import CommandPalette from './CommandPalette.svelte';
 	import { listenForUpdateMenu } from './updates';
@@ -170,7 +170,7 @@
 		}
 	}
 
-	const info = $derived(workspaceInfo(app.workspace));
+	const info = $derived(app.info);
 </script>
 
 <svelte:window onkeydown={onKey} />
@@ -184,7 +184,7 @@
 <div class="shell">
 	<TopBar {app} />
 	<div class="body" class:collapsed={app.railCollapsed} class:logged={app.runLog.shown && !app.runLog.windowed} class:alone={app.runLog.shown && !app.runLog.windowed && app.runLog.alone} style:--runlog-width="{app.runLog.width}px">
-		{#if !app.railCollapsed}<Rail workspaces={app.workspaces} current={app.workspace} onselect={(ws) => app.go(ws)} />{/if}
+		{#if !app.railCollapsed}<Rail workspaces={app.workspaces} current={app.workspace} onselect={(ws) => app.go(ws)} specify={app.specifyShown} onspecify={(on) => app.showSpecify(on)} />{/if}
 		<div class="workspace" hidden={app.runLog.shown && !app.runLog.windowed && app.runLog.alone}>
 			<div class="ws">
 			{#if simulateOpened}<div class="kept" hidden={app.workspace !== 'simulate'}><Simulate {app} /></div>{/if}
@@ -192,6 +192,8 @@
 				<Acquire {app} />
 			{:else if app.workspace === 'simulate'}
 				<!-- drawn above, where it stays -->
+			{:else if app.workspace === 'specify'}
+				<Specify {app} />
 			{:else if app.workspace === 'report'}
 				<Report {app} />
 			{:else}

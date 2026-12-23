@@ -80,8 +80,9 @@ import { baseName, confirmFirst, desktopRunFiles, printsInBrowser } from '$lib/p
 import { RunLogState } from '$lib/runlog/store.svelte';
 import { ownStorage } from './frameStorage';
 import { readConfig, type ShellConfig } from './config';
-import { ANALYSIS, canOpen, isWorkspace, moduleOf, offeredIn, shownWorkspaces, STUDIES, type WorkspaceInfo } from './workspaces';
+import { ANALYSIS, canOpen, isWorkspace, moduleOf, offeredIn, shownWorkspaces, SPECIFY, STUDIES, workspaceInfo, type WorkspaceInfo } from './workspaces';
 import { SpecifyState } from './specify.svelte';
+import { keepSpecifyShown, specifyShown } from './specifySetting';
 
 /** The options a row offers by name for a param that has none of its own, valued as the param is typed. */
 export function offered(param: ParamDescriptor, words: Record<string, string>): ParamOption[] {
@@ -2889,6 +2890,8 @@ export class AppState {
 	readonly control: ServiceClient;
 
 	workspace = $state<Workspace>('signals');
+	/** The Specify workspace is in the rail (`showSpecify`). */
+	specifyShown = $state(specifyShown());
 	/** The last workspace shown other than Report: the template Generate Report starts from. */
 	lastModule = $state<Workspace | null>(null);
 	paletteOpen = $state(false);
@@ -3432,13 +3435,25 @@ export class AppState {
 
 	/** The rail's workspaces: without a control service, the analysis and the report alone. */
 	get workspaces(): WorkspaceInfo[] {
-		return shownWorkspaces(this.config.control);
+		return shownWorkspaces(this.config.control, this.specifyShown);
+	}
+
+	/** The workspace on show, for its name: Specify's own, which `workspaceInfo` gives as Analysis. */
+	get info(): WorkspaceInfo {
+		return this.workspace === 'specify' ? SPECIFY : workspaceInfo(this.workspace);
+	}
+
+	/** Show the Specify workspace in the rail or take it out, and keep the choice; taken out while it is open, Analysis opens. */
+	showSpecify(on: boolean): void {
+		this.specifyShown = on;
+		keepSpecifyShown(on);
+		if (!on && this.workspace === 'specify') this.workspace = ANALYSIS;
 	}
 
 	go(workspace: Workspace): void {
 		if (!canOpen(workspace, this.config.control)) workspace = ANALYSIS;
 		const entering = workspace === 'acquire' && this.workspace !== 'acquire';
-		this.workspace = moduleOf(workspace);
+		this.workspace = workspace === 'specify' && this.specifyShown ? workspace : moduleOf(workspace);
 		if (entering) this.tests.open();
 	}
 
