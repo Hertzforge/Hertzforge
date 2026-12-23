@@ -1080,6 +1080,10 @@ def save_shapes(shapes: ShapeSet, group: h5py.Group) -> None:
         _write_strings(group, 'reference_only', shapes.reference_only)
     if any(getattr(shapes, 'scale_reference', ())):
         _write_strings(group, 'scale_reference', shapes.scale_reference)
+    # simulated or measured, written only when something said, as a
+    # data object's is
+    if getattr(shapes, 'source', None) is not None:
+        group.attrs['source'] = shapes.source
 
 
 def load_shapes(group: h5py.Group) -> ShapeSet:
@@ -1087,7 +1091,7 @@ def load_shapes(group: h5py.Group) -> ShapeSet:
     reads back as None."""
     from ..core.shapes import ShapeSet
 
-    return ShapeSet(
+    shapes = ShapeSet(
         frequency=group['frequency'][()],
         damping=group['damping'][()],
         coordinate=_read_strings(group, 'coordinate'),
@@ -1104,6 +1108,10 @@ def load_shapes(group: h5py.Group) -> ShapeSet:
         scale_reference=(_read_strings(group, 'scale_reference')
                          if 'scale_reference' in group else None),
     )
+    if 'source' in group.attrs:
+        source = group.attrs['source']
+        shapes.source = source.decode('utf-8') if isinstance(source, bytes) else str(source)
+    return shapes
 
 
 def save_element_shapes(shapes: Any, group: h5py.Group) -> None:

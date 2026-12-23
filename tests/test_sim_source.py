@@ -169,3 +169,40 @@ def test_a_refresh_keeps_the_label():
     psds = project.compute_psds('Run')
     project.refresh(psds)
     assert project[psds].source == SIM
+
+
+@pytest.mark.parametrize('labels,label', [
+    ((HARDWARE, SIM), SIM), ((SIM, HARDWARE), SIM), ((None, SIM), SIM), ((SIM, SIM), SIM),
+    ((HARDWARE, HARDWARE), HARDWARE), ((None, None), None)])
+def test_a_merge_is_simulated_when_any_part_is(labels, label):
+    project = hertzforge.Project('merged')
+    for k, each in enumerate(labels, 1):
+        project.add(f'Run {k}', history(each))
+    merged = project.merge('Run 1', 'Run 2')
+    assert project[merged].source == label
+
+
+def test_merged_shape_sets_are_simulated_when_any_is():
+    project = hertzforge.Project('merged')
+    project.add('Measured', shapes(HARDWARE))
+    project.add('Solved', shapes(SIM))
+    assert project[project.merge('Measured', 'Solved')].source == SIM
+
+
+@pytest.mark.parametrize('label', [SIM, HARDWARE, None])
+def test_a_sheet_written_into_a_specification_keeps_its_label(label):
+    from hertzforge.core.author import SpecificationDraft
+
+    project = field_set(label, label)
+    spec = project.derive_specification(['Flight 1', 'Flight 2'])
+    draft = SpecificationDraft.from_specification(project[spec])
+    assert project.author_specification(spec, draft, replace=True) == spec
+    assert project[spec].source == label
+
+
+@pytest.mark.parametrize('label', [SIM, HARDWARE, None])
+def test_shapes_keep_the_label_through_a_save(tmp_path, label):
+    project = hertzforge.Project('modal')
+    project.add('Modes', shapes(label))
+    path = project.save(str(tmp_path / 'modal.hforge'))
+    assert getattr(native.load(path)['Modes'], 'source', None) == label

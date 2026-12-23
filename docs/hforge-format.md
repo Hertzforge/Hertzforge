@@ -357,7 +357,9 @@ this same attribute, and it is read as a time comparison.
 ## `shapes/`
 
     attrs   mass_unit ('' = undeclared), unscaled (no drive point, so
-            the modal masses are a convention, not a measurement)
+            the modal masses are a convention, not a measurement),
+            source ('SIM' or 'HARDWARE' as in `data/`; absent when not
+            known)
     dsets   frequency, damping, shape_matrix (modes × DOFs, complex
             where a source carried complex modes), modal_mass
             (complex where measured), coordinate, comment, description

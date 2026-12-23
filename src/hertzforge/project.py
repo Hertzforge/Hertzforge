@@ -5687,8 +5687,10 @@ class Project(dict):
                 own = draft.for_source(each) if spanning else draft
                 if own.sources:
                     own = own._copy(sources=[])
-                self[each] = _rewritten(self[each], own,
-                                        f'edited as a sheet on {each}')
+                rewritten = _rewritten(self[each], own,
+                                       f'edited as a sheet on {each}')
+                self._carry_label(rewritten, [each])
+                self[each] = rewritten
                 self.provenance[each] = {
                     'verb': 'author_specification', 'source': each,
                     'params': {'draft': own.as_dict(), 'into': True},
@@ -8767,6 +8769,7 @@ class Project(dict):
 
         names = tuple(self.name_of(n) for n in names)
         merged = merge_objects([self[n] for n in names])
+        self._carry_label(merged, names)
         group = self.object_group_of(names[0]) or []
         # the merged object rests on every file its parts were read from
         held = DataIndex([entry for entry in self.data_index
