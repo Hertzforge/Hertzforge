@@ -494,6 +494,19 @@ def test_a_tone_defeats_a_plateau_until_it_is_lifted():
     assert found.tones[0].amplitude == pytest.approx(2.0, rel=0.02)
 
 
+def test_a_match_names_the_tones_it_is_of(flights):
+    """So a class decided for the match can be given to each: every tone of
+    every record is in one match, once, and lies in its range."""
+    matched = match_tones(flights)
+    members = [each for tone in matched for each in tone.members]
+    assert sorted(members) == [(r, i) for r, finding in enumerate(flights)
+                               for i in range(len(finding.tones))]
+    for tone in matched:
+        assert len(tone.members) == tone.present
+        for r, i in tone.members:
+            assert tone.low <= flights[r].tones[i].frequency <= tone.high
+
+
 def test_bands_are_matched_by_frequency_and_levelled_by_density():
     found = [_find(_noise(30 + i) + _band(40 + i, ms, 300.0, 310.0)).confirmed()
              for i, ms in enumerate((0.2, 0.4))]

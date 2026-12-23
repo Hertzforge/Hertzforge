@@ -983,6 +983,7 @@ projects downloaded from hertzforge.com and opened like any other file.
 | `project.frame_length` | `{"source"?,"more"?,"derivation"?}` (a Reduce Data form's values) | `{"value","reason"}`: the frame length suggested for those records, in seconds, and why |
 | `project.high_pass_corner` | `{"data"}` (an Apply Action form's values) | `{"value","reason"}`: the corner suggested for a screened record, in hertz, and why |
 | `project.suggest_breakpoints` | `{"limit","shape"?,"max_overshoot_db"?,"slopes"?}` (a Shape Profile form's values) | `{"value","reason"}`: the fewest breakpoints that hold the overshoot wanted, and why in words. Nothing is applied |
+| `project.suggest_tone_band`, `project.suggest_tone_classes`, `project.suggest_taper` | a Find Tones, Lift Tones or Replication Reference form's values | `{"value","reason"}`: the value suggested for the field and why; with no `source`, the records of the event the form's `derivation` is of are read |
 | `project.show` | `{"objects","records"?,"part"?,"prefs"?,"span"?}` | `{"title","views","note","offers"}` |
 | `project.actions` | `{"objects","records"?,"part"?}` | `{"table"}` |
 | `project.journal` | `{}` | `{"lines"}` |

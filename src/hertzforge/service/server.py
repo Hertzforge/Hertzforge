@@ -55,6 +55,7 @@ from . import (
     frames,
     op_progress,
     ops_simulate,
+    ops_specify_tones,
     projects,
     reports,
     run_files,
@@ -103,7 +104,10 @@ PROJECT_METHODS = ('project.claim', 'project.join', 'project.new', 'project.open
                    'project.actions',
                    'project.setups', 'project.save_setup', 'project.open_setup',
                    'project.channel_table', 'project.put_channel_table',
-                   'project.seeds', 'project.seed', 'project.checksums', 'project.plant_file')
+                   'project.seeds', 'project.seed', 'project.checksums', 'project.plant_file',
+                   # ops_specify_tones: a value suggested for a field, and why
+                   'project.suggest_tone_band', 'project.suggest_tone_classes',
+                   'project.suggest_taper')
 # the Screen and Reduce stages (`ops_specify_screen`)
 PROJECT_METHODS += ('project.frame_length', 'project.high_pass_corner')
 
@@ -727,6 +731,9 @@ class Connection:
             # the whole form comes along; only what shapes the profile is read
             return await call(lambda state, given: suggest_breakpoints(
                 projects._open(state, method).project, given), self.project, params)
+        if method in ops_specify_tones.SUGGESTIONS:
+            # the whole form comes along, as for the element size
+            return await call(ops_specify_tones.suggestion, self.project, method, params)
         if method == 'project.entity_rows':
             _only(params, ('geometry', 'kind', 'family', 'groups', 'start', 'count'), method)
             page = await call(projects.entity_rows, self.project, params)
@@ -803,7 +810,10 @@ class Connection:
                 else:
                     scratch = _preview_copy(project, *(
                         values[p.name] for p in op.params
-                        if (p.kinds or p.verb) and values.get(p.name) in project))
+                        if (p.kinds or p.verb) and values.get(p.name) in project),
+                        # the further sources of an operation that reads several as one
+                        *(name for name in map(str.strip, str(values.get('more', '')).split('\n'))
+                          if name in project))
                 views, thinned = await self._ran(op, scratch, values, span=span)
                 if thinned:
                     zoom.mark(views, 'op.run', params)

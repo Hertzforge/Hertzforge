@@ -9816,6 +9816,106 @@
         "min_level": 1
       },
       {
+        "id": "project.find_tones",
+        "workspace": "specify",
+        "params": [
+          "source",
+          "records",
+          "more",
+          "more_records",
+          "resolution",
+          "rise_db",
+          "band",
+          "leave_out",
+          "match_percent",
+          "statistic",
+          "coverage",
+          "confidence",
+          "sigma_db",
+          "follow",
+          "tracked",
+          "classes",
+          "derivation"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.lift_tones",
+        "workspace": "specify",
+        "params": [
+          "source",
+          "records",
+          "more",
+          "more_records",
+          "resolution",
+          "rise_db",
+          "band",
+          "leave_out",
+          "match_percent",
+          "statistic",
+          "coverage",
+          "confidence",
+          "sigma_db",
+          "follow",
+          "tracked",
+          "classes",
+          "dof",
+          "derivation"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.mixed_specification",
+        "workspace": "specify",
+        "params": [
+          "floor",
+          "tones",
+          "narrowbands",
+          "seconds",
+          "sweep",
+          "sweep_seconds",
+          "fixed_hz",
+          "exclusion",
+          "derivation"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.margin_on_tones",
+        "workspace": "specify",
+        "params": [
+          "floor",
+          "tones",
+          "margin_db",
+          "derivation"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.replication_reference",
+        "workspace": "specify",
+        "params": [
+          "source",
+          "records",
+          "trim",
+          "leave_out",
+          "remove_mean",
+          "taper_s",
+          "high_pass",
+          "low_pass",
+          "filter_order",
+          "sample_rate",
+          "at_rest",
+          "scale",
+          "scale_reason",
+          "most_acceleration",
+          "most_velocity",
+          "most_displacement",
+          "derivation"
+        ],
+        "min_level": 1
+      },
+      {
         "id": "project.tone_readout",
         "workspace": "sine",
         "params": [
@@ -10364,6 +10464,18 @@
       },
       {
         "name": "project.suggest_breakpoints",
+        "min_level": 0
+      },
+      {
+        "name": "project.suggest_taper",
+        "min_level": 0
+      },
+      {
+        "name": "project.suggest_tone_band",
+        "min_level": 0
+      },
+      {
+        "name": "project.suggest_tone_classes",
         "min_level": 0
       },
       {

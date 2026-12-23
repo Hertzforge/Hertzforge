@@ -113,6 +113,18 @@ def unlisted(project: Any, derivation: str, names: Sequence[str]) -> str:
             f'{", ".join(apart)} are not listed as sources of {event}.')
 
 
+def read_alike(project: Any, derivation: str, names: Sequence[str]) -> str:
+    """What the derivation's event says of these sources that an operation reading every record
+    alike does not use: a weight, an uncertainty adder, or that one is not among them; '' for
+    nothing."""
+    listed = listed_sources(project, derivation)
+    weighed = [name for name in names if name in listed
+               and (listed[name]['weight'] != 1.0 or listed[name]['uncertainty_db'] != 0.0)]
+    said = (f'The weight and the uncertainty adder of {", ".join(weighed)} were not applied: '
+            'every record is read alike.' if weighed else '')
+    return ' '.join(each for each in (said, unlisted(project, derivation, names)) if each)
+
+
 def drawn_sources(project: Any, chosen: Sequence[tuple[str, Sequence[int]]]
                   ) -> tuple[list[dict[str, Any]], tuple[Any, Any]]:
     """(the curves of the chosen records of each source, the axes they are on), each drawn as

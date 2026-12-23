@@ -153,6 +153,9 @@ VERBS = {f'project.{name}': verb for name, verb in {
     'life_damage': 'Life Damage', 'damage_test': 'Damage Test',
     'compress_test': 'Compress Time', 'damage_test_margin': 'Damage Margin',
     'suggest_test_track': 'Suggest Track',
+    # ops_specify_tones: tones and replication
+    'find_tones': 'Find Tones', 'lift_tones': 'Lift Tones', 'mixed_specification': 'Add Tones',
+    'margin_on_tones': 'Tone Margin', 'replication_reference': 'Replication Reference',
 }.items()}
 
 MODULES: dict[str, tuple[str, ...]] = {f'project.{name}': modules for name, modules in {

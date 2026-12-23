@@ -374,6 +374,12 @@ export const ROW_GLYPHS: Record<string, string> = {
 	'project.compress_test': 'fatigue',
 	'project.damage_test_margin': 'ratio',
 	'project.suggest_test_track': 'report',
+	// ops_specify_tones: tones and replication
+	'project.find_tones': 'amplitude',
+	'project.lift_tones': 'field_limit',
+	'project.mixed_specification': 'specification',
+	'project.margin_on_tones': 'edit',
+	'project.replication_reference': 'curves',
 	'self.activate': 'geometry',
 	'self.basis': 'link',
 	'self.copy': 'copy',

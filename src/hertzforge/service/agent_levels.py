@@ -64,6 +64,10 @@ METHODS: dict[str, int | None] = {
     'project.high_pass_corner': OBSERVE,
     # combining, shaping and margins for a random event
     'project.suggest_breakpoints': OBSERVE,
+    # ops_specify_tones: a value suggested for a field, and why
+    'project.suggest_tone_band': OBSERVE,
+    'project.suggest_tone_classes': OBSERVE,
+    'project.suggest_taper': OBSERVE,
     'project.journal': OBSERVE,
     'project.show': OBSERVE,
     'project.element_values': OBSERVE,
@@ -413,6 +417,12 @@ OPERATIONS: dict[str, int | None] = {
     'project.compress_test': PLAN,
     'project.damage_test_margin': PLAN,
     'project.suggest_test_track': PLAN,
+    # ops_specify_tones: tones and replication
+    'project.find_tones': PLAN,
+    'project.lift_tones': PLAN,
+    'project.mixed_specification': PLAN,
+    'project.margin_on_tones': PLAN,
+    'project.replication_reference': PLAN,
 }
 
 

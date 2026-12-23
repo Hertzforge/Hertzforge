@@ -1827,6 +1827,9 @@ class MatchedTone:
     each. `order` is set where it was matched by order. `simulated` says any
     of its records was. `tracked` says which level of a tracked tone
     `values` holds, 'highest' or 'record'; None where no record tracked it.
+    `members` are its tones, as (index into the findings, index into that
+    finding's `tones`), so that a class decided for the match can be given to
+    each.
     """
 
     frequency: float
@@ -1844,6 +1847,7 @@ class MatchedTone:
     simulated: bool = False
     notes: tuple[str, ...] = ()
     tracked: str | None = None
+    members: tuple[tuple[int, int], ...] = ()
 
     @property
     def amplitude(self) -> float:
@@ -2029,15 +2033,17 @@ def match_tones(findings: Sequence[ToneFinding], *,
     for (r, family), group in zip(families, speeds):
         for i, order in family.members:
             placed.setdefault((r, i), (group, order))
-    every = [(r, tone, placed.get((r, i))) for r, finding in enumerate(findings)
+    every = [(r, i, tone, placed.get((r, i))) for r, finding in enumerate(findings)
              for i, tone in enumerate(finding.tones)]
     where, apart = _closest_first(
-        [(r, tone.frequency) for r, tone, _at in every], tolerance,
-        [at for _r, _tone, at in every])
+        [(r, tone.frequency) for r, _i, tone, _at in every], tolerance,
+        [at for _r, _i, _tone, at in every])
     groups: dict[int, dict[int, FoundTone]] = {}
     orders: dict[int, int] = {}
-    for (r, tone, at), group in zip(every, where):
+    held: dict[int, list[tuple[int, int]]] = {}
+    for (r, i, tone, at), group in zip(every, where):
         groups.setdefault(group, {})[r] = tone
+        held.setdefault(group, []).append((r, i))
         if at is not None:
             orders[group] = at[1]
     simulated = any(f.source == SIM for f in findings)
@@ -2096,7 +2102,8 @@ def match_tones(findings: Sequence[ToneFinding], *,
             present=len(tones), records=len(findings),
             values=tuple(float(v) for v in values), statistic=word,
             order=orders.get(group), simulated=simulated, notes=tuple(notes),
-            tracked=None if not followed else HIGHEST if highest else RECORD))
+            tracked=None if not followed else HIGHEST if highest else RECORD,
+            members=tuple(held[group])))
     return sorted(made, key=lambda t: t.frequency)
 
 

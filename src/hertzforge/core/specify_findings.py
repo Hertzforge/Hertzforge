@@ -153,6 +153,14 @@ KINDS: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
                            ('keep', 'reject_channel'), True),
     'pseudo_velocity': ('Pseudo-velocity over the severity line', 'keep',
                         (), False),
+    # tones on a random floor, and a replication reference
+    # (`service.ops_specify_tones`)
+    'tones_undecided': ('Tones without a class', 'review', ('keep',), True),
+    'floor_unbalanced': ('Floor and tones do not add up', 'review',
+                         ('keep',), True),
+    'reference_scaled': ('Reference not at its measured level', 'review',
+                         ('keep', 'choose_another_segment',
+                          'use_another_station'), True),
     # a shortened test
     'extreme_response_over_service': (
         'Extreme response over service', 'lengthen_test',

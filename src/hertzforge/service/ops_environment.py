@@ -543,6 +543,15 @@ STAGE_OPERATIONS: dict[str, tuple[Offered, ...]] = {
                     Offered('project.issue_to_classical_shock', ('shock', 'replication')),
                     Offered('project.issue_to_twr', ('shock', 'replication'))),
 }
+# ops_specify_tones: tones on a random floor, and replication, before Add Step
+for _stage, _offered in {
+        'reduce': (Offered('project.find_tones', _DENSITY),),
+        'combine': (Offered('project.lift_tones', _DENSITY),),
+        'shape': (Offered('project.mixed_specification', ('random_and_tones',)),),
+        'margin_duration': (Offered('project.margin_on_tones', ('random_and_tones',)),),
+        'check_issue': (Offered('project.replication_reference', ('replication',)),)}.items():
+    STAGE_OPERATIONS[_stage] = (*STAGE_OPERATIONS[_stage][:-1], *_offered,
+                                STAGE_OPERATIONS[_stage][-1])
 
 # the Screen and Reduce stages (`ops_specify_screen`)
 STAGE_OPERATIONS['screen'] = (Offered('project.screen_data'),
