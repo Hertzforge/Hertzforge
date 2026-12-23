@@ -35,8 +35,7 @@ here, and `from_drives` reads it from an FRF.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -423,8 +422,3 @@ def from_limits(prediction: LimitPrediction) -> list[SpecifyFinding]:
                     if notch.outside else 'The specification has no lower limit to hold the '
                     'notch to.')))
     return out
-
-
-def merged(first: StationCheck, findings: Sequence[SpecifyFinding]) -> StationCheck:
-    """The check with more findings after its own."""
-    return replace(first, findings=[*first.findings, *findings])

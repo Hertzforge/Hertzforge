@@ -158,28 +158,32 @@ def _issue_notes(issue: Mapping[str, Any]) -> list[str]:
     return out
 
 
-def tones_with(project: Any, name: str) -> str | None:
-    """The sine specification a floor's tones are in: for an issued one, the
-    last its derivation made or read that is still as it was then; for any
-    other, the one an object group holds beside it.
-
-    An issued specification leaves the group it was made in for its
-    environment's, where a sine specification is another issue's."""
+def tones_of(objects: Mapping[str, Any], record: Any) -> str | None:
+    """The sine specification a derivation made or read last that is still
+    in `objects` as it was then, by the name it has now."""
     from ..core.environment import content_hash
     from ..core.sine import SineSweepSpecification
 
-    issue = issue_of(project, name)
-    if issue is None:
-        return _tones_beside(project, name)
-    record = project.get(issue['record'])
     for step in reversed(getattr(record, 'steps', [])):
         for entry in [*reversed(step['produced']), *step['reads']]:
             now = record.aliases.get(entry['name'], entry['name'])
-            obj = project.get(now)
+            obj = objects.get(now)
             if isinstance(obj, SineSweepSpecification) \
                     and content_hash(obj) == entry['sha256']:
                 return now
     return None
+
+
+def tones_with(project: Any, name: str) -> str | None:
+    """The sine specification a floor's tones are in: for an issued one, the
+    last its derivation made or read (`tones_of`); for any other, the one an
+    object group holds beside it.
+
+    An issued specification leaves the group it was made in for its
+    environment's, where a sine specification is another issue's."""
+    issue = issue_of(project, name)
+    return _tones_beside(project, name) if issue is None \
+        else tones_of(project, project.get(issue['record']))
 
 
 def offers(project: Any, module: str) -> list[dict[str, Any]]:
@@ -473,4 +477,4 @@ def fingerprint_matches(project: Any, origin: Mapping[str, Any]) -> bool:
 
 
 __all__ = ['FILLS', 'SeedRefused', 'apply', 'checksum', 'fingerprint_matches', 'issue_of', 'offers',
-           'seed', 'tones_with']
+           'seed', 'tones_of', 'tones_with']

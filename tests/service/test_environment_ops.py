@@ -403,7 +403,7 @@ def specification(points=3, channels=2, **limits):
         np.linspace(20.0, 2000.0, points), level,
         response_dof=[f'{k + 1}Z+' for k in range(channels)],
         reference_dof=[f'{k + 1}Z+' for k in range(channels)],
-        ordinate_dim='acceleration**2/frequency', ordinate_unit='(m/s**2)**2/Hz',
+        ordinate_dim='acceleration**2/frequency', ordinate_unit='g**2/Hz',
         **{name: factor * level for name, factor in limits.items()})
     spec.source = HARDWARE
     return spec
