@@ -341,7 +341,12 @@ def test_the_forms_agree_on_a_smooth_mission_and_part_at_a_narrow_peak():
     natural = np.array([100.0, 190.0, 200.0, 400.0])
     life = _mission(peak, frequencies=natural)
     closed = m.synthesize(life, 600.0).asd.ordinate[0]
-    index = m.synthesize(life, 600.0, form='damage_index').asd.ordinate[0]
+    # the index repeats the line, and a spectrum drawn from there to the
+    # points beside it is far louder than service overall
+    with pytest.raises(ValueError, match='over the caps'):
+        m.synthesize(life, 600.0, form='damage_index')
+    index = m.synthesize(life, 600.0, form='damage_index',
+                         acceptance=m.Acceptance('A. Owner')).asd.ordinate[0]
     assert index[2] / index[0] == pytest.approx(100.0, rel=1e-9)
     assert index[1] / index[0] == pytest.approx(1.0, rel=1e-9)
     assert closed[2] / closed[0] < 10.0
@@ -363,7 +368,8 @@ def test_outside_the_band_only_the_closed_form_writes_a_level():
     index = m.synthesize(life, 600.0, form='damage_index')
     assert list(index.asd.abscissa) == [50.0, 100.0]
     assert any('left out' in note for note in index.notes)
-    assert list(m.synthesize(life, 600.0).asd.abscissa) == [50.0, 100.0, 400.0]
+    closed = m.synthesize(life, 600.0, acceptance=m.Acceptance('A. Owner'))
+    assert list(closed.asd.abscissa) == [50.0, 100.0, 400.0]
 
 
 def test_the_round_trip_is_close_for_a_smooth_target():
@@ -390,7 +396,9 @@ def test_a_test_that_stops_at_its_band_says_what_its_ends_lack(form, b):
     more changes."""
     life = _mission(_steady(data=_spec((5.0, 8000.0))), b=b,
                     frequencies=octave_frequencies(20.0, 2000.0, 6))
-    test = m.synthesize(life, 60.0, form=form)
+    # 60 to 1 is over the caps at b = 4, which is not what is read here
+    test = m.synthesize(life, 60.0, form=form,
+                        acceptance=m.Acceptance('A. Owner'))
     assert -3.6 < test.level_error_db[0] < -3.0
     assert -3.0 < test.level_error_db[-1] < -2.5
     said, = (n for n in test.notes if 'stops at' in n)
@@ -467,7 +475,9 @@ def test_a_line_between_octaves_is_found_and_a_smooth_mission_is_quiet():
     peak = _steady(data=Psd(f, line[None], response_dof=['1X+'],
                             ordinate_dim=[DENSITY]))
     octaves = 63.0 * 2.0 ** np.arange(5)
-    test = m.synthesize(_mission(peak, frequencies=octaves), 3600.0)
+    # the closed form writes the line's damage at 126 Hz, over the caps
+    test = m.synthesize(_mission(peak, frequencies=octaves), 3600.0,
+                        acceptance=m.Acceptance('A. Owner'))
     at = test.between_frequency[int(np.argmin(test.between_error_db))]
     assert at == pytest.approx(103.0, rel=0.01)
     assert any('between the natural' in n for n in test.notes)
@@ -596,6 +606,140 @@ def test_the_caps_refuse_just_over_and_pass_at_the_cap(exponent, convention):
         m.compress(limit * 1.01, test_duration=1.0, **kwargs)
     m.compress(limit * 1.01, test_duration=1.0,
                acceptance=m.Acceptance('A. Owner'), **kwargs)
+
+
+def _shortened(event, **options):
+    given = {'exponent': B, 'convention': 'rms_exponent', 'q': Q,
+             'frequencies': FN, **options}
+    return m.compress_event(event, **given)
+
+
+@pytest.mark.parametrize('form', m.FORMS)
+def test_a_synthesis_is_held_to_the_caps_of_the_simple_rule(form):
+    """46 to 1 at b = 4 is 6.78 on the ASD, 2.6 on the rms, whichever way
+    the test is written."""
+    life = _mission(_steady(duration=4600.0), b=4.0)
+    with pytest.raises(ValueError, match='over the caps of 2 and 4'):
+        m.synthesize(life, 100.0, form=form)
+    who = m.Acceptance('A. Owner', 'one article left')
+    test = m.synthesize(life, 100.0, form=form, acceptance=who)
+    assert test.asd_ratio == pytest.approx(46 ** 0.5, rel=0.01)
+    assert test.rms_ratio == pytest.approx(46 ** 0.25, rel=0.02)
+    said, = (n for n in test.notes if 'A. Owner' in n)
+    assert f'{test.asd_ratio:.3g} on the ASD' in said
+    assert 'one article left' in said
+    # 46 to 1 at 7.5 is 2.78 on the ASD: nobody is asked
+    plain = m.synthesize(_mission(_steady(duration=4600.0)), 100.0, form=form,
+                         acceptance=who)
+    assert plain.asd_ratio == pytest.approx(46 ** (2 / 7.5), rel=0.01)
+    assert not any('A. Owner' in n for n in plain.notes)
+
+
+def test_the_users_factor_counts_toward_the_caps():
+    life = _mission(_steady())
+    with pytest.raises(ValueError, match='over the caps'):
+        m.synthesize(life, 3600.0, user_damage_factor=4.1 ** (B / 2))
+
+
+def test_a_level_where_service_has_none_takes_an_acceptance():
+    """The closed form writes one from resonators driven off resonance."""
+    life = _mission(_steady(data=_spec((20.0, 200.0))),
+                    frequencies=[50.0, 100.0, 400.0])
+    with pytest.raises(ValueError, match='no service level at 400 Hz'):
+        m.synthesize(life, 3600.0)
+
+
+def test_a_history_is_held_to_the_caps_by_the_level_that_does_its_damage():
+    life = _mission(m.Event('road', _noise(10.0), 3600.0),
+                    frequencies=NATURAL)
+    level = m.synthesize(life, 3600.0).asd.ordinate[0]
+    test = m.synthesize(life, 360.0)
+    assert np.allclose(test.asd.ordinate[0] / level, 10 ** (2 / B))
+    assert test.asd_ratio == pytest.approx(10 ** (2 / B))
+    with pytest.raises(ValueError, match='over the caps'):
+        m.synthesize(life, 3600.0 / 200.0)
+
+
+def test_a_second_compression_is_judged_against_the_first_ones_event():
+    """6 dB and 6 dB are each inside the cap and 15.8 on the ASD together.
+    The comment used to call that within the cap."""
+    once = _shortened(_steady(), level_db=6.0)
+    again = m.Event('again', once.asd, once.compression.test_duration,
+                    steady_gaussian=True)
+    (first,) = again.service
+    assert first.name == 'cruise' and first.duration == 3600.0
+    assert np.array_equal(first.asd.ordinate, _spec().ordinate)
+    with pytest.raises(ValueError, match='15.8 on the ASD.*over the caps'):
+        _shortened(again, level_db=6.0)
+    with pytest.raises(ValueError, match='over the caps'):
+        m.synthesize(_mission(again), again.exposure / 4.0 ** (B / 2))
+    who = m.Acceptance('A. Owner')
+    twice = _shortened(again, level_db=6.0, acceptance=who)
+    said, = (n for n in twice.notes if 'A. Owner' in n)
+    assert '15.8 on the ASD' in said
+    assert 'within the cap' not in twice.asd.comment[0]
+    assert twice.asd.stands_for == once.asd.stands_for
+    # inside the caps together, nobody is asked, and the notes say what
+    # it stands for
+    small = _shortened(_steady(), level_db=2.0)
+    small = m.Event('small', small.asd, small.compression.test_duration,
+                    steady_gaussian=True)
+    done = _shortened(small, level_db=2.0)
+    assert any('3600 s' in n and '+4.00 dB' in n for n in done.notes)
+
+
+def test_a_margin_or_a_floor_does_not_hide_a_compression():
+    once = _shortened(_steady(), level_db=5.0)
+    for made in (m.with_margin(once.asd, 1.5), m.raised(once.asd, 1.5),
+                 m.with_floor(m.raised(once.asd, 1.5), 'nasa_component').asd):
+        again = m.Event('again', made, 60.0, steady_gaussian=True)
+        assert again.service[0].name == 'cruise'
+        with pytest.raises(ValueError, match='over the caps'):
+            _shortened(again, level_db=0.0)
+
+
+def test_a_synthesized_test_carries_what_it_stands_for():
+    life = _mission(m.Series('life', (
+        _steady('low'), m.Event('road', _noise(10.0), 600.0))),
+        frequencies=NATURAL)
+    test = m.synthesize(life, 1000.0)
+    again = m.Event('again', test.asd, 1000.0, steady_gaussian=True)
+    assert [each.name for each in again.service] == ['low', 'road']
+    with pytest.raises(ValueError, match='over the caps'):
+        _shortened(again, frequencies=NATURAL, level_db=6.0)
+
+
+def test_compressing_a_compression_adds_the_two():
+    kwargs = {'exponent': B, 'convention': 'rms_exponent'}
+    once = m.compress(3600.0, level_db=4.0, **kwargs)
+    with pytest.raises(ValueError, match='over the caps'):
+        m.compress(once, level_db=4.0, **kwargs)
+    twice = m.compress(once, level_db=1.0, **kwargs)
+    assert twice.total_db == pytest.approx(5.0)
+    assert twice.service_duration == once.test_duration
+    assert twice.original_duration == 3600.0
+    who = m.Acceptance('A. Owner')
+    over = m.compress(once, level_db=4.0, acceptance=who, **kwargs)
+    assert any('A. Owner' in n and '6.31 on the ASD' in n for n in over.notes)
+
+
+def test_a_test_longer_than_service_says_it_is_quieter():
+    """100 times longer at 7.5 on the rms is 5.33 dB down."""
+    down = m.compress(60.0, exponent=B, convention='rms_exponent',
+                      test_duration=6000.0)
+    event = _shortened(_steady(duration=60.0), test_duration=6000.0)
+    whole = m.synthesize(_mission(_steady(duration=60.0)), 6000.0)
+    for made in (down, event, whole):
+        said, = (n for n in made.notes if 'below service' in n)
+        assert 'longer' in said and '5.3' in said
+    asked = m.compress(60.0, exponent=B, convention='rms_exponent',
+                       level_db=-3.0)
+    assert any('3.00 dB below service' in n for n in asked.notes)
+    for made in (m.compress(60.0, exponent=B, convention='rms_exponent',
+                            test_duration=60.0),
+                 _shortened(_steady(), test_duration=60.0),
+                 m.synthesize(_mission(_steady()), 60.0)):
+        assert not any('below service' in n for n in made.notes)
 
 
 def test_an_event_for_replication_is_never_compressed():
