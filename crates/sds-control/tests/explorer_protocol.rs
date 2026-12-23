@@ -10,7 +10,7 @@ use hertzforge_station::StationBuildError;
 use sds_control::server::Service;
 use sds_control::station::FixedScanner;
 use serde_json::{json, Value};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use support::{options, serve, Client};
 
 const LONG: Duration = Duration::from_secs(30);
@@ -203,11 +203,29 @@ async fn explorer_a_run_through_the_protocol_from_configure_to_stop() {
     let again = c.ok("explorer.survey", json!({"since": rev})).await;
     assert!(again["points"].is_null() || again["revision"] != rev);
     let cl = c.ok("explorer.survey.clear", json!({})).await;
-    assert!(cl["revision"].as_u64().unwrap() > rev.as_u64().unwrap());
+    let cleared = cl["revision"].as_u64().unwrap();
+    assert!(cleared > rev.as_u64().unwrap());
 
-    // The live frame reaches a connection without a subscription.
-    c.wait_for("explorer.live", LONG, |e| e.topic() == "explorer.live")
-        .await;
+    // The tone held at the clear is measured again. The stop waits for that point: the
+    // stop ramp adds none, and a survey with no point has no file in the run folder.
+    let deadline = Instant::now() + LONG;
+    loop {
+        let sv = c.ok("explorer.survey", json!({})).await;
+        if sv["revision"].as_u64().unwrap() > cleared {
+            assert!(!sv["points"].as_array().unwrap().is_empty(), "{sv}");
+            break;
+        }
+        assert!(Instant::now() < deadline, "no point after the clear: {sv}");
+        c.pump(Duration::from_millis(20)).await;
+    }
+
+    // The live frame reaches a connection without a subscription. `wait_for` also looks
+    // at the events already read, so the time keeps it to one that comes from here on.
+    let from = Instant::now();
+    c.wait_for("explorer.live", LONG, |e| {
+        e.topic() == "explorer.live" && e.at > from
+    })
+    .await;
 
     // Stop from an observer: the controlled stop, then the end.
     let mut o = Client::connect(addr).await;
