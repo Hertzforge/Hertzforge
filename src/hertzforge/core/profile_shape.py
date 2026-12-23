@@ -502,7 +502,9 @@ def plateau(limit: FieldLimit, max_overshoot_db: float = OVERSHOOT_DB,
         For an allowance that is negative or not finite; a set of slopes
         that is empty, not finite or without zero; free slopes over more
         than `MOST_LINES` lines; or a limit no such profile can follow
-        within the allowance, naming the frequency where it fails.
+        within the allowance, naming the frequency where it fails. A
+        tone left in the spectra does this: lift the tones first
+        (`core.tones.lift_tones`).
     """
     allowance = _allowance(max_overshoot_db)
     f, y = limit.frequencies, limit.levels_db
@@ -551,7 +553,9 @@ def plateau(limit: FieldLimit, max_overshoot_db: float = OVERSHOOT_DB,
 def _no_profile(f: np.ndarray, at: int, allowance: float, what: str) -> str:
     where = f[min(at, len(f) - 1)]
     return (f'no profile with {what} stays within {allowance:g} dB of the '
-            f'limit past {where:g} Hz; allow more overshoot, or other slopes')
+            f'limit past {where:g} Hz. If a tone stands there, lift the tones '
+            'off the spectra first (core.tones.lift_tones) and fit the floor; '
+            'otherwise allow more overshoot, or other slopes')
 
 
 # ---- breakpoints against overshoot ---------------------------------------

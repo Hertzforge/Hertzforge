@@ -15,11 +15,14 @@ import pytest
 
 from hertzforge.core.averaging import Averaging
 from hertzforge.core.data import SIM, Specification, TimeHistory
+from hertzforge.core.field_limit import field_limit, gather
 from hertzforge.core.mixed_mode import MixedSpecification
+from hertzforge.core.profile_shape import plateau
 from hertzforge.core.sine import LOG, SineSweepSpecification
 from hertzforge.core.tone_readout import leakage
 from hertzforge.core.tones import (
     ORDER_LINES,
+    across_records,
     broadband_floor,
     find_candidates,
     find_tones,
@@ -414,6 +417,46 @@ def test_the_level_is_the_statistic_asked_for(flights):
     assert given.statistic == 'limit' and seen == [3, 3, 3, 1]
     with pytest.raises(ValueError, match='envelope'):
         match_tones(flights, statistic='median')
+
+
+def test_a_tones_level_takes_the_same_limit_as_the_floor(flights):
+    """The order found in all three records: its level is the mean of the
+    three in decibels and k standard deviations over it: 1.645 of a known
+    3 dB at P95/50, or the k asked for of the scatter estimated."""
+    plain = match_tones(flights)
+    seen = [t for t in plain if t.present == 3]
+    db = 10 * np.log10(seen[0].values)
+    take = across_records('mean_k', k=2.0)
+    alone = [t for t in plain if t.present == 1]
+    assert alone
+    with pytest.raises(ValueError, match='in 1 of 3 records: one record has no'):
+        match_tones(flights, statistic=take)
+    assert 10 * np.log10(take(np.array(seen[0].values))) == pytest.approx(
+        db.mean() + 2.0 * db.std(ddof=1), abs=1e-9)
+    known = match_tones(flights, statistic=across_records(
+        coverage=0.95, confidence=0.5, sigma_db=3.0))
+    assert known[0].statistic == 'tolerance limit'
+    assert 10 * np.log10(known[0].mean_square) == pytest.approx(
+        db.mean() + 1.6449 * 3.0, abs=1e-3)
+
+
+def test_a_tone_defeats_a_plateau_until_it_is_lifted():
+    """A floor of 1e-3 over 960 frames scatters by about 0.2 dB, so with
+    the tone off it a flat line holds it; the tone stands 20 dB up."""
+    found = _find(_noise(31) + _sine(200.0, 2.0), 512).confirmed()
+    assert [t.kind for t in found.tones] == ['sine']
+
+    def limit(psd):
+        return field_limit(gather(psd, band=(20.0, 900.0)), 'envelope')
+
+    with pytest.raises(ValueError, match='lift the tones') as refused:
+        plateau(limit(found.psd))
+    assert 'tones.lift_tones' in str(refused.value)
+    lifted = lift_tones(found.psd, found.tones, averaging=found.averaging)
+    fit = plateau(limit(lifted.floor))
+    assert fit.segments == 1 and fit.met
+    assert fit.levels == pytest.approx(FLOOR * np.ones(2), rel=0.25)
+    assert found.tones[0].amplitude == pytest.approx(2.0, rel=0.02)
 
 
 def test_bands_are_matched_by_frequency_and_levelled_by_density():

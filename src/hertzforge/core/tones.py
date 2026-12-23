@@ -99,6 +99,7 @@ import numpy as np
 
 from .averaging import Averaging
 from .data import SIM, Psd, TimeHistory, _even_steps
+from .field_limit import CONFIDENCE, COVERAGE, FieldSet, field_limit
 from .kurtosis import kurtosis
 from .mixed_mode import MixedSpecification, Narrowband, Tone
 from .sine import (
@@ -1511,6 +1512,37 @@ def _statistic(statistic: str | Callable[[np.ndarray], float]
     return known[statistic], str(statistic)
 
 
+def across_records(statistic: str = 'tolerance', *, coverage: float = COVERAGE,
+                   confidence: float = CONFIDENCE, k: float | None = None,
+                   sigma_db: float | None = None
+                   ) -> Callable[[np.ndarray], float]:
+    """A limit of `core.field_limit` as the statistic of `match_tones`, so a
+    tone's level over the records is taken as the floor's is.
+
+        named = STATISTIC_PRESETS['P95/50']
+        matched = match_tones(found, statistic=across_records(
+            coverage=named.coverage, confidence=named.confidence))
+
+    The arguments are `field_limit.field_limit`'s, and it refuses what that
+    refuses: a tone in one record has no scatter to estimate, so a tolerance
+    limit of it needs `sigma_db`. The count is of the records the tone is in.
+    The levels are mean squares or densities, so decibels are 10 log10, and
+    a factor in them is the same in decibels on a tone's amplitude.
+    """
+    def limit(values: np.ndarray) -> float:
+        rows = np.asarray(values, dtype=float).reshape(-1, 1)
+        names = [f'record {i + 1}' for i in range(len(rows))]
+        # one line: the statistic is taken line by line, so its frequency
+        # and quantity are never read
+        return float(field_limit(
+            FieldSet(np.ones(1), rows, names, [''] * len(rows), 'psd', ''),
+            statistic, coverage=coverage, confidence=confidence, k=k,
+            sigma_db=sigma_db).levels[0])
+
+    limit.__name__ = f'{statistic} limit'
+    return limit
+
+
 def match_tones(findings: Sequence[ToneFinding], *,
                 statistic: str | Callable[[np.ndarray], float] = 'envelope',
                 tolerance: float = MATCH_SHARE, speed: float = SPEED_SHARE
@@ -1529,8 +1561,8 @@ def match_tones(findings: Sequence[ToneFinding], *,
         One per record.
     statistic : {'envelope', 'mean'} or callable, default 'envelope'
         How one level is taken from the records': the largest, the mean, or
-        a function of an array returning a number, so the limit used for the
-        floor can be passed. It is given mean squares for a sine and densities
+        a function of an array returning a number; `across_records` makes one
+        of the limit used for the floor. It is given mean squares for a sine and densities
         for a narrow band, both squares of the record's units as the floor's
         density is, and only from the records the tone is in.
     tolerance : float, default `MATCH_SHARE`
@@ -1604,7 +1636,12 @@ def match_tones(findings: Sequence[ToneFinding], *,
             (t.kind or t.suggestion) == NARROWBAND for t in tones) else SINE)
         band = seems == NARROWBAND
         values = np.array([t.level if band else t.mean_square for t in tones])
-        value = float(take(values))
+        try:
+            value = float(take(values))
+        except ValueError as error:
+            raise ValueError(f'the tone near {tones[0].frequency:.4g} Hz, in '
+                             f'{len(values)} of {len(findings)} records: '
+                             f'{error}') from error
         if not (np.isfinite(value) and value > 0.0):
             raise ValueError(f'{word} gave {value} for the tone near '
                              f'{tones[0].frequency:.4g} Hz, from {len(values)} '
