@@ -1,0 +1,10 @@
+[package]
+name = "hertzforge-lanxi-proto"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+publish = false
+
+# The LAN-XI wire protocol with nothing around it: no dependencies, no socket and
+# no thread. Bytes in, checked messages out, so all of it is tested without a module.
+[dependencies]

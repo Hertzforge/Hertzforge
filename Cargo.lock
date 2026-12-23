@@ -1119,6 +1119,10 @@ name = "hertzforge-ipc"
 version = "0.1.54"
 
 [[package]]
+name = "hertzforge-lanxi-proto"
+version = "0.1.54"
+
+[[package]]
 name = "hertzforge-law-band-average-math"
 version = "0.1.54"
 dependencies = [

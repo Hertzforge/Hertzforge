@@ -281,6 +281,10 @@ const REVIEWED_CONTROLLER_CRATES: &[&str] = &[
 /// backend. Its `[dependencies]` are `hertzforge-hal`, `hertzforge-channel-table` and
 /// `libloading` (ISC), which loads the MIT-licensed `uldaq` library at run time; no
 /// native library is linked. deny.toml lets only the station factory name it.
+///
+/// `hertzforge-lanxi-proto` was written here as well (2026-12-22), from the vendor's
+/// published guide: the LAN-XI wire protocol. It has no dependencies and opens no
+/// socket, and no crate depends on it yet.
 const IMPORTED_CONTROLLER_CRATES: &[&str] = &[
     "hertzforge-calibration",
     "hertzforge-automation",
@@ -299,6 +303,7 @@ const IMPORTED_CONTROLLER_CRATES: &[&str] = &[
     "hertzforge-hal-sim",
     "hertzforge-host",
     "hertzforge-ipc",
+    "hertzforge-lanxi-proto",
     "hertzforge-mimo-random",
     "hertzforge-mimo-shock",
     "hertzforge-mimo-mixed",
