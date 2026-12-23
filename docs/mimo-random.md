@@ -369,8 +369,11 @@ with a weight of 1 is the same as a limit channel on that response.
   be excluded at the gate.
 - A reference written in table coordinates can carry limited motions beside it, in the file
   `table_coordinates.json` in its folder. The setup asks for them by that file's checksum. The
-  controller works out each motion's weights from the sensors in the file and checks them against
-  the setup's own transformation; a file that does not match is refused before arming.
+  file's sensors must be the control channels, in the same order and by name: each sensor has the
+  name of its channel, or the channel's node and direction (`12X+`). The controller works out each
+  motion's weights from the sensors' positions and directions, and checks them against the setup's
+  own transformation and the weights the file states. A file that does not match is refused before
+  arming, and the message names the channels.
 - The setup's check lists every virtual limit as the run would hold it. There is no field for
   them on this page yet: they are sent in the setup by a client of the control service. A setup
   file that has them and is opened here is not carried whole, and the page names what it left out.

@@ -500,6 +500,15 @@ fn sensors() -> Vec<Sensor> {
     out
 }
 
+/// Twelve controls named as [`sensors`] are, then six drives.
+fn corner_table() -> Value {
+    let mut rows = table(12, 0, 6);
+    for (row, s) in rows.as_array_mut().unwrap().iter_mut().zip(sensors()) {
+        row["description"] = json!(s.label);
+    }
+    rows
+}
+
 const RAD: &str = "rad/s**2";
 
 /// The transformation of [`sensors`] with rotations in [`RAD`], six rows by twelve.
@@ -575,6 +584,7 @@ fn table_reference(dir: &Path, ceiling: f64) -> String {
                    "RX": "specified", "RY": "specified", "RZ": "limited"},
         "source": "synthetic", "ceilings_psd": {"RZ": vec![ceiling; f.len()]},
         "frequencies_hz": f, "free_highest_psd": {}, "findings": [],
+        "limited_motions": {"RZ": {"weights": transformation()[60..], "unit": RAD}},
     });
     write_motions(dir, &motions);
     hash.trim_start_matches("sha256:").to_owned()
@@ -609,7 +619,7 @@ async fn the_limited_motions_beside_a_reference_are_held_and_a_mismatch_is_refus
     let svc = Service::with_options(o);
     let addr = serve(svc).await;
     let mut c = Client::connect(addr).await;
-    controller(&mut c, table(12, 0, 6)).await;
+    controller(&mut c, corner_table()).await;
     let dir = std::env::temp_dir().join(format!("sds-mimo-table-motions-{}", std::process::id()));
     let reference = table_reference(&dir, 40.0);
     let good = read_json(&dir.join("table_coordinates.json"));
@@ -626,7 +636,7 @@ async fn the_limited_motions_beside_a_reference_are_held_and_a_mismatch_is_refus
             "0 sensors and the setup 12 controls",
         ),
         (
-            |m, _| m["sensors"].as_array_mut().unwrap().swap(0, 1),
+            |m, _| m["sensors"][4]["position"] = json!([-10, 14, 2]),
             "other weights",
         ),
         (|m, _| m["units"]["RX"] = json!("g/in"), "other weights"),
@@ -707,4 +717,135 @@ async fn the_limited_motions_beside_a_reference_are_held_and_a_mismatch_is_refus
         "{e}"
     );
     std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The sensors of the file are the setup's control channels by name, one for one and in
+/// their order. On this layout exchanging the X sensors of corners 1 and 4 leaves every
+/// specified motion's weights as they were and changes only the limited one's, so the
+/// weights alone cannot tell; a yaw read that way is 3.5 dB low.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_sensor_that_is_not_its_control_channel_refuses_the_limited_motions() {
+    let svc = Service::with_options(real_options());
+    let addr = serve(svc).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c, corner_table()).await;
+    let dir = std::env::temp_dir().join(format!("sds-mimo-table-sensors-{}", std::process::id()));
+    let reference = table_reference(&dir, 40.0);
+    let good = read_json(&dir.join("table_coordinates.json"));
+    type Change = fn(&mut Value);
+    let cases: [(&str, Change, &[&str]); 9] = [
+        (
+            "two sensors exchanged whole",
+            |m| m["sensors"].as_array_mut().unwrap().swap(0, 9),
+            &["Corner 1 X", "Corner 4 X", "channel 1", "channel 10"],
+        ),
+        (
+            "two sensors' places exchanged under their own names",
+            |m| {
+                let at = m["sensors"][0]["position"].clone();
+                m["sensors"][0]["position"] = m["sensors"][9]["position"].clone();
+                m["sensors"][9]["position"] = at;
+            },
+            &["RZ", "Corner 1 X", "Corner 4 X"],
+        ),
+        (
+            "a sensor missing",
+            |m| {
+                m["sensors"].as_array_mut().unwrap().remove(3);
+            },
+            &["11 sensors", "channel 4", "Corner 2 X"],
+        ),
+        (
+            "a sensor too many",
+            |m| {
+                let mut s = m["sensors"][0].clone();
+                s["label"] = json!("Corner 5 X");
+                m["sensors"].as_array_mut().unwrap().push(s);
+            },
+            &["13 sensors", "Corner 5 X"],
+        ),
+        (
+            "a sensor no channel is named for",
+            |m| m["sensors"][3]["label"] = json!("Corner 9 X"),
+            &["Corner 9 X", "channel 4", "Corner 2 X"],
+        ),
+        (
+            "one name twice",
+            |m| m["sensors"][3]["label"] = json!("Corner 1 X"),
+            &["Corner 1 X", "twice"],
+        ),
+        (
+            "a direction that is another axis",
+            |m| m["sensors"][3]["direction"] = json!([0, 1, 0]),
+            &["other weights", "Corner 2 X"],
+        ),
+        (
+            "a direction reversed",
+            |m| m["sensors"][3]["direction"] = json!([-1, 0, 0]),
+            &["other weights", "Corner 2 X"],
+        ),
+        (
+            "no weights stated for the limited motion",
+            |m| {
+                m.as_object_mut().unwrap().remove("limited_motions");
+            },
+            &["limited_motions"],
+        ),
+    ];
+    for (what, change, words) in cases {
+        let mut m = good.clone();
+        change(&mut m);
+        write_motions(&dir, &m);
+        let r = c
+            .call(
+                "mimo_random.setup",
+                json!({"setup": table_setup(&dir, &reference)}),
+            )
+            .await;
+        assert_eq!(r["error"]["reason"], "setup_invalid", "{what}: {r}");
+        let said = errors(&r["error"]);
+        assert!(
+            said.iter().any(
+                |(k, _, m)| k == "virtual_limit_refused" && words.iter().all(|w| m.contains(w))
+            ),
+            "{what}: {said:?}"
+        );
+    }
+    // A channel with no name of its own is known by its node and direction, and one a
+    // name and another a node and direction both fit is ambiguous.
+    write_motions(&dir, &good);
+    let mut rows = corner_table();
+    rows[0]["description"] = json!("");
+    rows[0]["node"] = json!(1);
+    rows[0]["direction"] = json!("X+");
+    set_rows(&mut c, &rows).await;
+    let mut m = good.clone();
+    m["sensors"][0]["label"] = json!("1X+");
+    write_motions(&dir, &m);
+    c.ok(
+        "mimo_random.setup",
+        json!({"setup": table_setup(&dir, &reference), "dry_run": true}),
+    )
+    .await;
+    rows[1]["description"] = json!("1X+");
+    set_rows(&mut c, &rows).await;
+    let e = c
+        .refused(
+            "mimo_random.setup",
+            json!({"setup": table_setup(&dir, &reference)}),
+        )
+        .await;
+    assert!(
+        errors(&e).iter().any(|(_, _, m)| m.contains("1X+")
+            && m.contains("channel 1")
+            && m.contains("channel 2")),
+        "{e}"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+async fn set_rows(c: &mut Client, rows: &Value) {
+    let rev = c.ok("channels.get", json!({})).await["revision"].clone();
+    c.ok("channels.set", json!({"revision": rev, "channels": rows}))
+        .await;
 }

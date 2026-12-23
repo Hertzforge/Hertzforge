@@ -38,6 +38,9 @@ pub const DEFAULT_LAW: &str = "pinv_closed";
 pub struct ControlRow {
     pub channel: u32,
     pub label: String,
+    /// The channel's node and direction as the table states them (`12X+`), the name the
+    /// analysis side knows it by; empty when either is not stated.
+    pub dof: String,
     pub unit: String,
     pub alarm_db: [f64; 2],
     pub abort_db: [f64; 2],
@@ -764,9 +767,17 @@ pub fn parse(setup: &Value, ctx: &SetupContext<'_>) -> Result<(MimoSetup, Report
                 format!("Channel {channel} is listed twice as a control; list each channel once."),
             ));
         }
+        let dof = row_of(channel)
+            .and_then(|r| {
+                let direction = r.analysis.direction.trim();
+                let node = r.analysis.node?;
+                (!direction.is_empty()).then(|| format!("{node}{direction}"))
+            })
+            .unwrap_or_default();
         controls.push(ControlRow {
             channel,
             label,
+            dof,
             unit,
             alarm_db,
             abort_db,

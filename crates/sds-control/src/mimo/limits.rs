@@ -4,12 +4,19 @@
 //! They come from two places. The setup lists them (`channels.virtual_limits`), each
 //! with its weights; or the setup asks for the limited motions a reference folder
 //! carries beside its reference (`channels.reference_limits`), in the file
-//! `table_coordinates.json` the analysis side writes. That file holds the sensors'
-//! geometry and each limited motion's ceiling, not its weights, so the weights are
-//! worked out here with the controller's own rigid-body fit
-//! ([`hertzforge_reference::rigid`]) and held to the setup's response transformation: the
-//! rows of the motions the reference specifies must come out as the setup's own, which
-//! pins the sensors' order and the rotations' unit.
+//! `table_coordinates.json` the analysis side writes. That file is held to the setup three
+//! ways, and one that fails any is refused:
+//!
+//! - its sensors are the control channels by name, one for one and in their order
+//!   ([`match_sensors`]);
+//! - the weights are worked out here from the sensors' positions and directions, with the
+//!   controller's own rigid-body fit ([`hertzforge_reference::rigid`]), and those of the
+//!   motions the reference specifies must be the setup's own response transformation, which
+//!   also pins the rotations' unit;
+//! - those of each limited motion must be the ones the file states for it.
+//!
+//! No one of them is enough. On a symmetric layout, exchanging two sensors can leave every
+//! specified motion's weights as they were and change only a limited one's.
 //!
 //! [`on_grid`] is the one place both become what the run is given. It is called when the
 //! setup is checked, when the run starts and never on the loop's thread.
@@ -464,6 +471,9 @@ struct TableCoordinates {
     states: BTreeMap<String, String>,
     frequencies_hz: Vec<f64>,
     ceilings_psd: BTreeMap<String, Vec<f64>>,
+    /// Each limited motion's weights, one per sensor in their order, as the writer had
+    /// them; `None` in a file without them.
+    limited_weights: Option<BTreeMap<String, Vec<f64>>>,
 }
 
 impl TableCoordinates {
@@ -518,6 +528,15 @@ impl TableCoordinates {
                 .iter()
                 .map(|(k, x)| Ok((k.clone(), list(x, k)?)))
                 .collect::<Result<_, String>>()?,
+            limited_weights: match &v["limited_motions"] {
+                Value::Null => None,
+                _ => Some(
+                    table("limited_motions")?
+                        .iter()
+                        .map(|(k, x)| Ok((k.clone(), list(&x["weights"], "weights")?)))
+                        .collect::<Result<_, String>>()?,
+                ),
+            },
         })
     }
 }
@@ -608,6 +627,111 @@ fn caret(unit: &str) -> String {
     unit.replace("**", "^")
 }
 
+/// A control channel as a message names it.
+fn named(c: &ControlRow) -> String {
+    format!("channel {} \"{}\"", c.channel, c.label)
+}
+
+/// The channels whose weights in `have` are not those in `want`, the furthest first and at
+/// most four, in words; `None` when the rows agree. A weight that is not a number differs.
+fn differing(want: &[f64], have: &[f64], controls: &[ControlRow]) -> Option<String> {
+    let size = want.iter().fold(0.0f64, |a, x| a.max(x.abs()));
+    if have.len() != want.len() {
+        return Some(format!(
+            "their count ({} weights for {})",
+            have.len(),
+            want.len()
+        ));
+    }
+    let mut off: Vec<(f64, &ControlRow)> = want
+        .iter()
+        .zip(have)
+        .map(|(a, b)| (a - b).abs())
+        .zip(controls)
+        .filter(|(d, _)| d.is_nan() || *d > ROW_TOL * size)
+        .collect();
+    off.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let names: Vec<String> = off.iter().take(4).map(|(_, c)| named(c)).collect();
+    (!names.is_empty()).then(|| names.join(", "))
+}
+
+/// The sensors are the control channels, one for one and in their order, by name: a
+/// channel's name in the table, or its node and direction. The weights go to the controls
+/// by position, so a sensor that is not its channel is refused, and so is a name that fits
+/// two channels.
+fn match_sensors(sensors: &[Sensor], controls: &[ControlRow]) -> Result<(), String> {
+    let mut of_sensor = Vec::with_capacity(sensors.len());
+    let mut unknown = Vec::new();
+    for (k, s) in sensors.iter().enumerate() {
+        let label = s.label.trim();
+        if sensors[..k].iter().any(|o| o.label.trim() == label) {
+            return Err(format!("it names sensor \"{label}\" twice"));
+        }
+        let fits: Vec<usize> = (0..controls.len())
+            .filter(|&i| {
+                let c = &controls[i];
+                !label.is_empty() && (c.label == label || c.dof == label)
+            })
+            .collect();
+        match fits[..] {
+            [] => unknown.push(format!("\"{label}\"")),
+            [i] => of_sensor.push((k, i)),
+            _ => {
+                let all: Vec<String> = fits.iter().map(|&i| named(&controls[i])).collect();
+                return Err(format!(
+                    "its sensor \"{label}\" fits more than one control ({}); give each channel \
+                     a name of its own",
+                    all.join(", ")
+                ));
+            }
+        }
+    }
+    let missing: Vec<String> = (0..controls.len())
+        .filter(|i| !of_sensor.iter().any(|(_, c)| c == i))
+        .map(|i| named(&controls[i]))
+        .collect();
+    let counts = format!(
+        "it has {} sensors and the setup {} controls, and they must be the same channels by \
+         name, in the same order",
+        sensors.len(),
+        controls.len()
+    );
+    if !(unknown.is_empty() && missing.is_empty()) {
+        let mut said = vec![counts];
+        if !unknown.is_empty() {
+            said.push(format!(
+                "no control is named for its {}",
+                unknown.join(", ")
+            ));
+        }
+        if !missing.is_empty() {
+            said.push(format!("it has no sensor for {}", missing.join(", ")));
+        }
+        return Err(said.join("; "));
+    }
+    let moved: Vec<String> = of_sensor
+        .iter()
+        .filter(|(k, i)| k != i)
+        .map(|&(k, i)| {
+            let here = controls
+                .get(k)
+                .map_or("there is no such control".to_owned(), |c| {
+                    format!("control {} is {}", k + 1, named(c))
+                });
+            format!(
+                "sensor {} \"{}\" is {} and {here}",
+                k + 1,
+                sensors[k].label.trim(),
+                named(&controls[i])
+            )
+        })
+        .collect();
+    if moved.is_empty() {
+        return Ok(());
+    }
+    Err(format!("{counts}; {}", moved.join("; ")))
+}
+
 fn motions(
     t: &TableCoordinates,
     setup: &MimoSetup,
@@ -615,13 +739,7 @@ fn motions(
     response: &super::setup::RealMatrix,
 ) -> Result<Vec<VirtualLimitRow>, String> {
     let n_c = setup.controls.len();
-    if t.sensors.len() != n_c {
-        return Err(format!(
-            "it has {} sensors and the setup {n_c} controls; they must be the same channels in \
-             the same order",
-            t.sensors.len()
-        ));
-    }
+    match_sensors(&t.sensors, &setup.controls)?;
     if let Some(c) = setup
         .controls
         .iter()
@@ -697,17 +815,11 @@ fn motions(
         };
         let (want, _) = weights(m)?;
         let have = &response.values[r * response.cols..(r + 1) * response.cols];
-        let size = want.iter().fold(0.0f64, |a, x| a.max(x.abs()));
-        if have.len() != n_c
-            || want
-                .iter()
-                .zip(have)
-                .any(|(a, b)| (a - b).abs() > ROW_TOL * size)
-        {
+        if let Some(at) = differing(&want, have, &setup.controls) {
             return Err(format!(
-                "its sensors give {m} other weights than the setup's response transformation; \
-                 use the transformation the reference was written with, over the same channels \
-                 in the same order"
+                "its sensors give {m} other weights than the setup's response transformation, \
+                 most at {at}; use the transformation the reference was written with, and check \
+                 those sensors' positions and directions"
             ));
         }
     }
@@ -724,6 +836,23 @@ fn motions(
                 .filter(|v| v.len() == t.frequencies_hz.len())
                 .ok_or_else(|| format!("{m} is limited and has no ceiling on the file's lines"))?;
             let (row, unit) = weights(m)?;
+            let stated = t
+                .limited_weights
+                .as_ref()
+                .and_then(|w| w.get(m))
+                .ok_or_else(|| {
+                    format!(
+                        "it states no weights for {m} (\"limited_motions\"), so they cannot be \
+                         checked; write the reference folder again"
+                    )
+                })?;
+            if let Some(at) = differing(&row, stated, &setup.controls) {
+                return Err(format!(
+                    "the weights it states for {m} are not the ones its sensors give, most at \
+                     {at}; check those sensors' positions and directions, and write the \
+                     reference folder again"
+                ));
+            }
             Ok(VirtualLimitRow {
                 label: m.to_owned(),
                 weights: row.into_iter().map(|w| C64::new(w, 0.0)).collect(),

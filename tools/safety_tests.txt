@@ -602,6 +602,7 @@ hertzforge-protocol     tests/sine_golden.rs                   a_dropped_require
 sds-control             tests/mimo_service.rs                  a_setup_with_a_changed_reference_file_or_a_rank_deficient_transform_is_refused  checked-input  a multiple-output setup with a changed reference is refused
 sds-control             tests/mimo_virtual_limits.rs           a_virtual_limit_that_cannot_be_used_is_refused_by_name    checked-input  a virtual limit that cannot be used is refused
 sds-control             tests/mimo_virtual_limits.rs           the_limited_motions_beside_a_reference_are_held_and_a_mismatch_is_refused checked-input  a limited-motions file that is not the setup's is refused
+sds-control             tests/mimo_virtual_limits.rs           a_sensor_that_is_not_its_control_channel_refuses_the_limited_motions checked-input  a limited-motions file whose sensors are not the control channels is refused
 
 # -------------------------------------------------------------------- authority
 hertzforge-backendd     src/lease.rs                           a_second_controller_is_refused_unless_it_asked_for_the_downgrade  authority  a second controller is refused
