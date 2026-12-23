@@ -7231,6 +7231,8 @@
           "margin_db",
           "max_breakpoints",
           "dof",
+          "weights",
+          "adders",
           "derivation"
         ],
         "min_level": 1
@@ -7844,7 +7846,8 @@
           "duration",
           "test",
           "test_record",
-          "test_duration"
+          "test_duration",
+          "derivation"
         ],
         "min_level": 1
       },
@@ -8867,7 +8870,8 @@
           "uniform",
           "form",
           "spacing",
-          "drawn"
+          "drawn",
+          "derivation"
         ],
         "min_level": 1
       },
@@ -8880,7 +8884,8 @@
           "column",
           "value",
           "entry",
-          "channels"
+          "channels",
+          "derivation"
         ],
         "min_level": 1
       },
@@ -8901,7 +8906,8 @@
           "specification",
           "frequency",
           "channels",
-          "drawn"
+          "drawn",
+          "derivation"
         ],
         "min_level": 1
       },
@@ -8912,7 +8918,8 @@
           "specification",
           "frequency",
           "channels",
-          "drawn"
+          "drawn",
+          "derivation"
         ],
         "min_level": 1
       },
@@ -8923,7 +8930,8 @@
           "specification",
           "decibels",
           "channels",
-          "drawn"
+          "drawn",
+          "derivation"
         ],
         "min_level": 1
       },
@@ -8937,7 +8945,8 @@
           "segments",
           "decibels",
           "channels",
-          "drawn"
+          "drawn",
+          "derivation"
         ],
         "min_level": 1
       },
@@ -9501,6 +9510,56 @@
         "min_level": 1
       },
       {
+        "id": "project.combine_sources",
+        "workspace": "specify",
+        "params": [
+          "source",
+          "records",
+          "more",
+          "more_records",
+          "statistic",
+          "coverage",
+          "confidence",
+          "k",
+          "above_db",
+          "sigma_db",
+          "weights",
+          "adders",
+          "dof",
+          "keep",
+          "derivation"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.shape_profile",
+        "workspace": "specify",
+        "params": [
+          "limit",
+          "shape",
+          "max_breakpoints",
+          "max_overshoot_db",
+          "slopes",
+          "over_db",
+          "dof",
+          "keep",
+          "derivation"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.add_margin",
+        "workspace": "specify",
+        "params": [
+          "specification",
+          "preset",
+          "margin_db",
+          "reason",
+          "derivation"
+        ],
+        "min_level": 1
+      },
+      {
         "id": "project.tone_readout",
         "workspace": "sine",
         "params": [
@@ -9564,7 +9623,8 @@
           "max_overshoot_db",
           "max_breakpoints",
           "rms",
-          "margin_db"
+          "margin_db",
+          "derivation"
         ],
         "min_level": 1
       },
@@ -10036,6 +10096,10 @@
       },
       {
         "name": "project.show",
+        "min_level": 0
+      },
+      {
+        "name": "project.suggest_breakpoints",
         "min_level": 0
       },
       {
