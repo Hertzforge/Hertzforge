@@ -302,23 +302,38 @@ fn the_law_file_declares_what_the_native_law_declares() {
 type Case = (&'static str, Vec<(&'static str, ParamVal)>, Vec<Param>);
 
 /// The law file runs as the native law does, at its defaults and with the FRF
-/// update, the reference's cross terms and a drive reduction; and a 1 percent
-/// change of the gain correction's rate is seen.
+/// update and the reference's cross terms, solved directly and by the fit with a drive
+/// reduction; and a 1 percent change of the gain correction's rate is seen.
 #[test]
 fn the_law_agrees_native_and_as_a_law_file() {
     let s = synthetic(25);
-    let cases: [Case; 2] = [
+    let cases: [Case; 3] = [
         ("defaults", Vec::new(), Vec::new()),
         (
-            "FRF update, cross terms, drive reduction",
+            "FRF update, cross terms",
             vec![
                 ("use_tf_update", ParamVal::Toggle(true)),
                 ("cross_terms", ParamVal::Choice("reference".into())),
+                ("drive_price", ParamVal::Number(0.003)),
+            ],
+            vec![
+                Param::new("use_tf_update", ParamValue::Toggle(true)),
+                Param::new("cross_terms", ParamValue::Choice("reference".into())),
+                Param::new("drive_price", ParamValue::Number(0.003)),
+            ],
+        ),
+        (
+            "FRF update, cross terms by the fit, drive reduction",
+            vec![
+                ("use_tf_update", ParamVal::Toggle(true)),
+                ("cross_terms", ParamVal::Choice("reference".into())),
+                ("cross_solve", ParamVal::Choice("fit".into())),
                 ("drive_reduction", ParamVal::Number(0.3)),
             ],
             vec![
                 Param::new("use_tf_update", ParamValue::Toggle(true)),
                 Param::new("cross_terms", ParamValue::Choice("reference".into())),
+                Param::new("cross_solve", ParamValue::Choice("fit".into())),
                 Param::new("drive_reduction", ParamValue::Number(0.3)),
             ],
         ),
