@@ -274,6 +274,50 @@ pub fn numeric(setup: &MimoSetup, mut report: Report, law: Option<LawRef>) -> Va
     }
 }
 
+/// The chance that a limit's measured check trips by scatter alone on any of
+/// [`SCATTER_LINES`] lines at the ceiling in any of [`SCATTER_LOOPS`] loops.
+fn run_chance(scatter: &Scatter, frames: usize, margin_db: f64) -> f64 {
+    any_of(
+        scatter.trip_chance(frames, margin_db),
+        SCATTER_LINES * SCATTER_LOOPS,
+    )
+}
+
+/// The fewest frames per loop at this margin, and the least margin (to 0.1 dB) at these
+/// frames, with which [`run_chance`] is at or under [`SCATTER_WARN`]: what the warning
+/// advises passes the check that gave it. `None` where none in reach does.
+fn scatter_advice(
+    scatter: &Scatter,
+    frames: usize,
+    margin_db: f64,
+) -> (Option<usize>, Option<f64>) {
+    // The first of `n` steps that is enough; each step scatters past less than the last.
+    let first = |n: usize, enough: &dyn Fn(usize) -> bool| {
+        let (mut lo, mut hi) = (0, n);
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            if enough(mid) {
+                hi = mid;
+            } else {
+                lo = mid + 1;
+            }
+        }
+        (lo < n).then_some(lo)
+    };
+    let more = |k: usize| frames + 1 + k;
+    let wider = |k: usize| ((margin_db * 10.0).floor() + 1.0 + k as f64) / 10.0;
+    (
+        first(MAX_FRAMES_PER_LOOP.saturating_sub(frames), &|k| {
+            run_chance(scatter, more(k), margin_db) <= SCATTER_WARN
+        })
+        .map(more),
+        first(200, &|k| {
+            run_chance(scatter, frames, wider(k)) <= SCATTER_WARN
+        })
+        .map(wider),
+    )
+}
+
 /// Warn of a limit whose measured check would trip by the scatter of one loop's estimate
 /// with the true level exactly at the ceiling, where the prediction holds it
 /// ([`hertzforge_mimo_random::scatter`]): one item for each margin in use. Only said:
@@ -311,12 +355,6 @@ fn limit_scatter(setup: &MimoSetup, report: &mut Report) {
         _ => EstimationWindow::Hann,
     };
     let scatter = Scatter::new(est.n_pts, est.overlap, window);
-    let run = |frames: usize, margin: f64| {
-        any_of(
-            scatter.trip_chance(frames, margin),
-            SCATTER_LINES * SCATTER_LOOPS,
-        )
-    };
     let percent = |p: f64| {
         if p > 0.99 {
             "over 99 %".to_owned()
@@ -325,19 +363,16 @@ fn limit_scatter(setup: &MimoSetup, report: &mut Report) {
         }
     };
     for (margin, names) in by_margin {
-        if !(margin > 0.0 && margin.is_finite()) || run(frames, margin) <= SCATTER_WARN {
+        if !(margin > 0.0 && margin.is_finite())
+            || run_chance(&scatter, frames, margin) <= SCATTER_WARN
+        {
             continue;
         }
         let line = scatter.trip_chance(frames, margin);
-        let more = (frames + 1..=MAX_FRAMES_PER_LOOP)
-            .find(|&k| run(k, margin) <= SCATTER_WARN)
-            .map(|k| format!("average about {k} frames per loop"));
-        let wider = (1..=200)
-            .map(|k| ((margin * 10.0).floor() + f64::from(k)) / 10.0)
-            .find(|&m| run(frames, m) <= SCATTER_WARN)
-            .map(|m| {
-                format!("set a margin of about {m} dB, which lets the level go that far over")
-            });
+        let (enough, wide) = scatter_advice(&scatter, frames, margin);
+        let more = enough.map(|k| format!("average {k} frames per loop"));
+        let wider =
+            wide.map(|m| format!("set a margin of {m} dB, which lets the level go that far over"));
         let ways: Vec<String> = more.into_iter().chain(wider).collect();
         report.warnings.push(Item::field(
             "limit_trips_by_scatter",
@@ -351,7 +386,7 @@ fn limit_scatter(setup: &MimoSetup, report: &mut Report) {
                 names.join(", "),
                 percent(line),
                 percent(any_of(line, SCATTER_LINES)),
-                percent(run(frames, margin)),
+                percent(run_chance(&scatter, frames, margin)),
                 100.0 * SCATTER_WARN,
                 ways.join(", or ")
             ),
@@ -490,4 +525,39 @@ fn reference_check(setup: &MimoSetup, report: &mut Report) -> ReferenceCheck {
         ));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What the scatter warning advises meets the chance it is advised for, by the
+    /// function the warning is decided with, and nothing less does.
+    #[test]
+    fn the_advised_frames_and_margin_meet_the_chance_the_warning_looks_for() {
+        for (window, overlap) in [
+            (EstimationWindow::Hann, 0.5),
+            (EstimationWindow::Hann, 0.75),
+            (EstimationWindow::Rectangular, 0.0),
+        ] {
+            let s = Scatter::new(2048, overlap, window);
+            for (frames, margin) in [(1usize, 3.0), (8, 3.0), (16, 3.0), (24, 3.0), (8, 4.5)] {
+                assert!(run_chance(&s, frames, margin) > SCATTER_WARN);
+                let (k, m) = scatter_advice(&s, frames, margin);
+                let (k, m) = (k.unwrap(), m.unwrap());
+                eprintln!(
+                    "{window:?} {overlap} {frames} frames {margin} dB: {k} frames ({:.3e}), {m} dB ({:.3e})",
+                    run_chance(&s, k, margin),
+                    run_chance(&s, frames, m)
+                );
+                assert!(run_chance(&s, k, margin) <= SCATTER_WARN);
+                assert!(run_chance(&s, frames, m) <= SCATTER_WARN);
+                assert!(run_chance(&s, k - 1, margin) > SCATTER_WARN);
+                assert!(run_chance(&s, frames, m - 0.1) > SCATTER_WARN);
+            }
+        }
+        // A margin no number of frames in reach holds.
+        let s = Scatter::new(2048, 0.5, EstimationWindow::Hann);
+        assert_eq!(scatter_advice(&s, 1024, 0.1).0, None);
+    }
 }

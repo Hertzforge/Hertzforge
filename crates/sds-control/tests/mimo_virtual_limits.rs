@@ -916,13 +916,13 @@ async fn a_margin_the_estimate_scatters_past_is_warned_about_and_not_changed() {
                 "8 frames",
                 "3 dB",
                 "1.2 %",
-                "21 %",
-                "33 frames",
-                "5.4 dB",
+                "22 %",
+                "34 frames",
+                "5.5 dB",
             ][..],
         ),
-        (16, None, Some(3.0), &["0.089 %", "1.8 %", "83 %"]),
-        (32, None, Some(3.0), &["32 frames", "33 frames"]),
+        (16, None, Some(3.0), &["0.098 %", "2 %", "86 %"]),
+        (33, None, Some(3.0), &["33 frames", "34 frames"]),
         (8, Some(3.0), None, &["channel 5", "1.2 %"]),
         (8, Some(3.0), Some(3.0), &["channel 5", "\"Lean\""]),
     ] {
@@ -946,6 +946,9 @@ async fn a_margin_the_estimate_scatters_past_is_warned_about_and_not_changed() {
     for (frames, physical, lean) in [
         (64, Some(3.0), Some(3.0)),
         (8, Some(6.0), Some(6.0)),
+        // What the warnings above advise.
+        (34, Some(3.0), Some(3.0)),
+        (8, Some(5.5), Some(5.5)),
         (8, None, None),
     ] {
         let r = c
