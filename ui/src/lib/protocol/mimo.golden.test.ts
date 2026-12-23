@@ -21,6 +21,8 @@ import type {
 	MimoValidation,
 	MimoOverrideParams,
 	MimoModelAcknowledgeParams,
+	MimoModelPreviewParams,
+	MimoModelPreviewResult,
 	MimoModelEvent,
 	MimoModelLoadParams,
 	MimoModelStoreParams,
@@ -62,6 +64,8 @@ describe('the goldens this suite reads', () => {
 			'request_mimo_random_model_store',
 			'request_mimo_random_model_load',
 			'request_mimo_random_model_acknowledge',
+			'request_mimo_random_model_preview',
+			'response_mimo_random_model_preview',
 			'response_mimo_random_model_store',
 			'event_mimo_random_model',
 			'request_mimo_random_override_prediction',
@@ -190,6 +194,17 @@ describe('the stored-model messages match their types', () => {
 		expect(load.params.untouched?.reason).toBe('Nothing was moved since the survey');
 		const stored = (readJson('response_mimo_random_model_store.json') as ResponseOk<MimoModelStoreResult>).result.model;
 		expect(stored.content_hash).toBe(load.params.content_hash);
+	});
+
+	it('a preview names the model a load then pins, and answers for every mode', () => {
+		const ask = readJson('request_mimo_random_model_preview.json') as Request<MimoModelPreviewParams>;
+		const load = readJson('request_mimo_random_model_load.json') as Request<MimoModelLoadParams>;
+		expect([ask.method, ask.params.path]).toEqual(['mimo_random.model.preview', load.params.path]);
+		const p = (readJson('response_mimo_random_model_preview.json') as ResponseOk<MimoModelPreviewResult>).result.preview;
+		expect(p.content_hash).toBe(load.params.content_hash);
+		expect([p.made.by, p.level.index, p.levels.length, p.ledger.last_own?.verdict, p.ledger.last?.verdict]).toEqual(['stored_from_test', 0, 1, 'current', 'compared_only']);
+		expect([p.modes.compare.allowed, p.modes.step.allowed, p.modes.start_at_level.refusal?.reason]).toEqual([true, true, 'start_at_level_refused']);
+		expect(p.comparison?.identity.setup).toBe('remounted');
 	});
 
 	it('the event carries the comparison, the reading and what the run waits for', () => {

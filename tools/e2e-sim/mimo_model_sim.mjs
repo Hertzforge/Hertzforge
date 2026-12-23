@@ -11,9 +11,11 @@
 //
 // 1. The run identifies unless told otherwise. After it, Store as a Model writes the
 //    identification into a new folder and shows its hash.
-// 2. The stored model is picked and loaded in Step: the service calls the setup re-mounted, and
-//    Start at Level is not offered. With the setup declared untouched it calls it the same, and
-//    Start at Level is. The run holds for the check, reads Current, and engages holding the model.
+// 2. The stored model is picked and previewed: how it was made, its hash, no check yet. A model
+//    changed in its folder after that is refused by the load. Loaded in Step, the service calls
+//    the setup re-mounted, and Start at Level is not offered. With the setup declared untouched it
+//    calls it the same, and Start at Level is. The run holds for the check, reads Current, and
+//    engages holding the model.
 // 3. On the same structure with one resonance moved, the check reads Changed and the run is
 //    blocked until a reason is given; it then goes on in Step.
 //
@@ -219,6 +221,8 @@ const phase = (p) => attr(p, 'mimo-predict', 'data-phase');
 
 /** Load what is entered, and wait for the service's report of it in `mode`. */
 async function load(p, mode) {
+	await tid(p, 'model-preview-go').click();
+	await until(p, 'the preview', async () => (await tid(p, 'model-preview').isVisible()) && (await tid(p, 'model-preview-go').isEnabled()), 30_000);
 	await until(p, 'the load to be offered', () => tid(p, 'model-load').isEnabled(), 30_000);
 	await tid(p, 'model-load').click();
 	await until(p, 'the model loaded', async () => (await tid(p, 'model-report').isVisible()) && (await attr(p, 'model-report', 'data-stale')) === 'false' && (await text(p, 'model-report')).includes(`Mode${mode}`), 30_000);
@@ -302,8 +306,23 @@ try {
 	await control(a);
 	await tid(a, 'source-model').click();
 	await tid(a, 'model-recent').selectOption(MODEL);
-	check('a stored model is picked from the recent ones, its hash with it', (await tid(a, 'model-hash').inputValue()) === hash);
-	check('Start at Level is not offered before the service has compared the setup', await tid(a, 'model-mode-start_at_level').isDisabled(), await text(a, 'model-level-why'));
+	await until(a, 'the preview', (p) => tid(p, 'model-preview').isVisible(), 30_000);
+	check('a stored model is picked from the recent ones and previewed: its hash, how it was made, no check yet', (await text(a, 'model-hash')) === hash && /Stored from a test, on the simulator/.test(await text(a, 'model-made')) && (await attr(a, 'model-last-verdict', 'data-verdict')) === '', `${await text(a, 'model-made')}; ${await text(a, 'model-last-verdict')}`);
+	await tid(a, 'model-preview').scrollIntoViewIfNeeded();
+	await shot(a, 'preview');
+	check('the preview compares the model with the setup in force', (await attr(a, 'model-compared', 'data-setup')) === 'remounted' && !(await tid(a, 'model-preview-unapplied').isVisible()) && !(await tid(a, 'model-report').isVisible()), await text(a, 'model-compared'));
+	await tid(a, 'model-compared').scrollIntoViewIfNeeded();
+	await shot(a, 'preview_compared');
+	check('Start at Level is not offered on a setup nobody vouches for', await tid(a, 'model-mode-start_at_level').isDisabled(), await text(a, 'model-level-why'));
+	const bin = path.join(MODEL, 'model.bin');
+	const whole = fs.readFileSync(bin);
+	const cut = Buffer.from(whole);
+	cut[cut.length >> 1] ^= 1;
+	fs.writeFileSync(bin, cut);
+	await tid(a, 'model-load').click();
+	await until(a, 'the refusal', (p) => tid(p, 'model-refusal').isVisible(), 30_000);
+	check('a model changed after its preview is refused by the load', !(await tid(a, 'model-report').isVisible()), await text(a, 'model-refusal'));
+	fs.writeFileSync(bin, whole);
 	await load(a, 'Step');
 	check('a setup nobody declares untouched is re-mounted, and Start at Level says why it is not offered', (await attr(a, 'model-report', 'data-setup')) === 'remounted' && (await tid(a, 'model-mode-start_at_level').isDisabled()), await text(a, 'model-level-why'));
 	await tid(a, 'model-report').scrollIntoViewIfNeeded();
@@ -341,6 +360,11 @@ try {
 	a = await openScreen(ctx, URL_);
 	await control(a);
 	check('the choice of a model is kept, and the untouched statement is not', (await attr(a, 'source-model', 'aria-checked')) === 'true' && !(await tid(a, 'model-untouched').isChecked()));
+	await tid(a, 'model-preview-go').click();
+	await until(a, 'the preview', (p) => tid(p, 'model-preview').isVisible(), 30_000);
+	check("the preview reads the ledger's last verdict", (await attr(a, 'model-last-verdict', 'data-verdict')) === 'current', await text(a, 'model-last-verdict'));
+	await tid(a, 'model-preview').scrollIntoViewIfNeeded();
+	await shot(a, 'preview_checked');
 	await tid(a, 'model-untouched').check({ force: true });
 	await fill(tid(a, 'model-untouched-why'), 'Believed untouched');
 	await load(a, 'Step');

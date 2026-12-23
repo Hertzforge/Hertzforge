@@ -1042,6 +1042,51 @@ MODEL_LOADED = {
     'check_seconds': 54, 'acknowledged': None, 'start_checks': [],
 }
 
+MODEL_LEDGER_ENTRY = {
+    'seq': 2, 'at_unix': 1794578400.5, 'kind': 'before_test', 'verdict': 'current',
+    'setup': 'same', 'source': 'SIM', 'unit_serial': 'SN 1',
+    'worst_third_octave': {'center_hz': 500, 'value': 0.0157},
+}
+
+#: What a preview says of the same model on a setup nobody vouches for.
+MODEL_PREVIEW = {
+    'path': '/home/operator/hertzforge/models/bracket', 'content_hash': MODEL_HASH,
+    'design': MODEL_IDENTITY['design'], 'unit': MODEL_IDENTITY['unit'],
+    'setup': {'station': {'kind': 'sim', 'devices': []}, 'controls': 2, 'limits': 0, 'drives': 2,
+              'declared': {'fixture': MODEL_IDENTITY['fixture'],
+                           'mounting': MODEL_IDENTITY['mounting'],
+                           'amplifier_gains': MODEL_IDENTITY['amplifier_gains']}},
+    'made': {'source': 'SIM', 'by': 'stored_from_test', 'at_unix': 1794492000.25,
+             'utc_offset_s': -25200,
+             'run': {'run_uid': '0f6c2b1e-5d1a-4a7e-9c55-2f1f7a3f9b10', 'test': 'mimo_random',
+                     'folder': '20261112-120000_mimo_random_m-0002'},
+             'software': '0.1.54'},
+    'band_hz': [160, 1500], 'df_hz': 2,
+    'levels': [{'overall_db': -20.1, 'seconds': 40.25}],
+    'level': {'index': 0, 'of': 1, 'overall_db': -20.1, 'chosen': 'highest', 'asked_db': None},
+    'ledger': {'path': '/home/operator/hertzforge/models/bracket.ledger.json', 'checks': 3,
+               'last': {**MODEL_LEDGER_ENTRY, 'seq': 3, 'at_unix': 1794664800, 'setup': 'other_unit',
+                        'verdict': 'compared_only', 'unit_serial': 'SN 2',
+                        'worst_third_octave': {'center_hz': 630, 'value': 0.31}},
+               'last_own': MODEL_LEDGER_ENTRY, 'problem': None},
+    'comparison': {
+        'run_id': 'm-0003',
+        'identity': {
+            **MODEL_LOADED['identity'], 'setup': 'remounted',
+            'not_same_because': ['nobody declared the setup untouched since the model was '
+                                 'measured']},
+        'cannot_stand_in_because': [], 'lines': MODEL_LOADED['lines'],
+        'outside': MODEL_LOADED['outside']},
+    'modes': {
+        'compare': {'allowed': True, 'refusal': None},
+        'step': {'allowed': True, 'refusal': None},
+        'start_at_level': {'allowed': False, 'refusal': {
+            'reason': 'start_at_level_refused',
+            'message': "Start at level is for the model's own unit and untouched setup: nobody "
+                       'declared the setup untouched since the model was measured. Load the '
+                       'model with mode step.'}}},
+}
+
 MIMO_TEXT_GOLDENS = {
     'request_mimo_random_setup': {
         'type': 'request', 'id': 31, 'method': 'mimo_random.setup',
@@ -1194,6 +1239,15 @@ MIMO_TEXT_GOLDENS = {
                    'level': {'overall_db': -18.5}, 'identity': MODEL_IDENTITY,
                    'untouched': {'reason': 'Nothing was moved since the survey'},
                    'check_after': True},
+    },
+    # A model looked at before it is loaded: nobody has said the setup is untouched.
+    'request_mimo_random_model_preview': {
+        'type': 'request', 'id': 46, 'method': 'mimo_random.model.preview',
+        'params': {'path': '/home/operator/hertzforge/models/bracket',
+                   'identity': MODEL_IDENTITY},
+    },
+    'response_mimo_random_model_preview': {
+        'type': 'response', 'id': 46, 'result': {'preview': MODEL_PREVIEW},
     },
     'request_mimo_random_model_acknowledge': {
         'type': 'request', 'id': 45, 'method': 'mimo_random.model.acknowledge',

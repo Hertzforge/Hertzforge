@@ -541,6 +541,13 @@ pub trait MimoRunDriver: Send {
     ) -> Result<serde_json::Value, MethodError> {
         Err(not_offered("Loading a model"))
     }
+    /// The setup a model would be loaded onto, and why none can be loaded now. A look:
+    /// nothing changes.
+    fn model_target(
+        &self,
+    ) -> Result<(Arc<super::setup::MimoSetup>, Option<MethodError>), MethodError> {
+        Err(not_offered("Previewing a model"))
+    }
     /// Play the check burst on the armed setup. It answers once the burst is taken;
     /// what it read is in the status.
     fn check_model(&mut self, _by: &str) -> Result<(), MethodError> {

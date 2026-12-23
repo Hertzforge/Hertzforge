@@ -590,8 +590,12 @@ gains. The channel table supplies the rest, so each gauge needs its node, direct
 type there, and each drive its node and direction. A stored model is never changed afterward.
 Beside its folder is a ledger that lists every check made against it.
 
-**Loading one.** A model is loaded before the start, by its folder and its content hash, in one of
-three modes:
+**Previewing one.** A preview reads a model's folder and changes nothing. It checks the files
+against the model's content hash, says what the model is, and says for each mode whether a load
+would be taken now, and if not, why. It allows nothing by itself: the load judges the setup again.
+
+**Loading one.** A model is loaded before the start, by its folder and the content hash the preview
+showed, in one of three modes. A folder that has changed since the preview is refused.
 
 | Mode | What the test does |
 |---|---|
@@ -609,13 +613,14 @@ more response or a wider band than the model was measured at, the load says wher
 lines are too coarse for the test, or that does not cover the test's band, is refused.
 
 **On the screen.** The choice is in Identification on the Control tab of Setup: Identify at the
-Start of the Run, or Start From a Stored Model. Enter the folder and its content hash, or pick a
-model this computer stored or loaded before; the hash is `content_hash` in the folder's
-`model.json`, and is shown when a model is stored. Loading applies the setup first when it has
-changed, then shows what the control service says of the model. Start at Level can be chosen once a load
-has found the same unit on an untouched setup. The check, its reading and the acknowledgement of a
-changed response are on the Predict page, and the Run view shows the model the run holds. After a
-run that identified, Store as a Model on the Run view opens the form on the Predict page.
+Start of the Run, or Start From a Stored Model. Enter the folder, or pick a model this computer
+stored or loaded before, and choose Preview Model. It shows how and when the model was made, its
+levels and its last verdict, and compares it with the setup the control service holds. Say what is
+on the station now, compare again, and load. Loading applies the setup first when it has changed.
+Start at Level can be chosen once a preview or a load has found the same unit on an untouched
+setup. The check, its reading and the acknowledgement of a changed response are on the Predict page,
+and the Run view shows the model the run holds. After a run that identified, Store as a Model on the
+Run view opens the form on the Predict page.
 
 **The check.** Before it uses the model, the run measures the noise floor and holds. Ask for the
 check: every drive plays independent low-level random noise for 40 s at the identification level,

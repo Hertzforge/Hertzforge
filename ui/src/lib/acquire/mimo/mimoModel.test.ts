@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { RequestError, ServiceClient } from '$lib/protocol/client.svelte';
 import { createControlServer } from '$lib/protocol/mock/control';
 import { mockSocketFactory } from '$lib/protocol/mock/socket';
-import type { MimoModelCheck, MimoModelEvent, MimoModelStatus, MimoModelVerdict, MimoPhase, MimoStatus, MimoValidation } from '$lib/protocol/mimo';
+import type { MimoModelCheck, MimoModelEvent, MimoModelPreview, MimoModelStatus, MimoModelVerdict, MimoPhase, MimoStatus, MimoValidation } from '$lib/protocol/mimo';
 import type { ChannelRow } from '$lib/protocol/types';
 import { AcquireState } from '../store.svelte';
 import { refusalTitle } from '../words';
@@ -22,12 +22,17 @@ import {
 	extentWords,
 	gateWords,
 	identityWhy,
+	ledgerWords,
 	levelWords,
+	levelsWords,
 	loadParams,
 	loadWhy,
+	madeWords,
 	modelName,
+	previewParams,
 	readModelDraft,
 	remember,
+	saidByPreview,
 	sortingWords,
 	startAtLevelWhy,
 	storeParams,
@@ -39,11 +44,15 @@ import { missingList, summarize } from './summary';
 import { mimoLevelStatus } from './views/words';
 
 const EVENT = (JSON.parse(readFileSync(resolve(process.cwd(), '../schema/golden/event_mimo_random_model.json'), 'utf-8')) as { data: MimoModelEvent }).data;
+const PREVIEW = (JSON.parse(readFileSync(resolve(process.cwd(), '../schema/golden/response_mimo_random_model_preview.json'), 'utf-8')) as { result: { preview: MimoModelPreview } }).result.preview;
 const HASH = EVENT.model.content_hash;
 const PATH = EVENT.model.path;
 /** The golden's model as it is before any check. */
 const fresh = (more: Partial<MimoModelStatus> = {}): MimoModelStatus => ({ ...structuredClone(EVENT.model), checks: [], waiting: null, check_seconds: 0, mode: 'step', mode_in_force: 'step', check_after: false, level: { ...EVENT.model.level, chosen: 'highest', asked_db: null }, ...more });
 const remounted = (): MimoModelStatus => fresh({ declared_by: null, identity: { ...EVENT.model.identity, setup: 'remounted', not_same_because: ['nobody declared the setup untouched since the model was measured'] } });
+
+/** The golden's preview on a setup a person vouches for. */
+const vouched = (): MimoModelPreview => ({ ...structuredClone(PREVIEW), comparison: { ...structuredClone(PREVIEW.comparison!), identity: EVENT.model.identity }, modes: { ...PREVIEW.modes, start_at_level: { allowed: true, refusal: null } } });
 
 function row(index: number, role: ChannelRow['role']): ChannelRow {
 	return { index, enabled: true, description: `Row ${index}`, role, physical: null, interface: 'single_ended', iepe_bias_v: null, units: role === 'drive' ? 'V' : 'g', sensitivity_mv_per_eu: 100, range_max: 10, polarity: 'positive', control_group: null, abort: { accel_g: null, velocity_ips: null, displacement_mil: null } };
@@ -113,7 +122,7 @@ describe('what is sent for a stored model', () => {
 		const d = defaultModelDraft();
 		expect(loadWhy(d, null, 'Bracket')).toBe("Give the model's folder.");
 		d.path = PATH;
-		expect(loadWhy(d, null, 'Bracket')).toBe("Give the model's content hash.");
+		expect(loadWhy(d, null, 'Bracket')).toMatch(/^Preview the model first/);
 		d.hash = HASH;
 		expect(loadWhy(d, null, 'Bracket')).toBeNull();
 		expect(loadWhy(d, '  ', 'Bracket')).toMatch(/^Say how you know/);
@@ -126,12 +135,13 @@ describe('what is sent for a stored model', () => {
 		const d = { ...defaultModelDraft(), source: 'model' as const, path: PATH, mode: 'start_at_level' as const };
 		const back = readModelDraft(JSON.stringify(d));
 		expect([back.source, back.path, back.mode]).toEqual(['model', PATH, 'step']);
+		expect(readModelDraft(JSON.stringify({ ...d, hash: HASH })).hash).toBe('');
 		expect(readModelDraft('{').source).toBe('identify');
 		expect(readModelDraft(null).source).toBe('identify');
 	});
 
 	it('lists a recent model once, newest first', () => {
-		const m = (path: string, hash = 'h') => ({ path, hash, name: path });
+		const m = (path: string, name = path) => ({ path, name });
 		expect(remember([m('a'), m('b')], m('b', 'new'))).toEqual([m('b', 'new'), m('a')]);
 		expect(remember(Array.from({ length: 8 }, (_, i) => m(String(i))), m('x'))).toHaveLength(8);
 	});
@@ -140,7 +150,7 @@ describe('what is sent for a stored model', () => {
 describe('Start at Level', () => {
 	const said = { key: 'k', setup: 'same' as const, because: [] };
 	it('is offered only after the service said the setup is the same', () => {
-		expect(startAtLevelWhy({ said: null, key: 'k', manual: false, refused: null })).toMatch(/^Load the model in Compare or Step first/);
+		expect(startAtLevelWhy({ said: null, key: 'k', manual: false, refused: null })).toMatch(/^Preview the model with the setup applied first/);
 		expect(startAtLevelWhy({ said, key: 'k', manual: false, refused: null })).toBeNull();
 		expect(startAtLevelWhy({ said, key: 'other', manual: false, refused: null })).toMatch(/has changed since/);
 		expect(startAtLevelWhy({ said, key: 'k', manual: true, refused: null })).toMatch(/manual/);
@@ -151,6 +161,82 @@ describe('Start at Level', () => {
 			expect(startAtLevelWhy({ said: { key: 'k', setup, because: ['another unit (serial: SN 1, SN 2)'] }, key: 'k', manual: false, refused: null })).toContain('Another unit (serial: SN 1, SN 2).');
 			expect(startAtLevelWhy({ said: { key: 'k', setup, because: [] }, key: 'k', manual: false, refused: null })).toContain(SETUP_WORDS[setup].text);
 		}
+	});
+	it('stands on the preview as the service gave it, and on nothing without a setup', () => {
+		const why = (p: MimoModelPreview) => startAtLevelWhy({ said: saidByPreview(p, 'k'), key: 'k', manual: false, refused: null });
+		expect(why(PREVIEW)).toContain('Nobody declared the setup untouched');
+		expect(why(vouched())).toBeNull();
+		expect(why({ ...vouched(), comparison: null })).toMatch(/with the setup applied first/);
+		const refusal = { reason: 'model_incomplete_lines', message: 'The model does not know 3 lines.' };
+		expect(why({ ...vouched(), modes: { ...PREVIEW.modes, start_at_level: { allowed: false, refusal } } })).toBe(refusal.message);
+		// The last run ended: the setup is applied again before the load, which is judged then.
+		expect(why({ ...vouched(), modes: { ...PREVIEW.modes, start_at_level: { allowed: false, refusal: { reason: 'wrong_state', message: 'Finished.' } } } })).toBeNull();
+	});
+});
+
+describe('a preview', () => {
+	it('asks with what is entered, and never sends a hash or a mode', () => {
+		const d = { ...defaultModelDraft(), path: ` ${PATH} `, hash: HASH, level_db: -6 };
+		d.identity.serial = 'SN 1';
+		expect(previewParams(d, null, [])).toEqual({ path: PATH, level: { overall_db: -6 }, identity: { unit: { serial: 'SN 1' } } });
+		expect(previewParams(d, ' Not moved ', []).untouched).toEqual({ reason: 'Not moved' });
+	});
+
+	it('gives the load the hash of the model seen, and loads nothing itself', async () => {
+		const { mimo, sent } = await screen({ 'mimo_random.model.preview': () => ({ preview: PREVIEW }), 'mimo_random.model.load': () => ({ model: remounted() }) });
+		fill(mimo);
+		mimo.setModelPath('/models/other');
+		expect(mimo.modelLoadWhy).toMatch(/^Preview the model first/);
+		expect(await mimo.loadModel()).toBe(false);
+		mimo.setModelPath(PATH);
+		expect(await mimo.previewModel()).toBe(true);
+		expect(sent.map((s) => s.method)).toEqual(['mimo_random.model.preview']);
+		expect(mimo.status?.model).toBeUndefined();
+		expect(mimo.actions.start.enabled).toBe(false);
+		expect(mimo.startAtLevelWhy).toContain('Nobody declared the setup untouched');
+		expect(await mimo.loadModel()).toBe(true);
+		expect(sent.at(-1)!.params.content_hash).toBe(PREVIEW.content_hash);
+	});
+
+	it('is forgotten with its hash when another folder is entered, or the folder is refused', async () => {
+		let damaged = false;
+		const { mimo } = await screen({
+			'mimo_random.model.preview': () => {
+				if (damaged) throw new RequestError('refused', 'The model was not loaded: a file changed.', 'mimo_random.model.preview', 'model_damaged' as never, {});
+				return { preview: vouched() };
+			}
+		});
+		fill(mimo);
+		await mimo.previewModel();
+		mimo.setModelPath('/models/other');
+		expect([mimo.previewed, mimo.model.hash]).toEqual([null, '']);
+		mimo.setModelPath(PATH);
+		await mimo.previewModel();
+		expect(mimo.model.hash).toBe(HASH);
+		damaged = true;
+		expect(await mimo.previewModel()).toBe(false);
+		expect([mimo.previewed, mimo.model.hash, mimo.refusal?.verb]).toEqual([null, '', 'Preview Model']);
+		expect(mimo.startAtLevelWhy).not.toBeNull();
+	});
+
+	it('offers Start at Level only for what it compared', async () => {
+		const { mimo } = await screen({ 'mimo_random.model.preview': () => ({ preview: vouched() }) });
+		fill(mimo);
+		mimo.untouched = 'Nothing was moved';
+		await mimo.previewModel();
+		expect([mimo.startAtLevelWhy, mimo.previewStale]).toEqual([null, false]);
+		mimo.model.identity.serial = 'SN 2';
+		expect(mimo.previewStale).toBe(true);
+		expect(mimo.startAtLevelWhy).toMatch(/has changed since/);
+	});
+
+	it('waits for a folder and for the reason of a statement made', async () => {
+		const { mimo } = await screen();
+		expect(mimo.modelPreviewWhy).toBe("Give the model's folder.");
+		mimo.setModelPath(PATH);
+		expect(mimo.modelPreviewWhy).toBeNull();
+		mimo.untouched = ' ';
+		expect(mimo.modelPreviewWhy).toMatch(/^Say how you know/);
 	});
 });
 
@@ -182,6 +268,14 @@ describe('the store with a stored model', () => {
 		expect(mimo.applyBeforeLoad).toBe(true);
 		expect(await mimo.loadModel()).toBe(true);
 		expect(sent.map((s) => s.method)).toEqual(['mimo_random.setup', 'mimo_random.model.load']);
+	});
+
+	it('tells a run that ended from a setup that differs', async () => {
+		const { mimo, on } = await screen();
+		on({ state: 'finished', phase: 'stopped' });
+		expect([mimo.applyBeforeLoad, mimo.setupDiffers]).toEqual([true, false]);
+		mimo.setup.title = 'Changed';
+		expect(mimo.setupDiffers).toBe(true);
 	});
 
 	it('will not send Start at Level until the service has said the setup is the same', async () => {
@@ -287,7 +381,7 @@ describe('the store with a stored model', () => {
 
 	it('stores only an identification the run measured itself, and lists the model for the next load', async () => {
 		const stored = { path: PATH, content_hash: HASH, ledger: '', design: { name: 'Bracket' }, unit: { serial: 'SN 1' }, source: 'SIM', overall_db: -20, band_hz: [160, 1500], df_hz: 2 };
-		const { mimo, on } = await screen({ 'mimo_random.model.store': () => ({ model: stored }) });
+		const { mimo, on } = await screen({ 'mimo_random.model.store': () => ({ model: stored }), 'mimo_random.model.preview': () => ({ preview: PREVIEW }) });
 		const gates = { coherence_min: 1, coherence_floor: 0.5, condition_max: 5, condition_limit: 1000, passed: true };
 		expect(mimo.modelStoreWhy).toMatch(/has none yet/);
 		on({ state: 'finished', phase: 'stopped', gates, model: fresh() });
@@ -303,7 +397,7 @@ describe('the store with a stored model', () => {
 		expect(await mimo.storeModel()).toBe(true);
 		expect(mimo.canStoreModel).toBe(false);
 		mimo.status = { ...mimo.status!, state: 'configured' };
-		mimo.useRecent(PATH);
+		await mimo.useRecent(PATH);
 		expect([mimo.model.path, mimo.model.hash]).toEqual([PATH, HASH]);
 	});
 });
@@ -336,9 +430,19 @@ describe('the words of a stored model', () => {
 
 	it('says the design, the unit, the level read and a difference', () => {
 		expect(modelName(EVENT.model)).toBe('Bracket, B-1, revision A, serial SN 1');
+		expect(modelName({ design: { name: 'Bracket' }, unit: null })).toBe('Bracket');
 		expect(levelWords(fresh())).toBe('The one level stored, -20.1 dB from the reference');
 		expect(levelWords(fresh({ level: { index: 2, of: 3, overall_db: -6, chosen: 'highest', asked_db: null } }))).toBe('Level 3 of 3, the highest, -6.0 dB from the reference');
 		expect(differenceWords({ part: 'channels', name: 'serial_number', outcome: 'only_in_test', model: null, test: '77', channel: 2 })).toEqual({ where: 'Channel 2: serial number', model: 'Not stated', test: '77' });
+	});
+
+	it('says how a model was made, its levels and its last checks', () => {
+		expect(madeWords(PREVIEW.made)).toBe('Stored from a test, on the simulator, run 20261112-120000_mimo_random_m-0002');
+		expect(madeWords({ ...PREVIEW.made, by: 'computed', run: null })).toBe("Worked out from a structure's definition, not measured");
+		expect(levelsWords(PREVIEW)).toBe('The one level stored, -20.1 dB from the reference');
+		expect(levelsWords({ levels: [{ overall_db: -20, seconds: 40 }, { overall_db: -6, seconds: 20 }], level: { index: 1, of: 2, overall_db: -6, chosen: 'highest', asked_db: null } })).toBe('-20.0, -6.0 dB. Level 2 of 2, the highest, -6.0 dB from the reference');
+		expect(ledgerWords(PREVIEW.ledger.last_own!)).toBe('worst band 0.0157 at 500 Hz, serial SN 1');
+		expect(ledgerWords({ ...PREVIEW.ledger.last!, unit_serial: null, worst_third_octave: null })).toBe('serial number not stated');
 	});
 
 	it('merges an event only into its own run', () => {

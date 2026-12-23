@@ -27,6 +27,8 @@ import type {
 	MimoOverrideReason,
 	MimoModelEvent,
 	MimoModelLoadResult,
+	MimoModelPreview,
+	MimoModelPreviewResult,
 	MimoModelStatus,
 	MimoModelStored,
 	MimoModelStoreResult,
@@ -68,7 +70,7 @@ import {
 	type MimoSection,
 	type ReferenceMethod
 } from './mimoSetup';
-import { comparedKey, defaultModelDraft, identityWhy, loadParams, loadWhy, modelName, readModelDraft, remember, startAtLevelWhy, storeParams, withModel, type ModelDraft, type ModelSaid } from './mimoModel';
+import { comparedKey, defaultModelDraft, identityWhy, loadParams, loadWhy, modelName, previewParams, previewWhy, readModelDraft, remember, saidByPreview, startAtLevelWhy, storeParams, withModel, type ModelDraft, type ModelSaid } from './mimoModel';
 
 const SETUP_KEY = 'hertzforge.acquire.mimo.setup.v1';
 /** The setup this screen applied, by run: `{runId, key}`. */
@@ -161,7 +163,9 @@ export class MimoState {
 	// ---- from the service ------------------------------------------------------------------
 	/** The model this screen loaded: the run it is on, and what was sent, as a key. */
 	loadedModel = $state.raw<{ runId: string | null; key: string; hash: string; mode: MimoModelStatus['mode'] } | null>(null);
-	/** What the service said of the setup at the last load, and its last refusal of Start at Level. */
+	/** What the service said of the model in the folder entered, and what it was asked with. */
+	previewed = $state.raw<{ key: string; preview: MimoModelPreview } | null>(null);
+	/** What the service last said of the setup, and its last refusal of Start at Level. */
 	modelSaid = $state.raw<ModelSaid | null>(null);
 	levelRefused = $state.raw<{ key: string; message: string } | null>(null);
 	/** The model stored from this run. */
@@ -505,6 +509,47 @@ export class MimoState {
 		return !!this.status?.model && !!l && l.runId === this.status.run_id && l.key !== canonical(this.modelLoad);
 	}
 
+	private get previewKey(): string {
+		return canonical(previewParams(this.model, this.untouched, this.driveChannels));
+	}
+
+	/** What is entered differs from what the preview shown was asked with. */
+	get previewStale(): boolean {
+		return !!this.previewed && this.previewed.key !== this.previewKey;
+	}
+
+	/** Another folder: nothing seen of the last one is said of it, its hash least of all. */
+	setModelPath(path: string) {
+		if (path === this.model.path) return;
+		this.model.path = path;
+		this.model.hash = '';
+		this.previewed = null;
+	}
+
+	/** Why the model cannot be previewed, or null. It is open to a screen that is not in control. */
+	get modelPreviewWhy(): string | null {
+		if (this.locked) return 'A model is chosen before the run starts.';
+		if (!this.connected) return 'The control service is not connected.';
+		return (this.busy ? `Waiting for ${this.busy}.` : null) ?? previewWhy(this.model, this.untouched);
+	}
+
+	/** Ask what the model in the folder is and what a load of it would answer. Nothing is loaded. */
+	async previewModel(): Promise<boolean> {
+		if (this.modelPreviewWhy) return false;
+		const params = previewParams(this.model, this.untouched, this.driveChannels);
+		const key = canonical(params);
+		const res = await this.act<MimoModelPreviewResult>('Preview Model', 'mimo_random.model.preview', params as unknown as Record<string, unknown>);
+		// The folder was changed while it was read: the answer is another folder's.
+		if (this.model.path.trim() !== params.path) return false;
+		this.previewed = res ? { key, preview: res.preview } : null;
+		this.model.hash = res?.preview.content_hash ?? '';
+		this.levelRefused = null;
+		// Compared now, with what was sent; what is entered since then is not what the answer is about.
+		const compared = comparedKey({ ...params, content_hash: this.model.hash, mode: 'step' });
+		this.modelSaid = res ? saidByPreview(res.preview, compared) : null;
+		return res !== null;
+	}
+
 	/** Whether the service holds the model that is entered, for the next run. */
 	get modelReady(): boolean {
 		return this.status?.state === 'configured' && !!this.status.model && !this.modelStale;
@@ -525,7 +570,12 @@ export class MimoState {
 
 	/** A load is made onto the setup and the table the service holds: whether these go first. */
 	get applyBeforeLoad(): boolean {
-		return this.status?.state !== 'configured' || this.setupStatus !== 'applied' || this.acq.tableDirty;
+		return this.status?.state !== 'configured' || this.setupDiffers;
+	}
+
+	/** Whether the setup or the table on the screen is another than the one the service holds. */
+	get setupDiffers(): boolean {
+		return this.setupStatus !== 'applied' || this.acq.tableDirty;
 	}
 
 	private seatWhy(verb: string): string | null {
@@ -564,16 +614,16 @@ export class MimoState {
 		this.modelSaid = { key: compared, setup: m.identity.setup, because: m.identity.not_same_because };
 		if (this.status) this.status = { ...this.status, model: m };
 		this.loadedModel = { runId: this.status?.run_id ?? null, key: canonical(params), hash: m.content_hash, mode: m.mode };
-		this.model.recent = remember(this.model.recent, { path: m.path, hash: m.content_hash, name: modelName(m) });
+		this.model.recent = remember(this.model.recent, { path: m.path, name: modelName(m) });
 		return true;
 	}
 
-	/** Fill the folder and the hash from a model stored or loaded here before. */
-	useRecent(path: string) {
+	/** Choose a model stored or loaded here before, and look at what its folder holds now. */
+	async useRecent(path: string) {
 		const r = this.model.recent.find((m) => m.path === path);
 		if (!r || this.locked) return;
-		this.model.path = r.path;
-		this.model.hash = r.hash;
+		this.setModelPath(r.path);
+		await this.previewModel();
 	}
 
 	/** Why the check waits, or null while the run holds for it. */
@@ -623,7 +673,7 @@ export class MimoState {
 		if (!res) return false;
 		const m = res.model;
 		this.storedModel = { runId: this.status?.run_id ?? null, model: m };
-		this.model.recent = remember(this.model.recent, { path: m.path, hash: m.content_hash, name: modelName(m) });
+		this.model.recent = remember(this.model.recent, { path: m.path, name: modelName(m) });
 		return true;
 	}
 
@@ -641,6 +691,7 @@ export class MimoState {
 		if (!m || s.state !== 'configured' || !this.drafts || this.busy === 'Load Model') return;
 		const l = this.loadedModel;
 		if (l && l.runId === s.run_id && l.hash === m.content_hash && l.mode === m.mode) return;
+		if (m.path !== this.model.path) this.previewed = null;
 		this.model = { ...this.model, source: 'model', path: m.path, hash: m.content_hash, mode: m.mode, level_db: m.level.asked_db, check_after: m.check_after };
 		this.untouched = m.declared_by?.reason ?? null;
 		this.modelSaid = { key: comparedKey(this.modelLoad), setup: m.identity.setup, because: m.identity.not_same_because };
@@ -1008,6 +1059,7 @@ export class MimoState {
 			// The next run's setup is another moment's: it is said again, and so is the mode it allows.
 			this.untouched = null;
 			this.modelSaid = null;
+			this.previewed = null;
 			this.levelRefused = null;
 			if (this.model.mode === 'start_at_level') this.model.mode = 'step';
 		}

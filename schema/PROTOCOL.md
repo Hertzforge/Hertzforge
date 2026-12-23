@@ -3677,6 +3677,7 @@ what every index on the wire counts.
 | `mimo_random.identification.load` | `{"path"}` | `configured` | `{"identification"}` |
 | `mimo_random.model.store` | `{"path","identity"}` | after identification | `{"model"}` |
 | `mimo_random.model.load` | `{"path","content_hash","mode","level","identity","untouched","check_after"}` | `configured` | `{"model"}` |
+| `mimo_random.model.preview` | `{"path","level","identity","untouched"}` (all but `path` optional) | any | `{"preview"}` |
 | `mimo_random.model.check` | `{}` | `review`, `model_check` | status |
 | `mimo_random.model.acknowledge` | `{"reason"}` | `review`, `model_check` | status |
 | `mimo_random.reference.build_breakpoints` | see "MIMO Random Reference" | any | the reference result |
@@ -3699,9 +3700,10 @@ identification and goes to the gates. `{"identification"}` is
 ### MIMO Random Stored Models
 
 A stored model (`docs/article-model.md`) keeps an identification with the test article, the
-channels and the station it was measured on. All four methods need control;
-`mimo_random.model.acknowledge`, and `untouched` in a load, are a person's (`person_only` for an
-agent).
+channels and the station it was measured on. All of these methods but
+`mimo_random.model.preview`, which is open to every connection, need control;
+`mimo_random.model.acknowledge`, and `untouched` in a load or a preview, are a person's
+(`person_only` for an agent).
 
 - **`mimo_random.model.store`** writes the identification this run measured into the new folder
   `path`, as a model of the kind `stored_from_test`. `identity` is what the service cannot know:
@@ -3723,10 +3725,28 @@ agent).
   setup were not touched since the model was measured; without it the setup is `remounted`.
   `check_after` plays the check once more after a run that completed. A load takes the place of
   an identification set named before it, and the other way round.
+- **`mimo_random.model.preview`** reads the model in `path` and says what it is and what a load of
+  it would answer now. It changes nothing: no model is loaded, no ledger entry is written and no
+  event is sent, so a mode it allows is still judged again by the load. `level`, `identity` and
+  `untouched` are as in a load. A folder a load could not read is refused in the same words
+  (`model_damaged`, `model_unreadable`). `{"preview"}` is below.
 - **`mimo_random.model.check`** plays the check burst while the run holds at `model_check`. It
   answers when the burst is taken; the reading comes with the next `mimo_random.model` event.
 - **`mimo_random.model.acknowledge`** goes on after a check that read `changed`, with the person's
   `reason`. The run keeps the setup's schedule.
+
+The `preview`:
+
+| Member | Meaning |
+|---|---|
+| `path`, `content_hash` | The folder, and the hash its files were verified against: the `content_hash` a load of this model takes. A folder changed since is refused by the load, `model_hash_mismatch` or `model_damaged` |
+| `design`, `unit`, `setup` | What the model was measured on; `setup` is `{"station","controls","limits","drives","declared"}`, the rows counted, and `declared` the fixture, mounting and amplifier gains stated, or null |
+| `made` | `{"source","by","at_unix","utc_offset_s","run","software"}`: `by` `model_finder`, `stored_from_test`, `converted` or `computed`; `at_unix` when the measurement began; `run` `{"run_uid","test","folder"}` or null |
+| `band_hz`, `df_hz` | The band and line spacing measured |
+| `levels`, `level` | Each level stored, `{"overall_db","seconds"}`; the one a load would read, as in the status |
+| `ledger` | `{"path","checks","last","last_own","problem"}`: how many checks, the last one, and the last one made on the model's own unit and setup, whose verdict is the model's; each `{"seq","at_unix","kind","verdict","setup","source","unit_serial","worst_third_octave"}` or null. `problem` says why a ledger that is there cannot be used, or null |
+| `comparison` | Against the setup the service holds, run `run_id`: `identity` as in the status, every reason in `cannot_stand_in_because` that the model cannot replace an identification, and `lines` and `outside` as in the status, `lines` null when no mode would load. Null when there is no setup, or it could not be compared |
+| `modes` | `compare`, `step` and `start_at_level`, each `{"allowed","refusal"}`: `refusal` is the `{"reason","message"}` a load in that mode would be refused with now, or null |
 
 A run with a model in `step` or `start_at_level` measures its noise floor and holds at
 `model_check` until the check is asked for. The model is held: the run never updates it, whatever

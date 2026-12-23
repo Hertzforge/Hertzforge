@@ -383,7 +383,7 @@ export interface MimoModelStored {
 	content_hash: string;
 	ledger: string;
 	design: MimoModelDesign;
-	unit: { serial?: string };
+	unit: { serial?: string } | null;
 	source: DataSource;
 	overall_db: number;
 	band_hz: [number, number];
@@ -414,6 +414,58 @@ export interface MimoModelLoadResult {
 
 export interface MimoModelAcknowledgeParams {
 	reason: string;
+}
+
+/** A load's members that say which model and what is on the station; nothing is loaded. */
+export type MimoModelPreviewParams = Pick<MimoModelLoadParams, 'path' | 'level' | 'identity' | 'untouched'>;
+
+/** One check in a model's ledger. */
+export interface MimoModelLedgerEntry {
+	seq: number;
+	at_unix: number;
+	kind: string;
+	verdict: MimoModelVerdict;
+	setup: MimoModelSetupState;
+	source: DataSource;
+	unit_serial: string | null;
+	worst_third_octave: { center_hz: number; value: number } | null;
+}
+
+/** What a load in one mode would answer now. */
+export interface MimoModelModeAnswer {
+	allowed: boolean;
+	refusal: { reason: string | null; message: string } | null;
+}
+
+/** What a stored model is, and what a load of it would answer now. */
+export interface MimoModelPreview {
+	path: string;
+	/** Verified against the folder's files; a load names it. */
+	content_hash: string;
+	design: MimoModelDesign;
+	unit: { serial?: string } | null;
+	setup: { station: { kind: string; devices: { id: string; model: string; serial?: string }[] }; controls: number; limits: number; drives: number; declared: Pick<MimoModelIdentity, 'fixture' | 'mounting' | 'amplifier_gains'> | null };
+	made: { source: DataSource; by: 'model_finder' | 'stored_from_test' | 'converted' | 'computed'; at_unix: number; utc_offset_s: number | null; run: { run_uid: string; test: string; folder?: string } | null; software: string };
+	band_hz: [number, number];
+	df_hz: number;
+	levels: { overall_db: number | null; seconds: number }[];
+	level: MimoModelStatus['level'];
+	ledger: {
+		path: string;
+		checks: number;
+		last: MimoModelLedgerEntry | null;
+		/** The last check on the model's own unit and setup: its verdict is the model's. */
+		last_own: MimoModelLedgerEntry | null;
+		/** Why a ledger that is there cannot be used. */
+		problem: string | null;
+	};
+	/** Against the setup the service holds; null when there is none, or it could not be compared. */
+	comparison: Pick<MimoModelStatus, 'identity' | 'outside'> & { run_id: string; cannot_stand_in_because: string[]; lines: MimoModelStatus['lines'] | null } | null;
+	modes: Record<MimoModelMode, MimoModelModeAnswer>;
+}
+
+export interface MimoModelPreviewResult {
+	preview: MimoModelPreview;
 }
 
 /** How the test's setup stands against the model's. */
@@ -538,7 +590,7 @@ export interface MimoModelStatus {
 	ledger: string;
 	source: DataSource;
 	design: MimoModelDesign;
-	unit: { serial?: string };
+	unit: { serial?: string } | null;
 	level: { index: number; of: number; overall_db: number; chosen: 'highest' | 'nearest'; asked_db: number | null };
 	/** Where this test asks for more than the model was measured at. */
 	outside: {

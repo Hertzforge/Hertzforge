@@ -12,7 +12,10 @@ import type {
 	MimoModelIdentity,
 	MimoModelIdentityItem,
 	MimoModelLoadParams,
+	MimoModelLedgerEntry,
 	MimoModelMode,
+	MimoModelPreview,
+	MimoModelPreviewParams,
 	MimoModelSetupState,
 	MimoModelSorting,
 	MimoModelStatus,
@@ -44,6 +47,7 @@ export interface ModelDraft {
 	/** Where the run's FRF comes from. */
 	source: 'identify' | 'model';
 	path: string;
+	/** The hash of the model previewed in that folder: what a load is held to. Not kept over a reload. */
 	hash: string;
 	mode: MimoModelMode;
 	/** Null: the highest level stored. */
@@ -57,7 +61,6 @@ export interface ModelDraft {
 
 export interface RecentModel {
 	path: string;
-	hash: string;
 	/** The design and serial number, for the list. */
 	name: string;
 }
@@ -90,6 +93,7 @@ export function readModelDraft(raw: string | null): ModelDraft {
 		if (!Array.isArray(out.recent)) out.recent = [];
 		if (out.source !== 'model') out.source = 'identify';
 		if (out.mode !== 'compare') out.mode = 'step';
+		out.hash = '';
 		return out;
 	} catch {
 		return base;
@@ -103,7 +107,7 @@ export function remember(recent: RecentModel[], m: RecentModel): RecentModel[] {
 /** A model's design and unit in a line: "Bracket, B-1, revision A, serial SN 1". */
 export function modelName(m: Pick<MimoModelStatus, 'design' | 'unit'>): string {
 	const d = m.design;
-	return [d.name, d.part_number, d.revision ? `revision ${d.revision}` : '', m.unit.serial ? `serial ${m.unit.serial}` : ''].filter(Boolean).join(', ') || 'Design not stated';
+	return [d.name, d.part_number, d.revision ? `revision ${d.revision}` : '', m.unit?.serial ? `serial ${m.unit.serial}` : ''].filter(Boolean).join(', ') || 'Design not stated';
 }
 
 // --- what is sent ----------------------------------------------------------------------------
@@ -146,6 +150,12 @@ export function loadParams(d: ModelDraft, untouched: string | null, drives: numb
 	};
 }
 
+/** What a preview is asked with: a load's members that say which model, and what is on the station. */
+export function previewParams(d: ModelDraft, untouched: string | null, drives: number[]): MimoModelPreviewParams {
+	const { path, level, identity, untouched: said } = loadParams(d, untouched, drives);
+	return { path, ...(level ? { level } : {}), identity, ...(said ? { untouched: said } : {}) };
+}
+
 /** The part of a load the comparison of the setup rests on, as a key: not the mode, the level or the check after. */
 export function comparedKey(p: MimoModelLoadParams): string {
 	return canonical({ path: p.path, content_hash: p.content_hash, identity: p.identity ?? {}, untouched: p.untouched ?? null });
@@ -160,19 +170,37 @@ export function identityWhy(d: IdentityDraft, article: string): string | null {
 	return null;
 }
 
-export function loadWhy(d: ModelDraft, untouched: string | null, article: string): string | null {
+export function previewWhy(d: ModelDraft, untouched: string | null): string | null {
 	if (!d.path.trim()) return "Give the model's folder.";
-	if (!d.hash.trim()) return "Give the model's content hash.";
 	if (d.level_db !== null && !Number.isFinite(d.level_db)) return 'Give the response level in dB, or use the highest.';
 	if (untouched !== null && !untouched.trim()) return 'Say how you know nothing was touched, or turn that statement off.';
+	if (!d.identity.fixture.trim() && (d.identity.fixture_part.trim() || d.identity.fixture_serial.trim())) return 'Name the fixture its part or serial number belongs to.';
+	return null;
+}
+
+export function loadWhy(d: ModelDraft, untouched: string | null, article: string): string | null {
+	const own = previewWhy(d, untouched);
+	if (own) return own;
+	if (!d.hash) return 'Preview the model first: a load takes the model you have seen.';
 	return identityWhy(d.identity, article);
 }
 
-/** What the service said of the setup the last time it loaded this model, and what it was said of. */
+/** What the service last said of the setup, previewing or loading this model, and what it was said of. */
 export interface ModelSaid {
 	key: string;
 	setup: MimoModelSetupState;
 	because: string[];
+	/** A preview's: what a load in Start at Level would be refused with. */
+	refusal?: string | null;
+}
+
+/** What a preview says of Start at Level, or null when there was no setup to say it of. */
+export function saidByPreview(p: MimoModelPreview, key: string): ModelSaid | null {
+	const c = p.comparison;
+	if (!c) return null;
+	const r = p.modes.start_at_level.refusal;
+	// A run that ended only means the setup is applied again before the load.
+	return { key, setup: c.identity.setup, because: c.identity.not_same_because, refusal: r && r.reason !== 'wrong_state' ? r.message : null };
 }
 
 /**
@@ -183,9 +211,10 @@ export interface ModelSaid {
 export function startAtLevelWhy(x: { said: ModelSaid | null; key: string; manual: boolean; refused: { key: string; message: string } | null }): string | null {
 	if (x.manual) return 'Start at Level shortens an automatic schedule; this one is manual.';
 	if (x.refused && x.refused.key === x.key) return x.refused.message;
-	if (!x.said) return 'Load the model in Compare or Step first: the control service then says whether this setup allows it.';
-	if (x.said.key !== x.key) return 'What is entered has changed since the model was loaded. Load it again in Compare or Step first.';
+	if (!x.said) return 'Preview the model with the setup applied first: the control service then says whether this setup allows it.';
+	if (x.said.key !== x.key) return 'What is entered has changed since the control service compared it. Preview the model again.';
 	if (x.said.setup !== 'same') return `Only for the same unit on a setup nobody has touched. ${x.said.because.length ? sentence(x.said.because[0]) : SETUP_WORDS[x.said.setup].text}`;
+	if (x.said.refusal) return x.said.refusal;
 	return null;
 }
 
@@ -228,6 +257,30 @@ export const SETUP_WORDS: Record<MimoModelSetupState, { word: string; mark: Mark
 	other_unit: { word: 'Other Unit', mark: 'warn', text: 'Another unit of the design, so a difference includes the unit.' },
 	partial: { word: 'Not Fully Stated', mark: 'unknown', text: 'Not enough is stated on both sides to say it is the same unit and setup.' }
 };
+
+const MADE_WORDS: Record<MimoModelPreview['made']['by'], string> = {
+	model_finder: 'By a survey made for the model',
+	stored_from_test: 'Stored from a test',
+	converted: 'Converted from another file',
+	computed: "Worked out from a structure's definition, not measured"
+};
+
+/** How a model was made: what made it, on what, and the run it came from. */
+export function madeWords(m: MimoModelPreview['made']): string {
+	const on = m.by === 'computed' ? '' : m.source === 'SIM' ? ', on the simulator' : ', on hardware';
+	return `${MADE_WORDS[m.by] ?? m.by.replaceAll('_', ' ')}${on}${m.run ? `, run ${m.run.folder ?? m.run.run_uid}` : ''}`;
+}
+
+/** The levels stored, lowest index first, the one a load reads said last. */
+export function levelsWords(p: Pick<MimoModelPreview, 'levels' | 'level'>): string {
+	const db = p.levels.map((l) => (l.overall_db === null ? '-' : signed(l.overall_db, 1)));
+	return p.levels.length === 1 ? levelWords(p) : `${db.join(', ')} dB. ${levelWords(p)}`;
+}
+
+/** One check in the ledger, beside its verdict: how far off, and on what unit. */
+export function ledgerWords(e: MimoModelLedgerEntry): string {
+	return [e.worst_third_octave ? `worst band ${change(e.worst_third_octave.value)} at ${formatNumber(e.worst_third_octave.center_hz, 4)} Hz` : '', e.unit_serial ? `serial ${e.unit_serial}` : 'serial number not stated'].filter(Boolean).join(', ');
+}
 
 export const PATTERN_WORDS: Record<MimoModelSorting['pattern'], string> = {
 	resonance_moved: 'A resonance moved: the article or its fixture',
@@ -306,7 +359,7 @@ export function differenceWords(i: MimoModelIdentityItem): { where: string; mode
 }
 
 /** The level read, of those stored. */
-export function levelWords(m: MimoModelStatus): string {
+export function levelWords(m: Pick<MimoModelStatus, 'level'>): string {
 	const l = m.level;
 	const of = l.of === 1 ? 'The one level stored' : `Level ${l.index + 1} of ${l.of}, ${l.chosen === 'highest' ? 'the highest' : `the nearest to ${l.asked_db} dB`}`;
 	return `${of}, ${signed(l.overall_db, 1)} dB from the reference`;

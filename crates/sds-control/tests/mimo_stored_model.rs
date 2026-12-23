@@ -727,3 +727,210 @@ async fn a_loaded_model_voids_the_approvals_and_a_persons_words_are_not_an_agent
     let s = p.ok("mimo_random.status", json!({})).await;
     assert_eq!(s["state"], "configured", "{s}");
 }
+
+/// Every file under `dir` with its bytes.
+fn files(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut out = Vec::new();
+    for f in std::fs::read_dir(dir).unwrap() {
+        let p = f.unwrap().path();
+        if p.is_dir() {
+            out.extend(files(&p));
+        } else {
+            let bytes = std::fs::read(&p).unwrap();
+            out.push((p, bytes));
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Without the content hash and the mode, a load's members are a preview's.
+fn preview_of(load: &Value) -> Value {
+    let mut p = load.clone();
+    let m = p.as_object_mut().unwrap();
+    m.remove("content_hash");
+    m.remove("mode");
+    p
+}
+
+const MODES: [&str; 3] = ["compare", "step", "start_at_level"];
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_preview_changes_nothing_and_never_makes_start_at_level_available() {
+    let b = Bench::new("preview");
+    let structure = structure_file(
+        &b.dir,
+        "bracket",
+        &softening(StandardPlant::Modal4x4.build()),
+    );
+    let hash = b.store(&structure).await;
+    let (mut c, mut a) = b.service_and_agent(&structure, rows()).await;
+    let models = b.dir.join("models");
+    let (kept, status) = (files(&models), c.ok("mimo_random.status", json!({})).await);
+
+    // Nobody vouches for the setup.
+    let mut untold = b.load(&hash, "step");
+    untold.as_object_mut().unwrap().remove("untouched");
+    let r = c.ok("mimo_random.model.preview", preview_of(&untold)).await;
+    b.schema.assert_valid(&r, Some("mimoModelPreviewResult"));
+    let p = &r["preview"];
+    assert_eq!(p["content_hash"], hash.as_str());
+    assert_eq!(p["unit"]["serial"], "SN 1");
+    assert_eq!(p["setup"]["controls"], 4);
+    assert_eq!(p["setup"]["declared"]["fixture"]["name"], "Plate");
+    assert_eq!(p["made"]["by"], "stored_from_test");
+    assert_eq!(p["made"]["source"], "SIM");
+    assert_eq!(p["levels"].as_array().unwrap().len(), 1);
+    assert_eq!(p["level"]["chosen"], "highest");
+    assert_eq!(p["ledger"]["checks"], 0);
+    assert_eq!(p["ledger"]["last_own"], Value::Null);
+    assert_eq!(p["comparison"]["identity"]["setup"], "remounted");
+    assert_eq!(p["modes"]["compare"]["allowed"], true);
+    assert_eq!(p["modes"]["step"]["allowed"], true);
+    let refusal = &p["modes"]["start_at_level"]["refusal"];
+    assert_eq!(refusal["reason"], "start_at_level_refused", "{p}");
+    // The load says the same, in the same words.
+    let mut load = untold.clone();
+    load["mode"] = json!("start_at_level");
+    let e = c.refused("mimo_random.model.load", load.clone()).await;
+    assert_eq!(e["message"], refusal["message"]);
+
+    // Told it is untouched, the preview allows it and gives nothing: the same load as
+    // before is refused as before.
+    let said = preview_of(&b.load(&hash, "step"));
+    let r = c.ok("mimo_random.model.preview", said.clone()).await;
+    assert_eq!(r["preview"]["modes"]["start_at_level"]["allowed"], true);
+    let e = c.refused("mimo_random.model.load", load).await;
+    assert_eq!(e["reason"], "start_at_level_refused", "{e}");
+    let e = c.refused("mimo_random.model.check", json!({})).await;
+    assert_eq!(e["code"], "refused", "{e}");
+
+    // An agent may look; that nothing was touched is a person's to say.
+    let hand_off = json!({"to": AGENT, "level": 1, "scope": "until_taken_back", "stop_on": []});
+    c.ok_when_ready("seat.hand_off", hand_off, LONG).await;
+    a.ok("mimo_random.model.preview", preview_of(&untold)).await;
+    let e = a.refused("mimo_random.model.preview", said.clone()).await;
+    assert_eq!(e["reason"], "person_only", "{e}");
+    c.ok("seat.take_back", json!({})).await;
+
+    assert_eq!(c.ok("mimo_random.status", json!({})).await, status);
+    assert!(
+        c.of_topic("mimo_random.model").is_empty(),
+        "nothing is sent"
+    );
+    assert!(
+        files(&models) == kept,
+        "nothing is written, a ledger included"
+    );
+
+    // Every mode of another unit reads as its load answers.
+    let mut unit = b.load(&hash, "step");
+    unit["identity"] = identity("SN 2");
+    let r = c.ok("mimo_random.model.preview", preview_of(&unit)).await;
+    assert_eq!(
+        r["preview"]["comparison"]["identity"]["setup"],
+        "other_unit"
+    );
+    for mode in MODES {
+        unit["mode"] = json!(mode);
+        let now = &r["preview"]["modes"][mode];
+        if now["allowed"] == true {
+            let l = c.ok("mimo_random.model.load", unit.clone()).await;
+            for part in ["lines", "outside", "identity"] {
+                assert_eq!(l["model"][part], r["preview"]["comparison"][part], "{part}");
+            }
+            assert_eq!(l["model"]["level"], r["preview"]["level"]);
+        } else {
+            let e = c.refused("mimo_random.model.load", unit.clone()).await;
+            assert_eq!(e["message"], now["refusal"]["message"], "{mode}");
+        }
+    }
+
+    // A check leaves its verdict in the ledger, and a preview reads it in any state.
+    c.ok("mimo_random.model.load", b.load(&hash, "step")).await;
+    let m = start_and_check(&mut c).await;
+    let r = c.ok("mimo_random.model.preview", said).await;
+    b.schema.assert_valid(&r, Some("mimoModelPreviewResult"));
+    let ledger = &r["preview"]["ledger"];
+    assert_eq!(ledger["checks"], 1, "{ledger}");
+    assert_eq!(ledger["last_own"]["verdict"], m["checks"][0]["verdict"]);
+    for mode in MODES {
+        let refusal = &r["preview"]["modes"][mode]["refusal"];
+        assert_eq!(refusal["reason"], "wrong_state", "{mode}: {r}");
+    }
+    assert_eq!(b.ledger().len(), 1);
+    c.ok("mimo_random.abort", json!({})).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_folder_changed_after_its_preview_is_refused() {
+    let b = Bench::new("swapped");
+    let structure = structure_file(
+        &b.dir,
+        "bracket",
+        &softening(StandardPlant::Modal4x4.build()),
+    );
+    // Two models of one identification, each of its own unit.
+    let hash = b.store(&structure).await;
+    let mut c = b.service(&structure, rows()).await;
+    c.ok("mimo_random.start", json!({})).await;
+    wait(&mut c, "a level", |d| d["phase"] == "engaged").await;
+    let other = b.dir.join("models").join("other");
+    let second = json!({"path": other, "identity": identity("SN 2")});
+    c.ok("mimo_random.model.store", second).await;
+    c.ok("mimo_random.stop", json!({})).await;
+    wait(&mut c, "the end", |d| d["state"] == "finished").await;
+
+    // A service with no setup still says what the model is.
+    let scanner = FixedScanner(Err(StationBuildError::NiDriverUnavailable(
+        "not installed on this test host".into(),
+    )));
+    let bare = Service::with_options(options(scanner, 0.0, LONG, Duration::from_secs(5)));
+    let mut n = Client::connect(serve(bare).await).await;
+    let r = n
+        .ok("mimo_random.model.preview", json!({"path": b.model()}))
+        .await;
+    b.schema.assert_valid(&r, Some("mimoModelPreviewResult"));
+    assert_eq!(r["preview"]["content_hash"], hash.as_str());
+    assert_eq!(r["preview"]["comparison"], Value::Null);
+    for mode in MODES {
+        let refusal = &r["preview"]["modes"][mode]["refusal"];
+        assert_eq!(refusal["reason"], "not_configured", "{mode}");
+    }
+
+    c.ok("mimo_random.setup", json!({"setup": setup()})).await;
+    let load = b.load(&hash, "step");
+    let r = c.ok("mimo_random.model.preview", preview_of(&load)).await;
+    assert_eq!(r["preview"]["modes"]["step"]["allowed"], true);
+    // Another whole model is put in the folder: the one previewed is not there.
+    std::fs::rename(b.model(), b.dir.join("aside")).unwrap();
+    std::fs::rename(&other, b.model()).unwrap();
+    let e = c.refused("mimo_random.model.load", load.clone()).await;
+    assert_eq!(e["reason"], "model_hash_mismatch", "{e}");
+    let s = c.ok("mimo_random.status", json!({})).await;
+    assert!(s.get("model").is_none(), "nothing is held: {s}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_tampered_model_previews_as_refused() {
+    let b = Bench::new("tampered");
+    let structure = structure_file(
+        &b.dir,
+        "bracket",
+        &softening(StandardPlant::Modal4x4.build()),
+    );
+    let hash = b.store(&structure).await;
+    let mut c = b.service(&structure, rows()).await;
+    let bin = b.model().join("model.bin");
+    let mut bytes = std::fs::read(&bin).unwrap();
+    let at = bytes.len() / 2;
+    bytes[at] ^= 1;
+    std::fs::write(&bin, bytes).unwrap();
+    let load = b.load(&hash, "step");
+    let seen = c
+        .refused("mimo_random.model.preview", preview_of(&load))
+        .await;
+    assert_eq!(seen["reason"], "model_damaged", "{seen}");
+    let e = c.refused("mimo_random.model.load", load).await;
+    assert_eq!(e["message"], seen["message"]);
+}
