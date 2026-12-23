@@ -192,3 +192,18 @@ def test_every_kind_of_event_says_what_it_is_specified_as():
     for kind in KINDS:
         life.add_event(kind, kind, 1.0)
     assert [each['form'] for each in life.plan()] == list(KINDS.values())
+
+
+@pytest.mark.parametrize('bad', ['\ud800', 'a\0b'])
+def test_no_text_of_an_environment_is_one_a_file_cannot_hold(bad):
+    """Found when the project was saved, it would keep the whole project from being saved."""
+    life = Environment()
+    life.add_event('Cruise', 'random', 60.0)
+    for each in (lambda: Environment(bad), lambda: Environment(notes=bad),
+                 lambda: life.add_event(bad, 'random', 1.0),
+                 lambda: life.add_event('Other', 'random', 1.0, location=bad),
+                 lambda: life.edit_event('Cruise', new_name=bad),
+                 lambda: life.edit_event('Cruise', location=bad)):
+        with pytest.raises(ValueError, match='a file cannot hold'):
+            each()
+    assert [event['name'] for event in life.events] == ['Cruise']

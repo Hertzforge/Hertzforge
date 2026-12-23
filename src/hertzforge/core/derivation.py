@@ -31,16 +31,13 @@ from __future__ import annotations
 
 import copy
 import difflib
-import hashlib
 import json
-import math
 from collections import OrderedDict
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from datetime import UTC, datetime
 from typing import Any
 
-import numpy as np
-
+from .canonical import canonical, checked_choice, digest, now, plain
+from .canonical import text as _text
 from .environment import content_hash
 from .fingerprint import (
     DIFFERS,
@@ -58,20 +55,12 @@ SCHEMA = 'hertzforge-derivation/1'
 #: the stages of a derivation, in the order they are usually worked
 STAGES = ('sources', 'screen', 'reduce', 'combine', 'shape', 'margin_duration', 'check_issue')
 
-#: who can have chosen a parameter's value
-CHOOSERS = ('person', 'default', 'agent')
-
 #: what a replay says of a step beside the four verdicts of a comparison
 #: (`IDENTICAL`, `WITHIN`, `UNCONFIRMED` and `DIFFERS`, the worst of its
-#: outputs'): it ran
-#: and there was nothing recorded to compare; it raised; or it was not run (no
-#: such operation, or an input it needs is missing or was not made)
+#: outputs'): it ran and there was nothing recorded to compare; it raised; or it
+#: was not run (no such operation, or an input it needs is missing or was not
+#: made)
 NOT_COMPARED, FAILED, NOT_RUN = 'not_compared', 'failed', 'not_run'
-
-
-def now() -> str:
-    """The time, in UTC, as a record states it."""
-    return datetime.now(UTC).isoformat(timespec='seconds')
 
 
 def software() -> str:
@@ -79,78 +68,6 @@ def software() -> str:
     from .. import __version__
 
     return __version__
-
-
-def plain(value: Any) -> Any:
-    """`value` as JSON holds it: numpy numbers and arrays as Python's,
-    tuples as lists. TypeError for what JSON cannot hold, and ValueError for
-    a number that is not finite, since no two readers agree on writing one."""
-    if value is None or isinstance(value, (bool, str)):
-        return value
-    if isinstance(value, np.generic):
-        return plain(value.item())
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float):
-        if not math.isfinite(value):
-            raise ValueError(f'a derivation record holds finite numbers, not {value}')
-        return value
-    if isinstance(value, np.ndarray):
-        return plain(value.tolist())
-    if isinstance(value, Mapping):
-        if not all(isinstance(key, str) for key in value):
-            raise TypeError('a derivation record\'s mappings are keyed by text')
-        return {key: plain(each) for key, each in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [plain(each) for each in value]
-    raise TypeError(f'a derivation record cannot hold a {type(value).__name__}')
-
-
-def canonical(value: Any) -> bytes:
-    """`value` as canonical JSON: keys sorted, no spaces, UTF-8."""
-    return json.dumps(plain(value), sort_keys=True, separators=(',', ':'),
-                      ensure_ascii=False, allow_nan=False).encode('utf-8')
-
-
-def digest(value: Any) -> str:
-    """The SHA-256 of `value`'s canonical JSON, as hex."""
-    return hashlib.sha256(canonical(value)).hexdigest()
-
-
-def choice(by: str, name: str | None = None, approved_by: str | None = None) -> dict[str, Any]:
-    """Who chose a parameter's value, checked.
-
-    Parameters
-    ----------
-    by : str
-        One of `CHOOSERS`.
-    name : str, optional
-        The person's or the agent's name.
-    approved_by : str, optional
-        For an agent's choice, the person who approved it.
-
-    Returns
-    -------
-    dict
-        `by`, with `name` and `approved_by` when there are any.
-    """
-    if by not in CHOOSERS:
-        raise ValueError(f'a value is chosen by one of {", ".join(CHOOSERS)}, not {by!r}')
-    if approved_by and by != 'agent':
-        raise ValueError(f'only an agent\'s choice is approved, not a {by}\'s')
-    if name and by == 'default':
-        raise ValueError('nobody chose a default, so it names nobody')
-    return {'by': by, **({'name': str(name)} if name else {}),
-            **({'approved_by': str(approved_by)} if approved_by else {})}
-
-
-def _checked_choice(held: Any) -> dict[str, Any]:
-    if isinstance(held, str):
-        return choice(held)
-    if not isinstance(held, Mapping) or not {'by'} <= set(held) <= {'by', 'name', 'approved_by'}:
-        raise ValueError('who chose a value is one of '
-                         f'{", ".join(CHOOSERS)}, or a mapping of by, name and approved_by')
-    return choice(**held)
 
 
 def _object_entries(entries: Iterable[Any], what: str) -> list[dict[str, Any]]:
@@ -161,7 +78,7 @@ def _object_entries(entries: Iterable[Any], what: str) -> list[dict[str, Any]]:
         if not entry.get('name') or not entry.get('sha256') \
                 or not set(entry) <= {'name', 'sha256', 'param', 'label', 'fingerprint'}:
             raise ValueError(f'what a step {what} is given by its name and its sha256')
-        out.append({key: plain(value) if key == 'fingerprint' else str(value)
+        out.append({key: plain(value) if key == 'fingerprint' else _text(value)
                     for key, value in entry.items() if value is not None})
     return out
 
@@ -265,8 +182,8 @@ class DerivationRecord:
                 'specification', 'issued', 'created', 'software')
 
     def __init__(self, environment: str = '', event: str = '') -> None:
-        self.environment: str = str(environment)
-        self.event: str = str(event)
+        self.environment: str = _text(environment)
+        self.event: str = _text(event)
         self.event_held: dict[str, Any] | None = None
         self.revision: str | None = None
         self.supersedes: dict[str, Any] | None = None
@@ -327,12 +244,12 @@ class DerivationRecord:
         return canonical(self.as_dict()).decode('utf-8')
 
     @classmethod
-    def from_json(cls, text: str | bytes, seal: str | None = None) -> DerivationRecord:
+    def from_json(cls, written: str | bytes, seal: str | None = None) -> DerivationRecord:
         """A record from its JSON.
 
         Parameters
         ----------
-        text : str or bytes
+        written : str or bytes
             What `to_json` gives.
         seal : str, optional
             The SHA-256 it was issued with. An issued record read without
@@ -344,7 +261,7 @@ class DerivationRecord:
         DerivationRecord
             Frozen when it was issued.
         """
-        held = json.loads(text)
+        held = json.loads(written)
         if not isinstance(held, dict) or held.get('schema') != SCHEMA:
             said = held.get('schema') if isinstance(held, dict) else None
             raise ValueError(f'this is not a {SCHEMA} record'
@@ -500,9 +417,9 @@ class DerivationRecord:
         said = {'quality': _quality_entries(quality, {each['name'] for each in entries['reads']}),
                 'presets': _preset_entries(presets)}
         self._steps.append({
-            'stage': stage, 'operation': str(operation), 'params': held,
-            'chosen': {name: _checked_choice(chosen[name]) for name in held}, **entries,
-            'note': str(note or ''), 'references': [str(each) for each in references],
+            'stage': stage, 'operation': _text(operation), 'params': held,
+            'chosen': {name: checked_choice(chosen[name]) for name in held}, **entries,
+            'note': _text(note or ''), 'references': [_text(each) for each in references],
             **{key: value for key, value in said.items() if value},
             'at': now(), 'software': software()})
         return len(self._steps) - 1
@@ -513,8 +430,8 @@ class DerivationRecord:
         self._open()
         if not str(finding or '').strip() or not str(by or '').strip():
             raise ValueError('an acceptance names the finding and the person who accepts it')
-        self._acceptances.append({'finding': str(finding).strip(), 'by': str(by).strip(),
-                                  'text': str(text or ''), 'at': now()})
+        self._acceptances.append({'finding': _text(finding).strip(), 'by': _text(by).strip(),
+                                  'text': _text(text or ''), 'at': now()})
 
     def approve(self, by: str) -> int:
         """Record that the person `by` approves every value an agent chose
@@ -522,9 +439,10 @@ class DerivationRecord:
         self._open()
         if not str(by or '').strip():
             raise ValueError('an approval names the person who gives it')
+        by = _text(by).strip()
         waiting = self.unapproved()
         for k, name in waiting:
-            self._steps[k]['chosen'][name]['approved_by'] = str(by).strip()
+            self._steps[k]['chosen'][name]['approved_by'] = by
         return len(waiting)
 
     def issue(self, by: str, specification: str, sha256: str,
@@ -556,6 +474,7 @@ class DerivationRecord:
         self._open()
         if not str(by or '').strip():
             raise ValueError('an issue names the person who makes it')
+        by = _text(by).strip()
         made = [entry['sha256'] for step in self._steps for entry in step['produced']
                 if entry['name'] == specification]
         if not made:
@@ -571,8 +490,8 @@ class DerivationRecord:
         next_revision(revision)                             # refuses what is not letters
         self.event_held = None if event_held is None else plain(event_held)
         self.revision = revision
-        self.specification = {'name': str(specification), 'sha256': str(sha256)}
-        self.issued = {'by': str(by).strip(), 'at': now()}
+        self.specification = {'name': _text(specification), 'sha256': str(sha256)}
+        self.issued = {'by': by, 'at': now()}
         self._seal = self.sha256
         return revision
 

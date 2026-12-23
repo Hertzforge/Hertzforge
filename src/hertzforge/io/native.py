@@ -1678,7 +1678,7 @@ def save_environment(environment: Environment, group: h5py.Group) -> None:
     UTF-8 string dataset."""
     import h5py
 
-    from ..core.derivation import canonical
+    from ..core.canonical import canonical
 
     held = environment.as_dict()
     group.attrs['title'] = held['title']
@@ -1707,7 +1707,8 @@ def save_derivation(record: DerivationRecord, group: h5py.Group) -> None:
     and what its objects are called now, which its hash leaves out."""
     import h5py
 
-    from ..core.derivation import SCHEMA, canonical
+    from ..core.canonical import canonical
+    from ..core.derivation import SCHEMA
 
     text = h5py.string_dtype('utf-8')
     group.attrs['schema'] = SCHEMA

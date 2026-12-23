@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from hertzforge import Project
+from hertzforge.core.canonical import DEEPEST, canonical, choice, plain, text
 from hertzforge.core.data import Psd, Specification
 from hertzforge.core.derivation import (
     DIFFERS,
@@ -18,8 +19,6 @@ from hertzforge.core.derivation import (
     WITHIN,
     DerivationRecord,
     StageCache,
-    canonical,
-    choice,
     diff,
     next_revision,
     replay,
@@ -407,3 +406,64 @@ def test_a_record_with_only_a_sample_is_not_confirmed(worked):
     assert said['inputs'][0]['verdict'] == UNCONFIRMED and not said['matches']
     assert said['steps'][0]['status'] == UNCONFIRMED
     assert 'cannot be confirmed' in said['steps'][0]['why']
+
+
+@pytest.mark.parametrize('value', [
+    '\ud800', 'caf\udce9.csv', {'a': ['x', '\udfff']}, {'\ud800': 1}, np.str_('\ud800'),
+    np.datetime64('2026-01-01', 'ns'), np.timedelta64(5, 'ns'), np.array(['2026'], 'M8[ns]'),
+    np.void(b'ab'), b'ab', 1 + 2j, np.complex128(1), 10**5000, np.longdouble('nan'), {1: 2}],
+    ids=lambda value: type(value).__name__)
+def test_what_no_file_holds_is_refused_where_it_is_given(value):
+    """Found when the project was saved, it would keep the whole project from being saved."""
+    record = DerivationRecord('Life', 'Cruise')
+    with pytest.raises((TypeError, ValueError)):
+        record.append_step('reduce', 'op', {'value': value}, {'value': 'person'})
+    with pytest.raises((TypeError, ValueError)):
+        record.append_step('reduce', 'op', {}, {}, reads=[{
+            'name': 'One', 'sha256': A, 'fingerprint': {'fields': value}}])
+    assert not record.steps
+
+
+def test_a_value_that_holds_itself_is_refused():
+    itself: list = []
+    itself.append(itself)
+    with pytest.raises(ValueError, match='deep at most'):
+        plain(itself)
+    deep: list = []
+    for _ in range(DEEPEST - 1):
+        deep = [deep]
+    assert json.loads(canonical(deep)) == deep
+
+
+@pytest.mark.parametrize('value, held', [
+    (np.longdouble('0.5'), 0.5), (np.array([0.25, 0.5], np.longdouble), [0.25, 0.5]),
+    (np.float32(0.5), 0.5), (np.True_, True), (np.uint64(2**64 - 1), 2**64 - 1),
+    (np.str_('a'), 'a'), (np.array([[1, 2]]), [[1, 2]]), (np.array(3.0), 3.0),
+    (np.array(['a', 'b']), ['a', 'b']), ({np.str_('k'): (1, None)}, {'k': [1, None]})])
+def test_numpy_values_are_held_as_plain_ones(value, held):
+    said = plain(value)
+    assert said == held and json.loads(canonical(value)) == held
+    flat_out = said if isinstance(said, list) else [said]
+    assert all(type(each).__module__ == 'builtins' for each in flat_out)
+
+
+@pytest.mark.parametrize('bad', ['\ud800', 'a\0b'])
+def test_no_text_of_a_record_is_one_a_file_cannot_hold(bad):
+    record = DerivationRecord('Life', 'Cruise')
+    given = [lambda: DerivationRecord('Life', bad), lambda: DerivationRecord(bad),
+             lambda: record.append_step('reduce', bad, {}, {}),
+             lambda: record.append_step('reduce', 'op', {}, {}, note=bad),
+             lambda: record.append_step('reduce', 'op', {}, {}, references=[bad]),
+             lambda: record.append_step('reduce', 'op', {}, {}, reads=[(bad, A)]),
+             lambda: record.append_step('reduce', 'op', {'x': 1},
+                                        {'x': {'by': 'agent', 'name': bad}}),
+             lambda: record.accept(bad, 'A. Person'), lambda: record.accept('f', bad),
+             lambda: record.accept('f', 'A. Person', bad), lambda: record.approve(bad)]
+    for each in given:
+        with pytest.raises(ValueError, match='a file cannot hold'):
+            each()
+    assert not record.steps and not record.acceptances
+    record.append_step('reduce', 'op', {}, {}, produced=[('Spec', A)])
+    with pytest.raises(ValueError, match='a file cannot hold'):
+        record.issue(bad, 'Spec', A)
+    assert not record.frozen and text(np.str_('µ')) == 'µ'

@@ -22,6 +22,8 @@ import math
 from collections.abc import Mapping
 from typing import Any
 
+from .canonical import text
+
 #: the kinds of event, and what each is specified as
 KINDS = {'random': 'an autospectral density',
          'random_and_tones': 'tones beside an autospectral density floor',
@@ -38,7 +40,7 @@ UNCHANGED, CHANGED, MISSING = 'unchanged', 'changed', 'missing'
 
 
 def _text(value: Any, what: str) -> str:
-    said = str(value or '').strip()
+    said = text(value or '').strip()
     if not said:
         raise ValueError(f'{what} needs a name')
     return said
@@ -114,8 +116,8 @@ class Environment:
     """
 
     def __init__(self, title: str = '', notes: str = '') -> None:
-        self.title: str = str(title or '')
-        self.notes: str = str(notes or '')
+        self.title: str = text(title or '')
+        self.notes: str = text(notes or '')
         self.events: list[dict[str, Any]] = []
         self.specifications: list[dict[str, Any]] = []
 
@@ -158,7 +160,7 @@ class Environment:
         self.events.append({
             'name': name, 'kind': _event_kind(kind),
             'duration_s': _number(duration_s, "an event's duration in seconds", zero=False),
-            'occurrences': _count(occurrences), 'location': str(location or '').strip(),
+            'occurrences': _count(occurrences), 'location': text(location or '').strip(),
             'sources': []})
         return name
 
@@ -183,7 +185,7 @@ class Environment:
         if occurrences is not None:
             change['occurrences'] = _count(occurrences)
         if location is not None:
-            change['location'] = str(location).strip()
+            change['location'] = text(location).strip()
         event.update(change)
         for issued in self.specifications:
             if issued['event'] == name:

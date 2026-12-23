@@ -12,7 +12,8 @@ from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from typing import Any, NamedTuple
 
-from hertzforge.core.derivation import STAGES, DerivationRecord, choice, digest, plain, replay
+from hertzforge.core.canonical import choice, digest, plain
+from hertzforge.core.derivation import STAGES, DerivationRecord, replay
 from hertzforge.core.environment import (
     CHANGED,
     CLASSES,
