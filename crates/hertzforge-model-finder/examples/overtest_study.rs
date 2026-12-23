@@ -9,7 +9,8 @@
 //! `split` writes `split.csv` instead: where the lines outside 3 dB in the first
 //! full-level loop come from.
 //!
-//! `<set>` is `scored`, or one that settings may be tried on: `development`,
+//! `<set>` is `scored`, `burst_law` for the comparison of the laws that shape a burst, or
+//! one that settings may be tried on: `development`,
 //! `development_2` or `first`, which an earlier experiment scored. `[arms]` is a list with
 //! commas, each an arm's name with settings to try after it, `all+shift=0.04+entry=12/6`;
 //! without it, the six arms as they are. `[structures]` keeps the ones whose name holds
@@ -60,6 +61,7 @@ fn recipes(set: &str) -> Vec<Recipe> {
         "development_2" => 2000,
         "first" => 5000,
         "scored" => 6000,
+        "burst_law" => 8000,
         _ => panic!("the set is one `list` names"),
     };
     let mut out = Vec::new();
@@ -112,6 +114,11 @@ fn configured(case: &Case, arm: &str) -> FinderConfig {
     }
     for one in settings {
         let (key, value) = one.split_once('=').expect("a setting is key=value");
+        if key == "rcond" {
+            let rcond = value.parse().expect("a number");
+            cfg.burst.law = BurstLaw::PerLinePseudoInverse { rcond };
+            continue;
+        }
         let numbers = || {
             value
                 .split('/')
@@ -140,6 +147,12 @@ fn replayed(case: &Case, structure: &JointedPlant, drive: &HermitianStack, limit
     let (e, _) = play(structure, drive, &case.grid, 64, case.seed ^ 0xB2);
     let watched = case.controls + case.limits.len();
     worst_line(&e.auto, e.g_rd.rows(), limit, watched, case.grid.band()).over_db
+}
+
+/// The rms of all of a burst's drives together at the level it asked for, volts.
+fn drive_vrms(case: &Case, b: &Burst) -> f64 {
+    let power: f64 = (0..b.drive.lines()).map(|l| b.drive.trace(l)).sum();
+    (power * case.grid.df()).sqrt()
 }
 
 /// The replayed reading of a burst: at the highest level it was at, and at the one its
@@ -360,7 +373,7 @@ fn scored(case: &Case, arm: &str, raw: &Path) -> (String, String) {
         let lines = Shaper::ALL.map(|s| b.shaping.lines(s).len());
         writeln!(
             bursts,
-            "{},{},{},{},{},{arm},{i},{:?},{:.3},{outcome},{stage},{from},{},{},{},{},{},{},{},{},{},{},{:.3},{:.4},{},{}",
+            "{},{},{},{},{},{arm},{i},{:?},{:.3},{outcome},{stage},{from},{},{},{},{},{},{},{},{},{},{},{:.3},{:.4},{},{},{:.5}",
             case.name,
             case.family.name(),
             case.controls,
@@ -383,6 +396,7 @@ fn scored(case: &Case, arm: &str, raw: &Path) -> (String, String) {
             b.stages_db.last().map_or(String::new(), |s| format!("{s}")),
             burst_replayed(case, b, (states[i], states[i + 1]), &limit)
                 .map_or(String::new(), |r| format!("{r:.3}")),
+            drive_vrms(case, b),
         )
         .unwrap();
     }
@@ -428,7 +442,7 @@ fn scored(case: &Case, arm: &str, raw: &Path) -> (String, String) {
 const BURSTS: &str = "structure,family,controls,drives,seed,arm,burst,kind,asked_db,outcome,\
 stage_db,cut_from,worst_db,worst_gauge,worst_hz,worst_frames,worst_expected_db,lines_bound,\
 lines_dips,lines_growth,lines_limit,verdict,time_s,ceiling_s,\
-highest_db,replayed_db\n";
+highest_db,replayed_db,drive_vrms\n";
 const RUNS: &str = "structure,family,controls,drives,seed,arm,bursts,worst_db,held,cut,refused,\
 abrupt,reached_db,ceiling_s,first_loop_lines_out_percent,\
 survey_model_lines_out_percent,holds,ended,model\n";
@@ -439,7 +453,13 @@ fn main() {
     let splits = args.first() == Some(&"split");
     let (set, folder, raw, more) = match args[..] {
         ["list"] => {
-            for set in ["development", "development_2", "first", "scored"] {
+            for set in [
+                "development",
+                "development_2",
+                "first",
+                "scored",
+                "burst_law",
+            ] {
                 for r in recipes(set) {
                     println!("{set},{}", Case::new(r, Grid::study()).name);
                 }
