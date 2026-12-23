@@ -692,7 +692,16 @@ the environment held it when issued), `revision` (null until issued), `supersede
 "default" or "agent"}` with a `name` and, for an agent, `approved_by`
 when there are any; `reads` and `produced` list objects by `name` and
 `sha256`, with `label`, `SIM` or `HARDWARE`, when it has one, a read also
-with `param`, the parameter that names it. Times
+with `param`, the parameter that names it. The first entry of each name and
+hash also has a `fingerprint`, `{"seed", "fields"}`, for a comparison within
+a tolerance when the hash differs: per place in the object as it would be
+saved (`path` for a dataset, `path@attribute` for an attribute), numbers as
+`shape` and `dtype` with every one of their `values` up to 32 of them, and
+beyond that `sampled` (the values at places the seed fixes), `not_finite` (a
+count), `min`, `max`, `sum` and `sum_abs` (of magnitudes for complex
+numbers, whose values are `[real, imaginary]`); a text as `text`, or its
+`text_sha256` past 200 characters. A number that is not finite is written as
+text. Times
 are ISO 8601, in UTC. A reader does not refuse an operation it does not
 know.
 

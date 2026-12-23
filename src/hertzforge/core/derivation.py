@@ -6,7 +6,10 @@ of steps. Each says the stage it belongs to (`STAGES`), the operation by
 name, its parameters, who chose each one (`CHOOSERS`), the names and
 content hashes of what it read, and those of what it produced. The record
 knows no operation: any name and any parameters JSON can hold are kept as
-they were given, so a step is recorded the same way whatever made it.
+they were given, so a step is recorded the same way whatever made it. Beside
+an object's hash a step keeps its fingerprint (`core.fingerprint`), a sample
+of its values, so it can be compared within a tolerance where the hash, which
+moves with the last bit of any value, says only that something differs.
 
 A record is open while steps are added. Issuing it (`issue`) gives it a
 revision, a name and a date, and freezes it: every method that would
@@ -16,7 +19,8 @@ to an issued derivation is a new record (`revise`), issued as the next
 revision.
 
 `replay` runs the recorded operations again, on copies, and says for each
-whether it gave what was recorded. `StageCache` keeps results by what they
+whether it gave what was recorded: to the bit, within a tolerance, or not.
+`StageCache` keeps results by what they
 were made from, so a replay with a changed input runs only the steps that
 input reaches (`DerivationRecord.invalidated`).
 """
@@ -36,6 +40,7 @@ from typing import Any
 import numpy as np
 
 from .environment import content_hash
+from .fingerprint import DIFFERS, IDENTICAL, TOLERANCE, WITHIN, check_tolerance, compare
 
 #: the record's schema
 SCHEMA = 'hertzforge-derivation/1'
@@ -46,12 +51,11 @@ STAGES = ('sources', 'screen', 'reduce', 'combine', 'shape', 'margin_duration', 
 #: who can have chosen a parameter's value
 CHOOSERS = ('person', 'default', 'agent')
 
-#: what a replay says of a step: its outputs have the hashes recorded; at
-#: least one does not; it ran and there was nothing recorded to compare; it
-#: raised; or it was not run (no such operation, or an input it needs is
-#: missing or was not made)
-MATCHES, DIFFERS, NOT_COMPARED, FAILED, NOT_RUN = (
-    'matches', 'differs', 'not_compared', 'failed', 'not_run')
+#: what a replay says of a step beside the three verdicts of a comparison
+#: (`IDENTICAL`, `WITHIN` and `DIFFERS`, the worst of its outputs'): it ran
+#: and there was nothing recorded to compare; it raised; or it was not run (no
+#: such operation, or an input it needs is missing or was not made)
+NOT_COMPARED, FAILED, NOT_RUN = 'not_compared', 'failed', 'not_run'
 
 
 def now() -> str:
@@ -144,9 +148,10 @@ def _object_entries(entries: Iterable[Any], what: str) -> list[dict[str, Any]]:
         if not isinstance(entry, Mapping):
             entry = dict(zip(('name', 'sha256'), entry, strict=True))
         if not entry.get('name') or not entry.get('sha256') \
-                or not set(entry) <= {'name', 'sha256', 'param', 'label'}:
+                or not set(entry) <= {'name', 'sha256', 'param', 'label', 'fingerprint'}:
             raise ValueError(f'what a step {what} is given by its name and its sha256')
-        out.append({key: str(value) for key, value in entry.items() if value is not None})
+        out.append({key: plain(value) if key == 'fingerprint' else str(value)
+                    for key, value in entry.items() if value is not None})
     return out
 
 
@@ -335,6 +340,14 @@ class DerivationRecord:
             made |= {entry['name'] for entry in step['produced']}
         return out
 
+    def fingerprint(self, name: str, sha256: str) -> dict[str, Any] | None:
+        """The fingerprint recorded of the object of that name and hash; None
+        when the record has none."""
+        return next((copy.deepcopy(entry['fingerprint']) for step in self._steps
+                     for entry in (*step['reads'], *step['produced'])
+                     if entry['name'] == name and entry['sha256'] == sha256
+                     and entry.get('fingerprint')), None)
+
     def current_inputs(self, objects: Mapping[str, Any]) -> dict[str, str | None]:
         """{name: hash} of `inputs` as `objects` (a project) holds them now;
         None for one that is gone."""
@@ -395,7 +408,10 @@ class DerivationRecord:
         reads, produced : iterable
             The objects it read and made: (name, sha256) pairs, or mappings
             of `name`, `sha256` and, for one read, `param`, the parameter
-            that names it, and `label`, its measured-or-simulated label.
+            that names it, `label`, its measured-or-simulated label, and
+            `fingerprint`, what `core.fingerprint.take` gives of it, without
+            which a replay compares by hash alone. One the record has
+            already, of the same name and hash, is not kept twice.
         note : str, optional
             What a reader should know of the step.
         references : iterable of str, optional
@@ -419,11 +435,14 @@ class DerivationRecord:
         extra = [name for name in chosen if name not in held]
         if extra:
             raise ValueError(f'{operation} was given no parameter {", ".join(extra)}')
+        entries = {'reads': _object_entries(reads, 'read'),
+                   'produced': _object_entries(produced, 'produced')}
+        for entry in (*entries['reads'], *entries['produced']):
+            if self.fingerprint(entry['name'], entry['sha256']) is not None:
+                entry.pop('fingerprint', None)
         self._steps.append({
             'stage': stage, 'operation': str(operation), 'params': held,
-            'chosen': {name: _checked_choice(chosen[name]) for name in held},
-            'reads': _object_entries(reads, 'read'),
-            'produced': _object_entries(produced, 'produced'),
+            'chosen': {name: _checked_choice(chosen[name]) for name in held}, **entries,
             'note': str(note or ''), 'references': [str(each) for each in references],
             'at': now(), 'software': software()})
         return len(self._steps) - 1
@@ -694,11 +713,15 @@ def _scratch(project: Any, record: DerivationRecord) -> tuple[Any, dict[str, str
 
 def replay(project: Any, record: DerivationRecord,
            run: Callable[[Any, str, dict[str, Any]], Any] | None = None,
-           cache: StageCache | None = None) -> dict[str, Any]:
+           cache: StageCache | None = None, tolerance: float = TOLERANCE) -> dict[str, Any]:
     """Run a record's operations again and compare what each gives with what
     was recorded.
 
-    The operations run on copies, so nothing in the project changes.
+    The operations run on copies, so nothing in the project changes. An
+    object with the hash recorded is the one recorded. One without is
+    compared by its numbers (`core.fingerprint.compare`): with the object
+    itself when the project still holds what was recorded, and otherwise
+    with the fingerprint in the record.
 
     Parameters
     ----------
@@ -714,27 +737,51 @@ def replay(project: Any, record: DerivationRecord,
         Results to reuse and add to. A step found there is not run, which
         its entry says (`cached`); a replay that is to prove a record is
         run without one.
+    tolerance : float, default 1e-9
+        The largest relative difference that is still the same. This
+        project's own (`core.fingerprint.TOLERANCE`).
 
     Returns
     -------
     dict
-        `matches`: true when every step that recorded an output gave it and
-        every input is as recorded; false also when no step was compared.
-        `inputs`: per input, `name`, `recorded` and `found` hashes (None
-        when it is gone) and `matches`. `steps`: per step, `step` (from 0),
-        `stage`, `operation`, `status` (`MATCHES`, `DIFFERS`,
+        `matches`: true when every step that recorded an output gave it, to
+        the bit or within the tolerance, and every input is so as recorded;
+        false also when no step was compared. `identical`: true when all
+        that was to the bit. `tolerance`, as given. `inputs`: per input,
+        `name`, `recorded` and `found` hashes (None when it is gone),
+        `matches`, and what `core.fingerprint.compare` says (`verdict`,
+        `difference`, `tolerance`, `where`, `added`, `by`), its `by` 'hash'
+        where the hash settled it. `steps`: per step, `step` (from 0),
+        `stage`, `operation`, `status` (`IDENTICAL`, `WITHIN`, `DIFFERS`,
         `NOT_COMPARED`, `FAILED`, `NOT_RUN`), `why`, `cached` and
-        `produced`, each with `name`, `recorded` and `found`. `objects`:
-        what the steps made, by the name recorded. `software` and
-        `recorded_software`, the versions now and then.
+        `produced`, each with `name`, `recorded`, `found` and the same
+        comparison. `objects`: what the steps made, by the name recorded.
+        `software` and `recorded_software`, the versions now and then.
     """
+    tolerance = check_tolerance(tolerance)
     if run is None:
         from ..service.ops_environment import run_operation as run
 
     scratch, hashes = _scratch(project, record)
-    inputs = [{'name': name, 'recorded': recorded, 'found': hashes.get(name),
-               'matches': hashes.get(name) == recorded}
-              for name, recorded in record.inputs().items()]
+
+    def against(name: str, recorded: str) -> dict[str, Any]:
+        found = hashes.get(name)
+        said = {'name': name, 'recorded': recorded, 'found': found}
+        if found is None:
+            return {**said, 'verdict': DIFFERS, 'difference': None, 'tolerance': tolerance,
+                    'where': ['it is not there'], 'added': [], 'by': 'nothing'}
+        if found == recorded:
+            return {**said, 'verdict': IDENTICAL, 'difference': 0.0, 'tolerance': tolerance,
+                    'where': [], 'added': [], 'by': 'hash'}
+        held = project.get(record.aliases.get(name, name))
+        if held is not None and content_hash(held) != recorded:
+            held = None
+        return {**said, **compare(record.fingerprint(name, recorded), scratch[name], tolerance,
+                                  held)}
+
+    inputs = [against(name, recorded) for name, recorded in record.inputs().items()]
+    for each in inputs:
+        each['matches'] = each['verdict'] != DIFFERS
     objects: dict[str, Any] = {}
     steps: list[dict[str, Any]] = []
     for k, step in enumerate(record.steps):
@@ -776,25 +823,48 @@ def replay(project: Any, record: DerivationRecord,
         for entry in step['produced']:
             name = entry['name']
             found = content_hash(scratch[name]) if name in scratch else None
-            said['produced'].append({'name': name, 'recorded': entry['sha256'], 'found': found})
             if found is None:
                 hashes.pop(name, None)
             else:
                 hashes[name] = found
                 objects[name] = scratch[name]
+            said['produced'].append(against(name, entry['sha256']))
         if not step['produced']:
             said['status'] = NOT_COMPARED
         else:
-            same = all(each['found'] == each['recorded'] for each in said['produced'])
-            said['status'] = MATCHES if same else DIFFERS
+            verdicts = {each['verdict'] for each in said['produced']}
+            said['status'] = next(verdict for verdict in (DIFFERS, WITHIN, IDENTICAL)
+                                  if verdict in verdicts)
+            if said['status'] != IDENTICAL:
+                said['why'] = '; '.join(_why(each) for each in said['produced']
+                                        if each['verdict'] == said['status'])
             if cache is not None and made is None and all(
                     each['found'] is not None for each in said['produced']):
                 cache.put(key, [(e['name'], scratch[e['name']]) for e in step['produced']])
     compared = [each for each in steps if each['status'] != NOT_COMPARED]
-    return {'matches': (bool(compared) and all(each['status'] == MATCHES for each in compared)
+    return {'matches': (bool(compared) and all(each['status'] in (IDENTICAL, WITHIN)
+                                               for each in compared)
                         and all(each['matches'] for each in inputs)),
-            'inputs': inputs, 'steps': steps, 'objects': objects,
+            'identical': (bool(compared) and all(each['status'] == IDENTICAL for each in compared)
+                          and all(each['verdict'] == IDENTICAL for each in inputs)),
+            'tolerance': tolerance, 'inputs': inputs, 'steps': steps, 'objects': objects,
             'software': software(), 'recorded_software': record.software}
+
+
+#: how many of an object's differences a replay's words name; `where` has them all
+_SAID = 3
+
+
+def _why(said: Mapping[str, Any]) -> str:
+    """A comparison in words."""
+    if said['verdict'] == WITHIN:
+        by = '' if said['by'] == 'values' else ', by the sample of its values recorded'
+        return (f'{said["name"]} is the same within {said["tolerance"]:.3g}: its largest '
+                f'relative difference is {said["difference"]:.3g}{by}')
+    more = len(said['where']) - _SAID
+    return (f'{said["name"]} differs' + ('' if said['difference'] is None else
+                                         f' by as much as {said["difference"]:.3g}, relative')
+            + ': ' + '; '.join(said['where'][:_SAID]) + (f'; and {more} more' if more > 0 else ''))
 
 
 def _forget(hashes: dict[str, str], step: Mapping[str, Any]) -> None:

@@ -11717,7 +11717,8 @@ class Project(dict):
                     note: str = '', references: Sequence[str] = ()) -> int:
         """Add a step to an open derivation
         (`DerivationRecord.append_step`), its objects given by name and
-        hashed as they are now.
+        hashed as they are now, each with the fingerprint a replay compares
+        it by (`core.fingerprint`).
 
         Parameters
         ----------
@@ -11727,22 +11728,32 @@ class Project(dict):
         reads, produced : sequence
             The objects read and made, each by its name, or as
             `DerivationRecord.append_step` takes one, for an object that
-            has changed since it was read.
+            has changed since it was read. A mapping without a fingerprint
+            is given the object's while the object still has its hash.
 
         Returns
         -------
         int
             The step's number, from 0.
         """
-        from .core.environment import content_hash
+        from .core.fingerprint import take
 
         _name, record = self._of_kind(derivation, DerivationRecord, 'a derivation record')
 
         def entry(each: Any) -> Any:
+            if isinstance(each, Mapping):
+                # read before the step ran: what is there now is it only while the hash is
+                name = each.get('name')
+                if 'fingerprint' in each or name not in self:
+                    return each
+                sha256, fingerprint = take(self[name], name)
+                return {**each, 'fingerprint': fingerprint} if sha256 == each.get('sha256') \
+                    else each
             if not isinstance(each, str):
                 return each
             each = self.name_of(each)
-            return {'name': each, 'sha256': content_hash(self[each]),
+            sha256, fingerprint = take(self[each], each)
+            return {'name': each, 'sha256': sha256, 'fingerprint': fingerprint,
                     'label': getattr(self[each], 'source', None)}
 
         return record.append_step(stage, operation, params, chosen,

@@ -11,9 +11,10 @@ from hertzforge.core.data import Psd, Specification
 from hertzforge.core.derivation import (
     DIFFERS,
     FAILED,
-    MATCHES,
+    IDENTICAL,
     NOT_RUN,
     SCHEMA,
+    WITHIN,
     DerivationRecord,
     StageCache,
     canonical,
@@ -207,7 +208,7 @@ def test_a_replay_gives_what_was_recorded_and_changes_nothing(worked):
     p, record, steps = worked
     before = {name: id(obj) for name, obj in p.items()}
     said = replay(p, record, steps)
-    assert said['matches'] and [each['status'] for each in said['steps']] == [MATCHES] * 3
+    assert said['matches'] and [each['status'] for each in said['steps']] == [IDENTICAL] * 3
     assert list(said['objects']) == ['Scaled', 'Scaled (2)', 'Larger']
     assert {name: id(obj) for name, obj in p.items()} == before
 
@@ -227,15 +228,78 @@ def test_a_replay_says_which_source_changed_and_what_it_reaches(worked):
     assert not said['matches']
     assert [(each['name'], each['matches']) for each in said['inputs']] == [
         ('One', True), ('Two', False)]
-    assert [each['status'] for each in said['steps']] == [MATCHES, DIFFERS, DIFFERS]
+    assert [each['status'] for each in said['steps']] == [IDENTICAL, DIFFERS, DIFFERS]
+    assert 'Scaled (2) differs by as much as 0.4' in said['steps'][1]['why']
+    assert 'data/ordinate' in said['steps'][1]['why']
     assert record.invalidated(record.current_inputs(p)) == [1, 2]
+
+
+class Nudged(Steps):
+    """The same operations, each result `by` times what it should be."""
+
+    def __init__(self, by):
+        super().__init__()
+        self.by = by
+
+    def __call__(self, project, operation, params):
+        made = super().__call__(project, operation, params)
+        project[made].ordinate[:] *= self.by
+        return made
+
+
+@pytest.mark.parametrize('still_held', [True, False])
+def test_a_last_bit_is_within_the_tolerance_and_a_real_change_is_not(worked, still_held):
+    p, record, steps = worked
+    if not still_held:                      # only the fingerprint is left to compare by
+        for name in ('Scaled', 'Scaled (2)', 'Larger'):
+            p.remove(name)
+    said = replay(p, record, Nudged(np.nextafter(1.0, 2.0)))
+    assert said['matches'] and not said['identical']
+    assert [each['status'] for each in said['steps']] == [WITHIN] * 3
+    (made,) = said['steps'][0]['produced']
+    assert made['found'] != made['recorded'] and made['tolerance'] == 1e-9
+    assert made['by'] == ('values' if still_held else 'summary')
+    assert made['difference'] == pytest.approx(2.2e-16, rel=0.1)
+    assert '2.22e-16' in said['steps'][0]['why'] and '1e-09' in said['steps'][0]['why']
+
+    said = replay(p, record, Nudged(1.0 + 1e-6))
+    assert not said['matches'] and [e['status'] for e in said['steps']] == [DIFFERS] * 3
+    assert said['steps'][0]['produced'][0]['difference'] == pytest.approx(1e-6, rel=1e-3)
+    assert 'data/ordinate' in said['steps'][0]['why']
+    assert replay(p, record, Nudged(1.0 + 1e-6), tolerance=1e-5)['matches']
+    assert replay(p, record, Nudged(np.nextafter(1.0, 2.0)), tolerance=0.0)['matches'] is False
+    assert replay(p, record, steps)['identical']
+
+
+def test_a_source_rounded_differently_is_still_the_source(worked):
+    p, record, steps = worked
+    p['Two'].ordinate[:] *= np.nextafter(1.0, 2.0)
+    said = replay(p, record, steps)
+    assert said['matches'] and [each['verdict'] for each in said['inputs']] == [IDENTICAL, WITHIN]
+
+
+def test_a_record_that_holds_only_hashes_says_it_cannot_compare(worked):
+    p, record, _steps = worked
+    for step in record._steps:
+        for entry in (*step['reads'], *step['produced']):
+            entry.pop('fingerprint', None)
+    p.remove('Scaled')
+    first = replay(p, record, Nudged(np.nextafter(1.0, 2.0)))['steps'][0]
+    assert first['status'] == DIFFERS and 'nothing else to compare by' in first['why']
+
+
+@pytest.mark.parametrize('wrong', [-1.0, float('nan'), float('inf')])
+def test_a_tolerance_is_a_finite_number(worked, wrong):
+    p, record, steps = worked
+    with pytest.raises(ValueError, match='tolerance'):
+        replay(p, record, steps, tolerance=wrong)
 
 
 def test_a_source_that_is_gone_stops_what_reads_it(worked):
     p, record, steps = worked
     p.remove('One')
     said = replay(p, record, steps)
-    assert [each['status'] for each in said['steps']] == [NOT_RUN, MATCHES, NOT_RUN]
+    assert [each['status'] for each in said['steps']] == [NOT_RUN, IDENTICAL, NOT_RUN]
     assert "'One' is not there" in said['steps'][0]['why'] and not said['matches']
 
 

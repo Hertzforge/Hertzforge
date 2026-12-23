@@ -14,6 +14,7 @@ from typing import Any
 
 from hertzforge.core.derivation import STAGES, DerivationRecord, choice, replay
 from hertzforge.core.environment import CHANGED, CLASSES, KINDS, MISSING, content_hash
+from hertzforge.core.fingerprint import DIFFERS, IDENTICAL, TOLERANCE
 
 from . import acting
 from . import views as v
@@ -44,8 +45,9 @@ STAGE_LABELS = {'sources': 'Sources', 'screen': 'Screen', 'reduce': 'Reduce',
 KIND_OPTIONS = tuple(Option(kind, KIND_LABELS[kind]) for kind in KINDS)
 
 #: what a replay says of a step, as a table shows it
-STATUS = {'matches': 'Matches', 'differs': 'Differs', 'not_compared': 'Nothing to compare',
-          'failed': 'Failed', 'not_run': 'Not run'}
+STATUS = {'identical': 'Identical', 'within_tolerance': 'Same within tolerance',
+          'differs': 'Differs', 'not_compared': 'Nothing to compare', 'failed': 'Failed',
+          'not_run': 'Not run'}
 
 LABELS = {'SIM': 'simulated', 'HARDWARE': 'measured'}
 
@@ -346,13 +348,16 @@ def issue(project: Any, params: dict[str, Any]) -> list[dict]:
 
 def replay_record(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.replay_derivation`: the recorded operations run again on copies, and
-    whether each gave what was recorded. Nothing in the project changes."""
+    whether each gave what was recorded: to the bit, within the tolerance, or not. Nothing in
+    the project changes."""
     name = params['derivation']
     record = project[name]
-    said = replay(project, record)
-    rows = [v.row('Result', 'Every step gave what was recorded' if said['matches']
-                  else 'It does not give what was recorded', None,
-                  'pass' if said['matches'] else 'warn')]
+    with core_refusals():
+        said = replay(project, record, tolerance=params['tolerance'])
+    result = ('Every step gave what was recorded, to the bit' if said['identical'] else
+              f'Every step gave what was recorded within {said["tolerance"]:.3g}, relative'
+              if said['matches'] else 'It does not give what was recorded')
+    rows = [v.row('Result', result, None, 'pass' if said['matches'] else 'warn')]
     if not record.intact:
         rows.append(v.row('Record', 'It was changed after it was issued', None, 'warn'))
     versions = sorted({step['software'] for step in record.steps} - {said['software']})
@@ -360,17 +365,26 @@ def replay_record(project: Any, params: dict[str, Any]) -> list[dict]:
         rows.append(v.row('Version', f'Recorded with {", ".join(versions)} and run with '
                                      f'{said["software"]}', None, 'info'))
     inputs = [[each['name'], 'Gone' if each['found'] is None else 'As recorded'
-               if each['matches'] else 'Changed', each['recorded'], each['found'] or '']
-              for each in said['inputs']]
+               if each['verdict'] == IDENTICAL else 'Changed' if each['verdict'] == DIFFERS
+               else f'Same within {each["tolerance"]:.3g}', _largest([each]),
+               each['recorded'], each['found'] or ''] for each in said['inputs']]
     steps = [[str(each['step'] + 1), STAGE_LABELS[each['stage']], each['operation'],
-              STATUS[each['status']], each['why'],
+              STATUS[each['status']], _largest(each['produced']), each['why'],
               ', '.join(made['name'] for made in each['produced']
-                        if made['found'] != made['recorded'])]
+                        if made['verdict'] == DIFFERS)]
              for each in said['steps']]
     return [v.reading(f'{name} run again', rows),
-            v.table('Inputs', ('Object', 'Now', 'Recorded SHA-256', 'SHA-256 now'), inputs),
-            v.table('Steps', ('Step', 'Stage', 'Operation', 'Result', 'Why', 'Not as recorded'),
-                    steps)]
+            v.table('Inputs', ('Object', 'Now', 'Largest relative difference',
+                               'Recorded SHA-256', 'SHA-256 now'), inputs),
+            v.table('Steps', ('Step', 'Stage', 'Operation', 'Result',
+                              'Largest relative difference', 'Why', 'Not as recorded'), steps)]
+
+
+def _largest(compared: Sequence[Mapping[str, Any]]) -> str:
+    """The largest relative difference of these comparisons; blank when one of them has no
+    number to state."""
+    found = [each['difference'] for each in compared]
+    return f'{max(found):.3g}' if found and None not in found else ''
 
 
 OPERATIONS = (
@@ -468,6 +482,9 @@ OPERATIONS = (
     Operation(
         id='project.replay_derivation', title='Replay Derivation', workspace='specify',
         summary='Run a derivation\'s operations again on copies of its sources and say, step '
-                'by step, whether each gives what was recorded.',
-        params=(DERIVATION,), outputs=('reading', 'table'), run=replay_record),
+                'by step, whether each gives what was recorded: to the bit, within the '
+                'tolerance, or not.',
+        params=(DERIVATION, Param('tolerance', 'Relative tolerance', 'number',
+                                  default=TOLERANCE, min=0.0)),
+        outputs=('reading', 'table'), run=replay_record),
 )
