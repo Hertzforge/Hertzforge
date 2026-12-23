@@ -25,7 +25,12 @@ from hertzforge.core.data import (
     Srs,
     source_of,
 )
-from hertzforge.core.field_limit import field_limit, fit_envelope, gather
+from hertzforge.core.field_limit import (
+    field_limit,
+    fit_envelope,
+    gather,
+    tolerance_factor,
+)
 
 DENSITY = 'acceleration**2/frequency'
 
@@ -286,10 +291,81 @@ def test_an_adder_raises_only_its_source_before_the_statistic():
     np.testing.assert_array_equal(same.levels, plain.levels)
     raised = ps.sourced_limit(held, 'mean_k', sources=names, k=2.0,
                               adder_db={'model': 5.0})
-    # 0, 2 and 9 dB: a mean of 11/3 and a standard deviation of 4.7258
-    np.testing.assert_allclose(raised.levels_db, 11 / 3 + 2 * 4.725816, rtol=1e-6)
+    # 0, 2 and 9 dB have a mean of 11/3; the scatter is that of 0, 2 and 4
+    np.testing.assert_allclose(raised.levels_db, 11 / 3 + 2 * 2.0, rtol=1e-6)
+    np.testing.assert_allclose(raised.scatter_db, 2.0)
     assert any('5 dB of uncertainty' in note for note in raised.notes)
     np.testing.assert_allclose(held.levels_db[2], 4.0)
+    top = ps.sourced_limit(held, 'envelope', sources=names,
+                           adder_db={'model': 5.0})
+    np.testing.assert_allclose(top.levels_db, 9.0)
+
+
+def test_an_adder_on_a_shock_spectrum_is_in_its_own_decibels():
+    """An SRS is an amplitude, 20 log10; a density's 10 log10 would raise
+    it by twice the decibels asked for."""
+    f = np.array([20.0, 200.0, 2000.0])
+    held = gather(Srs(f, [[10.0] * 3, [20.0] * 3], ['1Z+', '2Z+'],
+                      ordinate_dim=['acceleration'] * 2, q=10.0))
+    raised = ps.sourced_limit(held, 'envelope', sources=['flight', 'model'],
+                              adder_db={'model': 6.0})
+    np.testing.assert_allclose(raised.levels, 20.0 * 10 ** (6 / 20))
+    mean = ps.sourced_limit(held, 'mean_k', k=0.0,
+                            sources=['flight', 'model'],
+                            adder_db={'model': 6.0})
+    np.testing.assert_allclose(mean.levels, np.sqrt(200.0) * 10 ** (3 / 20))
+
+
+def test_an_adder_never_lowers_the_limit():
+    """Raising a low source used to shrink the scatter by more than it
+    raised the mean: records at 0, 0.5 and -0.5 dB with predictions at -6
+    and -6.5 lost 2.99 dB at P95/50 for 6 dB added. Then for sets, adders,
+    weights and statistics at random."""
+    names = ['flight'] * 3 + ['model'] * 2
+    held = records([0.0, 0.5, -0.5, -6.0, -6.5])
+    kwargs = {'coverage': 0.95, 'confidence': 0.5, 'sources': names}
+    bare = ps.sourced_limit(held, **kwargs)
+    np.testing.assert_allclose(bare.levels_db, 3.63, atol=0.01)
+    raised = ps.sourced_limit(held, adder_db={'model': 6.0}, **kwargs)
+    np.testing.assert_allclose(raised.levels_db - bare.levels_db, 6 * 2 / 5)
+    stated = ps.sourced_limit(held, adder_db={'model': 6.0}, sigma_db=3.0,
+                              **kwargs)
+    assert any('3 dB was stated' in note for note in stated.notes)
+
+    rng = np.random.default_rng(11)
+    for _ in range(300):
+        count = int(rng.integers(2, 9))
+        names = [str(rng.choice(['a', 'b', 'c'])) for _ in range(count)]
+        present = sorted(set(names))
+        held = records(rng.normal(0.0, rng.uniform(0.1, 8.0), count))
+        weight = ({n: float(rng.uniform(0.7, 1.4)) for n in present}
+                  if rng.random() < 0.5 and count > 3 else None)
+        options = [{'statistic': 'tolerance', 'coverage': 0.95,
+                    'confidence': float(rng.choice([0.5, 0.9]))},
+                   {'statistic': 'tolerance', 'sigma_db': 3.0},
+                   {'statistic': 'mean_k', 'k': float(rng.uniform(0, 4))}]
+        if weight is None:
+            options.append({'statistic': 'envelope'})
+        some = {n: float(rng.uniform(0, 10)) for n in present
+                if rng.random() < 0.6}
+        more = {n: some.get(n, 0.0) + float(rng.uniform(0, 5))
+                for n in present}
+        for each in options:
+            a, b, c = (ps.sourced_limit(held, sources=names, weight=weight,
+                                        adder_db=adder, **each).levels_db
+                       for adder in (None, some, more))
+            assert np.all(b >= a - 1e-9) and np.all(c >= b - 1e-9), each
+
+
+def test_rounding_the_count_down_raises_the_factor_where_the_text_says():
+    """At a coverage under half it does not, which the text says too."""
+    for coverage, confidence in ((0.5, 0.5), (0.95, 0.5), (0.99, 0.9),
+                                 (0.5, 0.9)):
+        k = [tolerance_factor(n, coverage, confidence) for n in range(2, 31)]
+        assert np.all(np.diff(k) <= 1e-9), (coverage, confidence)
+    assert tolerance_factor(2, 0.3, 0.5) < tolerance_factor(30, 0.3, 0.5)
+    said = ' '.join(ps.sourced_limit.__doc__.split())
+    assert 'a coverage and a confidence of 50 percent or more' in said
 
 
 def test_what_is_fitted_over_a_simulated_record_is_simulated():
