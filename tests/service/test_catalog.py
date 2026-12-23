@@ -31,7 +31,13 @@ def test_catalog_names_every_operation(catalog):
     # a few by name; each is tested where it is defined
     assert {'project.plot', 'project.waterfall', 'project.fit_modes', 'project.mac',
             'project.mode_shapes', 'project.compute_psds'} <= ids
-    assert all(op['id'].startswith('project.') for op in catalog['operations'])
+    # the operations on a service life and its derivations are named for their workspace, and
+    # every other one for the project it runs on
+    from hertzforge.service.ops_environment import OPERATIONS as ON_A_LIFE
+
+    apart = {op['id'] for op in catalog['operations'] if not op['id'].startswith('project.')}
+    assert apart == {op.id for op in ON_A_LIFE}
+    assert all(op_id.startswith('specify.') for op_id in apart)
 
 
 def test_an_operation_that_waits_to_be_told_says_which_param_tells_it(catalog):

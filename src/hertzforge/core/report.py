@@ -3701,11 +3701,15 @@ def specify_template(objects: Mapping[str, Any],
                      object_groups: Sequence[Mapping[str, Any]] | None = None) -> Report:
     """A specification report, the Specify module's default: each kind of
     specification the project holds drawn with its limits. A kind the
-    project does not hold stays an unbound slot and is not drawn.
+    project does not hold stays an unbound slot and is not drawn. How each
+    issued specification was derived follows, from its record
+    (`report.derivation`).
     """
     random, banded = '@any:Specification', '@any:OctaveSpecification'
     shock, sine = '@any:ShockSpecification', '@any:SineSweepSpecification'
     transient = '@any:TransientSpecification'
+    from ..report.derivation import derivation_blocks
+
     return Report('Specification Report', [
         {'kind': 'text', 'text':
             '## Specification Summary\n\n'
@@ -3734,6 +3738,7 @@ def specify_template(objects: Mapping[str, Any],
          'caption': 'Sine sweep specification'},
         {'kind': 'plot', 'source': transient, 'mode': 'curves',
          'caption': 'Transient waveform specification'},
+        *derivation_blocks(objects),
     ])
 
 

@@ -200,6 +200,9 @@ WHOLE = {
                                  'each time the report is drawn',
     'project.report_run_identity': 'it fills a field of the run itself',
     'project.sensors': 'it is the sheet of every sensor the table holds',
+    'specify.add_source': 'a source is hashed whole, so a change to any of it shows; the '
+                          'operations that reduce it read the records picked',
+    'specify.issue': 'a specification is issued whole',
     'project.add_channels': 'it adds channels to the table',
     'project.add_controller_settings': 'a controller column belongs to every row of the table',
     'project.remove_controller_settings': 'a controller column belongs to every row of the '
@@ -551,6 +554,7 @@ NESTS: dict[str, tuple[str, ...]] = {
                                    'project.specification_areas'),
     'project.realizability': ('project.make_realizable', 'project.conditioning'),
     'project.convert_to_specification': ('project.derive_specification',),
+    'specify.add_event': ('specify.edit_event', 'specify.remove_event'),
     'project.sensors': ('project.set_sensor_model', 'project.calibration_check'),
     'project.set_control': ('project.add_controller_settings',
                             'project.remove_controller_settings'),
@@ -761,6 +765,30 @@ SEVERAL_HISTORIES = frozenset({'project.set_filter', 'project.rescale',
 #: of those, the ones that read their histories together and take one geometry beside
 #: them, as the param named: the nodes already placed (`Project.motion_sensors`)
 GEOMETRY_BESIDE = {'project.geometry_from_motion': 'known'}
+#: operations on one set of spectra that also take several picked together as one set, all PSDs
+#: or all SRSs, and a derivation beside them, as the param named: the one it is a step of
+SEVERAL_SPECTRA = {'project.derive_specification': 'derivation'}
+
+
+def _spectra_row(op: Operation, names: list[str], kinds: list[str],
+                 records: dict[str, list[int]]) -> dict[str, Any] | None:
+    """The row of an operation in `SEVERAL_SPECTRA` for several objects picked, filled as
+    `_several_row` fills one; no row unless they are two or more of one kind it takes, and at
+    most one derivation."""
+    beside = SEVERAL_SPECTRA[op.id]
+    param = {p.name: p for p in op.params}
+    records_of = [n for n, kind in zip(names, kinds, strict=True) if kind in param[beside].kinds]
+    spectra = [n for n in names if n not in records_of]
+    found = {kind for n, kind in zip(names, kinds, strict=True) if n in spectra}
+    if len(records_of) > 1 or len(spectra) < 2 or len(found) != 1 \
+            or not found <= set(param['source'].kinds):
+        return None
+    fill = {'source': spectra[0], 'more': '\n'.join(spectra[1:]),
+            'records': picks_text(records.get(spectra[0], [])),
+            'more_records': '\n'.join(picks_text(records.get(n, [])) for n in spectra[1:])}
+    if records_of:
+        fill[beside] = records_of[0]
+    return _op_row(op, fill=fill, omit=list(fill))
 
 
 def _several_row(op: Operation, names: list[str], kinds: list[str],
@@ -847,6 +875,11 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
             if several is not None:
                 rows.append(several)
             continue
+        if fill is None and op.id in SEVERAL_SPECTRA and len(chosen) > 1:
+            several = _spectra_row(op, names, kinds, records)
+            if several is not None:
+                rows.append(several)
+            continue
         if fill is None:
             if _kinds_fit(op, kinds):
                 rows.append(_op_row(op, _why_not(op, kinds) or 'It cannot take this selection'))
@@ -899,8 +932,9 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
                 # first one's name, renamed in the tree like anything else
                 fill[param.name] = ''
                 unasked.append(param.name)
-            elif op.id in SEVERAL_HISTORIES and param.name in ('more', 'more_records'):
-                # one history picked: there are no more
+            elif (op.id in SEVERAL_HISTORIES or op.id in SEVERAL_SPECTRA) \
+                    and param.name in ('more', 'more_records'):
+                # one picked: there are no more
                 fill[param.name] = ''
                 unasked.append(param.name)
             elif param.name in PICKED_ONE and param.type == 'integer':

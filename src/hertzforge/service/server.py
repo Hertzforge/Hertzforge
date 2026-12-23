@@ -45,6 +45,7 @@ from websockets.http11 import Request, Response
 from ..drawing.viz.geometry import forget_drawings
 from ..recipes import service as recipe_service
 from . import (
+    acting,
     agent_levels,
     agent_paths,
     dialogs,
@@ -823,6 +824,7 @@ class Connection:
         try:
             views, thinned = await self.service.in_worker(
                 zoom.drawn, span, op_progress.running_with, report,
+                acting.running_as, None if self.agent is None else self.agent.name,
                 display_units.running_in, self.units, op.run, project, values)
         except Cancelled:
             raise refused(f'{op.title} was cancelled; the project is as it was') from None

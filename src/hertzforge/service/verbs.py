@@ -135,6 +135,20 @@ VERBS = {f'project.{name}': verb for name, verb in {
     'spec_stage': 'Spec Stage', 'match_modes': 'Match Modes', 'add_matches': 'Add Matches',
     'delete_matches': 'Delete Matches',
 }.items()}
+#: the operations on a service life and its derivations, which are not verbs of the project
+VERBS |= {f'specify.{name}': verb for name, verb in {
+    'create_environment': 'New Environment',
+    'add_event': 'Add Event',
+    'edit_event': 'Edit Event',
+    'remove_event': 'Remove Event',
+    'add_source': 'Add Source',
+    'remove_source': 'Remove Source',
+    'plan': 'To Issue',
+    'start_derivation': 'Start Derivation',
+    'append_step': 'Add Step',
+    'issue': 'Issue',
+    'replay': 'Replay',
+}.items()}
 
 MODULES: dict[str, tuple[str, ...]] = {f'project.{name}': modules for name, modules in {
     'set_averaging': ('signals', 'sysid', 'random', 'modal'),
@@ -234,7 +248,10 @@ UNOFFERED = frozenset({'project.add_solid_hole', 'project.place', 'project.reord
                        'project.truncate_data',
                        # an element is added in its family's Edit, by clicking its nodes
                        # in Add mode
-                       'project.add_element'})
+                       'project.add_element',
+                       # a step recorded by hand is typed as JSON, for a script or an agent;
+                       # an operation run inside a derivation records its own
+                       'specify.append_step'})
 
 #: the operations on element groups that tie or merge two or more of them
 TWO_GROUPS = frozenset({'project.merge_element_groups', 'project.align_meshes',

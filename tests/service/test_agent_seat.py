@@ -292,6 +292,32 @@ def test_a_plan_level_agent_is_refused_a_write(seat, certificates, tmp_path):
     assert (tmp_path / 'data' / 'recipes' / 'lab.in_axis_polarity' / 'v1.json').is_file()
 
 
+def test_what_an_agent_derives_is_recorded_as_its_own_and_not_issued(seat, certificates):
+    steps = (('specify.create_environment', {}),
+             ('specify.add_event', {'event': 'Cruise', 'kind': 'random', 'duration_s': 60.0}),
+             ('specify.start_derivation', {'event': 'Cruise', 'name': 'Record'}),
+             ('specify.append_step', {'stage': 'screen', 'operation': 'a.b',
+                                      'params': '{"x": 1}'}))
+
+    async def check():
+        agent, url = await _open(seat)
+        try:
+            async with _client(url, certificates, 'planner') as client:
+                for op, params in steps:
+                    out = await client.call('op.run', {'op': op, 'params': params})
+            async with _client(url, certificates, 'preparer') as client:
+                with pytest.raises(ServiceError) as refused:
+                    await client.call('op.run', {'op': 'specify.issue',
+                                                 'params': {'by': 'A. Person'}})
+            return out['views'][0], refused.value
+        finally:
+            await agent._unbind()
+
+    view, refused = go(check())
+    assert view['rows'][0][view['columns'].index('Chosen')] == 'x (agent planner)'
+    assert "specify.issue is a person's alone" in refused.message
+
+
 def test_the_site_ceiling_caps_a_clients_own(seat, certificates):
     _write(seat.file, json.dumps(setting(certificates, site_ceiling=0)), 0o644)
 

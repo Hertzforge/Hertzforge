@@ -7219,6 +7219,8 @@
         "params": [
           "source",
           "records",
+          "more",
+          "more_records",
           "statistic",
           "coverage",
           "confidence",
@@ -7228,7 +7230,8 @@
           "rms",
           "margin_db",
           "max_breakpoints",
-          "dof"
+          "dof",
+          "derivation"
         ],
         "min_level": 1
       },
@@ -7513,6 +7516,130 @@
           "source",
           "groups",
           "modes"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "specify.create_environment",
+        "workspace": "specify",
+        "params": [
+          "name",
+          "title",
+          "notes"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "specify.add_event",
+        "workspace": "specify",
+        "params": [
+          "environment",
+          "event",
+          "kind",
+          "duration_s",
+          "occurrences",
+          "location"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "specify.edit_event",
+        "workspace": "specify",
+        "params": [
+          "environment",
+          "event",
+          "new_name",
+          "kind",
+          "duration_s",
+          "occurrences",
+          "location",
+          "clear_location"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "specify.remove_event",
+        "workspace": "specify",
+        "params": [
+          "environment",
+          "event"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "specify.add_source",
+        "workspace": "specify",
+        "params": [
+          "environment",
+          "source",
+          "event",
+          "source_class",
+          "weight",
+          "uncertainty_db"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "specify.remove_source",
+        "workspace": "specify",
+        "params": [
+          "environment",
+          "event",
+          "name"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "specify.plan",
+        "workspace": "specify",
+        "params": [
+          "environment"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "specify.start_derivation",
+        "workspace": "specify",
+        "params": [
+          "environment",
+          "event",
+          "name",
+          "revises",
+          "steps_kept"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "specify.append_step",
+        "workspace": "specify",
+        "params": [
+          "derivation",
+          "stage",
+          "operation",
+          "params",
+          "chosen",
+          "reads",
+          "produced",
+          "note"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "specify.issue",
+        "workspace": "specify",
+        "params": [
+          "derivation",
+          "specification",
+          "by",
+          "approve_agent"
+        ],
+        "min_level": null
+      },
+      {
+        "id": "specify.replay",
+        "workspace": "specify",
+        "params": [
+          "derivation"
         ],
         "min_level": 1
       },

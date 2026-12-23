@@ -369,6 +369,17 @@ OPERATIONS: dict[str, int | None] = {
     'project.set_time_comparison_pair': PLAN,
     'project.remove_time_comparison_pairs': PLAN,
     'project.time_comparison_map': PLAN,
+    'specify.create_environment': PLAN,
+    'specify.add_event': PLAN,
+    'specify.edit_event': PLAN,
+    'specify.remove_event': PLAN,
+    'specify.add_source': PLAN,
+    'specify.remove_source': PLAN,
+    'specify.plan': PLAN,
+    'specify.start_derivation': PLAN,
+    'specify.append_step': PLAN,
+    'specify.issue': PERSON_ONLY,
+    'specify.replay': PLAN,
 }
 
 
@@ -398,7 +409,8 @@ def admit(level: int, agent: str, method: str, params: Any, holds: bool | None =
                       'analysis service refuses an agent anything unclassed', 'unclassified',
                       {'method': method}) from None
     if need is None:
-        raise refused(f'{method} is a person\'s alone; agent "{agent}" may not call it',
+        what = params['op'] if method == 'op.run' else method
+        raise refused(f'{what} is a person\'s alone; agent "{agent}" may not call it',
                       'person_only', {'method': method})
     if need == OBSERVE:
         return

@@ -358,6 +358,17 @@ export const ROW_GLYPHS: Record<string, string> = {
 	'show.stack': 'waterfall',
 	'show.table': 'channel_table',
 	'show.values': 'shape_values',
+	'specify.create_environment': 'add',
+	'specify.add_event': 'add',
+	'specify.edit_event': 'edit',
+	'specify.remove_event': 'trash',
+	'specify.add_source': 'link',
+	'specify.remove_source': 'unlink',
+	'specify.plan': 'channel_table',
+	'specify.start_derivation': 'specification',
+	'specify.append_step': 'add',
+	'specify.issue': 'report',
+	'specify.replay': 'automatic',
 };
 
 /** The glyph markup for an action row, or null for a row without one. */

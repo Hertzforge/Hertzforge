@@ -6,13 +6,17 @@ from __future__ import annotations
 
 from typing import Any
 
+from . import projects
 from . import views as v
 from .descriptors import Operation, Option, Param
 from .op_progress import hook
-from .ops_project import RECORDS, chosen_records
-from .protocol import core_refusals, refused
+from .ops_environment import INSIDE, step_of
+from .ops_project import MORE_RECORDS, RECORDS, chosen_records
+from .protocol import bad_request, core_refusals, refused
 from .waterfalls import axes
 
+#: the other sources, a name to a line, read with the first as one set
+MORE = Param('more', 'With', 'string', default='')
 SOURCE = Param('source', 'Measured', 'enum', options_from='objects:psd|srs')
 STATISTIC = Param('statistic', 'Limit', 'enum', default='tolerance', options=(
     Option('tolerance', 'Tolerance limit'), Option('distribution_free', 'Distribution-free'),
@@ -51,38 +55,103 @@ def limit_settings(params: dict[str, Any]) -> dict[str, Any]:
     return settings
 
 
+def _chosen(project: Any, params: dict[str, Any]) -> list[tuple[str, list[int]]]:
+    """(source, records) of each source named, in order: those said, or the largest group of
+    one quantity it holds."""
+    from hertzforge.drawing.viz.waterfall import waterfall_group
+
+    more = [name.strip() for name in params['more'].split('\n') if name.strip()]
+    lines = params['more_records'].split('\n') if params['more_records'].strip() else []
+    if len(lines) > len(more):
+        raise bad_request(f'records are said for {len(lines)} more sources, and there are '
+                          f'{len(more)}')
+    lines += [''] * (len(more) - len(lines))
+    out: list[tuple[str, list[int]]] = []
+    for name, text in zip([params['source'], *more], [params['records'], *lines], strict=True):
+        if name not in project:
+            raise refused(f'the project has no object {name!r}')
+        if projects.kind_of(project[name]) not in SOURCE.kinds:
+            raise refused(f'{name} is not a set of PSDs or SRSs')
+        if any(name == each for each, _records in out):
+            raise refused(f'{name} is named twice')
+        data = project[name]
+        named = chosen_records(text, data.num_records) if text.strip() else None
+        records, _left = waterfall_group(data, named)
+        if not records:
+            raise refused(f'{name} has no records to derive from')
+        out.append((name, records))
+    return out
+
+
+def _unread(project: Any, derivation: str, names: list[str]) -> str:
+    """What the derivation's event says of these sources that this derivation does not read:
+    a weight, an uncertainty adder, or that one is not among them; '' for nothing."""
+    if not derivation:
+        return ''
+    record = project[derivation]
+    life = project.get(record.environment)
+    try:
+        listed = {} if life is None else {
+            source['object']: source for source in life.event(record.event)['sources']}
+    except ValueError:                              # the event was taken out since
+        listed = {}
+    weighed = [name for name in names if name in listed
+               and (listed[name]['weight'] != 1.0 or listed[name]['uncertainty_db'] != 0.0)]
+    apart = [name for name in names if name not in listed]
+    said = []
+    if weighed:
+        said.append(f'The weight and the uncertainty adder of {", ".join(weighed)} were not '
+                    'applied: every record is read alike.')
+    if apart:
+        said.append(f'{", ".join(apart)} is not listed as a source of {record.event}.'
+                    if len(apart) == 1 else
+                    f'{", ".join(apart)} are not listed as sources of {record.event}.')
+    return ' '.join(said)
+
+
 def derive_specification(project: Any, params: dict[str, Any]) -> list[dict]:
-    """`project.derive_specification`: the limit over the chosen records,
-    the straight-line envelope over it and the margin added, as a
-    specification (`Project.derive_specification`). The records are one
-    quantity: blank, the largest group of the source's records; the plot
-    draws them under the specification derived."""
+    """`project.derive_specification`: the limit over the chosen records of one source or of
+    several read as one set, the straight-line envelope over it and the margin added, as a
+    specification (`Project.derive_specification`). The records are one quantity: blank, the
+    largest group of the source's records; the plot draws them under the specification derived.
+    Inside a derivation it is a step of it (`ops_environment.step_of`)."""
     import hertzforge as hz
-    from hertzforge.drawing.viz.waterfall import waterfall_arrays, waterfall_group
+    from hertzforge.drawing.viz.waterfall import waterfall_arrays
 
     from .ops_project import _curve
 
-    name = params['source']
-    data = project[name]
-    named = chosen_records(params['records'], data.num_records) if params['records'].strip() \
-        else None
-    records, _left = waterfall_group(data, named)
-    if not records:
-        raise refused(f'{name} has no records to derive from')
-    with core_refusals():
-        added = project.derive_specification(
-            name, records, **limit_settings(params), margin_db=params['margin_db'],
-            dof=params['dof'].strip() or None, progress=hook())
-    measured = waterfall_arrays(data, records, unit_system=hz.SI, exponents=False)
+    chosen = _chosen(project, params)
+    names = [name for name, _records in chosen]
+    first, records = chosen[0]
+    given: tuple[Any, Any] = ((first, records) if len(chosen) == 1 else
+                              ([(name, record) for name, held in chosen for record in held], None))
+    with step_of(project, 'project.derive_specification', params, 'combine',
+                 {'source': names[:1], 'more': names[1:]}) as step:
+        with core_refusals():
+            added = project.derive_specification(
+                *given, **limit_settings(params), margin_db=params['margin_db'],
+                dof=params['dof'].strip() or None, progress=hook())
+        step.produced.append(added)
+        step.note = _unread(project, params['derivation'], names)
     derived = waterfall_arrays(project[added], unit_system=hz.SI, exponents=False)
     # each drawn as its object is: measured PSDs flat across their bins, the derived
     # specification along its power law between breakpoints
-    lines = [_curve(data.record_label(record), 'measured', data, x, y, 'magnitude')
-             for record, (x, y) in zip(measured['drawn'], measured['curves'], strict=True)]
+    lines, on = [], None
+    for name, held in chosen:
+        data = project[name]
+        measured = waterfall_arrays(data, held, unit_system=hz.SI, exponents=False)
+        on = on or axes(data, measured['drawn'][0], 'magnitude', measured)
+        apart = '' if len(chosen) == 1 else f'{name}, '
+        lines += [_curve(apart + data.record_label(record), 'measured', data, x, y, 'magnitude')
+                  for record, (x, y) in zip(measured['drawn'], measured['curves'], strict=True)]
     lines += [_curve(added, 'reference', project[added], x, y, 'magnitude')
               for (x, y) in derived['curves'][:1]]
-    return [v.spectrum(f'{added} over {len(records)} records of {name}',
-                       *axes(data, measured['drawn'][0], 'magnitude', measured), lines)]
+    count = sum(len(held) for _name, held in chosen)
+    of = first if len(chosen) == 1 else f'{len(chosen)} sources'
+    views = [v.spectrum(f'{added} over {count} records of {of}', *on, lines)]
+    if step.note:
+        views.append(v.reading('Notes', v.notes([step.note], 'warn')))
+    return views
 
 
 OPERATIONS = (
@@ -92,8 +161,9 @@ OPERATIONS = (
         summary='A test specification from measured PSDs or SRSs: the statistical '
                 'limit over the records, the straight-line envelope over it, and a '
                 'margin. Records "1-8"; blank for the largest group of one quantity. '
-                'A set over several DOFs is written at the DOF named.',
-        params=(SOURCE, RECORDS, STATISTIC, COVERAGE, CONFIDENCE, K, SIGMA, OVERSHOOT, RMS,
-                MARGIN, BREAKPOINTS, DOF),
-        outputs=('spectrum',), run=derive_specification),
+                'A set over several DOFs is written at the DOF named. Several sources are '
+                'read as one set. Run as a step of a derivation, it is recorded there.',
+        params=(SOURCE, RECORDS, MORE, MORE_RECORDS, STATISTIC, COVERAGE, CONFIDENCE, K, SIGMA, OVERSHOOT, RMS,
+                MARGIN, BREAKPOINTS, DOF, INSIDE),
+        outputs=('spectrum', 'reading'), run=derive_specification),
 )
