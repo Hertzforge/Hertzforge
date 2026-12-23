@@ -380,6 +380,101 @@ def test_the_round_trip_is_close_for_a_smooth_target():
     assert np.allclose(test.damage_error_db, error * B / 2)
 
 
+@pytest.mark.parametrize('b', [4.0, 7.5, 12.0])
+@pytest.mark.parametrize('form', m.FORMS)
+def test_a_test_that_stops_at_its_band_says_what_its_ends_lack(form, b):
+    """A flat event from 5 to 8000 Hz, tested from 20 to 2000 Hz. The
+    resonator at each end is driven over half its band, so it has 5 to 28
+    percent of its damage, 2.6 to 3.5 dB of level. Carried on past both
+    ends the same levels do the damage, within 0.1 dB of what one octave
+    more changes."""
+    life = _mission(_steady(data=_spec((5.0, 8000.0))), b=b,
+                    frequencies=octave_frequencies(20.0, 2000.0, 6))
+    test = m.synthesize(life, 60.0, form=form)
+    assert -3.6 < test.level_error_db[0] < -3.0
+    assert -3.0 < test.level_error_db[-1] < -2.5
+    said, = (n for n in test.notes if 'stops at' in n)
+    assert f'{-test.level_error_db.min():.2f} dB low' in said
+    assert f'{test.frequency[0]:.4g} Hz' in said
+
+    assert np.array_equal(test.asd.abscissa, life.frequency)
+    beyond = test.extended.abscissa
+    assert beyond[0] == pytest.approx(5.0) and beyond[-1] > 4 * 1990.0
+    read = psd_spectra(test.extended, b=b, q=Q, duration=60.0,
+                       frequencies=life.frequency)
+    error = 10 * np.log10(read.fds / life.fds) * 2 / b
+    assert np.allclose(error, test.extended_error_db)
+    assert np.all(np.abs(error) < 0.1)
+    assert 0.0 < test.edge_error_db < 0.1
+    assert any('two octaves' in n and f'{test.edge_error_db:.2g} dB' in n
+               for n in test.notes)
+
+
+def test_an_event_that_ends_with_the_band_is_not_silent():
+    """The event's own damage at its end is a partial resonance, which the
+    closed form writes 3 dB low."""
+    life = _mission(_steady(data=_spec((20.0, 2000.0))),
+                    frequencies=np.geomspace(20.0, 2000.0, 41))
+    test = m.synthesize(life, 60.0)
+    assert test.level_error_db[0] < -1.5
+    assert any('stops at' in n for n in test.notes)
+    # carried on it is within a decibel, still out of tolerance, and says so
+    worst = test.extended_error_db.min()
+    assert -1.0 < worst < -m.LEVEL_TOLERANCE_DB
+    assert any('Carried on' in n and f'{-worst:.2f} dB' in n
+               for n in test.notes)
+
+
+def test_a_history_is_not_read_past_a_twentieth_of_its_rate():
+    """8192 a second reads to 409.6 Hz, so the grid cannot go an octave
+    past 320 Hz, and the notes say so."""
+    life = _mission(m.Event('road', _noise(10.0), 600.0), frequencies=NATURAL)
+    test = m.synthesize(life, 600.0)
+    assert test.extended.abscissa[-1] <= 409.6 * (1 + 1e-9)
+    assert any('409.6 Hz' in n for n in test.notes)
+
+
+@pytest.mark.parametrize('form', m.FORMS)
+def test_a_peak_between_natural_frequencies_is_found(form):
+    """30 times the floor, 3 percent wide, midway between two natural
+    frequencies a sixth of an octave apart. Neither the index nor the
+    damage at the grid sees it."""
+    fn = octave_frequencies(20.0, 2000.0, 6)
+    centre = math.sqrt(fn[14] * fn[15])
+    low, high = centre * (1 - 0.015), centre * (1 + 0.015)
+    peak = _spec((5.0, low * 0.9999, low, high, high * 1.0001, 8000.0),
+                 (LEVEL, LEVEL, 30 * LEVEL, 30 * LEVEL, LEVEL, LEVEL))
+    test = m.synthesize(_mission(_steady(data=peak), frequencies=fn), 3600.0,
+                        form=form)
+    k = int(np.argmin(test.between_error_db))
+    assert test.between_frequency[k] == pytest.approx(centre, rel=0.02)
+    assert test.between_error_db[k] < (-4.0 if form == 'damage_index'
+                                       else -0.8)
+    said, = (n for n in test.notes if 'between the natural' in n)
+    assert f'{test.between_frequency[k]:.4g} Hz' in said
+    assert f'{-test.between_error_db[k]:.2f} dB' in said
+
+
+def test_a_line_between_octaves_is_found_and_a_smooth_mission_is_quiet():
+    """A 1 Hz line of a measured spectrum, far from any of the natural
+    frequencies and from the middle of any two."""
+    f = np.arange(0.0, 8000.0)
+    line = np.where(f >= 5, LEVEL, 0.0)
+    smooth = _steady(data=Psd(f, line[None], response_dof=['1X+'],
+                              ordinate_dim=[DENSITY]))
+    line = line.copy()
+    line[103] *= 2000.0
+    peak = _steady(data=Psd(f, line[None], response_dof=['1X+'],
+                            ordinate_dim=[DENSITY]))
+    octaves = 63.0 * 2.0 ** np.arange(5)
+    test = m.synthesize(_mission(peak, frequencies=octaves), 3600.0)
+    at = test.between_frequency[int(np.argmin(test.between_error_db))]
+    assert at == pytest.approx(103.0, rel=0.01)
+    assert any('between the natural' in n for n in test.notes)
+    test = m.synthesize(_mission(smooth, frequencies=octaves), 3600.0)
+    assert not any('between the natural' in n for n in test.notes)
+
+
 def test_the_users_factor_multiplies_the_damage():
     life = _mission(_steady())
     one, two = (m.synthesize(life, 600.0, user_damage_factor=factor)

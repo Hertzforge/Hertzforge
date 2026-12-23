@@ -82,6 +82,14 @@ where the spectrum is not flat. No published source read for this gives
 a rule for iterating the inversion, so the error is shown and not
 corrected.
 
+A spectrum that stops at the first and last natural frequency drives the
+resonators there over part of their band, and does as little as a tenth
+of the damage at them. So the mission is also read past both ends, and
+`SynthesizedTest.extended` is the test carried on to where the ends of
+the band are done. It is read between the natural frequencies as well,
+where a peak narrower than their spacing can hide. The notes give every
+shortfall over `LEVEL_TOLERANCE_DB` and where it is.
+
 **The price.** A shortened test is louder, and may reach a response
 service never did. Every synthesis and every compressed event carries
 the test's extreme response over the highest of any service event
@@ -142,6 +150,7 @@ import copy
 import math
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -203,6 +212,17 @@ KURTOSIS_CEILING = 6.0
 
 #: what an event can be marked for instead of a Gaussian test
 ROUTES = ('replication', 'kurtosis_control')
+
+#: how far under its damage target, as decibels of level on the ASD, a
+#: synthesized test is before its notes say so. This project's own: the
+#: closed form of a smooth spectrum comes back within it.
+LEVEL_TOLERANCE_DB = 0.25
+
+#: how many octaves past each end of the band a synthesis is carried on,
+#: and the shorter reach it is compared with to say what the reach itself
+#: leaves out. This project's own: at Q = 10 the second octave changes
+#: the ends by less than 0.1 dB.
+REACH_OCTAVES = (1.0, 2.0)
 
 #: how far past the end of a profile or a floor, as a share of the
 #: frequency, the other takes over: a step cannot be written on
@@ -884,13 +904,84 @@ def _dof(readings: Sequence[EventReading]) -> str:
     return dofs.pop() if len(dofs) == 1 else ''
 
 
+def _reach(mission: MissionSpectra) -> tuple[np.ndarray, float | None]:
+    """The natural frequencies a synthesis is carried on to, past both
+    ends of the mission's by the longer of `REACH_OCTAVES`, and the
+    frequency that stopped it short, None when nothing did. The steps are
+    the band's own at each end, none longer than a third of an octave.
+    Where a folded spectrum begins or ends is among them, so a level is
+    written up to there."""
+    fn, reach = mission.frequency, 2.0 ** max(REACH_OCTAVES)
+    top = min((each.event.data.sample_rate / fatigue.SAMPLES_PER_CYCLE
+               for each in mission.folded if each.event.is_history),
+              default=math.inf)
+    high = min(fn[-1] * reach, max(top, fn[-1]))
+
+    def steps(first: float, second: float, last: float) -> np.ndarray:
+        step = min(max(second / first, first / second), 2.0 ** (1.0 / 3.0))
+        count = max(math.ceil(abs(math.log(last / first)) / math.log(step)
+                              - 1e-9), 0)
+        return np.geomspace(first, last, count + 1)[1:]
+
+    edges = [edge * (1.0 + inward) for each in mission.folded
+             if not each.event.is_history
+             for edge, inward in zip(
+                 fatigue.held_band(each.event.data, each.event.record),
+                 (1e-9, -1e-9), strict=True)]
+    points = np.concatenate([
+        steps(fn[0], fn[min(1, fn.size - 1)] if fn.size > 1 else 2.0 * fn[0],
+              fn[0] / reach),
+        steps(fn[-1], fn[-2] if fn.size > 1 else 2.0 * fn[-1], high),
+        [edge for edge in edges if fn[0] / reach < edge < high]])
+    return _apart(points, fn), (high if high < fn[-1] * reach * (1.0 - 1e-9)
+                                else None)
+
+
+def _apart(points: ArrayLike, taken: np.ndarray) -> np.ndarray:
+    """`points`, each once, without the ones that are in `taken`."""
+    points = np.unique(np.asarray(points, dtype=float))
+    near = np.abs(np.log(points[:, None] / taken[None, :])) < 1e-6
+    return points[~near.any(axis=1)]
+
+
+def _between(mission: MissionSpectra) -> np.ndarray:
+    """Natural frequencies between the mission's own, for finding what
+    falls between them: no further apart than a resonator's band fn / Q,
+    one at least in every gap, and one at the highest line each folded
+    spectrum has there."""
+    fn = mission.frequency
+    points: list[float] = []
+    for low, high in pairwise(fn):
+        parts = max(math.ceil(math.log(high / low) * mission.q), 2)
+        points += list(np.geomspace(low, high, parts + 1)[1:-1])
+        for each in mission.folded:
+            if each.event.is_history:
+                continue
+            f = np.asarray(each.event.data.abscissa, dtype=float)
+            inside = np.nonzero((f > low) & (f < high))[0]
+            if inside.size:
+                level = np.real(each.event.data.ordinate[each.event.record])
+                points.append(float(f[inside[np.argmax(level[inside])]]))
+    return _apart(points, fn)
+
+
+def _level_db(got: np.ndarray, wanted: np.ndarray, b: float) -> np.ndarray:
+    """A damage over the one wanted, as decibels of level on the ASD."""
+    with np.errstate(divide='ignore', invalid='ignore'):
+        return 20.0 / b * np.log10(got / wanted)
+
+
 @dataclass(frozen=True)
 class SynthesizedTest:
     """A test spectrum written from a mission's damage, read back."""
 
     #: the test spectrum, breakpoints at the natural frequencies, no
-    #: limits, marked simulated when any event is
+    #: limits, marked simulated when any event is. It stops at the first
+    #: and the last, where a resonator is then driven over part of its band
     asd: Specification
+    #: the same spectrum carried on past both ends (`REACH_OCTAVES`), which
+    #: does the damage at the ends too
+    extended: Specification
     mission: MissionSpectra
     #: one of `FORMS`
     form: str
@@ -903,6 +994,16 @@ class SynthesizedTest:
     #: the test's own damage and extreme response
     test: ResponseSpectra
     price: ResponsePrice
+    #: how far `extended` is from the target at each natural frequency, as
+    #: decibels of level on the ASD
+    extended_error_db: np.ndarray
+    #: the most that the last octave of the reach changes that, dB: an
+    #: estimate of what stopping there still leaves out
+    edge_error_db: float
+    #: natural frequencies between the mission's own, Hz
+    between_frequency: np.ndarray
+    #: how far `extended` is from the mission's damage at each, dB of level
+    between_error_db: np.ndarray
     notes: tuple[str, ...] = field(default_factory=tuple)
 
     @property
@@ -923,9 +1024,17 @@ class SynthesizedTest:
 
 def synthesize(mission: MissionSpectra, duration: float, *,
                form: str = 'closed_form', user_damage_factor: float = 1.0,
-               dof: str | None = None) -> SynthesizedTest:
+               dof: str | None = None,
+               progress: Callable[[int, int], None] | None = None
+               ) -> SynthesizedTest:
     """The test spectrum that does a mission's damage in `duration`
     seconds, with its round trip and its price.
+
+    The mission is read again past both ends of its band and between its
+    natural frequencies. The first gives `extended`, the spectrum that
+    does the damage at the ends of the band too; the second finds a peak
+    that falls between. Every shortfall over `LEVEL_TOLERANCE_DB` is in
+    the notes.
 
     Parameters
     ----------
@@ -943,6 +1052,8 @@ def synthesize(mission: MissionSpectra, duration: float, *,
     dof : str, optional
         Where the test is written; the folded events' one DOF when
         omitted, and blank when they differ.
+    progress : callable, optional
+        Told (done, total) as each event is read again.
 
     Raises
     ------
@@ -959,13 +1070,16 @@ def synthesize(mission: MissionSpectra, duration: float, *,
                          'control, so there is no damage to write a Gaussian '
                          'test from')
     fn, b, q = mission.frequency, mission.b, mission.q
-    if form == 'closed_form':
-        displacement = (mission.fds
-                        * _proxy_scale(fn, 'relative_displacement') ** b)
-        levels = closed_form_density(factor * displacement, fn, seconds,
-                                     b=b, q=q)
-    else:
-        levels = index_density(factor * mission.index, fn, seconds, b=b, q=q)
+
+    def inverted(fds: np.ndarray, index: np.ndarray, at: np.ndarray
+                 ) -> np.ndarray:
+        if form == 'damage_index':
+            return index_density(factor * index, at, seconds, b=b, q=q)
+        displacement = fds * _proxy_scale(at, 'relative_displacement') ** b
+        return closed_form_density(factor * displacement, at, seconds, b=b,
+                                   q=q)
+
+    levels = inverted(mission.fds, mission.index, fn)
     some = np.isfinite(levels) & (levels > 0.0)
     if some.sum() < 2:
         raise ValueError('fewer than two natural frequencies have a level; a '
@@ -980,16 +1094,108 @@ def synthesize(mission: MissionSpectra, duration: float, *,
     notes += mission.kurtosis_notes
     at = _dof(mission.folded) if dof is None else dof
     first = mission.folded[0].event
-    asd = _specification(
-        fn[some], levels[some], at,
-        f'damage of {len(mission.folded)} events in {seconds:g} s, '
-        f'b = {b:g}, Q = {q:g}, {form}', mission.source,
-        first.data.ordinate_unit[first.record])
+    comment = (f'damage of {len(mission.folded)} events in {seconds:g} s, '
+               f'b = {b:g}, Q = {q:g}, {form}')
+
+    def written(frequency: np.ndarray, level: np.ndarray, said: str
+                ) -> Specification:
+        held = np.isfinite(level) & (level > 0.0)
+        return _specification(frequency[held], level[held], at, said,
+                              mission.source,
+                              first.data.ordinate_unit[first.record])
+
+    asd = written(fn, levels, comment)
     test = psd_spectra(asd, b=b, q=q, duration=seconds, frequencies=fn)
+
+    past, stopped = _reach(mission)
+    between = _between(mission)
+    more = np.unique(np.concatenate([past, between]))
+    read = {each.event.name: _read(each.event, more, b, q, progress)
+            for each in mission.folded}
+    more_fds = _joined(mission.profile, {name: spectra.fds for
+                                         name, (spectra, _i) in read.items()},
+                       True)
+    more_index = _joined(mission.profile, {name: index for
+                                           name, (_s, index) in read.items()},
+                         True)
+    whole = np.concatenate([fn, past])
+    order = np.argsort(whole)
+    beyond = np.concatenate([levels, inverted(more_fds, more_index, more)[
+        np.searchsorted(more, past)]])[order]
+    whole = whole[order]
+    extended = written(whole, beyond,
+                       f'{comment}, carried on past {fn[0]:g} and '
+                       f'{fn[-1]:g} Hz')
+    checked = np.concatenate([fn, between])
+    target = np.concatenate([mission.fds, more_fds[
+        np.searchsorted(more, between)]]) * factor
+    order = np.argsort(checked)
+    got = np.empty(checked.size)
+    got[order] = psd_spectra(extended, b=b, q=q, duration=seconds,
+                             frequencies=checked[order]).fds
+    errors = _level_db(got, target, b)
+    near = 2.0 ** min(REACH_OCTAVES) * (1.0 + 1e-9)
+    close = (whole >= fn[0] / near) & (whole <= fn[-1] * near)
+    shorter = psd_spectra(written(whole[close], beyond[close], comment), b=b,
+                          q=q, duration=seconds, frequencies=fn)
+    edge = float(np.nanmax(np.abs(
+        _level_db(shorter.fds, target[:fn.size], b) - errors[:fn.size])))
+    notes += _shortfalls(fn, _level_db(test.fds, target[:fn.size], b),
+                         errors[:fn.size], between, errors[fn.size:],
+                         extended, edge, stopped)
     return SynthesizedTest(
-        asd=asd, mission=mission, form=form, duration=seconds,
-        user_damage_factor=factor, target=factor * mission.fds, test=test,
-        price=response_price(mission, test), notes=tuple(notes))
+        asd=asd, extended=extended, mission=mission, form=form,
+        duration=seconds, user_damage_factor=factor,
+        target=factor * mission.fds, test=test,
+        price=response_price(mission, test),
+        extended_error_db=errors[:fn.size], edge_error_db=edge,
+        between_frequency=between, between_error_db=errors[fn.size:],
+        notes=tuple(notes))
+
+
+def _shortfalls(fn: np.ndarray, own: np.ndarray, carried: np.ndarray,
+                between: np.ndarray, missed: np.ndarray,
+                extended: Specification, edge: float, stopped: float | None
+                ) -> list[str]:
+    """What a test's notes say of the damage it does not do: at its
+    natural frequencies as written and carried on, and between them."""
+
+    def worst(error: np.ndarray) -> int | None:
+        low = np.where(np.isfinite(error), error, np.inf)
+        k = int(np.argmin(low)) if low.size else 0
+        return k if low.size and low[k] < -LEVEL_TOLERANCE_DB else None
+
+    said = []
+    span = f'{extended.abscissa[0]:.4g} to {extended.abscissa[-1]:.4g} Hz'
+    k = worst(own)
+    if k is not None:
+        count = int((own < -LEVEL_TOLERANCE_DB).sum())
+        said.append(
+            f'the test spectrum stops at {fn[0]:.4g} and {fn[-1]:.4g} Hz and '
+            f'does less than the damage asked for at {count} of {fn.size} '
+            f'natural frequencies, {-own[k]:.2f} dB low in level at '
+            f'{fn[k]:.4g} Hz. The same spectrum carried on over {span} is '
+            'given with it')
+    k = worst(carried)
+    if k is not None:
+        said.append(f'Carried on, it is still {-carried[k]:.2f} dB low in '
+                    f'level at {fn[k]:.4g} Hz')
+    k = worst(missed)
+    if k is not None:
+        said.append(
+            f'between the natural frequencies it is {-missed[k]:.2f} dB low in '
+            f'level at {between[k]:.4g} Hz: the mission has a peak or an edge '
+            'there that is narrower than their spacing. Read the mission on '
+            'closer natural frequencies')
+    said.append(
+        f'carrying the spectrum on two octaves past its ends in place of one '
+        f'changes its damage by up to {edge:.2g} dB of level, which is about '
+        'what the ends still leave out')
+    if stopped is not None:
+        said.append(f'it is carried on no higher than {stopped:.4g} Hz, a '
+                    'twentieth of the lowest sample rate of the records '
+                    'folded in')
+    return said
 
 
 def _specification(frequency: ArrayLike, levels: ArrayLike, dof: str,
