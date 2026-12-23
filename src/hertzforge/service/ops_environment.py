@@ -309,19 +309,18 @@ def append_step(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.add_derivation_step`: a step recorded by hand, for work no operation recorded
     itself.
 
-    What `chosen` leaves out was chosen by whoever records the step. An agent may say a value is a default
-    or its own, never that a person chose it or approved it."""
+    A person may say in `chosen` who chose each value; what it leaves out was chosen by whoever
+    records the step. An agent has no say: every value it sends is its own choice, so that none
+    passes for a default nobody looked at, or for a person's."""
     given = _json(params['params'], 'params')
     said = _json(params['chosen'], 'chosen')
     agent = acting.agent()
     if agent is not None:
         for name, by in said.items():
-            by = {'by': by} if isinstance(by, str) else by
-            if not isinstance(by, dict) or by.get('by') not in ('agent', 'default') \
-                    or by.get('approved_by') or by.get('name') not in (None, agent):
-                raise refused(f'agent "{agent}" may not say who else chose {name}: a value it '
-                              'sends is its own choice or a default', 'person_only')
-            said[name] = choice('agent', agent) if by['by'] == 'agent' else choice('default')
+            if by not in ('agent', {'by': 'agent'}, choice('agent', agent)):
+                raise refused(f'agent "{agent}" may not say who chose {name}: every value it '
+                              'sends is recorded as its own choice', 'person_only')
+        said = {}
     with core_refusals():
         try:
             project.append_step(params['derivation'], params['stage'], params['operation'], given,

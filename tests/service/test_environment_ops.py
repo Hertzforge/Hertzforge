@@ -296,13 +296,14 @@ def test_what_an_agent_chose_is_said_and_approved_by_who_issues(project):
     assert project['Record'].steps[0]['chosen']['margin_db']['approved_by'] == 'A. Person'
 
 
-@pytest.mark.parametrize('claim', ['"person"', '{"by": "agent", "approved_by": "A. Person"}',
+@pytest.mark.parametrize('claim', ['"person"', '"default"', '{"by": "default"}', '{"by": "agent", "approved_by": "A. Person"}',
                                    '{"by": "agent", "name": "other"}', '3'])
-def test_an_agent_may_not_say_who_else_chose(project, claim):
+def test_an_agent_may_not_say_who_chose(project, claim):
     given = {'derivation': 'Record', 'stage': 'screen', 'operation': 'a.b',
              'params': '{"x": 1}'}
-    with pytest.raises(ProtocolError, match='may not say who else'):
+    with pytest.raises(ProtocolError, match='may not say who chose x'):
         run(project, 'project.add_derivation_step', 'helper', chosen=f'{{"x": {claim}}}', **given)
+    assert project['Record'].steps == []
     run(project, 'project.add_derivation_step', 'helper', **given)
     assert project['Record'].steps[0]['chosen']['x'] == {'by': 'agent', 'name': 'helper'}
 
