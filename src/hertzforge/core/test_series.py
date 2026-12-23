@@ -61,7 +61,9 @@ class TestSeries:
     __test__ = False                                     # not a test of pytest's
 
     def __init__(self, environment: str = '', title: str = '', notes: str = '') -> None:
-        self.environment, self.title, self.notes = text(environment), text(title), text(notes)
+        self.environment: str = text(environment)
+        self.title: str = text(title)
+        self.notes: str = text(notes)
         self.created: str = now()
         self.software: str = software()
         self.tests: list[dict[str, Any]] = []

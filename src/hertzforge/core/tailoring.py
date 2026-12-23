@@ -449,6 +449,7 @@ class Asked:
 
     @property
     def share(self) -> float | None:
+        """`asked` over `limit`; None where no limit is known."""
         return None if self.limit is None else self.asked / self.limit
 
 

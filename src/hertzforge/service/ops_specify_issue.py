@@ -23,7 +23,7 @@ from . import views as v
 from .descriptors import Operation, Option, Param
 from .ops_environment import DERIVATION, STAGE_LABELS
 from .ops_sine_shock import STROKE_RATINGS
-from .protocol import refused, refusing
+from .protocol import core_refusals, refused, refusing
 
 STATUS = {'blocks': 'fail', 'look': 'warn', 'note': 'info'}
 

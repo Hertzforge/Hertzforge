@@ -397,10 +397,10 @@ class _Work:
 
     def __init__(self, name: str, history: TimeHistory, params: Mapping[str, Any]) -> None:
         self.name, self.params = name, params
-        self.held = _screen(name, history)
-        self.history = history
-        self.mask = kept.mask_of(self.held)
-        self.signal = self.held['signal']
+        self.held: dict[str, Any] = _screen(name, history)
+        self.history: TimeHistory = history
+        self.mask: TimeMask | None = kept.mask_of(self.held)
+        self.signal: str = self.held['signal']
         self.notes: list[str] = []
         self.made: list[Repair] = []
 
@@ -672,11 +672,12 @@ class _Read:
     def __init__(self, name: str, history: TimeHistory) -> None:
         self.name, self.screen = name, kept.screen_of(history)
         bare = kept.without_screen(history)
-        self.why = '' if self.screen is None else kept.left_out(self.screen)
+        self.why: str = '' if self.screen is None else kept.left_out(self.screen)
         #: what is not settled, as the step's quality holds it, and how many entries have it
         self.findings: list[dict[str, Any]] = []
-        self.told = 0
+        self.told: int = 0
         self.notes: list[str] = []
+        self.mask: TimeMask | None
         if self.screen is None:
             self.history, self.mask = on_time_grid(bare)
             for k, row in enumerate(self.history.ordinate):
@@ -696,11 +697,11 @@ class _Read:
             if open_:
                 self.notes.append('Reduced with findings not settled: '
                                   + ', '.join(str(number) for number, *_rest in open_))
-        self.channels = [k for k in range(self.history.num_records) if k not in self.out]
+        self.channels: list[int] = [k for k in range(self.history.num_records) if k not in self.out]
         labels = _labels(self.history)
         self.notes += [f'{labels[k]} left out: {why}' for k, why in self.out.items()]
-        self.repairs = () if self.screen is None else kept.repairs_of(self.screen)
-        self.bands = {} if self.screen is None else kept.bands_of(self.screen)
+        self.repairs: tuple[Repair, ...] = () if self.screen is None else kept.repairs_of(self.screen)
+        self.bands: dict[int, list[Any]] = {} if self.screen is None else kept.bands_of(self.screen)
 
     def holds(self, finding: SpecifyFinding, severity: str = 'blocks') -> None:
         """Record a finding as open. One whose default action was not taken blocks an issue
