@@ -608,6 +608,15 @@ function, and the control loop corrects the drive as it does on any held one. If
 more response or a wider band than the model was measured at, the load says where. A model whose
 lines are too coarse for the test, or that does not cover the test's band, is refused.
 
+**On the screen.** The choice is in Identification on the Control tab of Setup: Identify at the
+Start of the Run, or Start From a Stored Model. Enter the folder and its content hash, or pick a
+model this computer stored or loaded before; the hash is `content_hash` in the folder's
+`model.json`, and is shown when a model is stored. Loading applies the setup first when it has
+changed, then shows what the control service says of the model. Start at Level can be chosen once a load
+has found the same unit on an untouched setup. The check, its reading and the acknowledgement of a
+changed response are on the Predict page, and the Run view shows the model the run holds. After a
+run that identified, Store as a Model on the Run view opens the form on the Predict page.
+
 **The check.** Before it uses the model, the run measures the noise floor and holds. Ask for the
 check: every drive plays independent low-level random noise for 40 s at the identification level,
 20 dB below full level when the setup does not say otherwise, and the response to each drive is

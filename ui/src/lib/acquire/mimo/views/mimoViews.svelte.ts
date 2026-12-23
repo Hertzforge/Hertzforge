@@ -12,7 +12,7 @@
 
 import { untrack } from 'svelte';
 import type { ServiceClient } from '$lib/protocol/client.svelte';
-import { MIMO_TOPICS, type MimoDataPlot, type MimoQuantity, type MimoStatus } from '$lib/protocol/mimo';
+import { MIMO_TOPICS, type MimoDataPlot, type MimoModelEvent, type MimoQuantity, type MimoStatus } from '$lib/protocol/mimo';
 import { lastLayoutKey, layoutKey } from '$lib/acquire/display/layout';
 import { MimoFeed } from '$lib/acquire/display/mimoFeed.svelte';
 import {
@@ -28,6 +28,7 @@ import {
 } from '$lib/acquire/display/mimoLayout';
 import { revealControl, shownWindow } from '$lib/viz/matrixGrid';
 import { gridSettings, pagePlots, type PageContext } from './pages';
+import { withModel } from '../mimoModel';
 
 export const MIMO_TEST_TYPE = 'mimo_random';
 const PAGE_KEY = 'hertzforge.display.mimo.page';
@@ -110,6 +111,9 @@ export class MimoViewsState {
 		});
 		control.on(MIMO_TOPICS.status, (d) => {
 			this.status = d as unknown as MimoStatus;
+		});
+		control.on(MIMO_TOPICS.model, (d) => {
+			this.status = withModel(this.status, d as unknown as MimoModelEvent);
 		});
 	}
 

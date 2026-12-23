@@ -28,7 +28,8 @@
 			lawsLoaded: mimo.laws !== null,
 			check: mimo.check && mimo.checkedKey === mimo.key ? mimo.check : null,
 			counts: mimo.counts,
-			setupStatus: mimo.setupStatus
+			setupStatus: mimo.setupStatus,
+			model: mimo.model.source === 'model' ? { ready: mimo.modelReady || mimo.isLive } : null
 		})
 	);
 	const missing = $derived(missingList(sections));

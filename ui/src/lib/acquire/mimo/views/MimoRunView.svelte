@@ -18,6 +18,7 @@
 	import type { RunOpen } from '../../runOpen.svelte';
 	import StateChip from '../../StateChip.svelte';
 	import MimoLevelCard from './MimoLevelCard.svelte';
+	import MimoModelRun from './MimoModelRun.svelte';
 	import MimoPageBar from './MimoPageBar.svelte';
 	import MimoPageView from './MimoPageView.svelte';
 	import type { MimoViewsState } from './mimoViews.svelte';
@@ -60,6 +61,7 @@
 				{#if status?.law}<span class="law">{status.law.name} <span class="v">{status.law.version}</span></span>{/if}
 			</section>
 			<section class="card"><MimoLevelCard {status} {bands} {compact} /></section>
+			{#if status?.model}<section class="card"><MimoModelRun model={status.model} {compact} /></section>{/if}
 			{#if record}
 				<section class="card rec" aria-label="Run record" data-testid="mimo-record">
 					<RunRecordLine {record} {ended} actions={!(ended && opener && !compact)} />

@@ -10,6 +10,8 @@ export const MIMO_PHASE_WORDS: Record<MimoPhase, string> = {
 	sysid_noise: 'Measuring the noise floor',
 	sysid: 'Identifying the plant',
 	awaiting_review: 'Identification passed, holding for review',
+	model_check: 'Held for the check of the stored model',
+	check_burst: 'Checking the stored model at a low level',
 	gate_failed: 'Held: identification did not pass its gates',
 	prediction_exceeded: 'Held: a drive is predicted over its ceiling',
 	engaged: 'Controlling',
@@ -37,6 +39,10 @@ export function mimoLevelStatus(s: MimoStatus | null): MimoLevelStatus {
 		case 'sysid_noise':
 		case 'sysid':
 			return { mark: 'identify', text: words, tone: 'info' };
+		case 'check_burst':
+			return { mark: 'identify', text: words, tone: 'info' };
+		case 'model_check':
+			return s.model?.waiting === 'acknowledge' ? { mark: 'hold', text: 'Held: the response has changed from the stored model', tone: 'warn' } : { mark: 'hold', text: words, tone: 'info' };
 		case 'awaiting_review':
 			return { mark: 'hold', text: words, tone: 'info' };
 		case 'gate_failed':
