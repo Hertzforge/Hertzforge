@@ -770,6 +770,8 @@ GEOMETRY_BESIDE = {'project.geometry_from_motion': 'known'}
 #: operations on one set of spectra that also take several picked together as one set, all PSDs
 #: or all SRSs, and a derivation beside them, as the param named: the one it is a step of
 SEVERAL_SPECTRA = {'project.derive_specification': 'derivation'}
+# combining, shaping and margins for a random event
+SEVERAL_SPECTRA['project.combine_sources'] = 'derivation'
 
 
 def _spectra_row(op: Operation, names: list[str], kinds: list[str],

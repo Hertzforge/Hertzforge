@@ -26,6 +26,7 @@ from . import display_units, run_logs
 from . import views as v
 from .descriptors import Operation, Option, Param
 from .op_progress import hook
+from .ops_environment import INSIDE, step_of
 from .ops_project import RECORDS, narrowed, picked_dofs_of, picked_records, picks_param
 from .ops_sine_shock import (
     EDGE_WORDS,
@@ -709,6 +710,12 @@ def fatigue(project: Any, params: dict[str, Any]) -> list[dict]:
                       'info' if pair is None else 'pass' if pair.covers else 'fail'))
     notes = list(field.notes) + ([] if pair is None else
                                  [f'test: {note}' for note in pair.test.notes])
+    with step_of(project, 'project.fatigue', params, 'margin_duration',
+                 {'source': [name], 'test': [params['test']] if pair is not None else []}
+                 ) as step:
+        step.note = _sentence((pair or field).describe())
+        if notes:
+            step.quality.append({'record': name, 'notes': notes})
     rows += v.notes(notes)
     return [ers, fds, rule, v.reading(f'Fatigue of {name}, {field.label}', rows)]
 
@@ -1071,7 +1078,7 @@ OPERATIONS = (
                 'and with a candidate test, the margin, factor and duration that cover the '
                 'record at every natural frequency.',
         params=(FIELD, FIELD_RECORD, EXPONENT, FATIGUE_Q, METHOD, FIELD_DURATION, TEST,
-                TEST_RECORD, TEST_DURATION),
+                TEST_RECORD, TEST_DURATION, INSIDE),
         outputs=('spectrum', 'reading'), run=fatigue),
     Operation(
         id='project.drive_prediction', title='Drive Prediction', workspace='specify',

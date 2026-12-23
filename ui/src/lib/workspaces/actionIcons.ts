@@ -179,6 +179,10 @@ export const ROW_GLYPHS: Record<string, string> = {
 	'project.delete_mated_surfaces': 'trash',
 	'project.delete_solids': 'trash',
 	'project.derive_specification': 'specification',
+	// combining, shaping and margins for a random event
+	'project.combine_sources': 'field_limit',
+	'project.shape_profile': 'specification',
+	'project.add_margin': 'ratio',
 	'project.detach_run_log': 'unlink',
 	'project.detect_averaging': 'automatic',
 	'project.detect_shocks': 'shocks',

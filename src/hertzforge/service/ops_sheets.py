@@ -27,6 +27,7 @@ from hertzforge.core.sensor_catalog import CATALOG
 
 from . import views as v
 from .descriptors import TREE_PICKS, Operation, Option, Param
+from .ops_environment import INSIDE
 from .ops_project import chosen_records
 from .parsing import each_picked, parse_id_runs, parse_numbers, parse_optional_picks
 from .protocol import core_refusals, refused
@@ -628,11 +629,17 @@ def _opened(project: Any, name: str, channels: str) -> Any:
         raise refused(f'{name}: {error}') from None
 
 
-def _write(project: Any, name: str, draft: Any) -> None:
-    try:
-        project.author_specification(name, draft, replace=True)
-    except ValueError as error:
-        raise refused(f'{name}: {error}') from None
+def _write(project: Any, name: str, draft: Any, op_id: str, params: dict[str, Any],
+           stage: str = 'shape', decibels: float = 0.0) -> None:
+    """Write the sheet back into the specification, as a step of the derivation the params name
+    when they name one (`ops_specify_random.edit_step`)."""
+    from .ops_specify_random import edit_step
+
+    with edit_step(project, op_id, params, stage, decibels):
+        try:
+            project.author_specification(name, draft, replace=True)
+        except ValueError as error:
+            raise refused(f'{name}: {error}') from None
 
 
 def _areas_table(name: str, draft: Any, drawn: int) -> dict:
@@ -675,7 +682,7 @@ def add_breakpoint(project: Any, params: dict[str, Any]) -> list[dict]:
         draft = draft.with_breakpoint(frequency)
     except ValueError as error:
         raise refused(f'{name}: {error}') from None
-    _write(project, name, draft)
+    _write(project, name, draft, 'project.add_breakpoint', params)
     return _spec_views(project, name, draft, params['drawn'], f'{name}, a breakpoint added',
                        params['channels'])
 
@@ -692,7 +699,7 @@ def remove_breakpoint(project: Any, params: dict[str, Any]) -> list[dict]:
         draft = draft.without_breakpoint(frequency)
     except ValueError as error:
         raise refused(f'{name}: {error}') from None
-    _write(project, name, draft)
+    _write(project, name, draft, 'project.remove_breakpoint', params)
     return _spec_views(project, name, draft, params['drawn'], f'{name}, a breakpoint removed',
                        params['channels'])
 
@@ -706,7 +713,8 @@ def scale_specification(project: Any, params: dict[str, Any]) -> list[dict]:
         draft = draft.scaled_db(params['decibels'])
     except ValueError as error:
         raise refused(f'{name}: {error}') from None
-    _write(project, name, draft)
+    _write(project, name, draft, 'project.scale_specification', params,
+           'margin_duration', params['decibels'])
     return _spec_views(project, name, draft, params['drawn'],
                        f'{name}, scaled {params["decibels"]:+g} dB', params['channels'])
 
@@ -723,7 +731,7 @@ def set_band_edge(project: Any, params: dict[str, Any]) -> list[dict]:
                                      params['decibels'])
     except ValueError as error:
         raise refused(f'{name}: {error}') from None
-    _write(project, name, draft)
+    _write(project, name, draft, 'project.set_band_edge', params)
     return _spec_views(project, name, draft, params['drawn'],
                        f'{name}, {params["kind"]} band {params["side"]} edge set',
                        params['channels'])
@@ -745,7 +753,7 @@ def edit_specification(project: Any, params: dict[str, Any]) -> list[dict]:
         # opening the sheet writes nothing; the entry is the sheet's alone
         return _spec_views(project, name, draft, params['drawn'], f'{name}, opened as a sheet',
                            params['channels'])
-    _write(project, name, draft)
+    _write(project, name, draft, 'project.edit_specification', params)
     return _spec_views(project, name, draft, params['drawn'], f'{name}, written as a sheet',
                        params['channels'])
 
@@ -807,7 +815,7 @@ def set_breakpoint(project: Any, params: dict[str, Any]) -> list[dict]:
                 columns += [f'{c}{SLOPE}' for c in draft.channels]
             raise ValueError(f'the sheet has no column {key!r}; its columns are '
                              f'{", ".join(columns)}')
-    _write(project, name, draft)
+    _write(project, name, draft, 'project.set_breakpoint', params)
     return _spec_views(project, name, draft, 1, f'{name}, row {params["row"]} {key} set to '
                        f'{value:g}', params['channels'])
 
@@ -957,14 +965,14 @@ OPERATIONS = (
         id='project.edit_specification', title='Edit Specification', workspace='specify',
         summary='A specification opened as a sheet, on every channel or the ones named, its '
                 'breakpoints, cross terms, bands or form changed, and written back in place.',
-        params=(SPECIFICATION, CHANNELS, *SHEET), outputs=('spectrum', 'table', 'reading'),
+        params=(SPECIFICATION, CHANNELS, *SHEET, INSIDE), outputs=('spectrum', 'table', 'reading'),
         run=edit_specification, edits=True),
     Operation(
         id='project.set_breakpoint', title='Set Breakpoint', workspace='specify',
         summary='One cell of a specification\'s breakpoint table typed over, by row and '
                 'column, and written into it. The breakpoint tables edit through it.',
         params=(SPECIFICATION, ROW, Param('column', 'Column', 'string', default='frequency'),
-                VALUE, ENTRY, CHANNELS),
+                VALUE, ENTRY, CHANNELS, INSIDE),
         outputs=('spectrum', 'table', 'reading'), run=set_breakpoint, edits=True),
     Operation(
         id='project.specification_areas', title='Areas and Running RMS', workspace='specify',
@@ -975,17 +983,17 @@ OPERATIONS = (
         id='project.add_breakpoint', title='Add Breakpoint', workspace='specify',
         summary='A breakpoint at a frequency, its levels read off the power law between its '
                 'neighbors.',
-        params=(SPECIFICATION, BREAKPOINT_AT, CHANNELS, DRAWN),
+        params=(SPECIFICATION, BREAKPOINT_AT, CHANNELS, DRAWN, INSIDE),
         outputs=('spectrum', 'table', 'reading'), run=add_breakpoint, edits=True),
     Operation(
         id='project.remove_breakpoint', title='Remove Breakpoint', workspace='specify',
         summary='A breakpoint gone, its neighbors joined.',
-        params=(SPECIFICATION, BREAKPOINT_AT, CHANNELS, DRAWN),
+        params=(SPECIFICATION, BREAKPOINT_AT, CHANNELS, DRAWN, INSIDE),
         outputs=('spectrum', 'table', 'reading'), run=remove_breakpoint, edits=True),
     Operation(
         id='project.scale_specification', title='Scale Specification', workspace='specify',
         summary='The levels raised or lowered by decibels, on every channel or the ones named.',
-        params=(SPECIFICATION, SCALE_DB, CHANNELS, DRAWN),
+        params=(SPECIFICATION, SCALE_DB, CHANNELS, DRAWN, INSIDE),
         outputs=('spectrum', 'table', 'reading'), run=scale_specification, edits=True),
     Operation(
         id='project.set_band_edge', title='Set Band Edge', workspace='specify',
@@ -997,7 +1005,7 @@ OPERATIONS = (
                 Option('lower', 'Lower'), Option('upper', 'Upper'))),
             Param('segments', 'Segments, as "0, 1"', 'string', default='0'),
             Param('decibels', 'Level from the target', 'number', default=6.0, unit='dB'),
-            CHANNELS, DRAWN),
+            CHANNELS, DRAWN, INSIDE),
         outputs=('spectrum', 'table', 'reading'), run=set_band_edge, edits=True),
     Operation(
         id='project.predict', title='Enter Prediction', workspace='report',
