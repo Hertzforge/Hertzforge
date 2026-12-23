@@ -78,10 +78,10 @@ TOPICS: dict[str, tuple[frozenset[str], dict[str, tuple[str, str]]]] = {
             'governs': ('Floor governs', 'Hz')}),
     'Shock': (
         frozenset(('per_octave', 'effective', 'concentrated', 'duration_range', 'crest',
-                   'over_mean_db', 'carries_timing', 'floor_governs')), {
+                   'over_mean_db', 'carries_timing', 'floor_governs', 'durations')), {
             'q': ('Q', ''), 'kind': ('Type', ''), 'per_octave': ('Points to an octave', ''),
-            'effective': ('Effective duration TE', 's'),
-            'concentrated': ('Duration of the concentrated part Te', 's'),
+            'effective': ('Effective duration Te', 's'),
+            'concentrated': ('Duration of the concentrated part TE', 's'),
             'duration_range': ('Shares of TE allowed', ''),
             'crest': ('Crest factor TE is read at', ''), 'slope': ('Slope', 'dB/octave'),
             'over_mean_db': ('Least over the mean', 'dB'), 'floor': ('Floor', ''),
@@ -142,10 +142,11 @@ TOPICS: dict[str, tuple[frozenset[str], dict[str, tuple[str, str]]]] = {
             'tolerances': ('Tolerances', '')}),
 }
 
-#: the keys of a quality entry with words of their own (`_worth`); any other is printed by its key
+#: the keys of a quality entry with words of their own (`_worth`, `_topics`); any other is printed
+#: by its key
 _WORTH = frozenset(('step', 'operation', 'record', 'channels', 'share_used', 'share_valid', 'frames',
                     'frames_unmasked', 'equivalent_frames', 'repairs', 'bands_not_valid', 'notes',
-                    'findings'))
+                    'findings', 'durations'))
 #: the most numbers of one value written out, this project's own choice; a longer one is said by
 #: how many it has and what they run between, and the record has them all
 _MOST = 12
@@ -507,7 +508,10 @@ def _topics(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
         values = []
         for k, step in enumerate(steps):
             quality = step.get('quality', ())
-            held = [(None, step['params']), *((entry['record'], entry) for entry in quality)]
+            held = [(None, step['params']), *((entry['record'], entry) for entry in quality),
+                    # a shock's durations are held by event and channel
+                    *((of, each) for entry in quality
+                      for of, each in (entry.get('durations') or {}).items())]
             if not any(name in leads and value not in (None, '', [], {})
                        for _record, each in held for name, value in each.items()):
                 continue

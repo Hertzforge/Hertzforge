@@ -150,8 +150,22 @@ def test_a_shock_specification_says_its_q_and_its_type():
     assert page['table']['rows'][0][1:4] == [pytest.approx(10.0), pytest.approx(10.0), 'g']
     assert '### Shock' in report
     for said in ('Step 1, Q: `25.0`', 'Points to an octave: `12`',
-                 'Effective duration TE (`Flight`): `0.011` s'):
+                 'Effective duration Te (`Flight`): `0.011` s'):
         assert said in report, said
+
+
+def test_each_shocks_two_durations_are_said_under_their_own_names():
+    """As the shock operations record them: by event and channel, the whole shock Te and the
+    concentrated part TE (`core.shock_environment.effective_duration`)."""
+    _sheet, report, _page = told_of('shock', shock(), {'per_octave': 12}, quality=[
+        {'record': 'Flight', 'durations': {
+            'Flight event 1, 1Z+': {'concentrated': 0.004, 'effective': 0.011},
+            'Flight event 2, 1Z+': {'concentrated': 0.005, 'effective': 0.012}}}])
+    topic = report.split('### Shock')[1].split('\n#')[0]
+    for said in ('Effective duration Te (`Flight event 1, 1Z+`): `0.011` s',
+                 'Duration of the concentrated part TE (`Flight event 1, 1Z+`): `0.004` s',
+                 'Effective duration Te (`Flight event 2, 1Z+`): `0.012` s'):
+        assert said in topic, topic
 
 
 def test_a_replication_reference_says_its_peaks_its_length_and_its_rate():
