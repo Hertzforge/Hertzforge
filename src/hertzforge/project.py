@@ -12672,6 +12672,8 @@ class Project(dict):
         ('np.array(', 'import numpy as np'),
         ('hertzforge.core.sweep_rate.',
          'import hertzforge.core.sweep_rate'),
+        ('hertzforge.service.ops_environment.',
+         'import hertzforge.service.ops_environment'),
         ('GroupProperties(',
          ('from hertzforge.core.fem import RIGID, GroupProperties, '
           'Material, Section')),

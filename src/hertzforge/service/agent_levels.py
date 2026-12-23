@@ -59,6 +59,10 @@ METHODS: dict[str, int | None] = {
     'project.children': OBSERVE,
     'project.entity_rows': OBSERVE,
     'project.mesh_size': OBSERVE,
+    # ops_specify_tones: a value suggested for a field, and why
+    'project.suggest_tone_band': OBSERVE,
+    'project.suggest_tone_classes': OBSERVE,
+    'project.suggest_taper': OBSERVE,
     'project.journal': OBSERVE,
     'project.show': OBSERVE,
     'project.element_values': OBSERVE,
@@ -382,6 +386,12 @@ OPERATIONS: dict[str, int | None] = {
     'project.accept_derivation_finding': PERSON_ONLY,
     'project.issue_derivation': PERSON_ONLY,
     'project.replay_derivation': PLAN,
+    # ops_specify_tones: tones and replication
+    'project.find_tones': PLAN,
+    'project.lift_tones': PLAN,
+    'project.mixed_specification': PLAN,
+    'project.margin_on_tones': PLAN,
+    'project.replication_reference': PLAN,
 }
 
 

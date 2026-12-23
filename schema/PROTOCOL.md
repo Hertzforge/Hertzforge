@@ -980,6 +980,7 @@ projects downloaded from hertzforge.com and opened like any other file.
 | `project.element_values` | `{"objects","records"?,"part"?,"prefs"?}` | `{"element_values"}`: the colors alone of the element shape set the selection draws (see `choices`), without `triangles` and `owner`, which do not change with them |
 | `project.entity_rows` | `{"geometry","kind","family"?,"groups"?,"placement"?,"start","count"}` | `{"rows"}`: more of an entity table that sent its first rows (its `more`) |
 | `project.mesh_size` | `{"geometry","solids","elements"}` (a Mesh form's values) | `{"value"}`: the element size those solids are likely to hold at, in the display units |
+| `project.suggest_tone_band`, `project.suggest_tone_classes`, `project.suggest_taper` | a Find Tones, Lift Tones or Replication Reference form's values | `{"value","reason"}`: the value suggested for the field and why; with no `source`, the records of the event the form's `derivation` is of are read |
 | `project.show` | `{"objects","records"?,"part"?,"prefs"?,"span"?}` | `{"title","views","note","offers"}` |
 | `project.actions` | `{"objects","records"?,"part"?}` | `{"table"}` |
 | `project.journal` | `{}` | `{"lines"}` |

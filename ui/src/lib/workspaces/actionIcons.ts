@@ -348,6 +348,12 @@ export const ROW_GLYPHS: Record<string, string> = {
 	'project.accept_derivation_finding': 'report',
 	'project.issue_derivation': 'report',
 	'project.replay_derivation': 'automatic',
+	// ops_specify_tones: tones and replication
+	'project.find_tones': 'amplitude',
+	'project.lift_tones': 'field_limit',
+	'project.mixed_specification': 'specification',
+	'project.margin_on_tones': 'edit',
+	'project.replication_reference': 'curves',
 	'self.activate': 'geometry',
 	'self.basis': 'link',
 	'self.copy': 'copy',
