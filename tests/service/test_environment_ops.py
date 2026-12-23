@@ -42,12 +42,12 @@ def project():
     p.add('Flight 1', flight(1.0))
     p.add('Flight 2', flight(2.0))
     p.add('Model', flight(4.0, SIM))
-    run(p, 'specify.create_environment', name='Life', title='Carriage Life')
-    run(p, 'specify.add_event', event='Cruise', kind='random', duration_s=60.0, occurrences=10,
-        location='Bay 1')
+    run(p, 'project.new_environment', name='Life', title='Carriage Life')
+    run(p, 'project.add_environment_event', event='Cruise', kind='random', duration_s=60.0,
+        occurrences=10, location='Bay 1')
     for source, kind in (('Flight 1', 'field'), ('Flight 2', 'lab')):
-        run(p, 'specify.add_source', event='Cruise', source=source, source_class=kind)
-    run(p, 'specify.start_derivation', event='Cruise', name='Record')
+        run(p, 'project.add_environment_source', event='Cruise', source=source, source_class=kind)
+    run(p, 'project.start_derivation', event='Cruise', name='Record')
     return p
 
 
@@ -61,22 +61,22 @@ def derived(project, agent=None, more='Flight 2', **given):
 
 def test_a_life_is_built_edited_and_listed(project, validate):
     life = project['Life']
-    (view,) = run(project, 'specify.edit_event', event='Cruise', occurrences=12)
+    (view,) = run(project, 'project.edit_environment_event', event='Cruise', occurrences=12)
     wire_views([view], validate)
     assert life.event('Cruise')['occurrences'] == 12
     assert life.event('Cruise')['location'] == 'Bay 1', 'what is left alone stays'
-    run(project, 'specify.edit_event', event='Cruise', clear_location=True)
+    run(project, 'project.edit_environment_event', event='Cruise', clear_location=True)
     assert life.event('Cruise')['location'] == ''
     with pytest.raises(ProtocolError, match='nothing was given'):
-        run(project, 'specify.edit_event', event='Cruise')
-    run(project, 'specify.remove_source', event='Cruise', name='Flight 2')
+        run(project, 'project.edit_environment_event', event='Cruise')
+    run(project, 'project.remove_environment_source', event='Cruise', name='Flight 2')
     assert [s['object'] for s in life.event('Cruise')['sources']] == ['Flight 1']
-    run(project, 'specify.add_event', event='Landing', kind='shock', duration_s=0.02)
-    coming, issued = run(project, 'specify.plan')
+    run(project, 'project.add_environment_event', event='Landing', kind='shock', duration_s=0.02)
+    coming, issued = run(project, 'project.plan_specifications')
     wire_views([coming, issued], validate)
     assert [row[0] for row in coming['rows']] == ['Cruise', 'Landing']
     assert coming['rows'][1][-1] == 'it has no sources' and issued['rows'] == []
-    run(project, 'specify.remove_event', event='Landing')
+    run(project, 'project.remove_environment_event', event='Landing')
     assert len(life.events) == 1
 
 
@@ -133,8 +133,8 @@ def test_the_records_of_each_source_are_its_own(project):
 
 
 def test_a_weight_that_was_not_applied_is_said(project):
-    run(project, 'specify.add_source', event='Cruise', source='Model', source_class='model',
-        weight=0.5)
+    run(project, 'project.add_environment_source', event='Cruise', source='Model',
+        source_class='model', weight=0.5)
     _added, views = derived(project, more='Model')
     assert 'Model were not applied' in views[1]['rows'][0]['value']
     assert 'Model were not applied' in project['Record'].steps[0]['note']
@@ -143,11 +143,11 @@ def test_a_weight_that_was_not_applied_is_said(project):
 def test_a_replay_matches_and_then_names_the_changed_source(project, validate):
     derived(project)
     before = list(project)
-    views = run(project, 'specify.replay')
+    views = run(project, 'project.replay_derivation')
     wire_views(views, validate)
     assert views[0]['rows'][0]['status'] == 'pass' and list(project) == before
     project['Flight 2'].ordinate[:] *= 2.0
-    result, inputs, steps = run(project, 'specify.replay')
+    result, inputs, steps = run(project, 'project.replay_derivation')
     assert result['rows'][0]['status'] == 'warn'
     assert [row[:2] for row in inputs['rows']] == [['Flight 1', 'As recorded'],
                                                   ['Flight 2', 'Changed']]
@@ -156,7 +156,7 @@ def test_a_replay_matches_and_then_names_the_changed_source(project, validate):
 
 def test_a_person_issues_and_the_revision_is_listed(project, validate):
     added, _ = derived(project)
-    views = run(project, 'specify.issue', by='A. Person')
+    views = run(project, 'project.issue_derivation', by='A. Person')
     wire_views(views, validate)
     assert project['Record'].revision == 'A'
     assert project['Record'].event_held['occurrences'] == 10
@@ -169,11 +169,12 @@ def test_a_person_issues_and_the_revision_is_listed(project, validate):
 
 def test_an_agent_is_refused_issue(project):
     derived(project)
-    with pytest.raises(ProtocolError, match='specify.issue is a person') as error:
-        agent_levels.admit(agent_levels.RUN, 'helper', 'op.run', {'op': 'specify.issue'}, True)
+    with pytest.raises(ProtocolError, match='project.issue_derivation is a person') as error:
+        agent_levels.admit(agent_levels.RUN, 'helper', 'op.run',
+                           {'op': 'project.issue_derivation'}, True)
     assert error.value.reason == 'person_only'
     with pytest.raises(ProtocolError, match='person\'s alone'):
-        run(project, 'specify.issue', 'helper', by='A. Person')
+        run(project, 'project.issue_derivation', 'helper', by='A. Person')
     assert not project['Record'].frozen
 
 
@@ -183,8 +184,8 @@ def test_what_an_agent_chose_is_said_and_approved_by_who_issues(project):
     assert chosen['margin_db'] == {'by': 'agent', 'name': 'helper'}
     assert chosen['coverage'] == {'by': 'default'}
     with pytest.raises(ProtocolError, match='margin_db in step 1'):
-        run(project, 'specify.issue', by='A. Person')
-    run(project, 'specify.issue', by='A. Person', approve_agent=True)
+        run(project, 'project.issue_derivation', by='A. Person')
+    run(project, 'project.issue_derivation', by='A. Person', approve_agent=True)
     assert project['Record'].steps[0]['chosen']['margin_db']['approved_by'] == 'A. Person'
 
 
@@ -194,15 +195,15 @@ def test_an_agent_may_not_say_who_else_chose(project, claim):
     given = {'derivation': 'Record', 'stage': 'screen', 'operation': 'a.b',
              'params': '{"x": 1}'}
     with pytest.raises(ProtocolError, match='may not say who else'):
-        run(project, 'specify.append_step', 'helper', chosen=f'{{"x": {claim}}}', **given)
-    run(project, 'specify.append_step', 'helper', **given)
+        run(project, 'project.add_derivation_step', 'helper', chosen=f'{{"x": {claim}}}', **given)
+    run(project, 'project.add_derivation_step', 'helper', **given)
     assert project['Record'].steps[0]['chosen']['x'] == {'by': 'agent', 'name': 'helper'}
 
 
 def test_a_replay_only_computes(project, tmp_path):
     path = tmp_path / 'out.csv'
-    for op_id, params in (('project.save_as', {'path': str(path)}), ('specify.replay', {}),
-                          ('specify.issue', {})):
+    for op_id, params in (('project.save_as', {'path': str(path)}),
+                          ('project.replay_derivation', {}), ('project.issue_derivation', {})):
         with pytest.raises(ProtocolError, match='only computes'):
             env.run_operation(project, op_id, params)
     with pytest.raises(KeyError):
@@ -236,23 +237,27 @@ def test_several_spectra_picked_are_offered_one_derivation(project):
 
 
 def test_a_life_and_a_record_are_offered_what_acts_on_them(project):
-    assert {'specify.add_event', 'specify.edit_event', 'specify.remove_event', 'specify.plan',
-            'specify.start_derivation'} <= set(offered(project, 'Life'))
-    assert 'specify.add_source' in offered(project, 'Life', 'Flight 1')
-    assert {'specify.issue', 'specify.replay'} <= set(offered(project, 'Record'))
+    assert {'project.add_environment_event', 'project.edit_environment_event',
+            'project.remove_environment_event', 'project.plan_specifications',
+            'project.start_derivation'} <= set(offered(project, 'Life'))
+    assert 'project.add_environment_source' in offered(project, 'Life', 'Flight 1')
+    assert {'project.issue_derivation', 'project.replay_derivation'} \
+        <= set(offered(project, 'Record'))
 
 
 def test_the_report_says_what_the_record_does(project):
-    run(project, 'specify.add_source', event='Cruise', source='Model', source_class='model')
+    run(project, 'project.add_environment_source', event='Cruise', source='Model',
+        source_class='model')
     added, _ = derived(project, agent='helper', more='Flight 2\nModel', margin_db=6.0)
     project.append_step('Record', 'check_issue', 'any.check', {'limit': 3}, {'limit': 'person'},
                         [added], references=['A standard, 2nd edition'])
     project['Record'].accept('Few averages', 'A. Person', 'All there were.')
     with pytest.raises(ValueError, match='issue it first'):
         told.content(project['Record'])
-    run(project, 'specify.issue', by='A. Person', specification=added, approve_agent=True)
+    run(project, 'project.issue_derivation', by='A. Person', specification=added,
+        approve_agent=True)
     # an edit after the issue is not what was issued
-    run(project, 'specify.edit_event', event='Cruise', occurrences=99)
+    run(project, 'project.edit_environment_event', event='Cruise', occurrences=99)
     held = told.content(project['Record'], project['Life'], project)
     assert held['title']['environment'] == 'Carriage Life'
     assert held['title']['occurrences'] == 10 and held['title']['simulated'] == ['Model']

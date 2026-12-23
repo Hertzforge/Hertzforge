@@ -200,9 +200,10 @@ WHOLE = {
                                  'each time the report is drawn',
     'project.report_run_identity': 'it fills a field of the run itself',
     'project.sensors': 'it is the sheet of every sensor the table holds',
-    'specify.add_source': 'a source is hashed whole, so a change to any of it shows; the '
-                          'operations that reduce it read the records picked',
-    'specify.issue': 'a specification is issued whole',
+    'project.add_environment_source': 'a source is hashed whole, so a change to any of it '
+                                      'shows; the operations that reduce it read the records '
+                                      'picked',
+    'project.issue_derivation': 'a specification is issued whole',
     'project.add_channels': 'it adds channels to the table',
     'project.add_controller_settings': 'a controller column belongs to every row of the table',
     'project.remove_controller_settings': 'a controller column belongs to every row of the '
@@ -554,7 +555,8 @@ NESTS: dict[str, tuple[str, ...]] = {
                                    'project.specification_areas'),
     'project.realizability': ('project.make_realizable', 'project.conditioning'),
     'project.convert_to_specification': ('project.derive_specification',),
-    'specify.add_event': ('specify.edit_event', 'specify.remove_event'),
+    'project.add_environment_event': ('project.edit_environment_event',
+                                      'project.remove_environment_event'),
     'project.sensors': ('project.set_sensor_model', 'project.calibration_check'),
     'project.set_control': ('project.add_controller_settings',
                             'project.remove_controller_settings'),

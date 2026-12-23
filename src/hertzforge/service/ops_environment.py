@@ -131,7 +131,7 @@ def run_operation(project: Any, op_id: str, params: Mapping[str, Any]) -> list[d
 
     op = _operation(op_id)
     level = agent_levels.OPERATIONS.get(op_id)
-    if level is None or level > agent_levels.PLAN or op.id.startswith('specify.'):
+    if level is None or level > agent_levels.PLAN or op in OPERATIONS:
         raise refused(f'{op_id} is not run by a replay, which only computes')
     if acting.agent() is not None:
         agent_paths.check('op.run', {'op': op_id, 'params': params})
@@ -171,7 +171,7 @@ def _events(project: Any, name: str) -> dict[str, Any]:
 
 
 def create_environment(project: Any, params: dict[str, Any]) -> list[dict]:
-    """`specify.create_environment`: an empty service life."""
+    """`project.new_environment`: an empty service life."""
     if not params['name'].strip():
         raise bad_request('an environment needs a name')
     added = project.new_environment(params['name'].strip(), params['title'], params['notes'])
@@ -179,14 +179,14 @@ def create_environment(project: Any, params: dict[str, Any]) -> list[dict]:
 
 
 def add_event(project: Any, params: dict[str, Any]) -> list[dict]:
-    """`specify.add_event`."""
+    """`project.add_environment_event`."""
     _edited(project, params['environment'], 'add_event', params['event'], params['kind'],
             params['duration_s'], params['occurrences'], params['location'])
     return [_events(project, params['environment'])]
 
 
 def edit_event(project: Any, params: dict[str, Any]) -> list[dict]:
-    """`specify.edit_event`: what is left at its default stays as it is."""
+    """`project.edit_environment_event`: what is left at its default stays as it is."""
     change: dict[str, Any] = {}
     if params['new_name'].strip():
         change['new_name'] = params['new_name'].strip()
@@ -206,13 +206,13 @@ def edit_event(project: Any, params: dict[str, Any]) -> list[dict]:
 
 
 def remove_event(project: Any, params: dict[str, Any]) -> list[dict]:
-    """`specify.remove_event`."""
+    """`project.remove_environment_event`."""
     _edited(project, params['environment'], 'remove_event', params['event'])
     return [_events(project, params['environment'])]
 
 
 def add_source(project: Any, params: dict[str, Any]) -> list[dict]:
-    """`specify.add_source`: the label and the content hash are read from the object."""
+    """`project.add_environment_source`: the label and the content hash are read from the object."""
     with core_refusals():
         project.add_source(params['environment'], params['event'], params['source'],
                            params['source_class'], params['weight'], params['uncertainty_db'])
@@ -220,14 +220,14 @@ def add_source(project: Any, params: dict[str, Any]) -> list[dict]:
 
 
 def remove_source(project: Any, params: dict[str, Any]) -> list[dict]:
-    """`specify.remove_source`: the object itself stays in the project."""
+    """`project.remove_environment_source`: the object itself stays in the project."""
     _edited(project, params['environment'], 'remove_source', params['event'], params['name'])
     return [_events(project, params['environment'])]
 
 
 def plan(project: Any, params: dict[str, Any]) -> list[dict]:
-    """`specify.plan`: what the environment will issue, a row per event, and what it has
-    issued, a row per revision, with whether the specification is still as issued."""
+    """`project.plan_specifications`: what the environment will issue, a row per event, and
+    what it has issued, a row per revision, with whether the specification is still as issued."""
     name = params['environment']
     life = project[name]
     coming = [[each['event'], KINDS[each['kind']][0].upper() + KINDS[each['kind']][1:],
@@ -269,7 +269,7 @@ def _steps(name: str, record: DerivationRecord) -> dict[str, Any]:
 
 
 def start_derivation(project: Any, params: dict[str, Any]) -> list[dict]:
-    """`specify.start_derivation`: an open record for an event, or for the next revision of
+    """`project.start_derivation`: an open record for an event, or for the next revision of
     one issued from it."""
     with core_refusals():
         added = project.start_derivation(params['environment'], params['event'],
@@ -297,7 +297,8 @@ def _named(project: Any, text: str) -> list[str]:
 
 
 def append_step(project: Any, params: dict[str, Any]) -> list[dict]:
-    """`specify.append_step`: a step recorded by hand, for work no operation recorded itself.
+    """`project.add_derivation_step`: a step recorded by hand, for work no operation recorded
+    itself.
 
     What `chosen` leaves out is as `chosen_by` finds it. An agent may say a value is a default
     or its own, never that a person chose it or approved it."""
@@ -324,7 +325,7 @@ def append_step(project: Any, params: dict[str, Any]) -> list[dict]:
 
 
 def issue(project: Any, params: dict[str, Any]) -> list[dict]:
-    """`specify.issue`: freeze the record as the next revision and list the specification
+    """`project.issue_derivation`: freeze the record as the next revision and list the specification
     under its environment. A person's act: an agent is refused here as well as by its level."""
     agent = acting.agent()
     if agent is not None:
@@ -344,8 +345,8 @@ def issue(project: Any, params: dict[str, Any]) -> list[dict]:
 
 
 def replay_record(project: Any, params: dict[str, Any]) -> list[dict]:
-    """`specify.replay`: the recorded operations run again on copies, and whether each gave
-    what was recorded. Nothing in the project changes."""
+    """`project.replay_derivation`: the recorded operations run again on copies, and
+    whether each gave what was recorded. Nothing in the project changes."""
     name = params['derivation']
     record = project[name]
     said = replay(project, record)
@@ -374,7 +375,7 @@ def replay_record(project: Any, params: dict[str, Any]) -> list[dict]:
 
 OPERATIONS = (
     Operation(
-        id='specify.create_environment', title='Create Environment', workspace='specify',
+        id='project.new_environment', title='Create Environment', workspace='specify',
         summary='An empty service life, to hold the events an article sees, their sources '
                 'and the specifications issued from them.',
         params=(Param('name', 'Name', 'string', default='Environment'),
@@ -382,7 +383,7 @@ OPERATIONS = (
                 Param('notes', 'Notes', 'string', default='')),
         outputs=('table',), run=create_environment),
     Operation(
-        id='specify.add_event', title='Add Event', workspace='specify',
+        id='project.add_environment_event', title='Add Event', workspace='specify',
         summary='Add an event to a service life: its kind, how long it lasts each time, how '
                 'many times it happens, and the location or zone it applies to.',
         params=(ENVIRONMENT, EVENT, Param('kind', 'Kind', 'enum', options=KIND_OPTIONS),
@@ -391,7 +392,7 @@ OPERATIONS = (
                 Param('location', 'Location or zone', 'string', default='')),
         outputs=('table',), run=add_event, edits=True),
     Operation(
-        id='specify.edit_event', title='Edit Event', workspace='specify',
+        id='project.edit_environment_event', title='Edit Event', workspace='specify',
         summary='Change an event of a service life. A blank text, "Unchanged" or a 0 leaves '
                 'that part as it is.',
         params=(ENVIRONMENT, EVENT, Param('new_name', 'New name', 'string', default=''),
@@ -404,12 +405,12 @@ OPERATIONS = (
                 Param('clear_location', 'No location', 'boolean', default=False)),
         outputs=('table',), run=edit_event, edits=True),
     Operation(
-        id='specify.remove_event', title='Remove Event', workspace='specify',
+        id='project.remove_environment_event', title='Remove Event', workspace='specify',
         summary='Take an event out of a service life. One a specification was issued from '
                 'stays.',
         params=(ENVIRONMENT, EVENT), outputs=('table',), run=remove_event, edits=True),
     Operation(
-        id='specify.add_source', title='Add Source', workspace='specify',
+        id='project.add_environment_source', title='Add Source', workspace='specify',
         summary='Name an object as a source of an event. Whether it is simulated or measured '
                 'and its content hash are read from it. The weight and the uncertainty adder '
                 'are for a combination that reads them.',
@@ -421,17 +422,17 @@ OPERATIONS = (
                       min=0.0, step=0.5)),
         outputs=('table',), run=add_source, edits=True),
     Operation(
-        id='specify.remove_source', title='Remove Source', workspace='specify',
+        id='project.remove_environment_source', title='Remove Source', workspace='specify',
         summary='Take a source out of an event. The object stays in the project.',
         params=(ENVIRONMENT, EVENT, Param('name', 'Source', 'string')),
         outputs=('table',), run=remove_source, edits=True),
     Operation(
-        id='specify.plan', title='What It Issues', workspace='specify',
+        id='project.plan_specifications', title='What It Issues', workspace='specify',
         summary='What a service life will issue, an event at a time, and every revision it '
                 'has issued.',
         params=(ENVIRONMENT,), outputs=('table',), run=plan),
     Operation(
-        id='specify.start_derivation', title='Start Derivation', workspace='specify',
+        id='project.start_derivation', title='Start Derivation', workspace='specify',
         summary='Start the record of how a specification is derived for an event, or the '
                 'next revision of one issued from it, keeping as many of its first steps as '
                 'said.',
@@ -441,7 +442,7 @@ OPERATIONS = (
                 Param('steps_kept', 'Steps kept', 'integer', default=0, min=0, step=1)),
         outputs=('table',), run=start_derivation),
     Operation(
-        id='specify.append_step', title='Add Step', workspace='specify',
+        id='project.add_derivation_step', title='Add Step', workspace='specify',
         summary='Record a step of a derivation that no operation recorded itself: its '
                 'parameters and who chose each as JSON, and the objects it read and made, a '
                 'name to a line.',
@@ -456,7 +457,7 @@ OPERATIONS = (
                 Param('note', 'Note', 'string', default='')),
         outputs=('table',), run=append_step, edits=True),
     Operation(
-        id='specify.issue', title='Issue Revision', workspace='specify',
+        id='project.issue_derivation', title='Issue Revision', workspace='specify',
         summary='Freeze a derivation as the next revision and list its specification under '
                 'the service life. The specification is what the last step made unless one '
                 'is named. What an agent chose is approved by the person who issues it.',
@@ -465,7 +466,7 @@ OPERATIONS = (
                       default=False)),
         outputs=('table',), run=issue, edits=True),
     Operation(
-        id='specify.replay', title='Replay Derivation', workspace='specify',
+        id='project.replay_derivation', title='Replay Derivation', workspace='specify',
         summary='Run a derivation\'s operations again on copies of its sources and say, step '
                 'by step, whether each gives what was recorded.',
         params=(DERIVATION,), outputs=('reading', 'table'), run=replay_record),

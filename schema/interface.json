@@ -7520,7 +7520,7 @@
         "min_level": 1
       },
       {
-        "id": "specify.create_environment",
+        "id": "project.new_environment",
         "workspace": "specify",
         "params": [
           "name",
@@ -7530,7 +7530,7 @@
         "min_level": 1
       },
       {
-        "id": "specify.add_event",
+        "id": "project.add_environment_event",
         "workspace": "specify",
         "params": [
           "environment",
@@ -7543,7 +7543,7 @@
         "min_level": 1
       },
       {
-        "id": "specify.edit_event",
+        "id": "project.edit_environment_event",
         "workspace": "specify",
         "params": [
           "environment",
@@ -7558,7 +7558,7 @@
         "min_level": 1
       },
       {
-        "id": "specify.remove_event",
+        "id": "project.remove_environment_event",
         "workspace": "specify",
         "params": [
           "environment",
@@ -7567,7 +7567,7 @@
         "min_level": 1
       },
       {
-        "id": "specify.add_source",
+        "id": "project.add_environment_source",
         "workspace": "specify",
         "params": [
           "environment",
@@ -7580,7 +7580,7 @@
         "min_level": 1
       },
       {
-        "id": "specify.remove_source",
+        "id": "project.remove_environment_source",
         "workspace": "specify",
         "params": [
           "environment",
@@ -7590,7 +7590,7 @@
         "min_level": 1
       },
       {
-        "id": "specify.plan",
+        "id": "project.plan_specifications",
         "workspace": "specify",
         "params": [
           "environment"
@@ -7598,7 +7598,7 @@
         "min_level": 1
       },
       {
-        "id": "specify.start_derivation",
+        "id": "project.start_derivation",
         "workspace": "specify",
         "params": [
           "environment",
@@ -7610,7 +7610,7 @@
         "min_level": 1
       },
       {
-        "id": "specify.append_step",
+        "id": "project.add_derivation_step",
         "workspace": "specify",
         "params": [
           "derivation",
@@ -7625,7 +7625,7 @@
         "min_level": 1
       },
       {
-        "id": "specify.issue",
+        "id": "project.issue_derivation",
         "workspace": "specify",
         "params": [
           "derivation",
@@ -7636,7 +7636,7 @@
         "min_level": null
       },
       {
-        "id": "specify.replay",
+        "id": "project.replay_derivation",
         "workspace": "specify",
         "params": [
           "derivation"

@@ -229,7 +229,7 @@ def blocks_from(held: Mapping[str, Any], name: str) -> list[dict[str, Any]]:
         ('### To Reproduce', [
             f'Record `{reproduce["schema"]}`, SHA-256 `{reproduce["sha256"]}`',
             f'Made with Hertzforge {", ".join(reproduce["software"])}',
-            f'Replay Derivation (`specify.replay`) on {_said(name)} runs it again']),
+            f'Replay Derivation (`project.replay_derivation`) on {_said(name)} runs it again']),
     ]
     return [{'kind': 'text', 'text': f'{heading}\n\n{_list(lines)}'}
             for heading, lines in sections if lines]
