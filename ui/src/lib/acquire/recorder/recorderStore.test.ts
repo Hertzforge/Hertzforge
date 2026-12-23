@@ -91,6 +91,14 @@ describe('the Recorder store', () => {
 		expect(recorder.check?.warnings.map((w) => [w.reason, recorder.counts.station.warnings])).toEqual([['drive_channel_present', 0]]);
 	});
 
+	it('has no group delay for a DT9837A, which states none', async () => {
+		const { recorder, acq } = await screen({ dt9837Emulator: true });
+		acq.chooseStation('dt9837');
+		expect(await acq.useStation()).toBe(true);
+		const res = await recorder.checkSetup();
+		expect(res?.derived?.grid.group_delay_frames).toBeNull();
+	});
+
 	it('lands each Recorder configuration finding on its field and section, by the names the service uses', async () => {
 		const { recorder, acq } = await screen();
 		level(recorder);

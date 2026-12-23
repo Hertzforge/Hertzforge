@@ -334,6 +334,12 @@ fn explorer_derived_values_are_the_stations_arithmetic() {
         j["grid"],
         json!({"fs_hz": 12800, "block_frames": 256, "lookahead_frames": 512, "actual": false})
     );
+    // A DT9837A at the same rate: the same lookahead, and no delay added, since it states none.
+    let d = at(12_800.0, StationFigures::Dt9837);
+    assert_eq!(
+        (d.block_frames, d.lookahead_frames, d.pipeline_frames),
+        (256, 512, 1024)
+    );
     // At 8192 Hz asked: block 128, 551 frames (the programmed 8533.33 Hz gives the same).
     let d = at(8_192.0, StationFigures::Ni);
     assert_eq!(

@@ -195,10 +195,10 @@ export function createExplorerMock(host: ExplorerMockHost): ExplorerMock {
 	function stationFigures(fs: number) {
 		const st = host.station();
 		const block = blockFramesAt(fs);
-		const ni = st.ref.kind !== 'sim';
-		// The simulator states a 4-frame lookahead and no group delay; NI two blocks and its filter's.
-		const lookahead = ni ? 2 * block : 4;
-		const groupDelay = ni ? Math.ceil(38.4 + 3.2e-6 * fs) : 0;
+		// The simulator states a 4-frame lookahead and no group delay; NI two blocks and its filter's;
+		// a DT9837A two blocks and no group delay.
+		const lookahead = st.ref.kind === 'sim' ? 4 : 2 * block;
+		const groupDelay = st.ref.kind === 'ni' ? Math.ceil(38.4 + 3.2e-6 * fs) : 0;
 		return { block, lookahead, groupDelay, pipeline: 2 * lookahead + groupDelay };
 	}
 

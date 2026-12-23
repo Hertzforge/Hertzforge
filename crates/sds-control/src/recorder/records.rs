@@ -11,7 +11,7 @@
 
 use super::config::{round, Derived, Mode, WireRecorder, AVERAGING, SLOPES, WINDOWS};
 use super::view::LiveRow;
-use crate::protocol::num;
+use crate::protocol::{num, opt_num};
 use crate::random::record::{start_json, station_member, table_json};
 use crate::record::Begin;
 use crate::station::{self, source_of, StationPlan};
@@ -124,7 +124,7 @@ fn manifest(f: &StartFacts<'_>) -> Map<String, Value> {
         "grid".into(),
         json!({"requested_fs_hz": num(w.fs_hz), "fs_hz": num(d.fs_hz),
                "block_frames": d.block_frames, "batch_frames": d.batch_frames,
-               "group_delay_frames": num(d.group_delay_frames),
+               "group_delay_frames": opt_num(d.group_delay_frames),
                "analysis_fs_hz": num(round(d.analysis_fs_hz, 6)),
                "df_hz": num(round(d.df_hz, 6)), "lines": d.lines}),
     );
@@ -167,7 +167,7 @@ fn setup(f: &StartFacts<'_>) -> Value {
         "resolved": {
             "acquisition": {"requested_fs_hz": num(w.fs_hz), "fs_hz": num(d.fs_hz),
                             "block_frames": d.block_frames, "batch_frames": d.batch_frames,
-                            "group_delay_frames": num(d.group_delay_frames)},
+                            "group_delay_frames": opt_num(d.group_delay_frames)},
             "outputs": "none",
             "rows": f.rows.iter().map(|r| json!({
                 "index": r.index, "description": r.description, "role": r.role,
@@ -284,7 +284,7 @@ pub fn list(streams: &Path, in_progress: Option<&str>) -> Vec<Value> {
                 "trigger": if rec.trigger.is_empty() { "manual".to_owned() } else { rec.trigger.clone() },
                 "requested_fs_hz": num(rec.requested_fs_hz),
                 "fs_hz": num(rec.fs_hz),
-                "group_delay_frames": num(rec.group_delay_frames),
+                "group_delay_frames": opt_num(rec.group_delay_frames),
                 "rows": rec.rows,
                 "first_station_frame": rec.first_station_frame,
                 "trigger_station_frame": rec.trigger_station_frame,
