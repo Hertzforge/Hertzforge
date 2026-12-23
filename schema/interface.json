@@ -9501,6 +9501,97 @@
         "min_level": 1
       },
       {
+        "id": "project.open_findings",
+        "workspace": "specify",
+        "params": [
+          "derivation"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.check_feasibility",
+        "workspace": "specify",
+        "params": [
+          "specification",
+          "acceleration",
+          "stroke",
+          "velocity",
+          "force",
+          "moving_mass",
+          "body_mass",
+          "duration",
+          "tones",
+          "frf",
+          "drive_limit",
+          "transmissibility",
+          "profiles"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.issue_to_random",
+        "workspace": "specify",
+        "params": [
+          "specification",
+          "channel"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.issue_to_sine",
+        "workspace": "specify",
+        "params": [
+          "specification"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.issue_to_srs",
+        "workspace": "specify",
+        "params": [
+          "specification",
+          "channel"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.issue_to_classical_shock",
+        "workspace": "specify",
+        "params": [
+          "specification",
+          "record"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.issue_to_twr",
+        "workspace": "specify",
+        "params": [
+          "specification",
+          "record",
+          "units"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.issue_to_mixed",
+        "workspace": "specify",
+        "params": [
+          "specification",
+          "tones",
+          "channel"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.issue_to_mimo_random",
+        "workspace": "specify",
+        "params": [
+          "specification"
+        ],
+        "min_level": 1
+      },
+      {
         "id": "project.tone_readout",
         "workspace": "sine",
         "params": [
