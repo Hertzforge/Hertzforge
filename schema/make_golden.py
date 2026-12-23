@@ -6641,6 +6641,66 @@ DRIVE_TEXT_GOLDENS = {
 
 
 
+# ---- Article models ---------------------------------------------------------------
+
+_MODEL_FOLDER = '/Users/someone/tests/bracket/model'
+
+
+def _article_model_summary() -> dict:
+    """What `article_model.read` answers for the golden model
+    (`make_golden_article_model.py` writes it, and is run first)."""
+    model = json.loads((HERE / 'article_model' / 'model.json').read_text(encoding='utf-8'))
+    lines, drives = model['grid']['band'][1] - model['grid']['band'][0], 2
+    # level 0 measured both directions of every line; level 1 one, and carries the other
+    directions = [{'measured': lines * drives, 'carried': 0, 'unknown': 0},
+                  {'measured': lines, 'carried': lines, 'unknown': 0}]
+    return {
+        'path': _MODEL_FOLDER, 'content_hash': model['content_hash'], 'verified': True,
+        'ignored': [], 'design': model['identity']['design'], 'unit': model['identity']['unit'],
+        'channels': model['identity']['setup']['channels'],
+        'station': model['identity']['setup']['station'],
+        **{key: model[key] for key in ('provenance', 'grid', 'storage', 'level_reference')},
+        'levels': [{'level': i, 'kind': level['signal']['kind'],
+                    **{key: level[key] for key in ('reached', 'asked_db', 'drive_rms_v',
+                                                   'time_at_level_s', 'time_basis', 'resonances')
+                       if key in level},
+                    'directions': directions[i]} for i, level in enumerate(model['levels'])],
+        'highest_level': 1, 'validity': model['validity']}
+
+
+ARTICLE_MODEL_TEXT_GOLDENS = {
+    'request_article_model_read': {
+        'type': 'request', 'id': 65, 'method': 'article_model.read',
+        'params': {'path': _MODEL_FOLDER},
+    },
+    'response_article_model_read': {
+        'type': 'response', 'id': 65, 'result': _article_model_summary(),
+    },
+    'request_article_model_response': {
+        'type': 'request', 'id': 66, 'method': 'article_model.response',
+        'params': {'path': _MODEL_FOLDER, 'overall_db': -6.0, 'gauges': [1, 3], 'drives': [4]},
+    },
+    'request_article_model_convert': {
+        'type': 'request', 'id': 67, 'method': 'article_model.convert',
+        'params': {'path': '/Users/someone/tests/bracket/identification',
+                   'folder': '/Users/someone/tests/bracket/run', 'out': _MODEL_FOLDER,
+                   'serial': '001'},
+    },
+    'request_article_model_simulate': {
+        'type': 'request', 'id': 68, 'method': 'article_model.simulate',
+        'params': {'path': '/Users/someone/tests/bracket/structure.json', 'out': _MODEL_FOLDER,
+                   'sample_rate_hz': 4096.0, 'frame_length': 4096, 'band_hz': [20.0, 1000.0],
+                   'levels_db': [-12.0, -6.0, 0.0], 'reference_rms': [2.0], 'controls': [1]},
+    },
+    'response_error_article_model_refused': {
+        'type': 'response', 'id': 67,
+        'error': {'code': 'refused',
+                  'message': (f'{_MODEL_FOLDER} already holds an article model, and a model is '
+                              'never written over')},
+    },
+}
+
+
 # ---- Playback ---------------------------------------------------------------------
 
 PLAYBACK_SHA = 'f666797717864a172ae04b75aba761c0a6745264592de24a0241f9bd22819f02'
@@ -7275,7 +7335,7 @@ def main() -> None:
     # the analysis service's own: its interface, and how often it names unanswered requests
     (HERE / 'hello_analysis.json').write_text(json.dumps(
         {'type': 'hello', 'protocol': 'sds/1', 'service': 'analysis', 'version': '0.1.0',
-         'interface': '1.3', 'working_s': 2.0}) + '\n')
+         'interface': '1.4', 'working_s': 2.0}) + '\n')
     (HERE / 'response_error.json').write_text(json.dumps(
         {'type': 'response', 'id': 8,
          'error': {'code': 'not_found', 'message': "No operation named 'random.nope'; catalog.list names the ones that exist."}}) + '\n')
@@ -7354,6 +7414,7 @@ def main() -> None:
                           **TWR_TEXT_GOLDENS, **EXPLORER_TEXT_GOLDENS,
                           **RECORDER_TEXT_GOLDENS, **MSHOCK_TEXT_GOLDENS, **MSINE_TEXT_GOLDENS,
                           **PLAYBACK_TEXT_GOLDENS, **DRIVE_TEXT_GOLDENS,
+                          **ARTICLE_MODEL_TEXT_GOLDENS,
                           **MODAL_TEXT_GOLDENS, **MTWR_TEXT_GOLDENS}.items():
         (HERE / f'{name}.json').write_text(
             json.dumps(message, ensure_ascii=False, indent=1) + '\n', encoding='utf-8')

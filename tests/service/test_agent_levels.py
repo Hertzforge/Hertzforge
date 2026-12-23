@@ -8,6 +8,7 @@ import pytest
 from hertzforge.recipes.service import RECIPE_METHODS
 from hertzforge.service import (
     agent_levels,
+    article_models,
     drive_files,
     fitting,
     reports,
@@ -25,6 +26,7 @@ SINGLE = ('catalog.list', 'op.cancel', 'op.run', 'files.choose', 'units.system')
 def served_methods() -> set[str]:
     return {*SINGLE, *PROJECT_METHODS, *reports.REPORT_METHODS, *run_logs.RUN_LOG_METHODS,
             *run_files.RUN_METHODS, *table_files.TABLE_METHODS, *drive_files.DRIVE_METHODS,
+            *article_models.ARTICLE_MODEL_METHODS,
             *fitting.FIT_METHODS, *RECIPE_METHODS}
 
 

@@ -6,7 +6,7 @@ The analysis service works at the lowest of your seat level, the site's ceiling 
 
 ## Level 0, observe
 
-`catalog.list`, `drive.inspect`, `op.cancel`, `project.actions`, `project.channel_table`, `project.checksums`, `project.children`, `project.element_values`, `project.entity_rows`, `project.journal`, `project.mesh_size`, `project.open_setup`, `project.seeds`, `project.setups`, `project.show`, `project.units`, `recipe.get`, `recipe.list`, `recipe.report`, `recipe.templates`, `recipe.verify`, `report.editor`, `report.render`, `report.templates`, `report.views`, `runlog.form`, `runlog.preview`, `runlog.reload`, `runlog.run_events`, `runlog.state`, `runs.data_folder`, `tables.load`, `units.system`
+`article_model.read`, `article_model.response`, `catalog.list`, `drive.inspect`, `op.cancel`, `project.actions`, `project.channel_table`, `project.checksums`, `project.children`, `project.element_values`, `project.entity_rows`, `project.journal`, `project.mesh_size`, `project.open_setup`, `project.seeds`, `project.setups`, `project.show`, `project.units`, `recipe.get`, `recipe.list`, `recipe.report`, `recipe.templates`, `recipe.verify`, `report.editor`, `report.render`, `report.templates`, `report.views`, `runlog.form`, `runlog.preview`, `runlog.reload`, `runlog.run_events`, `runlog.state`, `runs.data_folder`, `tables.load`, `units.system`
 
 Operations through `op.run` at this level: 0.
 
@@ -18,7 +18,7 @@ Operations through `op.run` at this level: 234.
 
 ## Level 2, prepare
 
-`drive.convert`, `drive.fix_ends`, `project.drag_out`, `project.plant_file`, `project.put_channel_table`, `project.save`, `project.save_setup`, `recipe.save`, `report.export`, `runlog.accept_event`, `runlog.close`, `runlog.export`, `runlog.new`, `runlog.open`, `runlog.write`, `tables.save`
+`article_model.convert`, `article_model.simulate`, `drive.convert`, `drive.fix_ends`, `project.drag_out`, `project.plant_file`, `project.put_channel_table`, `project.save`, `project.save_setup`, `recipe.save`, `report.export`, `runlog.accept_event`, `runlog.close`, `runlog.export`, `runlog.new`, `runlog.open`, `runlog.write`, `tables.save`
 
 Operations through `op.run` at this level: 5.
 

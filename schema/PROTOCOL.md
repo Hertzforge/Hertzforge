@@ -161,11 +161,11 @@ error from the hardware and Random methods carries a `reason` (see "Refusals" be
 `major.minor`. The minor number goes up for an additive change: a new method, a new optional
 member, a new event topic. The major number goes up for a breaking one: a method removed or
 renamed, a member removed, renamed or made required, a value's meaning changed. Both services
-The control service sends `1.1` and the analysis service `1.3`. `1.1` added sequences,
+The control service sends `1.1` and the analysis service `1.4`. `1.1` added sequences,
 instruments, agent notes, notifications and `seat.clients` to the control service, and recipes and
 the agent listener to the analysis service, each beside what `1.0` had. The analysis service's
 `1.2` added `hello`'s `working_s` and the `request.working` event ("Requests Still Working"), and its
-`1.3` added `project.element_values`.
+`1.3` added `project.element_values`. Its `1.4` added the `article_model.*` requests.
 
 `protocol` is unchanged by this and keeps its rule: the client compares it for an exact match
 and closes the connection on any difference. The shell checks `protocol` only. A client built on
@@ -1001,6 +1001,10 @@ projects downloaded from hertzforge.com and opened like any other file.
 | `drive.inspect` | `{"path"}` or `{"objects"}` | `{"source","signals":[signal...],"rate_hz","notes"}` |
 | `drive.convert` | `{"path"` or `"objects","selections","rate_hz"?,"out"?,"fix_ends"?,"taper_s"?}` | `{"folder","drive","notes","fixed"?}` |
 | `drive.fix_ends` | `{"folder","taper_s"?,"out"?}` | `{"folder","drive","from","taper_s","taper_samples","channels"}` |
+| `article_model.read` | `{"path"}` | `{"path","content_hash","verified","ignored","design","unit"?,"channels","station","provenance","grid","storage","level_reference","levels","highest_level","validity"}` |
+| `article_model.response` | `{"path","level"` or `"overall_db"?,"gauges"?,"drives"?}` | `{"content_hash","source","level","reached_db","outside","gauges","drives","curves","drawn","frequency","direction_source","usable","views"}` (binary) |
+| `article_model.convert` | `{"path","folder","out","name"?,"serial"?,"quantity_units"?}` | as `article_model.read` answers |
+| `article_model.simulate` | `{"path","out","sample_rate_hz","frame_length","band_hz","levels_db"?,"reference_rms"?,"controls"?,"frames"?}` | as `article_model.read` answers |
 | `runs.delete` | `{"folder","dry_run"?,"not_live"?}` | `{"folder","project_file","project_file_exists","complete","deleted"}` |
 | `fit.*` | see Fitting modes below | |
 | `recipe.*` | see Recipes below | |
@@ -1955,6 +1959,45 @@ that is not finite or too large for 32-bit floating point; a NumPy array of Pyth
 unpickled); a folder that exists. `not_found` is a file or an object that is not there;
 `bad_request` is params of the wrong shape. Golden frames: `request_drive_*`, `response_drive_*`
 and `response_error_drive_refused`.
+
+**Article models.** An article model is a test article's measured response at rising levels
+(`docs/article-model.md`), a folder named by its `path` on the analysis service's computer. These
+requests only read and write files, and never drive a station.
+
+`article_model.read` checks a model by every rule a reader has and answers what it holds, in its
+header's own words: `design`, `unit` when known, `channels`, `station`, `provenance`, `grid`,
+`storage`, `level_reference` and `validity`; and `levels`, each its number `level`, `kind`,
+`reached`, `asked_db`, `drive_rms_v`, `time_at_level_s`, `time_basis` and `resonances` as the
+header has them, and for a random level `directions`: over every line, how many drive directions it
+`measured`, how many are `carried` from an earlier level and how many are `unknown`.
+`highest_level` is the level read when none is asked for. `verified` is always true: a model whose
+hashes do not match is refused. `ignored` lists the members of a later minor version that this
+service does not know, empty otherwise, and a client says so.
+
+`article_model.response` forms the frequency response at `level`, or at the level that reached the
+response nearest `overall_db`, or at the highest. `outside` says whether `overall_db` is `above` or
+`below` what was measured, null otherwise: the model is held at the level it answers and not
+extended. `gauges` and `drives` are channel numbers, every one when left out. `views` are the
+magnitude, the phase and each gauge's multiple coherence; at most 24 pairs are drawn, `drawn` of
+`curves`. `frequency` is the lines in Hz (f64), `direction_source` (i32, lines by directions, the
+strongest direction first) the level each direction's response comes from, -1 where it is not known
+(such a line is left out of the curves), and `usable` (u8) whether the model may be read on the
+line.
+
+`article_model.convert` makes a one-level model in the new folder `out` from the identification a
+MIMO Random run saved in the folder `path`, with the setup, channel table, station and time from
+`folder`, the run folder of the run that measured it. It is refused for a run on another setup, and
+for one that loaded the identification. `name` is the article's design name (the run's `article`
+when left out), `serial` its serial number, and `quantity_units` the controlled quantities' units,
+which a run controlled in virtual coordinates needs. `article_model.simulate` computes a model from
+the definition of the simulated structure in the plant file `path` (`docs/plant-file.md`); nothing
+is measured. `levels_db` are the response levels, rising, against `reference_rms` (one value for
+every control or one each, 1 when left out); a structure that does not soften takes one level.
+`controls` are the outputs that are controls, from 1, every one when left out.
+
+Each refusal is `refused` with its reason; `not_found` is a file or folder that is not there;
+`bad_request` is params of the wrong shape. Golden frames: `request_article_model_*`,
+`response_article_model_read` and `response_error_article_model_refused`.
 
 **Control service**
 

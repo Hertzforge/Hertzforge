@@ -1,0 +1,208 @@
+"""`article_model.*`: article models, by path, as the analysis service's
+requests.
+
+`article_model.read` checks a model and says what it holds;
+`article_model.response` forms a level's frequency response and coherence to
+draw; `article_model.convert` makes a model of the identification a MIMO Random
+run saved; `article_model.simulate` computes one from a plant file, which is a
+simulated structure's definition and no measurement. The format, the formulas
+and the refusals are `hertzforge.io.article_model`'s. These requests only read
+and write files: the analysis service never drives a station.
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Mapping
+from typing import Any
+
+import numpy as np
+
+from hertzforge.io import article_model, article_model_convert
+
+from . import views as v
+from .descriptors import json_type
+from .protocol import bad_request, not_found, refused
+
+#: the requests on article models
+ARTICLE_MODEL_METHODS = ('article_model.read', 'article_model.response',
+                         'article_model.convert', 'article_model.simulate')
+
+#: the params each takes, and what each must be: a type, or a list of one
+_NUMBER, _WHOLE = (int, float), (int,)
+_NAMED = {_NUMBER: ('a number', 'numbers'), _WHOLE: ('a whole number', 'whole numbers'),
+          str: ('text', 'texts')}
+PARAMS: dict[str, dict[str, Any]] = {
+    'article_model.read': {'path': str},
+    'article_model.response': {'path': str, 'level': _WHOLE, 'overall_db': _NUMBER,
+                               'gauges': [_WHOLE], 'drives': [_WHOLE]},
+    'article_model.convert': {'path': str, 'folder': str, 'out': str, 'name': str, 'serial': str,
+                              'quantity_units': [str]},
+    'article_model.simulate': {'path': str, 'out': str, 'sample_rate_hz': _NUMBER,
+                               'frame_length': _WHOLE, 'band_hz': [_NUMBER],
+                               'levels_db': [_NUMBER], 'reference_rms': [_NUMBER],
+                               'controls': [_WHOLE], 'frames': _WHOLE}}
+#: the params each needs
+NEEDED = {'article_model.read': ('path',), 'article_model.response': ('path',),
+          'article_model.convert': ('path', 'folder', 'out'),
+          'article_model.simulate': ('path', 'out', 'sample_rate_hz', 'frame_length', 'band_hz')}
+
+#: the most curves one plot is given
+CURVES = 24
+
+
+def request(method: str, params: Any) -> dict[str, Any]:
+    """Answer one `article_model.*` request, run on a worker thread."""
+    given = _checked(method, params)
+    try:
+        if method == 'article_model.read':
+            return summary(article_model.read(given['path']))
+        if method == 'article_model.response':
+            return response(article_model.read(given['path']), given)
+        if method == 'article_model.convert':
+            return summary(article_model_convert.from_identification(
+                given['path'], given['folder'], given['out'], name=given.get('name'),
+                serial=given.get('serial'), quantity_units=given.get('quantity_units')))
+        if len(given['band_hz']) != 2:
+            raise bad_request(f'{method} "band_hz" is the band\'s two ends')
+        kept = {key: given[name] for key, name in
+                (('levels', 'levels_db'), ('controls', 'controls'), ('frames', 'frames'),
+                 ('reference_rms', 'reference_rms')) if name in given}
+        if len(kept.get('reference_rms', ())) == 1:
+            kept['reference_rms'] = kept['reference_rms'][0]  # one for every control
+        return summary(article_model_convert.from_plant_file(
+            given['path'], given['out'], sample_rate=given['sample_rate_hz'],
+            frame_length=given['frame_length'], band_hz=given['band_hz'], **kept))
+    except FileNotFoundError as error:
+        raise not_found(error.args[0] if len(error.args) == 1 else
+                        f'no file at {error.filename}') from None
+    except (ValueError, OSError) as error:
+        raise refused(str(error)) from None
+
+
+def _checked(method: str, params: Any) -> dict[str, Any]:
+    """The params given, each of its type and none unknown; a null is one left
+    out, and a path is made whole."""
+    if not isinstance(params, Mapping):
+        raise bad_request(f'{method} "params" must be an object, not {json_type(params)}')
+    known = PARAMS[method]
+    extra = sorted(set(params) - set(known))
+    if extra:
+        raise bad_request(f'{method} takes {", ".join(map(repr, known))}; it has no '
+                          f'{", ".join(map(repr, extra))}')
+    given = {key: value for key, value in params.items() if value is not None}
+    for key in NEEDED[method]:
+        if key not in given:
+            raise bad_request(f'{method} needs "{key}"')
+
+    def fits(value: Any, kind: Any) -> bool:
+        return isinstance(value, kind) and not isinstance(value, bool)
+
+    for key, value in given.items():
+        kind = known[key]
+        if isinstance(kind, list):
+            if not isinstance(value, list) or not all(fits(item, kind[0]) for item in value):
+                raise bad_request(f'{method} "{key}" is a list of '
+                                  f'{_NAMED[kind[0]][1]}, not {json_type(value)}')
+        elif not fits(value, kind) or (kind is str and not value.strip()):
+            raise bad_request(f'{method} "{key}" is {_NAMED[kind][0]}, not {json_type(value)}')
+        if key in ('path', 'folder', 'out'):
+            given[key] = os.path.abspath(os.path.expanduser(value.strip()))
+    return given
+
+
+def summary(model: article_model.ArticleModel) -> dict[str, Any]:
+    """What a model holds, in its header's own words, once it is read: its
+    hashes are verified, or there is no answer."""
+    header = model.header
+    identity = header['identity']
+    levels = []
+    for i, level in enumerate(model.levels):
+        said = {'level': i, 'kind': level['signal']['kind'],
+                **{key: level[key] for key in ('reached', 'asked_db', 'drive_rms_v',
+                                               'time_at_level_s', 'time_basis', 'resonances')
+                   if key in level}}
+        if 'random' in level:
+            formed = model.response(i)
+            said['directions'] = {
+                'measured': int(np.count_nonzero(formed.measured)),
+                'carried': int(np.count_nonzero(~formed.measured & (formed.source >= 0))),
+                'unknown': int(np.count_nonzero(formed.source < 0))}
+        levels.append(said)
+    out = {'path': model.folder, 'content_hash': model.content_hash, 'verified': True,
+           'ignored': list(model.ignored), 'design': identity['design'],
+           'channels': model.channels, 'station': identity['setup']['station'],
+           'provenance': header['provenance'], 'grid': header['grid'],
+           'storage': header['storage'], 'level_reference': header['level_reference'],
+           'levels': levels, 'highest_level': model.highest_level(),
+           'validity': header['validity']}
+    if 'unit' in identity:
+        out['unit'] = identity['unit']
+    return out
+
+
+def _chosen(rows: list[dict[str, Any]], asked: list[int] | None, what: str) -> list[int]:
+    """The places of the channels asked for among `rows`, all when none is."""
+    channels = [row['channel'] for row in rows]
+    if asked is None:
+        return list(range(len(rows)))
+    for channel in asked:
+        if channel not in channels:
+            raise refused(f'the model has no {what} on channel {channel}; its {what}s are on '
+                          f'{", ".join(map(str, channels))}')
+    if not asked:
+        raise bad_request(f'article_model.response "{what}s" names no channel')
+    return [channels.index(channel) for channel in dict.fromkeys(asked)]
+
+
+def response(model: article_model.ArticleModel, given: Mapping[str, Any]) -> dict[str, Any]:
+    """A level's frequency response and coherence, to draw."""
+    if 'level' in given and 'overall_db' in given:
+        raise bad_request('article_model.response takes "level", a level\'s number, or '
+                          '"overall_db", the response to read near, not both')
+    outside = None
+    if 'overall_db' in given:
+        choice = model.nearest_level(given['overall_db'])
+        level, outside = choice.level, choice.outside
+    else:
+        level = given.get('level', model.highest_level())
+    formed = model.response(level)
+    gauges = _chosen(model.gauges, given.get('gauges'), 'gauge')
+    drives = _chosen(model.drives, given.get('drives'), 'drive')
+
+    pairs = [(g, d) for g in gauges for d in drives]
+    x = formed.frequency
+    # where a direction is not known the sum is not the response, so it is a gap
+    frf = np.where(formed.complete[:, None, None], formed.frf, np.nan)
+    size, angle = np.abs(frf), np.degrees(np.angle(frf))
+    coherence = model.multiple_coherence(level)
+    hz = v.axis('Frequency', 'Hz', 'log' if x[0] > 0 else 'linear')
+    units = list(dict.fromkeys(f'{model.gauges[g]["units"]}/V' for g in gauges))
+    unit = units[0] if len(units) == 1 else None
+    drawn = pairs[:CURVES]
+
+    def name(g: int, d: int) -> str:
+        said = f'{model.gauges[g]["label"]} / {model.drives[d]["label"]}'
+        return said if unit is not None else f'{said} ({model.gauges[g]["units"]}/V)'
+
+    heading = f'Level {level}, {model.overall_db(level):.1f} dB'
+    with_autospectrum = [g for g in gauges if np.isfinite(coherence[:, g]).all()][:CURVES]
+    views = [
+        v.spectrum(f'Frequency Response, {heading}', hz, v.axis('Magnitude', unit, 'log'),
+                   [v.drawable(name(g, d), 'measured', x, size[:, g, d], positive=True)
+                    for g, d in drawn], link='article_model'),
+        v.spectrum(f'Phase, {heading}', hz, v.axis('Phase', 'deg', 'linear'),
+                   [v.drawable(name(g, d), 'measured', x, angle[:, g, d])
+                    for g, d in drawn], link='article_model')]
+    if with_autospectrum:
+        views.append(v.spectrum(
+            f'Multiple Coherence, {heading}', hz, v.axis('Coherence', None, 'linear'),
+            [v.series(model.gauges[g]['label'], 'measured', x, coherence[:, g])
+             for g in with_autospectrum], link='article_model'))
+    return {'content_hash': model.content_hash, 'source': model.header['provenance']['source'],
+            'level': level, 'reached_db': model.overall_db(level), 'outside': outside,
+            'gauges': [model.gauges[g]['channel'] for g in gauges],
+            'drives': [model.drives[d]['channel'] for d in drives],
+            'curves': len(pairs), 'drawn': len(drawn),
+            'frequency': x, 'direction_source': formed.source.astype(np.int32),
+            'usable': model.usable.astype(np.uint8), 'views': views}

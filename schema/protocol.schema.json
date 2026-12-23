@@ -1589,6 +1589,99 @@
                          "after": {"$ref": "#/$defs/driveEnds"}}}}
       }
     },
+    "articleModelReadParams": {
+      "type": "object", "required": ["path"], "additionalProperties": false,
+      "properties": {"path": {"type": "string", "minLength": 1}}
+    },
+    "articleModelSummary": {
+      "description": "What an article model holds, its hashes verified. Every member but path, verified, ignored, highest_level and a level's level, kind and directions is a part of the model's header, as article-model.schema.json defines it.",
+      "type": "object",
+      "required": ["path", "content_hash", "verified", "ignored", "design", "channels", "station", "provenance", "grid", "storage", "level_reference", "levels", "highest_level", "validity"],
+      "properties": {
+        "path": {"type": "string"},
+        "content_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+        "verified": {"const": true},
+        "ignored": {"type": "array", "items": {"type": "string"}},
+        "design": {"type": "object", "required": ["name"]},
+        "unit": {"type": "object", "required": ["serial"]},
+        "channels": {"type": "array", "minItems": 2, "items": {"type": "object", "required": ["channel", "label", "role", "units"]}},
+        "station": {"type": "object", "required": ["kind", "devices"]},
+        "provenance": {"type": "object", "required": ["source", "made_by", "measured", "software"]},
+        "grid": {"type": "object", "required": ["df_hz", "lines", "band", "sample_rate_hz", "frame_length"]},
+        "storage": {"type": "object", "required": ["form", "full_gauges", "diagonal_gauges", "timing_level"]},
+        "level_reference": {"type": "object", "required": ["description", "rms"]},
+        "levels": {"type": "array", "minItems": 1, "items": {
+          "type": "object", "required": ["level", "kind", "reached", "drive_rms_v"],
+          "properties": {
+            "level": {"type": "integer", "minimum": 0},
+            "kind": {"type": "string"},
+            "reached": {"type": "object", "required": ["statistic", "gauges"]},
+            "asked_db": {"type": "number"},
+            "drive_rms_v": {"type": "array", "items": {"type": "number"}},
+            "time_at_level_s": {"type": "number"},
+            "time_basis": {"type": "string"},
+            "resonances": {"type": "array", "items": {"type": "object"}},
+            "directions": {
+              "type": "object", "required": ["measured", "carried", "unknown"], "additionalProperties": false,
+              "properties": {"measured": {"type": "integer"}, "carried": {"type": "integer"}, "unknown": {"type": "integer"}}
+            }
+          }}},
+        "highest_level": {"type": "integer", "minimum": 0},
+        "validity": {"type": "object", "required": ["band", "highest"]}
+      }
+    },
+    "articleModelResponseParams": {
+      "type": "object", "required": ["path"], "additionalProperties": false,
+      "not": {"required": ["level", "overall_db"]},
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "level": {"type": "integer", "minimum": 0},
+        "overall_db": {"type": "number"},
+        "gauges": {"type": "array", "minItems": 1, "items": {"type": "integer"}},
+        "drives": {"type": "array", "minItems": 1, "items": {"type": "integer"}}
+      }
+    },
+    "articleModelResponseResult": {
+      "type": "object",
+      "required": ["content_hash", "source", "level", "reached_db", "outside", "gauges", "drives", "curves", "drawn", "frequency", "direction_source", "usable", "views"],
+      "properties": {
+        "content_hash": {"type": "string"},
+        "source": {"enum": ["SIM", "HARDWARE"]},
+        "level": {"type": "integer", "minimum": 0},
+        "reached_db": {"type": "number"},
+        "outside": {"enum": ["above", "below", null]},
+        "gauges": {"type": "array", "items": {"type": "integer"}},
+        "drives": {"type": "array", "items": {"type": "integer"}},
+        "curves": {"type": "integer", "minimum": 1},
+        "drawn": {"type": "integer", "minimum": 1},
+        "views": {"$ref": "#/$defs/views"}
+      }
+    },
+    "articleModelConvertParams": {
+      "type": "object", "required": ["path", "folder", "out"], "additionalProperties": false,
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "folder": {"type": "string", "minLength": 1},
+        "out": {"type": "string", "minLength": 1},
+        "name": {"type": ["string", "null"]},
+        "serial": {"type": ["string", "null"]},
+        "quantity_units": {"type": ["array", "null"], "items": {"type": "string", "minLength": 1}}
+      }
+    },
+    "articleModelSimulateParams": {
+      "type": "object", "required": ["path", "out", "sample_rate_hz", "frame_length", "band_hz"], "additionalProperties": false,
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "out": {"type": "string", "minLength": 1},
+        "sample_rate_hz": {"type": "number", "exclusiveMinimum": 0},
+        "frame_length": {"type": "integer", "minimum": 4},
+        "band_hz": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number", "minimum": 0}},
+        "levels_db": {"type": "array", "minItems": 1, "items": {"type": "number"}},
+        "reference_rms": {"type": "array", "minItems": 1, "items": {"type": "number", "exclusiveMinimum": 0}},
+        "controls": {"type": "array", "minItems": 1, "items": {"type": "integer", "minimum": 1}},
+        "frames": {"type": "integer", "minimum": 1}
+      }
+    },
     "catalog": {
       "type": "object", "required": ["operations"],
       "properties": {

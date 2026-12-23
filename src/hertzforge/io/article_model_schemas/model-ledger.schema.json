@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "hertzforge-model-ledger/1",
+  "title": "The check ledger of a Hertzforge article model",
+  "description": "Every check of one article model, oldest first: what the check read, the gates it was judged by, the verdict and what was done. Kept by the project beside its listing of the model, outside the model's hash, and only ever added to. docs/article-model.md, The Check Ledger, describes it.",
+  "$ref": "#/$defs/ledger",
+  "$defs": {
+    "text": {"type": "string", "pattern": "\\S"},
+    "sha256": {"$ref": "article-model.schema.json#/$defs/sha256"},
+    "gauge": {
+      "type": "object", "additionalProperties": false,
+      "required": ["channel"],
+      "dependentRequired": {"node": ["direction"], "direction": ["node"]},
+      "properties": {
+        "channel": {"$ref": "article-model.schema.json#/$defs/channel"},
+        "node": {"type": "integer", "minimum": 0},
+        "direction": {"type": "string", "pattern": "^R?[XYZ][+-]$"}
+      }
+    },
+    "finding": {
+      "type": "object", "additionalProperties": false,
+      "required": ["pattern"],
+      "properties": {
+        "pattern": {"enum": ["resonance_moved", "common_gain", "one_gauge", "low_frequency_disagreement",
+                             "delay_changed", "gauge_missing", "coherence_lost", "unsorted"]},
+        "gauges": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/gauge"}},
+        "modes": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "integer", "minimum": 1}},
+        "gain_change_db": {"type": "number"},
+        "delay_change_s": {"type": "number"},
+        "note": {"$ref": "#/$defs/text"}
+      }
+    },
+    "action": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": {"enum": ["recorded", "model_used", "ladder_run", "burst_refresh", "burst_repeated",
+                          "stopped_for_person", "accepted_by_person"]},
+        "child_model": {"$ref": "#/$defs/sha256"},
+        "person": {"$ref": "#/$defs/text"},
+        "note": {"$ref": "#/$defs/text"}
+      },
+      "if": {"properties": {"kind": {"const": "accepted_by_person"}}},
+      "then": {"required": ["person", "note"]}
+    },
+    "entry": {
+      "type": "object", "additionalProperties": false,
+      "required": ["seq", "time", "kind", "source", "run", "setup", "gates", "verdict", "sorting", "action"],
+      "properties": {
+        "seq": {"type": "integer", "minimum": 1},
+        "time": {"$ref": "article-model.schema.json#/$defs/time"},
+        "kind": {"enum": ["opening_repeat", "before_test", "after_test", "closing"]},
+        "source": {"enum": ["HARDWARE", "SIM"]},
+        "run": {
+          "type": "object", "additionalProperties": false,
+          "required": ["run_uid", "test"],
+          "properties": {"run_uid": {"$ref": "#/$defs/text"}, "test": {"$ref": "#/$defs/text"}}
+        },
+        "setup": {"enum": ["same", "remounted", "other_unit", "partial"]},
+        "drive_rms_v": {"type": "array", "minItems": 1, "items": {"type": "number", "minimum": 0}},
+        "overall_db": {"type": "number"},
+        "reading": {"$ref": "article-model.schema.json#/$defs/reading"},
+        "gates": {"$ref": "article-model.schema.json#/$defs/gates"},
+        "verdict": {"enum": ["current", "drifted", "changed", "not_judged_setup", "not_judged_burst", "compared_only"]},
+        "sorting": {"type": "array", "items": {"$ref": "#/$defs/finding"}},
+        "action": {"$ref": "#/$defs/action"}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"verdict": {"enum": ["current", "drifted", "changed", "compared_only"]}}},
+          "then": {"required": ["reading"]}
+        },
+        {
+          "if": {"properties": {"verdict": {"enum": ["current", "drifted", "changed"]}}},
+          "then": {"properties": {"setup": {"const": "same"}}}
+        }
+      ]
+    },
+    "ledger": {
+      "type": "object", "additionalProperties": false,
+      "required": ["format", "format_minor", "model", "entries"],
+      "properties": {
+        "format": {"const": "hertzforge-model-ledger/1"},
+        "format_minor": {"const": 0},
+        "model": {"$ref": "#/$defs/sha256"},
+        "entries": {"type": "array", "items": {"$ref": "#/$defs/entry"}}
+      }
+    }
+  }
+}

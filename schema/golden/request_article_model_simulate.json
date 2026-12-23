@@ -1,0 +1,26 @@
+{
+ "type": "request",
+ "id": 68,
+ "method": "article_model.simulate",
+ "params": {
+  "path": "/Users/someone/tests/bracket/structure.json",
+  "out": "/Users/someone/tests/bracket/model",
+  "sample_rate_hz": 4096.0,
+  "frame_length": 4096,
+  "band_hz": [
+   20.0,
+   1000.0
+  ],
+  "levels_db": [
+   -12.0,
+   -6.0,
+   0.0
+  ],
+  "reference_rms": [
+   2.0
+  ],
+  "controls": [
+   1
+  ]
+ }
+}

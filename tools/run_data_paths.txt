@@ -110,6 +110,8 @@ src/hertzforge/core/test_setup.py         a test's setup, as a project holds it 
 src/hertzforge/io/tables.py                channel and breakpoint tables as files, for both sides
 src/hertzforge/io/reference_convert.py     writes the controller's reference file from a specification
 src/hertzforge/io/drive_convert.py         writes Playback's drive file from any form the analysis side reads
+src/hertzforge/io/article_model.py         reads and writes an article model and its check ledger
+src/hertzforge/io/article_model_convert.py makes an article model of a saved MIMO Random identification and its run's folder
 src/hertzforge/io/setup_convert.py         the one mapping between each control table kind and its analysis object
 src/hertzforge/io/seeds.py                 what an analysis object fills of a test's setup, and its origin
 src/hertzforge/core/channel_table.py       the channel table both sides use

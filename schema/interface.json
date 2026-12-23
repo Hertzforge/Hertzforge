@@ -6711,7 +6711,7 @@
     ]
   },
   "analysis": {
-    "interface": "1.3",
+    "interface": "1.4",
     "operations_called_by": "op.run",
     "operation": {
       "$ref": "protocol.schema.json#/$defs/operation"
@@ -9668,6 +9668,22 @@
       }
     ],
     "agent_methods": [
+      {
+        "name": "article_model.convert",
+        "min_level": 2
+      },
+      {
+        "name": "article_model.read",
+        "min_level": 0
+      },
+      {
+        "name": "article_model.response",
+        "min_level": 0
+      },
+      {
+        "name": "article_model.simulate",
+        "min_level": 2
+      },
       {
         "name": "catalog.list",
         "min_level": 0

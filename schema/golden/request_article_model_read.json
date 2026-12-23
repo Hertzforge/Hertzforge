@@ -1,0 +1,8 @@
+{
+ "type": "request",
+ "id": 65,
+ "method": "article_model.read",
+ "params": {
+  "path": "/Users/someone/tests/bracket/model"
+ }
+}
