@@ -7,7 +7,7 @@
 //! ledger in place of a stored one.
 
 use crate::header::{Gates, Reading, Run, Source, Time};
-use crate::json::{major_version, unknown_members, Json};
+use crate::json::{major_version, typed, Json};
 use crate::{model, need, rules, ModelError};
 use hertzforge_capture::write_atomic;
 use serde::{Deserialize, Serialize};
@@ -41,11 +41,18 @@ pub struct Entry {
     pub source: Source,
     /// The run the check belonged to; a ledger does not name its folder.
     pub run: Run,
+    pub checked: Checked,
+    /// Who declared the setup untouched.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub declared_by: Option<String>,
     pub setup: SetupState,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub drive_rms_v: Option<Vec<f64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub overall_db: Option<f64>,
+    /// Seconds the check drove the article.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time_at_level_s: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reading: Option<Reading>,
     /// The gates in force.
@@ -54,6 +61,15 @@ pub struct Entry {
     /// What the change looks like. Empty when nothing changed.
     pub sorting: Vec<Finding>,
     pub action: Action,
+}
+
+/// What was checked.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Checked {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit_serial: Option<String>,
+    /// The setup's channels and station, from [`crate::header::Setup::sha256`].
+    pub setup_sha256: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -124,6 +140,9 @@ pub struct Finding {
 pub enum Pattern {
     /// The article or its fixture.
     ResonanceMoved,
+    /// The article or its fixture; the verdict is `Changed`.
+    ResonanceAppeared,
+    ResonanceGone,
     /// The input: every gauge changed by one gain and no frequency moved.
     CommonGain,
     /// That sensor, its cable or its mounting.
@@ -208,13 +227,10 @@ impl Ledger {
                 "the ledger is of major version {major} and this software reads {MAJOR}"
             )));
         }
-        let value = root.to_value();
-        let ledger: Ledger = serde_json::from_value(value.clone())
-            .map_err(|e| ModelError::Rule(format!("the ledger: {e}")))?;
+        let (ledger, unknown): (Ledger, _) = typed(&root, "the ledger")?;
         let newer = ledger.format_minor > MINOR;
         if !newer {
-            let known = serde_json::to_value(&ledger).map_err(unwritable)?;
-            model::refuse_unknown(&unknown_members(&value, &known))?;
+            model::refuse_unknown(&unknown)?;
         }
         ledger.check()?;
         Ok(ledger)
@@ -243,9 +259,17 @@ impl Ledger {
         write_atomic(path, self.to_text()?.as_bytes()).map_err(|e| file_error(path, e))
     }
 
-    /// The entry with the highest `seq`: the model's last verdict is its verdict.
+    /// The last entry, whatever it checked.
     pub fn last(&self) -> Option<&Entry> {
         self.entries.last()
+    }
+
+    /// The entry with the model's last verdict: the last one whose setup is the
+    /// model's own. Any other is about another unit or mounting. `None` means the
+    /// model has not been checked, which is not `current`.
+    pub fn last_own(&self) -> Option<&Entry> {
+        let mut entries = self.entries.iter().rev();
+        entries.find(|e| e.setup == SetupState::Same)
     }
 
     /// Add an entry to a stored ledger's text and return the new text. The entry's
@@ -350,6 +374,18 @@ impl Entry {
         need(self.run.folder.is_none(), || {
             format!("{at}: run.folder is not a member of a ledger's run")
         })?;
+        rules::opt_text(
+            &format!("{at}: checked.unit_serial"),
+            &self.checked.unit_serial,
+        )?;
+        rules::hash(
+            &format!("{at}: checked.setup_sha256"),
+            &self.checked.setup_sha256,
+        )?;
+        rules::opt_text(&format!("{at}: declared_by"), &self.declared_by)?;
+        if let Some(s) = self.time_at_level_s {
+            rules::not_negative(&format!("{at}: time_at_level_s"), s)?;
+        }
         if let Some(volts) = &self.drive_rms_v {
             need(!volts.is_empty(), || {
                 format!("{at}: drive_rms_v is empty; it is left out when it is not known")
@@ -373,6 +409,10 @@ impl Entry {
                 self.setup
             )
         })?;
+        let compared = self.verdict == Verdict::ComparedOnly;
+        need(!compared || self.setup != SetupState::Same, || {
+            format!("{at}: compared_only is for a setup that is not the same")
+        })?;
         for f in &self.sorting {
             f.check(&format!("{at}: sorting"))?;
         }
@@ -387,40 +427,54 @@ impl Entry {
         )
     }
 
-    /// The verdict is the one the gates give, which a reader takes the writer's
-    /// word for. `changed` is not judged by the gates alone: a resonance that
-    /// appeared or went is a change at any reading.
+    /// What a reader takes the writer's word for: the verdict is the one the
+    /// reading and the gates give, and a setup is the same only with the unit known.
+    /// That the serial number is the model's own is the caller's to see to, since a
+    /// ledger does not hold the model.
     fn check_judgment(&self) -> Result<(), ModelError> {
         let at = format!("entry {}", self.seq);
         rules::gates_in_order(&format!("{at}: gates"), &self.gates)?;
-        let Some(reading) = self.reading.as_ref().filter(|_| self.verdict.is_judged()) else {
-            return need(
-                self.verdict != Verdict::ComparedOnly || self.setup != SetupState::Same,
-                || format!("{at}: a check on the same setup is judged, not only compared"),
-            );
-        };
-        let value = reading.worst_third_octave.value;
-        let gates = self.gates.judge(value);
+        let own = matches!(self.kind, CheckKind::OpeningRepeat | CheckKind::Closing);
         need(
-            self.verdict == gates || self.verdict == Verdict::Changed,
-            || {
-                format!(
-                    "{at}: the verdict is {:?} and a reading of {value} is {gates:?} by the gates",
-                    self.verdict
-                )
-            },
+            own || self.setup != SetupState::Same || self.checked.unit_serial.is_some(),
+            || format!("{at}: the setup is not known to be the same without a unit serial"),
+        )?;
+        let Some(reading) = self.reading.as_ref().filter(|_| self.verdict.is_judged()) else {
+            return Ok(());
+        };
+        let found = self.gates.judge(reading);
+        need(self.verdict == found, || {
+            format!(
+                "{at}: the verdict is {:?} and the reading, {} in its worst third octave, gives \
+                 {found:?}",
+                self.verdict, reading.worst_third_octave.value
+            )
+        })?;
+        let came_or_went = |f: &Finding| {
+            matches!(
+                f.pattern,
+                Pattern::ResonanceAppeared | Pattern::ResonanceGone
+            )
+        };
+        need(
+            self.verdict == Verdict::Changed || !self.sorting.iter().any(came_or_went),
+            || format!("{at}: a resonance that appeared or went is changed"),
         )
     }
 }
 
 impl Gates {
-    /// What the gates make of a reading's worst third-octave band: `Current` below
-    /// the lower one, `Changed` above the upper one, and `Drifted` otherwise.
-    pub fn judge(&self, worst_third_octave: f64) -> Verdict {
-        if worst_third_octave < self.current_below {
-            Verdict::Current
-        } else if worst_third_octave > self.changed_above {
+    /// The verdict a reading gets. A resonance that appeared or went is `Changed`
+    /// at any value; otherwise the worst third-octave band is `Current` below the
+    /// lower gate, `Changed` above the upper one, and `Drifted` between them.
+    pub fn judge(&self, reading: &Reading) -> Verdict {
+        let value = reading.worst_third_octave.value;
+        let same_table =
+            reading.resonances_appeared.is_empty() && reading.resonances_gone.is_empty();
+        if !same_table || value > self.changed_above {
             Verdict::Changed
+        } else if value < self.current_below {
+            Verdict::Current
         } else {
             Verdict::Drifted
         }

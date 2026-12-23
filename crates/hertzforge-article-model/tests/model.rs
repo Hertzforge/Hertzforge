@@ -3,8 +3,12 @@
 
 mod common;
 
-use common::{changed, golden, golden_dir, header, parts, rebuilt, Scratch};
-use hertzforge_article_model::{write, ArticleModel, ModelError, Request, C64};
+use common::{
+    changed, golden, golden_dir, golden_partial, header, parts, rebuilt, rebuilt_with, Scratch,
+};
+use hertzforge_article_model::{
+    content_hash, sha256, write, ArticleModel, ModelError, Request, C64,
+};
 use serde_json::{json, Value};
 
 /// The response the golden model was made from, as
@@ -132,12 +136,9 @@ fn a_changed_block_file_or_header_is_refused() {
 }
 
 #[test]
-fn the_spelling_of_the_header_does_not_change_the_model() {
+fn the_spelling_of_a_number_does_not_change_the_model() {
     let m = golden();
-    let text = m
-        .text()
-        .replace("1024.0", "1.024e3")
-        .replace(": 65", ": 65.0");
+    let text = m.text().replace("1024.0", "1.024e3");
     assert_ne!(text, m.text());
     let again = ArticleModel::from_parts(text, rebuilt(&m).bytes().to_vec()).unwrap();
     assert_eq!(again.header(), m.header());
@@ -293,7 +294,7 @@ fn a_later_minor_version_is_read_and_says_what_it_ignored() {
     let newer = parts(header, bytes.clone()).unwrap();
     assert!(newer.is_newer());
     assert_eq!(newer.unknown_members(), ["levels[0].later", "novel"]);
-    assert_eq!(newer.response(1).unwrap(), m.response(1).unwrap());
+    assert_eq!(newer.response(1).unwrap().frf, m.response(1).unwrap().frf);
     // A copy keeps them, and the name.
     let scratch = Scratch::new("newer");
     newer.copy_to(&scratch.at("copy")).unwrap();
@@ -351,7 +352,7 @@ fn a_level_that_measured_everything_gives_the_known_response() {
     let r = m.response(0).unwrap();
     assert_eq!(r.frf.dims(), (20, 3, 2));
     for (line, f) in m.header().grid.frequencies().into_iter().enumerate() {
-        assert!(r.measured_every_direction(line) && !r.incomplete[line]);
+        assert!(r.measured_every_direction(line) && r.complete[line]);
         for (i, row) in truth(0, f).iter().enumerate() {
             for (j, &want) in row.iter().enumerate() {
                 let got = r.frf.get(line, i, j);
@@ -376,7 +377,7 @@ fn a_carried_direction_comes_from_the_level_that_measured_it() {
     for (line, f) in m.header().grid.frequencies().into_iter().enumerate() {
         assert_eq!(r.line_source(line), [1, 0]);
         assert_eq!(r.measured(line), [true, false]);
-        assert!(!r.incomplete[line] && !r.measured_every_direction(line));
+        assert!(r.complete[line] && !r.measured_every_direction(line));
         let (here, below) = (truth(1, f), truth(0, f));
         // The level's own H1 by Cramer's rule, which is wrong in the weak direction.
         let (a, b, d) = (
@@ -437,9 +438,9 @@ fn the_level_to_read_and_what_it_covers() {
     assert_eq!(m.nearest_level(-40.0).unwrap(), 0);
     assert_eq!(m.nearest_level(-13.0).unwrap(), 0);
     assert_eq!(m.nearest_level(-6.0).unwrap(), 1);
-    assert_eq!(m.nearest_level((-13.7457 - 5.70795) / 2.0).unwrap(), 0);
+    assert_eq!(m.nearest_level((-13.7457 - 5.70802) / 2.0).unwrap(), 0);
     assert!(m.nearest_level(f64::NAN).is_err());
-    let tied = changed(|m| m["levels"][0]["reached"]["overall_db"] = json!(-5.70795)).unwrap();
+    let tied = changed(|m| m["levels"][0]["reached"]["overall_db"] = json!(-5.70802)).unwrap();
     assert_eq!(tied.highest_level().unwrap(), 1);
     assert_eq!(tied.nearest_level(-20.0).unwrap(), 1);
 
@@ -452,7 +453,7 @@ fn the_level_to_read_and_what_it_covers() {
         })
     };
     assert!(ask(None, None, &[]).is_inside());
-    assert!(ask(Some((24.0, 176.0)), Some(-5.70795), &[(1, 1.03665)]).is_inside());
+    assert!(ask(Some((24.0, 176.0)), Some(-5.70802), &[(1, 1.03664)]).is_inside());
     for band in [
         (20.0, 100.0),
         (30.0, 177.0),
@@ -464,12 +465,12 @@ fn the_level_to_read_and_what_it_covers() {
     }
     assert_eq!(
         ask(None, Some(-5.0), &[]).overall_db.unwrap().measured,
-        -5.70795
+        -5.70802
     );
     assert!(!ask(None, Some(f64::NAN), &[]).is_inside());
     let c = ask(None, None, &[(1, 1.0), (2, 0.6), (9, 0.1)]);
     let outside: Vec<_> = c.gauges.iter().map(|g| (g.channel, g.highest)).collect();
-    assert_eq!(outside, [(2, Some(0.548727)), (9, None)]);
+    assert_eq!(outside, [(2, Some(0.548743)), (9, None)]);
 }
 
 #[test]
@@ -537,14 +538,14 @@ fn a_gauge_with_no_autospectrum_has_no_coherence() {
     assert_eq!(m.ordinary_coherence(0).unwrap()[2], None);
     assert_eq!(m.noise_autospectra(0).unwrap(), [None, None, None]);
     // The response needs no autospectrum.
-    assert_eq!(m.response(0).unwrap(), whole.response(0).unwrap());
+    assert_eq!(m.response(0).unwrap().frf, whole.response(0).unwrap().frf);
 }
 
 #[test]
 fn the_controlled_quantities_are_the_transformed_ones() {
     let scratch = Scratch::new("controlled");
     let m = partial(&scratch);
-    let h = m.controlled_response(&m.response(0).unwrap().frf).unwrap();
+    let h = m.controlled_response(0).unwrap().frf;
     let auto = m.autospectra(0).unwrap()[0].clone().unwrap();
     assert_eq!(h.dims(), (20, 1, 1));
     for (line, f) in m.header().grid.frequencies().into_iter().enumerate() {
@@ -562,4 +563,350 @@ fn the_controlled_quantities_are_the_transformed_ones() {
     for (a, b) in c[0].iter().zip(plain[0].as_ref().unwrap()) {
         assert!((a - b).abs() < 1e-12);
     }
+}
+
+/// The response the partial golden model was made from, as the script has it.
+fn truth3(level: usize, f: f64) -> [[C64; 3]; 6] {
+    let f0 = [96.0, 95.0, 94.0][level];
+    let shape = C64::new(-f * f, 0.0) / C64::new(f0 * f0 - f * f, 2.0 * 0.08 * f0 * f);
+    let gains = [
+        [1.0, 0.6, 0.2],
+        [0.5, -0.4, 0.7],
+        [0.3, 0.8, -0.5],
+        [0.2, 0.1, 0.9],
+        [0.4, -0.7, 0.3],
+        [0.6, 0.2, 0.1],
+    ];
+    let (r, j) = (|x| C64::new(x, 0.0), |x| C64::new(0.0, x));
+    let still = [
+        [r(0.05), r(0.02), j(0.01)],
+        [r(0.03), j(0.04), r(0.02)],
+        [r(0.01), r(-0.03), r(0.05)],
+        [j(0.02), r(0.01), r(0.03)],
+        [r(0.04), r(0.02), r(-0.01)],
+        [r(0.01), j(0.05), r(0.02)],
+    ];
+    std::array::from_fn(|i| std::array::from_fn(|k| shape * gains[i][k] + still[i][k]))
+}
+
+/// The three directions its levels play: two inside the virtual drives, and the one
+/// neither of them reaches.
+fn played() -> [[f64; 3]; 3] {
+    let h = 0.5f64.sqrt();
+    [
+        [0.8, 0.6 * h, 0.6 * h],
+        [-0.6, 0.8 * h, 0.8 * h],
+        [0.0, h, -h],
+    ]
+}
+
+/// Drive 3 is silent at level 0 from this line on.
+const KNOWN: usize = 10;
+
+/// What the row `i` of a level's response is in each direction played, or `None`
+/// where no level knows it.
+fn along(level: usize, line: usize, f: f64, i: usize) -> [Option<C64>; 3] {
+    let from = [[0, 0, 0], [1, 0, 0], [1, 2, 0]][level];
+    std::array::from_fn(|k| {
+        let v = played()[k];
+        let known = line < KNOWN || from[k] > 0;
+        known.then(|| (0..3).map(|d| truth3(from[k], f)[i][d] * v[d]).sum())
+    })
+}
+
+#[test]
+fn a_line_with_a_direction_no_level_knows_is_not_formed() {
+    let m = golden_partial();
+    let sources = [[-1; 3], [1, -1, -1], [2, 1, -1]];
+    for (level, sources) in sources.into_iter().enumerate() {
+        let r = m.response(level).unwrap();
+        for (line, f) in m.header().grid.frequencies().into_iter().enumerate() {
+            assert_eq!(r.complete[line], line < KNOWN, "level {level}, line {line}");
+            if !r.complete[line] {
+                assert!(r.frf.line(line).iter().all(|x| x.re.is_nan()));
+                if level > 0 {
+                    assert_eq!(r.line_source(line), sources);
+                }
+                continue;
+            }
+            for i in 0..6 {
+                let parts = along(level, line, f, i);
+                for j in 0..3 {
+                    let want: C64 = (0..3).map(|k| parts[k].unwrap() * played()[k][j]).sum();
+                    let got = r.frf.get(line, i, j);
+                    assert!(
+                        (got - want).norm() < 1e-6 * want.norm() + 1e-9,
+                        "level {level}, line {line} ({i}, {j}): {got} {want}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn virtual_drives_are_covered_where_the_drives_are_not() {
+    let m = golden_partial();
+    let quantities = [[1.0 / 3.0; 3], [0.5, 0.0, -0.5]];
+    let all = m.controlled_response(2).unwrap();
+    assert_eq!(all.frf.dims(), (20, 2, 2));
+    assert_eq!(all.covered, [true; 20]);
+    // Level 1 knows one virtual direction of two on the later lines.
+    let some = m.controlled_response(1).unwrap();
+    for (line, f) in m.header().grid.frequencies().into_iter().enumerate() {
+        assert_eq!(some.covered[line], line < KNOWN);
+        assert_eq!(some.frf.get(line, 0, 0).re.is_nan(), line >= KNOWN);
+        let h = 0.5f64.sqrt();
+        for (q, weights) in quantities.iter().enumerate() {
+            for (u, t) in [[1.0, 0.0, 0.0], [0.0, h, h]].iter().enumerate() {
+                let mut want = C64::new(0.0, 0.0);
+                for (i, w) in weights.iter().enumerate() {
+                    let parts = along(2, line, f, i);
+                    for (v, part) in played().iter().zip(parts) {
+                        let inner: f64 = v.iter().zip(t).map(|(a, b)| a * b).sum();
+                        if inner.abs() > 1e-12 {
+                            want += part.unwrap() * inner * *w;
+                        }
+                    }
+                }
+                let got = all.frf.get(line, q, u);
+                assert!(
+                    (got - want).norm() < 1e-6 * want.norm() + 1e-9,
+                    "line {line} ({q}, {u}): {got} {want}"
+                );
+            }
+        }
+    }
+    let coherence = m.controlled_coherence(2).unwrap();
+    assert!(coherence.iter().flatten().all(|&c| c > 0.5 && c <= 1.0));
+}
+
+#[test]
+fn a_coarser_grid_averages_and_a_finer_one_is_refused() {
+    let m = golden();
+    for df in [4.0, 12.0, 8.001, 0.0, -8.0, f64::NAN] {
+        assert!(m.on_grid(0, df).is_err(), "{df}");
+    }
+    let same = m.on_grid(1, 8.0).unwrap();
+    assert_eq!((same.first_line, &same.covered), (3, &vec![true; 20]));
+    assert_eq!(same.frf, m.response(1).unwrap().frf);
+    for (a, b) in same.coherence.iter().zip(m.multiple_coherence(1).unwrap()) {
+        for (a, b) in a.as_ref().unwrap().iter().zip(b.unwrap()) {
+            assert!((a - b).abs() < 1e-9);
+        }
+    }
+    // Two to one, the outer lines at half weight; three to one, all alike. The drive
+    // is flat here, so the average of the formed lines is the answer.
+    for (times, weights) in [(2, vec![0.25, 0.5, 0.25]), (3, vec![1.0 / 3.0; 3])] {
+        for level in [0, 1] {
+            let coarse = m.on_grid(level, 8.0 * times as f64).unwrap();
+            let fine = m.response(level).unwrap().frf;
+            let auto = m.autospectra(level).unwrap();
+            let mut covered = 0;
+            for (k, &is) in coarse.covered.iter().enumerate() {
+                let center = (coarse.first_line + k) * times;
+                // Stored lines are 3 to 22; one line is needed on either side.
+                assert_eq!(is, center > 3 && center < 22, "{center}");
+                assert_eq!(coarse.frf.get(k, 0, 0).re.is_nan(), !is);
+                assert_eq!(coarse.coherence[0].as_ref().unwrap()[k].is_nan(), !is);
+                if !is {
+                    continue;
+                }
+                covered += 1;
+                for i in 0..3 {
+                    for j in 0..2 {
+                        let at = |o: usize| fine.get(center - 4 + o, i, j) * weights[o];
+                        let want: C64 = (0..3).map(at).sum();
+                        assert!(close(coarse.frf.get(k, i, j), want, 1e-6), "{center}");
+                    }
+                    let auto = auto[i].as_ref().unwrap();
+                    let want: f64 = (0..3).map(|o| auto[center - 4 + o] * weights[o]).sum();
+                    let got = coarse.autospectra[i].as_ref().unwrap()[k];
+                    assert!((got - want).abs() < 1e-12 * want);
+                }
+            }
+            assert!(covered >= 5);
+        }
+    }
+    // A line made from one that is not complete is not covered.
+    let coarse = golden_partial().on_grid(2, 16.0).unwrap();
+    for (k, &is) in coarse.covered.iter().enumerate() {
+        let center = (coarse.first_line + k) * 2;
+        // Complete to grid line 12, valid from grid line 4.
+        assert_eq!(is, center > 4 && center < 12, "{center}");
+    }
+}
+
+#[test]
+fn an_average_weighs_each_line_by_its_drive() {
+    // A drive that varies from line to line: the average of the formed lines is no
+    // longer the answer, and that of the stored matrices is.
+    let m = golden();
+    let (mut h, mut blocks) = (header(), hertzforge_article_model::Blocks::new());
+    let (mut drive, mut cross) = (m.drive_matrix(0).unwrap(), m.cross_matrix(0).unwrap());
+    for line in 0..20 {
+        let gain = 1.0 + (line % 3) as f64;
+        // Partly coherent drives, a complex cross term between them.
+        drive.set(line, 0, 0, C64::new(2e-4 * gain, 0.0));
+        drive.set(line, 1, 1, C64::new(1e-4, 0.0));
+        drive.set(line, 0, 1, C64::new(3e-5, 5e-5));
+        let t = truth(0, (line + 3) as f64 * 8.0);
+        for (i, row) in t.iter().enumerate() {
+            for j in 0..2 {
+                let x = (0..2).map(|k| row[k] * drive.get(line, k, j)).sum();
+                cross.set(line, i, j, x);
+            }
+        }
+    }
+    h.levels.truncate(1);
+    h.validity.highest.overall_db = h.levels[0].reached.overall_db.unwrap();
+    h.validity.highest.gauges = h.levels[0].reached.gauges.clone();
+    (h.limits, h.levels[0].limit_mask) = (None, None);
+    let r = h.levels[0].random.as_mut().unwrap();
+    r.matrices.response = blocks.hermitian(&m.response_matrix(0).unwrap()).unwrap();
+    r.matrices.drive = blocks.hermitian(&drive).unwrap();
+    r.matrices.cross = blocks.matrix(&cross).unwrap();
+    (r.matrices.noise, r.noise_frames) = (None, None);
+    let scratch = Scratch::new("weighted");
+    let m = write(&scratch.at("model"), h, blocks).unwrap();
+    let (coarse, fine) = (m.on_grid(0, 16.0).unwrap(), m.response(0).unwrap().frf);
+    let mut apart = 0.0f64;
+    for k in (0..coarse.covered.len()).filter(|&k| coarse.covered[k]) {
+        let center = (coarse.first_line + k) * 2 - 3;
+        let w = [0.5, 1.0, 0.5];
+        let sum =
+            |of: &dyn Fn(usize) -> C64| -> C64 { (0..3).map(|o| of(center - 1 + o) * w[o]).sum() };
+        let g = |r, c| sum(&|b| drive.get(b, r, c));
+        let det = g(0, 0) * g(1, 1) - g(0, 1) * g(1, 0);
+        for i in 0..3 {
+            let (x, y) = (sum(&|b| cross.get(b, i, 0)), sum(&|b| cross.get(b, i, 1)));
+            let want = [
+                (x * g(1, 1) - y * g(1, 0)) / det,
+                (y * g(0, 0) - x * g(0, 1)) / det,
+            ];
+            for (j, &want) in want.iter().enumerate() {
+                assert!(close(coarse.frf.get(k, i, j), want, 1e-9), "{center}");
+                let plain = sum(&|b| fine.get(b, i, j)) / 2.0;
+                apart = apart.max((plain - want).norm());
+            }
+        }
+    }
+    assert!(apart > 0.01, "the test could not see a plain average");
+}
+
+#[test]
+fn the_partial_model_is_written_again_with_the_same_name() {
+    let m = golden_partial();
+    let scratch = Scratch::new("partial-again");
+    let again = write(&scratch.at("model"), m.header().clone(), rebuilt(&m)).unwrap();
+    assert_eq!(again.content_hash(), m.content_hash());
+    assert_eq!(rebuilt(&again).bytes(), rebuilt(&m).bytes());
+}
+
+#[test]
+fn every_listed_bad_model_is_refused() {
+    let list = std::fs::read_to_string(golden_dir().join("article_model_bad.json")).unwrap();
+    let list: Value = serde_json::from_str(&list).unwrap();
+    let cases = list["cases"].as_array().unwrap();
+    assert!(cases.len() >= 40);
+    let nothing =
+        json!({"base": "article_model_partial", "set": {"/provenance/software/version": "1"}});
+    edited(&nothing).unwrap();
+    for case in cases {
+        let why = case["why"].as_str().unwrap();
+        let e = edited(case).expect_err(why);
+        println!("{why}: {e}");
+        // Refused for its rule and not because the test left a hash behind.
+        let hash = matches!(e, ModelError::Hash { .. });
+        assert_eq!(hash, why.ends_with("hash"), "{why}: {e}");
+    }
+}
+
+/// A golden model with an edit of the list made to it, as the list says to.
+fn edited(case: &Value) -> Result<ArticleModel, ModelError> {
+    let dir = golden_dir().join(case["base"].as_str().unwrap());
+    let text = std::fs::read_to_string(dir.join("model.json")).unwrap();
+    let mut bytes = std::fs::read(dir.join("model.bin")).unwrap();
+    if let Some(swap) = case.get("text") {
+        let (from, to) = (swap[0].as_str().unwrap(), swap[1].as_str().unwrap());
+        assert!(text.contains(from));
+        return ArticleModel::from_parts(text.replacen(from, to, 1), bytes);
+    }
+    for edit in case
+        .get("bytes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let (at, hex) = (
+            edit[0].as_u64().unwrap() as usize,
+            edit[1].as_str().unwrap(),
+        );
+        for k in 0..hex.len() / 2 {
+            bytes[at + k] = u8::from_str_radix(&hex[2 * k..2 * k + 2], 16).unwrap();
+        }
+    }
+    let mut header: Value = serde_json::from_str(&text).unwrap();
+    let none = serde_json::Map::new();
+    let set = case.get("set").and_then(Value::as_object).unwrap_or(&none);
+    let place = |path: &str| {
+        let (parent, name) = path.rsplit_once('/').unwrap();
+        (parent.to_string(), name.to_string())
+    };
+    for (path, value) in set {
+        let (parent, name) = place(path);
+        match header.pointer_mut(&parent).unwrap() {
+            Value::Array(a) => a[name.parse::<usize>().unwrap()] = value.clone(),
+            other => other[name.as_str()] = value.clone(),
+        }
+    }
+    for path in case
+        .get("remove")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let (parent, name) = place(path.as_str().unwrap());
+        let at = header.pointer_mut(&parent).unwrap();
+        at.as_object_mut().unwrap().remove(&name).unwrap();
+    }
+    if !set.contains_key("/binary/sha256") {
+        header["binary"]["sha256"] = sha256(&bytes).into();
+    }
+    if !set.contains_key("/content_hash") {
+        header["content_hash"] = content_hash(&header.to_string()).unwrap().into();
+    }
+    ArticleModel::from_parts(header.to_string(), bytes)
+}
+
+#[test]
+fn a_writer_is_held_to_its_choice_of_delay_and_source() {
+    let m = golden_partial();
+    let scratch = Scratch::new("choices");
+    let refused = |h, blocks, what: &str| {
+        let e = write(&scratch.at("model"), h, blocks).expect_err(what);
+        assert!(e.to_string().contains(what), "{what}: {e}");
+    };
+    // Level 2's own fit is weaker than level 1's, so its delay is level 1's.
+    let mut h = m.header().clone();
+    let d = &mut h.levels[2].random.as_mut().unwrap().delay;
+    d.applied_s = d.fitted_s.unwrap();
+    refused(h, rebuilt(&m), "levels[2]: applied_s");
+    // The pulse has no fit of its own and takes the last random level's.
+    let mut h = m.header().clone();
+    h.levels[4].delay.as_mut().unwrap().applied_s = 0.0;
+    refused(h, rebuilt(&m), "levels[4]: applied_s");
+    // Level 2 carries a direction from level 1, and may not call it unknown.
+    let h = m.header().clone();
+    let at = &h.levels[2].random.as_ref().unwrap().matrices;
+    let at = at.direction_source.clone().unwrap();
+    let mut source = m.i32s(&at).unwrap();
+    assert_eq!(source[3 * KNOWN..][..3], [2, 1, -1]);
+    source[3 * KNOWN + 1] = -1;
+    let blocks = rebuilt_with(&m, Some((&at, &source)));
+    refused(h, blocks, "the whole of it is 1");
+    // An array nothing points at.
+    let mut blocks = rebuilt(&m);
+    blocks.f64s(&[1], &[1.0]).unwrap();
+    refused(m.header().clone(), blocks, "the arrays end at");
 }

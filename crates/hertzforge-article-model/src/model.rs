@@ -1,7 +1,7 @@
 //! A model's folder: reading one, writing one, copying one.
 
 use crate::header::{ArrayRef, Binary, Header, Level, Random};
-use crate::json::{major_version, sha256, unknown_members, Json};
+use crate::json::{major_version, sha256, typed, Json};
 use crate::{blocks, rules, Blocks, HermitianStack, MatrixStack, ModelError, C64};
 use hertzforge_capture::write_atomic;
 use std::path::Path;
@@ -138,12 +138,7 @@ impl ArticleModel {
                 found,
             });
         }
-        let value = root.to_value();
-        let header: Header = serde_json::from_value(value.clone())
-            .map_err(|e| ModelError::Rule(format!("{HEADER_FILE}: {e}")))?;
-        let known = serde_json::to_value(&header)
-            .map_err(|e| ModelError::Rule(format!("{HEADER_FILE}: {e}")))?;
-        let unknown = unknown_members(&value, &known);
+        let (header, unknown): (Header, _) = typed(&root, HEADER_FILE)?;
         if !is_newer(header.format_minor) {
             refuse_unknown(&unknown)?;
             rules::schema(&header)?;
@@ -177,6 +172,16 @@ impl ArticleModel {
     /// minor version has any; a caller says that they were ignored.
     pub fn unknown_members(&self) -> &[String] {
         &self.unknown
+    }
+
+    /// What a ledger entry names the model's setup by.
+    pub fn setup_sha256(&self) -> Result<String, ModelError> {
+        // From the text, so members this software does not know are covered.
+        let root = Json::parse(&self.text)?;
+        let setup = root.get("identity").and_then(|i| i.get("setup"));
+        setup
+            .map(Json::setup_hash)
+            .ok_or_else(|| ModelError::Rule(format!("{HEADER_FILE}: no identity.setup")))
     }
 
     /// Whether the model is of a higher minor version than this software knows in

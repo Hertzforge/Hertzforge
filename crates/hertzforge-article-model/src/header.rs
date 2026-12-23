@@ -5,6 +5,8 @@
 //! An optional member that is not there is `None` and is left out when written,
 //! never `null`.
 
+use crate::json::Json;
+use crate::{need, ModelError};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -191,6 +193,9 @@ pub struct Station {
     pub devices: Vec<Device>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub calibration_record_sha256: Option<String>,
+    /// `Some(true)` when the run manifest marks the station so; never `Some(false)`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub experimental: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -278,6 +283,9 @@ pub struct Provenance {
     pub software: Software,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_model: Option<String>,
+    /// Another unit's model this measurement was started from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seed_model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub converted_from: Option<ConvertedFrom>,
 }
@@ -399,6 +407,9 @@ pub struct Level {
     /// `None` when no table was made; empty when no resonance was found.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resonances: Option<Vec<Resonance>>,
+    /// Of a sine or pulse level; a random level's is in `random`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delay: Option<Delay>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub random: Option<Random>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -433,6 +444,15 @@ pub struct Signal {
     pub reference_sha256: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub spectrum: Option<ArrayRef>,
+    /// The generator's seed, decimal digits.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seed: Option<String>,
+    /// The largest value over the rms, where peaks were clipped.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub peak_factor: Option<f64>,
+    /// The time to and from level.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ramp_s: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -503,14 +523,14 @@ pub enum Window {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Delay {
-    /// Taken out of the records before the matrices were formed.
+    /// Taken out of the records before the arrays were formed.
     pub aligned_s: f64,
-    /// This level against the timing level, still in the cross spectrum.
+    /// This level against the timing level, still in the arrays.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fitted_s: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub strength: Option<f64>,
-    /// What a reader takes out of the cross spectrum.
+    /// What a reader takes out.
     pub applied_s: f64,
 }
 
@@ -665,10 +685,17 @@ pub struct Survey {
 /// How far a response is from the stored one.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Reading {
+    /// The definition it was worked out by, such as `name/1`. Two readings are
+    /// compared only when theirs are the same.
+    pub method: String,
     pub whole_band_median: f64,
     /// The figure the gates judge.
     pub worst_third_octave: ThirdOctave,
     pub resonance_shifts: Vec<ResonanceShift>,
+    /// Found now and not in the stored table.
+    pub resonances_appeared: Vec<ResonanceAppeared>,
+    /// In the stored table and not found now.
+    pub resonances_gone: Vec<ResonanceGone>,
     pub significant_line_fraction: f64,
 }
 
@@ -689,6 +716,19 @@ pub struct ResonanceShift {
     pub shift_bandwidths: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub peak_change_db: Option<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ResonanceAppeared {
+    pub f_hz: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub damping_ratio: Option<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ResonanceGone {
+    pub mode: u32,
+    pub f_hz: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -720,6 +760,45 @@ pub struct Validity {
 pub struct Highest {
     pub overall_db: f64,
     pub gauges: PerGauge,
+}
+
+impl Setup {
+    /// What a ledger entry names this setup by: the hash of its channels and
+    /// station. Two checks with the same one were made on one setup.
+    pub fn sha256(&self) -> Result<String, ModelError> {
+        let rows = self.channels.iter().filter_map(|r| r.sensitivity.as_ref());
+        need(rows.clone().all(|s| s.mv_per_unit.is_finite()), || {
+            "a sensitivity is not finite".into()
+        })?;
+        let text = serde_json::to_string(self);
+        let text = text.map_err(|e| ModelError::Rule(format!("the setup: {e}")))?;
+        Ok(Json::parse(&text)?.setup_hash())
+    }
+}
+
+impl ChannelRow {
+    /// What the row is matched by: its node, direction and, for a gauge, quantity.
+    /// `None` when it does not state them all, and then it matches nothing.
+    pub fn place(&self) -> Option<Place<'_>> {
+        let quantity = match self.role {
+            Role::Drive => None,
+            _ => Some(self.quantity.as_deref()?),
+        };
+        Some(Place {
+            node: self.node?,
+            direction: self.direction.as_deref()?,
+            quantity,
+        })
+    }
+}
+
+/// Where a row is on the article. A drive has no quantity here, so a drive never
+/// equals a gauge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Place<'a> {
+    pub node: u64,
+    pub direction: &'a str,
+    pub quantity: Option<&'a str>,
 }
 
 impl Header {

@@ -15,6 +15,12 @@ pub fn golden() -> ArticleModel {
     ArticleModel::read(&golden_dir().join("article_model")).unwrap()
 }
 
+/// The golden model with partial storage, transformations, directions no level
+/// measured, and a sine and a pulse level.
+pub fn golden_partial() -> ArticleModel {
+    ArticleModel::read(&golden_dir().join("article_model_partial")).unwrap()
+}
+
 /// A folder of this test's own, gone when the value is dropped.
 pub struct Scratch(pub PathBuf);
 
@@ -51,6 +57,11 @@ pub fn pointers(value: &Value, out: &mut Vec<ArrayRef>) {
 
 /// A model's arrays decoded and added again in the order they were stored.
 pub fn rebuilt(m: &ArticleModel) -> Blocks {
+    rebuilt_with(m, None)
+}
+
+/// The same with other values in the integer array `swap` points at.
+pub fn rebuilt_with(m: &ArticleModel, swap: Option<(&ArrayRef, &[i32])>) -> Blocks {
     let mut all = Vec::new();
     pointers(&serde_json::to_value(m.header()).unwrap(), &mut all);
     let all: BTreeMap<u64, ArrayRef> = all.into_iter().map(|p| (p.offset, p)).collect();
@@ -59,7 +70,10 @@ pub fn rebuilt(m: &ArticleModel) -> Blocks {
         let again = match p.dtype {
             DType::F8 => blocks.f64s(&p.shape, &m.f64s(p).unwrap()),
             DType::C16 => blocks.c64s(&p.shape, &m.c64s(p).unwrap()),
-            DType::I4 => blocks.i32s(&p.shape, &m.i32s(p).unwrap()),
+            DType::I4 => match swap {
+                Some((at, values)) if at == p => blocks.i32s(&p.shape, values),
+                _ => blocks.i32s(&p.shape, &m.i32s(p).unwrap()),
+            },
             DType::U1 => blocks.u8s(&p.shape, &m.u8s(p).unwrap()),
         };
         assert_eq!(&again.unwrap(), p);

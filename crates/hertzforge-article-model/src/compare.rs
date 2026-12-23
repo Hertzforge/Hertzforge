@@ -3,7 +3,7 @@
 //! The answer is data for a caller to show and to judge. Whether a difference
 //! matters depends on what the model is wanted for, so nothing here sums it up.
 
-use crate::header::{ChannelRow, Identity, Role};
+use crate::header::{ChannelRow, Identity};
 use crate::{ArticleModel, MatrixStack, ModelError};
 
 /// An identity, with the values of its transformations beside it: in the header
@@ -63,6 +63,9 @@ pub struct RowName {
     pub node: Option<u64>,
     pub direction: Option<String>,
     pub quantity: Option<String>,
+    /// Whether the row states a whole place. One that does not (a gauge with a node
+    /// and no quantity) matches nothing, and a caller says so by its number.
+    pub has_place: bool,
 }
 
 /// Two identities, part by part.
@@ -194,18 +197,14 @@ fn name(r: &ChannelRow) -> RowName {
         node: r.node,
         direction: r.direction.clone(),
         quantity: r.quantity.clone(),
+        has_place: r.place().is_some(),
     }
 }
 
-/// Whether two rows are the same place on the article: node, direction and
-/// quantity, never channel number or position. A drive is never a gauge's match.
+/// Whether two rows are the same place on the article, never by channel number,
+/// label or position.
 fn same_place(a: &ChannelRow, b: &ChannelRow) -> bool {
-    a.node.is_some()
-        && a.direction.is_some()
-        && a.node == b.node
-        && a.direction == b.direction
-        && a.quantity == b.quantity
-        && (a.role == Role::Drive) == (b.role == Role::Drive)
+    a.place().is_some() && a.place() == b.place()
 }
 
 /// The rows that match, as places in the two lists. A row that could match more
@@ -267,6 +266,10 @@ fn station(a: &Identity, b: &Identity) -> Vec<Item> {
     }
     items.push(member("calibration_record_sha256", Some(a), Some(b), |s| {
         s.calibration_record_sha256.clone()
+    }));
+    // Absent says that the station is not experimental.
+    items.push(member("experimental", Some(a), Some(b), |s| {
+        Some(s.experimental == Some(true))
     }));
     items
 }

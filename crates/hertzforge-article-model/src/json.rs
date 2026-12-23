@@ -8,21 +8,25 @@
 //! the format refuses and `serde_json` lets through: a name twice in one object.
 
 use crate::ModelError;
+use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{Map, Number, Value};
 use sha2::{Digest, Sha256};
 
 /// Deepest nesting accepted, so a hostile file cannot exhaust the stack.
 const MAX_DEPTH: usize = 128;
 
-/// The largest integer every program holds exactly as a double, 2^53, in digits.
-const LARGEST_INTEGER: &str = "9007199254740992";
+/// 2^53: a number this large or larger is refused, since not every whole number
+/// there has a double of its own.
+const TOO_LARGE: f64 = 9_007_199_254_740_992.0;
 
 /// A parsed JSON value. Members keep the order they were written in.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Json {
     Null,
     Bool(bool),
-    Number(f64),
+    /// The nearest double, and whether it was written as an integer: with no
+    /// decimal point and no exponent.
+    Number(f64, bool),
     Text(String),
     /// The items, and the byte offset of the closing bracket in the text.
     List(Vec<Json>, usize),
@@ -49,16 +53,14 @@ impl Json {
         }
     }
 
-    /// The same value for `serde`. A whole number is handed over as an integer
-    /// however it was spelled, since `5` and `5.0` are the same to the format.
+    /// The same value for `serde`. A number written as a decimal stays one, so a
+    /// member whose type is integer refuses `5.0`.
     pub(crate) fn to_value(&self) -> Value {
         match self {
             Json::Null => Value::Null,
             Json::Bool(b) => Value::Bool(*b),
-            Json::Number(x) if x.fract() == 0.0 && x.abs() <= 9_007_199_254_740_992.0 => {
-                Value::Number(Number::from(*x as i64))
-            }
-            Json::Number(x) => Number::from_f64(*x).map_or(Value::Null, Value::Number),
+            Json::Number(x, true) => Value::Number(Number::from(*x as i64)),
+            Json::Number(x, false) => Number::from_f64(*x).map_or(Value::Null, Value::Number),
             Json::Text(s) => Value::String(s.clone()),
             Json::List(items, _) => Value::Array(items.iter().map(Json::to_value).collect()),
             Json::Object(members) => Value::Object(
@@ -76,7 +78,7 @@ impl Json {
             Json::Null => out.extend_from_slice(b"null"),
             Json::Bool(true) => out.extend_from_slice(b"true"),
             Json::Bool(false) => out.extend_from_slice(b"false"),
-            Json::Number(x) => {
+            Json::Number(x, _) => {
                 // Negative zero is written as zero.
                 let bits = if *x == 0.0 { 0 } else { x.to_bits() };
                 out.extend_from_slice(format!("#{bits:016x}").as_bytes());
@@ -107,6 +109,18 @@ impl Json {
                 out.push(b'}');
             }
         }
+    }
+
+    /// The hash a ledger names a setup by: over its members `channels` and
+    /// `station`, and no other.
+    pub(crate) fn setup_hash(&self) -> String {
+        let named = ["channels", "station"];
+        let kept = named
+            .iter()
+            .filter_map(|n| Some(((*n).into(), self.get(n)?.clone())));
+        let mut form = Vec::new();
+        Json::Object(kept.collect()).canonical(&mut form);
+        sha256(&form)
     }
 
     /// The content hash of a header: over every member but `content_hash`.
@@ -291,13 +305,11 @@ impl Parser<'_> {
     fn number(&mut self) -> Result<Json, ModelError> {
         let from = self.at;
         self.eat(b'-');
-        let whole_from = self.at;
         if !self.eat(b'0') {
             self.digits()?;
         } else if matches!(self.peek(), Some(b'0'..=b'9')) {
             return Err(self.error("a number has no leading zero"));
         }
-        let whole = &self.text[whole_from..self.at];
         let mut integer = true;
         if self.eat(b'.') {
             integer = false;
@@ -312,14 +324,11 @@ impl Parser<'_> {
             self.digits()?;
         }
         let token = &self.text[from..self.at];
-        // Compared as digits: rounded to a double, 2^53 + 1 is 2^53.
-        if integer && (whole.len(), whole) > (LARGEST_INTEGER.len(), LARGEST_INTEGER) {
-            return Err(self.error(&format!(
-                "the integer {token} is beyond 2^53 and is not exact as a 64-bit float"
-            )));
-        }
         match token.parse::<f64>() {
-            Ok(x) if x.is_finite() => Ok(Json::Number(x)),
+            Ok(x) if x.is_finite() && x.abs() < TOO_LARGE => Ok(Json::Number(x, integer)),
+            Ok(x) if x.is_finite() => Err(self.error(&format!(
+                "{token} is 2^53 or more in size, where not every whole number is exact"
+            ))),
             _ => Err(self.error(&format!("{token} is not finite as a 64-bit float"))),
         }
     }
@@ -389,10 +398,78 @@ impl Parser<'_> {
     }
 }
 
+/// A text's value as the type `T`, and the members of it `T` does not know.
+pub(crate) fn typed<T: Serialize + DeserializeOwned>(
+    root: &Json,
+    what: &str,
+) -> Result<(T, Vec<String>), ModelError> {
+    let rule = |e: serde_json::Error| ModelError::Rule(format!("{what}: {e}"));
+    let value = root.to_value();
+    let read: T = match serde_json::from_value(value.clone()) {
+        Ok(read) => read,
+        Err(e) => {
+            // serde says what is wrong and not where; for the mistake that is
+            // hardest to see in the text, say where.
+            let at = decimals_for_integers::<T>(&value);
+            return Err(match at.first() {
+                Some(at) => ModelError::Rule(format!(
+                    "{what}: {at} is an integer and is written as a decimal"
+                )),
+                None => rule(e),
+            });
+        }
+    };
+    let known = serde_json::to_value(&read).map_err(rule)?;
+    let unknown = unknown_members(&value, &known);
+    Ok((read, unknown))
+}
+
+/// The members that `T` holds as integers and the text writes as whole decimals.
+fn decimals_for_integers<T: Serialize + DeserializeOwned>(value: &Value) -> Vec<String> {
+    fn whole(value: &Value) -> Value {
+        match value {
+            Value::Number(n) => match n.as_f64() {
+                Some(x) if x.fract() == 0.0 => (x as i64).into(),
+                _ => value.clone(),
+            },
+            Value::Array(a) => a.iter().map(whole).collect(),
+            Value::Object(o) => o.iter().map(|(k, v)| (k.clone(), whole(v))).collect(),
+            _ => value.clone(),
+        }
+    }
+    fn walk(read: &Value, known: &Value, at: &str, out: &mut Vec<String>) {
+        match (read, known) {
+            (Value::Object(a), Value::Object(b)) => {
+                for (name, value) in a {
+                    // A law's parameters are of any type.
+                    if let Some(other) = b.get(name).filter(|_| name != "params") {
+                        walk(value, other, &format!("{at}.{name}"), out);
+                    }
+                }
+            }
+            (Value::Array(a), Value::Array(b)) => {
+                for (i, (x, y)) in a.iter().zip(b).enumerate() {
+                    walk(x, y, &format!("{at}[{i}]"), out);
+                }
+            }
+            (Value::Number(a), Value::Number(b)) if a.is_f64() && !b.is_f64() => {
+                out.push(at.trim_start_matches('.').into());
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    let known = serde_json::from_value::<T>(whole(value)).and_then(|t| serde_json::to_value(&t));
+    if let Ok(known) = known {
+        walk(value, &known, "", &mut out);
+    }
+    out
+}
+
 /// The members of `read` that `known` (the same value after a trip through the
 /// typed form) does not hold, each by its path. A `null` in the place of an
 /// optional member lands here too: the typed form leaves it out.
-pub(crate) fn unknown_members(read: &Value, known: &Value) -> Vec<String> {
+fn unknown_members(read: &Value, known: &Value) -> Vec<String> {
     fn walk(read: &Value, known: &Value, at: &str, out: &mut Vec<String>) {
         match (read, known) {
             (Value::Object(a), Value::Object(b)) => {
@@ -443,31 +520,26 @@ mod tests {
 
     fn bits(token: &str) -> u64 {
         match Json::parse(token) {
-            Ok(Json::Number(x)) => x.to_bits(),
+            Ok(Json::Number(x, _)) => x.to_bits(),
             other => panic!("{token}: {other:?}"),
         }
     }
 
     #[test]
     fn the_guides_hash_example() {
-        let guide = include_str!("../../../docs/article-model.md");
-        let blocks: Vec<&str> = guide
-            .split("To test an implementation:")
-            .nth(1)
-            .unwrap()
-            .split("```")
-            .collect();
-        let form = canonical_form(blocks[1].trim()).unwrap();
-        assert_eq!(std::str::from_utf8(&form).unwrap(), blocks[3].trim());
+        let text = r#"{"b": [1, 0.1, -0.0, 1e-7, null, true], "a": {"é": "line\n\"q\" \\ /"}}"#;
+        let want = concat!(
+            r#"{"a":{"é":"line\n\"q\" \\ /"},"b":[#3ff0000000000000,#3fb999999999999a,"#,
+            "#0000000000000000,#3e7ad7f29abcaf48,null,true]}"
+        );
+        let form = canonical_form(text).unwrap();
+        assert_eq!(String::from_utf8(form.clone()).unwrap(), want);
         assert_eq!(
             sha256(&form),
             "sha256:f7464feab0cf8051b8a0a6639a1964529353d6a8504369c96acc129e866ecc77"
         );
     }
 
-    /// Decimals a fast parser (a truncated significand times a rounded power of
-    /// ten) reads one unit in the last place away. The bits are the nearest
-    /// double, ties to even, worked out in exact rational arithmetic.
     #[test]
     fn hard_decimals_are_read_to_the_nearest_double() {
         for (token, want) in HARD {
@@ -500,12 +572,10 @@ mod tests {
         ("11889954184831833e-13", 0x409293fb4efb9c6d),
         ("50277655299069548e-17", 0x3fe016beda894cfd),
         ("66123831299249477e-20", 0x3f45aade76eee0c2),
-        ("29998489025584712e39", 0x4b73932e71f73bc5),
         ("74107577865231947e-24", 0x3e73e4a24c0f26fc),
         ("55201924987807581e-15", 0x404b99d8ad91707b),
         ("2.2250738585072011e-308", 0x000fffffffffffff),
         ("5e-324", 0x0000000000000001),
-        ("9007199254740993.0", 0x4340000000000000),
         (
             "0.500000000000000166533453693773481063544750213623046875",
             0x3fe0000000000002,
@@ -523,7 +593,6 @@ mod tests {
             "1.00000000000000011102230246251565404236316680908203126",
             0x3ff0000000000001,
         ),
-        ("8.988465674311579539e307", 0x7fe0000000000000),
         ("0.000244140625", 0x3f30000000000000),
         ("7.3177701707893310e15", 0x4339ff792393edd3),
     ];
@@ -556,8 +625,9 @@ mod tests {
             ("NaN", "not a JSON value"),
             ("-Infinity", "digit"),
             ("1e999", "not finite"),
-            ("9007199254740993", "beyond 2^53"),
-            ("-9007199254740993", "beyond 2^53"),
+            ("9007199254740993", "2^53 or more"),
+            ("-9007199254740992.0", "2^53 or more"),
+            ("1e300", "2^53 or more"),
             (r#"{"a": 1, "a": 1}"#, "appears twice"),
             (r#"{"a": 1, "\u0061": 1}"#, "appears twice"),
             ("\u{feff}{}", "not a JSON value"),
@@ -574,7 +644,27 @@ mod tests {
             let error = Json::parse(text).unwrap_err().to_string();
             assert!(error.contains(what), "{text:?}: {error}");
         }
-        assert!(Json::parse("9007199254740992").is_ok());
+        assert!(Json::parse("9007199254740991").is_ok());
         assert!(Json::parse(&"[".repeat(5000)).is_err());
+    }
+
+    #[test]
+    fn every_listed_vector_has_its_form_and_hash() {
+        let file = include_str!("../../../schema/golden/canonical_json.json");
+        let file: Value = serde_json::from_str(file).unwrap();
+        let vectors = file["vectors"].as_array().unwrap();
+        let refused = file["refused"].as_array().unwrap();
+        assert!(vectors.len() >= 5 && refused.len() >= 9);
+        for v in vectors {
+            let text = v["json"].as_str().unwrap();
+            let form = canonical_form(text).unwrap();
+            assert_eq!(form, v["canonical"].as_str().unwrap().as_bytes(), "{text}");
+            let hash = format!("sha256:{}", v["sha256"].as_str().unwrap());
+            assert_eq!(sha256(&form), hash, "{text}");
+        }
+        for v in refused {
+            let text = v["json"].as_str().unwrap();
+            assert!(canonical_form(text).is_err(), "{}: {text}", v["why"]);
+        }
     }
 }

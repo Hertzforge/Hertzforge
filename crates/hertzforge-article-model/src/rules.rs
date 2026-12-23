@@ -3,23 +3,23 @@
 //! - [`schema`] is what `schema/article-model.schema.json` says of values: ranges,
 //!   texts, hashes and which members go together. It holds for the versions this
 //!   software knows in full and is not asked of a later minor one.
-//! - [`structure`] is what a reader checks at any version: pointers, lengths,
-//!   channels, levels and the arrays' values.
-//! - [`writer`] is what the guide says a writer does and a reader takes its word
-//!   for, checked before a model is written.
+//! - [`structure`] is the rest of what the guide has a reader refuse, at any
+//!   version: pointers, lengths, channels, levels and the arrays' values.
+//! - [`writer`] is what the guide says a writer does and does not have a reader
+//!   check, asked before a model is written.
 
 use crate::blocks;
 use crate::header::*;
 use crate::json::sha256;
 use crate::model::{BINARY_FILE, CONVENTION, MAGIC};
+use crate::response::Known;
 use crate::{need, ArticleModel, HermitianStack, ModelError, C64};
 use std::collections::HashSet;
 
 type Check = Result<(), ModelError>;
 
-/// How far a drive direction may be from orthonormal, and from an eigenvector of
-/// the drive matrix relative to its largest power, before a writer is told it is
-/// not one. Far above rounding and far below any use of the formed response.
+/// How far the drive directions may be from orthonormal, and a writer's from
+/// eigenvectors of the drive matrix relative to its largest power.
 const DIRECTION_TOLERANCE: f64 = 1e-6;
 
 // ---------------------------------------------------------------------------
@@ -93,6 +93,30 @@ pub(crate) fn degree_of_freedom(at: &str, node: Option<u64>, direction: Option<&
 }
 
 pub(crate) fn reading(at: &str, r: &Reading) -> Check {
+    let named = r.method.split_once('/').is_some_and(|(name, version)| {
+        name.starts_with(|c: char| c.is_ascii_lowercase())
+            && name
+                .bytes()
+                .all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_'))
+            && version.starts_with(|c: char| matches!(c, '1'..='9'))
+            && version.bytes().all(|b| b.is_ascii_digit())
+    });
+    need(named, || {
+        format!(
+            "{at}.method is {:?}, not a name, a slash and a version",
+            r.method
+        )
+    })?;
+    for x in &r.resonances_appeared {
+        positive(&format!("{at}.resonances_appeared.f_hz"), x.f_hz)?;
+        if let Some(d) = x.damping_ratio {
+            positive(&format!("{at}.resonances_appeared.damping_ratio"), d)?;
+        }
+    }
+    for x in &r.resonances_gone {
+        counted(&format!("{at}.resonances_gone.mode"), x.mode.into())?;
+        positive(&format!("{at}.resonances_gone.f_hz"), x.f_hz)?;
+    }
     not_negative(&format!("{at}.whole_band_median"), r.whole_band_median)?;
     let worst = &r.worst_third_octave;
     positive(
@@ -138,8 +162,9 @@ pub(crate) fn schema(h: &Header) -> Check {
     provenance(&h.provenance)?;
     positive("grid.df_hz", h.grid.df_hz)?;
     positive("grid.sample_rate_hz", h.grid.sample_rate_hz)?;
-    need(h.grid.lines >= 2 && h.grid.frame_length >= 2, || {
-        "grid.lines and grid.frame_length must be at least 2".into()
+    let n = h.grid.frame_length;
+    need(h.grid.lines >= 2 && n >= 2 && n.is_multiple_of(2), || {
+        "grid.lines and grid.frame_length must be at least 2, and frame_length even".into()
     })?;
     text(
         "level_reference.description",
@@ -197,6 +222,14 @@ pub(crate) fn schema(h: &Header) -> Check {
         reading("surveys.closing_reading", r)?;
     }
     gates("surveys.gates", &s.gates)?;
+    need(
+        s.opening.is_some() == (s.gates.basis == GateBasis::Repeat),
+        || "surveys.gates.basis is repeat when there is an opening, and only then".into(),
+    )?;
+    need(
+        h.limits.is_some() || h.levels.iter().all(|l| l.limit_mask.is_none()),
+        || "levels.limit_mask: there is a mask and no limits".into(),
+    )?;
     per_gauge("validity.highest.gauges", &h.validity.highest.gauges)
 }
 
@@ -241,6 +274,9 @@ pub(crate) fn identity(id: &Identity) -> Check {
         "station.calibration_record_sha256",
         &station.calibration_record_sha256,
     )?;
+    need(station.experimental != Some(false), || {
+        "station.experimental is false; it is left out when the station is not".into()
+    })?;
     if let Some(t) = &id.setup.transformations {
         need(t.response.is_some() || t.drive.is_some(), || {
             "transformations is empty; it is left out when there is none".into()
@@ -270,9 +306,15 @@ fn channel_row(row: &ChannelRow) -> Check {
         need(row.units == "V", || {
             format!("{at}: a drive is in V, not {:?}", row.units)
         })?;
+        need(row.quantity.is_none(), || {
+            format!("{at}: quantity is left out on a drive")
+        })?;
     } else {
         need(row.sensitivity.is_some(), || {
             format!("{at}: a gauge states its sensitivity")
+        })?;
+        need(row.quantity.is_some() || row.node.is_none(), || {
+            format!("{at}: a gauge with a node states its quantity")
         })?;
     }
     if let Some(s) = &row.sensor {
@@ -328,6 +370,7 @@ fn provenance(p: &Provenance) -> Check {
     text("provenance.software.version", &p.software.version)?;
     opt_text("provenance.software.commit", &p.software.commit)?;
     opt_hash("provenance.parent_model", &p.parent_model)?;
+    opt_hash("provenance.seed_model", &p.seed_model)?;
     if let Some(run) = &p.run {
         text("provenance.run.run_uid", &run.run_uid)?;
         text("provenance.run.test", &run.test)?;
@@ -372,9 +415,19 @@ fn level(at: &str, l: &Level) -> Check {
     need(l.signal.spectrum.is_some() == shaped, || {
         format!("{at}.signal.spectrum is there for random_shaped, and only then")
     })?;
-    need(l.signal.shaped_to.is_some() || !shaped, || {
-        format!("{at}.signal.shaped_to is missing")
+    need(l.signal.shaped_to.is_some() == shaped, || {
+        format!("{at}.signal.shaped_to is there for random_shaped, and only then")
     })?;
+    need(shaped || l.signal.reference_sha256.is_none(), || {
+        format!("{at}.signal.reference_sha256 is only for random_shaped")
+    })?;
+    replay(&format!("{at}.signal"), &l.signal)?;
+    need(l.delay.is_some() != random, || {
+        format!("{at}.delay is there for a sine or pulse level; a random level's is in random")
+    })?;
+    if let Some(d) = &l.delay {
+        delay(&format!("{at}.delay"), d)?;
+    }
     opt_text(&format!("{at}.signal.shaped_to"), &l.signal.shaped_to)?;
     opt_hash(
         &format!("{at}.signal.reference_sha256"),
@@ -431,6 +484,38 @@ fn level(at: &str, l: &Level) -> Check {
     Ok(())
 }
 
+/// What it takes to play a random signal again.
+fn replay(at: &str, s: &Signal) -> Check {
+    let none = s.seed.is_none() && s.peak_factor.is_none() && s.ramp_s.is_none();
+    need(none || s.kind.is_random(), || {
+        format!("{at}: seed, peak_factor and ramp_s are a random signal's")
+    })?;
+    if let Some(seed) = &s.seed {
+        let digits = !seed.is_empty() && seed.bytes().all(|b| b.is_ascii_digit());
+        need(digits, || {
+            format!("{at}.seed is {seed:?}, not decimal digits")
+        })?;
+    }
+    if let Some(x) = s.peak_factor {
+        need(x >= 1.0, || {
+            format!("{at}.peak_factor is {x}; it must be 1 or more")
+        })?;
+    }
+    s.ramp_s
+        .map_or(Ok(()), |x| not_negative(&format!("{at}.ramp_s"), x))
+}
+
+fn delay(at: &str, d: &Delay) -> Check {
+    need(d.fitted_s.is_some() == d.strength.is_some(), || {
+        format!("{at}: fitted_s and strength go together")
+    })?;
+    d.strength.map_or(Ok(()), |s| {
+        need((0.0..=1.0).contains(&s), || {
+            format!("{at}.strength is {s}; it is from 0 to 1")
+        })
+    })
+}
+
 fn random_level(at: &str, r: &Random) -> Check {
     counted(&format!("{at}.frames"), r.frames)?;
     if let Some(n) = r.noise_frames {
@@ -439,15 +524,7 @@ fn random_level(at: &str, r: &Random) -> Check {
     need((0.0..1.0).contains(&r.overlap), || {
         format!("{at}.overlap is {}; it is 0 up to but not 1", r.overlap)
     })?;
-    need(
-        r.delay.fitted_s.is_some() == r.delay.strength.is_some(),
-        || format!("{at}.delay: fitted_s and strength go together"),
-    )?;
-    if let Some(s) = r.delay.strength {
-        need((0.0..=1.0).contains(&s), || {
-            format!("{at}.delay.strength is {s}; it is from 0 to 1")
-        })?;
-    }
+    delay(&format!("{at}.delay"), &r.delay)?;
     if let Some(floor) = r.direction_floor {
         need(floor > 0.0 && floor < 1.0, || {
             format!("{at}.direction_floor is {floor}; it is between 0 and 1")
@@ -494,6 +571,21 @@ pub(crate) fn structure(h: &Header, bytes: &[u8]) -> Check {
     need(h.convention == CONVENTION, || {
         format!("the convention is {:?}, not {CONVENTION:?}", h.convention)
     })?;
+    let grid = &h.grid;
+    quotient(
+        "grid.df_hz",
+        grid.df_hz,
+        grid.sample_rate_hz,
+        grid.frame_length,
+    )?;
+    need(grid.lines == grid.frame_length / 2 + 1, || {
+        format!(
+            "grid.lines is {} and a frame of {} has {}",
+            grid.lines,
+            grid.frame_length,
+            grid.frame_length / 2 + 1
+        )
+    })?;
     let [lo, hi] = h.grid.band;
     need(lo < hi && hi <= h.grid.lines, || {
         format!(
@@ -528,8 +620,11 @@ pub(crate) fn structure(h: &Header, bytes: &[u8]) -> Check {
             c.array(&at, p, DType::F8, &[c.b], true)?;
         }
     }
+    // What each level knows, for the levels after it.
+    let mut known = Vec::new();
     for index in 0..h.levels.len() {
-        c.level(index)?;
+        let of = c.level(index, &known)?;
+        known.push(of);
     }
     c.random_level("storage.timing_level", h.storage.timing_level)?;
     c.random_level("surveys.reference_level", h.surveys.reference_level)?;
@@ -537,7 +632,18 @@ pub(crate) fn structure(h: &Header, bytes: &[u8]) -> Check {
     for level in surveys.filter_map(|s| s.level) {
         c.random_level("the level of a survey", level)?;
     }
-    layout(h, bytes)
+    if let Some([first, _]) = &h.surveys.opening {
+        need(first.level == Some(h.surveys.reference_level), || {
+            "surveys: the first opening survey is kept as a level, the reference level".into()
+        })?;
+    }
+    gates_in_order("surveys.gates", &h.surveys.gates)?;
+    let timing = h.levels[h.storage.timing_level].random.as_ref();
+    need(timing.is_some_and(|r| r.delay.applied_s == 0.0), || {
+        "the timing level's applied_s is not 0".into()
+    })?;
+    highest(h)?;
+    layout(h, bytes, false)
 }
 
 /// Channels are distinct, no two rows are the same degree of freedom and quantity,
@@ -546,14 +652,8 @@ fn channels(h: &Header) -> Check {
     let rows = &h.identity.setup.channels;
     let numbers: Vec<u32> = rows.iter().map(|r| r.channel).collect();
     distinct("identity.setup.channels", &numbers)?;
-    let full: Vec<_> = rows
-        .iter()
-        .filter_map(|r| Some((r.node?, r.direction.as_ref()?, r.quantity.as_ref()?)))
-        .collect();
-    distinct(
-        "identity.setup.channels: node, direction and quantity",
-        &full,
-    )?;
+    let places: Vec<Place> = rows.iter().filter_map(ChannelRow::place).collect();
+    distinct("identity.setup.channels: the places", &places)?;
     need(!h.drives().is_empty() && !h.controls().is_empty(), || {
         "identity.setup.channels needs at least one drive and one control".into()
     })?;
@@ -570,9 +670,21 @@ fn channels(h: &Header) -> Check {
     let stored = [s.full_gauges.as_slice(), &s.diagonal_gauges].concat();
     stored.iter().try_for_each(|&c| gauge("storage", c))?;
     distinct("storage: full_gauges and diagonal_gauges", &stored)?;
-    need(!s.full_gauges.is_empty(), || {
-        "storage.full_gauges is empty".into()
-    })?;
+    let gauges = h.gauges();
+    let place = |c: &u32| gauges.iter().position(|r| r.channel == *c);
+    for list in [&s.full_gauges, &s.diagonal_gauges] {
+        need(list.is_sorted_by_key(place), || {
+            "storage: the gauges are not in the order of the rows".into()
+        })?;
+    }
+    for r in h.controls() {
+        need(s.full_gauges.contains(&r.channel), || {
+            format!(
+                "storage.full_gauges leaves out channel {}, a control",
+                r.channel
+            )
+        })?;
+    }
     let all = s.full_gauges.len() == h.gauges().len();
     need(all == (s.form == StorageForm::Full), || {
         format!(
@@ -672,6 +784,23 @@ impl Context<'_> {
         })
     }
 
+    /// The diagonal of a packed matrix is real and not negative.
+    fn diagonal(&self, at: &str, p: &ArrayRef, n: usize) -> Check {
+        let packed = blocks::c64s(self.bytes, p, at)?;
+        for (line, row) in packed
+            .chunks_exact(HermitianStack::packed_len(n))
+            .enumerate()
+        {
+            for i in 0..n {
+                let x = row[HermitianStack::packed_index(n, i, i)];
+                need(x.im == 0.0 && x.re >= 0.0, || {
+                    format!("{at}: line {line}, element ({i}, {i}) is {x}, not a real power")
+                })?;
+            }
+        }
+        Ok(())
+    }
+
     fn transformations(&self) -> Check {
         let lines = |p: &ArrayRef| {
             if p.shape.first() == Some(&1) {
@@ -700,12 +829,15 @@ impl Context<'_> {
         Ok(())
     }
 
-    fn level(&self, index: usize) -> Check {
+    /// Check a level, given what the earlier ones know, and say what it knows itself.
+    fn level(&self, index: usize, known: &[Option<Known>]) -> Result<Option<Known>, ModelError> {
         let (b, g, d) = (self.b, self.g, self.d);
         let l = &self.h.levels[index];
         let at = format!("levels[{index}]");
         self.count(&format!("{at}.reached.gauges"), l.reached.gauges.len(), g)?;
         self.count(&format!("{at}.drive_rms_v"), l.drive_rms_v.len(), d)?;
+        let modes = l.resonances.iter().flatten().map(|r| r.mode);
+        distinct(&format!("{at}.resonances.mode"), &modes.collect::<Vec<_>>())?;
         for r in l.resonances.iter().flatten() {
             let name = format!("{at}.resonances.peak_response");
             self.count(&name, r.peak_response.len(), g)?;
@@ -731,10 +863,11 @@ impl Context<'_> {
                 && l.pulse.is_some() == (kind == SignalKind::Pulse),
             || format!("{at} is of kind {kind:?} and does not hold that measurement alone"),
         )?;
+        let mut knows = None;
         if let Some(r) = &l.random {
             let at = format!("{at}.random.matrices");
             self.matrices(&at, &r.matrices)?;
-            self.directions(index, &at, &r.matrices)?;
+            knows = Some(self.directions(index, &at, &r.matrices, known)?);
         }
         for w in l.sine_windows.iter().flatten() {
             let at = format!("{at}.sine_windows");
@@ -775,7 +908,7 @@ impl Context<'_> {
                 self.array(&format!("{at}.{name}"), p, dtype, shape, false)?;
             }
         }
-        Ok(())
+        Ok(knows)
     }
 
     fn matrices(&self, at: &str, m: &Matrices) -> Check {
@@ -819,29 +952,60 @@ impl Context<'_> {
                 self.array(&format!("{at}.{name}"), p, dtype, shape, false)?;
             }
         }
+        let f = self.h.storage.full_gauges.len();
+        self.diagonal(&format!("{at}.response"), &m.response, f)?;
+        self.diagonal(&format!("{at}.drive"), &m.drive, d)?;
+        if let Some(p) = &m.noise {
+            self.diagonal(&format!("{at}.noise"), p, f)?;
+        }
+        for (name, p) in [
+            ("response_diagonal", &m.response_diagonal),
+            ("noise_diagonal", &m.noise_diagonal),
+        ] {
+            if let Some(p) = p {
+                let at = format!("{at}.{name}");
+                let values = blocks::f64s(self.bytes, p, &at)?;
+                let mut values = values.into_iter();
+                values.try_for_each(|x| not_negative(&at, x))?;
+            }
+        }
         Ok(())
     }
 
-    /// Every direction's source is one the guide allows, and a measured direction
-    /// was driven.
-    fn directions(&self, index: usize, at: &str, m: &Matrices) -> Check {
+    /// The directions are orthonormal, each one's source is a level the guide allows
+    /// and that knows the whole of it, and a measured direction was driven.
+    fn directions(
+        &self,
+        index: usize,
+        at: &str,
+        m: &Matrices,
+        known: &[Option<Known>],
+    ) -> Result<Known, ModelError> {
         need(
             m.directions.is_some() == m.direction_source.is_some(),
             || format!("{at}: directions and direction_source go together"),
         )?;
         let (Some(v), Some(s)) = (&m.directions, &m.direction_source) else {
-            return Ok(());
+            return Ok(Known::everything(self.b, self.d));
         };
         let d = self.d;
         let v = blocks::c64s(self.bytes, v, at)?;
         let source = blocks::i32s(self.bytes, s, at)?;
         let drive = blocks::hermitian(self.bytes, &m.drive, d, at)?;
+        for (line, v) in v.chunks_exact(d * d).enumerate() {
+            for (i, j) in (0..d * d).map(|k| (k / d, k % d)).filter(|(i, j)| i <= j) {
+                let unit = if i == j { 1.0 } else { 0.0 };
+                let inner: C64 = (0..d).map(|r| v[r * d + i].conj() * v[r * d + j]).sum();
+                need((inner - unit).norm() <= DIRECTION_TOLERANCE, || {
+                    format!("{at}: line {line}, directions {i} and {j} are not orthonormal")
+                })?;
+            }
+        }
         for (k, &s) in source.iter().enumerate() {
             let (line, j) = (k / d, k % d);
             let own = usize::try_from(s) == Ok(index);
-            let earlier = usize::try_from(s)
-                .is_ok_and(|s| s < index && self.h.levels[s].signal.kind.is_random());
-            need(s == -1 || own || earlier, || {
+            let earlier = usize::try_from(s).ok().and_then(|s| known.get(s)?.as_ref());
+            need(s == -1 || own || earlier.is_some(), || {
                 format!(
                     "{at}.direction_source: line {line}, direction {j} comes from {s}, which is \
                      neither this level, an earlier random level nor -1"
@@ -855,10 +1019,26 @@ impl Context<'_> {
                          power ({p})"
                     )
                 })?;
+            } else if let Some(earlier) = earlier {
+                let v: Vec<C64> = (0..d).map(|r| v[line * d * d + r * d + j]).collect();
+                need(earlier.whole(line, &v), || {
+                    format!(
+                        "{at}: line {line}, direction {j} is carried from level {s}, which does \
+                         not know the whole of it"
+                    )
+                })?;
             }
         }
-        Ok(())
+        Known::new(d, &v, &source)
     }
+}
+
+/// The rate over the length, to 1 part in 10^9.
+fn quotient(at: &str, df: f64, rate: f64, n: usize) -> Check {
+    let want = rate / n as f64;
+    need((df - want).abs() <= 1e-9 * want, || {
+        format!("{at} is {df} Hz and the rate over the length is {want} Hz")
+    })
 }
 
 /// `v_i^H G v_j` on one line, `v` that line's directions, one to a column.
@@ -888,10 +1068,9 @@ fn pointers(value: &serde_json::Value, out: &mut Vec<ArrayRef>) {
     }
 }
 
-/// No two arrays overlap, and at a version known in full the arrays, padded with
-/// zeros to 8 bytes, fill the file. Arrays of a later minor version show as gaps,
-/// so gaps are not judged there.
-fn layout(h: &Header, bytes: &[u8]) -> Check {
+/// No two arrays overlap and, when `filled` is asked for, the arrays, padded with
+/// zeros to 8 bytes, fill the file.
+fn layout(h: &Header, bytes: &[u8], filled: bool) -> Check {
     let value = serde_json::to_value(h).map_err(|e| ModelError::Rule(e.to_string()))?;
     let mut all = Vec::new();
     pointers(&value, &mut all);
@@ -899,16 +1078,19 @@ fn layout(h: &Header, bytes: &[u8]) -> Check {
     let mut seen = HashSet::new();
     all.retain(|p| seen.insert(p.clone()));
     all.sort_by_key(|p| p.offset);
-    let known = !crate::model::is_newer(h.format_minor);
     let mut end = MAGIC.len() as u64;
     for p in &all {
         need(p.offset >= end, || {
             format!("the array at {} overlaps the one before it", p.offset)
         })?;
-        need(!known || p.offset == end, || {
+        need(!filled || p.offset == end, || {
             format!("the bytes from {end} to {} belong to no array", p.offset)
         })?;
         let stop = p.offset + p.length;
+        if !filled {
+            end = stop;
+            continue;
+        }
         end = stop.next_multiple_of(8);
         let padding = bytes.get(stop as usize..end as usize);
         need(padding.is_some_and(|b| b.iter().all(|&x| x == 0)), || {
@@ -918,7 +1100,7 @@ fn layout(h: &Header, bytes: &[u8]) -> Check {
             )
         })?;
     }
-    need(!known || end == bytes.len() as u64, || {
+    need(!filled || end == bytes.len() as u64, || {
         format!(
             "the arrays end at {end} and {BINARY_FILE} at {}",
             bytes.len()
@@ -930,48 +1112,21 @@ fn layout(h: &Header, bytes: &[u8]) -> Check {
 // What a writer is held to
 // ---------------------------------------------------------------------------
 
-/// The statements of the guide a reader does not check: a model that breaks one
-/// reads without an error and misleads.
+/// The statements of the guide a reader is not asked to check: a model that breaks
+/// one reads without an error and misleads.
 pub(crate) fn writer(m: &ArticleModel) -> Check {
     let h = m.header();
-    let quotient = |at: &str, df: f64, rate: f64, n: usize| {
-        let want = rate / n as f64;
-        need((df - want).abs() <= 1e-9 * want, || {
-            format!("{at} is {df} Hz and the rate over the length is {want} Hz")
-        })
-    };
-    let g = &h.grid;
-    quotient("grid.df_hz", g.df_hz, g.sample_rate_hz, g.frame_length)?;
-    need(g.lines <= g.frame_length / 2 + 1, || {
-        format!(
-            "grid.lines is {}; a frame of {} has no more than {}",
-            g.lines,
-            g.frame_length,
-            g.frame_length / 2 + 1
-        )
-    })?;
-    let gauges = h.gauges();
-    let place = |c: &u32| gauges.iter().position(|r| r.channel == *c);
-    for list in [&h.storage.full_gauges, &h.storage.diagonal_gauges] {
-        need(list.is_sorted_by_key(place), || {
-            "storage: the gauges are not in the order of the rows".into()
-        })?;
-    }
-    gates_in_order("surveys.gates", &h.surveys.gates)?;
-    if let Some([first, _]) = &h.surveys.opening {
-        need(first.level == Some(h.surveys.reference_level), || {
-            "surveys: the first opening survey is kept as a level, the reference level".into()
-        })?;
-    }
-    let timing = &m.random(h.storage.timing_level)?.delay;
-    need(timing.fitted_s.is_none() && timing.applied_s == 0.0, || {
-        "the timing level has no fitted_s and its applied_s is 0".into()
-    })?;
-    highest(h)?;
+    layout(h, &m.bytes, true)?;
+    delays(h)?;
+    let mut known = Vec::new();
     for (index, l) in h.levels.iter().enumerate() {
+        let mut knows = None;
         if let Some(r) = &l.random {
-            directions(m, index, r)?;
+            directions(m, index, r, &known)?;
+            let of = m.directions(index)?;
+            knows = Some(Known::new(h.drives().len(), of.vectors.data(), &of.source)?);
         }
+        known.push(knows);
         for w in l.sine_windows.iter().flatten() {
             let f = m.f64s(&w.frequency)?;
             need(
@@ -982,6 +1137,44 @@ pub(crate) fn writer(m: &ArticleModel) -> Check {
         if let Some(p) = &l.pulse {
             let at = format!("levels[{index}].pulse.df_hz");
             quotient(&at, p.df_hz, p.sample_rate_hz, p.record_length)?;
+        }
+    }
+    Ok(())
+}
+
+/// Each level's `applied_s` is the one the guide's rule gives.
+fn delays(h: &Header) -> Check {
+    let timing = h.storage.timing_level;
+    // The strongest fit so far, the earlier one on a tie.
+    let mut best: Option<(f64, f64)> = None;
+    let mut last = None;
+    for (index, l) in h.levels.iter().enumerate() {
+        let Some(own) = l.random.as_ref().map(|r| &r.delay).or(l.delay.as_ref()) else {
+            continue;
+        };
+        need(index != timing || own.fitted_s.is_none(), || {
+            "the timing level has a fitted_s; the others are fitted to it".into()
+        })?;
+        let fit = own.strength.zip(own.fitted_s);
+        let want = if index == timing {
+            Some(0.0)
+        } else if l.random.is_some() {
+            if fit.is_some_and(|(s, _)| best.is_none_or(|(held, _)| s > held)) {
+                best = fit;
+            }
+            Some(best.map_or(0.0, |(_, d)| d))
+        } else {
+            // With no random level before it there is nothing to take.
+            own.fitted_s.or(last)
+        };
+        need(want.is_none_or(|want| want == own.applied_s), || {
+            format!(
+                "levels[{index}]: applied_s is {} and the fits so far give {want:?}",
+                own.applied_s
+            )
+        })?;
+        if l.random.is_some() {
+            last = Some(own.applied_s);
         }
     }
     Ok(())
@@ -1010,20 +1203,28 @@ fn highest(h: &Header) -> Check {
     Ok(())
 }
 
-/// The stored directions are the drive matrix's eigenvectors, strongest first, and
-/// the record of what was measured is the floor's.
-fn directions(m: &ArticleModel, index: usize, r: &Random) -> Check {
+/// The stored directions are the drive matrix's eigenvectors, strongest first, the
+/// record of what was measured is the floor's, and each of the rest is carried from
+/// the last earlier level that knows the whole of it.
+fn directions(m: &ArticleModel, index: usize, r: &Random, known: &[Option<Known>]) -> Check {
+    let drive = m.drive_matrix(index)?;
     let (Some(v), Some(s), Some(floor)) = (
         &r.matrices.directions,
         &r.matrices.direction_source,
         r.direction_floor,
     ) else {
-        return Ok(());
+        let found = m.directions(index)?;
+        let short = found.source.iter().position(|&s| s < 0);
+        return need(short.is_none(), || {
+            format!(
+                "levels[{index}], line {}: a direction was not driven, and the level has no \
+                 directions that say so",
+                short.unwrap_or(0) / drive.n()
+            )
+        });
     };
-    let (v, source, drive) = (m.c64s(v)?, m.i32s(s)?, m.drive_matrix(index)?);
+    let (v, source) = (m.c64s(v)?, m.i32s(s)?);
     let d = drive.n();
-    let mut unit = HermitianStack::zeros(1, d);
-    (0..d).for_each(|i| unit.set(0, i, i, C64::new(1.0, 0.0)));
     for line in 0..drive.lines() {
         let at = |what: String| format!("levels[{index}], line {line}: {what}");
         let v = &v[line * d * d..(line + 1) * d * d];
@@ -1032,15 +1233,9 @@ fn directions(m: &ArticleModel, index: usize, r: &Random) -> Check {
             .collect();
         let most = p.iter().copied().fold(0.0, f64::max);
         for i in 0..d {
-            for j in i..d {
-                let want = if i == j { 1.0 } else { 0.0 };
-                let off = (quadratic(&unit, 0, v, i, j) - want).norm();
-                need(off <= DIRECTION_TOLERANCE, || {
-                    at(format!("directions {i} and {j} are not orthonormal"))
-                })?;
-                let mixed =
-                    i != j && quadratic(&drive, line, v, i, j).norm() > DIRECTION_TOLERANCE * most;
-                need(!mixed, || {
+            for j in i + 1..d {
+                let mixed = quadratic(&drive, line, v, i, j).norm();
+                need(mixed <= DIRECTION_TOLERANCE * most, || {
                     at(format!(
                         "directions {i} and {j} are not eigenvectors of the drive matrix"
                     ))
@@ -1051,7 +1246,8 @@ fn directions(m: &ArticleModel, index: usize, r: &Random) -> Check {
                 || at("the directions are not in order of power, largest first".into()),
             )?;
             // Within rounding of the floor either answer is the writer's to give.
-            let measured = source[line * d + i] == index as i32;
+            let from = source[line * d + i];
+            let measured = from == index as i32;
             let slack = 1e-9 * most;
             let wrong = if measured {
                 p[i] < floor * most - slack
@@ -1061,11 +1257,21 @@ fn directions(m: &ArticleModel, index: usize, r: &Random) -> Check {
             need(!wrong, || {
                 at(format!(
                     "direction {i} has {:.3e} of the strongest one's power against a floor of \
-                     {floor}, and its source is {}",
-                    p[i] / most,
-                    source[line * d + i]
+                     {floor}, and its source is {from}",
+                    p[i] / most
                 ))
             })?;
+            if !measured {
+                let one: Vec<C64> = (0..d).map(|r| v[r * d + i]).collect();
+                let whole = |k: &Option<Known>| k.as_ref().is_some_and(|k| k.whole(line, &one));
+                let last = known.iter().rposition(whole).map_or(-1, |s| s as i32);
+                need(from == last, || {
+                    at(format!(
+                        "the source of direction {i} is {from}, and the last level that knows the \
+                         whole of it is {last}"
+                    ))
+                })?;
+            }
         }
     }
     Ok(())

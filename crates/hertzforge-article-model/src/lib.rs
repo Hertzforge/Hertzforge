@@ -11,8 +11,8 @@
 //! - [`header`]: the header as types, and [`Blocks`], the block file as it is put
 //!   together;
 //! - [`response`]: what is formed from the stored matrices: a level's frequency
-//!   response with the directions it measured and the ones it carries, and
-//!   coherence;
+//!   response with the directions it measured and the ones it carries, its
+//!   coherence, and both on a coarser grid;
 //! - [`select`]: which level to read, and whether a request is inside what was
 //!   measured;
 //! - [`compare`]: two identities side by side, item by item;
@@ -42,7 +42,7 @@ pub use header::{ArrayRef, DType, Header};
 pub use json::{canonical_form, content_hash, sha256};
 pub use ledger::Ledger;
 pub use model::{write, ArticleModel, BINARY_FILE, CONVENTION, FORMAT, HEADER_FILE, MAGIC};
-pub use response::LevelResponse;
+pub use response::{ControlledResponse, LevelOnGrid, LevelResponse};
 pub use select::{Coverage, Request};
 
 pub use hertzforge_sdm::{HermitianStack, MatrixStack, C64};
