@@ -59,6 +59,8 @@ METHODS: dict[str, int | None] = {
     'project.children': OBSERVE,
     'project.entity_rows': OBSERVE,
     'project.mesh_size': OBSERVE,
+    # specify, several shakers: Suggest on the control points
+    'project.suggest_controls': OBSERVE,
     'project.journal': OBSERVE,
     'project.show': OBSERVE,
     'project.element_values': OBSERVE,
@@ -382,6 +384,15 @@ OPERATIONS: dict[str, int | None] = {
     'project.accept_derivation_finding': PERSON_ONLY,
     'project.issue_derivation': PERSON_ONLY,
     'project.replay_derivation': PLAN,
+    # specify, several shakers (ops_specify_mimo): the look-only ones at the lowest level
+    'project.derive_reference_matrix': PLAN,
+    'project.derive_limit_rebuild': PLAN,
+    'project.reference_from_levels': PLAN,
+    'project.derive_table_reference': PLAN,
+    'project.expand_field': PLAN,
+    'project.choose_gauges_and_controls': OBSERVE,
+    'project.preview_lab_test': OBSERVE,
+    'project.write_reference_folder': PREPARE,
 }
 
 

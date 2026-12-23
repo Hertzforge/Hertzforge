@@ -96,6 +96,8 @@ PROJECT_METHODS = ('project.claim', 'project.join', 'project.new', 'project.open
                    'project.duplicate', 'project.refresh',
                    'project.units', 'project.define_units', 'project.children', 'project.entity_rows',
                    'project.mesh_size', 'project.journal',
+                   # specify, several shakers
+                   'project.suggest_controls',
                    'project.show', 'project.element_values', 'project.averaging',
                    'project.truncation',
                    'project.actions',
@@ -707,6 +709,9 @@ class Connection:
         if method == 'project.truncation':
             _only(params, ('name', 'truncation'), method)
             return await call(projects.truncation, self.project, params)
+        if method == 'project.suggest_controls':
+            # specify, several shakers: Suggest on the control points, the whole form along
+            return await call(projects.suggest_controls, self.project, params)
         if method == 'project.mesh_size':
             # the whole form comes along; only these are read
             found = await call(projects.mesh_size, self.project, params)
@@ -789,7 +794,10 @@ class Connection:
                 else:
                     scratch = _preview_copy(project, *(
                         values[p.name] for p in op.params
-                        if (p.kinds or p.verb) and values.get(p.name) in project))
+                        if (p.kinds or p.verb) and values.get(p.name) in project),
+                        # and those a form names beside the first, a line each
+                        *(name for line in str(values.get('more') or '').split('\n')
+                          if (name := line.strip()) in project))
                 views, thinned = await self._ran(op, scratch, values, span=span)
                 if thinned:
                     zoom.mark(views, 'op.run', params)

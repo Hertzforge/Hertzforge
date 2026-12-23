@@ -139,6 +139,11 @@ VERBS = {f'project.{name}': verb for name, verb in {
     'remove_environment_source': 'Remove Source', 'plan_specifications': 'To Issue',
     'derivation_stages': 'Stages', 'start_derivation': 'Start Derivation', 'add_derivation_step': 'Add Step',
     'accept_derivation_finding': 'Accept', 'issue_derivation': 'Issue', 'replay_derivation': 'Replay',
+    # specify, several shakers (ops_specify_mimo)
+    'derive_reference_matrix': 'Reference Matrix', 'derive_limit_rebuild': 'Limit Rebuild',
+    'reference_from_levels': 'From Levels', 'derive_table_reference': 'Table Reference',
+    'expand_field': 'Map Field', 'choose_gauges_and_controls': 'Suggest Points',
+    'preview_lab_test': 'Preview Test', 'write_reference_folder': 'Write Reference',
 }.items()}
 
 MODULES: dict[str, tuple[str, ...]] = {f'project.{name}': modules for name, modules in {

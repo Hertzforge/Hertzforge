@@ -980,6 +980,7 @@ projects downloaded from hertzforge.com and opened like any other file.
 | `project.element_values` | `{"objects","records"?,"part"?,"prefs"?}` | `{"element_values"}`: the colors alone of the element shape set the selection draws (see `choices`), without `triangles` and `owner`, which do not change with them |
 | `project.entity_rows` | `{"geometry","kind","family"?,"groups"?,"placement"?,"start","count"}` | `{"rows"}`: more of an entity table that sent its first rows (its `more`) |
 | `project.mesh_size` | `{"geometry","solids","elements"}` (a Mesh form's values) | `{"value"}`: the element size those solids are likely to hold at, in the display units |
+| `project.suggest_controls` | a Map Field to Control Points form's values | `{"value","reason"}`: the nodes suggested as control points, "12, 45", and why; nothing is applied |
 | `project.show` | `{"objects","records"?,"part"?,"prefs"?,"span"?}` | `{"title","views","note","offers"}` |
 | `project.actions` | `{"objects","records"?,"part"?}` | `{"table"}` |
 | `project.journal` | `{}` | `{"lines"}` |

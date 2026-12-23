@@ -770,6 +770,9 @@ GEOMETRY_BESIDE = {'project.geometry_from_motion': 'known'}
 #: operations on one set of spectra that also take several picked together as one set, all PSDs
 #: or all SRSs, and a derivation beside them, as the param named: the one it is a step of
 SEVERAL_SPECTRA = {'project.derive_specification': 'derivation'}
+# specify, several shakers (ops_specify_mimo): the matrices of an event, averaged
+SEVERAL_SPECTRA |= {'project.derive_reference_matrix': 'derivation',
+                    'project.derive_limit_rebuild': 'derivation'}
 
 
 def _spectra_row(op: Operation, names: list[str], kinds: list[str],
@@ -790,6 +793,8 @@ def _spectra_row(op: Operation, names: list[str], kinds: list[str],
             'more_records': '\n'.join(picks_text(records.get(n, [])) for n in spectra[1:])}
     if records_of:
         fill[beside] = records_of[0]
+    # a matrix is read whole, so its operations have no records to fill
+    fill = {name: value for name, value in fill.items() if name in param}
     return _op_row(op, fill=fill, omit=list(fill))
 
 

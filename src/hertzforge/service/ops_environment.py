@@ -92,7 +92,8 @@ class Step:
     """A step being made: the operation adds the names of what it `produced`, a `note`, the
     `references` it rests on, the `quality` of the records it read, each entry naming its
     `record`, and the named `presets` it used (`DerivationRecord.append_step` gives the keys of
-    both)."""
+    both). `models` names the objects read whose values the result takes as a model's
+    prediction: the step says they are of class model, and predicted."""
 
     def __init__(self) -> None:
         self.produced: list[str] = []
@@ -100,6 +101,7 @@ class Step:
         self.references: list[str] = []
         self.quality: list[dict[str, Any]] = []
         self.presets: list[dict[str, Any]] = []
+        self.models: list[str] = []
 
 
 @contextmanager
@@ -128,6 +130,9 @@ def step_of(project: Any, op_id: str, params: Mapping[str, Any], stage: str,
              'label': getattr(project[each], 'source', None)}
             for param, names in reads.items() for each in names]
     yield step
+    for each in read:
+        if each['name'] in step.models:
+            each.update({'class': 'model', 'predicted': True})
     # the record is not a param of the step: a replay runs the operation outside one
     held = {key: value for key, value in params.items() if key != 'derivation'}
     # said only where there is one, so a step without reads as it did in the journal
@@ -518,6 +523,16 @@ STAGE_OPERATIONS: dict[str, tuple[Offered, ...]] = {
                     Offered('project.accept_derivation_finding'),
                     Offered('project.issue_derivation'), _BY_HAND),
 }
+
+# several shakers (ops_specify_mimo): a matrix is of the sources, not of the kind of event
+STAGE_OPERATIONS['combine'] += (Offered('project.derive_reference_matrix', _DENSITY),
+                                Offered('project.derive_limit_rebuild', _DENSITY),
+                                Offered('project.reference_from_levels', _DENSITY))
+STAGE_OPERATIONS['shape'] += (Offered('project.derive_table_reference', _DENSITY),)
+STAGE_OPERATIONS['check_issue'] += (Offered('project.expand_field', _DENSITY),
+                                    Offered('project.choose_gauges_and_controls', _DENSITY),
+                                    Offered('project.preview_lab_test', _DENSITY),
+                                    Offered('project.write_reference_folder', _DENSITY))
 
 NOT_STARTED, IN_WORK, DONE, NEEDS_A_PERSON = 'Not started', 'In work', 'Done', 'Needs a person'
 
