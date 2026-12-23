@@ -1432,10 +1432,12 @@ def replay(project: Any, record: DerivationRecord,
             each['where'] = [f'step {in_place[each["name"]] + 1} changed it in place']
     objects: dict[str, Any] = {}
     steps: list[dict[str, Any]] = []
+    held_back: dict[str, int] = {}              # what a step a person alone may run would make
     for k, step in enumerate(record.steps):
         said: dict[str, Any] = {'step': k, 'stage': step['stage'],
                                 'operation': step['operation'], 'status': NOT_RUN, 'why': '',
-                                'cached': False, 'produced': [], 'linked': []}
+                                'cached': False, 'produced': [], 'linked': [],
+                                'person_only': False}
         steps.append(said)
         changed = [e['name'] for e in step['reads'] if in_place.get(e['name'], -1) >= k]
         if changed:
@@ -1450,6 +1452,11 @@ def replay(project: Any, record: DerivationRecord,
         for entry in step['produced']:
             if entry['name'] not in {read['name'] for read in step['reads']}:
                 hashes.pop(entry['name'], None)
+        if gone and all(name in held_back for name in gone):
+            said.update(status=UNCONFIRMED, person_only=True, why='it rests on step '
+                        f'{min(held_back[name] for name in gone) + 1}, which was not run')
+            held_back.update({entry['name']: k for entry in step['produced']})
+            continue
         if gone:
             said['why'] = f'{", ".join(map(repr, gone))} is not there to read'
             continue
@@ -1483,6 +1490,10 @@ def replay(project: Any, record: DerivationRecord,
             except Exception as error:                      # noqa: BLE001 (said, per step)
                 said.update(status=FAILED, why=str(error) or type(error).__name__)
                 _forget(hashes, step)
+                if getattr(error, 'reason', None) == 'person_only':
+                    # refused to whoever asks, which says nothing of what the step gives
+                    said.update(status=UNCONFIRMED, person_only=True)
+                    held_back.update({entry['name']: k for entry in step['produced']})
                 continue
             _name_as_recorded(scratch, step, before)
             # one that made more than the record lists is run again: a later

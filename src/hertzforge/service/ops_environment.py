@@ -419,7 +419,10 @@ def replay_record(project: Any, params: dict[str, Any]) -> list[dict]:
         said = replay(project, record, tolerance=params['tolerance'])
     result = ('Every step gave what was recorded, to the bit' if said['identical'] else
               f'Every step gave what was recorded within {said["tolerance"]:.3g}, relative'
-              if said['matches'] else 'It cannot be confirmed: nothing was found to differ, and '
+              if said['matches'] else 'It cannot be confirmed by an agent: it has a step only a '
+              'person may take' if _unconfirmed_only(said) and any(
+                  each['person_only'] for each in said['steps']) else
+              'It cannot be confirmed: nothing was found to differ, and '
               'the record does not hold enough to say it is the same'
               if _unconfirmed_only(said) else 'It does not give what was recorded')
     rows = [v.row('Result', result, None, 'pass' if said['matches'] else 'warn')]

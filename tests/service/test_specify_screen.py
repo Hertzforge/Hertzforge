@@ -13,6 +13,7 @@ from hertzforge.core import screen_record as kept
 from hertzforge.core.averaging import Averaging
 from hertzforge.core.data import HARDWARE, SIM, Srs, TimeHistory
 from hertzforge.core.derivation import findings
+from hertzforge.core.environment import content_hash
 from hertzforge.core.screening import masked_cpsds, masked_psds, remove_trend, screen
 from hertzforge.core.shock_environment import highest_high_pass, reduce_event
 from hertzforge.core.shocks import Shock
@@ -292,6 +293,26 @@ def test_an_agent_settles_what_a_default_does_and_not_what_a_person_must(screene
         act(screened, 'spike', 'mask', agent='helper')
     assert caught.value.reason == 'person_only'
     assert screened['Flight Screened'] is before and len(screened['Record'].steps) == 2
+
+
+def test_a_replay_an_agent_runs_cannot_confirm_what_a_person_alone_may_do(screened):
+    act(screened, 'offset', 'remove_mean')
+    act(screened, 'spike', 'mask')
+    run(screened, REDUCE, source='Flight Screened', derivation='Record')
+    given = {'derivation': 'Record'}
+    before = content_hash(screened['Flight Screened'])
+    reading, _inputs, steps = run(screened, 'project.replay_derivation', 'helper', **given)
+    assert reading['rows'][0]['value'] == ('It cannot be confirmed by an agent: it has a step '
+                                           'only a person may take')
+    said = [dict(zip(steps['columns'], row, strict=True)) for row in steps['rows']]
+    assert [each['Result'] for each in said] == ['Identical'] * 2 + ['Cannot confirm'] * 2
+    assert "a person's to settle" in said[2]['Why'] and 'rests on step 3' in said[3]['Why']
+    assert content_hash(screened['Flight Screened']) == before
+    assert replayed(screened) == 'Every step gave what was recorded, to the bit'
+    # one that differs is said to differ, whoever asks
+    screened['Flight'].ordinate[0, 0] += 1.0
+    reading, *_rest = run(screened, 'project.replay_derivation', 'helper', **given)
+    assert reading['rows'][0]['value'] == 'It does not give what was recorded'
 
 
 def test_an_action_a_finding_does_not_take_is_refused_and_nothing_is_done(screened):
