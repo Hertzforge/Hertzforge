@@ -9,7 +9,7 @@ use super::setup::{ControlSpace, MimoSetup, RealMatrix, Reference};
 use crate::protocol::{ErrorCode, MethodError};
 use hertzforge_article_model::check::{
     check, gates_from_repeat, scaled, unit_scales, CheckInput, Directions, GaugeCondition,
-    Resonance, Uncertainty,
+    GaugeReading, Resonance, Uncertainty, MIN_JUDGED,
 };
 use hertzforge_article_model::compare::{IdentityComparison, Item, Outcome, RowName};
 use hertzforge_article_model::header::*;
@@ -909,6 +909,8 @@ pub struct LoadedModel {
     left_out: Vec<bool>,
     /// The model's own reference rms of each control, when control is physical.
     control_reference: Option<Vec<f64>>,
+    /// The model's ledger as it was when the model was loaded.
+    history: Value,
 }
 
 /// Each frame's worth of independent averages, for Welch frames of `window` that
@@ -1011,15 +1013,21 @@ fn load_read(
     let detail = json!({"identity": comparison_json(&st)});
     let replaces = request.mode != Mode::Compare;
     let h = m.header();
-    may_use(request.mode, &st)?;
-    let sim_on_hardware =
-        h.provenance.source == Source::Sim && test.identity.setup.station.kind != "sim";
-    if replaces && sim_on_hardware {
-        return Err(
-            unusable("it was measured on the simulator and this station is hardware")
-                .with_detail(detail),
-        );
+    // Before the station's own differences, which say less of why.
+    if replaces && test.identity.setup.station.kind != "sim" {
+        let not_measured = if h.provenance.made_by == MadeBy::Computed {
+            Some(("model_computed", "it was computed and not measured"))
+        } else if h.provenance.source == Source::Sim {
+            Some(("model_simulated", "it was measured on the simulator"))
+        } else {
+            None
+        };
+        if let Some((reason, why)) = not_measured {
+            let e = unusable(format!("{why}, and this station is hardware"));
+            return Err(refused(reason, e.message).with_detail(detail));
+        }
     }
+    may_use(request.mode, &st)?;
     if request.mode == Mode::StartAtLevel && setup.schedule.mode != RunMode::Auto {
         return Err(at_level_refused("the setup's schedule is manual").with_detail(detail));
     }
@@ -1228,6 +1236,7 @@ fn load_read(
         drive_rows: drive_from.iter().map(|&d| drives[d].clone()).collect(),
         left_out: from.iter().map(Option::is_none).collect(),
         control_reference,
+        history: ledger_json(&request.path, m.content_hash()),
         standing: st,
         test,
         request,
@@ -1390,6 +1399,8 @@ pub struct CheckResult {
     pub entry: Entry,
     /// Lines compared, of the band's.
     pub lines: usize,
+    /// Each gauge by itself, in the order of `gauges`.
+    pub by_gauge: Vec<GaugeReading>,
     pub band_lines: usize,
     pub repeat: bool,
     pub message: String,
@@ -1399,7 +1410,74 @@ pub struct CheckResult {
     pub response_rms: Vec<f64>,
 }
 
+/// A judgment, and what of the measurement it rests on.
+pub struct Judged {
+    pub judgment: Judgment,
+    /// Lines compared.
+    pub lines: usize,
+    /// Each gauge by itself, in the test's order.
+    pub gauges: Vec<GaugeReading>,
+}
+
+impl From<Judgment> for Judged {
+    /// Nothing was compared.
+    fn from(judgment: Judgment) -> Judged {
+        Judged {
+            judgment,
+            lines: 0,
+            gauges: Vec::new(),
+        }
+    }
+}
+
+/// One reason a run holds after a check: its name on the wire, and in words.
+pub type HoldReason = (&'static str, String);
+
 impl LoadedModel {
+    /// The gauges `pick` takes, by the test's own names: `channel 3 (3X+)`.
+    fn named(&self, read: &Judged, pick: impl Fn(&GaugeReading) -> bool) -> String {
+        let all = self.test_gauges();
+        let names: Vec<String> = (read.gauges.iter().filter(|g| pick(g)))
+            .filter_map(|g| all.get(g.gauge))
+            .map(|(channel, label, _)| format!("channel {channel} ({label})"))
+            .collect();
+        names.join(", ")
+    }
+
+    /// What a person looks at in this reading before the run goes on, whatever the setup
+    /// is; empty when there is nothing.
+    pub fn hold_reasons(&self, read: &Judged) -> Vec<HoldReason> {
+        let j = &read.judgment;
+        let alarms = j.alarms();
+        let mut out: Vec<HoldReason> = Vec::new();
+        if alarms.over_upper_gate {
+            out.push((
+                "over_upper_gate",
+                "the reading is over the upper gate".into(),
+            ));
+        }
+        if alarms.common_gain {
+            out.push((
+                "common_gain",
+                "a gain on the drives explains the whole change".into(),
+            ));
+        }
+        if alarms.one_gauge {
+            let at = self.named(read, |g| g.is_change);
+            out.push(("one_gauge", format!("the change is at one gauge, {at}")));
+        }
+        if out.is_empty() && j.verdict == Verdict::Changed {
+            out.push(("resonance", "a resonance came or went".into()));
+        }
+        out
+    }
+
+    /// The gauges that were judged on too few lines, by name, when there are any.
+    pub fn not_judged_gauges(&self, read: &Judged) -> Option<String> {
+        let names = self.named(read, |g| g.judged < MIN_JUDGED);
+        (!names.is_empty()).then_some(names)
+    }
+
     /// The test's own gauges: channel, label and unit.
     pub fn test_gauges(&self) -> Vec<(u32, String, String)> {
         let rows = self.test.identity.setup.channels.iter();
@@ -1431,7 +1509,7 @@ impl LoadedModel {
     }
 
     /// Compare a measured response with the model.
-    pub fn judge(&self, setup: &MimoSetup, m: &Measured<'_>) -> Result<(Judgment, usize), String> {
+    pub fn judge(&self, setup: &MimoSetup, m: &Measured<'_>) -> Result<Judged, String> {
         let (_, n, nd) = self.frf.dims();
         let channels: Vec<u32> = (setup.controls.iter().map(|c| c.channel))
             .chain(setup.limits.iter().map(|l| l.channel))
@@ -1459,6 +1537,14 @@ impl LoadedModel {
                     .all(|v| v.re.is_finite() && v.im.is_finite())
         };
         let lines: Vec<usize> = self.covered.iter().filter(known).copied().collect();
+        let band = self.band.1 - self.band.0;
+        if 2 * lines.len() < band {
+            return Err(format!(
+                "only {} of the band's {band} lines could be compared, and a verdict needs half of \
+                 them",
+                lines.len()
+            ));
+        }
         let freqs: Vec<f64> = lines.iter().map(|&l| l as f64 * self.df_hz).collect();
         let take = |s: &MatrixStack| -> Vec<C64> {
             lines.iter().flat_map(|&l| s.line(l)).copied().collect()
@@ -1512,7 +1598,11 @@ impl LoadedModel {
         let judgment = found
             .judgment(&gauges, &drives)
             .map_err(|e| e.to_string())?;
-        Ok((judgment, lines.len()))
+        Ok(Judged {
+            judgment,
+            lines: lines.len(),
+            gauges: found.gauges,
+        })
     }
 
     /// The ledger's entry for a judgment, with what was done about it.
@@ -1588,6 +1678,7 @@ impl LoadedModel {
             "path": self.request.path.display().to_string(),
             "content_hash": self.content_hash,
             "ledger": self.ledger().display().to_string(),
+            "history": self.history,
             "source": self.source,
             "design": d.design,
             "unit": d.unit,
@@ -1628,11 +1719,24 @@ impl CheckResult {
                 json!({"channel": channel, "label": label, "unit": unit, "rms": finite(*rms)})
             })
             .collect();
+        let gauges: Vec<Value> = self
+            .by_gauge
+            .iter()
+            .filter_map(|g| Some((g, self.gauges.get(g.gauge)?)))
+            .map(|(g, (channel, label, _))| {
+                json!({"channel": channel, "label": label, "judged": g.judged,
+                       "changed": g.is_change, "worst": g.worst})
+            })
+            .collect();
+        let alarms = e.judgment().alarms();
         json!({
             "kind": e.kind,
             "at_unix": e.time.unix,
             "verdict": e.verdict,
             "message": self.message,
+            "alarms": {"over_upper_gate": alarms.over_upper_gate,
+                       "common_gain": alarms.common_gain, "one_gauge": alarms.one_gauge},
+            "gauges": gauges,
             "setup": e.setup,
             "reading": e.reading,
             "gates": e.gates,
@@ -1809,8 +1913,8 @@ impl Previewed {
 }
 
 /// What a model's ledger says of it: how many checks, the last, and the last made on
-/// the model's own unit and setup. A ledger that cannot be used is said to be so; a
-/// load does not read it.
+/// the model's own unit and setup. A ledger that cannot be used is said to be so, and
+/// stops no load.
 fn ledger_json(dir: &Path, model: &str) -> Value {
     let path = ledger_path(dir);
     let shown = |e: &Entry| {

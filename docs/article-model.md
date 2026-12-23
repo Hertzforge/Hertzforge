@@ -267,7 +267,9 @@ resonance at every level), `f_hz`, `damping_ratio` (a fraction of critical) and 
 one value per gauge or `null`. For random the peak is the gauge's largest autospectrum value
 within `f_hz (1 +- damping_ratio)`, or the nearest line's when no line falls inside, in its unit
 squared per hertz. For sine it is the largest amplitude in the window. An absent table says none
-was made; an empty one says no resonance was found.
+was made; an empty one says no resonance was found. A model stored from a test or converted from an
+identification has none. A check of such a model shows a resonance that moved in the worst
+third-octave band, and does not name it.
 
 **`sine_windows`** is a list with one entry per window and driven drive. One drive plays at a
 time. Each has `mode` (optional), `f_low_hz`, `f_high_hz`, `drive` (its channel),
@@ -833,7 +835,9 @@ result), `person` and `note`:
 | `stopped_for_person` | The run stopped for a person |
 | `accepted_by_person` | A person let the run go on: `person` and `note`, the reason, are required |
 
-The entry is written once its action is known.
+A `stopped_for_person` entry says in `note` why the run stopped. The entry is written once its action
+is known: `accepted_by_person` is written when the run takes up the model, not when the person
+answers.
 
 **The model's last verdict** is that of the last entry whose `setup` is `same`. Any other entry is
 about another unit or another mounting and says nothing of the model's own. With no such entry the

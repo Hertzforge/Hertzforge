@@ -996,10 +996,30 @@ MODEL_IDENTITY = {
     'amplifier_gains': [{'channel': 3, 'setting': '80 %'}],
 }
 
+MODEL_LEDGER_ENTRY = {
+    'seq': 2, 'at_unix': 1794578400.5, 'kind': 'before_test', 'verdict': 'current',
+    'setup': 'same', 'source': 'SIM', 'unit_serial': 'SN 1',
+    'worst_third_octave': {'center_hz': 500, 'value': 0.0157},
+}
+
+#: What the ledger beside a model says of it.
+MODEL_LEDGER = {
+    'path': '/home/operator/hertzforge/models/bracket.ledger.json', 'checks': 3,
+    'last': {**MODEL_LEDGER_ENTRY, 'seq': 3, 'at_unix': 1794664800, 'setup': 'other_unit',
+             'verdict': 'compared_only', 'unit_serial': 'SN 2',
+             'worst_third_octave': {'center_hz': 630, 'value': 0.31}},
+    'last_own': MODEL_LEDGER_ENTRY, 'problem': None,
+}
+
+MODEL_HOLD_WORDS = ('The response has changed from the model. The run holds until a person '
+                    'acknowledges it with a reason, or stops it. Too few lines could be judged at '
+                    'channel 2 (Control Y). Here, the reading is over the upper gate.')
+
 #: A model whose check read changed: the run holds for a person.
 MODEL_LOADED = {
     'path': '/home/operator/hertzforge/models/bracket', 'content_hash': MODEL_HASH,
     'ledger': '/home/operator/hertzforge/models/bracket.ledger.json',
+    'history': MODEL_LEDGER,
     'source': 'SIM', 'design': MODEL_IDENTITY['design'], 'unit': MODEL_IDENTITY['unit'],
     'level': {'index': 0, 'of': 1, 'overall_db': -20.1, 'chosen': 'nearest', 'asked_db': -18.5},
     'outside': {
@@ -1018,18 +1038,27 @@ MODEL_LOADED = {
                  'test': 'SN 1'},
         'differences': [], 'only_in_model': [], 'only_in_test': [], 'not_same_because': []},
     'mode_in_force': 'start_at_level', 'mode_reason': None, 'waiting': 'acknowledge',
+    'hold': {'because': ['over_upper_gate'], 'message': MODEL_HOLD_WORDS},
+    'bursts': {'played': 1, 'left': 2},
     'checks': [{
-        'kind': 'before_test', 'at_unix': 1794578400.5, 'verdict': 'changed',
-        'message': 'The response has changed from the model. The run holds until a person '
-                   'acknowledges it with a reason, or stops it.',
+        'kind': 'before_test', 'at_unix': 1794750000, 'verdict': 'changed',
+        'message': MODEL_HOLD_WORDS,
+        'alarms': {'over_upper_gate': True, 'common_gain': False, 'one_gauge': False},
+        'gauges': [{'channel': 1, 'label': 'Control X', 'judged': 1, 'changed': True,
+                    'worst': {'center_hz': 500, 'value': 0.214}},
+                   {'channel': 2, 'label': 'Control Y', 'judged': 0.42, 'changed': False,
+                    'worst': {'center_hz': 800, 'value': 0.031}}],
         'setup': 'same',
         'reading': {
             'method': 'response_change/1', 'whole_band_median': 0.028,
             'worst_third_octave': {'center_hz': 500, 'value': 0.199}, 'resonance_shifts': [],
             'resonances_appeared': [], 'resonances_gone': [],
-            'significant_line_fraction': 0.857},
+            'significant_line_fraction': 0.857,
+            'worst_gauge': {'channel': 1, 'center_hz': 500, 'value': 0.214},
+            'gauges_not_judged': [2]},
         'gates': {'current_below': 0.05, 'changed_above': 0.1, 'basis': 'floor'},
-        'sorting': [{'pattern': 'unsorted'}],
+        'sorting': [{'pattern': 'unsorted'},
+                    {'pattern': 'gauge_not_judged', 'gauges': [{'channel': 2}]}],
         'extent': {'kind': 'one_band', 'first_center_hz': 500, 'last_center_hz': 630},
         'worst_band_noise': 0.0054, 'lines': {'compared': 671, 'band': 671}, 'repeat': False,
         'overall_db': -20.05,
@@ -1038,14 +1067,9 @@ MODEL_LOADED = {
             'response_rms': [{'channel': 1, 'label': 'Control X', 'unit': 'g', 'rms': 0.282},
                              {'channel': 2, 'label': 'Control Y', 'unit': 'g', 'rms': 0.187}],
             'drive_rms_v': [0.0454, 0.0455]},
-        'action': {'kind': 'stopped_for_person'}, 'ledger_seq': 1}],
+        'action': {'kind': 'stopped_for_person', 'note': 'the reading is over the upper gate'},
+        'ledger_seq': 4}],
     'check_seconds': 54, 'acknowledged': None, 'start_checks': [],
-}
-
-MODEL_LEDGER_ENTRY = {
-    'seq': 2, 'at_unix': 1794578400.5, 'kind': 'before_test', 'verdict': 'current',
-    'setup': 'same', 'source': 'SIM', 'unit_serial': 'SN 1',
-    'worst_third_octave': {'center_hz': 500, 'value': 0.0157},
 }
 
 #: What a preview says of the same model on a setup nobody vouches for.
@@ -1064,17 +1088,13 @@ MODEL_PREVIEW = {
     'band_hz': [160, 1500], 'df_hz': 2,
     'levels': [{'overall_db': -20.1, 'seconds': 40.25}],
     'level': {'index': 0, 'of': 1, 'overall_db': -20.1, 'chosen': 'highest', 'asked_db': None},
-    'ledger': {'path': '/home/operator/hertzforge/models/bracket.ledger.json', 'checks': 3,
-               'last': {**MODEL_LEDGER_ENTRY, 'seq': 3, 'at_unix': 1794664800, 'setup': 'other_unit',
-                        'verdict': 'compared_only', 'unit_serial': 'SN 2',
-                        'worst_third_octave': {'center_hz': 630, 'value': 0.31}},
-               'last_own': MODEL_LEDGER_ENTRY, 'problem': None},
+    'ledger': MODEL_LEDGER,
     'comparison': {
         'run_id': 'm-0003',
         'identity': {
             **MODEL_LOADED['identity'], 'setup': 'remounted',
-            'not_same_because': ['nobody declared the setup untouched since the model was '
-                                 'measured']},
+            'not_same_because': [('nobody declared the setup untouched since the model was '
+                                  'measured')]},
         'cannot_stand_in_because': [], 'lines': MODEL_LOADED['lines'],
         'outside': MODEL_LOADED['outside']},
     'modes': {

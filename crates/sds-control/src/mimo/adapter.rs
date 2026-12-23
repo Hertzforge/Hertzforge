@@ -31,7 +31,7 @@ use super::driver::{
     QuantitySelector, Series, StartContext, StartWait, StopOutcome, LIMITS_DIFFER, OVER_OWN_ABORT,
     UNDER_OWN_ABORT,
 };
-use super::model::{self, LoadRequest, LoadedModel, Measured, Mode};
+use super::model::{self, Judged, LoadRequest, LoadedModel, Measured, Mode};
 use super::record::{self as mrec, Names};
 use super::setup::{ControlSpace, MimoSetup, RealMatrix, Reference};
 use crate::protocol::{ErrorCode, MethodError};
@@ -44,7 +44,7 @@ use crate::sim_plant::PlantFile;
 use crate::station::{self, NiScanner};
 use crate::table::{Item, Report};
 use crate::views::Role;
-use hertzforge_article_model::ledger::{Action, ActionKind, CheckKind, Judgment, Verdict};
+use hertzforge_article_model::ledger::{Action, ActionKind, CheckKind, Verdict};
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
 use hertzforge_hal::{
     AcquisitionConfig, Backend, BackendStatus, Caps, ConfiguredActual, HalError, InputRead,
@@ -1639,7 +1639,7 @@ impl MimoRunDriver for ServiceDriver {
         let (reason, by) = (reason.to_owned(), by.to_owned());
         self.ask(
             |reply| Cmd::AcknowledgeModel { reason, by, reply },
-            "Acknowledging a changed model",
+            "Acknowledging a check",
         )
     }
 }
@@ -2182,6 +2182,10 @@ struct BurstAsk {
     repeat: bool,
 }
 
+/// The most check bursts one run plays, the repeats and the check after the run among
+/// them: each drives the test article again.
+const MOST_BURSTS: u32 = 3;
+
 /// The run's use of a stored model.
 struct ModelRun {
     loaded: Arc<LoadedModel>,
@@ -2190,10 +2194,14 @@ struct ModelRun {
     why: Option<String>,
     /// What the run holds for before it goes on: `check` or `acknowledge`.
     waiting: Option<&'static str>,
+    /// Why the last check left the run holding, and in words.
+    hold: Option<(Vec<&'static str>, String)>,
     burst: Option<BurstAsk>,
+    /// Check bursts begun.
+    bursts: u32,
     checks: Vec<Value>,
     last: Option<model::CheckResult>,
-    /// The burst that read changed, kept for a person's acknowledgment.
+    /// The burst a person's acknowledgment is awaited on.
     changed: Option<Box<CheckBurst>>,
     acknowledged: Option<Value>,
     /// The comparisons of a start at level.
@@ -2209,7 +2217,9 @@ impl ModelRun {
             in_force: mode,
             why: None,
             waiting: (mode != Mode::Compare).then_some("check"),
+            hold: None,
             burst: None,
+            bursts: 0,
             checks: Vec::new(),
             last: None,
             changed: None,
@@ -2224,6 +2234,10 @@ impl ModelRun {
     /// identification, or a burst that was asked for.
     fn plays(&self) -> bool {
         self.waiting.is_none() || self.burst.is_some()
+    }
+
+    fn bursts_left(&self) -> u32 {
+        MOST_BURSTS.saturating_sub(self.bursts)
     }
 
     fn force(&mut self, mode: Mode, why: &str) {
@@ -2243,6 +2257,11 @@ impl ModelRun {
         v["mode_in_force"] = Value::from(self.in_force.name());
         v["mode_reason"] = json!(self.why);
         v["waiting"] = json!(self.waiting);
+        v["hold"] = json!(self
+            .hold
+            .as_ref()
+            .map(|(because, message)| json!({"because": because, "message": message})));
+        v["bursts"] = json!({"played": self.bursts, "left": self.bursts_left()});
         v["checks"] = Value::from(self.checks.clone());
         v["check_seconds"] = json!(seconds);
         v["acknowledged"] = json!(self.acknowledged);
@@ -3268,6 +3287,15 @@ impl Actor {
         if self.svc_state() != Some(MimoState::SysId) || m.plays() {
             return Err(wrong_state("Checking the model", phase));
         }
+        // A later burst would read the same article with other noise: near a gate, some
+        // would pass.
+        if m.waiting == Some("acknowledge") {
+            return Err(refused(
+                "acknowledgment_awaited",
+                "This check's reading waits for a person's acknowledgment, and another check does \
+                 not take its place. Go on with a reason, or stop the run.",
+            ));
+        }
         self.begin_burst(BurstAsk {
             after: false,
             repeat: false,
@@ -3284,10 +3312,21 @@ impl Actor {
         let Some(loaded) = self.model.as_ref().map(|m| m.loaded.clone()) else {
             return Err(MethodError::internal("no model to check"));
         };
+        if self.model.as_ref().is_some_and(|m| m.bursts_left() == 0) {
+            return Err(refused(
+                "no_check_left",
+                format!(
+                    "This run has played its {MOST_BURSTS} check bursts, and each one drives the \
+                     test article. Stop the run and find out why the check gives no verdict."
+                ),
+            ));
+        }
         match self.call(|s| s.begin_check_burst(&loaded.frf, &loaded.drive_vrms)) {
             Ok(Some(Ok(()))) => {
                 if let Some(m) = self.model.as_mut() {
                     m.burst = Some(ask);
+                    m.bursts += 1;
+                    m.hold = None;
                 }
                 Ok(())
             }
@@ -3359,10 +3398,10 @@ impl Actor {
 
     /// A burst is over: judge it, write it down, and go on as its verdict says.
     fn burst_over(&mut self, end: BurstEnd) {
-        let Some((loaded, ask)) = self
+        let Some((loaded, ask, left)) = self
             .model
             .as_mut()
-            .and_then(|m| Some((m.loaded.clone(), m.burst.take()?)))
+            .and_then(|m| Some((m.loaded.clone(), m.burst.take()?, m.bursts_left())))
         else {
             return;
         };
@@ -3395,25 +3434,44 @@ impl Actor {
                     drive_rms,
                     response_rms,
                 };
-                (Ok((loaded.not_judged(), 0)), exposure, None, Some(words))
+                (Ok(loaded.not_judged().into()), exposure, None, Some(words))
             }
         };
-        let (judgment, lines, failed) = match judged {
-            Ok((j, lines)) => (j, lines, None),
+        let (judged, failed) = match judged {
+            Ok(j) => (j, None),
             Err(e) => {
                 let mut j = loaded.not_judged();
                 j.verdict = Verdict::NotJudgedBurst;
-                (j, 0, Some(e))
+                (j.into(), Some(e))
             }
         };
-        let verdict = judgment.verdict;
-        let again = !ask.after && !ask.repeat && verdict == Verdict::NotJudgedBurst;
+        let verdict = judged.judgment.verdict;
+        let again = !ask.after && !ask.repeat && left > 0 && verdict == Verdict::NotJudgedBurst;
+        // The setup named in a verdict of not judged is corrected and checked again;
+        // anything else to be looked at takes a person's word, on any setup.
+        let mut reasons = loaded.hold_reasons(&judged);
+        let awaits_person = !reasons.is_empty()
+            && !ask.after
+            && !matches!(verdict, Verdict::NotJudgedSetup | Verdict::NotJudgedBurst);
         let asked = loaded.request.mode;
         let (kind, action, message) = match verdict {
             _ if ask.after => (
                 CheckKind::AfterTest,
                 ActionKind::Recorded,
                 "Checked after the run and recorded.",
+            ),
+            Verdict::ComparedOnly if awaits_person => (
+                CheckKind::BeforeTest,
+                ActionKind::StoppedForPerson,
+                "The setup is not the model's own, so the reading is not judged, but it is not \
+                 one to go on with unseen. The run holds until a person acknowledges it with a \
+                 reason, or stops it.",
+            ),
+            Verdict::Current | Verdict::Drifted if awaits_person => (
+                CheckKind::BeforeTest,
+                ActionKind::StoppedForPerson,
+                "The response has drifted from the model. The run holds until a person \
+                 acknowledges it with a reason, or stops it.",
             ),
             Verdict::Current if asked == Mode::StartAtLevel => (
                 CheckKind::BeforeTest,
@@ -3459,22 +3517,46 @@ impl Actor {
             Verdict::NotJudgedBurst => (
                 CheckKind::BeforeTest,
                 ActionKind::StoppedForPerson,
-                "The burst could not be judged twice. Look at the setup and check again, or stop \
-                 the run.",
+                "The burst could not be judged. Look at the setup and check again, or stop the run.",
             ),
         };
         let mut message = message.to_owned();
-        for why in [over, failed].into_iter().flatten() {
-            message = format!("{message} Here, {why}.");
+        match (verdict, over, failed) {
+            (_, Some(why), _) => reasons.push(("over_prediction", why)),
+            (Verdict::NotJudgedBurst, _, why) => {
+                let why = why.unwrap_or_else(|| "the burst was too short or too noisy".into());
+                reasons = vec![("burst_not_judged", why)];
+            }
+            (Verdict::NotJudgedSetup, ..) if reasons.iter().all(|r| r.0 != "common_gain") => {
+                reasons.push(("setup_fault", "a gauge could not be used".into()));
+            }
+            _ => {}
         }
+        if let Some(names) = loaded.not_judged_gauges(&judged) {
+            message = format!("{message} Too few lines could be judged at {names}.");
+        }
+        if !reasons.is_empty() {
+            let words: Vec<&str> = reasons.iter().map(|r| r.1.as_str()).collect();
+            message = format!("{message} Here, {}.", words.join(", and "));
+        }
+        let holds = action == ActionKind::StoppedForPerson;
+        if holds && !awaits_person && left == 0 {
+            message = format!("{message} No check burst is left in this run.");
+        }
+        let hold = holds.then(|| {
+            let because: Vec<&'static str> = reasons.iter().map(|r| r.0).collect();
+            (because, message.clone())
+        });
+        // The ledger says why a run held in the entry itself.
+        let action = Action {
+            note: holds.then(|| {
+                let words: Vec<&str> = reasons.iter().map(|r| r.1.as_str()).collect();
+                words.join(", and ")
+            }),
+            ..model::action(action)
+        };
         self.write_check(
-            &loaded,
-            kind,
-            &exposure,
-            (judgment, lines),
-            model::action(action),
-            ask.repeat,
-            message,
+            &loaded, kind, &exposure, judged, action, ask.repeat, message,
         );
         if ask.after {
             self.finish_from_service();
@@ -3483,8 +3565,15 @@ impl Actor {
         let Some(m) = self.model.as_mut() else {
             return;
         };
+        m.hold = hold;
         match (verdict, burst) {
-            (Verdict::Current, Some(b)) => self.hold_model(&b),
+            (_, Some(b)) if awaits_person => {
+                m.waiting = Some("acknowledge");
+                m.changed = Some(b);
+            }
+            (Verdict::Current, Some(b)) => {
+                self.hold_model(&b);
+            }
             (Verdict::Drifted, Some(b)) => {
                 m.force(Mode::Step, "the check read drifted");
                 self.hold_model(&b);
@@ -3492,10 +3581,6 @@ impl Actor {
             (Verdict::ComparedOnly, Some(b)) => {
                 m.force(Mode::Step, "the setup is not the model's own");
                 self.hold_model(&b);
-            }
-            (Verdict::Changed, Some(b)) => {
-                m.waiting = Some("acknowledge");
-                m.changed = Some(b);
             }
             _ if again => {
                 let r = self.begin_burst(BurstAsk {
@@ -3523,7 +3608,7 @@ impl Actor {
         loaded: &LoadedModel,
         kind: CheckKind,
         exposure: &model::Exposure,
-        (judgment, lines): (Judgment, usize),
+        judged: Judged,
         action: Action,
         repeat: bool,
         message: String,
@@ -3531,11 +3616,12 @@ impl Actor {
         let Some(run) = lock(&self.shared.armed).clone() else {
             return;
         };
-        let entry = loaded.entry(kind, &run, exposure, judgment, action);
+        let entry = loaded.entry(kind, &run, exposure, judged.judgment, action);
         let band_lines = self.svc.as_ref().map_or(0, |s| s.band().1 - s.band().0);
         let result = model::CheckResult {
             entry,
-            lines,
+            lines: judged.lines,
+            by_gauge: judged.gauges,
             band_lines,
             repeat,
             message,
@@ -3565,12 +3651,13 @@ impl Actor {
     }
 
     /// Take the model in place of an identification and hold it, by what the burst
-    /// measured of this setup.
-    fn hold_model(&mut self, burst: &CheckBurst) {
+    /// measured of this setup. Whether the run took it; one that did not has ended.
+    fn hold_model(&mut self, burst: &CheckBurst) -> bool {
         let Some(m) = self.model.as_mut() else {
-            return;
+            return false;
         };
         m.waiting = None;
+        m.hold = None;
         m.changed = None;
         let (loaded, at_level) = (m.loaded.clone(), m.in_force == Mode::StartAtLevel);
         let r = self.call(|s| {
@@ -3580,37 +3667,61 @@ impl Actor {
             }
             Ok(())
         });
-        if let Ok(Some(Err(e))) = r {
-            self.after_error(e);
+        match r {
+            Ok(Some(Ok(()))) => true,
+            Ok(Some(Err(e))) => {
+                self.after_error(e);
+                false
+            }
+            _ => false,
         }
     }
 
     fn acknowledge_cmd(&mut self, reason: &str, by: &str) -> Result<(), MethodError> {
         let phase = self.review_phase();
+        if self.model.as_ref().is_some_and(|m| m.burst.is_some()) {
+            return Err(refused(
+                "check_playing",
+                "A check burst is playing, so there is no reading to acknowledge yet.",
+            ));
+        }
+        let holding = self.svc_state() == Some(MimoState::SysId);
         let taken = self
             .model
             .as_mut()
-            .filter(|m| m.waiting == Some("acknowledge"))
+            .filter(|m| holding && m.waiting == Some("acknowledge"))
             .and_then(|m| Some((m.loaded.clone(), m.last.clone()?, m.changed.take()?)));
         let Some((loaded, last, burst)) = taken else {
             return Err(if phase == "model_check" {
                 refused(
                     "wrong_state",
-                    "Only a check that read changed is acknowledged; this one is played again, \
-                     or the run is stopped.",
+                    "Only a reading that waits for a person is acknowledged; this check is played \
+                     again, or the run is stopped.",
                 )
             } else {
-                wrong_state("Acknowledging a changed model", phase)
+                wrong_state("Acknowledging a check", phase)
             });
         };
-        let e = last.entry;
-        let judgment = Judgment {
-            reading: e.reading,
-            gates: e.gates,
-            verdict: e.verdict,
-            sorting: e.sorting,
-            extent: e.extent,
-            worst_band_noise: e.worst_band_noise,
+        if let Some(m) = self.model.as_mut() {
+            m.force(Mode::Step, "a person acknowledged the check's reading");
+        }
+        // The ledger and the run say accepted only once the run has taken the model.
+        if !self.hold_model(&burst) {
+            if self.svc_state().is_some_and(|s| s.is_terminal()) {
+                self.finish_from_service();
+            }
+            return Err(refused(
+                "wrong_state",
+                "The run ended before it took the model, so nothing was acknowledged.",
+            ));
+        }
+        if let Some(m) = self.model.as_mut() {
+            m.acknowledged = Some(json!({"by": by, "reason": reason}));
+        }
+        let judged = Judged {
+            judgment: last.entry.judgment(),
+            lines: last.lines,
+            gauges: last.by_gauge,
         };
         let action = Action {
             person: Some(by.to_owned()),
@@ -3627,16 +3738,11 @@ impl Actor {
             &loaded,
             CheckKind::BeforeTest,
             &exposure,
-            (judgment, last.lines),
+            judged,
             action,
             false,
-            format!("{by} went on with the changed model: {reason}"),
+            format!("{by} went on after this reading: {reason}"),
         );
-        if let Some(m) = self.model.as_mut() {
-            m.acknowledged = Some(json!({"by": by, "reason": reason}));
-            m.force(Mode::Step, "a person acknowledged a changed reading");
-        }
-        self.hold_model(&burst);
         if self.svc_state().is_some_and(|s| s.is_terminal()) {
             self.finish_from_service();
         }
@@ -3663,7 +3769,7 @@ impl Actor {
         let judged = Measured::from_identification(&set, &self.setup, band, df)
             .map_err(|e| e.message)
             .and_then(|m| Ok((loaded.judge(&self.setup, &m)?, m.response_rms)));
-        let ((judgment, lines), response_rms, message) = match judged {
+        let (judged, response_rms, message) = match judged {
             Ok((j, rms)) => (
                 j,
                 rms,
@@ -3675,7 +3781,7 @@ impl Actor {
                 let mut j = loaded.not_judged();
                 j.verdict = Verdict::NotJudgedBurst;
                 (
-                    (j, 0),
+                    j.into(),
                     Vec::new(),
                     format!("The test's own identification could not be compared: {e}."),
                 )
@@ -3690,7 +3796,7 @@ impl Actor {
             &loaded,
             CheckKind::BeforeTest,
             &exposure,
-            (judgment, lines),
+            judged,
             model::action(ActionKind::Recorded),
             false,
             message,

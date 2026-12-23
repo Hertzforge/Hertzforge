@@ -8,6 +8,37 @@
    "path": "/home/operator/hertzforge/models/bracket",
    "content_hash": "sha256:4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b",
    "ledger": "/home/operator/hertzforge/models/bracket.ledger.json",
+   "history": {
+    "path": "/home/operator/hertzforge/models/bracket.ledger.json",
+    "checks": 3,
+    "last": {
+     "seq": 3,
+     "at_unix": 1794664800,
+     "kind": "before_test",
+     "verdict": "compared_only",
+     "setup": "other_unit",
+     "source": "SIM",
+     "unit_serial": "SN 2",
+     "worst_third_octave": {
+      "center_hz": 630,
+      "value": 0.31
+     }
+    },
+    "last_own": {
+     "seq": 2,
+     "at_unix": 1794578400.5,
+     "kind": "before_test",
+     "verdict": "current",
+     "setup": "same",
+     "source": "SIM",
+     "unit_serial": "SN 1",
+     "worst_third_octave": {
+      "center_hz": 500,
+      "value": 0.0157
+     }
+    },
+    "problem": null
+   },
    "source": "SIM",
    "design": {
     "name": "Bracket",
@@ -72,12 +103,49 @@
    "mode_in_force": "start_at_level",
    "mode_reason": null,
    "waiting": "acknowledge",
+   "hold": {
+    "because": [
+     "over_upper_gate"
+    ],
+    "message": "The response has changed from the model. The run holds until a person acknowledges it with a reason, or stops it. Too few lines could be judged at channel 2 (Control Y). Here, the reading is over the upper gate."
+   },
+   "bursts": {
+    "played": 1,
+    "left": 2
+   },
    "checks": [
     {
      "kind": "before_test",
-     "at_unix": 1794578400.5,
+     "at_unix": 1794750000,
      "verdict": "changed",
-     "message": "The response has changed from the model. The run holds until a person acknowledges it with a reason, or stops it.",
+     "message": "The response has changed from the model. The run holds until a person acknowledges it with a reason, or stops it. Too few lines could be judged at channel 2 (Control Y). Here, the reading is over the upper gate.",
+     "alarms": {
+      "over_upper_gate": true,
+      "common_gain": false,
+      "one_gauge": false
+     },
+     "gauges": [
+      {
+       "channel": 1,
+       "label": "Control X",
+       "judged": 1,
+       "changed": true,
+       "worst": {
+        "center_hz": 500,
+        "value": 0.214
+       }
+      },
+      {
+       "channel": 2,
+       "label": "Control Y",
+       "judged": 0.42,
+       "changed": false,
+       "worst": {
+        "center_hz": 800,
+        "value": 0.031
+       }
+      }
+     ],
      "setup": "same",
      "reading": {
       "method": "response_change/1",
@@ -89,7 +157,15 @@
       "resonance_shifts": [],
       "resonances_appeared": [],
       "resonances_gone": [],
-      "significant_line_fraction": 0.857
+      "significant_line_fraction": 0.857,
+      "worst_gauge": {
+       "channel": 1,
+       "center_hz": 500,
+       "value": 0.214
+      },
+      "gauges_not_judged": [
+       2
+      ]
      },
      "gates": {
       "current_below": 0.05,
@@ -99,6 +175,14 @@
      "sorting": [
       {
        "pattern": "unsorted"
+      },
+      {
+       "pattern": "gauge_not_judged",
+       "gauges": [
+        {
+         "channel": 2
+        }
+       ]
       }
      ],
      "extent": {
@@ -135,9 +219,10 @@
       ]
      },
      "action": {
-      "kind": "stopped_for_person"
+      "kind": "stopped_for_person",
+      "note": "the reading is over the upper gate"
      },
-     "ledger_seq": 1
+     "ledger_seq": 4
     }
    ],
    "check_seconds": 54,

@@ -71,8 +71,8 @@ fn softening(p: NamedPlant) -> ModalPlant {
     m
 }
 
-/// The structure as a plant file (`docs/plant-file.md`), outputs at `1X+` to `4X+` and
-/// drives at `5Z+` to `8Z+`. Answers its path and SHA-256.
+/// The structure as a plant file (`docs/plant-file.md`), outputs at `1X+` to `4X+` (a
+/// fifth at `9X+`) and drives at `5Z+` to `8Z+`. Answers its path and SHA-256.
 fn structure_file(dir: &Path, name: &str, p: &ModalPlant) -> (String, String) {
     let modes: Vec<Value> = p
         .modes
@@ -93,7 +93,8 @@ fn structure_file(dir: &Path, name: &str, p: &ModalPlant) -> (String, String) {
     let s = p.softening.as_ref().unwrap();
     let text = json!({
         "kind": "modal", "name": name,
-        "outputs": (1..=4).map(|k| json!({"dof": format!("{k}X+"), "quantity": "acceleration",
+        "outputs": ([1, 2, 3, 4, 9][..p.modes[0].output_shape.len()]).iter()
+            .map(|k| json!({"dof": format!("{k}X+"), "quantity": "acceleration",
                                           "unit": "g"})).collect::<Vec<_>>(),
         "drives": (5..=8).map(|k| json!({"dof": format!("{k}Z+"), "unit": "V"}))
             .collect::<Vec<_>>(),
@@ -116,14 +117,15 @@ fn structure_file(dir: &Path, name: &str, p: &ModalPlant) -> (String, String) {
 }
 
 /// What the structure answers to drives of `DRIVE_VRMS` at a coherence of 0.3 between
-/// each two, on the band's lines.
-fn reference() -> Value {
+/// each two, on the lines of `band`.
+fn reference(band: (f64, f64)) -> Value {
     let plant = StandardPlant::Modal4x4.build();
     let df = FS / NPTS as f64;
     let h = plant.model.analytic_frf(NPTS / 2 + 1, df, FS);
-    let lo = (BAND.0 / df).round() as usize;
-    let hi = (BAND.1 / df).round() as usize + 1;
-    let psd = DRIVE_VRMS * DRIVE_VRMS / ((hi - lo) as f64 * df);
+    let line = |f: f64| (f / df).round() as usize;
+    let (lo, hi) = (line(band.0), line(band.1) + 1);
+    let whole = line(BAND.1) + 1 - line(BAND.0);
+    let psd = DRIVE_VRMS * DRIVE_VRMS / (whole as f64 * df);
     let x = |p: usize, q: usize| psd * if p == q { 1.0 } else { 0.3 };
     let (mut freqs, mut re, mut im) = (Vec::new(), Vec::new(), Vec::new());
     for line in lo..hi {
@@ -154,7 +156,7 @@ fn setup() -> Value {
             "drives": (5..=8).map(|d| json!({"channel": d, "ceiling_vrms": 5, "abort_vrms": null})).collect::<Vec<_>>(),
         },
         "space": {"kind": "physical"},
-        "reference": reference(),
+        "reference": reference(BAND),
         "law": {"id": "pinv_closed", "params": {}},
         "estimation": {"fs_hz": FS, "n_pts": NPTS, "frames_per_loop": 16, "window": "hann",
                         "overlap": 0.5, "memory_loops": 4},
@@ -224,6 +226,15 @@ impl Bench {
         structure: &(String, String),
         rows: Value,
     ) -> (Client, Client) {
+        self.service_with(structure, rows, setup()).await
+    }
+
+    async fn service_with(
+        &self,
+        structure: &(String, String),
+        rows: Value,
+        setup: Value,
+    ) -> (Client, Client) {
         let scanner = FixedScanner(Err(StationBuildError::NiDriverUnavailable(
             "not installed on this test host".into(),
         )));
@@ -250,14 +261,18 @@ impl Bench {
         )
         .await;
         set_rows(&mut c, rows).await;
-        c.ok("mimo_random.setup", json!({"setup": setup()})).await;
+        c.ok("mimo_random.setup", json!({"setup": setup})).await;
         (c, a)
     }
 
     /// Identify, store at the first level and stop. Answers the model's hash.
     async fn store(&self, structure: &(String, String)) -> String {
+        self.store_with(structure, rows(), setup()).await
+    }
+
+    async fn store_with(&self, structure: &(String, String), rows: Value, setup: Value) -> String {
         std::fs::create_dir_all(self.dir.join("models")).unwrap();
-        let mut c = self.service(structure, rows()).await;
+        let (mut c, _) = self.service_with(structure, rows, setup).await;
         c.ok("mimo_random.start", json!({})).await;
         wait(&mut c, "a level", |d| d["phase"] == "engaged").await;
         let params = json!({"path": self.model(), "identity": identity("SN 1")});
@@ -933,4 +948,446 @@ async fn a_tampered_model_previews_as_refused() {
     assert_eq!(seen["reason"], "model_damaged", "{seen}");
     let e = c.refused("mimo_random.model.load", load).await;
     assert_eq!(e["message"], seen["message"]);
+}
+
+/// The structure with output `at` answering `gain` times as much.
+fn with_gauge_gain(mut p: ModalPlant, at: usize, gain: f64) -> ModalPlant {
+    let drives = p.modes[0].input_shape.len();
+    p.modes.iter_mut().for_each(|m| m.output_shape[at] *= gain);
+    for v in &mut p.residual[at * drives..(at + 1) * drives] {
+        *v *= gain;
+    }
+    p
+}
+
+/// The run holds for a person, and nothing but the check burst was ever driven.
+async fn assert_holds(c: &mut Client, m: &Value) {
+    assert_eq!(m["waiting"], "acknowledge", "{m}");
+    c.pump(Duration::from_millis(300)).await;
+    let now = c.ok("mimo_random.status", json!({})).await;
+    assert_eq!(now["state"], "review", "{now}");
+    assert_eq!(now["phase"], "model_check", "{now}");
+    assert_eq!(now["model"]["hold"], m["hold"]);
+    let levels = ["engaged", "full_level", "awaiting_review"];
+    assert!(!c
+        .of_topic("mimo_random.status")
+        .iter()
+        .any(|e| levels.contains(&e.data()["phase"].as_str().unwrap_or(""))));
+}
+
+/// Because of what the last check left the run holding.
+fn because(m: &Value) -> Vec<&str> {
+    let names = m["hold"]["because"].as_array().expect("a hold");
+    names.iter().map(|b| b.as_str().unwrap()).collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_change_holds_the_run_for_a_person_whatever_the_setup_is_said_to_be() {
+    let b = Bench::new("unsaid");
+    let plain = || softening(StandardPlant::Modal4x4.build());
+    let original = structure_file(&b.dir, "bracket", &plain());
+    let hash = b.store(&original).await;
+    let mut load = b.load(&hash, "step");
+    // Nobody says the setup was left alone.
+    load.as_object_mut().unwrap().remove("untouched");
+
+    let moved = structure_file(&b.dir, "moved", &softening(modal_4x4_moved()));
+    let reversed = structure_file(&b.dir, "reversed", &with_gauge_gain(plain(), 1, -1.0));
+    let louder = structure_file(&b.dir, "louder", &louder(plain(), 1.3));
+    for (name, structure, reason) in [
+        ("moved", &moved, "over_upper_gate"),
+        ("reversed", &reversed, "one_gauge"),
+        ("louder", &louder, "common_gain"),
+    ] {
+        let (mut p, mut a) = b.service_and_agent(structure, rows()).await;
+        let hand_off = json!({"to": AGENT, "level": 3, "scope": "until_taken_back",
+                              "stop_on": []});
+        p.ok_when_ready("seat.hand_off", hand_off, LONG).await;
+        a.ok("mimo_random.model.load", load.clone()).await;
+        let ask = json!({"kind": "run", "module": "mimo_random"});
+        let r = a.ok("seat.request", ask).await;
+        p.ok("seat.setup_ready", json!({})).await;
+        p.ok("seat.approve", json!({"id": r["id"]})).await;
+
+        let m = start_and_check(&mut a).await;
+        let check = &m["checks"][0];
+        assert_eq!(check["verdict"], "compared_only", "{name}: {check}");
+        assert!(because(&m).contains(&reason), "{name}: {m}");
+        assert!(because(&m).contains(&"over_upper_gate"), "{name}: {m}");
+        assert_eq!(check["alarms"][reason], true, "{name}: {check}");
+        assert_eq!(check["message"], m["hold"]["message"]);
+        if name == "reversed" {
+            assert!(check["message"].as_str().unwrap().contains("channel 2"));
+            assert_eq!(check["reading"]["worst_gauge"]["channel"], 2, "{check}");
+            let changed: Vec<&Value> = (check["gauges"].as_array().unwrap().iter())
+                .filter(|g| g["changed"] == true)
+                .map(|g| &g["channel"])
+                .collect();
+            assert_eq!(changed, [2]);
+        }
+        assert_holds(&mut a, &m).await;
+        let go_on = json!({"reason": "Go on"});
+        let e = a.refused("mimo_random.model.acknowledge", go_on).await;
+        assert_eq!(e["reason"], "person_only", "{e}");
+        a.ok("mimo_random.stop", json!({})).await;
+        wait(&mut a, "the end", |d| d["state"] == "finished").await;
+        b.assert_statuses(&a);
+        // The ledger's entry says what was read and why the run held.
+        let last = b.ledger().pop().unwrap();
+        assert_eq!(last["verdict"], "compared_only", "{last}");
+        assert_eq!(last["action"]["kind"], "stopped_for_person", "{last}");
+        assert!(last["action"]["note"].is_string(), "{last}");
+    }
+
+    // With nothing to look at the run goes on in step, and nobody has to say so.
+    let mut c = b.service(&original, rows()).await;
+    c.ok("mimo_random.model.load", load).await;
+    let m = start_and_check(&mut c).await;
+    assert_eq!(m["checks"][0]["verdict"], "compared_only", "{m}");
+    assert_eq!(m["checks"][0]["action"]["kind"], "ladder_run");
+    assert_eq!(m["hold"], Value::Null);
+    let s = wait(&mut c, "the first level", |d| d["phase"] == "engaged").await;
+    assert_eq!(s["model"]["mode_in_force"], "step");
+    assert_eq!(s["model"]["acknowledged"], Value::Null);
+    c.ok("mimo_random.abort", json!({})).await;
+    wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    b.assert_statuses(&c);
+    let person = |e: &Value| e["action"]["kind"] == "accepted_by_person";
+    assert!(!b.ledger().iter().any(person));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn no_second_check_takes_the_place_of_a_persons_word() {
+    let b = Bench::new("again");
+    let plain = || softening(StandardPlant::Modal4x4.build());
+    let hash = b.store(&structure_file(&b.dir, "bracket", &plain())).await;
+    // So near the upper gate that some of its bursts read under it.
+    let mut near = plain();
+    near.modes[MOVED_MODE].f_hz *= 0.98885;
+    let near = structure_file(&b.dir, "near", &near);
+    let mut c = b.service(&near, rows()).await;
+    c.ok("mimo_random.model.load", b.load(&hash, "start_at_level"))
+        .await;
+    c.ok("mimo_random.start", json!({})).await;
+    wait(&mut c, "the hold for the check", |d| {
+        d["phase"] == "model_check"
+    })
+    .await;
+    c.ok("mimo_random.model.check", json!({})).await;
+    // There is no reading to acknowledge while the burst plays.
+    let go_on = json!({"reason": "Go on"});
+    let e = c
+        .refused("mimo_random.model.acknowledge", go_on.clone())
+        .await;
+    assert_eq!(e["reason"], "check_playing", "{e}");
+    let s = wait(&mut c, "the reading", |d| {
+        d["model"]["checks"]
+            .as_array()
+            .is_some_and(|x| !x.is_empty())
+    })
+    .await;
+    let m = &s["model"];
+    println!("near the gate: {}", m["checks"][0]["reading"]);
+    assert_eq!(m["checks"][0]["verdict"], "changed", "{m}");
+    assert_eq!(m["bursts"], json!({"played": 1, "left": 2}));
+    for _ in 0..3 {
+        let e = c.refused("mimo_random.model.check", json!({})).await;
+        assert_eq!(e["reason"], "acknowledgment_awaited", "{e}");
+    }
+    assert_holds(&mut c, m).await;
+    let s = c.ok("mimo_random.status", json!({})).await;
+    assert_eq!(s["model"]["checks"].as_array().unwrap().len(), 1);
+    assert_eq!(s["model"]["bursts"]["played"], 1);
+    c.ok("mimo_random.stop", json!({})).await;
+    let e = c.refused("mimo_random.model.acknowledge", go_on).await;
+    wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    assert_eq!(e["reason"], "wrong_state", "{e}");
+    b.assert_statuses(&c);
+    // The run never used the model, and nothing says anybody accepted it.
+    let entries = b.ledger();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["action"]["kind"], "stopped_for_person");
+
+    // Loaded again, the model says what its last check read.
+    c.ok("mimo_random.setup", json!({"setup": setup()})).await;
+    let r = c.ok("mimo_random.model.load", b.load(&hash, "step")).await;
+    b.schema.assert_valid(&r, Some("mimoModelResult"));
+    let history = &r["model"]["history"];
+    assert_eq!(history["checks"], 1, "{history}");
+    assert_eq!(history["last_own"]["verdict"], "changed", "{history}");
+    assert_eq!(history["last_own"]["seq"], entries[0]["seq"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_run_plays_three_check_bursts_and_no_fourth() {
+    let b = Bench::new("three");
+    let plain = || softening(StandardPlant::Modal4x4.build());
+    let hash = b.store(&structure_file(&b.dir, "bracket", &plain())).await;
+    // Far over the model, so each burst ends at its first step.
+    let loud = structure_file(&b.dir, "loud", &louder(plain(), 6.0));
+    let mut c = b.service(&loud, rows()).await;
+    c.ok("mimo_random.model.load", b.load(&hash, "step")).await;
+    c.ok("mimo_random.start", json!({})).await;
+    for played in 1..=3usize {
+        wait(&mut c, "the hold for the check", |d| {
+            d["phase"] == "model_check"
+        })
+        .await;
+        c.ok("mimo_random.model.check", json!({})).await;
+        let s = wait(&mut c, "the reading", |d| {
+            d["model"]["checks"]
+                .as_array()
+                .is_some_and(|x| x.len() == played)
+        })
+        .await;
+        let m = &s["model"];
+        assert_eq!(m["waiting"], "check", "{m}");
+        assert_eq!(because(m), ["over_prediction"]);
+        assert_eq!(m["bursts"], json!({"played": played, "left": 3 - played}));
+        let none_left = m["hold"]["message"].as_str().unwrap().contains("No check");
+        assert_eq!(none_left, played == 3, "{m}");
+    }
+    let e = c.refused("mimo_random.model.check", json!({})).await;
+    assert_eq!(e["reason"], "no_check_left", "{e}");
+    c.ok("mimo_random.stop", json!({})).await;
+    wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    assert_eq!(b.ledger().len(), 3);
+    b.assert_statuses(&c);
+}
+
+/// The structure with a fifth output between the others, which no control reads, of `gain`.
+fn five_gauges(gain: f64) -> ModalPlant {
+    let mut p = softening(StandardPlant::Modal4x4.build());
+    for m in &mut p.modes {
+        let between = 0.5 * (m.output_shape[0] - m.output_shape[2]);
+        m.output_shape.push(between);
+    }
+    let drives = p.modes[0].input_shape.len();
+    if !p.residual.is_empty() {
+        p.residual.extend(vec![0.0; drives]);
+    }
+    with_gauge_gain(p, 4, gain)
+}
+
+/// The channel table and the setup with a limit channel on that output.
+fn with_a_limit() -> (Value, Value) {
+    let mut table = rows();
+    let mut limit = table[0].clone();
+    limit["index"] = json!(9);
+    limit["role"] = json!("monitor");
+    limit["node"] = json!(9);
+    table.as_array_mut().unwrap().push(limit);
+    let mut setup = setup();
+    setup["channels"]["limits"] = json!([{"channel": 9, "ceiling": 4000, "abort_margin_db": 3}]);
+    (table, setup)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_limit_channel_beside_more_gauges_than_drives_is_checked_too() {
+    let b = Bench::new("limit");
+    let (table, setup) = with_a_limit();
+    let original = structure_file(&b.dir, "bracket", &five_gauges(1.0));
+    let hash = b.store_with(&original, table.clone(), setup.clone()).await;
+
+    let turned = structure_file(&b.dir, "turned", &five_gauges(-1.0));
+    for (structure, verdict) in [(&original, "current"), (&turned, "changed")] {
+        let (mut c, _) = b
+            .service_with(structure, table.clone(), setup.clone())
+            .await;
+        c.ok("mimo_random.model.load", b.load(&hash, "step")).await;
+        let m = start_and_check(&mut c).await;
+        let check = &m["checks"][0];
+        assert_eq!(check["verdict"], verdict, "{check}");
+        let gauges = check["gauges"].as_array().unwrap();
+        let named: Vec<u64> = gauges
+            .iter()
+            .map(|g| g["channel"].as_u64().unwrap())
+            .collect();
+        assert_eq!(named, [1, 2, 3, 4, 9]);
+        let changed = |g: &Value| g["changed"] == true;
+        if verdict == "changed" {
+            // No control compares a limit channel with anything: only the check sees it.
+            assert!(gauges[..4].iter().all(|g| !changed(g)) && changed(&gauges[4]));
+            assert_eq!(check["alarms"]["one_gauge"], true, "{check}");
+            assert_eq!(check["reading"]["worst_gauge"]["channel"], 9);
+            assert_holds(&mut c, &m).await;
+        } else {
+            assert!(!gauges.iter().any(changed), "{check}");
+            wait(&mut c, "the first level", |d| d["phase"] == "engaged").await;
+        }
+        c.ok("mimo_random.abort", json!({})).await;
+        wait(&mut c, "the end", |d| d["state"] == "finished").await;
+        b.assert_statuses(&c);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_gauge_that_could_not_be_judged_is_named_and_never_current() {
+    let b = Bench::new("quiet");
+    let (table, setup) = with_a_limit();
+    // The limit channel hardly moves, and every channel has the same noise on it.
+    let (path, _) = structure_file(&b.dir, "bracket", &five_gauges(0.01));
+    let mut p: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    p["noise_rms"] = json!(0.0005);
+    let text = p.to_string();
+    std::fs::write(&path, &text).unwrap();
+    let digest = Sha256::digest(text.as_bytes());
+    let structure = (path, digest.iter().map(|b| format!("{b:02x}")).collect());
+    let hash = b.store_with(&structure, table.clone(), setup.clone()).await;
+    let (mut c, _) = b.service_with(&structure, table, setup).await;
+    c.ok("mimo_random.model.load", b.load(&hash, "step")).await;
+    let m = start_and_check(&mut c).await;
+    let check = &m["checks"][0];
+    assert_eq!(check["verdict"], "drifted", "{check}");
+    assert_eq!(check["reading"]["gauges_not_judged"], json!([9]), "{check}");
+    let words = check["message"].as_str().unwrap();
+    assert!(words.contains("could be judged at channel 9 "), "{words}");
+    c.ok("mimo_random.abort", json!({})).await;
+    wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    b.assert_statuses(&c);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_reading_on_under_half_of_the_band_is_no_verdict() {
+    let b = Bench::new("narrow");
+    let structure = structure_file(
+        &b.dir,
+        "bracket",
+        &softening(StandardPlant::Modal4x4.build()),
+    );
+    let mut narrow = setup();
+    narrow["reference"] = reference((BAND.0, 700.0));
+    let hash = b.store_with(&structure, rows(), narrow).await;
+    let mut c = b.service(&structure, rows()).await;
+    let r = c
+        .ok("mimo_random.model.load", b.load(&hash, "compare"))
+        .await;
+    let known = r["model"]["lines"]["known"].as_u64().unwrap();
+    let band = r["model"]["lines"]["band"].as_u64().unwrap();
+    assert!(known > 0 && 2 * known < band, "{known} of {band}");
+    c.ok("mimo_random.start", json!({})).await;
+    let s = wait(&mut c, "a level", |d| d["phase"] == "engaged").await;
+    let check = &s["model"]["checks"][0];
+    assert_eq!(check["verdict"], "not_judged_burst", "{check}");
+    assert_eq!(check["reading"], Value::Null);
+    let words = check["message"].as_str().unwrap();
+    assert!(words.contains(&format!("only {known} of")), "{words}");
+    c.ok("mimo_random.abort", json!({})).await;
+    wait(&mut c, "the end", |d| d["state"] == "finished").await;
+    b.assert_statuses(&c);
+}
+
+/// A station of hardware nobody has: four inputs and four outputs.
+fn bench_hardware() -> Vec<hertzforge_hal::DiscoveredDevice> {
+    use hertzforge_hal::{DiscoveredChannel, DiscoveredDevice};
+    let dev = |id: &str, n_in: usize, n_out: usize, slot: Option<u32>| {
+        let mut d = DiscoveredDevice::new(id, "test module");
+        d.serial = format!("T-{id}");
+        d.parent = slot.map(|_| "Bench".into());
+        d.slot = slot;
+        let ch = |k: usize, kind: &str| {
+            DiscoveredChannel::new(format!("{id}/{kind}{k}"), format!("{kind}{k}"))
+        };
+        d.inputs = (0..n_in).map(|k| ch(k, "ai")).collect();
+        d.outputs = (0..n_out).map(|k| ch(k, "ao")).collect();
+        d
+    };
+    vec![
+        dev("Bench", 0, 0, None),
+        dev("BenchIn", 4, 0, Some(1)),
+        dev("BenchOut", 0, 4, Some(2)),
+    ]
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_model_nobody_measured_is_refused_on_a_hardware_station() {
+    let b = Bench::new("hardware");
+    let structure = structure_file(
+        &b.dir,
+        "bracket",
+        &softening(StandardPlant::Modal4x4.build()),
+    );
+    let simulated = b.store(&structure).await;
+    // The same model, said to be computed from the structure's file.
+    let computed_dir = b.dir.join("models").join("computed");
+    std::fs::create_dir_all(&computed_dir).unwrap();
+    for f in std::fs::read_dir(b.model()).unwrap() {
+        let f = f.unwrap();
+        std::fs::copy(f.path(), computed_dir.join(f.file_name())).unwrap();
+    }
+    let header = computed_dir.join("model.json");
+    let mut h: Value = serde_json::from_str(&std::fs::read_to_string(&header).unwrap()).unwrap();
+    let made = h["provenance"].as_object_mut().unwrap();
+    made.insert("made_by".into(), json!("computed"));
+    made.insert(
+        "converted_from".into(),
+        json!({"format": "hertzforge-plant", "sha256": format!("sha256:{}", structure.1)}),
+    );
+    made.remove("run");
+    h["content_hash"] = json!(hertzforge_article_model::content_hash(&h.to_string()).unwrap());
+    std::fs::write(&header, h.to_string()).unwrap();
+    let computed = h["content_hash"].as_str().unwrap().to_owned();
+
+    // Both are taken on the simulator.
+    let mut sim = b.service(&structure, rows()).await;
+    let named = |dir: &Path, hash: &str, mode: &str| {
+        let mut load = b.load(hash, mode);
+        load["path"] = json!(dir);
+        load
+    };
+    let models = [
+        (b.model(), &simulated, "model_simulated", "simulator"),
+        (computed_dir, &computed, "model_computed", "computed"),
+    ];
+    for (dir, hash, ..) in &models {
+        sim.ok("mimo_random.model.load", named(dir, hash, "step"))
+            .await;
+    }
+
+    let mut o = options(
+        FixedScanner(Ok(bench_hardware())),
+        0.0,
+        LONG,
+        Duration::from_secs(5),
+    );
+    o.mimo_driver = None;
+    let mut c = Client::connect(serve(Service::with_options(o)).await).await;
+    c.ok("session.claim", json!({"name": "Shell"})).await;
+    c.ok(
+        "station.select",
+        json!({"kind": "ni", "devices": ["BenchIn", "BenchOut"]}),
+    )
+    .await;
+    let mut table = rows();
+    for (k, r) in table.as_array_mut().unwrap().iter_mut().enumerate() {
+        r["physical"] = if k < 4 {
+            json!({"device": "BenchIn", "channel": format!("ai{k}")})
+        } else {
+            json!({"device": "BenchOut", "channel": format!("ao{}", k - 4)})
+        };
+    }
+    set_rows(&mut c, table).await;
+    let mut hardware = setup();
+    hardware["backend"] = json!({"kind": "ni"});
+    c.ok("mimo_random.setup", json!({"setup": hardware})).await;
+    for (dir, hash, reason, word) in &models {
+        let load = named(dir, hash, "step");
+        let r = c.ok("mimo_random.model.preview", preview_of(&load)).await;
+        for mode in ["step", "start_at_level"] {
+            let e = c
+                .refused("mimo_random.model.load", named(dir, hash, mode))
+                .await;
+            assert_eq!(e["reason"], *reason, "{mode}: {e}");
+            assert!(e["message"].as_str().unwrap().contains(word), "{e}");
+            let answer = &r["preview"]["modes"][mode];
+            if mode == "step" {
+                assert_eq!(answer["refusal"]["reason"], *reason, "{r}");
+            }
+            assert_eq!(answer["allowed"], false, "{r}");
+        }
+        // Compared with, it stands in for nothing.
+        assert_eq!(r["preview"]["modes"]["compare"]["allowed"], true, "{r}");
+    }
+    let s = c.ok("mimo_random.status", json!({})).await;
+    assert!(s.get("model").is_none(), "nothing is held: {s}");
 }
