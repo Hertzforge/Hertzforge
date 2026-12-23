@@ -7,7 +7,7 @@
 // It builds and starts `sds-control` (release, simulations only, loopback, a free port, a data root
 // of its own) and the shell's dev server (a free port), and stops both. The simulator plays a
 // structure of two gauges and two drives from a plant file, in real time; the whole takes about
-// five minutes. Not part of `npm test`.
+// six minutes. Not part of `npm test`.
 //
 // 1. The run identifies unless told otherwise. After it, Store as a Model writes the
 //    identification into a new folder and shows its hash.
@@ -17,7 +17,10 @@
 //    calls it the same, and Start at Level is. The run holds for the check, reads Current, and
 //    engages holding the model.
 // 3. On the same structure with one resonance moved, the check reads Changed and the run is
-//    blocked until a reason is given; it then goes on in Step.
+//    blocked until a reason is given; it then goes on in Step. While it is blocked no other check
+//    can be asked for: the screen says why, and the service refuses it.
+// 4. The same without the untouched statement: the setup is re-mounted and the verdict is Compared
+//    Only, and the run is blocked all the same, saying why.
 //
 // Screenshots (1,440 by 900): `<prefix>_<name>.png` (prefix `model`).
 
@@ -250,6 +253,33 @@ async function engage(p) {
 	await until(p, 'the ladder', async () => ['engaged', 'full_level'].includes(await attr(p, 'mimo-run-view', 'data-phase')), 60_000);
 }
 
+/** Ask the service for a check on the page's own connection, past the screen; its refusal's reason. */
+const askForCheck = (p) =>
+	p.evaluate(
+		() =>
+			new Promise((resolve) => {
+				const ws = window.controlSocket;
+				const id = 9_000_001;
+				const read = (m) => {
+					if (typeof m.data !== 'string') return;
+					const v = JSON.parse(m.data);
+					if (v.type !== 'response' || v.id !== id) return;
+					ws.removeEventListener('message', read);
+					resolve(v.error ? (v.error.reason ?? v.error.message) : 'taken');
+				};
+				ws.addEventListener('message', read);
+				ws.send(JSON.stringify({ type: 'request', id, method: 'mimo_random.model.check', params: {} }));
+			})
+	);
+
+/** While a person is waited for, no other check is offered, and none is taken. */
+async function noSecondCheck(p) {
+	check('while a reason is awaited Check is off, and the page says why', (await tid(p, 'model-check-go').isDisabled()) && /does not take the place/.test(await text(p, 'model-check-why')), await text(p, 'model-check-why'));
+	const refused = await askForCheck(p);
+	check('the service refuses another check by name', refused === 'acknowledgment_awaited', refused);
+	check('the page says how many check bursts are left', (await attr(p, 'model-bursts', 'data-left')) === '2', await text(p, 'model-bursts'));
+}
+
 async function stop(p) {
 	await tid(p, 'act-stop').click();
 	await until(p, 'the end', async () => (await attr(p, 'run-state', 'data-state')) === 'finished', 60_000);
@@ -277,6 +307,14 @@ await ctx.addInitScript((draft) => {
 	const key = 'hertzforge.acquire.mimo.setup.v1';
 	if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(draft));
 }, DRAFT);
+// The page's connection to the control service, for a request the screen would not send.
+await ctx.addInitScript((port) => {
+	const send = WebSocket.prototype.send;
+	WebSocket.prototype.send = function (data) {
+		if (this.url.includes(`:${port}`)) window.controlSocket = this;
+		return send.call(this, data);
+	};
+}, servicePort);
 let failed = null;
 
 try {
@@ -371,6 +409,8 @@ try {
 	await startToCheck(a);
 	await runCheck(a);
 	check('a moved resonance reads Changed, and the run is blocked', (await attr(a, 'model-check', 'data-verdict')) === 'changed' && (await attr(a, 'model-check', 'data-waiting')) === 'acknowledge' && (await tid(a, 'model-blocked').isVisible()), `${await text(a, 'model-worst')}; ${await text(a, 'model-sorting')}`);
+	check('the page says why the run is blocked, and names the worst gauge', /Over the upper gate/.test(await text(a, 'model-hold')) && /channel \d/.test(await text(a, 'model-worst-gauge')), `${await text(a, 'model-hold')}; ${await text(a, 'model-worst-gauge')}`);
+	await noSecondCheck(a);
 	await shot(a, 'check_changed');
 	await tid(a, 'model-acknowledge').click();
 	check('going on takes a reason', !(await tid(a, 'override-arm').isEnabled()));
@@ -379,6 +419,19 @@ try {
 	await tid(a, 'override-arm').click();
 	await until(a, 'the acknowledgement', (p) => tid(p, 'model-acknowledged').isVisible(), 30_000);
 	check('the reason is kept with the run', (await text(a, 'model-acknowledged')).includes('The added mass is intended'), await text(a, 'model-acknowledged'));
+	await stop(a);
+
+	// ---- 4: the same on a setup nobody vouches for --------------------------------------------------
+	await control(a);
+	await tid(a, 'model-untouched').uncheck({ force: true });
+	await load(a, 'Step');
+	check("the load shows the model's last verdict on its own unit and setup", (await attr(a, 'model-report', 'data-setup')) === 'remounted' && (await attr(a, 'model-loaded-verdict', 'data-verdict')) === 'changed', await text(a, 'model-loaded-verdict'));
+	await startToCheck(a);
+	await runCheck(a);
+	check('on a re-mounted setup the verdict is Compared Only, and the run is blocked all the same', (await attr(a, 'model-check', 'data-verdict')) === 'compared_only' && (await attr(a, 'model-check', 'data-waiting')) === 'acknowledge' && /Over the upper gate/.test(await text(a, 'model-hold')) && /Over the upper gate/.test(await text(a, 'model-worst')), `${await text(a, 'model-worst')}; ${await text(a, 'model-hold')}`);
+	await noSecondCheck(a);
+	await tid(a, 'model-check').scrollIntoViewIfNeeded();
+	await shot(a, 'check_compared_held');
 	await stop(a);
 } catch (e) {
 	failed = e;
