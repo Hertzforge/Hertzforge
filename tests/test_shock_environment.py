@@ -579,6 +579,13 @@ def test_the_least_shock_level_is_offered_and_said_when_it_governs():
     assert b.floor_governs == []
     assert any('nowhere' in n for n in b.notes)
     assert not any('no floor' in n for n in a.notes)
+    # just under the floor and just over it
+    for spread, governs in ((4.8, True), (5.0, False)):
+        near = se.limit_across(events, 'mean_k', k=1.0, sigma_db=spread,
+                               floor='SMC-S-016')
+        assert bool(near.floor_governs) == governs
+        np.testing.assert_allclose(near.limit.levels_db - near.limit.mean_db,
+                                   max(spread, 4.9))
     with pytest.raises(ValueError, match='SMC-S-016'):
         se.limit_across(events, floor='least')
 
