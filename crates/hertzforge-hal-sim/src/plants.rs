@@ -7,6 +7,7 @@
 //! | `modal-12x6-ill` | 12 x 6 | 20 | ill-conditioned: drives 4 and 5 act through nearly the same shape |
 //! | `modal-24x24` | 24 x 24 | 40 | well-conditioned 20 Hz to 2 kHz |
 //! | `modal-72x24` | 72 x 24 | 40 | well-conditioned 20 Hz to 2 kHz |
+//! | `modal-4x4-moved` | 4 x 4 | 12 | `modal-4x4` with one resonance 2 percent lower ([`modal_4x4_moved`]) |
 //! | `rigid-plate-12x6` | 12 x 6 | 6 rigid + 4 flexible | well-conditioned 25 to 150 Hz, its rigid-body band |
 //!
 //! Every plant carries its geometry (where each input sensor and each drive sits and
@@ -192,6 +193,21 @@ impl StandardPlant {
         p.name = self.name().to_string();
         p
     }
+}
+
+/// The mode of `modal-4x4` that [`modal_4x4_moved`] moves, near 558 Hz.
+pub const MOVED_MODE: usize = 8;
+
+/// `modal-4x4` after a change to the structure: the resonance of [`MOVED_MODE`] two
+/// percent lower and nothing else changed. It is not one of [`StandardPlant::ALL`]; it
+/// is the same test article, modified, for a check that has to notice.
+pub fn modal_4x4_moved() -> NamedPlant {
+    let mut p = StandardPlant::Modal4x4.build();
+    if let PlantModel::Modal(m) = &mut p.model {
+        m.modes[MOVED_MODE].f_hz *= 0.98;
+    }
+    p.name = "modal-4x4-moved".into();
+    p
 }
 
 /// Where a sensor or a drive sits and which way it points.
