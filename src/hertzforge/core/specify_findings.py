@@ -68,6 +68,10 @@ ACTIONS: dict[str, str] = {
     'choose_another_segment': 'Take another part of the record.',
     'scale': 'Play the record at a lower level.',
     'use_another_station': 'Run it on a station with more reach.',
+    # combining, shaping and margins for a random event
+    'add_records': 'Add records to the set.',
+    'state_scatter': 'State a standard deviation in place of the one estimated.',
+    'add_breakpoints': 'Allow more breakpoints.',
 }
 
 #: every kind of finding: its title, its default action, the others
@@ -136,6 +140,13 @@ KINDS: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
         'Peak displacement over the limit', 'review',
         ('choose_another_segment', 'high_pass', 'scale',
          'use_another_station'), True),
+    # combining, shaping and margins for a random event
+    'few_records': ('Fewer records than the limit needs', 'keep',
+                    ('add_records', 'state_scatter'), False),
+    'profile_overshoot': ('Profile higher over its limit than wanted', 'keep',
+                          ('add_breakpoints',), False),
+    'margin_below_zero': ('Margin under zero', 'review', ('accept_excess',),
+                          True),
 }
 
 

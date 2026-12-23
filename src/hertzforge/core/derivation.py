@@ -40,6 +40,7 @@ import difflib
 import json
 from collections import OrderedDict
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from contextvars import ContextVar
 from typing import Any
 
 from .canonical import canonical, checked_choice, digest, now, plain
@@ -951,6 +952,27 @@ def _looked_up(scratch: Any, step: Mapping[str, Any]) -> tuple[dict[str, str], l
                     scratch.active_geometry]
 
 
+#: the record a replay is running a step of, while it runs
+_REPLAYED: ContextVar[DerivationRecord | None] = ContextVar('replayed', default=None)
+
+
+def being_replayed() -> DerivationRecord | None:
+    """The record whose step is being run again on a copy, None outside a
+    replay. A replay runs an operation outside its derivation, so one that
+    asks the record for a person's acceptance asks here whether the step was
+    taken already. Only `replay` sets it."""
+    return _REPLAYED.get()
+
+
+def _run_again(record: DerivationRecord, run: Callable[[Any, str, dict[str, Any]], Any],
+               scratch: Any, step: Mapping[str, Any]) -> None:
+    held = _REPLAYED.set(record)
+    try:
+        run(scratch, step['operation'], copy.deepcopy(step['params']))
+    finally:
+        _REPLAYED.reset(held)
+
+
 def replay(project: Any, record: DerivationRecord,
            run: Callable[[Any, str, dict[str, Any]], Any] | None = None,
            cache: StageCache | None = None, tolerance: float = TOLERANCE) -> dict[str, Any]:
@@ -1077,7 +1099,7 @@ def replay(project: Any, record: DerivationRecord,
             before = set(scratch)
             alone = True
             try:
-                run(scratch, step['operation'], copy.deepcopy(step['params']))
+                _run_again(record, run, scratch, step)
             except KeyError as error:
                 if error.args[:1] != (step['operation'],):
                     said.update(status=FAILED, why=f'{error}')
