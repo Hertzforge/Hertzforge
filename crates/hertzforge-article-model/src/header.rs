@@ -699,6 +699,21 @@ pub struct Reading {
     /// In the stored table and not found now.
     pub resonances_gone: Vec<ResonanceGone>,
     pub significant_line_fraction: f64,
+    /// The largest reading of one gauge by itself, which the gates judge too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worst_gauge: Option<WorstGauge>,
+    /// The channels of the gauges that could not be judged on half of the lines or more. With
+    /// one of these a reading is not `Current`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gauges_not_judged: Option<Vec<u32>>,
+}
+
+/// The worst third-octave band of the gauge that changed the most.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WorstGauge {
+    pub channel: u32,
+    pub center_hz: f64,
+    pub value: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -201,6 +201,8 @@ pub enum Pattern {
     CoherenceLost,
     /// A change that fits none of these.
     Unsorted,
+    /// Fewer than half of the gauge's lines could be judged.
+    GaugeNotJudged,
 }
 
 /// A gauge of the model.
@@ -516,9 +518,14 @@ impl Entry {
         let found = self.gates.judge(reading);
         need(self.verdict == found, || {
             format!(
-                "{at}: the verdict is {:?} and the reading, {} in its worst third octave, gives \
+                "{at}: the verdict is {:?} and the reading, {} in its worst third octave{}, gives \
                  {found:?}",
-                self.verdict, reading.worst_third_octave.value
+                self.verdict,
+                reading.worst_third_octave.value,
+                match &reading.worst_gauge {
+                    Some(g) => format!(" and {} at channel {}", g.value, g.channel),
+                    None => String::new(),
+                }
             )
         })?;
         let came_or_went = |f: &Finding| {

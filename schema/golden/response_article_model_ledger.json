@@ -155,7 +155,15 @@
      ],
      "resonances_appeared": [],
      "resonances_gone": [],
-     "significant_line_fraction": 0.4
+     "significant_line_fraction": 0.4,
+     "worst_gauge": {
+      "channel": 3,
+      "center_hz": 100,
+      "value": 0.12
+     },
+     "gauges_not_judged": [
+      2
+     ]
     },
     "gates": {
      "current_below": 0.063,
@@ -179,6 +187,16 @@
         "channel": 3,
         "node": 103,
         "direction": "Y+"
+       }
+      ]
+     },
+     {
+      "pattern": "gauge_not_judged",
+      "gauges": [
+       {
+        "channel": 2,
+        "node": 102,
+        "direction": "X+"
        }
       ]
      }

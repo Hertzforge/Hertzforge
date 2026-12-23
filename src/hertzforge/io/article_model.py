@@ -1039,6 +1039,10 @@ def _check_setup(model: ArticleModel) -> None:
     gates = header['surveys']['gates']
     _need(gates['current_below'] <= gates['changed_above'],
           'surveys.gates.current_below is above changed_above')
+    for name in ('repeat_reading', 'closing_reading'):
+        read = header['surveys'].get(name, {})
+        worst = [read['worst_gauge']['channel']] if 'worst_gauge' in read else []
+        _roles([*worst, *read.get('gauges_not_judged', ())], gauges, f'surveys.{name}', 'gauge')
 
 
 def _distinct(values: Sequence, where: str) -> None:
@@ -1518,12 +1522,15 @@ def _check_judged(entry: Mapping[str, Any]) -> None:
     if verdict not in ('current', 'drifted', 'changed'):
         return
     reading = entry['reading']
-    value = reading['worst_third_octave']['value']
+    # a gauge by itself counts as the whole does, and one that was not judged is never current
+    value = max(reading['worst_third_octave']['value'],
+                reading.get('worst_gauge', {'value': 0})['value'])
     other_table = reading['resonances_appeared'] or reading['resonances_gone']
     found = ('changed' if other_table or value > gates['changed_above'] else
-             'current' if value < gates['current_below'] else 'drifted')
+             'current' if value < gates['current_below']
+             and 'gauges_not_judged' not in reading else 'drifted')
     _need(verdict == found, f'the entry\'s verdict is "{verdict}", and its reading, {value} in '
-                            f'the worst third octave, gives "{found}"')
+                            f'the worst third octave of the whole or of one gauge, gives "{found}"')
     came_or_went = {'resonance_appeared', 'resonance_gone'}
     _need(verdict == 'changed' or not came_or_went & {x['pattern'] for x in entry['sorting']},
           'a resonance that appeared or went is "changed"')

@@ -94,6 +94,7 @@ fn noisy(h: &[Complex64], coherence: f64, averages: f64, seed: u64) -> Vec<Compl
     out
 }
 
+#[derive(Clone)]
 struct Case {
     freqs: Vec<f64>,
     stored: Vec<Complex64>,
@@ -183,6 +184,10 @@ fn show(name: &str, c: Check) -> Check {
             c.delay.unwrap().strength,
             c.extent,
         );
+        for g in &c.gauges {
+            println!("    {g:?}");
+        }
+        println!("    {:?}", c.alarms);
         for s in &r.resonance_shifts {
             println!(
                 "    mode {} {:+.3} % {:+.3} bandwidths {:+.2} dB damping {:.4} to {:.4} moved {}",
@@ -233,6 +238,11 @@ fn an_unchanged_article_reads_current() {
         assert!(c.sorting.is_empty());
         assert_eq!(c.extent, Extent::Nowhere);
         assert_eq!(reading(&c).method, "response_change/1");
+        assert_eq!(c.alarms, Alarms::default());
+        for g in &c.gauges {
+            assert!(!g.is_change && g.judged == 1.0, "{g:?}");
+            assert!(g.worst.as_ref().unwrap().value < 0.6 * c.gates.current_below);
+        }
         assert!(reading(&c).resonances_appeared.is_empty());
         assert!(reading(&c).resonances_gone.is_empty());
     }
@@ -268,6 +278,7 @@ fn the_names_are_the_ledgers() {
         Pattern::GaugeSaturated,
         Pattern::CoherenceLost,
         Pattern::Unsorted,
+        Pattern::GaugeNotJudged,
     ];
     assert_eq!(patterns.map(name).to_vec(), listed("pattern"));
     let verdicts = [
@@ -402,6 +413,164 @@ fn one_gauges_gain_is_sorted_to_that_gauge() {
     assert_eq!(c.sorting[0].pattern, Pattern::OneGauge);
     assert_eq!(c.sorting[0].gauges, [1]);
     assert!((c.sorting[0].gain_change_db.unwrap() - 0.828).abs() < 0.03);
+}
+
+/// Gauge 2 answers with a small fraction of what the others do, and its gain changed: the
+/// ratio over all the gauges hardly sees it.
+fn quiet_gauge(size: f64, gain: f64) -> Case {
+    let mut case = Case::new(&MODES);
+    let at_gauge = |at: usize| at / D % G == 2;
+    for (at, h) in case.stored.iter_mut().enumerate() {
+        *h *= if at_gauge(at) { size } else { 1.0 };
+    }
+    case.scale(|_, g, _| {
+        if g == 2 {
+            (size * gain).into()
+        } else {
+            1.0.into()
+        }
+    });
+    case
+}
+
+#[test]
+fn a_quiet_gauge_that_changed_is_never_current() {
+    for (size, gain) in [(0.03, 2.0), (0.01, -1.0)] {
+        // A model stored from a test has no resonance table.
+        let mut case = quiet_gauge(size, gain);
+        case.resonances.clear();
+        let c = case.check("quiet gauge");
+        // The whole reading alone would pass it.
+        assert!(reading(&c).worst_third_octave.value < c.gates.current_below);
+        assert_eq!(c.sorting.len(), 1);
+        assert_eq!(c.sorting[0].pattern, Pattern::OneGauge);
+        assert_eq!(c.sorting[0].gauges, [2]);
+        assert_eq!(c.sorting[0].reversed, gain < 0.0);
+        assert_eq!(c.verdict, Verdict::Changed);
+        assert!(c.alarms.one_gauge && c.alarms.over_upper_gate && !c.alarms.common_gain);
+    }
+    // With a table the reversed sign hides the resonances, and the gauge is still named.
+    let c = quiet_gauge(0.01, -1.0).check("quiet gauge, reversed");
+    assert_eq!(c.verdict, Verdict::Changed);
+    assert_eq!(c.sorting.last().unwrap().pattern, Pattern::OneGauge);
+    assert!(c.sorting.last().unwrap().reversed && c.alarms.one_gauge);
+    // Between the gates it is drifted, with the same finding.
+    let c = quiet_gauge(0.03, 1.08).check("quiet gauge, 8 percent");
+    assert_eq!(c.verdict, Verdict::Drifted);
+    assert_eq!(c.sorting[0].pattern, Pattern::OneGauge);
+    assert!(c.alarms.one_gauge && !c.alarms.over_upper_gate);
+    // Quiet and unchanged is still current.
+    assert_eq!(
+        quiet_gauge(0.03, 1.0).check("quiet").verdict,
+        Verdict::Current
+    );
+}
+
+/// Two quiet gauges that changed are neither one gauge's fault nor current.
+#[test]
+fn two_quiet_gauges_that_changed_are_named() {
+    let mut case = Case::new(&MODES);
+    let size = [1.0, 0.01, 0.01];
+    for (at, h) in case.stored.iter_mut().enumerate() {
+        *h *= size[at / D % G];
+    }
+    let freqs = case.freqs.clone();
+    case.scale(|b, g, _| match freqs[b] < 45.0 {
+        true => size[g].into(),
+        false => (size[g] * [1.0, 2.0, 0.5][g]).into(),
+    });
+    let c = case.check("two quiet gauges");
+    assert!(reading(&c).worst_third_octave.value < c.gates.current_below);
+    assert_eq!(c.verdict, Verdict::Changed);
+    assert_eq!(c.sorting.len(), 1);
+    assert_eq!(c.sorting[0].pattern, Pattern::Unsorted);
+    assert_eq!(c.sorting[0].gauges, [1, 2]);
+    assert!(c.alarms.over_upper_gate && !c.alarms.one_gauge);
+}
+
+/// A gauge that cannot be judged on half of the lines keeps the check from Current, and is named.
+#[test]
+fn a_gauge_judged_on_too_few_lines_is_never_current() {
+    let not_judged = |c: &Check| {
+        assert!(reading(c).worst_third_octave.value < c.gates.current_below);
+        assert_eq!(c.verdict, Verdict::Drifted);
+        assert_eq!(c.sorting.len(), 1);
+        assert_eq!(c.sorting[0].pattern, Pattern::GaugeNotJudged);
+        assert_eq!(c.sorting[0].gauges, [2]);
+        assert!(c.gauges[2].judged < 0.5 && !c.gauges[2].is_change);
+    };
+    // Its stored response covers a part of the lines.
+    for (share, enough) in [(0.45, false), (0.55, true)] {
+        let mut case = Case::new(&MODES);
+        let some = (share * case.freqs.len() as f64) as usize;
+        for (at, h) in case.stored.iter_mut().enumerate() {
+            if at / D % G == 2 && at / (G * D) >= some {
+                *h = Complex64::default();
+                case.measured[at] = Complex64::default();
+            }
+        }
+        let c = case.check("part of the lines");
+        if enough {
+            assert_eq!(c.verdict, Verdict::Current);
+            assert!(c.sorting.is_empty());
+        } else {
+            not_judged(&c);
+        }
+    }
+    // It is quiet, and its noise is what the gate would call a change.
+    let mut case = quiet_gauge(0.03, 1.0);
+    let clean = response(&MODES);
+    for (h, seed) in [(&mut case.stored, 11), (&mut case.measured, 12)] {
+        let loud = noisy(&clean, 0.8, AVERAGES, seed);
+        for (at, h) in h.iter_mut().enumerate().filter(|(at, _)| at / D % G == 2) {
+            *h = loud[at] * 0.03;
+        }
+    }
+    case.coherence
+        .iter_mut()
+        .skip(2)
+        .step_by(G)
+        .for_each(|c| *c = 0.8);
+    not_judged(&case.check("quiet and noisy"));
+}
+
+/// Nothing is judged on another setup, and what a person must look at is said all the same.
+#[test]
+fn the_alarms_do_not_depend_on_the_setup() {
+    let common = {
+        let mut case = Case::new(&MODES);
+        case.scale(|_, _, _| 1.07.into());
+        case
+    };
+    let alarms = |over_upper_gate, common_gain, one_gauge| Alarms {
+        over_upper_gate,
+        common_gain,
+        one_gauge,
+    };
+    for (case, expected) in [
+        (Case::new(&MODES), alarms(false, false, false)),
+        (Case::new(&moved(|_| 0.01)), alarms(true, false, false)),
+        (common, alarms(false, true, false)),
+        (quiet_gauge(0.03, 1.08), alarms(false, false, true)),
+        (quiet_gauge(0.01, -1.0), alarms(true, false, true)),
+    ] {
+        for setup in [
+            SetupState::Same,
+            SetupState::Remounted,
+            SetupState::OtherUnit,
+            SetupState::Partial,
+        ] {
+            let mut case = case.clone();
+            case.setup = setup;
+            let c = case.check("alarms");
+            assert_eq!(c.alarms, expected, "{setup:?}");
+            assert_eq!(c.alarms.any(), expected != Alarms::default());
+            assert_eq!(
+                c.verdict == Verdict::ComparedOnly,
+                setup != SetupState::Same
+            );
+        }
+    }
 }
 
 #[test]
@@ -582,6 +751,8 @@ fn the_gates_from_a_repeat_are_held_at_both_ends() {
             resonances_appeared: Vec::new(),
             resonances_gone: Vec::new(),
             significant_line_fraction: 0.0,
+            worst_gauge: None,
+            gauges_not_judged: None,
         })
     };
     let pair = |g: Gates| (g.current_below, g.changed_above);

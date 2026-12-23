@@ -168,6 +168,11 @@ def _problems(written: str, raw: bytes) -> list[str]:
          'df_hz')
     need(grid['lines'] == grid['frame_length'] // 2 + 1, 'lines')
     need(0 <= lo <= first < last <= hi <= grid['lines'], 'bands')
+    known = {x['channel'] for x in m['identity']['setup']['channels'] if x['role'] != 'drive'}
+    for name in ('repeat_reading', 'closing_reading'):
+        read = m['surveys'].get(name, {})
+        named = {read['worst_gauge']['channel']} if 'worst_gauge' in read else set()
+        need(named | set(read.get('gauges_not_judged', ())) <= known, f'the gauges of {name}')
     rows = m['identity']['setup']['channels']
     gauges = [r for r in rows if r['role'] != 'drive']
     of = {role: [r['channel'] for r in rows if r['role'] == role] for role in ('control', 'drive')}

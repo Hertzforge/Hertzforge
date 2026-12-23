@@ -141,7 +141,25 @@ pub(crate) fn reading(at: &str, r: &Reading) -> Check {
     let share = r.significant_line_fraction;
     need((0.0..=1.0).contains(&share), || {
         format!("{at}.significant_line_fraction is {share}; it is from 0 to 1")
-    })
+    })?;
+    if let Some(worst) = &r.worst_gauge {
+        let at = format!("{at}.worst_gauge");
+        counted(&format!("{at}.channel"), worst.channel.into())?;
+        positive(&format!("{at}.center_hz"), worst.center_hz)?;
+        not_negative(&format!("{at}.value"), worst.value)?;
+    }
+    if let Some(channels) = &r.gauges_not_judged {
+        let at = format!("{at}.gauges_not_judged");
+        need(!channels.is_empty(), || {
+            format!("{at} is empty; it is left out when every gauge was judged")
+        })?;
+        let mut seen = HashSet::new();
+        for &c in channels {
+            counted(&at, c.into())?;
+            need(seen.insert(c), || format!("{at} names channel {c} twice"))?;
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn gates(at: &str, g: &Gates) -> Check {
@@ -650,6 +668,18 @@ pub(crate) fn structure(h: &Header, bytes: &[u8]) -> Check {
         need(first.level == Some(h.surveys.reference_level), || {
             "surveys: the first opening survey is kept as a level, the reference level".into()
         })?;
+    }
+    for (at, r) in [
+        ("surveys.repeat_reading", &h.surveys.repeat_reading),
+        ("surveys.closing_reading", &h.surveys.closing_reading),
+    ] {
+        let Some(r) = r else { continue };
+        let worst = r.worst_gauge.iter().map(|g| g.channel);
+        for channel in worst.chain(r.gauges_not_judged.iter().flatten().copied()) {
+            need(h.gauges().iter().any(|g| g.channel == channel), || {
+                format!("{at} names channel {channel}, which is not a gauge of the model")
+            })?;
+        }
     }
     gates_in_order("surveys.gates", &h.surveys.gates)?;
     let timing = h.levels[h.storage.timing_level].random.as_ref();

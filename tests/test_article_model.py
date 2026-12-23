@@ -910,6 +910,26 @@ def test_an_entry_the_format_does_not_take_is_not_added(tmp_path, change, messag
     assert not path.exists()
 
 
+@pytest.mark.parametrize('members, verdict', [
+    ({'worst_gauge': {'channel': 3, 'center_hz': 100, 'value': 0.02}}, 'current'),
+    ({'worst_gauge': {'channel': 3, 'center_hz': 100, 'value': 0.063}}, 'drifted'),
+    ({'worst_gauge': {'channel': 3, 'center_hz': 100, 'value': 0.2}}, 'changed'),
+    ({'gauges_not_judged': [2]}, 'drifted'),
+    ({'gauges_not_judged': [2],
+      'worst_gauge': {'channel': 3, 'center_hz': 100, 'value': 0.2}}, 'changed'),
+])
+def test_one_gauge_is_judged_beside_the_whole(tmp_path, members, verdict):
+    entry = _entry()
+    entry['reading'] = {**entry['reading'], **members}
+    for given in ('current', 'drifted', 'changed'):
+        path = tmp_path / f'{given}.json'
+        if given == verdict:
+            am.append_entry(path, {**entry, 'verdict': given}, am.read(GOLDEN))
+        else:
+            with pytest.raises(am.ArticleModelError, match=f'gives "{verdict}"'):
+                am.append_entry(path, {**entry, 'verdict': given}, am.read(GOLDEN))
+
+
 def test_the_last_verdict_is_of_the_models_own_setup():
     ledger = am.read_ledger(LEDGER)
     entry = ledger['entries'][0]

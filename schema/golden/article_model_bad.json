@@ -54,6 +54,13 @@
       }
     },
     {
+      "why": "a reading that names a drive as a gauge",
+      "base": "article_model",
+      "set": {
+        "/surveys/repeat_reading/worst_gauge": {"channel": 5, "center_hz": 100, "value": 0.02}
+      }
+    },
+    {
       "why": "a mode number of 2^32",
       "base": "article_model",
       "set": {"/levels/1/resonances/0/mode": 4294967296}

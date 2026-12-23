@@ -3,7 +3,7 @@
 mod common;
 
 use common::{golden, golden_dir, Scratch};
-use hertzforge_article_model::header::ResonanceAppeared;
+use hertzforge_article_model::header::{ResonanceAppeared, WorstGauge};
 use hertzforge_article_model::ledger::{ActionKind, CheckKind, Entry, SetupState, Verdict};
 use hertzforge_article_model::{Ledger, ModelError};
 use serde_json::{json, Value};
@@ -172,6 +172,40 @@ fn a_verdict_the_gates_do_not_give_is_not_added() {
         e.verdict = Verdict::Drifted;
     })
     .unwrap_err();
+    // One gauge counts as the whole does, and one that was not judged is never current.
+    let gauge = |e: &mut Entry, value: f64| {
+        e.reading.as_mut().unwrap().worst_gauge = Some(WorstGauge {
+            channel: 3,
+            center_hz: 100.0,
+            value,
+        });
+    };
+    let not_judged = |e: &mut Entry| {
+        e.reading.as_mut().unwrap().gauges_not_judged = Some(vec![2]);
+    };
+    let given = |value: Option<f64>, all: bool, verdict: Verdict| {
+        add(&|e| {
+            value.into_iter().for_each(|x| gauge(e, x));
+            if !all {
+                not_judged(e);
+            }
+            e.verdict = verdict;
+        })
+    };
+    for (value, all, verdict) in [
+        (Some(0.02), true, Verdict::Current),
+        (Some(0.063), true, Verdict::Drifted),
+        (Some(0.2), true, Verdict::Changed),
+        (None, false, Verdict::Drifted),
+        (Some(0.2), false, Verdict::Changed),
+    ] {
+        given(value, all, verdict).unwrap();
+        for other in [Verdict::Current, Verdict::Drifted, Verdict::Changed] {
+            if other != verdict {
+                given(value, all, other).unwrap_err();
+            }
+        }
+    }
     // A comparison is for a setup that is not the same.
     add(&|e| e.verdict = Verdict::ComparedOnly).unwrap_err();
     add(&|e| {

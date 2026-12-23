@@ -302,6 +302,8 @@ def ledger(header: dict) -> dict:
     drifted = reading(0.03, 0.09, 95.4)
     drifted['resonance_shifts'][0].update(peak_change_db=-0.2, damping_before=0.08,
                                           damping_after=0.081, moved=True)
+    drifted.update(worst_gauge={'channel': 3, 'center_hz': 100, 'value': 0.12},
+                   gauges_not_judged=[2])
     out = {
         'format': 'hertzforge-model-ledger/1', 'format_minor': 0, 'model': header['content_hash'],
         'entries': [
@@ -313,7 +315,9 @@ def ledger(header: dict) -> dict:
                   drifted, 'drifted',
                   [{'pattern': 'resonance_moved', 'modes': [1],
                     'gauges': [{'channel': 1, 'node': 201, 'direction': 'Z+'},
-                               {'channel': 3, 'node': 103, 'direction': 'Y+'}]}],
+                               {'channel': 3, 'node': 103, 'direction': 'Y+'}]},
+                   {'pattern': 'gauge_not_judged', 'gauges': [
+                       {'channel': 2, 'node': 102, 'direction': 'X+'}]}],
                   {'kind': 'ladder_run', 'child_model': 'sha256:' + '0' * 64}),
             other]}
     out['entries'][2].update(worst_band_noise=0.011, extent={
@@ -540,6 +544,10 @@ def bad_models(good: dict, partial: dict) -> dict:
             '/provenance/made_by': 'computed', '/provenance/source': 'HARDWARE',
             '/provenance/converted_from': {'format': 'hertzforge-plant-file',
                                            'sha256': 'sha256:' + '1' * 64}}}),
+        ('a reading that names a drive as a gauge', {'set': {
+            '/surveys/repeat_reading/worst_gauge': {
+                'channel': good['identity']['setup']['channels'][-1]['channel'],
+                'center_hz': 100, 'value': 0.02}}}),
         ('a mode number of 2^32', {'set': {level + '/resonances/0/mode': 2**32}}),
         ('a channel number of 2^32', {'set': {
             '/identity/setup/channels/2/channel': 2**32, '/storage/full_gauges': [1, 2, 2**32]}}),

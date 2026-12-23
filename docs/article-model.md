@@ -376,6 +376,14 @@ burst's response is the later. With no line to fit, nothing is taken out.
   two responses, and the percentile is `sum N_i` times that of chi-square over its degrees of
   freedom, `2 m (sum N_i)^2 / sum N_i^2`. The formula takes the drives to be uncorrelated and equal
   in level.
+- **Each gauge is read by itself too**, or a gauge that answers with little would be lost among those
+  that answer with much. Its measure is `r(f)` with the norms over that gauge alone, on the lines
+  where it has a stored response, in third-octave bands made of those lines, with the delay of the
+  whole taken out. A band is a change when it reads at or over the lower gate and at least 1.5 times
+  what noise makes (the median over the band of `sqrt(N_i) / |H_s V|` for that gauge). A band that
+  reads at or over the lower gate and less than that times noise is not judged, and neither is a line
+  where the gauge has no stored response. A gauge judged on fewer than half of all the lines given to
+  the check is in `gauges_not_judged`.
 
 | Field | Type | Required | Content |
 |---|---|---|---|
@@ -386,9 +394,12 @@ burst's response is the later. With no line to fit, nothing is taken out.
 | `resonances_appeared` | list | yes | Resonances found now and not in the stored table: `f_hz` and, optionally, `damping_ratio`. Empty when there are none |
 | `resonances_gone` | list | yes | Resonances of the stored table not found now: `mode` and `f_hz`. Empty when there are none |
 | `significant_line_fraction` | number | yes | The fraction of lines, 0 to 1, whose change is more than noise explains |
+| `worst_gauge` | object | no | The gauge with the largest band when each is read by itself: `channel`, `value` and `center_hz`, over the bands that could be judged |
+| `gauges_not_judged` | list | no | The channels of the gauges judged on fewer than half of the lines. Left out when there are none |
 
-The gates judge `worst_third_octave.value`: below `current_below` is current, above
-`changed_above` is changed, and anything else is drifted. A resonance that appeared or went is
+The gates judge the larger of `worst_third_octave.value` and `worst_gauge.value`: below
+`current_below` is current, above `changed_above` is changed, and anything else is drifted. With a
+gauge in `gauges_not_judged`, what would be current is drifted. A resonance that appeared or went is
 changed whatever the value is. `current_below` is not above `changed_above`.
 
 ### Validity
@@ -648,7 +659,7 @@ these does not hold:
 - `df_hz` is `sample_rate_hz / frame_length` to 1 part in 10^9, `lines` is `frame_length / 2 + 1`,
   and both bands are in order, with `validity.band` inside `grid.band`;
 - channel numbers are distinct, no two rows have one place (Matching Rows), and every channel named is
-  a row of the right role;
+  a row of the right role, the gauges a survey's reading names among them;
 - `full_gauges` and `diagonal_gauges` are in row order with nothing in common, every control is in
   `full_gauges`, and `form` is `full` exactly when every gauge is;
 - every list has the length this page gives it, `mode` is distinct within a table, and every level
@@ -767,11 +778,11 @@ them. Two entries with one value were made on one setup; the model's own is foun
 
 | `verdict` | Meaning |
 |---|---|
-| `current` | The reading is below the lower gate |
-| `drifted` | Between the gates |
-| `changed` | Above the upper gate, or a resonance appeared or went |
+| `current` | The whole and every gauge by itself read below the lower gate, and every gauge was judged |
+| `drifted` | The worse of the whole and the worst gauge is between the gates, or it is below them and a gauge could not be judged |
+| `changed` | The worse of the two is above the upper gate, or a resonance appeared or went |
 | `not_judged_setup` | A fault of the setup or the input and not of the article: a gauge is missing, saturated or lost its coherence, or a gain on the drives explains the whole change |
-| `not_judged_burst` | The check's signal was cut short, coherence is low on every gauge, or the worst band is over the lower gate and noise alone could have made it |
+| `not_judged_burst` | The check's signal was cut short, coherence is low on every gauge, or the worst band is over the lower gate, noise alone could have made it, and no gauge by itself changed by more than noise |
 | `compared_only` | The reading was taken and not judged, because the setup is not `same` |
 
 The first three are given only when `setup` is `same`, and `compared_only` only when it is not. A
@@ -787,11 +798,17 @@ with a reversal of sign has its size in `gain_change_db` and says so in `note`:
 | `resonance_appeared`, `resonance_gone` | The article or its fixture. The verdict is `changed` |
 | `damping_changed` | The article or its fixture: a resonance kept its frequency, and its damping and peak changed. `gain_change_db` is the peak's change |
 | `common_gain` | The input: one gain on every gauge, or on one drive, and no frequency moved |
-| `one_gauge` | That sensor, its cable or its mounting |
+| `one_gauge` | That sensor, its cable or its mounting. The verdict is never `current` |
 | `low_frequency_disagreement` | A sensor or the mounting: gauges disagree below the first resonance |
 | `delay_changed` | Timing: the front end or its configuration |
 | `gauge_missing`, `gauge_saturated`, `coherence_lost` | A setup fault |
-| `unsorted` | A change that fits none of these |
+| `unsorted` | A change that fits none of these. `gauges` are the ones that changed, when the whole does not show it |
+| `gauge_not_judged` | That gauge: it was judged on fewer than half of the lines, and the verdict is never `current` |
+
+Three findings are for a person to look at whatever `setup` and `verdict` are, `compared_only` among
+them, and each can be read from the entry: the larger of `worst_third_octave.value` and
+`worst_gauge.value` is above `changed_above`, `sorting` has a `common_gain`, or `sorting` has a
+`one_gauge`.
 
 `extent` has a `kind`, the narrowest of these that holds all of the change:
 
