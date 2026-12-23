@@ -28,6 +28,12 @@ pub use hertzforge_hal_lanxi::{PtpSwitch as LanxiSwitch, Sync as LanxiSync};
 /// tests.
 pub const LANXI_EMULATOR_ENV: &str = "HERTZFORGE_LANXI_EMULATOR";
 
+/// Whether this build runs on a physical module. No run on one has been measured, so a
+/// release refuses it by name and runs on the emulator alone; a build made to try the
+/// backend on a module turns on the `lanxi-hardware` feature. It is a property of the
+/// build and not a setting, so no variable, argument or message opens it in a release.
+pub const LANXI_HARDWARE: bool = cfg!(feature = "lanxi-hardware");
+
 /// Which modules a station binds to, and which of their inputs.
 #[derive(Debug, Clone, Default)]
 pub struct LanxiSelection {
@@ -158,10 +164,20 @@ pub fn lanxi_class_of(module: &LanXiModule) -> StationClass {
 /// Resolve a selection against what its addresses came to. Every refusal is typed and none
 /// falls back: no answer, a module another client has, an output asked for, an input that
 /// is on no module or is bound twice, more inputs than there are, modules that cannot
-/// sample as one, and a physical module whose experimental status was not acknowledged.
+/// sample as one, a physical module in a build that runs on none ([`LANXI_HARDWARE`]), and
+/// one whose experimental status was not acknowledged.
 pub fn resolve_lanxi(
     answers: Vec<LanxiAnswer>,
     sel: &LanxiSelection,
+) -> Result<LanxiBinding, StationBuildError> {
+    resolve_in_build(answers, sel, LANXI_HARDWARE)
+}
+
+/// [`resolve_lanxi`] in a build that runs on a physical module, or in one that does not.
+fn resolve_in_build(
+    answers: Vec<LanxiAnswer>,
+    sel: &LanxiSelection,
+    hardware: bool,
 ) -> Result<LanxiBinding, StationBuildError> {
     let modules = answers
         .into_iter()
@@ -174,6 +190,11 @@ pub fn resolve_lanxi(
         ));
     }
     let station = one_class(&modules)?;
+    if station != StationClass::LanxiEmulated && !hardware {
+        return Err(StationBuildError::LanxiHardwareOff {
+            address: ids.join(", "),
+        });
+    }
     for m in &modules {
         if let Some(state) = &m.in_use {
             return Err(StationBuildError::LanxiInUse {
@@ -394,6 +415,67 @@ mod tests {
         assert_eq!(built.station, StationClass::LanxiEmulated);
         assert_eq!(built.provenance.driver_simulated, Some(true));
         assert_eq!(built.provenance.experimental_acknowledged, None);
+    }
+
+    /// A release runs on no physical module, whatever was acknowledged, and nothing but a
+    /// read is sent to one. The emulator runs in every build.
+    ///
+    /// RED-MUTATION: drop the check on the build and the first half reds.
+    #[test]
+    fn a_build_without_lanxi_hardware_refuses_a_physical_module() {
+        let ((emulator, emulated), (module, real)) = (module("EMULATED"), module("3050"));
+        let resolve = |at: &String, hardware| {
+            resolve_in_build(scan_lanxi(std::slice::from_ref(at)), &sel(at), hardware)
+        };
+        assert_eq!(
+            resolve(&real, false),
+            Err(StationBuildError::LanxiHardwareOff {
+                address: real.clone()
+            })
+        );
+        assert_eq!(
+            resolve(&real, true).unwrap().station,
+            StationClass::LanxiReal
+        );
+        for hardware in [false, true] {
+            assert_eq!(
+                resolve(&emulated, hardware).unwrap().station,
+                StationClass::LanxiEmulated
+            );
+        }
+        for e in [emulator, module] {
+            assert!(e.commands().iter().all(|c| c.starts_with("GET ")));
+        }
+    }
+
+    /// The feature is off unless a build asks for it, and nothing that makes a release does.
+    #[test]
+    fn no_release_is_built_with_lanxi_hardware() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../");
+        let read = |p: &str| std::fs::read_to_string(format!("{root}{p}")).expect(p);
+        for manifest in [
+            "crates/hertzforge-station/Cargo.toml",
+            "crates/sds-control/Cargo.toml",
+        ] {
+            let text = read(manifest);
+            assert!(text.contains("\nlanxi-hardware = ["), "{manifest}");
+            assert!(!text.contains("\ndefault = "), "{manifest}");
+        }
+        for made_by in [
+            "desktop/packaging/build.sh",
+            "desktop/packaging/bundle_windows.sh",
+            "desktop/Cargo.toml",
+            "desktop/build.rs",
+            ".github/workflows/desktop.yml",
+            ".github/workflows/release.yml",
+            "scripts/release.sh",
+        ] {
+            let text = read(made_by);
+            assert!(!text.contains("lanxi-hardware"), "{made_by}");
+            assert!(!text.contains("--all-features"), "{made_by}");
+        }
+        assert!(read("desktop/packaging/build.sh")
+            .contains("cargo build --release --locked -p sds-control)"));
     }
 
     #[test]

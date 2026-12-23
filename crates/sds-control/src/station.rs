@@ -1900,6 +1900,10 @@ pub fn build_refusal(e: StationBuildError) -> MethodError {
             MethodError::named(ErrorCode::Refused, "experimental_not_acknowledged", text)
                 .with_detail(json!({"device": address}))
         }
+        StationBuildError::LanxiHardwareOff { address } => {
+            MethodError::named(ErrorCode::Refused, "lanxi_hardware_off", text)
+                .with_detail(json!({"device": address}))
+        }
     }
 }
 

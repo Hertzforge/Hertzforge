@@ -2038,6 +2038,7 @@ plain words: it never names a protocol method.
 | `no_dt9837_devices` | `refused` | The scan found no DT9837A | |
 | `no_lanxi_addresses` | (an entry's `unavailable`) | No LAN-XI module has been added by its address | |
 | `lanxi_no_answer` | `refused` | Nothing at the address answered as a LAN-XI module | `address` |
+| `lanxi_hardware_off` | `refused` | The module is a physical one, and this build of the service runs on the emulator alone | `device` |
 | `device_not_chosen` | `refused` | The DT9837A scan found more than one device and the selection named none | `found` |
 | `unsupported_product` | `refused` | The selected device is not a DT9837A (another variant) | `device`, `product` |
 | `experimental_not_acknowledged` | `refused` | A physical DT9837A was selected without `acknowledge_experimental` | `device` |
@@ -2829,8 +2830,8 @@ kind, `ni` or `lanxi` with no devices, `dt9837` without exactly one, or a `ptp` 
 `ni`, `dt9837` or `lanxi` on a service in Simulate mode. On `dt9837` also `dt9837_driver_unavailable`,
 `no_dt9837_devices`, `unsupported_product` and `experimental_not_acknowledged`: a physical card
 is selected only with `acknowledge_experimental: true`, which a client sends after the operator
-has confirmed it. On `lanxi` also `lanxi_no_answer` and `experimental_not_acknowledged`, the same
-way; a module that is not idle is refused `hardware_busy`, modules that cannot sample as one
+has confirmed it. On `lanxi` also `lanxi_no_answer`, `lanxi_hardware_off` for a physical module on a
+service not built to run on one, and `experimental_not_acknowledged`, the same way; a module that is not idle is refused `hardware_busy`, modules that cannot sample as one
 (a type that works alone, or no sample rate in common) are refused `arm_refused`, an emulated one
 with a physical one `mixed_simulated_and_real`, and the addresses are added to the list held. Selecting opens nothing: devices are opened when a run
 arms. `station.changed` (text event, to every connection when the selection or the scan

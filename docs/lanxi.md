@@ -9,6 +9,26 @@ of a module is from the vendor's published guide (LAN-XI Open API User Guide, BE
 2021) and has not been measured here. Before a recording on a module is relied on, put a known
 voltage on each input and check it in the recording.
 
+A release runs on the emulator alone. It lists a module and what the module says of itself, and refuses
+to use it. To run on a module, build Hertzforge for it.
+
+## Building for a Module
+
+From a copy of the source, set up as `CONTRIBUTING.md` says, this starts the application with a
+control service that runs on a module:
+
+```bash
+HERTZFORGE_DEV_LANXI=1 scripts/dev_app.sh
+```
+
+The control service alone is built so:
+
+```bash
+cargo build --release --locked -p sds-control --features lanxi-hardware
+```
+
+The rest of this page is about such a build, except where it speaks of the emulator.
+
 ## What It Does and Does Not Do
 
 | | |

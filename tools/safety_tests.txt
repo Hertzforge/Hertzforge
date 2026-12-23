@@ -887,6 +887,8 @@ hertzforge-hal-lanxi    tests/set.rs                          a_set_part_of_whic
 hertzforge-hal-lanxi    tests/set.rs                          a_set_claims_no_shared_clock                             arm-gate  a LAN-XI set claims no shared clock and no abort bound
 hertzforge-station      src/lanxi.rs                          a_lanxi_station_refuses_every_driven_run_and_allows_capture arm-gate      a LAN-XI station refuses every driven run for want of an abort bound
 hertzforge-station      src/lanxi.rs                          a_lanxi_class_is_what_the_module_says_it_is               arm-gate      a physical LAN-XI module is never taken for the emulator, whatever its address
+hertzforge-station      src/lanxi.rs                          a_build_without_lanxi_hardware_refuses_a_physical_module  arm-gate      a build not made for it refuses a physical LAN-XI module, and sends it nothing but a read
+hertzforge-station      src/lanxi.rs                          no_release_is_built_with_lanxi_hardware                   arm-gate      nothing that makes a release turns physical LAN-XI modules on
 hertzforge-station      src/lanxi.rs                          every_lanxi_refusal_is_typed                              arm-gate      a LAN-XI output, a stray input or an unacknowledged module is refused by name
 hertzforge-station      src/lanxi.rs                          a_lanxi_module_another_client_has_is_refused              arm-gate      a LAN-XI module another program has is refused
 hertzforge-station      src/lanxi.rs                          lanxi_modules_that_cannot_be_one_station_are_refused     arm-gate  an emulated LAN-XI module is never in a run with a real one, nor modules with no rate in common

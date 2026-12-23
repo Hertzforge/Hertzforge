@@ -63,7 +63,7 @@ pub mod lock;
 pub use lanxi::{
     lanxi_address, lanxi_class_of, lanxi_emulator, lanxi_station_from_answers, resolve_lanxi,
     scan_lanxi, LanxiAnswer, LanxiBinding, LanxiModule, LanxiSelection, LanxiSwitch, LanxiSync,
-    LANXI_EMULATOR_ENV,
+    LANXI_EMULATOR_ENV, LANXI_HARDWARE,
 };
 
 use hertzforge_hal::Backend;
@@ -637,6 +637,9 @@ pub enum StationBuildError {
     /// A physical module is an experimental station, and the selection did not
     /// acknowledge it.
     LanxiNotAcknowledged { address: String },
+    /// A physical module, in a build that runs on the emulator alone
+    /// ([`LANXI_HARDWARE`]).
+    LanxiHardwareOff { address: String },
 }
 
 impl std::fmt::Display for StationBuildError {
@@ -761,6 +764,12 @@ impl std::fmt::Display for StationBuildError {
                 f,
                 "the LAN-XI module at {address} is an experimental station and its selection was \
                  not acknowledged; select it again and acknowledge it."
+            ),
+            StationBuildError::LanxiHardwareOff { address } => write!(
+                f,
+                "this build of Hertzforge does not run on a physical LAN-XI module, and the one \
+                 at {address} is. The backend has not been measured on a module yet; a build \
+                 made for trying it is described in docs/lanxi.md."
             ),
         }
     }

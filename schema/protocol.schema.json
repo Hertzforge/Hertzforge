@@ -1615,7 +1615,7 @@
                "feasibility_exceeded", "override_not_needed", "arm_refused",
                "ni_driver_unavailable", "no_ni_devices", "scan_failed", "devices_absent",
                "dt9837_driver_unavailable", "no_dt9837_devices", "device_not_chosen", "unsupported_product", "experimental_not_acknowledged",
-               "no_lanxi_addresses", "lanxi_no_answer",
+               "no_lanxi_addresses", "lanxi_no_answer", "lanxi_hardware_off",
                "mixed_simulated_and_real", "mixed_timing_families", "not_enough_channels",
                "calibration_refused", "hardware_busy", "stale_revision", "table_invalid", "table_not_applied", "nothing_to_apply", "config_invalid",
                "shaker_record_invalid", "setup_invalid", "gate_failed", "prediction_exceeded", "identification_mismatch", "law_import_failed",

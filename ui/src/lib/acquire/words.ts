@@ -287,6 +287,7 @@ const REFUSAL_TITLES: Record<RefusalReason, string> = {
 	unsupported_product: 'Not a DT9837A',
 	no_lanxi_addresses: 'No LAN-XI Module Added',
 	lanxi_no_answer: 'No LAN-XI Module Answered',
+	lanxi_hardware_off: 'This Build Runs No LAN-XI Module',
 	experimental_not_acknowledged: 'Confirm the Experimental Station',
 	scan_failed: 'The Device Scan Failed',
 	devices_absent: 'Devices Not Found',

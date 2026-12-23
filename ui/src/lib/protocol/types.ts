@@ -1244,6 +1244,7 @@ export type RefusalReason =
 	| 'experimental_not_acknowledged'
 	| 'no_lanxi_addresses'
 	| 'lanxi_no_answer'
+	| 'lanxi_hardware_off'
 	| 'mixed_simulated_and_real'
 	| 'mixed_timing_families'
 	| 'not_enough_channels'
