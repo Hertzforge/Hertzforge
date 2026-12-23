@@ -8,13 +8,16 @@ a density over its width. A tone left in an autospectrum and enveloped with
 it is written as a density it never had, one that moves with the line
 spacing. This module does the separation in steps, each its own function:
 
-1. `broadband_floor` estimates the floor under the spectrum: at every line,
+1. `usable_band` finds where the spectrum rolls off toward either end, as
+   at an anti-alias filter, and only the band between is read.
+   `broadband_floor` estimates the floor under it: at every line,
    a straight line (on log density) through the medians of the two halves
    of a window about it, with the lines that stand over the floor left out
    and the estimate repeated.
 2. `find_candidates` takes every group of lines that rises a stated number
    of decibels over the floor, and never less than chance would lift one
-   line of a clean record at the spectrum's degrees of freedom.
+   line of a clean record at the spectrum's degrees of freedom. The rise is
+   a local one, over the lines on both its sides, so an edge is none.
 3. `read_evidence` puts each one through the published tests that tell a
    sine from narrowband random (below) and returns the numbers, with a
    suggestion and whether the tests agree.
@@ -168,6 +171,244 @@ MATCH_SHARE = 0.025
 SPEED_SHARE = 0.10
 
 
+#: a roll-off: the level falls this many dB within this many octaves and
+#: does not come back. That is 22 dB an octave, between a filter of third
+#: order and one of fourth; the response past a resonance falls at 12
+ROLL_DB, ROLL_OCTAVES = 15.0, 0.68
+#: and, where it falls this far at all, within this many. The flank of a
+#: resonance is as steep as a filter over the first part, and then is not
+FAR_DB, FAR_OCTAVES = 24.0, 1.22
+#: a level this far down past a roll-off is a stop band's, dB
+STOP_DB = 30.0
+#: how far under the pass band the usable band ends, dB
+BAND_END_DB = 2.5
+#: the lines a median smooths the level over before its rises are cut off,
+#: more than a tone fills under Hann
+SMOOTHED_LINES = 9
+
+
+# ---- the usable band --------------------------------------------------------
+
+@dataclass(frozen=True)
+class UsableBand:
+    """The part of a spectrum its tones and floor are read in: what
+    `usable_band` returns.
+
+    `low` and `high` are its ends in Hz and `first` and `last` the lines
+    there. `rolls_low` and `rolls_high` say that the end is a filter's
+    roll-off, and not the end of the spectrum.
+    """
+
+    low: float
+    high: float
+    first: int
+    last: int
+    rolls_low: bool = False
+    rolls_high: bool = False
+
+    @property
+    def lines(self) -> slice:
+        """The band's lines, to index a spectrum with."""
+        return slice(self.first, self.last + 1)
+
+    def describe(self) -> str:
+        """The band in words, each end that is a roll-off named."""
+        ends = [word for word, there in (('below', self.rolls_low),
+                                         ('above', self.rolls_high)) if there]
+        said = f'read from {self.low:.4g} to {self.high:.4g} Hz'
+        if ends:
+            said += f'; the spectrum rolls off {" and ".join(ends)}'
+        return said
+
+
+def _log_level(g: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """(log10 of the density, which lines hold any); NaN at the others."""
+    with np.errstate(invalid='ignore'):
+        written = np.isfinite(g) & (g > 0.0)
+    if written.any():
+        written &= g > np.max(g[written]) * 10.0 ** (-RANGE_DB / 10.0)
+    level = np.full(g.shape, np.nan)
+    level[written] = np.log10(g[written])
+    return level, written
+
+
+def _smoothed(level: np.ndarray) -> np.ndarray:
+    """The running median of a level, empty lines as low as a line can be.
+    A median leaves an edge where it is."""
+    from scipy.ndimage import median_filter
+
+    held = np.isfinite(level)
+    if not held.any():
+        return np.zeros(len(level))
+    lowest = np.max(level[held]) - RANGE_DB / 10.0
+    return median_filter(np.where(held, level, lowest), SMOOTHED_LINES,
+                         mode='nearest')
+
+
+def _two_sided(level: np.ndarray, width: int) -> np.ndarray:
+    """A level with every rise narrower than `width` lines cut off at the
+    higher of its two sides. An edge, which has one side only, is left as it
+    is, and so is a level that ends where the spectrum does."""
+    from scipy.ndimage import maximum_filter1d, minimum_filter1d
+
+    width = max(int(width), 1)
+    padded = np.pad(level, width, constant_values=np.inf)
+    least = minimum_filter1d(padded, width, mode='nearest')
+    # the second pass looks the other way, which an even width needs
+    return maximum_filter1d(least, width, mode='nearest',
+                            origin=0 if width % 2 else -1)[width:-width]
+
+
+def _octave_wide(level: np.ndarray, lines: int) -> np.ndarray:
+    """`_two_sided` on evenly spaced lines from the first up, over an octave
+    or `lines`, whichever is wider: a resonance and a narrow band are gone
+    from it at any resolution, and a pass band is not."""
+    n = len(level)
+    first = np.arange(n)
+    # line i is at i + 1 spacings, so an octave from it ends at 2i + 1
+    last = np.minimum(np.maximum(first + lines - 1, 2 * first + 1), n - 1)
+    # the least over every such stretch, then the most over the stretches a
+    # line is in, each from a table of powers of two
+    least = _over(level, first, last, np.minimum)
+    begins = np.searchsorted(last, first)
+    held = _over(least, begins, first, np.maximum)
+    start = min(lines, n)
+    held[:start] = np.maximum(held[:start],
+                              np.minimum.accumulate(level[:start]))
+    return held
+
+
+def _over(values: np.ndarray, first: np.ndarray, last: np.ndarray,
+          of: np.ufunc) -> np.ndarray:
+    """`of` over each stretch from `first` to `last`, both ends in it."""
+    table = [values]
+    while 2 ** len(table) <= len(values):
+        step = 2 ** (len(table) - 1)
+        table.append(of(table[-1][:-step], table[-1][step:]))
+    out = np.empty(len(first))
+    power = np.floor(np.log2(last - first + 1)).astype(int)
+    for k in np.unique(power):
+        at = power == k
+        out[at] = of(table[k][first[at]], table[k][last[at] - 2 ** k + 1])
+    return out
+
+
+def _within(octaves: np.ndarray, down: np.ndarray, most: float,
+            never: bool) -> np.ndarray:
+    """Whether each line's `down` is no more than `most` octaves on; `never`
+    where there is no such line."""
+    there = down < len(octaves)
+    return np.where(there, octaves[np.minimum(down, len(octaves) - 1)]
+                    - octaves <= most, never)
+
+
+def _roll_off(octaves: np.ndarray, level: np.ndarray) -> int | None:
+    """The last line before a level rolls off toward its end, or None.
+    `octaves` goes up outward; `level` is in dB."""
+    # the highest level from each line outward: what comes back is not down
+    left = np.maximum.accumulate(level[::-1])[::-1]
+    down = np.searchsorted(-left, -(left - ROLL_DB), side='left')
+    falls = _within(octaves, down, ROLL_OCTAVES, False)
+    falls &= _within(octaves, np.searchsorted(
+        -left, -(left - FAR_DB), side='left'), FAR_OCTAVES, True)
+    runs = _groups(falls, 0)
+    if not runs:
+        return None
+    # a step down to a level that still carries the record is inside the
+    # band; the first to reach a stop band ends it, or else the outermost
+    steep, _ = next(
+        (run for run in runs
+         if left[run[0]] - left[down[run[1]]] >= STOP_DB), runs[-1])
+    first = steep
+    # a gentle filter falls that fast only well past its corner: back to
+    # where the level begins to bend, at half the rate, and not an octave
+    bends = np.searchsorted(octaves, octaves + ROLL_OCTAVES / 2.0)
+    bends = left - left[np.minimum(bends, len(left) - 1)] >= ROLL_DB / 4.0
+    while (first > 0 and bends[first - 1]
+           and octaves[steep] - octaves[first - 1] <= 0.75):
+        first -= 1
+    inside = (octaves >= octaves[first] - 1.0) & (octaves <= octaves[first])
+    slope = 0.0
+    if inside.sum() >= 8:
+        slope = float(np.clip(np.polyfit(octaves[inside], level[inside], 1)[0],
+                              -12.0, 0.0))
+    held = (left[first] - BAND_END_DB
+            + slope * (octaves[first:] - octaves[first]))
+    under = np.flatnonzero(left[first:] < held)
+    return first + int(under[0]) - 1 if len(under) else None
+
+
+def usable_band(frequencies: Any, density: Any, *,
+                lines: int = FLOOR_LINES) -> UsableBand:
+    """The band of a spectrum between its filters' roll-offs.
+
+    Nearly every recorded signal ends in an anti-alias filter's roll-off,
+    and many begin at a high-pass corner. Past either the lines hold what
+    the filter left, and an edge has a floor on one side only, so nothing
+    there can be judged against its surroundings. An end is a roll-off where
+    the level falls `ROLL_DB` within `ROLL_OCTAVES`, and `FAR_DB` within
+    `FAR_OCTAVES` if that far, and does not come back before the spectrum
+    ends; the band stops where the level is
+    `BAND_END_DB` under the pass band. Rises narrower than an octave (or
+    half of `lines`) are cut off first, so a tone, a narrow band and the
+    fall past a resonance are not taken for one. A gentler fall is left in
+    the band, and the floor follows it. These numbers are this project's own.
+
+    A structure whose response falls as steeply as a filter, as two stages
+    of isolation do, reads as one: state the band then
+    (`find_tones(band=...)`).
+
+    Parameters
+    ----------
+    frequencies, density : array-like
+        The autospectrum and its evenly spaced lines, Hz.
+    lines : int, default `FLOOR_LINES`
+        As `broadband_floor` takes it.
+
+    Returns
+    -------
+    UsableBand
+        All the lines above 0 Hz where neither end rolls off.
+    """
+    f = np.asarray(frequencies, dtype=np.float64).ravel()
+    g = np.asarray(density, dtype=np.float64).ravel()
+    start = int(np.searchsorted(f, 0.0, side='right'))
+    f, end = f[start:], len(f) - 1
+    whole = UsableBand(float(f[0]), float(f[-1]), start, end)
+    level, written = _log_level(g[start:])
+    if written.sum() < 9 or abs(f[0] / (f[1] - f[0]) - 1.0) > 1e-3:
+        # an octave is counted in lines, so they start one spacing from 0
+        return whole
+    level = 10.0 * _octave_wide(_smoothed(level), max(int(lines) // 2, 1))
+    octaves = np.log2(f)
+    top = _roll_off(octaves, level)
+    bottom = _roll_off(-octaves[::-1], level[::-1])
+    first = 0 if bottom is None else len(f) - 1 - bottom
+    last = len(f) - 1 if top is None else top
+    if last - first < 8:
+        return whole
+    return UsableBand(float(f[first]), float(f[last]), start + first,
+                      start + last, bottom is not None, top is not None)
+
+
+def _band_of(f: np.ndarray, g: np.ndarray, lines: int,
+             band: UsableBand | Sequence[float] | None) -> UsableBand:
+    """The band given, as lines of this spectrum, or the one it has."""
+    if band is None:
+        return usable_band(f, g, lines=lines)
+    low, high = ((band.low, band.high) if isinstance(band, UsableBand)
+                 else (float(v) for v in band))
+    at = np.flatnonzero((f > 0.0) & (f >= low * (1.0 - 1e-9))
+                        & (f <= high * (1.0 + 1e-9)))
+    if len(at) < 9:
+        raise ValueError(f'the band from {low:g} to {high:g} Hz holds '
+                         f'{len(at)} lines; a floor is read over nine or more')
+    rolls = ((band.rolls_low, band.rolls_high)
+             if isinstance(band, UsableBand) else (False, False))
+    return UsableBand(float(f[at[0]]), float(f[at[-1]]), int(at[0]),
+                      int(at[-1]), *rolls)
+
+
 # ---- the floor -------------------------------------------------------------
 
 def _medians_line(level: np.ndarray, use: np.ndarray, half: int) -> np.ndarray:
@@ -212,7 +453,8 @@ def _edge(dof: float | None) -> float:
 
 
 def broadband_floor(density: Any, *, dof: float | None = None,
-                    lines: int = FLOOR_LINES) -> np.ndarray:
+                    lines: int = FLOOR_LINES,
+                    band: UsableBand | None = None) -> np.ndarray:
     """The broadband floor under an autospectrum, at every line of it.
 
     A tone fills a few lines of any window, so a median passes over it. The
@@ -220,7 +462,10 @@ def broadband_floor(density: Any, *, dof: float | None = None,
     floor that climbs or falls is followed, to the ends of the spectrum.
     Lines more than `EDGE_DB` over the estimate (more, where `dof` says that
     chance lifts them that far) are left out and it is read again, until the
-    lines left out stop changing.
+    lines left out stop changing. A line is left out only where it also
+    stands over the lines on both its sides: the edge of a pass band does
+    not, and leaving it out would let the stop band set the floor under the
+    pass band.
 
     Parameters
     ----------
@@ -235,6 +480,9 @@ def broadband_floor(density: Any, *, dof: float | None = None,
         The window, in lines. Features narrower than about a quarter of it
         are passed over, wider ones are followed; the default is this
         project's own.
+    band : UsableBand, optional
+        The lines to read it in (`usable_band`). No line outside is used,
+        and the floor there is NaN. Every line when omitted.
 
     Returns
     -------
@@ -245,13 +493,12 @@ def broadband_floor(density: Any, *, dof: float | None = None,
     if int(lines) < 9:
         raise ValueError('the floor is read over at least nine lines')
     g = np.asarray(density, dtype=np.float64).ravel()
-    with np.errstate(invalid='ignore'):
-        written = np.isfinite(g) & (g > 0.0)
-    if written.any():
-        written &= g > np.max(g[written]) * 10.0 ** (-RANGE_DB / 10.0)
-    level = np.full(g.shape, np.nan)
-    level[written] = np.log10(g[written])
+    out = np.full(g.shape, np.nan)
+    inside = slice(None) if band is None else band.lines
+    level, written = _log_level(g[inside])
     half = int(lines) // 2
+    smooth = _smoothed(level)
+    sides = _two_sided(smooth, int(lines))
     use = written.copy()
     over = np.log10(_edge(dof))
     if dof is not None:
@@ -259,13 +506,48 @@ def broadband_floor(density: Any, *, dof: float | None = None,
     floor = _medians_line(level, use, half)
     for _ in range(8):
         with np.errstate(invalid='ignore'):
-            kept = written & ~(level > floor + over)
+            kept = written & ~((level > floor + over) & (level > sides + over))
         if kept.sum() < 8 or np.array_equal(kept, use):
             break
         use = kept
         floor = _medians_line(level, use, half)
-    out = 10.0 ** floor
+    floor = _to_the_knee(floor, _two_sided(smooth, half), half,
+                         band is not None and band.rolls_high)
+    out[inside] = 10.0 ** floor
     return out if dof is None else out / _median_ratio(float(dof))
+
+
+def _sides(g: np.ndarray, lines: int, dof: float,
+           band: UsableBand | None = None) -> np.ndarray:
+    """The density at every line with each rise narrower than `lines` cut off
+    at the higher of its two sides; NaN outside the band."""
+    inside = slice(None) if band is None else band.lines
+    out = np.full(g.shape, np.nan)
+    out[inside] = 10.0 ** _two_sided(_smoothed(_log_level(g[inside])[0]),
+                                     int(lines)) / _median_ratio(dof)
+    return out
+
+
+def _to_the_knee(floor: np.ndarray, sides: np.ndarray, half: int,
+                 rolls_high: bool) -> np.ndarray:
+    """The floor brought down to the level itself over the first `half`
+    lines, and the last where the band ends in a roll-off: a level that
+    begins to roll off bends faster than a straight line through two medians
+    follows. The line at half the sample rate holds half a density, so an
+    end that is the spectrum's own is left."""
+    off = floor - sides
+    middle = off[half:-half] if len(off) > 4 * half else off
+    if not np.isfinite(middle).any():
+        return floor
+    # the level cut at its lower side is under its median by chance, by this
+    # much, and scatters about that
+    under = float(np.nanmedian(middle))
+    scatter = 1.4826 * float(np.nanmedian(np.abs(middle - under)))
+    most = sides + under + 2.0 * scatter
+    ends = np.arange(len(floor)) < half
+    if rolls_high:
+        ends |= ends[::-1]
+    return np.where(ends, np.fmin(floor, most), floor)
 
 
 # ---- candidates -------------------------------------------------------------
@@ -279,7 +561,9 @@ class Candidate:
     sides of its end lines; `peak` the tallest line's density, `floor` the
     floor under it and `rise_db` the one over the other. `spacing` is the
     line spacing. The rise is a density's and goes with the spacing: a sine
-    stands 3 dB higher over its floor at half the spacing.
+    stands 3 dB higher over its floor at half the spacing. `floor_lines` and
+    `band` are the floor's window and the band it was found with, kept so
+    that a later step reads the same floor.
     """
 
     frequency: float
@@ -292,6 +576,8 @@ class Candidate:
     floor: float
     rise_db: float
     spacing: float
+    floor_lines: int = FLOOR_LINES
+    band: UsableBand | None = None
 
 
 def _dof_of(psd: Psd, record: int, averaging: Averaging) -> float:
@@ -335,7 +621,9 @@ def _threshold(rise_db: float, chance: float, dof: float, lines: int) -> float:
 
 def smallest_sine(psd: Psd, record: int = 0, *, averaging: Averaging,
                   rise_db: float = RISE_DB, chance: float = CHANCE,
-                  floor_lines: int = FLOOR_LINES) -> np.ndarray:
+                  floor_lines: int = FLOOR_LINES,
+                  band: UsableBand | Sequence[float] | None = None
+                  ) -> np.ndarray:
     """The peak amplitude of the smallest sine `find_candidates` would see
     at each line.
 
@@ -346,12 +634,14 @@ def smallest_sine(psd: Psd, record: int = 0, *, averaging: Averaging,
     nothing found holds no sine larger than this, scatter aside.
 
     Parameters are those of `find_candidates`. Returns one amplitude per
-    line, in the record's units.
+    line, in the record's units; NaN outside the usable band, where no tone
+    is looked for.
     """
     f, g = _density_of(psd, record)
     dof = _dof_of(psd, record, averaging)
     ratio = _threshold(rise_db, chance, dof, len(f))
-    floor = broadband_floor(g, dof=dof, lines=floor_lines)
+    floor = broadband_floor(g, dof=dof, lines=floor_lines,
+                            band=_band_of(f, g, floor_lines, band))
     share = leakage(averaging).peak_share(0.5)
     return np.sqrt(2.0 * (ratio - 1.0) * floor * line_spacing(f) / share)
 
@@ -389,9 +679,14 @@ def _split(g: np.ndarray, first: int, last: int, ratio: float, tall: np.ndarray
 def find_candidates(psd: Psd, record: int = 0, *, averaging: Averaging,
                     rise_db: float = RISE_DB, chance: float = CHANCE,
                     floor_lines: int = FLOOR_LINES,
-                    low: float | None = None, high: float | None = None
+                    low: float | None = None, high: float | None = None,
+                    band: UsableBand | Sequence[float] | None = None
                     ) -> list[Candidate]:
     """The groups of lines that stand over the broadband floor.
+
+    A candidate is a rise with floor on both its sides, narrower than the
+    floor's window. The edge of a pass band has it on one side only, and is
+    never one, however far it stands over the stop band.
 
     Parameters
     ----------
@@ -414,7 +709,10 @@ def find_candidates(psd: Psd, record: int = 0, *, averaging: Averaging,
     floor_lines : int, default `FLOOR_LINES`
         As `broadband_floor`'s `lines`.
     low, high : float, optional
-        Look only between these, Hz.
+        Look only between these, Hz. The floor is still read over the band.
+    band : UsableBand or (float, float), optional
+        The band the floor and the tones are read in, Hz; `usable_band`'s
+        when omitted. Give (0, inf) for every line.
 
     Returns
     -------
@@ -433,7 +731,10 @@ def find_candidates(psd: Psd, record: int = 0, *, averaging: Averaging,
     spacing = line_spacing(f)
     dof = _dof_of(psd, record, averaging)
     ratio = _threshold(rise_db, chance, dof, len(f))
-    floor = broadband_floor(g, dof=dof, lines=floor_lines)
+    band = _band_of(f, g, floor_lines, band)
+    floor = broadband_floor(g, dof=dof, lines=floor_lines, band=band)
+    # a rise is held to the higher of its two sides as well as to the floor
+    stood = np.fmax(floor, _sides(g, floor_lines, dof, band))
     kernel = leakage(averaging)
     looked = f > 0.0
     looked &= g > np.max(g) * 10.0 ** (-RANGE_DB / 10.0)
@@ -442,8 +743,8 @@ def find_candidates(psd: Psd, record: int = 0, *, averaging: Averaging,
     if high is not None:
         looked &= f <= float(high)
     with np.errstate(invalid='ignore'):
-        tall = looked & (g > ratio * floor)
-        edge = looked & (g > _edge(dof) * floor)
+        tall = looked & (g > ratio * stood)
+        edge = looked & (g > _edge(dof) * stood)
     # two estimates of one level differ by chance, more so the fewer the
     # degrees of freedom: a valley is one only past that
     valley = max(10.0 ** (VALLEY_DB / 10.0), float(f_law.isf(1e-4, dof, dof)))
@@ -462,7 +763,7 @@ def find_candidates(psd: Psd, record: int = 0, *, averaging: Averaging,
             low=float(f[first] - spacing / 2), high=float(f[last] + spacing / 2),
             peak=float(g[top]), floor=float(floor[top]),
             rise_db=float(10.0 * np.log10(g[top] / floor[top])),
-            spacing=spacing))
+            spacing=spacing, floor_lines=int(floor_lines), band=band))
     # a strong sine's side lobes stand over a low floor as groups of their
     # own: under Hamming, 43 dB down and a few lines off
     kept: list[Candidate] = []
@@ -689,7 +990,10 @@ def read_evidence(candidate: Candidate, psd: Psd, record: int = 0, *,
     f, g = _density_of(psd, record)
     spacing = candidate.spacing
     if floor is None:
-        floor = broadband_floor(g, dof=_dof_of(psd, record, averaging))
+        floor = broadband_floor(
+            g, dof=_dof_of(psd, record, averaging),
+            lines=candidate.floor_lines,
+            band=_band_of(f, g, candidate.floor_lines, candidate.band))
     kernel = leakage(averaging)
     lines = np.arange(candidate.first, candidate.last + 1)
     above = np.maximum(g[lines] - floor[lines], 0.0)
@@ -910,7 +1214,7 @@ def _read(candidate: Candidate, evidence: Evidence, f: np.ndarray,
     lines = np.arange(max(candidate.first - reach, 0),
                       min(candidate.last + reach, len(f) - 1) + 1)
     own = (lines >= candidate.first) & (lines <= candidate.last)
-    lines = lines[own | ~taken[lines]]
+    lines = lines[(own | ~taken[lines]) & np.isfinite(floor[lines])]
     above = g[lines] - floor[lines]
     mean_square = max(float(np.sum(above)) * candidate.spacing, 0.0)
     return FoundTone(
@@ -1042,6 +1346,9 @@ class ToneFinding:
     `tones` the `FoundTone`s in order of frequency and `families` the
     `ToneFamily`s among them, indexing `tones`. `source` is the record's
     (`DataArray.source`): a simulated record's tones are simulated.
+    `band` is the band they were looked for in, outside which `floor` is NaN,
+    and `floor_lines` the floor's window: `lift` uses both. `notes` says what
+    was not looked at.
     """
 
     psd: Psd
@@ -1050,6 +1357,9 @@ class ToneFinding:
     tones: tuple[FoundTone, ...]
     families: tuple[ToneFamily, ...]
     source: str | None = None
+    floor_lines: int = FLOOR_LINES
+    band: UsableBand | None = None
+    notes: tuple[str, ...] = ()
 
     def confirmed(self, kinds: Sequence[str | None] | None = None
                   ) -> ToneFinding:
@@ -1063,15 +1373,18 @@ class ToneFinding:
             tone.confirm(kind) for tone, kind in zip(self.tones, kinds)))
 
     def lift(self, tolerance: float = BALANCE) -> LiftedFloor:
-        """The floor with these tones off it (`lift_tones`)."""
+        """The floor with these tones off it (`lift_tones`), read with the
+        window and in the band the tones were found with."""
         return lift_tones(self.psd, self.tones, averaging=self.averaging,
-                          tolerance=tolerance)
+                          tolerance=tolerance, floor_lines=self.floor_lines,
+                          band=self.band)
 
 
 def find_tones(history: TimeHistory, record: int = 0, *,
                averaging: Averaging | None = None, rise_db: float = RISE_DB,
                chance: float = CHANCE, floor_lines: int = FLOOR_LINES,
-               low: float | None = None, high: float | None = None
+               low: float | None = None, high: float | None = None,
+               band: UsableBand | Sequence[float] | None = None
                ) -> ToneFinding:
     """Find the tones of one record, judge each and read its level.
 
@@ -1086,7 +1399,7 @@ def find_tones(history: TimeHistory, record: int = 0, *,
         The frames the spectrum is averaged over; the history's own when
         omitted. The frame length sets the resolution, so there is no
         default. The tests read the span the frames cover.
-    rise_db, chance, floor_lines, low, high
+    rise_db, chance, floor_lines, low, high, band
         As in `find_candidates`.
 
     Returns
@@ -1125,11 +1438,24 @@ def find_tones(history: TimeHistory, record: int = 0, *,
         psd = psd.as_psd()
     psd.source = history.source
     f, g = _density_of(psd, 0)
+    band = _band_of(f, g, floor_lines, band)
     floor = broadband_floor(g, dof=_dof_of(psd, 0, averaging),
-                            lines=floor_lines)
-    candidates = find_candidates(psd, 0, averaging=averaging, rise_db=rise_db,
-                                 chance=chance, floor_lines=floor_lines,
-                                 low=low, high=high)
+                            lines=floor_lines, band=band)
+    asked = {'averaging': averaging, 'rise_db': rise_db, 'chance': chance,
+             'floor_lines': floor_lines, 'low': low, 'high': high}
+    candidates = find_candidates(psd, 0, band=band, **asked)
+    notes = []
+    if band.rolls_low or band.rolls_high:
+        notes.append(band.describe())
+        # a clock or a mains line can stand in a stop band: said, not judged
+        beyond = [c.frequency for c in find_candidates(
+            psd, 0, band=(0.0, np.inf), **asked)
+            if not band.low <= c.frequency <= band.high]
+        if beyond:
+            notes.append(
+                f'{len(beyond)} rise{"s" * (len(beyond) != 1)} outside that '
+                'band not judged: ' + ', '.join(f'{v:.4g}' for v in beyond[:5])
+                + (' Hz and on' if len(beyond) > 5 else ' Hz'))
     taken = np.zeros(len(f), dtype=bool)
     for one_candidate in candidates:
         taken[one_candidate.first:one_candidate.last + 1] = True
@@ -1155,7 +1481,7 @@ def find_tones(history: TimeHistory, record: int = 0, *,
                 tones[i] = replace(tones[i], family=k, order=order)
     tones = [replace(tone, source=history.source) for tone in tones]
     return ToneFinding(psd, averaging, floor, tuple(tones), tuple(families),
-                       history.source)
+                       history.source, int(floor_lines), band, tuple(notes))
 
 
 # ---- off the floor -------------------------------------------------------------
@@ -1170,6 +1496,12 @@ class LiftedFloor:
     `floor_mean_square` and `tones_mean_square` the two parts', and `error`
     how far they are from the total together, as a share of it. `balanced`
     says whether that is within `tolerance`.
+
+    `not_tones` is the mean square that was taken from under the level on
+    both sides of the tones. No tone holds that, so it counts as missing: a
+    floor set too low takes real broadband with the tones, and what was
+    taken would otherwise be balanced by calling it theirs. `band` is the
+    band the floor was read in.
     """
 
     floor: Psd
@@ -1179,12 +1511,14 @@ class LiftedFloor:
     floor_mean_square: float
     tones_mean_square: float
     tolerance: float
+    not_tones: float = 0.0
+    band: UsableBand | None = None
 
     @property
     def error(self) -> float:
-        """(floor + tones - total)/total."""
+        """(floor + tones - not_tones - total)/total."""
         return (self.floor_mean_square + self.tones_mean_square
-                - self.total) / self.total
+                - self.not_tones - self.total) / self.total
 
     @property
     def balanced(self) -> bool:
@@ -1193,16 +1527,17 @@ class LiftedFloor:
 
 
 def lift_tones(psd: Psd, tones: Sequence[FoundTone], record: int = 0, *,
-               averaging: Averaging, tolerance: float = BALANCE
+               averaging: Averaging, tolerance: float = BALANCE,
+               floor_lines: int | None = None,
+               band: UsableBand | Sequence[float] | None = None
                ) -> LiftedFloor:
     """The spectrum with the tones' lines replaced by the floor.
 
     Across each tone's lines, and as many beside them as the window leaks
     into, the floor is a straight line on log axes between its levels either
-    side; at the end of the spectrum, the level of the one side. Every other
-    line is as measured. What was taken is what the tones hold, so floor and
-    tones add up to the record's mean square, and `LiftedFloor.error` says
-    how nearly.
+    side; at an end of the band, the floor itself. Every other line is as
+    measured. What was taken is what the tones hold, so floor and tones add
+    up to the record's mean square, and `LiftedFloor.error` says how nearly.
 
     Parameters
     ----------
@@ -1217,6 +1552,9 @@ def lift_tones(psd: Psd, tones: Sequence[FoundTone], record: int = 0, *,
     tolerance : float, default `BALANCE`
         The largest `error` called balanced, a share of the mean square;
         this project's own.
+    floor_lines, band : optional
+        As in `find_candidates`. The ones the tones were found with when
+        omitted; tones found with different ones need them stated.
 
     Returns
     -------
@@ -1228,6 +1566,13 @@ def lift_tones(psd: Psd, tones: Sequence[FoundTone], record: int = 0, *,
 
     f, g = _density_of(psd, record)
     reach = leakage(averaging).half_width
+    tones = list(tones)
+    if floor_lines is None:
+        floor_lines = _one({t.candidate.floor_lines for t in tones},
+                           'floor_lines', FLOOR_LINES)
+    if band is None:
+        band = _one({t.candidate.band for t in tones}, 'band', None)
+    band = _band_of(f, g, floor_lines, band)
     removed = np.zeros(len(f), dtype=bool)
     for tone in tones:
         c = tone.candidate
@@ -1235,15 +1580,17 @@ def lift_tones(psd: Psd, tones: Sequence[FoundTone], record: int = 0, *,
             raise ValueError(f'the tone at {tone.frequency:.4g} Hz was found '
                              'on other lines than this spectrum\'s')
         removed[max(c.first - reach, 0):c.last + reach + 1] = True
-    floor = broadband_floor(g, dof=_dof_of(psd, record, averaging))
+    removed[:band.first] = removed[band.last + 1:] = False
+    dof = _dof_of(psd, record, averaging)
+    floor = broadband_floor(g, dof=dof, lines=floor_lines, band=band)
     out = g.copy()
     for a, b in _groups(removed, 0):
-        below = a - 1 if a > 0 and f[a - 1] > 0.0 else None
-        above = b + 1 if b < len(f) - 1 else None
+        below = a - 1 if a > band.first else None
+        above = b + 1 if b < band.last else None
         if below is None and above is None:
             raise ValueError('the tones cover every line: no floor is left')
         if below is None or above is None:
-            out[a:b + 1] = floor[above if below is None else below]
+            out[a:b + 1] = floor[a:b + 1]
             continue
         out[a:b + 1] = log_interpolate(f[a:b + 1], f[[below, above]],
                                        floor[[below, above]])
@@ -1255,11 +1602,22 @@ def lift_tones(psd: Psd, tones: Sequence[FoundTone], record: int = 0, *,
                comment='broadband floor, tones taken off')
     made.interpolation = 'bin'
     made.source = source_of([psd.source, *(tone.source for tone in tones)])
-    made.statistical_dof = np.array([_dof_of(psd, record, averaging)])
+    made.statistical_dof = np.array([dof])
+    # what lay under both sides of a rise was never the rise's
+    under = np.maximum(_sides(g, floor_lines, dof) - out, 0.0)
     return LiftedFloor(
         made, tuple(tones), removed, float(np.sum(g)) * spacing,
         float(np.sum(out)) * spacing,
-        float(sum(tone.mean_square for tone in tones)), float(tolerance))
+        float(sum(tone.mean_square for tone in tones)), float(tolerance),
+        float(np.sum(under[removed])) * spacing, band)
+
+
+def _one(found: set[Any], what: str, otherwise: Any) -> Any:
+    """The one setting tones were found with."""
+    if len(found) > 1:
+        raise ValueError(f'the tones were found with different settings: '
+                         f'state {what}')
+    return found.pop() if found else otherwise
 
 
 # ---- a tone that moves ---------------------------------------------------------

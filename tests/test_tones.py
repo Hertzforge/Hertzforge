@@ -14,7 +14,9 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
+from scipy import signal
 
+from hertzforge.core import tones
 from hertzforge.core.averaging import Averaging
 from hertzforge.core.data import SIM, Specification, TimeHistory
 from hertzforge.core.field_limit import field_limit, gather
@@ -370,8 +372,8 @@ def test_a_simulated_tone_makes_the_floor_it_left_simulated(mixture):
     found = _find(mixture).confirmed()
     plain = lift_tones(found.psd, found.tones, averaging=found.averaging)
     assert plain.floor.source is None
-    tones = [replace(found.tones[0], source=SIM), *found.tones[1:]]
-    assert lift_tones(found.psd, tones, averaging=found.averaging
+    marked = [replace(found.tones[0], source=SIM), *found.tones[1:]]
+    assert lift_tones(found.psd, marked, averaging=found.averaging
                       ).floor.source == SIM
 
 
@@ -603,3 +605,172 @@ def test_the_width_ratio_is_of_the_window_s_own_sine():
             == pytest.approx(1.0, abs=0.03)
     share = leakage('hann').share(np.arange(-3, 4))
     assert np.sum(share) ** 2 / np.sum(share ** 2) == pytest.approx(2.0, rel=0.01)
+
+
+# ---- a filter's edge ---------------------------------------------------------
+
+EDGE_RATE = 2000.0
+
+
+def _filtered(sos, seed, tone=None, seconds=60.0):
+    """White noise through a filter over an instrument's own floor, 60 dB
+    down, with the density put in at any frequency."""
+    n = int(seconds * EDGE_RATE)
+    rng = np.random.default_rng(seed)
+    x = signal.sosfilt(sos, rng.standard_normal(n))
+    x += 1e-3 * rng.standard_normal(n)
+    if tone is not None:
+        x += tone[1] * np.sin(2.0 * np.pi * tone[0] * np.arange(n) / EDGE_RATE)
+    return TimeHistory(np.arange(n) / EDGE_RATE, x[None],
+                       response_dof=['1Z+'], ordinate_dim=['acceleration'])
+
+
+def _true_density(sos, f):
+    _, h = signal.sosfreqz(sos, f, fs=EDGE_RATE)
+    return (np.abs(h) ** 2 + 1e-6) * 2.0 / EDGE_RATE
+
+
+def _edge_of(kind, order, corner):
+    if kind == 'elliptic':
+        return signal.ellip(order, 0.1, 60.0, corner, output='sos')
+    if kind == 'high-pass':
+        return signal.butter(order, corner, 'high', output='sos')
+    return signal.butter(order, corner, output='sos')
+
+
+def _find_filtered(history, length=2000, **options):
+    return find_tones(history, averaging=Averaging(length, 0.5).filled(
+        history.ordinate.shape[1], EDGE_RATE), **options)
+
+
+@pytest.mark.parametrize('order', [4, 5, 6, 7, 8])
+@pytest.mark.parametrize('kind', ['Butterworth', 'elliptic'])
+def test_the_edge_of_a_pass_band_is_no_tone(kind, order):
+    """150 records without a tone over the ten cases, at three cutoffs."""
+    for corner in (0.3, 0.78, 0.9):
+        sos = _edge_of(kind, order, corner)
+        for seed in range(5):
+            found = _find_filtered(_filtered(sos, seed))
+            assert found.tones == ()
+            assert found.band.rolls_high and not found.band.rolls_low
+            # an elliptic filter of low order holds on past its cutoff
+            assert found.band.high == pytest.approx(1000.0 * corner, rel=0.2)
+            assert 'rolls off above' in found.notes[0]
+            assert np.isnan(found.floor[found.band.last + 1:]).all()
+
+
+@pytest.mark.parametrize('order, corner', [(4, 0.02), (4, 0.05), (8, 0.05)])
+def test_a_high_pass_corner_is_no_tone(order, corner):
+    sos = _edge_of('high-pass', order, corner)
+    for seed in range(20):
+        found = _find_filtered(_filtered(sos, seed))
+        assert found.tones == () and not found.band.rolls_high
+
+
+@pytest.mark.parametrize('kind, order, corner', [
+    ('Butterworth', 4, 0.3), ('Butterworth', 6, 0.78), ('Butterworth', 8, 0.9),
+    ('elliptic', 4, 0.78), ('elliptic', 8, 0.3), ('high-pass', 8, 0.05)])
+def test_a_tone_by_the_edge_is_found_and_the_floor_there_is_true(
+        kind, order, corner):
+    """The floor is held to the density put in, at every line of the usable
+    band, as the mean over ten records: one record's scatters."""
+    sos = _edge_of(kind, order, corner)
+    at = 1000.0 * corner * (1.1 if kind == 'high-pass' else 0.95) + 0.3
+    off, seen = np.zeros(1001), np.zeros(1001)
+    for seed in range(10):
+        found = _find_filtered(_filtered(sos, seed, (at, 0.3)))
+        tone, = found.tones
+        assert tone.frequency == pytest.approx(at, abs=0.1)
+        assert tone.amplitude == pytest.approx(0.3, rel=0.05)
+        lifted = found.lift()
+        assert lifted.balanced and lifted.band == found.band
+        f = found.psd.abscissa
+        # the lines lifted, and the floor elsewhere: the rest is as measured
+        floor = np.where(lifted.removed, lifted.floor.ordinate[0].real,
+                         found.floor)
+        lines = found.band.lines
+        off[lines] += 10.0 * np.log10(floor[lines]
+                                      / _true_density(sos, f[lines]))
+        seen[lines] += 1
+    every = seen == 10
+    assert every.sum() > 250
+    assert np.max(np.abs(off[every] / 10.0)) < 1.0
+
+
+def test_a_rise_in_the_stop_band_is_said_and_not_judged():
+    sos = _edge_of('Butterworth', 8, 0.5)
+    history = _filtered(sos, 3, (800.0, 0.05))
+    found = _find_filtered(history)
+    assert found.tones == ()
+    assert any('not judged' in note and '800' in note for note in found.notes)
+    stated = _find_filtered(history, band=(700.0, 1000.0))
+    assert [round(t.frequency) for t in stated.tones] == [800]
+
+
+def test_the_fall_past_a_resonance_is_not_a_filter_s():
+    """12 dB an octave: the band stays whole and a tone up there is found."""
+    def resonance(f):
+        r = f / 50.0
+        return 1.0 / ((1.0 - r ** 2) ** 2 + (r / 25.0) ** 2)
+
+    found = _find(_noise(4, shape=resonance) + _sine(500.2, 0.02))
+    assert not found.band.rolls_high
+    assert any(abs(t.frequency - 500.2) < 0.1 for t in found.tones)
+
+
+def test_taking_real_broadband_unbalances_the_lift(monkeypatch):
+    """A floor read 10 dB low under a band takes the broadband with it. What
+    is taken is the tones' in name, so only the level beside them shows it."""
+    found = _find(_noise(1) + _band(3, 0.5, 600.0, 612.0))
+    good = found.lift()
+    assert good.balanced and good.not_tones < 1e-3 * good.total
+
+    def low(*args, **options):
+        return 0.1 * broadband_floor(*args, **options)
+
+    tone, = found.confirmed().tones
+    c = tone.candidate
+    taken = 0.9 * FLOOR * (c.last - c.first + 200)
+    greedy = replace(tone, band_mean_square=tone.mean_square + taken,
+                     candidate=replace(c, first=c.first - 100,
+                                       last=c.last + 100))
+    monkeypatch.setattr(tones, 'broadband_floor', low)
+    bad = lift_tones(found.psd, [greedy], averaging=found.averaging)
+    # by the parts alone it balances
+    parts = bad.floor_mean_square + bad.tones_mean_square
+    assert parts == pytest.approx(bad.total, rel=0.05)
+    assert bad.not_tones == pytest.approx(taken, rel=0.15)
+    assert not bad.balanced and bad.error < -0.05
+
+
+# ---- one floor from finding to lifting -----------------------------------------
+
+def test_the_lift_reads_the_floor_the_tones_were_found_with():
+    """Under a tone on the flank of a resonance, a narrow window follows the
+    floor and the usual one does not."""
+    def resonance(f):
+        r = f / 200.0
+        return 1.0 / ((1.0 - r ** 2) ** 2 + (r / 5.0) ** 2)
+
+    found = _find(_noise(6, shape=resonance) + _sine(215.0, 3.0),
+                  floor_lines=33)
+    assert found.floor_lines == 33
+    lifted = found.lift()
+    at = np.flatnonzero(lifted.removed)
+    f = found.psd.abscissa[at]
+    true = FLOOR * resonance(f)
+    near = np.abs(f - 215.0) < 3.0
+    off = 10.0 * np.log10(lifted.floor.ordinate[0].real[at] / true)
+    assert np.max(np.abs(off[near])) < 1.5
+    # called by itself, it takes the setting from the tones
+    alone = lift_tones(found.psd, found.tones, averaging=found.averaging)
+    np.testing.assert_array_equal(alone.floor.ordinate, lifted.floor.ordinate)
+
+
+def test_tones_of_two_settings_need_one_stated():
+    x = _noise(1) + _sine(100.0, 1.0) + _sine(500.0, 1.0)
+    a, b = _find(x), _find(x, floor_lines=65)
+    mixed = [a.tones[0], b.tones[1]]
+    with pytest.raises(ValueError, match='state floor_lines'):
+        lift_tones(a.psd, mixed, averaging=a.averaging)
+    lift_tones(a.psd, mixed, averaging=a.averaging, floor_lines=129)
