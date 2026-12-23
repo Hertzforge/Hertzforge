@@ -1796,13 +1796,21 @@ def remove_trend(values: ArrayLike, valid: ArrayLike | None = None, *,
 
 def high_pass(values: ArrayLike, sample_rate: float,
               valid: ArrayLike | None = None, *,
-              corner: float | None = None, order: int = 4) -> Repaired:
+              corner: float | None = None, order: int = 4,
+              pyroshock: bool = False, highest: float | None = None
+              ) -> Repaired:
     """A channel high-passed with no phase shift, by the design of
     `core.filters`, near ten over the record's length unless `corner` is
     given in Hz.
 
     Across a gap the filter runs over a straight line, so that the slow
     drift it takes out carries through; the gap stays masked.
+
+    A corner too high can hide a pyroshock's zero shift, which says the
+    record is not to be used. With `pyroshock`, a corner over
+    `core.shock_environment.highest_high_pass` is refused: 20 Hz or 0.1
+    percent of `highest`, the highest frequency of interest in Hz,
+    whichever is lower. The corner taken by default is held to it too.
     """
     from .filters import Filtering, design, threaded_sosfiltfilt
 
@@ -1812,6 +1820,18 @@ def high_pass(values: ArrayLike, sample_rate: float,
         raise ValueError('a channel with no valid samples has no trend to '
                          'filter')
     corner = 10.0 * rate / x.size if corner is None else float(corner)
+    if pyroshock:
+        from .shock_environment import highest_high_pass
+
+        if highest is None:
+            raise ValueError('state the highest frequency of interest: a '
+                             'pyroshock\'s corner is held to a share of it')
+        most = highest_high_pass(highest)
+        if corner > most * (1.0 + 1e-9):
+            raise ValueError(
+                f'a pyroshock read to {highest:g} Hz is high-passed at '
+                f'{most:g} Hz or lower, not {corner:g} Hz: a higher corner '
+                'can hide a zero shift')
     filtering = Filtering(low=corner, order=order)
     at = np.arange(x.size)
     bridged = np.interp(at, at[ok], x[ok])

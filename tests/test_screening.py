@@ -786,6 +786,24 @@ def test_the_captures_of_one_channel_keep_the_bands_of_all():
     assert said.bands_not_valid == {'1Z+': ((0.0, 20.0), (50.0, 60.0))}
 
 
+def test_a_pyroshock_is_not_high_passed_over_its_ceiling():
+    x = np.random.default_rng(1).standard_normal(100000)
+    rate = 100000.0
+    # 0.1 percent of 10 kHz is 10 Hz, and of 40 kHz over the 20 Hz there is
+    for highest, most in ((10000.0, 10.0), (40000.0, 20.0)):
+        out = high_pass(x, rate, corner=most, pyroshock=True, highest=highest)
+        assert out.repair.settings['corner'] == most
+        with pytest.raises(ValueError, match='zero shift'):
+            high_pass(x, rate, corner=1.01 * most, pyroshock=True,
+                      highest=highest)
+    with pytest.raises(ValueError, match='highest frequency'):
+        high_pass(x, rate, corner=5.0, pyroshock=True)
+    # ten over a tenth of a second is 100 Hz, and nobody asked for it
+    with pytest.raises(ValueError, match='not 100 Hz'):
+        high_pass(x[:10000], rate, pyroshock=True, highest=10000.0)
+    assert high_pass(x, rate, corner=50.0).repair.settings['corner'] == 50.0
+
+
 def test_a_matrix_short_of_frames_says_so():
     history = synthetic(1.0, channels=4)
     settings = Averaging(1000, frames=2)
