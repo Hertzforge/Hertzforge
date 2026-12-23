@@ -162,7 +162,7 @@ fn scored(case: &Case, change: &str, at: Option<usize>) -> (String, String) {
         }
         match f.state() {
             FinderState::Held(h) if holds < 20 => {
-                if *h == Hold::NotRepeatable {
+                if f.repeat_reading().is_none() || *h == Hold::NotRepeatable {
                     survey = "held".into();
                 }
                 holds += 1;
@@ -190,11 +190,16 @@ fn scored(case: &Case, change: &str, at: Option<usize>) -> (String, String) {
             switched.push(switch.load(Ordering::Relaxed));
         }
     }
-    let reading = f
-        .repeat_reading()
-        .expect("two surveys")
-        .worst_third_octave
-        .value;
+    // A run may stop for good before its second survey is done: that has no reading.
+    let reading = f.repeat_reading().map(|r| r.worst_third_octave.value);
+    if reading.is_none() {
+        eprintln!(
+            "{about}: no second survey, {:?}, {:?}",
+            f.state(),
+            f.notes()
+        );
+    }
+    let reading = reading.unwrap_or(f64::NAN);
     let surveys = format!(
         "{about},{},{reading:.4},{:.4}\n",
         if survey.is_empty() {
