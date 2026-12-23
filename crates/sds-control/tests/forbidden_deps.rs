@@ -287,9 +287,10 @@ const REVIEWED_CONTROLLER_CRATES: &[&str] = &[
 /// `serde` and `serde_json` (all MIT or Apache-2.0). It connects only to the module's
 /// address it is given, and only `hertzforge-hal-lanxi` depends on it.
 ///
-/// `hertzforge-hal-lanxi` was written here as well (2026-12-22): so far an emulated
-/// LAN-XI module on this machine, for the backend and its tests. Its `[dependencies]`
-/// are `serde_json` alone. deny.toml lets only the station factory name it, and no
+/// `hertzforge-hal-lanxi` was written here as well (2026-12-22): the LAN-XI backend for
+/// a module's inputs, and an emulated module on this machine for its tests. Its
+/// `[dependencies]` are `hertzforge-hal`, `hertzforge-channel-table`,
+/// `hertzforge-lanxi-proto` and `serde_json`. deny.toml lets only the station factory name it, and no
 /// crate depends on it yet.
 const IMPORTED_CONTROLLER_CRATES: &[&str] = &[
     "hertzforge-calibration",

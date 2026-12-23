@@ -98,6 +98,8 @@ pub enum Fault {
     /// Answer each command from now on with 202, and be in its new state only this long
     /// after (page 92).
     AcceptOnly(Duration),
+    /// Refuse the next command with this path under `/rest/rec/`, with 403.
+    Refuse(&'static str),
 }
 
 impl Fault {
@@ -110,7 +112,10 @@ impl Fault {
             | Fault::Quality(i, _)
             | Fault::Garbage(i)
             | Fault::Rescale(i) => Some(i),
-            Fault::StartLate(..) | Fault::SlowAnswers(_) | Fault::AcceptOnly(_) => None,
+            Fault::StartLate(..)
+            | Fault::SlowAnswers(_)
+            | Fault::AcceptOnly(_)
+            | Fault::Refuse(_) => None,
         }
     }
 }
@@ -134,6 +139,7 @@ struct Inner {
     started: Option<Instant>,
     slow: Duration,
     accept_only: Duration,
+    refuse: Option<&'static str>,
     /// The state still reported, and until when, after an accepted command.
     busy: Option<(State, Instant)>,
     late: Option<(u32, u64)>,
@@ -184,6 +190,7 @@ impl Emulator {
                 started: None,
                 slow: Duration::ZERO,
                 accept_only: Duration::ZERO,
+                refuse: None,
                 busy: None,
                 late: None,
                 commands: Vec::new(),
@@ -212,6 +219,7 @@ impl Emulator {
         match fault {
             Fault::SlowAnswers(d) => i.slow = d,
             Fault::AcceptOnly(d) => i.accept_only = d,
+            Fault::Refuse(command) => i.refuse = Some(command),
             Fault::StartLate(input, by) => i.late = Some((input, by)),
             _ => {
                 for s in i.streams.iter().filter(|s| Some(s.input) == fault.input()) {
@@ -351,6 +359,10 @@ fn answer(module: &Arc<Module>, method: &str, path: &str, body: &[u8]) -> Answer
     let shown = i.busy.map_or(i.state, |(s, _)| s);
     i.commands.push(format!("{method} {path}"));
     let command = path.strip_prefix("/rest/rec/").unwrap_or("");
+    if method != "GET" && i.refuse == Some(command) {
+        i.refuse = None;
+        return ("403 Forbidden", "refused by the test".into());
+    }
     // The states each command is for and the one it leads to (pages 17 to 49).
     let step: (&[State], State) = match (method, command) {
         ("GET", "module/info") => return ok(info(&module.params, shown).to_string()),

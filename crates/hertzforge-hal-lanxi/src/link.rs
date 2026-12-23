@@ -1,0 +1,347 @@
+//! The thread that owns a recording's sockets, from the start to the module being put
+//! back.
+//!
+//! It reads each input's stream, turns the samples into volts and leaves them in the
+//! ring. The first thing that goes wrong ends it, and is kept for the loop to find: a
+//! lost connection, a stream that goes quiet, samples the module says it lost, samples
+//! missing by the time stamps, or bytes that are not the protocol.
+//!
+//! It also stops the recording and closes the setup when it ends, so that a run's end
+//! never waits for the network.
+
+use crate::ring::Ring;
+use hertzforge_hal::HalError;
+use hertzforge_lanxi_proto::{
+    Decoder, Done, HttpError, Message, ModuleState, Recorder, TimeStamp, VoltScale,
+};
+use std::io::{ErrorKind, Read};
+use std::net::TcpStream;
+use std::sync::atomic::{AtomicBool, AtomicI16, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+/// How long an accepted command may take to be done. This is a limit chosen here; the
+/// guide gives none.
+const DONE_WITHIN: Duration = Duration::from_secs(10);
+/// How often the sockets are looked at when none has anything.
+const POLL: Duration = Duration::from_micros(500);
+
+/// Why a stream ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StreamFault {
+    /// The connection is gone.
+    Lost(String),
+    /// It is there, and what it carries cannot be used.
+    Bad(String),
+}
+
+impl From<&StreamFault> for HalError {
+    fn from(f: &StreamFault) -> HalError {
+        match f {
+            StreamFault::Lost(s) => HalError::Disconnected(s.clone()),
+            StreamFault::Bad(s) => HalError::Io(s.clone()),
+        }
+    }
+}
+
+/// What the thread and the loop share. Nothing in it is waited for.
+pub struct Shared {
+    pub ring: Ring,
+    /// The first fault.
+    pub fault: OnceLock<StreamFault>,
+    /// The clipped and invalid flags of each input as the module last gave them.
+    pub flags: Vec<AtomicI16>,
+    /// Those flags since the loop last took them, so one that came and went is seen.
+    pub flagged: Vec<AtomicI16>,
+    end: AtomicBool,
+}
+
+/// One input's stream, connected.
+pub struct Stream {
+    pub socket: TcpStream,
+    /// For messages: the physical channel.
+    pub name: String,
+    pub range_v: f64,
+}
+
+/// A recording under way.
+pub struct Link {
+    pub shared: Arc<Shared>,
+    thread: Option<JoinHandle<Result<(), String>>>,
+}
+
+impl Link {
+    pub fn spawn(
+        recorder: Recorder,
+        streams: Vec<Stream>,
+        rate: u32,
+        ring_frames: usize,
+        quiet_limit: Duration,
+    ) -> std::io::Result<Link> {
+        let zeros = || streams.iter().map(|_| AtomicI16::new(0)).collect();
+        let shared = Arc::new(Shared {
+            ring: Ring::new(streams.len(), ring_frames),
+            fault: OnceLock::new(),
+            flags: zeros(),
+            flagged: zeros(),
+            end: AtomicBool::new(false),
+        });
+        for s in &streams {
+            s.socket.set_nonblocking(true)?;
+        }
+        let s = Arc::clone(&shared);
+        let thread = thread::Builder::new()
+            .name("lanxi-link".into())
+            .spawn(move || {
+                let inputs = streams.into_iter().map(Input::new).collect();
+                if let Err(f) = receive(&s, inputs, rate, quiet_limit) {
+                    let _ = s.fault.set(f);
+                }
+                put_back(&recorder)
+            })?;
+        Ok(Link {
+            shared,
+            thread: Some(thread),
+        })
+    }
+
+    /// Ask the thread to end. It does not wait.
+    pub fn end(&self) {
+        self.shared.end.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether it was asked to.
+    pub fn ending(&self) -> bool {
+        self.shared.end.load(Ordering::Relaxed)
+    }
+
+    /// End the recording and wait until the module has been put back, or say why it was
+    /// not.
+    pub fn join(mut self) -> Result<(), String> {
+        self.end();
+        match self.thread.take().map(JoinHandle::join) {
+            Some(Ok(r)) => r,
+            _ => Err("the LAN-XI socket thread panicked".into()),
+        }
+    }
+}
+
+struct Input {
+    stream: Stream,
+    decoder: Decoder,
+    signal: Option<i16>,
+    /// The first message's time, and samples since.
+    first: Option<TimeStamp>,
+    samples: u64,
+    heard: Instant,
+}
+
+impl Input {
+    fn new(stream: Stream) -> Self {
+        Input {
+            stream,
+            decoder: Decoder::new(),
+            signal: None,
+            first: None,
+            samples: 0,
+            heard: Instant::now(),
+        }
+    }
+}
+
+fn receive(
+    shared: &Shared,
+    mut inputs: Vec<Input>,
+    rate: u32,
+    quiet_limit: Duration,
+) -> Result<(), StreamFault> {
+    let mut piece = vec![0; 65_536];
+    // The first sample of the first input heard from. Every input has to begin there.
+    let mut origin: Option<TimeStamp> = None;
+    while !shared.end.load(Ordering::Relaxed) {
+        let mut idle = true;
+        for (k, input) in inputs.iter_mut().enumerate() {
+            match input.stream.socket.read(&mut piece) {
+                Ok(0) => {
+                    return Err(StreamFault::Lost(format!(
+                        "the LAN-XI module closed the stream of {}",
+                        input.stream.name
+                    )))
+                }
+                Ok(n) => {
+                    idle = false;
+                    input.decoder.push(&piece[..n]);
+                    take_messages(shared, k, input, rate, &mut origin)?;
+                }
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {}
+                Err(e) => {
+                    return Err(StreamFault::Lost(format!(
+                        "the stream of {} was lost: {e}",
+                        input.stream.name
+                    )))
+                }
+            }
+            if input.heard.elapsed() > quiet_limit {
+                return Err(StreamFault::Bad(format!(
+                    "{} has sent no samples for {:.1} s",
+                    input.stream.name,
+                    quiet_limit.as_secs_f64()
+                )));
+            }
+        }
+        if idle {
+            thread::sleep(POLL);
+        }
+    }
+    Ok(())
+}
+
+fn take_messages(
+    shared: &Shared,
+    k: usize,
+    input: &mut Input,
+    rate: u32,
+    origin: &mut Option<TimeStamp>,
+) -> Result<(), StreamFault> {
+    let name = input.stream.name.clone();
+    let bad = |why: String| StreamFault::Bad(format!("{name}: {why}"));
+    loop {
+        let message = input
+            .decoder
+            .next_message()
+            .map_err(|e| bad(e.to_string()))?;
+        match message {
+            None => return Ok(()),
+            Some(Message::SignalData { time, blocks }) => {
+                for block in blocks {
+                    // One input to a socket: a second signal on it is not this input.
+                    if *input.signal.get_or_insert(block.signal) != block.signal {
+                        return Err(bad(format!(
+                            "its stream carries signals {} and {}",
+                            input.signal.unwrap_or(0),
+                            block.signal
+                        )));
+                    }
+                    let info = input.decoder.signal(block.signal);
+                    let period = info.period.and_then(|p| p.rate_hz());
+                    if period != Some(f64::from(rate)) {
+                        return Err(bad(format!(
+                            "the module samples it at {period:?} Hz, not the {rate} Hz asked for"
+                        )));
+                    }
+                    let scale = VoltScale::resolve(info, input.stream.range_v)
+                        .map_err(|e| bad(e.to_string()))?;
+                    let from = *origin.get_or_insert(time);
+                    let first = *input.first.get_or_insert(time);
+                    // Every input has to begin at the same sample, or its columns are
+                    // not the same instant.
+                    if input.samples == 0 && samples_between(from, first, rate) != Some(0) {
+                        return Err(bad(format!(
+                            "its stream does not begin at the same sample as the others \
+                             ({from:?}, {first:?})"
+                        )));
+                    }
+                    // The module says when it loses samples (page 76). Its time stamps
+                    // say so too, if they keep step with the count.
+                    let at = samples_between(first, time, rate);
+                    if at != Some(input.samples as i128) {
+                        return Err(bad(format!(
+                            "its time stamps put this sample at {at:?} and the count is {}",
+                            input.samples
+                        )));
+                    }
+                    input.samples += block.counts.len() as u64;
+                    input.heard = Instant::now();
+                    shared
+                        .ring
+                        .push(k, block.counts.iter().map(|c| scale.volts(*c)));
+                }
+            }
+            Some(Message::DataQuality { signals, .. }) => {
+                for s in signals {
+                    if s.quality.overrun() {
+                        return Err(bad("the module lost samples (overrun)".into()));
+                    }
+                    shared.flags[k].store(s.quality.0, Ordering::Relaxed);
+                    shared.flagged[k].fetch_or(s.quality.0, Ordering::Relaxed);
+                }
+            }
+            Some(_) => {}
+        }
+    }
+}
+
+/// Samples from `a` to `b`, to the nearest. `None` when the two are not on one clock.
+fn samples_between(a: TimeStamp, b: TimeStamp, rate: u32) -> Option<i128> {
+    let per_second = i128::try_from(a.ticks_per_second()?).ok()?;
+    if a.exponents != b.exponents {
+        return None;
+    }
+    let scaled = (i128::from(b.ticks) - i128::from(a.ticks)) * i128::from(rate);
+    Some((2 * scaled + per_second).div_euclid(2 * per_second))
+}
+
+/// Wait until the module is in `state` after a command it took.
+pub fn reach(recorder: &Recorder, done: Done, state: &ModuleState) -> Result<(), HttpError> {
+    if done == Done::Yes {
+        return Ok(());
+    }
+    let until = Instant::now() + DONE_WITHIN;
+    while recorder.status()?.module_state != *state {
+        if Instant::now() > until {
+            return Err(HttpError::Timeout);
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    Ok(())
+}
+
+/// Take the module back to an open recorder with nothing set, from wherever this
+/// backend left it.
+pub fn put_back(recorder: &Recorder) -> Result<(), String> {
+    use ModuleState::*;
+    let mut state = recorder.status().map_err(|e| e.to_string())?.module_state;
+    // Three steps at most from any state.
+    for _ in 0..3 {
+        let (sent, next) = match state {
+            RecorderRecording => (recorder.stop(), RecorderStreaming),
+            RecorderStreaming => (recorder.finish(), RecorderOpened),
+            RecorderConfiguring => (recorder.cancel(), RecorderOpened),
+            RecorderOpened | Idle => return Ok(()),
+            Other(s) => return Err(format!("the module is in the state {s}")),
+        };
+        sent.and_then(|done| reach(recorder, done, &next))
+            .map_err(|e| format!("the module was not taken to {next:?}: {e}"))?;
+        state = next;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(ticks: u64) -> TimeStamp {
+        TimeStamp {
+            exponents: [22, 0, 0, 0],
+            ticks,
+        }
+    }
+
+    #[test]
+    fn samples_between_two_times_are_exact_and_need_one_clock() {
+        // 32 ticks to a sample at 131,072 S/s, a day in.
+        let day = 86_400 << 22;
+        assert_eq!(samples_between(at(day), at(day + 32 * 7), 131_072), Some(7));
+        assert_eq!(samples_between(at(day + 32), at(day), 131_072), Some(-1));
+        // To the nearest sample either way.
+        assert_eq!(samples_between(at(0), at(15), 131_072), Some(0));
+        assert_eq!(samples_between(at(0), at(17), 131_072), Some(1));
+        let other = TimeStamp {
+            exponents: [22, 1, 0, 0],
+            ticks: 0,
+        };
+        assert_eq!(samples_between(at(0), other, 131_072), None);
+    }
+}

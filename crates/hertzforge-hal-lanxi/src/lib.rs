@@ -1,10 +1,26 @@
-//! `hertzforge-hal-lanxi` - the LAN-XI backend (Layer 3).
+//! `hertzforge-hal-lanxi` - the LAN-XI backend (Layer 3), for one module's inputs.
 //!
-//! So far it holds the [`emulator`]: a module that is not there, answering on this
-//! machine as the vendor's published guide (BE 1872-15) says a module does. The
-//! backend is written against it, and the tests of everything above the network run on
-//! it. It shows that the two agree with the guide. It shows nothing about a module.
+//! Written from the vendor's published guide (BE 1872-15) and run only against the
+//! [`emulator`], a module that is not there. **No module has been tried.** What the
+//! tests show is that the backend and the emulator agree with the guide.
+//!
+//! - [`backend`]: the [`hertzforge_hal::Backend`]. It has no outputs, and it claims no
+//!   shared clock and no abort latency.
+//! - [`plan`]: which channel-table row is on which input, and how it is set.
+//! - [`shown`]: which front-end features have been shown to work, on which module. On a
+//!   real one, none.
+//! - `link`: the thread that owns the sockets.
+//! - `ring`: where that thread leaves the samples for the loop.
+//!
+//! No station builds it yet.
 
+pub mod backend;
 pub mod emulator;
+mod link;
+pub mod plan;
+mod ring;
+pub mod shown;
 
+pub use backend::{device_id, LanXiBackend, Limits};
 pub use emulator::{Emulator, EmulatorParams, Fault};
+pub use plan::{plan_from_table, LanXiInput};
