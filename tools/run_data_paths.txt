@@ -39,6 +39,7 @@ crates/hertzforge-capture           the run folder writer: telemetry, sidecars, 
 crates/hertzforge-channel-table     the channel table: its columns and validation
 crates/hertzforge-breakpoints       profiles, limits and their files
 crates/hertzforge-reference         the multiple-output reference and its files
+crates/hertzforge-article-model     the article model and its check ledger
 crates/hertzforge-protocol          the control protocol's types: what a setup and a run state carry
 
 # The control service: how each module's setup is accepted and its run reported

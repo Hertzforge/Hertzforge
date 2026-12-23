@@ -586,6 +586,9 @@ hertzforge-reference    src/tests.rs                           a_non_hermitian_f
 hertzforge-reference    src/tests.rs                           zero_diagonal_in_band_and_energy_out_of_band_are_refused  checked-input  a reference with no energy in band is refused
 hertzforge-reference    src/tests.rs                           a_changed_binary_or_sidecar_is_refused                    checked-input  a changed reference file is refused
 hertzforge-reference    src/npz.rs                             a_non_hermitian_file_is_refused                           checked-input  a non-Hermitian reference file is refused
+hertzforge-article-model tests/model.rs                         a_changed_block_file_or_header_is_refused                 checked-input  a changed article model is refused
+hertzforge-article-model tests/model.rs                         what_the_format_refuses_is_refused_by_name                checked-input  an article model that breaks its format is refused
+hertzforge-article-model tests/model.rs                         a_value_that_is_not_finite_is_refused_and_a_limits_nan_is_not checked-input  an article model with a non-finite value is refused
 hertzforge-twr          src/reference.rs                       non_finite_rejected                                       checked-input  a waveform reference with non-finite samples is refused
 hertzforge-backendd     src/table.rs                           an_invalid_table_is_refused_at_upload                     checked-input  an invalid channel table is refused at upload
 hertzforge-backendd     src/twr/reference.rs                   a_wrong_digest_is_refused_naming_both_digests             checked-input  a waveform reference upload with the wrong digest is refused
