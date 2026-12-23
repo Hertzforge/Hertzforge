@@ -222,6 +222,14 @@ SYNTHESIS_RATE = Param('sample_rate', 'Sample rate, 0 for the one suggested', 'n
                        default=0.0, unit='Hz', min=0.0, step=1024.0)
 HALF_CYCLES = Param('half_cycles', 'Half cycles, at least', 'integer', default=5, min=3,
                     max=15, step=2)
+HELD = Param('held_duration', 'Hold an effective duration, 0 for none', 'number', default=0.0,
+             unit='s', min=0.0, step=0.001)
+HELD_LOW = Param('duration_low', 'Duration held, at least', 'number', default=80.0, unit='%',
+                 min=1.0, max=1000.0, step=5.0)
+HELD_HIGH = Param('duration_high', 'Duration held, at most', 'number', default=120.0, unit='%',
+                  min=1.0, max=1000.0, step=5.0)
+HELD_CREST = Param('crest', 'Crest factor of the duration', 'number', default=3.0, min=1.01,
+                   step=0.5)
 DRAWN = Param('record', 'Channel drawn', 'integer', default=1, min=1, step=1)
 
 
@@ -275,10 +283,16 @@ def srs_synthesis(project: Any, params: dict[str, Any]) -> list[dict]:
     ratings = {param.name: params[param.name] or None for param in STROKE_RATINGS}
     settings = {'sample_rate': rate, 'half_cycles': params['half_cycles'],
                 'dofs': _dofs(params['dofs']), **ratings}
+    if params['held_duration'] > 0.0:
+        settings |= {'held_duration': params['held_duration'], 'crest': params['crest'],
+                     'duration_range': (params['duration_low'] / 100.0,
+                                        params['duration_high'] / 100.0)}
+    chosen_settings = SignalSettings(**settings)
     made = refusing(lambda: synthesize(spec, sample_rate=rate,
-                                    rating=SignalSettings(**settings).rating(),
+                                    rating=chosen_settings.rating(),
                                     half_cycles=params['half_cycles'],
-                                    dofs=settings['dofs'], unit_system=hz.SI))
+                                    dofs=settings['dofs'], unit_system=hz.SI,
+                                    **chosen_settings.held()))
     if params['record'] > len(made.channels):
         raise refused(f'the synthesis has {len(made.channels)} channels; there is no channel '
                       f'{params["record"]}')
@@ -300,6 +314,11 @@ def srs_synthesis(project: Any, params: dict[str, Any]) -> list[dict]:
             v.row('Inside the band', f'{judged["inside_count"]} of {judged["points"]} points',
                   None, 'pass' if judged['inside_count'] == judged['points'] else 'warn'),
             v.row('Within', chosen.worst_db, 'dB', 'info')]
+    if chosen.duration is not None:
+        held = chosen.duration
+        rows.append(v.row('Effective duration', held.concentrated, 's',
+                          'pass' if held.met else 'warn'))
+        rows += v.notes(chosen.shortfalls(), 'warn')
     for half, limit, share in chosen.tried:
         rows.append(v.row(f'{half} half cycles', f'ran out of {limit} at {100 * share:.0f} %',
                           None, 'info'))
@@ -1040,8 +1059,10 @@ OPERATIONS = (
         id='project.srs_synthesis', title='SRS Synthesis', workspace='shock',
         summary='A shock a shaker can play, synthesized as a sum of wavelets to meet a shock '
                 'specification and read against the shaker\'s ratings, added as a time '
-                'history.',
-        params=(REQUIREMENT, SYNTHESIS_RATE, HALF_CYCLES, *STROKE_RATINGS, DOFS, DRAWN),
+                'history. Holding an effective duration as well spreads the wavelets in '
+                'time, and has raised the peak velocity in the cases tried.',
+        params=(REQUIREMENT, SYNTHESIS_RATE, HALF_CYCLES, *STROKE_RATINGS, DOFS, DRAWN,
+                HELD, HELD_LOW, HELD_HIGH, HELD_CREST),
         outputs=('spectrum', 'reading'), run=srs_synthesis),
     Operation(
         id='project.compute_modal_responses', title='Compute Modal Responses',
