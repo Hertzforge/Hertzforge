@@ -109,23 +109,17 @@ def test_only_so_many_curves_are_drawn(tmp_path):
     assert [len(view['series']) for view in said['views']] == [CURVES] * 3
 
 
-def test_a_line_not_known_in_every_direction_is_a_gap(tmp_path):
-    header, _, _ = _one_drive_silent()
-    article_model.write(tmp_path, header)
-    said = request('article_model.response', {'path': str(tmp_path)})
-    assert all(len(series['x']) == 0 for series in said['views'][0]['series'])
-    assert (said['direction_source'][:, 1] == -1).all()
-    read = request('article_model.read', {'path': str(tmp_path)})
-    assert read['levels'][0]['directions'] == {'measured': 6, 'carried': 0, 'unknown': 6}
-
-
-def _one_drive_silent():
-    from test_article_model import _header
-    header, h, g = _header()
-    held = header['levels'][0]['random']['matrices']
-    held['drive'] = article_model.packed(np.repeat(np.diag([2.0, 0.0])[None], 6, axis=0))
-    held['cross'] = held['cross'] * [1, 0]
-    return header, h, g
+def test_a_line_not_known_in_every_direction_is_a_gap():
+    path = str(GOLDEN / 'article_model_partial')
+    said = request('article_model.response', {'path': path, 'level': 2})
+    formed = article_model.read(path).response(2)
+    assert 0 < formed.complete.sum() < len(formed.complete)
+    assert all(len(series['x']) == formed.complete.sum() for series in said['views'][0]['series'])
+    assert np.array_equal(said['direction_source'], formed.source)
+    read = request('article_model.read', {'path': path})
+    counts = read['levels'][2]['directions']
+    assert counts['unknown'] == (formed.source < 0).sum() > 0
+    assert [level['kind'] for level in read['levels'][3:]] == ['sine_detail', 'pulse']
 
 
 def test_a_saved_identification_is_converted(tmp_path, validate):

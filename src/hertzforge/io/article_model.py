@@ -11,7 +11,8 @@ page's formulas.
 A level measures some drive directions and takes the rest from earlier
 levels. `ArticleModel.response` puts the two together, so a caller gets one
 whole response for a level, with a record on every line of which
-directions the level measured and where the others came from.
+directions the level measured and where the others came from. Where neither
+has a direction, the response is not formed on the line.
 
 The model's check ledger is a separate file, which `append_entry` only adds
 to.
@@ -25,6 +26,7 @@ from __future__ import annotations
 
 import functools
 import hashlib
+import itertools
 import json
 import math
 import os
@@ -50,6 +52,10 @@ CONVENTION = 'G = E[X X^H] per line'
 _SCHEMAS = os.path.join(os.path.dirname(__file__), 'article_model_schemas')
 _MODEL_SCHEMA = 'article-model.schema.json'
 _LEDGER_SCHEMA = 'model-ledger.schema.json'
+
+#: how far a stored direction may be from orthonormal, and a carried one from
+#: what its source level knows
+UNIT_TOLERANCE = 1e-6
 
 _DTYPES = {'f8': '<f8', 'c16': '<c16', 'i4': '<i4', 'u1': 'u1'}
 
@@ -79,7 +85,11 @@ def canonical(value: Any) -> bytes:
     if isinstance(value, (int, float)):
         return _canonical_number(value)
     if isinstance(value, str):
-        return json.dumps(value, ensure_ascii=False).encode('utf-8')
+        try:
+            return json.dumps(value, ensure_ascii=False).encode('utf-8')
+        except UnicodeEncodeError:
+            raise ArticleModelError('a string in the JSON holds half of a surrogate pair'
+                                    ) from None
     if isinstance(value, (list, tuple)):
         return b'[' + b','.join(canonical(item) for item in value) + b']'
     if isinstance(value, Mapping):
@@ -90,13 +100,13 @@ def canonical(value: Any) -> bytes:
 
 def _canonical_number(value: float) -> bytes:
     """A number as its float64 bits, so `5` and `5.0` are the same."""
-    if isinstance(value, int) and abs(value) > 2 ** 53:
-        raise ArticleModelError(f'{value} is not exact as a 64-bit float')
-    number = float(value)
-    if not math.isfinite(number):
+    if isinstance(value, float) and not math.isfinite(value):
         raise ArticleModelError('a number in the JSON is not finite')
+    if abs(value) >= 2 ** 53:
+        raise ArticleModelError(f'{value!r:.40} is 2^53 or more in size, which the format does '
+                                'not take')
     # adding zero turns a negative zero into zero
-    return b'#' + struct.pack('>d', number + 0.0).hex().encode()
+    return b'#' + struct.pack('>d', float(value) + 0.0).hex().encode()
 
 
 def content_hash(header: Mapping[str, Any]) -> str:
@@ -158,11 +168,13 @@ def _schema(name: str) -> dict[str, Any]:
 @dataclass(frozen=True)
 class _Fault:
     """Where a value does not fit the schema and how; `unknown` when it is a
-    member the schema has no name for."""
+    member the schema has no name for, `decimal` when it is a whole number
+    spelled as a decimal."""
 
     where: str
     reason: str
     unknown: bool = False
+    decimal: bool = False
 
     def __str__(self) -> str:
         return f'{self.where or "the object"} {self.reason}'
@@ -171,7 +183,8 @@ class _Fault:
 def _is(value: Any, kind: str) -> bool:
     number = isinstance(value, (int, float)) and not isinstance(value, bool)
     if kind == 'integer':
-        return number and float(value).is_integer()
+        # `5.0` is refused in the place of an integer, which JSON Schema lets by
+        return number and isinstance(value, int)
     if kind == 'number':
         return number
     return isinstance(value, {'object': dict, 'array': list, 'string': str, 'boolean': bool,
@@ -202,7 +215,9 @@ def _faults(value: Any, schema: Any, file: str, where: str = '') -> Iterator[_Fa
     if kinds is not None:
         kinds = [kinds] if isinstance(kinds, str) else kinds
         if not any(_is(value, kind) for kind in kinds):
-            yield _Fault(where, f'is not {" or ".join(kinds)}')
+            decimal = ('integer' in kinds and isinstance(value, float) and value.is_integer())
+            yield _Fault(where, 'is a whole number written with a decimal point or an exponent'
+                         if decimal else f'is not {" or ".join(kinds)}', decimal=decimal)
             return
     if 'const' in schema and not _same(value, schema['const']):
         yield _Fault(where, f'is {json.dumps(value)[:80]}, not {json.dumps(schema["const"])}')
@@ -216,6 +231,8 @@ def _faults(value: Any, schema: Any, file: str, where: str = '') -> Iterator[_Fa
         pattern = schema.get('pattern')
         if pattern is not None and not re.search(re.sub(r'\$$', r'\\Z', pattern), value):
             yield _Fault(where, f'is {json.dumps(value)[:80]}, which is not of its form')
+        if len(value) > schema.get('maxLength', math.inf):
+            yield _Fault(where, f'is longer than {schema["maxLength"]} characters')
     elif isinstance(value, list):
         yield from _list_faults(value, schema, file, where)
     elif isinstance(value, dict):
@@ -254,9 +271,10 @@ def _list_faults(value: list, schema: Mapping[str, Any], file: str,
         yield _Fault(where, f'has {len(value)} items, more than {schema["maxItems"]}')
     if schema.get('uniqueItems') and len({canonical(item) for item in value}) != len(value):
         yield _Fault(where, 'has the same item twice')
-    if 'items' in schema:
-        for i, item in enumerate(value):
-            yield from _faults(item, schema['items'], file, f'{where}[{i}]')
+    first = schema.get('prefixItems', [])
+    for i, item in enumerate(value):
+        yield from _faults(item, first[i] if i < len(first) else schema.get('items', True), file,
+                           f'{where}[{i}]')
     if 'contains' in schema and all(_broken(item, schema['contains'], file) for item in value):
         yield _Fault(where, 'lacks an item it must have')
 
@@ -293,13 +311,14 @@ def _check_form(value: dict[str, Any], what: str, expected: str,
     if not _is(minor, 'integer') or minor < 0:
         raise ArticleModelError(f'{what} has no "format_minor", a whole number')
     faults = list(_faults(value, _schema(schema), schema))
-    if minor > FORMAT_MINOR:
-        return tuple(fault.where for fault in faults if fault.unknown)
+    # how an integer is written is a rule of every version; the rest of the
+    # schema is only this one's
+    refused = faults if minor <= FORMAT_MINOR else [fault for fault in faults if fault.decimal]
     # an unknown member is named before anything it may have caused
-    first = min(faults, key=lambda fault: not fault.unknown, default=None)
+    first = min(refused, key=lambda fault: not fault.unknown, default=None)
     if first is not None:
         raise ArticleModelError(f'{what}: {first}')
-    return ()
+    return tuple(fault.where for fault in faults if fault.unknown)
 
 
 # --- The model --------------------------------------------------------------------
@@ -333,16 +352,17 @@ class RandomLevel:
 
 @dataclass(frozen=True)
 class FormedResponse:
-    """A level's frequency response, every direction in it.
+    """A level's frequency response, measured and carried directions together.
 
     Attributes:
         level: The level's number.
         frequency: The lines, Hz.
-        frf: Lines by gauges by drives, each gauge's unit per volt.
+        frf: Lines by gauges by drives, each gauge's unit per volt. NaN on a
+            line that is not `complete`, where the response is not formed.
         directions: Lines by drives by directions: the drive directions, one
             to a column, the strongest first.
         source: Lines by directions: the level each direction's response comes
-            from, or -1 where no level measured it.
+            from, or -1 where it is not known.
     """
 
     level: int
@@ -360,6 +380,27 @@ class FormedResponse:
     def complete(self) -> np.ndarray:
         """Per line: whether the response is known in every direction."""
         return np.all(self.source >= 0, axis=1)
+
+
+@dataclass(frozen=True)
+class GridResponse:
+    """A level's response and coherence on a grid as coarse or coarser.
+
+    Attributes:
+        level: The level's number.
+        frequency: The new grid's lines inside the model's band, Hz.
+        frf: Lines by gauges by drives; NaN on a line not `covered`.
+        coherence: Lines by gauges, the multiple coherence; NaN on a line not
+            `covered` and for a gauge with no autospectrum.
+        covered: Per line: whether every line of the model it takes is one the
+            model may be read on and complete at the level.
+    """
+
+    level: int
+    frequency: np.ndarray
+    frf: np.ndarray
+    coherence: np.ndarray
+    covered: np.ndarray
 
 
 @dataclass(frozen=True)
@@ -395,7 +436,8 @@ class ArticleModel:
     header: dict[str, Any]
     ignored: tuple[str, ...] = ()
     _binary: bytes = field(default=b'', repr=False)
-    _formed: dict[int, FormedResponse] = field(default_factory=dict, repr=False)
+    _places: list[tuple] = field(default_factory=list, repr=False)
+    _parts: dict[int, np.ndarray] = field(default_factory=dict, repr=False)
 
     def array(self, pointer: Mapping[str, Any]) -> np.ndarray:
         """The array a pointer of the header names, read-only."""
@@ -525,15 +567,40 @@ class ArticleModel:
         held = self._random(level)['random']['matrices']
         if 'directions' in held:
             return self.array(held['directions']), self.array(held['direction_source'])
-        value, vector = np.linalg.eigh(_unpacked(self.array(held['drive']), len(self.drives)))
-        value, vector = value[:, ::-1], vector[:, :, ::-1]
-        return vector, np.where(_kept(value), level, -1)
+        # a level without the record measured every direction on every line
+        vector = np.linalg.eigh(_unpacked(self.array(held['drive']), len(self.drives)))[1]
+        vector = vector[:, :, ::-1]
+        return vector, np.full(vector.shape[:2], level, dtype=np.int32)
+
+    def _knows(self, level: int, vector: np.ndarray) -> np.ndarray:
+        """Lines by columns: whether the level knows the whole of each unit
+        vector over the drives in the columns of `vector`."""
+        own, source = self._directions(level)
+        within = np.einsum('ldj,lj,lej->lde', own, source >= 0, own.conj())
+        return np.linalg.norm(within @ vector - vector, axis=1) <= UNIT_TOLERANCE
+
+    def _known_part(self, level: int) -> np.ndarray:
+        """The response over the directions the level knows. It is the level's
+        response on a complete line only."""
+        if level not in self._parts:
+            cross, drive = self.aligned_cross(level), self.matrices(level).drive
+            vector, source = self._directions(level)
+            own = source == level
+            # the response to each direction, a direction to a column
+            to = np.einsum('lgd,ldj->lgj', cross, vector)
+            to = np.where(own[:, None, :],
+                          to / np.where(own, _powers(vector, drive), 1.0)[:, None, :], 0.0)
+            for other in np.unique(source[(source >= 0) & ~own]):
+                carried = np.einsum('lgd,ldj->lgj', self._known_part(int(other)), vector)
+                to = np.where((source == other)[:, None, :], carried, to)
+            self._parts[int(level)] = np.einsum('lgj,ldj->lgd', to, vector.conj())
+        return self._parts[int(level)]
 
     def response(self, level: int | None = None) -> FormedResponse:
         """A level's frequency response: its own H1 estimate in the directions
-        it measured, and the response of the earlier level its record names in
-        each of the rest. A direction no level measured adds nothing, and the
-        line is then not `complete`.
+        it measured, and in each of the rest the response of the earlier level
+        its record names. On a line with a direction that is not known the
+        response is not formed, and is NaN.
 
         Parameters
         ----------
@@ -547,54 +614,42 @@ class ArticleModel:
         """
         level = self.highest_level() if level is None else level
         self._random(level)
-        if level not in self._formed:
-            cross = self.aligned_cross(level)
-            drive = self.matrices(level).drive
-            vector, source = self._directions(level)
-            power = _powers(vector, drive)
-            own = source == level
-            # the response to each direction, a direction to a column
-            to = np.einsum('lgd,ldj->lgj', cross, vector)
-            to = np.where(own[:, None, :], to / np.where(own, power, 1.0)[:, None, :], 0.0)
-            for other in np.unique(source[(source >= 0) & ~own]):
-                carried = np.einsum('lgd,ldj->lgj', self.response(int(other)).frf, vector)
-                to = np.where((source == other)[:, None, :], carried, to)
-            self._formed[int(level)] = FormedResponse(
-                level=int(level), frequency=self.frequency,
-                frf=np.einsum('lgj,ldj->lgd', to, vector.conj()),
-                directions=vector, source=source)
-        return self._formed[int(level)]
+        vector, source = self._directions(level)
+        complete = np.all(source >= 0, axis=1)
+        return FormedResponse(
+            level=int(level), frequency=self.frequency,
+            frf=np.where(complete[:, None, None], self._known_part(level), np.nan),
+            directions=vector, source=source)
 
     def controlled_response(self, level: int | None = None) -> np.ndarray:
         """`response` in the coordinates the test was controlled in: lines by
         controlled quantities by drives, or by virtual drives under a drive
-        transformation."""
-        frf = self.response(level).frf
+        transformation. NaN on a line that is not complete, unless the level
+        knows every virtual drive whole there."""
+        level = self.highest_level() if level is None else level
+        formed = self.response(level)
+        frf = formed.frf
         transform = self.header['identity']['setup'].get('transformations', {})
+        if 'drive' in transform:
+            values = self.array(transform['drive']['values'])
+            place = {row['channel']: i for i, row in enumerate(self.drives)}
+            to = np.zeros((len(frf), len(self.drives), values.shape[2]), dtype=complex)
+            to[:, [place[c] for c in transform['drive']['rows']]] = values
+            size = np.linalg.norm(to, axis=1, keepdims=True)
+            known = self._knows(level, to / np.where(size > 0.0, size, 1.0)).all(axis=1)
+            frf = np.where((formed.complete | known)[:, None, None],
+                           self._known_part(level) @ to, np.nan)
         if 'response' in transform:
             place = {row['channel']: i for i, row in enumerate(self.gauges)}
             rows = [place[c] for c in transform['response']['columns']]
-            frf = self.array(transform['response']['values']) @ frf[:, rows]
-        else:
-            frf = frf[:, [i for i, row in enumerate(self.gauges) if row['role'] == 'control']]
-        if 'drive' in transform:
-            place = {row['channel']: i for i, row in enumerate(self.drives)}
-            columns = [place[c] for c in transform['drive']['rows']]
-            frf = frf[:, :, columns] @ self.array(transform['drive']['values'])
-        return frf
+            return self.array(transform['response']['values']) @ frf[:, rows]
+        return frf[:, [i for i, row in enumerate(self.gauges) if row['role'] == 'control']]
 
     def multiple_coherence(self, level: int) -> np.ndarray:
         """Each gauge's coherence with all the drives, lines by gauges, 0 to 1.
         NaN for a gauge with no stored autospectrum, which has none."""
         held = self.matrices(level)
-        value, vector = np.linalg.eigh(held.drive)
-        kept = _kept(value)
-        inverse = np.where(kept, 1.0 / np.where(kept, value, 1.0), 0.0)
-        to = np.einsum('lgd,ldj->lgj', held.cross, vector)
-        coherent = np.einsum('lgj,lj->lg', np.abs(to) ** 2, inverse)
-        autos = held.autospectra
-        ratio = np.where(autos > 0.0, coherent / np.where(autos > 0.0, autos, 1.0), 0.0)
-        return np.where(np.isnan(autos), np.nan, np.clip(ratio, 0.0, 1.0))
+        return _coherence(held.cross, held.drive, held.autospectra)
 
     def ordinary_coherence(self, level: int) -> np.ndarray:
         """Each gauge's coherence with the one drive, lines by gauges. With
@@ -604,58 +659,77 @@ class ArticleModel:
                              'for one, and multiple coherence for several')
         return self.multiple_coherence(level)
 
-    # --- the other two estimates, from one level's matrices alone ---
+    def on_grid(self, level: int, df_hz: float) -> GridResponse:
+        """A level's response and coherence on the lines of a grid whose
+        spacing is a whole multiple of the model's. A coarser line is the
+        average of the stored matrices about it, with the formed response in
+        place of what a carried direction's own cross spectrum holds.
 
-    def _whole_level(self, level: int, estimate: str) -> tuple[RandomLevel, np.ndarray]:
-        """A level's matrices and aligned cross spectrum, refused when it did
-        not measure every direction on every line."""
-        _, source = self._directions(level)
-        short = int(np.count_nonzero(np.any(source != level, axis=1)))
-        if short:
-            raise ValueError(f'{estimate} is formed from one level\'s own matrices, and level '
-                             f'{level} did not measure every drive direction on {short} of '
-                             f'{len(source)} lines')
-        return self.matrices(level), self.aligned_cross(level)
+        Parameters
+        ----------
+        level : int
+            A random level's number.
+        df_hz : float
+            The spacing wanted, Hz. One finer than the model's, or not a
+            multiple of it, is refused: the model does not say what lies
+            between its lines.
 
-    def h2(self, level: int) -> np.ndarray:
-        """The H2 estimate, lines by gauges by drives. With several drives it
-        needs as many gauges as drives, all with cross spectra. NaN where a
-        gauge has no autospectrum or does not follow the drive at all."""
-        held, cross = self._whole_level(level, 'H2')
-        n_g, n_d = len(self.gauges), len(self.drives)
-        if n_d == 1:
-            with np.errstate(divide='ignore', invalid='ignore'):
-                frf = held.autospectra[:, :, None] / cross.conj()
-            return np.where(np.isfinite(frf), frf, np.nan)
-        if n_g != n_d or len(held.full) != n_g:
-            raise ValueError(f'H2 with {n_d} drives needs {n_d} gauges with their cross spectra '
-                             f'stored, and the model has {n_g} gauges, {len(held.full)} of them '
-                             'with cross spectra')
-        try:
-            return held.response @ np.linalg.inv(np.conj(np.swapaxes(cross, 1, 2)))
-        except np.linalg.LinAlgError:
-            raise ValueError(f'H2 does not exist: level {level}\'s cross spectrum is singular on '
-                             'a line') from None
+        Returns
+        -------
+        GridResponse
+            The response and coherence, and which lines the model covers.
+        """
+        self._random(level)
+        own = float(self.header['grid']['df_hz'])
+        ratio = float(df_hz) / own
+        step = round(ratio) if math.isfinite(ratio) else 0
+        if step < 1 or abs(ratio - step) > 1e-9 * step:
+            raise ValueError(f'a line spacing of {df_hz} Hz is not a whole multiple of the '
+                             f'model\'s {own:g} Hz, and the model does not say what lies between '
+                             'its lines')
+        formed, held = self.response(level), self.matrices(level)
+        may = self.usable & formed.complete
+        lo, hi = (int(k) for k in self.header['grid']['band'])
+        lines = np.arange(-(-lo // step), (hi - 1) // step + 1)
+        if step == 1:
+            coherence = _coherence(held.cross, held.drive, held.autospectra)
+            return GridResponse(int(level), formed.frequency,
+                                np.where(may[:, None, None], formed.frf, np.nan),
+                                np.where(may[:, None], coherence, np.nan), may)
 
-    def hv(self, level: int) -> np.ndarray:
-        """The Hv estimate, lines by gauges by drives, a gauge at a time. NaN
-        for a gauge with no autospectrum."""
-        held, cross = self._whole_level(level, 'Hv')
-        n_l, n_g, n_d = cross.shape
-        out = np.full(cross.shape, np.nan, dtype=complex)
-        for i in range(n_g):
-            if np.isnan(held.autospectra[:, i]).any():
-                continue
-            matrix = np.empty((n_l, n_d + 1, n_d + 1), dtype=complex)
-            matrix[:, :n_d, :n_d] = held.drive
-            matrix[:, :n_d, n_d] = cross[:, i].conj()
-            matrix[:, n_d, :n_d] = cross[:, i]
-            matrix[:, n_d, n_d] = held.autospectra[:, i]
-            u = np.linalg.eigh(matrix)[1][:, :, 0]
-            with np.errstate(divide='ignore', invalid='ignore'):
-                estimate = -np.conj(u[:, :n_d] / u[:, n_d:])
-            out[:, i] = np.where(np.isfinite(estimate), estimate, np.nan)
-        return out
+        # half a line each to two neighbors when a line is midway between them
+        about = np.arange(-(step // 2), step // 2 + 1)
+        weight = np.where(2 * np.abs(about) == step, 0.5, 1.0)
+        taken = lines[:, None] * step + about - lo
+        inside = (taken >= 0) & (taken < hi - lo)
+        taken = np.where(inside, taken, 0)
+        covered = np.all(inside & may[taken], axis=1)
+
+        def average(values: np.ndarray) -> np.ndarray:
+            return np.tensordot(values[taken[covered]], weight, axes=(1, 0))
+
+        power = _powers(formed.directions, held.drive)
+        floor = float(self.levels[level]['random'].get('direction_floor', 0.0))
+        power = np.maximum(power, floor * power.max(axis=1, keepdims=True))
+        played = np.einsum('ldj,lj,lej->lde', formed.directions, power, formed.directions.conj())
+        frf = np.full((len(lines), *formed.frf.shape[1:]), np.nan, dtype=complex)
+        coherence = np.full(frf.shape[:2], np.nan)
+        if covered.any():
+            frf[covered] = average(formed.frf @ played) @ np.linalg.inv(average(played))
+            coherence[covered] = _coherence(average(self.aligned_cross(level)),
+                                            average(held.drive), average(held.autospectra))
+        return GridResponse(int(level), lines * (step * own), frf, coherence, covered)
+
+
+def _coherence(cross: np.ndarray, drive: np.ndarray, autos: np.ndarray) -> np.ndarray:
+    """Multiple coherence, lines by gauges; NaN where there is no autospectrum."""
+    value, vector = np.linalg.eigh(drive)
+    kept = _kept(value)
+    inverse = np.where(kept, 1.0 / np.where(kept, value, 1.0), 0.0)
+    to = np.einsum('lgd,ldj->lgj', cross, vector)
+    coherent = np.einsum('lgj,lj->lg', np.abs(to) ** 2, inverse)
+    ratio = np.where(autos > 0.0, coherent / np.where(autos > 0.0, autos, 1.0), 0.0)
+    return np.where(np.isnan(autos), np.nan, np.clip(ratio, 0.0, 1.0))
 
 
 def _kept(value: np.ndarray) -> np.ndarray:
@@ -747,6 +821,7 @@ def _checked(folder: str, header: dict[str, Any], data: bytes) -> ArticleModel:
             raise ArticleModelError(f'{BINARY_FILE} does not start as a model\'s block file does')
         _check_setup(model)
         _check_levels(model)
+        _check_overlap(model)
     except (KeyError, TypeError, IndexError, AttributeError) as error:
         # only a later minor version gets here without having fit the schema
         raise ArticleModelError(f'{HEADER_FILE} lacks something every model has: {error!r}'
@@ -773,9 +848,25 @@ def _array(model: ArticleModel, pointer: Mapping[str, Any], where: str, dtype: s
           f'{where} says {length} bytes, which its shape does not come to')
     _need(offset % 8 == 0 and len(MAGIC) <= offset
           and offset + length <= len(model._binary), f'{where} does not lie in {BINARY_FILE}')
+    model._places.append((offset, offset + length, dtype, tuple(size), where))
     values = model.array(pointer)
     _need(not finite or np.isfinite(values).all(), f'{where} holds a value that is not finite')
     return values
+
+
+def _check_overlap(model: ArticleModel) -> None:
+    """No two arrays share bytes unless they are one array pointed at twice."""
+    placed = sorted({place[:4]: place for place in model._places if place[1] > place[0]}.values())
+    for one, after in itertools.pairwise(placed):
+        _need(after[0] >= one[1], f'{one[4]} and {after[4]} overlap in {BINARY_FILE}')
+
+
+def _hermitian(values: np.ndarray, n: int, where: str) -> None:
+    """A packed matrix's diagonal is real and not negative."""
+    row, column = np.triu_indices(n)
+    diagonal = values[:, row == column]
+    _need((diagonal.imag == 0.0).all(), f'{where} has a diagonal that is not real')
+    _need((diagonal.real >= 0.0).all(), f'{where} holds a negative autospectrum')
 
 
 def _length(values: Sequence, count: int, where: str) -> None:
@@ -792,16 +883,24 @@ def _check_setup(model: ArticleModel) -> None:
     header, setup = model.header, model.header['identity']['setup']
     channels = [row['channel'] for row in model.channels]
     _need(len(set(channels)) == len(channels), 'two rows have the same channel number')
-    places = [(row['node'], row['direction'], row['quantity']) for row in model.channels
-              if all(key in row for key in ('node', 'direction', 'quantity'))]
-    _need(len(set(places)) == len(places),
-          'two rows have the same node, direction and quantity')
+    placed: dict[tuple, int] = {}
+    for row in model.channels:
+        if (place := row_place(row)) is not None:
+            _need(place not in placed, f'channels {placed.get(place)} and {row["channel"]} are '
+                                       'at one node and direction and measure the same thing')
+            placed[place] = row['channel']
     gauges = [row['channel'] for row in model.gauges]
     drives = [row['channel'] for row in model.drives]
     controls = [row['channel'] for row in model.channels if row['role'] == 'control']
     _need(drives and controls, 'the model needs at least one drive and one control')
 
     grid = header['grid']
+    frame, rate = grid['frame_length'], grid['sample_rate_hz']
+    _need(frame > 0 and frame % 2 == 0, f'grid.frame_length is {frame}, not an even number')
+    _need(math.isclose(grid['df_hz'], rate / frame, rel_tol=1e-9, abs_tol=0.0),
+          f'grid.df_hz is {grid["df_hz"]}, and the rate over the frame is {rate / frame}')
+    _need(grid['lines'] == frame // 2 + 1, f'grid.lines is {grid["lines"]}, and the frame gives '
+                                           f'{frame // 2 + 1}')
     lo, hi = grid['band']
     n_b, n_q = int(hi - lo), len(controls)
     _need(0 <= lo < hi <= grid['lines'], f'grid.band is {grid["band"]}, not a range of the '
@@ -826,6 +925,7 @@ def _check_setup(model: ArticleModel) -> None:
         _need(storage[name] == [c for c in gauges if c in storage[name]],
               f'storage.{name} is not in the order of the rows')
     both = set(storage['full_gauges']) & set(storage['diagonal_gauges'])
+    _roles(controls, storage['full_gauges'], 'the channel table', 'full gauge')
     _need(not both, f'channel {min(both, default=0)} is both a full and a diagonal gauge')
     _need((storage['form'] == 'full') == (storage['full_gauges'] == gauges),
           f'storage.form is "{storage["form"]}", which its gauges do not say')
@@ -847,7 +947,9 @@ def _check_setup(model: ArticleModel) -> None:
     first, end = validity['band']
     _need(lo <= first < end <= hi, f'validity.band is {validity["band"]}, which is not inside '
                                    f'grid.band, {grid["band"]}')
-    _length(validity['highest']['gauges'], len(gauges), 'validity.highest.gauges')
+    gates = header['surveys']['gates']
+    _need(gates['current_below'] <= gates['changed_above'],
+          'surveys.gates.current_below is above changed_above')
 
 
 def _transform(model: ArticleModel, part: Mapping[str, Any], where: str, n_b: int) -> None:
@@ -874,18 +976,27 @@ def _check_levels(model: ArticleModel) -> None:
                   if 'level' in survey})
     for where, level in named.items():
         _need(level in random, f'{where} is {level}, which is not a random level')
+    timing = model.levels[header['storage']['timing_level']]['random']['delay']
+    _need(timing['applied_s'] == 0 and 'fitted_s' not in timing,
+          'the timing level has a delay against itself')
+    opening = header['surveys'].get('opening')
+    _need(not opening or opening[0].get('level') == header['surveys']['reference_level'],
+          'the first opening survey is not the reference level')
 
     drives = [row['channel'] for row in model.drives]
     for i, level in enumerate(model.levels):
         at = f'levels[{i}]'
         _length(level['reached']['gauges'], n_g, f'{at}.reached.gauges')
         _length(level['drive_rms_v'], n_d, f'{at}.drive_rms_v')
+        modes = [entry['mode'] for entry in level.get('resonances', ())]
+        _need(len(set(modes)) == len(modes), f'{at}.resonances has one mode twice')
         for k, entry in enumerate(level.get('resonances', ())):
             _length(entry['peak_response'], n_g, f'{at}.resonances[{k}].peak_response')
         if 'spectrum' in level['signal']:
             _array(model, level['signal']['spectrum'], f'{at}.signal.spectrum', 'f8', (n_b, n_q))
         if 'limit_mask' in level:
-            _array(model, level['limit_mask'], f'{at}.limit_mask', 'u1', (n_b, n_limits))
+            mask = _array(model, level['limit_mask'], f'{at}.limit_mask', 'u1', (n_b, n_limits))
+            _need((mask <= 1).all(), f'{at}.limit_mask holds a value that is neither 0 nor 1')
         if 'random' in level:
             _check_random(model, i, f'{at}.random.matrices', n_b, n_g, n_d)
         for k, window in enumerate(level.get('sine_windows', ())):
@@ -905,6 +1016,12 @@ def _check_levels(model: ArticleModel) -> None:
             _need(points <= int(pulse['record_length']) // 2 + 1,
                   f'{where} has {points} lines, more than its record gives')
 
+    highest = header['validity']['highest']
+    reached = [model.levels[i]['reached'] for i in random]
+    _length(highest['gauges'], n_g, 'validity.highest.gauges')
+    _need(highest == highest_reached(reached),
+          'validity.highest is not the highest response the random levels reached')
+
 
 def _check_random(model: ArticleModel, level: int, where: str, n_b: int, n_g: int,
                   n_d: int) -> None:
@@ -919,23 +1036,111 @@ def _check_random(model: ArticleModel, level: int, where: str, n_b: int, n_g: in
               'noise_diagonal': ('f8', (n_b, n_n)),
               'directions': ('c16', (n_b, n_d, n_d)),
               'direction_source': ('i4', (n_b, n_d))}
-    for name, (dtype, shape) in shapes.items():
-        if name in held:
-            _array(model, held[name], f'{where}.{name}', dtype, shape)
+    arrays = {name: _array(model, held[name], f'{where}.{name}', dtype, shape)
+              for name, (dtype, shape) in shapes.items() if name in held}
     for name, beside in (('response_diagonal', 'response'), ('noise_diagonal', 'noise')):
         _need((name in held) == (n_n > 0 and beside in held),
               f'{where} {"has" if name in held else "lacks"} {name}, which does not go with its '
               f'{n_n} diagonal gauges')
-    if 'direction_source' not in held:
+        _need(name not in arrays or (arrays[name] >= 0.0).all(),
+              f'{where}.{name} holds a negative autospectrum')
+    for name, n in (('response', n_f), ('drive', n_d), ('noise', n_f)):
+        if name in arrays:
+            _hermitian(arrays[name], n, f'{where}.{name}')
+    drive = _unpacked(arrays['drive'], n_d)
+    if 'directions' not in held:
+        _need(_kept(np.linalg.eigvalsh(drive)).all(),
+              f'{where} has a line on which not every drive direction was played, and no record '
+              'of the directions it measured')
         return
-    vector, source = model._directions(level)
+    vector, source = arrays['directions'], arrays['direction_source']
+    away = np.einsum('ldi,ldj->lij', vector.conj(), vector) - np.eye(n_d)
+    _need(np.abs(away).max(initial=0.0) <= UNIT_TOLERANCE,
+          f'{where}.directions are not orthonormal on a line')
     earlier = [i for i in model.random_levels if i < level]
     _need(np.isin(source, [-1, level, *earlier]).all(),
           f'{where}.direction_source names a level that is not this one, an earlier random one '
           'or -1')
-    power = _powers(vector, _unpacked(model.array(held['drive']), n_d))
-    _need((power[source == level] > 0.0).all(),
+    _need((_powers(vector, drive)[source == level] > 0.0).all(),
           f'{where}: a direction said to be measured has no power')
+    for other in earlier:
+        _need(model._knows(other, vector)[source == other].all(),
+              f'{where}: a direction is carried from level {other}, which does not know the '
+              'whole of it')
+
+
+def highest_reached(reached: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """The `validity.highest` of a model whose random levels reached these: the
+    highest response, and each gauge's own highest, None for a gauge no level
+    has a value for."""
+    return {'overall_db': max(one['overall_db'] for one in reached),
+            'gauges': [max((x for x in values if x is not None), default=None)
+                       for values in zip(*(one['gauges'] for one in reached), strict=True)]}
+
+
+# --- Rows and setups --------------------------------------------------------------
+
+
+def row_place(row: Mapping[str, Any]) -> tuple | None:
+    """What a channel row is matched by: a drive's node and direction, any other
+    row's node, direction and quantity. None when it has not all of them, and
+    then it matches nothing."""
+    drive = row['role'] == 'drive'
+    keys = ('node', 'direction') if drive else ('node', 'direction', 'quantity')
+    if any(row.get(key) is None for key in keys):
+        return None
+    return ('drive' if drive else 'gauge', *(row[key] for key in keys))
+
+
+@dataclass(frozen=True)
+class RowMatch:
+    """Which rows of two channel tables are the same.
+
+    Attributes:
+        pairs: The channel numbers of each match, the first table's first.
+        unplaced: The second table's channels that have no complete place, which
+            match nothing. A caller says which they are.
+    """
+
+    pairs: tuple[tuple[int, int], ...]
+    unplaced: tuple[int, ...]
+
+
+def match_rows(rows: Sequence[Mapping[str, Any]],
+               others: Sequence[Mapping[str, Any]]) -> RowMatch:
+    """Match a model's channel rows with those of another table, by place and
+    never by channel number, label or position.
+
+    Parameters
+    ----------
+    rows, others : sequence of mapping
+        Rows with `channel`, `role` and, where known, `node`, `direction` and
+        `quantity`, spelled as a model spells them.
+
+    Returns
+    -------
+    RowMatch
+        The matches in the order of `rows`.
+    """
+    found: dict[tuple, int] = {}
+    unplaced = []
+    for row in others:
+        place = row_place(row)
+        if place is None:
+            unplaced.append(row['channel'])
+        elif place in found:
+            raise ValueError(f'channels {found[place]} and {row["channel"]} are at one node and '
+                             'direction and measure the same thing')
+        else:
+            found[place] = row['channel']
+    return RowMatch(tuple((row['channel'], found[row_place(row)]) for row in rows
+                          if row_place(row) in found), tuple(unplaced))
+
+
+def setup_sha256(setup: Mapping[str, Any]) -> str:
+    """The hash a ledger entry knows a setup by, over the `channels` and the
+    `station` of an `identity.setup`."""
+    return _sha256(canonical({key: setup[key] for key in ('channels', 'station')}))
 
 
 # --- Writing ----------------------------------------------------------------------
@@ -1089,12 +1294,33 @@ def append_entry(path: str | os.PathLike, entry: Mapping[str, Any],
               {'format': LEDGER_FORMAT, 'format_minor': FORMAT_MINOR, 'model': name,
                'entries': []})
     _need('seq' not in entry, 'an entry\'s "seq" is put in when it is added, and is not given')
-    if isinstance(model, ArticleModel) and 'drive_rms_v' in entry:
-        _length(entry['drive_rms_v'], len(model.drives), 'the entry\'s drive_rms_v')
+    if isinstance(model, ArticleModel):
+        if 'drive_rms_v' in entry:
+            _length(entry['drive_rms_v'], len(model.drives), 'the entry\'s drive_rms_v')
+        _check_same_unit(entry, model)
     ledger = {**stored, 'model': name,
               'entries': [*stored['entries'], {'seq': len(stored['entries']) + 1, **entry}]}
     replace_ledger(path, ledger)
     return ledger
+
+
+def _check_same_unit(entry: Mapping[str, Any], model: ArticleModel) -> None:
+    """An entry's setup is `same` only on the model's own unit. A run's checks
+    of its own model are so without a serial number too."""
+    if entry.get('setup') != 'same':
+        return
+    own = model.header['identity'].get('unit', {}).get('serial')
+    checked = entry.get('checked', {}).get('unit_serial')
+    alone = entry.get('kind') in ('opening_repeat', 'closing')
+    _need(checked == own and (own is not None or alone),
+          'the entry\'s setup is "same", and the unit checked is not known to be the model\'s')
+
+
+def last_verdict(ledger: Mapping[str, Any]) -> str | None:
+    """The verdict of the last entry made on the model's own unit and setup, or
+    None when the model has not been checked, which is not `current`."""
+    return next((entry['verdict'] for entry in reversed(ledger['entries'])
+                 if entry['setup'] == 'same'), None)
 
 
 def replace_ledger(path: str | os.PathLike, ledger: Mapping[str, Any]) -> None:

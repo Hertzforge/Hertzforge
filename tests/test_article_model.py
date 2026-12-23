@@ -14,11 +14,13 @@ import jsonschema
 import numpy as np
 import pytest
 from referencing import Registry, Resource
+from test_article_model_schema import BAD, VECTORS, _edited
 
 from hertzforge.io import article_model as am
 
 ROOT = Path(__file__).resolve().parents[1]
 GOLDEN = ROOT / 'schema' / 'golden' / 'article_model'
+PARTIAL = GOLDEN.with_name('article_model_partial')
 LEDGER = ROOT / 'schema' / 'golden' / 'model_ledger.json'
 
 
@@ -160,27 +162,56 @@ def test_a_tie_goes_to_the_later_level(folder):
     assert am.read(folder).nearest_level(-60.0).level == 1
 
 
-def test_a_direction_no_level_measured_leaves_its_lines_incomplete(folder):
-    model = am.read(folder)
-    raw = bytearray((folder / 'model.bin').read_bytes())
-    at = model.levels[1]['random']['matrices']['direction_source']
-    source = np.array(model.array(at))
-    source[3, 1] = -1
-    raw[at['offset']:at['offset'] + at['length']] = source.tobytes()
-    _rehash(folder, binary=bytes(raw))
-    formed = am.read(folder).response(1)
-    assert not formed.complete[3] and formed.complete.sum() == len(formed.complete) - 1
-    assert np.allclose(formed.frf[3] @ formed.directions[3][:, 1], 0.0, atol=1e-12)
+def test_no_response_is_formed_on_a_line_with_an_unknown_direction():
+    model = am.read(PARTIAL)
+    truth = [MADE.truth3(k) for k in range(3)]
+    u, w, n = (np.outer(v, v) for v in MADE.PLAYED.T)
+    known = [truth[0], truth[1] @ u + truth[0] @ (w + n)]
+    known.append(truth[2] @ w + known[1] @ (u + n))
+    for k in range(3):
+        formed = model.response(k)
+        assert np.array_equal(formed.complete, np.arange(len(formed.complete)) < MADE.KNOWN)
+        assert np.allclose(formed.frf[formed.complete], known[k][formed.complete], rtol=1e-6)
+        assert np.isnan(formed.frf[~formed.complete]).all()
+    # both virtual drives are known everywhere at level 2, so there it is formed on every line
+    held = model.header['identity']['setup']['transformations']['response']
+    want = (model.array(held['values'])
+            @ ((truth[2] @ w + truth[1] @ u) @ MADE.FROM_VIRTUAL)[:, :3])
+    assert np.allclose(model.controlled_response(2), want, rtol=1e-6)
+    assert np.isnan(model.controlled_response(0)[MADE.KNOWN:]).all()
+
+
+@pytest.mark.parametrize('case', BAD['cases'], ids=lambda case: case['why'])
+def test_every_bad_model_is_refused(tmp_path, case):
+    text, raw = _edited(case)
+    (tmp_path / 'model.json').write_bytes(text.encode('utf-8'))
+    (tmp_path / 'model.bin').write_bytes(raw)
+    with pytest.raises(am.ArticleModelError):
+        am.read(tmp_path)
+
+
+@pytest.mark.parametrize('name', ['article_model', 'article_model_partial'])
+def test_an_edit_that_breaks_nothing_is_read(tmp_path, name):
+    text, raw = _edited({'base': name, 'set': {'/provenance/software/version': '1'}})
+    (tmp_path / 'model.json').write_bytes(text.encode('utf-8'))
+    (tmp_path / 'model.bin').write_bytes(raw)
+    assert am.read(tmp_path).ignored == ()
 
 
 # --- the hash ---
 
 
-def test_the_guides_hash_example():
-    text = '{"b": [1, 0.1, -0.0, 1e-7, null, true], "a": {"é": "line\\n\\"q\\" \\\\ /"}}'
-    value = am._parse(text.encode(), 'it')
-    assert am._sha256(am.canonical(value)) == (
-        'sha256:f7464feab0cf8051b8a0a6639a1964529353d6a8504369c96acc129e866ecc77')
+@pytest.mark.parametrize('vector', VECTORS['vectors'], ids=lambda v: v['sha256'][:8])
+def test_the_canonical_vectors(vector):
+    form = am.canonical(json.loads(vector['json']))
+    assert form == vector['canonical'].encode('utf-8')
+    assert am._sha256(form) == 'sha256:' + vector['sha256']
+
+
+@pytest.mark.parametrize('case', VECTORS['refused'], ids=lambda v: v['why'])
+def test_a_text_with_no_canonical_form_is_refused(case):
+    with pytest.raises(am.ArticleModelError):
+        am.canonical(am._parse(f'{{"it": {case["json"]}}}'.encode(), 'it'))
 
 
 @pytest.mark.parametrize('text, message', [
@@ -195,7 +226,7 @@ def test_json_the_format_does_not_take_is_refused(text, message):
         am._parse(text.encode('utf-8'), 'it')
 
 
-@pytest.mark.parametrize('value', [2 ** 53 + 1, float('inf'), float('nan')])
+@pytest.mark.parametrize('value', [10 ** 400, float('inf'), float('nan')])
 def test_a_number_with_no_canonical_form_is_refused(value):
     with pytest.raises(am.ArticleModelError):
         am.canonical([value])
@@ -447,54 +478,49 @@ def test_one_array_in_two_places_is_stored_once_and_blocks_have_no_gaps(tmp_path
 # --- estimates ---
 
 
-def test_the_estimates_agree_on_a_structure_with_no_noise(tmp_path):
-    for drives in (1, 2):
-        header, h, _ = _header(gauges=drives, drives=drives, coherent=True)
-        model = am.write(tmp_path / str(drives), header)
-        for frf in (model.response(0).frf, model.h2(0), model.hv(0)):
-            assert np.allclose(frf, h)
-
-
-def test_with_noise_on_the_response_h1_is_under_hv_and_hv_under_h2(tmp_path):
+def test_with_one_drive_the_coherence_is_the_ordinary_one(tmp_path):
     header, _, g = _header(gauges=1, drives=1)
     model = am.write(tmp_path, header)
-    h1, hv, h2 = (np.abs(x[:, 0, 0]) for x in (model.response(0).frf, model.hv(0), model.h2(0)))
-    assert (h1 < hv).all() and (hv < h2).all()
-    assert np.allclose(model.ordinary_coherence(0)[:, 0], h1 / h2)
-    assert np.allclose(h1, np.abs(g[:, 0, 1]) / g[:, 1, 1].real)
-
-
-def test_h2_and_hv_are_refused_where_a_direction_was_not_measured():
-    model = am.read(GOLDEN)
-    for form in (model.h2, model.hv):
-        with pytest.raises(ValueError, match='did not measure every drive direction on 20 of 20'):
-            form(1)
-    with pytest.raises(ValueError, match='needs 2 gauges'):
-        model.h2(0)
+    assert np.allclose(model.response(0).frf[:, 0, 0], g[:, 0, 1] / g[:, 1, 1])
+    assert np.allclose(model.ordinary_coherence(0)[:, 0],
+                       np.abs(g[:, 0, 1]) ** 2 / (g[:, 0, 0] * g[:, 1, 1]).real)
     with pytest.raises(ValueError, match='2 drives'):
-        model.ordinary_coherence(0)
+        am.read(GOLDEN).ordinary_coherence(0)
 
 
 def test_a_fitted_delay_is_taken_out(tmp_path):
     header, h, _ = _header(coherent=True)
     late = 0.004
     f = np.arange(4, 10) * 1.0
-    random = header['levels'][0]['random']
+    # the first level keeps the time, so it is the second that comes late
+    header['levels'].append(copy.deepcopy(header['levels'][0]))
+    random = header['levels'][1]['random']
     random['matrices']['cross'] = (random['matrices']['cross']
                                    * np.exp(-2j * np.pi * f * late)[:, None, None])
-    random['delay']['applied_s'] = late
-    assert np.allclose(am.write(tmp_path, header).response(0).frf, h)
+    random['delay'].update(fitted_s=late, strength=1.0, applied_s=late)
+    model = am.write(tmp_path, header)
+    assert np.allclose(model.response(1).frf, h)
+    assert not np.allclose(model.matrices(1).cross, model.matrices(0).cross)
+
+
+def _one_drive_silent(header):
+    matrices = header['levels'][0]['random']['matrices']
+    matrices['drive'] = am.packed(np.repeat(np.diag([2.0, 0.0])[None], 6, axis=0))
+    matrices['cross'] = matrices['cross'] * [1, 0]
+    return matrices
 
 
 def test_a_drive_that_never_played_is_a_direction_not_measured(tmp_path):
     header, _, _ = _header(coherent=True)
-    matrices = header['levels'][0]['random']['matrices']
-    matrices['drive'] = am.packed(np.repeat(np.diag([2.0, 0.0])[None], 6, axis=0))
-    matrices['cross'] = matrices['cross'] * [1, 0]
+    matrices = _one_drive_silent(header)
+    with pytest.raises(am.ArticleModelError, match='no record of the directions'):
+        am.write(tmp_path, header)
+    matrices['directions'] = np.repeat(np.eye(2, dtype=complex)[None], 6, axis=0)
+    matrices['direction_source'] = np.tile(np.array([0, -1], dtype=np.int32), (6, 1))
+    header['levels'][0]['random']['direction_floor'] = 1e-12
     formed = am.write(tmp_path, header).response(0)
-    assert not formed.complete.any()
+    assert not formed.complete.any() and np.isnan(formed.frf).all()
     assert (formed.measured == [True, False]).all()
-    assert np.allclose(formed.frf[:, :, 0], matrices['cross'][:, :, 0] / 2.0)
 
 
 def test_a_gauge_with_no_autospectrum_has_no_coherence(tmp_path):
@@ -504,7 +530,6 @@ def test_a_gauge_with_no_autospectrum_has_no_coherence(tmp_path):
     model = am.write(tmp_path, header)
     coherence = model.multiple_coherence(0)
     assert np.isnan(coherence[:, 1]).all() and np.isfinite(coherence[:, 0]).all()
-    assert np.isnan(model.hv(0)[:, 1]).all() and np.isnan(model.h2(0)[:, 1]).all()
 
 
 def test_the_controlled_response_takes_both_transformations(tmp_path):
@@ -518,6 +543,76 @@ def test_the_controlled_response_takes_both_transformations(tmp_path):
     assert np.allclose(model.controlled_response(0), t_r @ h[:, [1, 0]] @ t_d)
     # with none, it is the control rows
     assert np.allclose(am.read(GOLDEN).controlled_response(0), MADE.truth(0)[:, :1])
+
+
+# --- another grid ---
+
+
+@pytest.mark.parametrize('step', [2, 3])
+@pytest.mark.parametrize('level', [0, 1])
+def test_a_coarser_grid_averages_the_model_lines(step, level):
+    model = am.read(GOLDEN)
+    formed, held = model.response(level), model.matrices(level)
+    on = model.on_grid(level, 8.0 * step)
+    assert np.allclose(on.frequency % (8.0 * step), 0.0)
+    v, p = formed.directions, am._powers(formed.directions, held.drive)
+    if level:
+        p = np.maximum(p, 0.001 * p[:, :1])
+    played = np.einsum('ldj,lj,lej->lde', v, p, v.conj())
+    for k, f in enumerate(on.frequency):
+        away = np.abs(model.frequency - f)
+        near = away <= 4.0 * step
+        weight = np.where(np.isclose(away, 4.0 * step), 0.5, 1.0)[near, None, None]
+        assert on.covered[k] == (weight.sum() == step)
+        if on.covered[k]:
+            want = ((weight * (formed.frf @ played)[near]).sum(0)
+                    @ np.linalg.inv((weight * played[near]).sum(0)))
+            assert np.allclose(on.frf[k], want, rtol=1e-9)
+        else:
+            assert np.isnan(on.frf[k]).all() and np.isnan(on.coherence[k]).all()
+    assert on.covered.sum() >= 5
+    if level == 0:
+        # plain H1 of the averaged matrices, where every direction was measured
+        k = int(np.flatnonzero(on.covered)[0])
+        near = np.abs(model.frequency - on.frequency[k]) <= 4.0 * step
+        weight = np.where(np.isclose(np.abs(model.frequency - on.frequency[k]), 4.0 * step),
+                          0.5, 1.0)[near, None, None]
+        cross, drive = ((weight * x[near]).sum(0) for x in (model.aligned_cross(0), held.drive))
+        assert np.allclose(on.frf[k], cross @ np.linalg.inv(drive))
+        autos = (weight[:, 0] * held.autospectra[near]).sum(0)
+        assert np.allclose(on.coherence[k], np.einsum(
+            'gd,de,ge->g', cross, np.linalg.inv(drive), cross.conj()).real / autos)
+
+
+def test_the_models_own_grid_is_read_as_it_is_and_a_finer_one_is_refused():
+    model = am.read(PARTIAL)
+    df = model.header['grid']['df_hz']
+    on, formed = model.on_grid(2, df * (1 + 1e-12)), model.response(2)
+    assert np.array_equal(on.covered, formed.complete & model.usable)
+    assert np.array_equal(on.frf[on.covered], formed.frf[on.covered])
+    assert not model.on_grid(2, df * 2).covered.all()
+    for wanted in (df / 2, df * 1.5, 0.0, -df, float('nan')):
+        with pytest.raises(ValueError, match='not a whole multiple'):
+            model.on_grid(2, wanted)
+
+
+# --- matching rows ---
+
+
+def test_rows_match_by_place_and_a_row_without_one_matches_nothing():
+    rows = am.read(GOLDEN).channels
+    moved = copy.deepcopy(rows)[::-1]
+    for k, row in enumerate(moved):
+        row.update(channel=20 + k, label='x')
+    del moved[2]['quantity']         # the tip
+    moved[4]['role'] = 'monitor'     # the base, a control in the model
+    moved[3]['direction'] = 'X-'     # the arm
+    found = am.match_rows(rows, moved)
+    # the base and the first shaker share a node and direction, and are not taken for each other
+    assert found.pairs == ((1, 24), (4, 21), (5, 20))
+    assert found.unplaced == (22,)
+    with pytest.raises(ValueError, match='measure the same thing'):
+        am.match_rows(rows, [*rows, {**rows[0], 'channel': 9}])
 
 
 # --- the ledger ---
@@ -577,12 +672,27 @@ def test_a_stored_entry_is_never_changed_removed_or_moved(tmp_path):
     ({'seq': 4}, 'not given'),
     ({'drive_rms_v': [1.0]}, 'drive_rms_v has 1 places'),
     ({'action': {'kind': 'accepted_by_person'}}, 'person'),
+    ({'kind': 'before_test', 'checked': {'setup_sha256': 'sha256:' + '0' * 64}},
+     'not known to be the model'),
+    ({'checked': {'unit_serial': '002', 'setup_sha256': 'sha256:' + '0' * 64}},
+     'not known to be the model'),
 ])
 def test_an_entry_the_format_does_not_take_is_not_added(tmp_path, change, message):
     path = tmp_path / 'ledger.json'
     with pytest.raises(am.ArticleModelError, match=message):
         am.append_entry(path, {**_entry(), **change}, am.read(GOLDEN))
     assert not path.exists()
+
+
+def test_the_last_verdict_is_of_the_models_own_setup():
+    ledger = am.read_ledger(LEDGER)
+    entry = ledger['entries'][0]
+    entries = [{**entry, 'verdict': 'drifted'},
+               {**entry, 'setup': 'other_unit', 'verdict': 'compared_only'}]
+    assert am.last_verdict({'entries': entries}) == 'drifted'
+    assert am.last_verdict({'entries': entries[1:]}) is None
+    assert am.setup_sha256(am.read(GOLDEN).header['identity']['setup']) == (
+        entry['checked']['setup_sha256'])
 
 
 def test_a_ledger_with_a_gap_or_a_later_minor_version(tmp_path):

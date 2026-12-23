@@ -22,7 +22,7 @@ from hertzforge.io import article_model, article_model_convert
 
 from . import views as v
 from .descriptors import json_type
-from .protocol import bad_request, not_found, refused
+from .protocol import bad_request, core_refusals, not_found, refused
 
 #: the requests on article models
 ARTICLE_MODEL_METHODS = ('article_model.read', 'article_model.response',
@@ -54,30 +54,33 @@ CURVES = 24
 def request(method: str, params: Any) -> dict[str, Any]:
     """Answer one `article_model.*` request, run on a worker thread."""
     given = _checked(method, params)
-    try:
-        if method == 'article_model.read':
-            return summary(article_model.read(given['path']))
-        if method == 'article_model.response':
-            return response(article_model.read(given['path']), given)
-        if method == 'article_model.convert':
-            return summary(article_model_convert.from_identification(
-                given['path'], given['folder'], given['out'], name=given.get('name'),
-                serial=given.get('serial'), quantity_units=given.get('quantity_units')))
-        if len(given['band_hz']) != 2:
-            raise bad_request(f'{method} "band_hz" is the band\'s two ends')
-        kept = {key: given[name] for key, name in
-                (('levels', 'levels_db'), ('controls', 'controls'), ('frames', 'frames'),
-                 ('reference_rms', 'reference_rms')) if name in given}
-        if len(kept.get('reference_rms', ())) == 1:
-            kept['reference_rms'] = kept['reference_rms'][0]  # one for every control
-        return summary(article_model_convert.from_plant_file(
-            given['path'], given['out'], sample_rate=given['sample_rate_hz'],
-            frame_length=given['frame_length'], band_hz=given['band_hz'], **kept))
-    except FileNotFoundError as error:
-        raise not_found(error.args[0] if len(error.args) == 1 else
-                        f'no file at {error.filename}') from None
-    except (ValueError, OSError) as error:
-        raise refused(str(error)) from None
+    with core_refusals():
+        try:
+            return _answer(method, given)
+        except FileNotFoundError as error:
+            raise not_found(error.args[0] if len(error.args) == 1 else
+                            f'no file at {error.filename}') from None
+
+
+def _answer(method: str, given: dict[str, Any]) -> dict[str, Any]:
+    if method == 'article_model.read':
+        return summary(article_model.read(given['path']))
+    if method == 'article_model.response':
+        return response(article_model.read(given['path']), given)
+    if method == 'article_model.convert':
+        return summary(article_model_convert.from_identification(
+            given['path'], given['folder'], given['out'], name=given.get('name'),
+            serial=given.get('serial'), quantity_units=given.get('quantity_units')))
+    if len(given['band_hz']) != 2:
+        raise bad_request(f'{method} "band_hz" is the band\'s two ends')
+    kept = {key: given[name] for key, name in
+            (('levels', 'levels_db'), ('controls', 'controls'), ('frames', 'frames'),
+             ('reference_rms', 'reference_rms')) if name in given}
+    if len(kept.get('reference_rms', ())) == 1:
+        kept['reference_rms'] = kept['reference_rms'][0]  # one for every control
+    return summary(article_model_convert.from_plant_file(
+        given['path'], given['out'], sample_rate=given['sample_rate_hz'],
+        frame_length=given['frame_length'], band_hz=given['band_hz'], **kept))
 
 
 def _checked(method: str, params: Any) -> dict[str, Any]:
@@ -172,9 +175,8 @@ def response(model: article_model.ArticleModel, given: Mapping[str, Any]) -> dic
 
     pairs = [(g, d) for g in gauges for d in drives]
     x = formed.frequency
-    # where a direction is not known the sum is not the response, so it is a gap
-    frf = np.where(formed.complete[:, None, None], formed.frf, np.nan)
-    size, angle = np.abs(frf), np.degrees(np.angle(frf))
+    # a line whose response is not formed is a gap in the curve
+    size, angle = np.abs(formed.frf), np.degrees(np.angle(formed.frf))
     coherence = model.multiple_coherence(level)
     hz = v.axis('Frequency', 'Hz', 'log' if x[0] > 0 else 'linear')
     units = list(dict.fromkeys(f'{model.gauges[g]["units"]}/V' for g in gauges))

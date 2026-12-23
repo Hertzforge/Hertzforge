@@ -94,7 +94,7 @@ def test_a_converted_identification_forms_the_same_response(tmp_path):
     assert np.allclose(model.frequency, [160, 162, 164, 166])
     assert header['provenance'] == {
         'source': 'SIM', 'made_by': 'converted',
-        'measured': {'unix': 1794240004.25, 'utc_offset_s': -25200},
+        'measured': {'unix': 1794240000.25, 'utc_offset_s': -25200},
         'run': {'run_uid': 'golden-mimo-random', 'test': 'mimo_random', 'folder': 'mimo_random'},
         'software': header['provenance']['software'],
         'converted_from': {'format': 'hertzforge-mimo-identification/1',
@@ -105,8 +105,12 @@ def test_a_converted_identification_forms_the_same_response(tmp_path):
                                  'diagonal_gauges': [], 'timing_level': 0}
     level = header['levels'][0]
     assert not {'asked_db', 'law', 'limit_mask', 'resonances'} & set(level)
-    assert level['time_at_level_s'] == (1 + 64 * 0.5) * 2048 / 4096
-    assert level['time_basis'] == 'from_frames'
+    # the log has the drives on from frame 24576 to 135168, the level search included
+    assert (level['time_at_level_s'], level['time_basis']) == (27.0, 'measured')
+    spectra = np.moveaxis(run_folder.read(RUN).results['identification_drive'].arrays['values'],
+                          -1, 0)
+    assert np.allclose(np.square(level['drive_rms_v']),
+                       np.einsum('lii->i', spectra).real * 2.0)
     assert level['random']['delay'] == {'aligned_s': 323 / 4096, 'applied_s': 0}
     assert 'noise_frames' not in level['random'] and 'noise' in level['random']['matrices']
     # the run states its level as the sum of the mean squares over the reference's, and a
@@ -193,6 +197,46 @@ def test_an_identification_of_another_setup_or_run_is_refused(tmp_path):
     with pytest.raises(FileNotFoundError, match='no saved identification'):
         conv.from_identification(tmp_path, RUN, tmp_path / 'model')
     assert not (tmp_path / 'model').exists()
+
+
+def test_a_gauge_with_a_node_and_no_type_is_refused_by_its_number(tmp_path):
+    run = _run(tmp_path, lambda m: m['table']['rows'][1].update(
+        node=12, direction='X+', channel_type=None))
+    save_identification(tmp_path / 'saved')
+    with pytest.raises(ValueError, match='channel 2 has a node and no channel type'):
+        conv.from_identification(tmp_path / 'saved', run, tmp_path / 'model')
+
+
+def test_a_log_that_does_not_time_the_drives_gives_a_lower_bound(tmp_path):
+    run = _run(tmp_path, lambda m: m['run']['station'].update(experimental=True))
+    kept = [line for line in (run / 'log.jsonl').read_text().splitlines(keepends=True)
+            if '"to":"gate"' not in line]
+    (run / 'log.jsonl').write_text(''.join(kept))
+    save_identification(tmp_path / 'saved')
+    model = conv.from_identification(tmp_path / 'saved', run, tmp_path / 'model')
+    level = model.levels[0]
+    assert level['time_at_level_s'] == (1 + 64 * 0.5) * 2048 / 4096
+    assert level['time_basis'] == 'from_frames'
+    assert model.header['identity']['setup']['station']['experimental'] is True
+
+
+def test_every_time_in_the_identification_counts():
+    def at(frame, before, to):
+        return {'frame': frame, 'data': {'from': before, 'to': to}}
+    log = [at(0, 'idle', 'sys_id'), at(4096, 'sys_id', 'hold'), {'frame': 5000, 'data': None},
+           at(8192, 'hold', 'sys_id'), at(16384, 'sys_id', 'gate')]
+    assert conv._time_at_level(5, 0.5, 1024, 4096.0, log) == {'time_at_level_s': 3.0,
+                                                              'time_basis': 'measured'}
+
+
+def test_directions_the_drives_did_not_play_are_recorded():
+    drive = np.repeat(np.diag([3.0, 0.0, 1.0]).astype(complex)[None], 4, axis=0)
+    drive[2] = np.eye(3)
+    floor, held = conv._directions(drive)
+    assert floor == {'direction_floor': 3 * 2.0 ** -52}
+    assert held['direction_source'].tolist() == [[0, 0, -1], [0, 0, -1], [0, 0, 0], [0, 0, -1]]
+    assert np.allclose(np.abs(held['directions'][0]), np.eye(3)[:, [0, 2, 1]])
+    assert conv._directions(drive[2:3]) == ({}, {})
 
 
 # --- a simulated structure ---

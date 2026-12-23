@@ -30,7 +30,16 @@ import numpy as np
 from hertzforge import __version__
 
 from . import run_folder
-from .article_model import ArticleModel, _length, _need, _parse, packed, write
+from .article_model import (
+    ArticleModel,
+    _length,
+    _need,
+    _parse,
+    _unpacked,
+    highest_reached,
+    packed,
+    write,
+)
 
 IDENTIFICATION_FORMAT = 'hertzforge-mimo-identification/1'
 #: how a model made from a plant file says what it came from
@@ -184,7 +193,7 @@ def _converted(saved: SavedIdentification, folder: run_folder.RunFolder, name: s
              for entry in channels[part]]
     transform = _transformations(setup, quantity_units)
     df = rate / frame
-    control = _square(held['g_cc'], n_c)
+    control = _unpacked(held['g_cc'], n_c)
     controlled = control
     if 'response' in transform:
         t = transform['response']['values'][0]
@@ -194,9 +203,14 @@ def _converted(saved: SavedIdentification, folder: run_folder.RunFolder, name: s
     gauges = [*_band_rms(np.einsum('lii->li', control).real, df).tolist(), *[None] * n_l]
     overall_db = _overall_db(reached, np.array(level_reference['rms']))
 
-    matrices = {'response': held['g_cc'], 'drive': held['g_dd'], 'cross': held['g_rd']}
+    drive = _unpacked(held['g_dd'], n_d)
+    matrices = {'response': _real_diagonal(held['g_cc'], n_c),
+                'drive': _real_diagonal(held['g_dd'], n_d), 'cross': held['g_rd']}
     if np.any(saved.arrays['noise']):
-        matrices['noise'] = held['noise']
+        matrices['noise'] = _real_diagonal(held['noise'], n_c)
+    floor, played = _directions(drive)
+    matrices.update(played)
+    level_reached = {'statistic': 'band_rms', 'gauges': gauges, 'overall_db': overall_db}
     windows = {'hann': 'hann', 'rectangular': 'boxcar'}
     identity: dict[str, Any] = {'design': {'name': _design(name, manifest)}}
     if serial is not None:
@@ -219,25 +233,59 @@ def _converted(saved: SavedIdentification, folder: run_folder.RunFolder, name: s
                             [index for index, role in order if role == 'control'], []),
         'level_reference': level_reference,
         'levels': [{
-            'reached': {'statistic': 'band_rms', 'gauges': gauges, 'overall_db': overall_db},
+            'reached': level_reached,
             'signal': {'kind': 'random_survey'},
-            'drive_rms_v': [float(v) for v in said['drive_vrms']],
-            **_time_at_level(frames, overlap, frame, rate),
+            'drive_rms_v': _band_rms(np.einsum('lii->li', drive).real, df).tolist(),
+            **_time_at_level(frames, overlap, frame, rate, folder.log),
             'random': {'frames': frames, 'overlap': overlap,
                        'window': windows[estimation['window']],
                        'delay': {'aligned_s': int(said['lag_frames']) / rate, 'applied_s': 0},
-                       'matrices': matrices}}],
+                       **floor, 'matrices': matrices}}],
         'limits': _limits(channels),
         'surveys': {'reference_level': 0, 'gates': dict(FLOOR_GATES)},
-        'validity': {'band': [lo, hi], 'highest': {'overall_db': overall_db, 'gauges': gauges}},
+        'validity': {'band': [lo, hi], 'highest': highest_reached([level_reached])},
     }
 
 
-def _time_at_level(frames: int, overlap: float, frame: int, rate: float) -> dict[str, Any]:
-    """The length of the averaged record, which is all that a count of frames
-    says of the time the article was driven."""
-    return {'time_at_level_s': (1 + (frames - 1) * (1 - overlap)) * frame / rate,
-            'time_basis': 'from_frames'}
+def _time_at_level(frames: int, overlap: float, frame: int, rate: float,
+                   log: Sequence[Mapping[str, Any]] = ()) -> dict[str, Any]:
+    """The time the article was driven: from the run's log, every time it was in
+    the identification with the level search in it, or else the length of the
+    averaged record, which is a lower bound."""
+    record = (1 + (frames - 1) * (1 - overlap)) * frame / rate
+    entered, driven = None, 0
+    for entry in log:
+        data = entry.get('data') or {}
+        if data.get('from') == 'sys_id' and entered is not None:
+            driven += entry['frame'] - entered
+            entered = None
+        if data.get('to') == 'sys_id':
+            entered = entry.get('frame')
+    # a log that stops short of the averaged record did not count the time
+    if driven / rate >= record:
+        return {'time_at_level_s': driven / rate, 'time_basis': 'measured'}
+    return {'time_at_level_s': record, 'time_basis': 'from_frames'}
+
+
+def _real_diagonal(upper: np.ndarray, n: int) -> np.ndarray:
+    """A packed matrix with the rounding on its diagonal's imaginary part gone."""
+    row, column = np.triu_indices(n)
+    out = np.array(upper)
+    out[:, row == column] = out[:, row == column].real
+    return out
+
+
+def _directions(drive: np.ndarray) -> tuple[dict[str, Any], dict[str, np.ndarray]]:
+    """The floor and the record of the directions measured, when the drives did
+    not play every direction on some line; nothing when they did."""
+    value, vector = np.linalg.eigh(drive)
+    value, vector = value[:, ::-1], vector[:, :, ::-1]
+    floor = value.shape[1] * 2.0 ** -52
+    measured = (value > floor * value[:, :1]) & (value > 0.0)
+    if measured.all():
+        return {}, {}
+    return {'direction_floor': floor}, {
+        'directions': vector, 'direction_source': np.where(measured, 0, -1).astype(np.int32)}
 
 
 def _measured_by(saved: SavedIdentification, folder: run_folder.RunFolder) -> None:
@@ -255,14 +303,9 @@ def _measured_by(saved: SavedIdentification, folder: run_folder.RunFolder) -> No
 
 
 def _began(folder: run_folder.RunFolder) -> dict[str, Any]:
-    """When the identification began, from the run's log, or the run's start
-    when the log does not say."""
+    """The run's start, by its manifest."""
     start = folder.manifest['start']
-    entered = [entry['at_unix'] for entry in folder.log
-               if (entry.get('data') or {}).get('to') == 'sys_id'
-               and isinstance(entry.get('at_unix'), (int, float))]
-    # an identification run again replaces the one before it
-    when = {'unix': entered[-1] if entered else start['unix']}
+    when = {'unix': start['unix']}
     if isinstance(start.get('utc_offset_s'), int):
         when['utc_offset_s'] = start['utc_offset_s']
     return when
@@ -293,11 +336,13 @@ def _table_row(row: Mapping[str, Any], role: str) -> dict[str, Any]:
     if node not in (None, '') and direction and _DIRECTION.match(direction):
         out.update(node=int(node), direction=direction)
     out['role'] = role
-    if _text(row.get('channel_type')):
-        out['quantity'] = _text(row['channel_type'])
     if role == 'drive':
         out['units'] = 'V'
         return out
+    if _text(row.get('channel_type')):
+        out['quantity'] = _text(row['channel_type'])
+    _need('node' not in out or 'quantity' in out, f'channel {row["index"]} has a node and no '
+          'channel type, so nothing could be matched with it; give its type in the channel table')
     out['units'] = row['units']
     if row.get('polarity') in ('positive', 'negative'):
         out['polarity'] = row['polarity']
@@ -320,6 +365,8 @@ def _station(station: Mapping[str, Any]) -> dict[str, Any]:
     record = (station.get('calibration') or {}).get('sha256')
     if record:
         out['calibration_record_sha256'] = f'sha256:{str(record).removeprefix("sha256:")}'
+    if station.get('experimental'):
+        out['experimental'] = True
     return out
 
 
@@ -379,14 +426,6 @@ def _limits(channels: Mapping[str, Any]) -> dict[str, Any]:
 def _storage(gauges: list[int], full: list[int], diagonal: list[int]) -> dict[str, Any]:
     return {'form': 'full' if full == gauges else 'partial', 'full_gauges': full,
             'diagonal_gauges': diagonal, 'timing_level': 0}
-
-
-def _square(upper: np.ndarray, n: int) -> np.ndarray:
-    row, column = np.triu_indices(n)
-    out = np.empty((len(upper), n, n), dtype=complex)
-    out[:, column, row] = upper.conj()
-    out[:, row, column] = upper
-    return out
 
 
 def _band_rms(spectra: np.ndarray, df: float) -> np.ndarray:
@@ -636,8 +675,9 @@ def from_plant_file(path: str | os.PathLike, out: str | os.PathLike, *, sample_r
     """
     structure = read_plant_file(path)
     rate, frame = float(sample_rate), int(frame_length)
-    _need(math.isfinite(rate) and rate > 0 and frame >= 4 and frame == frame_length,
-          'the sample rate is above zero and the frame a whole number of samples, 4 or more')
+    _need(math.isfinite(rate) and rate > 0 and frame >= 4 and frame == frame_length
+          and frame % 2 == 0,
+          'the sample rate is above zero and the frame an even number of samples, 4 or more')
     _need(int(frames) == frames and frames >= 1, 'the frames averaged are a whole number, 1 or '
                                                  'more')
     df, lines = rate / frame, frame // 2 + 1
@@ -703,8 +743,6 @@ def from_plant_file(path: str | os.PathLike, out: str | os.PathLike, *, sample_r
             entry['resonances'] = _resonances(structure, f_hz, frequency, autos)
         made.append(entry)
 
-    best = max(entry['reached']['overall_db'] for entry in made)
-    highest = np.max([entry['reached']['gauges'] for entry in made], axis=0).tolist()
     channels = [_plant_row(row, k + 1, 'control' if k in place else 'monitor')
                 for k, row in enumerate(structure.outputs)]
     channels += [_plant_row(row, n_o + k + 1, 'drive') for k, row in enumerate(structure.drives)]
@@ -724,7 +762,7 @@ def from_plant_file(path: str | os.PathLike, out: str | os.PathLike, *, sample_r
                             'rms': reference.tolist()},
         'levels': made,
         'surveys': {'reference_level': 0, 'gates': dict(FLOOR_GATES)},
-        'validity': {'band': [lo, hi], 'highest': {'overall_db': best, 'gauges': highest}}})
+        'validity': {'band': [lo, hi], 'highest': highest_reached([entry['reached'] for entry in made])}})
 
 
 def _settled(structure: SimulatedStructure, frequency: np.ndarray, df: float,
@@ -781,12 +819,13 @@ def _resonances(structure: SimulatedStructure, f_hz: np.ndarray, frequency: np.n
 
 def _plant_row(row: Mapping[str, str], channel: int, role: str) -> dict[str, Any]:
     out: dict[str, Any] = {'channel': channel, 'label': row['dof'].strip()}
-    dof = _DOF.match(row['dof'].strip())
-    if dof:
+    dof, quantity = _DOF.match(row['dof'].strip()), _text(row.get('quantity'))
+    # an output whose quantity is not stated has no place, only its label
+    if dof and (role == 'drive' or quantity):
         out.update(node=int(dof[1]), direction=dof[2])
     out['role'] = role
-    if _text(row.get('quantity')):
-        out['quantity'] = _text(row['quantity'])
+    if role != 'drive' and quantity:
+        out['quantity'] = quantity
     out['units'] = row['unit'].strip()
     if role != 'drive':
         # a plant file gives values in the unit itself, with no sensor; the
