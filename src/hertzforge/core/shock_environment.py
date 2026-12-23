@@ -28,7 +28,8 @@ references give, with the value they give where they give one:
 - *Missing samples.* Any inside the event's window reject the channel
   for that event. `salvage` fills a gap with a straight line only when
   it is shorter than half a period of the pulse's dominant frequency and
-  away from the peak, and labels the record.
+  away from the peak, and only when little is missing in all
+  (`MISSING_SHARE`), and labels the record.
 - *Clipping.* Any evidence of it rejects a transient. A peak at 95
   percent of the range is suspect. A flat top is looked for whether or
   not the range is known, which finds a signal clipped ahead of the
@@ -128,6 +129,16 @@ FLAT_SAMPLES = 3
 #: dominant frequency. This project's own: the literature says "away
 #: from the peak" and that no figure has been established
 CLEAR_PERIODS = 2.0
+
+#: the most of an event that may be missing in all and still be filled,
+#: as a share of its window and of the pulse in it. This project's own,
+#: and small: a gap is judged by its length, and many short ones can be
+#: most of a stretch
+MISSING_SHARE = 0.05
+
+#: the pulse, for that share, is the stretch over the peak divided by
+#: this. This project's own: low enough to hold the ringing that is read
+_PULSE_CREST = 10.0
 
 #: the peak over this is the level TE is read at (reference 1)
 CREST = 3.0
@@ -251,6 +262,30 @@ def _gap_refusal(row: np.ndarray, rate: float, gap: tuple[int, int],
     return None
 
 
+def _shares(row: np.ndarray) -> tuple[float, float]:
+    """The share of the window that is missing, and of the pulse in it."""
+    gone = ~np.isfinite(row)
+    at = np.arange(row.size)
+    if gone.all() or not np.any(row[~gone]):
+        return float(gone.mean()), float(gone.mean())
+    whole = np.interp(at, at[~gone], row[~gone])
+    first, last = effective_duration(whole, 1.0,
+                                     crest=_PULSE_CREST).concentrated_span
+    pulse = gone[int(np.floor(first)):int(np.ceil(last)) + 1]
+    return float(gone.mean()), float(pulse.mean())
+
+
+def _share_refusal(row: np.ndarray, most: float) -> str | None:
+    """Why everything missing from a window is too much to fill, or None
+    when it is not."""
+    window, pulse = _shares(row)
+    if max(window, pulse) <= most:
+        return None
+    return (f'{100.0 * window:.3g} % of the window and {100.0 * pulse:.3g} % '
+            f'of the pulse are missing in all, over the {100.0 * most:g} % '
+            'that may be filled')
+
+
 def find_gaps(values: ArrayLike, sample_rate: float, *, channel: str = '',
               start: float = 0.0, valid: ArrayLike | None = None,
               pyroshock: bool = False) -> list[SpecifyFinding]:
@@ -258,11 +293,13 @@ def find_gaps(values: ArrayLike, sample_rate: float, *, channel: str = '',
     sample `valid` says is not data, or one that is not finite."""
     row, _held = _masked(values, valid)
     out = []
-    for gap in _runs(~np.isfinite(row)):
+    missing = _runs(~np.isfinite(row))
+    much = _share_refusal(row, MISSING_SHARE) if missing else None
+    for gap in missing:
         first, last = gap
         why = ('no sample in the window is data'
                if last - first == row.size
-               else _gap_refusal(row, sample_rate, gap, pyroshock))
+               else _gap_refusal(row, sample_rate, gap, pyroshock) or much)
         out.append(_finding(
             'gap_in_pulse', channel,
             where=(start + first / sample_rate, start + last / sample_rate,
@@ -955,21 +992,33 @@ def check_event(history: TimeHistory, shock: Shock, *, per_octave: int,
 
 
 def salvage(history: TimeHistory, shock: Shock, dof: str, valid: ArrayLike,
-            *, pyroshock: bool = False) -> tuple[TimeHistory, np.ndarray]:
+            *, pyroshock: bool = False, most_missing: float = MISSING_SHARE
+            ) -> tuple[TimeHistory, np.ndarray]:
     """One channel's gaps inside an event filled with straight lines.
 
+    Each gap is held to the rule of the module's text, and all of them
+    together to `most_missing`, a share of the window and of the pulse
+    (the stretch over a tenth of its peak). Its default, 5 percent, is
+    this project's own.
+
     Returns the record, a copy whose channel says in its comment that it
-    was salvaged, and the validity with the filled samples marked as
-    data. The comment is carried onto the channel's spectra.
+    was salvaged and the share that was filled, and the validity with the
+    filled samples marked as data. The comment is carried onto the
+    channel's spectra.
 
     Raises
     ------
     ValueError
-        For a gap the rule does not allow to be filled, saying why, a
-        pyroshock, or an event with nothing missing.
+        For a gap the rule does not allow to be filled, saying why, more
+        missing in all than `most_missing`, a pyroshock, or an event with
+        nothing missing.
     """
     from .data import TimeHistory
 
+    most_missing = float(most_missing)
+    if not 0.0 < most_missing < 1.0:
+        raise ValueError('the share that may be missing is between 0 and 1, '
+                         f'not {most_missing:g}')
     i = _channels(history, [dof])[0]
     first, last = _window(history, shock)
     rate = history.sample_rate
@@ -984,6 +1033,10 @@ def salvage(history: TimeHistory, shock: Shock, dof: str, valid: ArrayLike,
                else _gap_refusal(row, rate, gap, pyroshock))
         if why:
             raise ValueError(f'{dof} is not salvaged: {why}')
+    why = _share_refusal(row, most_missing)
+    if why:
+        raise ValueError(f'{dof} is not salvaged: {why}')
+    window, pulse = _shares(row)
     here = np.isfinite(row)
     at = np.arange(row.size)
     data[i, first:last] = np.interp(at, at[here], row[here])
@@ -991,8 +1044,9 @@ def salvage(history: TimeHistory, shock: Shock, dof: str, valid: ArrayLike,
     described = history.record_fields()
     count = int((~here).sum())
     described['comment'][i] = (
-        f'{described["comment"][i]} salvaged: {count} missing samples filled '
-        'with straight lines;').strip()
+        f'{described["comment"][i]} salvaged: {count} missing samples '
+        f'({100.0 * window:.3g} % of the window, {100.0 * pulse:.3g} % of the '
+        'pulse) filled with straight lines;').strip()
     made = TimeHistory(history.abscissa, data, **described)
     made.source = history.source
     made.shocks = history.shocks

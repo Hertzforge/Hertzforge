@@ -285,6 +285,47 @@ def test_a_gap_rejects_the_channel_and_is_filled_only_by_the_rule():
         se.salvage(history, WINDOW, '1Z+', far, pyroshock=True)
 
 
+def _with_gaps(first, count, every, times):
+    valid = np.ones((1, _time().size), bool)
+    at = round(AT * RATE) + first
+    for k in range(times):
+        valid[0, at + k * every:at + k * every + count] = False
+    return valid
+
+
+def test_many_short_gaps_are_judged_together():
+    """Six of every seven samples over 1200, from 150 ms after the pulse
+    begins: each gap is six samples long and far from the peak, and 1032
+    of the window's 5120 samples are missing."""
+    row = _ring()
+    history = _history(row)
+    most = _with_gaps(3072, 6, 7, 172)
+    with pytest.raises(ValueError, match='20.2 % of the window'):
+        se.salvage(history, WINDOW, '1Z+', most)
+    assert all(f.actions == () for f in _reduce(row, valid=most).findings)
+
+    # a share of the pulse itself, which a long window does not dilute:
+    # over a tenth of its peak it lasts some 700 samples, and 60 are gone
+    inside = _with_gaps(512, 6, 20, 10)
+    with pytest.raises(ValueError, match='% of the pulse'):
+        se.salvage(history, WINDOW, '1Z+', inside)
+    filled, held = se.salvage(history, WINDOW, '1Z+', inside, most_missing=0.1)
+    assert held.all()
+    # three of them are inside the default, and the share is reported
+    few = _with_gaps(512, 6, 20, 3)
+    filled, held = se.salvage(history, WINDOW, '1Z+', few)
+    assert held.all()
+    assert '18 missing samples (0.352 % of the window, ' in filled.comment[0]
+    assert '% of the pulse) filled' in filled.comment[0]
+    # one gap at the peak refuses them all
+    few[0, round(AT * RATE) + 10:round(AT * RATE) + 14] = False
+    with pytest.raises(ValueError, match='from the peak'):
+        se.salvage(history, WINDOW, '1Z+', few)
+    for wrong in (0.0, 1.0, np.nan):
+        with pytest.raises(ValueError, match='share'):
+            se.salvage(history, WINDOW, '1Z+', few, most_missing=wrong)
+
+
 def test_a_nan_sample_is_a_gap_and_one_outside_the_event_is_not():
     row = _ring()
     row[round((AT + 0.1) * RATE)] = np.nan
