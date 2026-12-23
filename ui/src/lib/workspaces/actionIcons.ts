@@ -348,6 +348,12 @@ export const ROW_GLYPHS: Record<string, string> = {
 	'project.accept_derivation_finding': 'report',
 	'project.issue_derivation': 'report',
 	'project.replay_derivation': 'automatic',
+	// mission and damage
+	'project.life_damage': 'fatigue',
+	'project.damage_test': 'specification',
+	'project.compress_test': 'fatigue',
+	'project.damage_test_margin': 'ratio',
+	'project.suggest_test_track': 'report',
 	'self.activate': 'geometry',
 	'self.basis': 'link',
 	'self.copy': 'copy',

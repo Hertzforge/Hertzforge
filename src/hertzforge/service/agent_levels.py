@@ -382,6 +382,12 @@ OPERATIONS: dict[str, int | None] = {
     'project.accept_derivation_finding': PERSON_ONLY,
     'project.issue_derivation': PERSON_ONLY,
     'project.replay_derivation': PLAN,
+    # mission and damage
+    'project.life_damage': PLAN,
+    'project.damage_test': PLAN,
+    'project.compress_test': PLAN,
+    'project.damage_test_margin': PLAN,
+    'project.suggest_test_track': PLAN,
 }
 
 

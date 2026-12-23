@@ -519,6 +519,15 @@ STAGE_OPERATIONS: dict[str, tuple[Offered, ...]] = {
                     Offered('project.issue_derivation'), _BY_HAND),
 }
 
+# mission and damage: ahead of Add Step, which stays last
+for _stage, _offers in (
+        ('combine', (Offered('project.life_damage', _DENSITY),)),
+        ('margin_duration', (Offered('project.suggest_test_track', _DENSITY),
+                             Offered('project.damage_test', _DENSITY),
+                             Offered('project.compress_test', _DENSITY),
+                             Offered('project.damage_test_margin', _DENSITY)))):
+    STAGE_OPERATIONS[_stage] = (*STAGE_OPERATIONS[_stage][:-1], *_offers, _BY_HAND)
+
 NOT_STARTED, IN_WORK, DONE, NEEDS_A_PERSON = 'Not started', 'In work', 'Done', 'Needs a person'
 
 
