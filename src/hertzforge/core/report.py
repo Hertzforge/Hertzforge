@@ -47,7 +47,8 @@ class Report:
 
     Block shapes:
       {'kind': 'text',  'text': str}
-        ('tables': True to read pipe tables in it, `report.markdown`)
+        ('tables': True to read pipe tables in it, `report.markdown`;
+        'new_page': True to begin a new page with it in print)
         (a text block carrying 'section' holds the author's words for
         one section of the skeleton, and 'by' who interpreted, in the
         discussion; it is drawn only while the report feature

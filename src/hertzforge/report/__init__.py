@@ -446,9 +446,14 @@ def _report_payload(report, objects, unit_system=None, edit=False,
         # its HTML
         if built['kind'] == 'text' and 'html' not in built:
             tables = built.pop('tables', False)
+            new_page = built.pop('new_page', False)
             built['html'] = to_html(
                 _resolve_figures(built.pop('text'), labeled, edit),
                 tables=skeleton or tables)
+            if new_page:
+                # on the element itself: the page this module writes and
+                # the shell's draw the same HTML under different style sheets
+                built['html'] = f'<div style="break-before: page">{built["html"]}</div>'
     if checks:
         check_blocks.finish(payload['blocks'])
     if skeleton:
@@ -876,7 +881,7 @@ def _build_block(block, objects, us, object_groups=None):
         # markdown waits: figure references need every label assigned
         return {'kind': 'text', 'text': resolve_references(
             block.get('text', ''), objects, us, object_groups),
-            **({'tables': True} if block.get('tables') else {})}
+            **{key: True for key in ('tables', 'new_page') if block.get(key)}}
     if kind == 'plot':
         source = objects.get(block.get('source'))
         if source is None:

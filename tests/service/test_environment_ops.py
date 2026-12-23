@@ -555,6 +555,18 @@ def test_both_lengths_are_in_the_report_and_its_page_draws_the_table(project):
     assert not any('tables' in b for b in drawn)
 
 
+def test_the_sheet_is_on_a_printed_page_of_its_own(project):
+    from hertzforge.report import _report_payload
+
+    issued(project, specification())
+    name = project.generate_report('specify', name='Report')
+    drawn = _report_payload(project[name], project)['blocks']
+    turned = [b['html'] for b in drawn if 'break-before: page' in b.get('html', '')]
+    assert len(turned) == 2
+    assert 'Specification Sheet' in turned[0] and 'Derivation of' in turned[1]
+    assert not any('new_page' in b for b in drawn)
+
+
 def test_a_project_with_no_derivation_reports_as_before(project):
     report = project[project.generate_report('specify', name='Report')]
     assert not any('Derivation of' in b.get('text', '') for b in report.blocks)

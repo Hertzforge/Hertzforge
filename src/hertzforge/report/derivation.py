@@ -431,7 +431,8 @@ def _cell(value: Any) -> str:
 
 
 def sheet_blocks(held: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """`sheet` as a report's blocks: what it is, its plot, its table, then how it was made."""
+    """`sheet` as a report's blocks: what it is, its plot, its table, then how it was made. It
+    begins a new page in print, so it can be handed on alone."""
     title, table = held['title'], held['table']
     head = [f'Environment: {_said(title["environment"])}, event {_said(title["event"])}'
             + (f', at {_said(title["location"])}' if title['location'] else '')]
@@ -439,8 +440,9 @@ def sheet_blocks(held: Mapping[str, Any]) -> list[dict[str, Any]]:
         head.append(f'Lasts {held["duration_s"]:g} s each time, {held["occurrences"]} '
                     f'time{"s" * (held["occurrences"] != 1)} in the life')
     head += [_said(mark) for mark in held['marks']] or ['No simulated or inherited data is in it']
-    out = [{'kind': 'text', 'text': f'## Specification Sheet: {_said(title["specification"])}, '
-                                    f'Revision {title["revision"]}\n\n{_list(head)}'}]
+    out = [{'kind': 'text', 'new_page': True,
+            'text': f'## Specification Sheet: {_said(title["specification"])}, '
+                    f'Revision {title["revision"]}\n\n{_list(head)}'}]
     if held['plot']['source']:
         out.append({'kind': 'plot', 'source': held['plot']['source'], 'mode': 'curves',
                     'caption': f'{title["specification"]}, revision {title["revision"]}'})
@@ -547,8 +549,12 @@ def blocks_from(held: Mapping[str, Any], name: str) -> list[dict[str, Any]]:
             f'Made with Hertzforge {", ".join(reproduce["software"])}',
             f'Replay Derivation (`project.replay_derivation`) on {_said(name)} runs it again']),
     ]
-    return [{'kind': 'text', 'text': f'{heading}\n\n{_list(lines)}'}
-            for heading, lines in sections if lines]
+    blocks: list[dict[str, Any]] = [
+        {'kind': 'text', 'text': f'{heading}\n\n{_list(lines)}'}
+        for heading, lines in sections if lines]
+    # off the page of the sheet before it
+    blocks[0]['new_page'] = True
+    return blocks
 
 
 def derivation_blocks(objects: Mapping[str, Any]) -> list[dict[str, Any]]:
