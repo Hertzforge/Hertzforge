@@ -1,0 +1,1807 @@
+"""Shock specifications from measured shocks.
+
+A shock specification derived from field data goes through seven steps,
+and this module holds each as its own function, so a result can say
+what was done at every one:
+
+1. `check_event` reads one event of a record, channel by channel, for
+   what makes a measured shock invalid. Each fault is a finding, a plain
+   dict (`FINDING_KEYS`).
+2. `reduce_event` computes the event's shock response spectra, positive,
+   negative and maximax, with their parameters stated, and its effective
+   durations (`effective_duration`).
+3. `limit_across` takes the statistical limit over events and gauges
+   (`core.field_limit`) and the plain envelope beside it.
+4. `shape_srs` writes a rising slope, a knee and a plateau over the
+   limit, `ShapedShock.with_margin` adds a margin, and
+   `ShapedShock.specification` writes the `ShockSpecification` with the
+   tolerance named.
+5. `pseudo_velocity` and `against_sources` check what was written.
+6. `synthesize_pulse` hands it to `core.shock_synthesis` and checks the
+   pulse; `replicate` returns the measured pulse conditioned instead.
+7. `for_controls` holds one specification per control point, and says
+   what such a set does not carry.
+
+**What makes a measured shock invalid.** Each check is one that the
+references give, with the value they give where they give one:
+
+- *Missing samples.* Any inside the event's window reject the channel
+  for that event. `salvage` fills a gap with a straight line only when
+  it is shorter than half a period of the pulse's dominant frequency and
+  away from the peak, and labels the record.
+- *Clipping.* Any evidence of it rejects a transient. A peak at 95
+  percent of the range is suspect. With no range known, a flat top is
+  looked for, which misses a signal clipped ahead of a filter.
+- *Zero shift.* The acceleration integrated once, raw, has to come back
+  near zero (`core.shock_check`). A mean velocity larger than the
+  peak-to-peak of the velocity's fluctuating part is invalid as well.
+  The record is rejected, never corrected.
+- *Noise.* An SRS line is valid when it stands 6 dB over the SRS of an
+  equal length of the record ahead of the pulse.
+- *Polarity.* The positive and the negative SRS of a sound record are
+  similar. The references give no number; `POLARITY_DB` is this
+  project's own. Agreement does not prove a record sound.
+
+A pyroshock is never repaired: no gap is filled and no filter applied.
+
+**The two durations.** `effective_duration` reads the effective shock
+duration Te, from the zero crossing before the record first rises over
+its noise floor to the one after it last does, and the duration TE in
+which the energy is concentrated, from the first to the last time the
+magnitude is over the peak divided by a crest factor, 3 unless it is
+stated or measured. The noise floor is read here as the largest
+magnitude ahead of the pulse.
+
+**The shape.** With the levels in dB over log frequency, the line is
+min(P, C + s x): a slope s up to the knee and the plateau P after it.
+It is lower everywhere for a lower P and a lower C, so for one slope the
+least line that is nowhere under the limit has P at the limit's highest
+level and C as low as the slope can touch the limit. A slope left free
+is the one whose least line has the least area over the limit.
+
+References
+----------
+1. MIL-STD-810H (2019), *Environmental Engineering Considerations and
+   Laboratory Tests*, Method 516.8, Shock, and Method 517.3, Pyroshock:
+   the velocity check, the spectrum's parameters, the effective
+   durations and the tolerance on both.
+2. Himelblau, H., Piersol, A. G., Wise, J. H., & Grundvig, M. R. (1994).
+   *Handbook for Dynamic Data Acquisition and Analysis*. The clipping
+   rules, and in its Appendix A the pyroshock rules on zero shift,
+   noise and the high-pass corner.
+3. NASA-STD-7003A (2011), *Pyroshock Test Criteria*. The test tolerance.
+4. SMC-S-016 (2014), *Test Requirements for Launch, Upper-Stage and
+   Space Vehicles*. The test tolerance, and the 50 in/s response
+   velocity under which a shock is judged not to be damaging.
+5. GSFC-STD-7000B (2021), *General Environmental Verification Standard*.
+   The test tolerance.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from itertools import pairwise
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+from numpy.typing import ArrayLike
+
+from .field_limit import CONFIDENCE, COVERAGE, FieldLimit, field_limit, gather
+from .shock_check import RETURN_SHARE, ShockCheck, check_shock
+from .shocks import Shock
+from .srs import DEFAULT_Q, KINDS, octave_frequencies, peaks, spectra
+from .time_statistics import RAIL_MARGIN
+
+if TYPE_CHECKING:                                    # pragma: no cover
+    from .data import ShockSpecification, Srs, TimeHistory, TransientSpecification
+    from .shock_synthesis import ShockSynthesis
+
+#: the keys of a finding, in order. `where` is {'from', 'to', 'unit'}, a
+#: stretch of time in s on the record's clock or of frequency in Hz;
+#: `size` is {'value', 'unit'}; `default_action` is one of `actions`;
+#: `person_only` says the default does not settle it and a person has to
+FINDING_KEYS = ('kind', 'channel', 'where', 'size', 'effect',
+                'default_action', 'actions', 'person_only')
+
+#: points to an octave an SRS is reduced at: a sixth (reference 3 and 4)
+#: or a twelfth (reference 1)
+SPACINGS = (6, 12)
+
+#: how far apart the positive and the negative SRS may be, in dB. This
+#: project's own: the references ask that they be similar
+POLARITY_DB = 6.0
+
+#: how far an SRS line has to stand over the noise's, in dB (reference 2)
+NOISE_DB = 6.0
+
+#: the share of the range at which a peak is suspect (reference 2)
+SUSPECT_SHARE = 0.95
+
+#: the fewest equal samples at a peak read as a flat top. This project's
+#: own: a smooth peak sampled evenly has at most two
+FLAT_SAMPLES = 3
+
+#: how far from the peak a gap has to be to be filled, in periods of the
+#: dominant frequency. This project's own: the literature says "away
+#: from the peak" and that no figure has been established
+CLEAR_PERIODS = 2.0
+
+#: the peak over this is the level TE is read at (reference 1)
+CREST = 3.0
+
+#: the TE a laboratory pulse may have, as a share of the data's
+#: (reference 1)
+DURATION_RANGE = (0.8, 1.2)
+
+#: Te when there is no data to read it from is this over the lowest
+#: frequency of the spectrum (reference 1)
+DEFAULT_PERIODS = 2.5
+
+#: the ceiling on a shock's high-pass corner: this many Hz, or this share
+#: of the highest SRS frequency if that is lower (reference 2)
+HIGH_PASS_HZ = 20.0
+HIGH_PASS_SHARE = 0.001
+
+#: slopes the low end of an SRS is commonly written at, in dB per octave
+#: (references 1 and 2 expect a measured one to rise at 6 to 12)
+SLOPES = (6.0, 9.0, 12.0)
+
+#: the response velocity under which reference 4 judges a shock not to
+#: be damaging, and its unit
+VELOCITY_LINE = 50.0
+VELOCITY_UNIT = 'in/s'
+
+#: the share of the window tapered at each end of a replicated pulse.
+#: This project's own
+TAPER = 0.05
+
+#: what a set of spectra, one per control point, does not say
+SET_STATEMENT = (
+    'Each specification is a spectrum at one control point. The timing and '
+    'the coherence between control points are not carried: a set of pulses '
+    'that meets every one of them can arrive in any order and any polarity. '
+    'Replicate the simultaneous records where that matters.')
+
+
+# ---- findings --------------------------------------------------------------
+
+
+def _finding(kind: str, channel: str, where: tuple[float, float, str],
+             size: tuple[float, str], effect: str, default_action: str,
+             actions: Sequence[str], person_only: bool) -> dict[str, Any]:
+    return {'kind': kind, 'channel': channel,
+            'where': {'from': float(where[0]), 'to': float(where[1]),
+                      'unit': where[2]},
+            'size': {'value': float(size[0]), 'unit': size[1]},
+            'effect': effect, 'default_action': default_action,
+            'actions': list(actions), 'person_only': bool(person_only)}
+
+
+def _positive(name: str, value: float) -> float:
+    value = float(value)
+    if not (np.isfinite(value) and value > 0.0):
+        raise ValueError(f'{name} has to be a number above zero, not {value:g}')
+    return value
+
+
+def _runs(flags: np.ndarray) -> list[tuple[int, int]]:
+    """[(first, last)] of each run of True, last exclusive."""
+    edges = np.flatnonzero(np.diff(np.concatenate([[False], flags, [False]])
+                                   .astype(int)))
+    return [(int(a), int(b)) for a, b in zip(edges[::2], edges[1::2],
+                                             strict=True)]
+
+
+def dominant_frequency(values: ArrayLike, sample_rate: float) -> float:
+    """The frequency a gap's length is judged against, in Hz: the peak of
+    the amplitude spectrum, or the rms rate of change over 2π times the
+    rms if that is higher.
+
+    The second is the tone's own frequency for a tone, and 1/(2D) for a
+    half-sine of length D, whose amplitude spectrum peaks at 0 Hz. The
+    higher of the two is the shorter period, so the stricter rule.
+    Samples that are not finite are left out. 0 for a channel that never
+    moves.
+    """
+    x = np.asarray(values, dtype=float)
+    held = np.isfinite(x)
+    if held.sum() < 2:
+        return 0.0
+    filled = np.where(held, x, 0.0)
+    power = float(np.mean(x[held] ** 2))
+    steps = np.diff(x)
+    steps = steps[np.isfinite(steps)]
+    if power == 0.0 or not steps.size:
+        return 0.0
+    amplitude = np.abs(np.fft.rfft(filled))
+    peak = float(np.argmax(amplitude)) * sample_rate / x.size
+    rate = float(np.sqrt(np.mean(steps ** 2) / power)
+                 * sample_rate / (2.0 * np.pi))
+    return max(peak, rate)
+
+
+def _gap_refusal(row: np.ndarray, rate: float, gap: tuple[int, int],
+                 pyroshock: bool) -> str | None:
+    """Why a gap (first, last sample, last exclusive) may not be filled,
+    or None when it may."""
+    if pyroshock:
+        return 'a pyroshock is never repaired'
+    first, last = gap
+    if first == 0 or last == row.size:
+        return 'the gap runs to the edge of the window'
+    dominant = dominant_frequency(row, rate)
+    if dominant == 0.0:
+        return 'the channel never moves'
+    # the time between the samples either side, the stretch nothing is
+    # known of
+    length = (last - first + 1) / rate
+    if length >= 0.5 / dominant:
+        return (f'the gap is {1e3 * length:.4g} ms and half a period of the '
+                f'dominant {dominant:.4g} Hz is {500.0 / dominant:.4g} ms')
+    peak = int(np.nanargmax(np.abs(row)))
+    away = min(abs(first - peak), abs(last - 1 - peak)) / rate
+    if away < CLEAR_PERIODS / dominant:
+        return (f'the gap is {1e3 * away:.4g} ms from the peak, under '
+                f'{CLEAR_PERIODS:g} periods of the dominant '
+                f'{dominant:.4g} Hz')
+    return None
+
+
+def find_gaps(values: ArrayLike, sample_rate: float, *, channel: str = '',
+              start: float = 0.0, valid: ArrayLike | None = None,
+              pyroshock: bool = False) -> list[dict[str, Any]]:
+    """A finding for each run of missing samples in an event's window: a
+    sample `valid` says is not data, or one that is not finite."""
+    row, _held = _masked(values, valid)
+    out = []
+    for gap in _runs(~np.isfinite(row)):
+        first, last = gap
+        why = ('no sample in the window is data'
+               if last - first == row.size
+               else _gap_refusal(row, sample_rate, gap, pyroshock))
+        out.append(_finding(
+            'gap_in_pulse', channel,
+            (start + first / sample_rate, start + last / sample_rate, 's'),
+            ((last - first) / sample_rate, 's'),
+            f'{last - first} samples are missing inside the event, and the '
+            'peak response may have been in them. '
+            + (f'It cannot be filled: {why}.' if why else
+               'It is short and away from the peak, so a straight line may '
+               'be drawn across it and the record labeled.'),
+            'reject', ['reject'] if why else ['reject', 'salvage'], False))
+    return out
+
+
+def _masked(values: ArrayLike, valid: ArrayLike | None
+            ) -> tuple[np.ndarray, np.ndarray]:
+    """(the samples with NaN where there is no data, which are data)."""
+    row = np.array(np.real(np.asarray(values)), dtype=float).ravel()
+    held = np.isfinite(row)
+    if valid is not None:
+        given = np.asarray(valid)
+        if given.dtype != bool or given.shape != row.shape:
+            raise ValueError(f'the validity is one boolean per sample: '
+                             f'{given.dtype} of shape {given.shape} for '
+                             f'{row.size} samples')
+        held &= given
+    row[~held] = np.nan
+    return row, held
+
+
+def find_clipping(values: ArrayLike, sample_rate: float, *,
+                  full_scale: float | None = None, channel: str = '',
+                  start: float = 0.0, offset: float = 0.0
+                  ) -> list[dict[str, Any]]:
+    """Whether an event reached its range.
+
+    With `full_scale`, the range either way in the units of `values`: a
+    sample on it (within `time_statistics.RAIL_MARGIN`) is `clipping`,
+    and a peak past `SUSPECT_SHARE` of it `near_full_scale`. Without one,
+    `FLAT_SAMPLES` equal samples or more at a peak are a `flat_top`,
+    unless they are the rounded top of a smooth peak: the top of a
+    parabola that a converter's step holds level for n samples falls a
+    few steps in the next n/2, and a clipped one falls at the slope it
+    was cut at. A peak is read either way from `offset`, on a side that
+    reaches at least half the larger side's excursion.
+    """
+    x = np.asarray(values, dtype=float)
+    size = np.abs(x)
+    if not x.size or not size.max() > 0.0:
+        return []
+    rejects = ('No data is recovered from a clipped signal: the peak is lost '
+               'and false high-frequency content is added.')
+    if full_scale is not None and np.isfinite(full_scale):
+        full_scale = _positive('a full scale', full_scale)
+        rail = np.flatnonzero(size >= (1.0 - RAIL_MARGIN) * full_scale)
+        if rail.size:
+            return [_finding(
+                'clipping', channel,
+                (start + rail[0] / sample_rate,
+                 start + rail[-1] / sample_rate, 's'),
+                (rail.size, 'samples'),
+                f'{rail.size} samples are on the range. {rejects}',
+                'reject', ['reject'], False)]
+        share = float(size.max() / full_scale)
+        if share >= SUSPECT_SHARE:
+            at = start + int(np.argmax(size)) / sample_rate
+            return [_finding(
+                'near_full_scale', channel, (at, at, 's'),
+                (100.0 * share, '%'),
+                f'The peak is {100.0 * share:.1f} % of the range, close '
+                'enough that it may have been limited.',
+                'review', ['review', 'keep', 'reject'], True)]
+        return []
+    moved = x - offset
+    steps = np.abs(np.diff(x))
+    if not np.any(steps > 0.0):
+        return []
+    step = float(steps[steps > 0.0].min())
+    top = float(np.abs(moved).max())
+    out = []
+    for sign in (1.0, -1.0):
+        y = sign * moved
+        if y.max() < 0.5 * top:
+            continue
+        for first, last in _runs(y == y.max()):
+            count = last - first
+            if count < FLAT_SAMPLES:
+                continue
+            half = (count - 1) / 2.0
+            reach = round(half) + 1
+            before, after = first - reach, last - 1 + reach
+            if before < 0 or after >= y.size:
+                continue
+            fall = float(y.max() - max(y[before], y[after]))
+            # half the run is under a step down; `reach` past its end is
+            # (half + reach)/half times as far from the middle
+            if fall <= step * (((half + reach) / half) ** 2 + 1.0):
+                continue
+            out.append(_finding(
+                'flat_top', channel,
+                (start + first / sample_rate,
+                 start + (last - 1) / sample_rate, 's'),
+                (count, 'samples'),
+                f'{count} equal samples at the peak, as a clipped signal has. '
+                f'The range is not known, so this is a sign and not a '
+                f'measurement of it. {rejects}',
+                'reject', ['reject', 'keep'], True))
+    return out
+
+
+def _piece(row: np.ndarray, rate: float, channel: str) -> TimeHistory:
+    from .data import TimeHistory
+
+    return TimeHistory(np.arange(row.size) / rate, row[None, :],
+                       response_dof=[channel or '1X+'],
+                       ordinate_dim=['acceleration'])
+
+
+def find_zero_shift(values: ArrayLike, sample_rate: float, *,
+                    channel: str = '', start: float = 0.0,
+                    known_change: float | None = None,
+                    tolerance: float = RETURN_SHARE
+                    ) -> tuple[list[dict[str, Any]], ShockCheck]:
+    """Whether an event's velocity comes back, and the velocity check it
+    was read from (`core.shock_check`).
+
+    `values` is the acceleration in m/s² with the offset ahead of the
+    pulse removed. Two readings, either of which is a finding:
+
+    - The velocity ends further from zero than `tolerance` of its peak.
+      The tolerance is `shock_check.RETURN_SHARE`, this project's own.
+    - The mean velocity is larger than the peak-to-peak of the velocity's
+      fluctuating part (the pyroshock rule of reference 2). The
+      fluctuating part is read here as what a straight line fitted to the
+      velocity leaves, since the slow trend of integrated noise is no
+      part of it.
+
+    A velocity still changing at the end is a `zero_shift`. One that
+    holds a level is `net_velocity`: a drop's pulse does it and so does a
+    shift that recovered, and only someone who knows the event can say
+    which. `known_change`, the event's real velocity change in m/s,
+    settles that: the end velocity is then invalid when it is more than
+    two to one from it.
+    """
+    x = np.asarray(values, dtype=float)
+    check = check_shock(_piece(x, sample_rate, channel),
+                        shocks=[Shock(0.0, x.size / sample_rate)],
+                        tolerance=tolerance)[0]
+    v = check.velocity
+    where = (start, start + (x.size - 1) / sample_rate, 's')
+    end = check.end_velocity
+    false_low = ('The spectrum is false at its low end, and imposing a zero '
+                 'velocity does not correct it.')
+    if known_change is not None:
+        known_change = float(known_change)
+        if not np.isfinite(known_change) or known_change == 0.0:
+            raise ValueError('a known velocity change is a number other than '
+                             'zero; leave it out when the event ends at rest')
+        if 0.5 <= end / known_change <= 2.0:
+            return [], check
+        return [_finding(
+            'zero_shift', channel, where, (end, 'm/s'),
+            f'The velocity ends at {end:.4g} m/s and the event\'s own change '
+            f'is {known_change:.4g} m/s, more than two to one apart. '
+            f'{false_low}', 'reject', ['reject'], False)], check
+    t = np.arange(v.size) - (v.size - 1) / 2.0
+    line = v.mean() + t * (t @ v) / (t @ t)
+    swing = float(np.ptp(v - line))
+    offset = abs(float(v.mean())) > swing * (1.0 + 1e-9)
+    if not (check.flagged or offset):
+        return [], check
+    said = (f'The velocity ends at {end:.4g} m/s, '
+            f'{100.0 * check.end_velocity_share:.0f} % of its peak')
+    if check.drifting or offset:
+        return [_finding(
+            'zero_shift', channel, where, (end, 'm/s'),
+            f'{said}'
+            + (', and is still changing' if check.drifting else '')
+            + (', and its mean is larger than its swing' if offset else '')
+            + f'. {false_low}', 'reject', ['reject'], False)], check
+    return [_finding(
+        'net_velocity', channel, where, (end, 'm/s'),
+        f'{said}, and holds there. Either the event had that velocity change '
+        'or the sensor shifted and came back; the record alone does not say.',
+        'reject', ['reject', 'state_velocity_change'], True)], check
+
+
+def find_polarity_gap(positive: ArrayLike, negative: ArrayLike,
+                      frequencies: ArrayLike, *, channel: str = '',
+                      apart_db: float = POLARITY_DB,
+                      valid: ArrayLike | None = None) -> list[dict[str, Any]]:
+    """Whether the positive and the negative SRS are more than `apart_db`
+    apart at any valid line, a sign of a zero shift or of a one-sided
+    pulse, which the maximax SRS hides.
+
+    It is a sign and not a verdict. Far below a pulse's own frequency an
+    oscillator is driven through its damper by the base's velocity, which
+    swings further one way than the other when the pulse decays fast, so
+    a sound pulse can pass 6 dB there too. The finding is to be read with
+    the frequency it is at and with the velocity.
+    """
+    apart_db = _positive('the dB apart', apart_db)
+    f = np.asarray(frequencies, dtype=float)
+    up, down = (np.asarray(v, dtype=float) for v in (positive, negative))
+    top = max(float(up.max()), float(down.max()))
+    if top <= 0.0:
+        return []
+    # an oscillator that never went one way has a level of zero there; a
+    # floor 200 dB down keeps the difference a number
+    floor = 1e-10 * top
+    db = 20.0 * np.log10(np.maximum(up, floor) / np.maximum(down, floor))
+    judged = np.ones(f.size, bool) if valid is None else np.asarray(valid, bool)
+    over = judged & (np.abs(db) > apart_db)
+    if not over.any():
+        return []
+    worst = int(np.argmax(np.where(over, np.abs(db), -np.inf)))
+    lines = f[over]
+    return [_finding(
+        'polarity', channel, (lines[0], lines[-1], 'Hz'),
+        (abs(db[worst]), 'dB'),
+        f'The {"positive" if db[worst] > 0 else "negative"} SRS is '
+        f'{abs(db[worst]):.1f} dB over the other at {f[worst]:.4g} Hz, and '
+        f'{int(over.sum())} of {int(judged.sum())} lines are more than '
+        f'{apart_db:g} dB apart. A zero shift does this, and so does a '
+        'one-sided pulse; read it with the velocity.',
+        'review', ['review', 'keep', 'reject'], True)]
+
+
+def noise_valid(spectrum: ArrayLike, noise: ArrayLike,
+                margin_db: float = NOISE_DB) -> np.ndarray:
+    """Which SRS lines stand at least `margin_db` over the noise's."""
+    shock, floor = (np.asarray(v, dtype=float) for v in (spectrum, noise))
+    return (shock > 0.0) & (shock >= floor * 10.0 ** (float(margin_db) / 20.0))
+
+
+# ---- durations -------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class EffectiveDuration:
+    """An event's two effective durations, in seconds.
+
+    Attributes:
+        effective: Te, the whole of the shock over its noise floor.
+        concentrated: TE, the stretch over the peak divided by `crest`.
+        effective_span, concentrated_span: Where each begins and ends, in
+            seconds from the first sample read.
+        peak: The largest magnitude.
+        crest: The crest factor TE was read at.
+        noise: The noise floor Te was read over.
+        cut: Whether either runs to the edge of the samples read, so the
+            real one is longer.
+    """
+
+    effective: float
+    concentrated: float
+    effective_span: tuple[float, float]
+    concentrated_span: tuple[float, float]
+    peak: float
+    crest: float
+    noise: float
+    cut: bool
+
+    def widest(self, lowest: float) -> float:
+        """The longest TE reference 1 allows a pulse for a spectrum that
+        starts at `lowest` Hz: TE and half a period of it."""
+        return self.concentrated + 0.5 / _positive('the lowest frequency',
+                                                   lowest)
+
+
+def default_effective_duration(lowest: float) -> float:
+    """Te where there is no record to read it from: 2.5 periods of the
+    spectrum's lowest frequency."""
+    return DEFAULT_PERIODS / _positive('the lowest frequency', lowest)
+
+
+def effective_duration(values: ArrayLike, sample_rate: float, *,
+                       noise: float = 0.0,
+                       crest: float | str = CREST) -> EffectiveDuration:
+    """Te and TE of one event (the module's text says how each is read).
+
+    Parameters
+    ----------
+    values : array-like
+        The event, one channel, its offset removed.
+    sample_rate : float
+        Samples per second.
+    noise : float, default 0
+        The largest magnitude the record reaches without the shock.
+    crest : float or 'measured', default `CREST`
+        The crest factor. 'measured' reads it from the record, the peak
+        over the rms within Te.
+
+    Raises
+    ------
+    ValueError
+        When no sample is over the noise, one is not finite, or the crest
+        factor is not over 1.
+    """
+    from .shaker import finite
+
+    x = finite(values, 'the event', 'a duration is not read across one')
+    size = np.abs(x)
+    noise = float(noise)
+    over = np.flatnonzero(size > noise)
+    if not over.size:
+        raise ValueError('the event never rises over its noise floor, so it '
+                         'has no duration')
+    cut = False
+
+    def crossing(at: int, step: int) -> float:
+        """The zero crossing next to sample `at`, looking `step` way."""
+        nonlocal cut
+        while 0 <= at + step < x.size:
+            a, b = x[at], x[at + step]
+            if a == 0.0:
+                return float(at)
+            if a * b <= 0.0:
+                return at + step * float(a / (a - b))
+            at += step
+        cut = cut or x[at] != 0.0
+        return float(at)
+
+    span = (crossing(int(over[0]), -1), crossing(int(over[-1]), 1))
+    peak = float(size.max())
+    if crest == 'measured':
+        first, last = int(np.ceil(span[0])), int(np.floor(span[1]))
+        crest = peak / float(np.sqrt(np.mean(x[first:last + 1] ** 2)))
+    crest = float(crest)
+    if not (np.isfinite(crest) and crest > 1.0):
+        raise ValueError(f'a crest factor is over 1, not {crest:g}')
+    level = peak / crest
+    held = np.flatnonzero(size > level)
+
+    def edge(at: int, step: int) -> float:
+        """Where the magnitude passes `level` next to sample `at`."""
+        nonlocal cut
+        if not 0 <= at + step < x.size:
+            cut = True
+            return float(at)
+        a, b = size[at], size[at + step]
+        return at + step * float((a - level) / (a - b))
+
+    core = (edge(int(held[0]), -1), edge(int(held[-1]), 1))
+    return EffectiveDuration(
+        effective=(span[1] - span[0]) / sample_rate,
+        concentrated=(core[1] - core[0]) / sample_rate,
+        effective_span=(span[0] / sample_rate, span[1] / sample_rate),
+        concentrated_span=(core[0] / sample_rate, core[1] / sample_rate),
+        peak=peak, crest=crest, noise=noise, cut=cut)
+
+
+# ---- one event -------------------------------------------------------------
+
+
+@dataclass(eq=False)
+class ShockEvent:
+    """One event of a record, checked and reduced.
+
+    Attributes:
+        name: What the event is called in a message and on its spectra.
+        shock: Its window.
+        dofs: The acceleration channels read.
+        spectra: 'positive', 'negative' and 'maximax' `Srs`, a record per
+            channel; NaN for a channel that could not be read.
+        valid: Which lines stand over the noise, a row per channel.
+        noise: The noise's maximax SRS, or None when there was no stretch
+            ahead of the pulse to read.
+        findings: Every fault found (`FINDING_KEYS`).
+        durations: Te and TE per DOF, None for a channel not read.
+        velocity: The velocity check per DOF, None the same.
+        settings: The parameters it was read with.
+        not_judged: What could not be checked, in words, with why.
+    """
+
+    name: str
+    shock: Shock
+    dofs: list[str]
+    spectra: dict[str, Srs]
+    valid: np.ndarray
+    noise: np.ndarray | None
+    findings: list[dict[str, Any]]
+    durations: dict[str, EffectiveDuration | None]
+    velocity: dict[str, ShockCheck | None]
+    settings: dict[str, Any]
+    not_judged: list[str] = field(default_factory=list)
+
+    @property
+    def rejected(self) -> list[str]:
+        """The channels with a finding whose default is to reject."""
+        named = {f['channel'] for f in self.findings
+                 if f['default_action'] == 'reject'}
+        return [d for d in self.dofs if d in named]
+
+    def describe(self) -> str:
+        """The spectra's parameters and the count of findings."""
+        s = self.settings
+        return (f'{self.name}: absolute acceleration SRS at Q = {s["q"]:g}, '
+                f'1/{s["per_octave"]} octave from {s["low"]:g} to '
+                f'{s["high"]:g} Hz; {len(self.dofs)} channels, '
+                f'{len(self.rejected)} rejected, {len(self.findings)} findings')
+
+
+def _validity(valid: ArrayLike | None, shape: tuple[int, int]) -> np.ndarray:
+    if valid is None:
+        return np.ones(shape, bool)
+    given = np.asarray(valid)
+    if given.dtype != bool or given.shape not in (shape, shape[1:]):
+        raise ValueError('the validity is boolean, one per sample or one per '
+                         f'channel and sample {shape}, not {given.dtype} '
+                         f'{given.shape}')
+    return np.broadcast_to(given, shape)
+
+
+def _channels(history: TimeHistory,
+              dofs: Sequence[str] | None) -> list[int]:
+    """The acceleration records to read, one to a DOF."""
+    from .shaker import acceleration_channel
+
+    if dofs is not None:
+        if not len(dofs):
+            raise ValueError('name at least one DOF')
+        chosen = [acceleration_channel(history, str(d)) for d in dofs]
+    else:
+        acceleration_channel(history)
+        chosen = [i for i in range(history.num_records)
+                  if history.ordinate_dim[i] == 'acceleration']
+    named = [str(history.response_dof[i]) for i in chosen]
+    twice = sorted({d for d in named if named.count(d) > 1})
+    if twice:
+        raise ValueError(f'{", ".join(twice)} names more than one '
+                         'acceleration channel; an event is read one to a DOF')
+    return chosen
+
+
+def _window(history: TimeHistory, shock: Shock) -> tuple[int, int]:
+    samples = history.ordinate.shape[1]
+    first, last = shock.bounds(history.sample_rate)
+    if last > samples:
+        raise ValueError(f'the event ends at {shock.stop:g} s and the record '
+                         f'at {samples / history.sample_rate:g} s')
+    return first, last
+
+
+def _quiet(history: TimeHistory, shock: Shock,
+           noise: Shock | None) -> tuple[int, int]:
+    """The stretch ahead of the event read as noise: the one given, or as
+    much as the event is long, no further back than the event before."""
+    first, last = _window(history, shock)
+    if noise is not None:
+        low, high = _window(history, noise)
+        if high > first:
+            raise ValueError('the noise stretch has to end before the event '
+                             'begins')
+        return low, high
+    rate = history.sample_rate
+    earlier = [s.bounds(rate)[1] for s in (history.shocks or ())
+               if s.bounds(rate)[1] <= first]
+    return max(first - (last - first), max(earlier, default=0), 0), first
+
+
+#: samples ahead of the pulse needed to read a noise floor from. This
+#: project's own
+_FEWEST_QUIET = 16
+
+
+def reduce_event(history: TimeHistory, shock: Shock, *, per_octave: int,
+                 q: float = DEFAULT_Q, low: float | None = None,
+                 high: float | None = None, name: str = 'shock',
+                 dofs: Sequence[str] | None = None,
+                 valid: ArrayLike | None = None,
+                 noise: Shock | None = None,
+                 full_scale: float | Mapping[str, float] | None = None,
+                 known_change: float | Mapping[str, float] | None = None,
+                 polarity_db: float = POLARITY_DB,
+                 noise_db: float = NOISE_DB,
+                 return_share: float = RETURN_SHARE,
+                 crest: float | str = CREST,
+                 pyroshock: bool = False) -> ShockEvent:
+    """Check one event of a record and compute its spectra.
+
+    The mean of the stretch ahead of the pulse is each channel's zero,
+    taken off before the velocity and the spectra are read; nothing else
+    is done to the data.
+
+    Parameters
+    ----------
+    history : TimeHistory
+        The record; its declared acceleration channels are read.
+    shock : Shock
+        The event's window (`shocks.find`).
+    per_octave : int
+        6 or 12 lines to an octave (`SPACINGS`).
+    q : float, default 10
+        The oscillator's amplification.
+    low, high : float, optional
+        The band in Hz. One over the window's length (at least 1 Hz), and
+        a tenth of the sample rate, when omitted. Give the same band for
+        every event a limit is to be taken over.
+    name : str
+        What to call the event.
+    dofs : sequence of str, optional
+        The channels to read; every one when omitted.
+    valid : array-like of bool, optional
+        Which samples are data, one per sample or per channel and sample.
+        A sample that is not finite never is.
+    noise : Shock, optional
+        The quiet stretch; as much as the event is long, right ahead of
+        it, when omitted.
+    full_scale : float or mapping, optional
+        The range either way in m/s², or one per DOF.
+    known_change : float or mapping, optional
+        The event's own velocity change in m/s, or one per DOF.
+    polarity_db, noise_db, return_share, crest
+        The settings of `find_polarity_gap`, `noise_valid`,
+        `find_zero_shift` and `effective_duration`.
+    pyroshock : bool, default False
+        No repair is offered.
+
+    Returns
+    -------
+    ShockEvent
+    """
+    if isinstance(per_octave, bool) or per_octave not in SPACINGS:
+        raise ValueError(f'an SRS is reduced at 1/6 or 1/12 octave, not '
+                         f'{per_octave!r} points to the octave')
+    from .data import Srs
+
+    q = _positive('Q', q)
+    rate = float(history.sample_rate)
+    first, last = _window(history, shock)
+    low = max(rate / (last - first), 1.0) if low is None else float(low)
+    high = rate / 10.0 if high is None else float(high)
+    if high > rate / 5.0 * (1.0 + 1e-9):
+        raise ValueError(f'a spectrum is computed here to a fifth of the '
+                         f'sample rate, {rate / 5.0:g} Hz, and {high:g} Hz '
+                         'was asked for')
+    lines = octave_frequencies(low, high, per_octave)
+    chosen = _channels(history, dofs)
+    data = np.real(np.asarray(history.ordinate))
+    held = _validity(valid, data.shape)
+    quiet = _quiet(history, shock, noise)
+    origin = float(history.abscissa[0])
+    start = origin + first / rate
+    names = [str(history.response_dof[i]) for i in chosen]
+    for label, given in (('full scale', full_scale),
+                         ('known velocity change', known_change)):
+        if isinstance(given, Mapping) and set(given) - set(names):
+            raise ValueError(f'a {label} is given for '
+                             f'{", ".join(sorted(set(given) - set(names)))}, '
+                             'which is not a channel read here')
+
+    def own(value: Any, dof: str) -> Any:
+        return value.get(dof) if isinstance(value, Mapping) else value
+
+    rows = {kind: np.full((len(chosen), lines.size), np.nan) for kind in KINDS}
+    usable = np.zeros((len(chosen), lines.size), bool)
+    floors = np.full((len(chosen), lines.size), np.nan)
+    findings: list[dict[str, Any]] = []
+    not_judged: list[str] = []
+    durations: dict[str, EffectiveDuration | None] = {}
+    velocity: dict[str, ShockCheck | None] = {}
+    for k, (i, dof) in enumerate(zip(chosen, names, strict=True)):
+        durations[dof] = velocity[dof] = None
+        said = {'channel': dof, 'start': start}
+        cut, there = data[i, first:last], held[i, first:last]
+        missing = find_gaps(cut, rate, valid=there, pyroshock=pyroshock, **said)
+        if missing:
+            findings += missing
+            not_judged.append(f'{dof}: nothing past the missing samples was '
+                              'checked, and no spectrum was read across them')
+            continue
+        ahead, _held = _masked(data[i, quiet[0]:quiet[1]],
+                               held[i, quiet[0]:quiet[1]])
+        read = ahead.size >= _FEWEST_QUIET and bool(np.isfinite(ahead).all())
+        offset = float(ahead.mean()) if read else 0.0
+        x = cut - offset
+        if not np.any(x):
+            findings.append(_finding(
+                'dead_channel', dof, (start, origin + last / rate, 's'),
+                (0.0, 'm/s**2'), 'The channel never moves during the event: '
+                'it is not a measurement.', 'reject', ['reject'], False))
+            continue
+        limit = own(full_scale, dof)
+        findings += find_clipping(cut, rate, full_scale=limit, offset=offset,
+                                  **said)
+        found, velocity[dof] = find_zero_shift(
+            x, rate, known_change=own(known_change, dof),
+            tolerance=return_share, **said)
+        findings += found
+        for kind, values in spectra(*peaks(x, lines, rate, q=q)).items():
+            rows[kind][k] = values
+        usable[k] = rows['maximax'][k] > 0.0
+        if read:
+            floors[k] = spectra(*peaks(ahead - offset, lines, rate,
+                                       q=q))['maximax']
+            usable[k] = noise_valid(rows['maximax'][k], floors[k], noise_db)
+            if ahead.size < last - first:
+                not_judged.append(
+                    f'{dof}: the noise was read from {ahead.size / rate:.4g} s '
+                    f'and the event lasts {(last - first) / rate:.4g} s, so '
+                    'its margin at the low end is overstated')
+            under = ~usable[k]
+            if under.any():
+                every = bool(under.all())
+                with np.errstate(divide='ignore'):
+                    margin = 20.0 * np.log10(rows['maximax'][k] / np.where(
+                        floors[k] > 0.0, floors[k], np.nan))
+                findings.append(_finding(
+                    'noise', dof,
+                    (lines[under][0], lines[under][-1], 'Hz'),
+                    (float(np.nanmin(margin)), 'dB'),
+                    f'{int(under.sum())} of {lines.size} lines stand less '
+                    f'than {noise_db:g} dB over the noise ahead of the pulse '
+                    'and are not valid.',
+                    'reject' if every else 'mark_invalid',
+                    ['reject'] if every else ['mark_invalid', 'reject'],
+                    False))
+        else:
+            findings.append(_finding(
+                'no_noise_reference', dof,
+                (origin + quiet[0] / rate, start, 's'),
+                (ahead.size / rate, 's'),
+                'There is no quiet stretch ahead of the pulse to read, so no '
+                'line was checked against the noise and no offset removed.',
+                'review', ['review', 'keep', 'reject'], True))
+            not_judged.append(f'{dof}: signal to noise, for want of a quiet '
+                              'stretch ahead of the pulse')
+        findings += find_polarity_gap(
+            rows['positive'][k], rows['negative'][k], lines, channel=dof,
+            apart_db=polarity_db, valid=usable[k])
+        floor = float(np.abs(ahead - offset).max()) if read else 0.0
+        if np.abs(x).max() > floor:
+            durations[dof] = effective_duration(x, rate, noise=floor,
+                                                crest=crest)
+    settings = {'q': q, 'per_octave': int(per_octave), 'low': low,
+                'high': high, 'noise_db': noise_db,
+                'polarity_db': polarity_db, 'return_share': return_share,
+                'crest': crest, 'pyroshock': bool(pyroshock)}
+
+    def spectrum(kind: str) -> Srs:
+        made = Srs(lines, rows[kind], response_dof=names,
+                   ordinate_dim=['acceleration'] * len(names),
+                   ordinate_unit=[history.ordinate_unit[i] for i in chosen],
+                   comment=[f'{history.comment[i]} {kind} SRS at Q={q:g}, '
+                            f'1/{per_octave} octave'.strip() for i in chosen],
+                   block=[name] * len(names), q=q, kind=kind)
+        made.source = history.source
+        return made
+
+    return ShockEvent(
+        name=name, shock=shock, dofs=names,
+        spectra={kind: spectrum(kind) for kind in KINDS}, valid=usable,
+        noise=floors if np.isfinite(floors).any() else None,
+        findings=findings, durations=durations, velocity=velocity,
+        settings=settings, not_judged=not_judged)
+
+
+def check_event(history: TimeHistory, shock: Shock, *, per_octave: int,
+                **settings: Any) -> list[dict[str, Any]]:
+    """The findings of `reduce_event`, for a caller that wants no more."""
+    return reduce_event(history, shock, per_octave=per_octave,
+                        **settings).findings
+
+
+# ---- repairs ---------------------------------------------------------------
+
+
+def salvage(history: TimeHistory, shock: Shock, dof: str, valid: ArrayLike,
+            *, pyroshock: bool = False) -> tuple[TimeHistory, np.ndarray]:
+    """One channel's gaps inside an event filled with straight lines.
+
+    Returns the record, a copy whose channel says in its comment that it
+    was salvaged, and the validity with the filled samples marked as
+    data. The comment is carried onto the channel's spectra.
+
+    Raises
+    ------
+    ValueError
+        For a gap the rule does not allow to be filled, saying why, a
+        pyroshock, or an event with nothing missing.
+    """
+    from .data import TimeHistory
+
+    i = _channels(history, [dof])[0]
+    first, last = _window(history, shock)
+    rate = history.sample_rate
+    data = np.array(np.real(np.asarray(history.ordinate)), dtype=float)
+    held = np.array(_validity(valid, data.shape))
+    row, _held = _masked(data[i, first:last], held[i, first:last])
+    missing = _runs(~np.isfinite(row))
+    if not missing:
+        raise ValueError(f'{dof} is missing nothing inside the event')
+    for gap in missing:
+        why = ('no sample is data' if gap[1] - gap[0] == row.size
+               else _gap_refusal(row, rate, gap, pyroshock))
+        if why:
+            raise ValueError(f'{dof} is not salvaged: {why}')
+    here = np.isfinite(row)
+    at = np.arange(row.size)
+    data[i, first:last] = np.interp(at, at[here], row[here])
+    held[i, first:last] = True
+    described = history.record_fields()
+    count = int((~here).sum())
+    described['comment'][i] = (
+        f'{described["comment"][i]} salvaged: {count} missing samples filled '
+        'with straight lines;').strip()
+    made = TimeHistory(history.abscissa, data, **described)
+    made.source = history.source
+    made.shocks = history.shocks
+    return made, held
+
+
+def highest_high_pass(highest: float) -> float:
+    """The highest corner a shock may be high-passed at, in Hz, for a
+    spectrum that runs to `highest` Hz: 20 Hz or 0.1 percent of it,
+    whichever is lower."""
+    return min(HIGH_PASS_HZ, HIGH_PASS_SHARE
+               * _positive('the highest SRS frequency', highest))
+
+
+def _checked_corner(corner: float, highest: float, pyroshock: bool) -> float:
+    corner = _positive('a high-pass corner', corner)
+    if pyroshock:
+        raise ValueError('a pyroshock is never repaired: it is not filtered')
+    most = highest_high_pass(highest)
+    if corner > most * (1.0 + 1e-9):
+        raise ValueError(
+            f'a shock whose spectrum runs to {highest:g} Hz is high-passed at '
+            f'{most:g} Hz or lower, not {corner:g} Hz: a higher corner can '
+            'hide a zero shift')
+    return corner
+
+
+# ---- across events and gauges ----------------------------------------------
+
+
+@dataclass(eq=False)
+class ShockLimit:
+    """The limit over a set of events and gauges.
+
+    Attributes:
+        limit: The statistic asked for.
+        envelope: The largest of the records at each line.
+        used: (event, DOF) of each record in the set.
+        left_out: (event, DOF, why) of each one not in it.
+        band: The band read, in Hz.
+        source: 'SIM' when any record is simulated, 'HARDWARE' when all
+            are measured, or None.
+        notes: What was done to read the set.
+    """
+
+    limit: FieldLimit
+    envelope: FieldLimit
+    used: list[tuple[str, str]]
+    left_out: list[tuple[str, str, str]]
+    band: tuple[float, float]
+    source: str | None
+    notes: list[str] = field(default_factory=list)
+
+
+def _source(sources: Sequence[str | None]) -> str | None:
+    from .data import HARDWARE, SIM
+
+    if SIM in sources:
+        return SIM
+    return HARDWARE if sources and set(sources) == {HARDWARE} else None
+
+
+def limit_across(events: Sequence[ShockEvent], statistic: str = 'tolerance',
+                 *, dofs: Sequence[str] | None = None, kind: str = 'maximax',
+                 reject: Sequence[tuple[str, str]] | None = None,
+                 band: tuple[float, float] | None = None,
+                 coverage: float = COVERAGE, confidence: float = CONFIDENCE,
+                 k: float | None = None,
+                 sigma_db: float | None = None) -> ShockLimit:
+    """The limit over every event and gauge given, by
+    `core.field_limit`'s statistics, and the plain envelope.
+
+    Parameters
+    ----------
+    events : sequence of ShockEvent
+        The events, each under its own name.
+    statistic, coverage, confidence, k, sigma_db
+        As for `field_limit.field_limit`.
+    dofs : sequence of str, optional
+        The gauges to read; all when omitted.
+    kind : str, default 'maximax'
+        Which of the three spectra.
+    reject : sequence of (event, DOF), optional
+        The records to leave out in place of the findings' own defaults,
+        when a person has settled them. A channel with no spectrum is
+        left out whatever this says.
+    band : (float, float), optional
+        The band in Hz. The widest band in which every record is valid
+        when omitted. A band given has to be valid in every record.
+    """
+    if kind not in KINDS:
+        raise ValueError(f'{kind!r} is not one of {", ".join(KINDS)}')
+    names = [e.name for e in events]
+    if len(set(names)) != len(names):
+        raise ValueError('two events have one name; name each its own')
+    known = {(e.name, d) for e in events for d in e.dofs}
+    if dofs is not None:
+        absent = sorted(set(dofs) - {d for _e, d in known})
+        if absent:
+            raise ValueError(f'no event has a channel at {", ".join(absent)}')
+    if reject is not None:
+        reject = [(str(a), str(b)) for a, b in reject]
+        strange = [p for p in reject if p not in known]
+        if strange:
+            raise ValueError(f'there is no {strange[0][1]} in '
+                             f'{strange[0][0]} to reject')
+    pairs, used, left_out, sources, masks = [], [], [], [], []
+    for event in events:
+        for i, dof in enumerate(event.dofs):
+            if dofs is not None and dof not in dofs:
+                continue
+            why = sorted({f['kind'] for f in event.findings
+                          if f['channel'] == dof
+                          and f['default_action'] == 'reject'})
+            if not np.isfinite(event.spectra[kind].ordinate[i]).all():
+                left_out.append((event.name, dof, ', '.join(why)
+                                 or 'no spectrum'))
+                continue
+            if reject is None and why:
+                left_out.append((event.name, dof, ', '.join(why)))
+                continue
+            if reject is not None and (event.name, dof) in reject:
+                left_out.append((event.name, dof, 'rejected by choice'))
+                continue
+            pairs.append((event.spectra[kind], i))
+            used.append((event.name, dof))
+            sources.append(event.spectra[kind].source)
+            masks.append((np.asarray(event.spectra[kind].abscissa),
+                          event.valid[i]))
+    if not pairs:
+        raise ValueError('every record was left out: '
+                         + '; '.join(f'{e} {d} ({w})' for e, d, w in left_out)
+                         if left_out else 'no records to take a limit over')
+    notes = [f'{e} {d} left out: {w}' for e, d, w in left_out]
+    if band is None:
+        lows, highs = [], []
+        for (name, dof), (f, good) in zip(used, masks, strict=True):
+            runs = _runs(good)
+            if not runs:
+                raise ValueError(f'{name} {dof} has no valid line; reject it')
+            a, b = max(runs, key=lambda r: r[1] - r[0])
+            lows.append(f[a])
+            highs.append(f[b - 1])
+            if b - a < f.size:
+                notes.append(f'{name} {dof} is valid from {f[a]:.4g} to '
+                             f'{f[b - 1]:.4g} Hz')
+        band = (float(max(lows)), float(min(highs)))
+        if not band[0] < band[1]:
+            raise ValueError('the records share no band in which every one is '
+                             'valid: ' + '; '.join(notes))
+    else:
+        for (name, dof), (f, good) in zip(used, masks, strict=True):
+            bad = f[(f >= band[0]) & (f <= band[1]) & ~good]
+            if bad.size:
+                raise ValueError(
+                    f'{name} {dof} is not valid at {bad[0]:.4g} Hz, inside the '
+                    'band asked for: it does not stand over its noise there')
+    fieldset = gather(pairs, band=band)
+    limit = field_limit(fieldset, statistic, coverage=coverage,
+                        confidence=confidence, k=k, sigma_db=sigma_db)
+    return ShockLimit(
+        limit=limit,
+        envelope=field_limit(fieldset, 'envelope', coverage=coverage),
+        used=used, left_out=left_out,
+        band=(float(limit.frequencies[0]), float(limit.frequencies[-1])),
+        source=_source(sources), notes=notes + limit.notes)
+
+
+def data_duration(events: Sequence[ShockEvent],
+                  used: Sequence[tuple[str, str]] | None = None
+                  ) -> dict[str, Any]:
+    """The events' TE, for the pulse to be held to: the 'median', and the
+    'shortest', 'longest' and 'count' it was taken over. `used` names the
+    (event, DOF) records to read, as `ShockLimit.used` does; every one
+    not rejected when omitted. The median is this project's own choice.
+    """
+    found = [e.durations[d].concentrated for e in events for d in e.dofs
+             if (d not in e.rejected if used is None
+                 else (e.name, d) in used) and e.durations[d] is not None]
+    if not found:
+        raise ValueError('no event left has a duration to read')
+    return {'median': float(np.median(found)), 'shortest': min(found),
+            'longest': max(found), 'count': len(found)}
+
+
+# ---- the shape -------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ShockTolerance:
+    """How far a test's SRS may stand from its specification.
+
+    Attributes:
+        name: What to call it.
+        inner: (dB below, dB above) that `percent` of the points hold.
+        percent: The share of the points inside `inner`.
+        outer: The band the rest hold, or None.
+        above: (Hz, dB): over that frequency the upper edge is this.
+        nominal_percent: The share of the points at or over the
+            specification itself.
+        stated: Where it is from, and what it says of its own reach.
+    """
+
+    name: str
+    inner: tuple[float, float]
+    percent: float = 100.0
+    outer: tuple[float, float] | None = None
+    above: tuple[float, float] | None = None
+    nominal_percent: float = 0.0
+    stated: str = ''
+
+
+def _split(name: str, stated: str) -> ShockTolerance:
+    return ShockTolerance(name, (-6.0, 6.0), above=(3000.0, 9.0),
+                          nominal_percent=50.0, stated=stated)
+
+
+#: the tolerances published standards give, by the name to choose one by.
+#: None is a default
+TOLERANCES: dict[str, ShockTolerance] = {
+    'MIL-STD-810H': ShockTolerance(
+        'MIL-STD-810H', (-1.5, 3.0), percent=90.0, outer=(-3.0, 6.0),
+        stated='Method 516.8, 4.2.2.2: a maximax SRS at 1/12 octave and '
+               'Q = 10, from 10 to 2000 Hz'),
+    'NASA-STD-7003A': _split(
+        'NASA-STD-7003A', '4.8: at 1/6 octave or finer'),
+    'SMC-S-016': _split(
+        'SMC-S-016', 'Table 4.7-1: at 1/6 octave and Q = 10'),
+    'GSFC-STD-7000B': _split(
+        'GSFC-STD-7000B', '1.13'),
+}
+
+
+def _tolerance(value: str | ShockTolerance) -> ShockTolerance:
+    if isinstance(value, ShockTolerance):
+        return value
+    if value not in TOLERANCES:
+        raise ValueError(f'choose a tolerance: one of {", ".join(TOLERANCES)}, '
+                         f'or a ShockTolerance of your own, not {value!r}')
+    return TOLERANCES[value]
+
+
+@dataclass(frozen=True, eq=False)
+class ShapedShock:
+    """A slope, a knee and a plateau over a limit.
+
+    Attributes:
+        frequencies: The breakpoints in Hz: the low end, the knee and the
+            high end, or the two ends when the knee is at one of them.
+        fitted: The level at each, in m/s², before any margin.
+        slope: The low end's slope in dB per octave.
+        slope_free: Whether the slope was fitted rather than chosen.
+        limit: The limit under it.
+        overshoot_db: How far the line stands over the limit at each of
+            the limit's lines, before any margin.
+        margins: Each margin added, (dB, why), in order.
+        source: As `ShockLimit.source`.
+    """
+
+    frequencies: np.ndarray
+    fitted: np.ndarray
+    slope: float
+    slope_free: bool
+    limit: FieldLimit
+    overshoot_db: np.ndarray
+    margins: tuple[tuple[float, str], ...] = ()
+    source: str | None = None
+
+    @property
+    def knee(self) -> float | None:
+        """The knee in Hz, or None when the line has none."""
+        return float(self.frequencies[1]) if self.frequencies.size == 3 else None
+
+    @property
+    def margin_db(self) -> float:
+        """Every margin added, in dB."""
+        return float(sum(db for db, _why in self.margins))
+
+    @property
+    def levels(self) -> np.ndarray:
+        """The level at each breakpoint, in m/s², margins included."""
+        return self.fitted * 10.0 ** (self.margin_db / 20.0)
+
+    @property
+    def mean_overshoot_db(self) -> float:
+        """The area over the limit divided by the band's width in
+        octaves: the average overshoot, before any margin."""
+        x = np.log2(self.limit.frequencies)
+        return float(np.trapezoid(self.overshoot_db, x) / (x[-1] - x[0]))
+
+    def with_margin(self, margin_db: float, why: str = '') -> ShapedShock:
+        """This shape with `margin_db` more on every level."""
+        margin_db = float(margin_db)
+        if not np.isfinite(margin_db):
+            raise ValueError('a margin is a finite number of decibels')
+        return replace(self, margins=(*self.margins, (margin_db, str(why))))
+
+    def describe(self) -> str:
+        """The shape in a line."""
+        said = (f'{self.slope:.3g} dB per octave '
+                f'({"fitted" if self.slope_free else "chosen"})')
+        if self.knee is not None:
+            said += f' to a knee at {self.knee:.4g} Hz and a plateau'
+        elif self.slope == 0.0 or self.fitted[0] == self.fitted[-1]:
+            said = 'a plateau'
+        said += (f', {self.mean_overshoot_db:.2f} dB over the limit on average '
+                 f'and at most {self.overshoot_db.max():.2f} dB')
+        return said + ''.join(f'; {db:+g} dB margin' + (f' ({why})' if why
+                                                        else '')
+                              for db, why in self.margins)
+
+    def specification(self, tolerance: str | ShockTolerance,
+                      dof: str | None = None) -> ShockSpecification:
+        """The shape written on the limit's lines, at the data's Q.
+
+        `tolerance` names one of `TOLERANCES`, or is a `ShockTolerance`;
+        there is no default. Its inner band becomes the warning limits
+        and its outer band the abort limits. `dof` is where it is
+        written, the gauges' one DOF when omitted.
+        """
+        from .data import ShockSpecification
+        from .octave import per_octave_of
+
+        chosen = _tolerance(tolerance)
+        fieldset = self.limit.fieldset
+        if fieldset.dim != 'acceleration':
+            raise ValueError('a shock specification is written in '
+                             f'acceleration; the limit is of {fieldset.dim}')
+        if dof is None:
+            measured = sorted(set(fieldset.dofs))
+            if len(measured) != 1:
+                raise ValueError(f'the set spans {", ".join(measured)}; name '
+                                 'the DOF the specification is written at')
+            dof = measured[0]
+        spec = ShockSpecification.from_breakpoints(
+            self.frequencies, self.levels, dof,
+            per_octave=per_octave_of(fieldset.frequencies), q=fieldset.q,
+            kind=str(fieldset.srs_kind), warning=chosen.inner,
+            abort=chosen.outer)
+        if chosen.above is not None:
+            over = np.asarray(spec.abscissa) > chosen.above[0]
+            spec.limits['warning_upper'][:, over] = (
+                spec.ordinate[:, over] * 10.0 ** (chosen.above[1] / 20.0))
+        spec.comment = [
+            f'{spec.comment[0]}; {self.limit.describe()}; {self.describe()}; '
+            f'tolerance {chosen.name}'
+            + (f' ({chosen.stated})' if chosen.stated else '')]
+        spec.source = self.source
+        return spec
+
+
+def shape_srs(limit: ShockLimit | FieldLimit,
+              slope: float | None = None) -> ShapedShock:
+    """The rising slope, knee and plateau with the least area over a
+    limit that is nowhere under it.
+
+    Parameters
+    ----------
+    limit : ShockLimit or FieldLimit
+        The limit, of SRSs.
+    slope : float, optional
+        The slope of the low end in dB per octave; `SLOPES` are common.
+        When omitted it is free, and the one that leaves the least area.
+        One steeper than about 12 may have no pulse: `synthesize_pulse`
+        then refuses it, naming the point it cannot meet.
+
+    Returns
+    -------
+    ShapedShock
+    """
+    source = None
+    if isinstance(limit, ShockLimit):
+        limit, source = limit.limit, limit.source
+    if limit.kind != 'srs':
+        raise ValueError('a slope, a knee and a plateau are written over a '
+                         'limit of SRSs, not of PSDs')
+    x = np.log2(limit.frequencies)
+    y = limit.levels_db
+    top = float(y.max())
+
+    def ramp(s: float) -> np.ndarray:
+        """The line at `x`: the least C + s x that covers, under `top`."""
+        return np.minimum(top, float(np.max(y - s * x)) + s * x)
+
+    def area(s: float) -> float:
+        return float(np.trapezoid(ramp(s) - y, x))
+
+    free = slope is None
+    if free:
+        slope = _least_slope(x, y, area)
+    else:
+        slope = float(slope)
+        if not (np.isfinite(slope) and slope > 0.0):
+            raise ValueError('the slope is a number of dB per octave above '
+                             'zero, or left out to be fitted')
+    line = ramp(slope)
+    base = float(np.max(y - slope * x))
+    knee = (top - base) / slope if slope > 0.0 else x[0]
+    corners = [x[0], x[-1]]
+    # a knee on an end is that end
+    if x[0] + 1e-9 < knee < x[-1] - 1e-9:
+        corners.insert(1, knee)
+    at = np.asarray(corners)
+    levels = np.minimum(top, base + slope * at)
+    # the ends are the limit's own lines, to the bit: 2**log2 can round
+    # past the band, where nothing is written
+    f = 2.0 ** at
+    f[0], f[-1] = limit.frequencies[0], limit.frequencies[-1]
+    return ShapedShock(
+        frequencies=f, fitted=10.0 ** (levels / 20.0), slope=float(slope),
+        slope_free=free, limit=limit,
+        overshoot_db=np.maximum(line - y, 0.0), source=source)
+
+
+def _least_slope(x: np.ndarray, y: np.ndarray,
+                 area: Callable[[float], float]) -> float:
+    """The slope of least area. The ramp touches the limit's upper hull:
+    past the hull's steepest edge it turns about the first point and only
+    rises, so the slope is sought from zero to there, between each pair
+    of edges, over which it turns about one point and the area is
+    smooth."""
+    from scipy.optimize import minimize_scalar
+
+    hull: list[int] = []
+    for i in range(int(np.argmax(y)) + 1):
+        while len(hull) > 1 and (
+                (y[hull[-1]] - y[hull[-2]]) * (x[i] - x[hull[-2]])
+                <= (y[i] - y[hull[-2]]) * (x[hull[-1]] - x[hull[-2]])):
+            hull.pop()
+        hull.append(i)
+    edges = sorted({0.0, *(float((y[b] - y[a]) / (x[b] - x[a]))
+                           for a, b in pairwise(hull))})
+    tried = list(edges)
+    for low, high in pairwise(edges):
+        tried.append(float(minimize_scalar(area, bounds=(low, high),
+                                           method='bounded').x))
+    return min(tried, key=area)
+
+
+# ---- checks on the specification -------------------------------------------
+
+
+def pseudo_velocity(specification: Srs, record: int = 0, *,
+                    line: float = VELOCITY_LINE,
+                    unit: str = VELOCITY_UNIT) -> dict[str, Any]:
+    """An acceleration SRS as pseudo-velocity, S / (2πf), read against a
+    severity line.
+
+    The line is a report and not a limit: reference 4 judges a response
+    velocity under 50 in/s not to be damaging, and says nothing of one
+    over it.
+
+    Returns
+    -------
+    dict
+        'frequencies' (Hz), 'velocity' and 'line' (m/s), 'peak' (m/s)
+        and 'peak_frequency', 'over' (which lines are past it), and
+        'findings', one when any is.
+    """
+    from ..units import from_si, to_si
+
+    if specification.ordinate_dim[record] != 'acceleration':
+        raise ValueError('a pseudo-velocity is read from an acceleration SRS '
+                         'in declared units, not one of '
+                         f'{specification.ordinate_dim[record]}')
+    f = np.asarray(specification.abscissa, dtype=float)
+    velocity = np.real(specification.ordinate[record]) / (2.0 * np.pi * f)
+    if not np.isfinite(velocity).any():
+        raise ValueError('the spectrum has no level at any line')
+    held = float(to_si(_positive('the severity line', line), unit, 'velocity'))
+    worst = int(np.nanargmax(velocity))
+    over = np.nan_to_num(velocity) > held * (1.0 + 1e-9)
+    findings = []
+    if over.any():
+        peak = float(from_si(velocity[worst], unit, 'velocity'))
+        findings.append(_finding(
+            'pseudo_velocity', str(specification.response_dof[record]),
+            (f[over][0], f[over][-1], 'Hz'), (velocity[worst], 'm/s'),
+            f'The pseudo-velocity reaches {peak:.4g} {unit} at '
+            f'{f[worst]:.4g} Hz, over the {line:g} {unit} under which a shock '
+            'is judged not to be damaging. This is a report of severity, not '
+            'a limit.', 'report', ['report'], False))
+    return {'frequencies': f, 'velocity': velocity, 'line': held,
+            'peak': float(velocity[worst]), 'peak_frequency': float(f[worst]),
+            'over': over, 'findings': findings}
+
+
+def against_sources(specification: ShockSpecification,
+                    events: Sequence[ShockEvent],
+                    record: int = 0) -> list[dict[str, Any]]:
+    """The specification against every source spectrum of its kind,
+    rejected ones included and marked.
+
+    One dict per event and channel: 'event', 'dof', 'rejected', 'points'
+    judged, 'over_count' (the lines at which the source stands over the
+    specification), 'closest_db' (the least the specification stands over
+    the source, negative where it is under) and 'closest_frequency',
+    'not_judged' (the source's valid lines the specification does not
+    reach), and 'refused', why the two cannot be compared, or None. Only
+    valid lines are read. With nothing judged, 'points' is 0 and
+    'covered' None.
+    """
+    from .compliance import srs_tolerance
+
+    out = []
+    for event in events:
+        source = event.spectra[specification.kind]
+        for i, dof in enumerate(event.dofs):
+            row = np.where(event.valid[i], source.ordinate[i], np.nan)
+            read = type(source)(
+                source.abscissa, row[None, :], response_dof=[dof],
+                ordinate_dim=[source.ordinate_dim[i]], q=source.q,
+                kind=source.kind)
+            # the source judged against the specification with no floor and
+            # a ceiling at the specification itself
+            result = srs_tolerance(specification, read, record,
+                                   inner=(-np.inf, 0.0), limits=False,
+                                   percent=100.0, whole_band=False)
+            points = int(result['points'])
+            entry = {'event': event.name, 'dof': dof,
+                     'rejected': dof in event.rejected, 'points': points,
+                     'over_count': 0, 'closest_db': None,
+                     'closest_frequency': None,
+                     'not_judged': int(event.valid[i].sum()) - points,
+                     'covered': None, 'refused': result.get('refused')}
+            if points:
+                over = np.where(result['judged'], result['db'], -np.inf)
+                at = int(np.argmax(over))
+                entry.update(
+                    over_count=int(result['over_count']),
+                    closest_db=-float(over[at]),
+                    closest_frequency=float(source.abscissa[at]),
+                    covered=not result['over_count'])
+            out.append(entry)
+    return out
+
+
+# ---- hand-off --------------------------------------------------------------
+
+
+@dataclass(eq=False)
+class PulseCheck:
+    """A synthesized pulse and its two checks, one entry per DOF.
+
+    `spectrum` holds what `compliance.srs_tolerance` returns, with
+    'nominal_percent', the share of the points at or over the
+    specification, 'nominal_needed', and 'met', whether both hold.
+    `duration` holds 'concentrated' (TE, s), 'effective' (Te, s),
+    'data' (the TE it is held to), 'allowed' (s) and 'met'. A pulse that
+    misses either is returned, not refused.
+
+    The synthesis centers every wavelet on one instant, so its energy is
+    concentrated there and its TE is far shorter than a record that rings.
+    More half cycles lengthen the event and not its TE. A duration that
+    has to be kept is kept by `replicate`.
+    """
+
+    synthesis: ShockSynthesis
+    spectrum: dict[str, dict[str, Any]]
+    duration: dict[str, dict[str, Any]]
+
+    @property
+    def met(self) -> bool:
+        """Whether every channel meets both."""
+        return all(c['met'] for check in (self.spectrum, self.duration)
+                   for c in check.values())
+
+
+def synthesize_pulse(specification: ShockSpecification, *, sample_rate: float,
+                     tolerance: str | ShockTolerance,
+                     duration: float | Mapping[str, float],
+                     duration_range: tuple[float, float] = DURATION_RANGE,
+                     crest: float = CREST,
+                     **settings: Any) -> PulseCheck:
+    """A pulse for a specification (`shock_synthesis.synthesize`), its SRS
+    checked against the specification's bands and its duration against
+    the data's.
+
+    Parameters
+    ----------
+    specification : ShockSpecification
+        With limits (`ShapedShock.specification`). One without them is
+        refused, since the synthesis would hold it to a band nobody
+        chose.
+    sample_rate : float
+        Samples per second.
+    tolerance : str or ShockTolerance
+        The one it was written with, for the shares it asks for.
+    duration : float or mapping
+        The TE of the data in seconds (`data_duration`), or one per DOF.
+    duration_range : (float, float), default `DURATION_RANGE`
+        The pulse's TE allowed, as shares of the data's.
+    crest : float, default `CREST`
+        The crest factor both TE are read at.
+    **settings
+        For `synthesize`: rating, half_cycles, dofs, progress.
+    """
+    from .compliance import srs_tolerance
+    from .data import SIM, Srs
+    from .shock_synthesis import synthesize
+
+    chosen = _tolerance(tolerance)
+    if 'warning_lower' not in specification.limits:
+        raise ValueError('the specification has no tolerance band; write it '
+                         'with one before a pulse is made to it')
+    shortest, longest = (float(v) for v in duration_range)
+    if not 0.0 < shortest < longest:
+        raise ValueError('the durations allowed are two shares of the '
+                         'data\'s, the lower first')
+    wanted = settings.get('dofs')
+    wanted = [str(d) for d in (specification.response_dof if wanted is None
+                               else wanted)]
+    held = (dict(duration) if isinstance(duration, Mapping)
+            else dict.fromkeys(wanted, duration))
+    absent = [d for d in wanted if d not in held]
+    if absent:
+        raise ValueError(f'no duration is given for {", ".join(absent)}')
+    held = {d: _positive('a duration', held[d]) for d in wanted}
+    made = synthesize(specification, sample_rate=sample_rate, **settings)
+    if specification.source == SIM:
+        made.history.source = SIM
+    own = [str(d) for d in specification.response_dof]
+    points = np.asarray(specification.abscissa, dtype=float)
+    spectrum, length = {}, {}
+    for i, dof in enumerate(made.history.response_dof):
+        row = np.real(made.history.ordinate[i])
+        # read again from the record as it stands, not from the
+        # synthesis's own account of it
+        got = spectra(*peaks(row, points, sample_rate,
+                             q=specification.q))[specification.kind]
+        srs = Srs(points, got[None, :], response_dof=[dof],
+                  ordinate_dim=['acceleration'], q=specification.q,
+                  kind=specification.kind)
+        result = srs_tolerance(specification, srs, own.index(dof),
+                               percent=chosen.percent)
+        over = 100.0 * float(np.mean(result['db'][result['judged']] >= 0.0))
+        spectrum[dof] = {**result, 'nominal_percent': over,
+                         'nominal_needed': chosen.nominal_percent,
+                         'met': bool(result['passed']
+                                     and over >= chosen.nominal_percent)}
+        read = effective_duration(row, sample_rate, crest=crest)
+        allowed = (shortest * held[dof], longest * held[dof])
+        length[dof] = {
+            'concentrated': read.concentrated, 'effective': read.effective,
+            'data': held[dof], 'allowed': allowed,
+            'met': bool(allowed[0] <= read.concentrated <= allowed[1])}
+    return PulseCheck(made, spectrum, length)
+
+
+@dataclass(eq=False)
+class ReplicatedPulse:
+    """A measured pulse conditioned to be played as it was.
+
+    Attributes:
+        specification: The waveform, from 0 s, every channel on one clock.
+        shock: The window it was cut from.
+        taper: The seconds tapered at each end.
+        high_pass: The corner in Hz, or None.
+        velocity: The conditioned pulse's velocity check per DOF. A
+            velocity that does not end at rest is reported and not
+            corrected.
+        change_db: The largest change the conditioning made to each
+            channel's maximax SRS, in dB, over the lines in `change_band`.
+        change_band: (low, high) in Hz.
+    """
+
+    specification: TransientSpecification
+    shock: Shock
+    taper: float
+    high_pass: float | None
+    velocity: dict[str, ShockCheck]
+    change_db: dict[str, float]
+    change_band: tuple[float, float]
+
+
+def replicate(history: TimeHistory, shock: Shock, *,
+              dofs: Sequence[str] | None = None,
+              valid: ArrayLike | None = None, taper: float = TAPER,
+              high_pass: float | None = None, highest: float | None = None,
+              noise: Shock | None = None,
+              pyroshock: bool = False) -> ReplicatedPulse:
+    """The measured pulse, trimmed to its window and tapered to rest at
+    both ends, for time waveform replication.
+
+    The channels share one window and one taper, so the timing between
+    them is as it was measured. Each one's offset ahead of the pulse is
+    taken off. Nothing is scaled.
+
+    Parameters
+    ----------
+    history : TimeHistory
+        The record.
+    shock : Shock
+        The window to keep.
+    dofs, valid, noise
+        As for `reduce_event`.
+    taper : float, default `TAPER`
+        The share of the window under a cosine taper at each end, from 0
+        to half. One that reaches into any channel's TE is refused.
+    high_pass : float, optional
+        A corner in Hz, no higher than `highest_high_pass` allows. The
+        filter runs over the record around the window before it is cut.
+    highest : float, optional
+        The highest SRS frequency, which sets that ceiling; a tenth of
+        the sample rate when omitted.
+    pyroshock : bool, default False
+        Refuse the high-pass.
+
+    Raises
+    ------
+    ValueError
+        For missing samples inside the window (a gap makes a pulse
+        unusable, not repairable), a taper that reaches the pulse, a
+        corner over the ceiling, or a high-pass asked of a record with a
+        zero shift.
+    """
+    from .data import TimeHistory, TransientSpecification
+    from .filters import Filtering, filtered
+
+    taper = float(taper)
+    if not 0.0 <= taper <= 0.5:
+        raise ValueError(f'the taper is a share of the window from 0 to 0.5, '
+                         f'not {taper:g}')
+    rate = float(history.sample_rate)
+    highest = rate / 10.0 if highest is None else float(highest)
+    if high_pass is not None:
+        high_pass = _checked_corner(high_pass, highest, pyroshock)
+    chosen = _channels(history, dofs)
+    first, last = _window(history, shock)
+    quiet = _quiet(history, shock, noise)
+    data = np.real(np.asarray(history.ordinate))
+    held = _validity(valid, data.shape) & np.isfinite(data)
+    size = last - first
+    ramp = round(taper * size)
+    shape = np.ones(size)
+    if ramp:
+        rise = 0.5 * (1.0 - np.cos(np.pi * np.arange(ramp) / ramp))
+        shape[:ramp] = rise
+        shape[size - ramp:] = rise[::-1]
+    band = (max(rate / size, 1.0), rate / 10.0)
+    if not band[0] < band[1]:
+        raise ValueError(f'the window is {size} samples, too short to read a '
+                         'spectrum of')
+    lines = octave_frequencies(*band)
+    rows, velocity, change = [], {}, {}
+    for i in chosen:
+        dof = str(history.response_dof[i])
+        if not held[i, first:last].all():
+            raise ValueError(f'{dof} is missing samples inside the window; a '
+                             'pulse with a gap is not replicated')
+        ahead = data[i, quiet[0]:quiet[1]][held[i, quiet[0]:quiet[1]]]
+        offset = float(ahead.mean()) if ahead.size >= _FEWEST_QUIET else 0.0
+        x = data[i, first:last] - offset
+        if not np.any(x):
+            raise ValueError(f'{dof} never moves during the event')
+        made = x
+        if high_pass is not None:
+            shifted, _check = find_zero_shift(x, rate, channel=dof)
+            if any(f['kind'] == 'zero_shift' for f in shifted):
+                raise ValueError(f'{dof} has a zero shift, which a high-pass '
+                                 'hides and does not correct; reject it')
+            a, b = next(run for run in _runs(held[i])
+                        if run[0] <= first and last <= run[1])
+            around = filtered(_piece(data[i, a:b] - offset, rate, dof),
+                              Filtering(low=high_pass))
+            made = np.real(around.ordinate[0])[first - a:last - a]
+        core = effective_duration(made, rate).concentrated_span
+        if ramp and (core[0] * rate < ramp or core[1] * rate > size - 1 - ramp):
+            raise ValueError(
+                f'the taper reaches into {dof}\'s pulse: it is '
+                f'{1e3 * ramp / rate:.4g} ms and the pulse runs from '
+                f'{1e3 * core[0]:.4g} to {1e3 * core[1]:.4g} ms of a '
+                f'{1e3 * size / rate:.4g} ms window; widen the window or '
+                'shorten the taper')
+        made = made * shape
+        rows.append(made)
+        velocity[dof] = check_shock(_piece(made, rate, dof))[0]
+        before, after = (spectra(*peaks(v, lines, rate))['maximax']
+                         for v in (x, made))
+        change[dof] = float(np.max(np.abs(20.0 * np.log10(after / before))))
+    start = float(history.abscissa[0]) + first / rate
+    said = (f'measured pulse from {start:g} s, {1e3 * ramp / rate:.4g} ms '
+            'taper at each end'
+            + ('' if high_pass is None else f', high-pass at {high_pass:g} Hz'))
+    fields = TimeHistory.record_fields(history)
+    spec = TransientSpecification(
+        np.arange(size) / rate, np.asarray(rows),
+        response_dof=[str(history.response_dof[i]) for i in chosen],
+        ordinate_dim=['acceleration'] * len(chosen),
+        ordinate_unit=[fields['ordinate_unit'][i] for i in chosen],
+        comment=[f'{fields["comment"][i]} {said}'.strip() for i in chosen])
+    spec.source = history.source
+    return ReplicatedPulse(
+        specification=spec, shock=shock, taper=ramp / rate,
+        high_pass=high_pass, velocity=velocity, change_db=change,
+        change_band=(float(lines[0]), float(lines[-1])))
+
+
+# ---- several controls ------------------------------------------------------
+
+
+@dataclass(frozen=True, eq=False)
+class ShockSpecificationSet:
+    """One shock specification per control point.
+
+    `carries_timing` and `carries_coherence` are False, and `statement`
+    says so in words for a report.
+    """
+
+    specifications: dict[str, ShockSpecification]
+    carries_timing: bool = False
+    carries_coherence: bool = False
+    statement: str = SET_STATEMENT
+
+    @property
+    def dofs(self) -> list[str]:
+        """The control points, in order."""
+        return list(self.specifications)
+
+
+def for_controls(specifications: Sequence[ShockSpecification]
+                 ) -> ShockSpecificationSet:
+    """A set of specifications, one per control point. Each is written at
+    one DOF, no DOF twice, and all at one Q and of one kind."""
+    held: dict[str, ShockSpecification] = {}
+    for spec in specifications:
+        if len(spec.response_dof) != 1:
+            raise ValueError('each specification of a set is written at one '
+                             f'control; this one names {len(spec.response_dof)}')
+        dof = str(spec.response_dof[0])
+        if dof in held:
+            raise ValueError(f'{dof} has two specifications; keep one')
+        held[dof] = spec
+    if not held:
+        raise ValueError('a set needs at least one specification')
+    if len({(s.q, s.kind) for s in held.values()}) > 1:
+        raise ValueError('the specifications are at different Q or of '
+                         'different kinds; one run is controlled to one')
+    return ShockSpecificationSet(held)
