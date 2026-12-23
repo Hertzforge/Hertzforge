@@ -663,7 +663,10 @@ pub fn check(input: &CheckInput<'_>) -> Result<Check, CheckError> {
         _ => None,
     };
     let resonances = match gauge_gain {
-        Some((gauge, gain)) => compare_resonances(&pair.without_gain(gauge, gain)),
+        Some((gauge, gain)) => Resonances {
+            gauge_gain,
+            ..compare_resonances(&pair.without_gain(gauge, gain))
+        },
         None => compare_resonances(&pair),
     };
     let reading = Reading {
@@ -687,7 +690,6 @@ pub fn check(input: &CheckInput<'_>) -> Result<Check, CheckError> {
         &bands,
         &resonances,
         extent,
-        gauge_gain,
         delay,
         is_change,
         &mut sorting,
@@ -1371,7 +1373,6 @@ fn sort_change(
     bands: &[Band],
     resonances: &Resonances,
     extent: Extent,
-    gauge_gain: Option<(usize, f64)>,
     delay: Option<DelayFit>,
     is_change: bool,
     out: &mut Vec<Finding>,
@@ -1429,7 +1430,7 @@ fn sort_change(
     };
     if article {
         // That one gauge's gain explains the change is said beside them.
-        if let Some((gauge, gain)) = gauge_gain {
+        if let Some((gauge, gain)) = resonances.gauge_gain {
             out.push(gain_finding(Pattern::OneGauge, vec![gauge], Some(gain)));
         }
         return;
@@ -1531,6 +1532,8 @@ struct Resonances {
     shifts: Vec<Shift>,
     gone: Vec<ResonanceGone>,
     appeared: Vec<ResonanceAppeared>,
+    /// The gauge whose gain was taken out before they were compared, and that gain.
+    gauge_gain: Option<(usize, f64)>,
 }
 
 /// A pole fitted over all elements on a window of lines.
@@ -1566,6 +1569,7 @@ fn compare_resonances(pair: &Pair<'_>) -> Resonances {
         shifts: Vec::new(),
         gone: Vec::new(),
         appeared: Vec::new(),
+        gauge_gain: None,
     };
     let mut found: Vec<Match> = Vec::new();
     for r in pair.input.resonances {
