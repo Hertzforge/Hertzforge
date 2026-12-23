@@ -5,7 +5,7 @@ it measured is labeled `SIM` or `HARDWARE` from that on import, what a
 project derives from it carries the same label, and the label is saved
 with the object, so a result from a simulated plant can never pass for a
 measurement. A result made from several objects is simulated when any of
-them is.
+them is, and is called measured only when every one of them is.
 """
 
 import shutil
@@ -97,9 +97,10 @@ def field_set(*labels):
 @pytest.mark.parametrize('labels,label', [
     ((HARDWARE, SIM), SIM), ((SIM, HARDWARE), SIM), ((None, SIM), SIM),
     ((HARDWARE, HARDWARE, SIM), SIM),
-    ((HARDWARE, HARDWARE), HARDWARE), ((None, None), None)])
+    ((HARDWARE, HARDWARE), HARDWARE), ((None, None), None),
+    ((HARDWARE, None), None), ((None, HARDWARE), None)])
 @pytest.mark.parametrize('form', ['names', 'pairs'])
-def test_a_specification_from_several_sets_is_simulated_when_any_is(labels, label, form):
+def test_a_specification_from_several_sets_takes_the_label_they_agree_on(labels, label, form):
     project = field_set(*labels)
     names = [f'Flight {k}' for k in range(1, len(labels) + 1)]
     spec = project.derive_specification(
@@ -155,12 +156,44 @@ def test_a_simulated_sweep_specification_does_not_relabel_a_measurement():
     assert project[levels].source == HARDWARE
 
 
-@pytest.mark.parametrize('labels', [(HARDWARE, SIM), (SIM, HARDWARE)])
-def test_a_refreshed_specification_keeps_the_label(labels):
+@pytest.mark.parametrize('labels,label', [
+    ((HARDWARE, SIM), SIM), ((SIM, HARDWARE), SIM), ((HARDWARE, HARDWARE), HARDWARE),
+    ((HARDWARE, None), None)])
+def test_a_refreshed_specification_keeps_the_label(labels, label):
     project = field_set(*labels)
     spec = project.derive_specification(['Flight 1', 'Flight 2'])
     project.refresh(spec)
-    assert project[spec].source == SIM
+    assert project[spec].source == label
+
+
+def test_a_measurement_read_through_shapes_of_unknown_origin_has_no_label():
+    project = hertzforge.Project('modal')
+    project.add('Measured', history(HARDWARE))
+    project.add('Modes', shapes(None))
+    assert getattr(project[project.transform('Measured', 'Modes')], 'source', None) is None
+
+
+def test_a_label_the_verb_carried_over_itself_does_not_outlast_a_disagreement():
+    """A verb that copies its first source's label is held to the rule as well."""
+    project = field_set(HARDWARE, None)
+    made = Psd(project['Flight 1'].abscissa, np.full((1, 100), 0.01), '1Z+',
+               ordinate_dim='acceleration**2/frequency')
+    made.source = HARDWARE
+    project._carry_label(made, ['Flight 1', 'Flight 2'])
+    assert made.source is None
+
+
+def test_a_channel_table_has_no_say_in_the_label():
+    from hertzforge.core.channel_table import ChannelTable
+
+    project = field_set(HARDWARE)
+    project.add('Table', ChannelTable({
+        'channel': [1], 'node': ['1'], 'direction': ['Z+'],
+        'unit': ['g']}))
+    made = Psd(project['Flight 1'].abscissa, np.full((1, 100), 0.01), '1Z+',
+               ordinate_dim='acceleration**2/frequency')
+    project._carry_label(made, ['Flight 1'], ('transform_responses', {'table': 'Table'}))
+    assert made.source == HARDWARE
 
 
 def test_a_refresh_keeps_the_label():
@@ -173,8 +206,9 @@ def test_a_refresh_keeps_the_label():
 
 @pytest.mark.parametrize('labels,label', [
     ((HARDWARE, SIM), SIM), ((SIM, HARDWARE), SIM), ((None, SIM), SIM), ((SIM, SIM), SIM),
-    ((HARDWARE, HARDWARE), HARDWARE), ((None, None), None)])
-def test_a_merge_is_simulated_when_any_part_is(labels, label):
+    ((HARDWARE, HARDWARE), HARDWARE), ((None, None), None),
+    ((HARDWARE, None), None), ((None, HARDWARE), None)])
+def test_a_merge_takes_the_label_its_parts_agree_on(labels, label):
     project = hertzforge.Project('merged')
     for k, each in enumerate(labels, 1):
         project.add(f'Run {k}', history(each))

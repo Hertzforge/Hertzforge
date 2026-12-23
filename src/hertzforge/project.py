@@ -11834,16 +11834,23 @@ class Project(dict):
                      recipe: tuple[str, Mapping[str, Any]] | None = None) -> None:
         """Label a made object with where its sources' values came from:
         `SIM` when any of `sources`, or of the objects `recipe` names, is
-        simulated, otherwise the first source's label."""
+        simulated; otherwise their label when every one has the same, and
+        none when they differ or one of them says nothing. A geometry or a
+        channel table holds no measured values, so it has no say."""
         # what a simulated run gives is simulated, however far it is
-        # carried: simulated data stays labeled
+        # carried: simulated data stays labeled. Anything short of agreement
+        # is no label: a result is not called measured on the word of one
+        # of its sources
         read = [*sources, *(() if recipe is None else _names_read(*recipe))]
-        if any(getattr(self.get(each), 'source', None) == SIM for each in read):
+        labels = {getattr(self.get(each), 'source', None) for each in read
+                  if not isinstance(self.get(each), (Geometry, ChannelTable))}
+        if SIM in labels or getattr(obj, 'source', None) == SIM:
             obj.source = SIM
-        elif getattr(obj, 'source', None) is None:
-            label = getattr(self[sources[0]], 'source', None)
-            if label is not None:
-                obj.source = label
+            return
+        label = labels.pop() if len(labels) == 1 else None
+        # an object that carries no label at all is not given an empty one
+        if label is not None or getattr(obj, 'source', None) is not None:
+            obj.source = label
 
     def _derive(self, source: str, obj: Any, name: str,
                 recipe: tuple[str, dict[str, Any]] | None = None,
