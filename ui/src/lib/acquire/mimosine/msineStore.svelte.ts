@@ -40,6 +40,7 @@ import { lawParamErrors, lawValues } from '../law/lawForm';
 import { canonical } from '../mimo/mimoSetup';
 import { regresses } from '../runOrder';
 import { errorCount, mergeErrors, type FieldErrors } from '../setup';
+import { recheckOnChange } from '../recheck.svelte';
 import type { AcquireState } from '../store.svelte';
 import { toRefusal, type Refusal } from '../words';
 import {
@@ -510,12 +511,7 @@ export class MimoSineStore {
 				void this.laws;
 				untrack(() => this.fitLaw());
 			});
-			$effect(() => {
-				const key = this.key;
-				untrack(() => {
-					if (this.drafts && key && key !== this.checkedKey) this.scheduleCheck();
-				});
-			});
+			recheckOnChange(this, this.drafts);
 		});
 	}
 

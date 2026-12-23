@@ -160,8 +160,8 @@ export class ModalTestStore {
 	served = $state.raw<ModalTestConfigResult | null>(null);
 	check = $state.raw<ModalTestDryRunResult | null>(null);
 	checkedKey = $state('');
-	/** The table revision the check was made against. */
-	checkedBase = $state(-1);
+	/** The table and station the check was made against. */
+	checkedAgainst = $state('');
 	checking = $state(false);
 	log = $state.raw<ModalTestLogEntry[]>([]);
 	held = $state.raw<{ runId: string | null; key: string } | null>(null);
@@ -261,16 +261,16 @@ export class ModalTestStore {
 	readonly local = $derived.by((): FieldErrors => localErrors(this.setup));
 
 	/**
-	 * What a dry run is checked against: the draft and the table revision the service holds. The
+	 * What a dry run is checked against: the draft, and the table and station the service holds. The
 	 * service checks the DOFs in its own table, so a check made before the table changed is not shown.
 	 */
 	get checkKey(): string {
-		return `${this.key}#${this.acq.base}`;
+		return `${this.key}#${this.acq.judgedAgainst}`;
 	}
 
 	/** The dry run for the draft and the applied table as they stand, or null (also while the table has edits not applied). */
 	get current(): ModalTestDryRunResult | null {
-		return this.check && !this.acq.tableDirty && this.checkedKey === this.key && this.checkedBase === this.acq.base ? this.check : null;
+		return this.check && !this.acq.tableDirty && this.checkedKey === this.key && this.checkedAgainst === this.acq.judgedAgainst ? this.check : null;
 	}
 
 	/** The service's check: the draft's dry run, else the test's own once applied. */
@@ -536,7 +536,7 @@ export class ModalTestStore {
 		if (!this.connected || errorCount(this.local) > 0) return null;
 		const config = this.wire;
 		const key = this.key;
-		const base = this.acq.base;
+		const against = this.acq.judgedAgainst;
 		const seq = ++this.checkSeq;
 		this.checking = true;
 		try {
@@ -544,7 +544,7 @@ export class ModalTestStore {
 			if (seq === this.checkSeq) {
 				this.check = res;
 				this.checkedKey = key;
-				this.checkedBase = base;
+				this.checkedAgainst = against;
 			}
 			return res;
 		} catch (err) {
@@ -553,7 +553,7 @@ export class ModalTestStore {
 				const field = typeof r.detail?.param === 'string' ? r.detail.param : 'setup';
 				this.check = { errors: [{ reason: 'out_of_range', field, message: r.message } as never], warnings: [], check: null };
 				this.checkedKey = key;
-				this.checkedBase = base;
+				this.checkedAgainst = against;
 			}
 			return null;
 		} finally {
@@ -585,7 +585,7 @@ export class ModalTestStore {
 				const d = r.detail as unknown as ModalTestInvalidDetail;
 				this.check = { errors: d.errors ?? [], warnings: d.warnings ?? [], check: d.check ?? null };
 				this.checkedKey = key;
-				this.checkedBase = this.acq.base;
+				this.checkedAgainst = this.acq.judgedAgainst;
 			}
 			return false;
 		}

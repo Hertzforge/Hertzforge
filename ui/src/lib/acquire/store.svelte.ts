@@ -379,6 +379,11 @@ export class AcquireState {
 		return this.stations?.selected ?? null;
 	}
 
+	/** What the service judges a setup against besides the setup: the table it holds and the station. */
+	get judgedAgainst(): string {
+		return `${this.server?.revision ?? ''}#${JSON.stringify(this.selected)}`;
+	}
+
 	get niDevices(): NiDevice[] {
 		return niStationOf(this.stations)?.devices ?? [];
 	}
