@@ -12,6 +12,11 @@ fn text() -> String {
     std::fs::read_to_string(golden_dir().join("model_ledger.json")).unwrap()
 }
 
+/// The model the golden ledger is of.
+fn model() -> String {
+    golden().content_hash().into()
+}
+
 fn next() -> Entry {
     let mut e = Ledger::parse(&text()).unwrap().entries[0].clone();
     e.time.unix += 1e6;
@@ -24,7 +29,7 @@ fn an_append_leaves_every_byte_of_the_earlier_entries() {
     let path = scratch.at("ledger.json");
     let stored = text();
     std::fs::write(&path, &stored).unwrap();
-    let after = Ledger::append(&path, &next()).unwrap();
+    let after = Ledger::append(&path, &model(), &next()).unwrap();
     assert_eq!(after.entries.len(), 5);
     assert_eq!(after.last().unwrap().seq, 5);
     let new = std::fs::read_to_string(&path).unwrap();
@@ -38,13 +43,12 @@ fn an_append_leaves_every_byte_of_the_earlier_entries() {
 fn a_new_ledger_takes_its_first_entries() {
     let scratch = Scratch::new("new-ledger");
     let path = scratch.at("ledger.json");
-    let model = Ledger::parse(&text()).unwrap().model;
-    let empty = Ledger::new(&model).unwrap();
+    let empty = Ledger::new(&model()).unwrap();
     assert!(empty.last().is_none());
     empty.create(&path).unwrap();
     assert!(matches!(empty.create(&path), Err(ModelError::Exists(_))));
-    Ledger::append(&path, &next()).unwrap();
-    let two = Ledger::append(&path, &next()).unwrap();
+    Ledger::append(&path, &model(), &next()).unwrap();
+    let two = Ledger::append(&path, &model(), &next()).unwrap();
     assert_eq!(
         two.entries.iter().map(|e| e.seq).collect::<Vec<_>>(),
         [1, 2]
@@ -124,6 +128,14 @@ fn what_a_ledger_may_not_hold_is_refused() {
             "modes",
         ),
         (
+            |d| d["entries"][2]["extent"]["kind"] = json!("one_gauge"),
+            "gauge",
+        ),
+        (
+            |d| d["entries"][2]["worst_band_noise"] = json!(-1),
+            "worst_band_noise",
+        ),
+        (
             |d| {
                 d["entries"][0].as_object_mut().unwrap().remove("reading");
             },
@@ -143,7 +155,7 @@ fn a_verdict_the_gates_do_not_give_is_not_added() {
     let add = |edit: &dyn Fn(&mut Entry)| {
         let mut e = next();
         edit(&mut e);
-        Ledger::append_text(&text(), &e).map(|_| ())
+        Ledger::append_text(&text(), &model(), &e).map(|_| ())
     };
     let worst = |e: &mut Entry, x: f64| {
         e.reading.as_mut().unwrap().worst_third_octave.value = x;
@@ -199,12 +211,32 @@ fn a_verdict_the_gates_do_not_give_is_not_added() {
 }
 
 #[test]
+fn a_check_of_another_model_is_not_added() {
+    let scratch = Scratch::new("another-model");
+    let path = scratch.at("ledger.json");
+    std::fs::write(&path, text()).unwrap();
+    let other = format!("sha256:{}", "1".repeat(64));
+    let e = Ledger::append(&path, &other, &next()).unwrap_err();
+    assert!(matches!(e, ModelError::Rule(_)), "{e}");
+    assert!(e.to_string().contains(&other), "{e}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), text());
+    // What was checked is kept as the caller gives it, whatever the model says.
+    let mut e = next();
+    e.setup = SetupState::Remounted;
+    e.verdict = Verdict::ComparedOnly;
+    e.checked.unit_serial = Some("another".into());
+    e.checked.setup_sha256 = other;
+    let after = Ledger::append(&path, &model(), &e).unwrap();
+    assert_eq!(after.last().unwrap().checked, e.checked);
+}
+
+#[test]
 fn a_ledger_of_a_later_minor_version_is_read_and_not_written() {
     let mut v: Value = serde_json::from_str(&text()).unwrap();
     v["format_minor"] = json!(1);
     v["entries"][0]["later"] = json!(true);
     assert_eq!(Ledger::parse(&v.to_string()).unwrap().entries.len(), 4);
-    let e = Ledger::append_text(&v.to_string(), &next()).unwrap_err();
+    let e = Ledger::append_text(&v.to_string(), &model(), &next()).unwrap_err();
     assert!(matches!(e, ModelError::Version(_)), "{e}");
 }
 

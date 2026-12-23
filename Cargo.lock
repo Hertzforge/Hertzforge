@@ -939,6 +939,7 @@ version = "0.1.54"
 dependencies = [
  "hertzforge-capture",
  "hertzforge-sdm",
+ "num-complex",
  "serde",
  "serde_json",
  "sha2",

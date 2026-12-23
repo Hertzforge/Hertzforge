@@ -15,6 +15,8 @@
 //!   coherence, and both on a coarser grid;
 //! - [`select`]: which level to read, and whether a request is inside what was
 //!   measured;
+//! - [`check`]: whether a response measured now still matches the stored one;
+//! - [`delay`]: the one delay common to two measurements;
 //! - [`compare`]: two identities side by side, item by item;
 //! - [`ledger`]: the append-only record of the checks made of a model.
 //!
@@ -27,7 +29,9 @@
 use std::fmt;
 
 mod blocks;
+pub mod check;
 pub mod compare;
+pub mod delay;
 pub mod header;
 mod json;
 pub mod ledger;

@@ -21,14 +21,40 @@
       "type": "object", "additionalProperties": false,
       "required": ["pattern"],
       "properties": {
-        "pattern": {"enum": ["resonance_moved", "resonance_appeared", "resonance_gone", "common_gain", "one_gauge", "low_frequency_disagreement",
-                             "delay_changed", "gauge_missing", "coherence_lost", "unsorted"]},
+        "pattern": {"enum": ["resonance_moved", "resonance_appeared", "resonance_gone", "damping_changed", "common_gain", "one_gauge",
+                             "low_frequency_disagreement", "delay_changed", "gauge_missing", "gauge_saturated", "coherence_lost", "unsorted"]},
         "gauges": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/gauge"}},
         "modes": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "integer", "minimum": 1}},
         "gain_change_db": {"type": "number"},
         "delay_change_s": {"type": "number"},
         "note": {"$ref": "#/$defs/text"}
       }
+    },
+    "extent": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": {"enum": ["nowhere", "one_gauge", "one_drive", "one_band", "everywhere"]},
+        "gauge": {"$ref": "#/$defs/gauge"},
+        "drive": {"$ref": "article-model.schema.json#/$defs/channel"},
+        "first_center_hz": {"$ref": "article-model.schema.json#/$defs/positive"},
+        "last_center_hz": {"$ref": "article-model.schema.json#/$defs/positive"}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"kind": {"const": "one_gauge"}}},
+          "then": {"required": ["gauge"]}, "else": {"properties": {"gauge": false}}
+        },
+        {
+          "if": {"properties": {"kind": {"const": "one_drive"}}},
+          "then": {"required": ["drive"]}, "else": {"properties": {"drive": false}}
+        },
+        {
+          "if": {"properties": {"kind": {"const": "one_band"}}},
+          "then": {"required": ["first_center_hz", "last_center_hz"]},
+          "else": {"properties": {"first_center_hz": false, "last_center_hz": false}}
+        }
+      ]
     },
     "action": {
       "type": "object", "additionalProperties": false,
@@ -70,6 +96,8 @@
         "gates": {"$ref": "article-model.schema.json#/$defs/gates"},
         "verdict": {"enum": ["current", "drifted", "changed", "not_judged_setup", "not_judged_burst", "compared_only"]},
         "sorting": {"type": "array", "items": {"$ref": "#/$defs/finding"}},
+        "extent": {"$ref": "#/$defs/extent"},
+        "worst_band_noise": {"type": "number", "minimum": 0},
         "action": {"$ref": "#/$defs/action"}
       },
       "allOf": [

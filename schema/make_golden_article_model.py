@@ -17,7 +17,8 @@
   from it is only part of what they need.
 - `model_ledger.json` is the example's check ledger.
 - `canonical_json.json` holds canonical forms, and texts that have none.
-- `article_model_bad.json` lists models every reader refuses.
+- `article_model_bad.json` lists models every reader refuses, and a few that only a
+  writer does.
 
 Every matrix is formed from a known response (`truth`, `truth3`), so a reader's
 answer can be checked against it, and every response matrix is one a structure
@@ -291,7 +292,11 @@ def ledger(header: dict) -> dict:
                   'compared_only', [{'pattern': 'resonance_appeared'}], {'kind': 'ladder_run'})
     other['checked']['unit_serial'] = '002'
     other['setup'] = 'other_unit'
-    return {
+    # one entry with the optional members a check can give, the others without
+    drifted = reading(0.03, 0.09, 95.4)
+    drifted['resonance_shifts'][0].update(peak_change_db=-0.2, damping_before=0.08,
+                                          damping_after=0.081, moved=True)
+    out = {
         'format': 'hertzforge-model-ledger/1', 'format_minor': 0, 'model': header['content_hash'],
         'entries': [
             entry(1, 1798000014, 'opening_repeat', *own, reading(0.012, 0.021, 96.0),
@@ -299,12 +304,15 @@ def ledger(header: dict) -> dict:
             entry(2, 1798000044, 'closing', *own, reading(0.014, 0.025, 96.0),
                   'current', [], {'kind': 'recorded'}),
             entry(3, 1798086400, 'before_test', 'golden-later-test', 'mimo_random',
-                  reading(0.03, 0.09, 95.4), 'drifted',
+                  drifted, 'drifted',
                   [{'pattern': 'resonance_moved', 'modes': [1],
                     'gauges': [{'channel': 1, 'node': 201, 'direction': 'Z+'},
                                {'channel': 3, 'node': 103, 'direction': 'Y+'}]}],
                   {'kind': 'ladder_run', 'child_model': 'sha256:' + '0' * 64}),
             other]}
+    out['entries'][2].update(worst_band_noise=0.011, extent={
+        'kind': 'one_band', 'first_center_hz': 100, 'last_center_hz': 100})
+    return out
 
 
 #: the partial model: its lines from `KNOWN` on were never driven by drive 3 alone
@@ -502,6 +510,7 @@ def bad_models(good: dict, partial: dict) -> dict:
     level, random = '/levels/1', '/levels/1/random'
     held = good['levels'][1]['random']['matrices']
     kept = partial['levels'][1]['random']['matrices']
+    mask = good['levels'][0]['limit_mask']
     channels = good['identity']['setup']['channels']
 
     def f8(*values):
@@ -550,6 +559,10 @@ def bad_models(good: dict, partial: dict) -> dict:
         ('gates in the wrong order', {'set': {'/surveys/gates/current_below': 0.2}}),
         ('a highest response no level reached', {'set': {'/validity/highest/overall_db': 0}}),
         ('a mask with no limits', {'remove': ['/limits']}),
+        ('a station limit with a name and no figure', {'set': {
+            '/station_limits/0': {'channel': 4, 'source': 'entered', 'shaker': 'Shaker 1'}}}),
+        ('bytes that belong to no array', {'remove': ['/levels/0/limit_mask']}),
+        ('padding that is not zero', {'bytes': [[mask['offset'] + mask['length'], '01']]}),
         ('an array past the end of the file',
          {'set': {random + '/matrices/cross/offset': good['binary']['bytes']}}),
         ('arrays that overlap',
@@ -568,17 +581,34 @@ def bad_models(good: dict, partial: dict) -> dict:
         ('a direction carried from a level that knows it only in part',
          {'base': 'article_model_partial',
           'bytes': [[kept['direction_source']['offset'] + 12 * KNOWN + 4, i4(0)]]}),
+        ('a direction carried from a level with no directions that did not drive it',
+         {'bytes': [[good['levels'][0]['random']['matrices']['drive']['offset'] + 32, f8(0)]]}),
         ('a measured direction with no power',
          {'base': 'article_model_partial',
           'bytes': [[kept['direction_source']['offset'] + 8, i4(1)]]}),
     ]
+    # figures a reader takes the writer's word for
+    writer_cases = [
+        ('a response the matrices do not give', {'set': {
+            '/levels/0/reached/gauges/1': good['levels'][0]['reached']['gauges'][1] * 1.0001}}),
+        ('an overall response the matrices do not give', {'set': {
+            '/levels/0/reached/overall_db': good['levels'][0]['reached']['overall_db'] + 0.001}}),
+        ('a drive voltage the matrices do not give', {'set': {
+            '/levels/1/drive_rms_v/0': good['levels'][1]['drive_rms_v'][0] * 1.0001}}),
+    ]
+
+    def listed(cases):
+        return [{'why': why, 'base': 'article_model', **edit} for why, edit in cases]
+
     return {
         'how': 'Start from the golden model `base`. Write each [offset, hex] of `bytes` into '
                'model.bin; put each value of `set` at its JSON pointer and take out each pointer '
                'of `remove`. Then set binary.sha256 and content_hash to the right values, except '
                'one that `set` names, so that only the rule is broken. A `text` case instead '
-               'replaces the first string by the second, once, in the text of model.json.',
-        'cases': [{'why': why, 'base': 'article_model', **edit} for why, edit in cases]}
+               'replaces the first string by the second, once, in the text of model.json. Every '
+               'reader refuses each of `cases`; a reader takes each of `writer_cases`, and a '
+               'writer refuses to write it.',
+        'cases': listed(cases), 'writer_cases': listed(writer_cases)}
 
 
 def main(out: pathlib.Path = GOLDEN) -> None:
