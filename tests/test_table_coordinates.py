@@ -5,6 +5,7 @@ body, the states a motion can be in, and the check on rigidity."""
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -427,3 +428,78 @@ def test_every_motion_is_recovered_within_1_db_under_the_condition_limit():
             over += 1
             assert error[~np.array(poor)].max() < 1.0
     assert under > 100 and over > 100
+
+
+# ---- gauges no other gauge checks ---------------------------------------------------
+
+def _seven():
+    """Seven single gauges of rank six: three at the origin, two at (1, 0,
+    0), and a Z at (0, 1, 0) and at (1, 1, 0). Only the four Z gauges check
+    one another."""
+    made = [('1X+', (0, 0, 0), 0), ('1Y+', (0, 0, 0), 1), ('1Z+', (0, 0, 0), 2),
+            ('2Y+', (1, 0, 0), 1), ('2Z+', (1, 0, 0), 2), ('3Z+', (0, 1, 0), 2),
+            ('4Z+', (1, 1, 0), 2)]
+    return RigidGeometry(tuple(Sensor(n, p, tuple(np.eye(3)[a])) for n, p, a in made),
+                         (0, 0, 0), 'g', 'm')
+
+
+def test_every_gauge_that_cannot_be_checked_is_a_finding_with_its_motions():
+    geometry, g6 = _seven(), _motions()
+    extra = np.zeros((F.size, 7, 7))
+    extra[:, 1, 1] = extra[:, 3, 3] = 1000.0           # both Y gauges are wrong
+    made = derive_table_reference([_record(g6, geometry, extra)], geometry,
+                                  motion_states('6dof'), rigid_share=0.9, **SAME)
+    # nothing in the residual can show it
+    assert made.quality[0].holds(0.9).all()
+    assert np.median(made.reference.autospectra[:, 1] / np.real(g6[1:, 1, 1])) > 10
+    found = {f['where']['gauge']: f for f in made.findings}
+    assert set(found) == {'1X+', '1Y+', '2Y+'}
+    assert all(f['kind'] == 'gauge_unchecked' and f['person_only'] for f in found.values())
+    assert found['1Y+']['where']['motions'] == ['Y', 'RZ']
+    assert found['1X+']['where']['motions'] == ['X']
+    assert made.unchecked_motions == {'X': ('1X+',), 'Y': ('1Y+',), 'RZ': ('1Y+', '2Y+')}
+    assert any('Y rests on 1Y+' in a for a in made.assumptions())
+    assert made.as_dict()['unchecked_motions']['RZ'] == ['1Y+', '2Y+']
+    json.dumps(made.as_dict())
+    # moved, Z still rests on the gauges that check one another; X and Y both
+    # take the rotation about Z
+    there = made.moved((0.5, 0.5, 0.0))
+    assert set(there.unchecked_motions) == {'X', 'Y', 'RZ'}
+    assert there.unchecked_motions['X'] == ('1X+', '1Y+', '2Y+')
+
+
+def test_the_gauges_that_can_be_checked_still_are():
+    geometry = _seven()
+    extra = np.zeros((F.size, 7, 7))
+    extra[:, 5, 5] = 1000.0
+    made = derive_table_reference([_record(_motions(), geometry, extra)], geometry,
+                                  motion_states('6dof'), rigid_share=0.9, **SAME)
+    assert not made.quality[0].holds(0.9).any()
+    assert [f['kind'] for f in made.findings] == ['rigid_fit'] + ['gauge_unchecked'] * 3
+
+
+def test_a_gauge_the_others_hardly_check_counts_as_unchecked():
+    """A third Y gauge 0.1 m from the one at the origin checks that one, and
+    hardly the one 1 m away, which alone gives the rotation: a departure of
+    that gauge as large as the gauges' mean level shows at P_ii, 0.005, of
+    it, and turns the fit instead."""
+    geometry = _seven()
+    lever = replace(geometry, sensors=(*geometry.sensors,
+                                       Sensor('9Y+', (-0.1, 0, 0), (0, 1, 0))))
+    fit = fit_rigid(lever)
+    pii = np.diag(fit.projector)
+    named = fit.unchecked(0.9)
+    assert 0 < pii[3] < 0.1 and set(named) == {'1X+', '2Y+'}
+    assert named['2Y+'] == pytest.approx(pii[3]) and '2Y+' not in fit.unchecked(0.999)
+    made = derive_table_reference([_record(_motions(), lever)], lever, motion_states('6dof'),
+                                  rigid_share=0.9, **SAME)
+    (hardly,) = [f for f in made.findings if f['where']['gauge'] == '2Y+']
+    assert hardly['size'] == {'redundancy': pytest.approx(pii[3]), 'needed': pytest.approx(0.1)}
+
+
+def test_six_sensors_say_that_every_motion_is_unchecked():
+    six = _plate(keep={'1X+', '1Y+', '1Z+', '2Y+', '2Z+', '3Z+'})
+    made = derive_table_reference([_record(_motions(), six)], six, motion_states('6dof'),
+                                  rigid_share=0.9, **SAME)
+    assert [f['kind'] for f in made.findings] == ['rigid_fit_unchecked']
+    assert set(made.unchecked_motions) == set(MOTIONS)

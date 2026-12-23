@@ -74,9 +74,18 @@ mean autospectrum of the gauges at that line. The gauge that departs alone
 always has the largest. The fit holds at a line, to a share s, when no
 gauge's relative residual is over 1 - s; the fit then explains at least s
 of the gauges' summed motion too. The controller flags a gauge at 0.1,
-which is a share of 0.9. A gauge the fit depends on entirely (P_ii zero)
-cannot be checked, and with six sensors none can: that is reported as not
-checked, never as a fit that holds.
+which is a share of 0.9.
+
+**Gauges nothing checks.** A gauge that departs by the density e stands in
+its own standardized residual at P_ii e, and turns the fit by the rest. One
+the fit depends on entirely has P_ii zero: it can read anything and leave
+no residual. With six sensors that is every gauge, which is reported as a
+fit not checked, never as one that holds. With more, the residual still
+judges every gauge it can, and each gauge that could depart by the gauges'
+mean autospectrum without failing the share asked, P_ii no more than 1 - s,
+is a finding of its own (`RigidFit.unchecked`), with the motions whose rows
+of T use it. Each specified or limited motion that rests on such a gauge is
+named on the result (`TableReference.unchecked_motions`).
 
 **Another reference point.** With d from the old point to the new,
 a_new = a_old + alpha x d and alpha stays, so G_new = M G M^T with M the six
@@ -303,6 +312,21 @@ class RigidFit:
         """P = I - A T, what the fit leaves of the sensors' readings."""
         return np.eye(len(self.kinematic)) - self.kinematic @ self.transformation
 
+    def unchecked(self, share: float) -> dict[str, float]:
+        """The gauges that could depart by the gauges' mean autospectrum and
+        still pass `FitQuality.holds` at `share`, each with its P_ii: zero
+        for one no other gauge checks at all."""
+        share = _share(share)
+        left = np.diag(self.projector)
+        return {s.label: float(p) if p > UNCHECKED else 0.0
+                for s, p in zip(self.geometry.sensors, left) if p <= 1.0 - share}
+
+    def rests_on(self, motion: str) -> tuple[str, ...]:
+        """The gauges a motion's row of the transformation uses."""
+        row = np.abs(self.transformation[MOTIONS.index(motion)])
+        return tuple(s.label for s, v in zip(self.geometry.sensors, row)
+                     if v > 1e-9 * row.max())
+
     def rows(self, motions: Sequence[str], rotations: str = 'sensor') -> np.ndarray:
         """The transformation's rows for `motions`, in the units asked."""
         scale = self.geometry.rotation_scale(rotations)
@@ -323,6 +347,13 @@ class RigidFit:
                 f'{", ".join(self.resolved) or "no motion"} and not '
                 f'{", ".join(self.unresolved)}. Add sensors in other directions, or off the '
                 'line or plane the others share')
+
+
+def _share(share: float) -> float:
+    share = float(share)
+    if not 0.0 < share < 1.0:
+        raise ValueError(f'a share is strictly between 0 and 1, not {share:g}')
+    return share
 
 
 def fit_rigid(geometry: RigidGeometry) -> RigidFit:
@@ -442,11 +473,10 @@ class FitQuality:
                      if worst[i] > RESIDUAL_THRESHOLD)
 
     def holds(self, share: float) -> np.ndarray:
-        """The lines where the fit holds to `share`; none when no gauge can
-        be checked."""
-        share = float(share)
-        if not 0.0 < share < 1.0:
-            raise ValueError(f'a share is strictly between 0 and 1, not {share:g}')
+        """The lines where the fit holds to `share`, by the gauges that can
+        be checked; none when no gauge can. It says nothing of the others,
+        which `checkable` and `RigidFit.unchecked` name."""
+        share = _share(share)
         if not self.checkable.any():
             return np.zeros(self.frequencies.size, dtype=bool)
         with np.errstate(invalid='ignore'):
@@ -549,6 +579,17 @@ class TableReference:
     condition_limit: float = CONDITION_LIMIT
     #: the motions specified though the layout resolves them poorly
     accepted: tuple[str, ...] = ()
+    #: the share the rigid fit was held to
+    rigid_share: float = 1.0 - RESIDUAL_THRESHOLD
+
+    @property
+    def unchecked_motions(self) -> dict[str, tuple[str, ...]]:
+        """Each specified or limited motion that rests on gauges the others
+        do not check (`RigidFit.unchecked`), with those gauges."""
+        alone = self.fit.unchecked(self.rigid_share)
+        rests = {m: tuple(g for g in self.fit.rests_on(m) if g in alone)
+                 for m in MOTIONS if self.states[m] != 'free'}
+        return {m: gauges for m, gauges in rests.items() if gauges}
 
     @property
     def units(self) -> dict[str, str]:
@@ -575,7 +616,8 @@ class TableReference:
         g = m @ old.matrix @ m.T
         fit = fit_rigid(geometry)
         findings = (*(f for f in self.findings if f['kind'] not in _LAYOUT_FINDINGS),
-                    *_layout_findings(fit, self.states, self.condition_limit, self.accepted))
+                    *_layout_findings(fit, self.states, self.rigid_share, self.condition_limit,
+                                      self.accepted))
         said = 'the levels were set with the motions at ({:g}, {:g}, {:g}) {}'.format(
             *self.geometry.reference_point, self.geometry.length_unit)
         reference = replace(
@@ -603,6 +645,8 @@ class TableReference:
             named = [m for m in MOTIONS if self.states[m] == state]
             if named:
                 said.append(f'{state}, not in the reference: {", ".join(named)}')
+        said += [f'{m} rests on {", ".join(gauges)}, which the other gauges do not check'
+                 for m, gauges in self.unchecked_motions.items()]
         said += [f'{f["kind"]}: {f["effect"]}' for f in self.findings]
         return said
 
@@ -618,6 +662,7 @@ class TableReference:
             'frequencies_hz': self.reference.frequencies.tolist(),
             'ceilings_psd': {m: v.tolist() for m, v in self.ceilings.items()},
             'free_highest_psd': {m: v.tolist() for m, v in self.free.items()},
+            'unchecked_motions': {m: list(g) for m, g in self.unchecked_motions.items()},
             'findings': list(self.findings)}
 
     def write(self, folder: str | os.PathLike, *, df_hz: float, lines: int,
@@ -640,13 +685,38 @@ class TableReference:
 
 #: the kinds of finding that depend on the layout and the reference point
 #: and not on a record
-_LAYOUT_FINDINGS = ('motions_poorly_resolved',)
+_LAYOUT_FINDINGS = ('gauge_unchecked', 'motions_poorly_resolved')
 
 
-def _layout_findings(fit: RigidFit, states: Mapping[str, str], limit: float,
+def _gauges_unchecked(fit: RigidFit, states: Mapping[str, str], share: float
+                      ) -> list[dict[str, Any]]:
+    """A finding for each gauge the others do not check. Where none can be,
+    `FitQuality.finding` says so for the whole fit."""
+    if len(fit.kinematic) <= fit.rank:
+        return []
+    out = []
+    for gauge, redundancy in fit.unchecked(share).items():
+        rests = [m for m in fit.resolved if states[m] != 'free' and gauge in fit.rests_on(m)]
+        how = (f'no other gauge checks {gauge}' if redundancy == 0.0 else
+               f'a departure of {gauge} shows at only {redundancy:.2g} of its size')
+        out.append({
+            'kind': 'gauge_unchecked',
+            'where': {'gauge': gauge, 'motions': rests},
+            'size': {'redundancy': redundancy, 'needed': 1.0 - float(share)},
+            'effect': f'{how}, so an error or a bend there is read as rigid motion with '
+                      'nothing to show it' + (f'; {", ".join(rests)} rests on it' if rests
+                                              else ''),
+            'default_action': 'accept_unchecked',
+            'actions': ['accept_unchecked', 'add_gauges', 'specify_at_gauges'],
+            'person_only': True})
+    return out
+
+
+def _layout_findings(fit: RigidFit, states: Mapping[str, str], share: float, limit: float,
                      accepted: Sequence[str]) -> list[dict[str, Any]]:
     """What the layout alone puts in doubt. A specified motion it resolves
     poorly, and not accepted by name, is refused."""
+    unchecked = _gauges_unchecked(fit, states, share)
     poor = fit.poorly_resolved(limit)
     refused = [m for m in poor if states[m] == 'specified' and m not in accepted]
     condition, gain = fit.scaled_condition, fit.noise_gain
@@ -657,9 +727,9 @@ def _layout_findings(fit: RigidFit, states: Mapping[str, str], limit: float,
             'sensors off the line or plane the others share, leave the motion free, or accept '
             'it by name')
     if condition <= limit:
-        return []
+        return unchecked
     named = ', '.join(f'{m} (gauge noise raised {gain[m]:.3g} times)' for m in poor)
-    return [{
+    return [*unchecked, {
         'kind': 'motions_poorly_resolved',
         'where': {'motions': list(poor), 'accepted': [m for m in poor if m in accepted]},
         'size': {'condition': condition, 'limit': float(limit), 'noise_gain': gain},
@@ -714,7 +784,8 @@ def derive_table_reference(
     rigid_share : float
         The share the rigid fit is held to (`FitQuality.holds`). Where a
         record's fit fails it, a finding says so; the reference is not cut
-        on its own.
+        on its own. A gauge the others cannot check to this share is a
+        finding too.
     method : str, default 'annex'
         'annex' or 'limit_rebuild'; `settings` are that method's
         (`derive_annex`, `derive_limit_rebuild`). An exponent may be a
@@ -748,7 +819,7 @@ def derive_table_reference(
     if stray:
         raise ValueError(f'a ceiling is given for {", ".join(stray)}, which is not limited')
     fit.rows(specified + limited)             # refuses a motion not resolved
-    in_layout = _layout_findings(fit, states, condition_limit, accepted)
+    in_layout = _layout_findings(fit, states, rigid_share, condition_limit, accepted)
 
     moved = [to_motions(r, fit, rotations) for r in records]
 
@@ -798,7 +869,8 @@ def derive_table_reference(
             'actions': ['specify_resolved', 'add_gauges'],
             'person_only': False})
     return TableReference(reference, geometry, fit, states, rotations, held, free, quality,
-                          tuple(findings), float(condition_limit), accepted)
+                          tuple(findings), float(condition_limit), accepted,
+                          float(rigid_share))
 
 
 def derive_transformed_reference(
