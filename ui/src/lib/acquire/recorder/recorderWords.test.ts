@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import type { RecorderRecording } from '$lib/protocol/recorder';
 import {
+	delayWords,
 	backlogWords,
 	bytesWords,
 	endWords,
@@ -51,6 +52,14 @@ const REC: RecorderRecording = {
 	complete: true,
 	fault: null
 };
+
+describe('the group delay', () => {
+	it('is not read as none when the station states none', () => {
+		expect(delayWords(38.44)).toBe('38.44 frames');
+		expect(delayWords(0)).toBe('0 frames');
+		expect(delayWords(null)).toBe('Not stated');
+	});
+});
 
 describe('the Recorder words', () => {
 	it("say what a Recorder run is doing in the card's own words", () => {

@@ -90,9 +90,9 @@ pub struct RecorderSidecar {
     /// The rate the station programmed, Hz: the file is at this rate.
     #[serde(alias = "native_rate_hz")]
     pub fs_hz: f64,
-    /// The station's stated input group delay, frames.
+    /// The station's stated input group delay, frames. None when it states none.
     #[serde(default)]
-    pub group_delay_frames: f64,
+    pub group_delay_frames: Option<f64>,
     /// The recorded rows' `index`es, in column order.
     #[serde(default)]
     pub rows: Vec<u32>,
@@ -161,8 +161,8 @@ pub struct StationFacts {
     pub name: String,
     /// What began it: `start`, `manual` or `level` (`manual` when empty).
     pub trigger: String,
-    /// The station's stated input group delay, frames.
-    pub group_delay_frames: f64,
+    /// The station's stated input group delay, frames. None when it states none.
+    pub group_delay_frames: Option<f64>,
     /// The station frame of the file's first frame. With a pre-window it is the
     /// trigger's less the pre-window.
     pub first_station_frame: u64,

@@ -8243,7 +8243,8 @@ station at 12 800 Hz:
   and the input group delay are the figures the station states: the simulator's 4 frames (or the
   lookahead a simulated station states) with no group delay, or an NI station's two blocks and its
   input path's documented group delay, 38.4 + 3.2e-6 times the rate in samples, rounded up (39
-  frames at 12 800 Hz). The run state carries the armed station's own.
+  frames at 12 800 Hz). A DT9837A has two blocks of lookahead and states no group delay. The run
+  state carries the armed station's own.
 - `band_hz`: the band as it stands at the requested rate; a station that programs another rate
   may narrow it at start.
 - `pipeline_frames` and `pipeline_s`: how many input frames still carry the tone from before a
@@ -8659,7 +8660,8 @@ station with four recorded rows at 12 800 Hz and the configuration above:
   between two verbs) and the input group delay the selected station works in at it; `actual` is
   true once the run has started and all of them are the station's. The block is the power of two
   nearest 20 ms of the rate. The group delay is in frames as the station states it, to 0.01: on an
-  NI input path 38.4 + 3.2e-6 times the rate (38.44 at 12 800 Hz), on the simulator 0.
+  NI input path 38.4 + 3.2e-6 times the rate (38.44 at 12 800 Hz), on the simulator 0. It is null
+  on a DT9837A, whose delay has not been measured.
 - `outputs` is always `"none"`: a Recorder run opens no output.
 - `rows`: the recorded rows' `index`es, in column order.
 - `analysis`: the analysis rate (the station's rate over `decimation`), the line spacing, the
@@ -8925,7 +8927,7 @@ project (`hertzforge.io.run_convert`):
 | `complete` | False until the recording is finalized: a recording found with `complete` false was cut short by a crash, and its file holds what reached the disk |
 | `name`, `trigger` | `rec_NNNN`; `start`, `manual` or `level` |
 | `requested_fs_hz`, `fs_hz` | The rate asked and the rate the station programmed; the file is at `fs_hz` |
-| `group_delay_frames` | The station's stated input group delay, frames |
+| `group_delay_frames` | The station's stated input group delay, frames; null when it states none |
 | `rows`, `units` | The recorded rows' `index`es and units, in column order |
 | `first_station_frame` | The station frame of the file's first frame |
 | `trigger_station_frame` | The station frame of the trigger, file frame `pre_frames`; t = 0 |

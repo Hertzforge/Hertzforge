@@ -390,13 +390,23 @@ fn recorder_derived_values_are_protocols_example_on_ni_at_12800_hz() {
     };
     let d51 = at(51_200.0, RecorderStation::Ni);
     assert_eq!(d51.block_frames, 1024);
-    assert_eq!(d51.group_delay_frames, 38.56);
+    assert_eq!(d51.group_delay_frames, Some(38.56));
     assert_eq!(d51.bytes_per_s, 819_200);
     let fs = 13_107_200.0 / 256.0 / 6.0;
     let d85 = at(fs, RecorderStation::Ni);
     assert_eq!(d85.block_frames, 128);
     assert_eq!(sds_control::recorder::config::frames_for(10.0, fs), 85_333);
-    assert_eq!(at(12_800.0, RecorderStation::Sim).group_delay_frames, 0.0);
+    assert_eq!(
+        at(12_800.0, RecorderStation::Sim).group_delay_frames,
+        Some(0.0)
+    );
+    // Not known, which is not the same as none.
+    let dt9837 = at(12_800.0, RecorderStation::Dt9837);
+    assert_eq!(dt9837.group_delay_frames, None);
+    assert_eq!(
+        dt9837.grid_json().get("group_delay_frames"),
+        Some(&serde_json::Value::Null)
+    );
     let dec4 = parse(&with(example(), "analysis.decimation", json!(4)))
         .unwrap()
         .derive(&t, RecorderStation::Ni, 12_800.0, None);

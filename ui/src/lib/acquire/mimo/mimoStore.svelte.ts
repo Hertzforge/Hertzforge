@@ -34,6 +34,7 @@ import { gridWindow, newMimoPlot, type MimoPlotSpec } from '../display/mimoLayou
 import { LIVE_STATES, TABLE_RESTORED_WAIT, type ActionId, type ActionState, type SetupStatus } from '../actions';
 import { errorCount, mergeErrors, type FieldErrors } from '../setup';
 import { actionable } from '../table';
+import { recheckOnChange } from '../recheck.svelte';
 import type { AcquireState } from '../store.svelte';
 import { toRefusal, type Refusal } from '../words';
 import { lawWireParams } from '../law/lawForm';
@@ -562,12 +563,7 @@ export class MimoState {
 					if (this.drafts && key && key !== this.rigidKey) this.scheduleRigid();
 				});
 			});
-			$effect(() => {
-				const key = this.key;
-				untrack(() => {
-					if (this.drafts && key && key !== this.checkedKey) this.scheduleCheck();
-				});
-			});
+			recheckOnChange(this, this.drafts);
 		});
 	}
 

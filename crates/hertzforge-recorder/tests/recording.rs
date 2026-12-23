@@ -169,7 +169,7 @@ fn crash_recovery_from_provisional_sidecar_without_capture_json() {
         trigger: "start".to_string(),
         requested_fs_hz: 2048.0,
         fs_hz: 2048.0,
-        group_delay_frames: 0.0,
+        group_delay_frames: Some(0.0),
         rows: vec![1, 2, 3],
         units: vec!["g".to_string(); 3],
         channels: Vec::new(),
