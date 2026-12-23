@@ -14,6 +14,7 @@ from hertzforge.core.derivation import (
     IDENTICAL,
     NOT_RUN,
     SCHEMA,
+    UNCONFIRMED,
     WITHIN,
     DerivationRecord,
     StageCache,
@@ -260,7 +261,7 @@ def test_a_last_bit_is_within_the_tolerance_and_a_real_change_is_not(worked, sti
     assert made['found'] != made['recorded'] and made['tolerance'] == 1e-9
     assert made['by'] == ('values' if still_held else 'summary')
     assert made['difference'] == pytest.approx(2.2e-16, rel=0.1)
-    assert '2.22e-16' in said['steps'][0]['why'] and '1e-09' in said['steps'][0]['why']
+    assert 'e-16' in said['steps'][0]['why'] and '1e-09' in said['steps'][0]['why']
 
     said = replay(p, record, Nudged(1.0 + 1e-6))
     assert not said['matches'] and [e['status'] for e in said['steps']] == [DIFFERS] * 3
@@ -371,3 +372,38 @@ def test_a_record_changed_in_its_file_opens_and_says_so(worked, tmp_path, lost):
 def test_another_schema_is_refused():
     with pytest.raises(ValueError, match=f'not a {SCHEMA} record; it says'):
         DerivationRecord.from_json('{"schema": "other/1"}')
+
+
+def test_a_rearranged_source_does_not_replay_as_the_same(worked):
+    """The largest, the smallest, the sums and the sample of a source are all as recorded, its
+    values are elsewhere, and the step reads only its first: nothing but the source shows it."""
+    p, _record, steps = worked
+    values = np.random.default_rng(2).chisquare(20, (3, 1981))
+    f = np.arange(20.0, 2001.0)
+    p.add('Three', Psd(f, values, response_dof=['1Z+', '2Z+', '3Z+'],
+                       ordinate_dim='acceleration**2/frequency', ordinate_unit='(m/s**2)**2/Hz'))
+    record = p[p.start_derivation('Life', 'Cruise', 'Rearranged')]
+    steps.record(p, record, 'test.scale', {'source': 'Three', 'factor': 2.0})
+    held = record.steps[0]['reads'][0]['fingerprint']['fields']['data/ordinate']['sampled']
+    free = ~np.isin(values, [*held, values.min(), values.max(), values[0, 0]])
+    lines = free[0] & free[2]
+    moved = p['Three'].ordinate
+    moved[0, lines], moved[2, lines] = values[2, lines], values[0, lines]
+    said = replay(p, record, steps)
+    assert not said['matches'] and said['inputs'][0]['verdict'] == DIFFERS
+    assert said['steps'][0]['status'] == IDENTICAL, 'the source alone is what differs'
+
+
+def test_a_record_with_only_a_sample_is_not_confirmed(worked):
+    p, record, steps = worked
+    for step in record._steps:
+        for entry in (*step['reads'], *step['produced']):
+            for field in entry.get('fingerprint', {}).get('fields', {}).values():
+                field.pop('projections', None)
+    p['One'].comment = ['']                           # another hash, the same numbers
+    p['One'].ordinate[:] *= np.nextafter(1.0, 2.0)
+    p.remove('Scaled')
+    said = replay(p, record, steps)
+    assert said['inputs'][0]['verdict'] == UNCONFIRMED and not said['matches']
+    assert said['steps'][0]['status'] == UNCONFIRMED
+    assert 'cannot be confirmed' in said['steps'][0]['why']

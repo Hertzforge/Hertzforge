@@ -21,7 +21,7 @@ from hertzforge.core.environment import (
     Environment,
     content_hash,
 )
-from hertzforge.core.fingerprint import DIFFERS, IDENTICAL, TOLERANCE
+from hertzforge.core.fingerprint import DIFFERS, IDENTICAL, TOLERANCE, UNCONFIRMED, WITHIN
 
 from . import acting
 from . import views as v
@@ -53,6 +53,7 @@ KIND_OPTIONS = tuple(Option(kind, KIND_LABELS[kind]) for kind in KINDS)
 
 #: what a replay says of a step, as a table shows it
 STATUS = {'identical': 'Identical', 'within_tolerance': 'Same within tolerance',
+          'unconfirmed': 'Cannot confirm',
           'differs': 'Differs', 'not_compared': 'Nothing to compare', 'failed': 'Failed',
           'not_run': 'Not run'}
 
@@ -378,15 +379,17 @@ def accept(project: Any, params: dict[str, Any]) -> list[dict]:
 
 def replay_record(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.replay_derivation`: the recorded operations run again on copies, and
-    whether each gave what was recorded: to the bit, within the tolerance, or not. Nothing in
-    the project changes."""
+    whether each gave what was recorded: to the bit, within the tolerance, not, or that the
+    record holds too little to say. Nothing in the project changes."""
     name = params['derivation']
     record = project[name]
     with core_refusals():
         said = replay(project, record, tolerance=params['tolerance'])
     result = ('Every step gave what was recorded, to the bit' if said['identical'] else
               f'Every step gave what was recorded within {said["tolerance"]:.3g}, relative'
-              if said['matches'] else 'It does not give what was recorded')
+              if said['matches'] else 'It cannot be confirmed: nothing was found to differ, and '
+              'the record does not hold enough to say it is the same'
+              if _unconfirmed_only(said) else 'It does not give what was recorded')
     rows = [v.row('Result', result, None, 'pass' if said['matches'] else 'warn')]
     if not record.intact:
         rows.append(v.row('Record', 'It was changed after it was issued', None, 'warn'))
@@ -394,9 +397,7 @@ def replay_record(project: Any, params: dict[str, Any]) -> list[dict]:
     if versions:
         rows.append(v.row('Version', f'Recorded with {", ".join(versions)} and run with '
                                      f'{said["software"]}', None, 'info'))
-    inputs = [[each['name'], 'Gone' if each['found'] is None else 'As recorded'
-               if each['verdict'] == IDENTICAL else 'Changed' if each['verdict'] == DIFFERS
-               else f'Same within {each["tolerance"]:.3g}', _largest([each]),
+    inputs = [[each['name'], _now(each), _largest([each]),
                each['recorded'], each['found'] or ''] for each in said['inputs']]
     steps = [[str(each['step'] + 1), STAGE_LABELS[each['stage']], each['operation'],
               STATUS[each['status']], _largest(each['produced']), each['why'],
@@ -408,6 +409,27 @@ def replay_record(project: Any, params: dict[str, Any]) -> list[dict]:
                                'Recorded SHA-256', 'SHA-256 now'), inputs),
             v.table('Steps', ('Step', 'Stage', 'Operation', 'Result',
                               'Largest relative difference', 'Why', 'Not as recorded'), steps)]
+
+
+def _unconfirmed_only(said: Mapping[str, Any]) -> bool:
+    """Whether a replay that does not match found nothing that differs or failed."""
+    found = {*(each['verdict'] for each in said['inputs']),
+             *(each['status'] for each in said['steps'])}
+    return UNCONFIRMED in found and found <= {IDENTICAL, WITHIN, UNCONFIRMED, 'not_compared'}
+
+
+def _now(each: Mapping[str, Any]) -> str:
+    """An input of a replay as its table says it, with what the comparison read."""
+    if each['found'] is None:
+        return 'Gone'
+    if each['verdict'] == IDENTICAL:
+        return 'As recorded'
+    if each['verdict'] == DIFFERS:
+        return 'Changed'
+    if each['verdict'] == UNCONFIRMED:
+        return f'Cannot confirm: {"; ".join(each["where"])}'
+    return (f'Same within {each["tolerance"]:.3g}, by '
+            + ('every value' if each['by'] == 'values' else 'the sums over all its values'))
 
 
 def _largest(compared: Sequence[Mapping[str, Any]]) -> str:
@@ -756,7 +778,7 @@ OPERATIONS = (
         id='project.replay_derivation', title='Replay Derivation', workspace='specify',
         summary='Run a derivation\'s operations again on copies of its sources and say, step '
                 'by step, whether each gives what was recorded: to the bit, within the '
-                'tolerance, or not.',
+                'tolerance, not, or that the record holds too little to say.',
         params=(DERIVATION, Param('tolerance', 'Relative tolerance', 'number',
                                   default=TOLERANCE, min=0.0)),
         outputs=('reading', 'table'), run=replay_record),

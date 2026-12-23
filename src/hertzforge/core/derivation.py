@@ -7,9 +7,10 @@ name, its parameters, who chose each one (`CHOOSERS`), the names and
 content hashes of what it read, and those of what it produced. The record
 knows no operation: any name and any parameters JSON can hold are kept as
 they were given, so a step is recorded the same way whatever made it. Beside
-an object's hash a step keeps its fingerprint (`core.fingerprint`), a sample
-of its values, so it can be compared within a tolerance where the hash, which
-moves with the last bit of any value, says only that something differs.
+an object's hash a step keeps its fingerprint (`core.fingerprint`), sums that
+every value goes into, so it can be compared within a tolerance where the
+hash, which moves with the last bit of any value, says only that something
+differs.
 
 A record is open while steps are added. Issuing it (`issue`) gives it a
 revision, a name and a date, and freezes it: every method that would
@@ -19,7 +20,8 @@ to an issued derivation is a new record (`revise`), issued as the next
 revision.
 
 `replay` runs the recorded operations again, on copies, and says for each
-whether it gave what was recorded: to the bit, within a tolerance, or not.
+whether it gave what was recorded: to the bit, within a tolerance, not, or
+that the record does not hold enough to say.
 `StageCache` keeps results by what they
 were made from, so a replay with a changed input runs only the steps that
 input reaches (`DerivationRecord.invalidated`).
@@ -40,7 +42,15 @@ from typing import Any
 import numpy as np
 
 from .environment import content_hash
-from .fingerprint import DIFFERS, IDENTICAL, TOLERANCE, WITHIN, check_tolerance, compare
+from .fingerprint import (
+    DIFFERS,
+    IDENTICAL,
+    TOLERANCE,
+    UNCONFIRMED,
+    WITHIN,
+    check_tolerance,
+    compare,
+)
 
 #: the record's schema
 SCHEMA = 'hertzforge-derivation/1'
@@ -51,8 +61,9 @@ STAGES = ('sources', 'screen', 'reduce', 'combine', 'shape', 'margin_duration', 
 #: who can have chosen a parameter's value
 CHOOSERS = ('person', 'default', 'agent')
 
-#: what a replay says of a step beside the three verdicts of a comparison
-#: (`IDENTICAL`, `WITHIN` and `DIFFERS`, the worst of its outputs'): it ran
+#: what a replay says of a step beside the four verdicts of a comparison
+#: (`IDENTICAL`, `WITHIN`, `UNCONFIRMED` and `DIFFERS`, the worst of its
+#: outputs'): it ran
 #: and there was nothing recorded to compare; it raised; or it was not run (no
 #: such operation, or an input it needs is missing or was not made)
 NOT_COMPARED, FAILED, NOT_RUN = 'not_compared', 'failed', 'not_run'
@@ -798,14 +809,16 @@ def replay(project: Any, record: DerivationRecord,
     dict
         `matches`: true when every step that recorded an output gave it, to
         the bit or within the tolerance, and every input is so as recorded;
-        false also when no step was compared. `identical`: true when all
+        false also when no step was compared, and when one could not be
+        confirmed (`UNCONFIRMED`: a record that holds only a sample of the
+        values, and the sample agrees). `identical`: true when all
         that was to the bit. `tolerance`, as given. `inputs`: per input,
         `name`, `recorded` and `found` hashes (None when it is gone),
         `matches`, and what `core.fingerprint.compare` says (`verdict`,
         `difference`, `tolerance`, `where`, `added`, `by`), its `by` 'hash'
         where the hash settled it. `steps`: per step, `step` (from 0),
-        `stage`, `operation`, `status` (`IDENTICAL`, `WITHIN`, `DIFFERS`,
-        `NOT_COMPARED`, `FAILED`, `NOT_RUN`), `why`, `cached` and
+        `stage`, `operation`, `status` (`IDENTICAL`, `WITHIN`,
+        `UNCONFIRMED`, `DIFFERS`, `NOT_COMPARED`, `FAILED`, `NOT_RUN`), `why`, `cached` and
         `produced`, each with `name`, `recorded`, `found` and the same
         comparison. `objects`: what the steps made, by the name recorded.
         `software` and `recorded_software`, the versions now and then.
@@ -833,7 +846,7 @@ def replay(project: Any, record: DerivationRecord,
 
     inputs = [against(name, recorded) for name, recorded in record.inputs().items()]
     for each in inputs:
-        each['matches'] = each['verdict'] != DIFFERS
+        each['matches'] = each['verdict'] in (IDENTICAL, WITHIN)
     objects: dict[str, Any] = {}
     steps: list[dict[str, Any]] = []
     for k, step in enumerate(record.steps):
@@ -885,7 +898,7 @@ def replay(project: Any, record: DerivationRecord,
             said['status'] = NOT_COMPARED
         else:
             verdicts = {each['verdict'] for each in said['produced']}
-            said['status'] = next(verdict for verdict in (DIFFERS, WITHIN, IDENTICAL)
+            said['status'] = next(verdict for verdict in (DIFFERS, UNCONFIRMED, WITHIN, IDENTICAL)
                                   if verdict in verdicts)
             if said['status'] != IDENTICAL:
                 said['why'] = '; '.join(_why(each) for each in said['produced']
@@ -910,9 +923,11 @@ _SAID = 3
 def _why(said: Mapping[str, Any]) -> str:
     """A comparison in words."""
     if said['verdict'] == WITHIN:
-        by = '' if said['by'] == 'values' else ', by the sample of its values recorded'
+        by = '' if said['by'] == 'values' else ', by the sums over all its values recorded'
         return (f'{said["name"]} is the same within {said["tolerance"]:.3g}: its largest '
                 f'relative difference is {said["difference"]:.3g}{by}')
+    if said['verdict'] == UNCONFIRMED:
+        return f'{said["name"]} cannot be confirmed: {"; ".join(said["where"][:_SAID])}'
     more = len(said['where']) - _SAID
     return (f'{said["name"]} differs' + ('' if said['difference'] is None else
                                          f' by as much as {said["difference"]:.3g}, relative')

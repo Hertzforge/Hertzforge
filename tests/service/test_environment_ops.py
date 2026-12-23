@@ -225,7 +225,8 @@ def test_a_replay_says_the_tolerance_it_held_to(project, validate):
     wire_views(views, validate)
     result, inputs, steps = views
     assert result['rows'][0]['status'] == 'pass' and '1e-09' in result['rows'][0]['value']
-    assert [row[1] for row in inputs['rows']] == ['As recorded', 'Same within 1e-09']
+    assert [row[1] for row in inputs['rows']] == [
+        'As recorded', 'Same within 1e-09, by the sums over all its values']
     assert steps['rows'][0][3] == 'Same within tolerance'
     assert float(steps['rows'][0][4]) == pytest.approx(1e-12, rel=0.1)
     assert run(project, 'project.replay_derivation', tolerance=0.0)[0]['rows'][0]['status'] == 'warn'
