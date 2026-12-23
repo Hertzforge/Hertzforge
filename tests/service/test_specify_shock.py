@@ -16,10 +16,12 @@ from hertzforge.core.data import (
     TimeHistory,
     TransientSpecification,
 )
-from hertzforge.core.derivation import replay
+from hertzforge.core.derivation import open_findings, replay
 from hertzforge.core.mission import Acceptance
 from hertzforge.core.shocks import Shock
 from hertzforge.core.signals import SignalSettings
+from hertzforge.core.specify_findings import SpecifyFinding
+from hertzforge.report.derivation import derivation_blocks
 from hertzforge.service import acting, agent_levels, projects
 from hertzforge.service import ops_environment as env
 from hertzforge.service.ops_specify_shock import OPERATIONS as SHOCK_OPERATIONS
@@ -725,3 +727,73 @@ def test_each_is_offered_at_its_stage_for_a_shock_alone():
         'project.synthesize_shock_pulse': 'check_issue',
         'project.replicate_shock': 'check_issue'}
     assert set(at) == {op.id for op in SHOCK_OPERATIONS}
+
+
+# ---- what holds an issue -------------------------------------------------------------------
+
+
+def waits(p, spec):
+    """What still holds the issue of a specification."""
+    record, life = p['Record'], p['Life']
+    return {each.finding for each in open_findings(p, record, life, life.event('Release'), spec)
+            if each.severity == 'blocks'}
+
+
+def test_leaving_a_record_out_settles_what_was_found_of_it():
+    p = service(a=record(1.0, change=clip))
+    run(p, 'screen_shocks', **READ, derivation='Record')
+    _limit, spec = shaped(p)
+    held = waits(p, spec)
+    assert held and all('Drop A event 1, 1Z+' in each for each in held), \
+        'it was not used, and nobody said so'
+    # a finding on another record is not settled by it, nor is this one by leaving that out
+    _limit, spec = shaped(p, reject='Drop B event 1')
+    assert waits(p, spec) == held
+    _limit, spec = shaped(p, reject='Drop A event 1, 1Z+')
+    step = p['Record'].steps[-2]
+    assert step['quality'][0]['left_out'] == ['Drop A event 1, 1Z+']
+    assert step['chosen']['reject'] == {'by': 'person'} and step['at']
+    assert waits(p, spec) == set()
+    run(p, 'issue_derivation', derivation='Record', specification=spec, by='A. Person')
+    told = '\n'.join(b['text'] for b in derivation_blocks(p) if b['kind'] == 'text')
+    blocking = [line for line in told.split('\n') if ', blocks issue: ' in line]
+    assert blocking and all('its record was left out by a person, ' in line for line in blocking)
+
+
+def test_it_is_the_limit_a_specification_rests_on_that_leaves_a_record_out():
+    p = service(b=record(0.5, seed=1))
+    given = {'full_scale': 103 * G}
+    _limit, used = shaped(p, **given)
+    held = waits(p, used)
+    assert held and all('Drop A event 1, 1Z+' in each for each in held)
+    _limit, without = shaped(p, **given, reject='Drop A event 1, 1Z+')
+    assert waits(p, without) == set() and waits(p, used) == held
+
+
+def test_restoring_a_record_is_one_act():
+    p = service(a=record(1.0, change=clip))
+    run(p, 'screen_shocks', **READ, derivation='Record')
+    given = {**READ, 'statistic': 'envelope', 'restore': 'Drop A event 1, 1Z+'}
+    with pytest.raises(ProtocolError, match='only when a person accepts') as error:
+        run(p, 'limit_shocks', **given, derivation='Record')
+    named = condition_in(error)
+    blocking = {SpecifyFinding.from_dict(f).title
+                for f in p['Record'].steps[0]['quality'][0]['findings']
+                if f['severity'] == 'blocks' and f['channel_name'] == '1Z+'}
+    assert blocking and all(each in named for each in blocking), 'it names what is accepted'
+    accept(p, named)
+    _limit, spec = shaped(p, restore='Drop A event 1, 1Z+')
+    assert len(p['Record'].acceptances) == 1 and waits(p, spec) == set()
+    run(p, 'issue_derivation', derivation='Record', specification=spec, by='A. Person')
+
+
+def test_a_restored_record_that_changed_is_accepted_again():
+    p = service(a=record(1.0, change=clip))
+    given = {**READ, 'statistic': 'envelope', 'restore': 'Drop A event 1, 1Z+'}
+    with pytest.raises(ProtocolError) as error:
+        run(p, 'limit_shocks', **given, derivation='Record')
+    accept(p, condition_in(error))
+    _limit, spec = shaped(p, restore='Drop A event 1, 1Z+')
+    p['Drop A'].ordinate[0, 7000] += 1.0
+    run(p, 'screen_shocks', **READ, derivation='Record')
+    assert any('Flat top at the peak (Drop A event 1, 1Z+)' in each for each in waits(p, spec))

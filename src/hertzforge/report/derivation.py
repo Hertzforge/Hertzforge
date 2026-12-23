@@ -28,7 +28,7 @@ from ..core.data import (
     autospectrum,
 )
 from ..core.data_index import CHANGED, NOT_FOUND
-from ..core.derivation import STAGES, DerivationRecord
+from ..core.derivation import STAGES, DerivationRecord, settled_in_use
 from ..core.environment import KINDS, Environment, content_hash
 from ..core.sine import LINEAR, SineSweepSpecification
 from ..core.specify_findings import SEVERITIES, SpecifyFinding
@@ -301,7 +301,9 @@ def content(record: DerivationRecord, environment: Environment | None = None,
         and `share_used`, the least any step used of it), `quality` (what
         the steps said of the records they read, a step to an entry),
         `findings` (what they found of them: `severity`, `finding`,
-        `effect` and `accepted`, the acceptance that settles it or None),
+        `effect`, `accepted`, the acceptance that settles it or None, and
+        `in_use`, how leaving its record out or restoring it settled it, as
+        `core.derivation.settled_in_use` says it, or None),
         `topics` (the settings and results of each kind of work, `TOPICS`),
         `stages` (every step, by stage), `statistics` (the combine
         stage's parameters), `margin` (the margin and duration stage's),
@@ -328,6 +330,7 @@ def content(record: DerivationRecord, environment: Environment | None = None,
                 for name, who in each.get('chosen', {}).items()]
 
     settled = {each['finding']: each for each in record.acceptances}
+    in_use = settled_in_use(record, record.specification['name'])
     found = []
     for k, step in enumerate(steps):
         for entry in step.get('quality', ()):
@@ -337,7 +340,8 @@ def content(record: DerivationRecord, environment: Environment | None = None,
                 found.append({'step': k + 1, 'operation': step['operation'],
                               'severity': finding.severity, 'finding': finding.name,
                               'effect': finding.effect if finding.measured is not None else '',
-                              'accepted': settled.get(finding.name)})
+                              'accepted': settled.get(finding.name),
+                              'in_use': in_use(step, entry, finding)})
     quality = [{'step': k + 1, 'operation': step['operation'], **entry}
                for k, step in enumerate(steps) for entry in step.get('quality', ())]
     presets = [{'step': k + 1, 'operation': step['operation'], **entry}
@@ -853,6 +857,18 @@ def _plainly(name: Any) -> str:
     return _said(str(name).replace('_', ' '))
 
 
+def _settled(found: Mapping[str, Any]) -> str:
+    """Who settled a finding, how and when, or that nobody did."""
+    accepted, used = found['accepted'], found['in_use']
+    if accepted is not None:
+        return f'; accepted by {_said(accepted["by"])}, {accepted["at"]}'
+    if used is None:
+        return '; not accepted by anyone'
+    if used['how'] == 'left out':
+        return f'; its record was left out by {_who(used["by"])}, {used["at"]}'
+    return f'; its record is used, accepted by {_said(used["by"])}, {used["at"]}'
+
+
 def _who(entry: Mapping[str, Any]) -> str:
     said = {'person': 'a person', 'agent': 'an agent'}[entry['by']]
     if entry.get('name'):
@@ -1047,8 +1063,7 @@ def blocks_from(held: Mapping[str, Any], name: str) -> list[dict[str, Any]]:
         ('### Findings', [
             f'Step {each["step"]}, {SEVERITIES[each["severity"]].lower()}: {_said(each["finding"])}'
             + (f': {_said(each["effect"])}' if each['effect'] else '')
-            + ('; not accepted by anyone' if each['accepted'] is None else
-               f'; accepted by {_said(each["accepted"]["by"])}, {each["accepted"]["at"]}')
+            + _settled(each)
             for each in held['findings']]),
         ('### Steps', [said for _k, said in sorted(done)]),
         *((f'### {each["topic"]}', [

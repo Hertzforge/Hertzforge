@@ -245,6 +245,19 @@ def _titles(event: se.ShockEvent, dof: str, rejecting: bool = True) -> str:
                                    and (not rejecting or f.default_action == 'reject_channel')))
 
 
+def _held_against(event: se.ShockEvent, dof: str) -> list[str]:
+    """What a person who uses a rejected record accepts: what rejects it, and what would hold
+    an issue all the same."""
+    return list(dict.fromkeys(f.title for f in event.findings if f.channel_name == dof and (
+        f.default_action == 'reject_channel' or f.severity == 'blocks')))
+
+
+def _use_although(project: Any, each: Read, dof: str) -> str:
+    """The name under which a person accepts that a rejected record is used, whole."""
+    return (f'Use {each.event.name}, {dof} although rejected: '
+            f'{", ".join(_held_against(each.event, dof))} ({_hash(project, each.source)})')
+
+
 def _presets(held: Mapping[str, Any]) -> list[dict[str, Any]]:
     count = held['per_octave']
     return [{'name': f'SRS at 1/{count} octave', 'reference': GRIDS[count],
@@ -610,8 +623,7 @@ def _restoring(project: Any, params: Mapping[str, Any], reads: Sequence[Read],
         each = by_name[name]
         if dof not in each.event.rejected:
             raise refused(f'{name}, {dof} is not rejected, so there is nothing to restore')
-        condition = (f'Use {name}, {dof} although rejected: {_titles(each.event, dof)} '
-                     f'({_hash(project, each.source)})')
+        condition = _use_although(project, each, dof)
         who = _accepted(project, params, condition)
         if who is None:
             waiting.append(condition)
@@ -642,10 +654,11 @@ def limit_shocks(project: Any, params: dict[str, Any]) -> list[dict]:
         known = {each.event.name: each.event.dofs for each in reads}
         at = {each.event.name: (sources.index(each.source), each.number) for each in reads}
         restore = _named_records(params['restore'], known)
+        left = _named_records(params['reject'], known)
         held |= {
             'statistic': _statistic(params), 'floor': params['floor'],
             'band': [params['band_low'], params['band_high']] if params['band_low'] else None,
-            'reject': [[*at[name], dof] for name, dof in _named_records(params['reject'], known)],
+            'reject': [[*at[name], dof] for name, dof in left],
             'restore': [[*at[name], dof] for name, dof in restore],
             'accepted': _restoring(project, params, reads, restore)}
         limit, reads, notes = _limit(project, held)
@@ -665,6 +678,14 @@ def limit_shocks(project: Any, params: dict[str, Any]) -> list[dict]:
                              if name.startswith(f'{entry["record"]} event ')]
             entry['restored'] = [f'{name}, {dof}' for name, dof in limit.restored
                                  if name.startswith(f'{entry["record"]} event ')]
+            # what settles the findings on each (`core.derivation.settled_in_use`)
+            entry['left_out'] = [f'{name}, {dof}' for name, dof in left
+                                 if at[name][0] == sources.index(entry['record'])]
+            entry['covers'] = [{'of': f'{each.event.name}, {dof}',
+                                'condition': _use_although(project, each, dof),
+                                'titles': _held_against(each.event, dof)}
+                               for each in reads if each.source == entry['record']
+                               for name, dof in restore if name == each.event.name]
         step.quality[0]['floor_governs'] = limit.floor_governs
         step.presets = _presets(held)
         if limit.floor is not None:

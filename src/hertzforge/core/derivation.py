@@ -841,15 +841,77 @@ def _links_changed(objects: Mapping[str, Any], steps: Sequence[Mapping[str, Any]
     return out
 
 
-def _found_by_steps(steps: Sequence[Mapping[str, Any]], stale: Collection[int]
-                    ) -> list[OpenFinding]:
+def settled_in_use(record: DerivationRecord, specification: str | None = None
+                   ) -> Callable[[Mapping[str, Any], Mapping[str, Any], SpecifyFinding],
+                                 dict[str, Any] | None]:
+    """What says how a finding on one channel of a record was settled by what
+    the steps a specification rests on did with it, as their quality has it.
+
+    `left_out` lists the 'record, channel' that somebody left out, which
+    settles every finding on it unless another of those steps has it among
+    its `used`. `covers` is a mapping for each one used although rejected:
+    `of`, the 'record, channel'; `condition`, what a person accepted to use
+    it; and `titles`, the kinds of finding that names. It holds for the
+    content the step read, and only while the acceptance is in the record.
+
+    Parameters
+    ----------
+    record : DerivationRecord
+    specification : str, optional
+        The specification; every step is read when omitted.
+
+    Returns
+    -------
+    callable
+        Of a step, one of its quality entries and a finding of that: a
+        mapping of `how` ('left out' or 'restored'), `at`, and `by`, who
+        left it out as the step has it (`choice`) or the person who
+        accepted; None for one nothing settled.
+    """
+    steps = record.steps
+    read_of = _rests_on(steps, specification) or range(len(steps))
+    accepted = {each['finding']: each for each in reversed(record.acceptances)}
+    out: dict[str, dict[str, Any]] = {}
+    used: set[str] = set()
+    covers: dict[tuple[str, str, str], dict[str, Any]] = {}
+
+    def read(step: Mapping[str, Any], name: str) -> str:
+        return next(each['sha256'] for each in step['reads'] if each['name'] == name)
+
+    for k, step in enumerate(steps):
+        for entry in step.get('quality', ()) if k in read_of else ():
+            who = step['chosen'].get('reject') or {'by': 'default'}
+            # one left out by default is still a person's to look at
+            for each in entry.get('left_out', ()) if who['by'] != 'default' else ():
+                out[each] = {'how': 'left out', 'at': step['at'], 'by': who}
+            used |= set(entry['used']) if 'left_out' in entry else set()
+            for each in entry.get('covers', ()):
+                held = accepted.get(each['condition'])
+                for title in each['titles'] if held else ():
+                    covers[read(step, entry['record']), each['of'], title] = {
+                        'how': 'restored', 'at': held['at'], 'by': held['by']}
+
+    def settled(step: Mapping[str, Any], entry: Mapping[str, Any], found: SpecifyFinding
+                ) -> dict[str, Any] | None:
+        of = f'{found.record_name}, {found.channel_name}'
+        if of in out and of not in used:
+            return out[of]
+        return covers.get((read(step, entry['record']), of, found.title))
+
+    return settled
+
+
+def _found_by_steps(record: DerivationRecord, stale: Collection[int],
+                    specification: str | None) -> list[OpenFinding]:
     """The findings the steps recorded of the records they read; not those of
-    a step run again since on the same records, whose own findings stand. One
-    a reduction repeats from a screened record has the name it has there, so
-    accepting it once settles both."""
+    a step run again since on the same records, whose own findings stand, nor
+    a blocking one that leaving its record out, or accepting its use, settled
+    (`settled_in_use`). One a reduction repeats from a screened record has the
+    name it has there, so accepting it once settles both."""
     from .screen_record import named
 
     out = []
+    steps, settled = record.steps, settled_in_use(record, specification)
     for k, step in enumerate(steps):
         if k in stale:
             continue
@@ -857,6 +919,8 @@ def _found_by_steps(steps: Sequence[Mapping[str, Any]], stale: Collection[int]
             for held in entry.get('findings') or ():
                 found = SpecifyFinding.from_dict(
                     {**held, 'record_name': held.get('record_name') or entry['record']})
+                if found.severity == 'blocks' and settled(step, entry, found):
+                    continue
                 ways = [ACTIONS[each].rstrip('.') for each in
                         (found.default_action, *found.actions) if each != 'review']
                 name = (named(found, found.record_name)
@@ -1039,7 +1103,7 @@ def open_findings(objects: Mapping[str, Any], record: DerivationRecord | None,
     # reduction repeats what its record holds, which is said once, where it is settled
     in_data = _found_in_data(objects, steps)
     listed = {each.finding for each in in_data}
-    out += in_data + [each for each in _found_by_steps(steps, _done_again(steps, rests))
+    out += in_data + [each for each in _found_by_steps(record, _done_again(steps, rests), specification)
                       if each.finding not in listed]
     direct, now = _over_older_data(steps)
     if direct:
