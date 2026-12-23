@@ -237,7 +237,8 @@ def record_count(limit: FieldLimit, terms: SourceTerms, per_record: Sequence[str
                  coverage: float, confidence: float) -> tuple[int, int, list[SpecifyFinding]]:
     """(the records a limit counts, the records it needs, and a finding when it is short). A
     limit with a standard deviation of the records' own needs three; the largest record needs as
-    many as `records_needed` gives; one whose deviation is stated needs one."""
+    many as `records_needed` gives; one whose deviation is stated needs one. The finding blocks
+    an issue where the limit is a distribution-free one, which then is not what it says."""
     count = _effective(terms.weight, per_record)
     if limit.statistic in ('envelope', 'distribution_free'):
         need = records_needed(coverage, confidence)
@@ -253,8 +254,11 @@ def record_count(limit: FieldLimit, terms: SourceTerms, per_record: Sequence[str
     if count >= need:
         return count, need, []
     whole = '' if count == len(per_record) else f', the effective count of {len(per_record)}'
+    # the coverage and confidence of a distribution-free limit are all it claims, and here the
+    # count does not bear them out; the others claim no more than their records give
+    severity = {'severity': 'blocks'} if limit.statistic == 'distribution_free' else {}
     return count, need, [SpecifyFinding.of(
-        'few_records', record_name=', '.join(dict.fromkeys(per_record)), measured=float(count),
+        'few_records', **severity, record_name=', '.join(dict.fromkeys(per_record)), measured=float(count),
         measure=f'records{whole}', limit=float(need), effect=effect,
         details={'records': len(per_record), 'effective': count, 'needed': need})]
 

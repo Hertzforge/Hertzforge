@@ -230,6 +230,21 @@ def test_too_few_records_are_a_finding(project):
     assert kinds(last(project)) == ['few_records']
 
 
+def test_a_distribution_free_limit_short_of_records_holds_an_issue(project):
+    limit = direct(project, 'distribution_free', coverage=0.8)
+    terms = rnd.SourceTerms({}, {}, [], {})
+    per_record = ['Flight 1'] * 3 + ['Flight 2'] * 3
+    assert rnd.record_count(limit, terms, per_record, 0.8, 0.5)[2] == []
+    (short,) = rnd.record_count(limit, terms, per_record, 0.95, 0.5)[2]
+    assert (short.severity, short.measured, short.limit) == ('blocks', 6.0, 14.0)
+    # the largest record on its own claims nothing of a population, so its count is looked at
+    envelope = direct(project, 'envelope')
+    (short,) = rnd.record_count(envelope, terms, per_record, 0.95, 0.5)[2]
+    assert short.severity == 'look'
+    with pytest.raises(ProtocolError, match='needs at least 14 records'):
+        combine(project, statistic='distribution_free')
+
+
 def test_a_simulated_source_marks_what_is_made_of_it(project):
     measured, _ = combine(project)
     mixed, views = combine(project, more='Flight 2\nModel')
