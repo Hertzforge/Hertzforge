@@ -80,6 +80,20 @@ pub struct Judgment {
     pub worst_band_noise: Option<f64>,
 }
 
+impl Entry {
+    /// What its check decided.
+    pub fn judgment(&self) -> Judgment {
+        Judgment {
+            reading: self.reading.clone(),
+            gates: self.gates,
+            verdict: self.verdict,
+            sorting: self.sorting.clone(),
+            extent: self.extent.clone(),
+            worst_band_noise: self.worst_band_noise,
+        }
+    }
+}
+
 /// How far a change reaches: the narrowest of these that holds all of it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]

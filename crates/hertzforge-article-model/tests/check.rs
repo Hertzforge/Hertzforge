@@ -449,11 +449,16 @@ fn a_quiet_gauge_that_changed_is_never_current() {
         assert_eq!(c.verdict, Verdict::Changed);
         assert!(c.alarms.one_gauge && c.alarms.over_upper_gate && !c.alarms.common_gain);
     }
-    // With a table the reversed sign hides the resonances, and the gauge is still named.
-    let c = quiet_gauge(0.01, -1.0).check("quiet gauge, reversed");
-    assert_eq!(c.verdict, Verdict::Changed);
-    assert_eq!(c.sorting.last().unwrap().pattern, Pattern::OneGauge);
-    assert!(c.sorting.last().unwrap().reversed && c.alarms.one_gauge);
+    // With a table it is that gauge and no more: a reversed gauge takes no resonance away.
+    for size in [0.01, 1.0] {
+        let c = quiet_gauge(size, -1.0).check("gauge reversed");
+        assert_eq!(c.verdict, Verdict::Changed);
+        assert!(reading(&c).resonances_gone.is_empty(), "{size}");
+        assert!(reading(&c).resonances_appeared.is_empty(), "{size}");
+        assert_eq!(c.sorting.len(), 1, "{size}: {:?}", c.sorting);
+        assert_eq!(c.sorting[0].pattern, Pattern::OneGauge);
+        assert!(c.sorting[0].reversed && c.alarms.one_gauge);
+    }
     // Between the gates it is drifted, with the same finding.
     let c = quiet_gauge(0.03, 1.08).check("quiet gauge, 8 percent");
     assert_eq!(c.verdict, Verdict::Drifted);
@@ -604,6 +609,74 @@ fn one_drives_gain_is_sorted_to_that_drive() {
     assert_eq!(c.extent, Extent::OneDrive { drive: 1 });
     assert_eq!(c.sorting[0].pattern, Pattern::CommonGain);
     assert!((c.sorting[0].gain_change_db.unwrap() - 1.584).abs() < 0.05);
+}
+
+/// A drive that makes little of the response hides its own gain in the reading over every gauge. The
+/// gauges by themselves show it. A limit, kept here so that a change of it is seen: the extent names
+/// the drive, and the sorting does not call the change a gain.
+#[test]
+fn a_weak_drives_gain_shows_at_the_gauges_and_is_not_sorted_as_a_gain() {
+    let mut case = Case::new(&MODES);
+    let weak = 0.02;
+    // A model stored from a test has no resonance table.
+    case.resonances.clear();
+    // The drive is weak before the noise is added, so the coherence is the weak drive's too.
+    let with = |gain: f64, seed: u64| {
+        let mut h = response(&MODES);
+        h.iter_mut().skip(1).step_by(D).for_each(|x| *x *= gain);
+        noisy(&h, COHERENCE, AVERAGES, seed)
+    };
+    case.stored = with(weak, 5001);
+    case.measured = with(weak, 9001);
+    let c = case.check("weak drive unchanged");
+    assert_eq!(c.verdict, Verdict::Current);
+    assert!(!c.alarms.any());
+    case.measured = with(2.0 * weak, 9001);
+    let c = case.check("weak drive doubled");
+    assert_eq!(c.verdict, Verdict::Changed);
+    assert_eq!(c.extent, Extent::OneDrive { drive: 1 });
+    assert_eq!(c.sorting[0].pattern, Pattern::Unsorted);
+    assert!(c.alarms.over_upper_gate && !c.alarms.common_gain);
+}
+
+/// A limit of the measure, kept here so that a change of it is seen: over one measured direction
+/// the noise is of one number a line, and a third octave of few lines passes the lower gate by
+/// noise alone about one time in a hundred at a coherence of 0.98. It reads Drifted at one gauge,
+/// which holds a run and never passes a change.
+#[test]
+fn noise_over_one_direction_can_read_as_one_gauge_drifted() {
+    let alone = |seed: u64| {
+        let mut h = response(&MODES);
+        h.iter_mut()
+            .skip(1)
+            .step_by(D)
+            .for_each(|x| *x = 0.0.into());
+        let mut h = noisy(&h, 0.98, AVERAGES, seed);
+        h.iter_mut()
+            .skip(1)
+            .step_by(D)
+            .for_each(|x| *x = 0.0.into());
+        h
+    };
+    let mask: Vec<bool> = freqs().iter().flat_map(|_| [true, false]).collect();
+    // Of 300 seeds, 96, 106, 214 and 238 read so and the others read Current.
+    for (seed, verdict) in [(95, Verdict::Current), (96, Verdict::Drifted)] {
+        let mut case = Case::seeded(&MODES, 0.98, seed);
+        case.resonances.clear();
+        case.stored = alone(5000 + seed);
+        case.measured = alone(9000 + seed);
+        let input = CheckInput {
+            directions: Some(Directions {
+                measured: &mask,
+                vectors: None,
+            }),
+            ..case.input()
+        };
+        let c = show("one direction", check(&input).unwrap());
+        assert_eq!(c.verdict, verdict, "{seed}");
+        assert_eq!(c.alarms.one_gauge, verdict == Verdict::Drifted, "{seed}");
+        assert!(!c.alarms.over_upper_gate);
+    }
 }
 
 #[test]

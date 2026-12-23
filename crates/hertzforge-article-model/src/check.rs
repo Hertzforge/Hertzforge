@@ -70,7 +70,7 @@ const NOISE_MARGIN: f64 = 1.5;
 /// The standard normal deviate exceeded one time in a hundred: the significance of a line.
 const SIGNIFICANCE_Z: f64 = 2.326_347_9;
 /// A gauge judged on a smaller share of the lines than this is not judged.
-const MIN_JUDGED: f64 = 0.5;
+pub const MIN_JUDGED: f64 = 0.5;
 /// A third-octave band with fewer lines than this joins the next one up.
 const MIN_BAND_LINES: usize = 5;
 
@@ -648,7 +648,24 @@ pub fn check(input: &CheckInput<'_>) -> Result<Check, CheckError> {
     let bands = third_octaves(input.freqs_hz, &pair.lines);
     let whole = pair.change(&pair.used, None);
     let (worst, noise) = worst_band(&bands, &whole);
-    let resonances = compare_resonances(&pair);
+    let own = pair.used.iter().map(|&g| pair.gauge_reading(g, None));
+    let own: Vec<GaugeReading> = own.collect();
+    let changed: Vec<usize> = own
+        .iter()
+        .filter(|g| g.is_change)
+        .map(|g| g.gauge)
+        .collect();
+    let extent = extent_of(&pair, &bands, &whole, &changed);
+    // A resonance is known by its shape over the gauges, so one gauge's gain or sign would hide
+    // every one of them. Where that gain explains the change, it is taken out first.
+    let gauge_gain = match extent {
+        Extent::OneGauge { gauge } => pair.explaining_gain(gauge).map(|gain| (gauge, gain)),
+        _ => None,
+    };
+    let resonances = match gauge_gain {
+        Some((gauge, gain)) => compare_resonances(&pair.without_gain(gauge, gain)),
+        None => compare_resonances(&pair),
+    };
     let reading = Reading {
         method: METHOD.into(),
         whole_band_median: median_of(whole.iter().map(|c| c.ratio)),
@@ -661,23 +678,16 @@ pub fn check(input: &CheckInput<'_>) -> Result<Check, CheckError> {
         worst_gauge: None,
         gauges_not_judged: None,
     };
-    let own = pair.used.iter().map(|&g| pair.gauge_reading(g, None));
-    let own: Vec<GaugeReading> = own.collect();
-    let changed: Vec<usize> = own
-        .iter()
-        .filter(|g| g.is_change)
-        .map(|g| g.gauge)
-        .collect();
 
     let is_change = over(worst.value, noise, &input.gates);
     let has_fault = !faults.is_empty();
-    let extent = extent_of(&pair, &bands, &whole, &changed);
     let mut sorting = faults;
     sort_change(
         &pair,
         &bands,
         &resonances,
         extent,
+        gauge_gain,
         delay,
         is_change,
         &mut sorting,
@@ -890,6 +900,7 @@ struct Change {
 }
 
 /// The two responses, the measured one with the common delay taken out.
+#[derive(Clone)]
 struct Pair<'a> {
     input: &'a CheckInput<'a>,
     /// The gauges compared.
@@ -1128,6 +1139,24 @@ impl<'a> Pair<'a> {
         })
     }
 
+    /// One gauge's gain, when it explains that gauge's whole change.
+    fn explaining_gain(&self, gauge: usize) -> Option<f64> {
+        let gain = self.gauge_gain(gauge).filter(|g| g.abs() > 1e-6)?;
+        let gains = vec![gain; self.input.drives];
+        (!self.gauge_reading(gauge, Some(&gains)).is_change).then_some(gain)
+    }
+
+    /// The same two responses with one gauge's gain taken out of the measured one.
+    fn without_gain(&self, gauge: usize, gain: f64) -> Self {
+        let mut pair = self.clone();
+        let (gauges, drives) = (self.input.gauges, self.input.drives);
+        for h in [&mut pair.measured, &mut pair.measured_seen] {
+            let rows = h.chunks_exact_mut(drives).skip(gauge).step_by(gauges);
+            rows.flatten().for_each(|x| *x /= gain);
+        }
+        pair
+    }
+
     /// One gain for each drive. Directions that mix drives and were not all measured cannot
     /// tell the drives apart, and give one gain for all.
     fn drive_gains(&self) -> Option<Vec<f64>> {
@@ -1342,6 +1371,7 @@ fn sort_change(
     bands: &[Band],
     resonances: &Resonances,
     extent: Extent,
+    gauge_gain: Option<(usize, f64)>,
     delay: Option<DelayFit>,
     is_change: bool,
     out: &mut Vec<Finding>,
@@ -1398,17 +1428,9 @@ fn sort_change(
         ..Finding::new(pattern)
     };
     if article {
-        // A resonance is known by its shape over the gauges, so one gauge's gain or sign can hide
-        // every one of them. That the gain explains the change is said beside them.
-        if let Extent::OneGauge { gauge } = extent {
-            let gain = pair.gauge_gain(gauge).filter(|g| g.abs() > 1e-6);
-            let explains = |g: f64| {
-                let gains = vec![g; pair.input.drives];
-                !pair.gauge_reading(gauge, Some(&gains)).is_change
-            };
-            if gain.is_some_and(explains) {
-                out.push(gain_finding(Pattern::OneGauge, vec![gauge], gain));
-            }
+        // That one gauge's gain explains the change is said beside them.
+        if let Some((gauge, gain)) = gauge_gain {
+            out.push(gain_finding(Pattern::OneGauge, vec![gauge], Some(gain)));
         }
         return;
     }
