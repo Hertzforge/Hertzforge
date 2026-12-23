@@ -11733,7 +11733,7 @@ class Project(dict):
                 if said}
 
     def start_derivation(self, environment: Any, event: str, name: str | None = None,
-                         revises: Any = None, keep: int = 0) -> str:
+                         revises: Any = None, keep: int = 0, by: Any = None) -> str:
         """Start the record of how a specification is derived for an event
         (`core.derivation.DerivationRecord`), linked with its environment.
 
@@ -11748,6 +11748,10 @@ class Project(dict):
             The issued record this one is the next revision of.
         keep : int, default 0
             With `revises`, how many of its steps to start with.
+        by : str or mapping, optional
+            The person who starts it, by name, or who chose it as
+            `DerivationRecord.append_step` takes it. Needed when the record
+            revised is not as it was issued, and kept in the new one.
 
         Returns
         -------
@@ -11760,13 +11764,18 @@ class Project(dict):
             record = DerivationRecord(environment, event)
         else:
             revises, before = self._of_kind(revises, DerivationRecord, 'a derivation record')
-            if not any(revision['record'] == revises for issued in held.specifications
-                       if issued['event'] == event for revision in issued['revisions']):
+            listed = held.revision_of(revises)
+            if listed is None or not any(listed in issued['revisions']
+                                         for issued in held.specifications
+                                         if issued['event'] == event):
                 raise ValueError(f'{revises!r} was not issued from {event!r} of {environment!r}')
-            record = before.revise(keep)
+            record = before.revise(keep, {'by': 'person', 'name': by} if isinstance(by, str) and by
+                                   else by or None, listed['record_sha256'])
             # the event may have been renamed since that revision was issued
             record.event = event
-        added = self.add(name or f'{event} Derivation', record)
+        # not the name of a derivation issued and since removed: it would stand in for that one
+        issued = {name for name in held.names_together()[-1] if name not in self}
+        added = self.add(self._unique(name or f'{event} Derivation', issued), record)
         with contextlib.suppress(ValueError):       # a group that will not take it
             self.link(environment, added)
         return added
@@ -11869,6 +11878,9 @@ class Project(dict):
         specification = self.name_of(specification)
         if not isinstance(self[specification], _ISSUED_KINDS):
             raise ValueError(f'{specification!r} is not a specification')  # noqa: TRY004
+        if held.revision_of(name) is not None:
+            raise ValueError(f'a revision already issued has a derivation called {name!r}; '
+                             'rename this one')
         entry = held.entry_of(record.supersedes)
         for other, obj in self.items():
             if isinstance(obj, Environment) and any(

@@ -165,7 +165,9 @@ class DerivationRecord:
         None until issued.
     supersedes : dict or None
         For a revision after the first, the `specification`, `revision`
-        and `sha256` of the record it was started from.
+        and `sha256` of the record it was started from, and, where that
+        record was not as issued, `intact`, `found` and `revised_by`
+        (`revise`).
     specification : dict or None
         The `name` and `sha256` of the specification issued.
     issued : dict or None
@@ -504,8 +506,14 @@ class DerivationRecord:
         self._seal = self.sha256
         return revision
 
-    def revise(self, keep: int = 0) -> DerivationRecord:
+    def revise(self, keep: int = 0, by: Any = None,
+               listed: str | None = None) -> DerivationRecord:
         """An open record for the revision after this issued one.
+
+        A record that is not the one issued is revised only by someone who
+        is named, and the new record says so: its `supersedes` then has
+        `intact`, false, `found`, the hash the record has now, and
+        `revised_by`.
 
         Parameters
         ----------
@@ -513,6 +521,12 @@ class DerivationRecord:
             How many of its steps, from the first, the new record starts
             with; the rest are done again. What was accepted is not carried:
             an acceptance is of the revision it was given for.
+        by : str or mapping, optional
+            Who revises it, as `append_step` takes who chose a value, with
+            a name. Needed when the record is not as it was issued.
+        listed : str, optional
+            The SHA-256 its environment lists it with; the one it was
+            issued with when omitted.
 
         Returns
         -------
@@ -523,13 +537,22 @@ class DerivationRecord:
                              'being made')
         if not 0 <= keep <= len(self._steps):
             raise ValueError(f'the record has {len(self._steps)} steps, so it cannot keep {keep}')
+        listed = self._seal if listed is None else listed
+        found = self.sha256
+        said: dict[str, Any] = {}
+        if found != listed or not self.intact:
+            who = None if by is None else checked_choice(by)
+            if who is None or not who.get('name'):
+                raise ValueError('the record is not as it was issued, so a revision of it names '
+                                 'who starts it')
+            said = {'intact': False, 'found': found, 'revised_by': who}
         out = DerivationRecord(self.aliases.get(self.environment, self.environment), self.event)
         out._steps = copy.deepcopy(self._steps[:keep])
         for old, new in self.aliases.items():
             out.rename_source(old, new)
         assert self.specification is not None
         out.supersedes = {'specification': self.specification['name'],
-                          'revision': self.revision, 'sha256': self._seal}
+                          'revision': self.revision, 'sha256': listed, **said}
         return out
 
     # ---- the project's part ------------------------------------------------

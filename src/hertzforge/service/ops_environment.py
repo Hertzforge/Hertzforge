@@ -255,12 +255,10 @@ def plan(project: Any, params: dict[str, Any]) -> list[dict]:
     issued = []
     for each in life.specifications:
         for revision in each['revisions']:
-            held = project.get(revision['specification'])
             issued.append([each['name'], each['event'], revision['revision'],
                            revision['specification'], revision['record'], revision['by'],
                            revision['at'],
-                           'Gone' if held is None else 'As issued'
-                           if content_hash(held) == revision['sha256'] else 'Changed since'])
+                           '; '.join(life.issued_state(revision, project)) or 'As issued'])
     return [v.table(f'{name} will issue', ('Event', 'Specified as', 'Total [s]', 'Sources',
                                            'Issued', 'Needs'), coming),
             v.table(f'Issued from {name}', ('Specification', 'Event', 'Revision', 'Object',
@@ -288,11 +286,14 @@ def _steps(name: str, record: DerivationRecord) -> dict[str, Any]:
 
 def start_derivation(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.start_derivation`: an open record for an event, or for the next revision of
-    one issued from it."""
+    one issued from it. Who starts one from a record that is not as issued is kept: an agent is
+    named as itself, whatever it sends."""
+    agent = acting.agent()
+    by = params['by'].strip() or None if agent is None else choice('agent', agent)
     with core_refusals():
         added = project.start_derivation(params['environment'], params['event'],
                                          params['name'].strip() or None,
-                                         params['revises'] or None, params['steps_kept'])
+                                         params['revises'] or None, params['steps_kept'], by)
     return [_steps(added, project[added])]
 
 
@@ -529,7 +530,7 @@ def findings_of(project: Any, life: Environment | None, event: Mapping[str, Any]
     if record is not None and record.frozen:
         return [] if record.intact else [
             ('check_issue', 'The record was changed after it was issued',
-             'Start the next revision from it', False)]
+             'Start the next revision from it, by name', False)]
     out: list[tuple[str, str, str, bool]] = []
 
     def now(name: str) -> str:
@@ -728,11 +729,13 @@ OPERATIONS = (
         id='project.start_derivation', title='Start Derivation', workspace='specify',
         summary='Start the record of how a specification is derived for an event, or the '
                 'next revision of one issued from it, keeping as many of its first steps as '
-                'said.',
+                'said. One that was changed after it was issued is revised only by a person who '
+                'is named, and the new record says so.',
         params=(ENVIRONMENT, EVENT, Param('name', 'Name', 'string', default=''),
                 Param('revises', 'Next revision of', 'enum', default='',
                       options_from='objects:derivation_record'),
-                Param('steps_kept', 'Steps kept', 'integer', default=0, min=0, step=1)),
+                Param('steps_kept', 'Steps kept', 'integer', default=0, min=0, step=1),
+                Param('by', 'Started by', 'string', default='')),
         outputs=('table',), run=start_derivation),
     Operation(
         id='project.derivation_stages', title='Stages', workspace='specify',

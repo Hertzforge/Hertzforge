@@ -323,12 +323,44 @@ class Environment:
         raise ValueError(f'revision {supersedes["revision"]} of '
                          f'{supersedes["specification"]!r} is not listed in this environment')
 
+    def issued_state(self, revision: Mapping[str, Any], objects: Mapping[str, Any]
+                     ) -> list[str]:
+        """What is not as it was when a revision was issued, in words: of
+        its specification, and of its derivation, whose hash is held to the
+        one listed here and not only to its own. Empty when both are as
+        issued."""
+        out = []
+        made = objects.get(revision['specification'])
+        if made is None:
+            out.append('Gone')
+        elif content_hash(made) != revision['sha256']:
+            out.append('Changed since')
+        record = objects.get(revision['record'])
+        if record is None:
+            out.append('Its derivation is gone')
+        elif getattr(record, 'seal', None) is None:
+            out.append('Its derivation is not the one issued')
+        elif not record.intact:
+            out.append('Its derivation was changed after it was issued')
+        elif record.sha256 != revision['record_sha256']:
+            out.append('Its derivation is not the one issued')
+        return out
+
+    def revision_of(self, record: str) -> dict[str, Any] | None:
+        """The issued revision whose derivation is called `record`; None
+        when none is."""
+        return next((revision for issued in self.specifications
+                     for revision in issued['revisions'] if revision['record'] == record), None)
+
     def list_issued(self, record: Any, name: str, entry: dict[str, Any] | None = None) -> None:
         """List an issued `DerivationRecord`, called `name` in the project:
         as the next revision of `entry` (`entry_of`), or as a specification
         of its own."""
         if not record.frozen:
             raise ValueError('only an issued derivation is listed')
+        if self.revision_of(name) is not None:
+            raise ValueError(f'a revision already issued has a derivation called {name!r}; '
+                             'rename this one')
         made = record.specification
         if entry is None:
             entry = {'name': made['name'], 'event': record.event, 'revisions': []}

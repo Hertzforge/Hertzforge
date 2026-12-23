@@ -799,3 +799,84 @@ def test_what_the_specify_form_leaves_out_is_recorded_as_a_default(project, monk
     assert {name for name, by in chosen.items() if by == {'by': 'person'}} \
         == {'source', 'more', 'margin_db'}
     assert {by['by'] for name, by in chosen.items() if name not in params} == {'default'}
+
+
+def resealed(record):
+    """The record with its margin changed and an acceptance added, sealed again by its reader."""
+    import json
+
+    from hertzforge.core.derivation import DerivationRecord
+
+    held = json.loads(record.to_json())
+    held['steps'][-1]['params']['margin_db'] = 0.0
+    held['acceptances'].append({'finding': 'f', 'by': 'A. Person', 'text': '', 'at': ''})
+    return DerivationRecord.from_json(json.dumps(held))
+
+
+def now_column(project):
+    return [row[-1] for row in run(project, 'project.plan_specifications')[1]['rows']]
+
+
+def test_a_record_that_was_sealed_again_is_not_as_issued(project):
+    issued(project, specification())
+    assert now_column(project) == ['As issued']
+    other = resealed(project['Record'])
+    assert other.intact, 'by itself it cannot tell'
+    project['Record'] = other
+    assert now_column(project) == ['Its derivation is not the one issued']
+    held = told.content(other, project['Life'], project)
+    assert held['title']['listed'] is False
+    assert held['limits'][0].startswith('The environment does not list this record')
+    assert told.sheet(other, project['Life'], project)['marks'][0] == \
+        'The environment does not list this record as one it issued'
+    assert 'not at hand' in told.content(other, None, project)['limits'][0]
+    with pytest.raises(ProtocolError, match='names who starts it'):
+        run(project, 'project.start_derivation', event='Cruise', revises='Record')
+
+
+def test_a_record_that_is_gone_is_said_and_its_name_is_not_taken(project):
+    issued(project, specification())
+    project.remove('Record')
+    assert now_column(project) == ['Its derivation is gone']
+    run(project, 'project.start_derivation', event='Cruise', name='Record')
+    assert 'Record' not in project and 'Record (2)' in project
+    project.rename('Record (2)', 'Record')      # by hand, it is still not the one issued
+    assert now_column(project) == ['Its derivation is not the one issued']
+    project.add('Other', specification())
+    project.append_step('Record', 'combine', 'any', {}, {}, ['Flight 1'], ['Other'])
+    with pytest.raises(ValueError, match='already issued has a derivation called'):
+        project.issue_derivation('Record', 'A. Person')
+    assert not project['Record'].frozen
+
+
+@pytest.mark.parametrize('agent', [None, 'helper'])
+def test_a_revision_of_a_record_that_was_changed_says_so_and_by_whom(project, agent):
+    record = issued(project, specification())
+    record._steps[2]['params']['margin_db'] = 0.0
+    assert now_column(project) == ['Its derivation was changed after it was issued']
+    given = {'event': 'Cruise', 'revises': 'Record', 'steps_kept': 3, 'name': 'Next'}
+    if agent is None:
+        with pytest.raises(ProtocolError, match='names who starts it'):
+            run(project, 'project.start_derivation', **given)
+        assert 'Next' not in project
+    run(project, 'project.start_derivation', agent, by='A. Person', **given)
+    who = {'by': 'person', 'name': 'A. Person'} if agent is None else {'by': 'agent',
+                                                                      'name': 'helper'}
+    before = project['Next'].supersedes
+    assert before == {'specification': 'Spec', 'revision': 'A', 'sha256': record.seal,
+                      'intact': False, 'found': record.sha256, 'revised_by': who}
+    project.add('Spec B', specification())
+    project.append_step('Next', 'margin_duration', 'any', {}, {}, ['Flight 2'], ['Spec B'])
+    run(project, 'project.issue_derivation', derivation='Next', by='A. Person')
+    said = told.content(project['Next'], project['Life'], project)
+    assert said['limits'][0].startswith('Started from revision A when that record was not as')
+    text = '\n'.join(b['text'] for b in told.derivation_blocks(project) if b['kind'] == 'text')
+    assert 'Started from a revision A that was not as issued, by ' + (
+        'a person (`A. Person`)' if agent is None else 'an agent (`helper`)') in text
+
+
+def test_a_revision_of_a_record_as_issued_says_nothing_of_it(project):
+    record = issued(project, specification())
+    run(project, 'project.start_derivation', event='Cruise', revises='Record', name='Next')
+    assert project['Next'].supersedes == {'specification': 'Spec', 'revision': 'A',
+                                          'sha256': record.seal}

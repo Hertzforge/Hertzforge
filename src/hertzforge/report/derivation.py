@@ -166,8 +166,8 @@ def content(record: DerivationRecord, environment: Environment | None = None,
     record : DerivationRecord
         An issued one.
     environment : Environment, optional
-        The one it was issued from, for its title. Everything else is
-        read from the record.
+        The one it was issued from, for its title and for the hash it
+        lists the record with. Everything else is read from the record.
     objects : mapping, optional
         The project, for what a source's object says of itself (its
         records, sample rate and length) and the files it was read from,
@@ -180,8 +180,9 @@ def content(record: DerivationRecord, environment: Environment | None = None,
         occurrences, specification, revision, supersedes, issued by and
         at, which sources are simulated, inherited, predicted or have no
         label, `marks`, for each of the first three what carries it and why
-        it cannot be said that nothing else does, and whether the record is
-        as issued), `inputs` (each with its `files`
+        it cannot be said that nothing else does, whether the record is as
+        issued, and `listed`, whether its environment lists it with the
+        hash it has, None without one), `inputs` (each with its `files`
         and `share_used`, the least any step used of it), `quality` (what
         the steps said of the records they read, a step to an entry),
         `stages` (every step, by stage), `statistics` (the combine
@@ -264,6 +265,20 @@ def content(record: DerivationRecord, environment: Environment | None = None,
     if not record.intact:
         limits.insert(0, 'The record was changed after it was issued, so nothing here can be '
                          'relied on.')
+    listed_as = None if environment is None else any(
+        revision['record_sha256'] == record.sha256 for issued in environment.specifications
+        for revision in issued['revisions'])
+    if listed_as is None:
+        limits.insert(0, 'The environment is not at hand, so the record was not checked against '
+                         'the one it lists as issued.')
+    elif not listed_as and record.intact:
+        limits.insert(0, 'The environment does not list this record as one it issued, so nothing '
+                         'here can be relied on.')
+    before = record.supersedes or {}
+    if before.get('intact') is False:
+        limits.insert(0, f'Started from revision {before["revision"]} when that record was not as '
+                         f'it was issued (it had the SHA-256 {before["found"]}), by '
+                         f'{_who(before["revised_by"])}.')
 
     return {
         'title': {
@@ -277,7 +292,7 @@ def content(record: DerivationRecord, environment: Environment | None = None,
             'revision': record.revision, 'supersedes': record.supersedes,
             'issued_by': record.issued['by'], 'issued_at': record.issued['at'],
             **{mark: marks[mark]['in'] for mark in MARKS}, 'marks': marks,
-            'unlabeled': unlabeled, 'intact': record.intact},
+            'unlabeled': unlabeled, 'intact': record.intact, 'listed': listed_as},
         'inputs': inputs, 'quality': quality, 'stages': stages,
         **{key: [{'step': each['step'], 'operation': each['operation'],
                   'params': each['params']} for each in stages[stage]]
@@ -422,6 +437,12 @@ def _sheet_of(held: Mapping[str, Any], record: DerivationRecord,
     spec = (objects or {}).get(name)
     same = spec is not None and content_hash(spec) == title['specification_sha256']
     marks = [] if title['intact'] else ['The record was changed after it was issued']
+    if title['listed'] is False and title['intact']:
+        marks.append('The environment does not list this record as one it issued')
+    before = title['supersedes'] or {}
+    if before.get('intact') is False:
+        marks.append(f'Started from a revision {before["revision"]} that was not as issued, by '
+                     f'{_who(before["revised_by"])}')
     marks += _data(title)
 
     def flat(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
