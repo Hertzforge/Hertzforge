@@ -95,8 +95,14 @@ repair, a pair is judged against the noise threshold by its coherence as
 averaged. Every line repaired is on the result.
 
 **When only levels exist** (`from_levels`), the cross terms are none, or
-those of the response to uncorrelated drives (`minimum_drive_coherency`),
-and the result says which.
+those of the response to independent drives
+(`independent_drive_coherency`), and the result says which. That is the
+standard's independent-drives method and not a minimum-drive one:
+correlated drives may need less. More often than not no independent drives
+give a set of levels exactly. At such lines the cross terms are left at
+none, or taken from the nearest independent drives and labeled
+approximate, as the caller says (`UNMET`), and a finding on the result
+names the lines and how far the levels were from being met.
 
 References
 ----------
@@ -160,6 +166,16 @@ REDUCED_MARGIN = 1e-9
 #: first: every cross term reduced by one factor, the annex's step, or the
 #: nearest realizable matrix, which is not
 REPAIRS = ('reduced', 'nearest')
+
+#: what `from_levels` does with the cross terms at a line whose levels no
+#: independent drives give, the default first: leave them at none, or take
+#: those of the nearest drives and say they are approximate
+UNMET = ('none', 'approximate')
+
+#: how near, in decibels, independent drives have to come to every level of
+#: a line for its cross terms to be called theirs: the solver's rounding and
+#: no more. The project's own choice
+LEVELS_MET_DB = 0.01
 
 #: the methods `derive` takes, the default first
 METHODS = ('annex', 'limit_rebuild')
@@ -386,7 +402,8 @@ class ReferenceMatrix:
     both are None when the levels were entered. `levels` says per channel
     how its level was reached. `standing` says whether the method is a
     published one or this project's proposal, and `cross_terms` how the
-    cross terms were obtained.
+    cross terms were obtained. `findings` are what a person should decide
+    on, as plain values.
     """
 
     frequencies: np.ndarray
@@ -408,6 +425,7 @@ class ReferenceMatrix:
     transform: ResponseTransform | None = None
     #: per channel, the SI unit's dimension when the unit alone does not say
     dimensions: tuple[str | None, ...] = field(default=())
+    findings: tuple[dict[str, Any], ...] = ()
 
     @property
     def standing(self) -> str:
@@ -458,7 +476,8 @@ class ReferenceMatrix:
         said = [head]
         if self.simulated:
             said.insert(0, 'SIMULATED')
-        return '. '.join([*said, *(r.describe() for r in self.repairs), *self.notes])
+        return '. '.join([*said, *(r.describe() for r in self.repairs), *self.notes,
+                          *(f['effect'] for f in self.findings)])
 
     def limit_lines(self) -> dict[str, np.ndarray]:
         """The attached set's autospectrum band as lines about the
@@ -558,7 +577,8 @@ class ReferenceMatrix:
         said += [f'record {r.label or k + 1}: weight {r.weight:g}, {r.averages:g} averages'
                  for k, r in enumerate(self.records)]
         said += [r.describe() for r in self.repairs]
-        said += [*self.notes, *assumptions]
+        said += [*self.notes, *(f'{f["kind"]}: {f["effect"]}' for f in self.findings),
+                 *assumptions]
         if self.tolerances is not None:
             t = self.tolerances
             said.append(f'alarm lines are the autospectrum band of {t.reference}')
@@ -592,7 +612,7 @@ class ReferenceMatrix:
 
 CROSS_AVERAGE = "the records' weighted average coherence and phase"
 CROSS_NONE = 'none (levels only)'
-CROSS_MINIMUM_DRIVE = 'minimum drive (the response to uncorrelated drives)'
+CROSS_INDEPENDENT = 'independent drives (the response to uncorrelated drives)'
 
 
 def _diagonal(matrix: np.ndarray) -> np.ndarray:
@@ -1033,12 +1053,13 @@ def derive(records: Sequence[RecordMatrix], method: str = 'annex',
 
 # ---- levels alone ----------------------------------------------------------
 
-def minimum_drive_coherency(levels: np.ndarray, frf: np.ndarray
-                            ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def independent_drive_coherency(levels: np.ndarray, frf: np.ndarray
+                                ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """The coherency of the response to uncorrelated drives that give the
     levels, lines x n x n (conj(X_a)·X_b), with the drives' densities,
-    lines x drives, and how far each level is from being met before it is
-    rescaled, in decibels, lines x n.
+    lines x drives, and how far the response to them is from each level, in
+    decibels, lines x n: minus infinity on a channel they leave still, which
+    has no cross terms.
 
     At each line, with H the response over the drives (`frf`, lines x n x
     drives, response over drive with its usual phase) and y the levels, the
@@ -1051,8 +1072,8 @@ def minimum_drive_coherency(levels: np.ndarray, frf: np.ndarray
     ||(|H|^2 x - y) / y||. The least is over uncorrelated drives only, in
     the drives' own units: correlated drives may need less. The response,
     H diag(x) H^H, is realizable by construction. Where the levels are not
-    met its coherence and phase are kept and its levels rescaled, and the
-    rescaled matrix is no longer the response to these drives.
+    met, a matrix with this coherency and the levels asked for is not the
+    response to these drives, nor to any independent ones.
     """
     from scipy.optimize import linprog, nnls
 
@@ -1084,16 +1105,43 @@ def minimum_drive_coherency(levels: np.ndarray, frf: np.ndarray
                 x = least.x
         drives[k] = x / size
     reached = np.einsum('kij,kj->ki', power, drives)
-    if (reached <= 0).any():
-        line, i = np.argwhere(reached <= 0)[0]
-        raise ValueError(f'the drives that come nearest the levels leave channel {i + 1} still '
-                         f'at line {line + 1}, so it has no coherence to give')
     response = np.einsum('kia,ka,kja->kij', np.conj(h), drives, h)
-    return coherency(response), drives, 10 * np.log10(reached / y)
+    at = np.arange(y.shape[1])
+    # a channel left still has no cross terms; one on its diagonal lets the
+    # rest be scaled
+    response[:, at, at] = np.where(reached > 0, reached, 1.0)
+    with np.errstate(divide='ignore'):
+        return coherency(response), drives, 10 * np.log10(reached / y)
+
+
+def _out_of_reach(f: np.ndarray, error: np.ndarray, channels: Sequence[str], unmet: str
+                  ) -> dict[str, Any]:
+    """The finding for the lines whose levels independent drives do not
+    give; `error` is lines x n, decibels."""
+    missed = np.abs(error).max(axis=1) > LEVELS_MET_DB
+    line, i = np.unravel_index(int(np.argmax(np.abs(error))), error.shape)
+    worst = float(error[line, i])
+    far = (f'{channels[i]} at {f[line]:g} Hz is left still' if np.isinf(worst) else
+           f'{channels[i]} at {f[line]:g} Hz is off by {worst:+.1f} dB')
+    done = ('the cross terms are none there' if unmet == 'none' else
+            'the cross terms there are those of the nearest such drives and are approximate')
+    return {
+        'kind': 'levels_out_of_reach',
+        'where': {'channel': channels[i], 'frequency': float(f[line]),
+                  'bands': flagged_runs(f, missed), 'count': int(missed.sum()),
+                  'of': int(f.size)},
+        'size': {'worst_db': None if np.isinf(worst) else worst, 'allowed_db': LEVELS_MET_DB},
+        'effect': f'independent drives of this setup cannot give the levels at '
+                  f'{int(missed.sum())} of {f.size} lines; at worst {far}. The levels stand as '
+                  f'given and {done}',
+        'default_action': 'none_there',
+        'actions': ['none_there', 'accept_approximate', 'change_levels', 'change_setup'],
+        'person_only': True}
 
 
 def from_levels(frequencies: Any, levels: Any, channels: Sequence[str], *,
-                cross: str, frf: Any = None, unit: str | Sequence[str] = '',
+                cross: str, frf: Any = None, unmet: str | None = None,
+                unit: str | Sequence[str] = '',
                 sources: Sequence[str | None] = ()) -> ReferenceMatrix:
     """A reference from autospectra alone.
 
@@ -1104,11 +1152,15 @@ def from_levels(frequencies: Any, levels: Any, channels: Sequence[str], *,
     channels : sequence of str
         A name per channel.
     cross : str
-        'none', every cross term zero, or 'minimum_drive', those of
-        `minimum_drive_coherency`. It has no default: it is a choice.
+        'none', every cross term zero, or 'independent_drives', those of
+        `independent_drive_coherency`. It has no default: it is a choice.
     frf : array-like, optional
-        For 'minimum_drive', and refused otherwise: response over drive,
-        lines x channels x drives, on the same lines.
+        For 'independent_drives', and refused otherwise: response over
+        drive, lines x channels x drives, on the same lines.
+    unmet : str, optional
+        For 'independent_drives', and refused otherwise: one of `UNMET`, the
+        cross terms at the lines where independent drives do not give the
+        levels. The first, 'none', when omitted.
     unit : str or sequence of str
         The channels' unit.
     sources : sequence, optional
@@ -1125,32 +1177,37 @@ def from_levels(frequencies: Any, levels: Any, channels: Sequence[str], *,
         raise ValueError('every channel needs a level above zero at every line')
     if (f <= 0).any():
         raise ValueError('a reference has no level at 0 Hz')
-    notes: list[str] = []
+    findings: list[dict[str, Any]] = []
+    if unmet is not None and unmet not in UNMET:
+        raise ValueError(f'unmet is {" or ".join(map(repr, UNMET))}, not {unmet!r}')
     if cross == 'none':
-        if frf is not None:
-            raise ValueError('a frequency response sets nothing when the cross terms are none')
+        for what, given in (('a frequency response', frf), ('unmet', unmet)):
+            if given is not None:
+                raise ValueError(f'{what} sets nothing when the cross terms are none')
         c = np.broadcast_to(np.eye(n, dtype=np.complex128), (f.size, n, n)).copy()
         said = CROSS_NONE
-    elif cross == 'minimum_drive':
+    elif cross == 'independent_drives':
         if frf is None:
-            raise ValueError('minimum drive needs the frequency response from the drives to '
-                             'the channels')
-        c, _drives, error = minimum_drive_coherency(y, frf)
-        said = CROSS_MINIMUM_DRIVE
-        missed = np.abs(error).max(axis=1) > 0.01
+            raise ValueError('independent drives need the frequency response from the drives '
+                             'to the channels')
+        unmet = unmet or UNMET[0]
+        c, _drives, error = independent_drive_coherency(y, frf)
+        said = CROSS_INDEPENDENT
+        missed = np.abs(error).max(axis=1) > LEVELS_MET_DB
         if missed.any():
+            findings.append(_out_of_reach(f, error, channels, unmet))
+            if unmet == 'none':
+                c[missed] = np.eye(n)
             spans = ', '.join(f'{a:g} to {b:g} Hz' for a, b in flagged_runs(f, missed))
-            notes.append(
-                f'uncorrelated drives do not give the levels at {int(missed.sum())} lines '
-                f'({spans}), by '
-                f'up to {np.abs(error).max():.1f} dB; the levels were rescaled there and the '
-                'coherence and phase kept')
+            said = (CROSS_NONE if unmet == 'none' and missed.all() else
+                    f'{said}, {unmet} at {int(missed.sum())} of {f.size} lines ({spans}) where '
+                    'they cannot give the levels')
     else:
-        raise ValueError(f"cross is 'none' or 'minimum_drive', not {cross!r}")
+        raise ValueError(f"cross is 'none' or 'independent_drives', not {cross!r}")
     # the record's own checks on lines, names and units
     held = RecordMatrix(f, _congruence(c, np.sqrt(y)), tuple(channels), 1.0, 1.0,
                         unit if isinstance(unit, str) else tuple(unit))
     at = np.arange(n)
     held.matrix[:, at, at] = y
     return ReferenceMatrix(f, held.matrix, held.channels, held.unit, 'levels', said, {},
-                           source=combined_source(list(sources)), notes=tuple(notes))
+                           source=combined_source(list(sources)), findings=tuple(findings))

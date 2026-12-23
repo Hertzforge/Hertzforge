@@ -11,7 +11,7 @@ from hertzforge.core.data import HARDWARE, SIM, Specification, TimeHistory
 from hertzforge.core.matrix_checks import judge_lines, made_realizable
 from hertzforge.core.reference_matrix import (
     ANNEX_EXPONENT,
-    CROSS_MINIMUM_DRIVE,
+    CROSS_INDEPENDENT,
     CROSS_NONE,
     MIL_STD_810H_527,
     RecordMatrix,
@@ -21,7 +21,7 @@ from hertzforge.core.reference_matrix import (
     derive_annex,
     derive_limit_rebuild,
     from_levels,
-    minimum_drive_coherency,
+    independent_drive_coherency,
     reduced_cross_terms,
 )
 from hertzforge.io import native, reference_convert
@@ -296,7 +296,7 @@ def test_levels_with_no_cross_terms_say_so():
         from_levels(F[1:], levels, NAMES)
 
 
-def test_minimum_drive_recovers_known_uncorrelated_drives_with_the_cores_phase():
+def test_independent_drives_recovers_known_drives_with_the_cores_phase():
     """A complex square plant and drives of known densities: the drives and
     the whole matrix come back, in conj(X)·Y."""
     rng = np.random.default_rng(11)
@@ -308,28 +308,88 @@ def test_minimum_drive_recovers_known_uncorrelated_drives_with_the_cores_phase()
         truth += (np.conj(h[:, :, a])[:, :, None] * h[:, :, a][:, None, :]
                   * drives[:, a][:, None, None])
     levels = np.real(np.einsum('kii->ki', truth))
-    _c, got, error = minimum_drive_coherency(levels, h)
+    _c, got, error = independent_drive_coherency(levels, h)
     assert np.allclose(got, drives, rtol=1e-6)
     assert np.abs(error).max() < 1e-6
-    made = from_levels(F[1:], levels, NAMES, cross='minimum_drive', frf=h,
+    made = from_levels(F[1:], levels, NAMES, cross='independent_drives', frf=h,
                        sources=[HARDWARE, SIM])
     assert np.allclose(made.matrix, truth, rtol=1e-6)
-    assert made.cross_terms == CROSS_MINIMUM_DRIVE and made.simulated
+    assert made.cross_terms == CROSS_INDEPENDENT and made.simulated
 
 
-def test_minimum_drive_takes_the_least_sum_and_says_when_levels_are_out_of_reach():
+def test_independent_drives_take_the_least_sum_and_says_when_levels_are_out_of_reach():
     # two drives alike but for size: the stronger alone is the least sum
     h = np.ones((1, 2, 2)) * np.array([1.0, 3.0])
-    _c, drives, _e = minimum_drive_coherency(np.full((1, 2), 9.0), h)
+    _c, drives, _e = independent_drive_coherency(np.full((1, 2), 9.0), h)
     assert np.allclose(drives, [[0.0, 1.0]])
     # one drive that moves both channels alike cannot give 1 and 4
-    made = from_levels(F[1:], np.tile([1.0, 4.0], (20, 1)), NAMES[:2], cross='minimum_drive',
+    made = from_levels(F[1:], np.tile([1.0, 4.0], (20, 1)), NAMES[:2], cross='independent_drives',
                        frf=np.ones((20, 2, 1)))
     assert np.allclose(made.autospectra, [1.0, 4.0])
-    assert np.allclose(made.coherence(0, 1), 1.0)
-    assert any('do not give the levels at 20 lines' in note for note in made.notes)
+    assert np.all(made.matrix[:, 0, 1] == 0) and made.cross_terms == CROSS_NONE
+    (finding,) = made.findings
+    assert finding['kind'] == 'levels_out_of_reach'
+    assert 'cannot give the levels at 20 of 20 lines' in finding['effect']
+    # as shares of the levels the drive x gives x and x / 4, nearest to one
+    # and one at x = 1.25 / 1.0625 = 1.176: 5.3 dB under the second level
+    assert finding['size']['worst_db'] == pytest.approx(_db(1.25 / 1.0625 / 4))
+    assert finding['where']['channel'] == '2Y+'
+    kept = from_levels(F[1:], np.tile([1.0, 4.0], (20, 1)), NAMES[:2],
+                       cross='independent_drives', frf=np.ones((20, 2, 1)),
+                       unmet='approximate')
+    assert np.allclose(kept.coherence(0, 1), 1.0) and np.allclose(kept.autospectra, [1.0, 4.0])
+    assert 'approximate at 20 of 20 lines (5 to 100 Hz)' in kept.cross_terms
     with pytest.raises(ValueError, match='no drive moves channel 2'):
-        minimum_drive_coherency(np.ones((1, 2)), np.array([[[1.0], [0.0]]]))
+        independent_drive_coherency(np.ones((1, 2)), np.array([[[1.0], [0.0]]]))
+
+
+@pytest.mark.parametrize('unmet', ['none', 'approximate'])
+def test_cross_terms_are_labeled_line_by_line_where_drives_miss_the_levels(unmet, tmp_path):
+    """The first ten lines have levels made by known drives; on the rest one
+    channel is asked for a hundred times what they can give beside the others."""
+    rng = np.random.default_rng(12)
+    h = rng.normal(size=(20, 3, 3)) + 1j * rng.normal(size=(20, 3, 3))
+    levels = np.einsum('kia,ka->ki', np.abs(h) ** 2, rng.uniform(0.5, 2.0, size=(20, 3)))
+    levels[10:, 0] *= 100.0
+    made = from_levels(F[1:], levels, NAMES, cross='independent_drives', frf=h, unmet=unmet)
+    _c, _drives, error = independent_drive_coherency(levels, h)
+    missed = np.abs(error).max(axis=1) > 0.01
+    assert not missed[:10].any() and missed[10:].all()
+    off = made.matrix[:, [0, 0, 1], [1, 2, 2]]
+    assert (np.abs(off[:10]) > 0).all()
+    assert (np.abs(off[10:]) > 0).all() if unmet == 'approximate' else np.all(off[10:] == 0)
+    assert np.allclose(made.autospectra, levels)
+    assert made.cross_terms.startswith(CROSS_INDEPENDENT)
+    assert f'{unmet} at 10 of 20 lines (55 to 100 Hz)' in made.cross_terms
+    (finding,) = made.findings
+    assert set(finding) == {'kind', 'where', 'size', 'effect', 'default_action', 'actions',
+                            'person_only'}
+    assert finding['where']['bands'] == [(55.0, 100.0)]
+    assert abs(finding['size']['worst_db']) == pytest.approx(np.abs(error).max())
+    said = made.to_native(df_hz=5.0, lines=21).provenance['assumptions']
+    assert any(a.startswith('levels_out_of_reach: ') for a in said)
+    assert finding['effect'] in made.describe()
+
+
+def test_a_channel_the_nearest_drives_leave_still_has_no_cross_terms():
+    """The first drive gives channels 1 and 2 powers of 2 and 0.5 and stands
+    over the first level already; the second alone moves channel 3, but
+    channel 1 far more, so the nearest fit does not use it."""
+    power = np.tile([[2.0, 1.0], [0.5, 0.0], [0.0, 0.01]], (20, 1, 1))
+    asked = {'cross': 'independent_drives', 'frf': np.sqrt(power)}
+    for unmet in ('none', 'approximate'):
+        made = from_levels(F[1:], np.ones((20, 3)), NAMES, unmet=unmet, **asked)
+        assert np.all(made.matrix[:, 2, :2] == 0) and np.allclose(made.autospectra, 1.0)
+        assert (made.coherence(0, 1) > 0).all() == (unmet == 'approximate')
+        (finding,) = made.findings
+        assert finding['size']['worst_db'] is None and finding['where']['channel'] == '3Z+'
+        assert 'still' in finding['effect']
+    h = np.sqrt(power)
+    with pytest.raises(ValueError, match="unmet is"):
+        from_levels(F[1:], np.ones((20, 3)), NAMES, cross='independent_drives', frf=h,
+                    unmet='rescale')
+    with pytest.raises(ValueError, match="unmet sets nothing"):
+        from_levels(F[1:], np.ones((20, 2)), NAMES[:2], cross='none', unmet='approximate')
 
 
 # ---- what is refused -----------------------------------------------------------
