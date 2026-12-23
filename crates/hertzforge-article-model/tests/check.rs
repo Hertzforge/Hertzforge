@@ -232,7 +232,48 @@ fn an_unchanged_article_reads_current() {
         assert_eq!(reading(&c).resonance_shifts.len(), MODES.len());
         assert!(c.sorting.is_empty());
         assert_eq!(c.extent, Extent::Nowhere);
+        assert_eq!(reading(&c).method, "response_change/1");
+        assert!(reading(&c).resonances_appeared.is_empty());
+        assert!(reading(&c).resonances_gone.is_empty());
     }
+}
+
+/// The names a ledger entry is written with are the schema's, all of them and no others.
+#[test]
+fn the_names_are_the_ledgers() {
+    let schema = include_str!("../../../schema/model-ledger.schema.json");
+    let listed = |member: &str| -> Vec<String> {
+        let at = schema
+            .find(&format!("\"{member}\": {{\"enum\": ["))
+            .unwrap();
+        let list = &schema[at..][..schema[at..].find(']').unwrap()];
+        let list = &list[list.find('[').unwrap() + 1..];
+        list.split(',')
+            .map(|name| name.trim().trim_matches('"').to_string())
+            .collect()
+    };
+    let patterns = [
+        Pattern::ResonanceMoved,
+        Pattern::ResonanceAppeared,
+        Pattern::ResonanceGone,
+        Pattern::CommonGain,
+        Pattern::OneGauge,
+        Pattern::LowFrequencyDisagreement,
+        Pattern::DelayChanged,
+        Pattern::GaugeMissing,
+        Pattern::CoherenceLost,
+        Pattern::Unsorted,
+    ];
+    assert_eq!(patterns.map(Pattern::as_str).to_vec(), listed("pattern"));
+    let verdicts = [
+        Verdict::Current,
+        Verdict::Drifted,
+        Verdict::Changed,
+        Verdict::NotJudgedSetup,
+        Verdict::NotJudgedBurst,
+        Verdict::ComparedOnly,
+    ];
+    assert_eq!(verdicts.map(Verdict::as_str).to_vec(), listed("verdict"));
 }
 
 #[test]
@@ -418,31 +459,31 @@ fn a_new_resonance_and_a_lost_one_read_changed() {
     case.gates = gates;
     let c = case.check("appeared");
     assert_eq!(c.verdict, Verdict::Changed);
-    let at: Vec<f64> = c
-        .sorting
-        .iter()
-        .filter_map(|f| match f.detail {
-            Some(Detail::ResonanceAppeared { f_hz, .. }) => Some(f_hz),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(at.len(), 1);
-    assert!((at[0] - 820.0).abs() < 1.0);
+    let r = reading(&c);
+    assert_eq!(r.resonances_appeared.len(), 1);
+    assert!((r.resonances_appeared[0].f_hz - 820.0).abs() < 1.0);
+    assert!((r.resonances_appeared[0].damping_ratio - 0.01).abs() < 0.001);
+    assert!(r.resonances_gone.is_empty());
+    assert_eq!(c.sorting.len(), 1);
+    assert_eq!(c.sorting[0].pattern, Pattern::ResonanceAppeared);
 
     let mut fewer = MODES.to_vec();
     fewer.remove(2);
     let mut case = Case::new(&fewer);
     case.gates = gates;
-    let c = case.check("vanished");
+    let c = case.check("gone");
     assert_eq!(c.verdict, Verdict::Changed);
-    let lost: Vec<_> = c
-        .sorting
-        .iter()
-        .filter(|f| f.detail == Some(Detail::ResonanceVanished))
-        .collect();
-    assert_eq!(lost.len(), 1);
-    assert_eq!(lost[0].modes, [3]);
-    assert_eq!(reading(&c).resonance_shifts.len(), 5);
+    let r = reading(&c);
+    let gone = ResonanceGone {
+        mode: 3,
+        f_hz: 370.0,
+    };
+    assert_eq!(r.resonances_gone, [gone]);
+    assert!(r.resonances_appeared.is_empty());
+    assert_eq!(r.resonance_shifts.len(), 5);
+    assert_eq!(c.sorting.len(), 1);
+    assert_eq!(c.sorting[0].pattern, Pattern::ResonanceGone);
+    assert_eq!(c.sorting[0].modes, [3]);
 }
 
 #[test]
@@ -519,12 +560,15 @@ fn another_setup_is_compared_and_not_judged() {
 fn the_gates_from_a_repeat_are_held_at_both_ends() {
     let gates = |value: f64| {
         gates_from_repeat(&Reading {
+            method: METHOD,
             whole_band_median: 0.0,
             worst_third_octave: WorstThirdOctave {
                 center_hz: 100.0,
                 value,
             },
             resonance_shifts: Vec::new(),
+            resonances_appeared: Vec::new(),
+            resonances_gone: Vec::new(),
             significant_line_fraction: 0.0,
         })
     };

@@ -32,6 +32,11 @@ use num_complex::Complex64;
 use std::f64::consts::PI;
 use std::fmt;
 
+/// The name and version of the definition a [`Reading`] is worked out by. Readings are compared
+/// only when theirs are the same, so a change to a formula or a threshold of the reading changes
+/// the version.
+pub const METHOD: &str = "response_change/1";
+
 /// The lower and upper gate multiply the repeat's worst-band value by these.
 const LOWER_MULTIPLE: f64 = 3.0;
 const UPPER_MULTIPLE: f64 = 7.0;
@@ -72,7 +77,7 @@ const DAMPING_FACTOR: f64 = 1.25;
 const DAMPING_PEAK_DB: f64 = 1.0;
 /// The share of the variation a smooth curve leaves that a pole may leave and still be found.
 const FOUND: f64 = 0.5;
-/// The same, for a pole clear enough that its appearing or vanishing changes the verdict.
+/// The same, for a pole clear enough that its coming or going changes the verdict.
 const CLEAR: f64 = 0.1;
 
 /// Why two responses could not be compared.
@@ -236,9 +241,26 @@ pub struct ResonanceShift {
     pub moved: bool,
 }
 
+/// A resonance the burst shows clearly and the stored response does not have.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ResonanceAppeared {
+    pub f_hz: f64,
+    pub damping_ratio: f64,
+}
+
+/// A resonance of the stored table that the stored response shows clearly and the burst does not.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ResonanceGone {
+    pub mode: u32,
+    /// The stored table's frequency.
+    pub f_hz: f64,
+}
+
 /// How far the measured response is from the stored one.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Reading {
+    /// The definition the reading was worked out by: [`METHOD`].
+    pub method: &'static str,
     /// The median change over the lines compared.
     pub whole_band_median: f64,
     /// The figure the verdict is judged on. One resonance that moved barely changes the whole
@@ -246,6 +268,8 @@ pub struct Reading {
     pub worst_third_octave: WorstThirdOctave,
     /// One entry per stored resonance found in both.
     pub resonance_shifts: Vec<ResonanceShift>,
+    pub resonances_appeared: Vec<ResonanceAppeared>,
+    pub resonances_gone: Vec<ResonanceGone>,
     /// The fraction of lines whose change noise would reach about one time in a hundred.
     ///
     /// On a line, `|dH|^2` over its expected value (the module's noise formula, summed over the
@@ -305,7 +329,7 @@ pub enum Verdict {
     Current,
     /// Between the gates.
     Drifted,
-    /// Above the upper gate, or a resonance appeared or vanished.
+    /// Above the upper gate, or a resonance appeared or went.
     Changed,
     /// A fault of the input or the setup and not the article: a gauge is missing, saturated or
     /// lost its coherence, or the drives' gains explain the whole change.
@@ -335,6 +359,11 @@ impl Verdict {
 pub enum Pattern {
     /// The article or its fixture.
     ResonanceMoved,
+    /// The article or its fixture. One finding for each of the reading's `resonances_appeared`,
+    /// in that order.
+    ResonanceAppeared,
+    /// The article or its fixture.
+    ResonanceGone,
     /// The input: a gain on the drives explains the change and no resonance moved.
     CommonGain,
     /// That sensor, its cable or its mounting.
@@ -354,6 +383,8 @@ impl Pattern {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::ResonanceMoved => "resonance_moved",
+            Self::ResonanceAppeared => "resonance_appeared",
+            Self::ResonanceGone => "resonance_gone",
             Self::CommonGain => "common_gain",
             Self::OneGauge => "one_gauge",
             Self::LowFrequencyDisagreement => "low_frequency_disagreement",
@@ -370,10 +401,6 @@ impl Pattern {
 pub enum Detail {
     /// The resonance kept its frequency, and its damping and peak changed.
     DampingChanged,
-    /// A resonance the stored response does not have.
-    ResonanceAppeared { f_hz: f64, damping_ratio: f64 },
-    /// A stored resonance the burst does not show.
-    ResonanceVanished,
     /// The gauge clipped.
     Saturated,
     /// The gain came with a reversal of sign.
@@ -516,11 +543,14 @@ pub fn check(input: &CheckInput<'_>) -> Result<Check, CheckError> {
     let (worst, noise) = worst_band(&bands, &whole);
     let resonances = compare_resonances(&pair);
     let reading = Reading {
+        method: METHOD,
         whole_band_median: median_of(whole.iter().map(|c| c.ratio)),
         worst_third_octave: worst,
         significant_line_fraction: whole.iter().filter(|c| c.significant).count() as f64
             / whole.len() as f64,
         resonance_shifts: resonances.shifts.clone(),
+        resonances_appeared: resonances.appeared.clone(),
+        resonances_gone: resonances.gone.clone(),
     };
 
     let is_change = over(worst.value, noise, &input.gates);
@@ -549,7 +579,7 @@ pub fn check(input: &CheckInput<'_>) -> Result<Check, CheckError> {
         Verdict::ComparedOnly
     } else if input_gain {
         Verdict::NotJudgedSetup
-    } else if !resonances.appeared.is_empty() || !resonances.vanished.is_empty() {
+    } else if !resonances.appeared.is_empty() || !resonances.gone.is_empty() {
         Verdict::Changed
     } else if worst.value < input.gates.current_below {
         Verdict::Current
@@ -1259,23 +1289,16 @@ fn sort_change(
             ..Finding::new(pattern)
         });
     }
-    for &mode in &resonances.vanished {
+    for gone in &resonances.gone {
         article = true;
         out.push(Finding {
-            detail: Some(Detail::ResonanceVanished),
-            modes: vec![mode],
-            ..Finding::new(Pattern::Unsorted)
+            modes: vec![gone.mode],
+            ..Finding::new(Pattern::ResonanceGone)
         });
     }
-    for pole in &resonances.appeared {
+    for _ in &resonances.appeared {
         article = true;
-        out.push(Finding {
-            detail: Some(Detail::ResonanceAppeared {
-                f_hz: pole.f_hz,
-                damping_ratio: pole.damping,
-            }),
-            ..Finding::new(Pattern::Unsorted)
-        });
+        out.push(Finding::new(Pattern::ResonanceAppeared));
     }
     if article {
         return;
@@ -1384,10 +1407,8 @@ fn gauges_disagreeing_low(pair: &Pair<'_>) -> Vec<usize> {
 /// How the stored resonances compare.
 struct Resonances {
     shifts: Vec<ResonanceShift>,
-    /// Modes the stored response shows clearly and the burst does not.
-    vanished: Vec<u32>,
-    /// Poles the burst shows clearly and the stored response does not.
-    appeared: Vec<Pole>,
+    gone: Vec<ResonanceGone>,
+    appeared: Vec<ResonanceAppeared>,
 }
 
 /// A pole fitted over all elements on a window of lines.
@@ -1421,7 +1442,7 @@ fn compare_resonances(pair: &Pair<'_>) -> Resonances {
     let stored = pair.input.stored;
     let mut out = Resonances {
         shifts: Vec::new(),
-        vanished: Vec::new(),
+        gone: Vec::new(),
         appeared: Vec::new(),
     };
     let mut found: Vec<Match> = Vec::new();
@@ -1451,7 +1472,10 @@ fn compare_resonances(pair: &Pair<'_>) -> Resonances {
     for (r, before, after) in &found {
         let Some((after, _)) = after else {
             if before.left <= CLEAR {
-                out.vanished.push(r.mode);
+                out.gone.push(ResonanceGone {
+                    mode: r.mode,
+                    f_hz: r.f_hz,
+                });
             }
             continue;
         };
@@ -1472,7 +1496,13 @@ fn compare_resonances(pair: &Pair<'_>) -> Resonances {
                 && shift.abs() >= MOVED_SIGMAS * error,
         });
     }
-    out.appeared = appeared(pair, &found);
+    out.appeared = appeared(pair, &found)
+        .iter()
+        .map(|p| ResonanceAppeared {
+            f_hz: p.f_hz,
+            damping_ratio: p.damping,
+        })
+        .collect();
     out
 }
 
