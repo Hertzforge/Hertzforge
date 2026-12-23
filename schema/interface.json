@@ -9560,7 +9560,7 @@
           "sweep",
           "sweep_seconds",
           "fixed_hz",
-          "exclusion_hz",
+          "exclusion",
           "derivation"
         ],
         "min_level": 1
@@ -9582,7 +9582,7 @@
         "params": [
           "source",
           "records",
-          "part",
+          "trim",
           "leave_out",
           "remove_mean",
           "taper_s",
