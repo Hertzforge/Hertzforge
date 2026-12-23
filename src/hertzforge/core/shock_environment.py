@@ -694,7 +694,7 @@ class ShockEvent:
 
     Attributes:
         name: What the event is called in a message and on its spectra.
-        shock: Its window.
+        shock: Its window, or None for a table (`table_event`).
         dofs: The acceleration channels read.
         spectra: 'positive', 'negative' and 'maximax' `Srs`, a record per
             channel; NaN for a channel that could not be read.
@@ -710,7 +710,7 @@ class ShockEvent:
     """
 
     name: str
-    shock: Shock
+    shock: Shock | None
     dofs: list[str]
     spectra: dict[str, Srs]
     valid: np.ndarray
@@ -1019,6 +1019,84 @@ def check_event(history: TimeHistory, shock: Shock, *, per_octave: int,
 
 
 # ---- repairs ---------------------------------------------------------------
+
+
+def table_event(table: Srs, *, per_octave: int, q: float, low: float,
+                high: float, name: str,
+                dofs: Sequence[str] | None = None) -> ShockEvent:
+    """A spectrum handed down as a table, for `limit_across` to take with
+    measured events' spectra.
+
+    The table is read onto the lines `reduce_event` has over the same band,
+    where it has levels, as straight lines on log axes. There is no record
+    behind it, so nothing `check_event` looks for can be looked for and it
+    has no duration: `not_judged` says so, and no finding is made.
+
+    Parameters
+    ----------
+    table : Srs
+        Of acceleration and the kind maximax, at `q`.
+    per_octave, q, low, high
+        As the measured events were reduced.
+    name : str
+        What to call it.
+    dofs : sequence of str, optional
+        The records of the table to read, by DOF; every one when omitted.
+    """
+    from .compliance import log_interpolate
+    from .data import Srs
+
+    if table.kind != 'maximax':
+        raise ValueError(f'{name} is a {table.kind} SRS; a limit is taken over '
+                         'maximax spectra')
+    if float(table.q) != float(q):
+        raise ValueError(f'{name} is at Q = {table.q:g} and the events are '
+                         f'read at Q = {q:g}; spectra at different Q are '
+                         'different curves')
+    named = [str(d) for d in table.response_dof]
+    rows = [i for i, d in enumerate(named) if dofs is None or d in dofs]
+    if not rows:
+        raise ValueError(f'{name} has none of the channels named')
+    if len({named[i] for i in rows}) != len(rows):
+        raise ValueError(f'{name} has two records at one DOF')
+    if any(table.ordinate_dim[i] != 'acceleration' for i in rows):
+        raise ValueError(f'{name} is not an SRS of acceleration with its unit '
+                         'declared')
+    own = np.asarray(table.abscissa, dtype=float)
+    lines = octave_frequencies(low, high, per_octave)
+    lines = lines[(lines >= own.min() * (1 - 1e-9))
+                  & (lines <= own.max() * (1 + 1e-9))]
+    if lines.size < 2:
+        raise ValueError(f'{name} has levels from {own.min():.4g} to '
+                         f'{own.max():.4g} Hz, outside the band the events '
+                         'are read over')
+    held = np.clip(lines, own.min(), own.max())
+    levels = np.array([log_interpolate(held, own, np.real(table.ordinate[i]))
+                       for i in rows])
+    if not (np.isfinite(levels).all() and (levels > 0.0).all()):
+        raise ValueError(f'{name} has a line with no level above zero')
+    chosen = [named[i] for i in rows]
+    spectrum = Srs(lines, levels, response_dof=chosen,
+                   ordinate_dim=['acceleration'] * len(rows),
+                   ordinate_unit=[table.ordinate_unit[i] for i in rows],
+                   comment=[f'{name}, a table'] * len(rows), q=q,
+                   kind='maximax')
+    spectrum.source = table.source
+    return ShockEvent(
+        name=name, shock=None, dofs=chosen, spectra={'maximax': spectrum},
+        valid=np.ones(levels.shape, dtype=bool), noise=None, findings=[],
+        durations=dict.fromkeys(chosen), velocity=dict.fromkeys(chosen),
+        settings={'q': float(q), 'per_octave': int(per_octave),
+                  'low': float(lines[0]), 'high': float(lines[-1])},
+        not_judged=[
+            ('validity: a table has no record behind it, so lost samples, '
+            'clipping, zero shift, velocity, polarity and noise cannot be '
+            'checked'),
+            ('duration: a table states none, so the durations are the measured '
+            "events' alone"),
+            ('population: each of its records is counted as one more event, '
+            'though how many events or what margin its levels hold is not '
+            'known')])
 
 
 def salvage(history: TimeHistory, shock: Shock, dof: str, valid: ArrayLike,

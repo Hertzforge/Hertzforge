@@ -22,6 +22,7 @@ from hertzforge.core.mission import Acceptance
 from hertzforge.core.shocks import Shock
 from hertzforge.core.signals import SignalSettings
 from hertzforge.core.specify_findings import SpecifyFinding
+from hertzforge.io.spectrum_tables import srs_from_text
 from hertzforge.report.derivation import derivation_blocks
 from hertzforge.service import acting, agent_levels, projects
 from hertzforge.service import ops_environment as env
@@ -817,3 +818,86 @@ def test_what_a_step_made_is_made_again_by_its_step(project):
     run(project, 'issue_derivation', derivation='Record', specification=margined, by='A. Person')
     with pytest.raises(ValueError, match='does not change'):
         project.refresh(margined)
+
+
+def with_table(project, level=400.0, q=10.0, listed='table', **given):
+    """A level handed down as a table, over the measured events from 100 Hz up."""
+    made = srs_from_text(f'Frequency (Hz), SRS (g)\n50, {level / 8}\n400, {level}\n1500, {level}',
+                         dof='1Z+', q=q, **given)
+    project.add('Old Levels', made)
+    if listed:
+        run(project, 'add_environment_source', event='Release', source='Old Levels',
+            source_class=listed)
+
+
+TABLED = {**READ, 'table': 'Old Levels', 'statistic': 'envelope', 'derivation': 'Record'}
+
+
+def test_a_limit_takes_a_table_beside_the_measured_events(project):
+    with_table(project)
+    alone, _ = made_by(project, 'limit_shocks', **READ, statistic='envelope')
+    name, views = made_by(project, 'limit_shocks', **TABLED)
+    limit, bare = project[name], project[alone]
+    # the band is what the table reaches, and the lines are the measured events' own
+    assert limit.abscissa[0] >= 50.0 and limit.abscissa[-1] <= 1500.0
+    at = np.isin(bare.abscissa, limit.abscissa)
+    assert at.sum() == limit.abscissa.size
+    table = 400.0 * G * np.minimum(limit.abscissa / 400.0, 1.0)
+    assert limit.ordinate[0] == pytest.approx(np.maximum(bare.ordinate[0][at], table), rel=1e-6)
+    assert (limit.ordinate[0] > bare.ordinate[0][at] * 1.01).any()
+    step = project['Record'].steps[-1]
+    entry = next(each for each in step['quality'] if each['record'] == 'Old Levels')
+    said = ' '.join(entry['notes'])
+    assert 'validity' in said and 'duration' in said and 'population' in said
+    assert entry['used'] == ['Old Levels, 1Z+'] and not entry['findings']
+    assert entry['durations'] == {}
+    read = next(each for each in step['reads'] if each['name'] == 'Old Levels')
+    assert read['class'] == 'table' and read['inherited']
+    assert [row[2] for row in found(views, 'Events')['rows'] if row[0] == 'Old Levels'] \
+        == ['Not known']
+    # the durations are the measured events' alone
+    want = se.data_duration(core_events(project))
+    assert rows(found(views, 'Shock limit'))['Longest']['value'] == pytest.approx(want['longest'])
+
+
+def test_a_specification_over_a_table_is_shaped_checked_replayed_and_renamed(project):
+    with_table(project)
+    limit, _ = made_by(project, 'limit_shocks', **TABLED)
+    spec, views = made_by(project, 'shape_shock', limit=limit, tolerance='MIL-STD-810H',
+                          dof='1Z+', derivation='Record')
+    judged = next(row for row in found(views, 'Against every record')['rows']
+                  if row[0] == 'Old Levels')
+    assert judged[2] == 'Not known' and judged[4] == '0'
+    assert replay(project, project['Record'])['identical']
+    project.rename('Old Levels', 'Handed Down')
+    run(project, 'synthesize_shock_pulse', specification=spec, sample_rate=20480.0)
+
+
+def test_a_table_is_left_out_by_name_and_does_not_stand_alone(project):
+    with_table(project)
+    name, _ = made_by(project, 'limit_shocks', **{**TABLED, 'reject': 'Old Levels, 1Z+'})
+    bare, _ = made_by(project, 'limit_shocks', **READ, statistic='envelope')
+    assert project[name].ordinate[0] == pytest.approx(project[bare].ordinate[0])
+    everything = '\n'.join(f'Drop {a} event {k}' for a in 'AB' for k in (1, 2))
+    before = set(project), len(project['Record'].steps)
+    with pytest.raises(ProtocolError, match='only the table is left'):
+        run(project, 'limit_shocks', **{**TABLED, 'reject': everything})
+    assert (set(project), len(project['Record'].steps)) == before
+
+
+def test_what_is_not_a_table_or_is_another_curve_is_refused(project):
+    with_table(project, q=50.0)
+    with pytest.raises(ProtocolError, match='Q = 50'):
+        run(project, 'limit_shocks', **TABLED)
+    _limit, spec = shaped(project)
+    # its own records would be counted twice, and so would a copy's
+    project.duplicate(spec)
+    for name in (spec, f'{spec} copy'):
+        with pytest.raises(ProtocolError, match='was not read from a table'):
+            run(project, 'limit_shocks', **{**TABLED, 'table': name})
+
+
+def test_a_table_listed_as_another_class_is_refused(project):
+    with_table(project, listed='field')
+    with pytest.raises(ProtocolError, match='list it as one'):
+        run(project, 'limit_shocks', **TABLED)

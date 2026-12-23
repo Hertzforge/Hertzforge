@@ -39,7 +39,7 @@ from .ops_generate import (
     _synthesis_spectrum,
 )
 from .ops_sine_shock import STROKE_RATINGS, _positive, _trace
-from .ops_specify import CONFIDENCE, COVERAGE, SIGMA, STATISTIC, K
+from .ops_specify import CONFIDENCE, COVERAGE, SIGMA, STATISTIC, K, listed_sources
 from .protocol import bad_request, core_refusals, refused
 from .waterfalls import unit_text
 
@@ -47,6 +47,8 @@ SOURCE = Param('source', 'Measured shocks', 'enum', options_from='objects:time_h
 #: the other records, a name to a line, read with the first as one set
 MORE = Param('more', 'With', 'string', default='')
 DOFS = Param('dofs', 'Channels, blank for all', 'string', default='')
+TABLE = Param('table', 'With a table', 'enum', options_from='objects:shock_specification',
+              default='')
 #: the grid has no default in the mathematics, so it has none here: it is chosen
 GRID = Param('per_octave', 'Frequency grid', 'enum', options=(
     Option('12', '1/12 octave'), Option('6', '1/6 octave')))
@@ -124,7 +126,7 @@ def _hash(project: Any, name: str) -> str:
 @dataclass(frozen=True)
 class Read:
     """One event read: the record it is in, which of its events it is, counting from 1, and
-    the event."""
+    the event. A table is read as one event of itself."""
 
     source: str
     number: int
@@ -149,6 +151,24 @@ def _sources(project: Any, params: Mapping[str, Any]) -> list[str]:
     return names
 
 
+def _tables(project: Any, params: Mapping[str, Any]) -> list[str]:
+    """The table a limit takes beside the measured shocks, if it takes one: a specification read
+    from a table, and not one made here from measured shocks, which would count them twice."""
+    from hertzforge.io.spectrum_tables import is_inherited
+
+    name = params.get('table') or ''
+    if not name:
+        return []
+    listed = listed_sources(project, params.get('derivation') or '').get(name)
+    if listed is not None and listed['class'] != 'table':
+        raise refused(f'{name} is listed as {listed["class"]}, and a spectrum with no time '
+                      'history behind it is a table: list it as one')
+    if name in project.provenance or not (listed or is_inherited(project[name])):
+        raise refused(f'{name} was not read from a table. Pick the records it was made from '
+                      'instead, or list it in the event as a table')
+    return [name]
+
+
 def _changes(text: str) -> float | dict[str, float] | None:
     """'2.5' for every channel, or '1Z+ 2.5, 2Z+ -1' for each named, in m/s."""
     pieces = [piece.split() for piece in text.replace('\n', ',').split(',') if piece.strip()]
@@ -163,7 +183,8 @@ def _changes(text: str) -> float | dict[str, float] | None:
 
 def _reading(project: Any, params: Mapping[str, Any]) -> dict[str, Any]:
     """How the events are read, as plain values a limit's recipe can hold."""
-    return {'sources': _sources(project, params), 'dofs': list(_dofs(params['dofs']) or ()),
+    return {'sources': _sources(project, params), 'tables': _tables(project, params),
+            'dofs': list(_dofs(params['dofs']) or ()),
             'per_octave': int(params['per_octave']), 'q': params['q'], 'low': params['low'],
             'high': params['high'], 'pyroshock': params['pyroshock'],
             'full_scale': params['full_scale'],
@@ -236,6 +257,11 @@ def _events(project: Any, held: Mapping[str, Any]) -> tuple[list[Read], list[str
                     known_change=({dof: change[dof] for dof in dofs if dof in change}
                                   if isinstance(change, Mapping) else change),
                     crest=held['crest'], pyroshock=held['pyroshock'])))
+    for name in held.get('tables', ()):
+        with core_refusals():
+            out.append(Read(name, 1, se.table_event(
+                project[name], per_octave=held['per_octave'], q=held['q'], low=low, high=high,
+                name=name, dofs=held['dofs'] or None)))
     notes += [f'{each.event.name}, {said}' for each in out for said in each.event.not_judged]
     return out, notes
 
@@ -285,7 +311,7 @@ def _quality(reads: Sequence[Read], notes: Sequence[str]) -> list[dict[str, Any]
                           for event in events for dof, took in event.durations.items()
                           if took is not None},
             'srs': {key: settings[key] for key in ('q', 'per_octave', 'low', 'high')},
-            'notes': [said for said in notes if said.startswith((f'{name}:', f'{name} event '))]})
+            'notes': [said for said in notes if said.startswith((f'{name}:', f'{name} event ', f'{name}, '))]})
     return out
 
 
@@ -317,7 +343,8 @@ def _durations(reads: Sequence[Read]) -> dict[str, Any]:
         for dof in event.dofs:
             took, check = event.durations[dof], event.velocity[dof]
             rows.append([
-                event.name, dof, 'Rejected' if dof in event.rejected else 'Valid',
+                event.name, dof, 'Rejected' if dof in event.rejected else
+                'Not known' if event.shock is None else 'Valid',
                 *(('', '', '') if took is None else (
                     f'{1e3 * took.concentrated:.4g}', f'{1e3 * took.effective:.4g}',
                     f'{took.peak:.4g}')),
@@ -597,8 +624,8 @@ def _limit(project: Any, held: Mapping[str, Any]
     """The limit a recipe gives now, the events it is over, and what to say of it. The records
     left out and restored are held by record, event and channel, which a rename leaves alone."""
     reads, notes = _events(project, held)
-    names = {(held['sources'].index(each.source), each.number): each.event.name
-             for each in reads}
+    order = _order(held)
+    names = {(order.index(each.source), each.number): each.event.name for each in reads}
     pairs = {key: [(names[record, number], dof) for record, number, dof in held[key]]
              for key in ('reject', 'restore')}
     who = held['accepted']
@@ -608,7 +635,16 @@ def _limit(project: Any, held: Mapping[str, Any]
             acceptance=None if who is None else Acceptance(who['by'], who['reason']),
             floor=held['floor'] or None, band=None if held['band'] is None else
             tuple(held['band']))
+    measured = {each.event.name for each in reads if each.event.shock is not None}
+    if not any(name in measured for name, _dof in limit.used):
+        raise refused('every measured record was left out, so only the table is left: use it as '
+                      'the specification it is, or restore a record')
     return limit, reads, notes + limit.notes
+
+
+def _order(held: Mapping[str, Any]) -> list[str]:
+    """The records and tables of a recipe, in the order its left-out records count them."""
+    return [*held['sources'], *held.get('tables', ())]
 
 
 def _restoring(project: Any, params: Mapping[str, Any], reads: Sequence[Read],
@@ -645,14 +681,15 @@ def limit_shocks(project: Any, params: dict[str, Any]) -> list[dict]:
     from hertzforge.core.data import Srs
 
     held = _reading(project, params)
-    sources = held['sources']
+    sources, order = held['sources'], _order(held)
     if (params['band_low'] > 0.0) != (params['band_high'] > 0.0):
         raise bad_request('a band has both ends, or neither')
     with step_of(project, 'project.limit_shocks', params, 'combine',
-                 {'source': sources[:1], 'more': sources[1:]}) as step:
+                 {'source': sources[:1], 'more': sources[1:],
+                  'table': held['tables']}) as step:
         reads, _notes = _events(project, held)
         known = {each.event.name: each.event.dofs for each in reads}
-        at = {each.event.name: (sources.index(each.source), each.number) for each in reads}
+        at = {each.event.name: (order.index(each.source), each.number) for each in reads}
         restore = _named_records(params['restore'], known)
         left = _named_records(params['reject'], known)
         held |= {
@@ -668,19 +705,21 @@ def limit_shocks(project: Any, params: dict[str, Any]) -> list[dict]:
                    ordinate_dim=['acceleration'],
                    ordinate_unit=[reads[0].event.spectra['maximax'].ordinate_unit[0]],
                    comment=[(f'{limit.limit.describe()}, maximax SRS at Q={held["q"]:g}, '
-                            f'1/{held["per_octave"]} octave')], q=held['q'], kind='maximax')
+                            f'1/{held["per_octave"]} octave'
+                            + ''.join(f', with the table {each}' for each in held['tables']))],
+                   q=held['q'], kind='maximax')
         added = project._derive(sources[0], made, f'{sources[0]} shock limit',
                                 recipe=('limit_shocks', held))
         step.produced.append(added)
         step.quality = _quality(reads, notes)
         for entry in step.quality:
-            entry['used'] = [f'{name}, {dof}' for name, dof in limit.used
-                             if name.startswith(f'{entry["record"]} event ')]
+            here = order.index(entry['record'])
+            entry['used'] = [f'{name}, {dof}' for name, dof in limit.used if at[name][0] == here]
             entry['restored'] = [f'{name}, {dof}' for name, dof in limit.restored
-                                 if name.startswith(f'{entry["record"]} event ')]
+                                 if at[name][0] == here]
             # what settles the findings on each (`core.derivation.settled_in_use`)
             entry['left_out'] = [f'{name}, {dof}' for name, dof in left
-                                 if at[name][0] == sources.index(entry['record'])]
+                                 if at[name][0] == here]
             entry['covers'] = [{'of': f'{each.event.name}, {dof}',
                                 'condition': _use_although(project, each, dof),
                                 'titles': _held_against(each.event, dof)}
@@ -743,7 +782,7 @@ def _chain(project: Any, name: str) -> list[str]:
         if made.get('verb') in ('shape_shock', 'margin_shock'):
             waiting.append(made['source'])
         elif made.get('verb') == 'limit_shocks':
-            waiting += made['params']['sources']
+            waiting += _order(made['params'])
     return out
 
 
@@ -832,9 +871,11 @@ def _against(spec: Any, reads: Sequence[Read]) -> tuple[dict[str, Any], list[str
     rows, notes = [], []
     with core_refusals():
         found = se.against_sources(spec, [each.event for each in reads])
+    tables = {each.event.name for each in reads if each.event.shock is None}
     for each in found:
         close = each['closest_db']
-        rows.append([each['event'], each['dof'], 'Rejected' if each['rejected'] else 'Valid',
+        rows.append([each['event'], each['dof'], 'Rejected' if each['rejected'] else
+                     'Not known' if each['event'] in tables else 'Valid',
                      str(each['points']), str(each['over_count']),
                      '' if close is None else f'{close:+.2f}',
                      '' if close is None else f'{each["closest_frequency"]:.4g}',
@@ -1146,7 +1187,7 @@ def preview_reads(project: Any, scratch: Any, params: dict[str, Any]) -> None:
     channel table that states a record's ranges."""
     from hertzforge.core.data import TimeHistory
 
-    picked = [params.get(key) or '' for key in ('source', 'limit', 'specification')]
+    picked = [params.get(key) or '' for key in ('source', 'table', 'limit', 'specification')]
     names = [each for name in (*picked, *_lines(params.get('more', ''))) if name in project
              for each in _chain(project, name) if each in project]
     for name in dict.fromkeys(names):
@@ -1196,8 +1237,9 @@ OPERATIONS = (
         summary='The limit over every event and channel by the statistic chosen, held to a '
                 'published floor when asked for. Records to leave out, or to use although '
                 'rejected, are named "event, channel" a line each. One used although rejected '
-                'takes a person\'s acceptance in the derivation.',
-        params=(*READ, STATISTIC, COVERAGE, CONFIDENCE, K, SIGMA, FLOOR, REJECT, RESTORE,
+                'takes a person\'s acceptance in the derivation. A shock response spectrum read '
+                'from a table may be taken with the measured ones.',
+        params=(*READ, TABLE, STATISTIC, COVERAGE, CONFIDENCE, K, SIGMA, FLOOR, REJECT, RESTORE,
                 BAND_LOW, BAND_HIGH, INSIDE),
         outputs=('spectrum', 'reading', 'table'), run=limit_shocks, previews=True,
         preview_reads=preview_reads),

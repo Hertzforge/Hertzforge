@@ -285,7 +285,7 @@ _PARAMS_NAMING: dict[str, tuple[str, ...]] = {
     'extract_sine': ('specification',),
     'derive_specification': ('sources', 'weight', 'adder_db'),
     # shock operations of the Specify workspace (`service.ops_specify_shock`)
-    'limit_shocks': ('sources',), 'shape_shock': ('limit',),
+    'limit_shocks': ('sources', 'tables'), 'shape_shock': ('limit',),
     'compare_time_histories': ('sources', 'pairs'),
     'plan_instrumentation': ('geometry',), 'transform_responses': ('table',),
     'element_shapes': ('geometry',)}
