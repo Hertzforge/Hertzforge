@@ -71,11 +71,17 @@ def _split(phi, points):
 
 
 def _held_out(field, count, **options):
+    _f, _modal, phi, modes, _shapes = field
+    return _expanded(field, ftl.choose_points(phi, count, modes, BANDS, RULE), **options)
+
+
+def _expanded(field, choice, **options):
+    """The expansion from the points chosen to the candidates left over, and
+    its true rms error there by band."""
     f, modal, phi, modes, _shapes = field
-    choice = ftl.choose_points(phi, count, modes, BANDS, RULE)
     gauges, targets = _split(phi, choice.points)
     out = ftl.expand(f, _response(gauges, modal), gauges, targets, modes, BANDS, RULE,
-                     allowed_db=3.0, **options)
+                     allowed_db=3.0, points=np.repeat(choice.points, 3), **options)
     error = 10 * np.log10(_asd(out.density) / _asd(_response(targets, modal)))
     by_band = np.array([np.sqrt(np.mean(error[(f >= low) & (f < high)] ** 2))
                         for low, high in BANDS])
@@ -122,7 +128,8 @@ def test_expansion_is_exact_when_the_band_holds_every_mode():
         return np.einsum('lak,lbk->lab', x.conj(), x)
 
     out = ftl.expand(f, density(field_shapes), field_shapes, target_shapes,
-                     [12.0, 15.0, 18.0], [(10, 20)], ModeRule(nearest=3), allowed_db=1.0)
+                     [12.0, 15.0, 18.0], [(10, 20)], ModeRule(nearest=3), allowed_db=1.0,
+                     points=range(6))
     np.testing.assert_allclose(out.density, density(target_shapes), rtol=1e-9)
     assert out.check.limit == 20.0
     assert np.nanmax(np.abs(out.check.error_db)) < 1e-6
@@ -141,22 +148,33 @@ def test_held_out_points_are_predicted_where_the_gauges_carry_the_modes(field):
     assert out.check.judged_db[:3].max() < 1.0
 
 
-@pytest.mark.parametrize('count', [6, 8])
-def test_the_left_out_error_ranks_the_bands_as_the_held_out_error_does(field, count):
-    out, held = _held_out(field, count)
-    # measured 0.94 at both counts over the six bands; 0.8 is one-sided p < 0.05
+@pytest.mark.parametrize('count, leave_out', [(8, 'point'), (8, 'channel'), (6, 'channel')])
+def test_the_left_out_error_ranks_the_bands_as_the_held_out_error_does(field, count,
+                                                                       leave_out):
+    out, held = _held_out(field, count, leave_out=leave_out)
+    # measured 0.94 each time over the six bands; 0.8 is one-sided p < 0.05
     assert spearmanr(out.check.judged_db, held).statistic > 0.8
+
+
+def test_with_no_point_to_spare_the_check_reads_high_and_not_low(field):
+    """Six points chosen by effective independence carry the 14 modes with
+    18 channels; five do so badly, and leaving one out reads 3.7 to 7 dB
+    where the true error is 0.07 to 3.4. It ranks nothing (0.26), and it
+    errs toward refusing."""
+    out, held = _held_out(field, 6)
+    assert (out.check.judged_db > held).all()
+    assert out.check.limit == BANDS[0][0]
 
 
 def test_the_model_stops_at_the_first_band_past_the_allowed_error(field):
     """The sixth band reads under 3 dB and the fifth does not: the limit is
     the fifth's low edge, not the last band that passes."""
-    out, _held = _held_out(field, 8)
+    out, _held = _held_out(field, 8, leave_out='channel')
     judged = out.check.judged_db
     assert judged[4] > 3.0 > judged[5]
     assert out.check.limit == BANDS[4][0]
     assert '800 to 1300' in out.check.reason
-    worst = _held_out(field, 8, statistic='worst')[0].check
+    worst = _held_out(field, 8, leave_out='channel', statistic='worst')[0].check
     assert (worst.judged_db >= judged).all()
 
 
@@ -166,12 +184,12 @@ def test_a_band_with_fewer_gauges_than_modes_is_refused(field):
     s = _response(gauges, modal)
     bands = [(100.0, 230.0), (1300.0, 1900.0)]
     rule = ModeRule(factor=1.15, rigid=False)
-    out = ftl.expand(f, s, gauges, targets, modes, bands, rule, allowed_db=3.0)
+    at = {'allowed_db': 3.0, 'points': np.repeat([3, 20, 40], 3)}
+    out = ftl.expand(f, s, gauges, targets, modes, bands, rule, **at)
     assert [fit.refused for fit in out.bands] == [None, None]
     with pytest.raises(ValueError, match='9 gauges for 14 modes.*accept a regularized'):
-        ftl.expand(f, s, gauges, targets, modes, bands, RULE, allowed_db=3.0)
-    fitted = ftl.expand(f, s, gauges, targets, modes, bands, RULE, allowed_db=3.0,
-                        regularize=1e-3)
+        ftl.expand(f, s, gauges, targets, modes, bands, RULE, **at)
+    fitted = ftl.expand(f, s, gauges, targets, modes, bands, RULE, regularize=1e-3, **at)
     assert [fit.weight for fit in fitted.bands] == [1e-3, 1e-3]
     assert [fit.condition for fit in fitted.bands] == [np.inf, np.inf]
     assert any('Tikhonov weight 0.001' in note for note in fitted.notes)
@@ -185,11 +203,11 @@ def test_one_refused_band_leaves_the_others_and_takes_the_zone_level():
     s = np.broadcast_to(phi @ phi.T, (len(f), 3, 3))
     # the upper band has the three modes and one gauge short of a check
     out = ftl.expand(f, s, phi, target, modes, [(10, 20), (25, 35)],
-                     ModeRule(factor=1.0), allowed_db=100.0)
+                     ModeRule(factor=1.0), allowed_db=100.0, points='abc')
     assert out.check.limit == 25.0
     assert 'was not checked' in out.check.reason
     out = ftl.expand(f, s[:, :2, :2], phi[:2], target, modes, [(10, 20), (25, 35)],
-                     ModeRule(factor=1.0), allowed_db=100.0)
+                     ModeRule(factor=1.0), allowed_db=100.0, points='ab')
     assert out.bands[0].refused is None
     assert '2 gauges for 3 modes' in out.bands[1].refused
     assert np.isnan(out.density[f >= 25]).all()
@@ -207,7 +225,8 @@ def test_above_the_limit_a_target_has_its_zone_level_and_no_coherence(field):
     f, count = out.frequency, len(out.targets)
     zone = np.outer(np.ones(len(f)), np.arange(1.0, count + 1))
     done = ftl.splice_zone_level(out, zone)
-    above = f >= 800.0
+    above = f >= out.check.limit
+    assert out.check.limit == 540.0
     assert (done.source == np.where(above, 'zone', 'model')).all()
     np.testing.assert_array_equal(done.density[above],
                                   np.broadcast_to(np.diag(zone[0]), (above.sum(), count, count)))
@@ -287,7 +306,7 @@ def test_effective_independence_beats_a_random_choice_on_average(field):
     def error(choice):
         gauges, targets = _split(phi, choice.points)
         out = ftl.expand(f[few], _response(gauges, modal[few]), gauges, targets, modes, bands,
-                         RULE, allowed_db=3.0)
+                         RULE, allowed_db=3.0, points=np.repeat(choice.points, 3))
         db = 10 * np.log10(_asd(out.density) / _asd(_response(targets, modal[few])))
         return np.sqrt(np.nanmean(db ** 2))
 
@@ -433,7 +452,7 @@ def test_every_method_gives_realizable_drives_on_a_barc_lab_setup(field, method)
     control = phi[list(controls.points)].reshape(-1, len(modes))
     band = f < 540
     out = ftl.expand(f[band], _response(at, modal[band]), at, control, modes, BANDS[:3], RULE,
-                     allowed_db=3.0)
+                     allowed_db=3.0, points=np.repeat(gauges.points, 3))
     target = ftl.splice_zone_level(out, np.ones(band.sum()))
     assert set(target.source) == {'model'}
     terms = shapes.modal_frf(f[band], power=2)
@@ -555,3 +574,58 @@ def test_level_and_stress_errors_are_different_questions():
     assert np.abs(out.error_db).max() < 0.01
     np.testing.assert_allclose(ftl.stress_error([2.0], [1.0]).error_db, 20 * np.log10(2))
     assert np.isnan(ftl.stress_error([1.0], [0.0]).share_within_db)
+
+
+# ---- what the left-out check can tell ----------------------------------------------------
+
+def _drawn(field, count, seed, **options):
+    """`_held_out` for points drawn at random: the check, and the true error
+    at the points left over by band."""
+    _f, _modal, phi, modes, _shapes = field
+    choice = ftl.random_points(phi, count, modes, BANDS, RULE, seed=seed)
+    return _expanded(field, choice, **options)
+
+
+@pytest.mark.parametrize('seed', [4, 13])
+def test_leaving_out_one_channel_of_a_triaxial_point_reads_too_well(field, seed):
+    """Two random layouts of eight triaxial gauges, exact shapes. In the
+    lowest three bands the error left out by channel is under a third of the
+    true one at points with no gauge; by point it is of its size."""
+    out, held = _drawn(field, 8, seed)
+    channel, _held = _drawn(field, 8, seed, leave_out='channel')
+    assert out.check.leave_out == 'point' and channel.check.leave_out == 'channel'
+    low = slice(0, 3)
+    assert (channel.check.judged_db[low] < held[low] / 3).all()
+    assert (out.check.judged_db[low] > held[low] / 2).all()
+    assert any('optimistic' in note for note in channel.notes)
+    assert not any('optimistic' in note for note in out.notes)
+
+
+def test_a_point_left_out_is_predicted_by_the_other_points_alone():
+    """Against the prediction written out, with complex shapes."""
+    rng = np.random.default_rng(12)
+    f = np.linspace(10, 20, 5)
+    phi = rng.normal(size=(9, 2)) + 1j * rng.normal(size=(9, 2))
+    x = rng.normal(size=(len(f), 9, 30)) + 1j * rng.normal(size=(len(f), 9, 30))
+    s = np.einsum('lak,lbk->lab', x.conj(), x)
+    labels = [f'{k}{a}+' for k in (7, 12, 30) for a in 'XYZ']
+    out = ftl.leave_one_out(f, s, phi, [12.0, 15.0], [(10, 20)], ModeRule(nearest=2),
+                            allowed_db=3.0, gauges=labels)
+    assert out.points == ('7',) * 3 + ('12',) * 3 + ('30',) * 3
+    rest, left = [0, 1, 2, 6, 7, 8], [3, 4, 5]
+    t = phi[left] @ np.linalg.pinv(phi[rest])
+    want = _asd(np.conj(t) @ s[np.ix_(range(5), rest, rest)] @ t.T)
+    np.testing.assert_allclose(out.error_db[:, left], 10 * np.log10(want / _asd(s)[:, left]))
+    # the points may be said, and have to be where the labels do not say them
+    said = ftl.leave_one_out(f, s, phi, [12.0, 15.0], [(10, 20)], ModeRule(nearest=2),
+                             allowed_db=3.0, points=np.repeat(['a', 'b', 'c'], 3))
+    np.testing.assert_array_equal(said.error_db, out.error_db)
+    with pytest.raises(ValueError, match="which point 'gauge 1' is at"):
+        ftl.leave_one_out(f, s, phi, [12.0, 15.0], [(10, 20)], ModeRule(nearest=2),
+                          allowed_db=3.0)
+    with pytest.raises(ValueError, match='8 points for 9 gauges'):
+        ftl.leave_one_out(f, s, phi, [12.0, 15.0], [(10, 20)], ModeRule(nearest=2),
+                          allowed_db=3.0, points=range(8))
+    with pytest.raises(ValueError, match='left out by'):
+        ftl.leave_one_out(f, s, phi, [12.0, 15.0], [(10, 20)], ModeRule(nearest=2),
+                          allowed_db=3.0, leave_out='axis')

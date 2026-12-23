@@ -44,8 +44,14 @@ caller accepts a regularized fit and states its weight, when
 with lambda the weight times the largest squared singular value of
 Phi_field in that band.
 
-The check is made every time. Each gauge is left out in turn, predicted
-from the rest and compared with what it measured. The model is used up
+The check is made every time. Each measurement point is left out in turn,
+every channel at it, predicted from the other points and compared with
+what it measured. The question is how well the model reads a point with
+no gauge, so one axis of a triaxial gauge is not left out alone: the two
+that stay carry most of the motion of that point, and the error reads far
+too low. It can be asked for by name (`leave_out='channel'`) and is
+labeled optimistic. Leaving out points is not a bound either: it reads the
+error at the points measured, with one point fewer. The model is used up
 to the first band where that error passes the amount the caller gives,
 or where there was no gauge to spare and so nothing was checked. Above
 that, `splice_zone_level` puts the caller's zone level at each point,
@@ -144,6 +150,13 @@ TOLERANCE_PERCENT = 15.0
 #: how a line of a spliced matrix is labeled
 MODEL, ZONE, NOTHING = 'model', 'zone', 'none'
 
+#: what is left out at a time to check the model, the default first, and
+#: what each is worth
+LEAVE_OUT = {
+    'point': 'each measurement point was left out whole',
+    'channel': ('one channel was left out at a time, which is optimistic: the other '
+                'channels at its point stayed in')}
+
 #: how the gauges' errors in a band become the one number judged
 STATISTICS = ('rms', 'worst')
 
@@ -167,6 +180,29 @@ def _names(labels: Any, count: int, what: str) -> tuple[str, ...]:
     if len(set(names)) != count:
         raise ValueError(f'two {what}s have the same label')
     return names
+
+
+def _places(points: Any, names: Sequence[str], leave_out: str) -> tuple[str, ...]:
+    """The measurement point of each channel: as given, or the node of its
+    DOF label."""
+    from .data import parse_dof
+
+    if leave_out not in LEAVE_OUT:
+        raise ValueError(f'the gauges are left out by {" or ".join(LEAVE_OUT)}, not '
+                         f'{leave_out!r}')
+    if points is not None:
+        said = tuple(str(p) for p in points)
+        if len(said) != len(names):
+            raise ValueError(f'{len(said)} points for {len(names)} gauges')
+        return said
+    if leave_out == 'channel':
+        return tuple(names)
+    nodes = [parse_dof(name)[0] for name in names]
+    if None in nodes:
+        raise ValueError(f'nothing says which point {names[nodes.index(None)]!r} is at, so a '
+                         'point cannot be left out whole: give the point of each gauge '
+                         '(`points`), or label the gauges by DOF, such as 12X+')
+    return tuple(str(node) for node in nodes)
 
 
 def _matrix(frequency: np.ndarray, density: Any, names: Sequence[str], what: str,
@@ -360,7 +396,9 @@ def _fit(phi: np.ndarray, weight: float | None) -> tuple[np.ndarray | None, floa
 @dataclass(frozen=True)
 class LeaveOneOut:
     """Each gauge predicted from the others and compared with what it
-    measured.
+    measured. A gauge here is one channel; `points` says which measurement
+    point each is at, and `leave_out` whether its whole point was left out
+    or it alone (`LEAVE_OUT`).
 
     `error_db` is (lines, gauges), 10 log10 of predicted over measured
     autospectrum, not a number where nothing was predicted or measured.
@@ -383,14 +421,18 @@ class LeaveOneOut:
     statistic: str
     limit: float
     reason: str
+    leave_out: str
+    points: tuple[str, ...]
 
 
 def leave_one_out(frequency: Any, density: Any, field_shapes: Any, mode_frequency: Any,
                   bands: Any, rule: ModeRule, *, allowed_db: float,
                   regularize: float | None = None, statistic: str = 'rms',
-                  gauges: Any = None) -> LeaveOneOut:
-    """Leave each gauge out in turn, predict it from the rest through the
-    modes, and read the error and the frequency the model is good to.
+                  gauges: Any = None, points: Any = None,
+                  leave_out: str = 'point') -> LeaveOneOut:
+    """Leave each measurement point out in turn, predict its gauges from
+    the rest through the modes, and read the error and the frequency the
+    model is good to.
 
     The bands are read upward, and the model stops at the first where the
     gauges' error passes `allowed_db` or where no gauge could be checked: a
@@ -406,6 +448,13 @@ def leave_one_out(frequency: Any, density: Any, field_shapes: Any, mode_frequenc
     statistic : {'rms', 'worst'}, default 'rms'
         How the gauges' band errors become the one number judged: their rms,
         or the largest. The default is this project's own.
+    points : sequence, optional
+        The measurement point each gauge is at, one name per channel. Read
+        from the labels when omitted (`gauges` as DOFs, 12X+ and 12Y+ at
+        one point), and refused when they do not say.
+    leave_out : {'point', 'channel'}, default 'point'
+        What is left out at a time (`LEAVE_OUT`). By channel is optimistic
+        wherever a point has more than one.
 
     Returns
     -------
@@ -416,32 +465,38 @@ def leave_one_out(frequency: Any, density: Any, field_shapes: Any, mode_frequenc
     modes = _modes(mode_frequency)
     phi = _phi(field_shapes, len(modes), 'field')
     names = _names(gauges, len(phi), 'gauge')
+    places = _places(points, names, leave_out)
     used = np.zeros(len(f), dtype=bool)
     used[np.concatenate(where)] = True
     s = _matrix(f, density, names, 'the field matrix', used)
     return _left_out(f, s, phi, modes, bands, where, rule, allowed_db, _weight(regularize),
-                     statistic, names)
+                     statistic, names, places, leave_out)
 
 
-def _left_out(f, s, phi, modes, bands, where, rule, allowed_db, weight, statistic, names):
+def _left_out(f, s, phi, modes, bands, where, rule, allowed_db, weight, statistic, names,
+              places, leave_out):
     if statistic not in STATISTICS:
         raise ValueError(f'the statistic is {" or ".join(STATISTICS)}, not {statistic!r}')
     if not (np.isfinite(allowed_db) and allowed_db > 0):
         raise ValueError(f'the allowed error is a number of dB above zero, not {allowed_db!r}')
     count = len(phi)
+    at = np.array(places)
+    groups = ([np.flatnonzero(at == place) for place in dict.fromkeys(places)]
+              if leave_out == 'point' else [np.array([g]) for g in range(count)])
     error = np.full((len(f), count), np.nan)
     band_db = np.full((len(bands), count), np.nan)
     for b, ((low, high), lines) in enumerate(zip(bands, where)):
         chosen = phi[:, rule.pick(modes, low, high)]
-        for g in range(count):
-            rest = np.delete(np.arange(count), g)
+        for left in groups:
+            rest = np.setdiff1d(np.arange(count), left)
             inverse, _condition, _used, refused = _fit(chosen[rest], weight)
             if refused or not len(lines):
                 continue
-            row = chosen[g] @ inverse
-            predicted = through(np.broadcast_to(row, (len(lines), 1, len(rest))),
-                                s[np.ix_(lines, rest, rest)])[:, 0, 0]
-            error[lines, g] = _decibels(np.maximum(np.real(predicted), 0.0), s[lines, g, g])
+            rows = chosen[left] @ inverse
+            predicted = np.real(np.einsum('lii->li', through(
+                np.broadcast_to(rows, (len(lines), *rows.shape)), s[np.ix_(lines, rest, rest)])))
+            error[np.ix_(lines, left)] = _decibels(np.maximum(predicted, 0.0),
+                                                   s[lines[:, None], left, left])
         band_db[b] = _root_mean_square(error[lines], axis=0)
     judged = np.full(len(bands), np.nan)
     for b, row in enumerate(band_db):
@@ -458,7 +513,8 @@ def _left_out(f, s, phi, modes, bands, where, rule, allowed_db, weight, statisti
                       f'over the {allowed_db:g} dB allowed')
             break
     return LeaveOneOut(f, tuple(bands), names, error, band_db, _root_mean_square(error, axis=0),
-                       judged, float(allowed_db), statistic, float(limit), reason)
+                       judged, float(allowed_db), statistic, float(limit), reason, leave_out,
+                       places)
 
 
 @dataclass(frozen=True)
@@ -485,7 +541,8 @@ class Expansion:
 def expand(frequency: Any, density: Any, field_shapes: Any, target_shapes: Any,
            mode_frequency: Any, bands: Any, rule: ModeRule, *, allowed_db: float,
            regularize: float | None = None, statistic: str = 'rms',
-           gauges: Any = None, targets: Any = None) -> Expansion:
+           gauges: Any = None, targets: Any = None, points: Any = None,
+           leave_out: str = 'point') -> Expansion:
     """Expand a field spectral density matrix to points not measured, band
     by band through the modes, with the leave-one-out check made beside it.
 
@@ -510,8 +567,8 @@ def expand(frequency: Any, density: Any, field_shapes: Any, target_shapes: Any,
         Accept a Tikhonov fit of this weight in a band whose gauges do not
         resolve its modes. Such bands are refused when omitted. A band the
         gauges do resolve is never regularized.
-    statistic : {'rms', 'worst'}, default 'rms'
-        As `leave_one_out` takes it.
+    statistic, points, leave_out
+        As `leave_one_out` takes them.
     gauges, targets : sequence of str, optional
         Labels.
 
@@ -533,6 +590,7 @@ def expand(frequency: Any, density: Any, field_shapes: Any, target_shapes: Any,
     target = _phi(target_shapes, len(modes), 'target')
     gauges = _names(gauges, len(field), 'gauge')
     targets = _names(targets, len(target), 'target')
+    places = _places(points, gauges, leave_out)
     weight = _weight(regularize)
     used = np.zeros(len(f), dtype=bool)
     used[np.concatenate(where)] = True
@@ -558,7 +616,8 @@ def expand(frequency: Any, density: Any, field_shapes: Any, target_shapes: Any,
     notes += [f'{fit.low:g} to {fit.high:g} Hz: a regularized fit, Tikhonov weight '
               f'{fit.weight:g}' for fit in fits if fit.weight is not None]
     check = _left_out(f, s, field, modes, edges, where, rule, allowed_db, weight, statistic,
-                      gauges)
+                      gauges, places, leave_out)
+    notes.append(LEAVE_OUT[leave_out])
     notes.append(f'the model is good to {check.limit:g} Hz: {check.reason}')
     return Expansion(f, out, gauges, targets, rule, tuple(fits), check,
                      (*notes, *CAUTIONS))
