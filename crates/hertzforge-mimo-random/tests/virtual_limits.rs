@@ -15,6 +15,7 @@ use hertzforge_mimo_random::{
 };
 use hertzforge_sdm::linalg::{self, Regularization};
 use hertzforge_sdm::{MatrixStack, C64};
+use std::f64::consts::PI;
 
 fn grid() -> Grid {
     Grid {
@@ -233,6 +234,122 @@ fn a_limited_rotation_stays_under_its_ceiling_and_the_record_says_where_it_acted
 #[test]
 fn the_default_law_runs_on_with_a_rotation_limited_on_a_few_lines() {
     hold_the_rotation("pinv_closed", 6);
+}
+
+/// Weights with a phase, as a filtered or delayed channel has. The held quantity is
+/// `w G w^H` with `G = E[x x^H]`: conjugating the weights, or transposing the form,
+/// gives another quantity, here one at least 6 dB lower, which a run holding it would
+/// report as under the ceiling.
+#[test]
+fn a_limit_with_complex_weights_holds_the_combination_and_not_its_conjugate() {
+    let p = StandardPlant::RigidPlate12x6.build();
+    let (mut cfg, table) = physical_config(&p, &grid(), 0.5);
+    // Drives largely coherent and a quarter turn apart, so controls are in quadrature.
+    let mut quarter = random_drive_sdm(6, &grid(), 0.0, 1);
+    let psd = 0.25 / (grid().band_hz.1 - grid().band_hz.0);
+    for l in grid().band().0..grid().band().1 {
+        for i in 0..6 {
+            for j in i..6 {
+                let turn = C64::from_polar(1.0, (i as f64 - j as f64) * PI / 2.0);
+                let c = if i == j { 1.0 } else { 0.9 };
+                quarter.set(l, i, j, turn * (c * psd));
+            }
+        }
+    }
+    cfg.reference = reference(
+        response_of(&exact_frf(&p, &grid()), &quarter, &grid()),
+        &grid(),
+    );
+    let (free, _) = run(
+        service(cfg.clone(), table.clone(), &p, &grid(), "v-complex-free"),
+        8,
+    );
+    assert!(free.state().is_running(), "{:?}", free.trip());
+    let (lo, hi) = free.band();
+    let h = exact_frf(&p, &grid());
+    // The exact density of a combination under a drive, `w (H G H^H) w^H` written out.
+    let density = |w: &MatrixStack, g: &hertzforge_sdm::HermitianStack| -> Vec<f64> {
+        let r = response_of(&h, g, &grid());
+        (0..free.lines())
+            .map(|l| {
+                let mut s = C64::new(0.0, 0.0);
+                for i in 0..w.cols() {
+                    for j in 0..w.cols() {
+                        s += w.get(0, 0, i) * r.get(l, i, j) * w.get(0, 0, j).conj();
+                    }
+                }
+                s.re
+            })
+            .collect()
+    };
+    let conjugate = |w: &MatrixStack| {
+        let mut c = w.clone();
+        for v in c.data_mut() {
+            *v = v.conj();
+        }
+        c
+    };
+    let db = |a: f64, b: f64| 10.0 * (a / b).log10();
+    let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
+    // Two controls in quadrature: of all pairs, the one whose conjugate is furthest below.
+    let mut best = (f64::NEG_INFINITY, MatrixStack::zeros(1, 1, 12));
+    for i in 0..12 {
+        for j in (0..12).filter(|&j| j != i) {
+            let mut w = MatrixStack::zeros(1, 1, 12);
+            w.set(0, 0, i, C64::new(1.0, 0.0));
+            w.set(0, 0, j, C64::new(0.0, 1.0));
+            let (a, b) = (
+                density(&w, free.drive_full_level()),
+                density(&conjugate(&w), free.drive_full_level()),
+            );
+            let least = (lo..hi)
+                .map(|l| db(a[l], b[l]))
+                .fold(f64::INFINITY, f64::min);
+            if least > best.0 {
+                best = (least, w);
+            }
+        }
+    }
+    let (apart, w) = best;
+    eprintln!("the combination is {apart:.1} dB over its conjugate on its closest line");
+    assert!(apart > 6.0, "{apart} dB");
+
+    let natural = density(&w, free.drive_full_level());
+    let (a, b) = (lo + (hi - lo) / 3, lo + (hi - lo) / 3 + 6);
+    let ceiling: Vec<f64> = natural
+        .iter()
+        .enumerate()
+        .map(|(l, v)| {
+            if (a..b).contains(&l) {
+                v * 10f64.powf(-0.2)
+            } else {
+                1e9
+            }
+        })
+        .collect();
+    let mut with = cfg;
+    with.virtual_limits = vec![limit("quadrature", w.clone(), ceiling.clone())];
+    let (svc, kept) = run(service(with, table, &p, &grid(), "v-complex-held"), 12);
+    assert!(svc.state().is_running(), "{:?}", svc.trip());
+    // Predicted: every loop's drive keeps the combination itself under its ceiling.
+    let mut worst = f64::NEG_INFINITY;
+    for k in &kept {
+        let d = density(&w, &k.drive_full);
+        for l in a..b {
+            worst = worst.max(db(d[l], ceiling[l]));
+        }
+    }
+    eprintln!("the combination against its ceiling, worst line of any loop: {worst:.3} dB");
+    assert!(worst < 0.25, "{worst} dB over the ceiling");
+    let trace = svc.virtual_limit_trace();
+    assert!((a..b).all(|l| trace.loops_acted[l] > 0));
+    // Measured, which the abort judges: over the band, what the last loop read is the
+    // combination's density and not its conjugate's.
+    let truth = density(&w, &kept.last().unwrap().drive_full);
+    let read: Vec<f64> = (lo..hi).map(|l| db(trace.psd_last[l], truth[l])).collect();
+    let off = mean(&read);
+    eprintln!("measured against exact, mean over the band: {off:.2} dB");
+    assert!(off.abs() < 1.5, "{off} dB");
 }
 
 /// The rigid plate with one more input, wired to the first control, and no noise.
