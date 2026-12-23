@@ -22,13 +22,16 @@
 //! setup is checked, when the run starts and never on the loop's thread.
 
 use super::adapter::{reference_dir, GridReference};
+use super::check::sig;
 use super::setup::{
-    bad, closed, number, numbers, obj, opt, text, ControlRow, ControlSpace, MimoSetup, Reference,
+    bad, closed, number, numbers, obj, opt, text, ControlRow, ControlSpace, MimoSetup, RealMatrix,
+    Reference,
 };
 use crate::protocol::{num, MethodError};
 use crate::table::{Item, Report};
-use hertzforge_mimo_random::VirtualLimit;
+use hertzforge_mimo_random::{pool, VirtualLimit};
 use hertzforge_reference::rigid::{RigidBodyGeometry, Sensor, DOF_LABELS};
+use hertzforge_sdm::linalg::{self, Regularization};
 use hertzforge_sdm::{MatrixStack, C64};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
@@ -42,6 +45,16 @@ pub const MAX_VIRTUAL_LIMITS: usize = 24;
 pub const MAX_CEILING_POINTS: usize = 65_536;
 /// The abort margin when none is given, dB (a limit channel's).
 pub const DEFAULT_ABORT_MARGIN_DB: f64 = 3.0;
+/// A ceiling more than this over the level the reference gives the combination, on every
+/// line, is warned about: the limit cannot act unless the response rises that much. The
+/// number is this project's own; no standard sets it. A ceiling with room left on purpose is
+/// some 10 or 20 dB up and gets no warning, a controlled response 30 dB (1000 times) over
+/// its reference is far past the abort band it has by default (6 dB), and a rotation's
+/// ceiling or weights in degrees where radians were meant (35 dB) is over it.
+pub const HEADROOM_WARN_DB: f64 = 30.0;
+/// The part of the sum of a combination's terms that rounding may leave when they cancel; a
+/// level under it is stated as this.
+const ROUNDING: f64 = 1e-12;
 /// How far a recomputed row may be from the setup's, relative to the row's largest
 /// weight.
 const ROW_TOL: f64 = 1e-6;
@@ -83,6 +96,20 @@ pub struct GridLimit {
     pub source: &'static str,
     /// One value, or one per line of the grid.
     pub ceiling_psd: Vec<f64>,
+    /// The ceiling over the level the reference gives the combination; `None` when the
+    /// reference does not say its level.
+    pub headroom: Option<Headroom>,
+}
+
+/// A ceiling over the density the reference gives the limit's combination, at full level,
+/// over the lines of the band. Below 0 the reference itself is over the ceiling.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Headroom {
+    pub low_db: f64,
+    pub high_db: f64,
+    /// The lines on which the reference is over the ceiling, of `lines`.
+    pub under: usize,
+    pub lines: usize,
 }
 
 impl GridLimit {
@@ -127,8 +154,71 @@ impl GridLimit {
         m.insert("ceiling_low".into(), num(lo));
         m.insert("ceiling_high".into(), num(hi));
         m.insert("abort_margin_db".into(), num(self.row.abort_margin_db));
+        let db = |x: fn(&Headroom) -> f64| {
+            self.headroom
+                .as_ref()
+                .map_or(Value::Null, |h| num(thousandths(x(h))))
+        };
+        m.insert("headroom_low_db".into(), db(|h| h.low_db));
+        m.insert("headroom_high_db".into(), db(|h| h.high_db));
         Value::Object(m)
     }
+
+    /// The warning this limit's headroom calls for, if any, on the setup's member `field`.
+    /// Only said: the limit is held as it was asked for.
+    fn headroom_warning(&self, field: String) -> Option<Item> {
+        let h = self.headroom?;
+        let label = &self.row.label;
+        if h.under > 0 {
+            return Some(Item::field(
+                "virtual_limit_under_reference",
+                field,
+                format!(
+                    "The reference itself is over the ceiling of virtual limit \"{label}\", by up \
+                     to {} dB, on {} of {} lines. The limit will hold the whole drive down there \
+                     from the start, and the controlled levels with it. Check the ceiling, the \
+                     weights and their units, or lower the reference there.",
+                    sig(-h.low_db, 3),
+                    h.under,
+                    h.lines
+                ),
+            ));
+        }
+        (h.low_db > HEADROOM_WARN_DB).then(|| {
+            Item::field(
+                "virtual_limit_out_of_reach",
+                field,
+                format!(
+                    "The ceiling of virtual limit \"{label}\" is {} dB or more over the level the \
+                     reference gives the combination, on every line. The limit cannot act unless \
+                     the response rises that much (this check warns above {HEADROOM_WARN_DB} dB). \
+                     Check the ceiling, the weights and their units.",
+                    sig(h.low_db, 3)
+                ),
+            )
+        })
+    }
+}
+
+/// `x` to three decimals, and 0 without a sign.
+fn thousandths(x: f64) -> f64 {
+    (x * 1e3).round() / 1e3 + 0.0
+}
+
+/// The headroom warnings of the limits [`on_grid`] gives for `setup`, in their order.
+pub fn headroom_warnings(setup: &MimoSetup, limits: &[GridLimit]) -> Vec<Item> {
+    let field = |k: usize| {
+        if k < setup.virtual_limits.len() {
+            format!("setup.channels.virtual_limits[{k}]")
+        } else {
+            "setup.channels.reference_limits".to_owned()
+        }
+    };
+    limits
+        .iter()
+        .enumerate()
+        .filter_map(|(k, l)| l.headroom_warning(field(k)))
+        .collect()
 }
 
 /// The limit channels as the validation report states them.
@@ -424,7 +514,78 @@ pub fn on_grid(setup: &MimoSetup, reference: &GridReference) -> Result<Vec<GridL
             .check(setup.controls.len(), lines)
             .map_err(|e| e.to_string())?;
     }
+    for l in &mut out {
+        l.headroom = headroom(l, setup, reference)?;
+    }
     Ok(out)
+}
+
+/// The ceiling of `limit` over the level the reference gives its combination, line by line
+/// (`w S w^H`, by the function the measured check works its level out with). Under virtual
+/// control the reference is on the controlled degrees of freedom `z = T c`, so the
+/// combination `w c` is `a z` when `w = a T` and is otherwise not in the reference: `None`.
+fn headroom(
+    limit: &GridLimit,
+    setup: &MimoSetup,
+    reference: &GridReference,
+) -> Result<Option<Headroom>, String> {
+    // Taken relative to the largest weight, which goes back in as decibels, so weights of
+    // any size the check lets through give a number.
+    let size = limit
+        .row
+        .weights
+        .iter()
+        .fold(0.0f64, |a, w| a.max(w.norm()));
+    let w: Vec<C64> = limit.row.weights.iter().map(|w| w / size).collect();
+    let a = match &setup.space {
+        ControlSpace::Physical => w,
+        ControlSpace::Virtual { response, .. } => match in_terms_of(&w, response)? {
+            Some(a) => a,
+            None => return Ok(None),
+        },
+    };
+    let n = a.len();
+    let r = &reference.spec;
+    let row = MatrixStack::from_vec(1, 1, n, a.clone()).map_err(|e| e.0)?;
+    let level = pool::congruence(&row, &r.sdm, r.band).map_err(|e| e.to_string())?;
+    let mut out: Option<Headroom> = None;
+    for line in r.band.0..r.band.1 {
+        let terms: f64 = (0..n)
+            .map(|i| a[i].norm() * r.sdm.get(line, i, i).re.max(0.0).sqrt())
+            .sum();
+        // A line the reference leaves at 0 has nothing to compare the ceiling with.
+        let p = level.get(line, 0, 0).re.max(ROUNDING * terms * terms);
+        if p <= 0.0 {
+            continue;
+        }
+        let db = 10.0 * (limit.ceiling(line).log10() - p.log10()) - 20.0 * size.log10();
+        let h = out.get_or_insert(Headroom {
+            low_db: f64::INFINITY,
+            high_db: f64::NEG_INFINITY,
+            under: 0,
+            lines: r.band.1 - r.band.0,
+        });
+        h.low_db = h.low_db.min(db);
+        h.high_db = h.high_db.max(db);
+        // Equal but for rounding is not over.
+        h.under += usize::from(db < -1e-6);
+    }
+    Ok(out)
+}
+
+/// `a` with `w = a T`, or `None` when no combination of the rows of `T` is `w`.
+fn in_terms_of(w: &[C64], t: &RealMatrix) -> Result<Option<Vec<C64>>, String> {
+    let entries = t.values.iter().map(|x| C64::new(*x, 0.0)).collect();
+    let m = MatrixStack::from_vec(1, t.rows, t.cols, entries).map_err(|e| e.0)?;
+    let (inverse, _) = linalg::pinv(&m, Regularization::None).map_err(|e| e.to_string())?;
+    let a: Vec<C64> = (0..t.rows)
+        .map(|r| (0..t.cols).map(|c| w[c] * inverse.get(0, c, r)).sum())
+        .collect();
+    let held = (0..t.cols).all(|c| {
+        let back: C64 = (0..t.rows).map(|r| a[r] * m.get(0, r, c)).sum();
+        (back - w[c]).norm() <= ROW_TOL
+    });
+    Ok(held.then_some(a))
 }
 
 fn grid_limit(
@@ -457,6 +618,7 @@ fn grid_limit(
         row,
         source,
         ceiling_psd,
+        headroom: None,
     })
 }
 
@@ -804,7 +966,7 @@ fn motions(
     t: &TableCoordinates,
     setup: &MimoSetup,
     dofs: &[String],
-    response: &super::setup::RealMatrix,
+    response: &RealMatrix,
 ) -> Result<Vec<VirtualLimitRow>, String> {
     let n_c = setup.controls.len();
     match_sensors(&t.sensors, &setup.controls)?;

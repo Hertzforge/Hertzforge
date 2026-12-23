@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { MimoValidation } from '$lib/protocol/mimo';
-import { combinationWords, limitLines, notHeldWords } from './limitWords';
+import { combinationWords, headroomWords, limitLines, notHeldWords } from './limitWords';
 
 const validation = (over: Partial<MimoValidation>): MimoValidation => ({
 	ok: true,
@@ -31,8 +31,8 @@ describe('the limits in force', () => {
 			validation({
 				limits: [{ channel: 5, label: 'Tip', unit: 'g', ceiling: 0.1, abort_margin_db: 3 }],
 				virtual_limits: [
-					{ label: 'Lean', source: 'setup', unit: 'g', controls: ['Front', 'Rear'], weights: [1, -1], ceiling_low: 0.01, ceiling_high: 0.04, abort_margin_db: 6 },
-					{ label: 'RZ', source: 'reference', unit: 'rad/s²', controls: ['Front', 'Rear'], weights: [2, -2], ceiling_low: 0.2, ceiling_high: 0.2, abort_margin_db: 3 }
+					{ label: 'Lean', source: 'setup', unit: 'g', controls: ['Front', 'Rear'], weights: [1, -1], ceiling_low: 0.01, ceiling_high: 0.04, abort_margin_db: 6, headroom_low_db: 4, headroom_high_db: 10 },
+					{ label: 'RZ', source: 'reference', unit: 'rad/s²', controls: ['Front', 'Rear'], weights: [2, -2], ceiling_low: 0.2, ceiling_high: 0.2, abort_margin_db: 3, headroom_low_db: null, headroom_high_db: null }
 				],
 				reference_motions: { sha256, motions: ['RZ'], held: true }
 			})
@@ -44,6 +44,14 @@ describe('the limits in force', () => {
 		]);
 		expect(lines[2].sha256).toBe(sha256);
 		expect(limitLines(null)).toEqual([]);
+	});
+
+	it('says a limit\'s headroom in words, a ceiling the reference is over and one it says nothing of included', () => {
+		const words = (headroom_low_db: number | null, headroom_high_db: number | null) => headroomWords({ headroom_low_db, headroom_high_db });
+		expect(words(4, 12.34)).toBe('Headroom at full level: 4 to 12.3 dB, the ceiling over the level the reference gives this combination.');
+		expect(words(10, 10)).toBe('Headroom at full level: 10 dB, the ceiling over the level the reference gives this combination.');
+		expect(words(-3, 10)).toBe('Headroom at full level: -3 to 10 dB. The reference itself is over the ceiling, by up to 3 dB, so the limit holds the drive down from the start.');
+		expect(words(null, null)).toBe('Headroom not known before the run: the reference does not say the level of this combination.');
 	});
 
 	it('names the motions a reference carries that the setup does not hold', () => {

@@ -996,7 +996,8 @@ holds an inline reference whole; `resolved.reference`, where the reference came 
 control space, its band as line indexes and in hertz and its line spacing;
 `resolved.channels`, the control channels with their bands, the drives with their
 ceilings, abort levels, peaks, shakers and moving masses, the limit channels, and
-`virtual_limits` when there are any, each with its weights, source, ceiling and margin;
+`virtual_limits` when there are any, each with its weights, source, ceiling, margin and
+headroom over the reference;
 `resolved.space` with any transformations; `resolved.law`, `resolved.estimation`,
 `resolved.identification`, `resolved.control` (the loop and averaging settings, the
 caps, the law's budget and misses, the ramps, the soft start), `resolved.schedule`;

@@ -1251,11 +1251,17 @@ impl MimoRunDriver for ServiceDriver {
             && !(setup.virtual_limits.is_empty() && setup.reference_limits.is_none())
         {
             let resolved = reference_on_grid(&setup).and_then(|r| {
-                limits::on_grid(&setup, &r)
-                    .map(|l| l.iter().map(|l| l.describe(&setup, r.spec.band)).collect())
+                limits::on_grid(&setup, &r).map(|l| {
+                    let said = limits::headroom_warnings(&setup, &l);
+                    let shown = l.iter().map(|l| l.describe(&setup, r.spec.band));
+                    (shown.collect(), said)
+                })
             });
             match resolved {
-                Ok(l) => v.virtual_limits = l,
+                Ok((shown, said)) => {
+                    v.virtual_limits = shown;
+                    v.report.warnings.extend(said);
+                }
                 Err(e) => v.report.errors.push(Item::field(
                     "virtual_limit_refused",
                     if setup.reference_limits.is_some() {

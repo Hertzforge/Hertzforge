@@ -390,6 +390,21 @@ A limit on one control with a weight of 1 is the same as a limit channel on that
   it is on, its ceiling, its margin, and whether it came from the setup or from the reference's file
   (with the start of that file's SHA-256). It is shown before arming and beside the run, and it is
   read from the service, so a limit another client set is listed too.
+- The setup's check states each virtual limit's **headroom**: how far its ceiling is over the level
+  the reference itself gives the combination at full level, the least and the greatest over the
+  band, in dB. The editor shows it beside the limit. It warns in two cases and changes nothing:
+  - The reference is over the ceiling on some line. The limit will then hold the drive down there
+    from the start, and the controlled levels with it. The warning says by how much and on how many
+    lines.
+  - The ceiling is more than 30 dB over that level on every line. The limit cannot act unless the
+    response rises that much, which more often means a slip in the weights, the ceiling or a unit
+    than a real limit. The 30 dB is this project's own number: room left on purpose is some 10 or
+    20 dB, a controlled response 30 dB over its reference is far past the default 6 dB abort band,
+    and degrees taken for radians are 35 dB.
+- The reference does not always say that level. Under virtual control it covers the controlled
+  motions only, so for a motion it leaves out, such as a limited yaw, the headroom is not known and
+  neither warning is given.
+- Weights so large or so small that no level can be worked out from them are refused.
 - A limit is held on what the controls measure. Motion the controls do not see is not limited.
 - The measured abort judges one loop's own estimate, which scatters. A level held exactly at its
   ceiling reads past the margin now and then by that scatter alone, and stops a run that is within

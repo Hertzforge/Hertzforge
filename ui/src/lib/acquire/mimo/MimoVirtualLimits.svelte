@@ -8,7 +8,7 @@
 	 */
 	import Findings from '../Findings.svelte';
 	import NumberField from '../NumberField.svelte';
-	import { density } from './limitWords';
+	import { density, headroomWords } from './limitWords';
 	import MimoLimitsInForce from './MimoLimitsInForce.svelte';
 	import { MAX_VIRTUAL_LIMITS, newVirtualLimit, rowName, strayWeights, type VirtualLimitDraft } from './mimoSetup';
 	import type { MimoState } from './mimoStore.svelte';
@@ -28,6 +28,10 @@
 	const held = $derived(mimo.heldCheck && (mimo.setupStatus === 'changed' || mimo.setupStatus === 'unread') ? mimo.heldCheck : null);
 	const motions = $derived(mimo.motions);
 	const holding = $derived(d.reference_limits !== null);
+
+	/** The limits of this setup as the service resolved them, its own rows first and in their order. */
+	const ownLimits = $derived((check?.virtual_limits ?? []).filter((l) => l.source === 'setup'));
+	const carriedLimits = $derived((check?.virtual_limits ?? []).filter((l) => l.source === 'reference'));
 
 	const at = (k: string) => E[`channels.virtual_limits.${k}`] ?? [];
 
@@ -123,6 +127,7 @@
 				</div>
 				<Findings items={at(`${i}.ceiling`).map((message) => ({ level: 'error' as const, message }))} />
 			{/if}
+			{#if ownLimits[i]}<p class="aq-small headroom" data-testid="mimo-virtual-{i}-headroom">{headroomWords(ownLimits[i])}</p>{/if}
 			<Findings items={others(i)} />
 		</div>
 	{/each}
@@ -140,6 +145,9 @@
 			</p>
 			{#if d.reference_limits}
 				<div class="row"><NumberField id="mv-ref-mar" label="Abort above the ceiling" unit="dB" bind:value={d.reference_limits.abort_margin_db} errors={E['channels.reference_limits.abort_margin_db'] ?? []} disabled={locked} testid="mimo-motions-margin" /></div>
+				{#each carriedLimits as l (l.label)}
+					<p class="aq-small" data-testid="mimo-motions-headroom">{l.label}: {headroomWords(l)}</p>
+				{/each}
 			{/if}
 		</div>
 	{/if}
@@ -174,6 +182,7 @@
 		border-top: 1px solid var(--line-1);
 	}
 
+	.headroom,
 	.motions p,
 	.motions h3 {
 		margin: 0;

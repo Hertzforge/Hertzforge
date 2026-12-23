@@ -488,7 +488,19 @@ fn a_virtual_limit_that_cannot_be_used_is_refused_by_name() {
         "on one line or",
     );
     refused(with(&|l| l.weights = row(12, f64::NAN)), "finite number");
+    refused(
+        with(&|l| l.weights = row(12, f64::INFINITY)),
+        "finite number",
+    );
     refused(with(&|l| l.weights = row(12, 0.0)), "every weight is zero");
+    // Finite and not zero, and the level worked out from them is neither: such a limit
+    // aborts on a level that is not a number, or never acts.
+    for bad in [1e200, 1e-200] {
+        refused(
+            with(&|l| l.weights = row(12, bad)),
+            "too large or too small",
+        );
+    }
     for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
         refused(with(&|l| l.ceiling_psd = vec![bad]), "positive number");
     }

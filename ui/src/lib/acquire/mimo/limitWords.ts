@@ -4,7 +4,7 @@
  * client sent the setup. Pure: nothing here decides a limit, it only says what the service holds.
  */
 
-import type { MimoValidation } from '$lib/protocol/mimo';
+import type { MimoValidation, MimoVirtualLimitInForce } from '$lib/protocol/mimo';
 import { formatNumber } from '$lib/viz/format';
 
 export interface LimitLine {
@@ -75,6 +75,17 @@ export function limitLines(v: MimoValidation | null): LimitLine[] {
 		};
 	});
 	return [...channels, ...virtual];
+}
+
+/** How far a virtual limit's ceiling is over the reference's own level, as the service worked it out. */
+export function headroomWords(l: Pick<MimoVirtualLimitInForce, 'headroom_low_db' | 'headroom_high_db'>): string {
+	const { headroom_low_db: low, headroom_high_db: high } = l;
+	if (low === null || high === null) return 'Headroom not known before the run: the reference does not say the level of this combination.';
+	const [a, b] = [formatNumber(low, 3), formatNumber(high, 3)];
+	const range = `Headroom at full level: ${a === b ? a : `${a} to ${b}`} dB`;
+	return low < 0
+		? `${range}. The reference itself is over the ceiling, by up to ${formatNumber(-low, 3)} dB, so the limit holds the drive down from the start.`
+		: `${range}, the ceiling over the level the reference gives this combination.`;
 }
 
 /** The limited motions the reference carries and the setup leaves alone, in words, or null. */

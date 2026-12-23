@@ -184,6 +184,14 @@ impl VirtualLimit {
                      give at least one control a weight"
                 ));
             }
+            // The level is the squared weights times a density: squares that overflow or
+            // vanish make it no number, or a zero that no ceiling is ever under.
+            if !row.map(|w| w.norm_sqr()).sum::<f64>().is_normal() {
+                return err(format!(
+                    "virtual limit \"{name}\": its weights are too large or too small to work a \
+                     level out from; give them in units that bring them nearer to 1"
+                ));
+            }
         }
         check_ceiling(
             &format!("virtual limit \"{name}\""),

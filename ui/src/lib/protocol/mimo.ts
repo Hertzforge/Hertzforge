@@ -154,6 +154,12 @@ export interface MimoVirtualLimitInForce {
 	ceiling_low: number;
 	ceiling_high: number;
 	abort_margin_db: number;
+	/**
+	 * The ceiling over the level the reference gives the combination at full level, the least and
+	 * the greatest over the band; null when the reference does not say that level.
+	 */
+	headroom_low_db: number | null;
+	headroom_high_db: number | null;
 }
 
 /** A limit channel as the run would hold it; the ceiling in the channel's unit squared per hertz. */

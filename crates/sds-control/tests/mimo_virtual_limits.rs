@@ -293,6 +293,14 @@ async fn a_virtual_limit_that_cannot_be_used_is_refused_by_name() {
             "1 weights for 4 controls",
         ),
         (changed("weights", json!([0, 0, 0, 0])), "only zero weights"),
+        (
+            changed("weights", json!([1e200, 0, 0, 0])),
+            "too large or too small",
+        ),
+        (
+            changed("weights", json!([1e-200, 0, 0, 0])),
+            "too large or too small",
+        ),
         (changed("ceiling", json!(0)), "ceiling is above 0"),
         (changed("ceiling", json!(-1)), "ceiling is above 0"),
         (
@@ -967,6 +975,180 @@ async fn a_margin_the_estimate_scatters_past_is_warned_about_and_not_changed() {
         )
         .await;
     assert_eq!(warned(&r, REASON).len(), 2);
+}
+
+const UNDER: &str = "virtual_limit_under_reference";
+const FAR: &str = "virtual_limit_out_of_reach";
+
+/// The setup check says how far each virtual limit's ceiling is over the level the
+/// reference itself gives the combination, cross terms and all, and warns of a limit that
+/// will hold the drive down from the start and of one that cannot act.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_ceiling_is_compared_with_what_the_reference_gives_the_combination() {
+    let svc = Service::with_options(real_options());
+    let addr = serve(svc).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c, table(4, 0, 4)).await;
+    let schema = Schema::load();
+    let s = setup(false);
+    let r = &s["reference"];
+    let per = HermitianStack::packed_len(4);
+    let entry = |line: usize, a: usize, b: usize| {
+        let k = line * per + HermitianStack::packed_index(4, a.min(b), a.max(b));
+        let v = C64::new(r["re"][k].as_f64().unwrap(), r["im"][k].as_f64().unwrap());
+        if a <= b {
+            v
+        } else {
+            v.conj()
+        }
+    };
+    let freqs = r["freqs_hz"].as_array().unwrap();
+    let lines = freqs.len();
+    // `w S w^H` on each line, summed here term by term.
+    let level = |w: &[C64; 4]| -> Vec<f64> {
+        (0..lines)
+            .map(|line| {
+                let mut p = C64::new(0.0, 0.0);
+                for a in 0..4 {
+                    for b in 0..4 {
+                        p += w[a] * entry(line, a, b) * w[b].conj();
+                    }
+                }
+                p.re
+            })
+            .collect()
+    };
+    let (one, i, o) = (C64::new(1.0, 0.0), C64::new(0.0, 1.0), C64::new(0.0, 0.0));
+    let w = [one, -one * 0.5 + i, o, i * 2.0];
+    let conjugate = level(&w.map(|x| x.conj()));
+    let p = level(&w);
+    let most = |p: &[f64]| p.iter().fold(0.0f64, |a, b| a.max(*b));
+    let least = |p: &[f64]| p.iter().fold(f64::INFINITY, |a, b| a.min(*b));
+    assert!(
+        p.iter()
+            .zip(&conjugate)
+            .any(|(a, b)| (10.0 * (a / b).log10()).abs() > 0.5),
+        "a conjugated weight would show"
+    );
+    let ask = |ceiling: Value, scale: f64| {
+        let mut s = s.clone();
+        s["channels"]["virtual_limits"] = json!([
+            {"label": "Lean", "ceiling": ceiling, "abort_margin_db": 6,
+             "weights": w.map(|x| x.re * scale), "weights_im": w.map(|x| x.im * scale)}]);
+        s
+    };
+    let db = |v: &Value, k: &str| {
+        v["validation"]["virtual_limits"][0][k]
+            .as_f64()
+            .unwrap_or_else(|| panic!("{k}: {v}"))
+    };
+    // A ceiling 20 dB over the highest line: the least headroom is 20 dB, and the
+    // greatest that and the spread of the lines.
+    let r = c
+        .ok(
+            "mimo_random.setup",
+            json!({"setup": ask(json!(most(&p) * 100.0), 1.0)}),
+        )
+        .await;
+    schema.assert_valid(&r["validation"], Some("mimoValidation"));
+    let spread = 10.0 * (most(&p) / least(&p)).log10();
+    assert!((db(&r, "headroom_low_db") - 20.0).abs() < 2e-3, "{r}");
+    assert!(
+        (db(&r, "headroom_high_db") - 20.0 - spread).abs() < 2e-3,
+        "{spread}: {r}"
+    );
+    assert!(warned(&r, UNDER).is_empty() && warned(&r, FAR).is_empty());
+
+    // 3 dB under on five lines and 10 dB over on the others.
+    let points: Vec<Value> = (0..lines)
+        .map(|k| {
+            let by = if (100..105).contains(&k) { -3.0 } else { 10.0 };
+            json!([freqs[k], p[k] * 10f64.powf(by / 10.0)])
+        })
+        .collect();
+    let r = c
+        .ok(
+            "mimo_random.setup",
+            json!({"setup": ask(json!(points), 1.0)}),
+        )
+        .await;
+    let said = warned(&r, UNDER);
+    assert_eq!(said.len(), 1, "{r}");
+    for words in ["\"Lean\"", "3 dB", &format!("5 of {lines} lines")] {
+        assert!(said[0].contains(words), "{words}: {said:?}");
+    }
+    let field = r["validation"]["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["reason"] == UNDER)
+        .unwrap()["field"]
+        .clone();
+    assert_eq!(field, "setup.channels.virtual_limits[0]");
+    assert!((db(&r, "headroom_low_db") + 3.0).abs() < 2e-3, "{r}");
+    assert!((db(&r, "headroom_high_db") - 10.0).abs() < 2e-3, "{r}");
+
+    // Out of reach is more than 30 dB over on every line, not on some.
+    for (over, warns) in [(29.0, false), (31.0, true)] {
+        let ceiling = json!(most(&p) * 10f64.powf(over / 10.0));
+        let r = c
+            .ok("mimo_random.setup", json!({"setup": ask(ceiling, 1.0)}))
+            .await;
+        let said = warned(&r, FAR);
+        assert_eq!(said.len(), usize::from(warns), "{over}: {r}");
+        assert!(warned(&r, UNDER).is_empty());
+        if warns {
+            assert!(
+                said[0].contains("31 dB") && said[0].contains("30 dB"),
+                "{said:?}"
+            );
+        }
+    }
+    // Weights of extreme size that can still be worked with: said, in numbers.
+    for (scale, reason, low) in [(1e140, UNDER, -2800.0), (1e-140, FAR, 2800.0)] {
+        let r = c
+            .ok(
+                "mimo_random.setup",
+                json!({"setup": ask(json!(most(&p)), scale)}),
+            )
+            .await;
+        schema.assert_valid(&r["validation"], Some("mimoValidation"));
+        assert_eq!(warned(&r, reason).len(), 1, "{scale}: {r}");
+        assert!((db(&r, "headroom_low_db") - low).abs() < 2e-3, "{r}");
+    }
+}
+
+/// Under virtual control the reference says the level of a combination of the controlled
+/// motions and of no other: a motion it leaves out has no headroom to state, and none is
+/// made up.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_headroom_of_a_motion_the_reference_leaves_out_is_not_known() {
+    let svc = Service::with_options(real_options());
+    let addr = serve(svc).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c, corner_table()).await;
+    let dir = std::env::temp_dir().join(format!("sds-mimo-headroom-{}", std::process::id()));
+    let reference = table_reference(&dir, 40.0);
+    let mut s = table_setup(&dir, &reference);
+    // Twice X less Y, both specified at 1e-6 with no coherence: 5e-6.
+    let t = transformation();
+    let both: Vec<f64> = (0..12).map(|k| 2.0 * t[k] - t[12 + k]).collect();
+    s["channels"]["virtual_limits"] =
+        json!([{"label": "Both", "weights": both, "ceiling": 5e-5, "abort_margin_db": 6}]);
+    let r = c.ok("mimo_random.setup", json!({ "setup": s })).await;
+    Schema::load().assert_valid(&r["validation"], Some("mimoValidation"));
+    let l = &r["validation"]["virtual_limits"];
+    assert_eq!(l[0]["label"], "Both");
+    for k in ["headroom_low_db", "headroom_high_db"] {
+        assert!((l[0][k].as_f64().unwrap() - 10.0).abs() < 2e-3, "{k}: {l}");
+        assert_eq!(l[1]["label"], "RZ");
+        assert!(
+            l[1].as_object().unwrap().contains_key(k) && l[1][k].is_null(),
+            "{l}"
+        );
+    }
+    assert!(warned(&r, UNDER).is_empty() && warned(&r, FAR).is_empty());
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 /// A client that did not send the setup is told each limit in force: the limit channels

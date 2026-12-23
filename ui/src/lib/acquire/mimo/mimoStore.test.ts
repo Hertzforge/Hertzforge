@@ -246,6 +246,26 @@ describe('the MIMO Random store', () => {
 		expect(mimo.setup.reference_limits).toBeNull();
 	});
 
+	it('shows the headroom warnings on the limit they are of, and does not hold back Apply', async () => {
+		const { mimo, answer } = await screen();
+		const under = 'The reference itself is over the ceiling of virtual limit "Lean".';
+		const far = 'The limit cannot act.';
+		answer({
+			...VALIDATION, ok: true, errors: [],
+			warnings: [
+				{ reason: 'virtual_limit_under_reference', field: 'setup.channels.virtual_limits[0]', message: under },
+				{ reason: 'virtual_limit_out_of_reach', field: 'setup.channels.virtual_limits[1]', message: far }
+			]
+		});
+		mimo.setup.reference.acceptRepair = true;
+		await mimo.buildReference();
+		await mimo.checkSetup();
+		expect(mimo.fieldWarnings['channels.virtual_limits.0']).toEqual([under]);
+		expect(mimo.fieldWarnings['channels.virtual_limits.1']).toEqual([far]);
+		expect(mimo.counts.channels.warnings).toBe(2);
+		expect(mimo.setupErrorCount).toBe(0);
+	});
+
 	it('shows the false-abort warning on the frames per loop, and does not hold back Apply', async () => {
 		const { mimo, answer } = await screen();
 		const said = 'A limit held exactly at its ceiling would abort by scatter.';
