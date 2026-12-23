@@ -124,7 +124,7 @@ def test_the_exponent_has_no_default():
 def test_a_record_that_is_not_realizable_is_reported_and_the_average_repaired():
     bad = np.tile(np.array([[1, .9, -.9], [.9, 1, .9], [-.9, .9, 1]], dtype=complex),
                   (F.size, 1, 1))
-    made = derive_annex([_record(bad, label='run 1')], **SAME)
+    made = derive_annex([_record(bad, label='run 1')], **SAME, repair='nearest')
     assert not made.records[0].realizable
     # eigenvalues of that matrix: 1 - 2(0.9) and 1 + 0.9 twice
     assert np.allclose(made.records[0].smallest_eigenvalue, -0.8)
@@ -132,7 +132,7 @@ def test_a_record_that_is_not_realizable_is_reported_and_the_average_repaired():
     assert made.repairs[0].stage == 'average' and made.repairs[0].frequencies.size == 20
     assert made.realizability().realizable
     assert np.allclose(made.autospectra, 1.0)
-    # the repair is `made_realizable`'s own
+    # this repair, asked for by name, is `made_realizable`'s own
     said = from_levels(F[1:], np.ones((20, 3)), NAMES, cross='none')
     spec = Specification(F[1:], np.moveaxis(bad[1:], 0, 2).reshape(9, -1),
                          response_dof=np.repeat(NAMES, 3).tolist(),
@@ -439,3 +439,66 @@ def test_a_repair_is_written_into_the_provenance(tmp_path):
     repair = made.to_native(df_hz=5.0, lines=21).provenance['repair']
     assert repair['lines_repaired'] == 20 and repair['eigenvalues_clamped'] == 20
     assert repair['max_coherence_change'] == pytest.approx(0.81 - 0.5, abs=1e-6)
+
+
+# ---- the annex's repair --------------------------------------------------------
+
+def _severe(size, seed=0, lines=400, zero=False):
+    """Four channels, every pair at magnitude `size` and a phase drawn at
+    random, which no signals have on most lines; with `zero`, the first pair
+    measured at no coherence at all."""
+    rng = np.random.default_rng(seed)
+    c = np.tile(np.eye(4, dtype=complex), (lines, 1, 1))
+    for i in range(4):
+        for j in range(i):
+            c[:, i, j] = size * np.exp(2j * np.pi * rng.uniform(size=lines))
+            c[:, j, i] = np.conj(c[:, i, j])
+    if zero:
+        c[:, 0, 1] = c[:, 1, 0] = 0.0
+    return RecordMatrix(np.arange(1.0, lines + 1), c, tuple('abcd'), 60, 1.0, 'g')
+
+
+def _rises(made, record):
+    return (np.abs(coherency(made.matrix)) - np.abs(record.matrix)).max(axis=(1, 2))
+
+
+@pytest.mark.parametrize('zero', [False, True])
+def test_the_annex_repair_passes_cholesky_and_raises_no_coherence(zero):
+    record = _severe(0.93 if zero else 0.9, zero=zero)
+    made = derive_annex([record], **SAME)
+    broken = np.linalg.eigvalsh(record.matrix)[:, 0] < 0
+    assert broken.sum() > 100
+    np.linalg.cholesky(made.matrix)                   # raises on any line that fails
+    assert _rises(made, record).max() < 1e-12
+    assert made.repairs[0].stage == 'average' and made.repairs[0].how == 'reduced'
+    # one factor a line: every pair's coherence falls by the same share
+    pairs = np.triu_indices(4, 1)
+    kept = np.abs(coherency(made.matrix))[:, pairs[0], pairs[1]][:, 1:]
+    assert np.allclose(kept, kept[:, :1]) and kept.min() < 0.9 * kept.max()
+    if zero:
+        assert np.all(made.matrix[:, 0, 1] == 0)
+
+
+def test_an_average_that_is_only_semi_definite_is_reduced_and_reported():
+    x = np.exp(1j * np.arange(3.0))
+    single = np.tile(np.outer(np.conj(x), x), (F.size, 1, 1))
+    made = derive_annex([_record(single)], **SAME)
+    np.linalg.cholesky(made.matrix)
+    (repair,) = made.repairs
+    assert repair.frequencies.size == 20 and repair.negative == 0
+    assert 'not positive definite' in repair.describe()
+    assert repair.coherence_change < 1e-8
+
+
+def test_the_nearest_matrix_is_an_option_that_says_it_is_not_the_annexs():
+    record = _severe(0.9)
+    made = derive_annex([record], **SAME, repair='nearest')
+    assert made.repairs[0].how == 'nearest' and made.settings['repair'] == 'nearest'
+    assert made.realizability().realizable and _rises(made, record).max() > 1e-3
+    assert any('not the annex' in note for note in made.notes)
+    assert derive_annex([record], **SAME).settings['repair'] == 'reduced'
+    with pytest.raises(ValueError, match='repair is'):
+        derive_annex([record], **SAME, repair='clamp')
+    # a pair measured under the noise threshold is not given back by it
+    zero = derive_annex([_severe(0.93, zero=True)], **SAME, repair='nearest')
+    assert np.all(zero.matrix[:, 0, 1] == 0)

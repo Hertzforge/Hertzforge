@@ -24,8 +24,8 @@ each entry is not, in general, and is not offered.
 
 **The method 'annex'** (`derive_annex`) follows the outline for the
 spectral density domain in Annex E of the multi-exciter method of
-MIL-STD-810H: the weighted average, a repair where it is not realizable,
-the levels scaled channel by channel, the time compressed channel by
+MIL-STD-810H: the weighted average, a repair where it is not positive
+definite, the levels scaled channel by channel, the time compressed channel by
 channel, and a margin for variation between units. The scaling is
 
     S_new = D S D,   D diagonal and real,
@@ -78,15 +78,21 @@ one asked for is under `ANNEX_COHERENCE_FLOOR`, offered as
 **Cross terms in chosen bands.** `cross_bands` keeps the cross terms
 inside the bands given and sets them to zero elsewhere.
 
-**Repairs.** Setting a pair to zero can make a realizable matrix
-unrealizable, so the matrix is judged again after it. A repair is one of
-two: the nearest realizable matrix with the same diagonal
-(`matrix_checks.check_spectral_matrix`, the repair `made_realizable`
-makes), used on the average, and every cross term reduced by one factor
-until the matrix is positive definite (`reduced_cross_terms`), which is
-what the annex describes. The second is used after a pair was zeroed,
-because the nearest matrix would put a value back in the pair. Every line
-repaired is on the result.
+**Repairs.** Where the average is not positive definite, every cross term
+of the line is reduced by one factor until it is
+(`reduced_cross_terms`), so that its Cholesky decomposition exists. That
+is the annex's own step (`repair='reduced'`, the default): it raises no
+coherence, moves no phase and leaves a pair at zero there. Setting a pair
+to zero can make a matrix unrealizable, so the matrix is judged again
+after it and repaired the same way.
+
+`repair='nearest'` uses, on the average alone, the nearest realizable
+matrix with the same diagonal (`matrix_checks.check_spectral_matrix`, the
+repair `made_realizable` makes). It is not the annex's step, and the
+result says so: it moves the cross terms least as a whole, but it can
+raise a coherence, and the matrix it gives is singular. Whatever the
+repair, a pair is judged against the noise threshold by its coherence as
+averaged. Every line repaired is on the result.
 
 **When only levels exist** (`from_levels`), the cross terms are none, or
 those of the response to uncorrelated drives (`minimum_drive_coherency`),
@@ -149,6 +155,11 @@ COHERENCE_CONFIDENCE = 0.95
 #: brought when the cross terms are reduced: enough that rounding leaves
 #: the matrix positive definite, and the project's own choice
 REDUCED_MARGIN = 1e-9
+
+#: how an average that is not positive definite is repaired, the default
+#: first: every cross term reduced by one factor, the annex's step, or the
+#: nearest realizable matrix, which is not
+REPAIRS = ('reduced', 'nearest')
 
 #: the methods `derive` takes, the default first
 METHODS = ('annex', 'limit_rebuild')
@@ -236,7 +247,8 @@ class RecordCheck:
 
 @dataclass(frozen=True, eq=False)
 class Repair:
-    """Lines whose cross terms were changed to make them realizable."""
+    """Lines whose cross terms were changed: to be positive definite when
+    `how` is 'reduced', to be realizable when it is 'nearest'."""
 
     #: when it was made: 'average' or 'cross terms'
     stage: str
@@ -252,10 +264,13 @@ class Repair:
 
     def describe(self) -> str:
         """What was repaired, where and by how much, in a sentence."""
-        how = ('replaced by the nearest realizable matrix with the same levels'
-               if self.how == 'nearest' else 'had every cross term reduced by one factor')
+        if self.how == 'nearest':
+            was = 'realizable'
+            how = 'were replaced by the nearest realizable matrix with the same levels'
+        else:
+            was, how = 'positive definite', 'had every cross term reduced by one factor'
         return (f'{self.frequencies.size} lines from {self.frequencies[0]:g} to '
-                f'{self.frequencies[-1]:g} Hz were not realizable after the {self.stage} '
+                f'{self.frequencies[-1]:g} Hz were not {was} after the {self.stage} '
                 f'step and {how}; the largest coherence change is '
                 f'{self.coherence_change:.3g}')
 
@@ -632,9 +647,12 @@ def reduced_cross_terms(coherence_matrix: np.ndarray) -> tuple[np.ndarray, np.nd
 
 def _repaired(f: np.ndarray, c: np.ndarray, channels: Sequence[str], stage: str,
               how: str) -> tuple[np.ndarray, list[Repair]]:
-    """The coherence matrix made realizable where it is not."""
+    """The coherence matrix repaired where it needs it: where it is not
+    realizable for 'nearest', not positive definite for 'reduced'."""
     reading = judge_lines(f, c, channels)
-    failing = reading.failing
+    # half the margin, so that a line already brought to it is let be
+    failing = (reading.failing if how == 'nearest'
+               else reading.smallest < 0.5 * REDUCED_MARGIN)
     if not failing.any():
         return c, []
     if how == 'nearest':
@@ -650,12 +668,14 @@ def _repaired(f: np.ndarray, c: np.ndarray, channels: Sequence[str], stage: str,
                           float(change.max()))]
 
 
-def _with_cross_rules(f: np.ndarray, c: np.ndarray, channels: Sequence[str],
+def _with_cross_rules(f: np.ndarray, c: np.ndarray, measured: np.ndarray,
+                      channels: Sequence[str],
                       averages: np.ndarray | None, confidence: float | None,
                       floor: float, bands: Any
                       ) -> tuple[np.ndarray, list[Zeroed], list[Repair]]:
     """The coherence matrix with untrusted and unwanted pairs at zero, and
-    judged again."""
+    judged again. Whether a pair is noise is read from `measured`, the
+    average before any repair; the floor is on the coherence asked for."""
     if not (np.isfinite(floor) and 0.0 <= floor <= 1.0):
         raise ValueError(f'a coherence floor is from 0 to 1, not {floor:g}')
     n = len(channels)
@@ -677,10 +697,13 @@ def _with_cross_rules(f: np.ndarray, c: np.ndarray, channels: Sequence[str],
     for i in range(n):
         for j in range(i + 1, n):
             # the pair is trusted no further than its worse channel
-            least = np.maximum(np.maximum(threshold[:, i], threshold[:, j]), floor)
+            least = np.maximum(threshold[:, i], threshold[:, j])
             held = c[:, i, j] != 0
-            # one average reads a coherence of one whatever the channels do
-            low = held & ((np.abs(c[:, i, j]) ** 2 < least) | (least >= 1.0))
+            read = np.abs(measured[:, i, j]) ** 2
+            # one average reads a coherence of one whatever the channels do,
+            # and a repair gives no pair a coherence it was measured without
+            low = held & ((read < least) | (least >= 1.0) | (read == 0)
+                          | (np.abs(c[:, i, j]) ** 2 < floor))
             cut = low | (held & outside)
             out[cut, i, j] = out[cut, j, i] = 0.0
             if cut.any():
@@ -897,15 +920,24 @@ def limit_levels(**settings: Any) -> LevelRule:
 def rebuild(c: Combined, method: str, rule: LevelRule, *,
             coherence_confidence: float | None = COHERENCE_CONFIDENCE,
             coherence_floor: float = 0.0,
-            cross_bands: Sequence[tuple[float, float]] | None = None) -> ReferenceMatrix:
+            cross_bands: Sequence[tuple[float, float]] | None = None,
+            repair: str = REPAIRS[0]) -> ReferenceMatrix:
     """D C D: the levels a rule gives, and the averaged coherency after the
     cross-term rules and their repairs."""
-    c0, first = _repaired(c.frequencies, coherency(c.average), c.channels, 'average',
-                          'nearest')
+    if repair not in REPAIRS:
+        raise ValueError(f'the repair is {" or ".join(map(repr, REPAIRS))}, not {repair!r}')
+    measured = coherency(c.average)
+    c0, first = _repaired(c.frequencies, measured, c.channels, 'average', repair)
     kept, zeroed, second = _with_cross_rules(
-        c.frequencies, c0, c.channels, c.averages, coherence_confidence, coherence_floor,
-        cross_bands)
+        c.frequencies, c0, measured, c.channels, c.averages, coherence_confidence,
+        coherence_floor, cross_bands)
     levels, rows, settings, notes = rule(c)
+    if repair == 'nearest':
+        singular = np.linalg.eigvalsh(kept)[:, 0] < 0.5 * REDUCED_MARGIN
+        if first or singular.any():
+            notes.append('the nearest-matrix repair was asked for, which is not the annex\'s '
+                         f'step: {int(singular.sum())} lines of the reference are not positive '
+                         'definite')
     matrix = _congruence(kept, np.sqrt(levels))
     at = np.arange(len(c.channels))
     matrix[:, at, at] = levels
@@ -917,7 +949,8 @@ def rebuild(c: Combined, method: str, rule: LevelRule, *,
     return ReferenceMatrix(
         c.frequencies, matrix, c.channels, c.units, method, said,
         {**settings, 'coherence_confidence': coherence_confidence,
-         'coherence_floor': float(coherence_floor) or None, 'cross_bands': bands},
+         'coherence_floor': float(coherence_floor) or None, 'cross_bands': bands,
+         'repair': repair},
         tuple(rows), c.source, c.checks, c.average, c.diagonals.max(axis=0),
         tuple(first + second), tuple(zeroed), (*c.notes, *notes))
 
@@ -929,8 +962,8 @@ def derive_annex(records: Sequence[RecordMatrix], *, exponent: float | Sequence[
                  accept_above_cap: str = '', band: tuple[float, float] | None = None,
                  coherence_confidence: float | None = COHERENCE_CONFIDENCE,
                  coherence_floor: float = 0.0,
-                 cross_bands: Sequence[tuple[float, float]] | None = None
-                 ) -> ReferenceMatrix:
+                 cross_bands: Sequence[tuple[float, float]] | None = None,
+                 repair: str = REPAIRS[0]) -> ReferenceMatrix:
     """A reference by the standard's outline (see the module's text).
 
     Parameters
@@ -956,13 +989,16 @@ def derive_annex(records: Sequence[RecordMatrix], *, exponent: float | Sequence[
         Zero a pair where its coherence is under this, too.
     cross_bands : sequence of (float, float), optional
         Keep cross terms in these bands alone.
+    repair : str, default 'reduced'
+        One of `REPAIRS`, for an average that is not positive definite. The
+        default is the annex's.
     """
     rule = annex_levels(exponent=exponent, service_seconds=service_seconds,
                         test_seconds=test_seconds, margin_db=margin_db,
                         accept_above_cap=accept_above_cap)
     return rebuild(combine(records, band), 'annex', rule,
                    coherence_confidence=coherence_confidence,
-                   coherence_floor=coherence_floor, cross_bands=cross_bands)
+                   coherence_floor=coherence_floor, cross_bands=cross_bands, repair=repair)
 
 
 def derive_limit_rebuild(records: Sequence[RecordMatrix], *, statistic: str = 'tolerance',
@@ -970,7 +1006,7 @@ def derive_limit_rebuild(records: Sequence[RecordMatrix], *, statistic: str = 't
                          coherence_confidence: float | None = COHERENCE_CONFIDENCE,
                          coherence_floor: float = 0.0,
                          cross_bands: Sequence[tuple[float, float]] | None = None,
-                         **limit: Any) -> ReferenceMatrix:
+                         repair: str = REPAIRS[0], **limit: Any) -> ReferenceMatrix:
     """A reference with a statistical limit for its levels and the records'
     averaged coherence and phase: this project's own proposal, not standard
     practice, and the result says so (`proposed`, `standing`).
@@ -984,7 +1020,7 @@ def derive_limit_rebuild(records: Sequence[RecordMatrix], *, statistic: str = 't
     return rebuild(combine(records, band), 'limit_rebuild',
                    limit_levels(statistic=statistic, **limit),
                    coherence_confidence=coherence_confidence,
-                   coherence_floor=coherence_floor, cross_bands=cross_bands)
+                   coherence_floor=coherence_floor, cross_bands=cross_bands, repair=repair)
 
 
 def derive(records: Sequence[RecordMatrix], method: str = 'annex',

@@ -73,6 +73,7 @@ from ..units import dimension_of, si_factor
 from .matrix_checks import flagged_runs
 from .reference_matrix import (
     COHERENCE_CONFIDENCE,
+    REPAIRS,
     LevelRule,
     RecordMatrix,
     ReferenceMatrix,
@@ -579,7 +580,7 @@ def derive_table_reference(
         coherence_confidence: float | None = COHERENCE_CONFIDENCE,
         coherence_floor: float = 0.0,
         cross_bands: Sequence[tuple[float, float]] | None = None,
-        **settings: Any) -> TableReference:
+        repair: str = REPAIRS[0], **settings: Any) -> TableReference:
     """A reference for the motions of a rigid part, from its sensors.
 
     Parameters
@@ -604,7 +605,7 @@ def derive_table_reference(
         A limited motion's ceiling, a density or one per line of the
         reference, in the motion's unit squared per hertz. A limited motion
         not named takes the level the method gives it.
-    band, coherence_confidence, coherence_floor, cross_bands
+    band, coherence_confidence, coherence_floor, cross_bands, repair
         As for `derive_annex`.
     """
     states = motion_states(None, **states)
@@ -629,7 +630,8 @@ def derive_table_reference(
     reference = rebuild(combine(only(specified), band), method,
                         _rule(method, settings, specified),
                         coherence_confidence=coherence_confidence,
-                        coherence_floor=coherence_floor, cross_bands=cross_bands)
+                        coherence_floor=coherence_floor, cross_bands=cross_bands,
+                        repair=repair)
     dims = dict(zip(MOTIONS, geometry.dimensions()))
     reference = replace(
         reference, dimensions=tuple(dims[m] for m in specified),
@@ -675,7 +677,7 @@ def derive_transformed_reference(
         coherence_confidence: float | None = COHERENCE_CONFIDENCE,
         coherence_floor: float = 0.0,
         cross_bands: Sequence[tuple[float, float]] | None = None,
-        **settings: Any) -> ReferenceMatrix:
+        repair: str = REPAIRS[0], **settings: Any) -> ReferenceMatrix:
     """A reference in coordinates the caller defines: y = T x, for `matrix`
     any full-row-rank matrix of rows x channels (a mean and differences,
     say), with a label and a unit per row. The rest is as for
@@ -684,6 +686,7 @@ def derive_transformed_reference(
     rows = [transformed_record(r, matrix, labels, units) for r in records]
     made = rebuild(combine(rows, band), method, _rule(method, settings, tuple(labels)),
                    coherence_confidence=coherence_confidence,
-                   coherence_floor=coherence_floor, cross_bands=cross_bands)
+                   coherence_floor=coherence_floor, cross_bands=cross_bands,
+                   repair=repair)
     return replace(made, transform=ResponseTransform(np.asarray(matrix), tuple(labels),
                                                      records[0].channels))
