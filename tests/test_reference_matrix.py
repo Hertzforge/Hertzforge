@@ -562,6 +562,10 @@ def test_the_nearest_matrix_is_an_option_that_says_it_is_not_the_annexs():
     # a pair measured under the noise threshold is not given back by it
     zero = derive_annex([_severe(0.93, zero=True)], **SAME, repair='nearest')
     assert np.all(zero.matrix[:, 0, 1] == 0)
+    # nor with no threshold asked for
+    zero = derive_annex([_severe(0.93, zero=True)], **SAME, repair='nearest',
+                        coherence_confidence=None)
+    assert np.all(zero.matrix[:, 0, 1] == 0)
 
 
 # ---- small silent cases ---------------------------------------------------------

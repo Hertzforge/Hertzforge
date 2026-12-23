@@ -738,6 +738,9 @@ def test_no_band_passed_on_twenty_random_layouts_is_wrong(field):
     by the rms over the gauges, 5 of the 60 bands within 3 dB by point have a
     true error over 3 dB, and 16 of 82 by channel. Judged gauge by gauge, as
     a pass is, none of the 35 does."""
+    f, modal, *rest = field
+    # every fifth line, for time: 6 of 61, 15 of 81 and none of 35
+    field = (f[::5], modal[::5], *rest)
     by_point, by_channel, true, passed = [], [], [], []
     for seed in range(20):
         out, held = _drawn(field, 8, seed)

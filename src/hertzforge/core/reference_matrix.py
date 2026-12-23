@@ -106,6 +106,9 @@ names the lines and how far the levels were from being met.
 
 References
 ----------
+The outline the annex method follows is the first; the threshold on a
+coherence is from the distribution in the second.
+
 1. MIL-STD-810H with Change 1 (2022), *Environmental Engineering
    Considerations and Laboratory Tests*, Method 527.2, Annex E:
    paragraphs 4.5.3 (time compression), 4.5.5.1 (independent drives), 4.7
@@ -113,8 +116,7 @@ References
 2. Carter, G. C., Knapp, C. H., & Nuttall, A. H. (1973). "Estimation of
    the magnitude-squared coherence function via overlapped fast Fourier
    transform processing." *IEEE Transactions on Audio and
-   Electroacoustics*, 21(4), 337-344. The distribution of a coherence
-   estimate.
+   Electroacoustics*. The distribution of a coherence estimate.
 """
 
 from __future__ import annotations

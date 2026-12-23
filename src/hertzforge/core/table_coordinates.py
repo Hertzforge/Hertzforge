@@ -93,6 +93,9 @@ by six matrix of that rule (`point_change`). It needs all six motions.
 
 References
 ----------
+Rigid-body kinematics and a least-squares fit are standard; these are where
+the practice, the residual's reading and the conditioning are set out.
+
 1. MIL-STD-810H with Change 1 (2022), *Environmental Engineering
    Considerations and Laboratory Tests*, Method 527.2, Annex E. The runs of
    a multi-exciter test written as motion degrees of freedom before they

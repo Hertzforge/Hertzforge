@@ -526,6 +526,7 @@ def test_a_moved_reference_says_where_its_cross_terms_were_set():
     # a second move still names the point the reference was derived at
     twice = moved.moved((0.0, 0.0, 0.0))
     assert twice.reference.cross_terms == said
+    assert twice.derived_at == moved.derived_at == geometry.reference_point
     notes = [n for n in twice.reference.notes if 'were set with the motions at' in n]
     assert len(notes) == 1 and '(0.2, 0.15, 0) m' in notes[0]
 
