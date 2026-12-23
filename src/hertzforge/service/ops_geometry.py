@@ -169,6 +169,14 @@ def part_link(kind: str, name: str) -> str:
 #: the kinds of coordinate system a node can be placed in, each a node table of its own
 PLACEMENTS = ('cartesian', 'cylindrical', 'spherical')
 
+#: what a node's three coordinates are in each kind of system, as (name, unit): a length,
+#: in whatever unit lengths are in, where the unit is None
+COORDINATES = {
+    'cartesian': (('X', None), ('Y', None), ('Z', None)),
+    'cylindrical': (('R', None), ('θ', '°'), ('Z', None)),
+    'spherical': (('R', None), ('θ from Z', '°'), ('φ', '°')),
+}
+
 
 def node_placements(geometry: Any) -> np.ndarray:
     """Per node, the kind of system it is placed in (`PLACEMENTS`): a node placed in a
@@ -219,10 +227,8 @@ def entity_columns(geometry: Any, kind: str, placement: str = '') -> list[str]:
     as those systems do, each in its own unit, angles in degrees."""
     unit = 'm' if geometry.units_defined else 'units undefined'
     if kind == 'nodes':
-        coordinates = {
-            'cylindrical': [f'R [{unit}]', 'θ [°]', f'Z [{unit}]'],
-            'spherical': [f'R [{unit}]', 'θ from Z [°]', 'φ [°]'],
-        }.get(placement, [f'X [{unit}]', f'Y [{unit}]', f'Z [{unit}]'])
+        coordinates = [f'{name} [{own or unit}]'
+                       for name, own in COORDINATES[placement or 'cartesian']]
         return ['Node', *coordinates, 'Placement CS', 'Displacement CS']
     if kind == 'coordinate_systems':
         return ['CS', 'Name', 'Type', *(f'Origin {a} [{unit}]' for a in 'XYZ'),
@@ -426,10 +432,12 @@ def _add_settings(geometry: Any, family: str) -> list[dict[str, Any]]:
 
 
 def _shown(name: str, geometry: Any, kind: str, said: str = '',
-           element: dict[str, Any] | None = None, adds: bool = True, **part: str) -> list[dict]:
+           element: dict[str, Any] | None = None, adds: bool = True, placement: str = '',
+           **part: str) -> list[dict]:
     """The geometry drawn, with its coordinate systems' axes when they are
     the entities in hand and what a click in it adds (`_pick`), and the
-    table of `kind` (of a part's rows, when `family` or `groups` names one)."""
+    table of `kind` (of a part's rows, when `family` or `groups` names one). Of several
+    node tables, only the one of `placement` says what was done, when it is given."""
     words = {'nodes': 'Nodes', 'coordinate_systems': 'Coordinate systems',
              'elements': 'Elements', 'groups': 'Element groups'}[kind]
     title = f'{words} of {name}' + (f': {said}' if said else '')
@@ -460,11 +468,14 @@ def _shown(name: str, geometry: Any, kind: str, said: str = '',
         shown = placements_shown(geometry)
         if shown == ['cartesian']:
             return [drawn, entity_table(geometry, kind, title, name)]
-        tables = [entity_table(geometry, kind, f'{title} ({placement} placement)', name,
-                               placement=placement) for placement in shown]
-        for table, placement in zip(tables, shown, strict=True):
+        tables = []
+        for each in shown:
+            heading = title if placement in ('', each) else f'{words} of {name}'
+            table = entity_table(geometry, kind, f'{heading} ({each} placement)', name,
+                                 placement=each)
             # each folds apart from the others, as its title would not tell them apart
-            table['pane'] = f'nodes.{placement}'
+            table['pane'] = f'nodes.{each}'
+            tables.append(table)
         return [drawn, *tables]
     return [drawn, entity_table(geometry, kind, title, name, **part)]
 
@@ -648,15 +659,36 @@ def add_node(project: Any, params: dict[str, Any]) -> list[dict]:
                                  disp_cs=moved, local=True)
     project.record_call(name, 'add_node', xyz, node_id=int(node), def_cs=placed,
                         disp_cs=moved, local=True)
-    return _shown(name, geometry, 'nodes', f'added node {node}')
+    return _shown(name, geometry, 'nodes', f'added node {node}',
+                  placement=_system_kind(geometry, placed))
+
+
+def _system_kind(geometry: Any, cs: int) -> str:
+    """The kind (`PLACEMENTS`) of the system `cs`; cartesian for one the geometry lacks."""
+    rows = np.flatnonzero(np.asarray(geometry.cs_id) == int(cs))
+    return PLACEMENTS[int(geometry.cs_type[rows[0]])] if len(rows) else 'cartesian'
 
 
 def _angle_axes(geometry: Any, cs: int) -> tuple[int, ...]:
     """Which of a node's three coordinates in the system `cs` are angles in degrees: Y
     (theta) in a cylindrical system, Y and Z (theta and phi) in a spherical one."""
-    rows = np.flatnonzero(np.asarray(geometry.cs_id) == int(cs))
-    kind = int(geometry.cs_type[rows[0]]) if len(rows) else 0
-    return {1: (1,), 2: (1, 2)}.get(kind, ())
+    return tuple(k for k, (_name, unit) in enumerate(COORDINATES[_system_kind(geometry, cs)])
+                 if unit is not None)
+
+
+def coordinate_fields(geometry: Any) -> dict[str, dict[str, dict[str, Any]]]:
+    """What Add Node's X, Y and Z are for each value of its Placement CS that names a
+    cylindrical or spherical system: `{value: {param: {'label', 'unit', 'step'}}}`, a
+    length with a label alone. 0 is there when it stands for such a system (`_system`)."""
+    held = [int(cs) for cs in geometry.cs_id]
+    out = {}
+    for value in ([] if 0 in held or not held else [0]) + held:
+        kind = _system_kind(geometry, _system(geometry, value))
+        if kind != 'cartesian':
+            out[str(value)] = {
+                param: {'label': name} | ({} if unit is None else {'unit': unit, 'step': 1.0})
+                for param, (name, unit) in zip('xyz', COORDINATES[kind], strict=True)}
+    return out
 
 
 def _typed_scale(geometry: Any) -> float:
@@ -1932,7 +1964,9 @@ OPERATIONS = (
                   default=-1, min=-1, step=1), TOGETHER, WHOLE),
            DRAWN, view_entities, edits=False),
     _model('project.add_node', 'Add Node',
-           'A node at typed coordinates, or where the view is clicked.',
+           'A node at coordinates typed in its placement system (R, θ and Z in a '
+           'cylindrical one, R, θ from Z and φ in a spherical one, angles in degrees), or '
+           'where the view is clicked.',
            (GEOMETRY, X, Y, Z, NODE_ID, PLACEMENT_CS, DISPLACEMENT_CS), DRAWN, add_node,
            previews=True),
     _model('project.add_coordinate_system', 'Add Coordinate System',

@@ -921,10 +921,19 @@ export interface ActionRow {
 	formats?: ExportFormat[];
 	/** The words a param's options read in this row, by param and option value (Project's directions, named after the two sets); for a param with no options of its own, the options it offers (Wavelet's records). */
 	labels?: Record<string, Record<string, string>>;
+	/** What fields are while another holds a value, by that param, its value and the field: Add Node's X, Y and Z are R, θ and Z in a cylindrical placement system. */
+	fields?: Record<string, Record<string, Record<string, FieldWords>>>;
 	/** The element groups it would take, by name, for its form to show: they are picked in the tree, not typed. */
 	reads?: ActionReads;
 	/** What to know before clicking a row that has no form, shown on hover. */
 	tip?: string;
+}
+
+/** What a form calls a field; with a `unit`, a number in that unit and not a length. */
+export interface FieldWords {
+	label: string;
+	unit?: string;
+	step?: number;
 }
 
 export interface ActionReads {
