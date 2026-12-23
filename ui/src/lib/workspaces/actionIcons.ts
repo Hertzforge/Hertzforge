@@ -344,6 +344,7 @@ export const ROW_GLYPHS: Record<string, string> = {
 	'project.plan_specifications': 'channel_table',
 	'project.start_derivation': 'specification',
 	'project.add_derivation_step': 'add',
+	'project.accept_derivation_finding': 'report',
 	'project.issue_derivation': 'report',
 	'project.replay_derivation': 'automatic',
 	'self.activate': 'geometry',

@@ -147,7 +147,8 @@ def run_operation(project: Any, op_id: str, params: Mapping[str, Any]) -> list[d
 
 
 def _edited(project: Any, name: str, method: str, *args: Any, **kwargs: Any) -> Any:
-    """Call an environment's own method, in the journal as a script would call it."""
+    """Call an environment's or a record's own method, in the journal as a script would call
+    it."""
     with core_refusals():
         out = getattr(project[name], method)(*args, **kwargs)
     project.record_call(name, method, *args, **kwargs)
@@ -346,6 +347,23 @@ def issue(project: Any, params: dict[str, Any]) -> list[dict]:
     return [_steps(name, project[name]), *plan(project, {'environment': record.environment})]
 
 
+def accept(project: Any, params: dict[str, Any]) -> list[dict]:
+    """`project.accept_derivation_finding`: a person accepts a finding or a condition by name, in
+    their own words, in the record. A person's act, as issuing is: an agent is refused here as
+    well as by its level."""
+    agent = acting.agent()
+    if agent is not None:
+        raise refused(f'accepting a finding is a person\'s alone; agent "{agent}" may not',
+                      'person_only')
+    name = params['derivation']
+    _edited(project, name, 'accept', params['finding'], params['by'], params['text'])
+    record = project[name]
+    rows = [[each['finding'], each['by'], each['at'], each['text']]
+            for each in record.acceptances]
+    return [v.table(f'Accepted in {name}, {record.describe()}',
+                    ('Finding', 'Accepted by', 'At', 'In their words'), rows)]
+
+
 def replay_record(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.replay_derivation`: the recorded operations run again on copies, and
     whether each gave what was recorded: to the bit, within the tolerance, or not. Nothing in
@@ -470,6 +488,14 @@ OPERATIONS = (
                 Param('produced', 'Made', 'string', default=''),
                 Param('note', 'Note', 'string', default='')),
         outputs=('table',), run=append_step, edits=True),
+    Operation(
+        id='project.accept_derivation_finding', title='Accept a Finding', workspace='specify',
+        summary='Record in a derivation that a named person accepts a finding or a condition, '
+                'by its name and in their own words. The report prints it with their name.',
+        params=(DERIVATION, Param('finding', 'Finding or condition', 'string'),
+                Param('by', 'Accepted by', 'string'),
+                Param('text', 'In your words', 'string', default='')),
+        outputs=('table',), run=accept, edits=True),
     Operation(
         id='project.issue_derivation', title='Issue Revision', workspace='specify',
         summary='Freeze a derivation as the next revision and list its specification under '

@@ -378,6 +378,7 @@ OPERATIONS: dict[str, int | None] = {
     'project.plan_specifications': PLAN,
     'project.start_derivation': PLAN,
     'project.add_derivation_step': PLAN,
+    'project.accept_derivation_finding': PERSON_ONLY,
     'project.issue_derivation': PERSON_ONLY,
     'project.replay_derivation': PLAN,
 }

@@ -7625,6 +7625,17 @@
         "min_level": 1
       },
       {
+        "id": "project.accept_derivation_finding",
+        "workspace": "specify",
+        "params": [
+          "derivation",
+          "finding",
+          "by",
+          "text"
+        ],
+        "min_level": null
+      },
+      {
         "id": "project.issue_derivation",
         "workspace": "specify",
         "params": [

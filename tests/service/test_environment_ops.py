@@ -192,6 +192,36 @@ def test_an_agent_is_refused_issue(project):
     assert not project['Record'].frozen
 
 
+def test_a_person_accepts_a_finding_and_the_report_has_it(project, validate):
+    derived(project)
+    accept = 'project.accept_derivation_finding'
+    views = run(project, accept, finding='Few averages', by='A. Person', text='All there were.')
+    wire_views(views, validate)
+    assert views[0]['rows'][0][:2] == ['Few averages', 'A. Person']
+    assert "project['Record'].accept('Few averages', 'A. Person'" in project.journal[-1]
+    for given in ({'finding': ' ', 'by': 'A. Person'}, {'finding': 'x', 'by': ''}):
+        with pytest.raises(ProtocolError, match='names the finding and the person'):
+            run(project, accept, **given)
+    run(project, 'project.issue_derivation', by='A. Person')
+    (held,) = told.content(project['Record'], project['Life'], project)['acceptances']
+    assert (held['finding'], held['by'], held['text']) == (
+        'Few averages', 'A. Person', 'All there were.')
+    with pytest.raises(ProtocolError, match='was issued and does not change'):
+        run(project, accept, finding='Another', by='A. Person')
+
+
+def test_an_agent_is_refused_an_acceptance(project):
+    accept = 'project.accept_derivation_finding'
+    with pytest.raises(ProtocolError, match=f'{accept} is a person') as error:
+        agent_levels.admit(agent_levels.RUN, 'helper', 'op.run', {'op': accept}, True)
+    assert error.value.reason == 'person_only'
+    with pytest.raises(ProtocolError, match='person\'s alone'):
+        run(project, accept, 'helper', finding='Few averages', by='A. Person')
+    with pytest.raises(ProtocolError, match='only computes'):
+        env.run_operation(project, accept, {'finding': 'x', 'by': 'A. Person'})
+    assert project['Record'].acceptances == []
+
+
 def test_what_an_agent_chose_is_said_and_approved_by_who_issues(project):
     derived(project, agent='helper', margin_db=6.0)
     chosen = project['Record'].steps[0]['chosen']
