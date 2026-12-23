@@ -1,0 +1,498 @@
+//! What a Model Finder run is set up with, and its checks.
+//!
+//! Nothing here is read from a file. [`FinderConfig::validate`] returns the first
+//! problem in words that say what to change.
+
+use hertzforge_channel_table::{ChannelRole, ChannelTable};
+use hertzforge_mimo_random::{ConfigError, DriveSpec, LimitSpec, ReferenceSpec};
+use hertzforge_random::LoopConfig;
+use hertzforge_random_laws::{default_mimo_choice, LawChoice};
+use hertzforge_sdm::HermitianStack;
+
+/// The ladder, dB under the ceiling.
+pub const DEFAULT_LADDER_DB: [f64; 6] = [-18.0, -12.0, -9.0, -6.0, -3.0, 0.0];
+/// The ceiling as a share of the highest response asked for, in amplitude.
+pub const DEFAULT_CEILING_SHARE: f64 = 0.75;
+
+/// One test of the series: its name in words and its reference at full level.
+#[derive(Debug, Clone)]
+pub struct SeriesReference {
+    pub name: String,
+    pub spec: ReferenceSpec,
+    /// The content hash of the file it came from, `sha256:<hex>`.
+    pub sha256: Option<String>,
+}
+
+/// What turns the model in hand into a burst's drive.
+#[derive(Debug, Clone, PartialEq)]
+pub enum BurstLaw {
+    /// A control law, the series' own by default. Its first solve gives the drive.
+    Series(LawChoice),
+    /// The pseudo-inverse of the response on each line, dropping singular values
+    /// under `rcond` times the line's largest.
+    PerLinePseudoInverse { rcond: f64 },
+}
+
+/// How a burst is played.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BurstSettings {
+    pub law: BurstLaw,
+    /// Welch frames averaged at level, at half overlap.
+    pub frames: usize,
+    /// The levels a burst passes on its way up, dB under its own level, rising.
+    /// Used only while the measured-response limit is on.
+    pub entry_db: Vec<f64>,
+    /// The fewest frames measured at each entry level. Several drives take more: at
+    /// least twice their number and four.
+    pub entry_frames: usize,
+    /// The time a stop asked for by a person takes to bring the drives to zero, seconds.
+    pub stop_ramp_s: f64,
+    /// The fewest frames a burst that was cut must hold at one level to be kept.
+    pub least_frames: usize,
+    /// The share of a line's strongest drive direction under which a direction
+    /// counts as not measured.
+    pub direction_floor: f64,
+}
+
+/// How the surveys are played: the same uncorrelated drive each time.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SurveySettings {
+    /// The response's overall level under the ceiling, dB.
+    pub below_ceiling_db: f64,
+    /// No line of a survey is meant to come nearer to its full-level limit, dB.
+    pub line_margin_db: f64,
+    pub frames: usize,
+    /// Frames measured with the drives at zero, before anything is driven.
+    pub noise_frames: usize,
+    /// Where the search for the survey's level starts, V rms on every drive.
+    pub start_vrms: f64,
+    pub tolerance_db: f64,
+    pub max_steps: usize,
+}
+
+/// The limit on the measured response at every line.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MeasuredLimit {
+    /// The chance that scatter alone cuts a burst whose response is at its limit on
+    /// every line. It sets how far over the limit a short average must read.
+    pub false_cut: f64,
+    /// How far over the limit the response to the drive's expected spectrum must be
+    /// to cut the burst, dB. This reading is nearly free of the drive's scatter.
+    pub cut_db: f64,
+    /// The same reading, moved up to the next level of the burst, holds the burst
+    /// where it is when it is this far over, dB.
+    pub hold_db: f64,
+}
+
+/// The widened dips.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WidenedDips {
+    /// How far a resonance may move in a step, as a fraction of its frequency.
+    pub shift: f64,
+    /// The response to the drive with the resonances moved by up to that much may
+    /// be over the burst's own target by this, dB.
+    pub slack_db: f64,
+}
+
+/// The bound on each line's drive against its neighbors.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NeighborBound {
+    /// The width of the neighborhood, octaves.
+    pub octaves: f64,
+    /// A line's drive power may stand this far over the neighborhood's median, dB.
+    pub over_db: f64,
+}
+
+/// The three protections that do not depend on the model being right. Each may be
+/// left out, so that an experiment can score it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ProtectionSet {
+    pub measured_limit: Option<MeasuredLimit>,
+    pub widened_dips: Option<WidenedDips>,
+    pub neighbor_bound: Option<NeighborBound>,
+}
+
+impl Default for ProtectionSet {
+    fn default() -> Self {
+        ProtectionSet {
+            measured_limit: Some(MeasuredLimit {
+                false_cut: 0.01,
+                cut_db: 2.0,
+                hold_db: 1.0,
+            }),
+            widened_dips: Some(WidenedDips {
+                shift: 0.02,
+                slack_db: 3.0,
+            }),
+            neighbor_bound: Some(NeighborBound {
+                octaves: 1.0 / 3.0,
+                over_db: 10.0,
+            }),
+        }
+    }
+}
+
+impl ProtectionSet {
+    /// All three switched off.
+    pub fn none() -> Self {
+        ProtectionSet {
+            measured_limit: None,
+            widened_dips: None,
+            neighbor_bound: None,
+        }
+    }
+}
+
+/// The bands a step's verdict is given by.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VerdictBands {
+    /// As predicted: the rms over the band of measured over predicted, dB, at every
+    /// control gauge.
+    pub as_predicted_db: f64,
+    /// Smooth: the most a resonance moves in a step, as a fraction of its frequency.
+    pub smooth_shift: f64,
+    /// Smooth: the most a resonance's peak changes in a step, dB.
+    pub smooth_peak_db: f64,
+    /// The first burst's bounds are this many times the two above.
+    pub first_multiple: f64,
+    /// Over this share of a bound, a half step is inserted before the next level.
+    pub half_step_share: f64,
+    /// The most a gauge's median coherence may fall in a step.
+    pub coherence_drop: f64,
+}
+
+impl Default for VerdictBands {
+    fn default() -> Self {
+        VerdictBands {
+            as_predicted_db: 1.5,
+            smooth_shift: 0.02,
+            smooth_peak_db: 3.0,
+            first_multiple: 2.0,
+            half_step_share: 0.5,
+            coherence_drop: 0.2,
+        }
+    }
+}
+
+/// A Model Finder run.
+#[derive(Debug, Clone)]
+pub struct FinderConfig {
+    pub controls: Vec<u32>,
+    /// Response limits. A limit on a control gauge is allowed and acts beside the
+    /// reference; any other gauge named here is a limit gauge.
+    pub limits: Vec<LimitSpec>,
+    /// Gauges recorded and not controlled.
+    pub monitors: Vec<u32>,
+    pub drives: Vec<DriveSpec>,
+    /// The references of the series, all on the same lines.
+    pub series: Vec<SeriesReference>,
+    /// The ceiling: this share of the highest response of the series, in amplitude.
+    pub ceiling_share: f64,
+    /// The levels, dB under the ceiling, rising, the last 0 or under.
+    pub ladder_db: Vec<f64>,
+    pub burst: BurstSettings,
+    pub survey: SurveySettings,
+    /// On any line the drive's power may grow by the step and this much more, dB.
+    pub growth_cap_db: f64,
+    pub bands: VerdictBands,
+    pub protections: ProtectionSet,
+    /// The most the run may put on the article, in seconds at the ceiling. `None`
+    /// sets no budget.
+    pub exposure_budget_s: Option<f64>,
+    /// How often one level may be tried again after a burst was held or cut.
+    pub retries: usize,
+    pub article_mass_lb: f64,
+    pub crest_factor: f64,
+    /// An input at this share of its range is overloaded.
+    pub overload_fraction: f64,
+    pub seed: u64,
+}
+
+impl FinderConfig {
+    pub fn new(controls: Vec<u32>, drives: Vec<DriveSpec>, series: Vec<SeriesReference>) -> Self {
+        FinderConfig {
+            controls,
+            limits: Vec::new(),
+            monitors: Vec::new(),
+            drives,
+            series,
+            ceiling_share: DEFAULT_CEILING_SHARE,
+            ladder_db: DEFAULT_LADDER_DB.to_vec(),
+            burst: BurstSettings {
+                law: BurstLaw::Series(default_mimo_choice()),
+                frames: 32,
+                entry_db: vec![-12.0, -6.0],
+                entry_frames: 8,
+                stop_ramp_s: 1.0,
+                least_frames: 16,
+                direction_floor: 1e-3,
+            },
+            survey: SurveySettings {
+                below_ceiling_db: 20.0,
+                line_margin_db: 6.0,
+                frames: 39,
+                noise_frames: 8,
+                start_vrms: 0.01,
+                tolerance_db: 1.0,
+                max_steps: 12,
+            },
+            growth_cap_db: 3.0,
+            bands: VerdictBands::default(),
+            protections: ProtectionSet::default(),
+            exposure_budget_s: None,
+            retries: 3,
+            article_mass_lb: 0.0,
+            crest_factor: 3.0,
+            overload_fraction: 0.98,
+            seed: 0x4D46_0001,
+        }
+    }
+
+    /// The ceiling against the highest reference of the series, dB.
+    pub fn ceiling_db(&self) -> f64 {
+        20.0 * self.ceiling_share.log10()
+    }
+
+    /// Every gauge in the order of the engine's matrices: the controls, the limit
+    /// gauges that are not controls, the monitors.
+    pub fn gauges(&self) -> Vec<u32> {
+        let limits = self.limits.iter().map(|l| l.channel_index);
+        let limits = limits.filter(|c| !self.controls.contains(c));
+        let watched: Vec<u32> = self.controls.iter().copied().chain(limits).collect();
+        let monitors = self.monitors.iter().filter(|c| !watched.contains(c));
+        let monitors: Vec<u32> = monitors.copied().collect();
+        watched.into_iter().chain(monitors).collect()
+    }
+
+    /// The controls and the limit gauges, the first of [`Self::gauges`].
+    pub fn n_watched(&self) -> usize {
+        let extra = self.limits.iter().map(|l| l.channel_index);
+        self.controls.len() + extra.filter(|c| !self.controls.contains(c)).count()
+    }
+
+    /// The reference the bursts are shaped to: the one of the highest overall
+    /// response, the mean over the controls of each one's power over the first
+    /// reference's.
+    pub fn shape_reference(&self) -> &SeriesReference {
+        let power = |s: &SeriesReference| -> Vec<f64> {
+            let (lo, hi) = s.spec.band;
+            (0..s.spec.sdm.n())
+                .map(|i| (lo..hi).map(|l| s.spec.sdm.get(l, i, i).re).sum())
+                .collect()
+        };
+        let first = power(&self.series[0]);
+        let overall =
+            |s: &SeriesReference| -> f64 { power(s).iter().zip(&first).map(|(p, f)| p / f).sum() };
+        self.series.iter().fold(&self.series[0], |best, s| {
+            if overall(s) > overall(best) {
+                s
+            } else {
+                best
+            }
+        })
+    }
+
+    /// The response limit in force at full level, one row per line and one value per
+    /// watched gauge: at a control, the highest reference of the series on that line,
+    /// or its own limit where that is lower; at a limit gauge, its own limit.
+    pub fn full_level_limit(&self) -> Vec<f64> {
+        let lines = self.series[0].spec.sdm.lines();
+        let gauges = self.gauges();
+        let mut out = Vec::with_capacity(lines * self.n_watched());
+        for line in 0..lines {
+            for (i, channel) in gauges.iter().take(self.n_watched()).enumerate() {
+                let reference = if i < self.controls.len() {
+                    let at = |s: &SeriesReference| s.spec.sdm.get(line, i, i).re;
+                    self.series.iter().map(at).fold(0.0, f64::max)
+                } else {
+                    f64::INFINITY
+                };
+                let own = self.limits.iter().filter(|l| l.channel_index == *channel);
+                out.push(own.map(|l| l.ceiling(line)).fold(reference, f64::min));
+            }
+        }
+        out
+    }
+
+    /// The first thing wrong with the setup, for the loop's lines and the table.
+    pub fn validate(&self, lc: &LoopConfig, table: &ChannelTable) -> Result<(), ConfigError> {
+        let need = |ok: bool, words: &str| {
+            if ok {
+                Ok(())
+            } else {
+                Err(ConfigError(words.to_owned()))
+            }
+        };
+        let finite = |x: f64| x.is_finite() && x > 0.0;
+        need(!self.controls.is_empty(), "name at least one control gauge")?;
+        need(!self.drives.is_empty(), "name at least one drive")?;
+        need(
+            !self.series.is_empty(),
+            "give at least one reference of the series; Model Finder shapes its bursts to it",
+        )?;
+        let gauges = self.gauges();
+        need(
+            gauges.len()
+                == self.controls.len() + self.limits.len() + self.monitors.len()
+                    - self
+                        .limits
+                        .iter()
+                        .filter(|l| self.controls.contains(&l.channel_index))
+                        .count(),
+            "a gauge is named twice; a gauge is a control, a limit gauge or a monitor, once",
+        )?;
+        let (inputs, outputs): (Vec<_>, Vec<_>) = table
+            .channels
+            .iter()
+            .filter(|c| c.enabled)
+            .partition(|c| c.role != ChannelRole::Drive);
+        let outputs: Vec<u32> = outputs.iter().map(|c| c.index).collect();
+        let drives: Vec<u32> = self.drives.iter().map(|d| d.channel_index).collect();
+        need(
+            outputs == drives,
+            &format!(
+                "the channel table's enabled drive rows are {outputs:?} and the run lists drives \
+                 {drives:?}; list the drives in the order of the table's drive rows"
+            ),
+        )?;
+        for g in &gauges {
+            need(
+                inputs.iter().any(|c| c.index == *g),
+                &format!("channel {g} is not an enabled input in the channel table"),
+            )?;
+        }
+        let (lines, df) = (lc.nbins(), lc.df());
+        let band = self.series[0].spec.band;
+        need(
+            band.0 >= 1 && band.0 + 8 <= band.1 && band.1 < lines,
+            "the band must hold at least eight lines, above 0 Hz and under half the sample rate",
+        )?;
+        for s in &self.series {
+            let at = |words: &str| format!("reference \"{}\": {words}", s.name);
+            need(!s.name.trim().is_empty(), "a reference has no name")?;
+            need(
+                s.spec.sdm.lines() == lines
+                    && s.spec.band == band
+                    && (s.spec.df_hz - df).abs() <= 1e-9 * df,
+                &at("it is not on the run's lines, or not in the first one's band"),
+            )?;
+            need(
+                s.spec.sdm.n() == self.controls.len(),
+                &at("it does not have one row for each control gauge"),
+            )?;
+            let above =
+                |l: usize| (0..self.controls.len()).all(|i| finite(s.spec.sdm.get(l, i, i).re));
+            need(
+                (band.0..band.1).all(above),
+                &at("it must be above zero at every control gauge on every line of the band"),
+            )?;
+        }
+        for l in &self.limits {
+            need(
+                (band.0..band.1).all(|k| l.ceiling(k) > 0.0),
+                &format!(
+                    "the limit on channel {} must be above zero on every line of the band",
+                    l.channel_index
+                ),
+            )?;
+        }
+        for d in &self.drives {
+            need(
+                finite(d.ceiling_vrms) && finite(d.peak_v) && finite(d.pretest_max_vrms),
+                &format!(
+                    "drive {}: the ceiling, the peak and the survey limit must be above zero",
+                    d.channel_index
+                ),
+            )?;
+        }
+        need(
+            self.ceiling_share > 0.0 && self.ceiling_share <= 1.0,
+            "the ceiling is a share of the highest response asked for, above 0 and at most 1",
+        )?;
+        need(
+            !self.ladder_db.is_empty()
+                && self.ladder_db.iter().all(|x| x.is_finite() && *x <= 0.0)
+                && self.ladder_db.windows(2).all(|w| w[0] < w[1]),
+            "the ladder must rise, in dB under the ceiling, to 0 or less",
+        )?;
+        let (b, s) = (&self.burst, &self.survey);
+        need(
+            b.entry_db.iter().all(|x| x.is_finite() && *x < 0.0)
+                && b.entry_db.windows(2).all(|w| w[0] < w[1]),
+            "a burst's entry levels must rise and stay under 0 dB",
+        )?;
+        let frame_s = lc.nfft as f64 / lc.fs_hz;
+        need(
+            finite(b.stop_ramp_s) && b.stop_ramp_s <= frame_s,
+            "the stop ramp must be above zero and no longer than one frame",
+        )?;
+        need(
+            b.least_frames >= 2 * self.drives.len() + 4 && b.frames >= b.least_frames,
+            "a level needs at least twice as many frames as drives and four more, and a burst at \
+             least as many as the fewest a cut burst is kept with",
+        )?;
+        need(
+            b.direction_floor > 0.0 && b.direction_floor < 1.0,
+            "the direction floor is between 0 and 1",
+        )?;
+        need(
+            s.frames as f64 * 0.94 >= 8.0f64.max(2.0 * self.drives.len() as f64),
+            "a survey needs at least nine frames and more than two for each drive",
+        )?;
+        need(
+            finite(s.start_vrms) && finite(s.tolerance_db) && s.max_steps >= 1,
+            "the survey's start level, tolerance and number of steps must be above zero",
+        )?;
+        need(
+            s.below_ceiling_db >= 0.0 && s.line_margin_db >= 0.0 && self.growth_cap_db >= 0.0,
+            "the survey's distance under the ceiling, its line margin and the growth cap must not \
+             be negative",
+        )?;
+        need(
+            self.exposure_budget_s.is_none_or(finite),
+            "an exposure budget is above zero",
+        )?;
+        if let Some(m) = self.protections.measured_limit {
+            need(
+                m.false_cut > 0.0 && m.false_cut < 1.0 && m.cut_db >= 0.0 && m.hold_db >= 0.0,
+                "the measured limit's chance of a false cut is between 0 and 1, and its margins \
+                 are not negative",
+            )?;
+        }
+        if let Some(w) = self.protections.widened_dips {
+            need(
+                w.shift > 0.0 && w.shift < 0.5 && w.slack_db >= 0.0,
+                "the dips are widened by a fraction between 0 and 0.5, with a slack of 0 dB or \
+                 more",
+            )?;
+        }
+        if let Some(n) = self.protections.neighbor_bound {
+            need(
+                finite(n.octaves) && n.over_db >= 0.0,
+                "the neighbor bound needs a width above zero and 0 dB or more",
+            )?;
+        }
+        let v = &self.bands;
+        need(
+            [
+                v.as_predicted_db,
+                v.smooth_shift,
+                v.smooth_peak_db,
+                v.half_step_share,
+                v.coherence_drop,
+            ]
+            .into_iter()
+            .all(finite)
+                && v.first_multiple >= 1.0,
+            "the verdict bands must be above zero and the first burst's multiple at least 1",
+        )
+    }
+}
+
+/// `g` with every line's power scaled by `db`.
+pub fn at_level(g: &HermitianStack, db: f64) -> HermitianStack {
+    let mut out = g.clone();
+    let factors = vec![10f64.powf(db / 10.0); g.lines()];
+    out.scale_lines(&factors).expect("one factor per line");
+    out
+}

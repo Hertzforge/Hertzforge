@@ -618,6 +618,7 @@ pub fn store(
             },
         },
         identity: identity.identity,
+        climb: None,
     };
     hertzforge_article_model::write(dir, header, blocks).map_err(|e| match e {
         ModelError::Exists(_) => refused(

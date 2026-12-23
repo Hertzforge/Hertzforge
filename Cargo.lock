@@ -1699,6 +1699,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "hertzforge-model-finder"
+version = "0.1.54"
+dependencies = [
+ "hertzforge-article-model",
+ "hertzforge-breakpoints",
+ "hertzforge-channel-table",
+ "hertzforge-hal",
+ "hertzforge-hal-sim",
+ "hertzforge-mimo-random",
+ "hertzforge-module-abi",
+ "hertzforge-random",
+ "hertzforge-random-laws",
+ "hertzforge-sdm",
+ "hertzforge-shaker-db",
+ "serde_json",
+]
+
+[[package]]
 name = "hertzforge-module-abi"
 version = "0.1.54"
 dependencies = [

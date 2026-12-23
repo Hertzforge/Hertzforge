@@ -254,7 +254,7 @@ def test_a_model_that_misstates_its_matrices_is_read_and_not_written(tmp_path, c
     assert not (tmp_path / 'again').exists()
 
 
-@pytest.mark.parametrize('name', ['article_model', 'article_model_partial'])
+@pytest.mark.parametrize('name', ['article_model', 'article_model_partial', 'article_model_climb'])
 def test_a_golden_model_is_one_the_writer_writes(tmp_path, name):
     model = am.read(GOLDEN.with_name(name))
     again = am.write(tmp_path / 'again', _taken_apart(model))
@@ -263,7 +263,7 @@ def test_a_golden_model_is_one_the_writer_writes(tmp_path, name):
                               equal_nan=True)
 
 
-@pytest.mark.parametrize('name', ['article_model', 'article_model_partial'])
+@pytest.mark.parametrize('name', ['article_model', 'article_model_partial', 'article_model_climb'])
 def test_an_edit_that_breaks_nothing_is_read(tmp_path, name):
     text, raw = _edited({'base': name, 'set': {'/provenance/software/version': '1'}})
     (tmp_path / 'model.json').write_bytes(text.encode('utf-8'))
@@ -384,7 +384,7 @@ def test_a_later_minor_version_may_hold_arrays_not_known_here(folder):
     _rehash(folder, binary=raw)
     with pytest.raises(am.ArticleModelError, match='belong to no array'):
         am.read(folder)
-    _rehash(folder, _set('format_minor', value=1))
+    _rehash(folder, _set('format_minor', value=2))
     assert np.allclose(am.read(folder).response(0).frf, MADE.truth(0))
 
 
@@ -430,7 +430,7 @@ def test_a_measured_direction_with_no_power_is_refused(folder):
 
 def test_a_later_minor_version_is_read_and_says_what_it_ignored(folder):
     def later(header):
-        header['format_minor'] = 1
+        header['format_minor'] = 2
         header['levels'][0]['humidity'] = 0.4
         header['weather'] = {'rain': True}
     _rehash(folder, later)
@@ -446,7 +446,7 @@ def test_a_later_minor_version_is_read_and_says_what_it_ignored(folder):
 
 def test_a_later_minor_version_that_lost_a_member_is_refused_in_words(folder):
     def later(header):
-        header['format_minor'] = 1
+        header['format_minor'] = 2
         del header['storage']
     _rehash(folder, later)
     with pytest.raises(am.ArticleModelError, match='lacks something every model has'):

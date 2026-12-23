@@ -310,7 +310,7 @@ fn a_later_minor_version_is_read_and_says_what_it_ignored() {
     let mut blocks = rebuilt(&m);
     let extra = blocks.f64s(&[2], &[1.0, 2.0]).unwrap();
     let mut header: Value = serde_json::from_str(m.text()).unwrap();
-    header["format_minor"] = json!(1);
+    header["format_minor"] = json!(2);
     header["levels"][0]["later"] = serde_json::to_value(extra).unwrap();
     header["novel"] = json!({"a": null});
     let bytes = blocks.bytes().to_vec();

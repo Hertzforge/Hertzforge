@@ -42,8 +42,9 @@ BINARY_FILE = 'model.bin'
 MAGIC = b'HFMDL01\0'
 FORMAT = 'hertzforge-article-model/1'
 LEDGER_FORMAT = 'hertzforge-model-ledger/1'
-#: the minor version of both formats this module knows in full
-FORMAT_MINOR = 0
+#: the minor version of each format this module knows in full
+FORMAT_MINOR = 1
+LEDGER_MINOR = 0
 CONVENTION = 'G = E[X X^H] per line'
 
 #: copies of `schema/article-model.schema.json` and
@@ -315,7 +316,8 @@ def _check_form(value: dict[str, Any], what: str, expected: str,
     faults = list(_faults(value, _schema(schema), schema))
     # how an integer is written is a rule of every version; the rest of the
     # schema is only this one's
-    refused = faults if minor <= FORMAT_MINOR else [fault for fault in faults if fault.decimal]
+    known = LEDGER_MINOR if expected == LEDGER_FORMAT else FORMAT_MINOR
+    refused = faults if minor <= known else [fault for fault in faults if fault.decimal]
     # an unknown member is named before anything it may have caused
     first = min(refused, key=lambda fault: not fault.unknown, default=None)
     if first is not None:
@@ -863,6 +865,7 @@ def _checked(folder: str, header: dict[str, Any], data: bytes) -> ArticleModel:
             raise ArticleModelError(f'{BINARY_FILE} does not start as a model\'s block file does')
         _check_setup(model)
         _check_levels(model)
+        _check_climb(model)
         _check_places(model)
     except (KeyError, TypeError, IndexError, AttributeError) as error:
         # only a later minor version gets here without having fit the schema
@@ -1082,6 +1085,30 @@ def _check_levels(model: ArticleModel) -> None:
     _length(highest['gauges'], n_g, 'validity.highest.gauges')
     _need(highest == highest_reached(reached),
           'validity.highest is not the highest response the random levels reached')
+
+
+def _check_climb(model: ArticleModel) -> None:
+    """What the climb names is there."""
+    climb = model.header.get('climb')
+    if climb is None:
+        return
+    lo, hi = model.header['grid']['band']
+    gauges = [row['channel'] for row in model.gauges]
+    controls = sum(row['role'] == 'control' for row in model.channels)
+    for i, burst in enumerate(climb['bursts']):
+        where = f'climb.bursts[{i}]'
+        _need('level' not in burst or burst['level'] in model.random_levels,
+              f'{where}.level is not a random level')
+        if 'worst' in burst:
+            _roles([burst['worst']['channel']], gauges, f'{where}.worst', 'gauge')
+        if 'verdict' in burst:
+            _length(burst['verdict']['error_db'], controls, f'{where}.verdict.error_db')
+        if 'shaped' in burst:
+            shaped = _array(model, burst['shaped'], f'{where}.shaped', 'u1', (int(hi - lo), 4))
+            _need((shaped <= 1).all(), f'{where}.shaped holds a value that is neither 0 nor 1')
+    for row in climb['exposure']:
+        _need(row.get('burst', -1) < len(climb['bursts']),
+              'climb.exposure names a burst that is not there')
 
 
 def _check_random(model: ArticleModel, level: int, where: str, n_b: int, n_g: int,
@@ -1339,7 +1366,8 @@ def write(folder: str | os.PathLike, header: Mapping[str, Any]) -> ArticleModel:
 
     body = put(header)
     binary = bytes(data)
-    made = {'format': FORMAT, 'format_minor': FORMAT_MINOR, 'content_hash': '',
+    # the lowest that has what the header holds, so that older software validates it
+    made = {'format': FORMAT, 'format_minor': int('climb' in body), 'content_hash': '',
             'binary': {'file': BINARY_FILE, 'bytes': len(binary), 'sha256': _sha256(binary)},
             'convention': CONVENTION}
     given = sorted(set(made) & set(body))
@@ -1446,7 +1474,7 @@ def append_entry(path: str | os.PathLike, entry: Mapping[str, Any],
     path = os.fspath(path)
     name = model.content_hash if isinstance(model, ArticleModel) else str(model)
     stored = (read_ledger(path) if os.path.exists(path) else
-              {'format': LEDGER_FORMAT, 'format_minor': FORMAT_MINOR, 'model': name,
+              {'format': LEDGER_FORMAT, 'format_minor': LEDGER_MINOR, 'model': name,
                'entries': []})
     _need('seq' not in entry, 'an entry\'s "seq" is put in when it is added, and is not given')
     added = {'seq': len(stored['entries']) + 1, **entry}
@@ -1456,7 +1484,7 @@ def append_entry(path: str | os.PathLike, entry: Mapping[str, Any],
         if 'drive_rms_v' in entry:
             _length(entry['drive_rms_v'], len(model.drives), 'the entry\'s drive_rms_v')
         _check_same_unit(entry, model)
-    if ledger['format_minor'] <= FORMAT_MINOR:
+    if ledger['format_minor'] <= LEDGER_MINOR:
         _check_judged(entry)
     replace_ledger(path, ledger)
     return ledger
@@ -1526,7 +1554,7 @@ def replace_ledger(path: str | os.PathLike, ledger: Mapping[str, Any]) -> None:
     new = dict(ledger)
     _check_ledger(new, 'the new ledger')
     stored = read_ledger(path) if os.path.exists(path) else new
-    _need(max(stored['format_minor'], new['format_minor']) <= FORMAT_MINOR,
+    _need(max(stored['format_minor'], new['format_minor']) <= LEDGER_MINOR,
           'the ledger is of a later minor version, which this reads and does not write')
     _need(stored['model'] == new['model'],
           f'{path} is the ledger of {stored["model"]}, not of {new["model"]}')

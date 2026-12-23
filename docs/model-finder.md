@@ -1,0 +1,188 @@
+# Model Finder
+
+Model Finder measures how a test article answers its drives, once, on the station and setup its
+tests will use, at rising response levels up to a ceiling under the tests' own level. The result
+is an **article model** (`docs/article-model.md`): the frequency response at each level reached,
+the resonances and where they went, the limits in force, and a record of what the article was
+exposed to.
+
+**Model Finder is not offered in the control service yet.** This page describes the measurement
+engine, the crate `crates/hertzforge-model-finder`. It has been run on the simulator only. It has
+no screen, and nothing in this version of Hertzforge starts it on a station. See What Is Not
+Proven.
+
+## What the Measurement Does
+
+One engine serves one shaker or several; the channel table says how many drives there are. A run
+goes through these parts in order:
+
+1. **Noise floor.** The drives are off.
+2. **Opening survey, twice.** Independent random on every drive at once, flat over the band, about
+   20 dB under the ceiling. The engine finds the level itself, starting low, and turns the drive
+   down when any line comes within 6 dB of a response limit. The second survey against the first
+   shows how well this setup repeats, and that sets the gates every later check is judged on. The
+   first survey also gives the list of resonances.
+3. **The climb.** A ladder of short random bursts, each shaped to the test series and played open
+   loop for a fixed length. Before each one the engine predicts it from the model in hand and
+   checks the prediction. After each one it writes the level into the model and compares what was
+   measured with what was predicted.
+4. **Closing survey.** The survey again, judged against the opening one on the gates set before
+   the climb. It shows whether the climb changed the article.
+
+The drives are at zero whenever the engine works out a burst or waits for a person.
+
+## The Setup
+
+| Item | Default | What it is |
+|---|---|---|
+| Controls, limit gauges, monitors | | Gauges of the channel table. A limit gauge has a response limit; a monitor is only recorded |
+| Series | | The references of the tests to come. Bursts are shaped to the one with the highest overall response |
+| Ceiling | 75 percent | The highest level of the climb |
+| Ladder | -18, -12, -9, -6, -3, 0 dB | The levels, under the ceiling |
+| Burst length | 32 frames | Frames averaged at the level, at half overlap |
+| Burst law | the series' law | What turns the model into a drive. The pseudo-inverse on each line can be chosen instead |
+| Growth cap | 3 dB | On any line the drive may grow by the step between levels and this much more |
+| Drive ceilings, shaker ratings | | Checked on every prediction |
+| Exposure budget | none | The most seconds at the ceiling the run may spend |
+
+**What the ceiling is a share of.** The ceiling is a share of the highest response the series asks
+for, in **amplitude**: the rms response, not the power, and not the drive voltage. At 75 percent the
+last burst asks for three quarters of the full-level rms at every control on every line, which is
+2.5 dB under full level and 56 percent of its power.
+
+## The Plan Table
+
+The plan is worked out from the setup before anything is driven. It has a row for each survey and
+each level, with:
+
+- the response asked for, in dB and percent of the highest reference, and each control's rms;
+- the time the drives are on;
+- the **equivalent full-level seconds**: the time weighted by power, so ten seconds at half the
+  amplitude count as 2.5 seconds. This is a count of energy. It is not a fatigue damage figure.
+
+Half steps and repeated levels are added during the run and are not in the plan. The table comes
+with warnings: every monitor gauge that has no limit, a protection that is off, a plan that is over
+the exposure budget, and a drive with no shaker record.
+
+## Before Each Burst
+
+The control law turns the model in hand and the burst's level into a drive. The drive is then
+lowered, never raised, a whole line at a time so the balance between the drives stays:
+
+1. to the bound against its neighboring lines;
+2. for the widened dips;
+3. to the growth cap (the first burst has no burst before it and so no cap);
+4. until the predicted response is under the full-level limit at every control and limit gauge.
+
+The burst is **refused**, and never played, when after that a drive is over its ceiling, a gauge is
+predicted over its limit, or a shaker is predicted past its force, velocity or stroke rating. A
+refusal ends the climb; the closing survey still runs. The run records which lines each step
+lowered and which gauge's limit did it, so the model does not present a notch as the article's own
+behavior.
+
+The full-level limit at a control is the highest reference of the series on that line, or the
+control's own limit where that is lower. At a limit gauge it is the gauge's own limit.
+
+## The Protections
+
+The drive is the inverse of the model in hand, and the prediction uses the same model. When a
+resonance has moved since the model was measured, the dip in the drive sits beside the resonance
+and the prediction cannot see it. Three protections do not depend on the model being right. Each can
+be switched off, for study.
+
+### The Limit on the Measured Response
+
+While a burst plays, every line of every control and limit gauge is compared with the full-level
+limit. A burst that passes it is cut.
+
+**How fast it acts.** The engine plays one frame length of drive at a time and looks after each.
+A cut comes at the end of the frame length in which the excess is seen, so the article can be over
+the limit for about one frame length before the drives go to zero.
+
+**The first frames.** A spectrum averaged over few frames scatters: one frame of a random signal
+that sits exactly at its limit reads more than 10 dB over it on some of its lines. So there are two
+readings.
+
+- *The running spectrum* works from the first frame, and cuts only on more excess than scatter
+  explains. The margin starts near 12 dB for one frame, and falls to about 6 dB at eight frames and
+  3 dB at 32.
+- *The response to the expected drive* takes the scatter of the drive out, since the drive is known
+  exactly. It needs eight frames, or twice the number of drives and four more. It cuts at 2 dB over.
+
+**The entry.** Because the first frames can only see a gross excess, a burst does not start at its
+level. It is played first at 12 dB and then 6 dB under it, long enough at each for the second
+reading. If that reading, moved up to the next level, would be more than 1 dB over the limit, the
+burst **stays where it is** and measures its full length there.
+
+**What a cut burst leaves.** A burst that is cut with at least 16 frames at its present level leaves
+that level in the model. One with fewer leaves nothing in the model: too few frames would replace a
+good estimate with a poor one. Either way its time, its exposure and its worst line are recorded.
+The engine then tries half way up from the last level reached. After three tries it waits for a
+person.
+
+### Widened Dips
+
+The drive on each line is lowered until the response stays within 3 dB of the burst's own target
+even if the resonances move by 2 percent either way. A resonance that has moved still sits inside a
+dip. The burst then under-drives the resonance, which is acceptable: a burst is a measurement and
+not a test.
+
+### The Bound Against Neighboring Lines
+
+No line of a drive may stand more than 10 dB over the median of the lines a third of an octave
+around it, so an anti-resonance in the model cannot call for a spike.
+
+## After Each Burst
+
+The level is written into the model at the response it **reached**, not the response it asked for.
+A burst shaped to a reference may drive some combinations of the shakers hardly at all. Only the
+directions it drove are replaced; the rest are carried from the level before, and the model records
+which is which.
+
+Each step gets a verdict:
+
+| Verdict | When | What follows |
+|---|---|---|
+| As predicted | At every control the rms difference from the prediction over the band is within 1.5 dB | The next level |
+| Level dependent and smooth | Over that, and the difference is at the resonances: each moved by at most 2 percent and 3 dB, the way it moved last time | The next level, or a half step first when a change is over half its bound |
+| Abrupt | Anything else: a larger move, a resonance that turned back, appeared or went, a change away from the resonances, a drop in coherence | The run waits for a person |
+
+The first burst has bounds twice as wide and no direction to agree with. It is compared with a
+survey 20 dB under the ceiling whose drive had another shape. A burst that stands no higher than the
+one before it is not judged on direction either.
+
+At an abrupt step a person may accept the new model and go on, giving a reason that is kept with the
+result, or end the climb. The closing survey runs in both cases.
+
+## Exposure
+
+The exposure is counted as measured, from the controls' rms while the drives were on, the surveys and
+the cut bursts included. When a budget is set, no burst starts that would take the run past it with the
+closing survey still to come. A half step counts like any other burst.
+
+## The Result
+
+The model holds the first survey and every level a burst left, and the record of the climb: every
+burst with its outcome, its worst line, its verdict and the lines each protection lowered; the
+protections in force; the exposure; and what the operator was told. See the section Climb in
+`docs/article-model.md`. The same setup and seed on the simulator give the same model.
+
+## What Is Not Proven
+
+- **Whether the climb holds single lines under the full level** is the subject of an experiment that
+  has not been recorded yet.
+- **Everything here is from simulated structures.** Their resonances move smoothly with level and
+  their gauges are clean. Nothing has been run on a real article or a shaker, and no loopback run has
+  been made.
+- **The limit is on an averaged spectrum.** It does not limit the peak of the time history, and it
+  does not see an excess shorter than a frame length. The channel table's kinematic limits, the drive
+  rms abort and the overload check act separately.
+- **A sudden change during a burst** is seen only at the end of a frame length, and at first only when
+  it is gross. Until then the article takes what the drive gives it.
+- **The bands of the verdicts** (1.5 dB, 2 percent, 3 dB, 0.2 of coherence) are starting values. How
+  often they miss an abrupt change, or stop for a smooth one, has not been measured.
+- **Which law should shape the bursts** is not settled.
+- **Shaker ratings** are checked against the acceleration predicted at the control each drive moves most,
+  which stands in for the shaker's own motion.
+- **Equivalent full-level seconds** count power. They are not a damage figure.
+- Sine detail at the resonances and low-level pulses are planned stages and are not built.

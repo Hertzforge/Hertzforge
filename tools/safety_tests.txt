@@ -838,3 +838,14 @@ sds-control             tests/mimo_stored_model.rs             a_changed_structu
 sds-control             tests/mimo_stored_model.rs             a_drift_keeps_the_schedule_and_a_fault_of_the_setup_holds_the_run  arm-gate  a drifted model keeps the level ladder, and a check that points at the setup holds the run
 sds-control             tests/mimo_stored_model.rs             a_loaded_model_voids_the_approvals_and_a_persons_words_are_not_an_agents  authority  an approval is void once a stored model is loaded, and only a person vouches for a setup or goes past a change
 hertzforge-mimo-random  tests/held_model.rs                    the_update_mode_never_touches_a_held_model  arm-gate  a held model is bit for bit the same after a run that asked for updates
+hertzforge-model-finder  src/shape.rs  a_line_grows_no_further_than_the_cap  drive-ceiling  a line of a Model Finder burst grows no further than its cap
+hertzforge-model-finder  src/shape.rs  a_dip_is_as_wide_as_the_shift_a_step_may_bring  drive-ceiling  a burst's dips cover a resonance that moves
+hertzforge-model-finder  src/shape.rs  a_spike_is_held_to_its_neighbors  drive-ceiling  a spike in a burst's drive is held to its neighbors
+hertzforge-model-finder  tests/run.rs  a_burst_predicted_over_a_drives_ceiling_is_not_played  drive-ceiling  a burst over a drive's ceiling is refused
+hertzforge-model-finder  tests/run.rs  a_burst_predicted_past_a_shakers_rating_is_not_played  kinematic  a burst past a shaker's rating is refused
+hertzforge-model-finder  tests/run.rs  a_limit_gauge_notches_the_drive_and_is_held  envelope  a limit gauge is held by the prediction
+hertzforge-model-finder  tests/run.rs  a_burst_is_cut_when_the_measured_response_passes_the_reference  envelope  a burst is cut on the measured response
+hertzforge-model-finder  tests/run.rs  a_burst_stays_at_its_entry_level_when_the_next_would_pass_the_reference  envelope  a burst does not go up to a level projected over its limit
+hertzforge-model-finder  tests/run.rs  an_abrupt_change_stops_the_climb_until_a_person_decides  envelope  an abrupt step stops the climb
+hertzforge-model-finder  tests/run.rs  the_budget_ends_the_climb_before_a_burst_would_pass_it  envelope  the exposure budget ends the climb
+hertzforge-model-finder  tests/run.rs  a_stop_asked_for_ends_the_run_with_what_it_measured  stop-ramp  a Model Finder stop ramps the drives down

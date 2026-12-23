@@ -20,7 +20,7 @@ pub const CONVENTION: &str = "G = E[X X^H] per line";
 const NAME: &str = "hertzforge-article-model";
 const MAJOR: u64 = 1;
 /// The highest minor version this crate knows every member of.
-const MINOR: u64 = 0;
+const MINOR: u64 = 1;
 
 /// Whether a minor version is one this crate knows only in part.
 pub(crate) fn is_newer(minor: u64) -> bool {
@@ -75,7 +75,8 @@ pub fn write(dir: &Path, mut header: Header, blocks: Blocks) -> Result<ArticleMo
     refuse_existing(dir)?;
     let bytes = blocks.into_bytes();
     header.format = FORMAT.into();
-    header.format_minor = MINOR;
+    // The lowest that has what the header holds, so that older software validates it.
+    header.format_minor = u64::from(header.climb.is_some());
     header.convention = CONVENTION.into();
     header.binary = Binary {
         file: BINARY_FILE.into(),
