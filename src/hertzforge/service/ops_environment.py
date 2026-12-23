@@ -57,7 +57,7 @@ KIND_OPTIONS = tuple(Option(kind, KIND_LABELS[kind]) for kind in KINDS)
 STATUS = {'identical': 'Identical', 'within_tolerance': 'Same within tolerance',
           'unconfirmed': 'Cannot confirm',
           'differs': 'Differs', 'not_compared': 'Nothing to compare', 'failed': 'Failed',
-          'not_run': 'Not run'}
+          'not_run': 'Not run', 'changed_in_place': 'Changed in place since'}
 
 LABELS = {'SIM': 'simulated', 'HARDWARE': 'measured'}
 
@@ -420,6 +420,11 @@ def replay_record(project: Any, params: dict[str, Any]) -> list[dict]:
     inputs = [[each['name'] if each['now_called'] == each['name'] else
                f'{each["name"]}, now called {each["now_called"]}', _now(each), _largest([each]),
                each['recorded'], each['found'] or ''] for each in said['inputs']]
+    apart = {(each['name'], each['recorded'] or '', each['found'] or ''): None
+             for step in said['steps'] for each in step['linked']}
+    beside = [] if not apart else [v.table(
+        'Linked objects not as recorded', ('Object', 'Recorded SHA-256', 'SHA-256 now'),
+        [list(each) for each in apart])]
     steps = [[str(each['step'] + 1), STAGE_LABELS[each['stage']], each['operation'],
               STATUS[each['status']], _largest(each['produced']), each['why'],
               ', '.join(made['name'] for made in each['produced']
@@ -427,7 +432,7 @@ def replay_record(project: Any, params: dict[str, Any]) -> list[dict]:
              for each in said['steps']]
     return [v.reading(f'{name} run again', rows),
             v.table('Inputs', ('Object', 'Now', 'Largest relative difference',
-                               'Recorded SHA-256', 'SHA-256 now'), inputs),
+                               'Recorded SHA-256', 'SHA-256 now'), inputs), *beside,
             v.table('Steps', ('Step', 'Stage', 'Operation', 'Result',
                               'Largest relative difference', 'Why', 'Not as recorded'), steps)]
 
@@ -446,7 +451,8 @@ def _now(each: Mapping[str, Any]) -> str:
     if each['verdict'] == IDENTICAL:
         return 'As recorded'
     if each['verdict'] == DIFFERS:
-        return 'Changed'
+        return 'Changed' + (f': {each["where"][0]}' if 'in place' in ''.join(each['where'])
+                            else '')
     if each['verdict'] == UNCONFIRMED:
         return f'Cannot confirm: {"; ".join(each["where"])}'
     return (f'Same within {each["tolerance"]:.3g}, by '

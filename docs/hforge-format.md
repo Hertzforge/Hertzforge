@@ -661,17 +661,27 @@ typed in, and nothing is armed by opening it.
 
 A service life: the events an article sees and what was issued from
 them. Each event is `{"name", "kind", "duration_s", "occurrences",
-"location", "sources"}`. `kind` is `random`, `random_and_tones`, `shock`
+"location", "sources", "chosen"}`. `kind` is `random`, `random_and_tones`, `shock`
 or `replication`; `duration_s` is one occurrence. Each source is
-`{"object", "class", "label", "sha256", "weight", "uncertainty_db"}`:
-the object's name in the project, its class (`field`, `lab`, `model` or
-`table`), its measured-or-simulated label (null when not known), and
-the SHA-256 of its content when it was added.
+`{"object", "class", "label", "inherited", "predicted", "sha256",
+"weight", "uncertainty_db", "chosen"}`: the object's name in the
+project, its class (`field`, `lab`, `model` or `table`), its
+measured-or-simulated label (null when not known), whether it said when
+it was added that it holds inherited or predicted levels, and the SHA-256
+of its content then. `chosen` says who gave each value and when: `{value:
+{"by", "name", "approved_by", "at"}}`, for an event its `kind`,
+`duration_s`, `occurrences` and `location`, for a source its `class`,
+`weight` and `uncertainty_db`; `by` is `person`, `agent` or `default`,
+and `name` and `approved_by` are there when there are any. `inherited`,
+`predicted` and `chosen` are absent from an entry written before they
+were kept, and a reader then says they are not known.
 
 Each specification issued is `{"name", "event", "revisions"}`, each
 revision `{"revision", "specification", "sha256", "record",
 "record_sha256", "by", "at"}`, the specification and its derivation
-record by name in the project and by hash.
+record by name in the project and by hash. `record_sha256` is the
+record's own `sha256` when it was issued, so a record changed and hashed
+again no longer agrees with its environment.
 
 An object's SHA-256, here and in `derivation/`, is that of everything
 saving it writes, in a fixed order, its name left out: the digest a test
@@ -687,8 +697,12 @@ setup's `origin` keeps.
                              renamed since the record was issued
 
 `record` holds `schema`, `environment`, `event`, `event_held` (the event as
-the environment held it when issued), `revision` (null until issued), `supersedes`, `specification`, `issued`, `created`, `software`,
-`steps` and `acceptances`. Each step is `{"stage", "operation",
+the environment held it when issued), `revision` (null until issued),
+`supersedes`, `specification`, `issued`, `created`, `software`, `steps`
+and `acceptances`. `supersedes` is `{"specification", "revision",
+"sha256"}` of the record a revision was started from, and, where that
+record was not as issued, also `intact` (false), `found` (its hash as it
+was) and `revised_by`. Each step is `{"stage", "operation",
 "params", "chosen", "reads", "produced", "note", "references", "at",
 "software"}`:
 `chosen` says for every parameter who chose it, `{"by": "person",
@@ -702,8 +716,16 @@ any of `channels`, `share_used` and `share_valid` (0 to 1), `frames`,
 `{"name", "reference", "sets"}`, the reference blank for one with no
 published source. `reads` and `produced` list objects by `name` and
 `sha256`, with `label`, `SIM` or `HARDWARE`, when it has one, a read also
-with `param`, the parameter that names it. The first entry of each name and
-hash also has a `fingerprint`, `{"seed", "fields"}`, for a comparison within
+with `param`, the parameter that names it (several on lines of their own),
+and, for a source of the event, the `class`, `inherited` and `predicted`
+its environment gave then. A step may have `environment`, `{"event",
+"sources"}`: the SHA-256, each of canonical JSON, of the event's `kind`,
+`duration_s`, `occurrences` and `location`, and of what the event said of
+each source it read, by name, without the name and `chosen`. It may have
+`linked`, the objects it could look up from those it read (a linked
+geometry, channel table or shape set), by `name` and `sha256`. A step
+without either does not say. The first entry of each name and
+hash also has a `fingerprint`, `{"seed", "weights", "fields"}`, for a comparison within
 a tolerance when the hash differs: per place in the object as it would be
 saved (`path` for a dataset, `path@attribute` for an attribute), numbers as
 `shape` and `dtype` with every one of their `values` up to 32 of them, and
@@ -711,12 +733,22 @@ beyond that `sampled` (the values at places the seed fixes), `not_finite` (a
 count), `min`, `max`, `sum` and `sum_abs` (of magnitudes for complex
 numbers, whose values are `[real, imaginary]`); a text as `text`, or its
 `text_sha256` past 200 characters. A number that is not finite is written as
-text. Times
-are ISO 8601, in UTC. A reader does not refuse an operation it does not
-know.
+text. A longer array of whole numbers also has `values_sha256`, and one of
+real or complex numbers `not_finite_sha256`, where its values are not
+finite, and `projections`, one for each group of its rows: `values`,
+`sizes` and `logs`, four sums each of every value, of its magnitude and of
+its magnitude on a logarithmic scale times weights its position fixes
+(`weights` names how they are drawn, `hertzforge.core.fingerprint` how),
+and `rss` and `log_rss`, the root sum squares they are read against. A
+fingerprint without `projections` is a sample: a comparison that agrees by
+it confirms nothing. Times are ISO 8601, in UTC. A reader does not refuse
+an operation it does not know.
 
 `sha256` is that of `record`'s bytes when it was issued. A record that no
-longer has it opens, and says it was changed.
+longer has it opens, and says it was changed. It is a hash and not a
+signature: it shows accidental or casual change, and whoever can write
+the file can write another. It does not prove who issued a record, or that
+the approvals in it were given.
 
 ## Run Folders and Their Conversion
 

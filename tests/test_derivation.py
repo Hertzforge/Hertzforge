@@ -8,11 +8,13 @@ import pytest
 
 from hertzforge import Project
 from hertzforge.core.canonical import DEEPEST, canonical, choice, plain, text
+from hertzforge.core.channel_table import ChannelTable
 from hertzforge.core.data import Psd, Specification
 from hertzforge.core.derivation import (
     DIFFERS,
     FAILED,
     IDENTICAL,
+    IN_PLACE,
     NOT_RUN,
     SCHEMA,
     UNCONFIRMED,
@@ -20,9 +22,12 @@ from hertzforge.core.derivation import (
     DerivationRecord,
     StageCache,
     diff,
+    findings,
     next_revision,
     replay,
 )
+from hertzforge.core.environment import content_hash
+from hertzforge.core.geometry import Geometry
 
 A, B = 'a' * 64, 'b' * 64
 
@@ -467,3 +472,221 @@ def test_no_text_of_a_record_is_one_a_file_cannot_hold(bad):
     with pytest.raises(ValueError, match='a file cannot hold'):
         record.issue(bad, 'Spec', A)
     assert not record.frozen and text(np.str_('µ')) == 'µ'
+
+
+def test_a_changed_input_does_not_match_though_every_output_does():
+    """The step keeps one number of its source, so nothing it gives shows the change."""
+    p, steps = Project(), Steps()
+    p.add('One', flat(1.0))
+    record = DerivationRecord()
+    p.add('Record', record)
+    steps.record(p, 'Record', 'test.scale', {'source': 'One', 'factor': 2.0})
+    p['One'].ordinate[0, 1:] = 7.0
+    said = replay(p, record, steps)
+    assert [each['status'] for each in said['steps']] == [IDENTICAL]
+    assert not said['matches'] and not said['identical']
+    assert [each['matches'] for each in said['inputs']] == [False]
+
+
+def test_a_replay_leaves_every_object_as_it_was():
+    """Its operation changes what it is given, and what is linked to that."""
+    p = Project()
+    p.add('One', flat(1.0))
+    p.add('Geometry', Geometry([1, 2], [[0, 0, 0], [1, 0, 0]]))
+    p.link('One', 'Geometry')
+
+    def double(project, _operation, params):
+        project[params['source']].ordinate[:] *= 2.0
+        project.geometry_for(params['source'])[1].node_xyz[:] += 1.0
+        return project.add('Out', flat(5.0))
+
+    record = DerivationRecord()
+    p.add('Record', record)
+    p.append_step('Record', 'reduce', 'test.double', {'source': 'One'}, {'source': 'person'},
+                  ['One'], [p.add('Out', flat(5.0))])
+    was = {name: content_hash(obj) for name, obj in p.items()}
+    assert replay(p, record, double)['matches']
+    assert {name: content_hash(obj) for name, obj in p.items()} == was
+
+
+def test_a_step_with_another_parameter_or_version_is_not_taken_from_the_cache(monkeypatch):
+    p, steps, cache = Project(), Steps(), StageCache()
+    p.add('One', flat(1.0))
+    records = []
+    for name, factor in (('First', 2.0), ('Second', 3.0)):
+        records.append(DerivationRecord())
+        p.add(name, records[-1])
+        steps.record(p, name, 'test.scale', {'source': 'One', 'factor': factor})
+        records[-1]._steps[0]['produced'][0]['name'] = 'Out'      # the same but for the factor
+    assert replay(p, records[0], steps, cache)['matches']
+    (step,) = replay(p, records[1], steps, cache)['steps']
+    assert not step['cached'] and step['status'] == IDENTICAL
+    assert replay(p, records[0], steps, cache)['steps'][0]['cached']
+    monkeypatch.setattr('hertzforge.core.derivation.software', lambda: 'another')
+    assert not replay(p, records[0], steps, cache)['steps'][0]['cached']
+
+
+def test_the_names_a_step_gives_are_in_the_key():
+    p, steps, cache = Project(), Steps(), StageCache()
+    p.add('One', flat(1.0))
+    for name in ('First', 'Second'):
+        p.add(name, DerivationRecord())
+        steps.record(p, name, 'test.scale', {'source': 'One', 'factor': 2.0})
+    assert p['First'].steps[0]['produced'][0]['name'] != p['Second'].steps[0]['produced'][0]['name']
+    for name in ('First', 'Second'):
+        assert replay(p, p[name], steps, cache)['matches']
+
+
+def beside(kind):
+    """A project with a step whose result rests on an object of `kind` that no parameter names."""
+    p = Project()
+    p.add('One', flat(1.0))
+    if kind == 'channel table':
+        p.add('Beside', ChannelTable({
+            'channel': [1], 'node': [1], 'direction': ['Z+'], 'unit': ['g'], 'comment': ['first']}))
+        p.link('One', 'Beside')
+    else:
+        p.add('Beside', Geometry([1, 2], [[0, 0, 0], [1, 0, 0]]))
+        if kind == 'geometry':
+            p.link('One', 'Beside')
+        else:
+            assert p.object_group_of('One') is None and p.active_geometry == 'Beside'
+
+    def run(project, _operation, params):
+        name = params['source']
+        level = (len(project.channel_table_for(name)[1].frame['comment'][0]) if kind == 'channel table'
+                 else 1.0 + float(project.geometry_for(name)[1].node_xyz.sum()))
+        return project.add('Out', flat(level))
+
+    p.add('Record', DerivationRecord())
+    p.append_step('Record', 'reduce', 'test.beside', {'source': 'One'}, {'source': 'person'},
+                  ['One'], [run(p, '', {'source': 'One'})])
+    return p, run
+
+
+@pytest.mark.parametrize('kind', ['geometry', 'active geometry', 'channel table'])
+def test_a_linked_object_that_changed_is_run_again_and_named(kind):
+    p, run = beside(kind)
+    record, cache = p['Record'], StageCache()
+    assert [each['name'] for each in record.steps[0]['linked']] == ['Beside']
+    assert replay(p, record, run, cache)['matches']
+    again = replay(p, record, run, cache)['steps'][0]
+    assert again['cached'] and again['linked'] == []
+    if kind == 'channel table':
+        p['Beside'].frame.loc[0, 'comment'] = 'another'
+    else:
+        p['Beside'].node_xyz[:] += 1.0
+    (step,) = replay(p, record, run, cache)['steps']
+    assert not step['cached'] and step['status'] == DIFFERS
+    assert [each['name'] for each in step['linked']] == ['Beside']
+    assert 'Beside, linked to what it read, changed since' in step['why']
+
+
+@pytest.mark.parametrize('frozen', [False, True])
+def test_a_linked_object_renamed_is_the_one_recorded(frozen):
+    p, run = beside('geometry')
+    record = p['Record']
+    if frozen:
+        record.issue('A. Person', 'Out', content_hash(p['Out']))
+    p.rename('Beside', 'Article')
+    said = replay(p, record, run)
+    assert said['matches'] and said['steps'][0]['linked'] == []
+
+
+def test_a_step_taken_from_the_cache_is_linked_as_when_it_ran():
+    """The second step finds the geometry through what the first made."""
+    p, _run = beside('geometry')
+
+    def run(project, operation, params):
+        name = params['source']
+        if operation == 'test.copy':
+            made = project.add('Copy', flat(1.0))
+            project.link(name, made)
+            project.provenance[made] = {'verb': 'copy', 'source': name, 'params': {}}
+            return made
+        assert project.provenance[name]['source'] == 'One'
+        return project.add('Read', flat(1.0 + float(
+            project.geometry_for(name)[1].node_xyz.sum()) + params['more']))
+
+    record = DerivationRecord()
+    p.add('Two Steps', record)
+    p.active_geometry = None
+    for operation, params in (('test.copy', {'source': 'One'}),
+                              ('test.read', {'source': 'Copy', 'more': 0.0})):
+        p.append_step('Two Steps', 'reduce', operation, params, dict.fromkeys(params, 'person'),
+                      [params['source']], [run(p, operation, params)])
+    cache = StageCache()
+    assert replay(p, record, run, cache)['matches']
+    record._steps[1]['params']['more'] = 1.0
+    first, second = replay(p, record, run, cache)['steps']
+    assert first['cached'] and not second['cached'] and second['status'] == DIFFERS
+
+
+@pytest.mark.parametrize('params,param', [
+    ({'source': 'One', 'factor': 2.0}, 'source'),
+    ({'sources': ['Two', 'One']}, 'sources'),
+    ({'lines': 'Two\nOne'}, 'lines'),
+    ({'source': 'One', 'reference': 'One'}, 'source\nreference')])
+def test_a_rename_is_followed_in_a_step_that_did_not_say_which_parameter(params, param):
+    p = Project()
+    p.add('One', flat(1.0))
+    p.add('Record', DerivationRecord())
+    p.append_step('Record', 'reduce', 'op', params, dict.fromkeys(params, 'person'), ['One'])
+    assert p['Record'].steps[0]['reads'][0]['param'] == param
+    p.rename('One', 'Flight One')
+    held = p['Record'].steps[0]['params']
+    assert held == json.loads(json.dumps(params).replace('"One"', '"Flight One"').replace(
+        '\\nOne', '\\nFlight One'))
+
+
+def test_a_renamed_source_replays_in_an_open_record(worked):
+    p, record, steps = worked
+    p.rename('One', 'Flight One')
+    assert replay(p, record, steps)['matches']
+
+
+def test_a_source_the_derivation_changed_in_place_is_said_to_be():
+    """In a project nobody touched since. The step that changed it cannot be run again; the one
+    after it can."""
+    p = Project()
+    p.add('One', flat(1.0))
+    p.new_environment('Life')
+    p['Life'].add_event('Cruise', 'random', 60.0)
+    record = p[p.start_derivation('Life', 'Cruise')]
+
+    def run(project, operation, params):
+        held = project[params['source']]
+        if operation == 'test.repair':
+            held.ordinate[:] *= 2.0
+            return params['source']
+        return project.add('Out', flat(float(held.ordinate[0, 0])))
+
+    was = ('One', content_hash(p['One']))
+    for operation in ('test.repair', 'test.read'):
+        p.append_step(record, 'reduce', operation, {'source': 'One'}, {'source': 'person'},
+                      [was if operation == 'test.repair' else 'One'],
+                      [run(p, operation, {'source': 'One'})])
+    said = replay(p, record, run)
+    assert [each['status'] for each in said['steps']] == [IN_PLACE, IDENTICAL]
+    assert 'step 1 changed One in place' in said['steps'][0]['why'] and not said['matches']
+    assert said['inputs'][0]['where'] == ['step 1 changed it in place']
+    life = p['Life']
+    assert findings(p, record, life, life.event('Cruise')) == []
+    p['One'].ordinate[:] *= 2.0                           # and a change of somebody else's
+    assert replay(p, record, run)['steps'][0]['status'] != IN_PLACE
+    assert findings(p, record, life, life.event('Cruise'))
+
+
+@pytest.mark.parametrize('kind', ['environment', 'derivation'])
+def test_a_file_with_an_environment_or_a_record_says_it_needs_this_schema(tmp_path, kind):
+    """A build that reads no later than schema 8 would otherwise open it and not know them."""
+    import h5py
+
+    p = Project()
+    if kind == 'environment':
+        p.new_environment('Life')
+    else:
+        p.add('Record', DerivationRecord())
+    p.save(tmp_path / 'p.hforge')
+    with h5py.File(tmp_path / 'p.hforge') as f:
+        assert f.attrs['hertzforge_schema'] == 9

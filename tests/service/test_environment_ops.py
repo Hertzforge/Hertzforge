@@ -11,6 +11,7 @@ import pytest
 from hertzforge import Project
 from hertzforge.core.data import HARDWARE, SIM, Psd
 from hertzforge.core.derivation import findings
+from hertzforge.core.environment import content_hash
 from hertzforge.report import derivation as told
 from hertzforge.service import acting, action_table, agent_levels, projects
 from hertzforge.service import ops_environment as env
@@ -1012,3 +1013,26 @@ def test_a_step_recorded_before_the_environment_was_kept_waits_for_nothing(proje
     assert waiting(project) == []
     run(project, 'project.issue_derivation', by='A. Person')
     assert told.derivation_blocks(project)
+
+
+def test_the_report_does_not_call_the_hash_a_signature(project):
+    issued(project, specification())
+    text = '\n'.join(b['text'] for b in told.derivation_blocks(project) if b['kind'] == 'text')
+    assert 'It is not a signature, and does not prove who issued the record' in text
+
+
+def test_a_replay_names_a_linked_object_that_changed_and_a_source_changed_in_place(project):
+    from hertzforge.core.geometry import Geometry
+
+    project.add('Article', Geometry([1, 2], [[0, 0, 0], [1, 0, 0]]))
+    project.link('Flight 1', 'Article')
+    was = ('Flight 1', content_hash(project['Flight 1']))
+    project['Flight 1'].ordinate[:] *= 2.0
+    project.append_step('Record', 'reduce', 'gone', {}, {}, [was], ['Flight 1'])
+    project.append_step('Record', 'reduce', 'gone.too', {}, {}, ['Flight 1'], ['Flight 2'])
+    project['Article'].node_xyz[:] += 1.0
+    out = run(project, 'project.replay_derivation', derivation='Record')
+    tables = {each['title']: each['rows'] for each in out if each['view'] == 'table'}
+    assert tables['Linked objects not as recorded'][0][0] == 'Article'
+    assert tables['Inputs'][0][1] == 'Changed: step 1 changed it in place'
+    assert tables['Steps'][0][3] == 'Changed in place since'

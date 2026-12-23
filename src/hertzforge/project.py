@@ -322,7 +322,7 @@ def _detects_frames(history: Any) -> bool:
             and max(history.records_per_channel.values(), default=0) <= 1)
 
 
-def _retarget_record(record: dict[str, Any], mapping: Mapping[str, str]) -> None:
+def retarget_record(record: dict[str, Any], mapping: Mapping[str, str]) -> None:
     """Point a provenance record at renamed objects, in place."""
     if record.get('source') in mapping:
         record['source'] = mapping[record['source']]
@@ -1104,7 +1104,7 @@ class Project(dict):
         for name, record in records.items():
             if free(name) and free(record.get('source')):
                 moved = copy.deepcopy(record)
-                _retarget_record(moved, mapping)
+                retarget_record(moved, mapping)
                 self.provenance[mapping.get(name, name)] = moved
 
     def _index_import(self, path: str, result: Any, added: Sequence[str],
@@ -1226,7 +1226,7 @@ class Project(dict):
         if old in self.provenance:
             self.provenance[new] = self.provenance.pop(old)
         for record in self.provenance.values():
-            _retarget_record(record, {old: new})
+            retarget_record(record, {old: new})
         self.data_index.rename_object(old, new)
         for pair, held in list(self.projections.items()):
             if old in pair:
@@ -2805,6 +2805,33 @@ class Project(dict):
             if member != name and isinstance(self[member], ChannelTable):
                 return member, self[member]
         return None
+
+    def reached_from(self, name: Any) -> list[str]:
+        """The other objects a verb given an object may look up without
+        being told of them: the geometry, channel tables and shape sets
+        linked to it, the active geometry when none is, the table its
+        responses were transformed by, and the shapes its modal records are
+        coordinates of. What a verb gives can rest on these, so a
+        derivation records them and a replay compares them.
+
+        Parameters
+        ----------
+        name : str or object
+            The object.
+
+        Returns
+        -------
+        list of str
+            Their names, in the order found.
+        """
+        name = self.name_of(name)
+        found = [member for member in self.object_group_of(name) or ()
+                 if isinstance(self.get(member), (Geometry, ChannelTable, ShapeSet))]
+        found += [each[0] for each in (self.geometry_for(name), self.channel_table_for(name))
+                  if each is not None]
+        basis = self.modal_basis(name)
+        return [each for each in dict.fromkeys([*found, *([] if basis is None else [basis])])
+                if each != name]
 
     def _group(self, name: str) -> ObjectGroup | None:
         return next((group for group in self.object_groups
@@ -11852,6 +11879,7 @@ class Project(dict):
         int
             The step's number, from 0.
         """
+        from .core.environment import content_hash
         from .core.fingerprint import take
 
         _name, record = self._of_kind(derivation, DerivationRecord, 'a derivation record')
@@ -11880,9 +11908,15 @@ class Project(dict):
         used = (life.used(record.event, (each for each in read if isinstance(each, Mapping)
                                          and each.get('name') and each.get('sha256')))
                 if isinstance(life, Environment) else None)
-        return record.append_step(stage, operation, params, chosen, read,
-                                  [entry(each) for each in produced], note, references,
-                                  quality, presets, used)
+        made = [entry(each) for each in produced]
+        named = [{each['name'] if isinstance(each, Mapping) else each[0] for each in each_way
+                  if each} for each_way in (read, made)]
+        linked = dict.fromkeys(each for name in sorted(named[0]) if name in self
+                               for each in self.reached_from(name))
+        return record.append_step(stage, operation, params, chosen, read, made, note,
+                                  references, quality, presets, used,
+                                  [(each, content_hash(self[each])) for each in linked
+                                   if each not in named[0] | named[1]])
 
     def issue_derivation(self, derivation: Any, by: str,
                          specification: Any = None, *, approve_agent: bool = False) -> str:

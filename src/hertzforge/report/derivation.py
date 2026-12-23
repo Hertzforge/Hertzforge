@@ -658,6 +658,8 @@ def blocks_from(held: Mapping[str, Any], name: str) -> list[dict[str, Any]]:
         ('### To Reproduce', [
             f'Record `{reproduce["schema"]}`, SHA-256 `{reproduce["sha256"]}`',
             f'Made with Hertzforge {", ".join(reproduce["software"])}',
+            ('The SHA-256 shows a record changed by accident or in passing. It is not a '
+            'signature, and does not prove who issued the record or gave an approval'),
             f'Replay Derivation (`project.replay_derivation`) on {_said(name)} runs it again']),
     ]
     blocks: list[dict[str, Any]] = [

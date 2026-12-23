@@ -75,9 +75,10 @@ STAMP = 'hertzforge_schema'
 #: still read (as a geometry) and no longer written; schema 6 adds the
 #: element shape set; schema 7 adds the time comparison; schema 8 stores
 #: an element shape set's elasticity in place of its stress; schema 9
-#: adds the service life and the derivation record. The schema grows by addition, and a file is stamped with the earliest version that
-#: holds everything in it, so an older build opens every file that does not
-#: need a later one.
+#: adds the service life and the derivation record. The schema grows by
+#: addition, and a file is stamped with the earliest version that holds
+#: everything in it, so an older build opens every file that does not need a
+#: later one.
 SCHEMA_VERSION = 9
 
 #: the stamp of a file with no object held by reference

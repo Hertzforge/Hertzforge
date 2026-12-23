@@ -19,6 +19,12 @@ is kept with it so a change made any other way shows (`intact`). A change
 to an issued derivation is a new record (`revise`), issued as the next
 revision.
 
+The seal is a hash and not a signature. It shows a record changed by
+accident or in passing; whoever can write the file can change a record and
+hash it again, and the hash an environment lists with it. So an intact
+record does not prove who issued it, or that the approvals it holds were
+given: that rests on where the file was kept.
+
 `replay` runs the recorded operations again, on copies, and says for each
 whether it gave what was recorded: to the bit, within a tolerance, not, or
 that the record does not hold enough to say.
@@ -61,6 +67,10 @@ STAGES = ('sources', 'screen', 'reduce', 'combine', 'shape', 'margin_duration', 
 #: was not run (no such operation, or an input it needs is missing or was not
 #: made)
 NOT_COMPARED, FAILED, NOT_RUN = 'not_compared', 'failed', 'not_run'
+#: and that it was not run because what it read is as the derivation itself
+#: later left it: a step changed the object in place, and what it was before
+#: is not in the project
+IN_PLACE = 'changed_in_place'
 
 
 def software() -> str:
@@ -83,6 +93,14 @@ def _object_entries(entries: Iterable[Any], what: str) -> list[dict[str, Any]]:
                     else bool(value) if key in ('inherited', 'predicted') else _text(value)
                     for key, value in entry.items() if value is not None})
     return out
+
+
+def _names_object(value: Any, name: str) -> bool:
+    """Whether a parameter names an object: its name, on a line of its own
+    or in a list (what `_renamed_param` follows)."""
+    if isinstance(value, str):
+        return name in value.split('\n')
+    return isinstance(value, list) and any(_names_object(each, name) for each in value)
 
 
 def _quality_entries(entries: Iterable[Any], read: Collection[str]) -> list[dict[str, Any]]:
@@ -234,7 +252,8 @@ class DerivationRecord:
     @property
     def intact(self) -> bool:
         """Whether an issued record is still what was issued: its hash is
-        the one taken then. True for an open one."""
+        the one taken then. True for an open one. It shows a change, and
+        does not prove who issued the record."""
         return self._seal is None or self._seal == self.sha256
 
     def as_dict(self) -> dict[str, Any]:
@@ -294,7 +313,12 @@ class DerivationRecord:
     def names_together(self) -> list[list[str]]:
         """The objects it names, as they are called now, which have to stay
         as many as they are."""
-        return [[self.aliases.get(name, name) for name in self.names()]]
+        return [[self.aliases.get(name, name) for name in
+                 dict.fromkeys([*self.names(), *self._linked()])]]
+
+    def _linked(self) -> list[str]:
+        """The objects its steps could look up, by the name recorded."""
+        return [entry['name'] for step in self._steps for entry in step.get('linked', ())]
 
     def inputs(self) -> dict[str, str]:
         """{name: hash} of what the derivation starts from: every object a
@@ -324,6 +348,16 @@ class DerivationRecord:
             obj = objects.get(self.aliases.get(name, name))
             out[name] = None if obj is None else content_hash(obj)
         return out
+
+    def changed_in_place(self, hashes: Mapping[str, str | None]) -> dict[str, int]:
+        """{name: step} of the inputs that are now, by `hashes`
+        (`current_inputs`), as the derivation's own last step to make each
+        left it, and not as they were first read: the project is as the
+        derivation left it, and what it started from is not there."""
+        made = {entry['name']: (k, entry['sha256']) for k, step in enumerate(self._steps)
+                for entry in step['produced']}
+        return {name: made[name][0] for name, sha256 in self.inputs().items()
+                if name in made and hashes.get(name) == made[name][1] != sha256}
 
     def invalidated(self, hashes: Mapping[str, str | None],
                     also: Collection[int] = ()) -> list[int]:
@@ -363,7 +397,8 @@ class DerivationRecord:
                     produced: Iterable[Any] = (), note: str = '',
                     references: Iterable[str] = (), quality: Iterable[Any] = (),
                     presets: Iterable[Any] = (),
-                    environment: Mapping[str, Any] | None = None) -> int:
+                    environment: Mapping[str, Any] | None = None,
+                    linked: Iterable[Any] | None = None) -> int:
         """Add a step.
 
         Parameters
@@ -380,7 +415,8 @@ class DerivationRecord:
         reads, produced : iterable
             The objects it read and made: (name, sha256) pairs, or mappings
             of `name`, `sha256` and, for one read, `param`, the parameter
-            that names it, `label`, its measured-or-simulated label,
+            that names it (found among `params` when left out; on lines of
+            their own when several do), `label`, its measured-or-simulated label,
             `class`, `inherited` and `predicted`, what the environment says
             of it as a source, each left out where that is not known, and
             `fingerprint`, what `core.fingerprint.take` gives of it, without
@@ -407,6 +443,10 @@ class DerivationRecord:
         environment : mapping, optional
             What it used of the environment, by hash, as
             `core.environment.Environment.used` gives it.
+        linked : iterable, optional
+            The objects it could look up from those it read without being
+            told of them (`Project.reached_from`), each by its name and
+            hash. Left out, the record does not say.
 
         Returns
         -------
@@ -430,6 +470,11 @@ class DerivationRecord:
         for entry in (*entries['reads'], *entries['produced']):
             if self.fingerprint(entry['name'], entry['sha256']) is not None:
                 entry.pop('fingerprint', None)
+        for entry in entries['reads']:
+            named = [param for param, value in held.items()
+                     if _names_object(value, entry['name'])]
+            if named:
+                entry.setdefault('param', '\n'.join(named))
         used = None if environment is None else {
             'event': _text(environment['event']),
             'sources': {_text(name): _text(sha256)
@@ -443,6 +488,7 @@ class DerivationRecord:
             'note': _text(note or ''), 'references': [_text(each) for each in references],
             **{key: value for key, value in said.items() if value},
             **({} if environment is None else {'environment': used}),
+            **({} if linked is None else {'linked': _object_entries(linked, 'looks up')}),
             'at': now(), 'software': software()})
         return len(self._steps) - 1
 
@@ -576,7 +622,7 @@ class DerivationRecord:
             return
         if self.frozen:
             followed = [name for name, now_called in self.aliases.items() if now_called == old]
-            known = {*self.names(), self.environment}
+            known = {*self.names(), *self._linked(), self.environment}
             if old in known and old not in self.aliases:
                 followed.append(old)
             for name in followed:
@@ -588,9 +634,12 @@ class DerivationRecord:
             for entry in (*step['reads'], *step['produced']):
                 if entry['name'] == old:
                     entry['name'] = new
-                    held = entry.get('param')
-                    if held in step['params']:
-                        step['params'][held] = _renamed_param(step['params'][held], old, new)
+                    for held in entry.get('param', '').split('\n'):
+                        if held in step['params']:
+                            step['params'][held] = _renamed_param(step['params'][held], old, new)
+            for entry in step.get('linked', ()):
+                if entry['name'] == old:
+                    entry['name'] = new
             for entry in step.get('quality', ()):
                 if entry['record'] == old:
                     entry['record'] = new
@@ -687,6 +736,8 @@ def findings(objects: Mapping[str, Any], record: DerivationRecord | None,
                 if again.get((steps[k]['stage'], steps[k]['operation']), -1) < k]
 
     hashes = record.current_inputs(objects)
+    for name in record.changed_in_place(hashes):
+        del hashes[name]
     for k in left(record.invalidated(hashes)):
         out.append((steps[k]['stage'], (f'Step {k + 1} rests on what has changed since ('
                     f'{digest(hashes)[:8]})'),
@@ -794,8 +845,10 @@ def diff(first: DerivationRecord, second: DerivationRecord) -> list[dict[str, An
 
 class StageCache:
     """Results of steps, by what they were made from: the operation, its
-    parameters, the content of what it read and the software version. A step
-    asked for again with all four the same is not run again.
+    parameters, the content of what it read and of what it could look up
+    from that (`Project.reached_from`), the names it gives and the software
+    version. A step asked for again with all of these the same is not run
+    again.
 
     Parameters
     ----------
@@ -807,13 +860,15 @@ class StageCache:
     def __init__(self, most: int = 64) -> None:
         self.most: int = int(most)
         self.hits: int = 0
-        self._held: OrderedDict[str, list[tuple[str, Any]]] = OrderedDict()
+        self._held: OrderedDict[str, tuple[list[tuple[str, Any]], Any]] = OrderedDict()
 
     @staticmethod
-    def key(step: Mapping[str, Any], hashes: Mapping[str, str]) -> str:
-        """The key of a step run on objects with these hashes, by name."""
+    def key(step: Mapping[str, Any], hashes: Mapping[str, str], beside: Any = None) -> str:
+        """The key of a step run on objects with these hashes, by name;
+        `beside` is whatever else its result rests on, as JSON holds it."""
         return digest({'operation': step['operation'], 'params': step['params'],
                        'reads': [[e['name'], hashes[e['name']]] for e in step['reads']],
+                       'makes': [e['name'] for e in step['produced']], 'beside': beside,
                        'software': software()})
 
     def get(self, key: str) -> list[tuple[str, Any]] | None:
@@ -822,11 +877,15 @@ class StageCache:
             return None
         self._held.move_to_end(key)
         self.hits += 1
-        return copy.deepcopy(self._held[key])
+        return copy.deepcopy(self._held[key][0])
 
-    def put(self, key: str, made: Sequence[tuple[str, Any]]) -> None:
-        """Keep copies of what a step made."""
-        self._held[key] = copy.deepcopy(list(made))
+    def beside(self, key: str) -> Any:
+        """A copy of what `put` kept beside what the step made."""
+        return copy.deepcopy(self._held[key][1])
+
+    def put(self, key: str, made: Sequence[tuple[str, Any]], beside: Any = None) -> None:
+        """Keep copies of what a step made, and of what goes `beside` it."""
+        self._held[key] = copy.deepcopy((list(made), beside))
         self._held.move_to_end(key)
         while len(self._held) > self.most:
             self._held.popitem(last=False)
@@ -834,13 +893,12 @@ class StageCache:
 
 def _scratch(project: Any, record: DerivationRecord) -> tuple[Any, dict[str, str]]:
     """A project of copies of what the record starts from, under the names it
-    recorded, and {name: hash} of them. Each goes in with copies of the
-    geometry and the channel table linked to it, which an operation may look
-    for."""
-    from ..project import Project
-    from .channel_table import ChannelTable
-    from .geometry import Geometry
+    recorded, and {name: hash} of them. Each goes in with copies of what an
+    operation may look up from it (`Project.reached_from`), linked as they
+    are, and how it was made."""
+    from ..project import Project, retarget_record
 
+    called = {now_called: name for name, now_called in record.aliases.items()}
     scratch = Project('replay')
     hashes: dict[str, str] = {}
     beside: dict[str, str] = {}
@@ -852,13 +910,45 @@ def _scratch(project: Any, record: DerivationRecord) -> tuple[Any, dict[str, str
             scratch[name] = copy.deepcopy(project[held])
         beside[held] = name
         hashes[name] = content_hash(scratch[name])
-    for held, name in list(beside.items()):
-        for other in project.object_group_of(held) or ():
-            if other != held and isinstance(project.get(other), (Geometry, ChannelTable)):
-                if other not in beside:
-                    beside[other] = scratch.add(other, copy.deepcopy(project[other]))
-                scratch.link(beside[other], name)
+    starts = dict(beside)
+    for held in starts:
+        for other in project.reached_from(held):
+            if other not in beside:
+                beside[other] = scratch.add(called.get(other, other),
+                                            copy.deepcopy(project[other]))
+    for held in starts:
+        together = [beside[other] for other in project.object_group_of(held) or ()
+                    if other in beside]
+        if len(together) > 1:
+            scratch.link(*together)
+    for held, name in starts.items():
+        if held in project.provenance:
+            made = copy.deepcopy(project.provenance[held])
+            retarget_record(made, beside)
+            scratch.provenance[name] = made
+    # adding a geometry makes it the one everything is drawn on
+    scratch.active_geometry = beside.get(project.active_geometry)
     return scratch, hashes
+
+
+def _looked_up(scratch: Any, step: Mapping[str, Any]) -> tuple[dict[str, str], list[Any]]:
+    """What a step can look up in the project it runs in, {name: hash}, and
+    how each object it is given was made: every object its reads lead to
+    (`Project.reached_from`), and any other a parameter names."""
+    given = [e['name'] for e in step['reads']]
+    given += [name for name in scratch if name not in given
+              and any(_names_object(value, name) for value in step['params'].values())]
+    found = dict.fromkeys(each for name in given for each in scratch.reached_from(name))
+    read = {e['name'] for e in step['reads']}
+    hashes = {name: content_hash(scratch[name])
+              for name in sorted({*found, *given} - read)}
+    made = []
+    for name in given:
+        entry = scratch.provenance.get(name) or {}
+        made.append([name, json.dumps([entry.get(key) for key in ('verb', 'source', 'params')],
+                                      sort_keys=True, default=repr)])
+    return hashes, [made, [scratch.object_group_of(name) for name in given],
+                    scratch.active_geometry]
 
 
 def replay(project: Any, record: DerivationRecord,
@@ -907,9 +997,14 @@ def replay(project: Any, record: DerivationRecord,
         `difference`, `tolerance`, `where`, `added`, `by`), its `by` 'hash'
         where the hash settled it. `steps`: per step, `step` (from 0),
         `stage`, `operation`, `status` (`IDENTICAL`, `WITHIN`,
-        `UNCONFIRMED`, `DIFFERS`, `NOT_COMPARED`, `FAILED`, `NOT_RUN`), `why`, `cached` and
+        `UNCONFIRMED`, `DIFFERS`, `NOT_COMPARED`, `FAILED`, `NOT_RUN`,
+        `IN_PLACE`), `why`, `cached` and
         `produced`, each with `name`, `recorded`, `found` and the same
-        comparison. `objects`: what the steps made, by the name recorded.
+        comparison, and `linked`: what it could look up from what it read
+        that is not as recorded (`name`, and the hashes `recorded` and
+        `found`, None where there was or is none; empty also for a record
+        that does not say). A step whose input a later step changed in
+        place is not run, and is `IN_PLACE`. `objects`: what the steps made, by the name recorded.
         `software` and `recorded_software`, the versions now and then.
     """
     tolerance = check_tolerance(tolerance)
@@ -937,13 +1032,24 @@ def replay(project: Any, record: DerivationRecord,
               for name, recorded in record.inputs().items()]
     for each in inputs:
         each['matches'] = each['verdict'] in (IDENTICAL, WITHIN)
+    in_place = record.changed_in_place(hashes)
+    for each in inputs:
+        if each['name'] in in_place:
+            each['where'] = [f'step {in_place[each["name"]] + 1} changed it in place']
     objects: dict[str, Any] = {}
     steps: list[dict[str, Any]] = []
     for k, step in enumerate(record.steps):
         said: dict[str, Any] = {'step': k, 'stage': step['stage'],
                                 'operation': step['operation'], 'status': NOT_RUN, 'why': '',
-                                'cached': False, 'produced': []}
+                                'cached': False, 'produced': [], 'linked': []}
         steps.append(said)
+        changed = [e['name'] for e in step['reads'] if in_place.get(e['name'], -1) >= k]
+        if changed:
+            said.update(status=IN_PLACE, why='; '.join(
+                f'step {in_place[name] + 1} changed {name} in place, and what this step read is '
+                'not in the project' for name in changed))
+            _forget(hashes, step, in_place)
+            continue
         gone = [entry['name'] for entry in step['reads'] if entry['name'] not in hashes]
         # what a step was to make is not there until it has made it: a step
         # that fails leaves nothing for a later one to read
@@ -953,14 +1059,23 @@ def replay(project: Any, record: DerivationRecord,
         if gone:
             said['why'] = f'{", ".join(map(repr, gone))} is not there to read'
             continue
-        key = StageCache.key(step, hashes)
+        beside, how = _looked_up(scratch, step)
+        said['linked'] = _links_apart(step, beside)
+        key = StageCache.key(step, hashes, [beside, how])
         made = cache.get(key) if cache is not None else None
         if made is not None:
             said['cached'] = True
             for name, obj in made:
                 scratch[name] = obj
+            together, provenance = cache.beside(key)
+            for name, group in together.items():
+                group = [each for each in group if each in scratch]
+                if len(group) > 1:
+                    scratch.link(*group)
+            scratch.provenance.update(provenance)
         else:
             before = set(scratch)
+            alone = True
             try:
                 run(scratch, step['operation'], copy.deepcopy(step['params']))
             except KeyError as error:
@@ -975,6 +1090,9 @@ def replay(project: Any, record: DerivationRecord,
                 _forget(hashes, step)
                 continue
             _name_as_recorded(scratch, step, before)
+            # one that made more than the record lists is run again: a later
+            # step may look the rest up
+            alone = set(scratch) - before <= {e['name'] for e in step['produced']}
         for entry in step['produced']:
             name = entry['name']
             found = content_hash(scratch[name]) if name in scratch else None
@@ -993,9 +1111,17 @@ def replay(project: Any, record: DerivationRecord,
             if said['status'] != IDENTICAL:
                 said['why'] = '; '.join(_why(each) for each in said['produced']
                                         if each['verdict'] == said['status'])
-            if cache is not None and made is None and all(
-                    each['found'] is not None for each in said['produced']):
-                cache.put(key, [(e['name'], scratch[e['name']]) for e in step['produced']])
+                said['why'] += ''.join(
+                    f'; {each["name"]}, linked to what it read, '
+                    + ('was not there then' if each['recorded'] is None else
+                       'is not there now' if each['found'] is None else 'changed since')
+                    for each in said['linked'])
+            if cache is not None and made is None and alone and all(                    each['found'] is not None for each in said['produced']):
+                names = [e['name'] for e in step['produced']]
+                cache.put(key, [(name, scratch[name]) for name in names],
+                          ({name: scratch.object_group_of(name) or [] for name in names},
+                           {name: scratch.provenance[name] for name in names
+                            if name in scratch.provenance}))
     compared = [each for each in steps if each['status'] != NOT_COMPARED]
     return {'matches': (bool(compared) and all(each['status'] in (IDENTICAL, WITHIN)
                                                for each in compared)
@@ -1024,11 +1150,24 @@ def _why(said: Mapping[str, Any]) -> str:
             + ': ' + '; '.join(said['where'][:_SAID]) + (f'; and {more} more' if more > 0 else ''))
 
 
-def _forget(hashes: dict[str, str], step: Mapping[str, Any]) -> None:
+def _forget(hashes: dict[str, str], step: Mapping[str, Any],
+            but: Collection[str] = ()) -> None:
     """After a step that did not give its outputs, none of them is there to
-    read, one it changes in place included."""
+    read, one it changes in place included; `but` those that are there as
+    the derivation left them."""
     for entry in step['produced']:
-        hashes.pop(entry['name'], None)
+        if entry['name'] not in but:
+            hashes.pop(entry['name'], None)
+
+
+def _links_apart(step: Mapping[str, Any], now_there: Mapping[str, str]) -> list[dict[str, Any]]:
+    """What a step can look up now that is not what it could then."""
+    if 'linked' not in step:
+        return []
+    then = {entry['name']: entry['sha256'] for entry in step['linked']}
+    return [{'name': name, 'recorded': then.get(name), 'found': now_there.get(name)}
+            for name in dict.fromkeys([*then, *now_there])
+            if then.get(name) != now_there.get(name)]
 
 
 def _name_as_recorded(scratch: Any, step: Mapping[str, Any], before: set[str]) -> None:
