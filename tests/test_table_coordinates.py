@@ -503,3 +503,46 @@ def test_six_sensors_say_that_every_motion_is_unchecked():
                                   rigid_share=0.9, **SAME)
     assert [f['kind'] for f in made.findings] == ['rigid_fit_unchecked']
     assert set(made.unchecked_motions) == set(MOTIONS)
+
+
+# ---- what a result says of itself ----------------------------------------------------
+
+def test_a_moved_reference_says_where_its_cross_terms_were_set():
+    """Cross terms kept from 20 to 40 Hz alone at the first point: at the
+    second the translations hold the rotations, and every line has them."""
+    geometry = _plate()
+    made = derive_table_reference([_record(_motions(), geometry)], geometry,
+                                  motion_states('6dof'), rigid_share=0.9,
+                                  cross_bands=[(20.0, 40.0)], **SAME)
+    assert made.reference.cross_terms.endswith('none outside') and made.reference.zeroed
+    line = made.reference.frequencies == 100.0
+    assert np.count_nonzero(made.reference.matrix[line]) == 6
+    moved = made.moved((1.0, 2.0, 3.0))
+    assert np.count_nonzero(moved.reference.matrix[line]) > 6
+    said = moved.reference.cross_terms
+    assert not said.endswith('none outside')
+    assert 'as set with the motions at (0.2, 0.15, 0) m' in said and 'every line' in said
+    assert moved.reference.zeroed == ()
+    # a second move still names the point the reference was derived at
+    twice = moved.moved((0.0, 0.0, 0.0))
+    assert twice.reference.cross_terms == said
+    notes = [n for n in twice.reference.notes if 'were set with the motions at' in n]
+    assert len(notes) == 1 and '(0.2, 0.15, 0) m' in notes[0]
+
+
+def test_a_ceiling_held_to_the_cap_says_so():
+    geometry = _plate()
+    asked = {**SAME, 'margin_db': 6.0}
+    made = derive_table_reference([_record(_motions(), geometry)], geometry,
+                                  motion_states('3dof', RX='limited'), rigid_share=0.9, **asked)
+    record = np.real(_motions()[1:, 3, 3])
+    assert np.allclose(made.ceilings['RX'], record * 10 ** 0.3)
+    held = [n for n in made.reference.notes if 'RX was held to 3 dB' in n]
+    assert len(held) == 1 and held[0].startswith('ceiling: ')
+    # what is said of the whole reference is not said twice
+    assert sum('margin is above' in n for n in made.reference.notes) == 1
+    # a ceiling the caller gave was held to nothing
+    given = derive_table_reference([_record(_motions(), geometry)], geometry,
+                                   motion_states('3dof', RX='limited'), rigid_share=0.9,
+                                   ceilings={'RX': 1.0}, **asked)
+    assert not any('RX' in n for n in given.reference.notes)

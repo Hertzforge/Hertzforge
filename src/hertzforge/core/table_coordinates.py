@@ -581,6 +581,8 @@ class TableReference:
     accepted: tuple[str, ...] = ()
     #: the share the rigid fit was held to
     rigid_share: float = 1.0 - RESIDUAL_THRESHOLD
+    #: the reference point the levels were derived at, once `moved`
+    derived_at: tuple[float, float, float] | None = None
 
     @property
     def unchecked_motions(self) -> dict[str, tuple[str, ...]]:
@@ -602,7 +604,9 @@ class TableReference:
         It needs all six motions specified: a rotation that is not known
         changes the translations at the new point by an unknown amount. The
         levels were derived at the old point, so no limit or cap on them is
-        restated, and the notes say where they were set. A translation that
+        restated, and the notes say where they were set. So does the
+        statement of the cross terms: a pair set to zero there is not zero
+        here, and `zeroed` is empty. A translation that
         a poorly resolved rotation reaches at the new point is refused, as
         `derive_table_reference` does, unless it was accepted by name.
         """
@@ -618,16 +622,28 @@ class TableReference:
         findings = (*(f for f in self.findings if f['kind'] not in _LAYOUT_FINDINGS),
                     *_layout_findings(fit, self.states, self.rigid_share, self.condition_limit,
                                       self.accepted))
-        said = 'the levels were set with the motions at ({:g}, {:g}, {:g}) {}'.format(
-            *self.geometry.reference_point, self.geometry.length_unit)
+        # what was set at the point the reference was derived at stays said of
+        # that point, however often it is moved
+        if self.derived_at is None:
+            at = 'the motions at ({:g}, {:g}, {:g}) {}'.format(
+                *self.geometry.reference_point, self.geometry.length_unit)
+            cross_terms = (f'{old.cross_terms}, as set with {at}; at this point the '
+                           'translations hold the rotations too, and their cross terms are '
+                           'what that makes them at every line')
+            said = (f'the levels, the pairs set to zero and any repair were set with {at}, and '
+                    'the settings and repairs stated are for that point')
+            notes = (*old.notes, said)
+        else:
+            cross_terms, notes = old.cross_terms, old.notes
         reference = replace(
             old, matrix=0.5 * (g + np.conj(np.swapaxes(g, 1, 2))),
             average=None if old.average is None else m @ old.average @ m.T,
-            highest=None, levels=(), notes=(*old.notes, said),
+            highest=None, levels=(), zeroed=(), cross_terms=cross_terms, notes=notes,
             transform=ResponseTransform(fit.rows(MOTIONS, self.rotations), MOTIONS,
                                         old.transform.columns))
         return replace(self, reference=reference, geometry=geometry, fit=fit,
-                       findings=findings)
+                       findings=findings,
+                       derived_at=self.derived_at or self.geometry.reference_point)
 
     def assumptions(self) -> list[str]:
         """What the reference file's provenance says of the coordinates."""
@@ -848,8 +864,11 @@ def derive_table_reference(
                                  f'of the {f.size} lines')
             held[m] = np.broadcast_to(value, f.shape).copy()
         else:
-            levels, *_rest = _rule(method, settings, [m])(combine(only([m]), band))
+            levels, _rows, _settings, said = _rule(method, settings, [m])(
+                combine(only([m]), band))
             held[m] = levels[:, 0]
+            reference = replace(reference, notes=(*reference.notes, *(
+                f'ceiling: {note}' for note in said if note not in reference.notes)))
     keep = np.isin(records[0].frequencies, f)
     free = {m: np.maximum(np.max([_diagonal(r.matrix)[keep, 0] for r in only([m])], axis=0), 0)
             for m in by_state['free'] if m in fit.resolved}
