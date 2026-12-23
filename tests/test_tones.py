@@ -1,0 +1,551 @@
+"""Tones found in a record, told apart, read and lifted off the floor.
+
+Every record here is synthetic with its answer known: Gaussian noise of a
+stated density, sines of stated amplitude and frequency, and narrow bands of
+random of stated mean square. The tolerances on an amplitude come from what
+the floor under it makes uncertain: a sine of amplitude A in a floor of
+density N, read over T seconds, scatters by sqrt(N/T), 0.3 % of the unit
+sines here over 120 s, so 2 % is seven of those.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from hertzforge.core.averaging import Averaging
+from hertzforge.core.data import SIM, Specification, TimeHistory
+from hertzforge.core.mixed_mode import MixedSpecification
+from hertzforge.core.sine import LOG, SineSweepSpecification
+from hertzforge.core.tone_readout import leakage
+from hertzforge.core.tones import (
+    ORDER_LINES,
+    broadband_floor,
+    find_candidates,
+    find_tones,
+    harmonic_families,
+    lift_tones,
+    match_tones,
+    read_evidence,
+    smallest_sine,
+    tone_floor_specification,
+    tone_specification,
+    track_tone,
+)
+
+FS = 2048.0
+SECONDS = 120.0
+N = int(SECONDS * FS)
+T = np.arange(N) / FS
+FLOOR = 1e-3
+
+
+def _noise(seed, density=FLOOR, n=N, shape=None):
+    x = np.random.default_rng(seed).standard_normal(n) * np.sqrt(density * FS / 2)
+    if shape is None:
+        return x
+    f = np.fft.rfftfreq(n, 1.0 / FS)
+    return np.fft.irfft(np.fft.rfft(x) * np.sqrt(shape(f)), n)
+
+
+def _band(seed, mean_square, low, high, n=N):
+    """Gaussian random, flat between two frequencies, of a mean square."""
+    x = np.fft.rfft(np.random.default_rng(seed).standard_normal(n))
+    f = np.fft.rfftfreq(n, 1.0 / FS)
+    x[(f < low) | (f > high)] = 0.0
+    y = np.fft.irfft(x, n)
+    return y * np.sqrt(mean_square / np.mean(y ** 2))
+
+
+def _sine(frequency, amplitude, phase=0.4):
+    return amplitude * np.sin(2.0 * np.pi * frequency * T + phase)
+
+
+def _record(x, start=0.0):
+    return TimeHistory(start + np.arange(len(x)) / FS, x[None],
+                       response_dof=['1Z+'], ordinate_dim=['acceleration'])
+
+
+def _averaging(length=2048, n=N, window='hann'):
+    return Averaging(length, 0.5, window).filled(n, FS)
+
+
+def _find(x, length=2048, window='hann', **options):
+    return find_tones(_record(x), averaging=_averaging(length, len(x), window),
+                      **options)
+
+
+# ---- found, classed and read ------------------------------------------------
+
+@pytest.fixture(scope='module')
+def mixture():
+    return (_noise(1) + _sine(100.3, 1.0) + _sine(200.6, 0.3)
+            + _sine(451.7, 0.2) + _band(2, 0.5, 600.0, 612.0))
+
+
+@pytest.mark.parametrize('length', [1024, 2048, 4096, 8192])
+def test_the_mixture_reads_the_same_at_every_resolution(mixture, length):
+    """An eightfold change of resolution moves the spike by 9 dB and the
+    amplitude by nothing past the floor's own scatter."""
+    found = _find(mixture, length)
+    assert [t.suggestion for t in found.tones] == ['sine'] * 3 + ['narrowband']
+    assert all(t.evidence.agree for t in found.tones)
+    one, two, three, band = found.tones
+    assert one.frequency == pytest.approx(100.3, abs=0.02)
+    assert one.amplitude == pytest.approx(1.0, rel=0.02)
+    # sqrt(N/T) is 0.003: 1 % of the 0.3 tone, 1.5 % of the 0.2 one
+    assert two.amplitude == pytest.approx(0.3, abs=0.012)
+    assert three.amplitude == pytest.approx(0.2, abs=0.012)
+    assert band.band_mean_square == pytest.approx(0.5, rel=0.03)
+    # an edge is read between lines, so to half of one
+    assert band.width == pytest.approx(12.0, abs=max(0.6, FS / length / 2))
+    assert band.level == pytest.approx(0.5 / 12.0, rel=0.07)
+    # nobody confirmed anything
+    assert all(t.kind is None for t in found.tones)
+
+
+def test_the_spike_moves_where_the_amplitude_does_not(mixture):
+    coarse, fine = _find(mixture, 1024).tones[0], _find(mixture, 8192).tones[0]
+    assert fine.candidate.rise_db - coarse.candidate.rise_db > 7.0
+    assert fine.amplitude == pytest.approx(coarse.amplitude, rel=0.01)
+
+
+def test_the_evidence_carries_each_test_s_own_number(mixture):
+    found = _find(mixture)
+    sine, band = found.tones[0].evidence, found.tones[-1].evidence
+    assert sine.width.value == pytest.approx(1.0, abs=0.1)
+    assert sine.kurtosis.value == pytest.approx(1.5, abs=0.1)
+    assert sine.spread.value < 0.05
+    assert band.width.value > 4.0
+    assert band.kurtosis.value == pytest.approx(3.0, abs=0.2)
+    # 12 Hz over 1 s blocks: half of 1/sqrt(12), 0.14
+    assert band.spread.value == pytest.approx(0.144, abs=0.03)
+    edges, density = sine.histogram
+    centers = 0.5 * (edges[1:] + edges[:-1])
+    horns = centers[np.argsort(density)[-2:]]
+    assert np.sort(np.abs(horns)) == pytest.approx([1.4, 1.4], abs=0.15)
+    edges, density = band.histogram
+    assert abs(centers[np.argmax(density)]) < 0.6
+    for word in ('width', 'kurtosis', 'spread'):
+        assert word in sine.describe()
+
+
+@pytest.mark.parametrize('width', [1.0, 2.0, 4.0, 20.0])
+def test_a_band_down_to_one_line_wide_is_no_sine(width):
+    """At one line wide the width says 'sine' and the other two do not: the
+    suggestion is theirs and the disagreement is flagged."""
+    for seed in range(5):
+        found = _find(_noise(seed) + _band(50 + seed, 0.5, 300.0 - width / 2,
+                                           300.0 + width / 2))
+        assert [t.suggestion for t in found.tones] == ['narrowband']
+        if width == 1.0:
+            assert not found.tones[0].evidence.agree
+
+
+def test_a_sine_low_in_the_floor_is_still_a_sine():
+    """Its kurtosis is 2.3, not 1.5, because two fifths of what is passed is
+    floor; the test expects that."""
+    for seed in range(5):
+        found = _find(_noise(seed) + _sine(300.0 + 0.1 * seed, 0.15))
+        assert [t.suggestion for t in found.tones] == ['sine']
+        assert found.tones[0].evidence.kurtosis.value > 1.8
+
+
+@pytest.mark.parametrize('window', ['boxcar', 'hann', 'flattop', 'kaiser'])
+def test_a_strong_sine_is_one_tone_under_any_window(window):
+    """A tone some 55 dB over the floor leaks over many lines under a
+    rectangle: that is one tone and not a crowd."""
+    found = _find(_noise(3, 1e-4) + _sine(100.3, 10.0), window=window)
+    assert len(found.tones) == 1
+    assert found.tones[0].suggestion == 'sine'
+    assert found.tones[0].amplitude == pytest.approx(10.0, rel=0.01)
+
+
+def test_side_lobes_are_not_tones():
+    """Hamming's first side lobes, 43 dB down, stand 40 dB over this floor."""
+    found = _find(_noise(3, 1e-9) + _sine(100.5, 10.0), window='hamming')
+    assert [t.frequency for t in found.tones] == pytest.approx([100.5], abs=0.05)
+
+
+def test_a_sine_with_no_floor_at_all_is_read():
+    found = _find(_sine(100.3, 1.0))
+    assert len(found.tones) == 1
+    assert found.tones[0].amplitude == pytest.approx(1.0, rel=1e-3)
+
+
+@pytest.mark.parametrize('frequency', [4.0, 1015.0])
+def test_a_tone_near_the_end_of_the_spectrum_is_found(frequency):
+    found = _find(_noise(4) + _sine(frequency, 1.0))
+    assert [t.suggestion for t in found.tones] == ['sine']
+    assert found.tones[0].amplitude == pytest.approx(1.0, rel=0.02)
+
+
+def test_a_record_that_starts_late_reads_the_same():
+    x = _noise(5) + _sine(100.3, 1.0)
+    first = _find(x).tones[0]
+    late = find_tones(_record(x, 100.0), averaging=_averaging()).tones[0]
+    assert late.amplitude == pytest.approx(first.amplitude, rel=1e-6)
+
+
+# ---- nothing there ------------------------------------------------------------
+
+@pytest.mark.parametrize('shape', [
+    None,
+    lambda f: 1.0 / (1.0 + (f / 60.0) ** 4) + 1e-4,
+    lambda f: np.minimum(f, 100.0) / 100.0 / (1.0 + (f / 500.0) ** 2),
+], ids=['white', 'low-pass', 'rise and fall'])
+@pytest.mark.parametrize('length, seconds', [(2048, 60), (2048, 8), (4096, 2)])
+def test_a_clean_record_holds_nothing(shape, length, seconds):
+    """Down to a single frame, whose lines alone reach 10 dB over their
+    median: 60 records at one false candidate in a thousand give 2 or fewer
+    but once in thirty thousand."""
+    n = int(seconds * FS)
+    hits = sum(bool(_find(_noise(s, n=n, shape=shape), length).tones)
+               for s in range(60))
+    assert hits <= 2
+
+
+def test_the_floor_follows_a_slope_and_passes_over_a_tone():
+    def shape(f):
+        return 1.0 / (1.0 + (f / 60.0) ** 2)
+    found = _find(_noise(6, shape=shape) + _sine(150.0, 1.0))
+    f = found.psd.abscissa
+    inside = (f > 5.0) & (f < 1000.0)
+    off = 10.0 * np.log10(found.floor[inside] / (FLOOR * shape(f[inside])))
+    # the median of 64 lines of 210 degrees of freedom scatters by 0.1 dB
+    assert np.max(np.abs(off)) < 0.8
+
+
+def test_the_smallest_sine_is_the_one_that_is_found():
+    psd = _find(_noise(7)).psd
+    limit = smallest_sine(psd, averaging=_averaging())[300]
+    # (ratio - 1) N Bw df over a Hann line's worst share: 0.72/1.5 = 0.48
+    assert limit == pytest.approx(np.sqrt(2 * (10 ** 0.6 - 1) * 1e-3 / 0.48),
+                                  rel=0.05)
+    found = [len(_find(_noise(s) + _sine(300.5, size * limit)).tones)
+             for size in (0.6, 1.3) for s in range(8)]
+    assert sum(found[:8]) == 0 and sum(found[8:]) == 8
+
+
+# ---- two sines in one spike -------------------------------------------------------
+
+def test_two_tones_nearer_than_the_lines_are_said_to_be_two():
+    found = _find(_noise(8) + _sine(100.0, 1.0) + _sine(100.3, 0.6))
+    (tone,) = found.tones
+    assert tone.suggestion == 'unresolved' and not tone.evidence.agree
+    assert any('several sines' in note for note in tone.evidence.notes)
+    with pytest.raises(ValueError, match='unresolved'):
+        tone.confirm()
+    parts = tone.parts()
+    assert [p.frequency for p in parts] == pytest.approx([100.0, 100.3], abs=0.01)
+    assert [p.amplitude for p in parts] == pytest.approx([1.0, 0.6], abs=0.02)
+    assert [p.confirm().kind for p in parts] == ['sine', 'sine']
+
+
+def test_two_tones_nearer_than_the_record_resolves_are_not_called_a_sine():
+    """0.02 Hz apart over 120 s is 2.4 cycles of beat: nothing can part them,
+    and the tests disagree."""
+    (tone,) = _find(_noise(9) + _sine(100.0, 1.0) + _sine(100.02, 1.0)).tones
+    assert tone.suggestion != 'sine' and not tone.evidence.agree
+
+
+def test_two_tones_the_lines_do_resolve_are_two():
+    found = _find(_noise(10) + _sine(100.0, 1.0) + _sine(106.0, 0.5))
+    assert [t.amplitude for t in found.tones] == pytest.approx([1.0, 0.5],
+                                                               rel=0.02)
+
+
+# ---- a tone that moves ----------------------------------------------------------------
+
+@pytest.fixture(scope='module')
+def drifting():
+    path = 150.0 + 5.0 * np.sin(2.0 * np.pi * T / SECONDS)
+    return path, _noise(11) + np.sin(2.0 * np.pi * np.cumsum(path) / FS)
+
+
+def test_a_drifting_sine_is_a_sine_that_moves(drifting):
+    _path, x = drifting
+    (tone,) = _find(x).tones
+    assert tone.suggestion == 'sine' and not tone.evidence.agree
+    assert tone.evidence.width.says == 'narrowband'
+    assert any('moves' in note for note in tone.evidence.notes)
+    # summed over all it covered, not the one line it was tallest in
+    assert tone.amplitude == pytest.approx(1.0, rel=0.02)
+
+
+@pytest.mark.parametrize('how', ['band', 'seed', 'tachometer'])
+def test_the_range_of_a_drifting_sine_is_found(drifting, how):
+    path, x = drifting
+    given = {'band': {'low': 120.0, 'high': 180.0},
+             'seed': {'low': 120.0, 'high': 180.0, 'frequency': 150.0},
+             'tachometer': {'frequency': path}}[how]
+    track = track_tone(_record(x), frame_length=2048, **given)
+    assert track.frequency_range == pytest.approx((145.0, 155.0), abs=0.1)
+    # one-second readings scatter by sqrt(N/T) = 0.032; four of those
+    assert track.amplitude_range == pytest.approx((1.0, 1.0), abs=0.13)
+    assert track.lost == 0.0
+    truth = np.interp(track.seconds, T, path)
+    assert np.max(np.abs(track.frequency - truth)) < 0.15
+
+
+def test_a_seed_stays_with_its_own_tone():
+    x = _noise(12) + _sine(100.0, 0.5) + _sine(140.0, 2.0)
+    track = track_tone(_record(x), low=80.0, high=160.0, frequency=100.0,
+                       frame_length=2048)
+    assert track.frequency_range == pytest.approx((100.0, 100.0), abs=0.2)
+
+
+def test_no_tone_is_not_followed():
+    with pytest.raises(ValueError, match='no tone stands over the floor'):
+        track_tone(_record(_noise(13)), low=100.0, high=130.0, frame_length=2048)
+    with pytest.raises(ValueError, match='band the tone stays in'):
+        track_tone(_record(_noise(13)), frame_length=2048)
+
+
+# ---- families --------------------------------------------------------------------------
+
+def test_a_family_is_grouped_by_its_fundamental():
+    families = harmonic_families([17.0, 68.02, 101.0, 136.0, 333.3], 0.25)
+    assert len(families) == 1
+    assert families[0].fundamental == pytest.approx(17.0, abs=0.02)
+    assert families[0].members == ((0, 1), (1, 4), (3, 8))
+
+
+def test_a_missing_fundamental_needs_three_members():
+    (family,) = harmonic_families([40.0, 60.0, 80.0], 0.25)
+    assert family.orders == (2, 3, 4)
+    assert family.fundamental == pytest.approx(20.0)
+    assert harmonic_families([40.0, 60.0], 0.25) == []
+    # and the even orders of half a fundamental are not a family's name
+    (family,) = harmonic_families([40.0, 80.0, 120.0], 0.25)
+    assert family.orders == (1, 2, 3)
+
+
+def test_unrelated_frequencies_make_few_families():
+    """Six frequencies at random, four thousand lines apart over the range:
+    a pair falls on a multiple by accident in a small share of draws."""
+    rng = np.random.default_rng(0)
+    hits = sum(bool(harmonic_families(np.sort(rng.uniform(100.0, 2000.0, 6)),
+                                      ORDER_LINES * 0.5)) for _ in range(300))
+    assert hits < 45
+
+
+def test_width_grows_with_order_for_bands_and_not_for_sines():
+    sines = _noise(14, 1e-4) + sum(_sine(60.0 * k, 1.0 / k) for k in (1, 2, 4))
+    found = _find(sines)
+    assert found.families[0].orders == (1, 2, 4)
+    assert [t.order for t in found.tones] == [1, 2, 4]
+    assert found.families[0].width_growth == pytest.approx(0.0, abs=0.15)
+    bands = _noise(15, 1e-4) + sum(
+        _band(60 + k, 0.5, 98.0 * k, 102.0 * k) for k in (1, 2, 4))
+    (family,) = _find(bands).families
+    assert family.orders == (1, 2, 4)
+    assert family.width_growth == pytest.approx(1.0, abs=0.15)
+
+
+# ---- off the floor -----------------------------------------------------------------------
+
+def test_floor_and_tones_add_up_to_the_record(mixture):
+    found = _find(mixture)
+    lifted = found.lift(tolerance=0.01)
+    assert lifted.balanced
+    assert lifted.total == pytest.approx(np.mean(mixture ** 2), rel=0.01)
+    # a floor of known density, flat across the lines the tones stood on
+    assert lifted.floor.ordinate[0][lifted.removed] == pytest.approx(
+        FLOOR, rel=0.1)
+    kept = ~lifted.removed
+    assert np.array_equal(lifted.floor.ordinate[0][kept],
+                          found.psd.ordinate[0][kept])
+    assert lifted.floor.ordinate_dim == found.psd.ordinate_dim
+    # and nothing is left to find in it
+    assert find_candidates(lifted.floor, averaging=found.averaging) == []
+
+
+def test_a_tone_left_out_of_the_lift_unbalances_nothing_and_stays(mixture):
+    found = _find(mixture)
+    lifted = lift_tones(found.psd, found.tones[1:], averaging=found.averaging)
+    top = found.tones[0].candidate.top
+    assert lifted.floor.ordinate[0][top] == found.psd.ordinate[0][top]
+    assert abs(lifted.error) < 0.01
+
+
+def test_tones_found_on_other_lines_are_refused(mixture):
+    with pytest.raises(ValueError, match='other lines'):
+        lift_tones(_find(mixture, 1024).psd, _find(mixture, 4096).tones,
+                   averaging=_averaging(1024))
+
+
+# ---- several records -----------------------------------------------------------------------
+
+@pytest.fixture(scope='module')
+def flights():
+    """Three flights at three rotor speeds, one with a tone of its own."""
+    made = []
+    for i, (speed, size) in enumerate(((20.0, 1.0), (21.0, 2.0), (20.5, 1.5))):
+        x = _noise(20 + i) + sum(_sine(speed * k, size / np.sqrt(k))
+                                 for k in (1, 4, 8))
+        if i == 1:
+            x = x + _sine(333.0, 0.5)
+        made.append(_find(x).confirmed())
+    return made
+
+
+def test_tones_are_matched_by_order_across_speeds(flights):
+    """The eighth order moves 8 Hz between flights, the first 1 Hz."""
+    matched = match_tones(flights)
+    assert [m.order for m in matched] == [1, 4, 8, None]
+    assert [m.present for m in matched] == [3, 3, 3, 1]
+    assert (matched[2].low, matched[2].high) == pytest.approx((160.0, 168.0),
+                                                              abs=0.05)
+    assert matched[0].amplitude == pytest.approx(2.0, rel=0.02)
+    assert matched[3].notes == ('in 1 of 3 records',)
+
+
+def test_the_level_is_the_statistic_asked_for(flights):
+    mean = match_tones(flights, statistic='mean')[0]
+    assert mean.mean_square == pytest.approx((1 + 4 + 2.25) / 6, rel=0.03)
+    seen = []
+
+    def limit(values):
+        seen.append(len(values))
+        return 2.0 * np.max(values)
+    given = match_tones(flights, statistic=limit)[0]
+    assert given.mean_square == pytest.approx(4.0, rel=0.03)
+    assert given.statistic == 'limit' and seen == [3, 3, 3, 1]
+    with pytest.raises(ValueError, match='envelope'):
+        match_tones(flights, statistic='median')
+
+
+def test_bands_are_matched_by_frequency_and_levelled_by_density():
+    found = [_find(_noise(30 + i) + _band(40 + i, ms, 300.0, 310.0)).confirmed()
+             for i, ms in enumerate((0.2, 0.4))]
+    (band,) = match_tones(found)
+    assert band.kind == 'narrowband'
+    assert band.level == pytest.approx(0.04, rel=0.08)
+
+
+def test_records_that_disagree_leave_the_class_open(flights):
+    other = flights[0].confirmed(['narrowband', None, None])
+    matched = match_tones([other, *flights[1:]])
+    assert matched[0].kind is None and 'confirmed' in matched[0].notes[0]
+    assert matched[1].kind == 'sine'
+
+
+# ---- the specification ------------------------------------------------------------------------
+
+def test_floor_and_tones_become_a_mixed_specification(mixture):
+    found = _find(mixture)
+    floor = found.lift().floor
+    with pytest.raises(ValueError, match='not confirmed'):
+        tone_floor_specification(floor, found.tones, 60.0)
+    spec = tone_floor_specification(floor, found.confirmed().tones, 60.0)
+    assert isinstance(spec, MixedSpecification)
+    assert isinstance(spec.floor, Specification)
+    table = spec.tone_table()
+    assert [row.fixed for row in table] == [True] * 3
+    assert [row.amplitude for row in table] == pytest.approx([1.0, 0.3, 0.2],
+                                                             abs=0.012)
+    assert spec.tones.tones[0].duration() == pytest.approx(60.0)
+    (band,) = spec.narrowbands
+    assert band.center == pytest.approx(606.0, abs=0.3)
+    # what is specified holds what was measured
+    written = (np.sum(floor.ordinate[0]) + sum(r.amplitude ** 2 / 2 for r in table)
+               + band.mean_square())
+    assert written == pytest.approx(np.mean(mixture ** 2), rel=0.01)
+    assert not getattr(floor, 'narrowbands', ())
+
+
+def test_a_drifting_tone_is_swept_over_its_range(drifting):
+    _path, x = drifting
+    found = _find(x).confirmed()
+    track = track_tone(_record(x), low=120.0, high=180.0, frame_length=2048)
+    tone = found.tones[0].with_track(track)
+    spec = tone_specification([tone], 60.0, ['1Z+'], mode=LOG)
+    assert isinstance(spec, SineSweepSpecification)
+    (swept,) = spec.tones
+    assert (swept.frequency[0], swept.frequency[-1]) == pytest.approx(
+        (145.0, 155.0), abs=0.1)
+    assert swept.duration() == pytest.approx(60.0)
+    assert spec.ordinate_unit == 'm/s**2'
+    held = tone_specification([tone], 60.0, ['1Z+'], fixed_hz=20.0)
+    assert held.tones[0].is_dwell(0)
+
+
+def test_tones_run_one_after_another_as_a_list_of_dwells(flights):
+    spec = tone_specification(flights[0].tones, 30.0, ['1Z+', '2Z+'],
+                              together=False)
+    assert [t.start_time for t in spec.tones] == [0.0, 30.0, 60.0]
+    assert all(t.is_dwell(0) and t.amplitude.shape[1] == 2 for t in spec.tones)
+
+
+def test_a_band_alone_is_no_sine_test(mixture):
+    band = _find(mixture).confirmed().tones[-1]
+    with pytest.raises(ValueError, match='narrow band'):
+        tone_specification([band], 60.0, ['1Z+'])
+
+
+def test_simulated_stays_simulated(mixture):
+    history = _record(mixture)
+    history.source = SIM
+    found = find_tones(history, averaging=_averaging()).confirmed()
+    lifted = found.lift()
+    assert found.source == found.psd.source == lifted.floor.source == SIM
+    assert tone_floor_specification(lifted.floor, found.tones,
+                                    60.0).floor.source == SIM
+    assert all(m.simulated for m in match_tones([found]))
+    assert 'simulated' in tone_specification(found.tones[:1], 60.0,
+                                             ['1Z+']).comment
+    # onto a floor that is not marked, too
+    clean = _find(mixture).lift().floor
+    assert tone_floor_specification(clean, found.tones,
+                                    60.0).floor.source == SIM
+    assert clean.source is None
+
+
+# ---- what cannot be read --------------------------------------------------------------------------
+
+@pytest.mark.parametrize('x, message', [
+    (np.zeros(N), 'constant'),
+    (np.full(N, 3.0), 'constant'),
+    (np.r_[_noise(0)[:-1], np.nan], 'not a number'),
+], ids=['dead', 'constant', 'NaN'])
+def test_a_broken_record_is_refused_by_name(x, message):
+    with pytest.raises(ValueError, match=message) as refused:
+        _find(x)
+    assert '1Z+' in str(refused.value)
+
+
+def test_the_resolution_has_to_be_said():
+    with pytest.raises(ValueError, match='frame length'):
+        find_tones(_record(_noise(0)))
+
+
+def test_a_spectrum_alone_suggests_nothing(mixture):
+    found = _find(mixture)
+    c = found.tones[0].candidate
+    evidence = read_evidence(c, found.psd, averaging=found.averaging)
+    assert evidence.suggestion == 'undecided' and len(evidence.tests) == 1
+    assert 'only the width' in evidence.notes[0]
+
+
+def test_too_few_blocks_suggest_nothing():
+    n = int(4 * FS)
+    x = _noise(16, n=n) + np.sin(2 * np.pi * 100.3 * np.arange(n) / FS)
+    (tone,) = _find(x).tones
+    assert tone.suggestion == 'undecided'
+    assert any('too few' in note for note in tone.evidence.notes)
+
+
+def test_a_floor_of_nothing_is_nothing():
+    assert np.all(np.isnan(broadband_floor(np.zeros(100))))
+
+
+def test_the_width_ratio_is_of_the_window_s_own_sine():
+    """One line under a rectangle and two under Hann are both a ratio of
+    one."""
+    x = _noise(17, 1e-6) + _sine(100.0, 1.0)
+    for window in ('boxcar', 'hann'):
+        assert _find(x, window=window).tones[0].evidence.width.value \
+            == pytest.approx(1.0, abs=0.03)
+    share = leakage('hann').share(np.arange(-3, 4))
+    assert np.sum(share) ** 2 / np.sum(share ** 2) == pytest.approx(2.0, rel=0.01)
