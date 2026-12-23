@@ -7,6 +7,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from hertzforge.core.environment import content_hash
+
 from . import projects
 from . import views as v
 from .descriptors import Operation, Option, Param
@@ -89,24 +91,52 @@ def chosen_sources(project: Any, params: Mapping[str, Any]) -> list[tuple[str, l
 
 def listed_sources(project: Any, derivation: str) -> dict[str, dict[str, Any]]:
     """The sources the event of a derivation lists, by the object each names; none without a
-    derivation, or when the event was taken out since."""
+    derivation, or when the event was taken out since. What a Screen or Reduce step made of one
+    source is with them, as that source: its class, weight and uncertainty are the event's word
+    on the same record, and neither step applied them."""
     if not derivation:
         return {}
     record = project[derivation]
     life = project.get(record.environment)
     try:
-        return {} if life is None else {
+        listed = {} if life is None else {
             source['object']: source for source in life.event(record.event)['sources']}
     except ValueError:                              # the event was taken out since
         return {}
+    made = made_here(project, derivation)
+    for step in record.steps:
+        if step['stage'] not in ('screen', 'reduce'):
+            continue
+        read = {entry['name'] for entry in step['reads']}
+        for entry in step['produced']:
+            name = entry['name']
+            of = (next(iter(read)) if len(read) == 1 else
+                  (project.provenance.get(name) or {}).get('source'))
+            if name in made and name not in listed and of in read and of in listed:
+                listed[name] = listed[of]
+    return listed
+
+
+def made_here(project: Any, derivation: str) -> set[str]:
+    """The objects the steps of a derivation made that are still as one left them."""
+    made: dict[str, set[str]] = {}
+    for step in project[derivation].steps:
+        for entry in step['produced']:
+            made.setdefault(entry['name'], set()).add(entry['sha256'])
+    return {name for name, held in made.items()
+            if name in project and content_hash(project[name]) in held}
 
 
 def unlisted(project: Any, derivation: str, names: Sequence[str]) -> str:
-    """Which of these sources the derivation's event does not list, in words; '' for none."""
+    """Which of these sources the derivation's event does not list and no step of it made, in
+    words; '' for none."""
     if not derivation:
         return ''
     listed, event = listed_sources(project, derivation), project[derivation].event
     apart = [name for name in names if name not in listed]
+    if apart:
+        made = made_here(project, derivation)
+        apart = [name for name in apart if name not in made]
     if not apart:
         return ''
     return (f'{apart[0]} is not listed as a source of {event}.' if len(apart) == 1 else

@@ -844,3 +844,32 @@ def test_a_screen_that_is_damaged_is_no_screen():
     held['of']['samples'] += 1
     h.comment = [f'{head}\n{kept.MARKER}{json.dumps(held)}']
     assert kept.screen_of(h) is None
+
+
+def test_what_a_step_made_belongs_to_the_event_for_the_steps_after_it():
+    """A reduced record is the event's source, as measured: it takes the class, the weight and
+    the uncertainty the event states, and nobody is told it is not listed."""
+    p = life({'Flight': flawed(), 'Other': flawed()}, sources=['Flight'])
+    run(p, 'project.remove_environment_source', event='Cruise', name='Flight')
+    run(p, 'project.add_environment_source', event='Cruise', source='Flight',
+        source_class='field', weight=2.0, uncertainty_db=3.0)
+    run(p, SCREEN, derivation='Record')
+    run(p, REDUCE, source='Flight Screened', derivation='Record')
+    made = p['Record'].steps[-1]['produced'][0]['name']
+    for op_id in ('project.derive_specification', 'project.combine_sources'):
+        given = {'keep': True} if op_id.endswith('sources') else {}
+        run(p, op_id, source=made, records='1', sigma_db=3.0, derivation='Record', **given)
+        step = p['Record'].steps[-1]
+        said = str([step['note'], step['quality']])
+        assert 'not listed' not in said and "'class': 'field'" in said
+        assert '3 dB of uncertainty added' in said
+    # what no step of the derivation made is still said, and so is one edited since
+    run(p, REDUCE, source='Other')
+    apart = next(name for name in p if name.startswith('Other '))
+    run(p, 'project.derive_specification', source=apart, records='1', sigma_db=3.0,
+        derivation='Record')
+    assert f'{apart} is not listed as a source of Cruise' in p['Record'].steps[-1]['note']
+    p[made].ordinate[0] *= 2.0
+    run(p, 'project.derive_specification', source=made, records='1', sigma_db=3.0,
+        derivation='Record')
+    assert f'{made} is not listed as a source of Cruise' in p['Record'].steps[-1]['note']

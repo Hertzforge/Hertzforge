@@ -32,6 +32,7 @@ from hertzforge.units import si_factor
 from . import views as v
 from .descriptors import Operation, Option, Param
 from .ops_environment import INSIDE, step_of
+from .ops_specify import listed_sources, unlisted
 from .parsing import parse_numbers
 from .protocol import bad_request, core_refusals, refused
 
@@ -212,14 +213,11 @@ def _weighing(project: Any, params: Mapping[str, Any], names: Sequence[str],
     life = project.get(record.aliases.get(record.environment, record.environment))
     if life is None:                                # a preview's copy, which has no environment
         return []
-    try:
-        listed = {each['object']: each for each in life.event(record.event)['sources']}
-    except ValueError:                              # the event was taken out since
-        listed = {}
-    out = []
+    listed, out = listed_sources(project, params['derivation']), []
     for name, held in zip(names, records, strict=True):
         if name not in listed:
-            out.append(f'{name} is not listed as a source of {record.event}')
+            if apart := unlisted(project, params['derivation'], [name]):
+                out.append(apart.rstrip('.'))
             continue
         if listed[name]['weight'] != held.weight:
             out.append(f'{name} was given the weight {held.weight:g}, and the event says '
