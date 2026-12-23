@@ -7605,7 +7605,8 @@
           "event",
           "name",
           "revises",
-          "steps_kept"
+          "steps_kept",
+          "by"
         ],
         "min_level": 1
       },

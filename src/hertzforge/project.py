@@ -838,8 +838,20 @@ class Project(dict):
         super().__setitem__(name, obj)
 
     def issued_as(self, name: Any) -> tuple[str, str] | None:
-        """(environment, revision) of an issued specification, or None for
-        an object that no environment of the project lists as one."""
+        """The issue that made an object a specification that does not
+        change.
+
+        Parameters
+        ----------
+        name : str or object
+            The object.
+
+        Returns
+        -------
+        tuple of (str, str), or None
+            The environment and the revision it was issued from; None for
+            an object that no environment of the project lists.
+        """
         name = self.name_of(name)
         return next(((life, revision['revision']) for life, obj in self.items()
                      if isinstance(obj, Environment) for issued in obj.specifications
@@ -847,10 +859,25 @@ class Project(dict):
                     None)
 
     def check_not_issued(self, *names: Any) -> None:
-        """Refuse a change to an issued specification: ValueError naming the
-        first of `names` that is one. Every verb that writes over an object
-        or changes one in place asks this first; what an issued one needs
-        changed is in the next revision of its derivation."""
+        """Refuse a change to an issued specification. Every verb that
+        writes over an object or changes one in place asks this first; what
+        an issued one needs changed is in the next revision of its
+        derivation.
+
+        Parameters
+        ----------
+        *names : str or object
+            The objects about to be changed.
+
+        Returns
+        -------
+        None
+
+        Raises
+        ------
+        ValueError
+            Naming the first of them that is issued.
+        """
         for name in names:
             issued = self.issued_as(name)
             if issued is not None:
@@ -11773,10 +11800,10 @@ class Project(dict):
         if isinstance(self[source], (Environment, DerivationRecord)):
             raise ValueError(f'{source!r} holds no data to derive from')  # noqa: TRY004
         held.add_source(event, source, self[source], source_class, weight, uncertainty_db,
-                        self._made_from(source), by)
+                        self._all_behind(source), by)
         return source
 
-    def _made_from(self, name: str) -> list[Any]:
+    def _all_behind(self, name: str) -> list[Any]:
         """Every object `name` was computed from that the project still
         holds, through any number of steps."""
         seen, waiting = {name}, [name]
@@ -11801,7 +11828,7 @@ class Project(dict):
         if source is not None:
             return {key: source[key] for key in ('class', 'inherited', 'predicted')
                     if key in source}
-        return {key: True for key, said in marks_of(self.get(name), *self._made_from(name)).items()
+        return {key: True for key, said in marks_of(self.get(name), *self._all_behind(name)).items()
                 if said}
 
     def start_derivation(self, environment: Any, event: str, name: str | None = None,
