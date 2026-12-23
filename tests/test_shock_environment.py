@@ -18,6 +18,7 @@ from hertzforge.core import shock_environment as se
 from hertzforge.core.data import HARDWARE, SIM, ShockSpecification, Srs, TimeHistory
 from hertzforge.core.field_limit import field_limit, gather
 from hertzforge.core.shocks import Shock
+from hertzforge.core.specify_findings import SpecifyFinding
 from hertzforge.units import from_si, to_si
 
 G = 9.80665
@@ -70,22 +71,24 @@ def _reduce(*rows, **kwargs):
 
 
 def _kinds(findings):
-    return {f['kind'] for f in findings}
+    return {f.kind for f in findings}
 
 
 # ---- validity --------------------------------------------------------------
 
 
-def test_a_sound_pulse_has_no_findings_and_every_finding_has_its_keys():
+def test_a_sound_pulse_has_no_findings_and_every_finding_says_where():
     assert _reduce(_ring(noise=0.01 * G)).findings == []
     row = _half_sine()
     found = _reduce(row, full_scale=100 * G).findings
     assert found
     for one in found:
-        assert tuple(one) == se.FINDING_KEYS
-        assert one['channel'] == '1Z+'
-        assert one['default_action'] in one['actions']
-        json.dumps(one)
+        assert isinstance(one, SpecifyFinding)
+        assert (one.channel, one.channel_name) == (0, '1Z+')
+        assert one.record_name == 'shock'
+        assert one.times or one.bands
+        assert SpecifyFinding.from_dict(json.loads(json.dumps(
+            one.as_dict(), allow_nan=False))) == one
 
 
 def test_a_zero_shift_is_found_and_not_on_the_clean_pulse():
@@ -94,12 +97,12 @@ def test_a_zero_shift_is_found_and_not_on_the_clean_pulse():
     clean = _ring()
     step = clean + 2 * G * (_time() >= AT + 0.005)
     assert _reduce(clean).findings == []
-    found = [f for f in _reduce(step).findings if f['kind'] == 'zero_shift']
+    found = [f for f in _reduce(step).findings if f.kind == 'zero_shift']
     assert len(found) == 1
-    assert found[0]['size']['value'] == pytest.approx(2 * G * 0.245, rel=0.01)
-    assert found[0]['size']['unit'] == 'm/s'
-    assert found[0]['default_action'] == 'reject'
-    assert found[0]['actions'] == ['reject']
+    assert found[0].measured == pytest.approx(2 * G * 0.245, rel=0.01)
+    assert found[0].unit == 'm/s'
+    assert found[0].default_action == 'reject_channel'
+    assert found[0].actions == ()
 
 
 def test_an_offset_ahead_of_the_pulse_is_the_zero_and_not_a_shift():
@@ -122,9 +125,9 @@ def test_a_held_velocity_is_a_persons_to_settle_and_a_known_one_settles_it():
     10 ms."""
     change = 2 * 100 * G * 0.010 / np.pi
     held = [f for f in _reduce(_half_sine()).findings
-            if f['kind'] == 'net_velocity']
-    assert len(held) == 1 and held[0]['person_only']
-    assert held[0]['size']['value'] == pytest.approx(change, rel=1e-4)
+            if f.kind == 'net_velocity']
+    assert len(held) == 1 and held[0].person_only
+    assert held[0].measured == pytest.approx(change, rel=1e-4)
     settled = _reduce(_half_sine(), known_change={'1Z+': change}).findings
     assert not {'net_velocity', 'zero_shift'} & _kinds(settled)
     for known in (2.1 * change, change / 2.1, -change):
@@ -134,10 +137,10 @@ def test_a_held_velocity_is_a_persons_to_settle_and_a_known_one_settles_it():
 
 def test_a_one_sided_pulse_has_polarities_apart():
     found = [f for f in _reduce(_half_sine()).findings
-             if f['kind'] == 'polarity']
-    assert len(found) == 1 and found[0]['person_only']
-    assert found[0]['size']['value'] > 6.0
-    assert found[0]['default_action'] == 'review'
+             if f.kind == 'polarity']
+    assert len(found) == 1 and found[0].person_only
+    assert found[0].measured > 6.0
+    assert found[0].default_action == 'review'
     # the threshold is the one given
     up, down, f = np.full(3, 2.0), np.ones(3), np.array([10., 20., 40.])
     assert se.find_polarity_gap(up, down, f, apart_db=6.03) == []
@@ -150,8 +153,8 @@ def test_a_sound_pulse_can_pass_six_db_a_decade_below_itself():
     """Why the polarity finding is for review and not a rejection."""
     found = _reduce(_ring(f=200.0), low=10.0).findings
     assert _kinds(found) == {'polarity'}
-    assert found[0]['where']['to'] < 20.0
-    assert found[0]['default_action'] == 'review'
+    assert found[0].bands[0][1] < 20.0
+    assert found[0].default_action == 'review'
 
 
 def test_clipping_against_a_range():
@@ -159,10 +162,10 @@ def test_clipping_against_a_range():
     top = float(np.abs(row).max())
     assert _reduce(row, full_scale=top / 0.94).findings == []
     near = _reduce(row, full_scale=top / 0.96).findings
-    assert _kinds(near) == {'near_full_scale'} and near[0]['person_only']
+    assert _kinds(near) == {'near_range'} and near[0].person_only
     clipped = np.clip(row, -0.7 * top, 0.7 * top)
     found = _reduce(clipped, full_scale=0.7 * top)
-    assert 'clipping' in _kinds(found.findings)
+    assert 'clipped' in _kinds(found.findings)
     assert found.rejected == ['1Z+']
 
 
@@ -192,9 +195,9 @@ def test_lines_under_six_db_over_the_noise_are_not_valid():
                            / event.noise[0])
     np.testing.assert_array_equal(event.valid[0], margin >= 6.0)
     assert event.valid[0].any() and not event.valid[0].all()
-    found = [f for f in event.findings if f['kind'] == 'noise']
-    assert found[0]['default_action'] == 'mark_invalid'
-    assert found[0]['size']['value'] == pytest.approx(margin.min())
+    found = [f for f in event.findings if f.kind == 'noise_floor']
+    assert found[0].default_action == 'limit_band'
+    assert found[0].measured == pytest.approx(margin.min())
     buried = _reduce(_ring(peak=0.01 * G, noise=0.5 * G, seed=3))
     assert buried.rejected == ['1Z+']
 
@@ -211,7 +214,7 @@ def test_a_dead_channel_is_rejected_whether_zero_or_constant():
     n = _time().size
     event = _reduce(np.zeros(n), np.full(n, 3.0), _ring())
     assert event.rejected == ['1Z+', '2Z+']
-    assert [f['kind'] for f in event.findings] == ['dead_channel'] * 2
+    assert [f.kind for f in event.findings] == ['dead'] * 2
     assert event.durations['1Z+'] is None
 
 
@@ -232,9 +235,9 @@ def test_a_gap_rejects_the_channel_and_is_filled_only_by_the_rule():
     event = _reduce(row, valid=far)
     assert event.rejected == ['1Z+']
     gap = event.findings[0]
-    assert gap['kind'] == 'gap_in_pulse'
-    assert gap['actions'] == ['reject', 'salvage']
-    assert gap['size']['value'] == pytest.approx(20 / RATE)
+    assert gap.kind == 'gap_in_pulse'
+    assert gap.actions == ('interpolate',)
+    assert gap.measured == pytest.approx(20 / RATE)
     assert np.isnan(event.spectra['maximax'].ordinate).all()
     assert event.not_judged
 
@@ -251,11 +254,11 @@ def test_a_gap_rejects_the_channel_and_is_filled_only_by_the_rule():
 
     for bad, why in ((_with_gap(512, 60), 'half a period'),
                      (_with_gap(10, 20), 'from the peak')):
-        assert _reduce(row, valid=bad).findings[0]['actions'] == ['reject']
+        assert _reduce(row, valid=bad).findings[0].actions == ()
         with pytest.raises(ValueError, match=why):
             se.salvage(history, WINDOW, '1Z+', bad)
     assert _reduce(row, valid=far, pyroshock=True
-                   ).findings[0]['actions'] == ['reject']
+                   ).findings[0].actions == ()
     with pytest.raises(ValueError, match='never repaired'):
         se.salvage(history, WINDOW, '1Z+', far, pyroshock=True)
 
@@ -545,7 +548,7 @@ def test_pseudo_velocity_against_the_line_in_its_own_units():
     assert read['over'].tolist() == [False, True, False]
     assert from_si(read['peak'], 'in/s', 'velocity') == pytest.approx(60.0)
     assert read['peak_frequency'] == 100.0
-    assert read['findings'][0]['default_action'] == 'report'
+    assert read['findings'][0].default_action == 'keep'
     assert se.pseudo_velocity(s, line=61.0)['findings'] == []
     metric = se.pseudo_velocity(s, line=1.27, unit='m/s')
     np.testing.assert_array_equal(metric['over'], read['over'])

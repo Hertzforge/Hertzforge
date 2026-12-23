@@ -2,9 +2,10 @@
 
 A specification is no better than the records under it, and what is
 wrong with a record rarely shows in its spectrum. This module looks, and
-says what it found in plain data: a `Finding` names the record, the
-channel, the place in time or frequency, a measured size, what it would
-do to the result, and what can be done about it.
+says what it found in plain data: a `SpecifyFinding`
+(`core.specify_findings`) names the record, the channel, the place in
+time or frequency, a measured size, what it would do to the result, and
+what can be done about it.
 
     averaging = Averaging(4096, overlap=0.5)
     result = screen(records, averaging=averaging)
@@ -76,7 +77,7 @@ from __future__ import annotations
 import math
 import warnings
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import asdict, dataclass, field, fields, replace
+from dataclasses import asdict, dataclass, field, replace
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy as np
@@ -87,6 +88,7 @@ from .channel_health import channel_health
 from .kurtosis import frame_kurtosis
 from .overload import channel_overload
 from .resample import alias_free_span
+from .specify_findings import MOST_LISTED, SpecifyFinding, plain
 from .time_mask import (
     FLAT_SAMPLES,
     JUMP,
@@ -165,206 +167,18 @@ SKEW_MATCH = 0.5
 #: project's own.
 FILL_SAMPLES = 4
 
-#: how many times or bands one finding lists; the count is in its
-#: details and the mask holds them all. This project's own.
-MOST_LISTED = 200
-
 #: what a record can be
 SIGNALS = ('random', 'periodic', 'transient')
 
 # ---- findings -----------------------------------------------------------
-
-#: every action a finding can offer, and what it means
-ACTIONS: dict[str, str] = {
-    'mask': 'Leave out every frame the marked samples touch.',
-    'keep': 'Use the data as they are.',
-    'review': 'Nothing is done until a person has looked.',
-    'interpolate': 'Put a straight line in place of the marked samples.',
-    'reject_channel': 'Leave the channel out for this record.',
-    'reject_record': 'Leave the record out.',
-    'state_interval': 'State the sample interval and read the times again.',
-    'remove_mean': 'Take the mean out of the channel.',
-    'detrend': 'Take a low-order polynomial out of the channel.',
-    'high_pass': 'High-pass the channel near ten over its length.',
-    'split': 'Split the record into events of steady level.',
-    'maximax': 'Take the highest short-time spectrum at each frequency.',
-    'limit_band': 'Mark the bands near the noise floor not valid.',
-    'overlap': 'Overlap the frames by half.',
-    'shorten_frames': 'Use shorter frames, and coarser lines.',
-    'drop_channel': 'Leave out the channel that costs the most frames.',
-    'align': 'Shift the later channels back by the measured skew.',
-    'drop_cross_terms': 'Keep the levels and drop the cross terms.',
-}
-
-#: every kind of finding: its title, its default action, the others
-#: allowed, and whether only a person can settle it
-KINDS: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
-    'gap': ('Lost samples', 'mask', ('interpolate',), False),
-    'time_order': ('Times that cannot be read', 'reject_record',
-                   ('state_interval',), True),
-    'missing': ('Missing values', 'mask', ('interpolate',), False),
-    'flat': ('Flat run', 'mask', ('keep',), False),
-    'empty': ('No values', 'reject_channel', (), False),
-    'dead': ('Dead channel', 'reject_channel', ('keep',), False),
-    'level_outlier': ('Level unlike its neighbors', 'review',
-                      ('keep', 'reject_channel'), True),
-    'clipped': ('Clipping', 'mask', ('reject_channel',), False),
-    'near_range': ('Peak near the range', 'review',
-                   ('keep', 'reject_channel'), True),
-    'beyond_range': ('Samples beyond the range', 'review',
-                     ('keep', 'reject_channel'), True),
-    'spike': ('Spikes', 'review', ('mask', 'interpolate', 'keep'), True),
-    'offset': ('Offset', 'remove_mean', ('high_pass', 'keep'), False),
-    'trend': ('Trend', 'detrend', ('high_pass', 'keep'), False),
-    'kurtosis': ('High kurtosis', 'review',
-                 ('mask', 'reject_channel', 'keep'), True),
-    'unsteady': ('Level not steady', 'split', ('maximax', 'keep'), True),
-    'noise_floor': ('Near the noise floor', 'limit_band',
-                    ('reject_channel', 'keep'), False),
-    'few_averages': ('Few averages', 'overlap',
-                     ('shorten_frames', 'drop_channel', 'keep'), False),
-    'skew': ('Skew between channels', 'align',
-             ('drop_cross_terms', 'keep'), False),
-    'not_checked': ('Check not made', 'review',
-                    ('keep', 'reject_channel'), True),
-}
-
-
-def _plain(value: Any) -> Any:
-    """`value` as JSON holds it: no numpy, no tuple, and None for a
-    number that is not finite."""
-    if isinstance(value, Mapping):
-        return {str(k): _plain(v) for k, v in value.items()}
-    if isinstance(value, (list, tuple, np.ndarray)):
-        return [_plain(v) for v in value]
-    if isinstance(value, (bool, np.bool_)):
-        return bool(value)
-    if isinstance(value, (int, np.integer)):
-        return int(value)
-    if isinstance(value, (float, np.floating)):
-        return float(value) if math.isfinite(value) else None
-    return value
-
-
-@dataclass(frozen=True)
-class Finding:
-    """One thing the screen found, as plain data.
-
-    Attributes
-    ----------
-    kind : str
-        One of `KINDS`.
-    record : int
-        Which record of those screened, counting from 0.
-    record_name : str
-        What the record is called.
-    channel : int or None
-        Which channel of the record; None for the record as a whole.
-    channel_name : str
-        What the channel is called.
-    times : tuple of (float, float)
-        Where in time, (start, stop) in seconds on the record's clock.
-        At most `MOST_LISTED`; `details` then holds the count.
-    bands : tuple of (float, float)
-        Where in frequency, (low, high) in Hz.
-    measured : float or None
-        The size of it.
-    measure : str
-        What `measured` is, with its unit.
-    limit : float or None
-        What it was held against, in the same unit.
-    effect : str
-        What it would do to the result, in a sentence.
-    default_action : str
-        What to do unless told otherwise, one of `ACTIONS`.
-    actions : tuple of str
-        The others allowed.
-    person_only : bool
-        Whether only a person can settle it. The default action is then
-        advice and is not taken alone.
-    details : dict
-        Further numbers, by name.
-    """
-
-    kind: str
-    record: int = 0
-    record_name: str = ''
-    channel: int | None = None
-    channel_name: str = ''
-    times: tuple[tuple[float, float], ...] = ()
-    bands: tuple[tuple[float, float], ...] = ()
-    measured: float | None = None
-    measure: str = ''
-    limit: float | None = None
-    effect: str = ''
-    default_action: str = ''
-    actions: tuple[str, ...] = ()
-    person_only: bool = False
-    details: dict[str, Any] = field(default_factory=dict)
-
-    def __post_init__(self) -> None:
-        if self.kind not in KINDS:
-            raise ValueError(f'unknown kind of finding {self.kind!r}')
-        for action in (self.default_action, *self.actions):
-            if action not in ACTIONS:
-                raise ValueError(f'unknown action {action!r}')
-
-    @property
-    def title(self) -> str:
-        """The kind, in words."""
-        return KINDS[self.kind][0]
-
-    def describe(self) -> str:
-        """The finding in a line or two: what, where, how much, and what
-        it would do."""
-        where = ', '.join(x for x in (self.record_name, self.channel_name) if x)
-        said = f'{self.title}{f" ({where})" if where else ""}'
-        if self.measured is not None:
-            said += f': {self.measured:.4g} {self.measure}'.rstrip()
-            if self.limit is not None:
-                said += f', against {self.limit:.4g}'
-        return f'{said}. {self.effect}'
-
-    def as_dict(self) -> dict[str, Any]:
-        """The finding as JSON holds it."""
-        return {f.name: _plain(getattr(self, f.name)) for f in fields(self)}
-
-    @classmethod
-    def from_dict(cls, held: Mapping[str, Any]) -> Finding:
-        """The finding `as_dict` wrote."""
-        values = dict(held)
-        for name in ('times', 'bands'):
-            values[name] = tuple((float(a), float(b))
-                                 for a, b in values.get(name, ()))
-        values['actions'] = tuple(values.get('actions', ()))
-        return cls(**values)
 
 
 class Checked(NamedTuple):
     """What a check returns: its findings, and the mask of the samples it
     says are not data (None for a check that masks nothing)."""
 
-    findings: list[Finding]
+    findings: list[SpecifyFinding]
     mask: TimeMask | None = None
-
-
-class Suggestion(NamedTuple):
-    """What to do about a list of findings.
-
-    `actions` is the default action of each, in order; for a finding in
-    `person` it is advice. `person` holds the ones only a person can
-    settle.
-    """
-
-    actions: tuple[str, ...]
-    person: tuple[Finding, ...]
-
-
-def suggest(findings: Sequence[Finding]) -> Suggestion:
-    """The default action for each finding, and the findings only a
-    person can settle."""
-    return Suggestion(tuple(f.default_action for f in findings),
-                      tuple(f for f in findings if f.person_only))
 
 
 @dataclass(frozen=True, eq=False)
@@ -389,27 +203,22 @@ class _Read:
         return np.real(np.asarray(self.history.ordinate[channel]))
 
     def finding(self, kind: str, channel: int | None = None, *,
-                runs: Sequence[Sequence[int]] = (), **given: Any) -> Finding:
+                runs: Sequence[Sequence[int]] = (), **given: Any) -> SpecifyFinding:
         """A finding here, with the kind's own actions unless `given`."""
-        _title, default, others, person = KINDS[kind]
-        chosen = given.pop('default_action', default)
         details = dict(given.pop('details', {}))
         if len(runs) > MOST_LISTED:
             details['times_found'] = len(runs)
-        return Finding(
-            kind=kind, record=self.index, record_name=self.name,
+        return SpecifyFinding.of(
+            kind, record=self.index, record_name=self.name,
             channel=channel,
             channel_name=('' if channel is None
                           else self.history.record_label(channel)),
             times=tuple((self.mask.time_of(a), self.mask.time_of(b))
                         for a, b in list(runs)[:MOST_LISTED]),
-            default_action=chosen,
-            actions=tuple(a for a in (default, *others) if a != chosen),
-            person_only=given.pop('person_only', person),
-            details=_plain(details), **given)
+            details=details, **given)
 
     def not_checked(self, check: str, channel: int | None,
-                    why: str) -> Finding:
+                    why: str) -> SpecifyFinding:
         """The finding that a check judged nothing, so that silence is
         never read as a pass."""
         return self.finding('not_checked', channel,
@@ -444,7 +253,7 @@ def check_gaps(history: TimeHistory, mask: TimeMask | None = None, *,
     lost = sum(g.length for g in gaps)
     return Checked([read.finding(
         'gap', runs=gaps, measured=100.0 * lost / read.mask.samples,
-        measure='% of the record lost',
+        unit='%', measure='of the record lost',
         effect='A spectrum taken as if time ran on would hold a step at '
                'each gap, and every later sample at the wrong time.',
         details={'gaps': len(gaps), 'samples_lost': lost,
@@ -492,7 +301,7 @@ def check_missing(history: TimeHistory, mask: TimeMask | None = None, *,
             found.append(read.finding(
                 'missing', i, runs=runs,
                 measured=float(np.count_nonzero(gone)),
-                measure='samples missing',
+                unit='samples', measure='missing',
                 effect='One missing value makes every line of its frame '
                        'missing.', details={'runs': len(runs)}))
             out = out.mark(gone, 'missing', i)
@@ -502,7 +311,8 @@ def check_missing(history: TimeHistory, mask: TimeMask | None = None, *,
             longest = max(r.length for r in runs)
             found.append(read.finding(
                 'flat', i, runs=runs, measured=float(longest),
-                measure='equal samples in the longest run', limit=float(flat),
+                unit='samples', measure='equal in the longest run',
+                limit=float(flat),
                 effect='A held value is not motion: it lowers the level, and '
                        'its ends add content across the band.',
                 details={'runs': len(runs),
@@ -615,7 +425,8 @@ def check_clipping(history: TimeHistory, mask: TimeMask | None = None, *,
                 found.append(read.finding(
                     'beyond_range', i, runs=runs_of(past),
                     measured=100.0 * over.peak / scale,
-                    measure='% of the range at the largest peak', limit=100.0,
+                    unit='%', measure='of the range at the largest peak',
+                    limit=100.0,
                     effect='The range or the sensitivity stated is not the '
                            'one the record was taken with, so its scale is '
                            'in doubt.', details={'samples': over.beyond}))
@@ -626,7 +437,7 @@ def check_clipping(history: TimeHistory, mask: TimeMask | None = None, *,
                 found.append(read.finding(
                     'near_range', i, runs=runs_of(near),
                     measured=100.0 * over.peak / scale,
-                    measure='% of the range at the largest peak',
+                    unit='%', measure='of the range at the largest peak',
                     limit=100.0 * suspect,
                     effect='If the input clipped, the peaks read low and the '
                            'high frequencies read high.',
@@ -643,7 +454,7 @@ def check_clipping(history: TimeHistory, mask: TimeMask | None = None, *,
         samples = int(np.count_nonzero(clipped))
         found.append(read.finding(
             'clipped', i, runs=runs_of(clipped), measured=level,
-            measure='standard deviations from the mean, where it clips',
+            unit='standard deviations', measure='from the mean, where it clips',
             limit=clip_sigmas if signal == 'random' else None,
             default_action='reject_channel' if deep else 'mask',
             effect='The peaks are cut off and their energy is spread over '
@@ -742,7 +553,8 @@ def check_spikes(history: TimeHistory, mask: TimeMask | None = None, *,
         runs = runs_of(spikes)
         found.append(read.finding(
             'spike', i, runs=runs, measured=float(far.max()),
-            measure='local standard deviations at the largest', limit=limit,
+            unit='local standard deviations', measure='at the largest',
+            limit=limit,
             effect='A false spike adds a floor across the whole band and '
                    'raises the kurtosis and the damage; a real one is part '
                    'of the environment.',
@@ -809,7 +621,7 @@ def check_offset(history: TimeHistory, mask: TimeMask | None = None, *,
         if abs(mean) > share * std:
             found.append(read.finding(
                 'offset', i, measured=abs(mean) / std,
-                measure='standard deviations of offset', limit=share,
+                unit='standard deviations', measure='of offset', limit=share,
                 effect='An offset fills the lowest lines, and integrates to '
                        'a velocity and displacement that never happened.',
                 details={'mean': mean}, **given))
@@ -819,7 +631,8 @@ def check_offset(history: TimeHistory, mask: TimeMask | None = None, *,
                 given = {'default_action': 'high_pass' if wide else 'detrend'}
             found.append(read.finding(
                 'trend', i, measured=drift / std,
-                measure='standard deviations of slow trend', limit=share,
+                unit='standard deviations', measure='of slow trend',
+                limit=share,
                 bands=((0.0, corner),),
                 effect='A trend fills the lowest lines and swamps a '
                        'displacement.',
@@ -897,7 +710,7 @@ def check_levels(history: TimeHistory, mask: TimeMask | None = None, *,
             if abs(level - median) > apart_db:
                 found.append(read.finding(
                     'level_outlier', i, measured=level - median,
-                    measure='dB from the median of its quantity',
+                    unit='dB', measure='from the median of its quantity',
                     limit=apart_db,
                     effect='A failed sensor or a wrong sensitivity would put '
                            'a level in the specification that the structure '
@@ -984,7 +797,7 @@ def check_steady(history: TimeHistory, mask: TimeMask | None = None, *,
                                   - np.log10(y[:third].mean()))
         found.append(read.finding(
             'unsteady', i, measured=abs(z),
-            measure='standard deviations of reverse arrangements',
+            unit='standard deviations', measure='of reverse arrangements',
             limit=limit,
             runs=[(int(starts[0]), int(starts[-1]) + length)],
             effect='One average over a level that '
@@ -1018,7 +831,7 @@ class Repair:
 
     def as_dict(self) -> dict[str, Any]:
         """The repair as JSON holds it."""
-        return _plain(asdict(self))
+        return plain(asdict(self))
 
 
 @dataclass(frozen=True)
@@ -1065,7 +878,7 @@ class SpectrumQuality:
 
     def as_dict(self) -> dict[str, Any]:
         """The quality as JSON holds it."""
-        return _plain(asdict(self))
+        return plain(asdict(self))
 
     def describe(self) -> str:
         """The quality in a sentence, for a caption."""
@@ -1354,7 +1167,8 @@ def check_averages(history: TimeHistory, mask: TimeMask | None = None,
                            costliest_name=history.record_label(worst),
                            frames_without_it=without[worst])
     return Checked([read.finding(
-        'few_averages', measured=float(frames), measure='frames averaged',
+        'few_averages', measured=float(frames), unit='frames',
+        measure='averaged',
         limit=float(least),
         default_action='overlap' if overlapped >= least else 'shorten_frames',
         effect=('No frame is whole, so there is no spectrum.' if not frames
@@ -1370,7 +1184,7 @@ def noise_floor(history: TimeHistory,
                 averaging: Averaging | None = None, *,
                 margin_db: float = FLOOR_MARGIN_DB, record: int = 0,
                 name: str = '') -> tuple[
-                    list[Finding], dict[int, tuple[tuple[float, float], ...]]]:
+                    list[SpecifyFinding], dict[int, tuple[tuple[float, float], ...]]]:
     """The bands where a channel is not clear of its own noise.
 
     The floor is the autospectrum of a quiet stretch at the same gain:
@@ -1383,7 +1197,7 @@ def noise_floor(history: TimeHistory,
 
     Returns
     -------
-    (list of Finding, dict)
+    (list of SpecifyFinding, dict)
         A finding per channel with a band not valid, and {channel: bands}
         as `masked_psds` takes them.
     """
@@ -1438,7 +1252,8 @@ def noise_floor(history: TimeHistory,
         found.append(read.finding(
             'noise_floor', i, bands=bands[i][:MOST_LISTED],
             measured=100.0 * share,
-            measure=f'% of the lines within {margin_db:g} dB of the floor',
+            unit='%',
+            measure=f'of the lines within {margin_db:g} dB of the floor',
             default_action='reject_channel' if share == 1.0 else 'limit_band',
             effect='In these bands the spectrum is partly the '
                    'instrumentation, and reads high.',
@@ -1692,7 +1507,7 @@ def check_timing(histories: Sequence[TimeHistory],
                  masks: Sequence[TimeMask | None] | None = None, *,
                  top_frequency: float | None = None,
                  limit: float = PHASE_LIMIT_DEG,
-                 names: Sequence[str] | None = None) -> list[Finding]:
+                 names: Sequence[str] | None = None) -> list[SpecifyFinding]:
     """The skew between channels, wherever a shared signal is named.
 
     Nothing about two channels says they should agree, so a skew is read
@@ -1760,7 +1575,7 @@ def check_timing(histories: Sequence[TimeHistory],
             given.update(default_action='review', person_only=True)
         found.append(two.finding(
             'skew', j, measured=phase,
-            measure=f'degrees of phase at {top:.4g} Hz', limit=limit,
+            unit='degrees', measure=f'of phase at {top:.4g} Hz', limit=limit,
             effect=effect, bands=((min(top * limit / phase, top)
                                    if phase > 0.0 else top, top),),
             details={**against, 'skew_seconds': skew.seconds,
@@ -2015,7 +1830,7 @@ class Screening:
     `skipped` says which checks were not run, and why.
     """
 
-    findings: tuple[Finding, ...]
+    findings: tuple[SpecifyFinding, ...]
     records: tuple[Any, ...]
     masks: tuple[TimeMask | None, ...]
     bands: tuple[dict[int, tuple[tuple[float, float], ...]], ...]
@@ -2037,7 +1852,7 @@ class Screening:
         return {'findings': [f.as_dict() for f in self.findings],
                 'masks': [None if m is None else m.as_dict()
                           for m in self.masks],
-                'bands': [_plain(b) for b in self.bands],
+                'bands': [plain(b) for b in self.bands],
                 'sources': [r.source for r in self.records],
                 'skipped': list(self.skipped)}
 
@@ -2119,18 +1934,17 @@ def screen(records: TimeHistory | Sequence[TimeHistory], *,
     losses = _per_record(losses, count, 'lists of losses')
     quiet = _per_record(quiet, count, 'quiet stretches')
     masks = _per_record(masks, count, 'masks')
-    found: list[Finding] = []
+    found: list[SpecifyFinding] = []
     placed, made, bands = [], [], []
     for k, history in enumerate(records):
         where = {'record': k, 'name': names[k]}
         try:
             history, mask = on_time_grid(history, losses=losses[k], jump=jump)
         except ValueError as error:
-            _title, default, others, person = KINDS['time_order']
-            found.append(Finding(
-                'time_order', k, names[k], effect=f'{str(error).rstrip(".")}. '
-                'Nothing else about this record was checked.',
-                default_action=default, actions=others, person_only=person))
+            found.append(SpecifyFinding.of(
+                'time_order', record=k, record_name=names[k],
+                effect=f'{str(error).rstrip(".")}. '
+                'Nothing else about this record was checked.'))
             placed.append(history)
             made.append(None)
             bands.append({})

@@ -383,13 +383,15 @@ def test_a_finding_is_made_only_over_the_allowed_excess():
     worst = price.largest_db
     assert m.response_finding(price, worst + 0.01) is None
     found = m.response_finding(price, worst - 0.01)
-    assert set(found) == {'kind', 'where', 'size', 'effect', 'default_action',
-                          'actions', 'person_only'}
-    assert found['size']['excess_db'] == worst
-    assert found['where']['frequency'] == price.largest_frequency
-    assert found['where']['event'] == 'cruise'
-    assert found['default_action'] in found['actions']
-    assert found['person_only'] is True
+    assert found.measured == worst and found.unit == 'dB'
+    assert found.limit == worst - 0.01
+    low, high = found.bands[0]
+    assert low <= found.details['frequency'] <= high
+    assert found.details['frequency'] == price.largest_frequency
+    assert found.details['event'] == 'cruise'
+    assert found.default_action == 'lengthen_test'
+    assert found.actions == ('accept_excess',)
+    assert found.person_only is True
 
 
 def test_a_held_out_event_is_in_service_but_does_not_hide_the_excess():

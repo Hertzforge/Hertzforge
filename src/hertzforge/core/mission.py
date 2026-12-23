@@ -161,6 +161,7 @@ from .fatigue import (
     spectrum_refusal,
 )
 from .kurtosis import channel_kurtosis
+from .specify_findings import SpecifyFinding
 from .srs import damping_for
 from .time_statistics import KURTOSIS_BAND
 
@@ -801,7 +802,7 @@ def response_price(mission: MissionSpectra, test: ResponseSpectra
 
 
 def response_finding(price: ResponsePrice, allowed_db: float
-                     ) -> dict[str, Any] | None:
+                     ) -> SpecifyFinding | None:
     """What to decide when the test's extreme response is over service by
     more than `allowed_db`, or None when it is not.
 
@@ -816,21 +817,18 @@ def response_finding(price: ResponsePrice, allowed_db: float
     if not over.any():
         return None
     held = price.frequency[over]
-    return {
-        'kind': 'extreme_response_over_service',
-        'where': {'frequency': price.largest_frequency,
-                  'low': float(held[0]), 'high': float(held[-1]),
-                  'count': int(over.sum()), 'of': int(excess.size),
-                  'event': price.event[price.at]},
-        'size': {'excess_db': price.largest_db, 'allowed_db': allowed},
-        'effect': (
-            f'the test reaches a response {price.largest_db:.2f} dB above the '
+    return SpecifyFinding.of(
+        'extreme_response_over_service',
+        bands=((float(held[0]), float(held[-1])),),
+        measured=price.largest_db, unit='dB',
+        measure='over the highest response in service', limit=allowed,
+        effect=(
+            f'The test reaches a response {price.largest_db:.2f} dB above the '
             f'highest in service at {price.largest_frequency:.4g} Hz, so it '
-            'can fail the structure in a way service would not'),
-        'default_action': 'lengthen_test',
-        'actions': ['lengthen_test', 'accept_excess'],
-        'person_only': True,
-    }
+            'can fail the structure in a way service would not.'),
+        details={'frequency': price.largest_frequency,
+                 'count': int(over.sum()), 'of': int(excess.size),
+                 'event': price.event[price.at]})
 
 
 def _dof(readings: Sequence[EventReading]) -> str:

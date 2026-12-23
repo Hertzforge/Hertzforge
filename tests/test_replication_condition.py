@@ -283,13 +283,16 @@ def test_each_exceedance_is_a_finding():
     assert values['acceleration'] == pytest.approx(100.0, rel=0.01)
     assert values['velocity'] == pytest.approx(100 / (20 * np.pi), rel=0.01)
     assert values['displacement'] == pytest.approx(100 / (20 * np.pi) ** 2, rel=0.02)
-    assert [f['kind'] for f in out.findings] == ['peak_velocity', 'peak_displacement']
+    assert [f.kind for f in out.findings] == ['peak_velocity', 'peak_displacement']
     assert out.within is False
     for finding in out.findings:
-        assert set(finding) == {'kind', 'where', 'size', 'effect', 'default_action',
-                                'actions', 'person_only'}
-        assert finding['size']['ratio'] > 1.0
-        assert finding['default_action'] in finding['actions']
+        assert finding.measured > finding.limit
+        assert finding.details['ratio'] == finding.measured / finding.limit
+        assert (finding.default_action, finding.person_only) == ('review', True)
+        assert 'high_pass' in finding.actions
+        (start, stop), = finding.times
+        assert start == stop
+    assert [f.unit for f in out.findings] == ['m/s', 'm']
 
 
 def test_a_limit_not_given_is_not_a_pass():
@@ -298,7 +301,7 @@ def test_a_limit_not_given_is_not_a_pass():
     assert none.within is None and none.judged == 0
     assert all(p['within'] is None for p in none.peaks)
     each = rc.peak_check(held, acceleration=[2.0, 2.0])
-    assert [f['where']['channel'] for f in each.findings] == ['2Z+']
+    assert [(f.channel, f.channel_name) for f in each.findings] == [(1, '2Z+')]
     assert rc.peak_check(held, acceleration=5.0).within is True
     with pytest.raises(ValueError, match='3 acceleration limits'):
         rc.peak_check(held, acceleration=[1.0, 2.0, 3.0])

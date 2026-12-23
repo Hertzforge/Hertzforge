@@ -22,9 +22,6 @@ from hertzforge.core.averaging import Averaging
 from hertzforge.core.data import SIM, TimeHistory
 from hertzforge.core.kurtosis import kurtosis
 from hertzforge.core.screening import (
-    ACTIONS,
-    KINDS,
-    Finding,
     SharedSignal,
     align,
     check_averages,
@@ -47,9 +44,9 @@ from hertzforge.core.screening import (
     reverse_arrangements,
     reverse_arrangements_moments,
     screen,
-    suggest,
     with_repair,
 )
+from hertzforge.core.specify_findings import SpecifyFinding, suggest
 from hertzforge.core.time_mask import TimeMask
 
 RATE = 2048.0
@@ -198,20 +195,11 @@ def test_findings_are_plain_json():
         2: Faults(dead=True)})
     result = screen(history, averaging=FRAMES, quiet=[(0.0, 5.0)])
     text = json.dumps(result.as_dict(), allow_nan=False)
-    back = [Finding.from_dict(f) for f in json.loads(text)['findings']]
+    back = [SpecifyFinding.from_dict(f) for f in json.loads(text)['findings']]
     assert [f.as_dict() for f in back] == [f.as_dict() for f in result.findings]
     for finding in result.findings:
         assert finding.effect.endswith('.')
         assert finding.title in finding.describe()
-
-
-def test_every_kind_offers_actions_that_exist():
-    for title, default, others, _person in KINDS.values():
-        assert title
-        assert {default, *others} <= set(ACTIONS)
-        assert default not in others
-    with pytest.raises(ValueError, match='unknown kind'):
-        Finding('odd', default_action='keep')
 
 
 def test_a_record_whose_times_run_backward_is_a_finding_and_not_a_crash():

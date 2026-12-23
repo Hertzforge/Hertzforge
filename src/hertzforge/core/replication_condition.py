@@ -62,8 +62,8 @@ frequencies.
 **The check.** `peak_check` integrates the record from rest, with no
 high-pass of its own, and compares the peak acceleration, velocity and
 displacement with limits the caller gives, the station's. Displacement is
-from the starting position, one way. Each exceedance is a finding, a
-plain dictionary.
+from the starting position, one way. Each exceedance is a
+`SpecifyFinding` (`core.specify_findings`).
 
 **The reference set.** `replication_reference` does it all for the
 controls of one test. A MIMO time waveform test reads a reference set
@@ -82,6 +82,8 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from numpy.typing import ArrayLike
+
+from .specify_findings import SpecifyFinding
 
 if TYPE_CHECKING:                                    # pragma: no cover
     from .data import TimeHistory, TransientSpecification
@@ -758,13 +760,11 @@ class PeakCheck:
             order: `channel`, `quantity`, `value`, `time_s` and `unit`
             (SI), `limit` (None when none was given) and `within` (None
             when nothing was judged).
-        findings: A dictionary per exceedance, with the keys `kind`,
-            `where`, `size`, `effect`, `default_action`, `actions` and
-            `person_only`.
+        findings: A `SpecifyFinding` per exceedance.
     """
 
     peaks: list[dict[str, Any]]
-    findings: list[dict[str, Any]]
+    findings: list[SpecifyFinding]
 
     @property
     def judged(self) -> int:
@@ -779,12 +779,12 @@ class PeakCheck:
 
 
 _EFFECTS = {
-    'acceleration': 'the force needed, or the station\'s own acceleration '
+    'acceleration': 'The force needed, or the station\'s own acceleration '
                     'limit, is passed at this peak, and the run stops or '
-                    'clips there',
-    'velocity': 'the amplifier runs out of voltage at this peak, and the '
-                'waveform is not reproduced',
-    'displacement': 'the table reaches its travel limit, and the run stops',
+                    'clips there.',
+    'velocity': 'The amplifier runs out of voltage at this peak, and the '
+                'waveform is not reproduced.',
+    'displacement': 'The table reaches its travel limit, and the run stops.',
 }
 
 
@@ -829,10 +829,10 @@ def peak_check(history: TimeHistory, *,
     travels = integrate(speeds, None)
     count = history.num_records
     peaks: list[dict[str, Any]] = []
-    findings: list[dict[str, Any]] = []
+    findings: list[SpecifyFinding] = []
     table = [(name, unit, np.real(data.ordinate), _limits(limit, count, name))
              for name, unit, data, limit in (
-                 ('acceleration', 'm/s^2', history, acceleration),
+                 ('acceleration', 'm/s**2', history, acceleration),
                  ('velocity', 'm/s', speeds, velocity),
                  ('displacement', 'm', travels, displacement))]
     for i in range(count):
@@ -847,19 +847,11 @@ def peak_check(history: TimeHistory, *,
                 'within': None if limit is None else value <= limit})
             if limit is None or value <= limit:
                 continue
-            findings.append({
-                'kind': f'peak_{name}',
-                'where': {'channel': channel, 'time_s': time},
-                'size': {'value': value, 'limit': limit, 'unit': unit,
-                         'ratio': value / limit},
-                'effect': _EFFECTS[name],
-                # nothing is edited for the user: every way out changes
-                # what the article sees, or which station it is run on
-                'default_action': 'hold',
-                'actions': ['hold', 'choose_another_segment',
-                            *([] if name == 'acceleration' else ['high_pass']),
-                            'scale', 'use_another_station'],
-                'person_only': True})
+            findings.append(SpecifyFinding.of(
+                f'peak_{name}', channel=i, channel_name=channel,
+                times=((time, time),), measured=value, unit=unit,
+                measure='at the peak', limit=limit, effect=_EFFECTS[name],
+                details={'ratio': value / limit}))
     return PeakCheck(peaks, findings)
 
 

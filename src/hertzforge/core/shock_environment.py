@@ -5,8 +5,8 @@ and this module holds each as its own function, so a result can say
 what was done at every one:
 
 1. `check_event` reads one event of a record, channel by channel, for
-   what makes a measured shock invalid. Each fault is a finding, a plain
-   dict (`FINDING_KEYS`).
+   what makes a measured shock invalid. Each fault is a
+   `SpecifyFinding` (`core.specify_findings`).
 2. `reduce_event` computes the event's shock response spectra, positive,
    negative and maximax, with their parameters stated, and its effective
    durations (`effective_duration`).
@@ -90,19 +90,13 @@ from numpy.typing import ArrayLike
 from .field_limit import CONFIDENCE, COVERAGE, FieldLimit, field_limit, gather
 from .shock_check import RETURN_SHARE, ShockCheck, check_shock
 from .shocks import Shock
+from .specify_findings import SpecifyFinding
 from .srs import DEFAULT_Q, KINDS, octave_frequencies, peaks, spectra
 from .time_statistics import RAIL_MARGIN
 
 if TYPE_CHECKING:                                    # pragma: no cover
     from .data import ShockSpecification, Srs, TimeHistory, TransientSpecification
     from .shock_synthesis import ShockSynthesis
-
-#: the keys of a finding, in order. `where` is {'from', 'to', 'unit'}, a
-#: stretch of time in s on the record's clock or of frequency in Hz;
-#: `size` is {'value', 'unit'}; `default_action` is one of `actions`;
-#: `person_only` says the default does not settle it and a person has to
-FINDING_KEYS = ('kind', 'channel', 'where', 'size', 'effect',
-                'default_action', 'actions', 'person_only')
 
 #: points to an octave an SRS is reduced at: a sixth (reference 3 and 4)
 #: or a twelfth (reference 1)
@@ -167,15 +161,16 @@ SET_STATEMENT = (
 # ---- findings --------------------------------------------------------------
 
 
-def _finding(kind: str, channel: str, where: tuple[float, float, str],
-             size: tuple[float, str], effect: str, default_action: str,
-             actions: Sequence[str], person_only: bool) -> dict[str, Any]:
-    return {'kind': kind, 'channel': channel,
-            'where': {'from': float(where[0]), 'to': float(where[1]),
-                      'unit': where[2]},
-            'size': {'value': float(size[0]), 'unit': size[1]},
-            'effect': effect, 'default_action': default_action,
-            'actions': list(actions), 'person_only': bool(person_only)}
+def _finding(kind: str, dof: str, *,
+             where: tuple[float, float, str], size: tuple[float, str, str],
+             effect: str, **given: Any) -> SpecifyFinding:
+    """A finding on the channel at a DOF: `where` is (from, to, 's' or 'Hz')
+    and `size` a value, its unit and what it is of."""
+    span = ((float(where[0]), float(where[1])),)
+    spans = {'times': span} if where[2] == 's' else {'bands': span}
+    return SpecifyFinding.of(
+        kind, channel_name=dof, measured=float(size[0]), unit=size[1],
+        measure=size[2], effect=effect, **spans, **given)
 
 
 def _positive(name: str, value: float) -> float:
@@ -250,7 +245,7 @@ def _gap_refusal(row: np.ndarray, rate: float, gap: tuple[int, int],
 
 def find_gaps(values: ArrayLike, sample_rate: float, *, channel: str = '',
               start: float = 0.0, valid: ArrayLike | None = None,
-              pyroshock: bool = False) -> list[dict[str, Any]]:
+              pyroshock: bool = False) -> list[SpecifyFinding]:
     """A finding for each run of missing samples in an event's window: a
     sample `valid` says is not data, or one that is not finite."""
     row, _held = _masked(values, valid)
@@ -262,14 +257,15 @@ def find_gaps(values: ArrayLike, sample_rate: float, *, channel: str = '',
                else _gap_refusal(row, sample_rate, gap, pyroshock))
         out.append(_finding(
             'gap_in_pulse', channel,
-            (start + first / sample_rate, start + last / sample_rate, 's'),
-            ((last - first) / sample_rate, 's'),
-            f'{last - first} samples are missing inside the event, and the '
+            where=(start + first / sample_rate, start + last / sample_rate,
+                   's'),
+            size=((last - first) / sample_rate, 's', 'missing'),
+            effect=f'{last - first} samples are missing inside the event, and the '
             'peak response may have been in them. '
             + (f'It cannot be filled: {why}.' if why else
                'It is short and away from the peak, so a straight line may '
                'be drawn across it and the record labeled.'),
-            'reject', ['reject'] if why else ['reject', 'salvage'], False))
+            actions=() if why else ('interpolate',)))
     return out
 
 
@@ -292,12 +288,12 @@ def _masked(values: ArrayLike, valid: ArrayLike | None
 def find_clipping(values: ArrayLike, sample_rate: float, *,
                   full_scale: float | None = None, channel: str = '',
                   start: float = 0.0, offset: float = 0.0
-                  ) -> list[dict[str, Any]]:
+                  ) -> list[SpecifyFinding]:
     """Whether an event reached its range.
 
     With `full_scale`, the range either way in the units of `values`: a
-    sample on it (within `time_statistics.RAIL_MARGIN`) is `clipping`,
-    and a peak past `SUSPECT_SHARE` of it `near_full_scale`. Without one,
+    sample on it (within `time_statistics.RAIL_MARGIN`) is `clipped`,
+    and a peak past `SUSPECT_SHARE` of it `near_range`. Without one,
     `FLAT_SAMPLES` equal samples or more at a peak are a `flat_top`,
     unless they are the rounded top of a smooth peak: the top of a
     parabola that a converter's step holds level for n samples falls a
@@ -316,21 +312,21 @@ def find_clipping(values: ArrayLike, sample_rate: float, *,
         rail = np.flatnonzero(size >= (1.0 - RAIL_MARGIN) * full_scale)
         if rail.size:
             return [_finding(
-                'clipping', channel,
-                (start + rail[0] / sample_rate,
-                 start + rail[-1] / sample_rate, 's'),
-                (rail.size, 'samples'),
-                f'{rail.size} samples are on the range. {rejects}',
-                'reject', ['reject'], False)]
+                'clipped', channel,
+                where=(start + rail[0] / sample_rate,
+                       start + rail[-1] / sample_rate, 's'),
+                size=(rail.size, 'samples', 'on the range'),
+                effect=f'{rail.size} samples are on the range. {rejects}',
+                default_action='reject_channel', actions=())]
         share = float(size.max() / full_scale)
         if share >= SUSPECT_SHARE:
             at = start + int(np.argmax(size)) / sample_rate
             return [_finding(
-                'near_full_scale', channel, (at, at, 's'),
-                (100.0 * share, '%'),
-                f'The peak is {100.0 * share:.1f} % of the range, close '
-                'enough that it may have been limited.',
-                'review', ['review', 'keep', 'reject'], True)]
+                'near_range', channel, where=(at, at, 's'),
+                size=(100.0 * share, '%', 'of the range at the largest peak'),
+                limit=100.0 * SUSPECT_SHARE,
+                effect=f'The peak is {100.0 * share:.1f} % of the range, close '
+                'enough that it may have been limited.')]
         return []
     moved = x - offset
     steps = np.abs(np.diff(x))
@@ -359,13 +355,12 @@ def find_clipping(values: ArrayLike, sample_rate: float, *,
                 continue
             out.append(_finding(
                 'flat_top', channel,
-                (start + first / sample_rate,
-                 start + (last - 1) / sample_rate, 's'),
-                (count, 'samples'),
-                f'{count} equal samples at the peak, as a clipped signal has. '
+                where=(start + first / sample_rate,
+                       start + (last - 1) / sample_rate, 's'),
+                size=(count, 'samples', 'equal at the peak'),
+                effect=f'{count} equal samples at the peak, as a clipped signal has. '
                 f'The range is not known, so this is a sign and not a '
-                f'measurement of it. {rejects}',
-                'reject', ['reject', 'keep'], True))
+                f'measurement of it. {rejects}'))
     return out
 
 
@@ -381,7 +376,7 @@ def find_zero_shift(values: ArrayLike, sample_rate: float, *,
                     channel: str = '', start: float = 0.0,
                     known_change: float | None = None,
                     tolerance: float = RETURN_SHARE
-                    ) -> tuple[list[dict[str, Any]], ShockCheck]:
+                    ) -> tuple[list[SpecifyFinding], ShockCheck]:
     """Whether an event's velocity comes back, and the velocity check it
     was read from (`core.shock_check`).
 
@@ -408,8 +403,9 @@ def find_zero_shift(values: ArrayLike, sample_rate: float, *,
                         shocks=[Shock(0.0, x.size / sample_rate)],
                         tolerance=tolerance)[0]
     v = check.velocity
-    where = (start, start + (x.size - 1) / sample_rate, 's')
     end = check.end_velocity
+    found = {'where': (start, start + (x.size - 1) / sample_rate, 's'),
+             'size': (end, 'm/s', 'at the end')}
     false_low = ('The spectrum is false at its low end, and imposing a zero '
                  'velocity does not correct it.')
     if known_change is not None:
@@ -420,10 +416,10 @@ def find_zero_shift(values: ArrayLike, sample_rate: float, *,
         if 0.5 <= end / known_change <= 2.0:
             return [], check
         return [_finding(
-            'zero_shift', channel, where, (end, 'm/s'),
-            f'The velocity ends at {end:.4g} m/s and the event\'s own change '
+            'zero_shift', channel, **found,
+            effect=f'The velocity ends at {end:.4g} m/s and the event\'s own change '
             f'is {known_change:.4g} m/s, more than two to one apart. '
-            f'{false_low}', 'reject', ['reject'], False)], check
+            f'{false_low}')], check
     t = np.arange(v.size) - (v.size - 1) / 2.0
     line = v.mean() + t * (t @ v) / (t @ t)
     swing = float(np.ptp(v - line))
@@ -434,22 +430,22 @@ def find_zero_shift(values: ArrayLike, sample_rate: float, *,
             f'{100.0 * check.end_velocity_share:.0f} % of its peak')
     if check.drifting or offset:
         return [_finding(
-            'zero_shift', channel, where, (end, 'm/s'),
-            f'{said}'
+            'zero_shift', channel, **found,
+            effect=f'{said}'
             + (', and is still changing' if check.drifting else '')
             + (', and its mean is larger than its swing' if offset else '')
-            + f'. {false_low}', 'reject', ['reject'], False)], check
+            + f'. {false_low}')], check
     return [_finding(
-        'net_velocity', channel, where, (end, 'm/s'),
-        f'{said}, and holds there. Either the event had that velocity change '
-        'or the sensor shifted and came back; the record alone does not say.',
-        'reject', ['reject', 'state_velocity_change'], True)], check
+        'net_velocity', channel, **found,
+        effect=f'{said}, and holds there. Either the event had that velocity change '
+        'or the sensor shifted and came back; the record alone does not say.'
+    )], check
 
 
 def find_polarity_gap(positive: ArrayLike, negative: ArrayLike,
                       frequencies: ArrayLike, *, channel: str = '',
                       apart_db: float = POLARITY_DB,
-                      valid: ArrayLike | None = None) -> list[dict[str, Any]]:
+                      valid: ArrayLike | None = None) -> list[SpecifyFinding]:
     """Whether the positive and the negative SRS are more than `apart_db`
     apart at any valid line, a sign of a zero shift or of a one-sided
     pulse, which the maximax SRS hides.
@@ -477,14 +473,13 @@ def find_polarity_gap(positive: ArrayLike, negative: ArrayLike,
     worst = int(np.argmax(np.where(over, np.abs(db), -np.inf)))
     lines = f[over]
     return [_finding(
-        'polarity', channel, (lines[0], lines[-1], 'Hz'),
-        (abs(db[worst]), 'dB'),
-        f'The {"positive" if db[worst] > 0 else "negative"} SRS is '
+        'polarity', channel, where=(lines[0], lines[-1], 'Hz'),
+        size=(abs(db[worst]), 'dB', 'between the two spectra'), limit=apart_db,
+        effect=f'The {"positive" if db[worst] > 0 else "negative"} SRS is '
         f'{abs(db[worst]):.1f} dB over the other at {f[worst]:.4g} Hz, and '
         f'{int(over.sum())} of {int(judged.sum())} lines are more than '
         f'{apart_db:g} dB apart. A zero shift does this, and so does a '
-        'one-sided pulse; read it with the velocity.',
-        'review', ['review', 'keep', 'reject'], True)]
+        'one-sided pulse; read it with the velocity.')]
 
 
 def noise_valid(spectrum: ArrayLike, noise: ArrayLike,
@@ -627,7 +622,8 @@ class ShockEvent:
         valid: Which lines stand over the noise, a row per channel.
         noise: The noise's maximax SRS, or None when there was no stretch
             ahead of the pulse to read.
-        findings: Every fault found (`FINDING_KEYS`).
+        findings: Every fault found. `channel` is the record of the
+            history, `channel_name` its DOF and `record_name` this event.
         durations: Te and TE per DOF, None for a channel not read.
         velocity: The velocity check per DOF, None the same.
         settings: The parameters it was read with.
@@ -640,7 +636,7 @@ class ShockEvent:
     spectra: dict[str, Srs]
     valid: np.ndarray
     noise: np.ndarray | None
-    findings: list[dict[str, Any]]
+    findings: list[SpecifyFinding]
     durations: dict[str, EffectiveDuration | None]
     velocity: dict[str, ShockCheck | None]
     settings: dict[str, Any]
@@ -649,8 +645,8 @@ class ShockEvent:
     @property
     def rejected(self) -> list[str]:
         """The channels with a finding whose default is to reject."""
-        named = {f['channel'] for f in self.findings
-                 if f['default_action'] == 'reject'}
+        named = {f.channel_name for f in self.findings
+                 if f.default_action == 'reject_channel'}
         return [d for d in self.dofs if d in named]
 
     def describe(self) -> str:
@@ -817,7 +813,7 @@ def reduce_event(history: TimeHistory, shock: Shock, *, per_octave: int,
     rows = {kind: np.full((len(chosen), lines.size), np.nan) for kind in KINDS}
     usable = np.zeros((len(chosen), lines.size), bool)
     floors = np.full((len(chosen), lines.size), np.nan)
-    findings: list[dict[str, Any]] = []
+    findings: list[SpecifyFinding] = []
     not_judged: list[str] = []
     durations: dict[str, EffectiveDuration | None] = {}
     velocity: dict[str, ShockCheck | None] = {}
@@ -838,9 +834,10 @@ def reduce_event(history: TimeHistory, shock: Shock, *, per_octave: int,
         x = cut - offset
         if not np.any(x):
             findings.append(_finding(
-                'dead_channel', dof, (start, origin + last / rate, 's'),
-                (0.0, 'm/s**2'), 'The channel never moves during the event: '
-                'it is not a measurement.', 'reject', ['reject'], False))
+                'dead', dof, where=(start, origin + last / rate, 's'),
+                size=(0.0, 'm/s**2', 'at every sample'),
+                effect='The channel never moves during the event: it is not '
+                'a measurement.', actions=()))
             continue
         limit = own(full_scale, dof)
         findings += find_clipping(cut, rate, full_scale=limit, offset=offset,
@@ -868,23 +865,23 @@ def reduce_event(history: TimeHistory, shock: Shock, *, per_octave: int,
                     margin = 20.0 * np.log10(rows['maximax'][k] / np.where(
                         floors[k] > 0.0, floors[k], np.nan))
                 findings.append(_finding(
-                    'noise', dof,
-                    (lines[under][0], lines[under][-1], 'Hz'),
-                    (float(np.nanmin(margin)), 'dB'),
-                    f'{int(under.sum())} of {lines.size} lines stand less '
+                    'noise_floor', dof,
+                    where=(lines[under][0], lines[under][-1], 'Hz'),
+                    size=(float(np.nanmin(margin)), 'dB',
+                          'over the noise at the lowest line'), limit=noise_db,
+                    effect=f'{int(under.sum())} of {lines.size} lines stand less '
                     f'than {noise_db:g} dB over the noise ahead of the pulse '
                     'and are not valid.',
-                    'reject' if every else 'mark_invalid',
-                    ['reject'] if every else ['mark_invalid', 'reject'],
-                    False))
+                    default_action=('reject_channel' if every
+                                    else 'limit_band'),
+                    actions=() if every else ('reject_channel',)))
         else:
             findings.append(_finding(
                 'no_noise_reference', dof,
-                (origin + quiet[0] / rate, start, 's'),
-                (ahead.size / rate, 's'),
-                'There is no quiet stretch ahead of the pulse to read, so no '
-                'line was checked against the noise and no offset removed.',
-                'review', ['review', 'keep', 'reject'], True))
+                where=(origin + quiet[0] / rate, start, 's'),
+                size=(ahead.size / rate, 's', 'ahead of the pulse'),
+                effect='There is no quiet stretch ahead of the pulse to read, so no '
+                'line was checked against the noise and no offset removed.'))
             not_judged.append(f'{dof}: signal to noise, for want of a quiet '
                               'stretch ahead of the pulse')
         findings += find_polarity_gap(
@@ -894,6 +891,10 @@ def reduce_event(history: TimeHistory, shock: Shock, *, per_octave: int,
         if np.abs(x).max() > floor:
             durations[dof] = effective_duration(x, rate, noise=floor,
                                                 crest=crest)
+    # the checks above know a channel by its DOF alone
+    record_of = dict(zip(names, chosen, strict=True))
+    findings = [replace(f, record_name=name, channel=record_of[f.channel_name])
+                for f in findings]
     settings = {'q': q, 'per_octave': int(per_octave), 'low': low,
                 'high': high, 'noise_db': noise_db,
                 'polarity_db': polarity_db, 'return_share': return_share,
@@ -918,7 +919,7 @@ def reduce_event(history: TimeHistory, shock: Shock, *, per_octave: int,
 
 
 def check_event(history: TimeHistory, shock: Shock, *, per_octave: int,
-                **settings: Any) -> list[dict[str, Any]]:
+                **settings: Any) -> list[SpecifyFinding]:
     """The findings of `reduce_event`, for a caller that wants no more."""
     return reduce_event(history, shock, per_octave=per_octave,
                         **settings).findings
@@ -1077,9 +1078,9 @@ def limit_across(events: Sequence[ShockEvent], statistic: str = 'tolerance',
         for i, dof in enumerate(event.dofs):
             if dofs is not None and dof not in dofs:
                 continue
-            why = sorted({f['kind'] for f in event.findings
-                          if f['channel'] == dof
-                          and f['default_action'] == 'reject'})
+            why = sorted({f.kind for f in event.findings
+                          if f.channel_name == dof
+                          and f.default_action == 'reject_channel'})
             if not np.isfinite(event.spectra[kind].ordinate[i]).all():
                 left_out.append((event.name, dof, ', '.join(why)
                                  or 'no spectrum'))
@@ -1443,11 +1444,13 @@ def pseudo_velocity(specification: Srs, record: int = 0, *,
         peak = float(from_si(velocity[worst], unit, 'velocity'))
         findings.append(_finding(
             'pseudo_velocity', str(specification.response_dof[record]),
-            (f[over][0], f[over][-1], 'Hz'), (velocity[worst], 'm/s'),
-            f'The pseudo-velocity reaches {peak:.4g} {unit} at '
+            where=(f[over][0], f[over][-1], 'Hz'),
+            size=(velocity[worst], 'm/s', 'at the highest line'), limit=held,
+            channel=int(record),
+            effect=f'The pseudo-velocity reaches {peak:.4g} {unit} at '
             f'{f[worst]:.4g} Hz, over the {line:g} {unit} under which a shock '
             'is judged not to be damaging. This is a report of severity, not '
-            'a limit.', 'report', ['report'], False))
+            'a limit.'))
     return {'frequencies': f, 'velocity': velocity, 'line': held,
             'peak': float(velocity[worst]), 'peak_frequency': float(f[worst]),
             'over': over, 'findings': findings}
@@ -1724,7 +1727,7 @@ def replicate(history: TimeHistory, shock: Shock, *,
         made = x
         if high_pass is not None:
             shifted, _check = find_zero_shift(x, rate, channel=dof)
-            if any(f['kind'] == 'zero_shift' for f in shifted):
+            if any(f.kind == 'zero_shift' for f in shifted):
                 raise ValueError(f'{dof} has a zero shift, which a high-pass '
                                  'hides and does not correct; reject it')
             a, b = next(run for run in _runs(held[i])
