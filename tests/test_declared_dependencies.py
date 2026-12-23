@@ -81,7 +81,9 @@ def declared():
     driven), which is the one shape an optional import is allowed to
     take here. So does the `mcp` extra: the MCP adapter
     (`hertzforge.mcp`) imports it only when started, and says how to
-    install it when it is missing. The dev/docs
+    install it when it is missing. And the `tdms` extra: the TDMS
+    reader (`hertzforge.io.tdms`) imports npTDMS, an LGPL library, only
+    when a .tdms file is opened, and says the same. The dev/docs
     extras stay out — hiding a runtime import in them would be the bug
     this test exists to catch."""
     import tomllib
@@ -91,6 +93,7 @@ def declared():
     names = list(data['project']['dependencies'])
     names += data['project'].get('optional-dependencies', {}).get('app', [])
     names += data['project'].get('optional-dependencies', {}).get('mcp', [])
+    names += data['project'].get('optional-dependencies', {}).get('tdms', [])
     return {name.split(';')[0].split('[')[0].split('>')[0].split('=')[0]
             .strip().lower() for name in names}
 

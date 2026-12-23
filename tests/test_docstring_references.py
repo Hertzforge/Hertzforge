@@ -104,6 +104,21 @@ THEORY = {
     'core.fatigue': "the peak distributions of a resonator's response, "
                     'its expected largest peak, and the time-compression '
                     'rule',
+    'core.time_mask': 'which stretches of a record with gaps an average '
+                      'may be taken over',
+    'core.screening': 'the checks of a field record: clipping, spikes, '
+                      'trends, the reverse arrangements of its level and '
+                      'the delay between two channels',
+    'core.shock_environment': 'the validity checks of a measured shock, its '
+                              'effective durations and the tolerances',
+    'core.tones': 'the signs that tell a sine from a narrow band of random',
+    'core.mission': 'the damage index summed over events and inverted, the '
+                    'extreme response, margins and minimum levels',
+    'core.profile_shape': 'the named tolerance limits and the standard '
+                          'deviation assumed for few records',
+    'core.replication_condition': 'the taper, the drift of a double '
+                                  'integration and the correction that '
+                                  'puts a record at rest',
     'core.reference_matrix': 'the annex\'s outline for a multi-exciter '
                              'reference and the distribution of a coherence '
                              'estimate',
