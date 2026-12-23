@@ -731,3 +731,23 @@ def test_the_error_report_says_how_much_of_each_gauge_was_judged():
     preview = ftl.preview_lab_test(f, np.ones((20, 2, 1)), np.ones((20, 1, 1)), [0], 'scaled',
                                    field=wanted, least_lines=0.05)
     assert preview.gauge_error.share_within_db == 1.0
+
+
+def test_no_band_passed_on_twenty_random_layouts_is_wrong(field):
+    """Exact shapes, eight triaxial points drawn at random, 120 bands. Judged
+    by the rms over the gauges, 5 of the 60 bands within 3 dB by point have a
+    true error over 3 dB, and 16 of 82 by channel. Judged gauge by gauge, as
+    a pass is, none of the 35 does."""
+    by_point, by_channel, true, passed = [], [], [], []
+    for seed in range(20):
+        out, held = _drawn(field, 8, seed)
+        by_point.append(out.check.judged_db)
+        by_channel.append(_drawn(field, 8, seed, leave_out='channel')[0].check.judged_db)
+        true.append(held)
+        passed.append([state == 'pass' for state in out.check.status])
+    by_point, by_channel, true, passed = map(np.array, (by_point, by_channel, true, passed))
+    missed = [np.sum((read <= 3.0) & (true > 3.0)) for read in (by_point, by_channel)]
+    assert missed[0] < missed[1] / 2
+    assert passed.sum() > 20 and not (passed & (true > 3.0)).any()
+    # from band to band of a layout the two go together
+    assert np.median([spearmanr(a, b).statistic for a, b in zip(by_point, true)]) > 0.8

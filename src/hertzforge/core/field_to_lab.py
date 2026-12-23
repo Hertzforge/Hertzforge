@@ -51,7 +51,12 @@ no gauge, so one axis of a triaxial gauge is not left out alone: the two
 that stay carry most of the motion of that point, and the error reads far
 too low. It can be asked for by name (`leave_out='channel'`) and is
 labeled optimistic. Leaving out points is not a bound either: it reads the
-error at the points measured, with one point fewer. A band passes when
+error at the points measured, with one point fewer. On the package's BARC
+model, with twenty layouts of eight triaxial points drawn at random and
+exact shapes, 5 of the 60 bands whose rms error left out by point was
+within 3 dB had a true one over it at the other points, against 16 of 82
+by channel. The error left out does follow the true one from band to band
+of one layout; it does not say which of two layouts is the better. A band passes when
 every gauge in it was predicted, on the share of its lines the caller
 asks for, and each is within the amount the caller gives. Where some
 gauges could not be predicted from the rest the band is 'checked in

@@ -90,6 +90,20 @@ named on the result (`TableReference.unchecked_motions`).
 **Another reference point.** With d from the old point to the new,
 a_new = a_old + alpha x d and alpha stays, so G_new = M G M^T with M the six
 by six matrix of that rule (`point_change`). It needs all six motions.
+
+References
+----------
+1. MIL-STD-810H with Change 1 (2022), *Environmental Engineering
+   Considerations and Laboratory Tests*, Method 527.2, Annex E. The runs of
+   a multi-exciter test written as motion degrees of freedom before they
+   are averaged.
+2. Cook, R. D., & Weisberg, S. (1982). *Residuals and Influence in
+   Regression*. Chapman and Hall. The residual standardized by the diagonal
+   of the residual projector, and what that diagonal says of a reading the
+   fit depends on.
+3. Golub, G. H., & Van Loan, C. F. (2013). *Matrix Computations*, 4th ed.
+   Johns Hopkins University Press. The pseudo-inverse, the condition number
+   and the bound it puts on the error of a least-squares solution.
 """
 
 from __future__ import annotations
