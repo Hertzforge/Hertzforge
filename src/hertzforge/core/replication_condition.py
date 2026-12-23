@@ -551,7 +551,8 @@ def condition(history: TimeHistory, *,
               taper_s: float | None = None,
               at_rest: bool = False,
               scale: float | None = None,
-              time_compression: float | None = None) -> Conditioned:
+              time_compression: float | None = None,
+              valid: ArrayLike | None = None) -> Conditioned:
     """Condition a segment for replication: only the steps asked for, in
     the order the module's text gives, each saying what it changed.
 
@@ -589,6 +590,12 @@ def condition(history: TimeHistory, *,
         is given.
     time_compression : float, optional
         Refused, unless one: see the module's text.
+    valid : array of bool, optional
+        The marks of good samples, as `valid_segments` takes them. A
+        sample marked bad is refused where it is kept. Without them this
+        trusts its input: a gap already filled, with zeros or with a
+        line, is numbers like any others and is conditioned as if it had
+        been measured.
 
     Returns
     -------
@@ -597,8 +604,8 @@ def condition(history: TimeHistory, *,
     Raises
     ------
     ValueError
-        For uneven sampling, a sample that is not a number, time
-        compression, or a setting that a step cannot use.
+        For uneven sampling, a sample that is not a number or is marked
+        bad, time compression, or a setting that a step cannot use.
     """
     from .filters import Filtering, filtered, refuse_non_finite
     from .replication_fit import taper
@@ -615,6 +622,14 @@ def condition(history: TimeHistory, *,
     refuse_non_finite(kept, np.real(kept.ordinate),
                       list(range(kept.num_records)),
                       'is a gap, and a gap is never bridged')
+    if valid is not None:
+        clock = np.asarray(history.abscissa)
+        inside = (clock >= kept.abscissa[0]) & (clock <= kept.abscissa[-1])
+        bad = np.flatnonzero(inside & ~_good(history, valid))
+        if bad.size:
+            raise ValueError(
+                f'{bad.size} samples marked bad are inside what is kept, the '
+                f'first at {clock[bad[0]]:g} s; a gap is never bridged')
     steps: list[Step] = []
     now = kept
     if trim is not None:
@@ -1080,7 +1095,7 @@ def replication_reference(
                              'the time the records share, under the '
                              f'{float(min_duration):g} s asked')
     ready = condition(together, trim=(chosen.start_s, chosen.end_s),
-                      **conditioning)
+                      valid=good, **conditioning)
     return ReplicationReference(
         specification=ready.specification(comment), segment=chosen,
         ranking=ranking, conditioned=ready,

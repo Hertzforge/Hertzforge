@@ -887,10 +887,15 @@ def sourced_limit(fieldset: FieldSet, statistic: str = 'tolerance', *,
                   sigma_db: float | None = None) -> FieldLimit:
     """The statistical limit over records from sources that are not alike.
 
-    The adder raises every record of its source, at every line, before
-    the statistic is taken: an uncertainty on a predicted spectrum. No
-    value is supplied, since none was found in print for a finite element
-    prediction. The weights then enter the mean and the standard
+    The adder raises every record of its source, at every line: an
+    uncertainty on a predicted spectrum. No value is supplied, since none
+    was found in print for a finite element prediction. It enters the
+    mean, or the largest record, and not the standard deviation, which is
+    that of the records as they were given. An adder is doubt and not
+    scatter, and one that brought a low source up to the others would
+    otherwise shrink the deviation by more than it raised the mean. So
+    adding to any source raises the limit or leaves it. That order is
+    this project's own. The weights then enter the mean and the standard
     deviation of the levels in decibels,
 
         mean = sum(w y) / sum(w)
@@ -898,7 +903,7 @@ def sourced_limit(fieldset: FieldSet, statistic: str = 'tolerance', *,
 
     and the tolerance factor is read at the effective count
     sum(w)**2 / sum(w**2) rounded down, which never lowers the factor at
-    a confidence of 50 percent or more. Each weight applies to each
+    a coverage and a confidence of 50 percent or more. Each weight applies to each
     record of its source, only their ratios matter, and equal weights are
     `field_limit.field_limit` exactly. The weighting is this project's
     own construction: no published rule for weighting sources of a
@@ -921,8 +926,9 @@ def sourced_limit(fieldset: FieldSet, statistic: str = 'tolerance', *,
     Returns
     -------
     FieldLimit
-        The limit, its set holding the raised records, with a note for
-        each adder and for the weights. Its `source`, and that of any
+        The limit, its set holding the raised records and its
+        `scatter_db` that of the records as given, with a note for each
+        adder and for the weights. Its `source`, and that of any
         specification written from it, is 'SIM' when any record is
         simulated.
 
@@ -954,29 +960,33 @@ def sourced_limit(fieldset: FieldSet, statistic: str = 'tolerance', *,
     raised = np.array([adder.get(name, 0.0) for name in names])
     notes = list(fieldset.notes)
     notes += [f'{value:g} dB of uncertainty added to the '
-              f'{names.count(name)} records of {name} before the statistic'
-              for name, value in adder.items() if value]
+              f'{names.count(name)} records of {name}, and not counted in the '
+              'scatter' for name, value in adder.items() if value]
     held = replace(fieldset, notes=notes,
                    levels=fieldset.levels
                    * 10.0 ** (raised / fieldset.db_scale)[:, None])
     plain = {'coverage': coverage, 'confidence': confidence, 'k': k,
              'sigma_db': sigma_db}
     w = np.array([weights.get(name, 1.0) for name in names])
-    if np.all(w == w[0]):
+    even = bool(np.all(w == w[0]))
+    if even and (not raised.any()
+                 or statistic in ('envelope', 'distribution_free')):
         return field_limit(held, statistic, **plain)
     if statistic in ('envelope', 'distribution_free'):
         raise ValueError(f'the {statistic} limit is the largest record, which '
                          'no weight changes; take mean_k or tolerance')
     effective = float(w.sum() ** 2 / np.sum(w ** 2))
     count = int(np.floor(effective + 1e-9))
-    y = held.levels_db
-    mean = w @ y / w.sum()
-    scatter = np.sqrt(w @ (y - mean) ** 2
-                      / (w.sum() - np.sum(w ** 2) / w.sum()))
+    mean = w @ held.levels_db / w.sum()
     # every argument is checked, and the result laid out, by the one
-    # function that does it; the weighted values then replace its own
+    # function that does it; the values worked out here then replace its own
     out = field_limit(held, statistic, **plain)
     factor = out.factor
+    scatter = None
+    if fieldset.count > 1:
+        given = fieldset.levels_db
+        scatter = np.sqrt(w @ (given - w @ given / w.sum()) ** 2
+                          / (w.sum() - np.sum(w ** 2) / w.sum()))
     if statistic == 'tolerance':
         if sigma_db is None and count < 2:
             raise ValueError(
@@ -987,11 +997,15 @@ def sourced_limit(fieldset: FieldSet, statistic: str = 'tolerance', *,
                                   sigma_known=sigma_db is not None)
     assert factor is not None
     spread = scatter if sigma_db is None else np.full_like(mean, sigma_db)
-    said = ', '.join(f'{name} {weights.get(name, 1.0):g}'
-                     for name in dict.fromkeys(names))
+    if sigma_db is not None and scatter is not None:
+        notes.append(f'the records scatter {float(np.median(scatter)):.2f} dB '
+                     f'at the median line; {sigma_db:g} dB was stated')
+    if not even:
+        said = ', '.join(f'{name} {weights.get(name, 1.0):g}'
+                         for name in dict.fromkeys(names))
+        notes.append(f'the records are weighted by source ({said}): an '
+                     f'effective count of {effective:.2f} for '
+                     f'{fieldset.count} records')
     return replace(
         out, levels=10.0 ** ((mean + factor * spread) / held.db_scale),
-        factor=factor, mean_db=mean, scatter_db=scatter,
-        notes=[*notes, (f'the records are weighted by source ({said}): an '
-                        f'effective count of {effective:.2f} for '
-                        f'{fieldset.count} records')])
+        factor=factor, mean_db=mean, scatter_db=scatter, notes=notes)

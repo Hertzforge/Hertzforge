@@ -28,10 +28,12 @@ references give, with the value they give where they give one:
 - *Missing samples.* Any inside the event's window reject the channel
   for that event. `salvage` fills a gap with a straight line only when
   it is shorter than half a period of the pulse's dominant frequency and
-  away from the peak, and labels the record.
+  away from the peak, and only when little is missing in all
+  (`MISSING_SHARE`), and labels the record.
 - *Clipping.* Any evidence of it rejects a transient. A peak at 95
-  percent of the range is suspect. With no range known, a flat top is
-  looked for, which misses a signal clipped ahead of a filter.
+  percent of the range is suspect. A flat top is looked for whether or
+  not the range is known, which finds a signal clipped ahead of the
+  recorder and misses one clipped ahead of a filter.
 - *Zero shift.* The acceleration integrated once, raw, has to come back
   near zero (`core.shock_check`). A mean velocity larger than the
   peak-to-peak of the velocity's fluctuating part is invalid as well.
@@ -52,7 +54,8 @@ its noise floor to the one after it last does, and the duration TE in
 which the energy is concentrated, from the first to the last time the
 magnitude is over the peak divided by a crest factor, 3 unless it is
 stated or measured. The noise floor is read here as the largest
-magnitude ahead of the pulse.
+magnitude ahead of the pulse, one sample, so Te runs on to any later
+peak of the noise that passes it. No check here holds a pulse to Te.
 
 **The shape.** With the levels in dB over log frequency, the line is
 min(P, C + s x): a slope s up to the knee and the plateau P after it.
@@ -77,8 +80,9 @@ shaped line is worked out above.
    noise and the high-pass corner.
 3. NASA-STD-7003A (2011), *Pyroshock Test Criteria*. The test tolerance.
 4. SMC-S-016 (2014), *Test Requirements for Launch, Upper-Stage and
-   Space Vehicles*. The test tolerance, and the 50 in/s response
-   velocity under which a shock is judged not to be damaging.
+   Space Vehicles*. The test tolerance, the least a shock limit may
+   stand over the log mean, and the 50 in/s response velocity under which
+   a shock is judged not to be damaging.
 5. GSFC-STD-7000B (2021), *General Environmental Verification Standard*.
    The test tolerance.
 """
@@ -94,6 +98,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from .field_limit import CONFIDENCE, COVERAGE, FieldLimit, field_limit, gather
+from .mission import FREE, Acceptance, Margin, margin, one_preset
 from .shock_check import RETURN_SHARE, ShockCheck, check_shock
 from .shocks import Shock
 from .specify_findings import SpecifyFinding
@@ -127,6 +132,16 @@ FLAT_SAMPLES = 3
 #: from the peak" and that no figure has been established
 CLEAR_PERIODS = 2.0
 
+#: the most of an event that may be missing in all and still be filled,
+#: as a share of its window and of the pulse in it. This project's own,
+#: and small: a gap is judged by its length, and many short ones can be
+#: most of a stretch
+MISSING_SHARE = 0.05
+
+#: the pulse, for that share, is the stretch over the peak divided by
+#: this. This project's own: low enough to hold the ringing that is read
+_PULSE_CREST = 10.0
+
 #: the peak over this is the level TE is read at (reference 1)
 CREST = 3.0
 
@@ -155,6 +170,28 @@ VELOCITY_UNIT = 'in/s'
 #: the share of the window tapered at each end of a replicated pulse.
 #: This project's own
 TAPER = 0.05
+
+
+@dataclass(frozen=True)
+class ShockFloor:
+    """The least a shock limit may stand over the log mean of its records.
+
+    Attributes:
+        name: What to choose it by.
+        over_mean_db: The least, in dB.
+        reference: The document that sets it.
+    """
+
+    name: str
+    over_mean_db: float
+    reference: str
+
+
+#: the floors published standards set on a limit, by the name to choose
+#: one by. None is applied unless asked for
+SHOCK_FLOORS: dict[str, ShockFloor] = {each.name: each for each in (
+    ShockFloor('SMC-S-016', 4.9, 'SMC-S-016 (2014), 3.28'),
+)}
 
 #: what a set of spectra, one per control point, does not say
 SET_STATEMENT = (
@@ -249,6 +286,30 @@ def _gap_refusal(row: np.ndarray, rate: float, gap: tuple[int, int],
     return None
 
 
+def _shares(row: np.ndarray) -> tuple[float, float]:
+    """The share of the window that is missing, and of the pulse in it."""
+    gone = ~np.isfinite(row)
+    at = np.arange(row.size)
+    if gone.all() or not np.any(row[~gone]):
+        return float(gone.mean()), float(gone.mean())
+    whole = np.interp(at, at[~gone], row[~gone])
+    first, last = effective_duration(whole, 1.0,
+                                     crest=_PULSE_CREST).concentrated_span
+    pulse = gone[int(np.floor(first)):int(np.ceil(last)) + 1]
+    return float(gone.mean()), float(pulse.mean())
+
+
+def _share_refusal(row: np.ndarray, most: float) -> str | None:
+    """Why everything missing from a window is too much to fill, or None
+    when it is not."""
+    window, pulse = _shares(row)
+    if max(window, pulse) <= most:
+        return None
+    return (f'{100.0 * window:.3g} % of the window and {100.0 * pulse:.3g} % '
+            f'of the pulse are missing in all, over the {100.0 * most:g} % '
+            'that may be filled')
+
+
 def find_gaps(values: ArrayLike, sample_rate: float, *, channel: str = '',
               start: float = 0.0, valid: ArrayLike | None = None,
               pyroshock: bool = False) -> list[SpecifyFinding]:
@@ -256,11 +317,13 @@ def find_gaps(values: ArrayLike, sample_rate: float, *, channel: str = '',
     sample `valid` says is not data, or one that is not finite."""
     row, _held = _masked(values, valid)
     out = []
-    for gap in _runs(~np.isfinite(row)):
+    missing = _runs(~np.isfinite(row))
+    much = _share_refusal(row, MISSING_SHARE) if missing else None
+    for gap in missing:
         first, last = gap
         why = ('no sample in the window is data'
                if last - first == row.size
-               else _gap_refusal(row, sample_rate, gap, pyroshock))
+               else _gap_refusal(row, sample_rate, gap, pyroshock) or much)
         out.append(_finding(
             'gap_in_pulse', channel,
             where=(start + first / sample_rate, start + last / sample_rate,
@@ -295,11 +358,12 @@ def find_clipping(values: ArrayLike, sample_rate: float, *,
                   full_scale: float | None = None, channel: str = '',
                   start: float = 0.0, offset: float = 0.0
                   ) -> list[SpecifyFinding]:
-    """Whether an event reached its range.
+    """Whether an event reached its range, or was cut off under it.
 
     With `full_scale`, the range either way in the units of `values`: a
     sample on it (within `time_statistics.RAIL_MARGIN`) is `clipped`,
-    and a peak past `SUSPECT_SHARE` of it `near_range`. Without one,
+    and a peak past `SUSPECT_SHARE` of it `near_range`. With or without
+    one, since a signal can be clipped ahead of the recorder,
     `FLAT_SAMPLES` equal samples or more at a peak are a `flat_top`,
     unless they are the rounded top of a smooth peak: the top of a
     parabola that a converter's step holds level for n samples falls a
@@ -313,7 +377,9 @@ def find_clipping(values: ArrayLike, sample_rate: float, *,
         return []
     rejects = ('No data is recovered from a clipped signal: the peak is lost '
                'and false high-frequency content is added.')
-    if full_scale is not None and np.isfinite(full_scale):
+    out = []
+    ranged = full_scale is not None and bool(np.isfinite(full_scale))
+    if ranged:
         full_scale = _positive('a full scale', full_scale)
         rail = np.flatnonzero(size >= (1.0 - RAIL_MARGIN) * full_scale)
         if rail.size:
@@ -327,20 +393,22 @@ def find_clipping(values: ArrayLike, sample_rate: float, *,
         share = float(size.max() / full_scale)
         if share >= SUSPECT_SHARE:
             at = start + int(np.argmax(size)) / sample_rate
-            return [_finding(
+            out.append(_finding(
                 'near_range', channel, where=(at, at, 's'),
                 size=(100.0 * share, '%', 'of the range at the largest peak'),
                 limit=100.0 * SUSPECT_SHARE,
                 effect=f'The peak is {100.0 * share:.1f} % of the range, close '
-                'enough that it may have been limited.')]
-        return []
+                'enough that it may have been limited.'))
+    known = ('It is under the stated range, so it was cut off ahead of the '
+             'recorder or the range is not the one stated.' if ranged else
+             'The range is not known, so this is a sign and not a measurement '
+             'of it.')
     moved = x - offset
     steps = np.abs(np.diff(x))
     if not np.any(steps > 0.0):
-        return []
+        return out
     step = float(steps[steps > 0.0].min())
     top = float(np.abs(moved).max())
-    out = []
     for sign in (1.0, -1.0):
         y = sign * moved
         if y.max() < 0.5 * top:
@@ -365,8 +433,7 @@ def find_clipping(values: ArrayLike, sample_rate: float, *,
                        start + (last - 1) / sample_rate, 's'),
                 size=(count, 'samples', 'equal at the peak'),
                 effect=f'{count} equal samples at the peak, as a clipped signal has. '
-                f'The range is not known, so this is a sign and not a '
-                f'measurement of it. {rejects}'))
+                f'{known} {rejects}'))
     return out
 
 
@@ -503,7 +570,10 @@ class EffectiveDuration:
     """An event's two effective durations, in seconds.
 
     Attributes:
-        effective: Te, the whole of the shock over its noise floor.
+        effective: Te, the whole of the shock over its noise floor. It
+            changes with the noise: the floor is one stretch's largest
+            sample, and any later peak of the noise over it lengthens Te.
+            Read it as a rough length, and compare pulses by TE.
         concentrated: TE, the stretch over the peak divided by `crest`.
         effective_span, concentrated_span: Where each begins and ends, in
             seconds from the first sample read.
@@ -540,6 +610,8 @@ def effective_duration(values: ArrayLike, sample_rate: float, *,
                        noise: float = 0.0,
                        crest: float | str = CREST) -> EffectiveDuration:
     """Te and TE of one event (the module's text says how each is read).
+    Te changes with the noise, by two or three to one on one pulse, and TE
+    hardly does.
 
     Parameters
     ----------
@@ -722,6 +794,29 @@ def _quiet(history: TimeHistory, shock: Shock,
     return max(first - (last - first), max(earlier, default=0), 0), first
 
 
+#: the findings that say a peak was lost
+_CUT_OFF = ('clipped', 'flat_top')
+
+
+def _own(label: str, given: Any, names: Sequence[str]) -> dict[str, Any]:
+    """What is given for each DOF of `names`: one value for all of them,
+    or a mapping, None for one it does not name."""
+    if not isinstance(given, Mapping):
+        return dict.fromkeys(names, given)
+    if set(given) - set(names):
+        raise ValueError(f'a {label} is given for '
+                         f'{", ".join(sorted(set(given) - set(names)))}, '
+                         'which is not a channel read here')
+    return {name: given.get(name) for name in names}
+
+
+def _checked_acceptance(acceptance: Any) -> Acceptance | None:
+    if acceptance is None or isinstance(acceptance, Acceptance):
+        return acceptance
+    raise ValueError('an acceptance is an Acceptance naming who accepted, '
+                     f'not {acceptance!r}')
+
+
 #: samples ahead of the pulse needed to read a noise floor from. This
 #: project's own
 _FEWEST_QUIET = 16
@@ -806,16 +901,8 @@ def reduce_event(history: TimeHistory, shock: Shock, *, per_octave: int,
     origin = float(history.abscissa[0])
     start = origin + first / rate
     names = [str(history.response_dof[i]) for i in chosen]
-    for label, given in (('full scale', full_scale),
-                         ('known velocity change', known_change)):
-        if isinstance(given, Mapping) and set(given) - set(names):
-            raise ValueError(f'a {label} is given for '
-                             f'{", ".join(sorted(set(given) - set(names)))}, '
-                             'which is not a channel read here')
-
-    def own(value: Any, dof: str) -> Any:
-        return value.get(dof) if isinstance(value, Mapping) else value
-
+    scales = _own('full scale', full_scale, names)
+    changes = _own('known velocity change', known_change, names)
     rows = {kind: np.full((len(chosen), lines.size), np.nan) for kind in KINDS}
     usable = np.zeros((len(chosen), lines.size), bool)
     floors = np.full((len(chosen), lines.size), np.nan)
@@ -845,12 +932,11 @@ def reduce_event(history: TimeHistory, shock: Shock, *, per_octave: int,
                 effect='The channel never moves during the event: it is not '
                 'a measurement.', actions=()))
             continue
-        limit = own(full_scale, dof)
-        findings += find_clipping(cut, rate, full_scale=limit, offset=offset,
-                                  **said)
+        findings += find_clipping(cut, rate, full_scale=scales[dof],
+                                  offset=offset, **said)
         found, velocity[dof] = find_zero_shift(
-            x, rate, known_change=own(known_change, dof),
-            tolerance=return_share, **said)
+            x, rate, known_change=changes[dof], tolerance=return_share,
+            **said)
         findings += found
         for kind, values in spectra(*peaks(x, lines, rate, q=q)).items():
             rows[kind][k] = values
@@ -935,21 +1021,33 @@ def check_event(history: TimeHistory, shock: Shock, *, per_octave: int,
 
 
 def salvage(history: TimeHistory, shock: Shock, dof: str, valid: ArrayLike,
-            *, pyroshock: bool = False) -> tuple[TimeHistory, np.ndarray]:
+            *, pyroshock: bool = False, most_missing: float = MISSING_SHARE
+            ) -> tuple[TimeHistory, np.ndarray]:
     """One channel's gaps inside an event filled with straight lines.
 
+    Each gap is held to the rule of the module's text, and all of them
+    together to `most_missing`, a share of the window and of the pulse
+    (the stretch over a tenth of its peak). Its default, 5 percent, is
+    this project's own.
+
     Returns the record, a copy whose channel says in its comment that it
-    was salvaged, and the validity with the filled samples marked as
-    data. The comment is carried onto the channel's spectra.
+    was salvaged and the share that was filled, and the validity with the
+    filled samples marked as data. The comment is carried onto the
+    channel's spectra.
 
     Raises
     ------
     ValueError
-        For a gap the rule does not allow to be filled, saying why, a
-        pyroshock, or an event with nothing missing.
+        For a gap the rule does not allow to be filled, saying why, more
+        missing in all than `most_missing`, a pyroshock, or an event with
+        nothing missing.
     """
     from .data import TimeHistory
 
+    most_missing = float(most_missing)
+    if not 0.0 < most_missing < 1.0:
+        raise ValueError('the share that may be missing is between 0 and 1, '
+                         f'not {most_missing:g}')
     i = _channels(history, [dof])[0]
     first, last = _window(history, shock)
     rate = history.sample_rate
@@ -964,6 +1062,10 @@ def salvage(history: TimeHistory, shock: Shock, dof: str, valid: ArrayLike,
                else _gap_refusal(row, rate, gap, pyroshock))
         if why:
             raise ValueError(f'{dof} is not salvaged: {why}')
+    why = _share_refusal(row, most_missing)
+    if why:
+        raise ValueError(f'{dof} is not salvaged: {why}')
+    window, pulse = _shares(row)
     here = np.isfinite(row)
     at = np.arange(row.size)
     data[i, first:last] = np.interp(at, at[here], row[here])
@@ -971,8 +1073,9 @@ def salvage(history: TimeHistory, shock: Shock, dof: str, valid: ArrayLike,
     described = history.record_fields()
     count = int((~here).sum())
     described['comment'][i] = (
-        f'{described["comment"][i]} salvaged: {count} missing samples filled '
-        'with straight lines;').strip()
+        f'{described["comment"][i]} salvaged: {count} missing samples '
+        f'({100.0 * window:.3g} % of the window, {100.0 * pulse:.3g} % of the '
+        'pulse) filled with straight lines;').strip()
     made = TimeHistory(history.abscissa, data, **described)
     made.source = history.source
     made.shocks = history.shocks
@@ -1014,6 +1117,10 @@ class ShockLimit:
         source: 'SIM' when any record is simulated, 'HARDWARE' when all
             are measured, or None.
         notes: What was done to read the set.
+        restored: (event, DOF) of each record used against a finding that
+            rejects it, by an acceptance.
+        floor: The floor the limit is held to, or None.
+        floor_governs: The bands, in Hz, where the floor is the limit.
     """
 
     limit: FieldLimit
@@ -1023,11 +1130,45 @@ class ShockLimit:
     band: tuple[float, float]
     source: str | None
     notes: list[str] = field(default_factory=list)
+    restored: list[tuple[str, str]] = field(default_factory=list)
+    floor: ShockFloor | None = None
+    floor_governs: list[tuple[float, float]] = field(default_factory=list)
+
+
+def _floored(limit: FieldLimit, floor: ShockFloor | None
+             ) -> tuple[FieldLimit, list[tuple[float, float]], list[str]]:
+    """A limit held to a floor over its log mean, the bands where the
+    floor governs, and what the notes say. With no floor, whether the
+    limit is under one that a standard sets."""
+    said = floor or SHOCK_FLOORS['SMC-S-016']
+    f = limit.frequencies
+    low = limit.levels_db < limit.mean_db + said.over_mean_db - 1e-9
+    where = (f'{int(low.sum())} of {f.size} lines from {f[low][0]:.4g} to '
+             f'{f[low][-1]:.4g} Hz' if low.any() else '')
+    if floor is None:
+        note = (f'the limit is under {said.over_mean_db:g} dB over the log '
+                f'mean at {where}, the least {said.reference} accepts for a '
+                'shock; no floor was asked for')
+        return limit, [], [note] if low.any() else []
+    if not low.any():
+        note = (f'the floor of {said.over_mean_db:g} dB over the log mean '
+                f'({said.reference}) governs nowhere')
+        return limit, [], [note]
+    lowest = 10.0 ** ((limit.mean_db + said.over_mean_db)
+                      / limit.fieldset.db_scale)
+    note = (f'the floor of {said.over_mean_db:g} dB over the log mean '
+            f'({said.reference}) governs at {where}')
+    return (replace(limit, levels=np.where(low, lowest, limit.levels),
+                    notes=[*limit.notes, note]),
+            [(float(f[a]), float(f[b - 1])) for a, b in _runs(low)], [])
 
 
 def limit_across(events: Sequence[ShockEvent], statistic: str = 'tolerance',
                  *, dofs: Sequence[str] | None = None, kind: str = 'maximax',
                  reject: Sequence[tuple[str, str]] | None = None,
+                 restore: Sequence[tuple[str, str]] | None = None,
+                 acceptance: Acceptance | None = None,
+                 floor: str | ShockFloor | None = None,
                  band: tuple[float, float] | None = None,
                  coverage: float = COVERAGE, confidence: float = CONFIDENCE,
                  k: float | None = None,
@@ -1046,9 +1187,18 @@ def limit_across(events: Sequence[ShockEvent], statistic: str = 'tolerance',
     kind : str, default 'maximax'
         Which of the three spectra.
     reject : sequence of (event, DOF), optional
-        The records to leave out in place of the findings' own defaults,
-        when a person has settled them. A channel with no spectrum is
-        left out whatever this says.
+        Records to leave out as well as those a finding rejects.
+    restore : sequence of (event, DOF), optional
+        Records to use although a finding rejects them, each named. A
+        channel with no spectrum cannot be.
+    acceptance : Acceptance, optional
+        Who accepted what `restore` names, which it takes. The notes list
+        each with its findings and the name.
+    floor : str or ShockFloor, optional
+        One of `SHOCK_FLOORS`, or one of your own: the least the limit
+        stands over the log mean at every line. None is applied when
+        omitted, and the notes say when the limit is under the published
+        one.
     band : (float, float), optional
         The band in Hz. The widest band in which every record is valid
         when omitted. A band given has to be valid in every record.
@@ -1063,13 +1213,32 @@ def limit_across(events: Sequence[ShockEvent], statistic: str = 'tolerance',
         absent = sorted(set(dofs) - {d for _e, d in known})
         if absent:
             raise ValueError(f'no event has a channel at {", ".join(absent)}')
-    if reject is not None:
-        reject = [(str(a), str(b)) for a, b in reject]
-        strange = [p for p in reject if p not in known]
-        if strange:
-            raise ValueError(f'there is no {strange[0][1]} in '
-                             f'{strange[0][0]} to reject')
+    reject, restore = ([(str(a), str(b)) for a, b in given or ()]
+                       for given in (reject, restore))
+    for given, verb in ((reject, 'reject'), (restore, 'restore')):
+        for name, dof in given:
+            if (name, dof) not in known:
+                raise ValueError(f'there is no {dof} in {name} to {verb}')
+            if verb == 'restore' and dofs is not None and dof not in dofs:
+                raise ValueError(f'{name} {dof} is restored and is not among '
+                                 'the DOFs read')
+    both = sorted(set(reject) & set(restore))
+    if both:
+        raise ValueError(f'{both[0][0]} {both[0][1]} is both rejected and '
+                         'restored')
+    acceptance = _checked_acceptance(acceptance)
+    if restore and acceptance is None:
+        raise ValueError('a record that a finding rejects takes an acceptance '
+                         'naming who accepted to be restored')
+    if acceptance is not None and not restore:
+        raise ValueError('no record is restored, so there is nothing to accept')
+    if isinstance(floor, str):
+        if floor not in SHOCK_FLOORS:
+            raise ValueError(f'floor {floor!r} is not one of '
+                             f'{", ".join(SHOCK_FLOORS)}')
+        floor = SHOCK_FLOORS[floor]
     pairs, used, left_out, masks = [], [], [], []
+    accepted = []
     for event in events:
         for i, dof in enumerate(event.dofs):
             if dofs is not None and dof not in dofs:
@@ -1078,13 +1247,25 @@ def limit_across(events: Sequence[ShockEvent], statistic: str = 'tolerance',
                           if f.channel_name == dof
                           and f.default_action == 'reject_channel'})
             if not np.isfinite(event.spectra[kind].ordinate[i]).all():
+                if (event.name, dof) in restore:
+                    raise ValueError(f'{event.name} {dof} has no spectrum to '
+                                     'restore')
                 left_out.append((event.name, dof, ', '.join(why)
                                  or 'no spectrum'))
                 continue
-            if reject is None and why:
+            if (event.name, dof) in restore:
+                if not why:
+                    raise ValueError(f'{event.name} {dof} is not rejected, so '
+                                     'there is nothing to restore')
+                assert acceptance is not None
+                accepted.append(
+                    f'{event.name} {dof} is used although rejected for '
+                    f'{", ".join(why)}, accepted by {acceptance.by}'
+                    + (f' ({acceptance.reason})' if acceptance.reason else ''))
+            elif why:
                 left_out.append((event.name, dof, ', '.join(why)))
                 continue
-            if reject is not None and (event.name, dof) in reject:
+            elif (event.name, dof) in reject:
                 left_out.append((event.name, dof, 'rejected by choice'))
                 continue
             pairs.append((event.spectra[kind], i))
@@ -1095,7 +1276,7 @@ def limit_across(events: Sequence[ShockEvent], statistic: str = 'tolerance',
         raise ValueError('every record was left out: '
                          + '; '.join(f'{e} {d} ({w})' for e, d, w in left_out)
                          if left_out else 'no records to take a limit over')
-    notes = [f'{e} {d} left out: {w}' for e, d, w in left_out]
+    notes = [f'{e} {d} left out: {w}' for e, d, w in left_out] + accepted
     if band is None:
         lows, highs = [], []
         for (name, dof), (f, good) in zip(used, masks, strict=True):
@@ -1122,12 +1303,14 @@ def limit_across(events: Sequence[ShockEvent], statistic: str = 'tolerance',
     fieldset = gather(pairs, band=band)
     limit = field_limit(fieldset, statistic, coverage=coverage,
                         confidence=confidence, k=k, sigma_db=sigma_db)
+    limit, governs, said = _floored(limit, floor)
     return ShockLimit(
         limit=limit,
         envelope=field_limit(fieldset, 'envelope', coverage=coverage),
         used=used, left_out=left_out,
         band=(float(limit.frequencies[0]), float(limit.frequencies[-1])),
-        source=limit.source, notes=notes + limit.notes)
+        source=limit.source, notes=notes + limit.notes + said,
+        restored=restore, floor=floor, floor_governs=governs)
 
 
 def data_duration(events: Sequence[ShockEvent],
@@ -1219,6 +1402,9 @@ class ShapedShock:
             the limit's lines, before any margin.
         margins: Each margin added, (dB, why), in order.
         source: As `ShockLimit.source`.
+        presets: The margins among them that a document sets, one at most.
+        floor: What the limit's floor says of itself where it governs, or
+            ''.
     """
 
     frequencies: np.ndarray
@@ -1229,6 +1415,8 @@ class ShapedShock:
     overshoot_db: np.ndarray
     margins: tuple[tuple[float, str], ...] = ()
     source: str | None = None
+    presets: tuple[Margin, ...] = ()
+    floor: str = ''
 
     @property
     def knee(self) -> float | None:
@@ -1252,12 +1440,27 @@ class ShapedShock:
         x = np.log2(self.limit.frequencies)
         return float(np.trapezoid(self.overshoot_db, x) / (x[-1] - x[0]))
 
-    def with_margin(self, margin_db: float, why: str = '') -> ShapedShock:
-        """This shape with `margin_db` more on every level."""
-        margin_db = float(margin_db)
-        if not np.isfinite(margin_db):
-            raise ValueError('a margin is a finite number of decibels')
-        return replace(self, margins=(*self.margins, (margin_db, str(why))))
+    def with_margin(self, margin_db: float | Margin, why: str = '', *,
+                    acceptance: Acceptance | None = None) -> ShapedShock:
+        """This shape with a margin added to every level: decibels of your
+        own, or a `mission.Margin` with the document it is from. The rules
+        are `mission.with_margin`'s: one below zero takes an acceptance,
+        and a second one from a document is refused."""
+        if isinstance(margin_db, str):
+            raise TypeError('the margins kept by name are for random '
+                            'vibration; give a shock margin in decibels, or '
+                            'as a Margin with its own reference')
+        chosen = margin(margin_db, _checked_acceptance(acceptance))
+        one_preset(self.presets, chosen)
+        preset = chosen.name != FREE
+        said = [str(why)] if why else []
+        if preset or chosen.decibels < 0.0:
+            said.append(f'{chosen.name}, {chosen.reference}' if preset
+                        else chosen.reference)
+        return replace(
+            self, margins=(*self.margins,
+                           (float(chosen.decibels), '; '.join(said))),
+            presets=(*self.presets, chosen) if preset else self.presets)
 
     def describe(self) -> str:
         """The shape in a line."""
@@ -1269,6 +1472,8 @@ class ShapedShock:
             said = 'a plateau'
         said += (f', {self.mean_overshoot_db:.2f} dB over the limit on average '
                  f'and at most {self.overshoot_db.max():.2f} dB')
+        if self.floor:
+            said += f'; {self.floor}'
         return said + ''.join(f'; {db:+g} dB margin' + (f' ({why})' if why
                                                         else '')
                               for db, why in self.margins)
@@ -1332,8 +1537,11 @@ def shape_srs(limit: ShockLimit | FieldLimit,
     -------
     ShapedShock
     """
-    source = limit.source
+    source, floor = limit.source, ''
     if isinstance(limit, ShockLimit):
+        if limit.floor is not None and limit.floor_governs:
+            floor = (f'held to {limit.floor.over_mean_db:g} dB over the log '
+                     f'mean ({limit.floor.reference})')
         limit = limit.limit
     if limit.kind != 'srs':
         raise ValueError('a slope, a knee and a plateau are written over a '
@@ -1373,7 +1581,7 @@ def shape_srs(limit: ShockLimit | FieldLimit,
     return ShapedShock(
         frequencies=f, fitted=10.0 ** (levels / 20.0), slope=float(slope),
         slope_free=free, limit=limit,
-        overshoot_db=np.maximum(line - y, 0.0), source=source)
+        overshoot_db=np.maximum(line - y, 0.0), source=source, floor=floor)
 
 
 def _least_slope(x: np.ndarray, y: np.ndarray,
@@ -1628,6 +1836,10 @@ class ReplicatedPulse:
         change_db: The largest change the conditioning made to each
             channel's maximax SRS, in dB, over the lines in `change_band`.
         change_band: (low, high) in Hz.
+        findings: What the measured pulse has that a specification should
+            not: clipping, which only an acceptance lets through, and a
+            velocity that does not come back.
+        acceptance: Who accepted a clipped pulse, when one was.
     """
 
     specification: TransientSpecification
@@ -1637,19 +1849,27 @@ class ReplicatedPulse:
     velocity: dict[str, ShockCheck]
     change_db: dict[str, float]
     change_band: tuple[float, float]
+    findings: list[SpecifyFinding] = field(default_factory=list)
+    acceptance: Acceptance | None = None
 
 
 def replicate(history: TimeHistory, shock: Shock, *,
               dofs: Sequence[str] | None = None,
               valid: ArrayLike | None = None, taper: float = TAPER,
               high_pass: float | None = None, highest: float | None = None,
-              noise: Shock | None = None) -> ReplicatedPulse:
+              noise: Shock | None = None,
+              full_scale: float | Mapping[str, float] | None = None,
+              known_change: float | Mapping[str, float] | None = None,
+              acceptance: Acceptance | None = None) -> ReplicatedPulse:
     """The measured pulse, trimmed to its window and tapered to rest at
     both ends, for time waveform replication.
 
     The channels share one window and one taper, so the timing between
     them is as it was measured. Each one's offset ahead of the pulse is
-    taken off. Nothing is scaled.
+    taken off. Nothing is scaled. Each is checked for clipping
+    (`find_clipping`) and for a velocity that does not come back
+    (`find_zero_shift`) before it is conditioned, and what is found is in
+    `ReplicatedPulse.findings` and in the channel's comment.
 
     Parameters
     ----------
@@ -1657,7 +1877,7 @@ def replicate(history: TimeHistory, shock: Shock, *,
         The record.
     shock : Shock
         The window to keep.
-    dofs, valid, noise
+    dofs, valid, noise, full_scale, known_change
         As for `reduce_event`.
     taper : float, default `TAPER`
         The share of the window under a cosine taper at each end, from 0
@@ -1669,12 +1889,15 @@ def replicate(history: TimeHistory, shock: Shock, *,
     highest : float, optional
         The highest SRS frequency, which sets that ceiling; a tenth of
         the sample rate when omitted.
+    acceptance : Acceptance, optional
+        Who accepted a clipped pulse.
 
     Raises
     ------
     ValueError
         For missing samples inside the window (a gap makes a pulse
-        unusable, not repairable), a taper that reaches the pulse, a
+        unusable, not repairable), a clipped channel with no acceptance,
+        a taper that reaches the pulse, a
         corner over the ceiling, or a high-pass asked of a record with a
         zero shift.
     """
@@ -1706,9 +1929,15 @@ def replicate(history: TimeHistory, shock: Shock, *,
         raise ValueError(f'the window is {size} samples, too short to read a '
                          'spectrum of')
     lines = octave_frequencies(*band)
+    acceptance = _checked_acceptance(acceptance)
+    names = [str(history.response_dof[i]) for i in chosen]
+    scales = _own('full scale', full_scale, names)
+    changes = _own('known velocity change', known_change, names)
+    start = float(history.abscissa[0]) + first / rate
+    findings: list[SpecifyFinding] = []
+    faults: list[str] = []
     rows, velocity, change = [], {}, {}
-    for i in chosen:
-        dof = str(history.response_dof[i])
+    for i, dof in zip(chosen, names, strict=True):
         if not held[i, first:last].all():
             raise ValueError(f'{dof} is missing samples inside the window; a '
                              'pulse with a gap is not replicated')
@@ -1717,9 +1946,27 @@ def replicate(history: TimeHistory, shock: Shock, *,
         x = data[i, first:last] - offset
         if not np.any(x):
             raise ValueError(f'{dof} never moves during the event')
+        found = find_clipping(data[i, first:last], rate, channel=dof,
+                              full_scale=scales[dof], start=start,
+                              offset=offset)
+        fault = ''
+        if any(f.kind in _CUT_OFF for f in found):
+            if acceptance is None:
+                raise ValueError(
+                    f'{dof} is clipped, so what would be replicated is not '
+                    'what happened; leave it out, or give an acceptance naming '
+                    'who accepted')
+            fault = ('; clipped, accepted by ' + acceptance.by
+                     + (f' ({acceptance.reason})' if acceptance.reason else ''))
+        shifted, _check = find_zero_shift(x, rate, channel=dof, start=start,
+                                          known_change=changes[dof])
+        if shifted:
+            fault += (f'; {shifted[0].title.lower()}: '
+                      f'{shifted[0].measured:.4g} m/s at the end')
+        faults.append(fault)
+        findings += [replace(f, channel=i) for f in (*found, *shifted)]
         made = x
         if high_pass is not None:
-            shifted, _check = find_zero_shift(x, rate, channel=dof)
             if any(f.kind == 'zero_shift' for f in shifted):
                 raise ValueError(f'{dof} has a zero shift, which a high-pass '
                                  'hides and does not correct; reject it')
@@ -1742,22 +1989,24 @@ def replicate(history: TimeHistory, shock: Shock, *,
         before, after = (spectra(*peaks(v, lines, rate))['maximax']
                          for v in (x, made))
         change[dof] = float(np.max(np.abs(20.0 * np.log10(after / before))))
-    start = float(history.abscissa[0]) + first / rate
     said = (f'measured pulse from {start:g} s, {1e3 * ramp / rate:.4g} ms '
             'taper at each end'
             + ('' if high_pass is None else f', high-pass at {high_pass:g} Hz'))
     fields = TimeHistory.record_fields(history)
     spec = TransientSpecification(
         np.arange(size) / rate, np.asarray(rows),
-        response_dof=[str(history.response_dof[i]) for i in chosen],
+        response_dof=names,
         ordinate_dim=['acceleration'] * len(chosen),
         ordinate_unit=[fields['ordinate_unit'][i] for i in chosen],
-        comment=[f'{fields["comment"][i]} {said}'.strip() for i in chosen])
+        comment=[f'{fields["comment"][i]} {said}{fault}'.strip()
+                 for i, fault in zip(chosen, faults, strict=True)])
     spec.source = history.source
     return ReplicatedPulse(
         specification=spec, shock=shock, taper=ramp / rate,
         high_pass=high_pass, velocity=velocity, change_db=change,
-        change_band=(float(lines[0]), float(lines[-1])))
+        change_band=(float(lines[0]), float(lines[-1])), findings=findings,
+        acceptance=acceptance if any(
+            f.kind in _CUT_OFF for f in findings) else None)
 
 
 # ---- several controls ------------------------------------------------------

@@ -49,6 +49,29 @@ def test_a_gap_is_never_bridged():
         rc.condition(record(x))
 
 
+def test_a_gap_filled_with_zeros_is_refused_where_it_is_marked():
+    """Zeros are numbers, so the samples alone do not show the gap."""
+    x = noise(4096)
+    x[2000:2010] = 0.0
+    good = np.ones(4096, bool)
+    good[2000:2010] = False
+    assert rc.condition(record(x), remove_mean=True).steps
+    for marks in (good, good[None]):
+        with pytest.raises(ValueError, match='never bridged'):
+            rc.condition(record(x), remove_mean=True, valid=marks)
+    with pytest.raises(ValueError, match='never bridged'):
+        rc.condition(record(x), trim=(1.0, 3.0), valid=good)
+    # what is trimmed away is not crossed, to the sample
+    for trim in ((0.0, 1999 / RATE), (2010 / RATE, 3.0)):
+        kept = rc.condition(record(x), trim=trim, valid=good)
+        assert len(kept.history.abscissa) > 1000
+    with pytest.raises(ValueError, match='never bridged'):
+        rc.condition(record(x), trim=(0.0, 2000 / RATE), valid=good)
+    with pytest.raises(ValueError, match='true or false'):
+        rc.condition(record(x), valid=good.astype(float))
+    assert 'trusts its input' in ' '.join(rc.condition.__doc__.split())
+
+
 def test_a_segment_is_good_on_every_channel_and_exactly_long_enough():
     good = np.ones((2, 1000), bool)
     good[0, 300] = good[1, 600] = False
