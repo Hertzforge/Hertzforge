@@ -117,7 +117,8 @@ refused outright: the rule rests on a Gaussian response.
 **Margin and floor.** `MARGINS` and `FLOORS` are values with the
 document each came from. Documents disagree on the qualification margin
 (3 dB in one family, 6 dB in another), and both are kept under their
-own names.
+own names. A spectrum takes one of them once. A margin below zero takes an
+acceptance.
 
 Not here: the uncertainty factor and the test factor of the mission
 synthesis literature, whose formulas were not obtained from a source
@@ -154,7 +155,7 @@ from __future__ import annotations
 import copy
 import math
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 
@@ -297,9 +298,17 @@ def _stands_for(asd: Any) -> tuple[Service, ...]:
     return getattr(asd, 'stands_for', ())
 
 
+def _margins(asd: Any) -> tuple[Margin, ...]:
+    """The margins a spectrum written here carries, kept as `_stands_for`
+    is."""
+    return getattr(asd, 'margins', ())
+
+
 def _carried(made: Psd, asd: Psd) -> Psd:
-    """`made` from `asd`, with what `asd` stands for kept on it."""
+    """`made` from `asd`, with what `asd` stands for and the margins on it
+    kept."""
     made.stands_for = _stands_for(asd)
+    made.margins = _margins(asd)
     return made
 
 
@@ -893,6 +902,10 @@ class ResponsePrice:
     folded: np.ndarray
     #: which service event is highest at each natural frequency
     event: tuple[str, ...]
+    #: the seconds of record behind each service event given as a time
+    #: history, by name. Its response is that record's own peak, not
+    #: scaled to the event's exposure
+    recorded: Mapping[str, float] = field(default_factory=dict)
 
     @property
     def excess_db(self) -> np.ndarray:
@@ -944,7 +957,10 @@ def response_price(mission: MissionSpectra, test: ResponseSpectra
     price = ResponsePrice(
         mission.frequency, test.ers, service,
         np.full(service.shape, np.nan) if mission.ers is None else mission.ers,
-        tuple(names[k] for k in top))
+        tuple(names[k] for k in top),
+        {each.event.name: (each.event.data.ordinate.shape[1]
+                           / each.event.data.sample_rate)
+         for each in mission.events if each.event.is_history})
     if not np.isfinite(price.excess_db).any():
         raise ValueError('no natural frequency has an extreme response in '
                          'both the test and service; the durations are too '
@@ -968,6 +984,11 @@ def response_finding(price: ResponsePrice, allowed_db: float
     if not over.any():
         return None
     held = price.frequency[over]
+    name = price.event[price.at]
+    unscaled = '' if name not in price.recorded else (
+        f' The highest there is the peak of {name}, read from '
+        f'{price.recorded[name]:.4g} s of record and not scaled to the time '
+        'it stands for, so some of the excess can be the short record.')
     return SpecifyFinding.of(
         'extreme_response_over_service',
         bands=((float(held[0]), float(held[-1])),),
@@ -976,10 +997,10 @@ def response_finding(price: ResponsePrice, allowed_db: float
         effect=(
             f'The test reaches a response {price.largest_db:.2f} dB above the '
             f'highest in service at {price.largest_frequency:.4g} Hz, so it '
-            'can fail the structure in a way service would not.'),
+            'can fail the structure in a way service would not.' + unscaled),
         details={'frequency': price.largest_frequency,
                  'count': int(over.sum()), 'of': int(excess.size),
-                 'event': price.event[price.at]})
+                 'event': name})
 
 
 def _dof(readings: Sequence[EventReading]) -> str:
@@ -1247,6 +1268,9 @@ def synthesize(mission: MissionSpectra, duration: float, *,
     if below < -LEVEL_TOLERANCE_DB or (longer and below < 0.0):
         notes.append(_quieter(-below, seconds, mission.duration))
     asd.stands_for = service
+    asd.margins = tuple(dict.fromkeys(
+        each for reading in mission.folded
+        for each in _margins(reading.event.data)))
     test = psd_spectra(asd, b=b, q=q, duration=seconds, frequencies=fn)
     beyond = np.concatenate([levels, inverted(more_fds, more_index, more)[
         np.searchsorted(more, past)]])[order]
@@ -1254,7 +1278,7 @@ def synthesize(mission: MissionSpectra, duration: float, *,
     extended = written(whole, beyond,
                        f'{comment}, carried on past {fn[0]:g} and '
                        f'{fn[-1]:g} Hz')
-    extended.stands_for = service
+    _carried(extended, asd)
     out = _apart(extended.abscissa, fn)
     if out.size:
         beyond_ratio, where, level, _rms = _over_service(extended, service,
@@ -1629,30 +1653,60 @@ MARGINS: dict[str, Margin] = {each.name: each for each in (
 )}
 
 
-def margin(value: str | float | Margin) -> Margin:
-    """A preset by its name in `MARGINS`, or a value of the user's own in
-    decibels. A margin adds, so a value below zero is refused."""
-    if isinstance(value, Margin):
-        return value
+#: the name of a margin that is the user's own value and no preset
+FREE = 'free'
+
+
+def margin(value: str | float | Margin,
+           acceptance: Acceptance | None = None) -> Margin:
+    """A preset by its name in `MARGINS`, a `Margin`, or a value of the
+    user's own in decibels. A margin adds, so one below zero is refused
+    without an acceptance, whose name is then in its reference."""
+    acceptance = _accepted(acceptance)
     if isinstance(value, str):
         if value not in MARGINS:
             raise ValueError(f'margin {value!r} is not one of '
                              f'{", ".join(MARGINS)}')
         return MARGINS[value]
-    number = float(value)
-    if not (math.isfinite(number) and number >= 0.0):
-        raise ValueError(f'a margin of {value!r} dB is not zero or more')
-    return Margin('free', 'chosen by the user', number,
-                  "no reference: the user's own value")
+    chosen = value if isinstance(value, Margin) else Margin(
+        FREE, 'chosen by the user', float(value),
+        "no reference: the user's own value")
+    number = float(chosen.decibels)
+    if not math.isfinite(number) or (number < 0.0 and acceptance is None):
+        raise ValueError(f'a margin of {number:g} dB is not zero or more; one '
+                         'below zero takes an acceptance naming who accepted')
+    if number < 0.0:
+        assert acceptance is not None
+        return replace(chosen, reference=(f'{chosen.reference}; below zero, '
+                                          f'accepted by {_who(acceptance)}'))
+    return chosen
 
 
-def with_margin(asd: Psd, value: str | float | Margin, record: int = 0) -> Psd:
+def one_preset(held: Sequence[Margin], chosen: Margin) -> None:
+    """Raise when `chosen` would be a second preset beside those `held`:
+    each document's margin is the whole of what it asks for, so two are
+    never added. A value of the user's own goes on top of a preset."""
+    presets = [each.name for each in held if each.name != FREE]
+    if presets and chosen.name != FREE:
+        raise ValueError(
+            f'it already carries {presets[0]}, and margins from two documents, '
+            f'or two of one, are not added; {chosen.name} goes on the '
+            'spectrum before any margin')
+
+
+def with_margin(asd: Psd, value: str | float | Margin, record: int = 0, *,
+                acceptance: Acceptance | None = None) -> Psd:
     """One record of `asd` with a margin added (`margin`), and nothing
-    else changed."""
-    chosen = margin(value)
-    return raised(asd, chosen.decibels, record,
-                  comment=(f'{chosen.decibels:+g} dB margin, {chosen.name} '
-                           f'({chosen.reference})'))
+    else changed. The comment lists every margin on it. A second preset on
+    one that carries a preset is refused (`one_preset`)."""
+    chosen = margin(value, acceptance)
+    one_preset(_margins(asd), chosen)
+    held = (*_margins(asd), chosen)
+    made = raised(asd, chosen.decibels, record, comment='; '.join(
+        f'{each.decibels:+g} dB margin, {each.name} ({each.reference})'
+        for each in held))
+    made.margins = held
+    return made
 
 
 @dataclass(frozen=True)

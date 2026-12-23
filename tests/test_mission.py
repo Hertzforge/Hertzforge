@@ -541,6 +541,18 @@ def test_a_finding_is_made_only_over_the_allowed_excess():
     assert found.person_only is True
 
 
+def test_a_finding_says_a_records_peak_is_its_own():
+    """A 20 s record that stands for 36000 s has the peak of 20 s, so a
+    test of 36000 s goes over it with nothing compressed."""
+    life = _mission(m.Event('road', _noise(20.0), 36000.0),
+                    frequencies=NATURAL)
+    found = m.response_finding(m.synthesize(life, 36000.0).price, 1.0)
+    assert found.measured > 1.0
+    assert '20 s' in found.effect and 'not scaled' in found.effect
+    steady = m.synthesize(_mission(_steady(duration=36000.0)), 3600.0).price
+    assert 'not scaled' not in m.response_finding(steady, 0.0).effect
+
+
 def test_a_held_out_event_is_in_service_but_does_not_hide_the_excess():
     loud = m.Event('launch', _spec(level=(100 * LEVEL,) * 2), 60.0,
                    steady_gaussian=True, route='replication')
@@ -782,6 +794,44 @@ def test_a_margin_moves_the_level_and_keeps_the_reading():
     for wrong in ('qualification', -1.0, float('nan')):
         with pytest.raises(ValueError, match='margin'):
             m.margin(wrong)
+
+
+def test_a_margin_below_zero_takes_an_acceptance():
+    """However it is given: the value of a Margin used to go unread."""
+    down = m.Margin('nasa_acceptance', 'acceptance', -6.0, 'x')
+    who = m.Acceptance('A. Owner', 'agreed')
+    for wrong in (down, -6.0):
+        with pytest.raises(ValueError, match='not zero or more'):
+            m.margin(wrong)
+        with pytest.raises(ValueError, match='not zero or more'):
+            m.with_margin(_spec(), wrong)
+        lower = m.with_margin(_spec(), wrong, acceptance=who)
+        assert np.allclose(lower.ordinate, LEVEL * 10 ** -0.6)
+        assert 'accepted by A. Owner (agreed)' in lower.comment[0]
+    # a value that is no number is no margin, whoever accepts it
+    for broken in (float('nan'), m.Margin('own', 'x', math.inf, 'x')):
+        with pytest.raises(ValueError, match='margin'):
+            m.margin(broken, who)
+
+
+def test_two_presets_are_not_stacked():
+    once = m.with_margin(_spec(), 'nasa_qualification')
+    shortened = _shortened(_steady(data=once), test_duration=600.0).asd
+    floored = m.with_floor(once, 'nasa_component').asd
+    written = m.synthesize(_mission(_steady(data=once)), 3600.0).asd
+    for made in (once, shortened, floored, written):
+        for second in ('smc_qualification', 'nasa_protoflight'):
+            with pytest.raises(ValueError,
+                               match='already carries nasa_qualification'):
+                m.with_margin(made, second)
+    more = m.with_margin(once, 1.0)
+    assert [each.decibels for each in more.margins] == [3.0, 1.0]
+    assert 'nasa_qualification' in more.comment[0] and '+1 dB' in more.comment[0]
+    assert np.allclose(more.ordinate, LEVEL * 10 ** 0.4)
+    with pytest.raises(ValueError, match='already carries'):
+        m.with_margin(more, 'smc_qualification')
+    # a preset over the user's own value is one preset
+    m.with_margin(m.with_margin(_spec(), 1.0), 'smc_qualification')
 
 
 def test_the_floors_have_their_printed_overall_levels():
