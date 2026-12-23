@@ -338,6 +338,7 @@ sds-control             tests/mimo_setup_fields.rs             a_limit_channel_a
 sds-control             tests/mimo_virtual_limits.rs           a_virtual_limit_aborts_the_run_past_its_ceiling           envelope       a limit on a combination of the controls aborts past its ceiling
 hertzforge-mimo-random  tests/virtual_limits.rs                a_limited_rotation_stays_under_its_ceiling_and_the_record_says_where_it_acted envelope       a limited table motion is held under its ceiling
 hertzforge-mimo-random  tests/virtual_limits.rs                a_one_hot_row_limits_exactly_as_a_limit_channel_does      envelope       a virtual limit on one control acts as a limit channel does
+hertzforge-mimo-random  tests/virtual_limits.rs                a_limit_with_complex_weights_holds_the_combination_and_not_its_conjugate envelope       a combination with a phase is held, not its conjugate
 hertzforge-mimo-random  src/guards.rs                          a_limit_prediction_that_is_not_a_number_drives_nothing_on_its_line envelope       a limit prediction that is not a number drives nothing on its line
 hertzforge-mimo-random  src/service.rs                         a_measured_level_that_is_not_a_number_aborts_as_over_its_ceiling envelope       a measured limit level that is not a number aborts
 sds-control             tests/mixed_sim_run.rs                 the_random_parts_rms_abort_trips_and_names_no_part        envelope       the Mixed random RMS abort through the control service
@@ -603,6 +604,8 @@ sds-control             tests/mimo_service.rs                  a_setup_with_a_ch
 sds-control             tests/mimo_virtual_limits.rs           a_virtual_limit_that_cannot_be_used_is_refused_by_name    checked-input  a virtual limit that cannot be used is refused
 sds-control             tests/mimo_virtual_limits.rs           the_limited_motions_beside_a_reference_are_held_and_a_mismatch_is_refused checked-input  a limited-motions file that is not the setup's is refused
 sds-control             tests/mimo_virtual_limits.rs           a_sensor_that_is_not_its_control_channel_refuses_the_limited_motions checked-input  a limited-motions file whose sensors are not the control channels is refused
+sds-control             tests/agent_seat_fixes.rs              the_controls_a_virtual_limit_reads_are_a_persons         authority      an agent may not move or rename the controls a virtual limit reads
+sds-control             tests/mimo_virtual_limits.rs           a_reference_folder_the_analysis_side_wrote_is_read_and_its_limits_held envelope       limited motions read from the analysis side's own file are held under their ceilings
 
 # -------------------------------------------------------------------- authority
 hertzforge-backendd     src/lease.rs                           a_second_controller_is_refused_unless_it_asked_for_the_downgrade  authority  a second controller is refused

@@ -1020,3 +1020,176 @@ async fn limited_motions_a_reference_carries_and_the_setup_does_not_hold_are_nam
     }
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// Reference folders the analysis side wrote (`fixtures/table_references/README.md`), a
+/// synthetic plate the simulator's own standard plate answers to. Read by the reader a
+/// setup uses: the weights worked out here are the ones the file states, and the run
+/// holds each limited motion, which goes over its ceiling when nothing holds it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_reference_folder_the_analysis_side_wrote_is_read_and_its_limits_held() {
+    let schema = Schema::load();
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/table_references");
+    for (folder, limited) in [
+        ("yaw_limited", &["RZ"][..]),
+        ("roll_and_pitch_limited", &["RX", "RY"]),
+    ] {
+        let dir = from.join(folder);
+        let file = read_json(&dir.join("table_coordinates.json"));
+        let sensors: Vec<String> = file["sensors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["label"].as_str().unwrap().to_owned())
+            .collect();
+        let drives = ["5Z+", "6Z+", "7Z+", "8X+", "9X+", "10Y+"].map(str::to_owned);
+        let place = |i: usize, role: &str, dof: &String| {
+            let (node, direction) = dof.split_at(dof.len() - 2);
+            support::plant_row(i as u32 + 1, role, node.parse().unwrap(), direction)
+        };
+        let rows: Value = sensors
+            .iter()
+            .enumerate()
+            .map(|(k, d)| place(k, "control", d))
+            .chain(
+                drives
+                    .iter()
+                    .enumerate()
+                    .map(|(k, d)| place(12 + k, "drive", d)),
+            )
+            .collect();
+        let sha = hertzforge_reference::native::content_hash(
+            &std::fs::read(dir.join("table_coordinates.json")).unwrap(),
+        );
+        let sha = sha.trim_start_matches("sha256:").to_owned();
+        // As the shell takes it: imported, its transformation the setup's. First with the
+        // motions only watched, then held.
+        let mut levels = Vec::new();
+        for held in [false, true] {
+            let o = real_options();
+            let root = o.data_root.clone();
+            let addr = serve(Service::with_options(o)).await;
+            let mut c = Client::connect(addr).await;
+            controller(&mut c, rows.clone()).await;
+            // The plate the folders were written for, on the rows named as its sensors.
+            let (path, sha256) = support::write_plant(
+                &root.join("plate.json"),
+                "Rigid plate",
+                StandardPlant::RigidPlate12x6,
+                &sensors,
+                &drives,
+            );
+            c.ok(
+                "station.select",
+                json!({"kind": "sim", "simulator": {"plant": {"path": path, "sha256": sha256}}}),
+            )
+            .await;
+            let r = c
+                .ok(
+                    "mimo_random.reference.import",
+                    json!({"path": dir.display().to_string()}),
+                )
+                .await;
+            assert_eq!(r["ok"], true, "{r}");
+            let t = &r["transforms"]["response"];
+            let mut s = setup(false);
+            s["channels"] = json!({
+                "controls": (1..=12).map(|c| json!({"channel": c})).collect::<Vec<_>>(),
+                "drives": (13..=18).map(|d| json!({"channel": d, "ceiling_vrms": 5})).collect::<Vec<_>>(),
+            });
+            s["space"] = json!({"kind": "virtual", "dofs": t["row_labels"],
+                "response_transform": {"rows": t["rows"], "cols": t["cols"], "values": t["values"]}});
+            s["reference"] = r["reference"].clone();
+            s["law"] = json!({"id": "pinv_open", "params": {}});
+            s["estimation"]["frames_per_loop"] = json!(64);
+            s["schedule"] = json!({"mode": "auto", "levels": [{"db": 0}], "full_level_s": 600});
+            if held {
+                s["channels"]["reference_limits"] = json!({"sha256": sha});
+            } else {
+                // The same combinations, watched under a ceiling nothing reaches.
+                s["channels"]["virtual_limits"] = limited
+                    .iter()
+                    .map(|m| {
+                        json!({"label": m, "ceiling": 1e9,
+                                    "weights": file["limited_motions"][m]["weights"]})
+                    })
+                    .collect();
+            }
+            let set = c.ok("mimo_random.setup", json!({ "setup": s })).await;
+            schema.assert_valid(&set["validation"], Some("mimoValidation"));
+            let beside = &set["validation"]["reference_motions"];
+            assert_eq!(
+                *beside,
+                json!({"sha256": sha, "motions": limited, "held": held})
+            );
+            let shown = set["validation"]["virtual_limits"].as_array().unwrap();
+            assert_eq!(shown.len(), limited.len());
+            for (l, m) in shown.iter().zip(limited) {
+                assert_eq!(l["label"], *m);
+                let stated = &file["limited_motions"][m];
+                if held {
+                    assert_eq!(l["unit"], stated["unit"]);
+                    let level = file["ceilings_psd"][m][0].as_f64().unwrap();
+                    for end in ["ceiling_low", "ceiling_high"] {
+                        assert!((l[end].as_f64().unwrap() / level - 1.0).abs() < 1e-9);
+                    }
+                }
+                let w = |v: &Value| -> Vec<f64> {
+                    v.as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|x| x.as_f64().unwrap())
+                        .collect()
+                };
+                let (ours, theirs) = (w(&l["weights"]), w(&stated["weights"]));
+                let size = theirs.iter().fold(0.0f64, |a, x| a.max(x.abs()));
+                for (a, b) in ours.iter().zip(&theirs) {
+                    assert!((a - b).abs() < 1e-9 * size, "{m}: {a} {b}");
+                }
+            }
+            c.ok("mimo_random.start", json!({})).await;
+            let at = wait_mimo(&mut c, "ten loops at full level", |d| {
+                d["state"] == "finished"
+                    || (d["phase"] == "full_level" && d["loop"].as_u64() >= Some(12))
+            })
+            .await;
+            assert_ne!(at["state"], "finished", "{folder} {held}: {at}");
+            c.ok("mimo_random.stop", json!({})).await;
+            wait_mimo(&mut c, "the end", |d| d["state"] == "finished").await;
+            let run = run_folder(&root);
+            let d = read_json(&run.join("results/virtual_limits.json"));
+            levels.push((
+                array(&run, &d, "psd_last"),
+                array(&run, &d, "psd_highest"),
+                array(&run, &d, "loops_acted"),
+            ));
+        }
+        let lines = file["frequencies_hz"].as_array().unwrap().len();
+        let db = |a: f64, b: f64| 10.0 * (a / b).log10();
+        for (i, m) in limited.iter().enumerate() {
+            let ceiling = file["ceilings_psd"][m][0].as_f64().unwrap();
+            let own = i * lines..(i + 1) * lines;
+            let over = |v: &[f64]| -> Vec<f64> {
+                v[own.clone()].iter().map(|x| db(*x, ceiling)).collect()
+            };
+            let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
+            let (free, held) = (mean(&over(&levels[0].0)), mean(&over(&levels[1].0)));
+            let highest = over(&levels[1].1).into_iter().fold(f64::MIN, f64::max);
+            let acted = levels[1].2[own].iter().filter(|x| **x > 0.0).count();
+            eprintln!(
+                "{folder} {m}, against its ceiling: free {free:.2} dB and held {held:.2} dB \
+                 (means over the lines), highest line of any loop {highest:.2} dB, acted on \
+                 {acted} of {lines} lines"
+            );
+            // The drives of this plate turn it in pitch hardly at all for these motions:
+            // that ceiling is carried and never reached.
+            if *m == "RY" {
+                assert!(free < -20.0 && acted == 0, "{m}: {free} {acted}");
+            } else {
+                assert!(free > 1.5, "{m} is not over its ceiling when free: {free}");
+                assert!(held < 0.2, "{m} is over its ceiling: {held}");
+                assert_eq!(acted, lines, "{m}");
+            }
+            assert!(highest < 3.0, "{m}: {highest}");
+        }
+    }
+}
