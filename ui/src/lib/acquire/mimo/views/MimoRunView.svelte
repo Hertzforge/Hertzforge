@@ -7,7 +7,7 @@
 	 * finished run offers Open in Analysis and Copy Folder Path (the shared actions).
 	 */
 	import type { Snippet } from 'svelte';
-	import type { LawEntry } from '$lib/protocol/mimo';
+	import type { LawEntry, MimoValidation } from '$lib/protocol/mimo';
 	import type { RandomState } from '$lib/protocol/types';
 	import StatusMark from '$lib/viz/StatusMark.svelte';
 	import { formatFixed } from '$lib/viz/format';
@@ -17,6 +17,7 @@
 	import RunRecordLine from '../../RunRecordLine.svelte';
 	import type { RunOpen } from '../../runOpen.svelte';
 	import StateChip from '../../StateChip.svelte';
+	import MimoLimitsInForce from '../MimoLimitsInForce.svelte';
 	import MimoLevelCard from './MimoLevelCard.svelte';
 	import MimoPageBar from './MimoPageBar.svelte';
 	import MimoPageView from './MimoPageView.svelte';
@@ -33,11 +34,13 @@
 		bands?: (RowBand | undefined)[];
 		ceilings?: number[] | null;
 		diagnostics?: LawEntry['diagnostics'];
+		/** What the service said of the setup it holds: the limits in force are read from it. */
+		limits?: MimoValidation | null;
 		compact?: boolean;
 		/** A finished run's way to its data on the analysis side; absent in a window that only watches. */
 		opener?: RunOpen | null;
 	}
-	let { views, bar, end, onpopout, geometry = null, bands = [], ceilings = null, diagnostics = [], compact = false, opener = null }: Props = $props();
+	let { views, bar, end, onpopout, geometry = null, bands = [], ceilings = null, diagnostics = [], limits = null, compact = false, opener = null }: Props = $props();
 
 	const status = $derived(views.status);
 	/** The state chip reads the run's state and its end, which MIMO's status carries in the same form. */
@@ -89,6 +92,9 @@
 						</tbody>
 					</table>
 				</section>
+			{/if}
+			{#if limits && status && status.state !== 'unconfigured'}
+				<section class="card" aria-label="Limits in force"><MimoLimitsInForce validation={limits} sub="Held by the controller in this run." compact testid="mimo-limits-run" /></section>
 			{/if}
 			{#if status?.faults.length}
 				<section class="card faults" role="alert" data-testid="mimo-faults">

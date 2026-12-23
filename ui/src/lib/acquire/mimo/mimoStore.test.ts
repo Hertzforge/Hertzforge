@@ -100,6 +100,7 @@ async function screen() {
 	let repairAccepted = false;
 	let startRefused = false;
 	let validation = VALIDATION;
+	let onService: MimoValidation | null = null;
 	const real = client.request.bind(client);
 	// The MIMO methods answer from here; everything else goes to the mock service.
 	client.request = (async (method: string, params: Record<string, unknown> = {}) => {
@@ -107,6 +108,7 @@ async function screen() {
 		if (method === 'laws.list') return { laws: [LAW], problems: [] };
 		if (method === 'mimo_random.status') return { run_id: null, state: 'unconfigured', phase: 'idle' };
 		if (method === 'mimo_random.report') return { report: null };
+		if (method === 'mimo_random.validate') return { validation: onService };
 		if (method === 'mimo_random.reference.build_breakpoints') return refResult(repairAccepted || params.repair === true);
 		if (method === 'mimo_random.setup') return { validation };
 		if (method === 'mimo_random.start' && startRefused)
@@ -118,7 +120,7 @@ async function screen() {
 	// What the store's watch does as rows change.
 	ensureSettings(acq.rows, mimo.setup);
 	await mimo.sync();
-	return { client, acq, mimo, sent, accept: () => (repairAccepted = true), refuseStart: () => (startRefused = true), answer: (v: MimoValidation) => (validation = v) };
+	return { client, acq, mimo, sent, accept: () => (repairAccepted = true), refuseStart: () => (startRefused = true), answer: (v: MimoValidation) => (validation = v), holds: (v: MimoValidation) => (onService = v) };
 }
 
 describe('the MIMO Random store', () => {
@@ -212,6 +214,48 @@ describe('the MIMO Random store', () => {
 		expect(Object.values(mimo.fieldWarnings).flat()).toContain('A real warning.');
 		expect(Object.values(mimo.fieldWarnings).flat().join(' ')).not.toMatch(/advisory/);
 		expect(mimo.counts.channels.warnings).toBe(1);
+	});
+
+	it('reads the limits in force from the service, whichever client set them', async () => {
+		const { mimo, holds } = await screen();
+		expect(mimo.heldCheck).toBeNull();
+		const limits = [{ channel: 5, label: 'Tip', unit: 'g', ceiling: 0.1, abort_margin_db: 3 }];
+		holds({ ...VALIDATION, ok: true, errors: [], limits });
+		await mimo.sync();
+		expect(mimo.heldCheck?.limits).toEqual(limits);
+		// this screen's own draft has none of them
+		expect(mimo.setup.limits).toEqual({});
+	});
+
+	it('leaves the limited motions a reference carries alone until told to hold them, and warns', async () => {
+		const { mimo, sent, answer } = await screen();
+		const sha256 = 'e'.repeat(64);
+		const said = "The reference carries limited motions this run does not hold: RZ.";
+		answer({ ...VALIDATION, ok: true, errors: [], reference_motions: { sha256, motions: ['RZ'], held: false }, warnings: [{ reason: 'reference_motions_not_held', field: 'setup.channels.reference_limits', message: said }] });
+		mimo.setup.reference.acceptRepair = true;
+		await mimo.buildReference();
+		await mimo.checkSetup();
+		const channels = () => (sent.filter((s) => s.method === 'mimo_random.setup').at(-1)!.params.setup as { channels: Record<string, unknown> }).channels;
+		expect('reference_limits' in channels()).toBe(false);
+		expect(mimo.fieldWarnings['channels.reference_limits']).toEqual([said]);
+		expect(mimo.counts.channels.warnings).toBe(1);
+		mimo.holdMotions(true);
+		await mimo.checkSetup();
+		expect(channels().reference_limits).toEqual({ sha256, abort_margin_db: 3 });
+		mimo.holdMotions(false);
+		expect(mimo.setup.reference_limits).toBeNull();
+	});
+
+	it('shows the false-abort warning on the frames per loop, and does not hold back Apply', async () => {
+		const { mimo, answer } = await screen();
+		const said = 'A limit held exactly at its ceiling would abort by scatter.';
+		answer({ ...VALIDATION, ok: true, errors: [], warnings: [{ reason: 'limit_trips_by_scatter', field: 'setup.estimation.frames_per_loop', message: said }] });
+		mimo.setup.reference.acceptRepair = true;
+		await mimo.buildReference();
+		await mimo.checkSetup();
+		expect(mimo.fieldWarnings['estimation.frames_per_loop']).toEqual([said]);
+		expect(mimo.counts.control.warnings).toBe(1);
+		expect(mimo.setupErrorCount).toBe(0);
 	});
 
 	it('refuses Start while the channel table is restored and not applied, and offers Apply after a run ends', async () => {

@@ -382,9 +382,14 @@ A limit on one control with a weight of 1 is the same as a limit channel on that
   arming, and the message names the channels.
 - Limited motions are held only when the setup asks. When a reference carries them and the setup
   does not, its check warns and names them ("carried by the reference, not held in this run").
-- The setup's check lists every virtual limit as the run would hold it. There is no field for
-  them on this page yet: they are sent in the setup by a client of the control service. A setup
-  file that has them and is opened here is not carried whole, and the page names what it left out.
+- **Limits on Combinations of Controls**, under Channels, has the editor: a name, a unit, a weight
+  for each control, one ceiling or a spectrum, and the abort margin. When the reference's folder
+  carries limited motions, the choice to hold them is there too, off unless switched on, with a
+  warning naming them while it is off.
+- **Limits in Force** lists every limit channel and virtual limit as the service resolved it: what
+  it is on, its ceiling, its margin, and whether it came from the setup or from the reference's file
+  (with the start of that file's SHA-256). It is shown before arming and beside the run, and it is
+  read from the service, so a limit another client set is listed too.
 - A limit is held on what the controls measure. Motion the controls do not see is not limited.
 - The measured abort judges one loop's own estimate, which scatters. A level held exactly at its
   ceiling reads past the margin now and then by that scatter alone, and stops a run that is within
