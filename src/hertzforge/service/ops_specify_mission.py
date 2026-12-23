@@ -27,7 +27,7 @@ import numpy as np
 
 from hertzforge.core import mission as ms
 from hertzforge.core.data import Psd, Specification, TimeHistory
-from hertzforge.core.derivation import DerivationRecord, acceptance_of, being_replayed
+from hertzforge.core.derivation import STAGES, DerivationRecord, acceptance_of, being_replayed
 from hertzforge.core.environment import Environment, content_hash
 from hertzforge.core.fatigue import B_RANGE, CAP, DENSITY, Q_RANGE, psd_spectra, spectrum_refusal
 from hertzforge.core.kurtosis import channel_kurtosis
@@ -37,7 +37,16 @@ from hertzforge.core.srs import octave_frequencies
 from . import views as v
 from .descriptors import Operation, Option, Param
 from .op_progress import hook
-from .ops_environment import ENVIRONMENT, EVENT, INSIDE, KIND_LABELS, Step, step_of
+from .ops_environment import (
+    ENVIRONMENT,
+    EVENT,
+    INSIDE,
+    KIND_LABELS,
+    Step,
+    _operation,
+    offered_at,
+    step_of,
+)
 from .protocol import core_refusals, refused
 from .waterfalls import unit_text
 
@@ -382,6 +391,14 @@ def _peakedness(project: Any, name: str, record: int, sources: Sequence[Mapping[
     return worst
 
 
+def _start(op_id: str, kind: str = 'random') -> str:
+    """The id of an operation somebody is pointed to, for one the service has and offers to an
+    event of this kind; KeyError for any other."""
+    if not any(_operation(op_id).id in offered_at(stage, kind) for stage in STAGES):
+        raise KeyError(f'{op_id} is not offered to an event of the kind {kind}')
+    return op_id
+
+
 def _held_out(used: _Used, threshold: float) -> SpecifyFinding | None:
     """The finding of an event that is not Gaussian, or None."""
     if used.kurtosis is None or not used.kurtosis > threshold:
@@ -392,7 +409,7 @@ def _held_out(used: _Used, threshold: float) -> SpecifyFinding | None:
         effect=f'A Gaussian test does not stand for {used.name}, read from '
                f'{used.kurtosis_from}, so its damage is not in the test. Specify it by '
                'replication: make it an event of the kind Replication and derive that event by '
-               f'itself with {REPLICATE}.',
+               f'itself with {_start(REPLICATE, "replication")}.',
         details={'object': used.object, 'read_from': used.kurtosis_from})
 
 
@@ -1099,10 +1116,17 @@ def track_for(events: int, exposure: float, test: float, kurtosis: float | None,
         f'exponent rule raises its envelope for that, by no more than {CAP["asd"]:g} on the ASD')
 
 
-#: the operation, or the way, that each track starts with
-_START = {'Envelope': 'project.derive_specification', 'Exponent rule': COMPRESS,
-          'Damage equivalence': TEST,
-          'Replication': f'{REPLICATE}, on an event of the kind Replication, derived by itself'}
+#: the operation each track starts with, and the kind of event it is run on
+_STARTS = {'Envelope': ('project.derive_specification', 'random'),
+           'Exponent rule': (COMPRESS, 'random'), 'Damage equivalence': (TEST, 'random'),
+           'Replication': (REPLICATE, 'replication')}
+
+
+def _starts_with(track: str) -> str:
+    """What a track starts with, in words."""
+    op_id, kind = _STARTS[track]
+    return _start(op_id, kind) + (', on an event of the kind Replication, derived by itself'
+                                  if track == 'Replication' else '')
 
 
 def suggest_test_track(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -1135,7 +1159,7 @@ def suggest_test_track(project: Any, params: dict[str, Any]) -> list[dict]:
     track, reason = track_for(len(random), exposure, params['test_duration'], kurtosis)
     return [v.reading('Suggested Track', [
         v.row('Track', track, None, 'info'), v.row('Because', reason, None, 'info'),
-        v.row('Start with', _START[track], None, 'info'),
+        v.row('Start with', _starts_with(track), None, 'info'),
         v.row('Random events', float(len(random)), None, 'info'),
         v.row('Service in all', exposure, 's', 'info'),
         v.row('Kurtosis', 'not read' if kurtosis is None else

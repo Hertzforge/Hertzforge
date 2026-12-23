@@ -592,6 +592,16 @@ def test_the_track_follows_from_time_count_and_kurtosis(events, exposure, kurtos
     assert said == track and reason
 
 
+def test_what_somebody_is_pointed_to_is_an_operation_the_service_offers():
+    for track in ('Envelope', 'Exponent rule', 'Damage equivalence', 'Replication'):
+        assert om._starts_with(track).split(',')[0] in OPS
+    assert om._starts_with('Replication').startswith('project.replication_reference, on an event')
+    with pytest.raises(KeyError, match='not offered to an event of the kind shock'):
+        om._start(om.REPLICATE, 'shock')
+    with pytest.raises(KeyError, match='replicate_it'):
+        om._start('project.replicate_it', 'replication')
+
+
 def test_the_suggestion_reads_the_record_and_changes_nothing(bursts, validate):
     before = bursts['Record'].as_dict()
     (view,) = run(bursts, om.SUGGEST, environment='Life', event='Cruise')
