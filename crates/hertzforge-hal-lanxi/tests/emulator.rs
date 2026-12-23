@@ -306,13 +306,21 @@ fn a_second_client_of_a_stream_is_turned_away() {
 
 #[test]
 fn a_client_that_falls_behind_is_told_it_lost_samples() {
-    let (e, r) = emulator(|p| p.buffer_s = 0.05);
-    let mut streams = ready(&e, &r, 131_072, &[1]);
+    // Faster than any module. The sockets' own buffers fill before the module's does, and
+    // how much they hold is the system's: megabytes on Linux.
+    let rate = 1 << 19;
+    let (e, r) = emulator(|p| p.sample_rates = vec![rate]);
+    let mut streams = ready(&e, &r, rate, &[1]);
     assert_eq!(r.start(), Ok(Done::Yes));
-    // Long enough to fill the sockets' own buffers as well as the module's.
+    streams[0].volts(rate as usize / 2);
+    assert_eq!(e.overruns(), 0, "a client that keeps up loses nothing");
     let began = Instant::now();
-    while began.elapsed() < Duration::from_secs(4) {
-        std::thread::sleep(Duration::from_millis(100));
+    while e.overruns() == 0 {
+        assert!(
+            began.elapsed() < Duration::from_secs(60),
+            "nothing was lost"
+        );
+        std::thread::sleep(Duration::from_millis(10));
     }
     assert!(streams[0].quality().overrun());
 }

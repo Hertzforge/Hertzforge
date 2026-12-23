@@ -276,6 +276,7 @@ struct Inner {
     late: Option<(u32, u64)>,
     commands: Vec<String>,
     refused_clients: usize,
+    overruns: usize,
 }
 
 struct Stream {
@@ -339,6 +340,7 @@ impl Emulator {
                 late: None,
                 commands: Vec::new(),
                 refused_clients: 0,
+                overruns: 0,
             }),
             end: AtomicBool::new(false),
         });
@@ -398,6 +400,11 @@ impl Emulator {
     /// Clients turned away because an input's stream already had one (page 14).
     pub fn refused_clients(&self) -> usize {
         self.module.lock().refused_clients
+    }
+
+    /// Times a client fell so far behind that samples were lost.
+    pub fn overruns(&self) -> usize {
+        self.module.lock().overruns
     }
 }
 
@@ -944,6 +951,7 @@ impl Source {
                 {
                     next = due - due % n;
                     out.extend(self.quality(next, 16));
+                    self.module.lock().overruns += 1;
                 }
                 // One buffer at a time: what the client does not take holds the rest up.
                 while out.len() < 65_536 && next + n <= due {
