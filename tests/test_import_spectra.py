@@ -1,0 +1,284 @@
+"""Breakpoint tables with no measurement behind them, and the responses a
+Nastran punch file holds: what comes in, how it is marked, and what is
+refused.
+
+The punch fixtures are written by hand from the public layout, with the
+sequence numbers a solver writes in columns 73-80.
+"""
+
+from __future__ import annotations
+
+import warnings
+
+import numpy as np
+import pytest
+
+import hertzforge
+from hertzforge.core.data import SIM, Psd, ShockSpecification, Specification, TimeHistory
+from hertzforge.io import ImportNote, punch_results, spectrum_tables
+from hertzforge.io.spectrum_tables import asd_from_text, is_inherited, srs_from_text
+
+G = 9.80665
+INCH = 0.0254
+
+
+def noted(call):
+    """(what it returns, its notes)."""
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter('always')
+        out = call()
+    return out, [str(w.message) for w in caught if issubclass(w.category, ImportNote)]
+
+
+# ---- ASD tables -----------------------------------------------------------------------
+
+ASD = 'Frequency (Hz),ASD (g²/Hz)\n20,0.01\n80,0.04\n350,0.04\n2000,0.007\n'
+
+
+def test_an_asd_table_file_is_recognized_and_marked_inherited(tmp_path):
+    path = tmp_path / 'levels.csv'
+    path.write_text(ASD, encoding='utf-8')
+    spec, notes = noted(lambda: hertzforge.import_file(str(path), dof='101Z+'))
+    assert type(spec) is Specification and spec.interpolation == 'log_log'
+    np.testing.assert_array_equal(spec.abscissa, [20, 80, 350, 2000])
+    np.testing.assert_allclose(np.real(spec.ordinate[0]),
+                               np.array([0.01, 0.04, 0.04, 0.007]) * G ** 2, rtol=1e-14)
+    assert spec.response_dof == spec.reference_dof == ['101Z+']
+    assert spec.ordinate_unit == ['g'] and not spec.has_limits and notes == []
+    assert is_inherited(spec) and spec.comment == ['inherited table: ASD from levels.csv']
+    assert spec.source is None
+
+
+def test_the_mark_survives_the_project_file(tmp_path):
+    asd_from_text(ASD, dof='1Z+').save(tmp_path / 'spec.hforge')
+    assert is_inherited(hertzforge.load(tmp_path / 'spec.hforge'))
+    derived = Specification([20.0, 2000.0], [[1.0, 1.0]], response_dof='1Z+',
+                            reference_dof='1Z+', comment='from data')
+    assert not is_inherited(derived)
+
+
+def test_slopes_give_the_levels_they_reach():
+    # 10 log10 of the level ratio, per octave: +3 over two octaves is +6 dB
+    spec = asd_from_text('Frequency (Hz)\tASD (g^2/Hz)\tSlope (dB/oct)\n'
+                         '20\t0.01\t\n80\t\t3\n350\t0.04\t0\n700\t\t-6\n', dof='1Z+')
+    low = 0.01 * 10 ** 0.6
+    np.testing.assert_allclose(np.real(spec.ordinate[0]) / G ** 2,
+                               [0.01, low, 0.04, 0.04 * 10 ** -0.6], rtol=1e-12)
+
+
+def test_a_slope_that_contradicts_its_level_is_noted_and_the_level_kept():
+    spec, notes = noted(lambda: asd_from_text(
+        'Frequency (Hz),ASD (g²/Hz),Slope\n20,0.01,\n40,0.03,3\n', dof='1Z+'))
+    assert np.real(spec.ordinate[0, 1]) == pytest.approx(0.03 * G ** 2)
+    assert any('breakpoint 2 at 40 Hz gives a level +1.77 dB' in n for n in notes)
+
+
+@pytest.mark.parametrize('unit, factor', [
+    ('g²/Hz', G ** 2), ('G^2/Hz', G ** 2), ('g**2/Hz', G ** 2), ('g2/Hz', G ** 2),
+    ('(m/s²)²/Hz', 1.0), ('(in/s^2)^2/Hz', INCH ** 2)])
+def test_a_density_unit_is_read_in_each_way_it_is_written(unit, factor):
+    spec = asd_from_text('20, 2\n200, 2\n', dof='1Z+', frequency_unit='Hz', level_unit=unit)
+    assert spec.ordinate_dim == ['acceleration**2/frequency']
+    np.testing.assert_allclose(np.real(spec.ordinate), 2 * factor, rtol=1e-14)
+
+
+@pytest.mark.parametrize('text, options, said', [
+    ('Frequency (Hz),ASD\n20,1\n40,1\n', {}, 'the level has no unit'),
+    ('Frequency,ASD (g²/Hz)\n20,1\n40,1\n', {}, 'the frequency has no unit'),
+    ('20 1\n40 1\n', {}, 'has no unit'),
+    ('Frequency (Hz),ASD (m/s²/Hz)\n20,1\n40,1\n', {}, 'not a density unit'),
+    ('Frequency (Hz),ASD (g)\n20,1\n40,1\n', {}, 'not a density unit'),
+    (ASD, {'level_unit': '(m/s²)²/Hz'}, 'leave one out'),
+    ('Frequency (Hz),ASD (g²/Hz)\n20,1\n', {}, 'has 1 breakpoint;'),
+    ('Frequency (Hz),ASD (g²/Hz)\n20,1\n40,1\n30,1\n', {}, 'breakpoint 3 is at 30 Hz'),
+    ('Frequency (Hz),ASD (g²/Hz)\n20,1\n40,0\n', {}, 'breakpoint 2 at 40 Hz has a level of 0'),
+    ('Frequency (Hz),ASD (g²/Hz)\n20,1\n40,\n', {}, 'neither a level nor a slope'),
+    ('Frequency (Hz),ASD (g²/Hz),Slope\n20,,3\n40,1,\n', {}, 'needs a level before it'),
+    ('Frequency (Hz),ASD (g²/Hz)\n20,1\n40,high\n', {}, "Row 3, PSD: 'high'"),
+])
+def test_an_asd_table_that_is_not_pinned_down_is_refused(text, options, said):
+    with pytest.raises(ValueError, match='pasted text: ') as caught:
+        asd_from_text(text, dof='1Z+', **options)
+    assert said in str(caught.value)
+
+
+def test_one_tolerance_comes_in_as_limits_and_a_changing_one_is_noted():
+    spec, notes = noted(lambda: asd_from_text(
+        'Frequency (Hz),ASD (g²/Hz),Alarm,Abort-,Abort+\n'
+        '20,1,3,6,6\n200,1,3,6,4\n2000,1,,,\n', dof='1Z+'))
+    level = G ** 2
+    np.testing.assert_allclose(spec.limits['warning_upper'], level * 10 ** 0.3)
+    np.testing.assert_allclose(spec.limits['warning_lower'], level * 10 ** -0.3)
+    np.testing.assert_allclose(spec.limits['abort_lower'], level * 10 ** -0.6)
+    assert 'abort_upper' not in spec.limits
+    assert any('abort band above the level changes' in n for n in notes)
+
+
+def test_a_time_history_is_not_taken_for_a_table(tmp_path):
+    path = tmp_path / 'run.csv'
+    path.write_text('Time (s),Frequency (Hz)\n' + ''.join(f'{k / 8},5\n' for k in range(16)))
+    assert not spectrum_tables.sniff_asd(path) and not spectrum_tables.sniff_srs(path)
+    assert isinstance(noted(lambda: hertzforge.import_file(str(path)))[0], TimeHistory)
+
+
+# ---- SRS tables ---------------------------------------------------------------------------
+
+def test_an_srs_table_keeps_its_points_and_its_q(tmp_path):
+    path = tmp_path / 'shock.csv'
+    path.write_text('# Q: 25\nNatural Frequency (Hz),SRS (g)\n100,20\n1200,900\n10000,900\n')
+    spec, notes = noted(lambda: hertzforge.import_file(str(path), format='srs_table',
+                                                       dof=['1X+', '1Y+']))
+    assert type(spec) is ShockSpecification and (spec.q, spec.kind) == (25.0, 'maximax')
+    np.testing.assert_array_equal(spec.abscissa, [100, 1200, 10000])
+    np.testing.assert_allclose(spec.ordinate, np.array([[20, 900, 900]] * 2) * G, rtol=1e-14)
+    assert spec.response_dof == ['1X+', '1Y+'] and is_inherited(spec) and notes == []
+
+
+def test_an_srs_q_is_read_from_its_column_or_the_caller():
+    table = 'Frequency (Hz),SRS (g),Q\n100,20,10\n2000,900,10\n'
+    spec, notes = noted(lambda: srs_from_text(table, dof='1Z+'))
+    assert spec.q == 10.0 and notes == []
+    assert srs_from_text('100 20\n2000 900', dof='1Z+', q=50, frequency_unit='Hz',
+                         level_unit='g').q == 50.0
+
+
+@pytest.mark.parametrize('text, options, said', [
+    ('Frequency (Hz),SRS (g)\n100,20\n2000,900\n', {}, 'states no Q'),
+    ('Frequency (Hz),SRS (g),Q\n100,20,10\n2000,900,50\n', {}, 'two Qs, 10 in line 2 and 50'),
+    ('Frequency (Hz),SRS (g),Q\n100,20,10\n2000,900,10\n', {'q': 25}, 'states two Qs'),
+    ('# Q: high\nFrequency (Hz),SRS (g)\n100,20\n2000,900\n', {}, 'a Q is a positive number'),
+    ('Frequency (Hz),SRS\n100,20\n2000,900\n', {'q': 10}, 'the level has no unit'),
+    ('Frequency (Hz),SRS (g²/Hz)\n100,20\n2000,900\n', {'q': 10}, "'g²/Hz'"),
+    ('Frequency (Hz),SRS (g)\n100,20\n2000,\n', {'q': 10}, 'breakpoint 2 at 2000 Hz'),
+])
+def test_an_srs_table_that_is_not_pinned_down_is_refused(text, options, said):
+    with pytest.raises(ValueError) as caught:
+        srs_from_text(text, dof='1Z+', **options)
+    assert said in str(caught.value)
+
+
+# ---- Nastran punch ----------------------------------------------------------------------------
+
+STEPS = np.arange(9) * 1e-3
+LINES = np.array([10.0, 25.0, 60.0, 200.0])
+
+
+def value(grid, component, key):
+    """A result no two rows share."""
+    return grid * 100.0 + component * 10.0 + key
+
+
+def punch(path, output, by, keys, *, grids=(1, 5), form='REAL', by_grid=True, subcase=1,
+          append=False):
+    lines = ['$TITLE   = SYNTHETIC', '$SUBTITLE=', '$LABEL   =', f'${output}',
+             f'${form} OUTPUT', f'$SUBCASE ID = {subcase:11d}']
+
+    def row(first, grid, key):
+        v = [value(grid, k, key) for k in range(6)]
+        return [f'{first:<17}G' + ''.join(f'{x:18.6E}' for x in v[:3]),
+                '-CONT-            ' + ''.join(f'{x:18.6E}' for x in v[3:])]
+
+    if by_grid:
+        for grid in grids:
+            lines.append(f'$POINT ID = {grid:11d}  IDENTIFIED BY {by}')
+            for key in keys:
+                lines += row(f'{key:17.6E}', grid, key)
+    else:
+        for key in keys:
+            lines.append(f'${by} = {key:15.7E}')
+            for grid in grids:
+                lines += row(f'{grid:10d}', grid, key)
+    text = '\n'.join(f'{line:<72.72}{n + 1:8d}' for n, line in enumerate(lines)) + '\n'
+    with open(path, 'a' if append else 'w') as f:
+        f.write(text)
+    return path
+
+
+@pytest.mark.parametrize('by_grid', [True, False])
+def test_a_punched_transient_reads_as_a_prediction(tmp_path, by_grid):
+    path = punch(tmp_path / 'run.pch', 'ACCELERATION', 'TIME', STEPS, by_grid=by_grid)
+    history, notes = noted(lambda: hertzforge.import_file(str(path), units='in/s**2'))
+    assert isinstance(history, TimeHistory) and history.source == SIM
+    assert all(c.startswith('model prediction: acceleration, subcase 1')
+               for c in history.comment)
+    np.testing.assert_allclose(history.abscissa, STEPS, atol=1e-12)
+    assert history.response_dof[:6] == ['1X+', '1Y+', '1Z+', '1RX+', '1RY+', '1RZ+']
+    row = history.response_dof.index('5Y+')
+    # printed to seven figures
+    np.testing.assert_allclose(history.ordinate[row], value(5, 1, STEPS) * INCH, rtol=1e-6)
+    turning = history.response_dof.index('5RY+')
+    assert history.ordinate_dim[row] == 'acceleration'
+    assert history.dimension_hint[turning] == 'angular_acceleration'
+    assert history.ordinate_dim[turning] == 'unknown', 'only the translations were stated'
+    assert any('angular acceleration' in n for n in notes)
+
+
+def test_a_punched_random_response_reads_as_a_density(tmp_path):
+    path = punch(tmp_path / 'run.pch', 'ACCELERATION - PSDF', 'FREQUENCY', LINES)
+    psd, _ = noted(lambda: hertzforge.import_file(str(path), units='in/s**2'))
+    assert isinstance(psd, Psd) and psd.source == SIM and psd.interpolation == 'log_log'
+    row = psd.response_dof.index('5Z+')
+    assert psd.reference_dof[row] == '5Z+'
+    assert psd.ordinate_dim[row] == 'acceleration**2/frequency'
+    np.testing.assert_allclose(np.real(psd.ordinate[row]), value(5, 2, LINES) * INCH ** 2,
+                               rtol=1e-6)
+
+
+def test_results_by_frequency_that_do_not_say_density_wait_for_the_caller(tmp_path):
+    path = punch(tmp_path / 'run.pch', 'ACCELERATION', 'FREQUENCY', LINES)
+    with pytest.raises(ValueError, match="run.pch.*does not say it is a spectral density"):
+        hertzforge.import_file(str(path))
+    psd, notes = noted(lambda: hertzforge.import_file(str(path), result='psd'))
+    assert isinstance(psd, Psd) and set(psd.ordinate_dim) == {'unknown'}
+    assert any('states no units' in n for n in notes)
+
+
+def test_a_punch_with_a_mix_gives_each_and_names_what_it_left(tmp_path):
+    path = punch(tmp_path / 'run.pch', 'ACCELERATION', 'TIME', STEPS)
+    punch(path, 'DISPLACEMENTS', 'TIME', STEPS, subcase=2, append=True)
+    punch(path, 'SPCF', 'TIME', STEPS, append=True)
+    found, notes = noted(lambda: hertzforge.import_file(str(path)))
+    assert set(found) == {'time_data - acceleration, subcase 1',
+                          'time_data - displacement, subcase 2'}
+    assert any('left out SPCF' in n for n in notes)
+    with pytest.raises(ValueError, match='state a unit for each'):
+        hertzforge.import_file(str(path), units='in')
+
+
+def test_a_solvers_uneven_steps_are_kept(tmp_path):
+    steps = np.r_[STEPS, STEPS[-1] + np.arange(1, 5) * 0.01]
+    path = punch(tmp_path / 'run.pch', 'VELOCITY', 'TIME', steps)
+    history, notes = noted(lambda: hertzforge.import_file(str(path)))
+    np.testing.assert_allclose(history.abscissa, steps, rtol=1e-6)
+    assert any('kept as given' in n for n in notes)
+
+
+def test_a_punch_that_is_not_right_is_refused_by_what_is_wrong(tmp_path):
+    path = punch(tmp_path / 'run.pch', 'ACCELERATION', 'FREQUENCY', LINES,
+                 form='REAL-IMAGINARY')
+    assert punch_results.sniff(path)
+    with pytest.raises(ValueError, match='real-imaginary output'):
+        hertzforge.import_file(str(path))
+    punch(path, 'ACCELERATION', 'TIME', STEPS)
+    whole = path.read_text().splitlines()
+    path.write_text('\n'.join(whole[:-4]) + '\n')
+    with pytest.raises(ValueError, match='grid 5 has no result at 0.007'):
+        hertzforge.import_file(str(path))
+    whole[7] = whole[7].replace('1.100000E+02', '1.100000Q+02')
+    path.write_text('\n'.join(whole) + '\n')
+    with pytest.raises(ValueError, match='run.pch: line 8: .*is not a number'):
+        hertzforge.import_file(str(path))
+    punch(path, 'ACCELERATION', 'TIME', STEPS)
+    with pytest.raises(ValueError, match="stated in 'in', which is a displacement unit"):
+        hertzforge.import_file(str(path), units='in')
+
+
+def test_what_is_derived_from_a_prediction_stays_simulated(tmp_path):
+    path = punch(tmp_path / 'run.pch', 'ACCELERATION', 'TIME', np.arange(64) * 1e-3)
+    project = hertzforge.Project()
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        name, = project.import_file(path, units='in/s**2')
+        made = project.compute_psds(name)
+    made = made if isinstance(made, str) else made[0]
+    assert project[made].source == SIM

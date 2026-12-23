@@ -10,6 +10,13 @@ same way; it keeps everything, including units, and so
 does `.mat`, which is the same layout in MATLAB's container. The other
 formats are for exchanging data with other tools, and each loses
 whatever it has no field for; see each module.
+
+`importers()` lists every format read, and `docs/importing-data.md` says
+what each time history, table and model result reader takes. Two model
+result files are not read: an Abaqus `.odb`, which only the vendor's own
+Python interpreter opens, and a Nastran `.op2`, whose reader is not a
+dependency here; punch the results from Nastran, or write either model's
+results as Exodus or universal files.
 """
 
 from __future__ import annotations
@@ -26,26 +33,32 @@ from . import (
     excel,
     exodus,
     femap,
+    mat_arrays,
     matlab,
     nastran,
     native,
     photo_files,
     point_files,
     punch,
+    punch_results,
     rattlesnake,
     rattlesnake_sine,
     rattlesnake_specification,
     report_template,
+    rpc3,
     run_convert,
     run_folder,
     sdynpy_data,
     sdynpy_npz,
     sdynpy_shapes,
     signalcalc_mat,
+    spectrum_tables,
     step,
     stl,
+    tdms,
     threemf,
     unv,
+    wav,
 )
 from .exporters import export_file, exporters, register_exporter
 from .native import TestContents, load, save, save_test
@@ -350,6 +363,9 @@ register_importer('nastran', 'Nastran bulk data (.bdf/.dat/.nas)',
                   nastran.sniff, nastran.load)
 register_importer('punch', 'Nastran punch eigenvectors (.pch)',
                   punch.sniff, punch.load)
+register_importer('punch_results',
+                  'Nastran punch transient and random responses (.pch)',
+                  punch_results.sniff, punch_results.load)
 register_importer('femap', 'Femap Neutral file (.neu)',
                   femap.sniff, femap.load)
 register_importer('unv', 'Universal file (.unv/.uff)',
@@ -388,6 +404,15 @@ register_importer('signalcalc_mat', 'SignalCalc time history export (.mat)',
                   signalcalc_mat.sniff, signalcalc_mat.load)
 register_importer('matlab', 'MATLAB file, the project layout (.mat)',
                   matlab.sniff, matlab.load)
+# after the project layout, which answers for every .mat: which variable is
+# the time is the caller's to say, so this one is chosen by its name
+register_importer('mat_arrays', 'MATLAB file, variables chosen by name (.mat)',
+                  mat_arrays.sniff, mat_arrays.load)
+register_importer('wav', 'WAV recording (.wav)', wav.sniff, wav.load)
+register_importer('rpc3', 'RPC III time history (.rsp/.drv/.tim)',
+                  rpc3.sniff, rpc3.load)
+register_importer('tdms', 'NI TDMS recording (.tdms), with the tdms extra',
+                  tdms.sniff, tdms.load)
 register_importer('escdf', 'Engineering Sciences Common Data Format (.h5)',
                   escdf_objects.sniff, escdf_objects.load)
 register_importer('measured_points',
@@ -397,6 +422,12 @@ register_importer('measured_points',
 # numbers a row whose first does not rise are points in space
 register_importer('points', 'Points in space, x y z (.txt/.csv/.xyz)',
                   point_files.sniff_points, point_files.load_points)
+# ahead of delimited text: a frequency column and a level are a spectrum,
+# not channels against time
+register_importer('asd_table', 'ASD breakpoint table (.csv/.tsv/.txt)',
+                  spectrum_tables.sniff_asd, spectrum_tables.load_asd)
+register_importer('srs_table', 'SRS breakpoint table (.csv/.tsv/.txt)',
+                  spectrum_tables.sniff_srs, spectrum_tables.load_srs)
 # last on purpose: a text file another importer recognizes by its
 # content is that importer's, and only numbers in columns are left here
 register_importer('delimited',
