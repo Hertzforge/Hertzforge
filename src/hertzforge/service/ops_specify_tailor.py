@@ -37,13 +37,15 @@ from . import acting
 from . import views as v
 from .descriptors import Operation, Param, Resolved
 from .ops_environment import INSIDE, Step, _edited, _operation, chosen_by, label_words, step_of
-from .protocol import bad_request, core_refusals, refused
+from .protocol import ProtocolError, bad_request, core_refusals, refused
 from .waterfalls import unit_text
 
 ATTACH = 'project.attach_article_model'
 NOTCHES = 'project.tailor_notches'
 FEASIBILITY = 'project.tailor_feasibility'
 RESPONSE = 'project.tailor_response'
+#: what maps a field to the control points (`ops_specify_mimo`)
+MAPPING = 'project.expand_field'
 #: the steps of a tailoring, in order
 STEPS = (ATTACH, NOTCHES, FEASIBILITY, RESPONSE)
 
@@ -505,13 +507,43 @@ def tailor_response(project: Any, params: dict[str, Any]) -> list[dict]:
 
 
 def mapping_gap(model: ArticleModel) -> str:
-    """What is not done for an article on several shakers; '' for one. The operation that maps a
-    field to control points reads the field, its mode shapes and the points wanted, which a
-    specification does not hold, so a tailoring cannot call it."""
+    """What is not done for an article on several shakers whose derivation mapped no field; '' for
+    one shaker. A mapping reads the field, its mode shapes and the points wanted, which a
+    specification does not hold."""
     if len(model.drives) < 2:
         return ''
     return (f'the article has {len(model.drives)} drives and its control points were not mapped '
-            'again: that starts from the field data, before the specification is made')
+            'again: this derivation mapped no field to them')
+
+
+def _mapped_again(project: Any, name: str, model: ArticleModel) -> tuple[list[dict], list[dict]]:
+    """For an article on several shakers, the field its derivation mapped to the control points
+    mapped again where the field, the mode shapes or the zone changed since, as a step: rows and
+    views. The specification is not made again from it, which its own steps do."""
+    gap, record = mapping_gap(model), project[name]
+    steps = record.steps
+    step = next((each for each in reversed(steps) if each['operation'] == MAPPING), None)
+    if not gap or step is None:
+        return v.notes([gap] if gap else [], 'warn'), []
+    now = {each['param']: record.aliases.get(each['name'], each['name']) for each in step['reads']}
+    gone = [each for each in now.values() if each not in project]
+    if gone:
+        return v.notes([(f'its control points were not mapped again: {", ".join(gone)} is not in '
+                        'the project')], 'warn'), []
+    changed = [now[each['param']] for each in step['reads']
+               if content_hash(project[now[each['param']]]) != each['sha256']]
+    if not changed:
+        return v.notes([('its control points are mapped from what the field and the mode shapes '
+                        'are now')]), []
+    try:
+        views = _ran(project, MAPPING, {**step['params'], **now, 'derivation': name})
+    except ProtocolError as error:
+        return v.notes([(f'{", ".join(changed)} changed since its control points were mapped, and '
+                        f'they were not mapped again: {error}')], 'warn'), []
+    made = project[name].steps[-1]['produced'][-1]['name']
+    return v.notes([(f'{", ".join(changed)} changed since its control points were mapped; they '
+                    f'are mapped again in {made}, and the specification was not made from it: '
+                    'make it again from there, then tailor it')], 'warn'), views
 
 
 def _ran(project: Any, op_id: str, given: Mapping[str, Any]) -> list[dict]:
@@ -574,7 +606,9 @@ def tailor_specification(project: Any, params: dict[str, Any]) -> list[dict]:
     views += _ran(project, FEASIBILITY, {**after, **(
         {'duration_s': params['duration_s']} if 'duration_s' in sent else {})})
     views += _ran(project, RESPONSE, after)
-    rows += [v.row('Tailored', made, None, 'info'), *v.notes([mapping_gap(model)], 'warn'),
+    mapping, shown = _mapped_again(project, name, model)
+    views += shown
+    rows += [v.row('Tailored', made, None, 'info'), *mapping,
              v.row('Next', f'A person issues {name}', None, 'info')]
     return [v.reading('Tailored', rows), *views]
 

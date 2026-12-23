@@ -858,3 +858,43 @@ def test_two_matrices_picked_fill_the_form(project):
     out = projects.actions(state, {'objects': ['Run 1', 'Run 2'], 'records': {}, 'part': None})
     row = next(r for c in out['table']['columns'] for r in c['rows'] if r['id'] == ANNEX)
     assert row['fill'] == {'source': 'Run 1', 'more': 'Run 2'}
+
+
+# ---- tailoring to an article on several shakers ---------------------------------------------
+
+
+def tailored_to_shakers(p):
+    """The mapped matrix tailored to an article whose six controls each follow one drive."""
+    from hertzforge.core import article_model as am
+
+    if 'Article' not in p:
+        f = FIELD_F
+        eye = np.broadcast_to(np.eye(6, dtype=complex), (f.size, 6, 6)).copy()
+        gauges = [{'node': c[:-2], 'direction': c[-2:], 'role': 'control'} for c in CONTROLS]
+        p.add('Article', am.simulated(f, eye, gauges, [
+            {'node': str(900 + k), 'direction': 'Z+'} for k in range(6)],
+            resonances=[(500.0, 0.02)], name='Bar',
+            station={'voltage_peak_v': 1e9, 'voltage_rms_v': 1e9}))
+    views = run(p, 'project.tailor_specification', derivation='Record', article_model='Article')
+    return next(view for view in views if view['title'].startswith(('Tailored', 'Not tailored')))
+
+
+def test_a_tailoring_says_whether_its_control_points_are_mapped_from_what_is_there(field):
+    made_by(field, MAP, **MAPPED)
+    view = tailored_to_shakers(field)
+    assert 'are now' in str(view) and 'not mapped again' not in str(view)
+    assert [s['operation'] for s in field['Record'].steps].count(MAP) == 1
+
+
+def test_a_tailoring_maps_the_field_again_where_the_shapes_changed(field):
+    first, _ = made_by(field, MAP, **MAPPED)
+    field.rename('Field', 'Flight Field')
+    changed = field['Flight Field']
+    changed.ordinate = changed.ordinate * 2.0
+    view = tailored_to_shakers(field)
+    steps = field['Record'].steps
+    again = [s for s in steps if s['operation'] == MAP]
+    assert len(again) == 2 and steps[-1] is not again[0]
+    made = again[1]['produced'][0]['name']
+    assert np.allclose(field[made].ordinate, 2.0 * field[first].ordinate)
+    assert made in str(view) and 'was not made from it' in str(view)
