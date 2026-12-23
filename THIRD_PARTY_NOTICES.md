@@ -50,6 +50,7 @@ its own license. `tools/check_licenses.py` reads every installed package's licen
 | netCDF4, openpyxl, pyamg | MIT | Rattlesnake `.nc4` files, Excel channel tables, multigrid for the iterative modal solve |
 | websockets | BSD-3-Clause | the analysis service's server and the client library's connections |
 | mcp, the official MCP Python SDK (only with the optional `mcp` extra, whose own dependencies each carry their own permissive license) | MIT | the MCP adapter |
+| npTDMS (only with the optional `tdms` extra) | LGPL-3.0 | NI TDMS recordings; used unmodified, as a separate library; source at github.com/adamreeve/npTDMS |
 | certifi (netCDF4's dependency) | MPL-2.0 | used unmodified; source at github.com/certifi/python-certifi |
 | cadquery-ocp-novtk (the `OCP` bindings) | Apache-2.0 | solids, booleans and STEP/IGES import |
 | pyOpenSSL, with cryptography (Apache-2.0 or BSD-3-Clause, carrying OpenSSL, Apache-2.0), cffi (MIT-0) and pycparser (BSD-3-Clause) | Apache-2.0 | the analysis service's agent listener: TLS 1.3 with a client certificate pinned by its fingerprint |

@@ -215,6 +215,8 @@ class FieldSet:
             None for a PSD.
         notes: What was done to read the records one way: lines read
             from another grid, a 0 Hz line left out, raw units.
+        source: Where the records came from together (`data.source_of`):
+            'SIM' when any is simulated.
     """
 
     frequencies: np.ndarray
@@ -226,6 +228,7 @@ class FieldSet:
     q: float | None = None
     srs_kind: str | None = None
     notes: list[str] = field(default_factory=list)
+    source: str | None = None
 
     @property
     def count(self) -> int:
@@ -315,7 +318,7 @@ def gather(spectra: Any, records: Sequence[int] | None = None, *,
         lines in the band; or a NaN, or a level at or below zero, at a
         line inside it, named by record and frequency.
     """
-    from .data import Bounded, DataArray, Psd, Srs, autospectrum
+    from .data import Bounded, DataArray, Psd, Srs, autospectrum, source_of
 
     members = _members(spectra, records)
     if not members:
@@ -473,7 +476,8 @@ def gather(spectra: Any, records: Sequence[int] | None = None, *,
                      'them as one population')
     return FieldSet(frequencies=lines, levels=levels,
                     labels=[_label(d, r) for d, r in members], dofs=dofs,
-                    kind=kind, dim=dim, q=q, srs_kind=srs_kind, notes=notes)
+                    kind=kind, dim=dim, q=q, srs_kind=srs_kind, notes=notes,
+                    source=source_of(data.source for data, _r in members))
 
 
 def tolerance_factor(count: int, coverage: float = COVERAGE,
@@ -593,6 +597,12 @@ class FieldLimit:
     def kind(self) -> str:
         """'psd' or 'srs'."""
         return self.fieldset.kind
+
+    @property
+    def source(self) -> str | None:
+        """Where the set's records came from: 'SIM' when any is
+        simulated."""
+        return self.fieldset.source
 
     @property
     def levels_db(self) -> np.ndarray:
@@ -1011,6 +1021,7 @@ class EnvelopeFit:
         Returns
         -------
         Specification or ShockSpecification
+            Labeled with the set's `source`: simulated when any record is.
 
         Raises
         ------
@@ -1044,6 +1055,7 @@ class EnvelopeFit:
                 q=fieldset.q, kind=fieldset.srs_kind,
                 ordinate_dim=fieldset.dim)
             spec.comment = [said] * len(spec.comment)
+            spec.source = fieldset.source
             return spec
         from .author import SpecificationDraft
 
@@ -1051,7 +1063,9 @@ class EnvelopeFit:
         draft = SpecificationDraft(channels=[at], dims=[quantity],
                                    frequencies=list(self.frequencies),
                                    levels=[list(levels)])
-        return draft.make(said)
+        made = draft.make(said)
+        made.source = fieldset.source
+        return made
 
 
 def fit_envelope(limit: FieldLimit, max_overshoot_db: float = OVERSHOOT_DB,

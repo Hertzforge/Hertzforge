@@ -72,6 +72,11 @@ mcp = [
     # declared by name (principle 12), it refuses an older SDK when it starts
     "mcp",
 ]
+# NI TDMS recordings (`io.tdms`); nothing else needs it
+tdms = [
+    # LGPL-3.0, used unmodified as a separate library (THIRD_PARTY_NOTICES)
+    "npTDMS",
+]
 
 [project.urls]
 Homepage = "https://hertzforge.com"

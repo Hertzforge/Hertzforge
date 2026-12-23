@@ -122,6 +122,9 @@ _BARE_KINDS = (('data', ('abscissa', 'ordinate')),
                ('geometry', ('node_xyz',)),
                ('shapes', ('shape_matrix',)),
                ('channel_table', ('column_order',)))
+#: where a `.mat` that is not this layout is sent
+_ARRAYS = ("Arrays in it are read as time histories with format='mat_arrays', "
+           'naming the variables: data=, and time= or sample_rate=.')
 _DIGITS = re.compile(r'^\d+$')
 
 
@@ -503,7 +506,7 @@ def _hdf5_refusal(path: str) -> str:
     found = ', '.join(names) or 'nothing'
     return (f'{path} is a MATLAB version 7.3 file (HDF5), which is not read '
             f'here; it holds {found}. A Hertzforge .mat saved again in '
-            "MATLAB with '-v7.3' reads once saved with '-v7'.")
+            f"MATLAB with '-v7.3' reads once saved with '-v7'. {_ARRAYS}")
 
 
 def load(path: str | os.PathLike, **_ignored: Any) -> Any:
@@ -534,7 +537,7 @@ def load(path: str | os.PathLike, **_ignored: Any) -> Any:
             raise ValueError(
                 f'{path} is not a Hertzforge file (no {STAMP} '
                 f'variable; it holds {found}). A struct built to the '
-                'documented layout of one object is read too.')
+                f'documented layout of one object is read too. {_ARRAYS}')
         kind, fields = bare
         variables = {STAMP: native.BASE_SCHEMA, kind: fields}
     shown = variables.pop(SYSTEM, None)

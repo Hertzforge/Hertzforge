@@ -37,7 +37,10 @@ step lies within that rounding of every time, the even step is taken and
 the import says so. A time column that is uneven beyond its rounding, or
 out of order, is refused with the reason `TimeHistory`'s own spectra
 would give, and so is one whose steps are all alike but for one or two
-whole multiples of them, which reads as dropped rows.
+whole multiples of them, which reads as dropped rows. With
+``uneven='keep'`` an uneven column, dropped rows included, is kept
+instead: the history's `abscissa` is the file's own times, gaps and all,
+nothing is resampled, and a note says where the widest step is.
 
 **Channels.** Every column but the time column is a channel, or the
 ones `columns` names. A channel's name is its header, or ``column 3``
@@ -87,14 +90,24 @@ import os
 import re
 import warnings
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
 
+from .channel_records import (
+    RATE_TOLERANCE,
+    agreed_rate,
+    by_name,
+    declare,
+    gapped,
+    kept_clock,
+    renamed,
+    rising,
+    settle,
+)
 from .notes import ImportNote
 from .sniffing import text_head
-from .stated_units import CHANNEL_QUANTITIES, declare_stated_units, unit_problem
 
 #: the suffixes `sniff` looks inside; any other file is not delimited
 #: text to this reader, whatever it holds (`format='delimited'` reads it)
@@ -127,11 +140,6 @@ PER_SECOND = frozenset({'s/s', 'sa/s', 'sps', 'samples/s', 'samples/sec',
 #: words after a preamble's step that mean seconds per sample
 PER_SAMPLE = frozenset({'s/sample', 'sec/sample', 'seconds/sample',
                         's/sa', 's/pt'})
-
-#: how far a time column's rate may sit from a stated one, relative,
-#: and still be the same rate: a step printed to six significant
-#: figures is good to about one part in a million
-RATE_TOLERANCE = 1e-4
 
 #: the lines `text_layout` reads to find the layout
 HEAD_LINES = 400
@@ -605,58 +613,13 @@ def sniff(path: str | os.PathLike) -> bool:
 
 # ---- the import -------------------------------------------------------------
 
-def _per_channel(value: Any, channels: Sequence[str], indices: Sequence[int],
-                 what: str) -> list[Any]:
-    """A stated value spread over the channels kept: one value for all, a
-    sequence with one per channel, or a mapping by column name or
-    column index (from 0)."""
-    if value is None:
-        return [None] * len(channels)
-    if isinstance(value, np.ndarray):
-        value = value.tolist()
-    if isinstance(value, str) or not isinstance(value, (Sequence, Mapping)):
-        return [value] * len(channels)
-    if isinstance(value, Mapping):
-        out = [None] * len(channels)
-        for key, entry in value.items():
-            if isinstance(key, (int, np.integer)) and int(key) in indices:
-                out[list(indices).index(int(key))] = entry
-            elif key in channels:
-                out[_by_name(key, channels, what, indices)] = entry
-            else:
-                raise ValueError(f'{what} names {key!r}, which is not a '
-                                 f'channel read: {list(channels)}')
-        return out
-    value = list(value)
-    if len(value) != len(channels):
-        raise ValueError(f'{what} has {len(value)} entries for '
-                         f'{len(channels)} channels — they must match')
-    return value
-
-
 def _column_index(key: Any, columns: Sequence[str], what: str) -> int:
     if isinstance(key, (int, np.integer)) and not isinstance(key, bool):
         if not 0 <= int(key) < len(columns):
             raise ValueError(f'{what} {key} is not a column: the file has '
                              f'{len(columns)}, indexed from 0')
         return int(key)
-    return _by_name(key, columns, what)
-
-
-def _by_name(key: Any, names: Sequence[str], what: str,
-             indices: Sequence[int] | None = None) -> int:
-    """The one position `key` names in `names`; refused when it names
-    none, or two, which a name cannot tell apart. `indices` are the
-    file's columns `names` stand for, when they are not all of them."""
-    found = [k for k, name in enumerate(names) if name == key]
-    if not found:
-        raise ValueError(f'{what} {key!r} is not a column: {list(names)}')
-    if len(found) > 1:
-        at = found if indices is None else [indices[k] for k in found]
-        said = ' and '.join(f'column {k + 1}' for k in at)
-        raise ValueError(f'{what} {key!r} names {said}; name it by its '
-                         'index (from 0)')
-    return found[0]
+    return by_name(key, columns, what)
 
 
 def _parse(rows: Sequence[tuple[int, str]], layout: TextLayout, name: str
@@ -876,7 +839,8 @@ def read_delimited(path: str | os.PathLike, *, delimiter: str | None = None,
                    names: Sequence[str] | None = None,
                    units: str | Sequence[str | None] | Mapping | None = None,
                    quantities: str | Sequence[str | None] | Mapping | None = None,
-                   missing: str = 'keep', max_rows: int | None = None) -> Any:
+                   missing: str = 'keep', uneven: str = 'refuse',
+                   max_rows: int | None = None) -> Any:
     """Read a delimited text file as a `TimeHistory`.
 
         history = read_delimited('run.csv')
@@ -918,6 +882,12 @@ def read_delimited(path: str | os.PathLike, *, delimiter: str | None = None,
     missing : {'keep', 'refuse'}
         Whether a missing sample is kept as NaN, with a note, or refuses
         the file.
+    uneven : {'refuse', 'keep'}
+        Whether a time column that is uneven beyond its rounding, or that
+        looks to be missing rows, refuses the file, or is kept: the
+        history's `abscissa` is then the file's own times, gaps and all,
+        with a note, and nothing is resampled. A time column out of order
+        is refused either way.
     max_rows : int, optional
         Read only the first so many data rows (a preview).
 
@@ -933,14 +903,14 @@ def read_delimited(path: str | os.PathLike, *, delimiter: str | None = None,
         unit or quantity that cannot be used, or a stated argument that
         names no column.
     """
-    from ..core.channel_health import channel_health
     from ..core.data import TimeHistory
-    from ..core.unit_choices import stored_dimension
     from ..core.validate import dof_or_name
-    from ..units import dimension_of, from_si, si_factor
+    from ..units import dimension_of, si_factor
 
     if missing not in ('keep', 'refuse'):
         raise ValueError(f"missing must be 'keep' or 'refuse', not {missing!r}")
+    if uneven not in ('refuse', 'keep'):
+        raise ValueError(f"uneven must be 'refuse' or 'keep', not {uneven!r}")
     if sample_rate is not None and not (np.isfinite(sample_rate)
                                         and sample_rate > 0):
         raise ValueError(f'sample_rate must be a positive number, not {sample_rate!r}')
@@ -1011,25 +981,49 @@ def read_delimited(path: str | os.PathLike, *, delimiter: str | None = None,
         if len(gaps):
             raise ValueError(f'{name}, line {rows[gaps[0]][0]}: the time column '
                              f'{column} has no value, so the row has no time')
-        start, step, rounding = _even_time(time, rows, layout, time_index,
-                                           scale, name)
-        rate = 1.0 / step
-        if stated_rate is not None:
-            if abs(rate - stated_rate) > RATE_TOLERANCE * stated_rate:
-                raise ValueError(
-                    f'{name}: the time column {column} steps at {step:g} s '
-                    f'({rate:.6g} per second) and {rate_source} is '
-                    f'{stated_rate:g}; one of them is wrong')
-            rate = float(stated_rate)
-        elif not unit:
-            notes.append(f'the time column {column} names no unit: read as '
-                         f'seconds, {rate:.6g} samples per second')
-        if rounding:
-            notes.append(f'the time column {column} was rounded when it was '
-                         f'written, and its times sit up to {rounding:.3g} s off '
-                         'an even step, within that rounding: read as an even '
-                         f'{rate:.6g} samples per second')
-        abscissa = start + np.arange(len(values)) / rate
+        abscissa = None
+        try:
+            start, step, rounding = _even_time(time, rows, layout, time_index,
+                                               scale, name)
+            if uneven == 'keep' and rounding and gapped(time):
+                # several gaps spread through a coarsely printed column can
+                # lie within its rounding of a slower even step; asked to
+                # keep gaps, the times are the safer reading
+                raise ValueError
+        except ValueError:
+            if uneven != 'keep':
+                raise
+            what = f'the time column {column}'
+            rising(time, f'{name}: {what}')
+            if stated_rate is not None:
+                # the usual digit, not the coarsest: a time written '0.5'
+                # was not rounded to the tenth
+                printed = np.median(_resolution(rows, layout, time_index)) * scale
+                agreed_rate(float(np.median(np.diff(time))), stated_rate,
+                            f'{name}: {what}',
+                            float(printed) if np.isfinite(printed) else 0.0)
+            notes.append(kept_clock(time, what))
+            if not unit:
+                notes.append(f'{what} names no unit: read as seconds')
+            abscissa = time
+        if abscissa is None:
+            rate = 1.0 / step
+            if stated_rate is not None:
+                if abs(rate - stated_rate) > RATE_TOLERANCE * stated_rate:
+                    raise ValueError(
+                        f'{name}: the time column {column} steps at {step:g} s '
+                        f'({rate:.6g} per second) and {rate_source} is '
+                        f'{stated_rate:g}; one of them is wrong')
+                rate = float(stated_rate)
+            elif not unit:
+                notes.append(f'the time column {column} names no unit: read as '
+                             f'seconds, {rate:.6g} samples per second')
+            if rounding:
+                notes.append(f'the time column {column} was rounded when it was '
+                             f'written, and its times sit up to {rounding:.3g} s off '
+                             'an even step, within that rounding: read as an even '
+                             f'{rate:.6g} samples per second')
+            abscissa = start + np.arange(len(values)) / rate
     else:
         if stated_rate is None:
             raise ValueError(f'{name} says its sampling with neither a time '
@@ -1058,44 +1052,9 @@ def read_delimited(path: str | os.PathLike, *, delimiter: str | None = None,
                          if columns is not None else
                          f'{name} holds no channel beside its time column')
     channels = [layout.columns[k] for k in indices]
-    if names is not None:
-        names = [str(n) for n in names]
-        if len(names) != len(indices):
-            raise ValueError(f'names has {len(names)} entries for '
-                             f'{len(indices)} channels — they must match')
-    labels = names or channels
-
-    stated_units = _per_channel(units, channels, indices, 'units')
-    claimed = _per_channel(quantities, channels, indices, 'quantities')
-    quantity = []
-    for k, claim in enumerate(claimed):
-        if claim is None:
-            quantity.append(None)
-            continue
-        tag = stored_dimension(str(claim))
-        if tag not in CHANNEL_QUANTITIES:
-            raise ValueError(f'quantities: {labels[k]} is stated as {claim!r}, '
-                             'which is not a quantity a channel measures')
-        quantity.append(tag)
-    for k, unit in enumerate(stated_units):
-        if unit:
-            reason = unit_problem(str(unit), quantity[k])
-            if reason is not None:
-                raise ValueError(f'units: {labels[k]} is stated in {unit!r}, '
-                                 f'which {reason}')
-    header_units = [layout.units[k] for k in indices]
-    for k, (stated, header) in enumerate(zip(stated_units, header_units,
-                                             strict=True)):
-        # a header that states a unit the reader can use, and a stated
-        # unit that says otherwise, are two claims about one column;
-        # neither is preferred
-        if (stated and header and unit_problem(str(header)) is None
-                and not _same_unit(str(stated), str(header))):
-            raise ValueError(f'units: {labels[k]} is stated in {stated!r} and '
-                             f'headed in {header!r}; leave it out of units to '
-                             'take the header, or correct the header')
-    chosen = [stated or header for stated, header in zip(stated_units, header_units,
-                                                         strict=True)]
+    labels = renamed(names, channels)
+    settled = settle(labels, channels, indices, units, quantities,
+                     [layout.units[k] for k in indices])
 
     data = values[:, indices].T
     if missing == 'refuse':
@@ -1109,41 +1068,12 @@ def read_delimited(path: str | os.PathLike, *, delimiter: str | None = None,
 
     history = TimeHistory(
         abscissa, data, response_dof=[dof_or_name(label) for label in labels],
-        dimension_hint=quantity,
+        dimension_hint=settled.quantity,
         comment=[f'column {k + 1} of {name}' for k in indices])
-    for k, unit, reason in declare_stated_units(history, chosen, quantity):
-        # a stated unit passed the same check above, so what fails here
-        # came from the header: a claimed quantity it contradicts is two
-        # claims at odds, and a unit that is merely unreadable is noted
-        if stated_units[k] or quantity[k] is not None:
-            raise ValueError(f'{name}: {labels[k]} is headed in {unit!r}, '
-                             f'which {reason}')
-        notes.append(f'{labels[k]}: the unit {unit!r} in the header {reason}; '
-                     'left undeclared, holding the file\'s numbers')
-    for finding in channel_health(history):
-        unit = history.ordinate_unit[finding.record]
-        if finding.dead and unit:
-            # the dead value as the file wrote it, not in SI
-            finding = replace(finding, constant=float(
-                from_si(finding.constant, unit)))
-        notes.append(finding.describe(labels[finding.record], abscissa, unit))
+    notes += declare(history, labels, settled, name)
     for note in notes:
         warnings.warn(ImportNote(f'{name}: {note}'), stacklevel=2)
     return history
-
-
-def _same_unit(a: str, b: str) -> bool:
-    """Whether two unit strings are one unit: the same quantity and the
-    same factor to SI ('m/s**2' and 'm/s^2'; not 'g' and 'm/s**2')."""
-    from ..units import dimension_of, si_factor
-
-    if a.strip() == b.strip():
-        return True
-    dimension = dimension_of(a)
-    if dimension is None or dimension != dimension_of(b):
-        return False
-    return bool(np.isclose(si_factor(a, dimension), si_factor(b, dimension),
-                           rtol=1e-12, atol=0.0))
 
 
 def load(path: str | os.PathLike, **kwargs: Any) -> Any:

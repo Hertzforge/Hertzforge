@@ -259,6 +259,44 @@ def test_a_symmetric_band_column_fills_both_sides(tmp_path):
                               'profile.')]
 
 
+#: every kind of breakpoint table but a Mixed Mode run's parts, which have no frequency
+BY_FREQUENCY = sorted(k for k, b in t.BREAKPOINT_KINDS.items() if b.x == 'freq_hz')
+
+
+@pytest.mark.parametrize('kind', BY_FREQUENCY)
+@pytest.mark.parametrize(('headings', 'column', 'left_out'), [
+    ('Frequency,{y}', 0, None),
+    ('freq_hz,{y}', 0, None),
+    ('Frequency_Hz,Frequency,{y}', 1, "'Frequency_Hz': it is not a column"),
+    ('Frequency,Frequency_Hz,{y}', 0, "'Frequency_Hz': it is not a column"),
+    ('Natural Frequency (Hz),Hz,{y}', 1, "'Natural Frequency (Hz)': it is not a column"),
+    ('Freq,Frequency,{y}', 0, "'Frequency': Frequency was read from an earlier column"),
+])
+def test_which_heading_a_tables_frequency_is_read_from(tmp_path, kind, headings, column,
+                                                       left_out):
+    """A test's profile is opened from these files, so the column read must
+    not change with the headings another reader takes."""
+    y = t.BREAKPOINT_KINDS[kind].needs[0]
+    path = tmp_path / 'table.csv'
+    path.write_text(headings.format(y=y) + '\n' + ('10,20,1\n' if left_out else '10,1\n'),
+                    encoding='utf-8')
+    read = t.read(path, 'breakpoints', kind)
+    assert read.rows[0][read.columns.index('freq_hz')] == (10.0, 20.0)[column]
+    assert read.rows[0][read.columns.index(y)] == 1.0
+    assert len(read.warnings) == bool(left_out)
+    assert all(left_out in w for w in read.warnings)
+
+
+@pytest.mark.parametrize('kind', BY_FREQUENCY)
+@pytest.mark.parametrize('heading', ['Frequency_Hz', 'Frequency Hz', 'Natural Frequency',
+                                     'Natural Frequency (Hz)', 'Natural_Frequency_Hz'])
+def test_a_heading_that_is_not_the_frequencys_is_refused(tmp_path, kind, heading):
+    path = tmp_path / 'table.csv'
+    path.write_text(f'{heading},{t.BREAKPOINT_KINDS[kind].needs[0]}\n10,1\n', encoding='utf-8')
+    with pytest.raises(t.TableFileError, match='has no Frequency column'):
+        t.read(path, 'breakpoints', kind)
+
+
 def test_a_breakpoint_file_with_no_heading_row_reads_by_position(tmp_path):
     path = tmp_path / 'target.txt'
     path.write_text('# a target\n100\t10\n2000\t1000\n', encoding='utf-8')

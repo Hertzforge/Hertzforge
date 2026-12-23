@@ -224,7 +224,7 @@ def test_the_upload_runs_the_tests_in_the_setup_the_merge_ran_them_in():
     whose tag is made and whose apps are out."""
     workflows = ROOT / '.github' / 'workflows'
     release = (workflows / 'release.yml').read_text(encoding='utf-8')
-    installs = "pip install {}-e '.[mcp]' pytest pytest-xdist "
+    installs = "pip install {}-e '.[mcp,tdms]' pytest pytest-xdist "
     assert installs.format('') in (workflows / 'ci.yml').read_text(encoding='utf-8')
     assert installs.format('-q ') in release
     # the tests come before anything is copied into the package

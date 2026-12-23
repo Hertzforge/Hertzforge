@@ -153,6 +153,167 @@ def test_wavelets_sit_on_whole_samples_near_their_points():
     assert np.ptp(middles) <= 0.5, 'centered on one instant'
 
 
+def _flat():
+    """A plateau from 100 Hz with 6 dB an octave up to it."""
+    return ShockSpecification.from_breakpoints(
+        [10.0, 100.0, 2000.0], [10.0, 100.0, 100.0], '1Z+',
+        ordinate_unit='g', warning=(-1.5, 3.0), abort=(-3.0, 6.0))
+
+
+def _steep():
+    """12 dB an octave from 20 Hz to a plateau from 200 Hz."""
+    return ShockSpecification.from_breakpoints(
+        [20.0, 200.0, 2000.0], [2.0, 200.0, 200.0], '1Z+',
+        ordinate_unit='g', warning=(-1.5, 3.0), abort=(-3.0, 6.0))
+
+
+@pytest.mark.parametrize('requirement', [_flat, _steep])
+def test_a_duration_is_held_with_the_spectrum(requirement):
+    """TE and the spectrum read again from the record, by the package's
+    own readings, where the pulse centered on one instant is under a
+    fifth of the duration."""
+    from hertzforge.core.shock_environment import effective_duration
+
+    spec, rate, te = requirement(), 20480.0, 0.020
+    plain = synthesize(spec, sample_rate=rate)
+    made = synthesize(spec, sample_rate=rate, duration=te)
+    assert effective_duration(plain.history.ordinate[0],
+                              rate).concentrated < 0.2 * te
+    read = effective_duration(made.history.ordinate[0], rate).concentrated
+    assert 0.8 * te <= read <= 1.2 * te
+    srs = made.history.compute_srs(low=spec.abscissa[0],
+                                   high=spec.abscissa[-1], per_octave=12)
+    result = srs_tolerance_all(spec, srs)[0][2]
+    assert result['inside_count'] == result['points'] == spec.abscissa.size
+    c = made.channels[0]
+    assert made.met and c.shortfalls() == [] and c.outside is None
+    assert c.duration.met and c.duration.concentrated == pytest.approx(read)
+    assert 'NOT MET' not in ' '.join(made.describe())
+    # highest first, the same time for every octave, and still at rest
+    middles = (c.start + c.samples / 2.0) / rate
+    octaves = np.log2(c.points[-1] / c.points)
+    assert np.allclose(middles - middles[-1],
+                       c.duration.spread * octaves / octaves[0],
+                       rtol=0, atol=1.01 / rate)
+    assert c.start.min() == 0
+    assert abs(c.reading.velocity[-1]) < 1e-9 * c.reading.peak_velocity
+    assert abs(c.reading.displacement[-1]) < 1e-9 * c.reading.peak_to_peak
+
+
+def test_a_spread_pulse_asks_for_less_force_and_more_velocity():
+    """What the shaker is asked for by the two arrangements of one
+    spectrum: the peak acceleration falls by more than a quarter, the
+    peak velocity rises by more than a quarter, and the travel stays
+    within a tenth. Bounds rather than values: the iteration's last
+    digits are the platform's."""
+    spec = _flat()
+    demands = []
+    for duration in (None, 0.020):
+        r = synthesize(spec, sample_rate=20480.0,
+                       duration=duration).channels[0].reading
+        demands.append((np.abs(r.acceleration).max() / G, r.peak_velocity,
+                        r.peak_to_peak))
+    centered, spread = demands
+    assert centered == pytest.approx((89.7, 0.897, 0.0168), rel=0.02)
+    assert spread == pytest.approx((54.0, 1.53, 0.0162), rel=0.15)
+    assert spread[0] < 0.75 * centered[0]
+    assert spread[1] > 1.25 * centered[1]
+    assert spread[2] == pytest.approx(centered[2], rel=0.1)
+
+
+def test_a_spread_synthesis_is_the_same_every_time():
+    """Nothing in it is drawn at random, so there is no seed to give."""
+    one, two = (synthesize(_spec(), sample_rate=RATE, duration=0.010)
+                for _ in range(2))
+    assert np.array_equal(one.history.ordinate, two.history.ordinate)
+    assert np.array_equal(one.channels[0].start, two.channels[0].start)
+
+
+def test_no_duration_is_the_record_centered_on_one_instant():
+    """The option off changes nothing: the record is the sum of wavelets
+    on one center, and no duration is reported."""
+    made = synthesize(_spec(), sample_rate=RATE)
+    c = made.channels[0]
+    samples, start, _tone = shock_synthesis._layout(c.points, RATE, 5)
+    assert np.array_equal(c.start, start)
+    assert np.array_equal(made.history.ordinate[0], shock_synthesis._record(
+        c.amplitude, samples, start, 5, made.history.ordinate.shape[1]))
+    assert c.duration is None and made.met and c.shortfalls() == []
+    assert not any(line.startswith('TE') for line in made.describe())
+
+
+def test_a_duration_that_cannot_be_met_is_said_with_its_amount():
+    """A TE far under the pulse's shortest: the spectrum is met, the
+    duration is not, and the record says so wherever it is read."""
+    made = synthesize(_spec(), sample_rate=RATE, duration=0.0002,
+                      half_cycles=MOST_HALF_CYCLES)
+    c = made.channels[0]
+    assert not made.met and c.outside is None and not c.duration.met
+    assert made.tolerance()[0][2]['inside_count'] == c.points.size
+    assert c.duration.miss == pytest.approx(
+        c.duration.concentrated - 0.00024)
+    (line,) = c.shortfalls()
+    assert line == (
+        f'the duration TE is {1e3 * c.duration.concentrated:.4g} ms, '
+        f'{1e3 * c.duration.miss:.3g} ms over the 0.16 to 0.24 ms allowed')
+    assert f'NOT MET: {line}' in made.describe()
+    assert line in made.history.comment[0]
+
+
+def test_a_spectrum_that_cannot_be_met_is_returned_only_with_a_duration():
+    """A single point 40 dB under its neighbors: refused alone, and with
+    a duration returned with the point and the amount outside."""
+    f = 50.0 * 2 ** (np.arange(19) / 6)
+    levels = np.full(f.size, 100.0 * G)
+    levels[9] /= 100.0
+    spec = ShockSpecification(f, levels[None, :], response_dof=['1Z+'],
+                              ordinate_dim=['acceleration'])
+    settings = {'sample_rate': RATE, 'half_cycles': MOST_HALF_CYCLES}
+    with pytest.raises(ValueError, match='no synthesis of 15 half cycles'):
+        synthesize(spec, **settings)
+    made = synthesize(spec, duration=0.020, **settings)
+    c = made.channels[0]
+    assert not made.met and c.outside[0] == pytest.approx(f[9])
+    result = made.tolerance()[0][2]
+    assert c.outside[1] == pytest.approx(result['worst_db'])
+    assert c.outside[2] == pytest.approx(result['worst_margin_db'])
+    assert c.outside[2] > 0.0
+    assert 'dB outside its band' in c.shortfalls()[0]
+    assert 'NOT MET at 1Z+: the spectrum' in made.history.comment[0]
+
+
+def test_a_held_duration_is_still_read_against_the_shaker():
+    """A shaker with room for the centered pulse's velocity and not for
+    the first spread one's is given longer wavelets, as it is without a
+    duration, and one that holds none of them is refused by name."""
+    spec = _spec()
+    plain = synthesize(spec, sample_rate=RATE).channels[0].reading
+    rating = ShakerRating(velocity=1.1 * plain.peak_velocity)
+    free = synthesize(spec, sample_rate=RATE, duration=0.012)
+    assert free.met
+    assert free.channels[0].reading.peak_velocity > rating.velocity
+    made = synthesize(spec, sample_rate=RATE, duration=0.012, rating=rating)
+    c = made.channels[0]
+    assert made.met and c.reading.fits is True
+    assert c.half_cycles > 5 and c.tried[0][:2] == (5, 'velocity')
+    assert c.tried[0][2] > 1.0
+    with pytest.raises(ValueError, match='fits the shaker'):
+        synthesize(spec, sample_rate=RATE, duration=0.012,
+                   rating=ShakerRating(velocity=1e-3),
+                   half_cycles=MOST_HALF_CYCLES)
+
+
+def test_a_duration_that_cannot_be_read_is_refused():
+    for value in (0.0, -0.02, np.nan, np.inf):
+        with pytest.raises(ValueError, match='duration at 1Z. has to be'):
+            synthesize(_spec(), sample_rate=RATE, duration=value)
+    with pytest.raises(ValueError, match='no duration is given for 1Z'):
+        synthesize(_spec(), sample_rate=RATE, duration={'2Z+': 0.02})
+    with pytest.raises(ValueError, match='the lower first'):
+        synthesize(_spec(), sample_rate=RATE, duration=0.02,
+                   duration_range=(1.2, 0.8))
+
+
 def test_twice_the_requirement_is_twice_the_record():
     one = synthesize(_spec(), sample_rate=RATE)
     two = synthesize(_spec(levels=(40.0, 200.0, 200.0)), sample_rate=RATE)

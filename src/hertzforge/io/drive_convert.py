@@ -659,12 +659,21 @@ def _open_xlsx(source: _Source, path: str) -> None:
 def _open_wav(source: _Source, path: str) -> None:
     from scipy.io import wavfile
 
-    rate, data = wavfile.read(path, mmap=True)
+    try:
+        rate, data = wavfile.read(path, mmap=True)
+        stored = data.dtype.itemsize * 8
+    except ValueError:
+        # a 24-bit sample is three bytes, which no array type maps: scipy
+        # reads the file whole instead, each sample in the top of 32 bits.
+        # A file it cannot read either way is refused here in its words
+        rate, data = wavfile.read(path)
+        stored = 24 if data.dtype == np.int32 else data.dtype.itemsize * 8
     scale = 1.0
     if data.dtype.kind in 'iu':
+        # full scale is the array type's, whatever width the file stores
         bits = data.dtype.itemsize * 8
         scale = 1.0 / float(2 ** (bits - 1))
-        source.notes.append(f'{os.path.basename(path)} holds {bits}-bit integer samples, '
+        source.notes.append(f'{os.path.basename(path)} holds {stored}-bit integer samples, '
                             f'scaled to [-1, 1): full scale is 1 V')
     if data.dtype.kind == 'u':
         offset = float(2 ** (data.dtype.itemsize * 8 - 1))
@@ -1471,9 +1480,10 @@ def _assign(opened: Sequence[_Source], columns: list[_Column]) -> None:
         take(col, i, held)
 
 
-def _ratio(rate: float, target: float, name: str) -> tuple[int, int]:
+def resample_ratio(rate: float, target: float, name: str) -> tuple[int, int]:
     """The polyphase ratio `up / down` taking `rate` to `target`, or a
-    refusal when no small fraction gives it."""
+    `DriveFileError` calling the record `name` when no small fraction
+    gives it."""
     from fractions import Fraction
 
     frac = Fraction(target / rate).limit_denominator(RESAMPLE_MAX_DENOMINATOR)
@@ -1496,7 +1506,9 @@ def _resample(x: np.ndarray, up: int, down: int) -> np.ndarray:
     return np.asarray(y[:keep], dtype=np.float64)
 
 
-def _filter_words(up: int, down: int) -> str:
+def describe_resampling(up: int, down: int) -> str:
+    """The filter a record resampled by `up / down` over `RESAMPLE_WINDOW`
+    goes through, in words, for the record of what was done."""
     taps = 2 * 10 * max(up, down) + 1
     return (f'polyphase, up {up} down {down}: a linear-phase FIR low-pass of {taps} taps, '
             'Kaiser window (beta 5.0), cut off at the lower of the two Nyquist frequencies, '
@@ -1510,7 +1522,27 @@ def _highpass(x: np.ndarray, rate: float, hz: float) -> np.ndarray:
     return np.asarray(sosfiltfilt(sos, x), dtype=np.float64)
 
 
-def _fix_column(x: np.ndarray, dt: float, taper: int) -> tuple[np.ndarray, float, float]:
+def put_at_rest(x: np.ndarray, dt: float, taper: int = 0) -> tuple[np.ndarray, float, float]:
+    """An acceleration corrected so that, integrated twice from rest by the
+    trapezoid rule, it ends at no velocity and no displacement.
+
+    c(t) = a sin(pi t / T) + b sin(2 pi t / T) is subtracted, T the
+    record's length; it is zero at both ends, so they are left as they are.
+
+    Parameters
+    ----------
+    x : ndarray
+        One channel.
+    dt : float
+        The time between its samples, in seconds.
+    taper : int, default 0
+        Samples to taper at each end first (`taper_samples`).
+
+    Returns
+    -------
+    (ndarray, float, float)
+        The corrected channel, and `a` and `b`.
+    """
     samples = x.shape[0]
     t = np.arange(samples) / (samples - 1)
     shapes = np.vstack((np.sin(np.pi * t), np.sin(2 * np.pi * t)))
@@ -1674,10 +1706,10 @@ def convert_reference(sources: Any, columns: Sequence[Any], *,
                         f'{col.name} is at {rate:.10g} samples per second, above the set\'s '
                         f'{target:.10g}; a set is resampled upward only, unless resampling '
                         'down is asked for')
-                up, down = _ratio(rate, target, col.name)
+                up, down = resample_ratio(rate, target, col.name)
                 x = _resample(x, up, down)
                 resampled.append({'from_rate_hz': rate, 'up': up, 'down': down,
-                                  'filter': _filter_words(up, down)})
+                                  'filter': describe_resampling(up, down)})
                 notes.append(f'{col.name}: resampled from {rate:.10g} to {target:.10g} samples '
                              'per second')
             values.append(x * col.polarity)
@@ -1737,7 +1769,7 @@ def convert_reference(sources: Any, columns: Sequence[Any], *,
                 x = _highpass(x, target, cond['highpass_hz'])
             a = b = 0.0
             if fix_ends and np.any(x):
-                x, a, b = _fix_column(x, dt, taper)
+                x, a, b = put_at_rest(x, dt, taper)
             if not fix_ends and not _at_rest(x):
                 raise DriveFileError(
                     f'{col.name}: its first or last value is over {ENDS_AT_REST:g} of its peak, '

@@ -100,6 +100,21 @@ Beside it, the control service draws the synthesized pulse at full level with it
 displacement, and says what the fit reached: its components and passes, the worst band, the pulse's
 length, peak, peak velocity, peak-to-peak displacement and what it leaves at its end.
 
+The fit here is held to the SRS alone and not to a duration. The Python package's own synthesis
+(`hertzforge.core.shock_synthesis.synthesize`, a separate computation that no test drives from) can
+hold both, for a pulse made from measured shocks:
+
+- **`duration`:** the effective duration TE to hold, in seconds: the time the pulse spends from its
+  first to its last passing of a third of its peak. The wavelets are spread in time, highest
+  frequency first, the same time for every octave. Off by default: every wavelet is then centered on
+  one instant, and the pulse is much shorter than a shock that rings.
+- **`duration_range`:** the TE allowed, as shares of it: 0.8 to 1.2.
+
+A pulse spread this way has a lower peak acceleration for the same SRS and can have a higher peak
+velocity, so read all of its demands against the shaker. When no spread meets the SRS and the
+duration together, the closest pulse is returned and says which it misses and by how much; check
+`met` before using it.
+
 ## The Envelope
 
 Every band of a pulse's SRS is judged against the target at the level fired. **Alarm** and
