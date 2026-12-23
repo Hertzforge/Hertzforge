@@ -29,8 +29,9 @@ STAGE_WORDS = {'sources': 'Sources', 'screen': 'Data quality', 'reduce': 'Reduct
 LABEL_WORDS = {SIM: 'simulated', HARDWARE: 'measured'}
 #: the most rows the one page's table has, this project's own choice: what fits beside a plot
 SHEET_ROWS = 24
-#: how the comment of a table nobody here measured begins
-INHERITED = 'inherited table'
+#: what a report says is in a specification or is not, by the mark a step keeps of what it read
+MARKS = {'simulated': 'Simulated data', 'inherited': 'Inherited tables',
+         'predicted': 'Model predictions'}
 #: the limit curves, as the one page's table heads them
 LIMIT_WORDS = {'warning_lower': 'Warning low', 'warning_upper': 'Warning high',
                'abort_lower': 'Abort low', 'abort_upper': 'Abort high'}
@@ -79,11 +80,81 @@ def _files(objects: Any, name: str) -> list[dict[str, Any]]:
     return list(found.values())
 
 
-def _inherited(source: Mapping[str, Any], obj: Any) -> bool:
-    """Whether a source is a table taken from elsewhere: listed as one, or its comment says so."""
-    comment = getattr(obj, 'comment', None) or ''
-    said = [comment] if isinstance(comment, str) else comment
-    return source.get('class') == 'table' or any(str(each).startswith(INHERITED) for each in said)
+def _is(mark: str, entry: Mapping[str, Any]) -> bool | None:
+    """Whether a source or a read carries a mark (`MARKS`); None where it does not say. A class
+    says it where the mark itself was not kept."""
+    if mark == 'simulated':
+        return {SIM: True, HARDWARE: False}.get(entry.get('label') or '')
+    if entry.get('class') == {'inherited': 'table', 'predicted': 'model'}[mark]:
+        return True
+    return entry.get(mark)
+
+
+def _marked(record: DerivationRecord) -> dict[str, dict[str, list[str]]]:
+    """{mark: `in`, the names of what carries it, and `unknown`, why it cannot be said that
+    nothing else does}, from the record alone: what every step says it read and made and the
+    sources of the event as it was issued. Nothing carries a mark only where every one of them
+    says so."""
+    steps = record.steps
+    first = set(record.inputs().items())
+    listed = (record.event_held or {}).get('sources', ())
+    read = {entry['name'] for step in steps for entry in step['reads']}
+    assert record.specification is not None
+    made = next(entry for step in reversed(steps) for entry in step['produced']
+                if entry['name'] == record.specification['name'])
+    out: dict[str, dict[str, list[str]]] = {}
+    for mark in MARKS:
+        held: list[str] = []
+        unknown = [f'step {k + 1} does not say what it read' for k, step in enumerate(steps)
+                   if not step['reads']]
+        if not listed:
+            unknown.append('the event lists no sources')
+        for step in steps:
+            for entry in step['reads']:
+                if (entry['name'], entry['sha256']) not in first:
+                    continue            # a step before made it: what that step read says it
+                said = _is(mark, entry)
+                if said:
+                    held.append(entry['name'])
+                elif said is None:
+                    unknown.append(f'{_said(entry["name"])} does not say')
+        for source in listed:
+            said = _is(mark, source)
+            if said and source['object'] in read:
+                held.append(source['object'])
+            elif said:
+                unknown.append(f'{_said(source["object"])} is a source of the event, and no step says it '
+                               'read it')
+            elif said is None:
+                unknown.append(f'{_said(source["object"])} does not say')
+        if mark == 'simulated':
+            if not held:                # what it was made from was not recorded, or did not say
+                held = [entry['name'] for step in steps for entry in step['produced']
+                        if entry.get('label') == SIM]
+            if made.get('label') not in (SIM, HARDWARE):
+                unknown.append('the specification does not say')
+        out[mark] = {'in': list(dict.fromkeys(held)), 'unknown': list(dict.fromkeys(unknown))}
+    return out
+
+
+def _data(title: Mapping[str, Any]) -> list[str]:
+    """What is in a specification and what is not known of it, a line to a mark; the marks
+    established to be absent share the last."""
+    lines, absent = [], []
+    for mark, words in MARKS.items():
+        held, unknown = title['marks'][mark]['in'], title['marks'][mark]['unknown']
+        why = '; '.join(unknown)
+        if held:
+            lines.append(f'{words} {"is" if mark == "simulated" else "are"} in it: '
+                         f'{", ".join(map(_said, held))}'
+                         + (f'. Whether more is, is not recorded: {why}' if unknown else ''))
+        elif unknown:
+            lines.append(f'{words}: not recorded whether any is in it: {why}')
+        else:
+            absent.append(words[0].lower() + words[1:])
+    if absent:
+        lines.append(f'No {" or ".join(absent)} in it: every source and step says so')
+    return lines
 
 
 def content(record: DerivationRecord, environment: Environment | None = None,
@@ -107,8 +178,10 @@ def content(record: DerivationRecord, environment: Environment | None = None,
     dict
         `title` (environment, event, kind, form, location, duration and
         occurrences, specification, revision, supersedes, issued by and
-        at, which sources are simulated, inherited or have no label, and
-        whether the record is as issued), `inputs` (each with its `files`
+        at, which sources are simulated, inherited, predicted or have no
+        label, `marks`, for each of the first three what carries it and why
+        it cannot be said that nothing else does, and whether the record is
+        as issued), `inputs` (each with its `files`
         and `share_used`, the least any step used of it), `quality` (what
         the steps said of the records they read, a step to an entry),
         `stages` (every step, by stage), `statistics` (the combine
@@ -122,10 +195,12 @@ def content(record: DerivationRecord, environment: Environment | None = None,
         raise ValueError('an open derivation has no report: issue it first')
     assert record.specification is not None and record.issued is not None
     held = record.event_held or {}
-    listed = {source['object']: source for source in held.get('sources', ())}
+    # an object is the source listed only with the content it was listed with
+    listed = {(source['object'], source['sha256']): source for source in held.get('sources', ())}
     steps = record.steps
-    labels = {entry['name']: entry.get('label') for step in reversed(steps)
-              for entry in step['reads']}
+    reads = {(entry['name'], entry['sha256']): entry for step in reversed(steps)
+             for entry in step['reads']}
+    marks = _marked(record)
 
     quality = [{'step': k + 1, 'operation': step['operation'], **entry}
                for k, step in enumerate(steps) for entry in step.get('quality', ())]
@@ -133,16 +208,17 @@ def content(record: DerivationRecord, environment: Environment | None = None,
                for k, step in enumerate(steps) for entry in step.get('presets', ())]
     inputs = []
     for name, sha256 in record.inputs().items():
-        source = listed.get(name, {})
+        source, read = listed.get((name, sha256), {}), reads[name, sha256]
+        said = {**source, **read}
         obj = (objects or {}).get(record.aliases.get(name, name))
         same = obj is not None and content_hash(obj) == sha256
         shares = [entry['share_used'] for entry in quality
                   if entry['record'] == name and entry.get('share_used') is not None]
         inputs.append({
-            'name': name, 'class': source.get('class'),
-            'label': labels.get(name) or source.get('label'), 'sha256': sha256,
+            'name': name, 'class': said.get('class'), 'label': said.get('label'),
+            'sha256': sha256,
             'weight': source.get('weight'), 'uncertainty_db': source.get('uncertainty_db'),
-            'inherited': _inherited(source, obj if same else None),
+            'inherited': _is('inherited', said), 'predicted': _is('predicted', said),
             'share_used': min(shares, default=None), 'as_recorded': same,
             'files': _files(objects, record.aliases.get(name, name)) if same else [],
             **(_measure(obj) if same else {})})
@@ -160,7 +236,6 @@ def content(record: DerivationRecord, environment: Environment | None = None,
                      'value': value, **chosen}
             (defaults if chosen['by'] == 'default' else choices).append(entry)
 
-    simulated = [each['name'] for each in inputs if each['label'] == SIM]
     unlabeled = [each['name'] for each in inputs if each['label'] not in (SIM, HARDWARE)]
     limits = [f'No step of the stage {STAGE_WORDS[stage]} was recorded.'
               for stage in STAGES if not stages[stage] and stage != 'sources']
@@ -168,10 +243,20 @@ def content(record: DerivationRecord, environment: Environment | None = None,
         limits.append(f'Whether {", ".join(unlabeled)} is measured or simulated is not recorded.'
                       if len(unlabeled) == 1 else
                       f'Whether {", ".join(unlabeled)} are measured or simulated is not recorded.')
-    apart = [each['name'] for each in inputs if held and each['name'] not in listed]
+    names = {name for name, _sha256 in listed}
+    apart = [each['name'] for each in inputs if held and each['name'] not in names]
     if apart:
         limits.append(f'Read, and not listed as a source of the event: {", ".join(apart)}.')
-    unread = [name for name in listed if name not in {each['name'] for each in inputs}]
+    other = [each['name'] for each in inputs
+             if each['name'] in names and (each['name'], each['sha256']) not in listed]
+    if other:
+        limits.append('Read with another content than the source the event lists under that name: '
+                      f'{", ".join(other)}.')
+    unsaid = [str(k + 1) for k, step in enumerate(steps) if not step['reads']]
+    if unsaid:
+        limits.append(f'What it read is not recorded for step{"s" * (len(unsaid) != 1)} '
+                      f'{", ".join(unsaid)}.')
+    unread = [name for name, _sha256 in listed if name not in {each['name'] for each in inputs}]
     if unread:
         limits.append(f'Listed as a source of the event, and not read: {", ".join(unread)}.')
     limits += _unchecked(inputs, quality, stages)
@@ -191,9 +276,8 @@ def content(record: DerivationRecord, environment: Environment | None = None,
             'specification_sha256': record.specification['sha256'],
             'revision': record.revision, 'supersedes': record.supersedes,
             'issued_by': record.issued['by'], 'issued_at': record.issued['at'],
-            'simulated': simulated, 'unlabeled': unlabeled,
-            'inherited': [each['name'] for each in inputs if each['inherited']],
-            'intact': record.intact},
+            **{mark: marks[mark]['in'] for mark in MARKS}, 'marks': marks,
+            'unlabeled': unlabeled, 'intact': record.intact},
         'inputs': inputs, 'quality': quality, 'stages': stages,
         **{key: [{'step': each['step'], 'operation': each['operation'],
                   'params': each['params']} for each in stages[stage]]
@@ -323,7 +407,8 @@ def sheet(record: DerivationRecord, environment: Environment | None = None,
         (`step`, `operation`, `param` and `value`, a parameter to an
         entry), `presets`, `duration_s`, `occurrences`, `sha256` (the
         record's), `specification_sha256`, and `marks`, which say whether
-        simulated or inherited data is in it.
+        simulated data, inherited tables or model predictions are in it, or
+        that this is not recorded.
     """
     return _sheet_of(content(record, environment, objects), record, objects,
                      DEFAULT_SYSTEM if unit_system is None else unit_system, rows)
@@ -336,13 +421,8 @@ def _sheet_of(held: Mapping[str, Any], record: DerivationRecord,
     name = record.aliases.get(title['specification'], title['specification'])
     spec = (objects or {}).get(name)
     same = spec is not None and content_hash(spec) == title['specification_sha256']
-    marks = [f'{word}: {", ".join(title[key])}'
-             for key, word in (('simulated', 'Simulated data is in it'),
-                               ('inherited', 'Inherited tables are in it'),
-                               ('unlabeled', 'Not said whether measured or simulated'))
-             if title[key]]
-    if not title['intact']:
-        marks.insert(0, 'The record was changed after it was issued')
+    marks = [] if title['intact'] else ['The record was changed after it was issued']
+    marks += _data(title)
 
     def flat(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
         return [{'step': step['step'], 'operation': step['operation'], 'param': param,
@@ -439,7 +519,7 @@ def sheet_blocks(held: Mapping[str, Any]) -> list[dict[str, Any]]:
     if held['duration_s'] is not None:
         head.append(f'Lasts {held["duration_s"]:g} s each time, {held["occurrences"]} '
                     f'time{"s" * (held["occurrences"] != 1)} in the life')
-    head += [_said(mark) for mark in held['marks']] or ['No simulated or inherited data is in it']
+    head += held['marks']
     out = [{'kind': 'text', 'new_page': True,
             'text': f'## Specification Sheet: {_said(title["specification"])}, '
                     f'Revision {title["revision"]}\n\n{_list(head)}'}]
@@ -485,16 +565,14 @@ def blocks_from(held: Mapping[str, Any], name: str) -> list[dict[str, Any]]:
     head += [f'Issued by {_said(title["issued_by"])}, {title["issued_at"]}',
              *([f'Supersedes revision {title["supersedes"]["revision"]}']
                if title['supersedes'] else []),
-             (f'Simulated data is in it: {", ".join(map(_said, title["simulated"]))}'
-              if title['simulated'] else 'No source is labeled simulated'
-              + (', and some have no label' if title['unlabeled'] else '')),
-             *([f'Inherited tables are in it: {", ".join(map(_said, title["inherited"]))}']
-               if title['inherited'] else [])]
+             *_data(title)]
 
     inputs = []
     for each in held['inputs']:
         said = [each['class'] or 'class not stated',
-                LABEL_WORDS.get(each['label'], 'not stated whether measured or simulated')]
+                LABEL_WORDS.get(each['label'], 'not stated whether measured or simulated'),
+                *(word for word, mark in (('an inherited table', 'inherited'),
+                                          ('predicted by a model', 'predicted')) if each[mark])]
         if 'records' in each:
             said.append(f'{each["records"]} record{"s" * (each["records"] != 1)}')
         if 'sample_rate_hz' in each:

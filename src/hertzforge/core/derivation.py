@@ -76,9 +76,11 @@ def _object_entries(entries: Iterable[Any], what: str) -> list[dict[str, Any]]:
         if not isinstance(entry, Mapping):
             entry = dict(zip(('name', 'sha256'), entry, strict=True))
         if not entry.get('name') or not entry.get('sha256') \
-                or not set(entry) <= {'name', 'sha256', 'param', 'label', 'fingerprint'}:
+                or not set(entry) <= {'name', 'sha256', 'param', 'label', 'class', 'inherited',
+                                      'predicted', 'fingerprint'}:
             raise ValueError(f'what a step {what} is given by its name and its sha256')
-        out.append({key: plain(value) if key == 'fingerprint' else _text(value)
+        out.append({key: plain(value) if key == 'fingerprint'
+                    else bool(value) if key in ('inherited', 'predicted') else _text(value)
                     for key, value in entry.items() if value is not None})
     return out
 
@@ -368,7 +370,9 @@ class DerivationRecord:
         reads, produced : iterable
             The objects it read and made: (name, sha256) pairs, or mappings
             of `name`, `sha256` and, for one read, `param`, the parameter
-            that names it, `label`, its measured-or-simulated label, and
+            that names it, `label`, its measured-or-simulated label,
+            `class`, `inherited` and `predicted`, what the environment says
+            of it as a source, each left out where that is not known, and
             `fingerprint`, what `core.fingerprint.take` gives of it, without
             which a replay compares by hash alone. One the record has
             already, of the same name and hash, is not kept twice.

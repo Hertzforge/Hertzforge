@@ -10,6 +10,7 @@ from hertzforge.core.environment import (
     CHANGED,
     KINDS,
     MISSING,
+    PREDICTED,
     UNCHANGED,
     Environment,
     content_hash,
@@ -69,7 +70,8 @@ def test_two_environments_and_three_specifications_survive_a_save(two_lives, tmp
     assert held.object_groups == p.object_groups
     source = held['Carriage'].event('Climb')['sources'][1]
     assert source == {'object': 'Model', 'class': 'model', 'label': SIM, 'weight': 0.5,
-                      'uncertainty_db': 1.5, 'sha256': content_hash(p['Model'])}
+                      'uncertainty_db': 1.5, 'sha256': content_hash(p['Model']),
+                      'inherited': False, 'predicted': True}
     for life in held.environments:
         for issued in life.specifications:
             (revision,) = issued['revisions']
@@ -207,3 +209,9 @@ def test_no_text_of_an_environment_is_one_a_file_cannot_hold(bad):
         with pytest.raises(ValueError, match='a file cannot hold'):
             each()
     assert [event['name'] for event in life.events] == ['Cruise']
+
+
+def test_a_models_result_is_known_by_the_comment_its_reader_gives_it():
+    from hertzforge.io.exodus import PREDICTION
+
+    assert PREDICTED == PREDICTION

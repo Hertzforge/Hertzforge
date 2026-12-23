@@ -511,7 +511,9 @@ def test_the_one_page_holds_the_table_the_plot_and_the_hash(project):
     assert [(s['param'], s['value']) for s in page['statistic'] + page['margin']] == [
         ('coverage', 0.95), ('margin_db', 3.0)]
     assert (page['duration_s'], page['occurrences']) == (60.0, 10)
-    assert page['sha256'] == record.seal and page['marks'] == []
+    assert page['sha256'] == record.seal and page['marks'] == [
+        ('No simulated data or inherited tables or model predictions in it: every source and '
+        'step says so')]
     # more points than a page holds, or another specification of the name, is said
     assert told.sheet(record, None, project, rows=2)['table']['rows'] == []
     assert 'more than a page holds' in told.sheet(record, None, project, rows=2)['table']['why']
@@ -524,8 +526,94 @@ def test_the_one_page_is_marked_for_simulated_and_inherited_data(project):
         source_class='table')
     project.append_step('Record', 'sources', 'any', {}, {}, ['Model'])
     marks = told.sheet(issued(project, specification()), None, project)['marks']
-    assert marks == ['Simulated data is in it: Model, Flight 1',
-                     'Inherited tables are in it: Model']
+    # Flight 1 is not what the event listed any more, so nothing says what it is
+    assert marks == ['Simulated data is in it: `Model`, `Flight 1`',
+                     ('Inherited tables are in it: `Model`. Whether more is, is not recorded: '
+                     '`Flight 1` does not say'),
+                     ('Model predictions: not recorded whether any is in it: `Flight 1` does not '
+                     'say')]
+
+
+ABSENT = 'every source and step says so'
+
+
+def test_a_step_that_names_no_source_is_not_said_to_be_free_of_simulated_data(project):
+    """The specification is simulated and says so, and the step that made it recorded nothing it
+    read: the report may not say that no simulated data is in it."""
+    spec = specification()
+    spec.source = SIM
+    project.add('Spec', spec)
+    project.append_step('Record', 'combine', 'any.combine', {}, {}, [], ['Spec'])
+    run(project, 'project.issue_derivation', by='A. Person')
+    held = told.content(project['Record'], project['Life'], project)
+    assert held['title']['simulated'] == ['Spec']
+    assert 'What it read is not recorded for step 1.' in held['limits']
+    marks = told.sheet(project['Record'], None, project)['marks']
+    assert marks[0] == ('Simulated data is in it: `Spec`. Whether more is, is not recorded: '
+                        'step 1 does not say what it read')
+    text = '\n'.join(b['text'] for b in told.derivation_blocks(project) if b['kind'] == 'text')
+    assert ABSENT not in text and 'step 1 does not say what it read' in text
+
+
+def test_nothing_is_said_to_be_absent_that_something_leaves_open(project):
+    """One thing at a time that does not say: an unlabeled specification, a step with no reads, a
+    simulated source of the event that no step names, an event with no sources."""
+    def marks(spec, reads):
+        fresh = Project('Other')
+        for name in ('Flight 1', 'Model', 'Life'):
+            fresh.add(name, project[name])
+        fresh.start_derivation('Life', 'Cruise', 'Record')
+        fresh.add('Spec', spec)
+        fresh.append_step('Record', 'combine', 'any', {}, {}, reads, ['Spec'])
+        fresh.issue_derivation('Record', 'A. Person')
+        fresh['Life'].specifications.clear()
+        return told.sheet(fresh['Record'], None, fresh)['marks']
+
+    assert ABSENT in marks(specification(), ['Flight 1'])[0]
+    unlabeled = specification()
+    unlabeled.source = None
+    assert 'the specification does not say' in marks(unlabeled, ['Flight 1'])[0]
+    assert not any(ABSENT in each for each in marks(specification(), []))
+    run(project, 'project.add_environment_source', event='Cruise', source='Model',
+        source_class='field')
+    assert 'no step says it read it' in marks(specification(), ['Flight 1'])[0]
+    project['Life'].events[0]['sources'].clear()
+    assert 'the event lists no sources' in marks(specification(), ['Flight 1'])[0]
+
+
+@pytest.mark.parametrize('later', ['comment', 'gone', 'source'])
+def test_a_mark_is_what_the_source_was_when_it_was_read(project, later):
+    """Classed as a lab's and inherited by its comment alone, then edited or taken away."""
+    project['Model'].source = HARDWARE
+    project['Model'].comment = ['inherited table: an older program'] * 3
+    run(project, 'project.add_environment_source', event='Cruise', source='Model',
+        source_class='lab')
+    project.append_step('Record', 'sources', 'any', {}, {}, ['Model'])
+    (read,) = project['Record'].steps[0]['reads']
+    assert (read['class'], read['inherited'], read['predicted']) == ('lab', True, False)
+    record = issued(project, specification())
+    before = told.sheet(record, None, project)['marks']
+    assert before[0] == 'Inherited tables are in it: `Model`'
+    if later == 'comment':
+        project['Model'].comment = [''] * 3
+    elif later == 'gone':
+        project.remove('Model')
+    else:
+        project['Life'].remove_source('Cruise', 'Model')
+    assert told.sheet(record, None, project)['marks'] == before
+    text = '\n'.join(b['text'] for b in told.derivation_blocks(project) if b['kind'] == 'text')
+    assert 'lab, measured, an inherited table' in text
+
+
+def test_what_a_source_was_computed_from_gives_it_its_marks(project):
+    """A result has a comment of its own; the prediction it was made from says what it is."""
+    project['Model'].comment = ['model prediction: S'] * 3
+    project['Model'].source = HARDWARE
+    made = project.derive_specification(['Model'], margin_db=3.0)
+    run(project, 'project.add_environment_source', event='Cruise', source=made,
+        source_class='lab')
+    source = project['Life'].event('Cruise')['sources'][-1]
+    assert source['predicted'] and not source['inherited']
 
 
 def test_a_sine_and_a_shock_have_a_table_and_a_waveform_says_why_not(project):

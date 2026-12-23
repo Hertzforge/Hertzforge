@@ -6,8 +6,11 @@ how long it lasts each time, how many times it happens in the life, where
 on the article it applies, and its sources: the project's own objects,
 referred to by name. A source keeps what a specification's reader has to
 know of it: its class (`CLASSES`), whether its values are simulated or
-measured, the SHA-256 of its content when it was added, and the weight
-and uncertainty adder a combination gives it.
+measured, whether they are inherited or predicted, the SHA-256 of its
+content when it was added, and the weight and uncertainty adder a
+combination gives it. They are read from the object once, when it is added,
+and every step that reads it takes them from here, so a comment edited later
+or an object removed changes nothing already recorded.
 
 The specifications issued from the environment are listed with it, each
 with its revisions; `core.derivation` records how each was derived.
@@ -19,7 +22,7 @@ from __future__ import annotations
 
 import copy
 import math
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from .canonical import text
@@ -34,6 +37,10 @@ KINDS = {'random': 'an autospectral density',
 #: a laboratory, computed by a model, or taken from a table or an earlier
 #: profile
 CLASSES = ('field', 'lab', 'model', 'table')
+
+#: how the comment of a table nobody here measured begins, and that of a
+#: result a model gave
+INHERITED, PREDICTED = 'inherited table', 'model prediction'
 
 #: what `Environment.source_states` says of a source
 UNCHANGED, CHANGED, MISSING = 'unchanged', 'changed', 'missing'
@@ -90,6 +97,17 @@ def content_hash(obj: Any) -> str:
     return checksum(obj)
 
 
+def marks_of(*objects: Any) -> dict[str, bool]:
+    """Whether the comment of any of `objects` says its values are an
+    `inherited` table's or `predicted` by a model."""
+    said = []
+    for obj in objects:
+        comment = getattr(obj, 'comment', None) or ()
+        said += [comment] if isinstance(comment, str) else [str(each) for each in comment]
+    return {'inherited': any(each.startswith(INHERITED) for each in said),
+            'predicted': any(each.startswith(PREDICTED) for each in said)}
+
+
 class Environment:
     """A service life: its events, their sources, and what was issued.
 
@@ -107,7 +125,8 @@ class Environment:
         occurrence, in seconds), `occurrences`, `location` ('' for none)
         and `sources`. Each source has `object` (its name in the
         project), `class`, `label` ('SIM', 'HARDWARE' or None when not
-        known), `sha256`, `weight` and `uncertainty_db`.
+        known), `inherited` and `predicted` (absent in one added before
+        they were kept), `sha256`, `weight` and `uncertainty_db`.
     specifications : list of dict
         What was issued, each with `name`, `event` and `revisions`; each
         revision with `revision` (A, B, ...), the names of the
@@ -204,11 +223,14 @@ class Environment:
     # ---- sources -----------------------------------------------------------
 
     def add_source(self, event: str, name: str, obj: Any, source_class: str,
-                   weight: float = 1.0, uncertainty_db: float = 0.0) -> dict[str, Any]:
+                   weight: float = 1.0, uncertainty_db: float = 0.0,
+                   made_from: Iterable[Any] = ()) -> dict[str, Any]:
         """Name an object of the project as a source of an event.
 
-        Its measured-or-simulated label and its content hash are read from
-        the object, never typed.
+        Its measured-or-simulated label, its content hash and whether it is
+        inherited or predicted are read from the object, never typed. A
+        source of the class 'table' is inherited and one of the class
+        'model' predicted, whatever its comment says.
 
         Parameters
         ----------
@@ -226,6 +248,9 @@ class Environment:
         uncertainty_db : float, default 0
             Decibels a combination adds to it for what is not known of it.
             The default, none, is this project's own.
+        made_from : iterable, optional
+            The objects it was computed from, whose comments count as its
+            own does.
 
         Returns
         -------
@@ -237,8 +262,12 @@ class Environment:
             raise ValueError(f'a source is one of {", ".join(CLASSES)}, not {source_class!r}')
         if any(source['object'] == name for source in held['sources']):
             raise ValueError(f'{name!r} is already a source of {event!r}')
+        marks = marks_of(obj, *made_from)
         source = {'object': _text(name, 'a source'), 'class': source_class,
-                  'label': getattr(obj, 'source', None), 'sha256': content_hash(obj),
+                  'label': getattr(obj, 'source', None),
+                  'inherited': source_class == 'table' or marks['inherited'],
+                  'predicted': source_class == 'model' or marks['predicted'],
+                  'sha256': content_hash(obj),
                   'weight': _number(weight, "a source's weight"),
                   'uncertainty_db': _number(uncertainty_db,
                                             "a source's uncertainty adder in dB")}
@@ -271,6 +300,14 @@ class Environment:
                 out[each['name'], name] = (UNCHANGED if hashes[name] == source['sha256']
                                            else CHANGED)
         return out
+
+    def source_of(self, event: str, name: str, sha256: str) -> dict[str, Any] | None:
+        """The source of an event that is the object of this name and this
+        content; None when it lists none. One of the name whose content has
+        changed since it was added is not the one it lists."""
+        return next((source for each in self.events if each['name'] == event
+                     for source in each['sources']
+                     if source['object'] == name and source['sha256'] == sha256), None)
 
     # ---- what is issued ----------------------------------------------------
 

@@ -45,7 +45,7 @@ from .core.data_index import digest as digest_file
 from .core.data_index import now as _index_now
 from .core.derivation import DerivationRecord
 from .core.element_shapes import ElementShapeSet
-from .core.environment import Environment
+from .core.environment import Environment, marks_of
 from .core.field_limit import CONFIDENCE as _FIELD_CONFIDENCE
 from .core.field_limit import COVERAGE as _FIELD_COVERAGE
 from .core.field_limit import MAX_BREAKPOINTS as _FIELD_BREAKPOINTS
@@ -11669,8 +11669,37 @@ class Project(dict):
         source = self.name_of(source)
         if isinstance(self[source], (Environment, DerivationRecord)):
             raise ValueError(f'{source!r} holds no data to derive from')  # noqa: TRY004
-        held.add_source(event, source, self[source], source_class, weight, uncertainty_db)
+        held.add_source(event, source, self[source], source_class, weight, uncertainty_db,
+                        self._made_from(source))
         return source
+
+    def _made_from(self, name: str) -> list[Any]:
+        """Every object `name` was computed from that the project still
+        holds, through any number of steps."""
+        seen, waiting = {name}, [name]
+        while waiting:
+            made = self.provenance.get(waiting.pop()) or {}
+            for before in (made.get('source'),
+                           *_names_read(made.get('verb') or '', made.get('params') or {})):
+                if isinstance(before, str) and before not in seen:
+                    seen.add(before)
+                    waiting.append(before)
+        return [self[each] for each in seen - {name} if each in self]
+
+    def _said_of_source(self, record: DerivationRecord, name: str, sha256: str
+                        ) -> dict[str, Any]:
+        """What a step says of an object it reads beside its label: its
+        class and marks as the record's environment has them; for one it
+        does not list, only a mark its comment or that of what it was made
+        from gives, since nothing says that it is not a table or a model's."""
+        life = self.get(record.environment)
+        source = (life.source_of(record.event, name, sha256)
+                  if isinstance(life, Environment) else None)
+        if source is not None:
+            return {key: source[key] for key in ('class', 'inherited', 'predicted')
+                    if key in source}
+        return {key: True for key, said in marks_of(self.get(name), *self._made_from(name)).items()
+                if said}
 
     def start_derivation(self, environment: Any, event: str, name: str | None = None,
                          revises: Any = None, keep: int = 0) -> str:
@@ -11758,8 +11787,11 @@ class Project(dict):
             return {'name': each, 'sha256': sha256, 'fingerprint': fingerprint,
                     'label': getattr(self[each], 'source', None)}
 
-        return record.append_step(stage, operation, params, chosen,
-                                  [entry(each) for each in reads],
+        read = [entry(each) for each in reads]
+        read = [{**self._said_of_source(record, each['name'], each['sha256']), **each}
+                if isinstance(each, Mapping) and each.get('name') and each.get('sha256')
+                else each for each in read]
+        return record.append_step(stage, operation, params, chosen, read,
                                   [entry(each) for each in produced], note, references,
                                   quality, presets)
 
