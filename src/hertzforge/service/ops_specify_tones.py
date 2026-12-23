@@ -838,7 +838,8 @@ def _write_mixed(project: Any, op_id: str, params: Mapping[str, Any], step: Any,
 def _to_issue(mixed: Any, floor: str) -> str:
     """What issuing it needs: the step makes two objects, and one is issued."""
     return ('' if mixed.tones is None else
-            f'To issue it, name {floor}: the sines are linked beside it and are not hashed with it.')
+            f'To issue it, name {floor}: the record that is issued holds the hash of the sines '
+            'beside it.')
 
 
 def mixed_specification(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -864,7 +865,7 @@ def mixed_specification(project: Any, params: dict[str, Any]) -> list[dict]:
                 floor, _as_matched(tones, carrier), params['seconds'],
                 sweep_seconds=params['sweep_seconds'] or None,
                 mode=LOG if params['sweep'] == 'log' else LINEAR, fixed_hz=params['fixed_hz'],
-                exclusion=params['exclusion_hz'])
+                exclusion=params['exclusion'])
             mixed.floor.source = _label_of(floor, tones, carrier)
         views = _write_mixed(project, 'project.mixed_specification', params, step, mixed,
                              'Mixed Specification')
@@ -941,7 +942,7 @@ def replication_reference(project: Any, params: dict[str, Any]) -> list[dict]:
     history = project[name]
     records = (chosen_records(params['records'], history.num_records)
                if params['records'].strip() else list(range(history.num_records)))
-    keep = spans(params['part'], 'the part kept')
+    keep = spans(params['trim'], 'the part kept')
     if len(keep) > 1:
         raise bad_request('a reference is one unbroken part of the record: a gap is never '
                           'closed up')
@@ -1137,7 +1138,7 @@ def suggest_taper(project: Any, given: Mapping[str, Any]) -> dict[str, Any]:
     if params['source'] not in project:
         raise refused(f'the project has no object {params["source"]!r}')
     history = project[params['source']]
-    keep = spans(params['part'], 'the part kept')
+    keep = spans(params['trim'], 'the part kept')
     clock = np.asarray(history.abscissa)
     low, high = keep[0] if keep else (clock[0], clock[-1])
     rows = np.real(history.ordinate[:, (clock >= low) & (clock <= high)])
@@ -1211,7 +1212,7 @@ OPERATIONS = (
                       unit='s', min=0.0, step=10.0),
                 Param('fixed_hz', 'Fixed when it moves no more than', 'number', default=FIXED_HZ,
                       unit='Hz', min=0.0, step=0.5),
-                Param('exclusion_hz', 'Left out of the floor beside a tone', 'number',
+                Param('exclusion', 'Left out of the floor beside a tone', 'number',
                       default=EXCLUSION, unit='Hz', min=0.0, step=0.5), INSIDE),
         outputs=('spectrum', 'table', 'reading'), run=mixed_specification, previews=True),
     Operation(
@@ -1234,7 +1235,7 @@ OPERATIONS = (
                 'is not Gaussian, and this does. A scale needs a reason and a person\'s '
                 'acceptance. A gap is refused, never closed up. The peaks say whether a shaker '
                 'can follow it.',
-        params=(SOURCE, RECORDS, Param('part', 'Part kept, s ("2-9.5")', 'string', default=''),
+        params=(SOURCE, RECORDS, Param('trim', 'Part kept, s ("2-9.5")', 'string', default=''),
                 LEAVE_OUT, Param('remove_mean', 'Remove the mean', 'boolean', default=False),
                 Param('taper_s', 'Taper at each end', 'number', default=0.0, unit='s', min=0.0,
                       step=0.1, suggest='project.suggest_taper'),

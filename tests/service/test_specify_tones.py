@@ -15,6 +15,7 @@ from hertzforge import Project
 from hertzforge.core.averaging import Averaging
 from hertzforge.core.data import HARDWARE, SIM, Specification, TimeHistory, TransientSpecification
 from hertzforge.core.derivation import replay
+from hertzforge.core.environment import content_hash
 from hertzforge.core.replication_condition import condition, peak_check
 from hertzforge.core.sine import LOG
 from hertzforge.core.specify_findings import SpecifyFinding
@@ -121,6 +122,7 @@ def notes(views):
 
 
 def kinds_of(step):
+    """The findings of a step where an issue reads them, `quality[i]['findings']`."""
     return [each['kind'] for entry in step['quality'] for each in entry.get('findings', ())]
 
 
@@ -398,7 +400,7 @@ def test_more_tones_than_a_test_plays_is_said(lifted):
 def test_the_whole_route_replays_and_does_not_when_a_source_changed(lifted):
     run(lifted, 'project.find_tones', classes=CLASSES, **BOTH)
     mixed(lifted, margin=3.0)
-    run(lifted, 'project.replication_reference', source='Run 1', part='1-9', taper_s=0.5,
+    run(lifted, 'project.replication_reference', source='Run 1', trim='1-9', taper_s=0.5,
         derivation='Record')
     said = replay(lifted, lifted['Record'])
     assert said['matches'] and said['identical']
@@ -426,7 +428,11 @@ def test_an_agents_classes_wait_for_a_person(project):
     with pytest.raises(ProtocolError, match='an agent chose .*classes in step 1'):
         run(project, 'project.issue_derivation', **issue)
     run(project, 'project.issue_derivation', approve_agent=True, **issue)
-    assert project['Record'].frozen
+    record = project['Record']
+    assert record.frozen
+    # the sines are made by the step that made the floor, so the sealed record holds their hash
+    made = {each['name']: each['sha256'] for each in record.steps[-1]['produced']}
+    assert made[f'{name} Sines'] == content_hash(project[f'{name} Sines'])
     # the sines are found by name once the floor has gone to its environment's group
     assert seeds.seed(project, name, 'mixed', tones=f'{name} Sines')
     with pytest.raises(ProtocolError, match='takes no more steps'):
@@ -494,7 +500,7 @@ def flown():
 
 
 def test_the_reference_is_the_conditioned_record_and_seeds_replication(flown, validate):
-    views = run(flown, 'project.replication_reference', source='Run', records='1', part='2-12',
+    views = run(flown, 'project.replication_reference', source='Run', records='1', trim='2-12',
                 taper_s=1.0, high_pass=10.0, sample_rate=4096.0, at_rest=True,
                 derivation='Record')
     wire_views(views, validate)
@@ -555,12 +561,12 @@ def test_there_is_no_time_compression_to_ask_for():
 
 
 def test_a_gap_is_refused_and_the_longest_run_named(flown):
-    for given in ({'leave_out': '5-5.1'}, {'leave_out': '5-5.1', 'part': '4-9'}):
+    for given in ({'leave_out': '5-5.1'}, {'leave_out': '5-5.1', 'trim': '4-9'}):
         with pytest.raises(ProtocolError, match=r'never bridged.*longest unbroken run is 5\.1'):
             run(flown, 'project.replication_reference', source='Run', **given)
     with pytest.raises(ProtocolError, match='never closed up'):
-        run(flown, 'project.replication_reference', source='Run', part='1-4; 6-9')
-    run(flown, 'project.replication_reference', source='Run', leave_out='5-5.1', part='6-20')
+        run(flown, 'project.replication_reference', source='Run', trim='1-4; 6-9')
+    run(flown, 'project.replication_reference', source='Run', leave_out='5-5.1', trim='6-20')
     assert flown['Run Reference'].abscissa[0] == pytest.approx(6.0)
 
 
@@ -591,7 +597,7 @@ def test_each_suggestion_comes_with_its_reason(project, flown):
     assert ops.suggest_taper(flown, form)['value'] == pytest.approx(1.5, rel=1e-3)
     ten = ops.suggest_taper(flown, {**form, 'high_pass': 5.0})
     assert ten['value'] == 2.0 and '10 periods of the 5 Hz' in ten['reason']
-    held = ops.suggest_taper(flown, {**form, 'high_pass': 5.0, 'part': '1-5'})
+    held = ops.suggest_taper(flown, {**form, 'high_pass': 5.0, 'trim': '1-5'})
     assert held['value'] == pytest.approx(1.0, rel=1e-3) and 'may not bring' in held['reason']
     flown['Run'].ordinate[:, [0, -1]] = 0.0
     assert ops.suggest_taper(flown, form)['value'] == 0.0
