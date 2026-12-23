@@ -40,7 +40,7 @@ import difflib
 import json
 from collections import OrderedDict
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from typing import Any
+from typing import Any, NamedTuple
 
 from .canonical import canonical, checked_choice, digest, now, plain
 from .canonical import text as _text
@@ -54,6 +54,7 @@ from .fingerprint import (
     check_tolerance,
     compare,
 )
+from .specify_findings import ACTIONS, SEVERITIES, SpecifyFinding
 
 #: the record's schema
 SCHEMA = 'hertzforge-derivation/1'
@@ -107,6 +108,10 @@ def _quality_entries(entries: Iterable[Any], read: Collection[str]) -> list[dict
     out = []
     for entry in entries:
         held = plain(entry)
+        if isinstance(held, dict) and held.get('findings'):
+            # read back as it will be listed, so one that cannot be is refused here
+            held['findings'] = [SpecifyFinding.from_dict(each).as_dict()
+                                for each in held['findings']]
         if not isinstance(held, dict) or held.get('record') not in read:
             raise ValueError('a quality entry is a mapping that names, as its `record`, an object '
                              'the step read')
@@ -434,8 +439,12 @@ class DerivationRecord:
             time analyzed), `frames`, `frames_unmasked`,
             `equivalent_frames`, `repairs` (a mapping each: `kind`,
             `channel`, `samples` and whatever else says what was changed),
-            `bands_not_valid` ({channel: [[low, high], ...]} in Hz) and
-            `notes`. Anything else in one is kept and not printed.
+            `bands_not_valid` ({channel: [[low, high], ...]} in Hz),
+            `notes` and `findings` (a mapping each, as
+            `core.specify_findings.SpecifyFinding.as_dict` gives it; one
+            that blocks an issue waits for a person until it is accepted by
+            its name, `open_findings`). Anything else in one is kept, and a
+            report prints it by its key.
         presets : iterable of mapping, optional
             The named presets it used, a mapping each: `name`, `reference`
             (what it was read from, or blank for one with no published
@@ -666,16 +675,180 @@ class DerivationRecord:
     __hash__ = None                                      # type: ignore[assignment]
 
 
+class OpenFinding(NamedTuple):
+    """Something of a derivation that is still open.
+
+    Attributes
+    ----------
+    stage : str
+        The stage it is at.
+    finding : str
+        What was found, in words: the name it is accepted by.
+    action : str
+        What clears it.
+    accepts : bool
+        Whether a person accepting it by name settles it.
+    severity : str
+        One of `core.specify_findings.SEVERITIES`.
+    step : int or None
+        The step it was found by or is about, from 0; None for one that is
+        about no one step.
+    effect : str
+        What it would do to the result; '' when `finding` says it.
+    """
+
+    stage: str
+    finding: str
+    action: str
+    accepts: bool
+    severity: str = 'blocks'
+    step: int | None = None
+    effect: str = ''
+
+
 def findings(objects: Mapping[str, Any], record: DerivationRecord | None,
-             environment: Any = None, event: Mapping[str, Any] | None = None
-             ) -> list[tuple[str, str, str, bool]]:
-    """What waits for a person in a derivation, in the order of the stages.
+             environment: Any = None, event: Mapping[str, Any] | None = None,
+             specification: str | None = None) -> list[tuple[str, str, str, bool]]:
+    """What waits for a person in a derivation, in the order of the stages:
+    those of `open_findings` that block an issue. A record is not issued
+    while one waits (`Project.issue_derivation`).
+
+    Parameters
+    ----------
+    objects, record, environment, event, specification
+        As `open_findings` takes them.
+
+    Returns
+    -------
+    list of (str, str, str, bool)
+        The stage, the finding, what is done about it unless a person says
+        otherwise, and whether accepting it by name settles it. One
+        accepted in the record no longer waits.
+    """
+    return [each[:4] for each in open_findings(objects, record, environment, event,
+                                                 specification)
+            if each.severity == 'blocks']
+
+
+def _stand_ins(steps: Sequence[Mapping[str, Any]], stale: Collection[int],
+               objects: Mapping[str, Any]) -> set[int]:
+    """Those of the stale steps a later step stands in for: the same
+    operation run again at the same stage, on what the stale one read, on
+    what a stand-in made in its place, or, when nothing it read is in the
+    project any more, on anything. Run on another record it is other work, and
+    stands in for nothing."""
+    instead: dict[str, set[str]] = {}
+    out = set()
+    for k in sorted(stale):
+        step = steps[k]
+        read = {entry['name'] for entry in step['reads']}
+        wanted = read | {name for each in read for name in instead.get(each, ())}
+        free = not any(name in objects for name in read)
+        again = [j for j in range(k + 1, len(steps)) if j not in stale
+                 and steps[j]['stage'] == step['stage']
+                 and steps[j]['operation'] == step['operation']
+                 and (free or wanted & {entry['name'] for entry in steps[j]['reads']})]
+        if again:
+            out.add(k)
+            made = {entry['name'] for j in again for entry in steps[j]['produced']}
+            for entry in step['produced']:
+                instead.setdefault(entry['name'], set()).update(made)
+    return out
+
+
+def _links_changed(objects: Mapping[str, Any], steps: Sequence[Mapping[str, Any]]
+                   ) -> dict[tuple[str, str | None], list[int]]:
+    """{(name, hash now): steps} of what a step could look up from what it
+    read (its `linked`: a geometry, a channel table, a shape set) and is not now
+    as it was then; None for one that is gone. One a later step of the
+    derivation left as it is now has not changed since."""
+    now_there: dict[str, str | None] = {}
+    out: dict[tuple[str, str | None], list[int]] = {}
+    for k, step in enumerate(steps):
+        for entry in step.get('linked', ()):
+            name = entry['name']
+            if name not in now_there:
+                now_there[name] = content_hash(objects[name]) if name in objects else None
+            found = now_there[name]
+            if found == entry['sha256'] or any(
+                    made['name'] == name and made['sha256'] == found
+                    for later in steps[k + 1:] for made in later['produced']):
+                continue
+            out.setdefault((name, found), []).append(k)
+    return out
+
+
+def _found_by_steps(steps: Sequence[Mapping[str, Any]], stale: Collection[int]
+                    ) -> list[OpenFinding]:
+    """The findings the steps recorded of the records they read; not those of
+    a step run again since on the same records, whose own findings stand."""
+    out = []
+    for k, step in enumerate(steps):
+        if k in stale:
+            continue
+        for entry in step.get('quality', ()):
+            for held in entry.get('findings') or ():
+                found = SpecifyFinding.from_dict(
+                    {**held, 'record_name': held.get('record_name') or entry['record']})
+                ways = [ACTIONS[each].rstrip('.') for each in
+                        (found.default_action, *found.actions) if each != 'review']
+                out.append(OpenFinding(
+                    step['stage'], found.name,
+                    f'Do step {k + 1} again' + (f' ({"; or ".join(ways)})' if ways else ''),
+                    True, found.severity, k, '' if found.measured is None else found.effect))
+    return out
+
+
+def _made_by(steps: Sequence[Mapping[str, Any]], before: int, name: str) -> int | None:
+    """The last step before `before` that produced `name`."""
+    return next((k for k in range(before - 1, -1, -1)
+                 if any(entry['name'] == name for entry in steps[k]['produced'])), None)
+
+
+def _rests_on(steps: Sequence[Mapping[str, Any]], specification: str | None) -> set[int]:
+    """The steps an object rests on: the last to make it, and every one that
+    made what those read. Empty for one no step made."""
+    out: set[int] = set()
+    waiting = [] if specification is None else [_made_by(steps, len(steps), specification)]
+    while waiting:
+        k = waiting.pop()
+        if k is not None and k not in out:
+            out.add(k)
+            waiting += [_made_by(steps, k, entry['name']) for entry in steps[k]['reads']]
+    return out
+
+
+def _done_again(steps: Sequence[Mapping[str, Any]], rests: Collection[int]) -> set[int]:
+    """The steps whose findings no longer stand: the same operation was run
+    again at the same stage on the same records, and nothing that stands
+    was made from what they gave."""
+    def key(step: Mapping[str, Any]) -> tuple:
+        return (step['stage'], step['operation'],
+                tuple(sorted(entry['name'] for entry in step['reads'])))
+
+    last = {key(step): k for k, step in enumerate(steps)}
+    stands: set[int] = set(rests)
+    for k in range(len(steps) - 1, -1, -1):
+        if last[key(steps[k])] == k or k in stands:
+            stands.add(k)
+            stands |= {made for entry in steps[k]['reads']
+                       if (made := _made_by(steps, k, entry['name'])) is not None}
+    return set(range(len(steps))) - stands
+
+
+def open_findings(objects: Mapping[str, Any], record: DerivationRecord | None,
+                  environment: Any = None, event: Mapping[str, Any] | None = None,
+                  specification: str | None = None) -> list[OpenFinding]:
+    """Everything still open in a derivation, in the order of the stages and,
+    at each, the worst first: what changed since a step used it, what an
+    agent chose, and what the steps found of the records they read.
 
     A finding on an object, an event or a source names its content, so
     accepting one change does not accept the next. A step whose inputs, or
     whose event or source, changed since it used them waits until the same
-    operation is run again at its stage. A record is not issued while one
-    waits (`Project.issue_derivation`).
+    operation is run again at its stage, and so does one whose linked
+    geometry, channel table or shape set changed or is gone. An object linked
+    since a step ran is not a change to what it used.
 
     Parameters
     ----------
@@ -687,61 +860,78 @@ def findings(objects: Mapping[str, Any], record: DerivationRecord | None,
         The one the event is in; None when it is not in the project.
     event : dict, optional
         The event, as the environment has it now; None when it has none.
+    specification : str, optional
+        What is to be issued; what the last step made when omitted, as an
+        issue takes it. A step it rests on is not stood in for by a
+        later run of the same operation, which made something else.
 
     Returns
     -------
-    list of (str, str, str, bool)
-        The stage, the finding, what is done about it unless a person says
-        otherwise, and whether accepting it by name settles it. One
-        accepted in the record no longer waits.
+    list of OpenFinding
+        One accepted in the record is not among them. An issued record has
+        none, unless it was changed after it was issued.
     """
     if record is not None and record.frozen:
-        return [] if record.intact else [
-            ('check_issue', 'The record was changed after it was issued',
-             'Start the next revision from it, by name', False)]
-    out: list[tuple[str, str, str, bool]] = []
+        return [] if record.intact else [OpenFinding(
+            'check_issue', 'The record was changed after it was issued',
+            'Start the next revision from it, by name', False)]
+    out: list[OpenFinding] = []
+
+    def say(stage: str, finding: str, action: str, accepts: bool,
+            step: int | None = None) -> None:
+        out.append(OpenFinding(stage, finding, action, accepts, step=step))
 
     def current(name: str) -> str:
         return content_hash(objects[name])[:8]
 
     if record is not None and environment is None:
-        out.append(('sources', f'The environment {record.environment} is not in the project',
-                    'Put it back, or start the derivation again', True))
+        say('sources', f'The environment {record.environment} is not in the project',
+            'Put it back, or start the derivation again', True)
     elif record is not None and event is None:
-        out.append(('sources', f'{record.environment} has no event {record.event} now',
-                    'Add the event again, or start the derivation again', True))
+        say('sources', f'{record.environment} has no event {record.event} now',
+            'Add the event again, or start the derivation again', True)
     if environment is not None and event is not None:
         for (_event, name), state in environment.source_states(objects, event['name']).items():
             if state == MISSING:
-                out.append(('sources', f'{name} is not in the project', 'Remove the source', True))
+                say('sources', f'{name} is not in the project', 'Remove the source', True)
             elif state == CHANGED:
-                out.append(('sources', f'{name} changed since it was added ({current(name)})',
-                            'Remove the source and add it as it is now', True))
+                say('sources', f'{name} changed since it was added ({current(name)})',
+                    'Remove the source and add it as it is now', True)
     waiting = ([] if environment is None or event is None
                else environment.unapproved(event['name']))
     if waiting:
-        out.append(('sources', 'An agent chose ' + ', '.join(
+        say('sources', 'An agent chose ' + ', '.join(
             f'{value} of {of}' for of, value in waiting),
-            'Look at each, and approve them to issue', False))
+            'Look at each, and approve them to issue', False)
     if record is None:
         return out
     steps = record.steps
+    if specification is None and steps and len(steps[-1]['produced']) == 1:
+        specification = steps[-1]['produced'][0]['name']
+    rests = _rests_on(steps, specification)
 
     def left(stale: Collection[int]) -> list[int]:
-        """Those of these steps that no later run of the same operation at the same stage
-        stands in for."""
-        again = {(step['stage'], step['operation']): k for k, step in enumerate(steps)
-                 if k not in stale}
-        return [k for k in sorted(stale)
-                if again.get((steps[k]['stage'], steps[k]['operation']), -1) < k]
+        """Those of these steps that no later run stands in for."""
+        return sorted(set(stale) - (_stand_ins(steps, stale, objects) - rests))
 
     hashes = record.current_inputs(objects)
     for name in record.changed_in_place(hashes):
         del hashes[name]
     for k in left(record.invalidated(hashes)):
-        out.append((steps[k]['stage'], (f'Step {k + 1} rests on what has changed since ('
-                    f'{digest(hashes)[:8]})'),
-                    'Do the step again', True))
+        say(steps[k]['stage'], (f'Step {k + 1} rests on what has changed since ('
+                                f'{digest(hashes)[:8]})'), 'Do the step again', True, k)
+
+    def used_by(waits: list[int]) -> str:
+        return f'step{"s" * (len(waits) != 1)} {", ".join(str(k + 1) for k in waits)}'
+
+    for (name, sha256), touched in _links_changed(objects, steps).items():
+        waits = left(record.invalidated({}, touched))
+        if waits:
+            say(steps[waits[0]]['stage'],
+                (f'{name}, linked to what was read, '
+                 f'{"is gone" if sha256 is None else "changed"} since {used_by(waits)} used it '
+                 f'({"not in the project" if sha256 is None else sha256[:8]})'),
+                'Do the step again', True, waits[0])
     if event is not None:
         listed = {source['object']: source_hash(source) for source in event['sources']}
         now_hash = event_hash(event)
@@ -756,38 +946,39 @@ def findings(objects: Mapping[str, Any], record: DerivationRecord | None,
         for what, sha256, touched in changes:
             waits = left(record.invalidated({}, touched)) if touched else []
             if waits:
-                numbers = ', '.join(str(k + 1) for k in waits)
-                out.append((steps[waits[0]]['stage'],
-                            (f'{what} was changed after step{"s" * (len(waits) != 1)} {numbers} '
-                            f'used it ({"not listed now" if sha256 is None else sha256[:8]})'),
-                            'Do the step again', True))
+                say(steps[waits[0]]['stage'],
+                    (f'{what} was changed after {used_by(waits)} '
+                     f'used it ({"not listed now" if sha256 is None else sha256[:8]})'),
+                    'Do the step again', True, waits[0])
     latest = {entry['name']: (k, entry['sha256']) for k, step in enumerate(steps)
               for entry in step['produced']}
     for name, (k, recorded) in latest.items():
         if name in objects and content_hash(objects[name]) != recorded:
-            out.append((steps[k]['stage'], (f'{name} changed since step {k + 1} made it '
-                                           f'({current(name)})'),
-                        'Record the change as a step, or do the step again', False))
+            say(steps[k]['stage'], (f'{name} changed since step {k + 1} made it '
+                                    f'({current(name)})'),
+                'Record the change as a step, or do the step again', False, k)
+    out += _found_by_steps(steps, _done_again(steps, rests))
     if record.supersedes is not None and environment is not None:
         entry = next((each for each in environment.specifications
                       if any(revision['record_sha256'] == record.supersedes['sha256']
                              for revision in each['revisions'])), None)
         last = None if entry is None else entry['revisions'][-1]
         if last is not None and last['record_sha256'] != record.supersedes['sha256']:
-            out.append(('check_issue', (f'Revision {last["revision"]} was issued after revision '
-                        f'{record.supersedes["revision"]}, which this one starts from'),
-                        (f'Start again from revision {last["revision"]}, or see that what it '
-                        'changed is here'), True))
+            say('check_issue', (f'Revision {last["revision"]} was issued after revision '
+                                f'{record.supersedes["revision"]}, which this one starts from'),
+                (f'Start again from revision {last["revision"]}, or see that what it '
+                 'changed is here'), True)
     accepted = {each['finding'] for each in record.acceptances}
-    out = [each for each in out if not (each[3] and each[1] in accepted)]
+    out = [each for each in out if not (each.accepts and each.finding in accepted)]
     asked = record.unapproved()
     if asked:
         # accepting it by name would not do: issuing asks for the approval all the same
-        out.append(('check_issue', 'An agent chose ' + ', '.join(
+        say('check_issue', 'An agent chose ' + ', '.join(
             f'{param} in step {k + 1}' for k, param in asked),
-            'Look at each, and approve them to issue', False))
+            'Look at each, and approve them to issue', False)
     order = {stage: k for k, stage in enumerate(STAGES)}
-    return sorted(out, key=lambda each: order[each[0]])
+    worst = {severity: k for k, severity in enumerate(SEVERITIES)}
+    return sorted(dict.fromkeys(out), key=lambda each: (order[each.stage], worst[each.severity]))
 
 
 def diff(first: DerivationRecord, second: DerivationRecord) -> list[dict[str, Any]]:

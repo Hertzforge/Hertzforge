@@ -33,6 +33,14 @@ KINDS = {'random': 'an autospectral density',
          'shock': 'a shock response spectrum',
          'replication': 'a time history to replicate'}
 
+#: the types of object each kind of event is specified by
+_MADE_OF = {
+    'random': ('Specification',),
+    'random_and_tones': ('Specification', 'SineSweepSpecification'),
+    'shock': ('ShockSpecification', 'TransientSpecification'),
+    'replication': ('TransientSpecification',),
+}
+
 #: the classes of source: measured in service, measured on a test article in
 #: a laboratory, computed by a model, or taken from a table or an earlier
 #: profile
@@ -450,19 +458,84 @@ class Environment:
             'sha256': made['sha256'], 'record': name, 'record_sha256': record.sha256,
             'by': record.issued['by'], 'at': record.issued['at']})
 
-    def plan(self) -> list[dict[str, Any]]:
-        """What the environment will issue: per event, `event`, `kind`,
-        `form` (what it is specified as), `total_s` (its duration times its
-        occurrences), `sources` (how many), `issued` (each specification
-        issued from it, with its latest revision) and `needs`, what is
-        missing before one can be derived ('' for nothing)."""
-        return [{'event': event['name'], 'kind': event['kind'], 'form': KINDS[event['kind']],
-                 'total_s': event['duration_s'] * event['occurrences'],
-                 'sources': len(event['sources']),
-                 'issued': [(each['name'], each['revisions'][-1]['revision'])
-                            for each in self.specifications if each['event'] == event['name']],
-                 'needs': '' if event['sources'] else 'it has no sources'}
-                for event in self.events]
+    def plan(self, objects: Mapping[str, Any] | None = None) -> list[dict[str, Any]]:
+        """What the environment will issue, an event at a time.
+
+        Parameters
+        ----------
+        objects : mapping, optional
+            The project, to read its derivations from. Without it the
+            status goes by what is issued alone.
+
+        Returns
+        -------
+        list of dict
+            Per event: `event`, `kind`, `form` (what it is specified as),
+            `total_s` (its duration times its occurrences), `sources` (how
+            many), `issued` (each specification issued from it, with its
+            latest revision), `open` (the derivations not issued yet, by
+            name), `status` in words, and `needs`, what is missing before
+            the next revision is issued ('' for nothing).
+        """
+        from .derivation import DerivationRecord, next_revision
+
+        out = []
+        own = next((name for name, obj in (objects or {}).items() if obj is self), None)
+        for event in self.events:
+            issued = [(each['name'], each['revisions'][-1]['revision'])
+                      for each in self.specifications if each['event'] == event['name']]
+            open_ = {name: obj for name, obj in (objects or {}).items()
+                     if isinstance(obj, DerivationRecord) and not obj.frozen
+                     and obj.environment == own and obj.event == event['name']}
+            status = [f'{name} issued as revision {revision}' for name, revision in issued]
+            status += [('Revision ' + (next_revision(record.supersedes['revision'])
+                                       if record.supersedes else 'A') + f' in work in {name}')
+                       for name, record in open_.items()]
+            out.append({
+                'event': event['name'], 'kind': event['kind'], 'form': KINDS[event['kind']],
+                'total_s': event['duration_s'] * event['occurrences'],
+                'sources': len(event['sources']), 'issued': issued, 'open': list(open_),
+                'status': '; '.join(status) or 'Not started',
+                'needs': '; '.join(self._needs(objects or {}, event, issued, open_))})
+        return out
+
+    def _needs(self, objects: Mapping[str, Any], event: Mapping[str, Any],
+               issued: Iterable[tuple[str, str]], open_: Mapping[str, Any]) -> list[str]:
+        """What an event waits for before its next issue, in words."""
+        from .derivation import findings
+
+        if not event['sources']:
+            return ['it has no sources']
+        out = []
+        if objects and not issued and not open_:
+            out.append('start a derivation')
+        for name, record in open_.items():
+            waiting = len(findings(objects, record, self, event))
+            if not record.steps:
+                out.append(f'derive it in {name}')
+            elif waiting:
+                out.append(f'settle {waiting} finding{"s" * (waiting != 1)} in {name}')
+            else:
+                out.append(f'issue {name}')
+        for each in self.specifications:
+            if each['event'] == event['name']:
+                made = objects.get(each['revisions'][-1]['specification'])
+                kind = type(made).__name__
+                if made is not None and kind not in _MADE_OF[event['kind']]:
+                    out.append(f'{each["name"]} is a {kind}, which {event["kind"]} events are '
+                               'not specified as')
+        return out
+
+    def superseded_by(self, revision: Mapping[str, Any]) -> str | None:
+        """The latest revision of the same specification, when it is not
+        this one."""
+        for each in self.specifications:
+            if any(held['record_sha256'] == revision['record_sha256']
+                   for held in each['revisions']):
+                last = each['revisions'][-1]
+                return None if last['record_sha256'] == revision['record_sha256'] \
+                    else last['revision']
+        return None
 
     # ---- the project's part ------------------------------------------------
 
