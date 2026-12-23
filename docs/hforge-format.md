@@ -712,7 +712,10 @@ records it read were worth to it, each `{"record"}`, an object read, with
 any of `channels`, `share_used` and `share_valid` (0 to 1), `frames`,
 `frames_unmasked`, `equivalent_frames`, `repairs` (each with `kind`,
 `channel` and `samples`), `bands_not_valid` (`{channel: [[low, high],
-...]}`, Hz) and `notes`; and `presets`, the named presets it used, each
+...]}`, Hz), `notes` and `findings` (what a check found of the record, each
+with `kind`, `severity`, `blocks`, `look` or `note`, where, how much and what
+is done about it; one that blocks holds an issue until a person accepts it);
+and `presets`, the named presets it used, each
 `{"name", "reference", "sets"}`, the reference blank for one with no
 published source. `reads` and `produced` list objects by `name` and
 `sha256`, with `label`, `SIM` or `HARDWARE`, when it has one, a read also

@@ -25,6 +25,14 @@ action settles the finding and a person must choose. The default is then
 what stands until they do (a channel left out, a record looked at and not
 used), and not an answer. A default of `'review'` is always such a
 finding.
+
+**How much it matters.** `severity` is one of `SEVERITIES`: it blocks an
+issue until it is settled, it needs a look, or it is a note. One not given
+follows from the rest (`severity_of`): a finding only a person can settle
+blocks. The operation that records findings in a derivation puts them in its
+step's quality (`core.derivation.DerivationRecord.append_step`), and
+`core.derivation.open_findings` lists those still open. A person accepts one
+by its `name`.
 """
 
 from __future__ import annotations
@@ -68,6 +76,22 @@ ACTIONS: dict[str, str] = {
     'choose_another_segment': 'Take another part of the record.',
     'scale': 'Play the record at a lower level.',
     'use_another_station': 'Run it on a station with more reach.',
+}
+
+#: how much a finding matters, worst first, and what each means
+SEVERITIES: dict[str, str] = {
+    'blocks': 'Blocks issue',
+    'look': 'Needs a look',
+    'note': 'Note',
+}
+
+#: the kinds whose severity does not follow from who can settle them. A
+#: station that cannot run a specification does not make it wrong
+SEVERITY_OF: dict[str, str] = {
+    'pseudo_velocity': 'note',
+    # a check before issue against one station (`core.specify_check`)
+    'peak_force': 'look', 'peak_drive': 'look', 'target_missed': 'look',
+    'notched': 'look', 'not_synthesized': 'look', 'cannot_check': 'look',
 }
 
 #: every kind of finding: its title, its default action, the others
@@ -136,7 +160,25 @@ KINDS: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
         'Peak displacement over the limit', 'review',
         ('choose_another_segment', 'high_pass', 'scale',
          'use_another_station'), True),
+    # a check before issue against one station (`core.specify_check`)
+    'peak_force': ('Force over the rating', 'review',
+                   ('scale', 'use_another_station'), True),
+    'peak_drive': ('Drive over the limit', 'review',
+                   ('scale', 'use_another_station'), True),
+    'target_missed': ('Drives that do not reach the target', 'review',
+                      ('use_another_station',), True),
+    'notched': ('Limit channel over its profile', 'review', ('keep',), True),
+    'not_synthesized': ('No pulse meets it', 'review',
+                        ('use_another_station',), True),
+    'cannot_check': ('Cannot check', 'review', ('keep',), True),
 }
+
+
+def severity_of(kind: str, person_only: bool) -> str:
+    """How much a finding matters when its check does not say: what
+    `SEVERITY_OF` has for its kind, else that it blocks an issue when only a
+    person can settle it, and needs a look when a default action does."""
+    return SEVERITY_OF.get(kind, 'blocks' if person_only else 'look')
 
 
 def plain(value: Any) -> Any:
@@ -195,6 +237,8 @@ class SpecifyFinding:
         Whether no default action settles it, so a person must choose.
     details : dict
         Further numbers, by name.
+    severity : str
+        One of `SEVERITIES`; `severity_of` when not given.
     """
 
     kind: str
@@ -213,6 +257,7 @@ class SpecifyFinding:
     actions: tuple[str, ...] = ()
     person_only: bool = False
     details: dict[str, Any] = field(default_factory=dict)
+    severity: str = ''
 
     def __post_init__(self) -> None:
         if self.kind not in KINDS:
@@ -226,6 +271,11 @@ class SpecifyFinding:
         if self.default_action == 'review' and not self.person_only:
             raise ValueError('a finding left for review is one only a '
                              'person can settle')
+        if not self.severity:
+            object.__setattr__(self, 'severity', severity_of(self.kind, self.person_only))
+        if self.severity not in SEVERITIES:
+            raise ValueError(f'a finding is one of {", ".join(SEVERITIES)}, '
+                             f'not {self.severity!r}')
 
     @classmethod
     def of(cls, kind: str, **given: Any) -> SpecifyFinding:
@@ -246,9 +296,9 @@ class SpecifyFinding:
         """The kind, in words."""
         return KINDS[self.kind][0]
 
-    def describe(self) -> str:
-        """The finding in a line or two: what, where, how much, and what
-        it would do."""
+    @property
+    def _amount(self) -> str:
+        """The finding without its effect: what, on what, and how much."""
         where = ', '.join(x for x in (self.record_name, self.channel_name) if x)
         said = f'{self.title}{f" ({where})" if where else ""}'
         if self.measured is not None:
@@ -256,7 +306,28 @@ class SpecifyFinding:
                 f'{self.measured:.4g}', self.unit, self.measure) if x)
             if self.limit is not None:
                 said += f', against {self.limit:.4g}'
-        return f'{said}. {self.effect}'
+        return said
+
+    @property
+    def name(self) -> str:
+        """What it is accepted by, on one line: what, where, how much to
+        four figures, and its effect when nothing was measured. The same
+        check on the same data gives the same name."""
+        said = self._amount
+        for spans, unit in ((self.times, 's'), (self.bands, 'Hz')):
+            if spans:
+                low, high = spans[0]
+                more = len(spans) - 1
+                said += (f', at {low:.6g}' + (f' to {high:.6g}' if high != low else '')
+                         + f' {unit}' + (f' and {more} more' if more else ''))
+        if self.measured is None and self.effect:
+            said += f': {self.effect.rstrip(".")}'
+        return ' '.join(said.split())
+
+    def describe(self) -> str:
+        """The finding in a line or two: what, where, how much, and what
+        it would do."""
+        return f'{self._amount}. {self.effect}'
 
     def as_dict(self) -> dict[str, Any]:
         """The finding as JSON holds it."""

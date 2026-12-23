@@ -24,10 +24,12 @@ from hertzforge.core.derivation import (
     diff,
     findings,
     next_revision,
+    open_findings,
     replay,
 )
-from hertzforge.core.environment import content_hash
+from hertzforge.core.environment import Environment, content_hash
 from hertzforge.core.geometry import Geometry
+from hertzforge.core.specify_findings import SpecifyFinding
 
 A, B = 'a' * 64, 'b' * 64
 
@@ -690,3 +692,137 @@ def test_a_file_with_an_environment_or_a_record_says_it_needs_this_schema(tmp_pa
     p.save(tmp_path / 'p.hforge')
     with h5py.File(tmp_path / 'p.hforge') as f:
         assert f.attrs['hertzforge_schema'] == 9
+
+
+def change(p, kind):
+    """The linked object as it is after an edit in place."""
+    if kind == 'channel table':
+        p['Beside'].frame.loc[0, 'comment'] += ' again'
+    else:
+        p['Beside'].node_xyz[:] += 1.0
+
+
+def listed(p, specification=None):
+    life = p['Life']
+    return open_findings(p, p['Record'], life, life.event('Cruise'), specification)
+
+
+def with_a_record(p):
+    """The project with an environment, its event and an open record of it."""
+    p.add('Life', Environment())
+    p['Life'].add_event('Cruise', 'random', 60.0)
+    p.add('Record', DerivationRecord('Life', 'Cruise'))
+    return p
+
+
+def in_a_life(kind):
+    """`beside`, of an event of an environment, with a specification to issue."""
+    p, _run = beside(kind)
+    del p['Record']
+    with_a_record(p)
+    p.add('Spec', flat(2.0, Specification))
+    p.append_step('Record', 'reduce', 'test.beside', {}, {}, ['One'], ['Out'])
+    p.append_step('Record', 'combine', 'test.keep', {}, {}, ['Out'], ['Spec'])
+    return p
+
+
+@pytest.mark.parametrize('kind', ['geometry', 'active geometry', 'channel table'])
+def test_a_linked_object_that_changed_blocks_the_issue_until_accepted_by_name(kind):
+    p = in_a_life(kind)
+    change(p, kind)
+    with pytest.raises(ValueError, match='Beside, linked to what was read, changed since'):
+        p.issue_derivation('Record', 'A. Person')
+    assert not p['Record'].frozen
+    (found,) = listed(p)
+    assert (found.stage, found.severity, found.accepts, found.step) == ('reduce', 'blocks', True, 0)
+    assert 'steps 1, 2 used it' in found.finding, 'what was made from it waits with it'
+    p['Record'].accept(found.finding, 'A. Person')
+    # what was accepted is that change, not the next one
+    change(p, kind)
+    with pytest.raises(ValueError, match='Beside, linked to what was read, changed since'):
+        p.issue_derivation('Record', 'A. Person')
+    p['Record'].accept(listed(p)[0].finding, 'A. Person')
+    assert p.issue_derivation('Record', 'A. Person') == 'A'
+
+
+def test_a_linked_object_that_changed_stops_blocking_when_the_steps_are_done_again():
+    p = in_a_life('geometry')
+    change(p, 'geometry')
+    p.append_step('Record', 'reduce', 'test.beside', {}, {}, ['One'], ['Out'])
+    (found,) = listed(p, 'Spec')
+    assert 'used it' in found.finding, 'the specification still rests on the first'
+    p.append_step('Record', 'combine', 'test.keep', {}, {}, ['Out'], ['Spec'])
+    assert listed(p, 'Spec') == []
+    p.issue_derivation('Record', 'A. Person')
+
+
+def test_a_linked_object_that_is_gone_waits_and_one_linked_since_does_not():
+    p = in_a_life('active geometry')
+    p.add('Later', ChannelTable({'channel': [1], 'node': [1], 'direction': ['Z+'],
+                                 'unit': ['g'], 'comment': ['']}))
+    p.link('One', 'Later')
+    assert listed(p, 'Spec') == []
+    p.remove('Beside')
+    (found,) = listed(p, 'Spec')
+    assert 'Beside, linked to what was read, is gone since' in found.finding
+
+
+def test_the_same_operation_on_another_record_does_not_stand_in_for_a_stale_step():
+    p = Project()
+    for name in ('One', 'Two', 'From one', 'From two'):
+        p.add(name, flat(1.0))
+    with_a_record(p)
+    p.append_step('Record', 'reduce', 'test.scale', {}, {}, ['One'], ['From one'])
+    p['One'].ordinate[:] *= 2.0
+    p.append_step('Record', 'reduce', 'test.scale', {}, {}, ['Two'], ['From two'])
+    assert [each.step for each in listed(p)] == [0]
+    p.append_step('Record', 'reduce', 'test.scale', {}, {}, ['One'], ['From one'])
+    assert listed(p) == []
+
+
+def found_by(p, reads, made, *found):
+    p.append_step('Record', 'screen', 'test.screen', {}, {}, [reads], [made],
+                  quality=[{'record': reads, 'findings': [each.as_dict() for each in found]}])
+
+
+def test_what_a_step_found_is_listed_worst_first_and_what_blocks_waits_for_a_person():
+    p = Project()
+    p.add('One', flat(1.0))
+    p.add('Clean', flat(1.0))
+    with_a_record(p)
+    found = (SpecifyFinding.of('pseudo_velocity', effect='High.'),
+             SpecifyFinding.of('gap', effect='Four samples are missing.'),
+             SpecifyFinding.of('net_velocity', measured=2.0, unit='m/s', effect='It moves on.'))
+    found_by(p, 'One', 'Clean', *found)
+    said = listed(p)
+    assert [each.severity for each in said] == ['blocks', 'look', 'note']
+    assert all(each.accepts and each.step == 0 and 'One' in each.finding for each in said)
+    assert 'Do step 1 again' in said[1].action
+    assert [each[1] for each in findings(p, p['Record'], p['Life'],
+                                             p['Life'].event('Cruise'))] == [said[0].finding]
+    p['Record'].accept(said[0].finding, 'A. Person')
+    assert [each.severity for each in listed(p)] == ['look', 'note']
+    found_by(p, 'One', 'Clean')
+    assert listed(p) == [], 'done again, and nothing found'
+
+
+def test_what_the_issued_specification_rests_on_keeps_its_findings():
+    """The same operation run again on the same record, made something else."""
+    p = Project()
+    for name in ('One', 'First', 'Second'):
+        p.add(name, flat(1.0))
+    with_a_record(p)
+    found_by(p, 'One', 'First', SpecifyFinding.of('net_velocity', effect='It moves on.'))
+    found_by(p, 'One', 'Second')
+    assert listed(p, 'Second') == []
+    assert [each.step for each in listed(p, 'First')] == [0]
+
+
+def test_a_finding_that_cannot_be_listed_is_refused_when_it_is_recorded():
+    p = Project()
+    p.add('One', flat(1.0))
+    with_a_record(p)
+    with pytest.raises(ValueError, match='unknown kind'):
+        p.append_step('Record', 'screen', 'test.screen', {}, {}, ['One'], [], quality=[
+            {'record': 'One', 'findings': [{'kind': 'odd'}]}])
+    assert p['Record'].steps == []

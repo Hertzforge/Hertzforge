@@ -11954,8 +11954,10 @@ class Project(dict):
         from and joins its environment's, so two environments that share a
         source stay two groups. One already issued from another
         environment, or as another specification, is refused. So is an
-        issue while anything waits for a person (`core.derivation.findings`):
-        a source, an event or an input changed since a step used it, until
+        issue while anything that blocks it waits for a person
+        (`core.derivation.open_findings`):
+        a source, an event, an input or an object linked to one changed since
+        a step used it, or a step found something that blocks an issue, until
         the step is done again or a person accepts the finding by its name.
 
         Parameters
@@ -11976,7 +11978,7 @@ class Project(dict):
         str
             The revision issued.
         """
-        from .core.derivation import findings, next_revision
+        from .core.derivation import next_revision, open_findings
         from .core.environment import content_hash
 
         name, record = self._of_kind(derivation, DerivationRecord, 'a derivation record')
@@ -12009,10 +12011,12 @@ class Project(dict):
                                      for revision in entry['revisions']):
             raise ValueError(f'{specification!r} is what an earlier revision issued and has '
                              'changed since; give this revision\'s a name of its own')
-        for _stage, finding, action, accepts in findings(self, record, held, event):
-            if accepts:
-                raise ValueError(f'{finding}. {action}, or a person accepts the finding by this '
-                                 'name')
+        for each in open_findings(self, record, held, event, specification):
+            if each.severity == 'blocks' and each.accepts:
+                raise ValueError(f'{each.finding}. {each.action}, or a person accepts the '
+                                 'finding by this name')
+            if each.severity == 'blocks' and each.step is not None:
+                raise ValueError(f'{each.finding}. {each.action}')
         waiting = held.unapproved(record.event)
         if waiting and not approve_agent:
             raise ValueError('an agent chose ' + ', '.join(

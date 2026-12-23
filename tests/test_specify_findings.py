@@ -7,7 +7,13 @@ import json
 
 import pytest
 
-from hertzforge.core.specify_findings import ACTIONS, KINDS, SpecifyFinding, suggest
+from hertzforge.core.specify_findings import (
+    ACTIONS,
+    KINDS,
+    SEVERITIES,
+    SpecifyFinding,
+    suggest,
+)
 
 
 def test_every_kind_offers_actions_that_exist():
@@ -59,3 +65,27 @@ def test_what_no_default_settles_is_a_persons():
     plan = suggest(found)
     assert plan.actions == ('mask', 'reject_channel', 'review')
     assert [f.kind for f in plan.person] == ['net_velocity', 'peak_velocity']
+
+
+def test_a_severity_follows_from_who_can_settle_it_unless_it_is_said():
+    severity = {kind: SpecifyFinding.of(kind).severity for kind in KINDS}
+    assert set(severity.values()) == set(SEVERITIES)
+    assert severity['net_velocity'] == 'blocks' and severity['gap'] == 'look'
+    assert severity['pseudo_velocity'] == 'note' and severity['cannot_check'] == 'look'
+    assert SpecifyFinding.of('gap', severity='blocks').severity == 'blocks'
+    with pytest.raises(ValueError, match='a finding is one of'):
+        SpecifyFinding.of('gap', severity='urgent')
+    # one written before there was a severity
+    held = SpecifyFinding.of('net_velocity').as_dict()
+    del held['severity']
+    assert SpecifyFinding.from_dict(held).severity == 'blocks'
+
+
+def test_a_finding_is_accepted_by_a_name_that_tells_it_from_another():
+    one = SpecifyFinding.of('skew', record_name='run 2', bands=((100.0, 200.0), (300.0, 400.0)),
+                            measured=7.25, unit='degrees', limit=5.0, effect='Phase is wrong.')
+    assert one.name == ('Skew between channels (run 2): 7.25 degrees, against 5, '
+                        'at 100 to 200 Hz and 1 more')
+    assert '\n' not in SpecifyFinding.of('gap', effect='One.\nTwo.').name
+    assert SpecifyFinding.of('gap', effect='One.').name \
+        != SpecifyFinding.of('gap', effect='Two.').name
