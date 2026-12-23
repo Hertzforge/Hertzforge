@@ -1120,6 +1120,22 @@ def load_shapes(group: h5py.Group) -> ShapeSet:
     return shapes
 
 
+def _write_label(obj: Any, group: h5py.Group) -> None:
+    """Write whether `obj` is simulated or measured, as `data/` does: no
+    attribute where nothing has said."""
+    label = getattr(obj, 'source', None)
+    if label is not None:
+        group.attrs['source'] = label
+
+
+def _read_label(obj: Any, group: h5py.Group) -> Any:
+    """`obj` with the label `_write_label` wrote; one with none, as every
+    file before it was kept has, says nothing."""
+    if 'source' in group.attrs:
+        obj.source = str(group.attrs['source'])
+    return obj
+
+
 def save_element_shapes(shapes: Any, group: h5py.Group) -> None:
     """Write an element shape set into `group`: the modes' frequencies and
     damping, each stress point's element, point, position and weight,
@@ -1129,6 +1145,7 @@ def save_element_shapes(shapes: Any, group: h5py.Group) -> None:
     group.attrs['mass_unit'] = shapes.mass_unit or ''
     group.attrs['length_unit'] = shapes.length_unit or ''
     group.attrs['comment'] = shapes.comment
+    _write_label(shapes, group)
     group.create_dataset('frequency', data=shapes.frequency)
     group.create_dataset('damping', data=shapes.damping)
     group.create_dataset('element', data=shapes.element)
@@ -1160,14 +1177,14 @@ def load_element_shapes(group: h5py.Group) -> Any:
                                                                  strict=True))
     else:
         held = {name: _read_array(group[name]) for name in ('lame', 'shear')}
-    return ElementShapeSet(
+    return _read_label(ElementShapeSet(
         frequency=group['frequency'][()], damping=group['damping'][()],
         element=group['element'][()], point=group['point'][()],
         xyz=_read_array(group['xyz']), weight=_read_array(group['weight']),
         strain=strain, **held,
         mass_unit=group.attrs['mass_unit'] or None,
         length_unit=group.attrs['length_unit'] or None,
-        comment=str(group.attrs.get('comment', '')))
+        comment=str(group.attrs.get('comment', ''))), group)
 
 
 def save_report(report: Report, group: h5py.Group) -> None:
@@ -1371,6 +1388,7 @@ def save_sine_specification(spec: SineSweepSpecification,
     group.attrs['ordinate_dim'] = spec.ordinate_dim
     group.attrs['ordinate_unit'] = spec.ordinate_unit or ''
     group.attrs['comment'] = spec.comment
+    _write_label(spec, group)
     _write_strings(group, 'tone_order', [tone.name for tone in spec.tones])
     tones = group.create_group('tones')
     for k, tone in enumerate(spec.tones):
@@ -1406,11 +1424,11 @@ def load_sine_specification(group: h5py.Group) -> SineSweepSpecification:
             amplitude=sub['amplitude'][()], phase=sub['phase'][()],
             segment_type=sub['segment_type'][()],
             segment_rate=sub['segment_rate'][()], from_file=True, **limits))
-    return SineSweepSpecification(
+    return _read_label(SineSweepSpecification(
         tones=tones, response_dof=_read_strings(group, 'response_dof'),
         ordinate_dim=str(group.attrs['ordinate_dim']),
         ordinate_unit=str(group.attrs['ordinate_unit']) or None,
-        comment=str(group.attrs['comment']))
+        comment=str(group.attrs['comment'])), group)
 
 
 def save_sine_levels(levels: SineLevelSet, group: h5py.Group) -> None:
@@ -1420,6 +1438,7 @@ def save_sine_levels(levels: SineLevelSet, group: h5py.Group) -> None:
                    [level.tone for level in levels.levels])
     if levels.cycles is not None:
         group.attrs['sine_cycles'] = float(levels.cycles)
+    _write_label(levels, group)
     tones = group.create_group('tones')
     for k, level in enumerate(levels.levels):
         save_data(level, tones.create_group(str(k)))
@@ -1430,11 +1449,11 @@ def load_sine_levels(group: h5py.Group) -> SineLevelSet:
     level by `load_data`."""
     from ..core.sine import SineLevelSet
 
-    return SineLevelSet([load_data(group['tones'][str(k)])
+    return _read_label(SineLevelSet([load_data(group['tones'][str(k)])
                          for k in range(len(
                              _read_strings(group, 'tone_order')))],
                         cycles=(float(group.attrs['sine_cycles'])
-                                if 'sine_cycles' in group.attrs else None))
+                                if 'sine_cycles' in group.attrs else None)), group)
 
 
 #: the most bytes of samples `save_streamed_history` asks for at once

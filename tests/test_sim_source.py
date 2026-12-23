@@ -206,3 +206,43 @@ def test_shapes_keep_the_label_through_a_save(tmp_path, label):
     project.add('Modes', shapes(label))
     path = project.save(str(tmp_path / 'modal.hforge'))
     assert getattr(native.load(path)['Modes'], 'source', None) == label
+
+
+def sine_levels(label):
+    from hertzforge.core.sine import SineLevel, SineLevelSet
+
+    levels = SineLevelSet([SineLevel(
+        abscissa=np.linspace(10.0, 100.0, 20), ordinate=np.ones((1, 20)), tone='A',
+        response_dof=['1Z+'], ordinate_dim='acceleration', ordinate_unit='m/s**2')])
+    levels.source = label
+    return levels
+
+
+def sine_sweep(label):
+    from hertzforge.core.sine import SineSweepSpecification, SineTone
+
+    spec = SineSweepSpecification(
+        [SineTone('A', 0.0, [10.0, 100.0], [[1.0], [1.0]], [0], [10.0])], ['1Z+'],
+        ordinate_dim='acceleration', ordinate_unit='m/s**2')
+    spec.source = label
+    return spec
+
+
+def element_shapes(label):
+    from hertzforge.core.element_shapes import ElementShapeSet
+
+    made = ElementShapeSet(
+        frequency=[10.0], damping=[0.01], element=[1], point=[1], xyz=np.zeros((1, 3)),
+        weight=[1.0], strain=np.ones((1, 1, 6)), lame=[1.0], shear=[1.0], mass_unit='kg',
+        length_unit='m')
+    made.source = label
+    return made
+
+
+@pytest.mark.parametrize('label', [SIM, HARDWARE, None])
+@pytest.mark.parametrize('make', [sine_levels, sine_sweep, element_shapes])
+def test_every_labeled_kind_keeps_the_label_through_a_save(tmp_path, make, label):
+    project = hertzforge.Project('kinds')
+    project.add('Made', make(label))
+    path = project.save(str(tmp_path / 'kinds.hforge'))
+    assert getattr(native.load(path)['Made'], 'source', None) == label

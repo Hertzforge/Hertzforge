@@ -385,7 +385,8 @@ elasticity that makes it stress
 centroid (point 0) or at one of the points of the volume rule its
 stiffness was integrated with (points 1 on).
 
-    attrs   mass_unit and length_unit ('' = undeclared), comment
+    attrs   mass_unit and length_unit ('' = undeclared), comment,
+            source (as in `shapes/`)
     dsets   frequency, damping          one per mode
             element, point              int64, one per stress point
             xyz                         stress points × 3, global, m
@@ -501,13 +502,15 @@ bands `alarm_below_db`, `alarm_above_db`, `abort_below_db` and
 
 ## `sine_specification/`, `sine_levels/`
 
-    sine_specification/  attrs: ordinate_dim, ordinate_unit, comment
+    sine_specification/  attrs: ordinate_dim, ordinate_unit, comment,
+                         source (as in `shapes/`)
                          dsets: response_dof, tone_order
                          tones/<k>/: attrs name, start_time; dsets
                          frequency, amplitude, phase, segment_type,
                          segment_rate, and any warning or abort limits
                          (the file's own breakpoints, per tone)
-    sine_levels/         attrs: sine_cycles (when set)
+    sine_levels/         attrs: sine_cycles (when set), source (as in
+                         `shapes/`)
                          dsets: tone_order; tones/<k>/ each an
                          ordinary data/ layout (the set only groups
                          them)
