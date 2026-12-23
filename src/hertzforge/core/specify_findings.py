@@ -87,6 +87,23 @@ ACTIONS: dict[str, str] = {
     'carry_on': 'Carry the spectrum on past both ends of its band.',
     'read_closer': 'Read the life at closer natural frequencies.',
     'shorten_test': 'Give the test less time, which raises its level.',
+    # several shakers: a reference matrix, table coordinates, and mapping gauges to controls
+    'none_there': 'Leave the cross terms there at none.',
+    'accept_approximate': 'Take the nearest independent drives\' cross terms, by name.',
+    'change_levels': 'Change the levels.',
+    'change_setup': 'Change the setup the drives act through.',
+    'hold_cap': 'Hold the levels at the cap.',
+    'accept_unchecked': 'Accept, by name, that nothing checks it.',
+    'add_gauges': 'Add gauges.',
+    'specify_at_gauges': 'Specify at the gauges and not in table coordinates.',
+    'leave_gauge_out': 'Leave the gauge out.',
+    'accept_fit': 'Accept the fit, by name.',
+    'leave_free': 'Leave the motion free.',
+    'accept_by_name': 'Accept it by name.',
+    'specify_resolved': 'Specify the motions that are resolved.',
+    'accept_side_file': 'Accept that nothing enforces the ceiling, by name.',
+    'use_random_module': 'Run it in the random module for several shakers.',
+    'stop_model': 'Stop using the model there.',
 }
 
 #: how much a finding matters, worst first, and what each means
@@ -209,6 +226,33 @@ KINDS: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
     # any margin operation
     'margin_below_zero': ('Margin below zero', 'review', ('accept_excess',),
                           True),
+    # several shakers: a reference matrix, table coordinates, and mapping gauges to controls
+    'cross_terms_repaired': ('Cross terms repaired', 'keep', ('drop_cross_terms',), False),
+    'pair_zeroed': ('Pair set to zero', 'keep', ('drop_cross_terms',), False),
+    'cap_held': ('Held to the 3 dB cap', 'hold_cap', ('accept_excess',), False),
+    'cap_lifted': ('Above the 3 dB cap, accepted', 'accept_excess', ('hold_cap',), False),
+    'levels_out_of_reach': ('Levels independent drives cannot give', 'none_there',
+                            ('accept_approximate', 'change_levels', 'change_setup'), True),
+    'rigid_fit': ('Part not rigid', 'limit_band',
+                  ('leave_gauge_out', 'specify_at_gauges', 'accept_fit'), True),
+    'rigid_fit_unchecked': ('Rigid fit nothing checks', 'accept_unchecked',
+                            ('add_gauges', 'specify_at_gauges'), True),
+    'gauge_unchecked': ('Gauge nothing checks', 'accept_unchecked',
+                        ('add_gauges', 'specify_at_gauges'), True),
+    'motions_poorly_resolved': ('Motions poorly resolved', 'leave_free',
+                                ('add_gauges', 'accept_by_name'), True),
+    'motions_unresolved': ('Motions not resolved', 'specify_resolved', ('add_gauges',), False),
+    'limit_in_side_file': ('Limited motion nothing enforces', 'accept_side_file',
+                           ('leave_free',), True),
+    'limits_refused_by_controller': ('Limited motions the controller will refuse', 'add_gauges',
+                                     ('leave_free',), True),
+    'transformation_reader': ('Transformation only the random module reads',
+                              'use_random_module', ('specify_at_gauges',), False),
+    'model_band_failed': ('Model fails its check', 'stop_model', ('add_gauges',), False),
+    'model_band_in_part': ('Model checked in part', 'stop_model',
+                           ('accept_by_name', 'add_gauges'), False),
+    'model_band_unchecked': ('Model not checked', 'stop_model', ('add_gauges',), False),
+    'model_limit': ('Model used up to a limit', 'stop_model', ('add_gauges',), False),
 }
 
 

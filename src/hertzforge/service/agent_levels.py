@@ -68,6 +68,8 @@ METHODS: dict[str, int | None] = {
     'project.suggest_tone_band': OBSERVE,
     'project.suggest_tone_classes': OBSERVE,
     'project.suggest_taper': OBSERVE,
+    # specify, several shakers: Suggest on the control points
+    'project.suggest_controls': OBSERVE,
     'project.journal': OBSERVE,
     'project.show': OBSERVE,
     'project.element_values': OBSERVE,
@@ -433,6 +435,15 @@ OPERATIONS: dict[str, int | None] = {
     'project.margin_shock': PLAN,
     'project.synthesize_shock_pulse': PLAN,
     'project.replicate_shock': PLAN,
+    # specify, several shakers (ops_specify_mimo): the look-only ones at the lowest level
+    'project.derive_reference_matrix': PLAN,
+    'project.derive_limit_rebuild': PLAN,
+    'project.reference_from_levels': PLAN,
+    'project.derive_table_reference': PLAN,
+    'project.expand_field': PLAN,
+    'project.choose_gauges_and_controls': OBSERVE,
+    'project.preview_lab_test': OBSERVE,
+    'project.write_reference_folder': PREPARE,
 }
 
 

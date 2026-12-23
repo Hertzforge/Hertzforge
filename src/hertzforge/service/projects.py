@@ -831,6 +831,14 @@ def specify_suggestion(state: OpenProject | None, method: str,
             'project.high_pass_corner': screening.high_pass_corner}[method](state.project, params)
 
 
+def suggest_controls(state: OpenProject | None, params: Mapping[str, Any]) -> dict[str, Any]:
+    """`project.suggest_controls`: the control points a Map Field form's Suggest offers, and the
+    reason (`ops_specify_mimo.suggest_controls`)."""
+    from .ops_specify_mimo import suggest_controls as suggested
+
+    return suggested(_open(state, 'project.suggest_controls').project, params)
+
+
 def averaging(state: OpenProject | None, params: Mapping[str, Any]) -> dict[str, Any]:
     """`project.averaging`: the regions that draw an averaging on a time history's
     plot, without the plot (`show.averaging_drawn`): `averaging` holds what the

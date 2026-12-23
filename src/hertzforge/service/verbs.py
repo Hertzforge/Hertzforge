@@ -161,6 +161,11 @@ VERBS = {f'project.{name}': verb for name, verb in {
     'condition_shocks': 'Condition Shocks', 'reduce_shocks': 'Reduce Shocks',
     'limit_shocks': 'Shock Limit', 'shape_shock': 'Shape Shock', 'margin_shock': 'Shock Margin',
     'synthesize_shock_pulse': 'Shock Pulse', 'replicate_shock': 'Replicate Shock',
+    # specify, several shakers (ops_specify_mimo)
+    'derive_reference_matrix': 'Reference Matrix', 'derive_limit_rebuild': 'Limit Rebuild',
+    'reference_from_levels': 'From Levels', 'derive_table_reference': 'Table Reference',
+    'expand_field': 'Map Field', 'choose_gauges_and_controls': 'Suggest Points',
+    'preview_lab_test': 'Preview Test', 'write_reference_folder': 'Write Reference',
 }.items()}
 
 MODULES: dict[str, tuple[str, ...]] = {f'project.{name}': modules for name, modules in {

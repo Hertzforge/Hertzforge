@@ -9605,6 +9605,175 @@
         "min_level": 1
       },
       {
+        "id": "project.derive_reference_matrix",
+        "workspace": "specify",
+        "params": [
+          "source",
+          "more",
+          "quantity",
+          "weights",
+          "averages",
+          "low",
+          "high",
+          "exponent",
+          "service_seconds",
+          "test_seconds",
+          "margin_db",
+          "lift_cap",
+          "coherence_confidence",
+          "coherence_floor",
+          "cross_bands",
+          "repair",
+          "derivation"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.derive_limit_rebuild",
+        "workspace": "specify",
+        "params": [
+          "source",
+          "more",
+          "quantity",
+          "weights",
+          "averages",
+          "low",
+          "high",
+          "statistic",
+          "coverage",
+          "confidence",
+          "k",
+          "sigma_db",
+          "coherence_confidence",
+          "coherence_floor",
+          "cross_bands",
+          "repair",
+          "derivation"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.reference_from_levels",
+        "workspace": "specify",
+        "params": [
+          "source",
+          "quantity",
+          "low",
+          "high",
+          "cross",
+          "frfs",
+          "unmet",
+          "derivation"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.derive_table_reference",
+        "workspace": "specify",
+        "params": [
+          "source",
+          "more",
+          "geometry",
+          "reference_point",
+          "states",
+          "state_x",
+          "state_y",
+          "state_z",
+          "state_rx",
+          "state_ry",
+          "state_rz",
+          "ceilings",
+          "rotations",
+          "rigid_share",
+          "condition_limit",
+          "accept_motions",
+          "method",
+          "exponent",
+          "service_seconds",
+          "test_seconds",
+          "margin_db",
+          "lift_cap",
+          "statistic",
+          "coverage",
+          "confidence",
+          "k",
+          "sigma_db",
+          "weights",
+          "averages",
+          "low",
+          "high",
+          "coherence_confidence",
+          "coherence_floor",
+          "cross_bands",
+          "repair",
+          "derivation"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.expand_field",
+        "workspace": "specify",
+        "params": [
+          "source",
+          "shapes",
+          "controls",
+          "count",
+          "bands",
+          "rule",
+          "nearest",
+          "factor",
+          "allowed_db",
+          "regularize",
+          "leave_out",
+          "accept_bands",
+          "zone",
+          "zone_record",
+          "derivation"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.choose_gauges_and_controls",
+        "workspace": "specify",
+        "params": [
+          "shapes",
+          "gauges",
+          "controls",
+          "bands",
+          "rule",
+          "nearest",
+          "factor",
+          "candidates"
+        ],
+        "min_level": 0
+      },
+      {
+        "id": "project.preview_lab_test",
+        "workspace": "specify",
+        "params": [
+          "target",
+          "frfs",
+          "field",
+          "method",
+          "weight",
+          "iterations",
+          "tolerance_db",
+          "shapes",
+          "stress"
+        ],
+        "min_level": 0
+      },
+      {
+        "id": "project.write_reference_folder",
+        "workspace": "specify",
+        "params": [
+          "derivation",
+          "specification",
+          "folder"
+        ],
+        "min_level": 2
+      },
+      {
         "id": "project.life_damage",
         "workspace": "specify",
         "params": [
@@ -10629,6 +10798,10 @@
       },
       {
         "name": "project.suggest_breakpoints",
+        "min_level": 0
+      },
+      {
+        "name": "project.suggest_controls",
         "min_level": 0
       },
       {

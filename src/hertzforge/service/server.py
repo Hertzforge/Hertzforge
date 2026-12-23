@@ -99,6 +99,8 @@ PROJECT_METHODS = ('project.claim', 'project.join', 'project.new', 'project.open
                    'project.mesh_size', 'project.journal',
                    # combining, shaping and margins for a random event
                    'project.suggest_breakpoints',
+                   # specify, several shakers
+                   'project.suggest_controls',
                    'project.show', 'project.element_values', 'project.averaging',
                    'project.truncation',
                    'project.actions',
@@ -715,6 +717,9 @@ class Connection:
         if method == 'project.truncation':
             _only(params, ('name', 'truncation'), method)
             return await call(projects.truncation, self.project, params)
+        if method == 'project.suggest_controls':
+            # specify, several shakers: Suggest on the control points, the whole form along
+            return await call(projects.suggest_controls, self.project, params)
         if method == 'project.mesh_size':
             # the whole form comes along; only these are read
             found = await call(projects.mesh_size, self.project, params)
