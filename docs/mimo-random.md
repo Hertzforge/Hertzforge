@@ -349,19 +349,25 @@ has 120 s, once, with the outputs stopped; a first solve that takes longer is no
 goes no further. This budget is not a setting on this page yet.
 
 A cap on one drive is applied so that the drive matrix stays realizable and every pair's coherence
-is unchanged. Limit channels are protected the same way: where a limit channel's predicted PSD would
-pass its ceiling on a line, the whole drive on that line is scaled down.
+is unchanged. Limit channels act the same way on the drives the law computes: where a limit
+channel's predicted PSD would pass its ceiling on a line, the whole drive on that line is scaled
+down. During system identification there is no prediction yet, and only the measured abort acts.
 
 ### Virtual limits
 
 A virtual limit holds a linear combination of the control channels under a ceiling: for example a
 table's yaw, which the reference leaves out and which should still stay under a level. It is one
-weight per control, a name and a ceiling, and it acts as a limit channel does. Before a drive is
-played its response is predicted from the identified FRF, and on a line where the prediction is
-over the ceiling the whole drive on that line is scaled down until it is not. Every drive comes
-down together there, so the controlled motions come down with it. When the measured level goes
-past the ceiling by the abort margin (3 dB by default), the run aborts. A limit on one control
-with a weight of 1 is the same as a limit channel on that response.
+weight per control, a name and a ceiling, and it acts as a limit channel does:
+
+- **Predicted, on every drive the law computes.** Before such a drive is played, the combination's
+  response to it is predicted from the identified FRF. On a line where the prediction is over the
+  ceiling the whole drive on that line is scaled down until it is not. Every drive comes down
+  together there, so the controlled motions come down with it.
+- **Measured, whenever the drives play.** When the measured level goes past the ceiling by the
+  abort margin (3 dB by default), the run aborts. During system identification the drive is not
+  the law's and nothing is predicted yet, so this abort is the only thing that acts on the limit.
+
+A limit on one control with a weight of 1 is the same as a limit channel on that response.
 
 - The ceiling is one PSD at full level, or a list of frequency and PSD points that covers the
   controlled band, straight between them on logarithmic axes.
