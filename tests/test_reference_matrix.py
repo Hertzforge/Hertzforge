@@ -562,3 +562,37 @@ def test_the_nearest_matrix_is_an_option_that_says_it_is_not_the_annexs():
     # a pair measured under the noise threshold is not given back by it
     zero = derive_annex([_severe(0.93, zero=True)], **SAME, repair='nearest')
     assert np.all(zero.matrix[:, 0, 1] == 0)
+
+
+# ---- small silent cases ---------------------------------------------------------
+
+def test_weights_that_do_not_total_the_service_time_are_noted():
+    base = _matrix(14)
+
+    def notes(weights, **more):
+        made = derive_annex([_record(base, weight=w) for w in weights], **{**SAME, **more})
+        return [n for n in made.notes if 'weights total' in n]
+
+    (note,) = notes([3600.0])
+    assert '3600' in note and '60 s' in note
+    assert notes([1800.0, 1800.0]) and not notes([1800.0, 1800.0], service_seconds=3600.0)
+    # shares, and records that count alike, say nothing of time
+    assert not notes([0.25, 0.75]) and not notes([1.0, 1.0, 1.0])
+
+
+def test_an_empty_list_of_bands_is_refused():
+    with pytest.raises(ValueError, match='no band to keep cross terms in'):
+        derive_annex([_record(_matrix())], **SAME, cross_bands=[])
+
+
+def test_the_threshold_at_few_averages_is_the_closed_form():
+    """P(coherence > x) = (1 - x)^(n - 1) for unrelated channels: 0.95 at
+    two averages, 1 - sqrt(0.05) at three. The power is n - 1, not n."""
+    assert coherence_threshold([2.0, 3.0]) == pytest.approx([0.95, 1 - np.sqrt(0.05)])
+    # and by simulation, where n in its place would trip 22 percent of the time
+    rng = np.random.default_rng(15)
+    x = rng.normal(size=(2, 20000, 2)) + 1j * rng.normal(size=(2, 20000, 2))
+    gxy = np.sum(np.conj(x[0]) * x[1], axis=1)
+    value = np.abs(gxy) ** 2 / (np.sum(np.abs(x[0]) ** 2, 1) * np.sum(np.abs(x[1]) ** 2, 1))
+    assert np.mean(value > coherence_threshold(2)) == pytest.approx(
+        0.05, abs=4 * np.sqrt(0.05 * 0.95 / 20000))

@@ -701,6 +701,9 @@ def _with_cross_rules(f: np.ndarray, c: np.ndarray, measured: np.ndarray,
     n = len(channels)
     outside = np.zeros(f.size, dtype=bool)
     if bands is not None:
+        if not len(bands):
+            raise ValueError('no band to keep cross terms in was given; leave the bands out to '
+                             'keep them everywhere')
         outside[:] = True
         for low, high in bands:
             if not (np.isfinite(low) and np.isfinite(high) and low < high):
@@ -897,6 +900,14 @@ def annex_levels(*, exponent: float | Sequence[float], service_seconds: float,
                 notes.append(f'{c.channels[i]} was held to {CAP_DB:g} dB above its highest '
                              'measured level, so it carries less than the compression and '
                              'margin asked for')
+        weights = np.array([r.weight for r in c.checks])
+        total = float(weights.sum())
+        # weights that add up to one, or are each one, are shares and not times
+        if not (np.isclose(total, service_seconds, rtol=1e-6) or np.isclose(total, 1.0)
+                or np.all(weights == 1.0)):
+            notes.append(f'the records\' weights total {total:g} and the service time is '
+                         f'{service_seconds:g} s; if the weights are times in service, the '
+                         'two should agree')
         if test_seconds > service_seconds:
             notes.append('the test is longer than the service, so the compression lowers '
                          'the levels')
