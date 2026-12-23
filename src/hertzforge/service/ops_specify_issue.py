@@ -176,12 +176,10 @@ def _issue_to(module: str) -> Any:
         tones = None
         if module == 'mixed':
             tones = params['tones'] or seeds.tones_with(project, name)
-        try:
+        with core_refusals():
             part = seeds.seed(project, name, module, channel=params.get('channel') or None,
                               record=params.get('record', 1) - 1,
                               units=params.get('units') or None, tones=tones)
-        except seeds.SeedRefused as error:
-            raise refused(str(error)) from None
         said = list(part['notes'])
         if module == 'mixed':
             said.append(f'the tones are those of {tones}' if tones else

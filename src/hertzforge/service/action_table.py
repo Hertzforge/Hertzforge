@@ -208,6 +208,39 @@ WHOLE = {
     'project.add_controller_settings': 'a controller column belongs to every row of the table',
     'project.remove_controller_settings': 'a controller column belongs to every row of the '
                                           'table',
+    # Specify: an operation reads what it takes whole, and its hash in the derivation is of the
+    # whole object
+    **dict.fromkeys((
+        'project.check_feasibility', 'project.issue_to_random', 'project.issue_to_sine',
+        'project.issue_to_srs', 'project.issue_to_mixed', 'project.issue_to_mimo_random',
+        'project.write_reference_folder', 'project.add_series_test'),
+        'a specification is checked, issued and handed on whole; one channel or record of it is '
+        'a setting of the form'),
+    **dict.fromkeys((
+        'project.derive_reference_matrix', 'project.derive_limit_rebuild',
+        'project.reference_from_levels', 'project.derive_table_reference',
+        'project.expand_field', 'project.preview_lab_test'),
+        'a matrix is read whole: a record left out takes its channel\'s cross terms with it'),
+    'project.choose_gauges_and_controls': 'the mode shapes are read at every mode in the band',
+    **dict.fromkeys((
+        'project.shape_profile', 'project.add_margin', 'project.shape_shock',
+        'project.margin_shock', 'project.mixed_specification', 'project.margin_on_tones'),
+        'a limit or a specification is shaped and given its margin whole, so every channel has '
+        'the same treatment'),
+    **dict.fromkeys((
+        'project.attach_article_model', 'project.tailor_notches', 'project.tailor_feasibility',
+        'project.tailor_response'),
+        'an article model answers every control of a specification together'),
+    **dict.fromkeys((
+        'project.screen_data', 'project.screen_findings', 'project.apply_finding_action',
+        'project.suggest_reduction', 'project.reduce_data'),
+        'a record is screened and reduced whole, and a channel is left out by a finding\'s '
+        'action, which the derivation keeps'),
+    **dict.fromkeys((
+        'project.suggest_shock_settings', 'project.screen_shocks', 'project.condition_shocks',
+        'project.reduce_shocks', 'project.limit_shocks', 'project.replicate_shock'),
+        'the channels are named in the form, and one left out is named with why, which the '
+        'derivation keeps'),
 }
 
 #: the objects an action reads whole while it reads what is picked under the others, by the

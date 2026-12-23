@@ -1136,16 +1136,17 @@ def replicate_shock(project: Any, params: dict[str, Any]) -> list[dict]:
     with step_of(project, 'project.replicate_shock', params, 'check_issue',
                  {'source': [name]}) as step:
         who = _accepted(project, params, condition)
-        try:
-            made = se.replicate(
-                history, window, dofs=dofs, taper=params['taper'] / 100.0,
-                high_pass=params['high_pass'] or None, highest=params['highest'] or None,
-                full_scale={dof: ranges[dof] for dof in dofs if dof in ranges},
-                known_change=change, acceptance=who)
-        except ValueError as error:
-            if who is None and 'clipped' in str(error):
-                raise _asked(str(error), [condition]) from None
-            raise refused(str(error)) from None
+        with core_refusals():
+            try:
+                made = se.replicate(
+                    history, window, dofs=dofs, taper=params['taper'] / 100.0,
+                    high_pass=params['high_pass'] or None, highest=params['highest'] or None,
+                    full_scale={dof: ranges[dof] for dof in dofs if dof in ranges},
+                    known_change=change, acceptance=who)
+            except ValueError as error:
+                if who is None and 'clipped' in str(error):
+                    raise _asked(str(error), [condition]) from None
+                raise
         findings = [SpecifyFinding(**{**vars(f), 'record_name': event}) for f in made.findings]
         added = project._derive(name, made.specification, f'{event} replication')
         step.produced.append(added)
