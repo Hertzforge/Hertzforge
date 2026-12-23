@@ -33,6 +33,7 @@ import { lawParamErrors, lawValues, type LawErrors } from '../law/lawForm';
 import { canonical } from '../mimo/mimoSetup';
 import { regresses } from '../runOrder';
 import { errorCount, mergeErrors, type FieldErrors } from '../setup';
+import { recheckOnChange } from '../recheck.svelte';
 import type { AcquireState } from '../store.svelte';
 import { toRefusal, type Refusal } from '../words';
 import {
@@ -512,13 +513,7 @@ export class MimoMixedStore {
 					if (this.drafts && !this.locked) fitChannels(this.setup, rows);
 				});
 			});
-			$effect(() => {
-				const key = this.key;
-				const refKey = this.refParamsKey;
-				untrack(() => {
-					if (this.drafts && (key !== this.checkedKey || refKey !== this.refKey)) this.scheduleCheck();
-				});
-			});
+			recheckOnChange(this, this.drafts, () => this.refParamsKey !== this.refKey);
 		});
 	}
 

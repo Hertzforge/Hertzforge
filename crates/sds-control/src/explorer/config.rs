@@ -31,8 +31,8 @@ pub const NFFT_RANGE: (u64, u64) = (1024, 16_384);
 pub const SWEEP_PER_SLEW: f64 = 60.0;
 /// The run folder's name when none is given.
 pub const DEFAULT_RUN_NAME: &str = "explorer";
-/// Blocks of output lookahead an NI station keeps ahead of the clock.
-pub const NI_LOOKAHEAD_BLOCKS: u32 = 2;
+/// Blocks of output lookahead an NI station or a DT9837A keeps ahead of the clock.
+pub const LOOKAHEAD_BLOCKS: u32 = 2;
 /// The NI input path's documented group delay: `38.4 / fs + 3.2 us`, so
 /// `38.4 + 3.2e-6 x fs` samples.
 pub const NI_GROUP_DELAY_SAMPLES: f64 = 38.4;
@@ -46,9 +46,11 @@ pub enum StationFigures {
     /// A simulated station stating `lookahead_frames` of output lookahead, with no group
     /// delay.
     Sim { lookahead_frames: u32 },
-    /// An NI station: [`NI_LOOKAHEAD_BLOCKS`] blocks of lookahead and the input path's
+    /// An NI station: [`LOOKAHEAD_BLOCKS`] blocks of lookahead and the input path's
     /// documented group delay.
     Ni,
+    /// A DT9837A: the same lookahead, and no group delay stated.
+    Dt9837,
 }
 
 impl StationFigures {
@@ -62,13 +64,13 @@ impl StationFigures {
     pub fn lookahead_frames(&self, block_frames: usize) -> u32 {
         match self {
             StationFigures::Sim { lookahead_frames } => *lookahead_frames,
-            StationFigures::Ni => NI_LOOKAHEAD_BLOCKS * block_frames as u32,
+            StationFigures::Ni | StationFigures::Dt9837 => LOOKAHEAD_BLOCKS * block_frames as u32,
         }
     }
 
     pub fn group_delay_frames(&self, fs_hz: f64) -> Option<u32> {
         match self {
-            StationFigures::Sim { .. } => None,
+            StationFigures::Sim { .. } | StationFigures::Dt9837 => None,
             StationFigures::Ni => {
                 Some((NI_GROUP_DELAY_SAMPLES + NI_GROUP_DELAY_FIXED_S * fs_hz).ceil() as u32)
             }

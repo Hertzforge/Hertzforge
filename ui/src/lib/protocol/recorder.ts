@@ -142,8 +142,8 @@ export interface RecorderDerivedGrid {
 	block_frames: number;
 	/** Two blocks: the most the service reads between two verbs. */
 	batch_frames: number;
-	/** The station's stated input group delay, frames, to 0.01; 0 on the simulator. */
-	group_delay_frames: number;
+	/** The station's stated input group delay, frames, to 0.01; 0 on the simulator, null when it states none. */
+	group_delay_frames: number | null;
 	/** True once the run has started and the figures are the station's. */
 	actual: boolean;
 }
@@ -404,7 +404,7 @@ export interface RecorderRecording {
 	requested_fs_hz: number;
 	/** The rate the file is at. */
 	fs_hz: number;
-	group_delay_frames: number;
+	group_delay_frames: number | null;
 	rows: number[];
 	first_station_frame: number;
 	trigger_station_frame: number;
@@ -468,7 +468,7 @@ export interface RecorderStream {
 	trigger: RecorderTriggerMode;
 	requested_fs_hz: number;
 	fs_hz: number;
-	group_delay_frames: number;
+	group_delay_frames: number | null;
 	rows: number[];
 	units: string[];
 	first_station_frame: number;
@@ -533,7 +533,7 @@ export interface RecorderLiveHead {
 	phase: RecorderPhase;
 	t_s: number | null;
 	station_frames: number | null;
-	grid: { requested_fs_hz: number; fs_hz: number; group_delay_frames: number };
+	grid: { requested_fs_hz: number; fs_hz: number; group_delay_frames: number | null };
 	rows: RecorderLiveRow[];
 	trigger: RecorderTriggerState | null;
 	recording: RecorderRecordingNow | null;

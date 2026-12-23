@@ -101,10 +101,10 @@ impl Service {
 
     fn recorder_station(inner: &super::Inner) -> (StationRef, RecorderStation) {
         let selected = inner.stations.selected().clone();
-        let kind = if selected == Selection::Sim {
-            RecorderStation::Sim
-        } else {
-            RecorderStation::Ni
+        let kind = match selected {
+            Selection::Sim => RecorderStation::Sim,
+            Selection::Ni { .. } => RecorderStation::Ni,
+            Selection::Dt9837 { .. } => RecorderStation::Dt9837,
         };
         let r = StationRef {
             kind: selected.kind(),

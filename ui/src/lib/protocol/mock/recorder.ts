@@ -230,7 +230,7 @@ interface Rec {
 	fault: string | null;
 	requestedFs: number;
 	fs: number;
-	groupDelay: number;
+	groupDelay: number | null;
 	rows: number[];
 }
 
@@ -247,7 +247,7 @@ interface Run {
 	fs: number;
 	block: number;
 	batch: number;
-	groupDelay: number;
+	groupDelay: number | null;
 	chunk: number;
 	/** The recorded rows at start, in table order. */
 	rows: ChannelRow[];
@@ -332,7 +332,8 @@ export function createRecorderMock(host: RecorderMockHost): RecorderMock {
 
 	function figuresAt(fs: number) {
 		const block = blockFramesAt(fs);
-		const groupDelay = isNi() ? round(38.4 + 3.2e-6 * fs, 2) : 0;
+		const kind = host.station().ref.kind;
+		const groupDelay = kind === 'dt9837' ? null : kind === 'ni' ? round(38.4 + 3.2e-6 * fs, 2) : 0;
 		return { block, batch: 2 * block, groupDelay };
 	}
 
@@ -874,7 +875,9 @@ export function createRecorderMock(host: RecorderMockHost): RecorderMock {
 		const rows: ReadingRow[] = [
 			{ label: 'Rate', value: round(r.fs, 3), unit: 'Hz', status: 'info' },
 			{ label: 'Asked', value: r.requestedFs, unit: 'Hz', status: 'info' },
-			{ label: 'Group delay', value: r.groupDelay, unit: 'frames', status: 'info' },
+			r.groupDelay === null
+				? { label: 'Group delay', value: 'not stated', status: 'info' }
+				: { label: 'Group delay', value: r.groupDelay, unit: 'frames', status: 'info' },
 			{ label: 'Recording', value: s.recording?.name ?? 'none', unit: null, status: 'info' },
 			{ label: 'Recorded', value: none(s.recording?.seconds), unit: 's', status: 'info' },
 			{ label: 'Backlog', value: none(s.recording?.backlog_s), unit: 's', status: 'info' },

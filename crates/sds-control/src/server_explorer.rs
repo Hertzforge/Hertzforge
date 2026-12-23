@@ -157,10 +157,10 @@ impl Service {
 
     fn explorer_station(inner: &super::Inner) -> (StationRef, StationFigures) {
         let selected = inner.stations.selected().clone();
-        let figures = if selected == Selection::Sim {
-            StationFigures::sim()
-        } else {
-            StationFigures::Ni
+        let figures = match selected {
+            Selection::Sim => StationFigures::sim(),
+            Selection::Ni { .. } => StationFigures::Ni,
+            Selection::Dt9837 { .. } => StationFigures::Dt9837,
         };
         let r = StationRef {
             kind: selected.kind(),
