@@ -65,6 +65,38 @@ low frequency, the high end for the force. The spectrum is never split
 into a low and a high pulse to fit, since the article's modes are then
 loaded separately, and a test that splits it is a different test.
 
+**The duration.** With every wavelet centered on one instant the peaks
+add there, and the time in which the energy is concentrated, TE
+(`shock_environment.effective_duration`), is far shorter than that of a
+measured shock that rings. Given a `duration`, `synthesize` spreads the
+centers in time instead, highest frequency first and lower frequencies
+later: the reverse sine sweep, the usual arrangement of delays for
+wavelets of this kind, and the order of the control service's default
+table. That table delays each wavelet by the whole length of those above
+it, which gives nearly all the time to the lowest few and leaves TE
+short, since a requirement that rises with frequency has little
+acceleration there. The spacing used here is this project's own, with no
+published source: a wavelet at f is centered
+
+    D log(f_max / f) / log(f_max / f_min)
+
+after the one at f_max, the same time for every octave, D the spread in
+all. A wavelet moved by whole samples still ends at rest. There is no
+random draw, so one requirement gives one record.
+
+TE is not a smooth function of D, so the spreads in `SPREADS`, times the
+duration asked for, are each iterated as above, and of those inside both
+the spectrum's band and the allowed durations the closest spectrum is
+kept. The half cycles go up by two when none is. When no spread at any
+count meets both, the record returned is one whose spectrum is met, with
+its TE the nearest to the range; failing that, the one whose spectrum is
+least outside its band. `SynthesizedChannel.shortfalls` says which
+failed and by how much, as do `ShockSynthesis.describe` and the record's
+comment.
+
+A spread pulse has a lower peak acceleration for the same spectrum. Its
+peak velocity and travel need not be lower: the reading gives all three.
+
 References
 ----------
 The wavelet, its integrals and the iteration are worked out above; this
@@ -82,13 +114,14 @@ is where the rules the synthesis keeps are set out.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from .shaker import ShakerRating
+from .shock_environment import CREST, DURATION_RANGE, effective_duration
 
 if TYPE_CHECKING:                                    # pragma: no cover
     from .data import ShockSpecification, Srs, TimeHistory
@@ -126,6 +159,13 @@ RATE_RATIO = 5.0
 #: highest point: the rate at which a spectrum is computed from a record
 #: (the module's reference)
 SUGGESTED_RATIO = 10.0
+
+#: the spreads tried to hold a duration, as multiples of it: the time
+#: between the highest and the lowest wavelet's centers. This project's
+#: own, from none (a pulse that is long enough as it is) to past where
+#: the shortest TE a spread gives is the duration asked for
+SPREADS = (0.0, 0.25, 0.5, 0.75, 0.875, 1.0, 1.125, 1.25, 1.375, 1.5,
+           1.625, 1.75, 1.875, 2.0, 2.25, 2.5, 3.0)
 
 #: the demands, in the order `StrokeReading.shares` keys them, and the
 #: words a refusal names each by
@@ -167,6 +207,36 @@ def _half_cycles(value: Any) -> int:
     return int(value)
 
 
+@dataclass(frozen=True)
+class HeldDuration:
+    """The duration a synthesis was asked to hold, and what it reached,
+    in seconds."""
+
+    #: the TE asked for
+    target: float
+    #: the shortest and the longest TE allowed
+    allowed: tuple[float, float]
+    #: the record's own TE
+    concentrated: float
+    #: the crest factor it was read at
+    crest: float
+    #: the time between the highest and the lowest wavelet's centers
+    spread: float
+
+    @property
+    def miss(self) -> float:
+        """How far TE is outside the range: below zero when short, above
+        when long, zero inside."""
+        low, high = self.allowed
+        return (min(self.concentrated - low, 0.0)
+                + max(self.concentrated - high, 0.0))
+
+    @property
+    def met(self) -> bool:
+        """Whether TE is inside the range."""
+        return self.miss == 0.0
+
+
 @dataclass(frozen=True, eq=False)
 class SynthesizedChannel:
     """One channel's synthesis: its wavelets, how it was reached, and
@@ -202,6 +272,30 @@ class SynthesizedChannel:
     spectrum: np.ndarray
     #: the record read against the ratings
     reading: StrokeReading
+    #: the duration held, None when none was asked for
+    duration: HeldDuration | None = None
+    #: the point farthest outside the inner band, as (Hz, dB from the
+    #: requirement, dB outside the band); None when every point is inside
+    outside: tuple[float, float, float] | None = None
+
+    def shortfalls(self) -> list[str]:
+        """What the record does not meet and by how much, a line each;
+        empty when it meets all it was asked to. Only a synthesis asked
+        to hold a duration has any: without one, a requirement that is
+        not met is refused."""
+        lines = []
+        if self.outside is not None:
+            f, db, beyond = self.outside
+            lines.append(f'the spectrum is {db:+.2f} dB from the requirement '
+                         f'at {f:.4g} Hz, {beyond:.2f} dB outside its band')
+        held = self.duration
+        if held is not None and not held.met:
+            low, high = held.allowed
+            lines.append(f'the duration TE is {1e3 * held.concentrated:.4g} '
+                         f'ms, {1e3 * abs(held.miss):.3g} ms '
+                         f'{"under" if held.miss < 0 else "over"} the '
+                         f'{1e3 * low:.4g} to {1e3 * high:.4g} ms allowed')
+        return lines
 
     @property
     def worst_db(self) -> float:
@@ -230,6 +324,12 @@ class ShockSynthesis:
     rating: ShakerRating
     #: one per channel, in the record's order
     channels: list[SynthesizedChannel] = field(default_factory=list)
+
+    @property
+    def met(self) -> bool:
+        """Whether every channel meets all it was asked to
+        (`SynthesizedChannel.shortfalls`)."""
+        return not any(c.shortfalls() for c in self.channels)
 
     @property
     def srs(self) -> Srs:
@@ -270,7 +370,7 @@ class ShockSynthesis:
         lines = []
         for c in self.channels:
             rate = self.history.sample_rate
-            length = float(c.samples.max()) / rate
+            length = float((c.start + c.samples).max()) / rate
             lines.append(f'{c.dof}: {c.points.size} wavelets of '
                          f'{c.half_cycles} half cycles, {c.passes} '
                          f'pass{"es" * (c.passes != 1)}, event '
@@ -280,6 +380,14 @@ class ShockSynthesis:
                 lines.append(f'{result["inside_count"]}/{result["points"]} '
                              'points inside the band, within '
                              f'{c.worst_db:.2f} dB of the requirement')
+            held = c.duration
+            if held is not None:
+                low, high = held.allowed
+                lines.append(
+                    f'TE {1e3 * held.concentrated:.4g} ms, '
+                    f'{1e3 * low:.4g} to {1e3 * high:.4g} ms allowed, the '
+                    f'wavelets spread over {1e3 * held.spread:.4g} ms')
+            lines.extend(f'NOT MET: {line}' for line in c.shortfalls())
             lines.extend(line for line in c.reading.describe(us)
                          if ' against ' in line)
         return lines
@@ -320,6 +428,18 @@ def _layout(points: np.ndarray, rate: float, half_cycles: int
     start = (samples.max() - samples) // 2
     tone = half_cycles * rate / (2.0 * samples)
     return samples, start, tone
+
+
+def _spread(points: np.ndarray, samples: np.ndarray, start: np.ndarray,
+            shift: float) -> np.ndarray:
+    """Each wavelet's start with the centers spread over `shift` samples,
+    the highest point first and the same time for every octave, the
+    earliest start at zero."""
+    if shift == 0.0 or points.size == 1:
+        return start
+    octaves = np.log2(points[-1] / points)
+    moved = start + np.round(shift * octaves / octaves[0]).astype(int)
+    return moved - moved.min()
 
 
 def _record(amplitude: np.ndarray, samples: np.ndarray, start: np.ndarray,
@@ -423,14 +543,10 @@ def _refusal(dof: str, closest: dict[str, Any], tried: Sequence[int],
             f'requirement {span} alone asks for it')
 
 
-def _channel(specification: Any, record: int, rate: float,
-             rating: ShakerRating, half_cycles: int, ticker: Any,
-             unit_system: Any = None) -> tuple[np.ndarray, dict[str, Any]]:
-    """One channel synthesized: the record and how it was reached, or a
-    refusal."""
-    from .data import TimeHistory
-    from .stroke import read_stroke
-
+def _asked(specification: Any, record: int, rate: float
+           ) -> tuple[str, np.ndarray, np.ndarray]:
+    """(DOF, points, levels) of one record of the requirement, or a
+    refusal for one the sample rate cannot carry."""
     dof = str(specification.response_dof[record])
     points, target = _points(specification, record)
     if points[-1] * RATE_RATIO >= rate:
@@ -438,6 +554,70 @@ def _channel(specification: Any, record: int, rate: float,
             f'the requirement at {dof} runs to {points[-1]:.6g} Hz, and a '
             f'spectrum is computed here to a fifth of the sample rate; '
             f'sample at more than {RATE_RATIO * points[-1]:.6g} Hz')
+    return dof, points, target
+
+
+def _read(row: np.ndarray, dof: str, rate: float,
+          rating: ShakerRating) -> StrokeReading:
+    """One record read against the ratings, raw."""
+    from .data import TimeHistory
+    from .stroke import read_stroke
+
+    history = TimeHistory(np.arange(row.size) / rate, row[None, :],
+                          response_dof=[dof], ordinate_dim=['acceleration'])
+    return read_stroke(history, 0, stroke=rating.stroke,
+                       velocity=rating.velocity, force=rating.force,
+                       moving_mass=rating.moving_mass,
+                       body_mass=rating.body_mass)
+
+
+def _iterate(specification: Any, record: int, dof: str, points: np.ndarray,
+             target: np.ndarray, samples: np.ndarray, start: np.ndarray,
+             half_cycles: int, length: int, rate: float, ticker: Any,
+             stall: float = STALL_DB) -> tuple[tuple | None, tuple, dict[str, Any]]:
+    """The amplitudes iterated for wavelets laid out at `start`: the
+    closest pass inside the band as (passes, record, spectrum, dB from
+    the requirement, amplitudes), None when no pass is; the pass least
+    outside the band, the same with its judgment last; and the last
+    pass's judgment. A pass gaining less than `stall` dB on one inside
+    the band is the last."""
+    # a lone wavelet of three half cycles takes its oscillator to
+    # about two and a half times its amplitude, so half the
+    # requirement is a first guess the passes put right
+    amplitude = target / 2.0
+    met, before = None, np.inf
+    closest: tuple = ()
+    ticker.add(MAX_PASSES)
+    for passes in range(1, MAX_PASSES + 1):
+        row = _record(amplitude, samples, start, half_cycles, length)
+        got = _spectrum(row, points, rate, specification.q,
+                        specification.kind)
+        ticker.tick()
+        result = _judged(specification, record, dof, points, got)
+        worst = float(np.max(np.abs(20.0 * np.log10(got / target))))
+        if result['passed'] and (met is None or worst < met[3]):
+            met = (passes, row, got, worst, amplitude)
+        if not closest or (result['worst_margin_db']
+                           < closest[-1]['worst_margin_db']):
+            closest = (passes, row, got, worst, amplitude, result)
+        # inside the band, the passes go on while they bring the
+        # spectrum closer, so the record has room inside the band
+        # for what the shaker adds to it
+        if met is not None and (worst <= ACCURACY_DB
+                                or before - worst < stall):
+            ticker.tick(MAX_PASSES - passes)
+            break
+        before = worst
+        amplitude = amplitude * target / got
+    return met, closest, result
+
+
+def _channel(specification: Any, record: int, rate: float,
+             rating: ShakerRating, half_cycles: int, ticker: Any,
+             unit_system: Any = None) -> tuple[np.ndarray, dict[str, Any]]:
+    """One channel synthesized: the record and how it was reached, or a
+    refusal."""
+    dof, points, target = _asked(specification, record, rate)
     tail = int(np.ceil(rate / points[0]))
     tried: list[tuple[int, str, float]] = []
     attempts: list[dict[str, Any]] = []
@@ -445,43 +625,16 @@ def _channel(specification: Any, record: int, rate: float,
     for n in range(half_cycles, MOST_HALF_CYCLES + 1, 2):
         samples, start, tone = _layout(points, rate, n)
         length = int(samples.max()) + 1 + tail
-        # a lone wavelet of three half cycles takes its oscillator to
-        # about two and a half times its amplitude, so half the
-        # requirement is a first guess the passes put right
-        amplitude = target / 2.0
-        met, before = None, np.inf
-        ticker.add(MAX_PASSES)
-        for passes in range(1, MAX_PASSES + 1):
-            row = _record(amplitude, samples, start, n, length)
-            got = _spectrum(row, points, rate, specification.q,
-                            specification.kind)
-            ticker.tick()
-            result = _judged(specification, record, dof, points, got)
-            worst = float(np.max(np.abs(20.0 * np.log10(got / target))))
-            if result['passed'] and (met is None or worst < met[3]):
-                met = (passes, row, got, worst, amplitude)
-            # inside the band, the passes go on while they bring the
-            # spectrum closer, so the record has room inside the band
-            # for what the shaker adds to it
-            if met is not None and (worst <= ACCURACY_DB
-                                    or before - worst < STALL_DB):
-                ticker.tick(MAX_PASSES - passes)
-                break
-            before = worst
-            amplitude = amplitude * target / got
+        met, _closest, result = _iterate(specification, record, dof, points,
+                                         target, samples, start, n, length,
+                                         rate, ticker)
         if met is None:
             if unmet is None or (result['worst_margin_db']
                                  < unmet['worst_margin_db']):
                 unmet = dict(result, half_cycles=n)
             continue
         passes, row, got, _worst, amplitude = met
-        history = TimeHistory(np.arange(length) / rate, row[None, :],
-                              response_dof=[dof],
-                              ordinate_dim=['acceleration'])
-        reading = read_stroke(history, 0, stroke=rating.stroke,
-                              velocity=rating.velocity, force=rating.force,
-                              moving_mass=rating.moving_mass,
-                              body_mass=rating.body_mass)
+        reading = _read(row, dof, rate, rating)
         attempt = {'half_cycles': n, 'passes': passes, 'row': row,
                    'spectrum': got, 'reading': reading, 'samples': samples,
                    'start': start, 'tone': tone, 'amplitude': amplitude,
@@ -506,6 +659,81 @@ def _channel(specification: Any, record: int, rate: float,
         f'{unmet["worst_frequency"]:.4g} Hz, outside its band')
 
 
+def _held_channel(specification: Any, record: int, rate: float,
+                  rating: ShakerRating, half_cycles: int, ticker: Any,
+                  duration: float, allowed: tuple[float, float],
+                  crest: float, unit_system: Any = None
+                  ) -> tuple[np.ndarray, dict[str, Any]]:
+    """One channel synthesized to hold a TE as well: as `_channel`, but
+    what cannot meet the spectrum and the duration together is returned
+    with what it misses."""
+    dof, points, target = _asked(specification, record, rate)
+    tail = int(np.ceil(rate / points[0]))
+    tried: list[tuple[int, str, float]] = []
+    attempts: list[dict[str, Any]] = []
+    counts = list(range(half_cycles, MOST_HALF_CYCLES + 1, 2))
+    for n in counts:
+        samples, centered, tone = _layout(points, rate, n)
+        both = []
+        for share in SPREADS:
+            start = _spread(points, samples, centered,
+                            share * duration * rate)
+            length = int((start + samples).max()) + 1 + tail
+            # spread wavelets close on the requirement unevenly, a worse
+            # pass often ahead of a better one, so a stall does not end
+            # the passes
+            met, closest, _last = _iterate(specification, record, dof, points,
+                                           target, samples, start, n, length,
+                                           rate, ticker, stall=-np.inf)
+            passes, row, got, worst, amplitude = (closest[:5] if met is None
+                                                  else met)
+            result = closest[-1]
+            attempt = {
+                'half_cycles': n, 'passes': passes, 'row': row,
+                'spectrum': got, 'reading': _read(row, dof, rate, rating),
+                'samples': samples, 'start': start, 'tone': tone,
+                'amplitude': amplitude, 'points': points, 'target': target,
+                'worst': worst,
+                'outside': None if met is not None else (
+                    result['worst_frequency'], result['worst_db'],
+                    result['worst_margin_db']),
+                'duration': HeldDuration(
+                    target=duration, allowed=allowed,
+                    concentrated=effective_duration(
+                        row, rate, crest=crest).concentrated,
+                    crest=crest, spread=share * duration)}
+            attempts.append(attempt)
+            if met is not None and attempt['duration'].met:
+                both.append(attempt)
+        fitting = [a for a in both if a['reading'].fits is not False]
+        if fitting:
+            kept = min(fitting, key=lambda a: a['worst'])
+            return kept['row'], dict(kept, tried=tuple(tried))
+        if both:
+            limit, share = min((_runs_out(a['reading']) for a in both),
+                               key=lambda out: out[1])
+            tried.append((n, limit, share))
+    # no count of half cycles holds both on this shaker. The spectrum is
+    # the requirement, so it is kept over the duration
+    meets = [a for a in attempts if a['outside'] is None]
+    if not meets:
+        kept = min(attempts, key=lambda a: a['outside'][2])
+        return kept['row'], dict(kept, tried=tuple(tried))
+    fitting = [a for a in meets if a['reading'].fits is not False]
+    if not fitting:
+        closest = min(meets, key=lambda a: _runs_out(a['reading'])[1])
+        raise ValueError(_refusal(dof, closest, counts, rate, unit_system))
+    kept = min(fitting, key=lambda a: (abs(a['duration'].miss), a['worst']))
+    return kept['row'], dict(kept, tried=tuple(tried))
+
+
+def _runs_out(reading: StrokeReading) -> tuple[str, float]:
+    """The limit a record takes the largest share of, and the share."""
+    shares = {k: v for k, v in reading.shares().items() if v is not None}
+    limit = max(shares, key=lambda key: shares[key])
+    return limit, float(shares[limit])
+
+
 def _counted(counts: Sequence[int]) -> str:
     """The half cycles tried, in words: '15 half cycles' or '5 to 15
     half cycles'."""
@@ -517,6 +745,9 @@ def synthesize(specification: ShockSpecification, *, sample_rate: float,
                rating: ShakerRating | None = None,
                half_cycles: int = HALF_CYCLES,
                dofs: Sequence[str] | None = None,
+               duration: float | Mapping[str, float] | None = None,
+               duration_range: tuple[float, float] = DURATION_RANGE,
+               crest: float = CREST,
                progress: Callable[[int, int], None] | None = None,
                unit_system: Any = None) -> ShockSynthesis:
     """A shock a shaker can play, whose spectrum meets `specification`.
@@ -552,6 +783,18 @@ def synthesize(specification: ShockSpecification, *, sample_rate: float,
         `MOST_HALF_CYCLES`.
     dofs : sequence of str, optional
         Which of the requirement's DOFs, in this order; all by default.
+    duration : float or mapping, optional
+        A TE to hold as well, in seconds, or one per DOF
+        (`shock_environment.data_duration` reads a set of events' own):
+        the wavelets are spread in time to reach it, by a rule that is
+        this project's own (the module docstring). Without it every
+        wavelet is centered on one instant and no duration is checked.
+        With it, a requirement that cannot be met is returned with its
+        `shortfalls` and not refused: read `ShockSynthesis.met`.
+    duration_range : (float, float), default `shock_environment.DURATION_RANGE`
+        The TE allowed, as shares of `duration`.
+    crest : float, default `shock_environment.CREST`
+        The crest factor TE is read at.
     progress : callable, optional
         Called with ``(done, total)`` a pass at a time, the total raised
         as each attempt begins; the app's progress bar uses it.
@@ -573,8 +816,10 @@ def synthesize(specification: ShockSpecification, *, sample_rate: float,
         names no DOF asked for, is not a level above zero at a point
         inside its band, or runs to `RATE_RATIO` times the sample rate's
         fifth; if the half cycles are not odd and from three to
-        `MOST_HALF_CYCLES`; if no pass meets the requirement (naming the
-        worst point); or if no synthesis fits the shaker (naming the
+        `MOST_HALF_CYCLES`; if a duration is not above zero or not given
+        for a DOF asked for, or its range is not two shares, the lower
+        first; if no pass meets the requirement and no duration was asked
+        for (naming the worst point); or if no synthesis fits the shaker (naming the
         limit that runs out and the band that asks for it).
     """
     from ..units import UNKNOWN
@@ -606,6 +851,7 @@ def synthesize(specification: ShockSpecification, *, sample_rate: float,
     if missing:
         raise ValueError(f'the requirement names no {", ".join(missing)}; '
                          f'it names {", ".join(own)}')
+    lengths, shares = _durations(duration, duration_range, wanted)
     ticker = Ticker(progress)
     rows, channels, records = [], [], []
     for dof in wanted:
@@ -628,15 +874,23 @@ def synthesize(specification: ShockSpecification, *, sample_rate: float,
                              f'{dimension}')
         record = held[0]
         records.append(record)
-        row, a = _channel(specification, record, rate, rating, first, ticker,
-                          unit_system)
+        if lengths is None:
+            row, a = _channel(specification, record, rate, rating, first,
+                              ticker, unit_system)
+        else:
+            row, a = _held_channel(
+                specification, record, rate, rating, first, ticker,
+                lengths[dof],
+                (shares[0] * lengths[dof], shares[1] * lengths[dof]), crest,
+                unit_system)
         rows.append(row)
         channels.append(SynthesizedChannel(
             dof=dof, points=a['points'], target=a['target'],
             frequency=a['tone'], samples=a['samples'], start=a['start'],
             amplitude=a['amplitude'], half_cycles=a['half_cycles'],
             passes=a['passes'], tried=a['tried'], spectrum=a['spectrum'],
-            reading=a['reading']))
+            reading=a['reading'], duration=a.get('duration'),
+            outside=a.get('outside')))
     # one clock for every channel: a shorter one keeps its quiet tail
     # longer, still at rest
     longest = max(row.size for row in rows)
@@ -645,8 +899,11 @@ def synthesize(specification: ShockSpecification, *, sample_rate: float,
         block[i, :row.size] = row
     what = ', '.join(sorted({f'{c.half_cycles} half cycles'
                              for c in channels}))
+    comment = '; '.join([f'SRS synthesis, wavelets of {what}',
+                         *(f'NOT MET at {c.dof}: {line}' for c in channels
+                           for line in c.shortfalls())])
     history = _history(block, rate, wanted, ['acceleration'] * len(rows),
-                       f'SRS synthesis, wavelets of {what}')
+                       comment)
     # shown in the requirement's units where it names them, held in SI
     # as every record is
     history.ordinate_unit = [specification.ordinate_unit[r] or shown
@@ -655,6 +912,29 @@ def synthesize(specification: ShockSpecification, *, sample_rate: float,
                                                  strict=True)]
     return ShockSynthesis(history=history, specification=specification,
                           rating=rating, channels=channels)
+
+
+def _durations(duration: float | Mapping[str, float] | None,
+               duration_range: tuple[float, float], dofs: Sequence[str]
+               ) -> tuple[dict[str, float] | None, tuple[float, float]]:
+    """(TE per DOF, the shares of it allowed), checked; None for the
+    first when no duration is asked for."""
+    low, high = (float(v) for v in duration_range)
+    if duration is None:
+        return None, (low, high)
+    if not (0.0 < low < high and np.isfinite(high)):
+        raise ValueError('the durations allowed are two shares of the one '
+                         'asked for, the lower first')
+    given = (dict(duration) if isinstance(duration, Mapping)
+             else dict.fromkeys(dofs, duration))
+    absent = [d for d in dofs if d not in given]
+    if absent:
+        raise ValueError(f'no duration is given for {", ".join(absent)}')
+    held = {d: float(given[d]) for d in dofs}
+    for dof, value in held.items():
+        if not (np.isfinite(value) and value > 0.0):
+            raise ValueError(f'the duration at {dof} has to be above zero')
+    return held, (low, high)
 
 
 def suggested_rate(specification: ShockSpecification) -> float:

@@ -1,0 +1,424 @@
+"""Specifications from breakpoint tables with no measurement behind them:
+an ASD (frequency, level, slopes) and an SRS (frequency, level, Q).
+
+    spec = hertzforge.import_file('levels.csv', format='asd_table', dof='101Z+')
+    spec = asd_from_text('Frequency (Hz), ASD (g²/Hz)\\n20, 0.01\\n80, 0.04', dof='1Z+')
+    shock = srs_from_text(pasted, q=10, frequency_unit='Hz', level_unit='g')
+
+A level handed down in a standard or an old test plan is a table and no
+more. It becomes a `Specification` or a `ShockSpecification`, the objects a
+derived one is, and its comment begins `INHERITED`, so a table is told
+from an envelope of data wherever it is shown. `is_inherited` reads that
+mark. Nothing says whether such a level was measured, so its `source` stays
+unset.
+
+The table is read as every breakpoint table is (`io.tables`): a heading row
+or none, comma, tab or semicolon, comment lines starting with ``#``, and
+headings under their common names. Three things differ, because this table
+arrives alone:
+
+**More headings name the frequency:** ``Frequency_Hz`` and ``Natural
+Frequency`` too, which a table opened into a test does not take.
+
+**Units are never assumed.** The frequency's and the level's unit come from
+the headings (``ASD (g²/Hz)``, ``psd_g2_hz``), from comment lines
+(``# y_unit: g²/Hz``) or from the caller, and a table with neither is
+refused. A density's unit is a unit squared per hertz: ``g²/Hz``, ``g^2/Hz``,
+``(m/s²)²/Hz``. ``m/s²/Hz`` is refused, since the square it ends in belongs to
+the second.
+
+**The Q of an SRS is never assumed** either: it comes from a ``Q`` column,
+the same in every row, a comment line (``# Q: 10``) or the caller.
+
+An ASD row gives a level, or a slope in dB per octave from the row before
+it, which gives its level (`core.breakpoints`). A row with both keeps its
+level, and a slope over 0.1 dB away from it is noted. The points are kept
+as the table has them, read as straight lines on log axes. A tolerance
+that is one band over the whole table comes in as the limits; one that
+changes from row to row is left out, with a note, and a table with none
+has no limits.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from collections.abc import Sequence
+from typing import Any
+
+import numpy as np
+
+from . import delimited, tables
+from .channel_records import say
+from .stated_units import unit_problem
+
+#: what an inherited table's comments begin with
+INHERITED = 'inherited table'
+
+#: how far a slope and the level beside it may disagree before it is said
+SLOPE_DB = 0.1
+
+SUFFIXES = ('.csv', '.tsv', '.txt')
+
+#: frequency headings this reader takes beyond a breakpoint table's own
+_ALSO = {'Frequency_Hz': 'freq_hz', 'Natural Frequency': 'freq_hz',
+         'Natural_Frequency_Hz': 'freq_hz'}
+
+#: headings that state a unit by themselves, normalized
+_HEADED = {'hz': 'Hz', 'freqhz': 'Hz', 'frequencyhz': 'Hz',
+           'naturalfrequencyhz': 'Hz', 'psdg2hz': 'g²/Hz',
+           'asdg2hz': 'g²/Hz', 'g2hz': 'g²/Hz', 'accelg': 'g', 'g': 'g', 'srsg': 'g'}
+_SQUARED = re.compile(r'^(?:\((?P<inside>[^()]+)\)|(?P<bare>[^()/]+?))'
+                      r'(?:\^2|\*\*2|²|2)/\(?Hz\)?$', re.IGNORECASE)
+
+
+def is_inherited(spec: Any) -> bool:
+    """Whether a specification was read from a table rather than derived:
+    every record's comment begins `INHERITED`."""
+    comments = list(getattr(spec, 'comment', None) or [])
+    return bool(comments) and all(c.startswith(INHERITED) for c in comments)
+
+
+def density_unit(unit: str) -> str:
+    """The unit a density's unit squares: 'g' for 'g²/Hz'. Refuses text that
+    is not a unit squared per hertz."""
+    match = _SQUARED.match(re.sub(r'\s+', '', str(unit)))
+    base = (match.group('inside') or match.group('bare')) if match else None
+    if base is None or unit_problem(base) is not None:
+        raise ValueError(f'{unit!r} is not a density unit this reads; write a unit squared '
+                         'per hertz, such as g²/Hz or (m/s²)²/Hz')
+    return base
+
+
+def _kind_of(headings: Sequence[Any]) -> str | None:
+    """Which table a heading row belongs to, 'asd' or 'srs', by a first
+    column of frequency and a second whose unit or name can only be one."""
+    cells = [str(h or '') for h in headings]
+    if len(cells) < 2 or not tables._Matcher((tables.FREQUENCY,), _ALSO).match(cells[0]):
+        return None
+    unit = tables._unit_in(cells[1]) or _HEADED.get(tables.normalize(cells[1]), '')
+    try:
+        density_unit(unit)
+        return 'asd'
+    except ValueError:
+        pass
+    return 'srs' if tables.normalize(cells[1]).startswith('srs') else None
+
+
+def _sniffed(path: str | os.PathLike) -> str | None:
+    if not str(path).lower().endswith(SUFFIXES):
+        return None
+    try:
+        with open(path, 'rb') as f:
+            head = tables._decoded(f.read(8192))
+        grid = tables._text_rows(head, '', 'csv')
+    except (OSError, ValueError):
+        return None
+    kind = _kind_of(grid.rows[0][1]) if grid.rows else None
+    return None if kind is None or _states_its_sampling(path) else kind
+
+
+def _states_its_sampling(path: str | os.PathLike) -> bool:
+    """Whether a file has a time column or states a sample rate, so that
+    delimited text reads it as channels against time with nothing given."""
+    try:
+        layout = delimited.text_layout(path)
+    except (OSError, ValueError):
+        return False
+    return layout.time_column is not None or layout.sample_rate is not None
+
+
+def sniff_asd(path: str | os.PathLike) -> bool:
+    """Whether a text file's heading row is an ASD table's: a frequency,
+    then a level in a unit squared per hertz. A file that states its
+    sampling is a time history's, whatever its columns are."""
+    return _sniffed(path) == 'asd'
+
+
+def sniff_srs(path: str | os.PathLike) -> bool:
+    """Whether a text file's heading row is an SRS table's: a frequency,
+    then a column named for an SRS. A file that states its sampling is a
+    time history's, whatever its columns are."""
+    return _sniffed(path) == 'srs'
+
+
+def _read(grid: Any, name: str, table_kind: str, column: str,
+          frequency_unit: str | None, level_unit: str | None
+          ) -> tuple[tables.Table, str, str]:
+    """(table, frequency unit, level unit), refused where a unit is stated
+    nowhere, or twice and differently."""
+    table = tables._from_grid(grid, name, table_kind, ('', ''), _ALSO)
+    matcher = tables._Matcher(tables.BREAKPOINT_KINDS[table_kind].columns, _ALSO)
+    headings = grid.rows[0][1]
+
+    def settled(key: str, found: str | None, given: str | None, what: str,
+                argument: str) -> str:
+        if not found:
+            heading = next((h for h in headings if key in matcher.match(h)), None)
+            found = _HEADED.get(tables.normalize(str(heading or '')))
+        if given and found and tables.normalize(given) != tables.normalize(found):
+            raise ValueError(f'the {what} is stated in {given!r} and headed in {found!r}; '
+                             'leave one out')
+        unit = given or found
+        if not unit:
+            raise ValueError(f'the {what} has no unit; head its column with one, as in '
+                             f'"{what.capitalize()} ({"Hz" if key == "freq_hz" else "g"}'
+                             f'{"²/Hz" if column == "psd_g2_hz" and key == column else ""})", '
+                             f'or give {argument}')
+        return unit
+
+    x = settled('freq_hz', table.x_unit, frequency_unit, 'frequency', 'frequency_unit')
+    y = settled(column, table.y_unit, level_unit, 'level', 'level_unit')
+    return table, x, y
+
+
+def _frequencies(table: tables.Table, unit: str) -> np.ndarray:
+    from ..units import dimension_of, si_factor
+
+    if dimension_of(unit) != 'frequency':
+        raise ValueError(f'the frequency is in {unit!r}, which is not a unit of frequency')
+    column = table.columns.index('freq_hz')
+    given = [row[column] for row in table.rows]
+    if len(given) < 2:
+        raise ValueError(f'the table has {len(given)} breakpoint'
+                         f'{"s" * (len(given) != 1)}; a specification needs two')
+    if any(f is None for f in given):
+        raise ValueError(f'breakpoint {given.index(None) + 1} has no frequency')
+    out = np.asarray(given, dtype=float) * si_factor(unit, 'frequency')
+    if not out[0] > 0 or not np.all(np.diff(out) > 0):
+        k = int(np.flatnonzero(np.r_[out[0] <= 0, np.diff(out) <= 0])[0])
+        raise ValueError(f'breakpoint {k + 1} is at {given[k]:g} {unit}; the frequencies '
+                         'must be positive and increasing')
+    return out
+
+
+def _columns(table: tables.Table, name: str) -> list[float | None]:
+    if name not in table.columns:
+        return [None] * len(table.rows)
+    k = table.columns.index(name)
+    return [row[k] for row in table.rows]
+
+
+def _asd(grid: Any, name: str, dof: str | Sequence[str], frequency_unit: str | None,
+         level_unit: str | None) -> Any:
+    from ..core.breakpoints import level_at_slope
+    from ..core.data import Specification
+    from ..units import dimension_of, si_factor
+
+    table, x_unit, y_unit = _read(grid, name, 'random_profile', 'psd_g2_hz',
+                                  frequency_unit, level_unit)
+    base = density_unit(y_unit)
+    quantity = dimension_of(base)
+    f = _frequencies(table, x_unit)
+    notes = list(table.warnings)
+    levels: list[float] = []
+    for k, (level, slope) in enumerate(zip(_columns(table, 'psd_g2_hz'),
+                                           _columns(table, 'slope_db_oct'), strict=True)):
+        reached = (level_at_slope(f[k - 1], levels[-1], f[k], slope)
+                   if k and slope is not None else None)
+        if level is None and reached is None:
+            raise ValueError(f'breakpoint {k + 1} at {f[k]:g} Hz has '
+                             + ('no level, and a slope needs a level before it' if not k
+                                else 'neither a level nor a slope'))
+        if level is not None and not level > 0:
+            raise ValueError(f'breakpoint {k + 1} at {f[k]:g} Hz has a level of {level:g}; '
+                             'a level is positive')
+        if level is not None and reached is not None:
+            off = 10.0 * np.log10(level / reached)
+            if abs(off) > SLOPE_DB:
+                notes.append(f'breakpoint {k + 1} at {f[k]:g} Hz gives a level {off:+.2f} dB '
+                             'from the one its slope reaches; the level was kept')
+        levels.append(float(level if level is not None else reached))
+    dofs = [dof] if isinstance(dof, str) else list(dof)
+    rows = np.tile(np.asarray(levels) * si_factor(base, quantity) ** 2, (len(dofs), 1))
+    limits = {}
+    for word, limit in (('alarm', 'warning'), ('abort', 'abort')):
+        for side, edge, sign in (('below', 'lower', -1.0), ('above', 'upper', 1.0)):
+            # a row's band runs from it to the next, so the last row's is of
+            # no segment
+            band = _columns(table, f'{word}_{side}_db')[:-1]
+            if all(b is None for b in band):
+                continue
+            if None in band or max(band) != min(band):
+                notes.append(f'the {word} band {side} the level changes from row to row and '
+                             'was left out; draw it on the specification')
+                continue
+            limits[f'{limit}_{edge}'] = rows * 10.0 ** (sign * abs(band[0]) / 10.0)
+    spec = Specification(f, rows, response_dof=dofs, reference_dof=dofs,
+                         ordinate_dim=f'{quantity}**2/frequency',
+                         ordinate_unit=base, comment=f'{INHERITED}: ASD from {name}', **limits)
+    say(name, notes + _unplaced(dofs))
+    return spec
+
+
+def _unplaced(dofs: Sequence[str]) -> list[str]:
+    said = "the table names no point it applies to; give dof, such as '101Z+'"
+    return [] if all(dofs) else [said]
+
+
+def _stated_q(grid: Any, q: float | None) -> float:
+    """The Q the caller, a comment line and a column state, which must be
+    one number."""
+    said: dict[str, float] = {}
+    if q is not None:
+        said['the q given'] = q
+    if 'q' in grid.said:
+        said['its comment line'] = grid.said['q']
+    headings = grid.rows[0][1] if grid.rows else []
+    for k, heading in enumerate(headings):
+        if tables.normalize(str(heading or '')) == 'q':
+            for line, cells in grid.rows[1:]:
+                if k < len(cells) and str(cells[k]).strip():
+                    said[f'line {line}'] = cells[k]
+    numbers = {}
+    for where, value in said.items():
+        number = tables._number(value)
+        if number is None or not np.isfinite(number) or number <= 0:
+            raise ValueError(f'the Q in {where} is {value!r}; a Q is a positive number')
+        numbers[where] = number
+    if not numbers:
+        raise ValueError('the SRS states no Q, and a level means nothing without the one it '
+                         'was computed at; add a Q column, a line "# Q: 10", or give q')
+    if len(set(numbers.values())) > 1:
+        (a, first), (b, other) = next(
+            (one, two) for one in numbers.items() for two in numbers.items()
+            if one[1] != two[1])
+        raise ValueError(f'the table states two Qs, {first:g} in {a} and {other:g} in {b}; '
+                         'a specification is at one')
+    return float(next(iter(numbers.values())))
+
+
+def _srs(grid: Any, name: str, dof: str | Sequence[str], q: float | None, kind: str,
+         frequency_unit: str | None, level_unit: str | None) -> Any:
+    from ..core.data import ShockSpecification
+    from ..units import dimension_of, si_factor
+
+    if kind not in ('maximax', 'positive', 'negative'):
+        raise ValueError(f"kind is 'maximax', 'positive' or 'negative', not {kind!r}")
+    table, x_unit, y_unit = _read(grid, name, 'srs_target', 'accel_g', frequency_unit,
+                                  level_unit)
+    if reason := unit_problem(y_unit):
+        raise ValueError(f'the level is in {y_unit!r}, which {reason}')
+    quantity = dimension_of(y_unit)
+    f = _frequencies(table, x_unit)
+    levels = _columns(table, 'accel_g')
+    for k, level in enumerate(levels):
+        if level is None or not level > 0:
+            raise ValueError(f'breakpoint {k + 1} at {f[k]:g} Hz has '
+                             + ('no level' if level is None else f'a level of {level:g}; a '
+                                'level is positive'))
+    q = _stated_q(grid, q)
+    dofs = [dof] if isinstance(dof, str) else list(dof)
+    rows = np.tile(np.asarray(levels, dtype=float) * si_factor(y_unit, quantity),
+                   (len(dofs), 1))
+    spec = ShockSpecification(f, rows, response_dof=dofs, ordinate_dim=quantity,
+                              ordinate_unit=y_unit, q=q, kind=kind,
+                              comment=f'{INHERITED}: {kind} SRS at Q={q:g} from {name}')
+    # the Q column is read above, so its being no column of a target is not news
+    say(name, [w for w in table.warnings if not w.startswith("Left out the column 'Q'")]
+        + _unplaced(dofs))
+    return spec
+
+
+def _refusing(name: str, make: Any) -> Any:
+    try:
+        return make()
+    except ValueError as error:
+        said = str(error)
+        raise ValueError(said if said.startswith(name) else f'{name}: {said}') from None
+
+
+def _file_grid(path: str | os.PathLike) -> Any:
+    form = tables.form_of(str(path))
+    if form not in ('csv', 'tsv'):
+        raise ValueError('a spectrum table is .csv, .tsv or .txt')
+    return tables._delimited_rows(str(path), form)
+
+
+def _pasted(text: str) -> Any:
+    # a spreadsheet copies as tabs, a document as commas; a table typed
+    # with spaces has neither
+    if not re.search(r'[\t,;]', text):
+        text = '\n'.join(re.sub(r'\s+', '\t', line.strip()) if line.strip()[:1].isdigit()
+                         else line for line in text.splitlines())
+    return tables._text_rows(text, 'pasted text', 'tsv')
+
+
+def load_asd(path: str | os.PathLike, dof: str | Sequence[str] = '',
+             frequency_unit: str | None = None, level_unit: str | None = None) -> Any:
+    """An ASD breakpoint table in a text file, as a `Specification`.
+
+    Parameters
+    ----------
+    path : str or os.PathLike
+        A `.csv`, `.tsv` or `.txt`.
+    dof : str or sequence of str, optional
+        The point and direction it applies to, or several, each given the
+        same levels.
+    frequency_unit, level_unit : str, optional
+        The units, where the table does not state them.
+
+    Returns
+    -------
+    Specification
+        In SI, marked as an inherited table.
+
+    Raises
+    ------
+    ValueError
+        For a unit stated nowhere or two ways, fewer than two breakpoints,
+        frequencies out of order, and a row with no level and no slope.
+    """
+    name = os.path.basename(str(path))
+    return _refusing(name, lambda: _asd(_file_grid(path), name, dof, frequency_unit,
+                                        level_unit))
+
+
+def asd_from_text(text: str, dof: str | Sequence[str] = '',
+                  frequency_unit: str | None = None, level_unit: str | None = None) -> Any:
+    """`load_asd` for a table pasted as text: from a spreadsheet (tabs), as
+    comma-separated text, or as columns split by spaces."""
+    return _refusing('pasted text', lambda: _asd(_pasted(text), 'pasted text', dof,
+                                                 frequency_unit, level_unit))
+
+
+def load_srs(path: str | os.PathLike, dof: str | Sequence[str] = '',
+             q: float | None = None, kind: str = 'maximax',
+             frequency_unit: str | None = None, level_unit: str | None = None) -> Any:
+    """An SRS breakpoint table in a text file, as a `ShockSpecification`.
+
+    Parameters
+    ----------
+    path : str or os.PathLike
+        A `.csv`, `.tsv` or `.txt`.
+    dof : str or sequence of str, optional
+        The point and direction it applies to, or several.
+    q : float, optional
+        The amplification the levels are at, where the table does not say.
+    kind : str, default 'maximax'
+        'maximax', 'positive' or 'negative'.
+    frequency_unit, level_unit : str, optional
+        The units, where the table does not state them.
+
+    Returns
+    -------
+    ShockSpecification
+        In SI at the table's own points, marked as an inherited table.
+
+    Raises
+    ------
+    ValueError
+        As for `load_asd`, and for a Q stated nowhere or two ways.
+    """
+    name = os.path.basename(str(path))
+    return _refusing(name, lambda: _srs(_file_grid(path), name, dof, q, kind,
+                                        frequency_unit, level_unit))
+
+
+def srs_from_text(text: str, dof: str | Sequence[str] = '', q: float | None = None,
+                  kind: str = 'maximax', frequency_unit: str | None = None,
+                  level_unit: str | None = None) -> Any:
+    """`load_srs` for a table pasted as text, in the forms `asd_from_text`
+    takes."""
+    return _refusing('pasted text', lambda: _srs(_pasted(text), 'pasted text', dof, q, kind,
+                                                 frequency_unit, level_unit))
