@@ -826,6 +826,7 @@ def test_a_finding_that_cannot_be_listed_is_refused_when_it_is_recorded():
     with pytest.raises(ValueError, match='unknown kind'):
         p.append_step('Record', 'screen', 'test.screen', {}, {}, ['One'], [], quality=[
             {'record': 'One', 'findings': [{'kind': 'odd'}]}])
+    assert p['Record'].steps == []
 
 
 def test_a_replayed_operation_finds_the_step_it_is_and_the_cache_holds_what_it_kept():
