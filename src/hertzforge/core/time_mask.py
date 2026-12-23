@@ -71,6 +71,17 @@ JUMP = 1.5
 #: default; no published value was found.
 FLAT_SAMPLES = 8
 
+#: a stretch whose steps are mostly this many counts or fewer dithers, and
+#: repeats itself by chance; its runs are flat only when longer than one
+#: chance in `FLAT_CHANCE` for the whole record. This project's own.
+DITHER_COUNTS = 3.0
+FLAT_CHANCE = 1e-6
+
+#: how far either side of a run its neighborhood is read, in samples, and
+#: in lengths of the run where that is more. This project's own.
+FLAT_REACH = 256
+FLAT_REACH_RUNS = 16
+
 #: past this share of long steps, a time column is not a record with
 #: gaps: its interval was read wrongly, or its times were rounded. This
 #: project's own.
@@ -406,12 +417,18 @@ def missing_samples(values: ArrayLike) -> np.ndarray:
 
 def flat_samples(values: ArrayLike, least: int = FLAT_SAMPLES) -> np.ndarray:
     """True through every run of `least` or more exactly equal samples,
-    (channels, samples).
+    (channels, samples), that the record's resolution does not explain.
 
     A held value and a run of zeros are both runs of equal samples, and
-    so is a clipped flat top. A channel recorded in a few counts repeats
-    itself honestly; give it a longer run. The default is this project's
-    own (`FLAT_SAMPLES`).
+    so is a clipped flat top. A quiet stretch recorded in a few counts
+    repeats itself honestly. So the record's count is read (the smallest
+    step it takes), and where the samples on either side of a run move by
+    `DITHER_COUNTS` of it or less, the run has to be longer than chance
+    makes one there: with p the share of equal steps beside it (two
+    standard errors up), and N samples in the record, longer than
+    log(N/`FLAT_CHANCE`)/log(1/p). The longest other run beside it is left
+    out of p, since it may be a held value too.
+    `least` and those numbers are this project's own (`FLAT_SAMPLES`).
     """
     least = int(least)
     if least < 2:
@@ -419,10 +436,61 @@ def flat_samples(values: ArrayLike, least: int = FLAT_SAMPLES) -> np.ndarray:
     values = np.atleast_2d(np.asarray(values))
     flags = np.zeros(values.shape, dtype=bool)
     for row, held in zip(values, flags):
-        for first, stop in runs_of(row[1:] == row[:-1]):
-            if stop - first + 1 >= least:
-                held[first:stop + 1] = True
+        # a run of equal steps from `first` to `stop` holds one sample more
+        every = np.asarray(runs_of(row[1:] == row[:-1]),
+                           dtype=np.int64).reshape(-1, 2)
+        found = every[every[:, 1] - every[:, 0] + 1 >= least]
+        if not len(found):
+            continue
+        for (a, b), needed in zip(found, _chance_run(row, found, every)):
+            if b - a + 1 >= needed:
+                held[a:b + 1] = True
     return flags
+
+
+def _chance_run(row: np.ndarray, found: np.ndarray, every: np.ndarray
+                ) -> np.ndarray:
+    """How long each run of equal samples in `found` has to be, given what
+    the samples beside it do: 0 where they move by more than a few counts.
+    Runs are (first, stop) of equal steps, and `every` holds all of them."""
+    first, stop = found.T
+    lengths = every[:, 1] - every[:, 0]
+    with np.errstate(invalid='ignore'):
+        size = np.abs(np.diff(row))
+    size = np.where(np.isfinite(size), size, np.inf)
+    moved = size[(size > 0.0) & np.isfinite(size)]
+    if not moved.size:
+        return np.zeros(len(first))
+    few = DITHER_COUNTS * float(moved.min()) * (1.0 + 1e-6)
+
+    def total(flags: np.ndarray) -> np.ndarray:
+        return np.concatenate(([0], np.cumsum(flags)))
+
+    known, equal, small = (total(np.isfinite(size)), total(size == 0.0),
+                           total((size > 0.0) & (size <= few)))
+    reach = np.maximum(FLAT_REACH, FLAT_REACH_RUNS * (stop - first))
+    needed = np.zeros(len(first))
+    for low, high in ((np.maximum(first - reach, 0), first),
+                      (stop, np.minimum(stop + reach, size.size))):
+        steps, same, dither = (t[high] - t[low] for t in (known, equal, small))
+        # the longest run there may be a held value itself, and is not
+        # counted as what the dither does
+        begin = np.searchsorted(every[:, 0], low)
+        end = np.searchsorted(every[:, 1], high, side='right')
+        longest = np.array([lengths[a:b].max() if b > a else 0
+                            for a, b in zip(begin, end)])
+        steps, same = steps - longest, same - longest
+        # two standard errors up, since a short look sees few changes
+        count = np.maximum(steps, 1)
+        share = same / count
+        share = np.minimum(share + 2.0 * np.sqrt(share * (1.0 - share) / count),
+                           1.0 - 0.5 / count)
+        dithers = (dither > 0) & (2 * dither >= steps - same) & (same > 0)
+        with np.errstate(divide='ignore'):
+            chance = np.log(row.size / FLAT_CHANCE) / -np.log(
+                np.where(dithers, share, 0.5))
+        needed = np.maximum(needed, np.where(dithers, chance, 0.0))
+    return needed
 
 
 def filled_samples(values: ArrayLike,

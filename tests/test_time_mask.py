@@ -9,6 +9,7 @@ import json
 
 import numpy as np
 import pytest
+from scipy import signal as sps
 
 from hertzforge.core.averaging import Averaging
 from hertzforge.core.data import SIM, TimeHistory
@@ -21,6 +22,7 @@ from hertzforge.core.time_mask import (
     grid_from_times,
     missing_samples,
     on_time_grid,
+    runs_of,
 )
 
 RATE = 1000.0
@@ -152,6 +154,47 @@ def test_flat_runs_from_eight_samples_up():
     flags = flat_samples(row)[0]
     assert np.flatnonzero(flags).tolist() == list(range(30, 38))
     assert not flat_samples([[np.nan] * 20]).any()   # missing is not flat
+
+
+def _counts(rms, n, seed, corner=None):
+    """Gaussian noise in whole counts, low-passed when asked."""
+    x = np.random.default_rng(seed).standard_normal(n)
+    if corner is not None:
+        x = sps.sosfilt(sps.butter(2, corner, output='sos'), x)
+        x /= x.std()
+    return np.round(rms * x)
+
+
+@pytest.mark.parametrize('rms', [0.2, 0.3, 0.4, 0.6, 1.0, 2.0])
+@pytest.mark.parametrize('scale', [1.0, 0.0371])
+def test_a_quiet_stretch_in_a_few_counts_is_not_flat(rms, scale):
+    """Half a record at a fraction of a count, and half at 40 counts."""
+    for seed in range(5):
+        row = scale * np.r_[_counts(rms, 20000, seed),
+                            _counts(40.0, 20000, seed + 50)]
+        assert not flat_samples(row).any()
+        assert not flat_samples(row[::-1]).any()
+        # a held value is, in the loud half and the quiet one
+        held = row.copy()
+        held[30000:30012] = held[30000]
+        held[5000:7000] = held[5000]
+        flags = flat_samples(held)[0]
+        assert flags[30000:30012].all() and flags[5000:7000].all()
+        # and nothing but those, as far as each value goes on by itself
+        assert len(runs_of(flags)) == 2
+
+
+def test_a_quiet_stretch_that_moves_slowly_is_not_flat():
+    for seed in range(5):
+        row = np.r_[_counts(0.6, 20000, seed, corner=0.3),
+                    _counts(40.0, 20000, seed + 50)]
+        assert not flat_samples(row).any()
+
+
+def test_a_constant_stretch_beside_a_loud_one_is_flat():
+    row = _counts(40.0, 4000, 3)
+    row[1000:2000] = 0.0
+    assert flat_samples(row)[0, 1000:2000].all()
 
 
 def test_the_fill_that_spills_out_of_a_known_gap():
