@@ -669,6 +669,42 @@ def test_quality_says_what_was_used():
     json.dumps([q.as_dict() for q in out.quality], allow_nan=False)
 
 
+def test_two_quantities_at_one_dof_keep_their_own_repairs_and_bands():
+    rows = np.random.default_rng(4).standard_normal((2, 20480))
+    rows[1, 9000] = 40.0
+    history = TimeHistory(np.arange(20480) / RATE, rows,
+                          response_dof=['1Z+', '1Z+'],
+                          ordinate_dim=['acceleration', 'force'])
+    fixed, mask, repair = with_repair(
+        history, None, 1, replace_spikes(rows[1], [(9000, 9001)]))
+    bands = {0: [(0.0, 10.0)], 1: [(500.0, 600.0)]}
+    out = masked_psds(fixed, mask, FRAMES.filled(20480, RATE),
+                      repairs=[repair], bands=bands)
+    motion, force = out.quality
+    assert motion.repairs == ()
+    assert force.repairs[0]['channel'] == '1Z+ force'
+    assert force.repairs[0]['key'][:2] == ['1Z+', 'force']
+    assert motion.channels == ('1Z+ acceleration',)
+    assert motion.bands_not_valid == {'1Z+ acceleration': ((0.0, 10.0),)}
+    assert force.bands_not_valid == {'1Z+ force': ((500.0, 600.0),)}
+    whole, = masked_cpsds(fixed, mask, FRAMES.filled(20480, RATE),
+                          repairs=[repair], bands=bands).quality
+    assert whole.bands_not_valid == {**motion.bands_not_valid,
+                                     **force.bands_not_valid}
+    assert len(whole.repairs) == 1
+    json.dumps(whole.as_dict(), allow_nan=False)
+
+
+def test_the_captures_of_one_channel_keep_the_bands_of_all():
+    history = TimeHistory(np.arange(4096) / RATE,
+                          np.random.default_rng(4).standard_normal((2, 4096)),
+                          response_dof=['1Z+', '1Z+'],
+                          ordinate_dim=['acceleration'] * 2)
+    said, = masked_psds(history, None, FRAMES.filled(4096, RATE), bands={
+        0: [(0.0, 10.0), (50.0, 60.0)], 1: [(5.0, 20.0)]}).quality
+    assert said.bands_not_valid == {'1Z+': ((0.0, 20.0), (50.0, 60.0))}
+
+
 def test_a_matrix_short_of_frames_says_so():
     history = synthetic(1.0, channels=4)
     settings = Averaging(1000, frames=2)

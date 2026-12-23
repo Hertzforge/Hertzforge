@@ -841,7 +841,10 @@ class Repair:
     units (0 where a masked sample was filled, since nothing was there),
     and `settings` what it was done with. `cleared` and `marked` are what
     `with_repair` changed in the mask, {reason: (first, stop) runs}: marks
-    taken off and marks put on.
+    taken off and marks put on. `channel` names the channel and `key` is
+    what it is told from every other by (`TimeHistory.channel_key`: the DOF,
+    the quantity and its hint), which a spectrum's quality goes by; a repair
+    without one goes by its name, and one without either to every channel.
     """
 
     kind: str
@@ -852,6 +855,7 @@ class Repair:
     channel: str = ''
     cleared: dict[str, Any] = field(default_factory=dict)
     marked: dict[str, Any] = field(default_factory=dict)
+    key: tuple[str | None, ...] = ()
 
     def as_dict(self) -> dict[str, Any]:
         """The repair as JSON holds it."""
@@ -882,7 +886,9 @@ class SpectrumQuality:
         Each `Repair` made to these channels, as plain data.
     bands_not_valid : dict
         {channel: ((low, high), ...)} in Hz, as the noise floor marks
-        them.
+        them. A channel is named by its DOF, and by its quantity as well
+        where the record holds two quantities at that DOF. One recorded in
+        several captures has the bands of all of them.
     notes : tuple of str
         Anything else a reader needs.
     source : str or None
@@ -1034,21 +1040,57 @@ def _framed(history: TimeHistory, mask: TimeMask | None,
     return frames, each, list(held.values())
 
 
+def _channel_names(history: TimeHistory) -> list[str]:
+    """What to call each record's channel: its label, with the quantity
+    where the label alone would name two channels."""
+    keys = [history.channel_key(i) for i in range(history.num_records)]
+    labels = [history.record_label(i) for i in range(history.num_records)]
+
+    def shared(names: list[str]) -> set[str]:
+        held: dict[str, set[Any]] = {}
+        for name, key in zip(names, keys):
+            held.setdefault(name, set()).add(key)
+        return {name for name, those in held.items() if len(those) > 1}
+
+    for part in (1, 2):
+        twice = shared(labels)
+        labels = [f'{label} {key[part]}' if label in twice and key[part]
+                  else label for label, key in zip(labels, keys)]
+    return labels
+
+
+def _joined(spans: Iterable[Sequence[float]]) -> tuple[tuple[float, float], ...]:
+    """Spans in order, those that touch as one."""
+    out: list[tuple[float, float]] = []
+    for low, high in sorted((float(a), float(b)) for a, b in spans):
+        if out and low <= out[-1][1]:
+            out[-1] = (out[-1][0], max(out[-1][1], high))
+        else:
+            out.append((low, high))
+    return tuple(out)
+
+
 def _quality(entries: Sequence[Mapping[str, Any]], dof: float,
              history: TimeHistory, repairs: Sequence[Repair],
              bands: Mapping[int, Any] | None,
              notes: tuple[str, ...] = ()) -> SpectrumQuality:
-    records = {i: entry['label'] for entry in entries for i in entry['records']}
-    names = {history.record_label(i) for i in records} | {''}
+    records = [i for entry in entries for i in entry['records']]
+    called = _channel_names(history)
+    keys = {history.channel_key(i) for i in records}
+    names = {history.record_label(i) for i in records} | {
+        called[i] for i in records} | {''}
     head = entries[0]
-    marked = {history.record_label(i): tuple(map(tuple, bands[i]))
-              for i in records if bands and i in bands}
+    marked: dict[str, Any] = {}
+    for i in records:
+        if bands and i in bands:
+            marked[called[i]] = _joined((*marked.get(called[i], ()), *bands[i]))
     return SpectrumQuality(
-        channels=tuple(entry['label'] for entry in entries),
+        channels=tuple(called[entry['records'][0]] for entry in entries),
         share_used=head['used'] / head['total'],
         share_valid=head['valid'] / head['total'], frames=head['frames'],
         frames_unmasked=head['whole'], equivalent_frames=dof / 2.0,
-        repairs=tuple(r.as_dict() for r in repairs if r.channel in names),
+        repairs=tuple(r.as_dict() for r in repairs if (
+            tuple(r.key) in keys if r.key else r.channel in names)),
         bands_not_valid=marked, notes=notes, source=history.source)
 
 
@@ -1859,7 +1901,8 @@ def with_repair(history: TimeHistory, mask: TimeMask | None, channel: int,
     now = full.codes[channel]
     changed = {'cleared': held & ~now, 'marked': now & ~held}
     return out, full, replace(
-        repair, channel=history.record_label(channel),
+        repair, channel=_channel_names(history)[channel],
+        key=history.channel_key(channel),
         **{what: {reason: tuple((r.first, r.stop) for r in found)
                   for k, reason in enumerate(REASONS)
                   if (found := runs_of(codes & (1 << k)))}
