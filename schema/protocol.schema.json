@@ -1751,7 +1751,9 @@
                "law_wrong_world", "adjust_not_built", "exclude_not_built",
                "budget_cannot_fit", "tone_model_not_finite",
                "identification_save_not_built", "identification_load_not_built",
-               "ceiling_missing", "station_changed", "law_over_budget"]
+               "ceiling_missing", "station_changed", "law_over_budget",
+               "no_model", "model_held", "model_incomplete", "model_exists", "model_damaged", "model_unreadable", "model_hash_mismatch",
+               "model_mismatch", "model_grid", "model_incomplete_lines", "start_at_level_refused", "refresh_not_built"]
     },
     "itemReason": {
       "enum": ["no_floor", "too_many_floors", "unknown_part_kind", "duplicate_part_id", "part_out_of_band", "parts_too_close", "part_never_plays", "too_many_tones", "too_many_bands", "follow_unknown_part", "follow_self", "follow_loop", "schedule_unsupported", "not_power_of_two", "row_not_recorded", "frf_same_row",
@@ -4196,6 +4198,233 @@
         }
       }}
     },
+    "mimoModelIdentity": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "design": {"type": "object", "additionalProperties": false, "properties": {
+          "name": {"type": ["string", "null"]}, "part_number": {"type": ["string", "null"]}, "revision": {"type": ["string", "null"]}}},
+        "unit": {"type": ["object", "null"], "additionalProperties": false, "properties": {"serial": {"type": ["string", "null"]}}},
+        "fixture": {"type": ["object", "null"], "required": ["name"], "additionalProperties": false, "properties": {
+          "name": {"type": "string", "minLength": 1}, "part_number": {"type": ["string", "null"]}, "serial": {"type": ["string", "null"]}}},
+        "mounting": {"type": ["object", "null"], "additionalProperties": false, "properties": {
+          "fasteners": {"type": ["string", "null"]}, "torque": {"type": ["string", "null"]},
+          "orientation": {"type": ["string", "null"]}, "notes": {"type": ["string", "null"]}}},
+        "amplifier_gains": {"type": ["array", "null"], "items": {
+          "type": "object", "required": ["channel", "setting"], "additionalProperties": false,
+          "properties": {"channel": {"type": "integer", "minimum": 0}, "setting": {"type": "string", "minLength": 1}}}}
+      }
+    },
+    "mimoModelStoreParams": {
+      "type": "object", "required": ["path"], "additionalProperties": false,
+      "properties": {"path": {"type": "string", "minLength": 1}, "identity": {"$ref": "#/$defs/mimoModelIdentity"}}
+    },
+    "mimoModelStoreResult": {
+      "type": "object", "required": ["model"], "additionalProperties": false,
+      "properties": {"model": {
+        "type": "object",
+        "required": ["path", "content_hash", "ledger", "design", "unit", "source", "overall_db", "band_hz", "df_hz"],
+        "additionalProperties": false,
+        "properties": {
+          "path": {"type": "string", "minLength": 1},
+          "content_hash": {"$ref": "#/$defs/mimoModelHash"},
+          "ledger": {"type": "string", "minLength": 1},
+          "design": {"type": "object"},
+          "unit": {"type": ["object", "null"]},
+          "source": {"$ref": "#/$defs/source"},
+          "overall_db": {"type": "number"},
+          "band_hz": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+          "df_hz": {"type": "number", "exclusiveMinimum": 0}
+        }
+      }}
+    },
+    "mimoModelHash": {"description": "sha256: and the digest in lowercase hexadecimal.", "type": "string", "minLength": 71},
+    "mimoModelMode": {"enum": ["compare", "step", "start_at_level"]},
+    "mimoModelLoadParams": {
+      "type": "object", "required": ["path", "content_hash", "mode"], "additionalProperties": false,
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "content_hash": {"$ref": "#/$defs/mimoModelHash"},
+        "mode": {"$ref": "#/$defs/mimoModelMode"},
+        "level": {"type": ["object", "null"], "required": ["overall_db"], "additionalProperties": false,
+                  "properties": {"overall_db": {"type": "number"}}},
+        "identity": {"$ref": "#/$defs/mimoModelIdentity"},
+        "untouched": {"type": ["object", "null"], "required": ["reason"], "additionalProperties": false,
+                      "properties": {"reason": {"type": "string", "minLength": 1}}},
+        "check_after": {"type": "boolean"},
+        "refresh": {"description": "Refused refresh_not_built when given."}
+      }
+    },
+    "mimoModelCheckParams": {
+      "type": "object", "additionalProperties": false,
+      "properties": {"refresh": {"description": "Refused refresh_not_built when given."}}
+    },
+    "mimoModelAcknowledgeParams": {
+      "type": "object", "required": ["reason"], "additionalProperties": false,
+      "properties": {"reason": {"type": "string", "minLength": 1}}
+    },
+    "mimoModelComparisonItem": {
+      "type": "object", "required": ["part", "name", "outcome", "model", "test"], "additionalProperties": false,
+      "properties": {
+        "part": {"enum": ["design", "unit", "station", "channels", "transformations", "declared"]},
+        "name": {"type": "string", "minLength": 1},
+        "outcome": {"enum": ["same", "differs", "only_in_model", "only_in_test", "not_stated"]},
+        "model": {"type": ["string", "null"]},
+        "test": {"type": ["string", "null"]},
+        "channel": {"type": "integer", "minimum": 0}
+      }
+    },
+    "mimoModelSetup": {"enum": ["same", "remounted", "other_unit", "partial"]},
+    "mimoModelRow": {
+      "type": "object", "required": ["channel", "label", "node", "direction", "quantity", "has_place"], "additionalProperties": false,
+      "properties": {
+        "channel": {"type": "integer", "minimum": 0},
+        "label": {"type": "string"},
+        "node": {"type": ["integer", "null"]},
+        "direction": {"type": ["string", "null"]},
+        "quantity": {"type": ["string", "null"]},
+        "has_place": {"type": "boolean"}
+      }
+    },
+    "mimoModelGates": {
+      "type": "object", "required": ["current_below", "changed_above", "basis"], "additionalProperties": false,
+      "properties": {
+        "current_below": {"type": "number", "exclusiveMinimum": 0},
+        "changed_above": {"type": "number", "exclusiveMinimum": 0},
+        "basis": {"enum": ["repeat", "floor"]}
+      }
+    },
+    "mimoModelReading": {
+      "description": "The reading as docs/article-model.md defines it.",
+      "type": ["object", "null"],
+      "required": ["method", "whole_band_median", "worst_third_octave", "resonance_shifts", "resonances_appeared", "resonances_gone", "significant_line_fraction"],
+      "additionalProperties": false,
+      "properties": {
+        "method": {"type": "string", "minLength": 1},
+        "whole_band_median": {"type": "number", "minimum": 0},
+        "worst_third_octave": {"type": "object", "required": ["center_hz", "value"], "additionalProperties": false,
+                                "properties": {"center_hz": {"type": "number", "exclusiveMinimum": 0}, "value": {"type": "number", "minimum": 0}}},
+        "resonance_shifts": {"type": "array", "items": {"type": "object"}},
+        "resonances_appeared": {"type": "array", "items": {"type": "object"}},
+        "resonances_gone": {"type": "array", "items": {"type": "object"}},
+        "significant_line_fraction": {"type": "number", "minimum": 0, "maximum": 1}
+      }
+    },
+    "mimoModelCheck": {
+      "type": "object",
+      "required": ["kind", "at_unix", "verdict", "message", "setup", "reading", "gates", "sorting", "extent", "worst_band_noise",
+                   "lines", "repeat", "overall_db", "exposure", "action", "ledger_seq"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {"enum": ["before_test", "after_test"]},
+        "at_unix": {"type": "number", "exclusiveMinimum": 0},
+        "verdict": {"enum": ["current", "drifted", "changed", "not_judged_setup", "not_judged_burst", "compared_only"]},
+        "message": {"type": "string", "minLength": 1},
+        "setup": {"$ref": "#/$defs/mimoModelSetup"},
+        "reading": {"$ref": "#/$defs/mimoModelReading"},
+        "gates": {"$ref": "#/$defs/mimoModelGates"},
+        "sorting": {"type": "array", "items": {
+          "type": "object", "required": ["pattern"], "properties": {"pattern": {"type": "string", "minLength": 1}}}},
+        "extent": {"type": ["object", "null"], "required": ["kind"],
+                   "properties": {"kind": {"enum": ["nowhere", "one_gauge", "one_drive", "one_band", "everywhere"]}}},
+        "worst_band_noise": {"type": ["number", "null"]},
+        "lines": {"type": "object", "required": ["compared", "band"], "additionalProperties": false,
+                  "properties": {"compared": {"type": "integer", "minimum": 0}, "band": {"type": "integer", "minimum": 0}}},
+        "repeat": {"type": "boolean"},
+        "overall_db": {"type": ["number", "null"]},
+        "exposure": {
+          "type": "object", "required": ["seconds", "response_rms", "drive_rms_v"], "additionalProperties": false,
+          "properties": {
+            "seconds": {"type": "number", "minimum": 0},
+            "response_rms": {"type": "array", "items": {
+              "type": "object", "required": ["channel", "label", "unit", "rms"], "additionalProperties": false,
+              "properties": {"channel": {"type": "integer", "minimum": 0}, "label": {"type": "string"},
+                             "unit": {"type": "string", "minLength": 1}, "rms": {"type": ["number", "null"], "minimum": 0}}}},
+            "drive_rms_v": {"type": ["array", "null"], "items": {"type": "number", "minimum": 0}}
+          }
+        },
+        "action": {
+          "type": "object", "required": ["kind"], "additionalProperties": false,
+          "properties": {
+            "kind": {"enum": ["recorded", "model_used", "ladder_run", "burst_repeated", "stopped_for_person", "accepted_by_person"]},
+            "person": {"type": "string"}, "note": {"type": "string"}
+          }
+        },
+        "ledger_seq": {"type": ["integer", "null"], "minimum": 0}
+      }
+    },
+    "mimoModel": {
+      "type": "object",
+      "required": ["path", "content_hash", "ledger", "source", "design", "unit", "level", "outside", "lines", "gates", "mode", "held",
+                   "check_after", "declared_by", "identity", "mode_in_force", "mode_reason", "waiting", "checks", "check_seconds",
+                   "acknowledged", "start_checks"],
+      "additionalProperties": false,
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "content_hash": {"$ref": "#/$defs/mimoModelHash"},
+        "ledger": {"type": "string", "minLength": 1},
+        "source": {"$ref": "#/$defs/source"},
+        "design": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string", "minLength": 1}}},
+        "unit": {"type": ["object", "null"], "properties": {"serial": {"type": "string"}}},
+        "level": {
+          "type": "object", "required": ["index", "of", "overall_db", "chosen", "asked_db"], "additionalProperties": false,
+          "properties": {"index": {"type": "integer", "minimum": 0}, "of": {"type": "integer", "minimum": 1},
+                         "overall_db": {"type": ["number", "null"]}, "chosen": {"enum": ["highest", "nearest"]},
+                         "asked_db": {"type": ["number", "null"]}}
+        },
+        "outside": {
+          "type": ["object", "null"], "required": ["band_hz", "overall_db", "gauges", "message"], "additionalProperties": false,
+          "properties": {
+            "band_hz": {"type": ["object", "null"], "required": ["asked", "measured"], "additionalProperties": false, "properties": {
+              "asked": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+              "measured": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}}},
+            "overall_db": {"type": ["object", "null"], "required": ["asked", "measured"], "additionalProperties": false, "properties": {
+              "asked": {"type": "number"}, "measured": {"type": "number"}}},
+            "gauges": {"type": "array", "items": {
+              "type": "object", "required": ["model_channel", "asked", "highest"], "additionalProperties": false,
+              "properties": {"model_channel": {"type": "integer", "minimum": 0}, "asked": {"type": "number"}, "highest": {"type": ["number", "null"]}}}},
+            "message": {"type": "string", "minLength": 1}
+          }
+        },
+        "lines": {"type": "object", "required": ["known", "band"], "additionalProperties": false,
+                  "properties": {"known": {"type": "integer", "minimum": 0}, "band": {"type": "integer", "minimum": 0}}},
+        "gates": {"$ref": "#/$defs/mimoModelGates"},
+        "mode": {"$ref": "#/$defs/mimoModelMode"},
+        "held": {"type": "boolean"},
+        "check_after": {"type": "boolean"},
+        "declared_by": {"type": ["object", "null"], "required": ["by", "reason"], "additionalProperties": false,
+                        "properties": {"by": {"type": "string"}, "reason": {"type": "string", "minLength": 1}}},
+        "identity": {
+          "type": "object", "required": ["setup", "unit", "differences", "only_in_model", "only_in_test", "not_same_because"],
+          "additionalProperties": false,
+          "properties": {
+            "setup": {"$ref": "#/$defs/mimoModelSetup"},
+            "unit": {"$ref": "#/$defs/mimoModelComparisonItem"},
+            "differences": {"type": "array", "items": {"$ref": "#/$defs/mimoModelComparisonItem"}},
+            "only_in_model": {"type": "array", "items": {"$ref": "#/$defs/mimoModelRow"}},
+            "only_in_test": {"type": "array", "items": {"$ref": "#/$defs/mimoModelRow"}},
+            "not_same_because": {"type": "array", "items": {"type": "string", "minLength": 1}}
+          }
+        },
+        "mode_in_force": {"$ref": "#/$defs/mimoModelMode"},
+        "mode_reason": {"type": ["string", "null"]},
+        "waiting": {"enum": ["check", "acknowledge", null]},
+        "checks": {"type": "array", "items": {"$ref": "#/$defs/mimoModelCheck"}},
+        "check_seconds": {"type": "number", "minimum": 0},
+        "acknowledged": {"type": ["object", "null"], "required": ["by", "reason"], "additionalProperties": false,
+                         "properties": {"by": {"type": "string"}, "reason": {"type": "string", "minLength": 1}}},
+        "start_checks": {"type": "array", "items": {
+          "type": "object", "required": ["level_db", "lines_out", "passed"], "additionalProperties": false,
+          "properties": {"level_db": {"type": "number"}, "lines_out": {"type": "number", "minimum": 0}, "passed": {"type": "boolean"}}}}
+      }
+    },
+    "mimoModelResult": {
+      "type": "object", "required": ["model"], "additionalProperties": false,
+      "properties": {"model": {"$ref": "#/$defs/mimoModel"}}
+    },
+    "mimoModelEvent": {
+      "type": "object", "required": ["run_id", "model"], "additionalProperties": false,
+      "properties": {"run_id": {"type": "string", "minLength": 1}, "model": {"$ref": "#/$defs/mimoModel"}}
+    },
     "mimoIterateParams": {
       "type": "object", "additionalProperties": false,
       "properties": {"law": {"oneOf": [{"$ref": "#/$defs/mimoLawChoice"}, {"type": "null"}]}}
@@ -4236,7 +4465,8 @@
       "properties": {"prediction": {"$ref": "#/$defs/mimoPrediction"}}
     },
     "mimoPhase": {"enum": ["idle", "starting", "armed", "sysid_noise", "sysid", "awaiting_review", "gate_failed",
-                           "prediction_exceeded", "engaged", "full_level", "ramping_down", "stopped", "aborted"]},
+                           "prediction_exceeded", "engaged", "full_level", "ramping_down", "stopped", "aborted",
+                           "model_check", "check_burst"]},
     "mimoGates": {
       "type": ["object", "null"],
       "required": ["coherence_min", "coherence_floor", "condition_max", "condition_limit", "passed"],
@@ -4312,7 +4542,8 @@
         "prediction": {"oneOf": [{"$ref": "#/$defs/mimoPrediction"}, {"type": "null"}]},
         "excluded": {"type": "array", "items": {"$ref": "#/$defs/mimoPosition"}},
         "end": {"$ref": "#/$defs/runEnd"},
-        "record": {"oneOf": [{"$ref": "#/$defs/runRecordRef"}, {"type": "null"}]}
+        "record": {"oneOf": [{"$ref": "#/$defs/runRecordRef"}, {"type": "null"}]},
+        "model": {"$ref": "#/$defs/mimoModel"}
       },
       "allOf": [
         {"if": {"properties": {"state": {"const": "finished"}}},

@@ -1,0 +1,39 @@
+{
+ "type": "request",
+ "id": 44,
+ "method": "mimo_random.model.load",
+ "params": {
+  "path": "/home/operator/hertzforge/models/bracket",
+  "content_hash": "sha256:4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b",
+  "mode": "start_at_level",
+  "level": {
+   "overall_db": -18.5
+  },
+  "identity": {
+   "design": {
+    "name": "Bracket",
+    "part_number": "B-1",
+    "revision": "A"
+   },
+   "unit": {
+    "serial": "SN 1"
+   },
+   "fixture": {
+    "name": "Plate"
+   },
+   "mounting": {
+    "torque": "12 N m"
+   },
+   "amplifier_gains": [
+    {
+     "channel": 3,
+     "setting": "80 %"
+    }
+   ]
+  },
+  "untouched": {
+   "reason": "Nothing was moved since the survey"
+  },
+  "check_after": true
+ }
+}

@@ -206,6 +206,25 @@ def test_the_run_record_holds_the_setup_the_log_the_outcome_and_the_arrays(conve
     assert record.missing == []
 
 
+def test_a_stored_models_use_reaches_the_project_file(tmp_path):
+    with open(os.path.join(ROOT, 'schema', 'golden', 'event_mimo_random_model.json'),
+              encoding='utf-8') as f:
+        model = json.load(f)['data']['model']
+    folder = str(tmp_path / 'mimo_random')
+    shutil.copytree(GOLDEN, folder)
+    for name in ('setup.json', 'end.json'):
+        path = os.path.join(folder, name)
+        with open(path, encoding='utf-8') as f:
+            member = json.load(f)
+        member['model'] = model
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump(member, f)
+    record = Project.open(run_convert.convert(folder).path)['Run Record']
+    # which model, how it was used, each check and what the burst asked of the article
+    assert record.setup['model'] == model
+    assert record.end['model']['checks'][0]['exposure']['seconds'] == 54
+
+
 def test_save_and_reopen_loses_nothing(converted, tmp_path):
     _folder, _done, project = converted
     again = Project.open(project.save(tmp_path / 'again.hforge'))

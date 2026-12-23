@@ -577,6 +577,66 @@ their sensitivities, the transformations and the frequency grid are compared by 
 from a different setup is refused with a message to identify again or restore the setup. These are
 messages of the control service's protocol (`schema/PROTOCOL.md`).
 
+### Starting From a Stored Model
+
+A stored model is an identification kept with the test article it was measured on: the design and
+the unit's serial number, the gauges and their places, the station, and how it was mounted. It can
+stand in for the identification of a later test of the same article. Nothing else about the test
+changes: the limits, the aborts, the gates and the prediction are those of the setup.
+
+**Storing one.** After a run has identified, store its identification into a new folder and say
+what it was measured on: the design, the serial number, the fixture, the mounting and the amplifier
+gains. The channel table supplies the rest, so each gauge needs its node, direction and channel
+type there, and each drive its node and direction. A stored model is never changed afterward.
+Beside its folder is a ledger that lists every check made against it.
+
+**Loading one.** A model is loaded before the start, by its folder and its content hash, in one of
+three modes:
+
+| Mode | What the test does |
+|---|---|
+| Compare | Identifies as it always does, then says how that identification differs from the model. Nothing of the model is used. |
+| Step | Uses the model in place of the identification. The schedule is the setup's own. |
+| Start at Level | Uses the model, and shortens the start. The run engages 6 dB below full level and compares the response with what the model predicts, goes to full level, and compares once more before the time at full level starts to count. When more than 3 percent of any control's lines are more than 3 dB from the prediction, the run goes back to the setup's own schedule. |
+
+Start at Level is only for the same unit on a setup nobody has touched since the model was
+measured, and somebody has to say so, with a reason. On another unit, or a setup that was taken
+apart and put back, the model is used in Step.
+
+The model is held. The run never updates it, even when the setup asks for an updated transfer
+function, and the control loop corrects the drive as it does on any held one. If the test asks for
+more response or a wider band than the model was measured at, the load says where. A model whose
+lines are too coarse for the test, or that does not cover the test's band, is refused.
+
+**The check.** Before it uses the model, the run measures the noise floor and holds. Ask for the
+check: every drive plays independent low-level random noise for 40 s at the identification level,
+20 dB below full level when the setup does not say otherwise, and the response to each drive is
+compared with the model. A response far above the model's prediction ends the burst early. The time
+and the response it cost the test article are in the run's record and the ledger.
+
+The reading is a relative difference: 0.05 means the response differs from the model by five percent
+of its size. The figure that decides is the worst third-octave band. It is compared with two gates,
+which come from the model's own repeated survey when it has one, and are 0.05 and 0.10 when it does
+not. A model stored from a test has none.
+
+| Verdict | Meaning | What the run does |
+|---|---|---|
+| Current | The response is the model's | Goes on in the mode asked for |
+| Drifted | Between the gates | Goes on in Step. Look at what the check says moved. |
+| Changed | Over the upper gate, or a resonance came or went | Holds. A person goes on with a reason, in Step, or stops the run. |
+| Not Judged (Setup) | A gauge is missing, clipped or lost its coherence, or one gain explains the whole change | Holds. Correct the setup and check again. |
+| Not Judged (Burst) | The burst was too short or too quiet to tell | Plays it once more, then holds. |
+| Compared Only | The unit or the setup is not the model's own | Shows the reading and goes on in Step |
+
+Beside the verdict the check sorts what it saw, such as a resonance that moved, one gain on every
+gauge, or one gauge that disagrees with the rest, and says how far the change reaches.
+
+**What is not judged.** The check compares responses at a low level. It does not say that a test
+article is undamaged, or fit for anything, and it cannot see what only shows at a higher level. On
+another unit or a re-mounted setup the difference includes the unit and the mounting, so it is shown
+and not judged. The check can be asked for after the run as well; that reading is recorded and holds
+nothing.
+
 ### Replay
 
 The run service's own records (`hertzforge_mimo_random::records`, kept for a run made with the

@@ -1,0 +1,1721 @@
+//! Stored article models in MIMO Random (`docs/article-model.md`): writing one from
+//! the identification a run measured, reading one onto a test's channels and lines,
+//! and judging whether it still describes the test article.
+//!
+//! Nothing here drives. The run thread (`super::adapter`) plays the check burst and
+//! holds the model; this file only works out what may be used and what it says.
+
+use super::setup::{ControlSpace, MimoSetup, RealMatrix, Reference};
+use crate::protocol::{ErrorCode, MethodError};
+use hertzforge_article_model::check::{
+    check, gates_from_repeat, scaled, unit_scales, CheckInput, Directions, GaugeCondition,
+    Resonance, Uncertainty,
+};
+use hertzforge_article_model::compare::{IdentityComparison, Item, Outcome, RowName};
+use hertzforge_article_model::header::*;
+use hertzforge_article_model::ledger::{
+    Action, ActionKind, CheckKind, Checked, Entry, Judgment, Ledger, SetupState, Verdict,
+};
+use hertzforge_article_model::{
+    compare, ArticleModel, Blocks, IdentityRecord, ModelError, Request, C64,
+};
+use hertzforge_channel_table::{Channel, ChannelTable};
+use hertzforge_mimo_random::service::CheckBurst;
+use hertzforge_mimo_random::{IdentificationSet, ReferenceSpec};
+use hertzforge_random::RunMode;
+use hertzforge_sdm::{linalg, HermitianStack, MatrixStack};
+use serde_json::{json, Map, Value};
+use std::path::{Path, PathBuf};
+
+fn refused(reason: &'static str, message: impl Into<String>) -> MethodError {
+    MethodError::named(ErrorCode::Refused, reason, message)
+}
+
+// ---- what a person states -------------------------------------------------------------
+
+/// The declared part of an identity: what no code can check.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Stated {
+    pub design: Design,
+    pub unit: Option<Unit>,
+    pub declared: Option<Declared>,
+}
+
+fn bad(param: &str, message: impl Into<String>) -> MethodError {
+    MethodError::bad_params(param, message)
+}
+
+/// The object at `key`, its members only the ones `allowed`.
+fn object<'a>(
+    m: &'a Map<String, Value>,
+    path: &str,
+    key: &str,
+    allowed: &[&str],
+) -> Result<Option<&'a Map<String, Value>>, MethodError> {
+    let at = format!("{path}.{key}");
+    match m.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Object(o)) => match o.keys().find(|k| !allowed.contains(&k.as_str())) {
+            Some(k) => Err(bad(
+                &format!("{at}.{k}"),
+                format!(
+                    "\"{at}\" has no member \"{k}\"; it takes {}.",
+                    allowed.join(", ")
+                ),
+            )),
+            None => Ok(Some(o)),
+        },
+        Some(_) => Err(bad(&at, format!("\"{at}\" is an object."))),
+    }
+}
+
+/// The text at `key`, trimmed; blank counts as not stated.
+fn text(m: &Map<String, Value>, path: &str, key: &str) -> Result<Option<String>, MethodError> {
+    match m.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s.trim().to_owned()).filter(|s| !s.is_empty())),
+        Some(_) => {
+            let at = format!("{path}.{key}");
+            Err(bad(&at, format!("\"{at}\" is text.")))
+        }
+    }
+}
+
+impl Stated {
+    /// Read `identity` of a request. The design's name may be left to the setup's
+    /// own article name.
+    pub fn parse(params: &Map<String, Value>, article: &str) -> Result<Stated, MethodError> {
+        let empty = Map::new();
+        let id = object(
+            params,
+            "params",
+            "identity",
+            &["design", "unit", "fixture", "mounting", "amplifier_gains"],
+        )?
+        .unwrap_or(&empty);
+        const DESIGN: &str = "identity.design";
+        let d = object(
+            id,
+            "identity",
+            "design",
+            &["name", "part_number", "revision"],
+        )?
+        .unwrap_or(&empty);
+        let name = text(d, DESIGN, "name")?
+            .or_else(|| Some(article.trim().to_owned()).filter(|s| !s.is_empty()))
+            .ok_or_else(|| {
+                bad(
+                    "identity.design.name",
+                    "A model names its design: give \"identity.design.name\", or the test \
+                     article's name in the setup.",
+                )
+            })?;
+        let design = Design {
+            name,
+            part_number: text(d, DESIGN, "part_number")?,
+            revision: text(d, DESIGN, "revision")?,
+        };
+        let unit = match object(id, "identity", "unit", &["serial"])? {
+            Some(u) => text(u, "identity.unit", "serial")?.map(|serial| Unit { serial }),
+            None => None,
+        };
+        const FIXTURE: &str = "identity.fixture";
+        let fixture = match object(
+            id,
+            "identity",
+            "fixture",
+            &["name", "part_number", "serial"],
+        )? {
+            Some(f) => Some(Fixture {
+                name: text(f, FIXTURE, "name")?.ok_or_else(|| {
+                    bad("identity.fixture.name", "A fixture is given by its name.")
+                })?,
+                part_number: text(f, FIXTURE, "part_number")?,
+                serial: text(f, FIXTURE, "serial")?,
+            }),
+            None => None,
+        };
+        const MOUNTING: &str = "identity.mounting";
+        let members = ["fasteners", "torque", "orientation", "notes"];
+        let mounting = match object(id, "identity", "mounting", &members)? {
+            Some(m) => Some(Mounting {
+                fasteners: text(m, MOUNTING, "fasteners")?,
+                torque: text(m, MOUNTING, "torque")?,
+                orientation: text(m, MOUNTING, "orientation")?,
+                notes: text(m, MOUNTING, "notes")?,
+            })
+            .filter(|m| *m != Mounting::default()),
+            None => None,
+        };
+        let gains_words = "\"identity.amplifier_gains\" is a list of {\"channel\", \"setting\"}: \
+                           a drive's channel and its amplifier's setting as text.";
+        let gains = match id.get("amplifier_gains") {
+            None | Some(Value::Null) => None,
+            Some(v) => {
+                let list: Vec<AmplifierGain> = serde_json::from_value(v.clone())
+                    .map_err(|_| bad("identity.amplifier_gains", gains_words))?;
+                Some(list).filter(|l| !l.is_empty())
+            }
+        };
+        let declared = Declared {
+            fixture,
+            mounting,
+            amplifier_gains: gains,
+        };
+        Ok(Stated {
+            design,
+            unit,
+            declared: Some(declared).filter(|d| *d != Declared::default()),
+        })
+    }
+}
+
+// ---- what the service holds ----------------------------------------------------------
+
+/// The station as a model states it, from a run record's `station` member.
+pub fn station_of(v: &Value) -> Result<Station, String> {
+    let words = |v: &Value| v.as_str().map(str::to_owned).filter(|s| !s.is_empty());
+    let mut devices = Vec::new();
+    for d in v["devices"].as_array().into_iter().flatten() {
+        let id = words(&d["id"]).ok_or("a device has no id")?;
+        devices.push(Device {
+            model: words(&d["model"]).ok_or(format!("the model of device {id} is not known"))?,
+            serial: words(&d["serial"]),
+            id,
+        });
+    }
+    Ok(Station {
+        kind: words(&v["kind"]).ok_or("the station's kind is not known")?,
+        devices,
+        calibration_record_sha256: words(&v["calibration"]["sha256"]).map(hash_text),
+        experimental: (v["experimental"] == Value::Bool(true)).then_some(true),
+    })
+}
+
+/// A SHA-256 as the format writes it.
+fn hash_text(s: String) -> String {
+    if s.starts_with("sha256:") {
+        s
+    } else {
+        format!("sha256:{}", s.to_ascii_lowercase())
+    }
+}
+
+/// The run that measured what a model is stored from, as it was armed.
+#[derive(Debug, Clone)]
+pub struct ArmedRun {
+    pub run_uid: String,
+    pub folder: Option<String>,
+    pub armed_unix: f64,
+    pub utc_offset_s: Option<i64>,
+    pub source: Source,
+    pub station: Result<Station, String>,
+    pub software: Software,
+    pub table: ChannelTable,
+}
+
+impl ArmedRun {
+    /// The run as a ledger names it, without its folder.
+    fn ledger_run(&self) -> Run {
+        Run {
+            run_uid: self.run_uid.clone(),
+            test: "mimo_random".into(),
+            folder: None,
+        }
+    }
+}
+
+fn row_of(ch: &Channel, role: Role) -> ChannelRow {
+    let stated = |s: &str| Some(s.trim().to_owned()).filter(|s| !s.is_empty());
+    let a = &ch.analysis;
+    let gauge = role != Role::Drive;
+    let sensor = Sensor {
+        make: stated(&a.make),
+        model: stated(&a.model),
+        serial: stated(&a.serial_number),
+    };
+    // A degree of freedom is both of them or neither.
+    let place = a.node.zip(stated(&a.direction));
+    ChannelRow {
+        channel: ch.index,
+        label: stated(&ch.description).unwrap_or_else(|| ch.index.to_string()),
+        node: place.as_ref().map(|p| u64::from(p.0)),
+        direction: place.map(|p| p.1),
+        role,
+        quantity: stated(&a.channel_type).filter(|_| gauge),
+        units: if gauge {
+            ch.units.name().to_owned()
+        } else {
+            "V".into()
+        },
+        polarity: Some(match ch.polarity {
+            hertzforge_channel_table::Polarity::Positive => Polarity::Positive,
+            hertzforge_channel_table::Polarity::Negative => Polarity::Negative,
+        }),
+        sensor: (gauge && sensor != Sensor::default()).then_some(sensor),
+        // The channel table holds the value and not where it came from.
+        sensitivity: gauge.then_some(Sensitivity {
+            mv_per_unit: ch.sensitivity_mv_per_eu,
+            source: SensitivitySource::NotStated,
+            record_sha256: None,
+        }),
+    }
+}
+
+/// The setup's channels, the controls, then the limit channels, then the drives:
+/// the order of an identification's matrices.
+fn rows_of(setup: &MimoSetup, table: &ChannelTable) -> Result<Vec<ChannelRow>, String> {
+    let controls = setup.controls.iter().map(|c| (c.channel, Role::Control));
+    let limits = setup.limits.iter().map(|l| (l.channel, Role::Limit));
+    let drives = setup.drives.iter().map(|d| (d.channel, Role::Drive));
+    controls
+        .chain(limits)
+        .chain(drives)
+        .map(|(channel, role)| {
+            let row = table.channels.iter().find(|c| c.index == channel);
+            row.map(|c| row_of(c, role))
+                .ok_or_else(|| format!("channel {channel} is not in the channel table"))
+        })
+        .collect()
+}
+
+fn stack(m: &RealMatrix) -> Result<MatrixStack, String> {
+    let values = m.values.iter().map(|v| C64::new(*v, 0.0)).collect();
+    MatrixStack::from_vec(1, m.rows, m.cols, values).map_err(|e| e.0)
+}
+
+/// The identity of the unit and setup in front of the service: the part it holds,
+/// and what a person stated.
+pub fn identity_of(
+    setup: &MimoSetup,
+    table: &ChannelTable,
+    station: Station,
+    stated: &Stated,
+    blocks: &mut Blocks,
+) -> Result<IdentityRecord, String> {
+    let channels = rows_of(setup, table)?;
+    if let Some(gains) = stated
+        .declared
+        .as_ref()
+        .and_then(|d| d.amplifier_gains.as_ref())
+    {
+        if let Some(g) = gains
+            .iter()
+            .find(|g| !setup.drives.iter().any(|d| d.channel == g.channel))
+        {
+            return Err(format!(
+                "an amplifier gain is stated for channel {}, which is not a drive",
+                g.channel
+            ));
+        }
+    }
+    let unit_of = |c: u32| channels.iter().find(|r| r.channel == c).map(|r| &r.units);
+    let (mut response_values, mut drive_values) = (None, None);
+    let transformations = match &setup.space {
+        ControlSpace::Physical => None,
+        ControlSpace::Virtual {
+            dofs,
+            response,
+            drive,
+        } => {
+            let columns: Vec<u32> = setup.controls.iter().map(|c| c.channel).collect();
+            let mut units: Vec<_> = columns.iter().filter_map(|c| unit_of(*c)).collect();
+            units.dedup();
+            let [unit] = units[..] else {
+                return Err(
+                    "the controls behind the response transformation are in more than one unit, \
+                     so the unit of its rows is not known"
+                        .into(),
+                );
+            };
+            let values = stack(response)?;
+            let response = ResponseTransformation {
+                rows: dofs.clone(),
+                units: vec![unit.clone(); dofs.len()],
+                columns,
+                values: blocks.matrix(&values).map_err(|e| e.to_string())?,
+            };
+            response_values = Some(values);
+            let drive = match drive {
+                Some(d) => {
+                    let values = stack(d)?;
+                    let t = DriveTransformation {
+                        rows: setup.drives.iter().map(|d| d.channel).collect(),
+                        columns: (1..=d.cols).map(|k| format!("Virtual drive {k}")).collect(),
+                        values: blocks.matrix(&values).map_err(|e| e.to_string())?,
+                    };
+                    drive_values = Some(values);
+                    Some(t)
+                }
+                None => None,
+            };
+            Some(Transformations {
+                response: Some(response),
+                drive,
+            })
+        }
+    };
+    Ok(IdentityRecord {
+        identity: Identity {
+            design: stated.design.clone(),
+            unit: stated.unit.clone(),
+            setup: Setup {
+                channels,
+                station,
+                transformations,
+                declared: stated.declared.clone(),
+            },
+        },
+        response_values,
+        drive_values,
+    })
+}
+
+/// How a row with no whole place is put right.
+fn no_place(rows: &[ChannelRow]) -> Option<String> {
+    let missing: Vec<String> = rows
+        .iter()
+        .filter(|r| r.place().is_none())
+        .map(|r| format!("{} ({})", r.channel, r.label))
+        .collect();
+    (!missing.is_empty()).then(|| {
+        format!(
+            "channel {} has no place on the test article: a gauge needs a node, a direction and \
+             a channel type in the channel table, and a drive a node and a direction",
+            missing.join(", ")
+        )
+    })
+}
+
+fn band_rms(power: impl Iterator<Item = f64>, df: f64) -> f64 {
+    (power.map(|p| p.max(0.0)).sum::<f64>() * df).sqrt()
+}
+
+/// Each controlled quantity's rms over the band at full level.
+fn reference_rms(r: &ReferenceSpec) -> Vec<f64> {
+    (0..r.sdm.n())
+        .map(|i| band_rms((r.band.0..r.band.1).map(|l| r.sdm.get(l, i, i).re), r.df_hz))
+        .collect()
+}
+
+/// 10 log10 of the mean of each rms over its reference, squared.
+fn overall_db(rms: &[f64], reference: &[f64]) -> f64 {
+    let ratios = rms.iter().zip(reference).map(|(a, r)| (a / r).powi(2));
+    10.0 * (ratios.sum::<f64>() / rms.len().max(1) as f64).log10()
+}
+
+// ---- store ---------------------------------------------------------------------------
+
+fn incomplete(message: impl std::fmt::Display) -> MethodError {
+    refused(
+        "model_incomplete",
+        format!("The model was not stored: {message}."),
+    )
+}
+
+/// The lines of the band of a Hermitian stack, its diagonal real.
+fn band_of(g: &HermitianStack, band: (usize, usize)) -> HermitianStack {
+    let mut out = HermitianStack::zeros(band.1 - band.0, g.n());
+    for l in band.0..band.1 {
+        for r in 0..g.n() {
+            for c in r..g.n() {
+                let v = g.get(l, r, c);
+                let im = if r == c { 0.0 } else { v.im };
+                out.set(l - band.0, r, c, C64::new(v.re, im));
+            }
+        }
+    }
+    out
+}
+
+/// Write a model of the kind `stored_from_test` into the new folder `dir`, from the
+/// identification `set` that the run `run` measured.
+pub fn store(
+    dir: &Path,
+    setup: &MimoSetup,
+    run: &ArmedRun,
+    set: &IdentificationSet,
+    reference: &ReferenceSpec,
+    stated: &Stated,
+) -> Result<ArticleModel, MethodError> {
+    let mut blocks = Blocks::new();
+    let station = run.station.clone().map_err(incomplete)?;
+    let identity =
+        identity_of(setup, &run.table, station, stated, &mut blocks).map_err(incomplete)?;
+    if let Some(words) = no_place(&identity.identity.setup.channels) {
+        return Err(incomplete(words));
+    }
+    let (band, df) = (reference.band, reference.df_hz);
+    let (g_cc, g_dd) = (band_of(&set.g_cc, band), band_of(&set.g_dd, band));
+    let noise = band_of(&set.noise, band);
+    let (_, rows, cols) = set.g_rd.dims();
+    let mut g_rd = MatrixStack::zeros(band.1 - band.0, rows, cols);
+    for l in band.0..band.1 {
+        g_rd.line_mut(l - band.0).copy_from_slice(set.g_rd.line(l));
+    }
+    // The format can say which directions were measured where the drives were not
+    // independent. An identification drives every direction, so it is a fault here.
+    let eigen = linalg::eigh(&g_dd).map_err(|e| MethodError::internal(e.to_string()))?;
+    let floor = cols as f64 * f64::EPSILON;
+    let short = eigen.values.chunks(cols).filter(|v| {
+        let (lo, hi) = v.iter().fold((f64::INFINITY, 0.0f64), |(lo, hi), x| {
+            (lo.min(*x), hi.max(*x))
+        });
+        lo.is_nan() || lo <= floor * hi
+    });
+    let short = short.count();
+    if short > 0 {
+        return Err(incomplete(format!(
+            "the drives were not independent of each other on {short} lines of the \
+             identification, so the response to each is not known there"
+        )));
+    }
+    let e = &setup.estimation;
+    let rms = |g: &HermitianStack| -> Vec<f64> {
+        (0..g.n())
+            .map(|i| band_rms((0..g.lines()).map(|l| g.get(l, i, i).re), df))
+            .collect()
+    };
+    let control_rms = rms(&g_cc);
+    let level_rms = reference_rms(reference);
+    let controlled = match &identity.response_values {
+        None => control_rms.clone(),
+        Some(t) => {
+            let mut wide = MatrixStack::zeros(g_cc.lines(), t.dims().1, t.dims().2);
+            for l in 0..g_cc.lines() {
+                wide.line_mut(l).copy_from_slice(t.line(0));
+            }
+            rms(&linalg::response_from_drive(&wide, &g_cc)
+                .map_err(|e| MethodError::internal(e.to_string()))?)
+        }
+    };
+    let overall = overall_db(&controlled, &level_rms);
+    let hash = match &setup.reference {
+        Reference::File { sha256, .. } => Some(hash_text(sha256.clone())),
+        Reference::Inline { .. } => None,
+    };
+    let mut gauges: Vec<Option<f64>> = control_rms.into_iter().map(Some).collect();
+    gauges.resize(rows, None);
+    let model_error = |e: ModelError| incomplete(e);
+    let matrices = Matrices {
+        response: blocks.hermitian(&g_cc).map_err(model_error)?,
+        response_diagonal: None,
+        drive: blocks.hermitian(&g_dd).map_err(model_error)?,
+        cross: blocks.matrix(&g_rd).map_err(model_error)?,
+        noise: if noise.data().iter().all(|v| v.norm_sqr() == 0.0) {
+            None
+        } else {
+            Some(blocks.hermitian(&noise).map_err(model_error)?)
+        },
+        noise_diagonal: None,
+        directions: None,
+        direction_source: None,
+    };
+    let played = 1.0 + (set.frames as f64 - 1.0) * (1.0 - e.overlap);
+    let header = Header {
+        format: String::new(),
+        format_minor: 0,
+        content_hash: String::new(),
+        binary: Binary::default(),
+        convention: String::new(),
+        provenance: Provenance {
+            source: run.source,
+            made_by: MadeBy::StoredFromTest,
+            measured: Time {
+                unix: run.armed_unix,
+                utc_offset_s: run.utc_offset_s,
+            },
+            run: Some(Run {
+                folder: run.folder.clone(),
+                ..run.ledger_run()
+            }),
+            software: run.software.clone(),
+            parent_model: None,
+            seed_model: None,
+            converted_from: None,
+        },
+        grid: Grid {
+            df_hz: e.fs_hz / e.n_pts as f64,
+            lines: e.n_pts / 2 + 1,
+            band: [band.0, band.1],
+            sample_rate_hz: e.fs_hz,
+            frame_length: e.n_pts,
+        },
+        storage: Storage {
+            form: if setup.limits.is_empty() {
+                StorageForm::Full
+            } else {
+                StorageForm::Partial
+            },
+            full_gauges: setup.controls.iter().map(|c| c.channel).collect(),
+            diagonal_gauges: Vec::new(),
+            timing_level: 0,
+        },
+        level_reference: LevelReference {
+            description: "The test's reference at full level".into(),
+            rms: level_rms,
+            reference_sha256: hash,
+        },
+        levels: vec![Level {
+            reached: Reached {
+                statistic: ReachedStatistic::BandRms,
+                gauges: gauges.clone(),
+                overall_db: Some(overall),
+            },
+            asked_db: None,
+            signal: Signal {
+                kind: SignalKind::RandomSurvey,
+                shaped_to: None,
+                reference_sha256: None,
+                spectrum: None,
+                seed: None,
+                peak_factor: None,
+                ramp_s: None,
+            },
+            law: None,
+            drive_rms_v: rms(&g_dd),
+            time_at_level_s: played * e.n_pts as f64 / e.fs_hz,
+            time_basis: TimeBasis::FromFrames,
+            limit_mask: None,
+            resonances: None,
+            delay: None,
+            random: Some(Random {
+                frames: set.frames as u64,
+                noise_frames: None,
+                overlap: e.overlap,
+                window: if e.window == "rectangular" {
+                    Window::Boxcar
+                } else {
+                    Window::Hann
+                },
+                delay: Delay {
+                    aligned_s: set.lag_frames as f64 / e.fs_hz,
+                    fitted_s: None,
+                    strength: None,
+                    applied_s: 0.0,
+                },
+                direction_floor: None,
+                matrices,
+            }),
+            sine_windows: None,
+            pulse: None,
+        }],
+        limits: None,
+        station_limits: None,
+        surveys: Surveys {
+            reference_level: 0,
+            opening: None,
+            repeat_reading: None,
+            gates: Gates::default(),
+            closing: None,
+            closing_reading: None,
+        },
+        validity: Validity {
+            band: [band.0, band.1],
+            highest: Highest {
+                overall_db: overall,
+                gauges,
+            },
+        },
+        identity: identity.identity,
+    };
+    hertzforge_article_model::write(dir, header, blocks).map_err(|e| match e {
+        ModelError::Exists(_) => refused(
+            "model_exists",
+            format!("The model was not stored: {e}. A stored model is never changed; choose a new folder."),
+        ),
+        ModelError::File(_) => bad("path", format!("The model was not stored: {e}.")),
+        e => incomplete(e),
+    })
+}
+
+/// What a person reads about a stored model.
+pub fn stored_json(dir: &Path, m: &ArticleModel) -> Value {
+    let h = m.header();
+    json!({
+        "path": dir.display().to_string(),
+        "content_hash": m.content_hash(),
+        "ledger": ledger_path(dir).display().to_string(),
+        "design": h.identity.design,
+        "unit": h.identity.unit,
+        "source": h.provenance.source,
+        "overall_db": h.validity.highest.overall_db,
+        "band_hz": [m.valid_band_hz().0, m.valid_band_hz().1],
+        "df_hz": h.grid.df_hz,
+    })
+}
+
+// ---- load ----------------------------------------------------------------------------
+
+/// How a loaded model is used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// The test identifies as it always does, and the result is compared.
+    Compare,
+    /// The model replaces the identification; the start-up schedule stays.
+    Step,
+    /// The model replaces the identification and the start-up is shortened.
+    StartAtLevel,
+}
+
+impl Mode {
+    pub fn name(self) -> &'static str {
+        match self {
+            Mode::Compare => "compare",
+            Mode::Step => "step",
+            Mode::StartAtLevel => "start_at_level",
+        }
+    }
+
+    pub fn from_name(s: &str) -> Option<Mode> {
+        match s {
+            "compare" => Some(Mode::Compare),
+            "step" => Some(Mode::Step),
+            "start_at_level" => Some(Mode::StartAtLevel),
+            _ => None,
+        }
+    }
+}
+
+/// What a load asks for.
+#[derive(Debug, Clone)]
+pub struct LoadRequest {
+    pub path: PathBuf,
+    pub content_hash: String,
+    pub mode: Mode,
+    /// The level nearest this overall response; `None`: the highest.
+    pub level_db: Option<f64>,
+    pub stated: Stated,
+    /// A person's word that nothing was touched since the model was measured.
+    pub untouched: Option<String>,
+    pub check_after: bool,
+    pub by: String,
+}
+
+/// What `mimo_random.model.load` takes.
+pub const LOAD_PARAMS: &[&str] = &[
+    "path",
+    "content_hash",
+    "mode",
+    "level",
+    "identity",
+    "untouched",
+    "check_after",
+    "refresh",
+];
+
+/// The refusal of a louder burst in place of a drifted model, which is not built.
+pub fn refuse_refresh(params: &Map<String, Value>) -> Result<(), MethodError> {
+    if params.get("refresh").is_some_and(|v| !v.is_null()) {
+        return Err(refused(
+            "refresh_not_built",
+            "Measuring a louder burst in place of a drifted model is not offered. A drifted \
+             model runs with the setup's own schedule; identify again to replace it.",
+        ));
+    }
+    Ok(())
+}
+
+impl LoadRequest {
+    pub fn parse(
+        params: &Map<String, Value>,
+        article: &str,
+        by: &str,
+    ) -> Result<LoadRequest, MethodError> {
+        let need = |key: &str, words: &str| {
+            text(params, "params", key)?.ok_or_else(|| bad(key, words.to_owned()))
+        };
+        refuse_refresh(params)?;
+        let path = need("path", "Name the model's folder with \"path\".")?;
+        let content_hash = need(
+            "content_hash",
+            "Give the \"content_hash\" of the model that is meant, sha256: and its digest.",
+        )?;
+        let mode = need("mode", "\"mode\" is compare, step or start_at_level.")?;
+        let mode = Mode::from_name(&mode)
+            .ok_or_else(|| bad("mode", "\"mode\" is compare, step or start_at_level."))?;
+        let level_db = match object(params, "params", "level", &["overall_db"])? {
+            None => None,
+            Some(l) => Some(
+                l.get("overall_db")
+                    .and_then(Value::as_f64)
+                    .ok_or_else(|| bad("level.overall_db", "\"level.overall_db\" is in dB."))?,
+            ),
+        };
+        let untouched = match object(params, "params", "untouched", &["reason"])? {
+            None => None,
+            Some(u) => Some(text(u, "untouched", "reason")?.ok_or_else(|| {
+                bad(
+                    "untouched.reason",
+                    "Declaring the setup untouched needs your reason in words.",
+                )
+            })?),
+        };
+        Ok(LoadRequest {
+            path: PathBuf::from(path),
+            content_hash,
+            mode,
+            level_db,
+            stated: Stated::parse(params, article)?,
+            untouched,
+            check_after: crate::protocol::param_bool(params, "check_after")?.unwrap_or(false),
+            by: by.to_owned(),
+        })
+    }
+}
+
+/// How the test's unit and setup stand against the model's.
+#[derive(Debug, Clone)]
+pub struct Standing {
+    pub state: SetupState,
+    pub comparison: IdentityComparison,
+    /// Why the model cannot stand in for an identification here, first reason first.
+    pub unusable: Vec<String>,
+    /// Why the setup is not the model's own.
+    pub not_same: Vec<String>,
+    /// The checked setup, as a ledger names it.
+    pub checked: Checked,
+}
+
+/// Judge the test's identity against the model's.
+pub fn standing(
+    model: &IdentityRecord,
+    test: &IdentityRecord,
+    untouched: bool,
+) -> Result<Standing, ModelError> {
+    let c = compare(model, test);
+    let named = |r: &RowName| format!("channel {} ({})", r.channel, r.label);
+    let shown = |i: &Item| {
+        let side = |s: &Option<String>| s.clone().unwrap_or_else(|| "not stated".into());
+        format!(
+            "{}: {} in the model, {} here",
+            i.name,
+            side(&i.model),
+            side(&i.other)
+        )
+    };
+    let mut unusable = Vec::new();
+    let differs = |i: &&Item| i.outcome == Outcome::Differs;
+    for i in c.design.iter().filter(differs) {
+        unusable.push(format!("the design differs ({})", shown(i)));
+    }
+    for i in c.declared.iter().filter(differs) {
+        if i.name.starts_with("fixture.") {
+            unusable.push(format!("the fixture differs ({})", shown(i)));
+        }
+    }
+    let other = |i: &&Item| {
+        matches!(
+            i.outcome,
+            Outcome::Differs | Outcome::OnlyInModel | Outcome::OnlyInOther
+        )
+    };
+    for i in c.station.iter().filter(other) {
+        if i.name != "calibration_record_sha256" {
+            unusable.push(format!("the station differs ({})", shown(i)));
+        }
+    }
+    for r in &c.only_in_model {
+        unusable.push(format!(
+            "the model's {} has no match in this test",
+            named(r)
+        ));
+    }
+    for r in &c.only_in_other {
+        unusable.push(format!(
+            "this test's {} has no match in the model",
+            named(r)
+        ));
+    }
+    for r in &c.rows {
+        for i in r.items.iter().filter(differs) {
+            if i.name == "units" || i.name == "polarity" {
+                unusable.push(format!("{} differs in {}", named(&r.other), shown(i)));
+            }
+        }
+    }
+    let mut not_same = Vec::new();
+    match c.unit.outcome {
+        Outcome::Same => {}
+        Outcome::Differs => not_same.push(format!("another unit ({})", shown(&c.unit))),
+        _ => not_same.push("the unit's serial number is not stated in both".into()),
+    }
+    if !untouched {
+        not_same.push("nobody declared the setup untouched since the model was measured".into());
+    }
+    not_same.extend(
+        c.differences()
+            .iter()
+            .filter(|(part, i)| *part != "unit" && other(i))
+            .map(|(part, i)| format!("{part}: {}", shown(i))),
+    );
+    not_same.extend(unusable.iter().filter(|u| u.contains("no match")).cloned());
+    let state = if c.unit.outcome == Outcome::Differs {
+        SetupState::OtherUnit
+    } else if !c.only_in_model.is_empty() || !c.only_in_other.is_empty() {
+        SetupState::Partial
+    } else if not_same.is_empty() {
+        SetupState::Same
+    } else {
+        SetupState::Remounted
+    };
+    let checked = Checked {
+        unit_serial: test.identity.unit.as_ref().map(|u| u.serial.clone()),
+        setup_sha256: test.identity.setup.sha256()?,
+    };
+    Ok(Standing {
+        state,
+        comparison: c,
+        unusable,
+        not_same,
+        checked,
+    })
+}
+
+/// A model read onto a test: its response on the test's channels and lines.
+#[derive(Debug, Clone)]
+pub struct LoadedModel {
+    pub request: LoadRequest,
+    pub content_hash: String,
+    pub identity: IdentityRecord,
+    /// The test's own.
+    pub test: IdentityRecord,
+    pub standing: Standing,
+    pub gates: Gates,
+    level: usize,
+    levels: usize,
+    level_overall_db: f64,
+    source: Source,
+    resonances: Vec<Resonance>,
+    /// Where the test goes past what was measured, as data; `null`: nowhere.
+    outside: Value,
+    /// Controls, then limit channels, by drives, zero where the model has nothing.
+    pub frf: MatrixStack,
+    /// Of each control, line-major over the whole grid.
+    pub coherence: Vec<f64>,
+    /// Of each gauge, line-major; NaN where the model stores none.
+    gauge_coherence: Vec<f64>,
+    /// What each drive played over the test's band, volts.
+    pub drive_vrms: Vec<f64>,
+    averages: f64,
+    /// The band's lines the model covers.
+    covered: Vec<usize>,
+    band: (usize, usize),
+    df_hz: f64,
+    /// The model's row for each of the test's gauges and drives.
+    gauge_rows: Vec<ChannelRow>,
+    drive_rows: Vec<ChannelRow>,
+    /// The gauges with no match in the model.
+    left_out: Vec<bool>,
+    /// The model's own reference rms of each control, when control is physical.
+    control_reference: Option<Vec<f64>>,
+}
+
+/// Each frame's worth of independent averages, for Welch frames of `window` that
+/// overlap by `overlap`.
+fn frame_worth(window: Window, overlap: f64) -> f64 {
+    const N: usize = 1024;
+    let w = |k: usize| match window {
+        Window::Boxcar => 1.0,
+        Window::Hann => 0.5 - 0.5 * (2.0 * std::f64::consts::PI * k as f64 / N as f64).cos(),
+    };
+    let hop = (((1.0 - overlap) * N as f64).round() as usize).max(1);
+    let power: f64 = (0..N).map(|k| w(k) * w(k)).sum();
+    let shared: f64 = (1..)
+        .map(|j| j * hop)
+        .take_while(|s| *s < N)
+        .map(|s| {
+            let r = (0..N - s).map(|k| w(k) * w(k + s)).sum::<f64>() / power;
+            r * r
+        })
+        .sum();
+    1.0 / (1.0 + 2.0 * shared)
+}
+
+fn unreadable(e: ModelError) -> MethodError {
+    let reason = match e {
+        ModelError::Hash { .. } => "model_damaged",
+        _ => "model_unreadable",
+    };
+    refused(reason, format!("The model was not loaded: {e}."))
+}
+
+fn unusable(words: impl std::fmt::Display) -> MethodError {
+    refused(
+        "model_mismatch",
+        format!("The model cannot stand in for an identification of this test: {words}."),
+    )
+}
+
+fn at_level_refused(why: &str) -> MethodError {
+    refused(
+        "start_at_level_refused",
+        format!(
+            "Start at level is for the model's own unit and untouched setup: {why}. Load the \
+             model with mode step."
+        ),
+    )
+}
+
+/// Whether a model that stands as `st` may be used in `mode`.
+fn may_use(mode: Mode, st: &Standing) -> Result<(), MethodError> {
+    let detail = || json!({"identity": comparison_json(st)});
+    if mode == Mode::Compare {
+        return Ok(());
+    }
+    if let Some(first) = st.unusable.first() {
+        return Err(unusable(first).with_detail(detail()));
+    }
+    if mode == Mode::StartAtLevel && st.state != SetupState::Same {
+        let why = st.not_same.first().map_or("it is not", String::as_str);
+        return Err(at_level_refused(why).with_detail(detail()));
+    }
+    Ok(())
+}
+
+/// Read the model a request names onto the setup. Nothing is driven.
+pub fn load(
+    request: LoadRequest,
+    setup: &MimoSetup,
+    reference: &ReferenceSpec,
+    test: IdentityRecord,
+) -> Result<LoadedModel, MethodError> {
+    let m = ArticleModel::read(&request.path).map_err(unreadable)?;
+    if m.content_hash() != request.content_hash {
+        return Err(refused(
+            "model_hash_mismatch",
+            format!(
+                "The model in {} is {} and the one asked for is {}; choose the folder of the \
+                 model that is meant.",
+                request.path.display(),
+                m.content_hash(),
+                request.content_hash
+            ),
+        )
+        .with_detail(json!({"content_hash": m.content_hash(), "asked": request.content_hash})));
+    }
+    let own = m.identity_record().map_err(unreadable)?;
+    let st = standing(&own, &test, request.untouched.is_some()).map_err(unreadable)?;
+    let detail = json!({"identity": comparison_json(&st)});
+    let replaces = request.mode != Mode::Compare;
+    let h = m.header();
+    may_use(request.mode, &st)?;
+    let sim_on_hardware =
+        h.provenance.source == Source::Sim && test.identity.setup.station.kind != "sim";
+    if replaces && sim_on_hardware {
+        return Err(
+            unusable("it was measured on the simulator and this station is hardware")
+                .with_detail(detail),
+        );
+    }
+    if request.mode == Mode::StartAtLevel && setup.schedule.mode != RunMode::Auto {
+        return Err(at_level_refused("the setup's schedule is manual").with_detail(detail));
+    }
+    let level = match request.level_db {
+        Some(db) => m.nearest_level(db),
+        None => m.highest_level(),
+    }
+    .map_err(unreadable)?;
+    let on = m
+        .on_grid(level, reference.df_hz)
+        .map_err(|e| refused("model_grid", format!("The model was not loaded: {e}.")))?;
+    let grid_error = |e: ModelError| unreadable(e);
+    let drive = m.drive_matrix(level).map_err(grid_error)?;
+    let random = m.random(level).map_err(grid_error)?;
+
+    // The model's gauge and drive behind each of the test's, by place.
+    let (gauges, drives) = (h.gauges(), h.drives());
+    let matched = |channel: u32| {
+        let rows = &st.comparison.rows;
+        rows.iter()
+            .find(|r| r.other.channel == channel)
+            .map(|r| r.model.channel)
+    };
+    let at = |rows: &[&ChannelRow], channel: u32| {
+        let c = matched(channel)?;
+        rows.iter().position(|r| r.channel == c)
+    };
+    let test_gauges: Vec<u32> = (setup.controls.iter().map(|c| c.channel))
+        .chain(setup.limits.iter().map(|l| l.channel))
+        .collect();
+    let from: Vec<Option<usize>> = test_gauges.iter().map(|&c| at(&gauges, c)).collect();
+    let mut drive_from = Vec::new();
+    for d in &setup.drives {
+        drive_from.push(at(&drives, d.channel).ok_or_else(|| {
+            unusable(format!(
+                "drive {} ({}) has no match in the model",
+                d.channel, d.label
+            ))
+            .with_detail(detail.clone())
+        })?);
+    }
+    if drives.len() != drive_from.len() {
+        return Err(unusable(format!(
+            "the model has {} drives and this test {}",
+            drives.len(),
+            drive_from.len()
+        ))
+        .with_detail(detail));
+    }
+    if from.iter().all(Option::is_none) {
+        return Err(unusable("no gauge of this test is in the model").with_detail(detail));
+    }
+
+    let (lo, hi) = reference.band;
+    let (lines, n, nd) = (reference.sdm.lines(), from.len(), drive_from.len());
+    let nc = setup.controls.len();
+    let mut frf = MatrixStack::zeros(lines, n, nd);
+    let mut gauge_coherence = vec![f64::NAN; lines * n];
+    let mut covered = Vec::new();
+    for l in lo..hi {
+        let Some(k) = l.checked_sub(on.first_line) else {
+            continue;
+        };
+        if !on.covered.get(k).copied().unwrap_or(false) {
+            continue;
+        }
+        for (i, g) in from.iter().enumerate() {
+            let Some(g) = *g else { continue };
+            for (j, &d) in drive_from.iter().enumerate() {
+                frf.set(l, i, j, on.frf.get(k, g, d));
+            }
+            if let Some(c) = &on.coherence[g] {
+                gauge_coherence[l * n + i] = c[k];
+            }
+        }
+        covered.push(l);
+    }
+    if replaces && covered.len() < hi - lo {
+        return Err(refused(
+            "model_incomplete_lines",
+            format!(
+                "The model does not know the response on {} of the test's {} lines, so it cannot \
+                 stand in for an identification. Its band is {:.1} to {:.1} Hz; the test's is \
+                 {:.1} to {:.1} Hz.",
+                hi - lo - covered.len(),
+                hi - lo,
+                m.valid_band_hz().0,
+                m.valid_band_hz().1,
+                lo as f64 * reference.df_hz,
+                (hi - 1) as f64 * reference.df_hz,
+            ),
+        ));
+    }
+    if covered.is_empty() {
+        return Err(refused(
+            "model_incomplete_lines",
+            "The model knows the response on none of the test's lines, so there is nothing to \
+             compare.",
+        ));
+    }
+    let g = &h.grid;
+    let (f_lo, f_hi) = (
+        lo as f64 * reference.df_hz,
+        (hi - 1) as f64 * reference.df_hz,
+    );
+    let in_band = |b: &usize| {
+        let f = (g.band[0] + b) as f64 * g.df_hz;
+        f >= f_lo - 0.5 * g.df_hz && f <= f_hi + 0.5 * g.df_hz
+    };
+    let drive_vrms: Vec<f64> = drive_from
+        .iter()
+        .map(|&d| {
+            let power = (0..drive.lines()).filter(in_band);
+            band_rms(power.map(|b| drive.get(b, d, d).re), g.df_hz)
+        })
+        .collect();
+    if let Some(k) = drive_vrms.iter().position(|v| *v <= 0.0) {
+        if replaces {
+            return Err(unusable(format!(
+                "its level {level} did not play drive {}",
+                setup.drives[k].channel
+            )));
+        }
+    }
+
+    // What this test asks for against what was measured.
+    let rms = reference_rms(reference);
+    let physical = matches!(setup.space, ControlSpace::Physical);
+    let model_controls = h.controls();
+    let own_reference = |i: usize| -> Option<f64> {
+        let c = gauges[from[i]?].channel;
+        let at = model_controls.iter().position(|r| r.channel == c)?;
+        h.level_reference.rms.get(at).copied()
+    };
+    let control_reference: Option<Vec<f64>> = (physical && h.response_transformation().is_none())
+        .then(|| (0..nc).map(own_reference).collect())
+        .flatten();
+    let asked = Request {
+        band_hz: Some((f_lo, f_hi)),
+        overall_db: control_reference
+            .as_ref()
+            .map(|own| overall_db(&rms, own))
+            .filter(|db| db.is_finite()),
+        gauges: if physical {
+            (0..nc)
+                .filter_map(|i| Some((gauges[from[i]?].channel, rms[i])))
+                .collect()
+        } else {
+            Vec::new()
+        },
+    };
+    let coverage = m.coverage(&asked);
+    let outside = if coverage.is_inside() {
+        Value::Null
+    } else {
+        let gauges_out: Vec<Value> = coverage
+            .gauges
+            .iter()
+            .map(|o| json!({"model_channel": o.channel, "asked": o.asked, "highest": o.highest}))
+            .collect();
+        json!({
+            "band_hz": coverage.band_hz.as_ref().map(|o| json!({
+                "asked": [o.asked.0, o.asked.1], "measured": [o.measured.0, o.measured.1]})),
+            "overall_db": coverage.overall_db.as_ref().map(|o| json!({
+                "asked": o.asked, "measured": o.measured})),
+            "gauges": gauges_out,
+            "message": "This test goes past what the model was measured at. The model is held as \
+                        it was measured, and how the test article answers above that is not known \
+                        from it.",
+        })
+    };
+    let gauge_rows = from.iter().zip(&test_gauges).map(|(g, c)| match g {
+        Some(g) => Ok(gauges[*g].clone()),
+        None => test
+            .identity
+            .setup
+            .channels
+            .iter()
+            .find(|r| r.channel == *c)
+            .cloned()
+            .ok_or_else(|| MethodError::internal("a gauge of the test has no row")),
+    });
+    let gauge_rows: Vec<ChannelRow> = gauge_rows.collect::<Result<_, _>>()?;
+    let coherence = (0..lines * nc)
+        .map(|k| gauge_coherence[(k / nc) * n + k % nc])
+        .collect();
+    let lv = &h.levels[level];
+    Ok(LoadedModel {
+        content_hash: m.content_hash().to_owned(),
+        identity: own,
+        gates: match &h.surveys.repeat_reading {
+            Some(r) => gates_from_repeat(r),
+            None => Gates::default(),
+        },
+        level,
+        levels: h.levels.len(),
+        level_overall_db: lv.reached.overall_db.unwrap_or(f64::NAN),
+        source: h.provenance.source,
+        resonances: lv.resonances.iter().flatten().map(Into::into).collect(),
+        outside,
+        frf,
+        coherence,
+        gauge_coherence,
+        drive_vrms,
+        averages: random.frames as f64 * frame_worth(random.window, random.overlap),
+        covered,
+        band: (lo, hi),
+        df_hz: reference.df_hz,
+        gauge_rows,
+        drive_rows: drive_from.iter().map(|&d| drives[d].clone()).collect(),
+        left_out: from.iter().map(Option::is_none).collect(),
+        control_reference,
+        standing: st,
+        test,
+        request,
+    })
+}
+
+fn item_json(part: &str, i: &Item) -> Value {
+    let outcome = match i.outcome {
+        Outcome::Same => "same",
+        Outcome::Differs => "differs",
+        Outcome::OnlyInModel => "only_in_model",
+        Outcome::OnlyInOther => "only_in_test",
+        Outcome::NotStated => "not_stated",
+    };
+    json!({"part": part, "name": i.name, "outcome": outcome, "model": i.model, "test": i.other})
+}
+
+fn row_json(r: &RowName) -> Value {
+    json!({"channel": r.channel, "label": r.label, "node": r.node, "direction": r.direction,
+           "quantity": r.quantity, "has_place": r.has_place})
+}
+
+/// The comparison of the two identities as data: every difference, and the rows with
+/// no counterpart.
+pub fn comparison_json(s: &Standing) -> Value {
+    let c = &s.comparison;
+    let mut differences: Vec<Value> = Vec::new();
+    for (part, items) in [("design", &c.design), ("station", &c.station)] {
+        let stated = items
+            .iter()
+            .filter(|i| !matches!(i.outcome, Outcome::Same | Outcome::NotStated));
+        differences.extend(stated.map(|i| item_json(part, i)));
+    }
+    for r in &c.rows {
+        for i in &r.items {
+            if !matches!(i.outcome, Outcome::Same | Outcome::NotStated) {
+                let mut v = item_json("channels", i);
+                v["channel"] = Value::from(r.other.channel);
+                differences.push(v);
+            }
+        }
+    }
+    for (part, items) in [
+        ("transformations", &c.transformations),
+        ("declared", &c.declared),
+    ] {
+        let stated = items
+            .iter()
+            .filter(|i| !matches!(i.outcome, Outcome::Same | Outcome::NotStated));
+        differences.extend(stated.map(|i| item_json(part, i)));
+    }
+    json!({
+        "setup": s.state,
+        "unit": item_json("unit", &c.unit),
+        "differences": differences,
+        "only_in_model": c.only_in_model.iter().map(row_json).collect::<Vec<_>>(),
+        "only_in_test": c.only_in_other.iter().map(row_json).collect::<Vec<_>>(),
+        "not_same_because": s.not_same,
+    })
+}
+
+// ---- the check -----------------------------------------------------------------------
+
+/// What was measured on the setup, to compare with a model: a check burst, or the
+/// test's own identification.
+pub struct Measured<'a> {
+    /// Controls, then limit channels, by drives, over the whole grid.
+    pub frf: &'a MatrixStack,
+    /// Of each gauge, line-major; NaN where it is not known.
+    pub coherence: Vec<f64>,
+    pub frames: usize,
+    pub window: Window,
+    pub overlap: f64,
+    /// Channels that clipped.
+    pub overloaded: Vec<u32>,
+    pub drive_rms: Vec<f64>,
+    /// Each gauge's rms over the band; NaN where it is not known.
+    pub response_rms: Vec<f64>,
+    /// How long the drives played for this alone, s.
+    pub seconds: f64,
+}
+
+impl<'a> Measured<'a> {
+    pub fn from_burst(b: &'a CheckBurst, setup: &MimoSetup) -> Self {
+        Measured {
+            frf: &b.frf,
+            coherence: b.coherence.clone(),
+            frames: b.estimate.frames,
+            window: window_of(setup),
+            overlap: setup.estimation.overlap,
+            overloaded: b.overloaded.clone(),
+            drive_rms: b.drive_rms.clone(),
+            response_rms: b.response_rms.clone(),
+            seconds: b.seconds,
+        }
+    }
+
+    /// The test's own identification. It keeps no autospectrum of a limit channel,
+    /// so those are left out of the comparison.
+    pub fn from_identification(
+        set: &'a IdentificationSet,
+        setup: &MimoSetup,
+        band: (usize, usize),
+        df: f64,
+    ) -> Result<Self, MethodError> {
+        let explained = linalg::response_from_drive(&set.frf, &set.g_dd)
+            .map_err(|e| MethodError::internal(e.to_string()))?;
+        let (lines, n, _) = set.frf.dims();
+        let nc = set.g_cc.n();
+        let mut coherence = vec![f64::NAN; lines * n];
+        for l in band.0..band.1 {
+            for i in 0..nc {
+                let auto = set.g_cc.get(l, i, i).re;
+                if auto > 0.0 {
+                    coherence[l * n + i] = (explained.get(l, i, i).re / auto).clamp(0.0, 1.0);
+                }
+            }
+        }
+        let rms = |i: usize| {
+            if i < nc {
+                band_rms((band.0..band.1).map(|l| set.g_cc.get(l, i, i).re), df)
+            } else {
+                f64::NAN
+            }
+        };
+        Ok(Measured {
+            frf: &set.frf,
+            coherence,
+            frames: set.frames,
+            window: window_of(setup),
+            overlap: setup.estimation.overlap,
+            overloaded: Vec::new(),
+            drive_rms: set.drive_vrms.clone(),
+            response_rms: (0..n).map(rms).collect(),
+            seconds: 0.0,
+        })
+    }
+}
+
+fn window_of(setup: &MimoSetup) -> Window {
+    if setup.estimation.window == "rectangular" {
+        Window::Boxcar
+    } else {
+        Window::Hann
+    }
+}
+
+/// One check of a model: what was read, and what was done about it.
+#[derive(Debug, Clone)]
+pub struct CheckResult {
+    pub entry: Entry,
+    /// Lines compared, of the band's.
+    pub lines: usize,
+    pub band_lines: usize,
+    pub repeat: bool,
+    pub message: String,
+    /// Each gauge as the test names it: channel, label and unit.
+    pub gauges: Vec<(u32, String, String)>,
+    /// Of each gauge over the band.
+    pub response_rms: Vec<f64>,
+}
+
+impl LoadedModel {
+    /// The test's own gauges: channel, label and unit.
+    pub fn test_gauges(&self) -> Vec<(u32, String, String)> {
+        let rows = self.test.identity.setup.channels.iter();
+        rows.filter(|r| r.role != Role::Drive)
+            .map(|r| (r.channel, r.label.clone(), r.units.clone()))
+            .collect()
+    }
+
+    /// The same model judged against the setup as it was armed. The channel table
+    /// must be the one the model was read onto.
+    pub fn at_arm(&self, armed: IdentityRecord) -> Result<LoadedModel, MethodError> {
+        if armed.identity.setup.channels != self.test.identity.setup.channels {
+            return Err(unusable(
+                "the channel table changed after the model was loaded, so load the model again",
+            ));
+        }
+        let standing = standing(&self.identity, &armed, self.request.untouched.is_some())
+            .map_err(unreadable)?;
+        may_use(self.request.mode, &standing)?;
+        Ok(LoadedModel {
+            standing,
+            test: armed,
+            ..self.clone()
+        })
+    }
+
+    pub fn ledger(&self) -> PathBuf {
+        ledger_path(&self.request.path)
+    }
+
+    /// Compare a measured response with the model.
+    pub fn judge(&self, setup: &MimoSetup, m: &Measured<'_>) -> Result<(Judgment, usize), String> {
+        let (_, n, nd) = self.frf.dims();
+        let channels: Vec<u32> = (setup.controls.iter().map(|c| c.channel))
+            .chain(setup.limits.iter().map(|l| l.channel))
+            .collect();
+        let conditions: Vec<GaugeCondition> = (0..n)
+            .map(|i| {
+                if self.left_out[i] || m.response_rms[i].is_nan() {
+                    GaugeCondition::LeftOut
+                } else if m.overloaded.contains(&channels[i]) {
+                    GaugeCondition::Saturated
+                } else if m.response_rms[i] <= 0.0 {
+                    GaugeCondition::Missing
+                } else {
+                    GaugeCondition::Ok
+                }
+            })
+            .collect();
+        // Every line both know, above zero frequency.
+        let known = |l: &&usize| {
+            **l > 0
+                && m.frf
+                    .line(**l)
+                    .iter()
+                    .chain(self.frf.line(**l))
+                    .all(|v| v.re.is_finite() && v.im.is_finite())
+        };
+        let lines: Vec<usize> = self.covered.iter().filter(known).copied().collect();
+        let freqs: Vec<f64> = lines.iter().map(|&l| l as f64 * self.df_hz).collect();
+        let take = |s: &MatrixStack| -> Vec<C64> {
+            lines.iter().flat_map(|&l| s.line(l)).copied().collect()
+        };
+        let share = |c: &[f64]| -> Vec<f64> {
+            let on = lines.iter().flat_map(|&l| &c[l * n..(l + 1) * n]);
+            on.map(|v| if v.is_finite() { *v } else { 0.0 }).collect()
+        };
+        let (stored, measured) = (take(&self.frf), take(m.frf));
+        let gauges: Vec<&ChannelRow> = self.gauge_rows.iter().collect();
+        let drives: Vec<&ChannelRow> = self.drive_rows.iter().collect();
+        let scales = unit_scales(&gauges, nd, &stored).map_err(|e| e.to_string())?;
+        let (stored, measured) = (scaled(&stored, nd, &scales), scaled(&measured, nd, &scales));
+        let (burst, own) = (share(&m.coherence), share(&self.gauge_coherence));
+        // Each drive is a direction of its own; one that did not play measured none.
+        let played: Vec<bool> = lines
+            .iter()
+            .flat_map(|_| m.drive_rms.iter().map(|v| *v > 0.0))
+            .collect();
+        // A limit channel of a stored identification has no autospectrum, so the
+        // model's own coherence of it is not known; the burst's then stands for both.
+        let own_known = self.covered.iter().all(|&l| {
+            self.gauge_coherence[l * n..(l + 1) * n]
+                .iter()
+                .all(|c| c.is_finite())
+        });
+        let found = check(&CheckInput {
+            gauges: n,
+            drives: nd,
+            freqs_hz: &freqs,
+            stored: &stored,
+            measured: &measured,
+            burst: Uncertainty {
+                coherence: &burst,
+                averages: m.frames as f64 * frame_worth(m.window, m.overlap),
+            },
+            stored_uncertainty: own_known.then_some(Uncertainty {
+                coherence: &own,
+                averages: self.averages,
+            }),
+            directions: Some(Directions {
+                measured: &played,
+                vectors: None,
+            }),
+            conditions: Some(&conditions),
+            resonances: &self.resonances,
+            gates: self.gates,
+            setup: self.standing.state,
+        })
+        .map_err(|e| e.to_string())?;
+        let judgment = found
+            .judgment(&gauges, &drives)
+            .map_err(|e| e.to_string())?;
+        Ok((judgment, lines.len()))
+    }
+
+    /// The ledger's entry for a judgment, with what was done about it.
+    pub fn entry(
+        &self,
+        kind: CheckKind,
+        run: &ArmedRun,
+        measured: &Exposure,
+        j: Judgment,
+        action: Action,
+    ) -> Entry {
+        let nc = self.control_reference.as_ref().map_or(0, Vec::len);
+        let overall = self.control_reference.as_ref().and_then(|own| {
+            let db = overall_db(measured.response_rms.get(..nc)?, own);
+            db.is_finite().then_some(db)
+        });
+        Entry {
+            seq: 0,
+            time: Time {
+                unix: now_unix(),
+                utc_offset_s: run.utc_offset_s,
+            },
+            kind,
+            source: run.source,
+            run: run.ledger_run(),
+            checked: self.standing.checked.clone(),
+            declared_by: (self.standing.state == SetupState::Same).then(|| self.request.by.clone()),
+            setup: self.standing.state,
+            // In the model's drive order.
+            drive_rms_v: self.in_model_order(&measured.drive_rms),
+            overall_db: overall,
+            time_at_level_s: (measured.seconds > 0.0).then_some(measured.seconds),
+            reading: j.reading,
+            gates: j.gates,
+            verdict: j.verdict,
+            sorting: j.sorting,
+            extent: j.extent,
+            worst_band_noise: j.worst_band_noise,
+            action,
+        }
+    }
+
+    fn in_model_order(&self, drive_rms: &[f64]) -> Option<Vec<f64>> {
+        let rows = &self.identity.identity.setup.channels;
+        let mut out = Vec::new();
+        for r in rows.iter().filter(|r| r.role == Role::Drive) {
+            let at = self
+                .drive_rows
+                .iter()
+                .position(|d| d.channel == r.channel)?;
+            out.push(*drive_rms.get(at)?);
+        }
+        (!out.is_empty()).then_some(out)
+    }
+
+    /// The verdict of a burst that ended because a response read far over the
+    /// model's prediction: nothing was judged and the setup is looked at first.
+    pub fn not_judged(&self) -> Judgment {
+        Judgment {
+            reading: None,
+            gates: self.gates,
+            verdict: Verdict::NotJudgedSetup,
+            sorting: Vec::new(),
+            extent: None,
+            worst_band_noise: None,
+        }
+    }
+
+    /// The loaded model as the wire and the record show it.
+    pub fn json(&self) -> Value {
+        let d = &self.identity.identity;
+        json!({
+            "path": self.request.path.display().to_string(),
+            "content_hash": self.content_hash,
+            "ledger": self.ledger().display().to_string(),
+            "source": self.source,
+            "design": d.design,
+            "unit": d.unit,
+            "level": {"index": self.level, "of": self.levels, "overall_db": self.level_overall_db,
+                      "chosen": if self.request.level_db.is_some() { "nearest" } else { "highest" },
+                      "asked_db": self.request.level_db},
+            "outside": self.outside,
+            "lines": {"known": self.covered.len(), "band": self.band.1 - self.band.0},
+            "gates": self.gates,
+            "mode": self.request.mode.name(),
+            "held": self.request.mode != Mode::Compare,
+            "check_after": self.request.check_after,
+            "declared_by": self.request.untouched.as_ref().map(|why| json!({
+                "by": self.request.by, "reason": why})),
+            "identity": comparison_json(&self.standing),
+        })
+    }
+}
+
+/// What a check asked of the test article.
+#[derive(Debug, Clone, Default)]
+pub struct Exposure {
+    pub seconds: f64,
+    pub drive_rms: Vec<f64>,
+    /// Controls, then limit channels.
+    pub response_rms: Vec<f64>,
+}
+
+impl CheckResult {
+    pub fn json(&self) -> Value {
+        let e = &self.entry;
+        let finite = |x: f64| x.is_finite().then_some(x);
+        let response: Vec<Value> = self
+            .gauges
+            .iter()
+            .zip(&self.response_rms)
+            .map(|((channel, label, unit), rms)| {
+                json!({"channel": channel, "label": label, "unit": unit, "rms": finite(*rms)})
+            })
+            .collect();
+        json!({
+            "kind": e.kind,
+            "at_unix": e.time.unix,
+            "verdict": e.verdict,
+            "message": self.message,
+            "setup": e.setup,
+            "reading": e.reading,
+            "gates": e.gates,
+            "sorting": e.sorting,
+            "extent": e.extent,
+            "worst_band_noise": e.worst_band_noise,
+            "lines": {"compared": self.lines, "band": self.band_lines},
+            "repeat": self.repeat,
+            "overall_db": e.overall_db,
+            "exposure": {"seconds": e.time_at_level_s.unwrap_or(0.0), "response_rms": response,
+                         "drive_rms_v": e.drive_rms_v},
+            "action": e.action,
+        })
+    }
+}
+
+fn now_unix() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64())
+}
+
+// ---- the ledger ----------------------------------------------------------------------
+
+/// A model's ledger is beside its folder: `<folder>.ledger.json`.
+pub fn ledger_path(dir: &Path) -> PathBuf {
+    let mut name = dir
+        .file_name()
+        .map(|n| n.to_os_string())
+        .unwrap_or_else(|| "model".into());
+    name.push(".ledger.json");
+    dir.with_file_name(name)
+}
+
+/// Add an entry to a model's ledger, made when there is none.
+pub fn append(path: &Path, model: &str, entry: &Entry) -> Result<u64, ModelError> {
+    if !path.exists() {
+        Ledger::new(model)?.create(path)?;
+    }
+    let ledger = Ledger::append(path, model, entry)?;
+    Ok(ledger.last().map_or(0, |e| e.seq))
+}
+
+/// An action with no person and no words.
+pub fn action(kind: ActionKind) -> Action {
+    Action {
+        kind,
+        child_model: None,
+        person: None,
+        note: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn half_overlapped_hann_frames_are_worth_a_little_less_than_one_each() {
+        let hann = frame_worth(Window::Hann, 0.5);
+        assert!((hann - 0.947).abs() < 0.002, "{hann}");
+        assert_eq!(frame_worth(Window::Boxcar, 0.0), 1.0);
+        assert!(frame_worth(Window::Hann, 0.75) < 0.6);
+    }
+
+    #[test]
+    fn a_ledger_is_beside_the_folder_and_never_in_it() {
+        let p = ledger_path(Path::new("/data/models/bracket"));
+        assert_eq!(p, Path::new("/data/models/bracket.ledger.json"));
+    }
+
+    #[test]
+    fn an_identity_is_read_by_its_own_members_only() {
+        let read = |v: Value, article: &str| Stated::parse(v.as_object().unwrap(), article);
+        let s = read(
+            json!({"identity": {"design": {"name": " Bracket "}, "unit": {"serial": ""},
+                            "mounting": {"torque": " "}}}),
+            "",
+        )
+        .unwrap();
+        assert_eq!(s.design.name, "Bracket");
+        assert_eq!((s.unit, s.declared), (None, None), "blank is not stated");
+        assert_eq!(read(json!({}), "Panel").unwrap().design.name, "Panel");
+        for (v, param) in [
+            (json!({}), "identity.design.name"),
+            (
+                json!({"identity": {"desing": {}}}),
+                "params.identity.desing",
+            ),
+            (
+                json!({"identity": {"design": {"name": "B"}, "fixture": {}}}),
+                "identity.fixture.name",
+            ),
+            (
+                json!({"identity": {"design": {"name": "B"}, "amplifier_gains": [3]}}),
+                "identity.amplifier_gains",
+            ),
+        ] {
+            let e = read(v, "").unwrap_err();
+            assert_eq!(e.detail.unwrap()["param"], param);
+        }
+    }
+}

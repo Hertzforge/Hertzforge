@@ -3107,6 +3107,7 @@ dependencies = [
  "argon2",
  "base64 0.22.1",
  "futures-util",
+ "hertzforge-article-model",
  "hertzforge-breakpoints",
  "hertzforge-calibration",
  "hertzforge-capture",

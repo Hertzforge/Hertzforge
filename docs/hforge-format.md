@@ -569,7 +569,8 @@ entries.
                               the control service's spelling, with any
                               column the channel table has none for
                    setup      its setup.json: config as accepted,
-                              resolved, derived, feasibility, seeded_from
+                              resolved, derived, feasibility, seeded_from,
+                              and model where a stored model was loaded
                    streams    {stream: its stream.json}, gaps and shots
                               included
                    results    {result: its <name>.json}, with a repeating

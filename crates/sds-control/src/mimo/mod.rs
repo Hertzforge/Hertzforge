@@ -24,6 +24,7 @@ pub mod check;
 pub mod display;
 pub mod driver;
 pub mod law_check;
+pub mod model;
 pub mod record;
 pub mod reference;
 pub mod setup;

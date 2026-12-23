@@ -34,6 +34,10 @@ hertzforge-shaker-db.workspace = true
 # Reviewed 2026-11-03: it reaches hardware only through the station backend it is
 # handed, and holds the Sim only as a dev-dependency.
 hertzforge-mimo-random = { path = "../hertzforge-mimo-random" }
+# The stored article model behind `mimo_random.model.*` (docs/article-model.md): its
+# files, identity comparison, check and ledger. File reading and pure computation; it
+# names no backend.
+hertzforge-article-model = { path = "../hertzforge-article-model" }
 # The native reference file a MIMO setup names by path and hash, and the builders
 # and readers behind `mimo_random.reference.*` (breakpoints, rigid body, import,
 # validation), so the shell never repeats their math. Reviewed 2026-11-03: file

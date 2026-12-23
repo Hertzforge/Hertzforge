@@ -191,6 +191,30 @@ pub const NAMED: &[(&str, &str, &[&str])] = &[
         &["mimoIdentificationResult"],
     ),
     (
+        "mimo_random.model.store",
+        "params",
+        &["mimoModelStoreParams"],
+    ),
+    (
+        "mimo_random.model.store",
+        "result",
+        &["mimoModelStoreResult"],
+    ),
+    ("mimo_random.model.load", "params", &["mimoModelLoadParams"]),
+    ("mimo_random.model.load", "result", &["mimoModelResult"]),
+    (
+        "mimo_random.model.check",
+        "params",
+        &["mimoModelCheckParams"],
+    ),
+    ("mimo_random.model.check", "result", &["mimoStatus"]),
+    (
+        "mimo_random.model.acknowledge",
+        "params",
+        &["mimoModelAcknowledgeParams"],
+    ),
+    ("mimo_random.model.acknowledge", "result", &["mimoStatus"]),
+    (
         "mimo_random.reference.build_breakpoints",
         "params",
         &["mimoReferenceBuildParams"],
@@ -737,6 +761,7 @@ pub const EVENT_TOPICS: &[(&str, &[&str])] = &[
     ("mimo_random.validate", &["mimoRandomValidateEvent"]),
     ("mimo_random.data", &["mimoData"]),
     ("mimo_random.report", &["mimoReportResult"]),
+    ("mimo_random.model", &["mimoModelEvent"]),
     ("shock.state", &["shockState"]),
     ("shock.live", &["shockLive"]),
     ("shock.data", &["shockData"]),

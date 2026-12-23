@@ -754,6 +754,7 @@ impl MimoRunDriver for SimulatedMimoDriver {
             end: self.end.clone(),
             streaming: self.streaming(),
             record: None,
+            model: None,
         }
     }
 

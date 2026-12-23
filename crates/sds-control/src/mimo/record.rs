@@ -68,6 +68,8 @@ pub struct ArmFacts<'a> {
     pub utc_offset_s: Option<i64>,
     /// `None` when the streams are recorded; otherwise why not.
     pub streams_off: Option<String>,
+    /// The stored model the run was given.
+    pub model: Option<Value>,
 }
 
 fn pair(p: [f64; 2]) -> Value {
@@ -289,12 +291,16 @@ pub fn begin(f: &ArmFacts<'_>, root: PathBuf, links: (TapLink, TapLink), log: Ve
         }
     }
     let name = format!("{}_mimo_random_{}", rrec::utc_stamp(f.armed_unix), f.run_id);
+    let mut setup = setup_json(f);
+    if let Some(model) = &f.model {
+        setup["model"] = model.clone();
+    }
     Begin {
         root,
         name,
         manifest,
         table: rrec::table_json(f.table, f.revision),
-        setup: setup_json(f),
+        setup,
         law: Some((f.law.clone(), None)),
         log,
         streams,
@@ -537,6 +543,7 @@ pub fn reference_result(
 pub fn identification_results(
     set: &IdentificationSet,
     loaded: bool,
+    held_model: Option<&str>,
     band: (usize, usize),
     df: f64,
     names: &Names,
@@ -544,7 +551,9 @@ pub fn identification_results(
     let lb = band.1 - band.0;
     let (_, n_resp, n_d) = set.frf.dims();
     let n_c = set.g_cc.n();
-    let words = if loaded {
+    let words = if held_model.is_some() {
+        "the stored model held for this run, with the spectral matrices of its check burst"
+    } else if loaded {
         "the identification set loaded for this run"
     } else {
         "the identification measured in this run"
@@ -620,6 +629,9 @@ pub fn identification_results(
     facts.insert("steps".into(), Value::from(set.steps));
     facts.insert("lag_frames".into(), Value::from(lag));
     facts.insert("loaded".into(), Value::from(loaded));
+    if let Some(hash) = held_model {
+        facts.insert("held_model".into(), Value::from(hash));
+    }
     let (cu, du) = (&names.response_unit, &names.drive_unit);
     let psd = rrec::psd_unit;
     vec![

@@ -830,3 +830,11 @@ hertzforge-hal-dt9837   src/openlayers/tests.rs                input_buffers_arr
 hertzforge-hal-dt9837   src/openlayers/tests.rs                lists_every_board_and_refuses_one_that_is_not_a_dt9837a_by_name arm-gate  DT-Open Layers refuses a board that is not a DT9837A, by name
 hertzforge-hal-dt9837   src/openlayers/tests.rs                an_sdk_whose_constants_do_not_match_refuses_to_open arm-gate  a DataAcq SDK whose constants do not match is refused at open
 hertzforge-hal-dt9837   src/openlayers/tests.rs                a_real_card_on_open_layers_is_keyed_by_its_binding_and_never_shared arm-gate  a DT9837A on DT-Open Layers never claims a shared clock
+
+# ----------------------------------------------------------- stored models
+sds-control             tests/mimo_stored_model.rs             a_damaged_or_unintended_model_is_refused_and_nothing_is_held  checked-input  a stored model whose files or hash are not what was named is refused before a run
+sds-control             tests/mimo_stored_model.rs             a_model_of_another_setup_is_compared_only_and_never_starts_at_level  arm-gate  a stored model of another unit or setup never shortens the start-up
+sds-control             tests/mimo_stored_model.rs             a_changed_structure_blocks_the_run_until_a_person_acknowledges_it  arm-gate  a check that reads changed holds the run, nothing driven, until a person acknowledges it
+sds-control             tests/mimo_stored_model.rs             a_drift_keeps_the_schedule_and_a_fault_of_the_setup_holds_the_run  arm-gate  a drifted model keeps the level ladder, and a check that points at the setup holds the run
+sds-control             tests/mimo_stored_model.rs             a_loaded_model_voids_the_approvals_and_a_persons_words_are_not_an_agents  authority  an approval is void once a stored model is loaded, and only a person vouches for a setup or goes past a change
+hertzforge-mimo-random  tests/held_model.rs                    the_update_mode_never_touches_a_held_model  arm-gate  a held model is bit for bit the same after a run that asked for updates

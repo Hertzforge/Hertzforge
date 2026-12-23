@@ -1,0 +1,26 @@
+{
+ "type": "response",
+ "id": 43,
+ "result": {
+  "model": {
+   "path": "/home/operator/hertzforge/models/bracket",
+   "content_hash": "sha256:4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b",
+   "ledger": "/home/operator/hertzforge/models/bracket.ledger.json",
+   "design": {
+    "name": "Bracket",
+    "part_number": "B-1",
+    "revision": "A"
+   },
+   "unit": {
+    "serial": "SN 1"
+   },
+   "source": "SIM",
+   "overall_db": -20.1,
+   "band_hz": [
+    160,
+    1500
+   ],
+   "df_hz": 2
+  }
+ }
+}
