@@ -104,6 +104,13 @@ THEORY = {
     'core.fatigue': "the peak distributions of a resonator's response, "
                     'its expected largest peak, and the time-compression '
                     'rule',
+    'core.reference_matrix': 'the annex\'s outline for a multi-exciter '
+                             'reference and the distribution of a coherence '
+                             'estimate',
+    'core.table_coordinates': 'the least-squares rigid-body fit, its '
+                              'standardized residual and its condition number',
+    'core.field_to_lab': 'the expansion through mode shapes, the drive '
+                         'estimates and the rms von Mises stress',
 }
 
 #: and methods, where the theory lives on the call rather than the module
