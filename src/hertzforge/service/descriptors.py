@@ -268,6 +268,11 @@ class Operation:
     #: `edits_when` says so, which a preview never asks), so the preview runs on the project
     #: itself. A copy of a long time history for every change typed would take seconds
     previews_in_place: bool = False
+    #: with `previews`: puts on the copy, given (project, copy, params), what the operation
+    #: reads beside the objects its params pick: the sources an object was made from, and
+    #: those named on the lines of a text
+    preview_reads: Callable[[Any, Any, dict[str, Any]], None] | None = field(
+        default=None, repr=False, compare=False)
     #: the boolean param that says go ahead, for an operation that shows what it would do
     #: until told to (Mesh Solids, Merge Coincident Nodes): the form does not ask it, and sets
     #: it false for its Preview button and true for Apply (Brandon, 2026-11-11)

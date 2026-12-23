@@ -7793,7 +7793,11 @@
           "moving_mass",
           "body_mass",
           "dofs",
-          "record"
+          "record",
+          "held_duration",
+          "duration_low",
+          "duration_high",
+          "crest"
         ],
         "min_level": 1
       },
@@ -9811,6 +9815,167 @@
           "q",
           "low_hz",
           "high_hz",
+          "derivation"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.suggest_shock_settings",
+        "workspace": "specify",
+        "params": [
+          "source",
+          "more",
+          "dofs",
+          "q",
+          "low",
+          "high",
+          "pyroshock",
+          "full_scale",
+          "known_change",
+          "crest"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.screen_shocks",
+        "workspace": "specify",
+        "params": [
+          "source",
+          "more",
+          "dofs",
+          "per_octave",
+          "q",
+          "low",
+          "high",
+          "pyroshock",
+          "full_scale",
+          "known_change",
+          "crest",
+          "derivation"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.condition_shocks",
+        "workspace": "specify",
+        "params": [
+          "source",
+          "salvage",
+          "most_missing",
+          "high_pass",
+          "highest",
+          "pyroshock",
+          "derivation"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.reduce_shocks",
+        "workspace": "specify",
+        "params": [
+          "source",
+          "more",
+          "dofs",
+          "per_octave",
+          "q",
+          "low",
+          "high",
+          "pyroshock",
+          "full_scale",
+          "known_change",
+          "crest",
+          "derivation"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.limit_shocks",
+        "workspace": "specify",
+        "params": [
+          "source",
+          "more",
+          "dofs",
+          "per_octave",
+          "q",
+          "low",
+          "high",
+          "pyroshock",
+          "full_scale",
+          "known_change",
+          "crest",
+          "statistic",
+          "coverage",
+          "confidence",
+          "k",
+          "sigma_db",
+          "floor",
+          "reject",
+          "restore",
+          "band_low",
+          "band_high",
+          "derivation"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.shape_shock",
+        "workspace": "specify",
+        "params": [
+          "limit",
+          "slope",
+          "tolerance",
+          "dof",
+          "derivation"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.margin_shock",
+        "workspace": "specify",
+        "params": [
+          "specification",
+          "margin_db",
+          "why",
+          "derivation"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.synthesize_shock_pulse",
+        "workspace": "specify",
+        "params": [
+          "specification",
+          "tolerance",
+          "sample_rate",
+          "half_cycles",
+          "duration",
+          "hold_duration",
+          "duration_low",
+          "duration_high",
+          "crest",
+          "stroke",
+          "velocity",
+          "force",
+          "moving_mass",
+          "body_mass",
+          "dofs",
+          "record",
+          "derivation"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.replicate_shock",
+        "workspace": "specify",
+        "params": [
+          "source",
+          "event",
+          "dofs",
+          "taper",
+          "high_pass",
+          "highest",
+          "full_scale",
+          "known_change",
           "derivation"
         ],
         "min_level": 1

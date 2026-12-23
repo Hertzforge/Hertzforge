@@ -423,6 +423,16 @@ OPERATIONS: dict[str, int | None] = {
     'project.mixed_specification': PLAN,
     'project.margin_on_tones': PLAN,
     'project.replication_reference': PLAN,
+    # shock events in Specify (`ops_specify_shock`)
+    'project.suggest_shock_settings': PLAN,
+    'project.screen_shocks': PLAN,
+    'project.condition_shocks': PLAN,
+    'project.reduce_shocks': PLAN,
+    'project.limit_shocks': PLAN,
+    'project.shape_shock': PLAN,
+    'project.margin_shock': PLAN,
+    'project.synthesize_shock_pulse': PLAN,
+    'project.replicate_shock': PLAN,
 }
 
 

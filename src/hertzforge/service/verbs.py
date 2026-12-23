@@ -156,6 +156,11 @@ VERBS = {f'project.{name}': verb for name, verb in {
     # ops_specify_tones: tones and replication
     'find_tones': 'Find Tones', 'lift_tones': 'Lift Tones', 'mixed_specification': 'Add Tones',
     'margin_on_tones': 'Tone Margin', 'replication_reference': 'Replication Reference',
+    # shock events in Specify (`ops_specify_shock`)
+    'suggest_shock_settings': 'Suggest', 'screen_shocks': 'Screen Shocks',
+    'condition_shocks': 'Condition Shocks', 'reduce_shocks': 'Reduce Shocks',
+    'limit_shocks': 'Shock Limit', 'shape_shock': 'Shape Shock', 'margin_shock': 'Shock Margin',
+    'synthesize_shock_pulse': 'Shock Pulse', 'replicate_shock': 'Replicate Shock',
 }.items()}
 
 MODULES: dict[str, tuple[str, ...]] = {f'project.{name}': modules for name, modules in {

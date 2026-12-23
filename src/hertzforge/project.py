@@ -279,6 +279,8 @@ _PARAMS_NAMING: dict[str, tuple[str, ...]] = {
     'compute_modal_responses': ('shapes',),
     'extract_sine': ('specification',),
     'derive_specification': ('sources', 'weight', 'adder_db'),
+    # shock operations of the Specify workspace (`service.ops_specify_shock`)
+    'limit_shocks': ('sources',), 'shape_shock': ('limit',),
     'compare_time_histories': ('sources', 'pairs'),
     'plan_instrumentation': ('geometry',), 'transform_responses': ('table',),
     'element_shapes': ('geometry',)}
@@ -6016,7 +6018,8 @@ class Project(dict):
             `area`, `shape`, `peak`, `pulse_duration`, `edge`, `band`,
             `level`, `tone`, and for an SRS synthesis `half_cycles` and
             the shaker's `stroke`, `velocity`, `force`, `moving_mass` and
-            `body_mass` in SI.
+            `body_mass` in SI, and to hold an effective duration too
+            `held_duration`, `duration_range` and `crest`.
 
         Returns
         -------

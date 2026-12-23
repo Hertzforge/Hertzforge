@@ -568,6 +568,16 @@ for _stage, _offers in (
                              Offered('project.damage_test_margin', _DENSITY)))):
     STAGE_OPERATIONS[_stage] = (*STAGE_OPERATIONS[_stage][:-1], *_offers, _BY_HAND)
 
+# shock events (`ops_specify_shock`)
+for _stage, _ops in {
+        'screen': ('project.suggest_shock_settings', 'project.screen_shocks',
+                   'project.condition_shocks'),
+        'reduce': ('project.reduce_shocks',), 'combine': ('project.limit_shocks',),
+        'shape': ('project.shape_shock',), 'margin_duration': ('project.margin_shock',),
+        'check_issue': ('project.synthesize_shock_pulse', 'project.replicate_shock')}.items():
+    STAGE_OPERATIONS[_stage] = (*(Offered(op, ('shock',)) for op in _ops),
+                                *STAGE_OPERATIONS[_stage])
+
 NOT_STARTED, IN_WORK, DONE, NEEDS_A_PERSON = 'Not started', 'In work', 'Done', 'Needs a person'
 
 

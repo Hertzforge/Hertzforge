@@ -814,6 +814,8 @@ class Connection:
                         # the further sources of an operation that reads several as one
                         *(name for name in map(str.strip, str(values.get('more', '')).split('\n'))
                           if name in project))
+                    if op.preview_reads is not None:
+                        op.preview_reads(project, scratch, values)
                 views, thinned = await self._ran(op, scratch, values, span=span)
                 if thinned:
                     zoom.mark(views, 'op.run', params)
