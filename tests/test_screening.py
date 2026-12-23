@@ -808,6 +808,9 @@ def test_a_gap_is_left_unless_asked_and_a_short_one_filled():
     left = fill_gap(x)
     assert left.repair.samples == 0
     assert not left.valid[20:23].any()
+    np.testing.assert_array_equal(fill_gap(x, pyroshock=True).valid, left.valid)
+    with pytest.raises(ValueError, match='no gap in a pyroshock'):
+        fill_gap(x, method='linear', pyroshock=True)
     out = fill_gap(x, method='linear')
     np.testing.assert_allclose(out.values[20:23], [20, 21, 22])
     assert out.valid[20:23].all()
@@ -828,6 +831,8 @@ def test_a_spike_is_replaced_and_nothing_else_is_touched():
     assert replace_spikes(spiked, [(80, 81)], widen=2).repair.runs == ((78, 83),)
     with pytest.raises(ValueError, match='end of the record'):
         replace_spikes(spiked, [(0, 3)])
+    with pytest.raises(ValueError, match='no spike in a pyroshock'):
+        replace_spikes(spiked, [(80, 81)], pyroshock=True)
 
 
 def test_mean_and_trend():

@@ -1640,7 +1640,8 @@ def _bridge(values: np.ndarray, valid: np.ndarray,
 
 
 def fill_gap(values: ArrayLike, valid: ArrayLike | None = None, *,
-             method: str = 'leave', longest: int = FILL_SAMPLES) -> Repaired:
+             method: str = 'leave', longest: int = FILL_SAMPLES,
+             pyroshock: bool = False) -> Repaired:
     """A channel's short gaps filled, or left.
 
     'leave', the default, changes nothing: a gap costs the frames it
@@ -1648,7 +1649,7 @@ def fill_gap(values: ArrayLike, valid: ArrayLike | None = None, *,
     gap of `longest` samples or fewer that has data on both sides, and
     leaves the others masked. The line holds nothing of the motion above
     about half the reciprocal of the gap's length. `longest` is this
-    project's own default.
+    project's own default. No gap in a `pyroshock` is filled.
     """
     x, ok = _channel(values, valid)
     settings = {'method': method, 'longest': int(longest)}
@@ -1657,6 +1658,8 @@ def fill_gap(values: ArrayLike, valid: ArrayLike | None = None, *,
     if method != 'linear':
         raise ValueError(f'unknown fill {method!r}; a gap is filled by '
                          "'linear' or left by 'leave'")
+    if pyroshock:
+        raise ValueError('no gap in a pyroshock is filled')
     gaps = [g for g in runs_of(~ok) if g.length <= int(longest)
             and g.first > 0 and g.stop < x.size]
     out = _bridge(x, ok, gaps)
@@ -1670,11 +1673,14 @@ def fill_gap(values: ArrayLike, valid: ArrayLike | None = None, *,
 
 def replace_spikes(values: ArrayLike, runs: Sequence[Sequence[int]],
                    valid: ArrayLike | None = None, *,
-                   widen: int = 0) -> Repaired:
+                   widen: int = 0, pyroshock: bool = False) -> Repaired:
     """The (first, stop) `runs` a person has called spikes, replaced by a
     straight line between the samples either side. `widen` takes that
     many more samples each side, for a spike an anti-alias filter has
-    spread."""
+    spread. No spike in a `pyroshock` is replaced: what looks like one can
+    be the shock."""
+    if pyroshock:
+        raise ValueError('no spike in a pyroshock is replaced')
     x, ok = _channel(values, valid)
     flags = np.zeros(x.size, dtype=bool)
     for first, stop in runs:

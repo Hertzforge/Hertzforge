@@ -259,7 +259,7 @@ def test_a_gap_rejects_the_channel_and_is_filled_only_by_the_rule():
             se.salvage(history, WINDOW, '1Z+', bad)
     assert _reduce(row, valid=far, pyroshock=True
                    ).findings[0].actions == ()
-    with pytest.raises(ValueError, match='never repaired'):
+    with pytest.raises(ValueError, match='no gap in a pyroshock'):
         se.salvage(history, WINDOW, '1Z+', far, pyroshock=True)
 
 
@@ -695,15 +695,37 @@ def test_replication_refuses_a_gap_a_taper_on_the_pulse_and_a_high_corner():
         se.replicate(history, window, taper=0.25)
     with pytest.raises(ValueError, match='2 Hz or lower'):
         se.replicate(history, window, high_pass=5.0, highest=2000.0)
-    with pytest.raises(ValueError, match='never repaired'):
-        se.replicate(history, window, high_pass=1.0, highest=2000.0,
-                     pyroshock=True)
     shifted = _history(_ring(at=AT + 0.05) + 5 * G * (_time() > AT + 0.06))
     with pytest.raises(ValueError, match='zero shift'):
         se.replicate(shifted, window, high_pass=2.0, highest=2000.0)
     passed = se.replicate(history, window, high_pass=2.0, highest=2000.0)
     assert passed.high_pass == 2.0
     assert 'high-pass at 2 Hz' in passed.specification.comment[0]
+
+
+def test_a_pyroshock_may_be_high_passed_to_the_ceiling_and_not_filled():
+    """0.1 percent of 5 kHz is 5 Hz, and of anything past 20 kHz more than
+    the 20 Hz it stops at. The 200 Hz ring is not moved by a 5 Hz corner,
+    and a fill the rule allows on another shock is refused on this one."""
+    row, window = _ring(at=AT + 0.05), Shock(AT, 0.3)
+    history = _history(row)
+    event = se.reduce_event(history, window, per_octave=12, low=50.0,
+                            high=2000.0, pyroshock=True)
+    assert event.rejected == []
+    made = se.replicate(history, window, high_pass=5.0, highest=5000.0)
+    assert made.high_pass == 5.0
+    assert np.abs(made.specification.ordinate[0]).max() == pytest.approx(
+        np.abs(row).max(), rel=0.05)
+    with pytest.raises(ValueError, match='5 Hz or lower'):
+        se.replicate(history, window, high_pass=5.1, highest=5000.0)
+    with pytest.raises(ValueError, match='20 Hz or lower'):
+        se.replicate(history, window, high_pass=20.1, highest=1e5)
+    gap = np.ones((1, row.size), bool)
+    first = round((AT + 0.05) * RATE) + 512
+    gap[0, first:first + 20] = False
+    assert se.salvage(history, window, '1Z+', gap)[1].all()
+    with pytest.raises(ValueError, match='no gap in a pyroshock'):
+        se.salvage(history, window, '1Z+', gap, pyroshock=True)
 
 
 # ---- several controls ------------------------------------------------------

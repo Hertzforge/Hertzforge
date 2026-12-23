@@ -42,7 +42,9 @@ references give, with the value they give where they give one:
   similar. The references give no number; `POLARITY_DB` is this
   project's own. Agreement does not prove a record sound.
 
-A pyroshock is never repaired: no gap is filled and no filter applied.
+In a pyroshock no gap is filled and no spike replaced, however short:
+what a line would be drawn over can be the shock. A high-pass is
+allowed, as on any shock, up to the ceiling `highest_high_pass` gives.
 
 **The two durations.** `effective_duration` reads the effective shock
 duration Te, from the zero crossing before the record first rises over
@@ -225,7 +227,7 @@ def _gap_refusal(row: np.ndarray, rate: float, gap: tuple[int, int],
     """Why a gap (first, last sample, last exclusive) may not be filled,
     or None when it may."""
     if pyroshock:
-        return 'a pyroshock is never repaired'
+        return 'no gap in a pyroshock is filled'
     first, last = gap
     if first == 0 or last == row.size:
         return 'the gap runs to the edge of the window'
@@ -776,7 +778,7 @@ def reduce_event(history: TimeHistory, shock: Shock, *, per_octave: int,
         The settings of `find_polarity_gap`, `noise_valid`,
         `find_zero_shift` and `effective_duration`.
     pyroshock : bool, default False
-        No repair is offered.
+        No fill is offered for a gap.
 
     Returns
     -------
@@ -985,10 +987,8 @@ def highest_high_pass(highest: float) -> float:
                * _positive('the highest SRS frequency', highest))
 
 
-def _checked_corner(corner: float, highest: float, pyroshock: bool) -> float:
+def _checked_corner(corner: float, highest: float) -> float:
     corner = _positive('a high-pass corner', corner)
-    if pyroshock:
-        raise ValueError('a pyroshock is never repaired: it is not filtered')
     most = highest_high_pass(highest)
     if corner > most * (1.0 + 1e-9):
         raise ValueError(
@@ -1652,8 +1652,7 @@ def replicate(history: TimeHistory, shock: Shock, *,
               dofs: Sequence[str] | None = None,
               valid: ArrayLike | None = None, taper: float = TAPER,
               high_pass: float | None = None, highest: float | None = None,
-              noise: Shock | None = None,
-              pyroshock: bool = False) -> ReplicatedPulse:
+              noise: Shock | None = None) -> ReplicatedPulse:
     """The measured pulse, trimmed to its window and tapered to rest at
     both ends, for time waveform replication.
 
@@ -1673,13 +1672,12 @@ def replicate(history: TimeHistory, shock: Shock, *,
         The share of the window under a cosine taper at each end, from 0
         to half. One that reaches into any channel's TE is refused.
     high_pass : float, optional
-        A corner in Hz, no higher than `highest_high_pass` allows. The
-        filter runs over the record around the window before it is cut.
+        A corner in Hz, no higher than `highest_high_pass` allows, for a
+        pyroshock as for any shock. The filter runs over the record around
+        the window before it is cut.
     highest : float, optional
         The highest SRS frequency, which sets that ceiling; a tenth of
         the sample rate when omitted.
-    pyroshock : bool, default False
-        Refuse the high-pass.
 
     Raises
     ------
@@ -1699,7 +1697,7 @@ def replicate(history: TimeHistory, shock: Shock, *,
     rate = float(history.sample_rate)
     highest = rate / 10.0 if highest is None else float(highest)
     if high_pass is not None:
-        high_pass = _checked_corner(high_pass, highest, pyroshock)
+        high_pass = _checked_corner(high_pass, highest)
     chosen = _channels(history, dofs)
     first, last = _window(history, shock)
     quiet = _quiet(history, shock, noise)
