@@ -12,7 +12,10 @@ kept in a ledger beside it, outside the hash.
 
 `schema/article-model.schema.json` and `schema/model-ledger.schema.json` define the two JSON
 forms. `schema/golden/article_model/` is a complete small model, the example at the end of this
-page, and `schema/golden/model_ledger.json` is its ledger.
+page, and `schema/golden/model_ledger.json` is its ledger. `schema/golden/article_model_partial/`
+holds what the example does not: partial storage, directions that were never measured,
+transformations, a limit that varies with frequency, and a sine and a pulse level. The delays and
+strengths in both are stated and not fitted, and the readings are invented.
 
 ## The Folder
 
@@ -25,7 +28,8 @@ model/
 The folder is named `model` inside the run folder of the run that made it (`docs/run-folder.md`).
 A copy elsewhere may have any name. A writer finishes `model.bin` first and then puts
 `model.json` in place whole, so a folder with no `model.json` is not a model. A folder that
-already holds one is never written again.
+already holds one is never written again. A measurement that stops early leaves a model of the levels
+it finished, with no closing survey, or no folder when it finished none.
 
 ## Conventions
 
@@ -62,7 +66,7 @@ drive has `D` places in drive order.
 ## `model.json`
 
 A JSON object in UTF-8 with no byte order mark. No name appears twice in one object, and every
-number is finite.
+number is finite. A member whose type is integer is written as one: `5`, not `5.0`.
 
 | Field | Type | Required | Content |
 |---|---|---|---|
@@ -96,20 +100,35 @@ such a model is never taken for a model of the same unit. `identity.setup` has f
 | `label` | string | yes | The row's description, or its channel number as text when it has none |
 | `node`, `direction` | integer, string | no | The degree of freedom, the direction as `X+`, `X-`, `RX+` and so on. Both or neither |
 | `role` | string | yes | `control`, `limit`, `monitor` or `drive`. A control that also has a limit is a `control` |
-| `quantity` | string | no | What the channel measures (`acceleration`, `force`) |
+| `quantity` | string | a gauge with a node | What the channel measures, as the channel table spells it (`acceleration`, `force`). On a drive it is left out |
 | `units` | string | yes | The channel table's spelling. `V` for a drive |
 | `polarity` | string | no | `positive` or `negative` |
 | `sensor` | object | no | `make`, `model`, `serial` |
 | `sensitivity` | object | gauges | `mv_per_unit`, and `source`: `entered`, `sensor_library`, `teds` or `not_stated`. `record_sha256` is the calibration record it came from, when there is one |
 
-A row of another setup matches a row here when node, direction and quantity are the same, never
-by channel number or position. Two rows that both state all three may not state the same three.
-`X+` and `X-` at one node do not match: a reader does not turn a sign. A row with no node and
-direction matches nothing.
+#### Matching Rows
 
-**`station`** (required) is `kind` (`sim`, `ni`), `devices` (a list of `id`, `model` and, when
-known, `serial`; empty on the simulator) and `calibration_record_sha256`, absent when no
-calibration was in force.
+A row's **place** is what it is matched by, never its channel number, label or position:
+
+| Row | Its place |
+|---|---|
+| Drive | `node` and `direction` |
+| Gauge (any other role) | `node`, `direction` and `quantity` |
+| Any row with no `node` and `direction` | None. It matches nothing, not even a row like itself |
+
+Two rows match when both are drives or both are gauges and their places are the same, each member
+compared exactly as written. A drive never matches a gauge, so a gauge at the point a shaker drives
+is no conflict. Two gauges' roles may differ. No two rows of a model have the same place, which means
+two drives at one node and direction are refused. `X+` and `X-` at one node are two places: a reader
+does not turn a sign. A row from elsewhere (a channel table, a specification) that is a gauge with a
+node and no quantity has no complete place and matches nothing; a reader says so by its number.
+
+#### Station, Transformations and Declared Items
+
+**`station`** (required) is `kind` (the station's kind, spelled as in `run.json`), `devices` (a list
+of `id`, `model` and, when known, `serial`; empty on the simulator), `calibration_record_sha256`,
+absent when no calibration was in force, and `experimental`, `true` when the run manifest marks the
+station so and absent otherwise.
 
 **`transformations`** (optional) holds `response`, `drive` or both. The arrays of a level are
 always in physical channels; a transformation says what coordinates the test was controlled in.
@@ -135,6 +154,7 @@ A first dimension of 1 holds for every line.
 | `run` | object | unless converted | `run_uid`, `test` and, optionally, `folder` (the folder's name, not its path) of the run that measured it |
 | `software` | object | yes | `version`, and `commit` and `dirty` when known, of the program that wrote the model |
 | `parent_model` | hash | no | The `content_hash` of the model this one replaces |
+| `seed_model` | hash | no | The `content_hash` of another unit's model this measurement was started from |
 | `converted_from` | object | when converted | `format` and `sha256` (the source's binary file) and, optionally, `setup_hash` |
 
 A **time** is `unix` (seconds) and, optionally, `utc_offset_s`.
@@ -144,10 +164,10 @@ A **time** is `unix` (seconds) and, optionally, `utc_offset_s`.
 | Field | Type | Required | Content |
 |---|---|---|---|
 | `df_hz` | number | yes | Line spacing, `sample_rate_hz / frame_length` |
-| `lines` | integer | yes | Lines of the whole grid: line `k` is at `k * df_hz`, from 0 Hz |
+| `lines` | integer | yes | Lines of the whole grid, `frame_length / 2 + 1`: line `k` is at `k * df_hz`, from 0 Hz |
 | `band` | two integers | yes | The half-open line range `[lo, hi)` that is stored, `0 <= lo < hi <= lines` |
 | `sample_rate_hz` | number | yes | The rate the measurement was made at |
-| `frame_length` | integer | yes | Samples in a frame |
+| `frame_length` | integer | yes | Samples in a frame, an even number |
 
 Lines outside the band are not stored.
 
@@ -160,7 +180,8 @@ Lines outside the band are not stored.
 | `diagonal_gauges` | channels | yes | The gauges with only an autospectrum, in the order of the rows. Empty when there are none |
 | `timing_level` | integer | yes | The level every other level's delay is measured against (Delay, below) |
 
-The lists hold for every level and have no gauge in common.
+The lists hold for every level and have no gauge in common. Every control is in `full_gauges`, in
+either form.
 
 **Large channel counts.** With 24 gauges or fewer, a writer that measured every element stores
 the `full` form. With more than 24 it stores the `partial` form, with the control and limit gauges
@@ -187,11 +208,12 @@ by the level asked for.**
 | `asked_db` | number | no | The level asked for, in dB against `level_reference` |
 | `signal` | object | yes | `kind`, and what it was shaped to |
 | `law` | object | no | The control law that shaped the signal: `id`, `name`, `version`, and optionally `sha256` (a law file's) and `params`. Absent when no law did |
-| `drive_rms_v` | list | yes | The rms of each drive as played, volts |
-| `time_at_level_s` | number | yes | Seconds the article was driven at this level |
-| `time_basis` | string | yes | `measured`, or `from_frames` when only the averaged record's length is known |
-| `limit_mask` | array | no | `u1`, `[B, limits]`: 1 where a limit acted on a line. Random only |
-| `resonances` | list | no | The resonance table |
+| `drive_rms_v` | list | yes | The rms of each drive, volts: for random, over the grid's band, from the diagonal of `G_dd`; for sine and pulses, over `time_at_level_s` |
+| `time_at_level_s` | number | yes | Seconds the article was driven at this level, ramps and repeats included |
+| `time_basis` | string | yes | `measured`, or `from_frames` when only the averaged record's length is known. The second is a lower bound, and a reader that counts exposure says so |
+| `limit_mask` | array | no | `u1`, `[B, limits]`: 1 where a limit acted on a line. Random only, and only with `limits` |
+| `resonances` | list | no | The resonance table. Random and sine only |
+| `delay` | object | sine, pulse | See Delay. A random level's is in `random` |
 | `random`, `sine_windows`, `pulse` | | by kind | The measurement: exactly one, the one the kind names |
 
 | `signal.kind` | The signal | `reached.statistic`, and what `reached.gauges` holds | The measurement |
@@ -203,11 +225,19 @@ by the level asked for.**
 
 `reached.overall_db` is `10 log10` of the mean, over the controlled quantities, of
 `(rms / level_reference.rms)^2`. Under a response transformation the quantity's rms comes from the
-diagonal of `T_r G_cc T_r^H`.
+diagonal of `T_r G_cc T_r^H`. Each quantity counts alike, whatever its unit or reference. The level a
+MIMO Random run shows is the total response power over the total reference power, so the two differ
+when the controls have different references.
 
 A `random_shaped` signal has `shaped_to` (the spectrum's name in words) and `spectrum` (`f8`,
 `[B, Q]`: each controlled quantity's autospectrum at the level asked for), and may have
-`reference_sha256`.
+`reference_sha256`. No other kind has these three.
+
+A random signal may state what it takes to play it again: `seed` (the generator's seed, a string of
+decimal digits), `peak_factor` (the largest value over the rms, where peaks were clipped) and
+`ramp_s` (the time to and from level). A check plays the reference level's drive spectrum
+for the same time. With the seed and the same software it plays the same samples; without it, the
+same statistics.
 
 **`random`** holds:
 
@@ -233,17 +263,15 @@ time. Each has `mode` (optional), `f_low_hz`, `f_high_hz`, `drive` (its channel)
 `sweep_rate_hz_per_s` (0 for dwells), and three arrays over the window's `P` points, in rising
 frequency: `frequency` (`f8`, `[P]`, Hz), `response` (`c16`, `[P, G]`) and `drive_voltage`
 (`c16`, `[P]`). An amplitude `X` is that of `x(t) = Re(X e^(j 2 pi f t))`, so
-`H = response / drive_voltage` in the driven drive's column.
+`H = response e^(+j 2 pi f applied_s) / drive_voltage` in the driven drive's column.
 
 **`pulse`** has `shape` (in words), `duration_s`, `count`, `polarity` (optional: `positive`,
 `negative` or `alternating`), its own `sample_rate_hz`, `record_length` and `df_hz` (their
 quotient), `peaks` (`f8`, `[count, G]`, largest absolute values), and `response_spectra` (`c16`,
 `[count, P, G]`) and `drive_spectra` (`c16`, `[count, P, D]`). Line `p` is at `p * df_hz` from
 0 Hz, and `P` is at most `record_length / 2 + 1`. A spectrum is the unwindowed transform times the
-sample interval, in the channel's unit times seconds.
-
-The timing level's `aligned_s` (Delay, below) is taken out of the responses of sine windows and
-pulses too, so every part of a model has one timing.
+sample interval, in the channel's unit times seconds. The response spectra take the same factor
+`e^(+j 2 pi f applied_s)` before they are used with the drive's.
 
 ### Limits
 
@@ -254,8 +282,9 @@ statistic `psd`) in place of `value`, with `NaN` on a line with no limit. That i
 that may hold a value that is not finite.
 
 The columns of a level's `limit_mask` are the entries of `limits.response` and then those of
-`limits.drive`. A line where a response limit acted shows the limit and not the article alone. When there are
-limits and a random level has no mask, which lines they acted on is not known.
+`limits.drive`. A line where a response limit acted shows the limit and not the
+article alone. When there are limits and a random level has no mask, which lines they acted on is not
+known.
 
 ### Station Limits
 
@@ -277,27 +306,37 @@ station or shaker record), `shaker` (its name, optional), and at least one of th
 | `reference_level` | integer | yes | The random level a later check is compared with |
 | `opening` | two surveys | no | The two surveys run back to back before anything louder |
 | `repeat_reading` | reading | with `opening` | The second opening survey read against the first |
-| `gates` | object | yes | `current_below`, `changed_above`, and `basis`: `repeat` when set from the repeat reading, `floor` when there was none |
+| `gates` | object | yes | `current_below`, `changed_above`, and `basis`: `repeat` when set from the repeat reading, `floor` when there was none. `repeat` exactly when there is `opening` |
 | `closing` | survey | no | The survey after the last level |
 | `closing_reading` | reading | with `closing` | The closing survey read against the reference level |
 
 A survey is `started` (a time), `time_at_level_s`, and `level` when its matrices are kept as a
 level. The first opening survey is always kept and is the reference level. A survey with no
-`level` is time on the article that no entry of `levels` counts; one with a `level` is counted
-there and not twice.
+`level` is time on the article that no entry of `levels` counts, at the reference level's response
+spectrum; one with a `level` is counted there and not twice.
 
-A **reading** says how far a response is from the stored one. The change at a line is relative to
-the stored response, with one common delay removed, so it has no unit.
+### The Reading
 
-| Field | Content |
-|---|---|
-| `whole_band_median` | The median change over the lines judged |
-| `worst_third_octave` | `value`, the largest of the third-octave bands' medians, and `center_hz`, that band's nominal center |
-| `resonance_shifts` | One entry per resonance found in both: `mode`, `f_before_hz`, `f_after_hz`, `shift_percent` (of the frequency before), `shift_bandwidths` (the shift over `2 * damping_ratio * f_before_hz`) and, optionally, `peak_change_db` |
-| `significant_line_fraction` | The fraction of lines, 0 to 1, whose change is more than noise explains |
+A **reading** says how far a response is from the stored one. How it is computed is defined by the
+check that takes it, not by this format, and `method` names that definition, so that two readings are
+compared only when their methods are the same. The measure on a line is the magnitude of the
+difference between the measured and the stored response over the magnitude of the stored response,
+after one common delay is removed. It has no unit. A reader shows a reading and does not work it out
+again.
+
+| Field | Type | Required | Content |
+|---|---|---|---|
+| `method` | string | yes | The definition used: its name, a slash and its version |
+| `whole_band_median` | number | yes | The median of the measure over the lines judged |
+| `worst_third_octave` | object | yes | `value`, the largest of the third-octave bands' medians, and `center_hz`, that band's nominal center |
+| `resonance_shifts` | list | yes | One entry per resonance found in both: `mode`, `f_before_hz`, `f_after_hz`, `shift_percent` (of the frequency before), `shift_bandwidths` (the shift over `2 * damping_ratio * f_before_hz`) and, optionally, `peak_change_db` |
+| `resonances_appeared` | list | yes | Resonances found now and not in the stored table: `f_hz` and, optionally, `damping_ratio`. Empty when there are none |
+| `resonances_gone` | list | yes | Resonances of the stored table not found now: `mode` and `f_hz`. Empty when there are none |
+| `significant_line_fraction` | number | yes | The fraction of lines, 0 to 1, whose change is more than noise explains |
 
 The gates judge `worst_third_octave.value`: below `current_below` is current, above
-`changed_above` is changed, and anything else is drifted.
+`changed_above` is changed, and anything else is drifted. A resonance that appeared or went is
+changed whatever the value is. `current_below` is not above `changed_above`.
 
 ### Validity
 
@@ -343,8 +382,9 @@ Every array is line by line: the first index is `b`.
 | `direction_source` | `i4`, `[B, D]` | with `directions` | Where the response in each direction comes from |
 
 **Packed** is the reference file's order: per line, the upper triangle row by row, `(0,0), (0,1),
-..., (0,n-1), (1,1), ...`. A lower element is the conjugate of its mirror, and the imaginary part
-of a diagonal element is zero.
+..., (0,n-1), (1,1), ...`. Element `(i, j)` with `i <= j`, counted from 0, is at
+`i n - i (i - 1) / 2 + (j - i)`. A lower element is the conjugate of its mirror. The imaginary part
+of a diagonal element is exactly zero: the writer sets it, and a reader refuses any other.
 
 ### Measured and Carried Directions
 
@@ -362,30 +402,51 @@ goes by `direction_source` and does not judge it again.
 | `direction_source[b, j]` | Meaning |
 |---|---|
 | The level's own number | Measured at this level |
-| A smaller number `s` | Not measured here. The response is the one **formed** at level `s`, which may itself carry a part from an earlier level |
-| `-1` | Never measured. The response in this direction is not known |
+| A smaller number `s` | Not measured here. The response is the one formed at level `s`, which knows the whole of this direction |
+| `-1` | Not known: not measured here, and no earlier level knows the whole of it |
 
-A source is always an earlier random level. When both arrays are absent, the level measured every
-direction it drove: the directions are those of `G_dd` with an eigenvalue above
-`D * 2^-52` times the line's largest, and any other is as `-1`.
+What a level **knows** on a line is every combination of its directions whose source is not `-1`:
+`K_l = sum of v_j v_j^H` over those `j`. A level knows the whole of a unit vector `v` when
+`|K_l v - v|` is at most `1e-6`. The writer takes as the source of a direction not measured the
+**last earlier random level that knows the whole of it**, and `-1` when there is none. A direction
+that an earlier level knows only in part is `-1`, so no carried direction ever holds an unknown part,
+and following the sources always ends at levels that measured what they give.
+
+**A line is complete at a level when none of its directions is `-1`.** On any other line the
+level's response is not formed. A reader refuses the line or marks it as not covered; it does not put
+zero, another level or a neighboring line in its place.
+
+When both arrays are absent, the level measured every direction on every line, and every line is
+complete. A level with a drive that did not play, or with a line where an eigenvalue of `G_dd` is not
+above `D * 2^-52` times the largest, therefore always has both arrays.
+
+A direction's source can change from one line to the next, so a formed response can step in
+frequency by the difference between two levels.
 
 ### Delay
 
 Two levels can differ by a small common delay that is the station's and not the article's.
-Merging them needs one timing.
+Merging them needs one timing. A random level has its `delay` in `random`; a sine or pulse level
+has it as a member of the level.
 
 | Field | Required | Content |
 |---|---|---|
-| `aligned_s` | yes | The delay taken out of the records before the matrices were formed. It is not in the matrices: the response as measured is `H e^(-j 2 pi f aligned_s)` |
-| `fitted_s` | no | The common delay of this level against `storage.timing_level`, still in `cross`. Positive when this level is later |
+| `aligned_s` | yes | The delay taken out of the records before the arrays were formed. It is not in the arrays: the response as measured is `H e^(-j 2 pi f aligned_s)` |
+| `fitted_s` | no | The common delay of this level against `storage.timing_level`, still in the arrays. Positive when this level is later |
 | `strength` | with `fitted_s` | How well one delay explains the lines, 0 to 1 |
-| `applied_s` | yes | The delay a reader takes out of `cross`. `fitted_s` of the strongest fit up to this level, or 0 when none was fitted |
+| `applied_s` | yes | The delay a reader takes out. For a random level, the `fitted_s` of the strongest fit among the random levels up to and including this one (the earlier on a tie), or 0 when none was fitted. For a sine or pulse level, its own `fitted_s`, or the last random level's `applied_s` when it has none |
 
-The timing level is a random level. It has no `fitted_s`, and its `applied_s` is 0. The fit
-compares `cross` with `P = H_t G_dd`, where `H_t` is the timing level's response: with
+The timing level is a random level. It has no `fitted_s`, and its `applied_s` is 0.
+
+The fit compares `cross` with `P = H_t G_dd`, where `H_t` is the timing level's response. With
 `c_b = sum_ij conj(P_ij) G_rd,ij` on line `b` and `w_b = |c_b| / (|P|_F |G_rd|_F)`, `fitted_s` is
 the `d` that maximizes `|sum_b w_b (c_b / |c_b|) e^(j 2 pi f_b d)| / sum_b w_b`, and `strength` is
-that maximum. A reader uses `applied_s` as stored and does not fit again.
+that maximum. The lines are multiples of `df_hz`, so the sum repeats every `1 / df_hz`: `d` is
+sought within `1 / (4 df_hz)` of zero either way. A line is left out when the timing level is not
+complete there or when `c_b`, `|P|_F` or `|G_rd|_F` is zero; with no line left there is no fit. The
+sums run over gauges in their stored units. For sine and pulses, `P` and `G_rd` are `H_t` times the
+drive spectrum and the response itself, with `H_t` at the nearest grid line, and points outside the
+band are left out. A reader uses `applied_s` as stored and does not fit again.
 
 ## Forming the Frequency Response and Coherence
 
@@ -401,19 +462,15 @@ H_l = sum over j measured at l       (A_l v_j) v_j^H / p_j
     + sum over j carried from s_j    (H_{s_j} v_j) v_j^H
 ```
 
-A direction with source `-1` adds nothing, and a reader that uses such a line says the response
-there is incomplete. A level that measured every direction gives plain **H1**, `H = A G_dd^+`.
-This `H_l` is what is meant by a level's response wherever a reader does not say otherwise.
+It is formed on complete lines only (Measured and Carried Directions). A level that measured every
+direction gives plain **H1**, `H = A G_dd^-1`. This `H_l` is what is meant by a level's response
+everywhere.
 
-**H2 and Hv** use this level's matrices alone, so they are formed only on a line where the level
-measured every direction. A reader refuses them on any other.
-
-- **H2**, `H = G_rr (A^H)^-1`. With one drive it is taken a gauge at a time,
-  `H_i = G_rr,ii / conj(A_i)`. With several it needs as many gauges as drives, all of them full.
-- **Hv**, a gauge at a time. With `a` the gauge's row of `A`, take the unit eigenvector `u` of the
-  smallest eigenvalue of the matrix `[[G_dd, a^H], [a, G_rr,ii]]`. Then
-  `H_ik = -conj(u_k / u_D)`, with `u_D` its last element. It needs the gauge's autospectrum, full
-  or diagonal.
+**Only H1 is formed.** H2 with several drives is unique only when there are exactly as many gauges as
+drives; otherwise the answer depends on which gauges are chosen. Hv changes with the unit a gauge is
+written in, and neither has a meaning in a direction carried from another level. The matrices are
+stored, so an analysis may form another estimate where it holds, but it names that estimate and does
+not call it the level's response.
 
 **Multiple coherence** of gauge `i` with all the drives is
 `(G_rd G_dd^+ G_rd^H)_ii / G_rr,ii`, limited to 0 to 1, and 0 where the autospectrum is not
@@ -423,20 +480,48 @@ is not a coherence of 0.
 
 **Controlled quantities.** Under a response transformation, replace the control rows `H_c` by
 `T_r H_c`, `G_rd,c` by `T_r G_rd,c` and `G_cc` by `T_r G_cc T_r^H`. Under a drive transformation
-the response to the virtual drives is `H T_d`.
+the response to the virtual drives is `H T_d`. The physical drives may then never have been driven in
+every direction, so `H T_d` is also formed on a line that is not complete, from the sum above over the
+directions whose source is not `-1`, when the level knows the whole of every column of `T_d` (scaled
+to unit length). This is the only use of such a line.
 
 **The noise floor** of a gauge is its autospectrum in `noise` or `noise_diagonal`.
 
 **Exposure.** A gauge's response spectrum at a level is its autospectrum in `response` or
 `response_diagonal`, and it lasted `time_at_level_s`.
 
+### Reading on Another Grid
+
+A test whose line spacing is the model's reads the model's lines as they are. For any other spacing
+the test's must be a whole multiple `m` of the model's, to 1 part in 10^9. **A finer grid, or one that
+is not a multiple, is refused**: the model does not say what lies between its lines.
+
+On a coarser grid, each new line at `f'` takes the model's lines within `m df_hz / 2` of `f'`, with
+weight 1, or 1/2 for a line exactly at that distance (there are two of these when `m` is even).
+It is covered only when all of them are in `validity.band` and complete at the level. With
+`p_j` and `v_j` the line's directions and powers, `p_max` the largest power and `a` the level's
+`direction_floor`:
+
+```
+W  = sum over j of  max(p_j, a p_max) v_j v_j^H
+H' = (weighted sum of H_l W) (weighted sum of W)^-1
+```
+
+At a level that measured every direction `W` is `G_dd` and `H_l W` is `A`, so this is the average of
+the stored matrices. Where a direction was carried, its own cross spectrum holds only noise, so the
+formed response takes its place, with the floor's power for a weight. For the coherence and the
+autospectra, average `A`, `G_dd` and `G_rr` as stored with the same weights and use the formulas
+above. The delay is taken out before averaging. The result is close to what a shorter frame would
+measure and not equal to it, since the window's leakage differs.
+
 ## The Content Hash
 
 `content_hash` is the SHA-256 of the header's canonical form with the member `content_hash` left
 out. Nothing else is left out: identity, provenance and measured content are all covered, and so
-is every member a reader does not know. The block file is covered through `binary.sha256`, the
-SHA-256 of all the bytes of `model.bin`, magic and padding included. The ledger is not part of the
-model and is not covered.
+is every member a reader does not know. Provenance is covered so that a simulated model cannot be
+relabeled and keep its name; it follows that one identification converted twice has two names. The
+block file is covered through `binary.sha256`, the SHA-256 of all the bytes of `model.bin`, magic and
+padding included. The ledger is not part of the model and is not covered.
 
 The order is: write `model.bin`, hash its bytes, put the hash in `binary.sha256`, then hash the
 header. A reader checks both, and refuses the model when either differs.
@@ -454,8 +539,9 @@ the way a number is spelled do not matter:
 
 There is no space or line break anywhere. A decimal is read to the nearest float64, ties to even.
 Python's `json` does that. Rust's `serde_json` does it only with its `float_roundtrip` feature;
-without it the last bit can differ, and with it the hash. A number that is not finite as a
-float64, or an integer beyond 2^53 in size, is refused.
+without it the last bit can differ, and with it the hash. A number whose float64 is not
+finite, or is 2^53 or more in size, is refused however it is spelled: the largest whole number allowed
+is 9007199254740991.
 
 The hash is taken over the JSON as read, not over a program's own record of it, or a member the
 program does not know would be lost.
@@ -474,21 +560,45 @@ has the canonical form
 
 whose SHA-256 is `f7464feab0cf8051b8a0a6639a1964529353d6a8504369c96acc129e866ecc77`.
 
+`schema/golden/canonical_json.json` holds this vector and more: the largest number allowed, the
+smallest subnormal, control characters, and names that sort differently by UTF-16 units. It also
+lists texts that must be refused.
+
 ## Reading a Model
 
-A reader refuses a model, naming what failed, when any of these does not hold:
+A reader decodes `model.json` as strict UTF-8 and refuses a model, naming what failed, when any of
+these does not hold:
 
+- there is no byte order mark, no name appears twice in one object, and no string holds half of a
+  surrogate pair. Neither Python's `json` nor Rust's `serde_json` reports a repeated name by itself,
+  so each reader checks for one;
 - `format` has a major version it knows, and both hashes are right;
 - at a minor version it knows, the header fits the schema: an unknown member there is a mistake
-  and is refused by name;
-- `binary.bytes` is the file's length, the magic is right, and every pointer fits the file and has
-  the `dtype`, shape and length this page gives it;
-- channels are distinct and every channel named is a row of the right role;
-- every list has the length this page gives it, and every level named exists and is random;
-- every value is finite, apart from the `NaN` of a limit's spectrum;
-- every direction's source is its own level, an earlier random level or `-1`, and every measured
-  direction has a power above zero;
-- `validity.band` is inside `grid.band`.
+  and is refused by name. A pattern holds for the whole string, a trailing line break included;
+- a member whose type is integer is written with no decimal point and no exponent. `5.0` there is
+  refused, though it hashes as `5` does and a JSON Schema accepts it;
+- `df_hz` is `sample_rate_hz / frame_length` to 1 part in 10^9, `lines` is `frame_length / 2 + 1`,
+  and both bands are in order, with `validity.band` inside `grid.band`;
+- channel numbers are distinct, no two rows have one place (Matching Rows), and every channel named is
+  a row of the right role;
+- `full_gauges` and `diagonal_gauges` are in row order with nothing in common, every control is in
+  `full_gauges`, and `form` is `full` exactly when every gauge is;
+- every list has the length this page gives it, `mode` is distinct within a table, and every level
+  named exists and is random;
+- `binary.bytes` is the file's length, the magic is right, every pointer fits the file and has the
+  `dtype`, shape and length this page gives it, and no two arrays overlap unless their pointers are
+  the same;
+- every value is finite, apart from the `NaN` of a limit's spectrum; autospectra are not negative,
+  the imaginary part of a packed matrix's diagonal is exactly zero, and a mask holds only 0 and 1;
+- on every line the directions are orthonormal to `1e-6`, every source is the level itself, an
+  earlier random level or `-1`, every measured direction has a power above zero, and the level a
+  direction is carried from knows the whole of it;
+- the timing level's `applied_s` is 0, the first opening survey is the reference level, and
+  `current_below` is not above `changed_above`;
+- `validity.highest` holds the largest `reached` values of the random levels.
+
+`schema/golden/article_model_bad.json` lists models that break one rule each, as edits to the golden
+models, and says how to apply them. Every reader must refuse every one of them.
 
 ### Versions
 
@@ -512,16 +622,20 @@ and channel table it was taken with, and refuses a setup whose hash is not the f
 
 | Model | From |
 |---|---|
-| `provenance` | `made_by` is `converted`; `converted_from` names the format, the binary file's hash and `setup_hash`; `run` when the run is known |
-| `identity.setup.channels` | The setup's controls, then its limit channels, then its drives, with each row's content from the table. This is the order of the saved matrices |
+| `identity.design.name` | The run's `article`; asked for when it is blank |
+| `identity.setup.channels` | The setup's controls, then its limit channels, then its drives, with each row's content from the table. This is the order of the saved matrices. `quantity` is the row's channel type. A gauge with a node and no channel type is refused by its number |
+| `identity.setup.station` | The run manifest's `station` |
+| `provenance` | `source`, `measured` (the manifest's `start`) and `run` from the run manifest; `made_by` is `converted`; `converted_from` names the format, the binary file's hash and `setup_hash`; `software` is the converter's. Without the run folder, `source`, `measured` and the station must be given, and `run` is left out |
+| `grid` | The setup's rate, frame length and band |
 | `storage` | `full_gauges` is the controls and `diagonal_gauges` is empty. The form is `partial` when there are limit channels, since the file holds no autospectrum for them, and `full` otherwise. `timing_level` is 0 |
 | `level_reference` | Each controlled quantity's rms over the band, from the setup's reference |
 | `levels` | One, of kind `random_survey`, with no `asked_db`, `law`, `limit_mask` or `resonances` |
-| `reached` | From the control matrix. A limit channel is `null` |
-| `matrices` | `response` from `g_cc`, `drive` from `g_dd`, `cross` from `g_rd` and `noise` from `noise`, on the lines of the band. No `directions`. A `noise` of zeros on every line was not measured and is left out |
-| `random` | `frames` from the file; `overlap` and `window` from the setup; `noise_frames` when known |
+| `reached` | From the control matrix, by this page's formulas; the file's `level_db` is a different figure (Levels) and is not copied. A limit channel is `null` |
+| `drive_rms_v` | From the diagonal of `g_dd` over the band. The file's `drive_vrms` is the whole signal's and is not copied |
+| `matrices` | `response` from `g_cc`, `drive` from `g_dd`, `cross` from `g_rd` and `noise` from `noise`, on the lines of the band, with the imaginary part of each diagonal set to zero. A `noise` of zeros on every line was not measured and is left out. `directions` and `direction_source` are stored when some line's `G_dd` has an eigenvalue not above `D * 2^-52` times the largest, with that as the `direction_floor` |
+| `random` | `frames` from the file; `overlap` and `window` from the setup, where `rectangular` is `boxcar`; `noise_frames` when known |
 | `delay` | `aligned_s` is `lag_frames / sample_rate_hz` (the file's `lag_frames` are samples) and `applied_s` is 0. No `fitted_s` |
-| `time_at_level_s` | `(1 + (frames - 1) (1 - overlap)) * frame_length / sample_rate_hz`, with `time_basis` `from_frames` |
+| `time_at_level_s` | The time the drives played during the identification, the level search included, with `time_basis` `measured`, when the run's record gives it. Otherwise `(1 + (frames - 1) (1 - overlap)) * frame_length / sample_rate_hz` with `time_basis` `from_frames`: a lower bound, since it leaves out the level search and the gaps between the segments the record was played in |
 | `surveys` | `reference_level` 0 and `gates` of 0.05 and 0.10 with `basis` `floor`. No opening or closing survey and no readings |
 | `validity` | The band and the one level's figures |
 
@@ -555,14 +669,24 @@ Each entry:
 | `kind` | string | yes | `opening_repeat` (the second opening survey against the first), `before_test`, `after_test` or `closing` |
 | `source` | string | yes | `HARDWARE` or `SIM` |
 | `run` | object | yes | The `run_uid` and `test` of the run the check belonged to |
+| `checked` | object | yes | What was checked: `unit_serial`, absent when not known, and `setup_sha256` (below) |
+| `declared_by` | string | no | Who declared the setup untouched |
 | `setup` | string | yes | The setup against the model's: `same` (same unit, declared untouched), `remounted` (same unit, touched since), `other_unit` or `partial` (a gauge moved, added or missing) |
 | `drive_rms_v` | list | no | Each drive's rms as played, in the model's drive order |
 | `overall_db` | number | no | The level reached, as `reached.overall_db` |
-| `reading` | reading | when judged or compared | The four parts, as under Surveys |
+| `time_at_level_s` | number | no | Seconds the check drove the article, at the reference level's response spectrum. An `opening_repeat` or `closing` entry repeats a time the model already counts |
+| `reading` | reading | when judged or compared | The Reading, above |
 | `gates` | object | yes | The gates in force |
 | `verdict` | string | yes | Below |
 | `sorting` | list | yes | What the change looks like. Empty when nothing changed |
 | `action` | object | yes | What was done |
+
+`setup_sha256` is the SHA-256 of the canonical form (The Content Hash) of an object with two members,
+`channels` and `station`, stated for the setup that was checked exactly as `identity.setup` states
+them. Two entries with one value were made on one setup; the model's own is found the same way.
+
+`setup` is `same` only when `unit_serial` is the model's. The checks a run makes on its own model
+(`opening_repeat`, `closing`) are `same` even when neither has a serial number.
 
 | `verdict` | Meaning |
 |---|---|
@@ -573,8 +697,8 @@ Each entry:
 | `not_judged_burst` | The check's signal was cut short |
 | `compared_only` | The reading was taken and not judged, because the setup is not `same` |
 
-The first three are given only when `setup` is `same`. A `partial` setup is compared on the rows
-that match.
+The first three are given only when `setup` is `same`, and `compared_only` only when it is not. A
+`partial` setup is compared on the rows that match.
 
 Each item of `sorting` has a `pattern` and, where they apply, `gauges` (`channel` in the model,
 with `node` and `direction`), `modes`, `gain_change_db`, `delay_change_s` and `note`:
@@ -582,6 +706,7 @@ with `node` and `direction`), `modes`, `gain_change_db`, `delay_change_s` and `n
 | `pattern` | Reads as |
 |---|---|
 | `resonance_moved` | The article or its fixture |
+| `resonance_appeared`, `resonance_gone` | The article or its fixture. The verdict is `changed` |
 | `common_gain` | The input: every gauge changed by one gain and no frequency moved |
 | `one_gauge` | That sensor, its cable or its mounting |
 | `low_frequency_disagreement` | A sensor or the mounting: gauges disagree below the first resonance |
@@ -602,25 +727,29 @@ result), `person` and `note`:
 | `stopped_for_person` | The run stopped for a person |
 | `accepted_by_person` | A person let the run go on: `person` and `note`, the reason, are required |
 
-The entry is written once its action is known. The model's last verdict is that of the entry with
-the highest `seq`.
+The entry is written once its action is known.
+
+**The model's last verdict** is that of the last entry whose `setup` is `same`. Any other entry is
+about another unit or another mounting and says nothing of the model's own. With no such entry the
+model has not been checked and has no verdict, which a reader does not take for `current`.
 
 ## Worked Example
 
 The header of `schema/golden/article_model/`, written by `schema/make_golden_article_model.py`:
 two drives, three gauges and two levels of an invented structure on the simulator. Level 0 drives
 both directions. Level 1 drives one, 40 dB over the other, so its `direction_source` is 1 for the
-first direction and 0 for the second on every line. Both levels point at one `noise` array.
+first direction and 0 for the second on every line. Both levels point at one `noise` array. The
+gauge at the first shaker's point has the shaker's node and direction, and the two do not match.
 
 ```json
 {
   "format": "hertzforge-article-model/1",
   "format_minor": 0,
-  "content_hash": "sha256:4f5c4836843b0c426953d66cc3be71dab4725f9f5c3273e8142d4af6bcaa032c",
+  "content_hash": "sha256:23ce887b9b9d02b2bcd783163cefd2fb1e66f38cafc8e7cf6612ec437e76cb41",
   "binary": {
     "file": "model.bin",
     "bytes": 13256,
-    "sha256": "sha256:94c7d00730b3bb1b3cd27c19092ba709daf2b4c46e585c923e3a4544433bed08"
+    "sha256": "sha256:57ee0c89f1a63934b5da73ff806ad3754e9a43e840c488910e3656560616f45c"
   },
   "convention": "G = E[X X^H] per line",
   "identity": {
@@ -631,7 +760,7 @@ first direction and 0 for the second on every line. Both levels point at one `no
         {
           "channel": 1,
           "label": "Base",
-          "node": 101,
+          "node": 201,
           "direction": "Z+",
           "role": "control",
           "quantity": "acceleration",
@@ -742,8 +871,8 @@ first direction and 0 for the second on every line. Both levels point at one `no
     {
       "reached": {
         "statistic": "band_rms",
-        "gauges": [1.03665, 0.548727, 0.626878],
-        "overall_db": -5.70795
+        "gauges": [1.03664, 0.548743, 0.62687],
+        "overall_db": -5.70802
       },
       "asked_db": -6.0,
       "signal": {
@@ -759,7 +888,7 @@ first direction and 0 for the second on every line. Both levels point at one `no
           "mode": 1,
           "f_hz": 94.0,
           "damping_ratio": 0.085,
-          "peak_response": [0.0398553, 0.0112478, 0.0147193]
+          "peak_response": [0.0398546, 0.0112482, 0.0147189]
         }
       ],
       "random": {
@@ -824,6 +953,7 @@ first direction and 0 for the second on every line. Both levels point at one `no
       {"started": {"unix": 1798000010}, "time_at_level_s": 4.125}
     ],
     "repeat_reading": {
+      "method": "example/1",
       "whole_band_median": 0.012,
       "worst_third_octave": {"center_hz": 100, "value": 0.021},
       "resonance_shifts": [
@@ -835,11 +965,14 @@ first direction and 0 for the second on every line. Both levels point at one `no
           "shift_bandwidths": 0.0
         }
       ],
+      "resonances_appeared": [],
+      "resonances_gone": [],
       "significant_line_fraction": 0.05
     },
     "gates": {"current_below": 0.063, "changed_above": 0.147, "basis": "repeat"},
     "closing": {"started": {"unix": 1798000040}, "time_at_level_s": 4.125},
     "closing_reading": {
+      "method": "example/1",
       "whole_band_median": 0.014,
       "worst_third_octave": {"center_hz": 100, "value": 0.025},
       "resonance_shifts": [
@@ -851,12 +984,14 @@ first direction and 0 for the second on every line. Both levels point at one `no
           "shift_bandwidths": 0.0
         }
       ],
+      "resonances_appeared": [],
+      "resonances_gone": [],
       "significant_line_fraction": 0.05
     }
   },
   "validity": {
     "band": [3, 23],
-    "highest": {"overall_db": -5.70795, "gauges": [1.03665, 0.548727, 0.626878]}
+    "highest": {"overall_db": -5.70802, "gauges": [1.03664, 0.548743, 0.62687]}
   }
 }
 ```

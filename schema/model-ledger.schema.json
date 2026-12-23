@@ -21,7 +21,7 @@
       "type": "object", "additionalProperties": false,
       "required": ["pattern"],
       "properties": {
-        "pattern": {"enum": ["resonance_moved", "common_gain", "one_gauge", "low_frequency_disagreement",
+        "pattern": {"enum": ["resonance_moved", "resonance_appeared", "resonance_gone", "common_gain", "one_gauge", "low_frequency_disagreement",
                              "delay_changed", "gauge_missing", "coherence_lost", "unsorted"]},
         "gauges": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/gauge"}},
         "modes": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "integer", "minimum": 1}},
@@ -45,7 +45,7 @@
     },
     "entry": {
       "type": "object", "additionalProperties": false,
-      "required": ["seq", "time", "kind", "source", "run", "setup", "gates", "verdict", "sorting", "action"],
+      "required": ["seq", "time", "kind", "source", "run", "checked", "setup", "gates", "verdict", "sorting", "action"],
       "properties": {
         "seq": {"type": "integer", "minimum": 1},
         "time": {"$ref": "article-model.schema.json#/$defs/time"},
@@ -56,9 +56,16 @@
           "required": ["run_uid", "test"],
           "properties": {"run_uid": {"$ref": "#/$defs/text"}, "test": {"$ref": "#/$defs/text"}}
         },
+        "checked": {
+          "type": "object", "additionalProperties": false,
+          "required": ["setup_sha256"],
+          "properties": {"unit_serial": {"$ref": "#/$defs/text"}, "setup_sha256": {"$ref": "#/$defs/sha256"}}
+        },
+        "declared_by": {"$ref": "#/$defs/text"},
         "setup": {"enum": ["same", "remounted", "other_unit", "partial"]},
         "drive_rms_v": {"type": "array", "minItems": 1, "items": {"type": "number", "minimum": 0}},
         "overall_db": {"type": "number"},
+        "time_at_level_s": {"type": "number", "minimum": 0},
         "reading": {"$ref": "article-model.schema.json#/$defs/reading"},
         "gates": {"$ref": "article-model.schema.json#/$defs/gates"},
         "verdict": {"enum": ["current", "drifted", "changed", "not_judged_setup", "not_judged_burst", "compared_only"]},
@@ -73,6 +80,10 @@
         {
           "if": {"properties": {"verdict": {"enum": ["current", "drifted", "changed"]}}},
           "then": {"properties": {"setup": {"const": "same"}}}
+        },
+        {
+          "if": {"properties": {"verdict": {"const": "compared_only"}}},
+          "then": {"properties": {"setup": {"enum": ["remounted", "other_unit", "partial"]}}}
         }
       ]
     },
