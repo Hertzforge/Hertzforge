@@ -63,6 +63,10 @@ Units are never assumed. They come from the headings, from a comment line or fro
 A density's unit is a unit squared per hertz: `g²/Hz` or `(m/s²)²/Hz`. Each object's comment begins
 `inherited table`.
 
+A text file headed this way is recognized as a table when it has no time column and states no sample
+rate. With either, or with an argument only delimited text takes (`sample_rate=`, `columns=`), it is
+read as channels against time. `format='asd_table'` or `format='delimited'` settles it.
+
 ## Model Results
 
 | Format | `format` | Becomes |

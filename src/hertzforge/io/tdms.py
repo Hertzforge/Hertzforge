@@ -49,12 +49,15 @@ _UNIT_KEYS = ('unit_string', 'NI_UnitDescription')
 
 def sniff(path: str | os.PathLike) -> bool:
     """Whether a file opens with TDMS's lead-in, whatever it is called. An
-    index file (.tdms_index) opens otherwise and holds no samples."""
+    index file (.tdms_index) opens otherwise and holds no samples. Text whose
+    first word is the lead-in's is text: a TDMS's next four bytes are a mask
+    of flags, which are not characters."""
     try:
         with open(path, 'rb') as f:
-            return f.read(4) == b'TDSm'
+            head = f.read(8)
     except OSError:
         return False
+    return head[:4] == b'TDSm' and any(b < 9 or b == 0xFF for b in head[4:])
 
 
 def _file(path: str, base: str) -> Any:

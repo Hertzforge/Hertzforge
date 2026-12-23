@@ -121,6 +121,75 @@ def test_a_time_history_is_not_taken_for_a_table(tmp_path):
     assert isinstance(noted(lambda: hertzforge.import_file(str(path)))[0], TimeHistory)
 
 
+# ---- a table, or channels against time ------------------------------------------------
+
+SRS = 'Natural Frequency (Hz),SRS (g),Q\n100,20,10\n1200,900,10\n10000,900,10\n'
+
+
+def imported(tmp_path, text, name='levels.csv', **options):
+    path = tmp_path / name
+    path.write_text(text, encoding='utf-8')
+    return noted(lambda: hertzforge.import_file(str(path), **options))[0]
+
+
+NO_CLOCK = 'neither a time column nor'
+
+
+@pytest.mark.parametrize('text, kind, refusal', [
+    (ASD, Specification, NO_CLOCK), (SRS, ShockSpecification, NO_CLOCK),
+    ('# Sample Rate: 512 kg\n' + ASD, Specification, 'which is not a frequency'),
+    ('Frequency (Hz),ASD (g²/Hz),Time (s),Time (ms)\n20,0.01,0,0\n80,0.04,1,1000\n',
+     Specification, 'each named for time')])
+def test_a_table_delimited_text_refuses_is_a_specification(tmp_path, text, kind, refusal):
+    path = tmp_path / 'levels.csv'
+    path.write_text(text, encoding='utf-8')
+    with pytest.raises(ValueError, match=refusal):
+        hertzforge.import_file(str(path), format='delimited')
+    assert type(imported(tmp_path, text)) is kind
+
+
+@pytest.mark.parametrize('text', [ASD, SRS])
+@pytest.mark.parametrize('options', [
+    {'sample_rate': 512.0}, {'sample_rate': 512.0, 'names': ['a', 'b']},
+    {'missing': 'keep', 'sample_rate': 512.0}, {'columns': [1], 'sample_rate': 512.0}])
+def test_an_option_of_delimited_text_reads_a_frequency_table_as_channels(tmp_path, text,
+                                                                         options):
+    if 'names' in options and text is SRS:
+        options = {**options, 'names': ['a', 'b', 'c']}
+    found = imported(tmp_path, text, **options)
+    named = imported(tmp_path, text, format='delimited', **options)
+    assert type(found) is TimeHistory
+    np.testing.assert_array_equal(found.abscissa, named.abscissa)
+    np.testing.assert_array_equal(found.ordinate, named.ordinate)
+    assert found.response_dof == named.response_dof
+
+
+@pytest.mark.parametrize('options, error, said', [
+    ({'units': 'g'}, ValueError, NO_CLOCK),
+    ({'time_column': 0}, ValueError, 'the time column Frequency is in'),
+    ({'sample_rate': -1.0}, ValueError, 'sample_rate must be a positive number'),
+    ({'length_unit': 'm'}, TypeError, 'read_delimited')])
+def test_an_option_no_table_takes_is_refused_as_delimited_text_refuses_it(tmp_path, options,
+                                                                          error, said):
+    with pytest.raises(error, match=said):
+        imported(tmp_path, ASD, **options)
+
+
+@pytest.mark.parametrize('text', [
+    'Sample Rate: 512\n' + ASD, '# Sample Rate: 512\n' + SRS, 'dt = 0.01 s\n' + ASD,
+    'Frequency (Hz),ASD (g²/Hz),Time (s)\n' + ''.join(f'{20 + k},0.01,{k / 8}\n'
+                                                       for k in range(8))])
+def test_a_frequency_column_in_a_file_that_states_its_sampling_is_a_channel(tmp_path, text):
+    found = imported(tmp_path, text)
+    assert type(found) is TimeHistory and found.response_dof[0].endswith('Frequency')
+
+
+def test_a_text_file_whose_first_word_is_tdms_lead_in_is_still_text(tmp_path):
+    found = imported(tmp_path, 'TDSm,Time (s)\n' + ''.join(f'{k % 3},{k / 8}\n'
+                                                          for k in range(8)))
+    assert type(found) is TimeHistory and found.response_dof == ['TDSm']
+
+
 # ---- SRS tables ---------------------------------------------------------------------------
 
 def test_an_srs_table_keeps_its_points_and_its_q(tmp_path):

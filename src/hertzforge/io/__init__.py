@@ -267,6 +267,20 @@ def identify_runs(path: str, result: Any) -> Any:
     return result
 
 
+#: the readers tried ahead of delimited text on files it recognizes too
+_SPECTRUM_TABLES = ('asd_table', 'srs_table')
+
+
+def _left_to_delimited(imp: Importer, given: dict[str, Any]) -> bool:
+    """Whether a caller's arguments pass a spectrum table's reader over:
+    one it does not take (``sample_rate``, ``columns``) asks for the file
+    as delimited text, channels against time."""
+    import inspect
+
+    return (imp.name in _SPECTRUM_TABLES
+            and not given.keys() <= inspect.signature(imp.load).parameters.keys())
+
+
 def import_file(path: str | os.PathLike, format: str | None = None,
                 progress: Any | None = None, **kwargs: Any) -> Any:
     """Import a file, returning the Hertzforge object it contains.
@@ -284,6 +298,11 @@ def import_file(path: str | os.PathLike, format: str | None = None,
     run's samples) and ignored where it cannot: a UFF file is read in
     one parse with no partial progress to report. A leading `~` in the
     path is expanded.
+
+    A text file headed by a frequency and a density or an SRS is read as a
+    specification, unless it has a time column, states a sample rate or
+    comes with an argument only delimited text takes (``sample_rate=``,
+    ``columns=``): it is then a time history. `format` settles it either way.
 
     Raises FileNotFoundError when there is no file at `path`,
     IsADirectoryError for a folder that is not a run folder, and ValueError for an unknown
@@ -343,7 +362,7 @@ def import_file(path: str | os.PathLike, format: str | None = None,
         raise ValueError(f"No importer named {format!r}; "
                          f"available: {[i.name for i in _IMPORTERS]}")
     for imp in _IMPORTERS:
-        if imp.sniff(path):
+        if not _left_to_delimited(imp, kwargs) and imp.sniff(path):
             return identify_runs(path, load_with(imp))
     # a refusal that says what the file *is* saves a round trip: a
     # container whose contents decide the reader, and whose name does
@@ -423,7 +442,8 @@ register_importer('measured_points',
 register_importer('points', 'Points in space, x y z (.txt/.csv/.xyz)',
                   point_files.sniff_points, point_files.load_points)
 # ahead of delimited text: a frequency column and a level are a spectrum,
-# not channels against time
+# not channels against time, unless the file or the caller gives its
+# sampling (`_left_to_delimited`)
 register_importer('asd_table', 'ASD breakpoint table (.csv/.tsv/.txt)',
                   spectrum_tables.sniff_asd, spectrum_tables.load_asd)
 register_importer('srs_table', 'SRS breakpoint table (.csv/.tsv/.txt)',

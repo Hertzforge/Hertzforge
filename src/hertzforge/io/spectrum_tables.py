@@ -48,7 +48,7 @@ from typing import Any
 
 import numpy as np
 
-from . import tables
+from . import delimited, tables
 from .channel_records import say
 from .stated_units import unit_problem
 
@@ -114,18 +114,31 @@ def _sniffed(path: str | os.PathLike) -> str | None:
         grid = tables._text_rows(head, '', 'csv')
     except (OSError, ValueError):
         return None
-    return _kind_of(grid.rows[0][1]) if grid.rows else None
+    kind = _kind_of(grid.rows[0][1]) if grid.rows else None
+    return None if kind is None or _states_its_sampling(path) else kind
+
+
+def _states_its_sampling(path: str | os.PathLike) -> bool:
+    """Whether a file has a time column or states a sample rate, so that
+    delimited text reads it as channels against time with nothing given."""
+    try:
+        layout = delimited.text_layout(path)
+    except (OSError, ValueError):
+        return False
+    return layout.time_column is not None or layout.sample_rate is not None
 
 
 def sniff_asd(path: str | os.PathLike) -> bool:
     """Whether a text file's heading row is an ASD table's: a frequency,
-    then a level in a unit squared per hertz."""
+    then a level in a unit squared per hertz. A file that states its
+    sampling is a time history's, whatever its columns are."""
     return _sniffed(path) == 'asd'
 
 
 def sniff_srs(path: str | os.PathLike) -> bool:
     """Whether a text file's heading row is an SRS table's: a frequency,
-    then a column named for an SRS."""
+    then a column named for an SRS. A file that states its sampling is a
+    time history's, whatever its columns are."""
     return _sniffed(path) == 'srs'
 
 
