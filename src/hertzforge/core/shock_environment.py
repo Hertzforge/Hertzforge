@@ -18,7 +18,8 @@ what was done at every one:
    tolerance named.
 5. `pseudo_velocity` and `against_sources` check what was written.
 6. `synthesize_pulse` hands it to `core.shock_synthesis` and checks the
-   pulse; `replicate` returns the measured pulse conditioned instead.
+   pulse, spread in time to hold the data's duration when that is asked
+   for; `replicate` returns the measured pulse conditioned instead.
 7. `for_controls` holds one specification per control point, and says
    what such a set does not carry.
 
@@ -1517,10 +1518,12 @@ class PulseCheck:
     'data' (the TE it is held to), 'allowed' (s) and 'met'. A pulse that
     misses either is returned, not refused.
 
-    The synthesis centers every wavelet on one instant, so its energy is
-    concentrated there and its TE is far shorter than a record that rings.
-    More half cycles lengthen the event and not its TE. A duration that
-    has to be kept is kept by `replicate`.
+    The synthesis centers every wavelet on one instant unless it is told
+    to hold the duration, so its energy is concentrated there and its TE
+    is far shorter than a record that rings. More half cycles lengthen the
+    event and not its TE. With `hold_duration` the wavelets are spread in
+    time to reach the data's TE. The measured pulse itself is kept by
+    `replicate`.
     """
 
     synthesis: ShockSynthesis
@@ -1539,6 +1542,7 @@ def synthesize_pulse(specification: ShockSpecification, *, sample_rate: float,
                      duration: float | Mapping[str, float],
                      duration_range: tuple[float, float] = DURATION_RANGE,
                      crest: float = CREST,
+                     hold_duration: bool = False,
                      **settings: Any) -> PulseCheck:
     """A pulse for a specification (`shock_synthesis.synthesize`), its SRS
     checked against the specification's bands and its duration against
@@ -1560,6 +1564,13 @@ def synthesize_pulse(specification: ShockSpecification, *, sample_rate: float,
         The pulse's TE allowed, as shares of the data's.
     crest : float, default `CREST`
         The crest factor both TE are read at.
+    hold_duration : bool, default False
+        Spread the wavelets in time so the pulse's TE is in the range
+        allowed (`shock_synthesis.synthesize`, its `duration`). A pulse
+        that cannot meet the spectrum and the duration together is then
+        returned with what it misses (`ShockSynthesis.met`, and each
+        channel's `shortfalls`) where one held to the spectrum alone is
+        refused.
     **settings
         For `synthesize`: rating, half_cycles, dofs, progress.
     """
@@ -1584,6 +1595,9 @@ def synthesize_pulse(specification: ShockSpecification, *, sample_rate: float,
     if absent:
         raise ValueError(f'no duration is given for {", ".join(absent)}')
     held = {d: _positive('a duration', held[d]) for d in wanted}
+    if hold_duration:
+        settings.update(duration=held, crest=crest,
+                        duration_range=(shortest, longest))
     made = synthesize(specification, sample_rate=sample_rate, **settings)
     if specification.source == SIM:
         made.history.source = SIM

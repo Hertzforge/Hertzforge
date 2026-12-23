@@ -627,12 +627,45 @@ def test_a_synthesized_pulse_is_shorter_than_a_ringing_record():
             half_cycles=half_cycles)
         assert made.spectrum['1Z+']['met']
         assert made.duration['1Z+']['concentrated'] < 0.1 * te
+        assert not made.duration['1Z+']['met'] and not made.met
     free = se.shape_srs(limit)
     assert free.slope > 12.0
     with pytest.raises(ValueError, match='from it at 10 Hz'):
         se.synthesize_pulse(free.specification('MIL-STD-810H', '1Z+'),
                             sample_rate=RATE, tolerance='MIL-STD-810H',
                             duration=te, half_cycles=15)
+
+
+def test_a_pulse_told_to_hold_the_duration_is_as_long_as_the_data():
+    """The same ringing records and specification as the test above,
+    whose pulse is a tenth of the data's TE: the wavelets spread in time
+    meet the spectrum and the duration."""
+    events = _events()
+    te = se.data_duration(events)['median']
+    assert te == pytest.approx(0.020, abs=0.001)
+    limit = se.limit_across(events)
+    spec = se.shape_srs(limit, 9.0).specification('MIL-STD-810H', '1Z+')
+    made = se.synthesize_pulse(
+        spec, sample_rate=RATE, tolerance='MIL-STD-810H', duration=te,
+        hold_duration=True)
+    assert made.met and made.synthesis.met
+    assert made.spectrum['1Z+']['inside_count'] == spec.abscissa.size
+    read = made.duration['1Z+']
+    assert 0.8 * te <= read['concentrated'] <= 1.2 * te
+    held = made.synthesis.channels[0].duration
+    assert held.concentrated == pytest.approx(read['concentrated'])
+    assert held.allowed == pytest.approx(read['allowed'])
+
+
+def test_the_range_and_the_crest_reach_the_synthesis():
+    spec = _spec()
+    made = se.synthesize_pulse(
+        spec, sample_rate=RATE, tolerance='MIL-STD-810H',
+        duration={'1Z+': 0.010}, duration_range=(0.7, 1.1), crest=4.0,
+        hold_duration=True)
+    held = made.synthesis.channels[0].duration
+    assert held.allowed == pytest.approx((0.007, 0.011))
+    assert held.crest == 4.0 and made.met
 
 
 def test_a_pulse_needs_a_banded_specification_and_a_duration():
