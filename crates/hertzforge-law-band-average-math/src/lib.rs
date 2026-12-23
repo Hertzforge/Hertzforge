@@ -9,7 +9,9 @@
 //! the fit needs; with FRF updates a diagonal load adds an uncorrelated part. Because the FRF is
 //! averaged over each band before it is inverted, identification noise is not
 //! amplified. The threshold kappa is chosen per band by a sweep at the first
-//! solve and frozen. The rest is feedback and protection: gain correction, FRF
+//! solve and frozen. Where cross terms are targets as well, each band is by default
+//! solved directly over realizable drives, with a price on drive energy in place of
+//! the threshold. The rest is feedback and protection: gain correction, FRF
 //! updates with conditioned drives, per-drive RMS limits and response limits.
 //!
 //! The CPSD convention is `X conj(Y)`, `S_yy = H S_xx H^H`. The control SDMs come
@@ -22,6 +24,7 @@
 //! neither changes what a call returns beyond rounding, and threads not at all.
 
 mod bands;
+mod direct;
 mod fit;
 mod linalg;
 mod params;
@@ -29,9 +32,10 @@ mod sweep;
 
 pub use bands::{band_line_ranges, nth_octave_edges};
 pub use hertzforge_sdm::C64;
-pub use params::{KappaRule, Params, Regularization, TfUpdateBlend};
+pub use params::{CrossSolve, KappaRule, Params, Regularization, TfUpdateBlend};
 
 use bands::Bands;
+use direct::{DirectBand, DirectDrive};
 use fit::{hermitized, psd_fit, real_dot};
 use hertzforge_sdm::HermitianStack;
 use linalg::{hermitian_eig, svd, HermitianEig, Svd};
@@ -85,7 +89,8 @@ struct BandBuilt {
     a: Vec<C64>,
     a_octave: Vec<f64>,
     c_cross: Vec<C64>,
-    factored: Factored,
+    factored: Option<Factored>,
+    direct: Option<DirectBand>,
     /// The band was held out of the update, its conditioning load capped.
     held_band: bool,
     /// Rows the coherence gate held, and the rows it judged.
@@ -149,6 +154,15 @@ pub struct BandAverage {
     a_octave: Vec<Vec<f64>>,
     c_cross_octave: Vec<Vec<C64>>,
     factored: Vec<Option<Factored>>,
+    /// Each band's rows for the direct cross-term solve, in place of `factored`.
+    direct: Vec<Option<DirectBand>>,
+    /// Each band's last direct solve `X`, the next one's start.
+    direct_x: Vec<Vec<C64>>,
+    /// The energy of equal, uncorrelated drives at the mean level, per level target:
+    /// what the drive price is relative to.
+    price_energy: f64,
+    /// Half decades the drive price is raised by while the RMS limit binds.
+    price_step: usize,
     h_lim: Vec<C64>,
     n_avg: f64,
 
@@ -202,6 +216,10 @@ impl BandAverage {
             a_octave: Vec::new(),
             c_cross_octave: Vec::new(),
             factored: Vec::new(),
+            direct: Vec::new(),
+            direct_x: Vec::new(),
+            price_energy: 0.0,
+            price_step: 0,
             h_lim: Vec::new(),
             n_avg: 0.0,
             cond_number,
@@ -317,8 +335,12 @@ impl BandAverage {
     }
 
     /// The threshold each band's solve uses: the sweep's, or the fixed one. `None`
-    /// under the plain pseudoinverse and before the first solve.
+    /// under the plain pseudoinverse, under the direct cross-term solve and before the
+    /// first solve.
     pub fn band_threshold(&self, b: usize) -> Option<f64> {
+        if self.solves_directly() {
+            return None;
+        }
         self.band_kappa
             .as_ref()
             .map(|k| k[b])
@@ -534,6 +556,16 @@ impl BandAverage {
         self.cross_spec_octave = Some(octave);
     }
 
+    /// Whether the bands are solved by the direct cross-term solve.
+    fn solves_directly(&self) -> bool {
+        self.params.cross_solve == CrossSolve::Direct && self.cross_spec_octave.is_some()
+    }
+
+    /// Whether the band has a drive: a line inside the specification's bandwidth.
+    fn driven(&self, b: usize) -> bool {
+        !self.sel[b].is_empty()
+    }
+
     fn n_bands(&self) -> usize {
         self.sel.len()
     }
@@ -642,6 +674,17 @@ impl BandAverage {
             }
         }
 
+        let direct = self.solves_directly().then(|| {
+            DirectBand::new(
+                &a,
+                d,
+                self.spec_row(b),
+                &self.cross_pairs,
+                &self.cross_spec_octave.as_ref().expect("cross targets")
+                    [b * n_pairs..(b + 1) * n_pairs],
+                self.params.cross_weight,
+            )
+        });
         BandBuilt {
             a_octave: (0..n_ctrl)
                 .map(|p| trace(&a[p * n2..(p + 1) * n2], d).re)
@@ -649,10 +692,11 @@ impl BandAverage {
             c_cross: (n_ctrl..rows)
                 .map(|row| trace(&a[row * n2..(row + 1) * n2], d))
                 .collect(),
-            factored: Factored {
+            factored: direct.is_none().then(|| Factored {
                 svd: svd(&a, rows, n2),
                 k: rows.min(n2),
-            },
+            }),
+            direct,
             a,
             held_band,
             held,
@@ -702,23 +746,33 @@ impl BandAverage {
         } else {
             None
         };
-        let bands: Vec<usize> = (0..n_bands).filter(|&b| !self.sel[b].is_empty()).collect();
+        let bands: Vec<usize> = (0..n_bands).filter(|&b| self.driven(b)).collect();
         let law = &*self;
         let built = over_bands(self.threads, &bands, |b| {
             law.band_sensitivity(b, h, do_blend, w, gate)
         });
         let mut factored: Vec<Option<Factored>> = (0..n_bands).map(|_| None).collect();
+        let mut direct: Vec<Option<DirectBand>> = (0..n_bands).map(|_| None).collect();
+        let (mut energy, mut levels) = (0.0, 0);
         let (mut held, mut total, mut held_bands) = (0usize, 0usize, 0usize);
         for (&b, band) in bands.iter().zip(built) {
             self.a_octave[b] = band.a_octave;
             self.c_cross_octave[b] = band.c_cross;
             self.a_bands[b] = band.a;
-            factored[b] = Some(band.factored);
+            factored[b] = band.factored;
+            if let Some(rows) = &band.direct {
+                energy += d as f64 * self.wk[b].iter().sum::<f64>() / rows.size;
+                levels += rows.levels.len();
+            }
+            direct[b] = band.direct;
             held += band.held;
             total += band.total;
             held_bands += usize::from(band.held_band);
         }
         self.factored = factored;
+        self.direct = direct;
+        self.direct_x.resize(n_bands, Vec::new());
+        self.price_energy = energy / levels as f64;
         self.held_bands = held_bands;
         if gate.is_some() {
             self.held_rows = held as f64 / total.max(1) as f64;
@@ -838,9 +892,7 @@ impl BandAverage {
     fn solve_bands(&mut self, kappa: Kappa) -> Result<BandDrive, String> {
         let mut out = vec![Vec::new(); self.n_bands()];
         self.load_capped = vec![false; self.n_bands()];
-        let bands: Vec<usize> = (0..self.n_bands())
-            .filter(|&b| self.factored[b].is_some())
-            .collect();
+        let bands: Vec<usize> = (0..self.n_bands()).filter(|&b| self.driven(b)).collect();
         let law = &*self;
         let solved = over_bands(self.threads, &bands, |b| law.solve_band(b, kappa));
         for (&b, result) in bands.iter().zip(solved) {
@@ -944,20 +996,109 @@ impl BandAverage {
         }
     }
 
-    fn solve_octave(&mut self) -> Result<Vec<C64>, String> {
-        if self.params.regularization == Regularization::Auto && self.cond_number.is_none() {
-            self.resolve_auto_kappa()?;
+    /// Every band's direct solve with the drive price raised by `step` half decades, from
+    /// the last one, and the bands whose conditioning load was capped.
+    fn solve_direct(&mut self, step: usize) -> Result<(BandDrive, Vec<bool>), String> {
+        let price = self.params.drive_price * 10f64.powf(0.5 * step as f64) / self.price_energy;
+        let bands: Vec<usize> = (0..self.n_bands()).filter(|&b| self.driven(b)).collect();
+        let law = &*self;
+        let solved = over_bands(self.threads, &bands, |b| law.solve_direct_band(b, price));
+        let mut drive = vec![Vec::new(); self.n_bands()];
+        let mut capped = vec![false; self.n_bands()];
+        for (&b, result) in bands.iter().zip(solved) {
+            let band = result.ok_or_else(|| format!("band {b}: the direct solve is not finite"))?;
+            drive[b] = band.p;
+            capped[b] = band.capped;
+            self.direct_x[b] = band.x;
         }
-        let drive = if self.params.drive_rms_limit.is_none() {
-            self.solve_bands(Kappa::Configured)?
+        Ok((drive, capped))
+    }
+
+    /// One band's direct solve, with the conditioning load when FRF updates are on.
+    /// `None` where it is not finite.
+    fn solve_direct_band(&self, b: usize, price: f64) -> Option<DirectDrive> {
+        let (d, n_ctrl) = (self.n_drives, self.n_ctrl);
+        let rows = self.direct[b].as_ref().expect("the band has a drive");
+        let width: f64 = self.wk[b].iter().sum();
+        let target = self.target(b);
+        let conditioning = self.params.use_tf_update.then_some(|p: &[C64]| {
+            let values = hermitian_eig(p, d).values;
+            let power = values.iter().map(|x| x.max(0.0)).sum();
+            self.diag_load(values[0].max(0.0), power, &target, &self.a_octave[b])
+        });
+        rows.solve(
+            d,
+            self.gain.as_ref().map(|g| &g[b * n_ctrl..(b + 1) * n_ctrl]),
+            &self.cross_pairs,
+            price * width / rows.size,
+            Some(self.direct_x[b].as_slice()).filter(|x| !x.is_empty()),
+            conditioning,
+        )
+        .filter(|s| s.p.iter().all(|x| x.is_finite()))
+    }
+
+    /// The direct solve under the drive RMS limit, when one is set. While the limit
+    /// binds, tries the last price and its two neighbours, scales any drive still over
+    /// its limit down to it, and keeps the least predicted band error.
+    fn direct_limited(&mut self) -> Result<BandDrive, String> {
+        if self.params.drive_rms_limit.is_none() {
+            let (drive, capped) = self.solve_direct(0)?;
+            self.load_capped = capped;
+            return Ok(drive);
+        }
+        let last = self.price_step;
+        let mut best = None;
+        for step in last.saturating_sub(1)..=last + 1 {
+            let (drive, capped) = self.solve_direct(step)?;
+            let (out, scales) = self.limit_scaled(&drive);
+            if last == 0 && step == 0 && scales.iter().all(|&s| s >= 1.0) {
+                self.load_capped = capped;
+                return Ok(drive);
+            }
+            let e = self.predicted_error(&out);
+            if best
+                .as_ref()
+                .is_none_or(|(least, ..): &(f64, _, _, _, _)| e < *least)
+            {
+                best = Some((e, step, out, capped, scales));
+            }
+        }
+        let (e, step, out, capped, scales) = best.expect("a price was tried");
+        if step != last || scales.iter().any(|&s| s < 0.999) {
+            self.log.push(format!(
+                "band_average: drive RMS limit -> drive price {}{} (predicted band error {e:.2} dB)",
+                sweep::format_g(self.params.drive_price * 10f64.powf(0.5 * step as f64), 3),
+                scaled_note(&scales)
+            ));
+        }
+        self.price_step = step;
+        self.load_capped = capped;
+        Ok(out)
+    }
+
+    fn solve_octave(&mut self) -> Result<Vec<C64>, String> {
+        let drive = if self.solves_directly() {
+            self.direct_limited()?
         } else {
-            self.rms_limited()?
+            self.fit_limited()?
         };
         let mut lines = self.expand(&drive);
         if !self.limit_idx.is_empty() {
             self.apply_limits(&mut lines);
         }
         Ok(lines)
+    }
+
+    /// The threshold solve, under the drive RMS limit when one is set.
+    fn fit_limited(&mut self) -> Result<BandDrive, String> {
+        if self.params.regularization == Regularization::Auto && self.cond_number.is_none() {
+            self.resolve_auto_kappa()?;
+        }
+        if self.params.drive_rms_limit.is_none() {
+            self.solve_bands(Kappa::Configured)
+        } else {
+            self.rms_limited()
+        }
     }
 
     /// A band drive on the full grid: flat within each band.
@@ -1033,7 +1174,7 @@ impl BandAverage {
         let d = self.n_drives;
         let (mut e, mut n) = (0.0, 0usize);
         for (b, p) in drive.iter().enumerate() {
-            if self.factored[b].is_none() {
+            if !self.driven(b) {
                 continue;
             }
             let t = self.target(b);
@@ -1232,7 +1373,7 @@ impl BandAverage {
                     measured[b * n_ctrl + p] += w * response[k * c + ci];
                 }
             }
-            if self.factored[b].is_none() {
+            if !self.driven(b) {
                 continue;
             }
             let mut mean = vec![C64::ZERO; n2];
@@ -1309,7 +1450,7 @@ impl BandAverage {
         let rate = self.params.gain_correction_rate;
         let mut lg = std::mem::take(&mut self.log_gain);
         for b in 0..self.n_bands() {
-            if self.factored[b].is_none() {
+            if !self.driven(b) {
                 continue;
             }
             for p in 0..n_ctrl {
@@ -1355,7 +1496,7 @@ impl BandAverage {
         let mut med = Vec::new();
         let mut worst: Option<(f64, usize)> = None;
         for b in 0..self.n_bands() {
-            if self.factored[b].is_none() {
+            if !self.driven(b) {
                 continue;
             }
             let per_line: Vec<(f64, f64)> = self.sel[b]
@@ -1884,7 +2025,11 @@ mod tests {
             let y = mul(&mul(hk, &s, c, d, d), &conj_transpose(hk, c, d), c, d, c);
             plant.spec[k * c * c..(k + 1) * c * c].copy_from_slice(&y);
         }
-        let mut with = plant.law(&format!("{BASE}\ncontrol_to_cross_terms:True"));
+        let mut with = ["direct", "fit"].map(|solve| {
+            plant.law(&format!(
+                "{BASE}\ncontrol_to_cross_terms:True\ncross_solve:{solve}"
+            ))
+        });
         let mut without = plant.law(BASE);
         let k = 100;
         let error = |law: &mut BandAverage, plant: &Plant| {
@@ -1899,12 +2044,234 @@ mod tests {
             }
             (e / n).sqrt()
         };
-        let with_error = error(&mut with, &plant);
         let without_error = error(&mut without, &plant);
-        assert!(
-            with_error < 0.5 * without_error,
-            "{with_error} against {without_error}"
+        for law in &mut with {
+            let with_error = error(law, &plant);
+            assert!(
+                with_error < 0.5 * without_error,
+                "{with_error} against {without_error}"
+            );
+        }
+    }
+
+    /// A specification whose cross terms ask every pair of channels to be fully coherent
+    /// and out of phase with each other, which no drive can make: the fit's own answer is
+    /// not realizable.
+    fn unreachable_cross_terms(plant: &mut Plant) {
+        let c = plant.controls;
+        for k in 20..plant.lines {
+            for p in 0..c {
+                for q in 0..c {
+                    if p != q {
+                        plant.spec[(k * c + p) * c + q] = C64::new(-1e-3, 0.0);
+                    }
+                }
+            }
+        }
+    }
+
+    const CROSS: &str = "df:1.0\ndrive_rms_limit:none\ncontrol_to_cross_terms:True";
+
+    /// The band's mean squared level error, over the bands the plant's specification fills.
+    fn level_error(plant: &Plant, drive: &[C64]) -> f64 {
+        let c = plant.controls;
+        let y = plant.response(&plant.h, drive);
+        let mut sum = 0.0;
+        for k in 100..200 {
+            for p in 0..c {
+                let i = (k * c + p) * c + p;
+                sum += (y[i].re / plant.spec[i].re - 1.0).powi(2);
+            }
+        }
+        (sum / (100 * c) as f64).sqrt()
+    }
+
+    /// Where the cross terms cannot all be met, the direct solve keeps the levels far
+    /// closer than the fit, whose dropped eigenvalues move them, and its drive is
+    /// realizable.
+    #[test]
+    fn the_direct_solve_keeps_the_levels_where_the_cross_terms_cannot_be_met() {
+        let mut plant = plant(256, 6, 3, 1e-3);
+        unreachable_cross_terms(&mut plant);
+        let solve = |text: &str| {
+            plant
+                .law(&format!("{CROSS}\n{text}"))
+                .control(&plant.frame(&plant.h, None, None, 10))
+                .unwrap()
+        };
+        let direct = solve("drive_price:0.00001");
+        for k in 20..256 {
+            let e = hermitian_eig(&direct[k * 9..(k + 1) * 9], 3);
+            assert!(e.values[2] >= -1e-12 * e.values[0], "line {k}");
+        }
+        let (direct_error, fit_error) = (
+            level_error(&plant, &direct),
+            level_error(&plant, &solve("cross_solve:fit")),
         );
+        assert!(
+            direct_error < 0.5 * fit_error,
+            "{direct_error} against {fit_error}"
+        );
+        // A larger weight gives levels away, and a larger price gives drive away.
+        let power = |d: &[C64]| rms(d, 3).iter().map(|x| x * x).sum::<f64>();
+        let weighted = level_error(&plant, &solve("drive_price:0.00001\ncross_weight:10"));
+        assert!(weighted > 1.5 * direct_error, "{weighted}");
+        assert!(power(&solve("drive_price:3")) < 0.9 * power(&direct));
+    }
+
+    /// The direct solve finds the best realizable drive wherever it starts, so a solve
+    /// from the last drive's factor and one from nothing agree.
+    #[test]
+    fn the_direct_solve_does_not_depend_on_where_it_starts() {
+        let mut plant = plant(256, 6, 3, 1e-3);
+        unreachable_cross_terms(&mut plant);
+        let other = scaled(&plant.h, 1.3);
+        let run = |first: &[C64]| {
+            let mut law = plant.law(CROSS);
+            law.control(&plant.frame(first, None, None, 10)).unwrap();
+            law.build_sensitivity(&plant.h, false, None);
+            law.solve_octave().unwrap()
+        };
+        let (cold, warm) = (run(&plant.h), run(&other));
+        let size: f64 = cold.iter().map(|x| x.norm_sqr()).sum();
+        let gap: f64 = cold
+            .iter()
+            .zip(&warm)
+            .map(|(a, b)| (*a - *b).norm_sqr())
+            .sum();
+        assert!((gap / size).sqrt() < 0.02, "{}", (gap / size).sqrt());
+    }
+
+    /// The drive RMS limit raises the direct solve's price, and is held.
+    #[test]
+    fn the_rms_limit_is_held_in_the_direct_solve() {
+        let mut plant = plant(256, 6, 3, 1e-3);
+        unreachable_cross_terms(&mut plant);
+        let free = plant
+            .law(CROSS)
+            .control(&plant.frame(&plant.h, None, None, 10))
+            .unwrap();
+        let limit = 0.5 * rms(&free, 3).into_iter().fold(0.0, f64::max);
+        let mut law = plant.law(&format!(
+            "df:1.0\ncontrol_to_cross_terms:True\ndrive_rms_limit:{limit}"
+        ));
+        let mut drive = law.control(&plant.frame(&plant.h, None, None, 10)).unwrap();
+        for _ in 0..4 {
+            for r in rms(&drive, 3) {
+                assert!(r <= limit * (1.0 + 1e-12), "{r} against {limit}");
+            }
+            let response = plant.response(&plant.h, &scaled(&drive, 1.2));
+            drive = law
+                .control(&plant.frame(&plant.h, Some(&response), Some(&drive), 10))
+                .unwrap();
+        }
+        assert!(law.take_log().iter().any(|l| l.contains("drive price")));
+        assert!(law.price_step > 0, "the limit did not raise the price");
+    }
+
+    /// The response of a drive with power in every direction, as the specification.
+    fn made_by_every_drive(plant: &mut Plant) {
+        let (c, d) = (plant.controls, plant.drives);
+        let mut s = vec![C64::ZERO; d * d];
+        for i in 0..d {
+            s[i * d + i] = C64::new(1e-3 * (1.0 + i as f64 / d as f64), 0.0);
+            if i > 0 {
+                s[i * d + i - 1] = C64::new(2e-4, 3e-4);
+                s[(i - 1) * d + i] = s[i * d + i - 1].conj();
+            }
+        }
+        let drive: Vec<C64> = (0..plant.lines)
+            .flat_map(|k| {
+                if k < 20 {
+                    vec![C64::ZERO; d * d]
+                } else {
+                    s.clone()
+                }
+            })
+            .collect();
+        plant.spec = plant.response(&plant.h, &drive);
+        assert_eq!(plant.spec.len(), plant.lines * c * c);
+    }
+
+    /// A band that needs more drive directions than the solve starts with gets them: the
+    /// specification is made by eight independent drives, so its drive has eight.
+    #[test]
+    fn the_direct_solve_adds_the_directions_a_band_needs() {
+        let mut plant = plant(256, 10, 8, 1e-3);
+        made_by_every_drive(&mut plant);
+        let drive = plant
+            .law(&format!("{CROSS}\ndrive_price:0.0000001\ncross_weight:1"))
+            .control(&plant.frame(&plant.h, None, None, 10))
+            .unwrap();
+        let e = hermitian_eig(&drive[150 * 64..151 * 64], 8);
+        assert!(e.values[7] > 0.2 * e.values[0], "{:?}", e.values);
+    }
+
+    /// The load that conditions the drive has a response of its own, which is taken out of
+    /// the targets first: the levels are met with it on.
+    #[test]
+    fn the_direct_solves_conditioning_load_does_not_raise_the_levels() {
+        let mut plant = plant(256, 6, 3, 1e-3);
+        // One shaker makes the specification, so conditioning adds the other two.
+        let drive: Vec<C64> = (0..plant.lines * 9)
+            .map(|i| {
+                if i % 9 == 0 && i >= 20 * 9 {
+                    C64::new(1e-3, 0.0)
+                } else {
+                    C64::ZERO
+                }
+            })
+            .collect();
+        plant.spec = plant.response(&plant.h, &drive);
+        let conditioned = plant
+            .law(&format!(
+                "{CROSS}\ndrive_price:0.00001\nuse_tf_update:True\ndrive_condition_number:20"
+            ))
+            .control(&plant.frame(&plant.h, None, None, 10))
+            .unwrap();
+        let e = hermitian_eig(&conditioned[150 * 9..151 * 9], 3);
+        assert!(e.values[2] > 0.01 * e.values[0], "{:?}", e.values);
+        let error = level_error(&plant, &conditioned);
+        assert!(error < 0.1, "{error}");
+    }
+
+    /// The gain correction raises a pair's cross term with its two channels' levels, so
+    /// the same gain everywhere is the same drive, louder.
+    #[test]
+    fn the_gain_correction_keeps_a_pairs_coherence_and_phase() {
+        let mut plant = plant(256, 4, 3, 1e-3);
+        made_by_every_drive(&mut plant);
+        let mut law = plant.law(&format!("{CROSS}\ndrive_price:0.0000001\ncross_weight:1"));
+        let first = law.control(&plant.frame(&plant.h, None, None, 10)).unwrap();
+        law.gain = Some(vec![2.0; law.n_bands() * plant.controls]);
+        let louder = law.solve_octave().unwrap();
+        for (a, b) in louder[150 * 9..151 * 9]
+            .iter()
+            .zip(&first[150 * 9..151 * 9])
+        {
+            assert!(
+                (*a - b.scale(2.0)).norm_sqr().sqrt() < 0.02 * first[150 * 9].re,
+                "{a:?} against twice {b:?}"
+            );
+        }
+    }
+
+    /// With FRF updates on, the direct solve's drive is conditioned as the fit's is.
+    #[test]
+    fn the_direct_solve_is_conditioned_for_frf_updates() {
+        let mut plant = plant(256, 6, 3, 1e-3);
+        unreachable_cross_terms(&mut plant);
+        let condition = |text: &str| {
+            let drive = plant
+                .law(&format!("{CROSS}{text}"))
+                .control(&plant.frame(&plant.h, None, None, 10))
+                .unwrap();
+            let e = hermitian_eig(&drive[100 * 9..101 * 9], 3);
+            e.values[0] / e.values[2].max(1e-300)
+        };
+        // At this price the drive has fewer directions than there are shakers.
+        assert!(condition("\ndrive_price:3") > 1e3);
+        assert!(condition("\ndrive_price:3\nuse_tf_update:True") <= 101.0 + 1e-9);
     }
 
     #[test]
@@ -1957,9 +2324,12 @@ mod tests {
     /// no bit of the drive, through the sweep, the gain correction and an update.
     #[test]
     fn the_drive_is_the_same_on_any_number_of_threads() {
-        let plant = plant(256, 6, 3, 1e-3);
-        let run = |threads: usize| {
-            let mut law = plant.law("df:1.0\ndrive_rms_limit:none\nuse_tf_update:True");
+        let mut plant = plant(256, 6, 3, 1e-3);
+        unreachable_cross_terms(&mut plant);
+        let run = |threads: usize, cross: &str| {
+            let mut law = plant.law(&format!(
+                "df:1.0\ndrive_rms_limit:none\nuse_tf_update:True\n{cross}"
+            ));
             law.set_threads(threads);
             let first = law.control(&plant.frame(&plant.h, None, None, 10)).unwrap();
             let response = plant.response(&plant.h, &scaled(&first, 1.2));
@@ -1968,9 +2338,11 @@ mod tests {
                 .unwrap();
             (first, second)
         };
-        let one = run(1);
-        for threads in [2, 5, 64] {
-            assert!(run(threads) == one, "{threads} threads");
+        for cross in ["", "control_to_cross_terms:True"] {
+            let one = run(1, cross);
+            for threads in [2, 5, 64] {
+                assert!(run(threads, cross) == one, "{threads} threads, {cross}");
+            }
         }
     }
 

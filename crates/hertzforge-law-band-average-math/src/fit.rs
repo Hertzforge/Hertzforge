@@ -129,7 +129,7 @@ pub(crate) fn hermitized(a: &[C64], n: usize) -> Vec<C64> {
 }
 
 /// `l l^H` of an `n` by `cols` matrix.
-fn outer(l: &[C64], n: usize, cols: usize) -> Vec<C64> {
+pub(crate) fn outer(l: &[C64], n: usize, cols: usize) -> Vec<C64> {
     let mut p = vec![C64::ZERO; n * n];
     for i in 0..n {
         let row = &l[i * cols..(i + 1) * cols];
@@ -147,7 +147,7 @@ fn outer(l: &[C64], n: usize, cols: usize) -> Vec<C64> {
 }
 
 /// The real part of `sum_ij C_p[i, j] (L L^H)[i, j]` for every row.
-fn response(c: &[C64], n_rows: usize, n: usize, cols: usize, l: &[C64]) -> Vec<f64> {
+pub(crate) fn response(c: &[C64], n_rows: usize, n: usize, cols: usize, l: &[C64]) -> Vec<f64> {
     let p = outer(l, n, cols);
     (0..n_rows)
         .map(|row| real_dot(&c[row * n * n..(row + 1) * n * n], &p))
@@ -172,7 +172,7 @@ pub(crate) fn real_dot(a: &[C64], b: &[C64]) -> f64 {
 }
 
 /// Each row's `G_p = C_p conj(L)`, `n * cols` reals then `n * cols` imaginaries.
-fn gradients(c: &[C64], n: usize, cols: usize, l: &[C64], g: &mut [f64]) {
+pub(crate) fn gradients(c: &[C64], n: usize, cols: usize, l: &[C64], g: &mut [f64]) {
     let l_re: Vec<f64> = l.iter().map(|x| x.re).collect();
     let l_im: Vec<f64> = l.iter().map(|x| x.im).collect();
     for (cp, gp) in c.chunks_exact(n * n).zip(g.chunks_exact_mut(2 * n * cols)) {
@@ -195,7 +195,7 @@ fn gradients(c: &[C64], n: usize, cols: usize, l: &[C64], g: &mut [f64]) {
 }
 
 /// Separate running sums, so the compiler can vectorize a floating point sum.
-fn dot(a: &[f64], b: &[f64]) -> f64 {
+pub(crate) fn dot(a: &[f64], b: &[f64]) -> f64 {
     let mut acc = [0.0; 4];
     let (a4, a_tail) = a.as_chunks::<4>();
     let (b4, b_tail) = b.as_chunks::<4>();
