@@ -37,6 +37,36 @@
     },
     {"why": "an unknown member", "base": "article_model", "set": {"/surprise": 1}},
     {
+      "why": "a list where an object belongs",
+      "base": "article_model",
+      "set": {"/identity/unit": ["001"]}
+    },
+    {
+      "why": "a computed model from hardware",
+      "base": "article_model",
+      "set": {
+        "/provenance/made_by": "computed",
+        "/provenance/source": "HARDWARE",
+        "/provenance/converted_from": {
+          "format": "hertzforge-plant-file",
+          "sha256": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+        }
+      }
+    },
+    {
+      "why": "a mode number of 2^32",
+      "base": "article_model",
+      "set": {"/levels/1/resonances/0/mode": 4294967296}
+    },
+    {
+      "why": "a channel number of 2^32",
+      "base": "article_model",
+      "set": {
+        "/identity/setup/channels/2/channel": 4294967296,
+        "/storage/full_gauges": [1, 2, 4294967296]
+      }
+    },
+    {
       "why": "a line spacing that is not the rate over the frame",
       "base": "article_model",
       "set": {"/grid/df_hz": 8.001}

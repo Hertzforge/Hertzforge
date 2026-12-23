@@ -853,6 +853,30 @@ fn every_listed_bad_model_is_refused() {
     }
 }
 
+/// A list with the values of an object's members in their order is not the object, at any
+/// minor version, and the refusal says where it is.
+#[test]
+fn a_list_is_not_taken_for_an_object() {
+    for minor in [0, 1] {
+        for (path, list) in [
+            ("/identity/unit", json!(["x"])),
+            ("/provenance/measured", json!([1.0, 0])),
+            ("/levels/1/resonances/0", json!([1, 94.0, 0.08, [1, 1, 1]])),
+            ("/surveys/gates", json!([0.063, 0.147, "repeat"])),
+        ] {
+            let case =
+                json!({"base": "article_model", "set": {path: list, "/format_minor": minor}});
+            let e = edited(&case).expect_err(path).to_string();
+            assert!(
+                e.contains("is a list where an object belongs"),
+                "{path}: {e}"
+            );
+            let name = path.rsplit('/').find(|n| n.parse::<usize>().is_err());
+            assert!(e.contains(name.unwrap()), "{path}: {e}");
+        }
+    }
+}
+
 /// A reader takes the writer's word for a level's figures, and the writer is held to
 /// them.
 #[test]

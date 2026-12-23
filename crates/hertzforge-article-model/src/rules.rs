@@ -390,6 +390,13 @@ fn provenance(p: &Provenance) -> Check {
     need(converted || p.run.is_some(), || {
         "provenance.run is missing; only a converted or computed model may lack it".into()
     })?;
+    need(
+        p.made_by != MadeBy::Computed || p.source == Source::Sim,
+        || {
+            "provenance.source is HARDWARE for a computed model; nothing was measured, so it is SIM"
+                .into()
+        },
+    )?;
     if let Some(c) = &p.converted_from {
         text("provenance.converted_from.format", &c.format)?;
         hash("provenance.converted_from.sha256", &c.sha256)?;

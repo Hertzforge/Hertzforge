@@ -645,6 +645,10 @@ def test_sine_and_pulse_levels_and_transformations_are_valid():
     (lambda m: m['levels'][0]['signal'].update(shaped_to='A spectrum'), 'shaped_to'),
     (lambda m: m['levels'][0].update(delay={'aligned_s': 0, 'applied_s': 0}), 'delay'),
     (lambda m: m['identity']['setup']['channels'][0].pop('quantity'), 'quantity'),
+    (lambda m: m['provenance'].update(
+        made_by='computed', source='HARDWARE',
+        converted_from={'format': 'x', 'sha256': 'sha256:' + '1' * 64}), 'computed source'),
+    (lambda m: m['levels'][1]['resonances'][0].update(mode=2**32), 'mode'),
 ])
 def test_what_the_format_refuses_the_schema_refuses(change, field):
     model = copy.deepcopy(MODEL)

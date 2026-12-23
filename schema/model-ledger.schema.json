@@ -24,7 +24,7 @@
         "pattern": {"enum": ["resonance_moved", "resonance_appeared", "resonance_gone", "damping_changed", "common_gain", "one_gauge",
                              "low_frequency_disagreement", "delay_changed", "gauge_missing", "gauge_saturated", "coherence_lost", "unsorted"]},
         "gauges": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/gauge"}},
-        "modes": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "integer", "minimum": 1}},
+        "modes": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "article-model.schema.json#/$defs/mode"}},
         "gain_change_db": {"type": "number"},
         "delay_change_s": {"type": "number"},
         "note": {"$ref": "#/$defs/text"}

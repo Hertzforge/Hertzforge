@@ -41,6 +41,8 @@ import numpy as np
 
 GOLDEN = pathlib.Path(__file__).resolve().parent / 'golden'
 MAGIC = b'HFMDL01\0'
+#: the most objects and lists that may be inside one another, the outermost counted
+DEEPEST = 128
 
 RATE, FRAME, LO, HI = 1024.0, 128, 3, 23
 DF = RATE / FRAME
@@ -65,8 +67,9 @@ def truth(level: int) -> np.ndarray:
     return GAINS * shape[:, None, None] + STATIC
 
 
-def canonical(value) -> bytes:
-    """A parsed JSON value in the canonical form of `docs/article-model.md`."""
+def canonical(value, inside: int = 0) -> bytes:
+    """A parsed JSON value in the canonical form of `docs/article-model.md`; `inside`
+    counts the objects and lists around it."""
     if value is None or isinstance(value, bool):
         return json.dumps(value).encode()
     if isinstance(value, (int, float)):
@@ -76,9 +79,12 @@ def canonical(value) -> bytes:
         return b'#' + struct.pack('>d', number + 0.0).hex().encode()
     if isinstance(value, str):
         return json.dumps(value, ensure_ascii=False).encode('utf-8')
+    inside += 1
+    if inside > DEEPEST:
+        raise ValueError(f'the values are nested more than {DEEPEST} deep')
     if isinstance(value, list):
-        return b'[' + b','.join(canonical(item) for item in value) + b']'
-    return b'{' + b','.join(canonical(key) + b':' + canonical(value[key])
+        return b'[' + b','.join(canonical(item, inside) for item in value) + b']'
+    return b'{' + b','.join(canonical(key) + b':' + canonical(value[key], inside)
                             for key in sorted(value)) + b'}'
 
 
@@ -481,6 +487,7 @@ CANONICAL = (
     '[5e-324, 2.2250738585072011e-308, 1e-400]',
     '"\\u0000\\u0001\\b\\t\\n\\u000b\\f\\r\\u001f\\u007f\\u00e9\\/"',
     '{"\\ud800\\udc00": 1, "\\uffff": 2, "B": 3, "a": 4, "": 5}',
+    '[' * DEEPEST + '1' + ']' * DEEPEST,
 )
 NO_CANONICAL = (
     ('a whole number of 2^53 or more', '[9007199254740992]'),
@@ -492,6 +499,7 @@ NO_CANONICAL = (
     ('a name twice in one object', '{"a": 1, "a": 1}'),
     ('a name twice, spelled two ways', '{"a": 1, "\\u0061": 1}'),
     ('half of a surrogate pair', '["\\ud800"]'),
+    ('lists nested one deeper than the format takes', '[' * (DEEPEST + 1) + ']' * (DEEPEST + 1)),
 )
 
 
@@ -527,6 +535,14 @@ def bad_models(good: dict, partial: dict) -> dict:
         ('a wrong block hash', {'set': {'/binary/sha256': 'sha256:' + '0' * 64}}),
         ('a later major version', {'set': {'/format': 'hertzforge-article-model/2'}}),
         ('an unknown member', {'set': {'/surprise': 1}}),
+        ('a list where an object belongs', {'set': {'/identity/unit': ['001']}}),
+        ('a computed model from hardware', {'set': {
+            '/provenance/made_by': 'computed', '/provenance/source': 'HARDWARE',
+            '/provenance/converted_from': {'format': 'hertzforge-plant-file',
+                                           'sha256': 'sha256:' + '1' * 64}}}),
+        ('a mode number of 2^32', {'set': {level + '/resonances/0/mode': 2**32}}),
+        ('a channel number of 2^32', {'set': {
+            '/identity/setup/channels/2/channel': 2**32, '/storage/full_gauges': [1, 2, 2**32]}}),
         ('a line spacing that is not the rate over the frame', {'set': {'/grid/df_hz': 8.001}}),
         ('a line count that is not the frame\'s', {'set': {'/grid/lines': 64}}),
         ('an odd frame', {'set': {'/grid/frame_length': 127}}),

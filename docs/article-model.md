@@ -45,6 +45,7 @@ it finished, with no closing survey, or no folder when it finished none.
 - **Units:** a gauge's are its row's `units`, a drive's are volts. An element of a spectral matrix
   is in the product of its two channels' units per hertz.
 - **Channels:** a channel is named everywhere in the header by its row's `channel` number.
+- **Channel and mode numbers** are integers from 1 to 4294967295 (2^32 - 1), here and in the ledger.
 - **Hashes** are written `sha256:` and 64 lower-case hex digits.
 - **Absence:** an optional member that does not apply or is not known is left out. It is never
   `null`, an empty string or a stand-in value. The one use of `null` is inside a list with one
@@ -148,7 +149,7 @@ A first dimension of 1 holds for every line.
 
 | Field | Type | Required | Content |
 |---|---|---|---|
-| `source` | string | yes | `HARDWARE` or `SIM`, from the station |
+| `source` | string | yes | `HARDWARE` or `SIM`, from the station. `SIM` for a computed model |
 | `made_by` | string | yes | `model_finder`, `stored_from_test` (what a test ended on), `converted` or `computed` (from a structure's definition, not measured) |
 | `measured` | time | yes | When the measurement began. For a computed model, when it was computed |
 | `run` | object | unless converted or computed | `run_uid`, `test` and, optionally, `folder` (the folder's name, not its path) of the run that measured it |
@@ -159,7 +160,8 @@ A first dimension of 1 holds for every line.
 
 A **`computed`** model is worked out from the definition of a simulated structure
 (`docs/plant-file.md`). Nothing was played or measured: its matrices, levels and times are what the
-definition gives, and it is no evidence of a test article.
+definition gives, and it is no evidence of a test article. Its `source` is always `SIM`, and a reader
+refuses one that says `HARDWARE`.
 
 A **time** is `unix` (seconds) and, optionally, `utc_offset_s`.
 
@@ -633,11 +635,16 @@ these does not hold:
 - there is no byte order mark, no name appears twice in one object, and no string holds half of a
   surrogate pair. Neither Python's `json` nor Rust's `serde_json` reports a repeated name by itself,
   so each reader checks for one;
+- objects and lists are nested at most 128 deep, the outermost counted as 1. A reader refuses a
+  deeper text in the same way as any other it does not take, whatever its JSON library would do. The
+  ledger has the same limit;
 - `format` has a major version it knows, and both hashes are right;
 - at a minor version it knows, the header fits the schema: an unknown member there is a mistake
   and is refused by name. A pattern holds for the whole string, a trailing line break included;
 - a member whose type is integer is written with no decimal point and no exponent. `5.0` there is
-  refused, though it hashes as `5` does and a JSON Schema accepts it;
+  refused, though it hashes as `5` does and a JSON Schema accepts it. A channel or mode number above
+  4294967295 is refused at any minor version, and so is a list where this page has an object, even one
+  that holds the object's values in their order;
 - `df_hz` is `sample_rate_hz / frame_length` to 1 part in 10^9, `lines` is `frame_length / 2 + 1`,
   and both bands are in order, with `validity.band` inside `grid.band`;
 - channel numbers are distinct, no two rows have one place (Matching Rows), and every channel named is

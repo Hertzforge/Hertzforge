@@ -305,6 +305,35 @@ def test_a_number_with_no_canonical_form_is_refused(value):
         am.canonical([value])
 
 
+def _nested(deep: int):
+    value = 1
+    for _ in range(deep):
+        value = [value]
+    return value
+
+
+def test_the_deepest_nesting_is_taken_and_one_more_is_refused(folder, tmp_path):
+    # a member of a later minor version may hold anything; the header is one level
+    _rehash(folder, lambda header: header.update(format_minor=1, x=_nested(am.MAX_DEPTH - 1)))
+    model = am.read(folder)
+    text = json.loads((folder / 'model.json').read_text(encoding='utf-8'))
+    text['x'] = _nested(am.MAX_DEPTH)
+    (folder / 'model.json').write_text(json.dumps(text), encoding='utf-8')
+    with pytest.raises(am.ArticleModelError, match='nested more than 128 deep'):
+        am.read(folder)
+    with pytest.raises(am.ArticleModelError, match='nested more than 128 deep'):
+        am.write(tmp_path / 'again', {**_taken_apart(model), 'x': _nested(2000)})
+
+
+@pytest.mark.parametrize('deep', [129, 900, 5000, 200_000])
+def test_nesting_past_the_limit_is_never_a_recursion_error(deep):
+    with pytest.raises(am.ArticleModelError, match='nested more than 128 deep'):
+        am.canonical(_nested(deep))
+    text = '{"it": ' + '[' * deep + ']' * deep + '}'
+    with pytest.raises(am.ArticleModelError, match='nested more than 128 deep'):
+        am._parse(text.encode(), 'it')
+
+
 # --- tampering ---
 
 
@@ -441,6 +470,19 @@ def test_a_later_minor_version_is_read_and_says_what_it_ignored(folder):
     text = (folder / 'model.json').read_text()
     (folder / 'model.json').write_text(text.replace('"rain": true', '"rain": false'))
     with pytest.raises(am.ArticleModelError, match='content_hash'):
+        am.read(folder)
+
+
+@pytest.mark.parametrize('change', [
+    lambda header: header['identity'].update(unit=['001']),
+    lambda header: header['levels'][1]['resonances'][0].update(mode=2**32),
+])
+def test_a_later_minor_version_keeps_the_kinds_of_the_members(folder, change):
+    def later(header):
+        header['format_minor'] = 1
+        change(header)
+    _rehash(folder, later)
+    with pytest.raises(am.ArticleModelError, match='is not object|at most 4294967295'):
         am.read(folder)
 
 

@@ -45,6 +45,8 @@ LEDGER_FORMAT = 'hertzforge-model-ledger/1'
 #: the minor version of both formats this module knows in full
 FORMAT_MINOR = 0
 CONVENTION = 'G = E[X X^H] per line'
+#: the most objects and lists that may be inside one another, the outermost counted
+MAX_DEPTH = 128
 
 #: copies of `schema/article-model.schema.json` and
 #: `schema/model-ledger.schema.json`, installed with the package
@@ -81,7 +83,30 @@ def canonical(value: Any) -> bytes:
     -------
     bytes
         The bytes. Two spellings of one value give the same ones.
+
+    Raises
+    ------
+    ArticleModelError
+        When the value has no canonical form, one nested more than `MAX_DEPTH`
+        deep among them.
     """
+    _check_depth(value, 'the JSON')
+    return _canonical(value)
+
+
+def _check_depth(value: Any, what: str) -> None:
+    """Refuse a value nested deeper than the format takes, before anything here
+    follows it down."""
+    level, depth = [value], 0
+    while level := [item for item in level if isinstance(item, (Mapping, list, tuple))]:
+        depth += 1
+        if depth > MAX_DEPTH:
+            raise ArticleModelError(f'{what} is nested more than {MAX_DEPTH} deep')
+        level = [inner for item in level
+                 for inner in (item.values() if isinstance(item, Mapping) else item)]
+
+
+def _canonical(value: Any) -> bytes:
     if value is None or isinstance(value, bool):
         return json.dumps(value).encode()
     if isinstance(value, (int, float)):
@@ -93,9 +118,9 @@ def canonical(value: Any) -> bytes:
             raise ArticleModelError('a string in the JSON holds half of a surrogate pair'
                                     ) from None
     if isinstance(value, (list, tuple)):
-        return b'[' + b','.join(canonical(item) for item in value) + b']'
+        return b'[' + b','.join(_canonical(item) for item in value) + b']'
     if isinstance(value, Mapping):
-        return b'{' + b','.join(canonical(key) + b':' + canonical(value[key])
+        return b'{' + b','.join(_canonical(key) + b':' + _canonical(value[key])
                                 for key in sorted(value)) + b'}'
     raise ArticleModelError(f'a {type(value).__name__} is not a JSON value')
 
@@ -133,7 +158,7 @@ def _sha256(data: bytes) -> str:
 
 def _parse(data: bytes, what: str) -> dict[str, Any]:
     """A file's one JSON object: no byte order mark, no name twice in an
-    object, and no `NaN` or `Infinity`."""
+    object, no `NaN` or `Infinity`, and nothing nested past `MAX_DEPTH`."""
     def pairs(items: list[tuple[str, Any]]) -> dict[str, Any]:
         out = dict(items)
         if len(out) != len(items):
@@ -151,10 +176,13 @@ def _parse(data: bytes, what: str) -> dict[str, Any]:
         value = json.loads(data.decode('utf-8'), object_pairs_hook=pairs, parse_constant=constant)
     except ArticleModelError:
         raise
-    except (ValueError, RecursionError) as error:
+    except RecursionError:
+        raise ArticleModelError(f'{what} is nested more than {MAX_DEPTH} deep') from None
+    except ValueError as error:
         raise ArticleModelError(f'{what} is not JSON: {error}') from None
     if not isinstance(value, dict):
         raise ArticleModelError(f'{what} is not a JSON object')
+    _check_depth(value, what)
     return value
 
 
@@ -170,13 +198,14 @@ def _schema(name: str) -> dict[str, Any]:
 @dataclass(frozen=True)
 class _Fault:
     """Where a value does not fit the schema and how; `unknown` when it is a
-    member the schema has no name for, `decimal` when it is a whole number
-    spelled as a decimal."""
+    member the schema has no name for, `kind` when it is not the kind of value
+    the member holds in every version: a list where an object belongs, a whole
+    number spelled as a decimal, a mode or channel number too large."""
 
     where: str
     reason: str
     unknown: bool = False
-    decimal: bool = False
+    kind: bool = False
 
     def __str__(self) -> str:
         return f'{self.where or "the object"} {self.reason}'
@@ -219,7 +248,8 @@ def _faults(value: Any, schema: Any, file: str, where: str = '') -> Iterator[_Fa
         if not any(_is(value, kind) for kind in kinds):
             decimal = ('integer' in kinds and isinstance(value, float) and value.is_integer())
             yield _Fault(where, 'is a whole number written with a decimal point or an exponent'
-                         if decimal else f'is not {" or ".join(kinds)}', decimal=decimal)
+                         if decimal else f'is not {" or ".join(kinds)}',
+                         kind=value is not None)
             return
     if 'const' in schema and not _same(value, schema['const']):
         yield _Fault(where, f'is {json.dumps(value)[:80]}, not {json.dumps(schema["const"])}')
@@ -262,7 +292,8 @@ def _number_faults(value: float, schema: Mapping[str, Any], where: str) -> Itera
                             ('exclusiveMaximum', lambda v, k: v >= k, 'below'),
                             ('multipleOf', lambda v, k: v % k != 0, 'a multiple of')):
         if key in schema and bad(value, schema[key]):
-            yield _Fault(where, f'is {value}, and it must be {words} {schema[key]}')
+            yield _Fault(where, f'is {value}, and it must be {words} {schema[key]}',
+                         kind=key == 'maximum' and schema.get('type') == 'integer')
 
 
 def _list_faults(value: list, schema: Mapping[str, Any], file: str,
@@ -313,9 +344,9 @@ def _check_form(value: dict[str, Any], what: str, expected: str,
     if not _is(minor, 'integer') or minor < 0:
         raise ArticleModelError(f'{what} has no "format_minor", a whole number')
     faults = list(_faults(value, _schema(schema), schema))
-    # how an integer is written is a rule of every version; the rest of the
-    # schema is only this one's
-    refused = faults if minor <= FORMAT_MINOR else [fault for fault in faults if fault.decimal]
+    # a known member's kind of value is a rule of every version; the rest of
+    # the schema is only this one's
+    refused = faults if minor <= FORMAT_MINOR else [fault for fault in faults if fault.kind]
     # an unknown member is named before anything it may have caused
     first = min(refused, key=lambda fault: not fault.unknown, default=None)
     if first is not None:
@@ -1337,6 +1368,7 @@ def write(folder: str | os.PathLike, header: Mapping[str, Any]) -> ArticleModel:
             return [put(item) for item in value]
         return value.item() if isinstance(value, np.generic) else value
 
+    _check_depth(header, 'the header')
     body = put(header)
     binary = bytes(data)
     made = {'format': FORMAT, 'format_minor': FORMAT_MINOR, 'content_hash': '',

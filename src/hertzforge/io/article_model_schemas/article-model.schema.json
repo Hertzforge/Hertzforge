@@ -7,7 +7,8 @@
   "$defs": {
     "text": {"type": "string", "pattern": "\\S"},
     "sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$", "maxLength": 71},
-    "channel": {"type": "integer", "minimum": 1},
+    "channel": {"type": "integer", "minimum": 1, "maximum": 4294967295},
+    "mode": {"type": "integer", "minimum": 1, "maximum": 4294967295},
     "channels": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/channel"}},
     "level_index": {"type": "integer", "minimum": 0},
     "positive": {"type": "number", "exclusiveMinimum": 0},
@@ -230,7 +231,13 @@
       },
       "if": {"properties": {"made_by": {"enum": ["converted", "computed"]}}},
       "then": {"required": ["converted_from"]},
-      "else": {"required": ["run"], "not": {"required": ["converted_from"]}}
+      "else": {"required": ["run"], "not": {"required": ["converted_from"]}},
+      "allOf": [
+        {
+          "if": {"properties": {"made_by": {"const": "computed"}}},
+          "then": {"properties": {"source": {"const": "SIM"}}}
+        }
+      ]
     },
     "grid": {
       "type": "object", "additionalProperties": false,
@@ -303,7 +310,7 @@
       "type": "object", "additionalProperties": false,
       "required": ["mode", "f_hz", "damping_ratio", "peak_response"],
       "properties": {
-        "mode": {"type": "integer", "minimum": 1},
+        "mode": {"$ref": "#/$defs/mode"},
         "f_hz": {"$ref": "#/$defs/positive"},
         "damping_ratio": {"$ref": "#/$defs/positive"},
         "peak_response": {"$ref": "#/$defs/per_channel"}
@@ -356,7 +363,7 @@
       "type": "object", "additionalProperties": false,
       "required": ["f_low_hz", "f_high_hz", "drive", "sweep_rate_hz_per_s", "frequency", "response", "drive_voltage"],
       "properties": {
-        "mode": {"type": "integer", "minimum": 1},
+        "mode": {"$ref": "#/$defs/mode"},
         "f_low_hz": {"$ref": "#/$defs/positive"},
         "f_high_hz": {"$ref": "#/$defs/positive"},
         "drive": {"$ref": "#/$defs/channel"},
@@ -490,7 +497,7 @@
       "type": "object", "additionalProperties": false,
       "required": ["mode", "f_before_hz", "f_after_hz", "shift_percent", "shift_bandwidths"],
       "properties": {
-        "mode": {"type": "integer", "minimum": 1},
+        "mode": {"$ref": "#/$defs/mode"},
         "f_before_hz": {"$ref": "#/$defs/positive"},
         "f_after_hz": {"$ref": "#/$defs/positive"},
         "shift_percent": {"type": "number"},
@@ -520,7 +527,7 @@
           "items": {
             "type": "object", "additionalProperties": false,
             "required": ["mode", "f_hz"],
-            "properties": {"mode": {"type": "integer", "minimum": 1}, "f_hz": {"$ref": "#/$defs/positive"}}
+            "properties": {"mode": {"$ref": "#/$defs/mode"}, "f_hz": {"$ref": "#/$defs/positive"}}
           }
         },
         "whole_band_median": {"$ref": "#/$defs/nonnegative"},
