@@ -98,8 +98,10 @@ pub(crate) struct Directions {
 pub(crate) struct Known(MatrixStack);
 
 impl Known {
-    pub(crate) fn everything(lines: usize, d: usize) -> Self {
-        Known(MatrixStack::identity(lines, d))
+    /// Of a level with no stored directions: what its drive matrix drove.
+    pub(crate) fn driven(drive: &HermitianStack, level: usize) -> Result<Self, ModelError> {
+        let of = driven(drive, level)?;
+        Self::new(drive.n(), of.vectors.data(), &of.source)
     }
 
     /// From a level's directions, `lines * d * d`, and their sources.
@@ -133,6 +135,36 @@ fn linear(e: linalg::LinalgError) -> ModelError {
     ModelError::Unavailable(e.to_string())
 }
 
+/// The directions of a level that stored none: its drive matrix's eigenvectors, each measured at
+/// that level when its eigenvalue is above `D * 2^-52` times the line's largest, and unknown when
+/// not.
+fn driven(drive: &HermitianStack, level: usize) -> Result<Directions, ModelError> {
+    let (lines, d) = (drive.lines(), drive.n());
+    let e = linalg::eigh(drive).map_err(linear)?;
+    let mut out = Directions {
+        vectors: MatrixStack::zeros(lines, d, d),
+        source: vec![-1; lines * d],
+        power: vec![0.0; lines * d],
+    };
+    for line in 0..lines {
+        // Ascending from the solver, largest first here.
+        let values = &e.values[line * d..(line + 1) * d];
+        let floor = (d as f64 * f64::EPSILON * values[d - 1]).max(0.0);
+        for j in 0..d {
+            let from = d - 1 - j;
+            for r in 0..d {
+                let x = e.vectors.get(line, r, from);
+                out.vectors.set(line, r, j, x);
+            }
+            if values[from] > floor {
+                out.source[line * d + j] = level as i32;
+                out.power[line * d + j] = values[from];
+            }
+        }
+    }
+    Ok(out)
+}
+
 impl ArticleModel {
     /// The cross spectrum of a random level with its applied delay taken out.
     pub fn aligned_cross(&self, level: usize) -> Result<MatrixStack, ModelError> {
@@ -150,8 +182,8 @@ impl ArticleModel {
     pub(crate) fn directions(&self, level: usize) -> Result<Directions, ModelError> {
         let m = &self.random(level)?.matrices;
         let drive = self.drive_matrix(level)?;
-        let (lines, d) = (drive.lines(), drive.n());
         if let (Some(v), Some(s)) = (&m.directions, &m.direction_source) {
+            let (lines, d) = (drive.lines(), drive.n());
             let vectors = self.matrix(v)?;
             let power = (0..lines * d)
                 .map(|k| rules::quadratic(&drive, k / d, vectors.line(k / d), k % d, k % d).re)
@@ -162,29 +194,7 @@ impl ArticleModel {
                 power,
             });
         }
-        let e = linalg::eigh(&drive).map_err(linear)?;
-        let mut out = Directions {
-            vectors: MatrixStack::zeros(lines, d, d),
-            source: vec![-1; lines * d],
-            power: vec![0.0; lines * d],
-        };
-        for line in 0..lines {
-            // Ascending from the solver, largest first here.
-            let values = &e.values[line * d..(line + 1) * d];
-            let floor = (d as f64 * f64::EPSILON * values[d - 1]).max(0.0);
-            for j in 0..d {
-                let from = d - 1 - j;
-                for r in 0..d {
-                    let x = e.vectors.get(line, r, from);
-                    out.vectors.set(line, r, j, x);
-                }
-                if values[from] > floor {
-                    out.source[line * d + j] = level as i32;
-                    out.power[line * d + j] = values[from];
-                }
-            }
-        }
-        Ok(out)
+        driven(&drive, level)
     }
 
     /// The response of a random level.
@@ -263,9 +273,7 @@ impl ArticleModel {
                     let all = times(cross.line(line), &v).into_iter();
                     all.map(|x| x / p).collect()
                 } else {
-                    // The rules have the source know the whole of it. One with no
-                    // record of its directions and a drive that did not play passes
-                    // them and does not.
+                    // The rules have the source know the whole of it.
                     match earlier.get(source).and_then(Option::as_ref) {
                         Some(from) if from.known.whole(line, &v) => times(from.sum.line(line), &v),
                         _ => {
@@ -302,8 +310,8 @@ impl ArticleModel {
         Ok(shares(&explained, &auto))
     }
 
-    /// Ordinary coherence of a gauge with each drive alone, a value per line and
-    /// drive (`lines * drives`), from this level's own matrices:
+    /// Pairwise ordinary coherence: of a gauge with each drive alone, a value per
+    /// line and drive (`lines * drives`), from this level's own matrices:
     /// `|G_rd|^2 / (G_rr G_dd)`, and 0 where either autospectrum is not positive.
     /// With partly coherent drives these overlap, so they do not add up to the
     /// multiple coherence.

@@ -4,7 +4,7 @@
 //! The calculation is pure: slices in, a [`Check`] out. In order:
 //!
 //! 1. One delay common to every gauge and drive is fitted between the two responses and taken
-//!    out ([`Delay`]), so a change of the station's timing is not read as a change of the article.
+//!    out ([`crate::delay`]), so a change of the station's timing is not read as a change of the article.
 //! 2. On each line the **change** is the size of the difference over the size of the stored
 //!    response, both Frobenius norms over the gauges and the drive directions the burst measured:
 //!    `r(f) = |H_m e^(+j 2 pi f d) - H_s| / |H_s|`.
@@ -25,12 +25,23 @@
 //! place of `n` allows for the coherence itself being an estimate that `D` drives were fitted to.
 //! Both responses are estimates, so their errors add.
 //!
-//! The change is a ratio of sums over gauges, so gauges in different units must be scaled to
-//! comparable size by the caller, or the largest numbers decide the reading.
+//! The change is a ratio of sums over gauges, so the caller first scales gauges in different units
+//! to comparable size, with [`unit_scales`] and [`scaled`], or the largest numbers decide the
+//! reading.
 
+use crate::delay;
+use crate::ledger::{self, Gauge, Judgment};
+use crate::ModelError;
 use num_complex::Complex64;
 use std::f64::consts::PI;
 use std::fmt;
+
+pub use crate::delay::DelayFit;
+pub use crate::header::{
+    ChannelRow, GateBasis, Gates, Reading, ResonanceAppeared, ResonanceGone, ResonanceShift,
+    ThirdOctave,
+};
+pub use crate::ledger::{Pattern, SetupState, Verdict};
 
 /// The name and version of the definition a [`Reading`] is worked out by. Readings are compared
 /// only when theirs are the same, so a change to a formula or a threshold of the reading changes
@@ -56,10 +67,6 @@ const SIGNIFICANCE_Z: f64 = 2.326_347_9;
 /// A third-octave band with fewer lines than this joins the next one up.
 const MIN_BAND_LINES: usize = 5;
 
-/// The longest delay looked for, seconds.
-const MAX_DELAY_S: f64 = 0.05;
-/// A better fit by less than this is rounding.
-const ROUNDING: f64 = 1e-12;
 /// A delay is a finding when it turns the phase of the highest line by this much, radians.
 const DELAY_PHASE_RAD: f64 = 0.25;
 /// And when one delay explains the lines at least this well.
@@ -155,21 +162,22 @@ pub enum GaugeCondition {
     LeftOut,
 }
 
-/// The setup against the model's. Only `Same` is judged.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Setup {
-    Same,
-    Remounted,
-    OtherUnit,
-    Partial,
-}
-
 /// One entry of the stored resonance table.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Resonance {
     pub mode: u32,
     pub f_hz: f64,
     pub damping_ratio: f64,
+}
+
+impl From<&crate::header::Resonance> for Resonance {
+    fn from(r: &crate::header::Resonance) -> Self {
+        Self {
+            mode: r.mode,
+            f_hz: r.f_hz,
+            damping_ratio: r.damping_ratio,
+        }
+    }
 }
 
 /// Everything the check compares. Matrices are flat, line-major: element `(line, gauge, drive)`
@@ -196,27 +204,8 @@ pub struct CheckInput<'a> {
     /// The stored resonance table.
     pub resonances: &'a [Resonance],
     pub gates: Gates,
-    pub setup: Setup,
-}
-
-/// The delay common to every gauge and drive between the two responses.
-///
-/// With `c(f) = sum conj(H_s) H_m` and `w = |c| / (|H_s| |H_m|)`, `fitted_s` is the `d` that
-/// maximizes `|sum w (c / |c|) e^(+j 2 pi f d)| / sum w`, and `strength` is that maximum.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Delay {
-    /// Seconds, positive when the measured response is the later.
-    pub fitted_s: f64,
-    /// How well one delay explains the lines, 0 to 1.
-    pub strength: f64,
-}
-
-/// The third-octave band whose median change is the largest.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct WorstThirdOctave {
-    /// The band's nominal center.
-    pub center_hz: f64,
-    pub value: f64,
+    /// The setup against the model's. Only `Same` is judged.
+    pub setup: SetupState,
 }
 
 /// How one resonance found in both responses changed.
@@ -224,75 +213,36 @@ pub struct WorstThirdOctave {
 /// Both responses are fitted alike, on the lines around the resonance and over all gauges and
 /// drives at once, with `H_e(f) = N_e(f) / (k - f^2 + j c f)`: one pole shared by every element
 /// and a quadratic `N_e` for each. `f = sqrt(k)`, and the damping ratio is `c / (2 sqrt(k))`.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ResonanceShift {
-    pub mode: u32,
-    pub f_before_hz: f64,
-    pub f_after_hz: f64,
-    /// Percent of the frequency before.
-    pub shift_percent: f64,
-    /// The shift over `2 * damping_ratio * f_before_hz`, with the stored table's damping.
-    pub shift_bandwidths: f64,
+#[derive(Clone, Copy)]
+struct Shift {
+    mode: u32,
+    f_before_hz: f64,
+    f_after_hz: f64,
+    /// `2 * damping_ratio * f_before_hz`, with the stored table's damping.
+    bandwidth_hz: f64,
     /// Change of the fitted response's size at its own resonance.
-    pub peak_change_db: f64,
-    pub damping_before: f64,
-    pub damping_after: f64,
+    peak_change_db: f64,
+    damping_before: f64,
+    damping_after: f64,
     /// Whether the shift is more than the fit's own scatter.
-    pub moved: bool,
+    moved: bool,
 }
 
-/// A resonance the burst shows clearly and the stored response does not have.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ResonanceAppeared {
-    pub f_hz: f64,
-    pub damping_ratio: f64,
-}
-
-/// A resonance of the stored table that the stored response shows clearly and the burst does not.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ResonanceGone {
-    pub mode: u32,
-    /// The stored table's frequency.
-    pub f_hz: f64,
-}
-
-/// How far the measured response is from the stored one.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Reading {
-    /// The definition the reading was worked out by: [`METHOD`].
-    pub method: &'static str,
-    /// The median change over the lines compared.
-    pub whole_band_median: f64,
-    /// The figure the verdict is judged on. One resonance that moved barely changes the whole
-    /// band's median, and shows here.
-    pub worst_third_octave: WorstThirdOctave,
-    /// One entry per stored resonance found in both.
-    pub resonance_shifts: Vec<ResonanceShift>,
-    pub resonances_appeared: Vec<ResonanceAppeared>,
-    pub resonances_gone: Vec<ResonanceGone>,
-    /// The fraction of lines whose change noise would reach about one time in a hundred.
-    ///
-    /// On a line, `|dH|^2` over its expected value (the module's noise formula, summed over the
-    /// gauges and both responses) is compared with the 99th percentile of chi-square over its
-    /// degrees of freedom, `2 m (sum N_i)^2 / sum N_i^2` for gauge noises `N_i`.
-    pub significant_line_fraction: f64,
-}
-
-/// Where a pair of gates came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GateBasis {
-    /// The opening repeat.
-    Repeat,
-    /// No repeat: the tightest gates.
-    Floor,
-}
-
-/// The gates on the worst third-octave band.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Gates {
-    pub current_below: f64,
-    pub changed_above: f64,
-    pub basis: GateBasis,
+impl Shift {
+    fn reading(&self) -> ResonanceShift {
+        let shift = self.f_after_hz - self.f_before_hz;
+        ResonanceShift {
+            mode: self.mode,
+            f_before_hz: self.f_before_hz,
+            f_after_hz: self.f_after_hz,
+            shift_percent: 100.0 * shift / self.f_before_hz,
+            shift_bandwidths: shift / self.bandwidth_hz,
+            peak_change_db: Some(self.peak_change_db),
+            damping_before: Some(self.damping_before),
+            damping_after: Some(self.damping_after),
+            moved: Some(self.moved),
+        }
+    }
 }
 
 impl Default for Gates {
@@ -302,6 +252,24 @@ impl Default for Gates {
             current_below: LOWER_RANGE.0,
             changed_above: UPPER_RANGE.0,
             basis: GateBasis::Floor,
+        }
+    }
+}
+
+impl Gates {
+    /// The verdict these gates give a reading of the model's own setup. A resonance that appeared
+    /// or went is `Changed` at any value; otherwise the worst third-octave band is `Current` below
+    /// the lower gate, `Changed` above the upper one, and `Drifted` between them.
+    pub fn judge(&self, reading: &Reading) -> Verdict {
+        let value = reading.worst_third_octave.value;
+        let same_table =
+            reading.resonances_appeared.is_empty() && reading.resonances_gone.is_empty();
+        if !same_table || value > self.changed_above {
+            Verdict::Changed
+        } else if value < self.current_below {
+            Verdict::Current
+        } else {
+            Verdict::Drifted
         }
     }
 }
@@ -322,100 +290,17 @@ pub fn gates_from_repeat(repeat: &Reading) -> Gates {
     }
 }
 
-/// What the check decided.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Verdict {
-    /// Below the lower gate.
-    Current,
-    /// Between the gates.
-    Drifted,
-    /// Above the upper gate, or a resonance appeared or went.
-    Changed,
-    /// A fault of the input or the setup and not the article: a gauge is missing, saturated or
-    /// lost its coherence, or the drives' gains explain the whole change.
-    NotJudgedSetup,
-    /// Too few averages, coherence low on every gauge, or a worst band noise could have made.
-    NotJudgedBurst,
-    /// The setup is not the model's, so the reading was not judged.
-    ComparedOnly,
-}
-
-impl Verdict {
-    /// The ledger's name.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Current => "current",
-            Self::Drifted => "drifted",
-            Self::Changed => "changed",
-            Self::NotJudgedSetup => "not_judged_setup",
-            Self::NotJudgedBurst => "not_judged_burst",
-            Self::ComparedOnly => "compared_only",
-        }
-    }
-}
-
-/// What a finding reads as: the ledger's patterns.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Pattern {
-    /// The article or its fixture.
-    ResonanceMoved,
-    /// The article or its fixture. One finding for each of the reading's `resonances_appeared`,
-    /// in that order.
-    ResonanceAppeared,
-    /// The article or its fixture.
-    ResonanceGone,
-    /// The input: a gain on the drives explains the change and no resonance moved.
-    CommonGain,
-    /// That sensor, its cable or its mounting.
-    OneGauge,
-    /// Gauges disagree below the first resonance: a sensor or the mounting.
-    LowFrequencyDisagreement,
-    /// Timing.
-    DelayChanged,
-    GaugeMissing,
-    CoherenceLost,
-    /// A change that fits none of these. [`Finding::detail`] may say more.
-    Unsorted,
-}
-
-impl Pattern {
-    /// The ledger's name.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::ResonanceMoved => "resonance_moved",
-            Self::ResonanceAppeared => "resonance_appeared",
-            Self::ResonanceGone => "resonance_gone",
-            Self::CommonGain => "common_gain",
-            Self::OneGauge => "one_gauge",
-            Self::LowFrequencyDisagreement => "low_frequency_disagreement",
-            Self::DelayChanged => "delay_changed",
-            Self::GaugeMissing => "gauge_missing",
-            Self::CoherenceLost => "coherence_lost",
-            Self::Unsorted => "unsorted",
-        }
-    }
-}
-
-/// What a finding is beyond its pattern, where the ledger has no pattern of its own for it.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Detail {
-    /// The resonance kept its frequency, and its damping and peak changed.
-    DampingChanged,
-    /// The gauge clipped.
-    Saturated,
-    /// The gain came with a reversal of sign.
-    PolarityReversed,
-}
-
 /// One thing that changed. Gauges are indices into the input, from 0; modes are the stored
 /// table's numbers.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Finding {
     pub pattern: Pattern,
-    pub detail: Option<Detail>,
     pub gauges: Vec<usize>,
     pub modes: Vec<u32>,
+    /// Of the gauges or the drive, or of the peak of a resonance whose damping changed.
     pub gain_change_db: Option<f64>,
+    /// Whether the gain came with a reversal of sign.
+    pub reversed: bool,
     pub delay_change_s: Option<f64>,
 }
 
@@ -423,10 +308,10 @@ impl Finding {
     fn new(pattern: Pattern) -> Self {
         Self {
             pattern,
-            detail: None,
             gauges: Vec::new(),
             modes: Vec::new(),
             gain_change_db: None,
+            reversed: false,
             delay_change_s: None,
         }
     }
@@ -463,9 +348,127 @@ pub struct Check {
     /// What changed. Empty when nothing did.
     pub sorting: Vec<Finding>,
     pub extent: Extent,
-    pub delay: Option<Delay>,
+    /// The common delay taken out, when one could be fitted.
+    pub delay: Option<DelayFit>,
     /// What noise alone would make the worst band read.
     pub worst_band_noise: Option<f64>,
+}
+
+impl Check {
+    /// What a ledger entry keeps of this check. `gauges` and `drives` are the model's rows in the
+    /// order of the input the check was given.
+    pub fn judgment(
+        &self,
+        gauges: &[&ChannelRow],
+        drives: &[&ChannelRow],
+    ) -> Result<Judgment, ModelError> {
+        let row = |rows: &[&ChannelRow], at: usize| -> Result<Gauge, ModelError> {
+            let row = rows.get(at).ok_or_else(|| {
+                ModelError::Unavailable(format!(
+                    "the check names row {at}, counted from 0, and {} rows were given",
+                    rows.len()
+                ))
+            })?;
+            Ok(Gauge {
+                channel: row.channel,
+                node: row.node,
+                direction: row.direction.clone(),
+            })
+        };
+        let finding = |f: &Finding| -> Result<ledger::Finding, ModelError> {
+            let named: Result<Vec<Gauge>, ModelError> =
+                f.gauges.iter().map(|&g| row(gauges, g)).collect();
+            Ok(ledger::Finding {
+                pattern: f.pattern,
+                gauges: Some(named?).filter(|g| !g.is_empty()),
+                modes: Some(f.modes.clone()).filter(|m| !m.is_empty()),
+                gain_change_db: f.gain_change_db,
+                delay_change_s: f.delay_change_s,
+                note: f.reversed.then(|| "The sign is reversed".into()),
+            })
+        };
+        let extent = match self.extent {
+            Extent::Nowhere => ledger::Extent::Nowhere,
+            Extent::OneGauge { gauge } => ledger::Extent::OneGauge {
+                gauge: row(gauges, gauge)?,
+            },
+            Extent::OneDrive { drive } => ledger::Extent::OneDrive {
+                drive: row(drives, drive)?.channel,
+            },
+            Extent::OneBand {
+                first_center_hz,
+                last_center_hz,
+            } => ledger::Extent::OneBand {
+                first_center_hz,
+                last_center_hz,
+            },
+            Extent::Everywhere => ledger::Extent::Everywhere,
+        };
+        Ok(Judgment {
+            reading: self.reading.clone(),
+            gates: self.gates,
+            verdict: self.verdict,
+            sorting: self.sorting.iter().map(finding).collect::<Result<_, _>>()?,
+            // Nothing was compared without a reading, so nothing is said of where.
+            extent: self.reading.is_some().then_some(extent),
+            worst_band_noise: self.worst_band_noise,
+        })
+    }
+}
+
+/// What each gauge's response is divided by before a check, so that gauges in different units
+/// count alike: 1 for every gauge when the rows have one unit, and otherwise the root mean square
+/// of the stored response's elements over the gauges with that gauge's unit, every drive and every
+/// line that is a number. `stored` is `[line, gauge, drive]`, `gauges` its rows. The scale comes
+/// from the stored response alone, so it is the same for every check of one model.
+pub fn unit_scales(
+    gauges: &[&ChannelRow],
+    drives: usize,
+    stored: &[Complex64],
+) -> Result<Vec<f64>, CheckError> {
+    if gauges.is_empty() || drives == 0 || stored.is_empty() {
+        return Err(CheckError::Empty);
+    }
+    let per_line = gauges.len() * drives;
+    if !stored.len().is_multiple_of(per_line) {
+        return Err(CheckError::Shape {
+            what: "stored",
+            expected: stored.len().next_multiple_of(per_line),
+            found: stored.len(),
+        });
+    }
+    if gauges.iter().all(|r| r.units == gauges[0].units) {
+        return Ok(vec![1.0; gauges.len()]);
+    }
+    let size = |row: &&ChannelRow| {
+        let (mut sum, mut count) = (0.0, 0usize);
+        for line in stored.chunks_exact(per_line) {
+            for (h, r) in line.chunks_exact(drives).zip(gauges) {
+                if r.units == row.units && h.iter().all(|x| x.is_finite()) {
+                    sum += h.iter().map(|x| x.norm_sqr()).sum::<f64>();
+                    count += drives;
+                }
+            }
+        }
+        let rms = (sum / count.max(1) as f64).sqrt();
+        if rms > 0.0 {
+            rms
+        } else {
+            1.0
+        }
+    };
+    Ok(gauges.iter().map(size).collect())
+}
+
+/// A response, `[line, gauge, drive]`, with each gauge's divided by its scale from
+/// [`unit_scales`]. The stored and the measured response take the same scales; coherence has no
+/// unit and takes none.
+pub fn scaled(response: &[Complex64], drives: usize, scales: &[f64]) -> Vec<Complex64> {
+    response
+        .iter()
+        .enumerate()
+        .map(|(at, h)| h / scales[at / drives % scales.len()])
+        .collect()
 }
 
 /// Compares the burst's response with the stored one.
@@ -481,18 +484,17 @@ pub fn check(input: &CheckInput<'_>) -> Result<Check, CheckError> {
         match condition {
             GaugeCondition::LeftOut => continue,
             GaugeCondition::Missing => {
-                faults.push(gauge_fault(Pattern::GaugeMissing, g, None));
+                faults.push(gauge_fault(Pattern::GaugeMissing, g));
                 continue;
             }
             GaugeCondition::Saturated => {
-                let detail = Some(Detail::Saturated);
-                faults.push(gauge_fault(Pattern::CoherenceLost, g, detail));
+                faults.push(gauge_fault(Pattern::GaugeSaturated, g));
                 continue;
             }
             GaugeCondition::Ok => {}
         }
         if is_dead(input, g) {
-            faults.push(gauge_fault(Pattern::GaugeMissing, g, None));
+            faults.push(gauge_fault(Pattern::GaugeMissing, g));
         } else if lost_coherence(input, g) {
             lost.push(g);
         } else {
@@ -505,7 +507,7 @@ pub fn check(input: &CheckInput<'_>) -> Result<Check, CheckError> {
         used = std::mem::take(&mut lost);
     }
     for &g in &lost {
-        faults.push(gauge_fault(Pattern::CoherenceLost, g, None));
+        faults.push(gauge_fault(Pattern::CoherenceLost, g));
     }
 
     let averages = input.burst.averages;
@@ -543,12 +545,12 @@ pub fn check(input: &CheckInput<'_>) -> Result<Check, CheckError> {
     let (worst, noise) = worst_band(&bands, &whole);
     let resonances = compare_resonances(&pair);
     let reading = Reading {
-        method: METHOD,
+        method: METHOD.into(),
         whole_band_median: median_of(whole.iter().map(|c| c.ratio)),
-        worst_third_octave: worst,
+        worst_third_octave: worst.clone(),
         significant_line_fraction: whole.iter().filter(|c| c.significant).count() as f64
             / whole.len() as f64,
-        resonance_shifts: resonances.shifts.clone(),
+        resonance_shifts: resonances.shifts.iter().map(Shift::reading).collect(),
         resonances_appeared: resonances.appeared.clone(),
         resonances_gone: resonances.gone.clone(),
     };
@@ -575,20 +577,19 @@ pub fn check(input: &CheckInput<'_>) -> Result<Check, CheckError> {
         Verdict::NotJudgedSetup
     } else if burst_lost || burst_short {
         Verdict::NotJudgedBurst
-    } else if input.setup != Setup::Same {
+    } else if input.setup != SetupState::Same {
         Verdict::ComparedOnly
     } else if input_gain {
         Verdict::NotJudgedSetup
-    } else if !resonances.appeared.is_empty() || !resonances.gone.is_empty() {
-        Verdict::Changed
-    } else if worst.value < input.gates.current_below {
-        Verdict::Current
-    } else if worst.value < NOISE_MARGIN * noise {
-        Verdict::NotJudgedBurst
-    } else if worst.value > input.gates.changed_above {
-        Verdict::Changed
     } else {
-        Verdict::Drifted
+        let judged = input.gates.judge(&reading);
+        let came_or_went = !resonances.appeared.is_empty() || !resonances.gone.is_empty();
+        let in_noise = worst.value < NOISE_MARGIN * noise;
+        if judged != Verdict::Current && !came_or_went && in_noise {
+            Verdict::NotJudgedBurst
+        } else {
+            judged
+        }
     };
     Ok(Check {
         verdict,
@@ -596,7 +597,7 @@ pub fn check(input: &CheckInput<'_>) -> Result<Check, CheckError> {
         gates: input.gates,
         sorting,
         extent,
-        delay: Some(delay),
+        delay,
         worst_band_noise: Some(noise),
     })
 }
@@ -701,9 +702,8 @@ fn is_orthonormal(v: &[Complex64], drives: usize) -> bool {
     })
 }
 
-fn gauge_fault(pattern: Pattern, gauge: usize, detail: Option<Detail>) -> Finding {
+fn gauge_fault(pattern: Pattern, gauge: usize) -> Finding {
     Finding {
-        detail,
         gauges: vec![gauge],
         ..Finding::new(pattern)
     }
@@ -812,31 +812,29 @@ impl<'a> Pair<'a> {
     }
 
     /// Fits the common delay and takes it out of the measured response.
-    fn align(&mut self) -> Delay {
-        let mut lines = Vec::with_capacity(self.lines.len());
-        for &b in &self.lines {
-            let (mut c, mut s2, mut m2) = (Complex64::default(), 0.0, 0.0);
-            for &g in &self.used {
+    fn align(&mut self) -> Option<DelayFit> {
+        let freqs = self.input.freqs_hz;
+        let line = |&b: &usize| {
+            let both = self.used.iter().flat_map(|&g| {
                 let s = self.row(&self.stored_seen, b, g);
-                let m = self.row(&self.measured_seen, b, g);
-                c += dot(s, m);
-                s2 += self.power(&self.stored_seen, b, g);
-                m2 += self.power(&self.measured_seen, b, g);
-            }
-            let size = (s2 * m2).sqrt();
-            if size > 0.0 {
-                lines.push((self.input.freqs_hz[b], c / size));
-            }
-        }
-        let delay = fit_delay(&lines);
+                s.iter().zip(self.row(&self.measured_seen, b, g))
+            });
+            Some((freqs[b], delay::term(both)?))
+        };
+        let lines: Vec<(f64, Complex64)> = self.lines.iter().filter_map(line).collect();
+        let spacing = freqs
+            .windows(2)
+            .map(|w| w[1] - w[0])
+            .fold(f64::INFINITY, f64::min);
+        let fit = delay::search(&lines, delay::limit_s(spacing))?;
         let per_line = self.input.gauges * self.input.drives;
         for h in [&mut self.measured, &mut self.measured_seen] {
-            for (row, f) in h.chunks_exact_mut(per_line).zip(self.input.freqs_hz) {
-                let turn = Complex64::from_polar(1.0, 2.0 * PI * f * delay.fitted_s);
+            for (row, f) in h.chunks_exact_mut(per_line).zip(freqs) {
+                let turn = Complex64::from_polar(1.0, 2.0 * PI * f * fit.fitted_s);
                 row.iter_mut().for_each(|x| *x *= turn);
             }
         }
-        delay
+        Some(fit)
     }
 
     /// The expected `|dH_i|^2` of a gauge's row over the measured directions, from both
@@ -1047,82 +1045,6 @@ fn chi_square_limit(degrees: f64) -> f64 {
     (1.0 - v + SIGNIFICANCE_Z * v.sqrt()).powi(3)
 }
 
-/// Each line is its frequency and `w c / |c|` ([`Delay`]).
-fn fit_delay(lines: &[(f64, Complex64)]) -> Delay {
-    let total: f64 = lines.iter().map(|(_, c)| c.norm()).sum();
-    let none = Delay {
-        fitted_s: 0.0,
-        strength: 0.0,
-    };
-    if total <= 0.0 {
-        return none;
-    }
-    let score = |d: f64| {
-        let turned = |(f, c): &(f64, Complex64)| c * Complex64::from_polar(1.0, 2.0 * PI * f * d);
-        lines.iter().map(turned).sum::<Complex64>().norm() / total
-    };
-    let zero = Delay {
-        fitted_s: 0.0,
-        strength: score(0.0),
-    };
-    if lines.len() < 2 {
-        return zero;
-    }
-    let span = lines[lines.len() - 1].0 - lines[0].0;
-    let spacing = lines
-        .windows(2)
-        .map(|w| w[1].0 - w[0].0)
-        .fold(f64::INFINITY, f64::min);
-    // Lines this far apart cannot tell a delay from one a whole turn a line longer. The peak in
-    // delay is 2 / span wide, so eight steps to 1 / span cannot step over it.
-    let step = 1.0 / (8.0 * span);
-    let steps = ((0.5 / spacing).min(MAX_DELAY_S) / step).floor() as i64;
-    // One turn a step for each line: the scan is most of a check's time.
-    let turns: Vec<Complex64> = lines
-        .iter()
-        .map(|(f, _)| Complex64::from_polar(1.0, 2.0 * PI * f * step))
-        .collect();
-    let mut best = (0.0, zero.strength);
-    for side in [1.0, -1.0] {
-        let mut now: Vec<Complex64> = lines.iter().map(|(_, c)| *c).collect();
-        for k in 1..=steps {
-            let mut sum = Complex64::default();
-            for (x, turn) in now.iter_mut().zip(&turns) {
-                *x *= Complex64::new(turn.re, side * turn.im);
-                sum += *x;
-            }
-            let s = sum.norm() / total;
-            if s > best.1 + ROUNDING {
-                best = (side * k as f64 * step, s);
-            }
-        }
-    }
-    // Golden section inside the step on each side.
-    let shrink = (5f64.sqrt() - 1.0) / 2.0;
-    let (mut lo, mut hi) = (best.0 - step, best.0 + step);
-    let (mut a, mut b) = (hi - shrink * (hi - lo), lo + shrink * (hi - lo));
-    let (mut sa, mut sb) = (score(a), score(b));
-    for _ in 0..40 {
-        if sa >= sb {
-            (hi, b, sb) = (b, a, sa);
-            a = hi - shrink * (hi - lo);
-            sa = score(a);
-        } else {
-            (lo, a, sa) = (a, b, sb);
-            b = lo + shrink * (hi - lo);
-            sb = score(b);
-        }
-    }
-    let d = 0.5 * (lo + hi);
-    let s = score(d);
-    // Two equal responses have no delay, and rounding must not give them one.
-    let (fitted_s, strength) = if s > best.1 + ROUNDING { (d, s) } else { best };
-    Delay {
-        fitted_s,
-        strength: strength.min(1.0),
-    }
-}
-
 /// A third-octave band: its nominal center and its places in the list of compared lines.
 struct Band {
     center_hz: f64,
@@ -1170,8 +1092,8 @@ fn nominal_center(k: i32) -> f64 {
 }
 
 /// The band with the largest median change, and the median of what noise reads in it.
-fn worst_band(bands: &[Band], change: &[Change]) -> (WorstThirdOctave, f64) {
-    let mut worst = WorstThirdOctave {
+fn worst_band(bands: &[Band], change: &[Change]) -> (ThirdOctave, f64) {
+    let mut worst = ThirdOctave {
         center_hz: bands.first().map_or(0.0, |b| b.center_hz),
         value: -1.0,
     };
@@ -1179,7 +1101,7 @@ fn worst_band(bands: &[Band], change: &[Change]) -> (WorstThirdOctave, f64) {
     for band in bands {
         let (value, n) = band_median(band, |at| Some(change[at])).unwrap_or((0.0, 0.0));
         if value > worst.value {
-            worst = WorstThirdOctave {
+            worst = ThirdOctave {
                 center_hz: band.center_hz,
                 value,
             };
@@ -1252,15 +1174,15 @@ fn sort_change(
     bands: &[Band],
     resonances: &Resonances,
     extent: Extent,
-    delay: Delay,
+    delay: Option<DelayFit>,
     is_change: bool,
     out: &mut Vec<Finding>,
 ) {
     let gates = &pair.input.gates;
     let highest = pair.input.freqs_hz[pair.lines[pair.lines.len() - 1]];
-    if 2.0 * PI * highest * delay.fitted_s.abs() >= DELAY_PHASE_RAD
-        && delay.strength >= DELAY_STRENGTH
-    {
+    if let Some(delay) = delay.filter(|d| {
+        2.0 * PI * highest * d.fitted_s.abs() >= DELAY_PHASE_RAD && d.strength >= DELAY_STRENGTH
+    }) {
         out.push(Finding {
             delay_change_s: Some(delay.fitted_s),
             ..Finding::new(Pattern::DelayChanged)
@@ -1273,19 +1195,18 @@ fn sort_change(
         let damped = shift.peak_change_db.abs() >= DAMPING_PEAK_DB
             && (factor >= DAMPING_FACTOR || factor <= 1.0 / DAMPING_FACTOR)
             && (factor > 1.0) == (shift.peak_change_db < 0.0);
-        let (pattern, detail) = if shift.moved {
+        let (pattern, peak) = if shift.moved {
             (Pattern::ResonanceMoved, None)
         } else if damped {
-            (Pattern::Unsorted, Some(Detail::DampingChanged))
+            (Pattern::DampingChanged, Some(shift.peak_change_db))
         } else {
             continue;
         };
         article = true;
         out.push(Finding {
-            detail,
             gauges: gauges_changed_near(pair, shift),
             modes: vec![shift.mode],
-            gain_change_db: detail.map(|_| shift.peak_change_db),
+            gain_change_db: peak,
             ..Finding::new(pattern)
         });
     }
@@ -1305,7 +1226,7 @@ fn sort_change(
     }
 
     let gain_finding = |pattern, gauges, gain: Option<f64>| Finding {
-        detail: gain.filter(|g| *g < 0.0).map(|_| Detail::PolarityReversed),
+        reversed: gain.is_some_and(|g| g < 0.0),
         gauges,
         gain_change_db: gain
             .map(|g| 20.0 * g.abs().log10())
@@ -1350,7 +1271,7 @@ fn sort_change(
 
 /// The gauges whose own change is over the gate on the lines within a bandwidth or so of a
 /// resonance, before or after.
-fn gauges_changed_near(pair: &Pair<'_>, shift: &ResonanceShift) -> Vec<usize> {
+fn gauges_changed_near(pair: &Pair<'_>, shift: &Shift) -> Vec<usize> {
     let reach = |f: f64, z: f64| f * (2.0 * z).max(MOVED_FRACTION);
     let low = (shift.f_before_hz - reach(shift.f_before_hz, shift.damping_before))
         .min(shift.f_after_hz - reach(shift.f_after_hz, shift.damping_after));
@@ -1406,7 +1327,7 @@ fn gauges_disagreeing_low(pair: &Pair<'_>) -> Vec<usize> {
 
 /// How the stored resonances compare.
 struct Resonances {
-    shifts: Vec<ResonanceShift>,
+    shifts: Vec<Shift>,
     gone: Vec<ResonanceGone>,
     appeared: Vec<ResonanceAppeared>,
 }
@@ -1482,12 +1403,11 @@ fn compare_resonances(pair: &Pair<'_>) -> Resonances {
         let shift = after.f_hz - before.f_hz;
         let error = before.error.hypot(after.error) * before.f_hz;
         let bandwidth = 2.0 * r.damping_ratio * before.f_hz;
-        out.shifts.push(ResonanceShift {
+        out.shifts.push(Shift {
             mode: r.mode,
             f_before_hz: before.f_hz,
             f_after_hz: after.f_hz,
-            shift_percent: 100.0 * shift / before.f_hz,
-            shift_bandwidths: shift / bandwidth,
+            bandwidth_hz: bandwidth,
             peak_change_db: 10.0 * (after.peak_power / before.peak_power).log10(),
             damping_before: before.damping,
             damping_after: after.damping,
@@ -1500,7 +1420,7 @@ fn compare_resonances(pair: &Pair<'_>) -> Resonances {
         .iter()
         .map(|p| ResonanceAppeared {
             f_hz: p.f_hz,
-            damping_ratio: p.damping,
+            damping_ratio: Some(p.damping),
         })
         .collect();
     out
@@ -1661,7 +1581,7 @@ fn appeared(pair: &Pair<'_>, found: &[Match]) -> Vec<Pole> {
     out
 }
 
-/// Fits one pole over a window ([`ResonanceShift`]).
+/// Fits one pole over a window ([`Shift`]).
 ///
 /// With `u = f / center`, each element obeys `(k - u^2 + j c u) H_e = N_e`. That is linear in the
 /// real `k` and `c` and in `N_e`'s coefficients, which are eliminated element by element, leaving

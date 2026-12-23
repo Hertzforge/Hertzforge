@@ -471,6 +471,7 @@
     "station_limit": {
       "type": "object", "additionalProperties": false,
       "required": ["channel", "source"], "minProperties": 3,
+      "if": {"required": ["shaker"]}, "then": {"minProperties": 4},
       "properties": {
         "channel": {"$ref": "#/$defs/channel"},
         "source": {"enum": ["entered", "read"]},
@@ -494,7 +495,10 @@
         "f_after_hz": {"$ref": "#/$defs/positive"},
         "shift_percent": {"type": "number"},
         "shift_bandwidths": {"type": "number"},
-        "peak_change_db": {"type": "number"}
+        "peak_change_db": {"type": "number"},
+        "damping_before": {"$ref": "#/$defs/positive"},
+        "damping_after": {"$ref": "#/$defs/positive"},
+        "moved": {"type": "boolean"}
       }
     },
     "reading": {

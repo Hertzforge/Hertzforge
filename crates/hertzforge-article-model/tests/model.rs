@@ -522,6 +522,11 @@ fn partial(scratch: &Scratch) -> ArticleModel {
                 .unwrap(),
         }),
     });
+    // The quantity is twice the control in size.
+    for l in &mut h.levels {
+        *l.reached.overall_db.as_mut().unwrap() += 20.0 * 2f64.log10();
+    }
+    h.validity.highest.overall_db += 20.0 * 2f64.log10();
     write(&scratch.at("model"), h, blocks).unwrap()
 }
 
@@ -767,6 +772,9 @@ fn an_average_weighs_each_line_by_its_drive() {
     r.matrices.drive = blocks.hermitian(&drive).unwrap();
     r.matrices.cross = blocks.matrix(&cross).unwrap();
     (r.matrices.noise, r.noise_frames) = (None, None);
+    h.levels[0].drive_rms_v = (0..2)
+        .map(|j| (8.0 * (0..20).map(|b| drive.get(b, j, j).re).sum::<f64>()).sqrt())
+        .collect();
     let scratch = Scratch::new("weighted");
     let m = write(&scratch.at("model"), h, blocks).unwrap();
     let (coarse, fine) = (m.on_grid(0, 16.0).unwrap(), m.response(0).unwrap().frf);
@@ -820,6 +828,48 @@ fn every_listed_bad_model_is_refused() {
         let hash = matches!(e, ModelError::Hash { .. });
         assert_eq!(hash, why.ends_with("hash"), "{why}: {e}");
     }
+}
+
+/// A reader takes the writer's word for a level's figures, and the writer is held to
+/// them.
+#[test]
+fn a_writer_refuses_figures_the_matrices_do_not_give() {
+    let list = std::fs::read_to_string(golden_dir().join("article_model_bad.json")).unwrap();
+    let list: Value = serde_json::from_str(&list).unwrap();
+    let cases = list["writer_cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 3);
+    let scratch = Scratch::new("figures");
+    for (i, case) in cases.iter().enumerate() {
+        let read = edited(case).unwrap();
+        let dir = scratch.at(&i.to_string());
+        let e = write(&dir, read.header().clone(), rebuilt(&read)).unwrap_err();
+        assert!(e.to_string().contains("the matrices give"), "{e}");
+        assert!(!dir.join("model.json").exists());
+    }
+}
+
+/// With no record of its directions, a level knows what its drive matrix drove and no
+/// more.
+#[test]
+fn a_level_with_no_directions_and_a_silent_drive_is_not_complete_there() {
+    let m = golden();
+    let mut header: Value = serde_json::from_str(m.text()).unwrap();
+    let mut bytes = rebuilt(&m).bytes().to_vec();
+    let at = &m.header().levels[0].random.as_ref().unwrap().matrices;
+    assert!(at.directions.is_none());
+    let second = at.drive.offset as usize + 2 * 16;
+    bytes[second..second + 8].fill(0);
+    // Level 1 carries a direction from it, and may not on that line.
+    let e = parts(header.clone(), bytes.clone()).unwrap_err();
+    assert!(e.contains("does not know the whole of it"), "{e}");
+    let source = m.header().levels[1].random.as_ref().unwrap();
+    let source = source.matrices.direction_source.as_ref().unwrap();
+    let second = source.offset as usize + 4;
+    bytes[second..second + 4].copy_from_slice(&(-1i32).to_le_bytes());
+    header["provenance"]["software"]["version"] = json!("1");
+    let r = parts(header, bytes).unwrap().response(0).unwrap();
+    assert!(!r.complete[0] && r.complete[1..].iter().all(|&c| c));
+    assert!(r.frf.line(0).iter().all(|x| x.re.is_nan()));
 }
 
 /// A golden model with an edit of the list made to it, as the list says to.

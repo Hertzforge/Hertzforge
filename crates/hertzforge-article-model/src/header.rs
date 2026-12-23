@@ -716,6 +716,15 @@ pub struct ResonanceShift {
     pub shift_bandwidths: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub peak_change_db: Option<f64>,
+    /// The damping ratio fitted in the stored response.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub damping_before: Option<f64>,
+    /// The same in the response just measured.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub damping_after: Option<f64>,
+    /// Whether the shift is more than the fit's own scatter.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub moved: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -731,7 +740,7 @@ pub struct ResonanceGone {
     pub f_hz: f64,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Gates {
     pub current_below: f64,
     pub changed_above: f64,

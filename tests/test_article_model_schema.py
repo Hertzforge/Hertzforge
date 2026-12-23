@@ -232,13 +232,17 @@ def _problems(written: str, raw: bytes) -> list[str]:
             shapes += [(at, wanted[name]) for name, at in level['random']['matrices'].items()]
     need(len(shapes) == len(list(_pointers(m))), 'every array has a shape')
     size = {'f8': 8, 'c16': 16, 'i4': 4, 'u1': 1}
-    end = 8
+    end = filled = 8
     for at, shape in shapes:
         need(tuple(at['shape']) == shape and at['length'] == size[at['dtype']] * math.prod(shape)
              and at['offset'] + at['length'] <= len(raw), 'an array')
     for offset, length in sorted({(at['offset'], at['length']) for at, _ in shapes}):
         need(offset >= end, 'overlap')
-        end = offset + length
+        stop = offset + length
+        end = -(-stop // 8) * 8
+        need(raw[stop:end] == bytes(end - stop), 'padding')
+        filled += end - offset
+    need(filled == len(raw), 'gaps')
     if out:
         return out
 
@@ -255,8 +259,11 @@ def _problems(written: str, raw: bytes) -> list[str]:
             need((arrays[name] >= 0).all(), name)
         if 'limit_mask' in levels[i]:
             need((_read(levels[i]['limit_mask'], raw) <= 1).all(), 'mask')
-        v = arrays.get('directions', np.tile(np.eye(d, dtype=complex), (b, 1, 1)))
-        source = arrays.get('direction_source', np.full((b, d), i))
+        if 'directions' in arrays:
+            v, source = arrays['directions'], arrays['direction_source']
+        else:
+            values, v = np.linalg.eigh(_square(arrays['drive']))
+            source = np.where(values > d * 2.0**-52 * values[:, -1:].clip(0), i, -1)
         turned = np.conj(np.swapaxes(v, 1, 2))
         need(np.abs(turned @ v - np.eye(d)).max() <= 1e-6, 'directions')
         power = np.einsum('lji,ljk,lki->li', v.conj(), _square(arrays['drive']), v).real
@@ -366,6 +373,14 @@ def _edited(case: dict) -> tuple[str, bytes]:
 @pytest.mark.parametrize('case', BAD['cases'], ids=lambda c: c['why'])
 def test_each_bad_model_breaks_a_rule(case):
     assert _problems(*_edited(case)), case['why']
+
+
+@pytest.mark.parametrize('case', BAD['writer_cases'], ids=lambda c: c['why'])
+def test_a_writers_bad_model_reads_and_misstates_its_matrices(case):
+    written, raw = _edited(case)
+    assert _problems(written, raw) == []
+    with pytest.raises(AssertionError):
+        _states_its_matrices(json.loads(written), raw)
 
 
 @pytest.mark.parametrize('name', NAMES)
@@ -498,22 +513,26 @@ def test_the_directions_are_the_drives_own():
     assert np.all(power[:, 1, 1].real < floor * power[:, 0, 0].real)
 
 
-def test_the_header_states_what_the_matrices_hold():
-    df = MODEL['grid']['df_hz']
-    noise = np.array(MADE.NOISE)
-    for index, level in enumerate(MODEL['levels']):
-        response, drive, cross = _level(index)
-        power = np.einsum('lii->li', response).real
-        rms = np.sqrt(df * power.sum(axis=0))
+def _states_its_matrices(model: dict, raw: bytes) -> None:
+    """The example's figures against its matrices, to what a writer is held to."""
+    df = model['grid']['df_hz']
+    for index, level in enumerate(model['levels']):
+        response, drive, _cross = _level(index, model, raw)
+        rms = np.sqrt(df * np.einsum('lii->i', response).real)
         np.testing.assert_allclose(level['reached']['gauges'], rms, rtol=1e-5)
-        overall = 20 * math.log10(rms[0] / MODEL['level_reference']['rms'][0])
+        overall = 20 * math.log10(rms[0] / model['level_reference']['rms'][0])
         assert level['reached']['overall_db'] == pytest.approx(overall, abs=1e-4)
-        volts = np.sqrt(df * np.einsum('lii->li', drive).real.sum(axis=0))
+        volts = np.sqrt(df * np.einsum('lii->i', drive).real)
         np.testing.assert_allclose(level['drive_rms_v'], volts, rtol=1e-5)
-        explained = np.einsum('lij,ljk,lik->li', cross, np.linalg.pinv(drive, hermitian=True),
-                              cross.conj()).real
-        if index == 0:
-            np.testing.assert_allclose(explained / power, 1 - noise / power, rtol=1e-9)
+
+
+def test_the_header_states_what_the_matrices_hold():
+    _states_its_matrices(MODEL, RAW)
+    response, drive, cross = _level(0)
+    power = np.einsum('lii->li', response).real
+    explained = np.einsum('lij,ljk,lik->li', cross, np.linalg.pinv(drive, hermitian=True),
+                          cross.conj()).real
+    np.testing.assert_allclose(explained / power, 1 - np.array(MADE.NOISE) / power, rtol=1e-9)
 
 
 def _converted() -> dict:
@@ -647,6 +666,9 @@ def test_what_the_format_refuses_the_schema_refuses(change, field):
     (lambda d: d['entries'][3].update(setup='same'), 'compared_only'),
     (lambda d: d['entries'][0].update(action={'kind': 'accepted_by_person'}), 'person'),
     (lambda d: d['entries'][2]['sorting'][0].update(pattern='other'), 'pattern'),
+    (lambda d: d['entries'][2]['extent'].pop('last_center_hz'), 'extent'),
+    (lambda d: d['entries'][2]['extent'].update(kind='everywhere'), 'extent kind'),
+    (lambda d: d['entries'][2].update(worst_band_noise=-1), 'worst_band_noise'),
 ])
 def test_what_a_ledger_may_not_hold_its_schema_refuses(change, field):
     ledger = copy.deepcopy(LEDGER)

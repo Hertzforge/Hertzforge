@@ -229,6 +229,11 @@ diagonal of `T_r G_cc T_r^H`. Each quantity counts alike, whatever its unit or r
 MIMO Random run shows is the total response power over the total reference power, so the two differ
 when the controls have different references.
 
+A writer checks a random level's `reached` and `drive_rms_v` against its matrices before it writes
+the model, and refuses when one is off: an rms by more than 1 part in 10^5, `overall_db` by more
+than 0.0001 dB. Figures rounded to six significant digits pass. A gauge with a stored autospectrum
+has a value. A reader takes these figures as stored.
+
 A `random_shaped` signal has `shaped_to` (the spectrum's name in words) and `spectrum` (`f8`,
 `[B, Q]`: each controlled quantity's autospectrum at the level asked for), and may have
 `reference_sha256`. No other kind has these three.
@@ -289,7 +294,8 @@ known.
 ### Station Limits
 
 One entry per drive for which a limit is known: `channel`, `source` (`entered` or `read` from the
-station or shaker record), `shaker` (its name, optional), and at least one of the following.
+station or shaker record), `shaker` (its name, optional), and at least one of the following figures.
+A shaker's name alone is refused.
 
 | Field | Unit |
 |---|---|
@@ -332,12 +338,14 @@ Directions; every direction when none are given), the measure on the line at `f`
 r(f) = |(H_m e^(+j 2 pi f d) - H_s) V|_F / |H_s V|_F
 ```
 
-The norms are Frobenius norms over the gauges compared and those directions, so gauges in different
-units are first scaled to comparable size. A line with no measured direction, or no stored response
-in one, is not judged. The delay `d` is positive when the burst's response is the later. With
-`c = sum conj(H_s V) (H_m V)` over a line's elements and `w = |c| / (|H_s V|_F |H_m V|_F)`, it is the
-`d` within 50 ms, and within half a turn a line, that maximizes
-`|sum_f w (c / |c|) e^(+j 2 pi f d)| / sum_f w`.
+The norms are Frobenius norms over the gauges compared and those directions, so the program that
+asks for the check first scales gauges in different units. When the gauges have one unit nothing is
+scaled. Otherwise each gauge's rows of both responses are divided by the size of its unit: the root
+mean square of the elements of `H_s`, before `V`, over all the gauges with the same `units`, all
+drives and all complete lines (1 when that is zero). A line with no measured direction, or no stored
+response in one, is not judged. The delay `d` is the fit of the section Delay with `H_s V` for `P`
+and `H_m V` for `G_rd`, after any scaling and over the gauges compared, and is positive when the
+burst's response is the later. With no line to fit, nothing is taken out.
 
 - **Third-octave bands** have centers `10^(k/10)` Hz and edges `10^((k - 1/2)/10)` and
   `10^((k + 1/2)/10)`. A band with fewer than five lines joins the next one up, and what is left at
@@ -347,7 +355,9 @@ in one, is not judged. The delay `d` is positive when the burst's response is th
   quadratic `N_e` for each pair. The frequency is `sqrt(k)` and the damping ratio
   `c / (2 sqrt(k))`. A resonance is looked for within 10 percent of its stored frequency and known
   by its shape over the gauges and drives. `f_before_hz` is the stored response's fit, not the
-  table's value. `shift_bandwidths` uses the table's damping ratio.
+  table's value. `shift_bandwidths` uses the table's damping ratio. When directions are given, a
+  resonance is fitted only where the burst measured every direction on all the lines around it;
+  anywhere else it is in no list.
 - **Appeared and gone** are given only when the one response shows the resonance clearly: the pole
   leaves a tenth or less of the squared variation a quadratic alone leaves. A resonance of the table
   that the stored response itself does not show that clearly, and that is not found now, is in no
@@ -366,7 +376,7 @@ in one, is not judged. The delay `d` is positive when the burst's response is th
 | `method` | string | yes | The definition used: its name, a slash and its version |
 | `whole_band_median` | number | yes | The median of the measure over the lines judged |
 | `worst_third_octave` | object | yes | `value`, the largest of the third-octave bands' medians, and `center_hz`, that band's nominal center |
-| `resonance_shifts` | list | yes | One entry per resonance found in both: `mode`, `f_before_hz`, `f_after_hz`, `shift_percent` (of the frequency before), `shift_bandwidths` (the shift over `2 * damping_ratio * f_before_hz`) and, optionally, `peak_change_db` |
+| `resonance_shifts` | list | yes | One entry per resonance found in both: `mode`, `f_before_hz`, `f_after_hz`, `shift_percent` (of the frequency before), `shift_bandwidths` (the shift over `2 * damping_ratio * f_before_hz`) and, optionally, `peak_change_db`, `damping_before` and `damping_after` (the damping ratios fitted in the stored response and in the new one) and `moved` (whether the shift is more than the fit's own scatter) |
 | `resonances_appeared` | list | yes | Resonances found now and not in the stored table: `f_hz` and, optionally, `damping_ratio`. Empty when there are none |
 | `resonances_gone` | list | yes | Resonances of the stored table not found now: `mode` and `f_hz`. Empty when there are none |
 | `significant_line_fraction` | number | yes | The fraction of lines, 0 to 1, whose change is more than noise explains |
@@ -383,7 +393,9 @@ and `gauges`, each gauge's own highest `band_rms`. Beyond either, the model is h
 extended: a reader says the model does not cover it.
 
 A reader that is not told which level to use takes the random level with the highest
-`reached.overall_db`, the later one on a tie.
+`reached.overall_db`, the later one on a tie. One that is told the response a test will reach takes
+the random level whose `overall_db` is nearest to it: the lower of two that are as near, and the
+later of two that reached the same.
 
 ## `model.bin`
 
@@ -453,9 +465,11 @@ and following the sources always ends at levels that measured what they give.
 level's response is not formed. A reader refuses the line or marks it as not covered; it does not put
 zero, another level or a neighboring line in its place.
 
-When both arrays are absent, the level measured every direction on every line, and every line is
-complete. A level with a drive that did not play, or with a line where an eigenvalue of `G_dd` is not
-above `D * 2^-52` times the largest, therefore always has both arrays.
+When both arrays are absent, the directions on a line are the eigenvectors of its `G_dd`. The level
+measured each one whose eigenvalue is above `D * 2^-52` times the largest, and the rest are `-1`: a
+line with a singular `G_dd` is not complete, and a later level may not carry from it what it does
+not know. A writer stores both arrays for a level that has such a line, so a level without them
+measured every direction on every line.
 
 A direction's source can change from one line to the next, so a formed response can step in
 frequency by the difference between two levels.
@@ -471,19 +485,21 @@ has it as a member of the level.
 | `aligned_s` | yes | The delay taken out of the records before the arrays were formed. It is not in the arrays: the response as measured is `H e^(-j 2 pi f aligned_s)` |
 | `fitted_s` | no | The common delay of this level against `storage.timing_level`, still in the arrays. Positive when this level is later |
 | `strength` | with `fitted_s` | How well one delay explains the lines, 0 to 1 |
-| `applied_s` | yes | The delay a reader takes out. For a random level, the `fitted_s` of the strongest fit among the random levels up to and including this one (the earlier on a tie), or 0 when none was fitted. For a sine or pulse level, its own `fitted_s`, or the last random level's `applied_s` when it has none |
+| `applied_s` | yes | The delay a reader takes out. For a random level, the `fitted_s` of the strongest fit among the random levels up to and including this one (the earlier on a tie), or 0 when none was fitted. For a sine or pulse level, its own `fitted_s`, or when it has none the `applied_s` of the last random level before it. With no random level before it, it is what the writer states, and nothing checks it |
 
 The timing level is a random level. It has no `fitted_s`, and its `applied_s` is 0.
 
 The fit compares `cross` with `P = H_t G_dd`, where `H_t` is the timing level's response. With
 `c_b = sum_ij conj(P_ij) G_rd,ij` on line `b` and `w_b = |c_b| / (|P|_F |G_rd|_F)`, `fitted_s` is
 the `d` that maximizes `|sum_b w_b (c_b / |c_b|) e^(j 2 pi f_b d)| / sum_b w_b`, and `strength` is
-that maximum. The lines are multiples of `df_hz`, so the sum repeats every `1 / df_hz`: `d` is
-sought within `1 / (4 df_hz)` of zero either way. A line is left out when the timing level is not
-complete there or when `c_b`, `|P|_F` or `|G_rd|_F` is zero; with no line left there is no fit. The
-sums run over gauges in their stored units. For sine and pulses, `P` and `G_rd` are `H_t` times the
-drive spectrum and the response itself, with `H_t` at the nearest grid line, and points outside the
-band are left out. A reader uses `applied_s` as stored and does not fit again.
+that maximum. The lines are multiples of the grid's `df_hz`, so the sum repeats every `1 / df_hz`:
+`d` is sought within `1 / (4 df_hz)` of zero either way, for every kind of level. A line is left out
+when the timing level is not complete there or when `c_b`, `|P|_F` or `|G_rd|_F` is zero; with no
+line left there is no fit. The sums run over gauges in their stored units. For sine and pulses, `P`
+and `G_rd` are `H_t` times the drive spectrum and the response itself. Each point of each window,
+and each line of each pulse, is then a line `b` of its own, with `H_t` at the nearest grid line (the
+lower of two as near), and points outside the band are left out. A reader uses `applied_s` as stored
+and does not fit again.
 
 ## Forming the Frequency Response and Coherence
 
@@ -509,11 +525,16 @@ written in, and neither has a meaning in a direction carried from another level.
 stored, so an analysis may form another estimate where it holds, but it names that estimate and does
 not call it the level's response.
 
-**Multiple coherence** of gauge `i` with all the drives is
-`(G_rd G_dd^+ G_rd^H)_ii / G_rr,ii`, limited to 0 to 1, and 0 where the autospectrum is not
-positive. With one drive it is the ordinary coherence. It describes what this level played and
-says nothing of a carried direction. A gauge with no stored autospectrum has no coherence, which
+**Multiple coherence** of gauge `i` with all the drives is `(G_rd G_dd^+ G_rd^H)_ii / G_rr,ii`,
+limited to 0 to 1, and 0 where the autospectrum is not positive. It describes what this level played
+and says nothing of a carried direction. A gauge with no stored autospectrum has no coherence, which
 is not a coherence of 0.
+
+**Pairwise ordinary coherence** of gauge `i` with drive `j` alone is
+`|G_rd,ij|^2 / (G_rr,ii G_dd,jj)`, limited to 0 to 1, and 0 where either autospectrum is not
+positive. With one drive it is the multiple coherence. With several it takes no account of the other
+drives: where drives are correlated each one's holds part of what another did, and they do not add
+up to the multiple coherence. A program that shows it calls it pairwise.
 
 **Controlled quantities.** Under a response transformation, replace the control rows `H_c` by
 `T_r H_c`, `G_rd,c` by `T_r G_rd,c` and `G_cc` by `T_r G_cc T_r^H`. Under a drive transformation
@@ -574,11 +595,10 @@ the way a number is spelled do not matter:
 | Number | `#` and the 16 lower-case hex digits of its float64 bits, the sign first. Integers too: `5` and `5.0` are the same. Negative zero is written as zero |
 | `true`, `false`, `null` | The word |
 
-There is no space or line break anywhere. A decimal is read to the nearest float64, ties to even.
-Python's `json` does that. Rust's `serde_json` does it only with its `float_roundtrip` feature;
-without it the last bit can differ, and with it the hash. A number whose float64 is not
-finite, or is 2^53 or more in size, is refused however it is spelled: the largest whole number allowed
-is 9007199254740991.
+There is no space or line break anywhere. A decimal is read to the nearest float64, ties to even. A
+JSON library that reads one any other way changes the last bit, and with it the hash, so a program
+makes sure of its own. A number whose float64 is not finite, or is 2^53 or more in size, is refused
+however it is spelled: the largest whole number allowed is 9007199254740991.
 
 The hash is taken over the JSON as read, not over a program's own record of it, or a member the
 program does not know would be lost.
@@ -625,6 +645,9 @@ these does not hold:
 - `binary.bytes` is the file's length, the magic is right, every pointer fits the file and has the
   `dtype`, shape and length this page gives it, and no two arrays overlap unless their pointers are
   the same;
+- at a minor version it knows, the arrays fill the file: there is no gap between them or after the
+  last one, and every byte of padding is zero. A later minor version may have arrays the reader does
+  not know, so there it does not check this;
 - every value is finite, apart from the `NaN` of a limit's spectrum; autospectra are not negative,
   the imaginary part of a packed matrix's diagonal is exactly zero, and a mask holds only 0 and 1;
 - on every line the directions are orthonormal to `1e-6`, every source is the level itself, an
@@ -635,7 +658,9 @@ these does not hold:
 - `validity.highest` holds the largest `reached` values of the random levels.
 
 `schema/golden/article_model_bad.json` lists models that break one rule each, as edits to the golden
-models, and says how to apply them. Every reader must refuse every one of them.
+models, and says how to apply them. Every reader must refuse every one of its `cases`. Its
+`writer_cases` are models whose figures are not their matrices' (Levels): a reader reads them, and a
+writer must refuse to write them.
 
 ### Versions
 
@@ -695,7 +720,9 @@ object:
 
 **The ledger is append-only.** A new entry goes at the end; an entry is never changed, removed or
 reordered. `seq` counts from 1 with no gaps. A program that replaces a stored ledger first checks
-that the stored entries are the first entries of the new one, and refuses otherwise.
+that the stored entries are the first entries of the new one, and refuses otherwise. A program that
+adds an entry gives the `content_hash` of the model that was checked, and the entry is refused when
+that is not the ledger's `model`.
 
 Each entry:
 
@@ -706,7 +733,7 @@ Each entry:
 | `kind` | string | yes | `opening_repeat` (the second opening survey against the first), `before_test`, `after_test` or `closing` |
 | `source` | string | yes | `HARDWARE` or `SIM` |
 | `run` | object | yes | The `run_uid` and `test` of the run the check belonged to |
-| `checked` | object | yes | What was checked: `unit_serial`, absent when not known, and `setup_sha256` (below) |
+| `checked` | object | yes | What was checked: `unit_serial`, absent when not known, and `setup_sha256` (below). Both are of the unit and setup in the check and not copied from the model |
 | `declared_by` | string | no | Who declared the setup untouched |
 | `setup` | string | yes | The setup against the model's: `same` (same unit, declared untouched), `remounted` (same unit, touched since), `other_unit` or `partial` (a gauge moved, added or missing) |
 | `drive_rms_v` | list | no | Each drive's rms as played, in the model's drive order |
@@ -716,6 +743,8 @@ Each entry:
 | `gates` | object | yes | The gates in force |
 | `verdict` | string | yes | Below |
 | `sorting` | list | yes | What the change looks like. Empty when nothing changed |
+| `extent` | object | no | How far the change reaches, below |
+| `worst_band_noise` | number | no | What noise alone would make the worst third-octave band read, on the scale of `worst_third_octave.value` |
 | `action` | object | yes | What was done |
 
 `setup_sha256` is the SHA-256 of the canonical form (The Content Hash) of an object with two members,
@@ -730,26 +759,38 @@ them. Two entries with one value were made on one setup; the model's own is foun
 | `current` | The reading is below the lower gate |
 | `drifted` | Between the gates |
 | `changed` | Above the upper gate, or a resonance appeared or went |
-| `not_judged_setup` | A gauge is missing or lost its coherence |
-| `not_judged_burst` | The check's signal was cut short |
+| `not_judged_setup` | A fault of the setup or the input and not of the article: a gauge is missing, saturated or lost its coherence, or a gain on the drives explains the whole change |
+| `not_judged_burst` | The check's signal was cut short, coherence is low on every gauge, or the worst band is over the lower gate and noise alone could have made it |
 | `compared_only` | The reading was taken and not judged, because the setup is not `same` |
 
 The first three are given only when `setup` is `same`, and `compared_only` only when it is not. A
 `partial` setup is compared on the rows that match.
 
-Each item of `sorting` has a `pattern` and, where they apply, `gauges` (`channel` in the model,
-with `node` and `direction`), `modes`, `gain_change_db`, `delay_change_s` and `note`:
+Each item of `sorting` has a `pattern` and, where they apply, `gauges` (`channel` in the model, with
+`node` and `direction`), `modes`, `gain_change_db`, `delay_change_s` and `note`. A gain that came
+with a reversal of sign has its size in `gain_change_db` and says so in `note`:
 
 | `pattern` | Reads as |
 |---|---|
 | `resonance_moved` | The article or its fixture |
 | `resonance_appeared`, `resonance_gone` | The article or its fixture. The verdict is `changed` |
-| `common_gain` | The input: every gauge changed by one gain and no frequency moved |
+| `damping_changed` | The article or its fixture: a resonance kept its frequency, and its damping and peak changed. `gain_change_db` is the peak's change |
+| `common_gain` | The input: one gain on every gauge, or on one drive, and no frequency moved |
 | `one_gauge` | That sensor, its cable or its mounting |
 | `low_frequency_disagreement` | A sensor or the mounting: gauges disagree below the first resonance |
 | `delay_changed` | Timing: the front end or its configuration |
-| `gauge_missing`, `coherence_lost` | A setup fault |
+| `gauge_missing`, `gauge_saturated`, `coherence_lost` | A setup fault |
 | `unsorted` | A change that fits none of these |
+
+`extent` has a `kind`, the narrowest of these that holds all of the change:
+
+| `extent.kind` | The change is |
+|---|---|
+| `nowhere` | Under the lower gate, or no more than noise, for every gauge, drive and band |
+| `one_gauge` | At one gauge, `gauge`: `channel` with `node` and `direction` |
+| `one_drive` | From one drive, `drive`: its channel |
+| `one_band` | In one to three neighboring third-octave bands: `first_center_hz` and `last_center_hz`, their nominal centers |
+| `everywhere` | Wider than any of these |
 
 `action` has a `kind` and, where they apply, `child_model` (the hash of the model stored as a
 result), `person` and `note`:

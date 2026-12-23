@@ -60,7 +60,46 @@ pub struct Entry {
     pub verdict: Verdict,
     /// What the change looks like. Empty when nothing changed.
     pub sorting: Vec<Finding>,
+    /// How far the change reaches.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extent: Option<Extent>,
+    /// What noise alone would make the worst third-octave band read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worst_band_noise: Option<f64>,
     pub action: Action,
+}
+
+/// The members of an entry that a check decides, from [`crate::check::Check::judgment`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct Judgment {
+    pub reading: Option<Reading>,
+    pub gates: Gates,
+    pub verdict: Verdict,
+    pub sorting: Vec<Finding>,
+    pub extent: Option<Extent>,
+    pub worst_band_noise: Option<f64>,
+}
+
+/// How far a change reaches: the narrowest of these that holds all of it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Extent {
+    /// No gauge, drive or band reads over the lower gate.
+    Nowhere,
+    OneGauge {
+        gauge: Gauge,
+    },
+    OneDrive {
+        /// The drive's channel.
+        drive: u32,
+    },
+    /// Neighboring third-octave bands, by the nominal centers of the first and the last.
+    OneBand {
+        first_center_hz: f64,
+        last_center_hz: f64,
+    },
+    /// More than one gauge, one drive and a few bands.
+    Everywhere,
 }
 
 /// What was checked.
@@ -104,9 +143,11 @@ pub enum Verdict {
     Drifted,
     /// Above the upper gate, or a resonance appeared or went.
     Changed,
-    /// A gauge is missing or lost its coherence.
+    /// A fault of the input or the setup and not the article: a gauge is missing, saturated or
+    /// lost its coherence, or a gain of the drives explains the whole change.
     NotJudgedSetup,
-    /// The check's signal was cut short.
+    /// The check's signal was cut short, coherence is low on every gauge, or noise alone could
+    /// have made the worst band.
     NotJudgedBurst,
     /// Taken and not judged, because the setup is not the same.
     ComparedOnly,
@@ -143,7 +184,10 @@ pub enum Pattern {
     /// The article or its fixture; the verdict is `Changed`.
     ResonanceAppeared,
     ResonanceGone,
-    /// The input: every gauge changed by one gain and no frequency moved.
+    /// The article or its fixture: a resonance kept its frequency, and its damping and peak
+    /// changed.
+    DampingChanged,
+    /// The input: one gain on every gauge, or on one drive, and no frequency moved.
     CommonGain,
     /// That sensor, its cable or its mounting.
     OneGauge,
@@ -152,6 +196,8 @@ pub enum Pattern {
     /// The front end or its configuration.
     DelayChanged,
     GaugeMissing,
+    /// The gauge clipped.
+    GaugeSaturated,
     CoherenceLost,
     /// A change that fits none of these.
     Unsorted,
@@ -275,9 +321,17 @@ impl Ledger {
     /// Add an entry to a stored ledger's text and return the new text. The entry's
     /// `seq` is set to its place. Every byte of the text up to the end of the last
     /// stored entry is kept as it is. A ledger of a later minor version is refused,
-    /// since it is not known in full.
-    pub fn append_text(stored: &str, entry: &Entry) -> Result<String, ModelError> {
+    /// since it is not known in full, and so is an entry about any model but the
+    /// ledger's: `model` is the `content_hash` of the model that was checked.
+    pub fn append_text(stored: &str, model: &str, entry: &Entry) -> Result<String, ModelError> {
         let ledger = Self::parse(stored)?;
+        need(model == ledger.model, || {
+            format!(
+                "the check was of the model {model} and the ledger is of {}; each model has its \
+                 own ledger",
+                ledger.model
+            )
+        })?;
         if ledger.format_minor > MINOR {
             return Err(ModelError::Version(format!(
                 "the ledger is of format_minor {}, which this software knows only in part, so it \
@@ -305,9 +359,9 @@ impl Ledger {
     /// Add an entry to the ledger in the file `path` and return the ledger as it is
     /// now. The file is replaced whole, so a reader sees the old one or the new
     /// one. Two programs that append at once are the caller's to keep apart.
-    pub fn append(path: &Path, entry: &Entry) -> Result<Self, ModelError> {
+    pub fn append(path: &Path, model: &str, entry: &Entry) -> Result<Self, ModelError> {
         let stored = std::fs::read_to_string(path).map_err(|e| file_error(path, e))?;
-        let text = Self::append_text(&stored, entry)?;
+        let text = Self::append_text(&stored, model, entry)?;
         write_atomic(path, text.as_bytes()).map_err(|e| file_error(path, e))?;
         Self::parse(&text)
     }
@@ -416,6 +470,23 @@ impl Entry {
         for f in &self.sorting {
             f.check(&format!("{at}: sorting"))?;
         }
+        match &self.extent {
+            Some(Extent::OneGauge { gauge }) => gauge.check(&format!("{at}: extent.gauge"))?,
+            Some(Extent::OneDrive { drive }) => {
+                rules::counted(&format!("{at}: extent.drive"), (*drive).into())?;
+            }
+            Some(Extent::OneBand {
+                first_center_hz,
+                last_center_hz,
+            }) => {
+                rules::positive(&format!("{at}: extent.first_center_hz"), *first_center_hz)?;
+                rules::positive(&format!("{at}: extent.last_center_hz"), *last_center_hz)?;
+            }
+            Some(Extent::Nowhere | Extent::Everywhere) | None => {}
+        }
+        if let Some(x) = self.worst_band_noise {
+            rules::not_negative(&format!("{at}: worst_band_noise"), x)?;
+        }
         let a = &self.action;
         rules::opt_hash(&format!("{at}: action.child_model"), &a.child_model)?;
         rules::opt_text(&format!("{at}: action.person"), &a.person)?;
@@ -463,21 +534,10 @@ impl Entry {
     }
 }
 
-impl Gates {
-    /// The verdict a reading gets. A resonance that appeared or went is `Changed`
-    /// at any value; otherwise the worst third-octave band is `Current` below the
-    /// lower gate, `Changed` above the upper one, and `Drifted` between them.
-    pub fn judge(&self, reading: &Reading) -> Verdict {
-        let value = reading.worst_third_octave.value;
-        let same_table =
-            reading.resonances_appeared.is_empty() && reading.resonances_gone.is_empty();
-        if !same_table || value > self.changed_above {
-            Verdict::Changed
-        } else if value < self.current_below {
-            Verdict::Current
-        } else {
-            Verdict::Drifted
-        }
+impl Gauge {
+    fn check(&self, at: &str) -> Result<(), ModelError> {
+        rules::counted(&format!("{at}.channel"), self.channel.into())?;
+        rules::degree_of_freedom(at, self.node, self.direction.as_deref())
     }
 }
 
@@ -486,8 +546,7 @@ impl Finding {
         if let Some(gauges) = &self.gauges {
             need(!gauges.is_empty(), || format!("{at}.gauges is empty"))?;
             for g in gauges {
-                rules::counted(&format!("{at}.gauges.channel"), g.channel.into())?;
-                rules::degree_of_freedom(&format!("{at}.gauges"), g.node, g.direction.as_deref())?;
+                g.check(&format!("{at}.gauges"))?;
             }
         }
         if let Some(modes) = &self.modes {

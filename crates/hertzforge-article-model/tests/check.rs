@@ -102,7 +102,7 @@ struct Case {
     averages: f64,
     resonances: Vec<Resonance>,
     gates: Gates,
-    setup: Setup,
+    setup: SetupState,
 }
 
 impl Case {
@@ -121,7 +121,7 @@ impl Case {
             averages: AVERAGES,
             resonances: table(&MODES),
             gates: Gates::default(),
-            setup: Setup::Same,
+            setup: SetupState::Same,
         }
     }
 
@@ -189,10 +189,10 @@ fn show(name: &str, c: Check) -> Check {
                 s.mode,
                 s.shift_percent,
                 s.shift_bandwidths,
-                s.peak_change_db,
-                s.damping_before,
-                s.damping_after,
-                s.moved
+                s.peak_change_db.unwrap(),
+                s.damping_before.unwrap(),
+                s.damping_after.unwrap(),
+                s.moved.unwrap()
             );
         }
     }
@@ -252,19 +252,24 @@ fn the_names_are_the_ledgers() {
             .map(|name| name.trim().trim_matches('"').to_string())
             .collect()
     };
+    fn name(of: impl serde::Serialize) -> String {
+        serde_json::to_value(of).unwrap().as_str().unwrap().into()
+    }
     let patterns = [
         Pattern::ResonanceMoved,
         Pattern::ResonanceAppeared,
         Pattern::ResonanceGone,
+        Pattern::DampingChanged,
         Pattern::CommonGain,
         Pattern::OneGauge,
         Pattern::LowFrequencyDisagreement,
         Pattern::DelayChanged,
         Pattern::GaugeMissing,
+        Pattern::GaugeSaturated,
         Pattern::CoherenceLost,
         Pattern::Unsorted,
     ];
-    assert_eq!(patterns.map(Pattern::as_str).to_vec(), listed("pattern"));
+    assert_eq!(patterns.map(name).to_vec(), listed("pattern"));
     let verdicts = [
         Verdict::Current,
         Verdict::Drifted,
@@ -273,7 +278,7 @@ fn the_names_are_the_ledgers() {
         Verdict::NotJudgedBurst,
         Verdict::ComparedOnly,
     ];
-    assert_eq!(verdicts.map(Verdict::as_str).to_vec(), listed("verdict"));
+    assert_eq!(verdicts.map(name).to_vec(), listed("verdict"));
 }
 
 #[test]
@@ -302,7 +307,10 @@ fn identical_noiseless_responses_read_zero() {
     assert_eq!(reading(&c).significant_line_fraction, 0.0);
     for (s, m) in reading(&c).resonance_shifts.iter().zip(&MODES) {
         assert!((s.f_before_hz / m.f - 1.0).abs() < 1e-4, "{s:?}");
-        assert!((s.damping_before / m.z - 1.0).abs() < 0.02, "{s:?}");
+        assert!(
+            (s.damping_before.unwrap() / m.z - 1.0).abs() < 0.02,
+            "{s:?}"
+        );
     }
 }
 
@@ -346,7 +354,7 @@ fn one_resonance_moved_two_percent_reads_changed_at_its_band() {
     assert!(r.worst_third_octave.value > c.gates.changed_above);
     assert_eq!(r.worst_third_octave.center_hz, 630.0);
     assert_eq!(modes_moved(&c), [4]);
-    let s = r.resonance_shifts[3];
+    let s = &r.resonance_shifts[3];
     assert!((s.shift_percent + 2.0).abs() < 0.1);
     assert!((s.shift_bandwidths + 2.0 / 2.4).abs() < 0.05);
 }
@@ -358,7 +366,7 @@ fn a_resonance_that_moved_far_is_still_the_same_one() {
     assert_eq!(c.verdict, Verdict::Changed);
     assert_eq!(c.sorting.len(), 1);
     assert_eq!(modes_moved(&c), [5]);
-    let s = reading(&c).resonance_shifts[4];
+    let s = &reading(&c).resonance_shifts[4];
     assert!((s.shift_percent + 7.0).abs() < 0.1, "{s:?}");
 }
 
@@ -375,12 +383,13 @@ fn doubled_damping_is_amplitude_without_frequency() {
     now[2].z *= 2.0;
     let c = Case::new(&now).check("damping doubled");
     assert_eq!(c.sorting.len(), 1);
-    assert_eq!(c.sorting[0].detail, Some(Detail::DampingChanged));
+    assert_eq!(c.sorting[0].pattern, Pattern::DampingChanged);
     assert_eq!(c.sorting[0].modes, [3]);
-    let s = reading(&c).resonance_shifts[2];
-    assert!(!s.moved);
-    assert!((s.peak_change_db + 6.0).abs() < 1.0);
-    assert!((s.damping_after / s.damping_before - 2.0).abs() < 0.2);
+    let s = &reading(&c).resonance_shifts[2];
+    assert_eq!(s.moved, Some(false));
+    assert!((s.peak_change_db.unwrap() + 6.0).abs() < 1.0);
+    assert!((s.damping_after.unwrap() / s.damping_before.unwrap() - 2.0).abs() < 0.2);
+    assert_eq!(c.sorting[0].gain_change_db, s.peak_change_db);
 }
 
 #[test]
@@ -407,8 +416,7 @@ fn every_gauge_scaled_alike_is_the_input() {
         assert_eq!(c.sorting[0].gauges, [0, 1, 2]);
         let db = 20.0 * f64::abs(gain).log10();
         assert!((c.sorting[0].gain_change_db.unwrap() - db).abs() < 0.05);
-        let reversed = c.sorting[0].detail == Some(Detail::PolarityReversed);
-        assert_eq!(reversed, gain < 0.0);
+        assert_eq!(c.sorting[0].reversed, gain < 0.0);
     }
     // The same gain with a resonance moved is not the input alone.
     let mut case = Case::new(&moved(|k| if k == 3 { -0.02 } else { 0.0 }));
@@ -462,7 +470,7 @@ fn a_new_resonance_and_a_lost_one_read_changed() {
     let r = reading(&c);
     assert_eq!(r.resonances_appeared.len(), 1);
     assert!((r.resonances_appeared[0].f_hz - 820.0).abs() < 1.0);
-    assert!((r.resonances_appeared[0].damping_ratio - 0.01).abs() < 0.001);
+    assert!((r.resonances_appeared[0].damping_ratio.unwrap() - 0.01).abs() < 0.001);
     assert!(r.resonances_gone.is_empty());
     assert_eq!(c.sorting.len(), 1);
     assert_eq!(c.sorting[0].pattern, Pattern::ResonanceAppeared);
@@ -509,15 +517,15 @@ fn a_faulty_gauge_is_a_setup_fault() {
         assert_eq!(c.sorting[0].gauges, [2]);
         // The other gauges are still read.
         assert!(reading(c).worst_third_octave.value < c.gates.current_below);
-        (c.sorting[0].pattern, c.sorting[0].detail)
+        c.sorting[0].pattern
     };
     for dead in [0.0, f64::NAN] {
         let mut case = Case::new(&MODES);
         case.scale(|_, g, _| if g == 2 { dead.into() } else { 1.0.into() });
         let c = case.check("dead");
-        assert_eq!(fault(&c), (Pattern::GaugeMissing, None));
+        assert_eq!(fault(&c), Pattern::GaugeMissing);
         // A setup fault stops a remounted article too.
-        case.setup = Setup::Remounted;
+        case.setup = SetupState::Remounted;
         fault(&case.check("dead, remounted"));
     }
     let mut case = Case::new(&MODES);
@@ -527,7 +535,7 @@ fn a_faulty_gauge_is_a_setup_fault() {
         .step_by(G)
         .for_each(|c| *c = 0.2);
     let c = case.check("coherence lost");
-    assert_eq!(fault(&c), (Pattern::CoherenceLost, None));
+    assert_eq!(fault(&c), Pattern::CoherenceLost);
 
     let case = Case::new(&MODES);
     let conditions = [
@@ -540,14 +548,18 @@ fn a_faulty_gauge_is_a_setup_fault() {
         ..case.input()
     };
     let c = check(&input).unwrap();
-    assert_eq!(fault(&c), (Pattern::CoherenceLost, Some(Detail::Saturated)));
+    assert_eq!(fault(&c), Pattern::GaugeSaturated);
 }
 
 #[test]
 fn another_setup_is_compared_and_not_judged() {
     let mut case = Case::new(&moved(|_| 0.01));
     let judged = case.check("same");
-    for setup in [Setup::Remounted, Setup::OtherUnit, Setup::Partial] {
+    for setup in [
+        SetupState::Remounted,
+        SetupState::OtherUnit,
+        SetupState::Partial,
+    ] {
         case.setup = setup;
         let c = case.check("compared");
         assert_eq!(c.verdict, Verdict::ComparedOnly);
@@ -560,9 +572,9 @@ fn another_setup_is_compared_and_not_judged() {
 fn the_gates_from_a_repeat_are_held_at_both_ends() {
     let gates = |value: f64| {
         gates_from_repeat(&Reading {
-            method: METHOD,
+            method: METHOD.into(),
             whole_band_median: 0.0,
-            worst_third_octave: WorstThirdOctave {
+            worst_third_octave: ThirdOctave {
                 center_hz: 100.0,
                 value,
             },

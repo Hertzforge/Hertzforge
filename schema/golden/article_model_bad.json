@@ -1,5 +1,5 @@
 {
-  "how": "Start from the golden model `base`. Write each [offset, hex] of `bytes` into model.bin; put each value of `set` at its JSON pointer and take out each pointer of `remove`. Then set binary.sha256 and content_hash to the right values, except one that `set` names, so that only the rule is broken. A `text` case instead replaces the first string by the second, once, in the text of model.json.",
+  "how": "Start from the golden model `base`. Write each [offset, hex] of `bytes` into model.bin; put each value of `set` at its JSON pointer and take out each pointer of `remove`. Then set binary.sha256 and content_hash to the right values, except one that `set` names, so that only the rule is broken. A `text` case instead replaces the first string by the second, once, in the text of model.json. Every reader refuses each of `cases`; a reader takes each of `writer_cases`, and a writer refuses to write it.",
   "cases": [
     {
       "why": "a name twice",
@@ -178,6 +178,17 @@
     },
     {"why": "a mask with no limits", "base": "article_model", "remove": ["/limits"]},
     {
+      "why": "a station limit with a name and no figure",
+      "base": "article_model",
+      "set": {"/station_limits/0": {"channel": 4, "source": "entered", "shaker": "Shaker 1"}}
+    },
+    {
+      "why": "bytes that belong to no array",
+      "base": "article_model",
+      "remove": ["/levels/0/limit_mask"]
+    },
+    {"why": "padding that is not zero", "base": "article_model", "bytes": [[6788, "01"]]},
+    {
       "why": "an array past the end of the file",
       "base": "article_model",
       "set": {"/levels/1/random/matrices/cross/offset": 13256}
@@ -226,9 +237,31 @@
       "bytes": [[28532, "00000000"]]
     },
     {
+      "why": "a direction carried from a level with no directions that did not drive it",
+      "base": "article_model",
+      "bytes": [[1960, "0000000000000000"]]
+    },
+    {
       "why": "a measured direction with no power",
       "base": "article_model_partial",
       "bytes": [[28416, "01000000"]]
+    }
+  ],
+  "writer_cases": [
+    {
+      "why": "a response the matrices do not give",
+      "base": "article_model",
+      "set": {"/levels/0/reached/gauges/1": 0.2242054183}
+    },
+    {
+      "why": "an overall response the matrices do not give",
+      "base": "article_model",
+      "set": {"/levels/0/reached/overall_db": -13.7447}
+    },
+    {
+      "why": "a drive voltage the matrices do not give",
+      "base": "article_model",
+      "set": {"/levels/1/drive_rms_v/0": 0.3945734534}
     }
   ]
 }

@@ -11,7 +11,7 @@
 use crate::blocks;
 use crate::header::*;
 use crate::json::sha256;
-use crate::model::{BINARY_FILE, CONVENTION, MAGIC};
+use crate::model::{is_newer, BINARY_FILE, CONVENTION, MAGIC};
 use crate::response::Known;
 use crate::{need, ArticleModel, HermitianStack, ModelError, C64};
 use std::collections::HashSet;
@@ -21,6 +21,11 @@ type Check = Result<(), ModelError>;
 /// How far the drive directions may be from orthonormal, and a writer's from
 /// eigenvectors of the drive matrix relative to its largest power.
 const DIRECTION_TOLERANCE: f64 = 1e-6;
+
+/// How far a level's stated rms may be from its matrices', as a fraction, and its
+/// overall response in dB: a figure rounded to six digits is inside both.
+const RMS_TOLERANCE: f64 = 1e-5;
+const DB_TOLERANCE: f64 = 1e-4;
 
 // ---------------------------------------------------------------------------
 // Values, as the schema has them
@@ -48,7 +53,7 @@ pub(crate) fn opt_hash(at: &str, s: &Option<String>) -> Check {
     s.as_deref().map_or(Ok(()), |s| hash(at, s))
 }
 
-fn positive(at: &str, x: f64) -> Check {
+pub(crate) fn positive(at: &str, x: f64) -> Check {
     need(x > 0.0, || format!("{at} is {x}; it must be above 0"))
 }
 
@@ -129,6 +134,9 @@ pub(crate) fn reading(at: &str, r: &Reading) -> Check {
         counted(&format!("{at}.mode"), s.mode.into())?;
         positive(&format!("{at}.f_before_hz"), s.f_before_hz)?;
         positive(&format!("{at}.f_after_hz"), s.f_after_hz)?;
+        for d in s.damping_before.iter().chain(&s.damping_after) {
+            positive(&format!("{at}: the damping ratio"), *d)?;
+        }
     }
     let share = r.significant_line_fraction;
     need((0.0..=1.0).contains(&share), || {
@@ -248,8 +256,6 @@ fn station_limit(l: &StationLimit) -> Check {
     let mut stated = figures.iter().flatten();
     stated.try_for_each(|&x| positive(&at, x))?;
     opt_text(&at, &l.shaker)?;
-    // The schema counts the shaker's name as one of the three members it asks
-    // for; the guide asks for a figure.
     need(figures.iter().any(Option::is_some), || {
         format!("{at}: no figure is stated")
     })
@@ -643,7 +649,9 @@ pub(crate) fn structure(h: &Header, bytes: &[u8]) -> Check {
         "the timing level's applied_s is not 0".into()
     })?;
     highest(h)?;
-    layout(h, bytes, false)
+    // A later minor version may have arrays this software does not know, so what
+    // no known pointer names is not a gap there.
+    layout(h, bytes, !is_newer(h.format_minor))
 }
 
 /// Channels are distinct, no two rows are the same degree of freedom and quantity,
@@ -986,7 +994,8 @@ impl Context<'_> {
             || format!("{at}: directions and direction_source go together"),
         )?;
         let (Some(v), Some(s)) = (&m.directions, &m.direction_source) else {
-            return Ok(Known::everything(self.b, self.d));
+            let drive = blocks::hermitian(self.bytes, &m.drive, self.d, at)?;
+            return Known::driven(&drive, index);
         };
         let d = self.d;
         let v = blocks::c64s(self.bytes, v, at)?;
@@ -1116,12 +1125,12 @@ fn layout(h: &Header, bytes: &[u8], filled: bool) -> Check {
 /// one reads without an error and misleads.
 pub(crate) fn writer(m: &ArticleModel) -> Check {
     let h = m.header();
-    layout(h, &m.bytes, true)?;
     delays(h)?;
     let mut known = Vec::new();
     for (index, l) in h.levels.iter().enumerate() {
         let mut knows = None;
         if let Some(r) = &l.random {
+            figures(m, index, l)?;
             directions(m, index, r, &known)?;
             let of = m.directions(index)?;
             knows = Some(Known::new(h.drives().len(), of.vectors.data(), &of.source)?);
@@ -1140,6 +1149,40 @@ pub(crate) fn writer(m: &ArticleModel) -> Check {
         }
     }
     Ok(())
+}
+
+/// A random level's `reached` and `drive_rms_v` are its own matrices' figures: they
+/// are what a reader finds the level by, and it does not work them out again.
+fn figures(m: &ArticleModel, index: usize, l: &Level) -> Check {
+    let h = m.header();
+    let rms = |power: &[f64]| (h.grid.df_hz * power.iter().sum::<f64>()).sqrt();
+    let same = |at: String, stated: Option<f64>, found: f64| {
+        let ok = stated.is_some_and(|x| (x - found).abs() <= RMS_TOLERANCE * found);
+        need(ok, || {
+            format!("levels[{index}].{at} is {stated:?} and the matrices give {found}")
+        })
+    };
+    let power = m.autospectra(index)?;
+    for (i, power) in power.iter().enumerate() {
+        // With no autospectrum stored there is nothing to compare with.
+        if let Some(power) = power {
+            let at = format!("reached.gauges[{i}]");
+            same(at, l.reached.gauges[i], rms(power))?;
+        }
+    }
+    let drive = m.drive_matrix(index)?;
+    for (j, &stated) in l.drive_rms_v.iter().enumerate() {
+        let power: Vec<f64> = (0..drive.lines()).map(|b| drive.get(b, j, j).re).collect();
+        same(format!("drive_rms_v[{j}]"), Some(stated), rms(&power))?;
+    }
+    let controlled = m.controlled_autospectra(index)?;
+    let ratios = controlled.iter().zip(&h.level_reference.rms);
+    let mean = ratios.map(|(p, r)| (rms(p) / r).powi(2)).sum::<f64>() / controlled.len() as f64;
+    let (stated, found) = (l.reached.overall_db, 10.0 * mean.log10());
+    let ok = stated.is_some_and(|x| (x - found).abs() <= DB_TOLERANCE);
+    need(ok, || {
+        format!("levels[{index}].reached.overall_db is {stated:?} and the matrices give {found}")
+    })
 }
 
 /// Each level's `applied_s` is the one the guide's rule gives.

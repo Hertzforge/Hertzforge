@@ -96,7 +96,11 @@
             "f_before_hz": 96.0,
             "f_after_hz": 95.4,
             "shift_percent": -0.625,
-            "shift_bandwidths": -0.0390625
+            "shift_bandwidths": -0.0390625,
+            "peak_change_db": -0.2,
+            "damping_before": 0.08,
+            "damping_after": 0.081,
+            "moved": true
           }
         ],
         "resonances_appeared": [],
@@ -118,7 +122,9 @@
       "action": {
         "kind": "ladder_run",
         "child_model": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
-      }
+      },
+      "worst_band_noise": 0.011,
+      "extent": {"kind": "one_band", "first_center_hz": 100, "last_center_hz": 100}
     },
     {
       "seq": 4,
