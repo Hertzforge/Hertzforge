@@ -922,7 +922,9 @@ def sourced_limit(fieldset: FieldSet, statistic: str = 'tolerance', *,
     -------
     FieldLimit
         The limit, its set holding the raised records, with a note for
-        each adder and for the weights.
+        each adder and for the weights. Its `source`, and that of any
+        specification written from it, is 'SIM' when any record is
+        simulated.
 
     Raises
     ------

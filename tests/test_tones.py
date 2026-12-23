@@ -10,6 +10,8 @@ sines here over 120 s, so 2 % is seven of those.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -362,6 +364,15 @@ def test_floor_and_tones_add_up_to_the_record(mixture):
     assert lifted.floor.ordinate_dim == found.psd.ordinate_dim
     # and nothing is left to find in it
     assert find_candidates(lifted.floor, averaging=found.averaging) == []
+
+
+def test_a_simulated_tone_makes_the_floor_it_left_simulated(mixture):
+    found = _find(mixture).confirmed()
+    plain = lift_tones(found.psd, found.tones, averaging=found.averaging)
+    assert plain.floor.source is None
+    tones = [replace(found.tones[0], source=SIM), *found.tones[1:]]
+    assert lift_tones(found.psd, tones, averaging=found.averaging
+                      ).floor.source == SIM
 
 
 def test_a_tone_left_out_of_the_lift_unbalances_nothing_and_stays(mixture):

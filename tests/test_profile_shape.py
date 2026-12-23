@@ -16,7 +16,15 @@ import pytest
 from scipy.optimize import linprog
 
 from hertzforge.core import profile_shape as ps
-from hertzforge.core.data import Psd, ShockSpecification, Specification, Srs
+from hertzforge.core.data import (
+    HARDWARE,
+    SIM,
+    Psd,
+    ShockSpecification,
+    Specification,
+    Srs,
+    source_of,
+)
 from hertzforge.core.field_limit import field_limit, fit_envelope, gather
 
 DENSITY = 'acceleration**2/frequency'
@@ -282,6 +290,36 @@ def test_an_adder_raises_only_its_source_before_the_statistic():
     np.testing.assert_allclose(raised.levels_db, 11 / 3 + 2 * 4.725816, rtol=1e-6)
     assert any('5 dB of uncertainty' in note for note in raised.notes)
     np.testing.assert_allclose(held.levels_db[2], 4.0)
+
+
+def test_what_is_fitted_over_a_simulated_record_is_simulated():
+    """One simulated record in the set marks the limit, each kind of fit
+    and the specification it writes; hardware is said only of a set that
+    is all hardware."""
+    assert source_of([HARDWARE, None, SIM]) == SIM
+    assert source_of([HARDWARE, HARDWARE]) == HARDWARE
+    assert source_of([HARDWARE, None]) is None and source_of([]) is None
+
+    def one(db, source, kind=Psd):
+        f = np.array([20.0, 200.0, 2000.0])
+        rows = np.full((1, 3), 10 ** (db / 10))
+        made = (Psd(f, rows, ['1Z+'], ordinate_dim=DENSITY) if kind is Psd
+                else Srs(f, rows, ['1Z+'], ordinate_dim='acceleration',
+                          q=10.0))
+        made.source = source
+        return made
+
+    for other in (SIM, HARDWARE, None):
+        held = gather([one(0.0, HARDWARE), one(2.0, other)])
+        limit = ps.sourced_limit(held, 'envelope', sources=['flight', 'model'],
+                                 adder_db={'model': 5.0})
+        assert held.source == limit.source == other
+        for fit in (ps.plateau(limit), fit_envelope(limit),
+                    ps.breakpoint_trade(limit).chosen):
+            assert fit.specification(3.0).source == other
+    shock = field_limit(gather([one(0.0, None, Srs), one(1.0, SIM, Srs)]),
+                        'envelope')
+    assert fit_envelope(shock).specification().source == SIM
 
 
 def test_weights_enter_the_mean_the_scatter_and_the_count():

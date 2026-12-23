@@ -490,13 +490,11 @@ class MissionSpectra:
 
     @property
     def source(self) -> str | None:
-        """`SIM` when any event is simulated, otherwise the first event's
-        label."""
-        from .data import SIM
+        """Where the events came from together: `SIM` when any is
+        simulated (`data.source_of`)."""
+        from .data import source_of
 
-        labels = [getattr(each.event.data, 'source', None)
-                  for each in self.events]
-        return SIM if SIM in labels else labels[0]
+        return source_of(each.event.data.source for each in self.events)
 
     @property
     def notes(self) -> tuple[str, ...]:

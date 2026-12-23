@@ -98,7 +98,7 @@ from typing import Any
 import numpy as np
 
 from .averaging import Averaging
-from .data import SIM, Psd, TimeHistory, _even_steps
+from .data import SIM, Psd, TimeHistory, _even_steps, source_of
 from .field_limit import CONFIDENCE, COVERAGE, FieldSet, field_limit
 from .kurtosis import kurtosis
 from .mixed_mode import MixedSpecification, Narrowband, Tone
@@ -1221,8 +1221,8 @@ def lift_tones(psd: Psd, tones: Sequence[FoundTone], record: int = 0, *,
     Returns
     -------
     LiftedFloor
-        Its floor keeps the spectrum's identity, units and source, for one
-        record.
+        Its floor keeps the spectrum's identity and units, for one record,
+        and is marked simulated when the spectrum or any tone is.
     """
     from .compliance import log_interpolate
 
@@ -1254,7 +1254,7 @@ def lift_tones(psd: Psd, tones: Sequence[FoundTone], record: int = 0, *,
                dimension_hint=[psd.dimension_hint[record]],
                comment='broadband floor, tones taken off')
     made.interpolation = 'bin'
-    made.source = psd.source
+    made.source = source_of([psd.source, *(tone.source for tone in tones)])
     made.statistical_dof = np.array([_dof_of(psd, record, averaging)])
     return LiftedFloor(
         made, tuple(tones), removed, float(np.sum(g)) * spacing,
@@ -1562,9 +1562,9 @@ def match_tones(findings: Sequence[ToneFinding], *,
     statistic : {'envelope', 'mean'} or callable, default 'envelope'
         How one level is taken from the records': the largest, the mean, or
         a function of an array returning a number; `across_records` makes one
-        of the limit used for the floor. It is given mean squares for a sine and densities
-        for a narrow band, both squares of the record's units as the floor's
-        density is, and only from the records the tone is in.
+        of the limit used for the floor. It is given mean squares for a sine
+        and densities for a narrow band, both squares of the record's units
+        as the floor's density is, and only from the records the tone is in.
     tolerance : float, default `MATCH_SHARE`
         How far a tone's frequency may be from the match's, as a share.
     speed : float, default `SPEED_SHARE`

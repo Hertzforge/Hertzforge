@@ -1025,14 +1025,6 @@ class ShockLimit:
     notes: list[str] = field(default_factory=list)
 
 
-def _source(sources: Sequence[str | None]) -> str | None:
-    from .data import HARDWARE, SIM
-
-    if SIM in sources:
-        return SIM
-    return HARDWARE if sources and set(sources) == {HARDWARE} else None
-
-
 def limit_across(events: Sequence[ShockEvent], statistic: str = 'tolerance',
                  *, dofs: Sequence[str] | None = None, kind: str = 'maximax',
                  reject: Sequence[tuple[str, str]] | None = None,
@@ -1077,7 +1069,7 @@ def limit_across(events: Sequence[ShockEvent], statistic: str = 'tolerance',
         if strange:
             raise ValueError(f'there is no {strange[0][1]} in '
                              f'{strange[0][0]} to reject')
-    pairs, used, left_out, sources, masks = [], [], [], [], []
+    pairs, used, left_out, masks = [], [], [], []
     for event in events:
         for i, dof in enumerate(event.dofs):
             if dofs is not None and dof not in dofs:
@@ -1097,7 +1089,6 @@ def limit_across(events: Sequence[ShockEvent], statistic: str = 'tolerance',
                 continue
             pairs.append((event.spectra[kind], i))
             used.append((event.name, dof))
-            sources.append(event.spectra[kind].source)
             masks.append((np.asarray(event.spectra[kind].abscissa),
                           event.valid[i]))
     if not pairs:
@@ -1136,7 +1127,7 @@ def limit_across(events: Sequence[ShockEvent], statistic: str = 'tolerance',
         envelope=field_limit(fieldset, 'envelope', coverage=coverage),
         used=used, left_out=left_out,
         band=(float(limit.frequencies[0]), float(limit.frequencies[-1])),
-        source=_source(sources), notes=notes + limit.notes)
+        source=limit.source, notes=notes + limit.notes)
 
 
 def data_duration(events: Sequence[ShockEvent],
@@ -1341,9 +1332,9 @@ def shape_srs(limit: ShockLimit | FieldLimit,
     -------
     ShapedShock
     """
-    source = None
+    source = limit.source
     if isinstance(limit, ShockLimit):
-        limit, source = limit.limit, limit.source
+        limit = limit.limit
     if limit.kind != 'srs':
         raise ValueError('a slope, a knee and a plateau are written over a '
                          'limit of SRSs, not of PSDs')

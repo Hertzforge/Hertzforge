@@ -509,13 +509,10 @@ def _rms(rows: np.ndarray) -> tuple[float, ...]:
 
 def _labeled(made: Any, sources: Sequence[Any]) -> Any:
     """`made` with where its values came from: simulated when any source
-    is, otherwise the first source's label."""
-    from .data import SIM
+    is (`data.source_of`)."""
+    from .data import source_of
 
-    labels = [getattr(each, 'source', None) for each in sources]
-    label = SIM if SIM in labels else labels[0]
-    if label is not None:
-        made.source = label
+    made.source = source_of(each.source for each in sources)
     return made
 
 
