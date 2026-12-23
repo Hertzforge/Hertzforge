@@ -580,6 +580,24 @@ def test_an_edit_says_what_it_did_to_the_levels(project):
     assert last(project)['note'] == f'{profile}: its levels were not changed.'
 
 
+def test_a_profile_edited_below_its_limit_is_a_finding_to_look_at(project):
+    profile, _ = shaped(project)
+    edit = {'specification': profile, 'derivation': 'Record'}
+    run(project, 'project.scale_specification', decibels=2.0, **edit)
+    assert kinds(last(project)) == []
+    top = float(np.max(project[profile].ordinate.real))
+    row = int(np.argmax(project[profile].ordinate[0].real)) + 1
+    run(project, 'project.set_breakpoint', row=row, column='1Z+',
+        value=f'{top / 100.0:g}', **edit)
+    (found,) = [f for e in last(project)['quality'] for f in e.get('findings', ())]
+    assert (found['kind'], found['severity']) == ('profile_under_limit', 'look')
+    assert 10.0 < found['measured'] < 20.0 and found['unit'] == 'dB'
+    said = run(project, 'project.open_findings', derivation='Record')
+    assert 'Profile below its limit' in words(said)
+    run(project, 'project.issue_derivation', derivation='Record', specification=profile,
+        by='A. Person')
+
+
 def test_a_sheet_opened_and_left_records_nothing(project):
     profile, _ = shaped(project)
     steps = len(project['Record'].steps)

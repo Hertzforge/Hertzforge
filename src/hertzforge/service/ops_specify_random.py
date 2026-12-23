@@ -349,6 +349,53 @@ def _change(before: Any, after: Any) -> str:
     return ', '.join(said) or 'its levels were not changed'
 
 
+def _limit_behind(project: Any, inside: str, name: str) -> str | None:
+    """The limit the last Shape Profile that led to this object was fitted over, by the name it
+    has now; None where none did, or the limit is not in the project."""
+    record = project[inside]
+    wanted = {name}
+    for step in reversed(record.steps):
+        if wanted & {each['name'] for each in step['produced']}:
+            if step['operation'] == SHAPE:
+                limit = step['reads'][0]['name']
+                limit = record.aliases.get(limit, limit)
+                return limit if limit in project else None
+            wanted |= {each['name'] for each in step['reads']}
+    return None
+
+
+def under_limit(project: Any, inside: str, name: str) -> list[SpecifyFinding]:
+    """The finding of a profile that, edited, is below the limit it was shaped over, at any line
+    of the limit's or past an end of the profile."""
+    behind = _limit_behind(project, inside, name)
+    if behind is None:
+        return []
+    spec, limit = project[name], _limit_of(project, behind)
+    references = spec.reference_dof or list(spec.response_dof)
+    found = []
+    for k, dof in enumerate(spec.response_dof):
+        if references[k] != dof:
+            continue
+        try:
+            strip = overshoot((spec.abscissa, np.abs(np.asarray(spec.ordinate[k]))), 0.0, limit)
+        except ValueError:              # they share no frequency
+            low, lines, uncovered = 0.0, limit.frequencies, len(limit.frequencies)
+        else:
+            low, uncovered = strip.lowest, strip.uncovered
+            with np.errstate(invalid='ignore'):
+                lines = strip.frequencies[~(strip.db >= -10.0 * SLACK_DB)]
+        if low >= -10.0 * SLACK_DB and not uncovered:
+            continue
+        effect = 'The test is under the limit it was shaped over there.'
+        if uncovered:
+            effect += f' The profile does not reach {uncovered} of the limit\'s lines.'
+        found.append(SpecifyFinding.of(
+            'profile_under_limit', record_name=name, channel_name=dof,
+            bands=((float(lines[0]), float(lines[-1])),),
+            measured=max(-low, 0.0), unit='dB', measure=f'under {behind}', effect=effect))
+    return found
+
+
 @contextmanager
 def edit_step(project: Any, op_id: str, params: Mapping[str, Any], stage: str,
               decibels: float = 0.0) -> Iterator[None]:
@@ -366,7 +413,9 @@ def edit_step(project: Any, op_id: str, params: Mapping[str, Any], stage: str,
         step.produced.append(name)
         step.note = f'{name}: {_change(before, project[name])}.'
         step.quality.append({'record': name, 'notes': [step.note]})
-        put_findings(step, name, [] if lowered is None else [lowered])
+        # a margin under zero says it already
+        put_findings(step, name, under_limit(project, params['derivation'], name)
+                     if lowered is None else [lowered])
 
 
 # ---- Combine ------------------------------------------------------------------------------------

@@ -212,6 +212,7 @@ KINDS: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
                     ('add_records', 'state_scatter'), False),
     'profile_overshoot': ('Profile higher over its limit than wanted', 'keep',
                           ('add_breakpoints',), False),
+    'profile_under_limit': ('Profile below its limit', 'keep', (), False),
     # mission and damage (`core.mission`)
     'event_held_out': ('Event held out of the Gaussian test', 'replicate',
                        ('fold_in',), False),
