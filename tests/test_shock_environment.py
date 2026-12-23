@@ -187,6 +187,27 @@ def test_a_flat_top_is_found_with_no_range_and_a_rounded_peak_is_not():
     assert 'flat_top' in _kinds(_reduce(cut).findings)
 
 
+def test_a_stated_range_does_not_hide_a_flat_top():
+    """Clipped at 90 of its 100 g by something ahead of a recorder whose
+    range is 500 g: the pulse never comes near the range, and its top is
+    flat all the same."""
+    cut = np.clip(_ring(), -90 * G, 90 * G)
+    for scale in (None, 500 * G, 90 * G / 0.96):
+        event = _reduce(cut, full_scale=scale)
+        assert 'flat_top' in _kinds(event.findings), scale
+        assert event.rejected == ['1Z+']
+    stated = next(f for f in _reduce(cut, full_scale=500 * G).findings
+                  if f.kind == 'flat_top')
+    assert 'under the stated range' in stated.effect
+    assert 'not known' not in stated.effect
+    with pytest.raises(ValueError, match='every record was left out'):
+        se.limit_across([_reduce(cut, full_scale=500 * G)])
+    # on the range itself it is one finding, and a whole pulse none
+    on = _kinds(_reduce(cut, full_scale=90 * G).findings)
+    assert 'clipped' in on and 'flat_top' not in on
+    assert _reduce(_ring(), full_scale=500 * G).findings == []
+
+
 def test_lines_under_six_db_over_the_noise_are_not_valid():
     """The noise spectrum is the one of the stretch ahead of the pulse,
     and the mask is the 6 dB rule on it line by line."""

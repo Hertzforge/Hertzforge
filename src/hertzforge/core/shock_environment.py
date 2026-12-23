@@ -30,8 +30,9 @@ references give, with the value they give where they give one:
   it is shorter than half a period of the pulse's dominant frequency and
   away from the peak, and labels the record.
 - *Clipping.* Any evidence of it rejects a transient. A peak at 95
-  percent of the range is suspect. With no range known, a flat top is
-  looked for, which misses a signal clipped ahead of a filter.
+  percent of the range is suspect. A flat top is looked for whether or
+  not the range is known, which finds a signal clipped ahead of the
+  recorder and misses one clipped ahead of a filter.
 - *Zero shift.* The acceleration integrated once, raw, has to come back
   near zero (`core.shock_check`). A mean velocity larger than the
   peak-to-peak of the velocity's fluctuating part is invalid as well.
@@ -295,11 +296,12 @@ def find_clipping(values: ArrayLike, sample_rate: float, *,
                   full_scale: float | None = None, channel: str = '',
                   start: float = 0.0, offset: float = 0.0
                   ) -> list[SpecifyFinding]:
-    """Whether an event reached its range.
+    """Whether an event reached its range, or was cut off under it.
 
     With `full_scale`, the range either way in the units of `values`: a
     sample on it (within `time_statistics.RAIL_MARGIN`) is `clipped`,
-    and a peak past `SUSPECT_SHARE` of it `near_range`. Without one,
+    and a peak past `SUSPECT_SHARE` of it `near_range`. With or without
+    one, since a signal can be clipped ahead of the recorder,
     `FLAT_SAMPLES` equal samples or more at a peak are a `flat_top`,
     unless they are the rounded top of a smooth peak: the top of a
     parabola that a converter's step holds level for n samples falls a
@@ -313,7 +315,9 @@ def find_clipping(values: ArrayLike, sample_rate: float, *,
         return []
     rejects = ('No data is recovered from a clipped signal: the peak is lost '
                'and false high-frequency content is added.')
-    if full_scale is not None and np.isfinite(full_scale):
+    out = []
+    ranged = full_scale is not None and bool(np.isfinite(full_scale))
+    if ranged:
         full_scale = _positive('a full scale', full_scale)
         rail = np.flatnonzero(size >= (1.0 - RAIL_MARGIN) * full_scale)
         if rail.size:
@@ -327,20 +331,22 @@ def find_clipping(values: ArrayLike, sample_rate: float, *,
         share = float(size.max() / full_scale)
         if share >= SUSPECT_SHARE:
             at = start + int(np.argmax(size)) / sample_rate
-            return [_finding(
+            out.append(_finding(
                 'near_range', channel, where=(at, at, 's'),
                 size=(100.0 * share, '%', 'of the range at the largest peak'),
                 limit=100.0 * SUSPECT_SHARE,
                 effect=f'The peak is {100.0 * share:.1f} % of the range, close '
-                'enough that it may have been limited.')]
-        return []
+                'enough that it may have been limited.'))
+    known = ('It is under the stated range, so it was cut off ahead of the '
+             'recorder or the range is not the one stated.' if ranged else
+             'The range is not known, so this is a sign and not a measurement '
+             'of it.')
     moved = x - offset
     steps = np.abs(np.diff(x))
     if not np.any(steps > 0.0):
-        return []
+        return out
     step = float(steps[steps > 0.0].min())
     top = float(np.abs(moved).max())
-    out = []
     for sign in (1.0, -1.0):
         y = sign * moved
         if y.max() < 0.5 * top:
@@ -365,8 +371,7 @@ def find_clipping(values: ArrayLike, sample_rate: float, *,
                        start + (last - 1) / sample_rate, 's'),
                 size=(count, 'samples', 'equal at the peak'),
                 effect=f'{count} equal samples at the peak, as a clipped signal has. '
-                f'The range is not known, so this is a sign and not a '
-                f'measurement of it. {rejects}'))
+                f'{known} {rejects}'))
     return out
 
 
