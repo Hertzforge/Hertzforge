@@ -159,7 +159,8 @@ def _words(*words: str) -> dict[str, str]:
 NONE_WORDS = {'', 'none', 'null', 'nan', 'off', 'na', 'n/a', '-'}
 
 FREQUENCY = Column('freq_hz', 'Frequency', 'number', aliases=(
-    'freq', 'frequency', 'hz', 'f', 'freqhz'))
+    'freq', 'frequency', 'hz', 'f', 'freqhz', 'frequencyhz',
+    'naturalfrequency', 'naturalfrequencyhz'))
 
 #: a Sine table's row quantity: what its value is, in that quantity's own unit
 QUANTITY = Column('quantity', 'Quantity', 'choice', 'accel_g', aliases=(
@@ -932,6 +933,11 @@ def _decoded(data: bytes) -> str:
 def _delimited_rows(path: str, form: str) -> _Grid:
     with open(path, 'rb') as stream:
         text = _decoded(stream.read())
+    return _text_rows(text, os.path.basename(path), form)
+
+
+def _text_rows(text: str, name: str, form: str) -> _Grid:
+    """Delimited text as rows of cells, from a file or as pasted."""
     said: dict[str, str] = {}
     kept: list[tuple[int, str]] = []
     for number, line in enumerate(text.splitlines(), start=1):
@@ -956,7 +962,7 @@ def _delimited_rows(path: str, form: str) -> _Grid:
             rows.append((kept[read_to][0], cells))
             read_to = reader.line_num
     except csv.Error as error:
-        raise TableFileError(f'{os.path.basename(path)} is not readable as '
+        raise TableFileError(f'{name} is not readable as '
                              f'{"comma" if delimiter == "," else "tab"}-delimited text: '
                              f'{error}') from None
     return _Grid(said, rows)
