@@ -1,23 +1,31 @@
-"""Write the golden article model, `schema/golden/article_model/`, and its check
-ledger, `schema/golden/model_ledger.json`:
+"""Write the golden files of the article model, all under `schema/golden/`:
 
     python schema/make_golden_article_model.py
 
-The model is the worked example of `docs/article-model.md`: two drives, three
-gauges and two levels of an invented structure with one resonance, which falls
-from 96 Hz to 94 Hz between the levels. Every matrix is formed from a known
-frequency response (`truth`), so a reader's answer can be checked against it.
+- `article_model/` is the worked example of `docs/article-model.md`: two drives,
+  three gauges and two levels of an invented structure with one resonance, which
+  falls from 96 Hz to 94 Hz between the levels. Level 0 drives both directions
+  alike. Level 1 drives one and leaves the other 40 dB down, where the structure
+  answers differently on purpose (`WEAK_ERROR`), so a reader that takes the whole
+  of level 1 from level 1's own matrices gets a wrong answer; the right one
+  carries that direction from level 0. Level 1 lags level 0 by a quarter of a
+  sample.
+- `article_model_partial/` holds what the example does not: partial storage, a
+  gauge with no autospectrum, both transformations, a limit that varies with
+  frequency, a sine and a pulse level, and directions no level measured. Drive 3
+  is silent at level 0 above line `KNOWN`, so what the later levels can carry
+  from it is only part of what they need.
+- `model_ledger.json` is the example's check ledger.
+- `canonical_json.json` holds canonical forms, and texts that have none.
+- `article_model_bad.json` lists models every reader refuses.
 
-- Level 0 drives both directions alike.
-- Level 1 drives one direction and leaves the other 40 dB down. Its cross
-  spectrum is wrong in the weak direction on purpose (`WEAK_ERROR`), so a
-  reader that takes the whole of level 1 from level 1's own matrices gets a
-  wrong answer; the right one carries that direction from level 0.
-- Level 1 lags level 0 by a quarter of a sample, held as its delay.
+Every matrix is formed from a known response (`truth`, `truth3`), so a reader's
+answer can be checked against it, and every response matrix is one a structure
+could give. The delays and their strengths are stated and not fitted; the
+readings and the ledger's entries are invented figures.
 
 `tests/test_article_model_schema.py` checks the committed files against this
-script and against the format's rules. The readings and the ledger's entries are
-invented figures.
+script and against the format's rules.
 """
 
 from __future__ import annotations
@@ -61,11 +69,9 @@ def canonical(value) -> bytes:
     if value is None or isinstance(value, bool):
         return json.dumps(value).encode()
     if isinstance(value, (int, float)):
-        if isinstance(value, int) and abs(value) > 2**53:
-            raise ValueError(f'{value} is not exact as a 64-bit float')
         number = float(value)
-        if not math.isfinite(number):
-            raise ValueError('a number that is not finite has no canonical form')
+        if not abs(number) < 2**53:
+            raise ValueError(f'{value} is not finite, or too large to be exact')
         return b'#' + struct.pack('>d', number + 0.0).hex().encode()
     if isinstance(value, str):
         return json.dumps(value, ensure_ascii=False).encode('utf-8')
@@ -115,8 +121,20 @@ def upper(matrix: np.ndarray) -> np.ndarray:
     return matrix[:, rows, columns]
 
 
+def hermitian(matrix: np.ndarray) -> np.ndarray:
+    """The matrix with rounding taken out: its diagonal is exactly real."""
+    return (matrix + np.conj(np.swapaxes(matrix, -1, -2))) / 2
+
+
 def figure(value: float) -> float:
     return float(f'{value:.6g}')
+
+
+def gauge(channel, label, node, direction, role, serial):
+    return {'channel': channel, 'label': label, 'node': node, 'direction': direction,
+            'role': role, 'quantity': 'acceleration', 'units': 'g', 'polarity': 'positive',
+            'sensor': {'serial': serial},
+            'sensitivity': {'mv_per_unit': 100, 'source': 'entered'}}
 
 
 def model() -> tuple[dict, bytes]:
@@ -125,15 +143,14 @@ def model() -> tuple[dict, bytes]:
     herm = np.conj(np.swapaxes(DIRECTIONS, 0, 1))
     noise = np.broadcast_to(np.diag(NOISE).astype(complex), (len(F), 3, 3))
     drives = (POWER[0] * np.eye(2, dtype=complex),
-              DIRECTIONS @ np.diag([POWER[1], POWER[1] * WEAK_POWER]) @ herm)
+              hermitian(DIRECTIONS @ np.diag([POWER[1], POWER[1] * WEAK_POWER]) @ herm))
     levels, noise_at = [], None
     reference_rms = 2.0
     for k, drive in enumerate(drives):
-        h = truth(k)
-        response = h @ drive @ np.conj(np.swapaxes(h, 1, 2)) + noise
+        h = truth(k) + k * np.outer(WEAK_ERROR, herm[1])
+        response = hermitian(h @ drive @ np.conj(np.swapaxes(h, 1, 2)) + noise)
         cross = h @ drive
         if k == 1:
-            cross = cross + POWER[1] * WEAK_POWER * np.outer(WEAK_ERROR, herm[1])
             cross = cross * np.exp(-2j * np.pi * F * DELAY)[:, None, None]
         power = np.real(np.einsum('lii->li', response))
         rms = np.sqrt(DF * power.sum(axis=0))
@@ -174,12 +191,6 @@ def model() -> tuple[dict, bytes]:
         level['limit_mask'] = blocks.add(mask, 'u1')
         levels.append(level)
 
-    def gauge(channel, label, node, direction, role, serial):
-        return {'channel': channel, 'label': label, 'node': node, 'direction': direction,
-                'role': role, 'quantity': 'acceleration', 'units': 'g', 'polarity': 'positive',
-                'sensor': {'serial': serial},
-                'sensitivity': {'mv_per_unit': 100, 'source': 'entered'}}
-
     raw = bytes(blocks.data)
     header = {
         'format': 'hertzforge-article-model/1', 'format_minor': 0, 'content_hash': '',
@@ -191,7 +202,7 @@ def model() -> tuple[dict, bytes]:
             'unit': {'serial': '001'},
             'setup': {
                 'channels': [
-                    gauge(1, 'Base', 101, 'Z+', 'control', 'A1'),
+                    gauge(1, 'Base', 201, 'Z+', 'control', 'A1'),
                     gauge(2, 'Arm', 102, 'X+', 'limit', 'A2'),
                     gauge(3, 'Tip', 103, 'Y+', 'monitor', 'A3'),
                     {'channel': 4, 'label': 'Shaker 1', 'node': 201, 'direction': 'Z+',
@@ -243,29 +254,45 @@ def model() -> tuple[dict, bytes]:
 def reading(median: float, worst: float, after: float) -> dict:
     """A check's four parts, for the example's one resonance."""
     before, zeta = MODES[0]
-    return {'whole_band_median': median,
+    return {'method': 'example/1', 'whole_band_median': median,
             'worst_third_octave': {'center_hz': 100, 'value': worst},
             'resonance_shifts': [{
                 'mode': 1, 'f_before_hz': before, 'f_after_hz': after,
                 'shift_percent': figure(100 * (after - before) / before),
                 'shift_bandwidths': figure((after - before) / (2 * zeta * before))}],
+            'resonances_appeared': [], 'resonances_gone': [],
             'significant_line_fraction': 0.05 if after == before else 0.4}
 
 
-def ledger(model_hash: str) -> dict:
+def setup_hash(setup: dict) -> str:
+    """What a ledger entry names a setup by."""
+    named = {key: setup[key] for key in ('channels', 'station')}
+    return 'sha256:' + hashlib.sha256(canonical(named)).hexdigest()
+
+
+def ledger(header: dict) -> dict:
     """The model's ledger: its own two checks, then one before a test that read a
-    drift, after which the test ran its own ladder."""
+    drift, after which the test ran its own ladder, then one on another unit, which
+    says nothing of the model's own."""
     gates = {'current_below': 0.063, 'changed_above': 0.147, 'basis': 'repeat'}
 
     def entry(seq, unix, kind, run, test, read, verdict, sorting, action):
         return {'seq': seq, 'time': {'unix': unix}, 'kind': kind, 'source': 'SIM',
-                'run': {'run_uid': run, 'test': test}, 'setup': 'same',
+                'run': {'run_uid': run, 'test': test},
+                'checked': {'unit_serial': '001',
+                            'setup_sha256': setup_hash(header['identity']['setup'])},
+                'setup': 'same', 'time_at_level_s': 4.125,
                 'drive_rms_v': [0.141421, 0.141421], 'reading': read, 'gates': gates,
                 'verdict': verdict, 'sorting': sorting, 'action': action}
 
     own = ('golden-article-model', 'model_finder')
+    other = entry(4, 1798172800, 'before_test', 'golden-other-unit', 'mimo_random',
+                  {**reading(0.08, 0.19, 96.0), 'resonances_appeared': [{'f_hz': 150}]},
+                  'compared_only', [{'pattern': 'resonance_appeared'}], {'kind': 'ladder_run'})
+    other['checked']['unit_serial'] = '002'
+    other['setup'] = 'other_unit'
     return {
-        'format': 'hertzforge-model-ledger/1', 'format_minor': 0, 'model': model_hash,
+        'format': 'hertzforge-model-ledger/1', 'format_minor': 0, 'model': header['content_hash'],
         'entries': [
             entry(1, 1798000014, 'opening_repeat', *own, reading(0.012, 0.021, 96.0),
                   'current', [], {'kind': 'recorded'}),
@@ -274,19 +301,299 @@ def ledger(model_hash: str) -> dict:
             entry(3, 1798086400, 'before_test', 'golden-later-test', 'mimo_random',
                   reading(0.03, 0.09, 95.4), 'drifted',
                   [{'pattern': 'resonance_moved', 'modes': [1],
-                    'gauges': [{'channel': 1, 'node': 101, 'direction': 'Z+'},
+                    'gauges': [{'channel': 1, 'node': 201, 'direction': 'Z+'},
                                {'channel': 3, 'node': 103, 'direction': 'Y+'}]}],
-                  {'kind': 'ladder_run', 'child_model': 'sha256:' + '0' * 64})]}
+                  {'kind': 'ladder_run', 'child_model': 'sha256:' + '0' * 64}),
+            other]}
+
+
+#: the partial model: its lines from `KNOWN` on were never driven by drive 3 alone
+KNOWN = 10
+MODES3 = (96.0, 95.0, 94.0, 94.0, 94.0)
+GAINS3 = np.array([[1.0, 0.6, 0.2], [0.5, -0.4, 0.7], [0.3, 0.8, -0.5],
+                   [0.2, 0.1, 0.9], [0.4, -0.7, 0.3], [0.6, 0.2, 0.1]])
+STATIC3 = np.array([[0.05, 0.02, 0.01j], [0.03, 0.04j, 0.02], [0.01, -0.03, 0.05],
+                    [0.02j, 0.01, 0.03], [0.04, 0.02, -0.01], [0.01, 0.05j, 0.02]])
+TO_QUANTITIES = np.array([[1 / 3, 1 / 3, 1 / 3], [0.5, 0, -0.5]])
+#: the two virtual drives: drive 1, and drives 2 and 3 together
+FROM_VIRTUAL = np.array([[1, 0], [0, 0.5**0.5], [0, 0.5**0.5]])
+#: the directions levels 1 and 2 play, one to a column: both inside the virtual
+#: drives, and the one neither can reach
+PLAYED = np.column_stack([FROM_VIRTUAL @ [0.8, 0.6], FROM_VIRTUAL @ [-0.6, 0.8],
+                          [0, 0.5**0.5, -(0.5**0.5)]])
+
+
+def truth3(level: int, f: np.ndarray = F) -> np.ndarray:
+    """The partial model's structure at a level, frequencies by gauges by drives."""
+    f0, zeta = MODES3[level], 0.08
+    shape = -f**2 / (f0**2 - f**2 + 2j * zeta * f0 * f)
+    return GAINS3 * shape[:, None, None] + STATIC3
+
+
+def partial_model() -> tuple[dict, bytes]:
+    """The header and the block file of `article_model_partial/`."""
+    blocks = Blocks()
+    lines, eye, late = len(F), np.eye(3), np.arange(len(F)) >= KNOWN
+    survey = np.tile(1.2e-4 * eye, (lines, 1, 1))
+    survey[late, 2, 2] = 0
+    level_directions = (eye, PLAYED, PLAYED[:, [1, 0, 2]])
+    drives = [survey] + [
+        np.tile(hermitian(v @ np.diag([1e-3, 1e-7, 0]) @ v.T), (lines, 1, 1))
+        for v in level_directions[1:]]
+    sources = (([0, 0, 0], [0, 0, -1]), ([1, 0, 0], [1, -1, -1]), ([2, 1, 1], [2, 1, -1]))
+    noise = np.diag([1e-8, 2e-8, 1e-8, 3e-8, 1e-8, 1e-8])
+    reference_rms = [2.0, 1.0]
+    floor = 0.001
+    levels = []
+    for k, drive in enumerate(drives):
+        h = truth3(k)
+        response = hermitian(h @ drive @ np.conj(np.swapaxes(h, 1, 2)) + noise)
+        delay = DELAY if k else 0.0
+        cross = (h @ drive) * np.exp(-2j * np.pi * F * delay)[:, None, None]
+        rms = np.sqrt(DF * np.real(np.einsum('lii->i', response)))
+        quantities = TO_QUANTITIES @ response[:, :3, :3] @ TO_QUANTITIES.T
+        ratio = DF * np.real(np.einsum('lii->i', quantities)) / np.square(reference_rms)
+        source = np.where(late[:, None], sources[k][1], sources[k][0])
+        signal = {'kind': 'random_survey', 'seed': '1234', 'peak_factor': 4, 'ramp_s': 0.5}
+        if k:
+            flat = np.square(reference_rms) / (DF * lines) * 10 ** -0.6
+            signal = {'kind': 'random_shaped', 'shaped_to': 'Series envelope, 6 dB down',
+                      'spectrum': blocks.add(np.tile(flat, (lines, 1)), 'f8')}
+        fitted = [{}, {'fitted_s': DELAY, 'strength': 0.99},
+                  {'fitted_s': DELAY * 1.25, 'strength': 0.95}][k]
+        level = {
+            'reached': {'statistic': 'band_rms',
+                        'gauges': [*(figure(v) for v in rms[:5]), None],
+                        'overall_db': figure(10 * math.log10(ratio.mean()))},
+            'signal': signal,
+            'drive_rms_v': [figure(v) for v in np.sqrt(DF * np.einsum('lii->i', drive))],
+            'time_at_level_s': 4.125, 'time_basis': 'from_frames',
+            'random': {
+                'frames': 64, 'overlap': 0.5, 'window': 'hann',
+                'delay': {'aligned_s': 0, **fitted, 'applied_s': delay},
+                'direction_floor': floor,
+                'matrices': {
+                    'response': blocks.add(upper(response[:, :4, :4]), 'c16'),
+                    'response_diagonal': blocks.add(np.real(response[:, 4:5, 4]), 'f8'),
+                    'drive': blocks.add(upper(drive), 'c16'),
+                    'cross': blocks.add(cross, 'c16'),
+                    'directions': blocks.add(np.tile(level_directions[k], (lines, 1, 1)), 'c16'),
+                    'direction_source': blocks.add(source, 'i4')}}}
+        if k == 2:
+            level['limit_mask'] = blocks.add(np.abs(F[:, None] - 96) < 9, 'u1')
+        levels.append(level)
+
+    f = np.linspace(80, 112, 9)
+    lag = np.exp(-2j * np.pi * f * DELAY)
+    sine = truth3(3, f)[:, :, 0] * (0.1 * lag)[:, None]
+    levels.append({
+        'reached': {'statistic': 'sine_amplitude',
+                    'gauges': [figure(v) for v in np.abs(sine).max(axis=0)]},
+        'signal': {'kind': 'sine_detail'},
+        'drive_rms_v': [0.0707107, 0, 0], 'time_at_level_s': 16, 'time_basis': 'measured',
+        'delay': {'aligned_s': 0, 'fitted_s': DELAY, 'strength': 0.999, 'applied_s': DELAY},
+        'sine_windows': [{
+            'f_low_hz': 80, 'f_high_hz': 112, 'drive': 7, 'sweep_rate_hz_per_s': 2,
+            'frequency': blocks.add(f, 'f8'), 'response': blocks.add(sine, 'c16'),
+            'drive_voltage': blocks.add(np.full(len(f), 0.1), 'c16')}]})
+
+    record, count = 256, 2
+    df = RATE / record
+    f = df * np.arange(33)
+    drive = np.zeros((count, len(f), 3), dtype=complex)
+    drive[:, :, 1] = np.array([[1], [-1]]) * 0.004 * np.exp(-(f / 60) ** 2)
+    spectra = np.einsum('lij,plj->pli', truth3(4, f), drive)
+    spectra *= np.exp(-2j * np.pi * f * DELAY)[None, :, None]
+    peaks = np.abs(np.fft.irfft(spectra, record, axis=1) * RATE).max(axis=1)
+    volts = np.fft.irfft(drive, record, axis=1) * RATE
+    levels.append({
+        'reached': {'statistic': 'pulse_peak', 'gauges': [figure(v) for v in peaks.max(axis=0)]},
+        'signal': {'kind': 'pulse'},
+        'drive_rms_v': [figure(v) for v in np.sqrt(np.square(volts).mean(axis=(0, 1)))],
+        'time_at_level_s': count * record / RATE, 'time_basis': 'measured',
+        'delay': {'aligned_s': 0, 'applied_s': DELAY},
+        'pulse': {
+            'shape': 'Gaussian', 'duration_s': 0.01, 'count': count, 'polarity': 'alternating',
+            'sample_rate_hz': RATE, 'record_length': record, 'df_hz': df,
+            'peaks': blocks.add(peaks, 'f8'), 'response_spectra': blocks.add(spectra, 'c16'),
+            'drive_spectra': blocks.add(drive, 'c16')}})
+
+    limit = np.where(np.abs(F - 96) < 20, 0.05, np.nan)
+    limits = {'response': [{'channel': 4, 'statistic': 'psd', 'spectrum': blocks.add(limit, 'f8')}],
+              'drive': []}
+    transformations = {
+        'response': {'rows': ['Z', 'RY'], 'units': ['g', 'g'], 'columns': [1, 2, 3],
+                     'values': blocks.add(TO_QUANTITIES[None], 'c16')},
+        'drive': {'rows': [7, 8, 9], 'columns': ['Z', 'RY'],
+                  'values': blocks.add(FROM_VIRTUAL[None], 'c16')}}
+    roles = ('control', 'control', 'control', 'limit', 'monitor', 'monitor')
+    raw = bytes(blocks.data)
+    header = {
+        'format': 'hertzforge-article-model/1', 'format_minor': 0, 'content_hash': '',
+        'binary': {'file': 'model.bin', 'bytes': len(raw),
+                   'sha256': 'sha256:' + hashlib.sha256(raw).hexdigest()},
+        'convention': 'G = E[X X^H] per line',
+        'identity': {
+            'design': {'name': 'Example Frame'},
+            'setup': {
+                'channels': [
+                    *(gauge(c, f'Gauge {c}', 100 + c, 'Z+', role, f'B{c}')
+                      for c, role in enumerate(roles, 1)),
+                    *({'channel': c, 'label': f'Shaker {c - 6}', 'node': 194 + c,
+                       'direction': 'Z+', 'role': 'drive', 'units': 'V'} for c in (7, 8, 9))],
+                'station': {'kind': 'sim', 'devices': []},
+                'transformations': transformations}},
+        'provenance': {
+            'source': 'SIM', 'made_by': 'stored_from_test',
+            'measured': {'unix': 1798000000},
+            'run': {'run_uid': 'golden-article-model-partial', 'test': 'mimo_random'},
+            'software': {'version': '0.0.0'}},
+        'grid': {'df_hz': DF, 'lines': FRAME // 2 + 1, 'band': [LO, HI], 'sample_rate_hz': RATE,
+                 'frame_length': FRAME},
+        'storage': {'form': 'partial', 'full_gauges': [1, 2, 3, 4], 'diagonal_gauges': [5],
+                    'timing_level': 0},
+        'level_reference': {'description': 'The test reference', 'rms': reference_rms},
+        'levels': levels,
+        'limits': limits,
+        'surveys': {'reference_level': 0,
+                    'gates': {'current_below': 0.05, 'changed_above': 0.1, 'basis': 'floor'}},
+        'validity': {
+            'band': [LO + 1, HI - 1],
+            'highest': {
+                'overall_db': max(at['reached']['overall_db'] for at in levels[:3]),
+                'gauges': [*(max(at['reached']['gauges'][i] for at in levels[:3])
+                             for i in range(5)), None]}}}
+    header['content_hash'] = content_hash(header)
+    return header, raw
+
+
+CANONICAL = (
+    '{"b": [1, 0.1, -0.0, 1e-7, null, true], "a": {"é": "line\\n\\"q\\" \\\\ /"}}',
+    '[9007199254740991, -9007199254740991, 5, 5.0, 5e0]',
+    '[5e-324, 2.2250738585072011e-308, 1e-400]',
+    '"\\u0000\\u0001\\b\\t\\n\\u000b\\f\\r\\u001f\\u007f\\u00e9\\/"',
+    '{"\\ud800\\udc00": 1, "\\uffff": 2, "B": 3, "a": 4, "": 5}',
+)
+NO_CANONICAL = (
+    ('a whole number of 2^53 or more', '[9007199254740992]'),
+    ('a whole number that rounds to 2^53', '[9007199254740993]'),
+    ('the same, spelled as a decimal', '[-9007199254740992.0]'),
+    ('a number too large to be exact', '[1e300]'),
+    ('a number that is not finite as a float64', '[1e400]'),
+    ('a word that is not JSON', '[NaN]'),
+    ('a name twice in one object', '{"a": 1, "a": 1}'),
+    ('a name twice, spelled two ways', '{"a": 1, "\\u0061": 1}'),
+    ('half of a surrogate pair', '["\\ud800"]'),
+)
+
+
+def canonical_vectors() -> dict:
+    vectors = []
+    for written in CANONICAL:
+        form = canonical(json.loads(written))
+        vectors.append({'json': written, 'canonical': form.decode('utf-8'),
+                        'sha256': hashlib.sha256(form).hexdigest()})
+    return {'vectors': vectors,
+            'refused': [{'why': why, 'json': written} for why, written in NO_CANONICAL]}
+
+
+def bad_models(good: dict, partial: dict) -> dict:
+    """Models that break one rule each, as edits to the two golden models."""
+    level, random = '/levels/1', '/levels/1/random'
+    held = good['levels'][1]['random']['matrices']
+    kept = partial['levels'][1]['random']['matrices']
+    channels = good['identity']['setup']['channels']
+
+    def f8(*values):
+        return struct.pack(f'<{len(values)}d', *values).hex()
+
+    def i4(value):
+        return struct.pack('<i', value).hex()
+
+    cases = [
+        ('a name twice', {'text': ['"format_minor": 0', '"format_minor": 0, "format_minor": 0']}),
+        ('an integer written as a decimal', {'text': ['"frames": 64', '"frames": 64.0']}),
+        ('a byte order mark', {'text': ['{\n  "format"', '\ufeff{\n  "format"']}),
+        ('a wrong content hash', {'set': {'/content_hash': 'sha256:' + '0' * 64}}),
+        ('a wrong block hash', {'set': {'/binary/sha256': 'sha256:' + '0' * 64}}),
+        ('a later major version', {'set': {'/format': 'hertzforge-article-model/2'}}),
+        ('an unknown member', {'set': {'/surprise': 1}}),
+        ('a line spacing that is not the rate over the frame', {'set': {'/grid/df_hz': 8.001}}),
+        ('a line count that is not the frame\'s', {'set': {'/grid/lines': 64}}),
+        ('an odd frame', {'set': {'/grid/frame_length': 127}}),
+        ('a reversed band', {'set': {'/grid/band': [23, 3]}}),
+        ('a band past the last line', {'set': {'/grid/band': [46, 66], '/validity/band': [46, 66]}}),
+        ('a validity band outside the stored one', {'set': {'/validity/band': [2, 23]}}),
+        ('two rows with one channel', {'set': {'/identity/setup/channels/2/channel': 2}}),
+        ('two gauges at one place', {'set': {
+            '/identity/setup/channels/2': {**channels[2], 'node': 102, 'direction': 'X+'}}}),
+        ('two drives at one place', {'set': {'/identity/setup/channels/4/node': 201}}),
+        ('a gauge with a node and no quantity',
+         {'remove': ['/identity/setup/channels/2/quantity']}),
+        ('a stored gauge that is no row', {'set': {'/storage/full_gauges': [1, 2, 9]}}),
+        ('stored gauges out of order', {'set': {'/storage/full_gauges': [2, 1, 3]}}),
+        ('a gauge in both lists', {'base': 'article_model_partial',
+                                   'set': {'/storage/diagonal_gauges': [4]}}),
+        ('a control that is not a full gauge', {'base': 'article_model_partial',
+                                                'set': {'/storage/full_gauges': [1, 2, 4, 5],
+                                                        '/storage/diagonal_gauges': [6]}}),
+        ('a partial form with every gauge full', {'set': {'/storage/form': 'partial'}}),
+        ('a limit on a drive among the response limits',
+         {'set': {'/limits/response/0/channel': 4}}),
+        ('a timing level that is not there', {'set': {'/storage/timing_level': 2}}),
+        ('a reference level that is not random', {'base': 'article_model_partial',
+                                                  'set': {'/surveys/reference_level': 3}}),
+        ('a delay on the timing level', {'set': {'/levels/0/random/delay/applied_s': 0.001}}),
+        ('too few values for the gauges', {'set': {level + '/reached/gauges': [1, 1]}}),
+        ('too few values for the drives', {'set': {level + '/drive_rms_v': [1]}}),
+        ('one mode twice', {'set': {level + '/resonances': good['levels'][1]['resonances'] * 2}}),
+        ('gates in the wrong order', {'set': {'/surveys/gates/current_below': 0.2}}),
+        ('a highest response no level reached', {'set': {'/validity/highest/overall_db': 0}}),
+        ('a mask with no limits', {'remove': ['/limits']}),
+        ('an array past the end of the file',
+         {'set': {random + '/matrices/cross/offset': good['binary']['bytes']}}),
+        ('arrays that overlap',
+         {'set': {random + '/matrices/cross/offset': held['cross']['offset'] - 8}}),
+        ('an array of another shape', {'set': {random + '/matrices/cross/shape': [20, 2, 3]}}),
+        ('a wrong magic', {'bytes': [[0, b'HFMDL02'.hex()]]}),
+        ('a value that is not finite', {'bytes': [[held['cross']['offset'], f8(math.nan)]]}),
+        ('a diagonal that is not real', {'bytes': [[held['response']['offset'] + 8, f8(1e-18)]]}),
+        ('a negative autospectrum', {'bytes': [[held['response']['offset'], f8(-1e-4)]]}),
+        ('a mask of 2', {'bytes': [[good['levels'][1]['limit_mask']['offset'], '02']]}),
+        ('directions that are not unit vectors',
+         {'bytes': [[held['directions']['offset'], f8(0.9)]]}),
+        ('a direction carried from a later level',
+         {'bytes': [[held['direction_source']['offset'] + 4, i4(2)]]}),
+        ('a source below -1', {'bytes': [[held['direction_source']['offset'] + 4, i4(-2)]]}),
+        ('a direction carried from a level that knows it only in part',
+         {'base': 'article_model_partial',
+          'bytes': [[kept['direction_source']['offset'] + 12 * KNOWN + 4, i4(0)]]}),
+        ('a measured direction with no power',
+         {'base': 'article_model_partial',
+          'bytes': [[kept['direction_source']['offset'] + 8, i4(1)]]}),
+    ]
+    return {
+        'how': 'Start from the golden model `base`. Write each [offset, hex] of `bytes` into '
+               'model.bin; put each value of `set` at its JSON pointer and take out each pointer '
+               'of `remove`. Then set binary.sha256 and content_hash to the right values, except '
+               'one that `set` names, so that only the rule is broken. A `text` case instead '
+               'replaces the first string by the second, once, in the text of model.json.',
+        'cases': [{'why': why, 'base': 'article_model', **edit} for why, edit in cases]}
 
 
 def main(out: pathlib.Path = GOLDEN) -> None:
-    header, raw = model()
-    folder = out / 'article_model'
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / 'model.bin').write_bytes(raw)
-    (folder / 'model.json').write_text(text(header) + '\n', encoding='utf-8', newline='\n')
-    (out / 'model_ledger.json').write_text(text(ledger(header['content_hash'])) + '\n',
-                                           encoding='utf-8', newline='\n')
+    def write(path: pathlib.Path, value: dict) -> None:
+        path.write_text(text(value) + '\n', encoding='utf-8', newline='\n')
+
+    made = {'article_model': model(), 'article_model_partial': partial_model()}
+    for name, (header, raw) in made.items():
+        (out / name).mkdir(parents=True, exist_ok=True)
+        (out / name / 'model.bin').write_bytes(raw)
+        write(out / name / 'model.json', header)
+    good, partial = (header for header, _raw in made.values())
+    write(out / 'model_ledger.json', ledger(good))
+    write(out / 'canonical_json.json', canonical_vectors())
+    write(out / 'article_model_bad.json', bad_models(good, partial))
 
 
 if __name__ == '__main__':

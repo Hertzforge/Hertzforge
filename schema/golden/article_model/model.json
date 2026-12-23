@@ -1,11 +1,11 @@
 {
   "format": "hertzforge-article-model/1",
   "format_minor": 0,
-  "content_hash": "sha256:4f5c4836843b0c426953d66cc3be71dab4725f9f5c3273e8142d4af6bcaa032c",
+  "content_hash": "sha256:23ce887b9b9d02b2bcd783163cefd2fb1e66f38cafc8e7cf6612ec437e76cb41",
   "binary": {
     "file": "model.bin",
     "bytes": 13256,
-    "sha256": "sha256:94c7d00730b3bb1b3cd27c19092ba709daf2b4c46e585c923e3a4544433bed08"
+    "sha256": "sha256:57ee0c89f1a63934b5da73ff806ad3754e9a43e840c488910e3656560616f45c"
   },
   "convention": "G = E[X X^H] per line",
   "identity": {
@@ -16,7 +16,7 @@
         {
           "channel": 1,
           "label": "Base",
-          "node": 101,
+          "node": 201,
           "direction": "Z+",
           "role": "control",
           "quantity": "acceleration",
@@ -127,8 +127,8 @@
     {
       "reached": {
         "statistic": "band_rms",
-        "gauges": [1.03665, 0.548727, 0.626878],
-        "overall_db": -5.70795
+        "gauges": [1.03664, 0.548743, 0.62687],
+        "overall_db": -5.70802
       },
       "asked_db": -6.0,
       "signal": {
@@ -144,7 +144,7 @@
           "mode": 1,
           "f_hz": 94.0,
           "damping_ratio": 0.085,
-          "peak_response": [0.0398553, 0.0112478, 0.0147193]
+          "peak_response": [0.0398546, 0.0112482, 0.0147189]
         }
       ],
       "random": {
@@ -209,6 +209,7 @@
       {"started": {"unix": 1798000010}, "time_at_level_s": 4.125}
     ],
     "repeat_reading": {
+      "method": "example/1",
       "whole_band_median": 0.012,
       "worst_third_octave": {"center_hz": 100, "value": 0.021},
       "resonance_shifts": [
@@ -220,11 +221,14 @@
           "shift_bandwidths": 0.0
         }
       ],
+      "resonances_appeared": [],
+      "resonances_gone": [],
       "significant_line_fraction": 0.05
     },
     "gates": {"current_below": 0.063, "changed_above": 0.147, "basis": "repeat"},
     "closing": {"started": {"unix": 1798000040}, "time_at_level_s": 4.125},
     "closing_reading": {
+      "method": "example/1",
       "whole_band_median": 0.014,
       "worst_third_octave": {"center_hz": 100, "value": 0.025},
       "resonance_shifts": [
@@ -236,11 +240,13 @@
           "shift_bandwidths": 0.0
         }
       ],
+      "resonances_appeared": [],
+      "resonances_gone": [],
       "significant_line_fraction": 0.05
     }
   },
   "validity": {
     "band": [3, 23],
-    "highest": {"overall_db": -5.70795, "gauges": [1.03665, 0.548727, 0.626878]}
+    "highest": {"overall_db": -5.70802, "gauges": [1.03664, 0.548743, 0.62687]}
   }
 }
