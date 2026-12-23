@@ -285,7 +285,12 @@ const REVIEWED_CONTROLLER_CRATES: &[&str] = &[
 /// `hertzforge-lanxi-proto` was written here as well (2026-12-22), from the vendor's
 /// published guide: the LAN-XI wire protocol. Its `[dependencies]` are `httparse`,
 /// `serde` and `serde_json` (all MIT or Apache-2.0). It connects only to the module's
-/// address it is given, and no crate depends on it yet.
+/// address it is given, and only `hertzforge-hal-lanxi` depends on it.
+///
+/// `hertzforge-hal-lanxi` was written here as well (2026-12-22): so far an emulated
+/// LAN-XI module on this machine, for the backend and its tests. Its `[dependencies]`
+/// are `serde_json` alone. deny.toml lets only the station factory name it, and no
+/// crate depends on it yet.
 const IMPORTED_CONTROLLER_CRATES: &[&str] = &[
     "hertzforge-calibration",
     "hertzforge-automation",
@@ -300,6 +305,7 @@ const IMPORTED_CONTROLLER_CRATES: &[&str] = &[
     "hertzforge-explorer-host",
     "hertzforge-hal",
     "hertzforge-hal-dt9837",
+    "hertzforge-hal-lanxi",
     "hertzforge-hal-ni",
     "hertzforge-hal-sim",
     "hertzforge-host",

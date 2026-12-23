@@ -1080,6 +1080,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "hertzforge-hal-lanxi"
+version = "0.1.54"
+dependencies = [
+ "hertzforge-lanxi-proto",
+ "serde_json",
+]
+
+[[package]]
 name = "hertzforge-hal-ni"
 version = "0.1.54"
 dependencies = [

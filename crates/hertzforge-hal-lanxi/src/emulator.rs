@@ -1,0 +1,778 @@
+//! A LAN-XI module on this machine: its commands over HTTP, its state machine, and one
+//! stream for each enabled input, over real sockets on 127.0.0.1.
+//!
+//! It is written from the guide's pages and not from `hertzforge-lanxi-proto`, whose
+//! decoder and commands it is there to test: a misreading shared by both would pass.
+//! "Page" is the guide's printed page number.
+//!
+//! What the guide does not say, the emulator has to choose. Its choices are here, and
+//! none of them is evidence of what a module does:
+//!
+//! - The signal ids are 100 plus the input number, so nothing can lean on an id being
+//!   an input.
+//! - A message's time stamp is the time of its first sample.
+//! - The scale factor is for a sample normalized to full scale, as page 97 implies.
+//! - Every input's stream begins at the same sample.
+//! - A start before every stream is connected is refused with 403. The guide says only
+//!   that the module indicates an error (page 17).
+//! - It has no generator. A generator command is counted and refused.
+
+use serde_json::{json, Value};
+use std::collections::VecDeque;
+use std::io::{self, ErrorKind, Read, Write};
+use std::net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+/// How often a stream looks for a client, a fault or samples that have come due.
+const POLL: Duration = Duration::from_millis(1);
+/// Ticks in a second of the emulator's time stamps, 2^22.
+const TICKS: u64 = 1 << 22;
+/// The first sample's time: 2026-01-01.
+const EPOCH_S: u64 = 1_767_225_600;
+
+/// Volts at an input's connector: `(input, sample, sample rate)`, the first input 1 and
+/// the first sample 0.
+pub type Signal = Arc<dyn Fn(u32, u64, f64) -> f64 + Send + Sync>;
+
+/// What the emulated module is.
+#[derive(Clone)]
+pub struct EmulatorParams {
+    pub type_number: String,
+    pub firmware: String,
+    pub inputs: u32,
+    /// What `module/info` says. No output is emulated.
+    pub outputs: u32,
+    pub sample_rates: Vec<u32>,
+    pub ranges: Vec<String>,
+    pub filters: Vec<String>,
+    /// Samples in each SignalData message.
+    pub message_samples: usize,
+    /// How far a client may fall behind before samples are lost, in seconds.
+    pub buffer_s: f64,
+    pub signal: Signal,
+}
+
+impl Default for EmulatorParams {
+    fn default() -> Self {
+        let own = |v: &[&str]| v.iter().map(|s| s.to_string()).collect();
+        EmulatorParams {
+            // Not a type a module can have.
+            type_number: "EMULATED".into(),
+            firmware: "emulated".into(),
+            inputs: 4,
+            outputs: 0,
+            sample_rates: (7..=17).rev().map(|k| 1 << k).collect(),
+            ranges: own(&["0.316 Vpeak", "1 Vpeak", "10 Vpeak", "31.6 Vpeak"]),
+            filters: own(&["DC", "0.7 Hz", "7.0 Hz", "22.4 Hz"]),
+            message_samples: 256,
+            buffer_s: 1.0,
+            signal: Arc::new(|_, _, _| 0.0),
+        }
+    }
+}
+
+/// Something that goes wrong. A stream's fault acts on the input it names, once.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Fault {
+    /// Close the input's stream.
+    DropStream(u32),
+    /// Send nothing more on the input's stream, and leave it open.
+    StallStream(u32),
+    /// Lose 100 samples and say so with an overrun flag.
+    Overrun(u32),
+    /// Lose 100 samples and say nothing.
+    Gap(u32),
+    /// Say this of the input's quality.
+    Quality(u32, i16),
+    /// Send bytes that are not a message.
+    Garbage(u32),
+    /// Describe the input again, with its scale factor doubled.
+    Rescale(u32),
+    /// From the next start, begin the input's stream this many samples in.
+    StartLate(u32, u64),
+    /// Wait this long before each answer from now on.
+    SlowAnswers(Duration),
+    /// Answer each command from now on with 202, and be in its new state only this long
+    /// after (page 92).
+    AcceptOnly(Duration),
+}
+
+impl Fault {
+    fn input(self) -> Option<u32> {
+        match self {
+            Fault::DropStream(i)
+            | Fault::StallStream(i)
+            | Fault::Overrun(i)
+            | Fault::Gap(i)
+            | Fault::Quality(i, _)
+            | Fault::Garbage(i)
+            | Fault::Rescale(i) => Some(i),
+            Fault::StartLate(..) | Fault::SlowAnswers(_) | Fault::AcceptOnly(_) => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum State {
+    Idle,
+    RecorderOpened,
+    RecorderConfiguring,
+    RecorderStreaming,
+    RecorderRecording,
+}
+
+struct Inner {
+    state: State,
+    update_tag: u64,
+    setup: Option<Value>,
+    streams: Vec<Stream>,
+    /// Goes up at each start, so a stream knows a new recording from the last one.
+    recording: u64,
+    started: Option<Instant>,
+    slow: Duration,
+    accept_only: Duration,
+    /// The state still reported, and until when, after an accepted command.
+    busy: Option<(State, Instant)>,
+    late: Option<(u32, u64)>,
+    commands: Vec<String>,
+    refused_clients: usize,
+}
+
+struct Stream {
+    port: u16,
+    connected: Arc<AtomicBool>,
+    end: Arc<AtomicBool>,
+    faults: Arc<Mutex<VecDeque<Fault>>>,
+    input: u32,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Drop for Stream {
+    fn drop(&mut self) {
+        self.end.store(true, Ordering::Relaxed);
+    }
+}
+
+struct Module {
+    params: EmulatorParams,
+    inner: Mutex<Inner>,
+    end: AtomicBool,
+}
+
+/// A running emulated module. It ends when this is dropped.
+pub struct Emulator {
+    module: Arc<Module>,
+    addr: SocketAddrV4,
+    server: Option<JoinHandle<()>>,
+}
+
+impl Emulator {
+    pub fn start(params: EmulatorParams) -> io::Result<Emulator> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let addr = SocketAddrV4::new(Ipv4Addr::LOCALHOST, listener.local_addr()?.port());
+        let module = Arc::new(Module {
+            params,
+            inner: Mutex::new(Inner {
+                state: State::Idle,
+                update_tag: 1,
+                setup: None,
+                streams: Vec::new(),
+                recording: 0,
+                started: None,
+                slow: Duration::ZERO,
+                accept_only: Duration::ZERO,
+                busy: None,
+                late: None,
+                commands: Vec::new(),
+                refused_clients: 0,
+            }),
+            end: AtomicBool::new(false),
+        });
+        let m = Arc::clone(&module);
+        let server = thread::Builder::new()
+            .name("lanxi-emulator".into())
+            .spawn(move || serve(&m, &listener))?;
+        Ok(Emulator {
+            module,
+            addr,
+            server: Some(server),
+        })
+    }
+
+    /// Where the module's commands go.
+    pub fn addr(&self) -> SocketAddrV4 {
+        self.addr
+    }
+
+    pub fn inject(&self, fault: Fault) {
+        let mut i = self.module.lock();
+        match fault {
+            Fault::SlowAnswers(d) => i.slow = d,
+            Fault::AcceptOnly(d) => i.accept_only = d,
+            Fault::StartLate(input, by) => i.late = Some((input, by)),
+            _ => {
+                for s in i.streams.iter().filter(|s| Some(s.input) == fault.input()) {
+                    s.faults
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push_back(fault);
+                }
+            }
+        }
+    }
+
+    /// Every command so far, such as `PUT /rest/rec/open`.
+    pub fn commands(&self) -> Vec<String> {
+        self.module.lock().commands.clone()
+    }
+
+    /// The name of the state the module is in.
+    pub fn state(&self) -> String {
+        format!("{:?}", self.module.lock().state)
+    }
+
+    /// The setup in force.
+    pub fn setup(&self) -> Option<Value> {
+        self.module.lock().setup.clone()
+    }
+
+    /// Clients turned away because an input's stream already had one (page 14).
+    pub fn refused_clients(&self) -> usize {
+        self.module.lock().refused_clients
+    }
+}
+
+impl Drop for Emulator {
+    fn drop(&mut self) {
+        self.module.end.store(true, Ordering::Relaxed);
+        // The server waits in accept; a connection wakes it.
+        let _ = TcpStream::connect(self.addr);
+        if let Some(t) = self.server.take() {
+            let _ = t.join();
+        }
+        self.module.end_streams();
+    }
+}
+
+impl Module {
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn end_streams(&self) {
+        // Joined without the lock, which a stream takes when it turns a client away.
+        let mut streams = std::mem::take(&mut self.lock().streams);
+        for s in &streams {
+            s.end.store(true, Ordering::Relaxed);
+        }
+        for t in streams.iter_mut().filter_map(|s| s.thread.take()) {
+            let _ = t.join();
+        }
+    }
+}
+
+// ---------------------------------------------------------------- commands
+
+fn serve(module: &Arc<Module>, listener: &TcpListener) {
+    for socket in listener.incoming() {
+        if module.end.load(Ordering::Relaxed) {
+            return;
+        }
+        let Ok(mut socket) = socket else { continue };
+        let _ = socket.set_read_timeout(Some(Duration::from_secs(2)));
+        let Ok((method, path, body)) = read_request(&mut socket) else {
+            continue;
+        };
+        let (status, body) = answer(module, &method, &path, &body);
+        let slow = module.lock().slow;
+        thread::sleep(slow);
+        let _ = write!(
+            socket,
+            "HTTP/1.0 {status}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+    }
+}
+
+fn read_request(socket: &mut TcpStream) -> io::Result<(String, String, Vec<u8>)> {
+    let mut got = Vec::new();
+    let mut piece = [0; 4096];
+    loop {
+        if let Some(at) = got.windows(4).position(|w| w == b"\r\n\r\n") {
+            let head = String::from_utf8_lossy(&got[..at]).into_owned();
+            let length = head
+                .lines()
+                .filter_map(|l| l.split_once(':'))
+                .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+                .and_then(|(_, v)| v.trim().parse::<usize>().ok())
+                .unwrap_or(0);
+            if got.len() >= at + 4 + length {
+                let mut line = head.lines().next().unwrap_or("").split(' ');
+                let method = line.next().unwrap_or("").to_string();
+                // The commands are case-insensitive (page 15).
+                let path = line.next().unwrap_or("").to_ascii_lowercase();
+                return Ok((method, path, got[at + 4..at + 4 + length].to_vec()));
+            }
+        }
+        match socket.read(&mut piece)? {
+            0 => return Err(ErrorKind::UnexpectedEof.into()),
+            n => got.extend_from_slice(&piece[..n]),
+        }
+    }
+}
+
+type Answer = (&'static str, String);
+
+fn ok(body: String) -> Answer {
+    ("200 OK", body)
+}
+
+fn answer(module: &Arc<Module>, method: &str, path: &str, body: &[u8]) -> Answer {
+    use State::*;
+    if (method, path) == ("POST", "/rest/rec/measurements") {
+        // A client's connect returns before the stream's own thread has taken the
+        // connection, so give that a moment before calling it missing.
+        let all = || {
+            let i = module.lock();
+            i.streams
+                .iter()
+                .all(|s| s.connected.load(Ordering::Relaxed))
+        };
+        let until = Instant::now() + Duration::from_millis(100);
+        while !all() && Instant::now() < until {
+            thread::sleep(POLL);
+        }
+    }
+    let mut i = module.lock();
+    i.busy = i.busy.filter(|(_, until)| Instant::now() < *until);
+    let shown = i.busy.map_or(i.state, |(s, _)| s);
+    i.commands.push(format!("{method} {path}"));
+    let command = path.strip_prefix("/rest/rec/").unwrap_or("");
+    // The states each command is for and the one it leads to (pages 17 to 49).
+    let step: (&[State], State) = match (method, command) {
+        ("GET", "module/info") => return ok(info(&module.params, shown).to_string()),
+        ("GET", "onchange") => {
+            let recording = shown == RecorderRecording;
+            let status = json!({
+                "moduleState": format!("{shown:?}"),
+                "lastUpdateTag": i.update_tag,
+                "canStartStreaming": shown == RecorderStreaming,
+                "inputStatus": if recording { "Settled" } else { "Unknown" },
+                "ptpStatus": "Unknown",
+            });
+            return ok(status.to_string());
+        }
+        ("GET", "channels/input/default") => return ok(default_setup(&module.params).to_string()),
+        ("GET", "channels/input") => (&[RecorderStreaming], RecorderStreaming),
+        ("GET", "destination/sockets") => (&[RecorderStreaming, RecorderRecording], i.state),
+        ("PUT", "open") => (&[Idle], RecorderOpened),
+        ("PUT", "close") => (&[RecorderOpened], Idle),
+        ("PUT", "create") => (&[RecorderOpened], RecorderConfiguring),
+        ("PUT", "cancel") => (&[RecorderConfiguring], RecorderOpened),
+        ("PUT", "channels/input") => (&[RecorderConfiguring], RecorderStreaming),
+        ("PUT", "finish") => (&[RecorderStreaming], RecorderOpened),
+        ("POST", "measurements") => (&[RecorderStreaming], RecorderRecording),
+        ("PUT", "measurements/stop") => (&[RecorderRecording], RecorderStreaming),
+        (_, c) if c.starts_with("generator/") => {
+            return ("400 Bad Request", "no generator on this module".into())
+        }
+        (
+            _,
+            "open" | "close" | "create" | "cancel" | "finish" | "channels/input" | "measurements"
+            | "measurements/stop",
+        ) => return ("405 Method Not Allowed", String::new()),
+        _ => return ("404 Not Found", String::new()),
+    };
+    let (from, to) = step;
+    if !from.contains(&shown) {
+        let text = format!("{method} {command} is not allowed in state {shown:?}");
+        return ("403 Forbidden", text);
+    }
+    let reply = match (method, command) {
+        ("GET", "channels/input") => i.setup.clone().unwrap_or(Value::Null).to_string(),
+        ("GET", "destination/sockets") => {
+            let ports: Vec<u16> = i.streams.iter().map(|s| s.port).collect();
+            json!({ "tcpPorts": ports }).to_string()
+        }
+        ("PUT", "channels/input") => match set_inputs(module, body) {
+            Ok((setup, streams)) => {
+                i.setup = Some(setup);
+                i.streams = streams;
+                String::new()
+            }
+            Err(why) => return ("400 Bad Request", why),
+        },
+        ("POST", "measurements") => {
+            if let Some(s) = i
+                .streams
+                .iter()
+                .find(|s| !s.connected.load(Ordering::Relaxed))
+            {
+                let text = format!("the stream of input {} is not connected", s.input);
+                return ("403 Forbidden", text);
+            }
+            i.recording += 1;
+            i.started = Some(Instant::now());
+            String::new()
+        }
+        ("PUT", "measurements/stop") => {
+            i.started = None;
+            String::new()
+        }
+        ("PUT", "finish") => {
+            i.setup = None;
+            let done = moved(&mut i, to);
+            drop(i);
+            module.end_streams();
+            return done;
+        }
+        _ => String::new(),
+    };
+    if method == "GET" {
+        return ok(reply);
+    }
+    moved(&mut i, to)
+}
+
+/// Go to a new state, at once or as [`Fault::AcceptOnly`] says.
+fn moved(i: &mut Inner, to: State) -> Answer {
+    let from = std::mem::replace(&mut i.state, to);
+    i.update_tag += 1;
+    if i.accept_only.is_zero() {
+        return ok(String::new());
+    }
+    i.busy = Some((from, Instant::now() + i.accept_only));
+    ("202 Accepted", String::new())
+}
+
+/// Pages 23 to 25.
+fn info(p: &EmulatorParams, state: State) -> Value {
+    json!({
+        "license": "noLicense",
+        "module": {
+            "serial": 0,
+            "type": {"model": "", "number": p.type_number, "prefix": "", "variant": ""},
+            "version": {"firmware": p.firmware, "hardware": "emulated"},
+        },
+        "moduleState": format!("{state:?}"),
+        "numberOfInputChannels": p.inputs,
+        "numberOfOutputChannels": p.outputs,
+        "sdCardInserted": false,
+        "supportedFilters": p.filters,
+        "supportedRanges": p.ranges,
+        "supportedSampleRates": p.sample_rates,
+    })
+}
+
+/// Pages 26 to 30. Everything is on and goes to the card, so a client that leaves
+/// something as it found it is seen to.
+fn default_setup(p: &EmulatorParams) -> Value {
+    let channels: Vec<Value> = (1..=p.inputs)
+        .map(|n| {
+            json!({
+                "bandwidth": "50 Hz", "ccld": true, "channel": n, "destinations": ["sd"],
+                "enabled": true, "filter": "7.0 Hz", "floating": false,
+                "name": format!("Channel {n}"), "polVolt": true, "range": "10 Vpeak",
+                "transducer": {"requires200V": false, "requiresCcld": false,
+                    "sensitivity": 1, "serialNumber": 0, "unit": "V"},
+            })
+        })
+        .collect();
+    json!({"channels": channels, "name": "Default setup", "recordingMode": "Single"})
+}
+
+/// Check a setup as a module would have to, and open its streams.
+fn set_inputs(module: &Arc<Module>, body: &[u8]) -> Result<(Value, Vec<Stream>), String> {
+    let p = &module.params;
+    let setup: Value = serde_json::from_slice(body).map_err(|e| format!("bad JSON: {e}"))?;
+    let channels = setup["channels"].as_array().ok_or("no channels")?;
+    let mut rate = None;
+    let mut inputs = Vec::new();
+    for c in channels {
+        let n = c["channel"]
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|n| (1..=p.inputs).contains(n))
+            .ok_or("a channel this module does not have")?;
+        if c["destinations"] != json!(["multiSocket"]) {
+            return Err(format!("channel {n}: only multiSocket is emulated"));
+        }
+        let r = c["bandwidth"]
+            .as_str()
+            .and_then(bandwidth_rate)
+            .filter(|r| p.sample_rates.contains(r))
+            .ok_or(format!("channel {n}: bandwidth"))?;
+        // The same for all channels (page 28).
+        if *rate.get_or_insert(r) != r {
+            return Err("the channels have different bandwidths".into());
+        }
+        if c["enabled"] != json!(true) {
+            continue;
+        }
+        let known = |member: &str, list: &[String]| {
+            c[member]
+                .as_str()
+                .filter(|v| list.iter().any(|l| l == v))
+                .ok_or(format!("channel {n}: {member}"))
+        };
+        known("filter", &p.filters)?;
+        let range = known("range", &p.ranges)?;
+        let volts: f64 = range
+            .split(' ')
+            .next()
+            .and_then(|v| v.parse().ok())
+            .ok_or(format!("channel {n}: range"))?;
+        let sensitivity = c["transducer"]["sensitivity"]
+            .as_f64()
+            .filter(|s| *s > 0.0)
+            .ok_or(format!("channel {n}: sensitivity"))?;
+        let unit = c["transducer"]["unit"].as_str().unwrap_or("").to_string();
+        inputs.push((n, volts, sensitivity, unit));
+    }
+    if inputs.is_empty() {
+        return Err("no channel is enabled".into());
+    }
+    let rate = rate.ok_or("no bandwidth")?;
+    let streams = inputs
+        .into_iter()
+        .map(|(input, volts, sensitivity, unit)| {
+            Source {
+                module: Arc::clone(module),
+                input,
+                rate,
+                // The input range and 1.5 dB above it (page 97).
+                full_scale: volts * 10f64.powf(1.5 / 20.0),
+                sensitivity,
+                unit,
+            }
+            .open()
+        })
+        .collect::<io::Result<Vec<_>>>()
+        .map_err(|e| e.to_string())?;
+    Ok((setup, streams))
+}
+
+/// The sample rate is 2.56 times the bandwidth (page 28).
+fn bandwidth_rate(name: &str) -> Option<u32> {
+    let (number, unit) = name.split_once(' ')?;
+    let scale = match unit {
+        "Hz" => 1.0,
+        "kHz" => 1000.0,
+        _ => return None,
+    };
+    Some((number.parse::<f64>().ok()? * scale * 2.56).round() as u32)
+}
+
+// ----------------------------------------------------------------- streams
+
+/// One input and what its samples are.
+struct Source {
+    module: Arc<Module>,
+    input: u32,
+    rate: u32,
+    full_scale: f64,
+    sensitivity: f64,
+    unit: String,
+}
+
+impl Source {
+    fn open(self) -> io::Result<Stream> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        listener.set_nonblocking(true)?;
+        let port = listener.local_addr()?.port();
+        let connected = Arc::new(AtomicBool::new(false));
+        let end = Arc::new(AtomicBool::new(false));
+        let faults = Arc::new(Mutex::new(VecDeque::new()));
+        let input = self.input;
+        let (c, e, f) = (
+            Arc::clone(&connected),
+            Arc::clone(&end),
+            Arc::clone(&faults),
+        );
+        let thread = thread::Builder::new()
+            .name(format!("lanxi-emulator-{input}"))
+            .spawn(move || self.run(&listener, &c, &e, &f))?;
+        Ok(Stream {
+            port,
+            connected,
+            end,
+            faults,
+            input,
+            thread: Some(thread),
+        })
+    }
+
+    fn run(
+        &self,
+        listener: &TcpListener,
+        connected: &AtomicBool,
+        end: &AtomicBool,
+        faults: &Mutex<VecDeque<Fault>>,
+    ) {
+        let mut client: Option<TcpStream> = None;
+        // Bytes the client has not taken yet.
+        let mut out: Vec<u8> = Vec::new();
+        let mut recording = 0;
+        let mut next = 0u64;
+        let mut stalled = false;
+        let mut clipped = false;
+        while !end.load(Ordering::Relaxed) {
+            if let Ok((socket, _)) = listener.accept() {
+                if client.is_some() {
+                    self.module.lock().refused_clients += 1;
+                } else if socket.set_nonblocking(true).is_ok() {
+                    client = Some(socket);
+                    connected.store(true, Ordering::Relaxed);
+                }
+            }
+            let (now_recording, started, late) = {
+                let i = self.module.lock();
+                (i.recording, i.started, i.late)
+            };
+            if now_recording != recording {
+                recording = now_recording;
+                next = late.filter(|l| l.0 == self.input).map_or(0, |l| l.1);
+                out.extend(message(8, self.time(next), &self.describe(1.0)));
+            }
+            let fault = faults.lock().unwrap_or_else(|e| e.into_inner()).pop_front();
+            match fault {
+                Some(Fault::DropStream(_)) => {
+                    client = None;
+                    connected.store(false, Ordering::Relaxed);
+                }
+                Some(Fault::StallStream(_)) => stalled = true,
+                Some(Fault::Overrun(_)) => {
+                    next += 100;
+                    out.extend(self.quality(next, 16));
+                }
+                Some(Fault::Gap(_)) => next += 100,
+                Some(Fault::Quality(_, flags)) => out.extend(self.quality(next, flags)),
+                Some(Fault::Garbage(_)) => out.extend([0xDE, 0xAD, 0xBE, 0xEF]),
+                Some(Fault::Rescale(_)) => {
+                    out.extend(message(8, self.time(next), &self.describe(2.0)));
+                }
+                _ => {}
+            }
+            if let (Some(t), false) = (started, stalled) {
+                let due = (t.elapsed().as_secs_f64() * f64::from(self.rate)) as u64;
+                let n = self.module.params.message_samples as u64;
+                // Data loss is reported in the next quality message (page 76).
+                if due.saturating_sub(next) as f64
+                    > self.module.params.buffer_s * f64::from(self.rate)
+                {
+                    next = due - due % n;
+                    out.extend(self.quality(next, 16));
+                }
+                // One buffer at a time: what the client does not take holds the rest up.
+                while out.len() < 65_536 && next + n <= due {
+                    let (content, clips) = self.samples(next, n);
+                    if clips != clipped {
+                        clipped = clips;
+                        out.extend(self.quality(next, if clips { 2 } else { 0 }));
+                    }
+                    out.extend(message(1, self.time(next), &content));
+                    next += n;
+                }
+            }
+            if let Some(socket) = client.as_mut() {
+                match socket.write(&out) {
+                    Ok(n) => {
+                        out.drain(..n);
+                    }
+                    Err(e) if e.kind() == ErrorKind::WouldBlock => {}
+                    Err(_) => {
+                        client = None;
+                        connected.store(false, Ordering::Relaxed);
+                    }
+                }
+            } else {
+                // Nobody to send to. What was not sent is not kept for the next client.
+                out.clear();
+            }
+            thread::sleep(POLL);
+        }
+    }
+
+    fn id(&self) -> i16 {
+        100 + self.input as i16
+    }
+
+    fn time(&self, sample: u64) -> [u8; 12] {
+        let ticks = EPOCH_S * TICKS + sample * (TICKS / u64::from(self.rate));
+        stamp(ticks)
+    }
+
+    /// The descriptors of pages 85 and 86, `scale` times the right scale factor.
+    fn describe(&self, scale: f64) -> Vec<u8> {
+        let mut c = Vec::new();
+        let mut add = |kind: i16, value: &[u8]| {
+            for w in [self.id(), kind, 0, value.len() as i16] {
+                c.extend(w.to_le_bytes());
+            }
+            c.extend(value);
+            c.resize(c.len().next_multiple_of(4), 0);
+        };
+        add(1, &3i16.to_le_bytes());
+        add(
+            2,
+            &(scale * self.full_scale / self.sensitivity).to_le_bytes(),
+        );
+        add(3, &0f64.to_le_bytes());
+        add(4, &stamp(TICKS / u64::from(self.rate)));
+        let mut unit = (self.unit.len() as i16).to_le_bytes().to_vec();
+        unit.extend(self.unit.as_bytes());
+        add(5, &unit);
+        add(6, &0i16.to_le_bytes());
+        add(7, &1i16.to_le_bytes());
+        c
+    }
+
+    /// Pages 79 and 80.
+    fn quality(&self, sample: u64, flags: i16) -> Vec<u8> {
+        let content: Vec<u8> = [1, self.id(), flags, 0]
+            .iter()
+            .flat_map(|w: &i16| w.to_le_bytes())
+            .collect();
+        message(2, self.time(sample), &content)
+    }
+
+    /// Page 79: `n` samples from `first`, and whether any was past full scale.
+    fn samples(&self, first: u64, n: u64) -> (Vec<u8>, bool) {
+        let mut c = Vec::with_capacity(8 + 3 * n as usize);
+        for w in [1, 0, self.id(), n as i16] {
+            c.extend(w.to_le_bytes());
+        }
+        let mut clips = false;
+        for k in first..first + n {
+            let volts = (self.module.params.signal)(self.input, k, f64::from(self.rate));
+            let count = (volts / self.full_scale * 8_388_608.0).round();
+            clips |= !(-8_388_608.0..=8_388_607.0).contains(&count);
+            let count = count.clamp(-8_388_608.0, 8_388_607.0) as i32;
+            c.extend(&count.to_le_bytes()[..3]);
+        }
+        (c, clips)
+    }
+}
+
+/// Page 74: the exponents of 2, 3, 5 and 7, then the ticks.
+fn stamp(ticks: u64) -> [u8; 12] {
+    let mut b = [0; 12];
+    b[0] = 22;
+    b[4..].copy_from_slice(&ticks.to_le_bytes());
+    b
+}
+
+/// Page 77.
+fn message(kind: i16, time: [u8; 12], content: &[u8]) -> Vec<u8> {
+    let mut m = b"BK".to_vec();
+    for w in [20i16, kind, 0, 0, 0] {
+        m.extend(w.to_le_bytes());
+    }
+    m.extend(time);
+    m.extend((content.len() as u32).to_le_bytes());
+    m.extend(content);
+    m
+}

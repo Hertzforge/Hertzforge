@@ -1,0 +1,14 @@
+[package]
+name = "hertzforge-hal-lanxi"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+publish = false
+
+[dependencies]
+serde_json.workspace = true
+
+[dev-dependencies]
+# The emulator is written without it, so a test through both compares two readings of
+# the guide.
+hertzforge-lanxi-proto = { path = "../hertzforge-lanxi-proto" }
