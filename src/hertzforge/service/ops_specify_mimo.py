@@ -412,9 +412,17 @@ def _checks_of(project: Any, names: Sequence[str]) -> dict[str, str]:
     return {name: said for name in names if (said := _check_of(project[name]))}
 
 
-def _of_mapped(project: Any, names: Sequence[str]) -> list[SpecifyFinding]:
-    """What the mapped ones of `names` leave to know of a reference made from them."""
-    return [_finding('rests_on_mapping', name,
+def _of_mapped(project: Any, names: Sequence[str], records: Sequence[rm.RecordMatrix] = (),
+               averages: str = '') -> list[SpecifyFinding]:
+    """What the mapped ones of `names` leave to know of a reference made from them: their check,
+    and a count of averages that is the field's, unless `averages`, as typed, gave others."""
+    counted = [] if averages.strip() else [
+        _finding('averages_inherited', r.label, measured=r.averages, unit='averages',
+                 effect='It takes its count of averages from the field matrix it was predicted '
+                        'from, through a mapping. A pair is held to the noise of that many '
+                        'averages, which is the field\'s scatter and not the model\'s error.')
+        for r in records if marks_of(project[r.label])['predicted']]
+    return counted + [_finding('rests_on_mapping', name,
                      effect='It was mapped through mode shapes, so the reference is a model\'s '
                             f'prediction too, and no better than that mapping\'s check: {said}.')
             for name, said in _checks_of(project, names).items()]
@@ -598,7 +606,8 @@ def _reference(project: Any, params: dict[str, Any], op_id: str, method: str) ->
                 project, params)
             spec = _marked(project, ref.to_specification(), names)
         notes = [*notes, *ref.notes, *_weighing(project, params, names, records)]
-        findings = [*_of_mapped(project, names), *_of_reference(ref, names[0])]
+        findings = [*_of_mapped(project, names, records, params['averages']),
+                    *_of_reference(ref, names[0])]
         name = (f'{names[0]} Reference Matrix' if method == 'annex' else
                 f'{names[0]} Limit Rebuild (Proposed)')
         added = _added(project, name, spec, names[0])
@@ -866,7 +875,8 @@ def derive_table_reference(project: Any, params: dict[str, Any]) -> list[dict]:
             spec = _marked(project, table.reference.to_specification(), names)
         ref = table.reference
         notes = [*notes, *ref.notes, *_weighing(project, params, names, records)]
-        findings = [*_of_mapped(project, names), *_of_table(table, names[0])]
+        findings = [*_of_mapped(project, names, records, params['averages']),
+                    *_of_table(table, names[0])]
         added = _added(project, f'{names[0]} Table Reference'
                        + ('' if annex else ' (Proposed)'), spec, names[0])
         step.produced.append(added)
@@ -1040,6 +1050,17 @@ def _field(project: Any, name: str) -> tuple[np.ndarray, list[str], np.ndarray, 
     return f[f > 0], dofs, matrix[f > 0], notes
 
 
+def _averages_of(data: Any, quantity: str) -> float | None:
+    """The independent averages a matrix's records of one quantity are worth, the least of them,
+    as `_records` reads them; None for one that does not say."""
+    worth = getattr(data, 'statistical_dof', None)
+    if worth is None:
+        return None
+    held = np.asarray(worth, dtype=float)[[data.known_dim(k) == f'{quantity}**2/frequency'
+                                           for k in range(data.num_records)]]
+    return float(held.min()) / 2.0 if held.size and np.isfinite(held).all() else None
+
+
 def _status_rows(check: ftl.LeaveOneOut) -> list[list[str]]:
     """The check, a row per band."""
     rows = []
@@ -1172,6 +1193,15 @@ def expand_field(project: Any, params: dict[str, Any]) -> list[dict]:
                 spliced.density[keep] * si_factor(UNITS['acceleration']) ** 2, targets,
                 f'{name} at the control points through {shapes_name}, to {spliced.limit:g} Hz',
                 source), read, predicted=True, check=_check_said(out.check, spliced.limit))
+            averages = _averages_of(project[name], 'acceleration')
+            if averages is None:
+                notes.append(f'{name} does not say how many averages it is worth, so the mapped '
+                             'matrix does not either')
+            else:
+                made.statistical_dof = np.full(made.num_records, 2.0 * averages)
+                notes.append(f'{averages:.4g} averages, inherited from {name}: they stand for the '
+                             'field\'s scatter and not for the model\'s error'
+                             + (', nor for the zone\'s level' if zone else ''))
         findings = _of_check(out, name)
         if _is_reference(project[name]):
             findings.insert(0, _finding(

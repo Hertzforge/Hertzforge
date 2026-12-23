@@ -753,6 +753,39 @@ def test_levels_taken_from_a_mapped_matrix_carry_its_check(field):
     assert 'used to 3000 Hz' in str(field[added].comment[0])
 
 
+def test_a_mapped_matrix_carries_the_fields_averages_and_a_reference_says_so(field):
+    """The count is the least of the gauges' own, and stands for the field's scatter alone."""
+    field['Field'].statistical_dof[30] = 90.0
+    mapped, views = made_by(field, MAP, **MAPPED)
+    assert np.array_equal(field[mapped].statistical_dof, np.full(36, 90.0))
+    assert '45 averages, inherited from Field' in str(views)
+    added, _views = made_by(field, ANNEX, source=mapped, **SAME)
+    want = rm.derive_annex([rm.RecordMatrix(
+        FIELD_F, matrix_of(field[mapped], 6), tuple(CONTROLS), 45.0, 1.0, 'g', mapped)], **SAME)
+    same(field[added], want)
+    step = last(field)
+    (finding,) = [each for each in found(step) if each.kind == 'averages_inherited']
+    assert finding.measured == 45.0 and finding.unit == 'averages'
+    assert finding.record_name == mapped and 'through a mapping' in finding.effect
+    assert 'not the model\'s error' in finding.effect
+    assert step['quality'][0]['equivalent_averages'] == 45.0
+    assert replay(field, field['Record'], ran(field))['identical']
+    # a count a person gives is theirs, and a measured matrix's is its own
+    made_by(field, ANNEX, source=mapped, averages='20', **SAME)
+    assert 'averages_inherited' not in kinds(last(field))
+    made_by(field, ANNEX, source='Field', **SAME)
+    assert 'averages_inherited' not in kinds(last(field))
+
+
+def test_no_count_is_made_up_for_a_field_that_states_none(field):
+    field.add('Uncounted', psd_of(FIELD_F, matrix_of(field['Field'], 24), GAUGES, dof=None))
+    mapped, views = made_by(field, MAP, **{**MAPPED, 'source': 'Uncounted'})
+    assert getattr(field[mapped], 'statistical_dof', None) is None
+    assert 'Uncounted does not say how many averages' in str(views)
+    with pytest.raises(ProtocolError, match='does not say how many averages'):
+        made_by(field, ANNEX, source=mapped, **SAME)
+
+
 # ---- choosing points, and the lab test ----------------------------------------------------------
 
 def test_points_are_suggested_with_a_reason_and_nothing_is_applied(field, validate, monkeypatch):

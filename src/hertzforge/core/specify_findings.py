@@ -123,7 +123,7 @@ SEVERITY_OF: dict[str, str] = {
     'peak_force': 'look', 'peak_drive': 'look', 'target_missed': 'look',
     'notched': 'look', 'not_synthesized': 'look', 'cannot_check': 'look',
     # several shakers: what a reference rests on, said and not asked
-    'rests_on_mapping': 'note',
+    'rests_on_mapping': 'note', 'averages_inherited': 'note',
 }
 
 #: every kind of finding: its title, its default action, the others
@@ -261,6 +261,7 @@ KINDS: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
     'derived_before_mapping': ('Reference derived before its mapping', 'map_first',
                                ('accept_by_name',), False),
     'rests_on_mapping': ('Rests on a mapping through a model', 'keep', ('add_gauges',), False),
+    'averages_inherited': ('Averages inherited through a mapping', 'keep', (), False),
     # tailoring to a measured model of the article (`core.tailoring`)
     'model_not_current': ('Article model not current', 'review', ('keep',), True),
     'model_band': ('Lines the article model does not hold', 'review', ('keep',), True),

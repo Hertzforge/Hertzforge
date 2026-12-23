@@ -68,7 +68,9 @@ the level such an estimate stays under with a stated probability,
 
 A pair is set to zero at the lines where the average's coherence is under
 it, so that estimation noise is not handed to a controller as a
-requirement. The n of an average of records is worked out line by line
+requirement. For matrices mapped through a model (`field_to_lab`) the n is
+the field records' own, inherited, and the threshold then guards against
+their scatter and not against the model's error. The n of an average of records is worked out line by line
 from the variance of the weighted sum, (sum w G)^2 / sum(w^2 G^2 / n), so
 a loud record with few averages counts as what it is. The confidence is
 this project's choice. The annex suggests a coherence near zero where the

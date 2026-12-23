@@ -754,3 +754,27 @@ def test_no_band_passed_on_twenty_random_layouts_is_wrong(field):
     assert passed.sum() > 20 and not (passed & (true > 3.0)).any()
     # from band to band of a layout the two go together
     assert np.median([spearmanr(a, b).statistic for a, b in zip(by_point, true)]) > 0.8
+
+
+def test_unrelated_points_mapped_read_under_the_threshold_of_the_fields_averages():
+    """What a mapped matrix's count means: a fixed linear map keeps the averages of an estimate,
+    so two mapped points with nothing in common stand over `coherence_threshold` as often as two
+    gauges would, 5 percent at a confidence of 0.95. Each line here is an estimate of its own."""
+    from hertzforge.core.reference_matrix import coherence_threshold
+
+    rng = np.random.default_rng(7)
+    lines, averages, modes = 8000, 12, 3
+    x = rng.normal(size=(2, lines, modes, averages))
+    q = x[0] + 1j * x[1]
+    modal = np.einsum('lia,lja->lij', np.conj(q), q) / averages
+    field = rng.normal(size=(6, modes))
+    # the targets each follow one mode, and the modes are unrelated
+    target = np.eye(modes)
+    out = ftl.expand(np.arange(1.0, lines + 1), field @ modal @ field.T, field, target,
+                     [10.0, 20.0, 30.0], [(1.0, lines)], ModeRule(nearest=3), allowed_db=3.0,
+                     leave_out='channel')
+    s = out.density
+    coherence = np.abs(s[:, 0, 1]) ** 2 / np.real(s[:, 0, 0] * s[:, 1, 1])
+    over = (coherence > coherence_threshold(averages)).mean()
+    # four standard deviations of a share of 8000 lines
+    assert abs(over - 0.05) < 4 * np.sqrt(0.05 * 0.95 / lines)

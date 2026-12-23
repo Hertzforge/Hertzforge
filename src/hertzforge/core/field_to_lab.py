@@ -44,6 +44,14 @@ caller accepts a regularized fit and states its weight, when
 with lambda the weight times the largest squared singular value of
 Phi_field in that band.
 
+**What a mapped matrix is worth.** T is the same at every frame, so
+the matrix mapped from an average of n frames is the average of n mapped
+frames: it has the field's averages, and two targets with nothing in
+common read a coherence over `reference_matrix.coherence_threshold` as
+often as two gauges would. That count is of the field's scatter alone.
+The model's own error is not in it, does not fall with more averages,
+and is what the check below reads.
+
 The check is made every time. Each measurement point is left out in turn,
 every channel at it, predicted from the other points and compared with
 what it measured. The question is how well the model reads a point with
