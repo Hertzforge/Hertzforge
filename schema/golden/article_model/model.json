@@ -1,0 +1,246 @@
+{
+  "format": "hertzforge-article-model/1",
+  "format_minor": 0,
+  "content_hash": "sha256:4f5c4836843b0c426953d66cc3be71dab4725f9f5c3273e8142d4af6bcaa032c",
+  "binary": {
+    "file": "model.bin",
+    "bytes": 13256,
+    "sha256": "sha256:94c7d00730b3bb1b3cd27c19092ba709daf2b4c46e585c923e3a4544433bed08"
+  },
+  "convention": "G = E[X X^H] per line",
+  "identity": {
+    "design": {"name": "Example Bracket", "part_number": "EB-100", "revision": "A"},
+    "unit": {"serial": "001"},
+    "setup": {
+      "channels": [
+        {
+          "channel": 1,
+          "label": "Base",
+          "node": 101,
+          "direction": "Z+",
+          "role": "control",
+          "quantity": "acceleration",
+          "units": "g",
+          "polarity": "positive",
+          "sensor": {"serial": "A1"},
+          "sensitivity": {"mv_per_unit": 100, "source": "entered"}
+        },
+        {
+          "channel": 2,
+          "label": "Arm",
+          "node": 102,
+          "direction": "X+",
+          "role": "limit",
+          "quantity": "acceleration",
+          "units": "g",
+          "polarity": "positive",
+          "sensor": {"serial": "A2"},
+          "sensitivity": {"mv_per_unit": 100, "source": "entered"}
+        },
+        {
+          "channel": 3,
+          "label": "Tip",
+          "node": 103,
+          "direction": "Y+",
+          "role": "monitor",
+          "quantity": "acceleration",
+          "units": "g",
+          "polarity": "positive",
+          "sensor": {"serial": "A3"},
+          "sensitivity": {"mv_per_unit": 100, "source": "entered"}
+        },
+        {
+          "channel": 4,
+          "label": "Shaker 1",
+          "node": 201,
+          "direction": "Z+",
+          "role": "drive",
+          "units": "V"
+        },
+        {
+          "channel": 5,
+          "label": "Shaker 2",
+          "node": 202,
+          "direction": "Z+",
+          "role": "drive",
+          "units": "V"
+        }
+      ],
+      "station": {"kind": "sim", "devices": []},
+      "declared": {
+        "fixture": {"name": "Example Plate"},
+        "mounting": {"fasteners": "Four M8", "torque": "20 N m", "orientation": "Upright"},
+        "amplifier_gains": [{"channel": 4, "setting": "20 dB"}, {"channel": 5, "setting": "20 dB"}]
+      }
+    }
+  },
+  "provenance": {
+    "source": "SIM",
+    "made_by": "model_finder",
+    "measured": {"unix": 1798000000, "utc_offset_s": 0},
+    "run": {"run_uid": "golden-article-model", "test": "model_finder"},
+    "software": {"version": "0.0.0"}
+  },
+  "grid": {
+    "df_hz": 8.0,
+    "lines": 65,
+    "band": [3, 23],
+    "sample_rate_hz": 1024.0,
+    "frame_length": 128
+  },
+  "storage": {"form": "full", "full_gauges": [1, 2, 3], "diagonal_gauges": [], "timing_level": 0},
+  "level_reference": {"description": "Highest response the series asks for", "rms": [2.0]},
+  "levels": [
+    {
+      "reached": {
+        "statistic": "band_rms",
+        "gauges": [0.41091, 0.224183, 0.298748],
+        "overall_db": -13.7457
+      },
+      "signal": {"kind": "random_survey"},
+      "drive_rms_v": [0.141421, 0.141421],
+      "time_at_level_s": 4.125,
+      "time_basis": "measured",
+      "resonances": [
+        {
+          "mode": 1,
+          "f_hz": 96.0,
+          "damping_ratio": 0.08,
+          "peak_response": [0.006641, 0.00197729, 0.00356459]
+        }
+      ],
+      "random": {
+        "frames": 64,
+        "noise_frames": 32,
+        "overlap": 0.5,
+        "window": "hann",
+        "delay": {"aligned_s": 0.03125, "applied_s": 0},
+        "matrices": {
+          "response": {"dtype": "c16", "shape": [20, 6], "offset": 8, "length": 1920},
+          "drive": {"dtype": "c16", "shape": [20, 3], "offset": 1928, "length": 960},
+          "cross": {"dtype": "c16", "shape": [20, 3, 2], "offset": 2888, "length": 1920},
+          "noise": {"dtype": "c16", "shape": [20, 6], "offset": 4808, "length": 1920}
+        }
+      },
+      "limit_mask": {"dtype": "u1", "shape": [20, 3], "offset": 6728, "length": 60}
+    },
+    {
+      "reached": {
+        "statistic": "band_rms",
+        "gauges": [1.03665, 0.548727, 0.626878],
+        "overall_db": -5.70795
+      },
+      "asked_db": -6.0,
+      "signal": {
+        "kind": "random_shaped",
+        "shaped_to": "Series envelope, 6 dB down",
+        "spectrum": {"dtype": "f8", "shape": [20, 1], "offset": 11592, "length": 160}
+      },
+      "drive_rms_v": [0.394534, 0.295918],
+      "time_at_level_s": 4.125,
+      "time_basis": "measured",
+      "resonances": [
+        {
+          "mode": 1,
+          "f_hz": 94.0,
+          "damping_ratio": 0.085,
+          "peak_response": [0.0398553, 0.0112478, 0.0147193]
+        }
+      ],
+      "random": {
+        "frames": 64,
+        "noise_frames": 32,
+        "overlap": 0.5,
+        "window": "hann",
+        "delay": {
+          "aligned_s": 0.03125,
+          "fitted_s": 0.000244140625,
+          "strength": 0.998,
+          "applied_s": 0.000244140625
+        },
+        "matrices": {
+          "response": {"dtype": "c16", "shape": [20, 6], "offset": 6792, "length": 1920},
+          "drive": {"dtype": "c16", "shape": [20, 3], "offset": 8712, "length": 960},
+          "cross": {"dtype": "c16", "shape": [20, 3, 2], "offset": 9672, "length": 1920},
+          "noise": {"dtype": "c16", "shape": [20, 6], "offset": 4808, "length": 1920},
+          "directions": {"dtype": "c16", "shape": [20, 2, 2], "offset": 11752, "length": 1280},
+          "direction_source": {"dtype": "i4", "shape": [20, 2], "offset": 13032, "length": 160}
+        },
+        "direction_floor": 0.001
+      },
+      "law": {
+        "id": "pinv_closed",
+        "name": "pseudo-inverse, closed loop",
+        "version": "1.1.0",
+        "params": {}
+      },
+      "limit_mask": {"dtype": "u1", "shape": [20, 3], "offset": 13192, "length": 60}
+    }
+  ],
+  "limits": {
+    "response": [{"channel": 2, "statistic": "psd", "value": 0.012}],
+    "drive": [
+      {"channel": 4, "statistic": "band_rms", "value": 2},
+      {"channel": 5, "statistic": "band_rms", "value": 2}
+    ]
+  },
+  "station_limits": [
+    {
+      "channel": 4,
+      "source": "entered",
+      "voltage_peak_v": 10,
+      "force_random_rms_n": 300,
+      "velocity_peak_m_per_s": 1.5,
+      "stroke_peak_to_peak_m": 0.025
+    },
+    {
+      "channel": 5,
+      "source": "entered",
+      "voltage_peak_v": 10,
+      "force_random_rms_n": 300,
+      "velocity_peak_m_per_s": 1.5,
+      "stroke_peak_to_peak_m": 0.025
+    }
+  ],
+  "surveys": {
+    "reference_level": 0,
+    "opening": [
+      {"started": {"unix": 1798000000}, "time_at_level_s": 4.125, "level": 0},
+      {"started": {"unix": 1798000010}, "time_at_level_s": 4.125}
+    ],
+    "repeat_reading": {
+      "whole_band_median": 0.012,
+      "worst_third_octave": {"center_hz": 100, "value": 0.021},
+      "resonance_shifts": [
+        {
+          "mode": 1,
+          "f_before_hz": 96.0,
+          "f_after_hz": 96.0,
+          "shift_percent": 0.0,
+          "shift_bandwidths": 0.0
+        }
+      ],
+      "significant_line_fraction": 0.05
+    },
+    "gates": {"current_below": 0.063, "changed_above": 0.147, "basis": "repeat"},
+    "closing": {"started": {"unix": 1798000040}, "time_at_level_s": 4.125},
+    "closing_reading": {
+      "whole_band_median": 0.014,
+      "worst_third_octave": {"center_hz": 100, "value": 0.025},
+      "resonance_shifts": [
+        {
+          "mode": 1,
+          "f_before_hz": 96.0,
+          "f_after_hz": 96.0,
+          "shift_percent": 0.0,
+          "shift_bandwidths": 0.0
+        }
+      ],
+      "significant_line_fraction": 0.05
+    }
+  },
+  "validity": {
+    "band": [3, 23],
+    "highest": {"overall_db": -5.70795, "gauges": [1.03665, 0.548727, 0.626878]}
+  }
+}

@@ -1,0 +1,581 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "hertzforge-article-model/1",
+  "title": "A Hertzforge article model's header (model.json, beside model.bin)",
+  "description": "What a test article answered to its drives at rising response levels: who and what was measured, on what grid, the spectral matrices of each level, and the limits, surveys and resonances that go with them. Written once, never edited, and named by its content_hash. docs/article-model.md describes every member, the block file and the hash. This schema is exact for format_minor 0; a reader of a later minor version does not validate by it.",
+  "$ref": "#/$defs/model",
+  "$defs": {
+    "text": {"type": "string", "pattern": "\\S"},
+    "sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "channel": {"type": "integer", "minimum": 1},
+    "channels": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/channel"}},
+    "level_index": {"type": "integer", "minimum": 0},
+    "positive": {"type": "number", "exclusiveMinimum": 0},
+    "nonnegative": {"type": "number", "minimum": 0},
+    "band": {
+      "type": "array", "minItems": 2, "maxItems": 2,
+      "items": {"type": "integer", "minimum": 0}
+    },
+    "per_channel": {"type": "array", "minItems": 1, "items": {"type": ["number", "null"], "minimum": 0}},
+    "time": {
+      "type": "object", "additionalProperties": false,
+      "required": ["unix"],
+      "properties": {
+        "unix": {"type": "number", "minimum": 0},
+        "utc_offset_s": {"type": "integer"}
+      }
+    },
+    "array": {
+      "type": "object", "additionalProperties": false,
+      "required": ["dtype", "shape", "offset", "length"],
+      "properties": {
+        "dtype": {"enum": ["f8", "c16", "i4", "u1"]},
+        "shape": {"type": "array", "minItems": 1, "maxItems": 3, "items": {"type": "integer", "minimum": 1}},
+        "offset": {"type": "integer", "minimum": 8, "multipleOf": 8},
+        "length": {"type": "integer", "minimum": 1}
+      }
+    },
+    "array_f8": {"$ref": "#/$defs/array", "properties": {"dtype": {"const": "f8"}}},
+    "array_c16": {"$ref": "#/$defs/array", "properties": {"dtype": {"const": "c16"}}},
+    "array_i4": {"$ref": "#/$defs/array", "properties": {"dtype": {"const": "i4"}}},
+    "array_u1": {"$ref": "#/$defs/array", "properties": {"dtype": {"const": "u1"}}},
+    "design": {
+      "type": "object", "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": {"$ref": "#/$defs/text"},
+        "part_number": {"$ref": "#/$defs/text"},
+        "revision": {"$ref": "#/$defs/text"}
+      }
+    },
+    "unit": {
+      "type": "object", "additionalProperties": false,
+      "required": ["serial"],
+      "properties": {"serial": {"$ref": "#/$defs/text"}}
+    },
+    "row": {
+      "type": "object", "additionalProperties": false,
+      "required": ["channel", "label", "role", "units"],
+      "dependentRequired": {"node": ["direction"], "direction": ["node"]},
+      "properties": {
+        "channel": {"$ref": "#/$defs/channel"},
+        "label": {"$ref": "#/$defs/text"},
+        "node": {"type": "integer", "minimum": 0},
+        "direction": {"type": "string", "pattern": "^R?[XYZ][+-]$"},
+        "role": {"enum": ["control", "limit", "monitor", "drive"]},
+        "quantity": {"$ref": "#/$defs/text"},
+        "units": {"$ref": "#/$defs/text"},
+        "polarity": {"enum": ["positive", "negative"]},
+        "sensor": {
+          "type": "object", "additionalProperties": false, "minProperties": 1,
+          "properties": {
+            "make": {"$ref": "#/$defs/text"},
+            "model": {"$ref": "#/$defs/text"},
+            "serial": {"$ref": "#/$defs/text"}
+          }
+        },
+        "sensitivity": {
+          "type": "object", "additionalProperties": false,
+          "required": ["mv_per_unit", "source"],
+          "properties": {
+            "mv_per_unit": {"type": "number", "not": {"const": 0}},
+            "source": {"enum": ["entered", "sensor_library", "teds", "not_stated"]},
+            "record_sha256": {"$ref": "#/$defs/sha256"}
+          }
+        }
+      },
+      "if": {"properties": {"role": {"const": "drive"}}},
+      "then": {"properties": {"units": {"const": "V"}}},
+      "else": {"required": ["sensitivity"]}
+    },
+    "station": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "devices"],
+      "properties": {
+        "kind": {"$ref": "#/$defs/text"},
+        "devices": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["id", "model"],
+            "properties": {
+              "id": {"$ref": "#/$defs/text"},
+              "model": {"$ref": "#/$defs/text"},
+              "serial": {"$ref": "#/$defs/text"}
+            }
+          }
+        },
+        "calibration_record_sha256": {"$ref": "#/$defs/sha256"}
+      }
+    },
+    "transformations": {
+      "type": "object", "additionalProperties": false, "minProperties": 1,
+      "properties": {
+        "response": {
+          "type": "object", "additionalProperties": false,
+          "required": ["rows", "units", "columns", "values"],
+          "properties": {
+            "rows": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/text"}},
+            "units": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/text"}},
+            "columns": {"$ref": "#/$defs/channels", "minItems": 1},
+            "values": {"$ref": "#/$defs/array_c16"}
+          }
+        },
+        "drive": {
+          "type": "object", "additionalProperties": false,
+          "required": ["rows", "columns", "values"],
+          "properties": {
+            "rows": {"$ref": "#/$defs/channels", "minItems": 1},
+            "columns": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/text"}},
+            "values": {"$ref": "#/$defs/array_c16"}
+          }
+        }
+      }
+    },
+    "declared": {
+      "type": "object", "additionalProperties": false, "minProperties": 1,
+      "properties": {
+        "fixture": {
+          "type": "object", "additionalProperties": false,
+          "required": ["name"],
+          "properties": {
+            "name": {"$ref": "#/$defs/text"},
+            "part_number": {"$ref": "#/$defs/text"},
+            "serial": {"$ref": "#/$defs/text"}
+          }
+        },
+        "mounting": {
+          "type": "object", "additionalProperties": false, "minProperties": 1,
+          "properties": {
+            "fasteners": {"$ref": "#/$defs/text"},
+            "torque": {"$ref": "#/$defs/text"},
+            "orientation": {"$ref": "#/$defs/text"},
+            "notes": {"$ref": "#/$defs/text"}
+          }
+        },
+        "amplifier_gains": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["channel", "setting"],
+            "properties": {
+              "channel": {"$ref": "#/$defs/channel"},
+              "setting": {"$ref": "#/$defs/text"}
+            }
+          }
+        }
+      }
+    },
+    "identity": {
+      "type": "object", "additionalProperties": false,
+      "required": ["design", "setup"],
+      "properties": {
+        "design": {"$ref": "#/$defs/design"},
+        "unit": {"$ref": "#/$defs/unit"},
+        "setup": {
+          "type": "object", "additionalProperties": false,
+          "required": ["channels", "station"],
+          "properties": {
+            "channels": {
+              "type": "array", "minItems": 2, "items": {"$ref": "#/$defs/row"},
+              "allOf": [
+                {"contains": {"properties": {"role": {"const": "drive"}}}},
+                {"contains": {"properties": {"role": {"const": "control"}}}}
+              ]
+            },
+            "station": {"$ref": "#/$defs/station"},
+            "transformations": {"$ref": "#/$defs/transformations"},
+            "declared": {"$ref": "#/$defs/declared"}
+          }
+        }
+      }
+    },
+    "provenance": {
+      "type": "object", "additionalProperties": false,
+      "required": ["source", "made_by", "measured", "software"],
+      "properties": {
+        "source": {"enum": ["HARDWARE", "SIM"]},
+        "made_by": {"enum": ["model_finder", "stored_from_test", "converted"]},
+        "measured": {"$ref": "#/$defs/time"},
+        "run": {
+          "type": "object", "additionalProperties": false,
+          "required": ["run_uid", "test"],
+          "properties": {
+            "run_uid": {"$ref": "#/$defs/text"},
+            "test": {"$ref": "#/$defs/text"},
+            "folder": {"$ref": "#/$defs/text"}
+          }
+        },
+        "software": {
+          "type": "object", "additionalProperties": false,
+          "required": ["version"],
+          "properties": {
+            "version": {"$ref": "#/$defs/text"},
+            "commit": {"$ref": "#/$defs/text"},
+            "dirty": {"type": "boolean"}
+          }
+        },
+        "parent_model": {"$ref": "#/$defs/sha256"},
+        "converted_from": {
+          "type": "object", "additionalProperties": false,
+          "required": ["format", "sha256"],
+          "properties": {
+            "format": {"$ref": "#/$defs/text"},
+            "sha256": {"$ref": "#/$defs/sha256"},
+            "setup_hash": {"$ref": "#/$defs/text"}
+          }
+        }
+      },
+      "if": {"properties": {"made_by": {"const": "converted"}}},
+      "then": {"required": ["converted_from"]},
+      "else": {"required": ["run"], "not": {"required": ["converted_from"]}}
+    },
+    "grid": {
+      "type": "object", "additionalProperties": false,
+      "required": ["df_hz", "lines", "band", "sample_rate_hz", "frame_length"],
+      "properties": {
+        "df_hz": {"$ref": "#/$defs/positive"},
+        "lines": {"type": "integer", "minimum": 2},
+        "band": {"$ref": "#/$defs/band"},
+        "sample_rate_hz": {"$ref": "#/$defs/positive"},
+        "frame_length": {"type": "integer", "minimum": 2}
+      }
+    },
+    "storage": {
+      "type": "object", "additionalProperties": false,
+      "required": ["form", "full_gauges", "diagonal_gauges", "timing_level"],
+      "properties": {
+        "form": {"enum": ["full", "partial"]},
+        "full_gauges": {"$ref": "#/$defs/channels", "minItems": 1},
+        "diagonal_gauges": {"$ref": "#/$defs/channels"},
+        "timing_level": {"$ref": "#/$defs/level_index"}
+      },
+      "if": {"properties": {"form": {"const": "full"}}},
+      "then": {"properties": {"diagonal_gauges": {"maxItems": 0}}}
+    },
+    "level_reference": {
+      "type": "object", "additionalProperties": false,
+      "required": ["description", "rms"],
+      "properties": {
+        "description": {"$ref": "#/$defs/text"},
+        "rms": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/positive"}},
+        "reference_sha256": {"$ref": "#/$defs/sha256"}
+      }
+    },
+    "signal": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": {"enum": ["random_survey", "random_shaped", "sine_detail", "pulse"]},
+        "shaped_to": {"$ref": "#/$defs/text"},
+        "reference_sha256": {"$ref": "#/$defs/sha256"},
+        "spectrum": {"$ref": "#/$defs/array_f8"}
+      },
+      "if": {"properties": {"kind": {"const": "random_shaped"}}},
+      "then": {"required": ["shaped_to", "spectrum"]},
+      "else": {"properties": {"spectrum": false}}
+    },
+    "law": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "name", "version"],
+      "properties": {
+        "id": {"$ref": "#/$defs/text"},
+        "name": {"$ref": "#/$defs/text"},
+        "version": {"$ref": "#/$defs/text"},
+        "sha256": {"$ref": "#/$defs/sha256"},
+        "params": {"type": "object", "additionalProperties": {"type": ["number", "string", "boolean"]}}
+      }
+    },
+    "resonance": {
+      "type": "object", "additionalProperties": false,
+      "required": ["mode", "f_hz", "damping_ratio", "peak_response"],
+      "properties": {
+        "mode": {"type": "integer", "minimum": 1},
+        "f_hz": {"$ref": "#/$defs/positive"},
+        "damping_ratio": {"$ref": "#/$defs/positive"},
+        "peak_response": {"$ref": "#/$defs/per_channel"}
+      }
+    },
+    "matrices": {
+      "type": "object", "additionalProperties": false,
+      "required": ["response", "drive", "cross"],
+      "dependentRequired": {"directions": ["direction_source"], "direction_source": ["directions"],
+                            "noise_diagonal": ["noise"]},
+      "properties": {
+        "response": {"$ref": "#/$defs/array_c16"},
+        "response_diagonal": {"$ref": "#/$defs/array_f8"},
+        "drive": {"$ref": "#/$defs/array_c16"},
+        "cross": {"$ref": "#/$defs/array_c16"},
+        "noise": {"$ref": "#/$defs/array_c16"},
+        "noise_diagonal": {"$ref": "#/$defs/array_f8"},
+        "directions": {"$ref": "#/$defs/array_c16"},
+        "direction_source": {"$ref": "#/$defs/array_i4"}
+      }
+    },
+    "random": {
+      "type": "object", "additionalProperties": false,
+      "required": ["frames", "overlap", "window", "delay", "matrices"],
+      "properties": {
+        "frames": {"type": "integer", "minimum": 1},
+        "noise_frames": {"type": "integer", "minimum": 1},
+        "overlap": {"type": "number", "minimum": 0, "exclusiveMaximum": 1},
+        "window": {"enum": ["hann", "boxcar"]},
+        "delay": {
+          "type": "object", "additionalProperties": false,
+          "required": ["aligned_s", "applied_s"],
+          "dependentRequired": {"fitted_s": ["strength"], "strength": ["fitted_s"]},
+          "properties": {
+            "aligned_s": {"type": "number"},
+            "fitted_s": {"type": "number"},
+            "strength": {"type": "number", "minimum": 0, "maximum": 1},
+            "applied_s": {"type": "number"}
+          }
+        },
+        "direction_floor": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1},
+        "matrices": {"$ref": "#/$defs/matrices"}
+      },
+      "if": {"properties": {"matrices": {"required": ["directions"]}}},
+      "then": {"required": ["direction_floor"]},
+      "else": {"properties": {"direction_floor": false}}
+    },
+    "sine_window": {
+      "type": "object", "additionalProperties": false,
+      "required": ["f_low_hz", "f_high_hz", "drive", "sweep_rate_hz_per_s", "frequency", "response", "drive_voltage"],
+      "properties": {
+        "mode": {"type": "integer", "minimum": 1},
+        "f_low_hz": {"$ref": "#/$defs/positive"},
+        "f_high_hz": {"$ref": "#/$defs/positive"},
+        "drive": {"$ref": "#/$defs/channel"},
+        "sweep_rate_hz_per_s": {"$ref": "#/$defs/nonnegative"},
+        "frequency": {"$ref": "#/$defs/array_f8"},
+        "response": {"$ref": "#/$defs/array_c16"},
+        "drive_voltage": {"$ref": "#/$defs/array_c16"}
+      }
+    },
+    "pulse": {
+      "type": "object", "additionalProperties": false,
+      "required": ["shape", "duration_s", "count", "sample_rate_hz", "record_length", "df_hz", "peaks",
+                   "response_spectra", "drive_spectra"],
+      "properties": {
+        "shape": {"$ref": "#/$defs/text"},
+        "duration_s": {"$ref": "#/$defs/positive"},
+        "count": {"type": "integer", "minimum": 1},
+        "polarity": {"enum": ["positive", "negative", "alternating"]},
+        "sample_rate_hz": {"$ref": "#/$defs/positive"},
+        "record_length": {"type": "integer", "minimum": 2},
+        "df_hz": {"$ref": "#/$defs/positive"},
+        "peaks": {"$ref": "#/$defs/array_f8"},
+        "response_spectra": {"$ref": "#/$defs/array_c16"},
+        "drive_spectra": {"$ref": "#/$defs/array_c16"}
+      }
+    },
+    "level": {
+      "type": "object", "additionalProperties": false,
+      "required": ["reached", "signal", "drive_rms_v", "time_at_level_s", "time_basis"],
+      "properties": {
+        "reached": {
+          "type": "object", "additionalProperties": false,
+          "required": ["statistic", "gauges"],
+          "properties": {
+            "statistic": {"enum": ["band_rms", "sine_amplitude", "pulse_peak"]},
+            "gauges": {"$ref": "#/$defs/per_channel"},
+            "overall_db": {"type": "number"}
+          }
+        },
+        "asked_db": {"type": "number"},
+        "signal": {"$ref": "#/$defs/signal"},
+        "law": {"$ref": "#/$defs/law"},
+        "drive_rms_v": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/nonnegative"}},
+        "time_at_level_s": {"$ref": "#/$defs/nonnegative"},
+        "time_basis": {"enum": ["measured", "from_frames"]},
+        "limit_mask": {"$ref": "#/$defs/array_u1"},
+        "resonances": {"type": "array", "items": {"$ref": "#/$defs/resonance"}},
+        "random": {"$ref": "#/$defs/random"},
+        "sine_windows": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/sine_window"}},
+        "pulse": {"$ref": "#/$defs/pulse"}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"signal": {"properties": {"kind": {"enum": ["random_survey", "random_shaped"]}}}}},
+          "then": {"required": ["random"],
+                   "properties": {"reached": {"required": ["overall_db"], "properties": {"statistic": {"const": "band_rms"}}}}},
+          "else": {"properties": {"random": false, "limit_mask": false,
+                                  "reached": {"properties": {"overall_db": false}}}}
+        },
+        {
+          "if": {"properties": {"signal": {"properties": {"kind": {"const": "sine_detail"}}}}},
+          "then": {"required": ["sine_windows"],
+                   "properties": {"reached": {"properties": {"statistic": {"const": "sine_amplitude"}}}}},
+          "else": {"properties": {"sine_windows": false}}
+        },
+        {
+          "if": {"properties": {"signal": {"properties": {"kind": {"const": "pulse"}}}}},
+          "then": {"required": ["pulse"],
+                   "properties": {"resonances": false,
+                                  "reached": {"properties": {"statistic": {"const": "pulse_peak"}}}}},
+          "else": {"properties": {"pulse": false}}
+        }
+      ]
+    },
+    "limits": {
+      "type": "object", "additionalProperties": false,
+      "required": ["response", "drive"],
+      "properties": {
+        "response": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["channel", "statistic"],
+            "properties": {
+              "channel": {"$ref": "#/$defs/channel"},
+              "statistic": {"enum": ["psd", "band_rms", "peak"]},
+              "value": {"$ref": "#/$defs/positive"},
+              "spectrum": {"$ref": "#/$defs/array_f8"}
+            },
+            "oneOf": [{"required": ["value"]}, {"required": ["spectrum"]}],
+            "if": {"required": ["spectrum"]},
+            "then": {"properties": {"statistic": {"const": "psd"}}}
+          }
+        },
+        "drive": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["channel", "statistic", "value"],
+            "properties": {
+              "channel": {"$ref": "#/$defs/channel"},
+              "statistic": {"enum": ["psd", "band_rms", "peak"]},
+              "value": {"$ref": "#/$defs/positive"}
+            }
+          }
+        }
+      }
+    },
+    "station_limit": {
+      "type": "object", "additionalProperties": false,
+      "required": ["channel", "source"], "minProperties": 3,
+      "properties": {
+        "channel": {"$ref": "#/$defs/channel"},
+        "source": {"enum": ["entered", "read"]},
+        "shaker": {"$ref": "#/$defs/text"},
+        "voltage_peak_v": {"$ref": "#/$defs/positive"},
+        "voltage_rms_v": {"$ref": "#/$defs/positive"},
+        "force_random_rms_n": {"$ref": "#/$defs/positive"},
+        "force_sine_peak_n": {"$ref": "#/$defs/positive"},
+        "force_shock_peak_n": {"$ref": "#/$defs/positive"},
+        "velocity_peak_m_per_s": {"$ref": "#/$defs/positive"},
+        "stroke_peak_to_peak_m": {"$ref": "#/$defs/positive"},
+        "moving_mass_kg": {"$ref": "#/$defs/positive"}
+      }
+    },
+    "resonance_shift": {
+      "type": "object", "additionalProperties": false,
+      "required": ["mode", "f_before_hz", "f_after_hz", "shift_percent", "shift_bandwidths"],
+      "properties": {
+        "mode": {"type": "integer", "minimum": 1},
+        "f_before_hz": {"$ref": "#/$defs/positive"},
+        "f_after_hz": {"$ref": "#/$defs/positive"},
+        "shift_percent": {"type": "number"},
+        "shift_bandwidths": {"type": "number"},
+        "peak_change_db": {"type": "number"}
+      }
+    },
+    "reading": {
+      "type": "object", "additionalProperties": false,
+      "required": ["whole_band_median", "worst_third_octave", "resonance_shifts", "significant_line_fraction"],
+      "properties": {
+        "whole_band_median": {"$ref": "#/$defs/nonnegative"},
+        "worst_third_octave": {
+          "type": "object", "additionalProperties": false,
+          "required": ["center_hz", "value"],
+          "properties": {
+            "center_hz": {"$ref": "#/$defs/positive"},
+            "value": {"$ref": "#/$defs/nonnegative"}
+          }
+        },
+        "resonance_shifts": {"type": "array", "items": {"$ref": "#/$defs/resonance_shift"}},
+        "significant_line_fraction": {"type": "number", "minimum": 0, "maximum": 1}
+      }
+    },
+    "gates": {
+      "type": "object", "additionalProperties": false,
+      "required": ["current_below", "changed_above", "basis"],
+      "properties": {
+        "current_below": {"$ref": "#/$defs/positive"},
+        "changed_above": {"$ref": "#/$defs/positive"},
+        "basis": {"enum": ["repeat", "floor"]}
+      }
+    },
+    "survey": {
+      "type": "object", "additionalProperties": false,
+      "required": ["started", "time_at_level_s"],
+      "properties": {
+        "started": {"$ref": "#/$defs/time"},
+        "time_at_level_s": {"$ref": "#/$defs/nonnegative"},
+        "level": {"$ref": "#/$defs/level_index"}
+      }
+    },
+    "surveys": {
+      "type": "object", "additionalProperties": false,
+      "required": ["reference_level", "gates"],
+      "dependentRequired": {"opening": ["repeat_reading"], "repeat_reading": ["opening"],
+                            "closing": ["closing_reading"], "closing_reading": ["closing"]},
+      "properties": {
+        "reference_level": {"$ref": "#/$defs/level_index"},
+        "opening": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"$ref": "#/$defs/survey"}},
+        "repeat_reading": {"$ref": "#/$defs/reading"},
+        "gates": {"$ref": "#/$defs/gates"},
+        "closing": {"$ref": "#/$defs/survey"},
+        "closing_reading": {"$ref": "#/$defs/reading"}
+      }
+    },
+    "validity": {
+      "type": "object", "additionalProperties": false,
+      "required": ["band", "highest"],
+      "properties": {
+        "band": {"$ref": "#/$defs/band"},
+        "highest": {
+          "type": "object", "additionalProperties": false,
+          "required": ["overall_db", "gauges"],
+          "properties": {
+            "overall_db": {"type": "number"},
+            "gauges": {"$ref": "#/$defs/per_channel"}
+          }
+        }
+      }
+    },
+    "model": {
+      "type": "object", "additionalProperties": false,
+      "required": ["format", "format_minor", "content_hash", "binary", "convention", "identity",
+                   "provenance", "grid", "storage", "level_reference", "levels", "surveys", "validity"],
+      "properties": {
+        "format": {"const": "hertzforge-article-model/1"},
+        "format_minor": {"const": 0},
+        "content_hash": {"$ref": "#/$defs/sha256"},
+        "binary": {
+          "type": "object", "additionalProperties": false,
+          "required": ["file", "bytes", "sha256"],
+          "properties": {
+            "file": {"const": "model.bin"},
+            "bytes": {"type": "integer", "minimum": 16, "multipleOf": 8},
+            "sha256": {"$ref": "#/$defs/sha256"}
+          }
+        },
+        "convention": {"const": "G = E[X X^H] per line"},
+        "identity": {"$ref": "#/$defs/identity"},
+        "provenance": {"$ref": "#/$defs/provenance"},
+        "grid": {"$ref": "#/$defs/grid"},
+        "storage": {"$ref": "#/$defs/storage"},
+        "level_reference": {"$ref": "#/$defs/level_reference"},
+        "levels": {
+          "type": "array", "minItems": 1, "items": {"$ref": "#/$defs/level"},
+          "contains": {"required": ["random"]}
+        },
+        "limits": {"$ref": "#/$defs/limits"},
+        "station_limits": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/station_limit"}},
+        "surveys": {"$ref": "#/$defs/surveys"},
+        "validity": {"$ref": "#/$defs/validity"}
+      }
+    }
+  }
+}
