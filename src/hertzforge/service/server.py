@@ -102,6 +102,8 @@ PROJECT_METHODS = ('project.claim', 'project.join', 'project.new', 'project.open
                    'project.setups', 'project.save_setup', 'project.open_setup',
                    'project.channel_table', 'project.put_channel_table',
                    'project.seeds', 'project.seed', 'project.checksums', 'project.plant_file')
+# the Screen and Reduce stages (`ops_specify_screen`)
+PROJECT_METHODS += ('project.frame_length', 'project.high_pass_corner')
 
 #: the requests that change no geometry, so the drawings the views kept stay good across
 #: them; any other request forgets them as it starts and as it ends
@@ -713,6 +715,9 @@ class Connection:
             scale = display_units.length_of(self.units)['to_si'] if found['defined'] else 1.0
             # to four figures, as the row's own fill is
             return {'value': float(f"{found['value'] / scale:.4g}")}
+        # the Screen and Reduce stages (`ops_specify_screen`): a value and why, for the whole form
+        if method in ('project.frame_length', 'project.high_pass_corner'):
+            return await call(projects.specify_suggestion, self.project, method, params)
         if method == 'project.entity_rows':
             _only(params, ('geometry', 'kind', 'family', 'groups', 'start', 'count'), method)
             page = await call(projects.entity_rows, self.project, params)

@@ -144,6 +144,9 @@ VERBS = {f'project.{name}': verb for name, verb in {
     'issue_to_random': 'To Random', 'issue_to_sine': 'To Sine', 'issue_to_srs': 'To SRS',
     'issue_to_classical_shock': 'To Shock', 'issue_to_twr': 'To TWR', 'issue_to_mixed': 'To Mixed',
     'issue_to_mimo_random': 'To MIMO',
+    # the Screen and Reduce stages (`ops_specify_screen`)
+    'screen_data': 'Screen', 'screen_findings': 'Show Findings', 'apply_finding_action': 'Apply Action',
+    'suggest_reduction': 'Suggest Settings', 'reduce_data': 'Reduce',
 }.items()}
 
 MODULES: dict[str, tuple[str, ...]] = {f'project.{name}': modules for name, modules in {

@@ -820,6 +820,17 @@ def mesh_size(state: OpenProject | None, params: Mapping[str, Any]) -> dict[str,
     return {'value': float(size), 'defined': state.project[name].units_defined}
 
 
+def specify_suggestion(state: OpenProject | None, method: str,
+                       params: Mapping[str, Any]) -> dict[str, Any]:
+    """`project.frame_length` and `project.high_pass_corner`: the value a Specify form's button
+    fills in, and the reason for it."""
+    from . import ops_specify_screen as screening
+
+    state = _open(state, method)
+    return {'project.frame_length': screening.frame_length,
+            'project.high_pass_corner': screening.high_pass_corner}[method](state.project, params)
+
+
 def averaging(state: OpenProject | None, params: Mapping[str, Any]) -> dict[str, Any]:
     """`project.averaging`: the regions that draw an averaging on a time history's
     plot, without the plot (`show.averaging_drawn`): `averaging` holds what the

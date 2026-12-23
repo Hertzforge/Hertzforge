@@ -358,6 +358,12 @@ export const ROW_GLYPHS: Record<string, string> = {
 	'project.issue_to_twr': 'specification',
 	'project.issue_to_mixed': 'specification',
 	'project.issue_to_mimo_random': 'specification',
+	// the Screen and Reduce stages (`ops_specify_screen`)
+	'project.screen_data': 'automatic',
+	'project.screen_findings': 'channel_table',
+	'project.apply_finding_action': 'edit',
+	'project.suggest_reduction': 'automatic',
+	'project.reduce_data': 'psd',
 	'self.activate': 'geometry',
 	'self.basis': 'link',
 	'self.copy': 'copy',

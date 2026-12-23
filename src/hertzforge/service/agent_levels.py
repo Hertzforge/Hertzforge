@@ -59,6 +59,9 @@ METHODS: dict[str, int | None] = {
     'project.children': OBSERVE,
     'project.entity_rows': OBSERVE,
     'project.mesh_size': OBSERVE,
+    # the Screen and Reduce stages (`ops_specify_screen`)
+    'project.frame_length': OBSERVE,
+    'project.high_pass_corner': OBSERVE,
     'project.journal': OBSERVE,
     'project.show': OBSERVE,
     'project.element_values': OBSERVE,
@@ -392,6 +395,12 @@ OPERATIONS: dict[str, int | None] = {
     'project.issue_to_twr': PLAN,
     'project.issue_to_mixed': PLAN,
     'project.issue_to_mimo_random': PLAN,
+    # the Screen and Reduce stages (`ops_specify_screen`)
+    'project.screen_data': PLAN,
+    'project.screen_findings': PLAN,
+    'project.apply_finding_action': PLAN,
+    'project.suggest_reduction': PLAN,
+    'project.reduce_data': PLAN,
 }
 
 

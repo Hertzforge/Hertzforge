@@ -9592,6 +9592,75 @@
         "min_level": 1
       },
       {
+        "id": "project.screen_data",
+        "workspace": "specify",
+        "params": [
+          "source",
+          "more",
+          "signal",
+          "lowest_hz",
+          "highest_hz",
+          "quiet_from_s",
+          "quiet_to_s",
+          "full_scale",
+          "interval_s",
+          "shared",
+          "derivation"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.screen_findings",
+        "workspace": "specify",
+        "params": [
+          "data"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.apply_finding_action",
+        "workspace": "specify",
+        "params": [
+          "data",
+          "findings",
+          "action",
+          "corner_hz",
+          "order",
+          "longest",
+          "widen",
+          "derivation"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.suggest_reduction",
+        "workspace": "specify",
+        "params": [
+          "source",
+          "more",
+          "derivation"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.reduce_data",
+        "workspace": "specify",
+        "params": [
+          "source",
+          "more",
+          "spectrum",
+          "frame_s",
+          "overlap",
+          "stretch_s",
+          "per_octave",
+          "q",
+          "low_hz",
+          "high_hz",
+          "derivation"
+        ],
+        "min_level": 1
+      },
+      {
         "id": "project.tone_readout",
         "workspace": "sine",
         "params": [
@@ -10051,6 +10120,14 @@
       },
       {
         "name": "project.entity_rows",
+        "min_level": 0
+      },
+      {
+        "name": "project.frame_length",
+        "min_level": 0
+      },
+      {
+        "name": "project.high_pass_corner",
         "min_level": 0
       },
       {

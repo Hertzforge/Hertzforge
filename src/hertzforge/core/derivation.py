@@ -706,6 +706,46 @@ class OpenFinding(NamedTuple):
     effect: str = ''
 
 
+def _found_in_data(objects: Mapping[str, Any], steps: Sequence[Mapping[str, Any]]
+                   ) -> list[OpenFinding]:
+    """What the screened records a derivation made hold unsettled. Accepting
+    one by name leaves the data as they are, and settles it also where a
+    reduction of the record recorded it (`_found_by_steps`)."""
+    from .screen_record import named, screen_of
+    from .screen_record import waiting as unsettled
+
+    out = []
+    made = {entry['name']: k for k, step in enumerate(steps) if step['stage'] == 'screen'
+            for entry in step['produced']}
+    # the last screen of a record stands in for one it was not made over
+    last = {tuple(entry['name'] for entry in step['reads']): step for step in steps
+            if step['operation'] == 'project.screen_data'}
+    old = {entry['name'] for step in steps if step['operation'] == 'project.screen_data'
+           and step is not last[tuple(entry['name'] for entry in step['reads'])]
+           for entry in step['produced']}
+    current = {entry['name'] for step in last.values() for entry in step['produced']}
+    for name, k in made.items():
+        screen = screen_of(objects.get(name)) if name in objects else None
+        if screen is None or name in old - current:
+            continue
+        out += [OpenFinding('screen', named(finding, name),
+                            f'{proposed} Apply Action, finding {number} of {name}.', True, step=k)
+                for number, finding, proposed in unsettled(screen)]
+    return list(dict.fromkeys(out))
+
+
+def _over_older_data(steps: Sequence[Mapping[str, Any]]
+                     ) -> tuple[dict[int, set[str]], dict[str, str]]:
+    """{step: names} of the steps past Screen that read a record a later Screen step changed,
+    and {name: hash} of every record as Screen last left it."""
+    now = {entry['name']: entry['sha256'] for step in steps if step['stage'] == 'screen'
+           for entry in step['produced']}
+    out = {k: {entry['name'] for entry in step['reads']
+               if now.get(entry['name'], entry['sha256']) != entry['sha256']}
+           for k, step in enumerate(steps) if step['stage'] != 'screen'}
+    return {k: names for k, names in out.items() if names}, now
+
+
 def findings(objects: Mapping[str, Any], record: DerivationRecord | None,
              environment: Any = None, event: Mapping[str, Any] | None = None,
              specification: str | None = None) -> list[tuple[str, str, str, bool]]:
@@ -781,7 +821,11 @@ def _links_changed(objects: Mapping[str, Any], steps: Sequence[Mapping[str, Any]
 def _found_by_steps(steps: Sequence[Mapping[str, Any]], stale: Collection[int]
                     ) -> list[OpenFinding]:
     """The findings the steps recorded of the records they read; not those of
-    a step run again since on the same records, whose own findings stand."""
+    a step run again since on the same records, whose own findings stand. One
+    a reduction repeats from a screened record has the name it has there, so
+    accepting it once settles both."""
+    from .screen_record import named
+
     out = []
     for k, step in enumerate(steps):
         if k in stale:
@@ -792,8 +836,10 @@ def _found_by_steps(steps: Sequence[Mapping[str, Any]], stale: Collection[int]
                     {**held, 'record_name': held.get('record_name') or entry['record']})
                 ways = [ACTIONS[each].rstrip('.') for each in
                         (found.default_action, *found.actions) if each != 'review']
+                name = (named(found, found.record_name)
+                        if step['operation'] == 'project.reduce_data' else found.name)
                 out.append(OpenFinding(
-                    step['stage'], found.name,
+                    step['stage'], name,
                     f'Do step {k + 1} again' + (f' ({"; or ".join(ways)})' if ways else ''),
                     True, found.severity, k, '' if found.measured is None else found.effect))
     return out
@@ -820,11 +866,15 @@ def _rests_on(steps: Sequence[Mapping[str, Any]], specification: str | None) -> 
 
 def _done_again(steps: Sequence[Mapping[str, Any]], rests: Collection[int]) -> set[int]:
     """The steps whose findings no longer stand: the same operation was run
-    again at the same stage on the same records, and nothing that stands
-    was made from what they gave."""
+    again at the same stage on the same records, or on the screened copies
+    of them, and nothing that stands was made from what they gave."""
+    came = {there['name']: here['name'] for step in steps
+            if step['operation'] == 'project.screen_data'
+            for here, there in zip(step['reads'], step['produced'], strict=False)}
+
     def key(step: Mapping[str, Any]) -> tuple:
         return (step['stage'], step['operation'],
-                tuple(sorted(entry['name'] for entry in step['reads'])))
+                tuple(sorted(came.get(entry['name'], entry['name']) for entry in step['reads'])))
 
     last = {key(step): k for k, step in enumerate(steps)}
     stands: set[int] = set(rests)
@@ -957,7 +1007,26 @@ def open_findings(objects: Mapping[str, Any], record: DerivationRecord | None,
             say(steps[k]['stage'], (f'{name} changed since step {k + 1} made it '
                                     f'({current(name)})'),
                 'Record the change as a step, or do the step again', False, k)
-    out += _found_by_steps(steps, _done_again(steps, rests))
+    # what the screened records hold (`core.screen_record`), and what the steps found: a
+    # reduction repeats what its record holds, which is said once, where it is settled
+    in_data = _found_in_data(objects, steps)
+    listed = {each.finding for each in in_data}
+    out += in_data + [each for each in _found_by_steps(steps, _done_again(steps, rests))
+                      if each.finding not in listed]
+    direct, now = _over_older_data(steps)
+    if direct:
+        again = {k for k in direct if any(
+            (later['stage'], later['operation']) == (steps[k]['stage'], steps[k]['operation'])
+            and direct[k] <= {entry['name'] for entry in later['reads']}
+            for at, later in enumerate(steps) if at > k and at not in direct)}
+        worked = {name for each in direct.values() for name in each}
+        names = ', '.join(sorted(worked))
+        worked = {(name, now[name]) for name in worked}
+        for k in sorted({*direct, *left(record.invalidated({}, sorted(direct)))} - again):
+            say(steps[k]['stage'], (f'Step {k + 1} rests on {names} as it was before it '
+                                    f'was worked on at Screen ({digest(sorted(worked))[:8]})'),
+                'Do the step again', True, k)
+    # end of the Screen and Reduce findings
     if record.supersedes is not None and environment is not None:
         entry = next((each for each in environment.specifications
                       if any(revision['record_sha256'] == record.supersedes['sha256']
