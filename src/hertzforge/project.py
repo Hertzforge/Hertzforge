@@ -861,7 +861,7 @@ class Project(dict):
 
     def issued_as(self, name: Any) -> tuple[str, str] | None:
         """The issue that made an object a specification that does not
-        change.
+        change. The tones a floor was issued with are issued with it.
 
         Parameters
         ----------
@@ -875,10 +875,16 @@ class Project(dict):
             an object that no environment of the project lists.
         """
         name = self.name_of(name)
-        return next(((life, revision['revision']) for life, obj in self.items()
-                     if isinstance(obj, Environment) for issued in obj.specifications
-                     for revision in issued['revisions'] if revision['specification'] == name),
-                    None)
+        issues = [(life, revision) for life, obj in self.items() if isinstance(obj, Environment)
+                  for issued in obj.specifications for revision in issued['revisions']]
+        found = next(((life, revision['revision']) for life, revision in issues
+                      if revision['specification'] == name), None)
+        if found is None and isinstance(self.get(name), SineSweepSpecification):
+            from .io.seeds import tones_of
+
+            found = next(((life, revision['revision']) for life, revision in issues
+                          if tones_of(self, self.get(revision['record'])) == name), None)
+        return found
 
     def check_not_issued(self, *names: Any) -> None:
         """Refuse a change to an issued specification. Every verb that

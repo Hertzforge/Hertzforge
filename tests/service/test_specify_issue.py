@@ -508,3 +508,15 @@ def test_simulated_stays_marked_on_what_is_issued():
     assert any(row['value'] == 'The specification rests on simulated data.' for row in said)
     honest, name = issued_from('random')
     assert not any('simulated' in note for note in seeds.seed(honest, name, 'random')['notes'])
+
+
+def test_the_tones_beside_an_issued_floor_are_issued_with_it():
+    """The floor and its tones are one test, so neither changes, under any name."""
+    p, name = issued_from('mixed')
+    assert p.issued_as('Tones') == p.issued_as(name) is not None
+    with pytest.raises(ValueError, match='does not change'):
+        p.check_not_issued('Tones')
+    p.rename('Tones', 'Orders')
+    assert p.issued_as('Orders') == p.issued_as(name)
+    p.add('Other Tones', sweep())
+    assert p.issued_as('Other Tones') is None
