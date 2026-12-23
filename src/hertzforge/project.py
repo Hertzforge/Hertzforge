@@ -832,6 +832,38 @@ class Project(dict):
             self.active_geometry = unique
         return unique
 
+    def __setitem__(self, name: str, obj: Any) -> None:
+        if name in self and self[name] is not obj:
+            self.check_not_issued(name)
+        super().__setitem__(name, obj)
+
+    def issued_as(self, name: Any) -> tuple[str, str] | None:
+        """(environment, revision) of an issued specification, or None for
+        an object that no environment of the project lists as one."""
+        name = self.name_of(name)
+        return next(((life, revision['revision']) for life, obj in self.items()
+                     if isinstance(obj, Environment) for issued in obj.specifications
+                     for revision in issued['revisions'] if revision['specification'] == name),
+                    None)
+
+    def check_not_issued(self, *names: Any) -> None:
+        """Refuse a change to an issued specification: ValueError naming the
+        first of `names` that is one. Every verb that writes over an object
+        or changes one in place asks this first; what an issued one needs
+        changed is in the next revision of its derivation."""
+        for name in names:
+            issued = self.issued_as(name)
+            if issued is not None:
+                raise ValueError(f'{self.name_of(name)!r} was issued from {issued[0]!r} as '
+                                 f'revision {issued[1]} and does not change; start the next '
+                                 'revision of its derivation, or work on a copy')
+
+    def _working(self, name: str) -> Any:
+        """The object a verb reads and may leave the settings it used on: an
+        issued specification's stand-in, which shares its values, so that
+        the settings are not left on what was issued."""
+        return self[name] if self.issued_as(name) is None else copy.copy(self[name])
+
     def _unique(self, name: str, taken: Collection[str] = ()) -> str:
         """`name`, numbered when an object has it or it is in `taken`."""
         unique, n = str(name), 1
@@ -1316,6 +1348,9 @@ class Project(dict):
         # every object is checked before any is changed, so a refusal leaves the source and
         # what was derived from it agreeing; a derived object takes the changes for the
         # channels it carries, and a modal transformation carries none of the source's
+        self.check_not_issued(name)
+        # one issued keeps the coordinate it was issued with
+        descended = [other for other in descended if self.issued_as(other) is None]
         obj.rename_dofs(changes, check=True)
         for other in descended:
             try:
@@ -1741,6 +1776,7 @@ class Project(dict):
             if identity not in self[history_name].channel_identities():
                 raise ValueError(f'{history_name} has no channel {identity[0]} '
                                  f'({identity[1]})')
+        self.check_not_issued(*(history_name for history_name, _identity in targets))
         changed = []
         for history_name, identity in targets:
             history = self[history_name]
@@ -1850,7 +1886,7 @@ class Project(dict):
         changes = []
         for name in members:
             history = self.get(name)
-            if not isinstance(history, TimeHistory):
+            if not isinstance(history, TimeHistory) or self.issued_as(name) is not None:
                 continue
             for table_name, rows in self._role_partners(name):
                 stated = self[table_name].roles()
@@ -3159,7 +3195,8 @@ class Project(dict):
         source = self.name_of(source)
         out = []
         for name in list(self.provenance):
-            if name in self and self.transformed_from(name) == source:
+            if name in self and self.transformed_from(name) == source \
+                    and self.issued_as(name) is None:
                 self[name].averaging = self[source].averaging
                 self.provenance[name]['state'] = self._analysis_state(
                     source, 'transform_responses')
@@ -3876,7 +3913,7 @@ class Project(dict):
         """
         source = self.name_of(source)
         self._borrow_averaging(source)
-        history = self[source]
+        history = self._working(source)
         if history.averaging is None:
             history.averaging = history.suggest_averaging()
         return self._derive(source, self._picked(history, records).compute_frfs(method=method),
@@ -4095,7 +4132,7 @@ class Project(dict):
         """
         source = self.name_of(source)
         self._borrow_averaging(source)
-        history = self[source]
+        history = self._working(source)
         if history.averaging is None:
             history.averaging = history.suggest_averaging()
         return self._derive(source, self._picked(history, records).compute_multiple_coherence(),
@@ -4221,7 +4258,8 @@ class Project(dict):
 
     def _recording_of(self, name: str) -> Any:
         """The record `name` was filtered from, through any number of
-        filters; `name`'s own object when it was not filtered."""
+        filters; `name`'s own object when it was not filtered. To work with
+        (`_working`)."""
         seen = set()
         while name not in seen:
             seen.add(name)
@@ -4229,7 +4267,7 @@ class Project(dict):
             if made.get('verb') != 'filter_data' or made.get('source') not in self:
                 break
             name = made['source']
-        return self[name]
+        return self._working(name)
 
     def srs_ceiling(self, name: Any) -> float | None:
         """The highest natural frequency a record's SRS can be read to,
@@ -4303,6 +4341,7 @@ class Project(dict):
         source = self.name_of(source)
         from .core.shocks import find
 
+        self.check_not_issued(source)
         history = self[source]
         # the events are the history's, found in the channels picked
         history.shocks = find(self._picked(history, records))
@@ -4336,7 +4375,7 @@ class Project(dict):
             project. A name already taken gets a numbered suffix.
         """
         source = self.name_of(source)
-        history = self[source]
+        history = self._working(source)
         if history.filtering is None:
             history.filtering = history.suggest_filtering()
         return self._derive(source, self._picked(history, records).filter(),
@@ -4501,7 +4540,7 @@ class Project(dict):
             except ValueError as error:
                 raise ValueError(f'{name}: {error}') from None
         for name in names:
-            self[name].filtering = filtering
+            self._working(name).filtering = filtering
         return self._add_batch(names, made, 'Filtered',
                                [('filter_data', {}) for _ in names])
 
@@ -5732,6 +5771,7 @@ class Project(dict):
                 if not isinstance(self[each], Specification):
                     raise TypeError(f'{each!r} is not a specification to '
                                     'replace')
+            self.check_not_issued(*names)
             spanning = len(set(draft.sources)) > 1 or (
                 bool(draft.sources) and len(names) > 1)
             for each in names:
@@ -7795,6 +7835,7 @@ class Project(dict):
         obj = self[name]
         if not isinstance(obj, Psd) or isinstance(obj, Specification):
             raise TypeError(f'{name} is not a PSD read as data')
+        self.check_not_issued(name)
         self[name] = obj.as_specification()
         return name
 
@@ -11624,7 +11665,7 @@ class Project(dict):
                 raise ValueError(f'{spec_name!r} is over the rows of a response '
                                  f'transformation, which are in {rows!r}: '
                                  'extract from that')
-        history = self[source]
+        history = self._working(source)
         # the settings are the history's own; with none set, the
         # suggestion is adopted the way `filter_data` adopts its filter,
         # so the button works before the sine view has been visited
@@ -12204,7 +12245,8 @@ class Project(dict):
         become stale by content, and are refreshed one at a time or all
         together with `refresh_stale`, never automatically. An object
         with no recorded derivation, or whose source is gone, raises
-        ValueError.
+        ValueError, and so does an issued specification: what its sources
+        are now belongs in its next revision.
 
         Parameters
         ----------
@@ -12221,6 +12263,7 @@ class Project(dict):
         record = self.provenance.get(name)
         if record is None:
             raise ValueError(f'{name!r} records no derivation to re-run')
+        self.check_not_issued(name)
         source = record['source']
         if source not in self:
             raise ValueError(
@@ -12252,6 +12295,7 @@ class Project(dict):
     def refresh_stale(self) -> list[str]:
         """Refresh every stale object, sources before the objects derived
         from them, until nothing is stale. Returns the names refreshed.
+        An issued specification stays as it was issued, and stale.
 
         This is the refresh on the project's row in the tree.
         """
@@ -12259,7 +12303,7 @@ class Project(dict):
         # bounded: each pass refreshes at least one or stops, and a
         # refresh can only newly stale things derived from it
         for _ in range(len(self.provenance) + 1):
-            waiting = self.stale()
+            waiting = [name for name in self.stale() if self.issued_as(name) is None]
             if not waiting:
                 break
             for name in self.ordered_names():

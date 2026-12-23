@@ -272,6 +272,8 @@ def _own_averaging(project: Any, name: str) -> None:
 def _store_averaging(project: Any, name: str, averaging: Any) -> None:
     """An averaging stored on a history and journaled, and given to the
     histories of transformed responses made from it."""
+    with core_refusals():
+        project.check_not_issued(name)
     project[name].averaging = averaging
     project.record_setting(name, 'averaging', averaging)
     # journaled as the call a script makes after assigning one, and only
@@ -564,6 +566,8 @@ def set_filter(project: Any, params: dict[str, Any]) -> list[dict]:
     record = _shown(history, name, params)
     more = more_histories(params)
     if params.get('keep'):
+        with core_refusals():
+            project.check_not_issued(name)
         history.filtering = filtering
         project.record_setting(name, 'filtering', filtering)
         if more:
@@ -670,6 +674,8 @@ def set_truncation(project: Any, params: dict[str, Any]) -> list[dict]:
     if params.get('keep') and start <= first and stop >= last:
         raise refused(f'the span is the whole of {name}, so nothing would be cut: drag an '
                       'edge of the span on the plot, or type a start or a stop')
+    with core_refusals():
+        project.check_not_issued(name)
     history.truncation = truncation
     project.record_setting(name, 'truncation', history.truncation)
     if params.get('keep'):

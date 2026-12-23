@@ -103,6 +103,8 @@ def sine_extraction(project: Any, params: dict[str, Any]) -> list[dict]:
 
     name, spec_name = params['history'], params['specification']
     history, spec = project[name], project[spec_name]
+    with core_refusals():
+        project.check_not_issued(name)
     automatic = params['smoothing'] == 'automatic'
     with core_refusals():
         rate = float(history.sample_rate)
@@ -1099,6 +1101,8 @@ def set_shock(project: Any, params: dict[str, Any]) -> list[dict]:
     name = params['history']
     history = project[name]
     shocks, rate = _editable(history)
+    with core_refusals():
+        project.check_not_issued(name)
     number = params['shock']
     if number > len(shocks) + 1:
         raise refused(f'{name} has {len(shocks)} shock{"s" * (len(shocks) != 1)}; the next '
@@ -1129,6 +1133,8 @@ def remove_shock(project: Any, params: dict[str, Any]) -> list[dict]:
     name = params['history']
     history = project[name]
     shocks, _rate = _editable(history)
+    with core_refusals():
+        project.check_not_issued(name)
     number = params['shock']
     if number > len(shocks):
         raise refused(f'{name} has {len(shocks)} shock{"s" * (len(shocks) != 1)}; there is '

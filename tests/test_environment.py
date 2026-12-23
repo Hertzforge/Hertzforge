@@ -1,10 +1,13 @@
 """A service life in a project: its events, its sources, what was issued
 from it, and all of it after a save."""
 
+import copy
+
 import numpy as np
 import pytest
 
 from hertzforge import Project
+from hertzforge.core.author import SpecificationDraft
 from hertzforge.core.data import HARDWARE, SIM, Psd
 from hertzforge.core.derivation import replay
 from hertzforge.core.environment import (
@@ -114,10 +117,15 @@ def test_a_later_source_changing_marks_the_specification_out_of_date(two_lives):
     p = two_lives
     name = p['Transport'].specifications[0]['name']
     assert name not in p.stale()
+    was = content_hash(p[name])
     p['Flight 2'].ordinate[0, 0] *= 2.0
-    assert name in p.stale()
-    p.refresh(name)
-    assert name not in p.stale()
+    draft = p.derive_specification(['Flight 2'], margin_db=3.0)
+    p['Flight 2'].ordinate[0, 0] *= 2.0
+    assert name in p.stale() and draft in p.stale()
+    with pytest.raises(ValueError, match='was issued from .* as revision A'):
+        p.refresh(name)
+    assert p.refresh_stale() == [draft], 'an issued one stays as it was issued'
+    assert content_hash(p[name]) == was and name in p.stale() and draft not in p.stale()
 
 
 def test_a_rename_is_followed_everywhere(two_lives):
@@ -286,3 +294,113 @@ def test_a_replay_says_an_input_of_an_issued_record_is_gone_or_renamed():
     assert [(e['name'], e['now_called'], e['found'] is None) for e in said['inputs']] == [
         ('X', 'First', False), ('X (2)', 'X (2)', True)]
     assert not said['matches'] and p['Issued'].intact
+
+
+def issued_kinds():
+    """An issued specification of each kind a verb can work on, one recording linked."""
+    from hertzforge import TimeHistory
+    from hertzforge.core.data import Specification, TransientSpecification
+
+    p = Project('Issued')
+    f = np.arange(20.0, 201.0, 1.0)
+    t = np.arange(4096) / 1000.0
+    noise = np.random.default_rng(0).normal(size=(1, t.size))
+    units = {'ordinate_dim': 'acceleration', 'ordinate_unit': 'm/s**2'}
+    p.add('Flight', TimeHistory(t, noise, response_dof=['1Z+'], **units))
+    p.add('Random', Specification(f, [np.ones(f.size)], response_dof=['1Z+'],
+                                  reference_dof=['1Z+'], ordinate_unit='(m/s**2)**2/Hz',
+                                  ordinate_dim='acceleration**2/frequency'))
+    p.add('Waveform', TransientSpecification(t, noise.copy(), response_dof=['1Z+'], **units))
+    p.new_environment('Life')
+    for name, kind in (('Random', 'random'), ('Waveform', 'replication')):
+        p['Life'].add_event(name, kind, 60.0)
+        p.add_source('Life', name, 'Flight', 'field')
+        record = p.start_derivation('Life', name)
+        p.append_step(record, 'combine', 'any', {}, {}, ['Flight'], [name])
+        p.issue_derivation(record, 'A. Person')
+    return p
+
+
+def test_no_verb_and_no_operation_changes_an_issued_specification():
+    """Every verb a project offers on one, every operation of the service that takes one and the
+    verbs that write over an object: each refuses, or leaves it as it was issued."""
+    from hertzforge.service import projects
+    from hertzforge.service.server import OPERATIONS
+
+    p = issued_kinds()
+    was = {name: content_hash(p[name]) for name in ('Random', 'Waveform')}
+    ran, refused = 0, []
+    for name, first in was.items():
+        for verb, _summary in p.verbs(name):
+            try:
+                getattr(p, verb)(name)
+                ran += 1
+            except (TypeError, ValueError, KeyError):
+                pass
+            assert content_hash(p[name]) == first, (name, verb)
+        for op in OPERATIONS:
+            for param in op.params:
+                if param.type != 'enum' or not (param.kinds or param.verb):
+                    continue
+                for more in ({}, {'keep': True}):
+                    if more and 'keep' not in {each.name for each in op.params}:
+                        continue
+                    trial = copy.deepcopy(p)
+                    try:
+                        values = op.resolve({param.name: name, **more}, objects={
+                            each: projects.kind_of(obj) for each, obj in trial.items()},
+                            verbs={each: projects.verbs_of(trial, each) for each in trial})
+                        op.run(trial, values)
+                        ran += 1
+                    except Exception as error:              # noqa: BLE001 (refused, or it needs
+                        refused.append(error)               # what this test does not give)
+                    assert name not in trial or content_hash(trial[name]) == first, (name, op.id)
+    assert ran > 20 and any('does not change' in str(each) for each in refused)
+
+
+@pytest.mark.parametrize('change', [
+    lambda p: p.__setitem__('Random', p['Random'].as_psd()),
+    lambda p: p.convert_to_psd('Random'),
+    lambda p: p.author_specification('Random', SpecificationDraft.from_specification(p['Random']), replace=True),
+    lambda p: p.rename_dof('Random', '1Z+', '2Z+'),
+    lambda p: p.detect_shocks('Waveform'),
+    lambda p: p.rename_dof('Waveform', '1Z+', '2Z+')])
+def test_a_verb_that_writes_over_an_issued_specification_is_refused(change):
+    p = issued_kinds()
+    was = {name: content_hash(p[name]) for name in ('Random', 'Waveform')}
+    with pytest.raises(ValueError, match='and does not change; start the next revision'):
+        change(p)
+    assert {name: content_hash(p[name]) for name in was} == was
+
+
+def test_settings_a_verb_chooses_are_not_left_on_an_issued_waveform():
+    p = issued_kinds()
+    was = content_hash(p['Waveform'])
+    made = p.filter_data('Waveform')
+    p.filter_histories('Waveform', 'Flight')
+    assert made in p and p['Waveform'].filtering is None and p['Flight'].filtering is not None
+    assert content_hash(p['Waveform']) == was and made not in p.stale()
+
+
+def test_a_corrected_coordinate_is_not_carried_into_an_issued_specification(two_lives):
+    p = two_lives
+    name = p['Transport'].specifications[0]['name']
+    was = content_hash(p[name])
+    assert name not in p.rename_dof('Flight 1', '1Z+', '5Z+')
+    assert content_hash(p[name]) == was
+
+
+def test_the_services_own_edits_refuse_an_issued_specification():
+    from hertzforge.service import projects
+    from hertzforge.service.protocol import ProtocolError
+
+    p = issued_kinds()
+    state = projects.OpenProject(p)
+    was = {name: content_hash(p[name]) for name in ('Random', 'Waveform')}
+    p['Flight Two'] = p['Flight']
+    for call, params in ((projects.define_units, {'name': 'Random', 'units': [
+            {'side': 'channels', 'key': '1Z+|acceleration', 'unit': 'g'}]}),
+            (projects.refresh, {'names': ['Random']})):
+        with pytest.raises(ProtocolError, match='does not change'):
+            call(state, params)
+    assert {name: content_hash(p[name]) for name in was} == was

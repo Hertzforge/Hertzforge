@@ -672,6 +672,8 @@ def delete_parts(state: OpenProject | None, params: Mapping[str, Any]) -> None:
         if len(chosen) >= count:
             whole.append(name)
             continue
+        with core_refusals():
+            state.project.check_not_issued(name)
         planned.append((name, obj, deleter, chosen))
     for name, obj, deleter, chosen in planned:
         try:
@@ -731,6 +733,7 @@ def refresh(state: OpenProject | None, params: Mapping[str, Any]) -> None:
     names = _names(params, 'project.refresh', empty=True)
     with core_refusals():
         if names:
+            state.project.check_not_issued(*(name for name in names if name in state.project))
             for name in names:
                 state.project.refresh(name)
         else:
