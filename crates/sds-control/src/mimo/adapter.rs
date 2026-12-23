@@ -31,6 +31,7 @@ use super::driver::{
     QuantitySelector, Series, StartContext, StartWait, StopOutcome, LIMITS_DIFFER, OVER_OWN_ABORT,
     UNDER_OWN_ABORT,
 };
+use super::model::{self, LoadRequest, LoadedModel, Measured, Mode};
 use super::record::{self as mrec, Names};
 use super::setup::{ControlSpace, MimoSetup, RealMatrix, Reference};
 use crate::protocol::{ErrorCode, MethodError};
@@ -43,6 +44,7 @@ use crate::sim_plant::PlantFile;
 use crate::station::{self, NiScanner};
 use crate::table::{Item, Report};
 use crate::views::Role;
+use hertzforge_article_model::ledger::{Action, ActionKind, CheckKind, Judgment, Verdict};
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
 use hertzforge_hal::{
     AcquisitionConfig, Backend, BackendStatus, Caps, ConfiguredActual, HalError, InputRead,
@@ -52,8 +54,8 @@ use hertzforge_mimo_random::config::{Caps as DriveCaps, EstimationWindow, LimitS
 use hertzforge_mimo_random::guards::OutputFault;
 use hertzforge_mimo_random::quantities::QuantitySnapshot;
 use hertzforge_mimo_random::{
-    DriveSpec, FrfMode, MimoConfig, MimoError, MimoFaultReason, MimoQuantity, MimoRandomService,
-    MimoState, MimoTripKind, MimoTripRecord, ReferenceSpec,
+    BurstEnd, CheckBurst, DriveSpec, FrfMode, MimoConfig, MimoError, MimoFaultReason, MimoQuantity,
+    MimoRandomService, MimoState, MimoTripKind, MimoTripRecord, ReferenceSpec,
 };
 use hertzforge_random::service::config::LevelSchedule;
 use hertzforge_random::service::ramp::DriveRamp;
@@ -759,6 +761,8 @@ struct Published {
     report: Option<MimoReport>,
     /// The run's identification set, once measured or loaded, for saving.
     ident: Option<Arc<hertzforge_mimo_random::IdentificationSet>>,
+    /// Whether this run measured `ident` itself, with every control in it.
+    ident_own: bool,
 }
 
 /// How the operator asked the run to end (the first ask wins).
@@ -787,6 +791,8 @@ struct Shared {
     /// Where the start stands ([`START_PENDING`] and the rest): decided once between
     /// the run thread, going on to arm, and the start's caller, giving up on it.
     start_gate: AtomicU8,
+    /// The run as it was armed, for a model stored from it.
+    armed: Mutex<Option<model::ArmedRun>>,
 }
 
 /// No start asked yet.
@@ -896,6 +902,15 @@ enum Cmd {
         by: String,
         reply: Reply<()>,
     },
+    CheckModel {
+        by: String,
+        reply: Reply<()>,
+    },
+    AcknowledgeModel {
+        reason: String,
+        by: String,
+        reply: Reply<()>,
+    },
     Stop,
     Abort {
         by: String,
@@ -912,6 +927,8 @@ pub struct ServiceDriver {
     handle: Arc<Handle>,
     /// An identification set to load when the run starts.
     pending_ident: Option<PathBuf>,
+    /// A stored model to give the run when it starts.
+    pending_model: Option<Arc<LoadedModel>>,
     /// On the simulator, the plant given as a file (when the station holds one) and
     /// the channel table, for the setup's check; `None` on hardware.
     sim: Option<(Option<Arc<PlantFile>>, ChannelTable)>,
@@ -994,7 +1011,12 @@ impl MimoRunHandle for Handle {
         let ramp = lock(&self.shared.ramp).clone();
         let ramped = matches!(phase, "engaged" | "full_level" | "ramping_down")
             && ramp.is_some_and(|r| r.request_stop().is_some());
-        if !ramped && matches!(phase, "sysid_noise" | "sysid" | "engaged" | "full_level") {
+        if !ramped
+            && matches!(
+                phase,
+                "sysid_noise" | "sysid" | "check_burst" | "engaged" | "full_level"
+            )
+        {
             // Inside a blocking call: end it at the next engine block with the
             // station's controlled stop.
             let _ = self.shared.signal.fetch_max(STOP, Ordering::SeqCst);
@@ -1106,6 +1128,7 @@ fn idle_status(law: LawRef) -> MimoStatus {
         end: None,
         streaming: false,
         record: None,
+        model: None,
     }
 }
 
@@ -1124,6 +1147,7 @@ impl ServiceDriver {
                 kept: None,
                 report: None,
                 ident: None,
+                ident_own: false,
             }),
             signal: Arc::new(AtomicU8::new(0)),
             ramp: Mutex::new(None),
@@ -1135,6 +1159,7 @@ impl ServiceDriver {
             record_seq: AtomicU64::new(0),
             station_frame: Arc::new(AtomicU64::new(0)),
             start_gate: AtomicU8::new(START_NONE),
+            armed: Mutex::new(None),
         });
         ServiceDriver {
             opts,
@@ -1146,6 +1171,7 @@ impl ServiceDriver {
             shared,
             law,
             pending_ident: None,
+            pending_model: None,
             sim: None,
         }
     }
@@ -1278,6 +1304,8 @@ impl MimoRunDriver for ServiceDriver {
             faults: Vec::new(),
             report: None,
             pending_ident: self.pending_ident.clone(),
+            pending_model: self.pending_model.clone(),
+            model: None,
             kept: None,
             keep: None,
         };
@@ -1469,6 +1497,8 @@ impl MimoRunDriver for ServiceDriver {
             .with_detail(json!({"setup_hash": want, "identification_hash": set.setup_hash})));
         }
         self.pending_ident = Some(path.to_path_buf());
+        self.pending_model = None;
+        lock(&self.shared.published).status.model = None;
         self.shared.log_line_data(
             "operator",
             format!("identification to load from {}", path.display()),
@@ -1485,6 +1515,14 @@ impl MimoRunDriver for ServiceDriver {
                 phase,
             ));
         };
+        if lock(&self.shared.published)
+            .status
+            .model
+            .as_ref()
+            .is_some_and(|m| m["held"] == true)
+        {
+            return Err(held_not_saved());
+        }
         // The set the run holds in memory, written in the identification set's own
         // form; the run's record keeps the same numbers as results.
         std::fs::create_dir_all(path)
@@ -1495,6 +1533,152 @@ impl MimoRunDriver for ServiceDriver {
             .map_err(|e| MethodError::internal(format!("the saved set does not read back: {e}")))?;
         Ok(info_of(path, &set))
     }
+
+    fn store_model(
+        &mut self,
+        path: &Path,
+        params: &Map<String, Value>,
+        by: &str,
+    ) -> Result<Value, MethodError> {
+        let setup = self.setup.clone().ok_or_else(not_configured)?;
+        let (set, own, held, phase) = {
+            let p = lock(&self.shared.published);
+            let held = p.status.model.as_ref().is_some_and(|m| m["held"] == true);
+            (p.ident.clone(), p.ident_own, held, p.status.phase)
+        };
+        let Some(set) = set else {
+            return Err(wrong_state(
+                "Storing a model (no identification has been measured in this run yet)",
+                phase,
+            ));
+        };
+        if held {
+            return Err(held_not_saved());
+        }
+        let run = lock(&self.shared.armed).clone().filter(|_| own);
+        let Some(run) = run else {
+            return Err(refused(
+                "model_incomplete",
+                "The model was not stored: this run did not measure its identification with every \
+                 control of the setup, so the service does not hold what a model must state of \
+                 where it was measured. Identify in this run, then store.",
+            ));
+        };
+        let stated = model::Stated::parse(params, &setup.record.article)?;
+        let reference = reference_on_grid(&setup).map_err(|e| {
+            refused(
+                "model_incomplete",
+                format!("The model was not stored: {e}."),
+            )
+        })?;
+        let m = model::store(path, &setup, &run, &set, &reference.spec, &stated)?;
+        self.shared.log_line_data(
+            "model",
+            format!("model stored by {by} in {}", path.display()),
+            Some(
+                json!({"action": "store_model", "by": by, "path": path.display().to_string(),
+                        "content_hash": m.content_hash()}),
+            ),
+        );
+        Ok(model::stored_json(path, &m))
+    }
+
+    fn load_model(
+        &mut self,
+        params: &Map<String, Value>,
+        ctx: &StartContext,
+    ) -> Result<Value, MethodError> {
+        let setup = self.setup.clone().ok_or_else(not_configured)?;
+        if self.handle.sender().is_some() {
+            let phase = lock(&self.shared.published).status.phase;
+            return Err(wrong_state(
+                "Loading a model (it is loaded before the run starts)",
+                phase,
+            ));
+        }
+        let request = LoadRequest::parse(params, &setup.record.article, &ctx.by)?;
+        let invalid = |e: String| {
+            refused(
+                "setup_invalid",
+                format!("The setup could not be used: {e}."),
+            )
+        };
+        let reference = reference_on_grid(&setup).map_err(invalid)?;
+        let table = ctx
+            .table
+            .as_ref()
+            .ok_or_else(|| MethodError::internal("no channel table to load a model onto"))?;
+        // The station's calibration is known once the station is built, so it is
+        // compared again as the run arms.
+        let station = station_before_arm(ctx).map_err(invalid)?;
+        let mut blocks = hertzforge_article_model::Blocks::new();
+        let test = model::identity_of(&setup, table, station, &request.stated, &mut blocks)
+            .map_err(invalid)?;
+        let loaded = Arc::new(model::load(request, &setup, &reference.spec, test)?);
+        let shown = ModelRun::new(loaded.clone()).json();
+        self.pending_ident = None;
+        self.shared.log_line_data(
+            "model",
+            format!(
+                "model {} loaded by {} from {}, mode {}",
+                loaded.content_hash,
+                ctx.by,
+                loaded.request.path.display(),
+                loaded.request.mode.name()
+            ),
+            Some(json!({"action": "load_model", "by": ctx.by, "model": shown})),
+        );
+        self.pending_model = Some(loaded);
+        lock(&self.shared.published).status.model = Some(shown.clone());
+        Ok(shown)
+    }
+
+    fn check_model(&mut self, by: &str) -> Result<(), MethodError> {
+        let by = by.to_owned();
+        self.ask(|reply| Cmd::CheckModel { by, reply }, "Checking a model")
+    }
+
+    fn acknowledge_model(&mut self, reason: &str, by: &str) -> Result<(), MethodError> {
+        let (reason, by) = (reason.to_owned(), by.to_owned());
+        self.ask(
+            |reply| Cmd::AcknowledgeModel { reason, by, reply },
+            "Acknowledging a changed model",
+        )
+    }
+}
+
+fn not_configured() -> MethodError {
+    refused(
+        "not_configured",
+        "MIMO Random is not set up; send a setup first.",
+    )
+}
+
+fn held_not_saved() -> MethodError {
+    refused(
+        "model_held",
+        "This run holds a stored model and measured no identification of its own, so there is \
+         nothing new to save.",
+    )
+}
+
+/// The station as it is selected, for a comparison made before it is built.
+fn station_before_arm(
+    ctx: &StartContext,
+) -> Result<hertzforge_article_model::header::Station, String> {
+    let experimental =
+        station::class_from_name(ctx.class).is_some_and(hertzforge_station::is_experimental);
+    let devices: Vec<Value> = ctx
+        .selection
+        .devices()
+        .into_iter()
+        .map(|id| {
+            let d = ctx.devices.iter().find(|d| d.id == id);
+            json!({"id": id, "model": d.map(|d| d.product.clone()),
+                   "serial": d.map(|d| d.serial.clone())})
+        })
+        .collect();
+    model::station_of(&json!({"kind": ctx.kind, "devices": devices, "experimental": experimental}))
 }
 
 fn info_of(path: &Path, set: &hertzforge_mimo_random::IdentificationSet) -> IdentificationInfo {
@@ -1898,6 +2082,9 @@ struct Actor {
     report: Option<MimoReport>,
     /// An identification set to load once armed.
     pending_ident: Option<PathBuf>,
+    /// A stored model to give the run once armed, and the run's use of it.
+    pending_model: Option<Arc<LoadedModel>>,
+    model: Option<ModelRun>,
     /// The setup's control positions the run still controls, after some were
     /// excluded at the gate (`None`: every one).
     kept: Option<Vec<usize>>,
@@ -1934,6 +2121,84 @@ struct Keeping {
     /// The loop's rate: the station's frames over it are the test time, the
     /// clock `full_level_s` is on.
     loop_fs_hz: f64,
+}
+
+/// A burst that was asked for.
+#[derive(Clone, Copy)]
+struct BurstAsk {
+    /// The check after the run.
+    after: bool,
+    /// The one repeat of a burst that could not be judged.
+    repeat: bool,
+}
+
+/// The run's use of a stored model.
+struct ModelRun {
+    loaded: Arc<LoadedModel>,
+    /// The mode in force: the one asked for, or `step` with the reason.
+    in_force: Mode,
+    why: Option<String>,
+    /// What the run holds for before it goes on: `check` or `acknowledge`.
+    waiting: Option<&'static str>,
+    burst: Option<BurstAsk>,
+    checks: Vec<Value>,
+    last: Option<model::CheckResult>,
+    /// The burst that read changed, kept for a person's acknowledgment.
+    changed: Option<Box<CheckBurst>>,
+    acknowledged: Option<Value>,
+    /// The comparisons of a start at level.
+    starts: Vec<Value>,
+    /// The check after the run was begun.
+    after: bool,
+}
+
+impl ModelRun {
+    fn new(loaded: Arc<LoadedModel>) -> ModelRun {
+        let mode = loaded.request.mode;
+        ModelRun {
+            in_force: mode,
+            why: None,
+            waiting: (mode != Mode::Compare).then_some("check"),
+            burst: None,
+            checks: Vec::new(),
+            last: None,
+            changed: None,
+            acknowledged: None,
+            starts: Vec::new(),
+            after: false,
+            loaded,
+        }
+    }
+
+    /// Whether the state after the noise floor has something to play: the test's own
+    /// identification, or a burst that was asked for.
+    fn plays(&self) -> bool {
+        self.waiting.is_none() || self.burst.is_some()
+    }
+
+    fn force(&mut self, mode: Mode, why: &str) {
+        if self.in_force != mode {
+            self.in_force = mode;
+            self.why = Some(why.to_owned());
+        }
+    }
+
+    fn json(&self) -> Value {
+        let mut v = self.loaded.json();
+        let seconds = self
+            .checks
+            .iter()
+            .filter_map(|c| c["exposure"]["seconds"].as_f64())
+            .sum::<f64>();
+        v["mode_in_force"] = Value::from(self.in_force.name());
+        v["mode_reason"] = json!(self.why);
+        v["waiting"] = json!(self.waiting);
+        v["checks"] = Value::from(self.checks.clone());
+        v["check_seconds"] = json!(seconds);
+        v["acknowledged"] = json!(self.acknowledged);
+        v["start_checks"] = Value::from(self.starts.clone());
+        v
+    }
 }
 
 /// A service call that panicked: the run ends with the drive at zero.
@@ -2018,8 +2283,9 @@ impl Actor {
             return false;
         };
         match svc.state() {
+            // A run given a model plays nothing here until its check is asked for.
+            MimoState::SysId => self.model.as_ref().is_none_or(ModelRun::plays),
             MimoState::NoiseFloor
-            | MimoState::SysId
             | MimoState::Engaged
             | MimoState::FullLevel
             | MimoState::Stopped
@@ -2050,9 +2316,17 @@ impl Actor {
             // One segment a step, so the plots fill in and a stop is answered as the
             // noise floor and the identification are measured.
             MimoState::NoiseFloor => self.call(|s| s.noise_floor_step()),
-            MimoState::SysId => self.call(|s| s.identification_step()),
+            MimoState::SysId if self.model.as_ref().is_some_and(|m| m.burst.is_some()) => {
+                return self.burst_step();
+            }
+            MimoState::SysId => {
+                let r = self.call(|s| s.identification_step());
+                self.compare_identification();
+                r
+            }
             MimoState::Gate | MimoState::Predict => self.call(|s| s.proceed()),
             MimoState::Engaged | MimoState::FullLevel => self.call(|s| s.loop_tick().map(|_| ())),
+            MimoState::Stopped if self.checks_after() => return self.burst_step(),
             MimoState::Stopped | MimoState::Aborted => {
                 self.finish_from_service();
                 return;
@@ -2063,7 +2337,9 @@ impl Actor {
         if let Err(e) = r {
             self.after_error(e);
         }
-        if self.svc_state().is_some_and(|s| s.is_terminal()) {
+        if self.svc_state().is_some_and(|s| s.is_terminal())
+            && !(self.svc_state() == Some(MimoState::Stopped) && self.checks_after())
+        {
             self.finish_from_service();
         }
     }
@@ -2160,6 +2436,16 @@ impl Actor {
                                     "iteration": p.iteration, "by": by})),
                     );
                 }
+                self.publish();
+                let _ = reply.send(r);
+            }
+            Cmd::CheckModel { by, reply } => {
+                let r = self.check_cmd(&by);
+                self.publish();
+                let _ = reply.send(r);
+            }
+            Cmd::AcknowledgeModel { reason, by, reply } => {
+                let r = self.acknowledge_cmd(&reason, &by);
                 self.publish();
                 let _ = reply.send(r);
             }
@@ -2409,7 +2695,10 @@ impl Actor {
                     links: (inputs_link, drives_link),
                     law_file: law_file_kept,
                 };
-                if let Err(e) = self.open_record(arm) {
+                let opened = self
+                    .arm_model(&arm)
+                    .and_then(|station| self.open_record(arm, station));
+                if let Err(e) = opened {
                     let _ = self.call(|s| s.stop());
                     self.svc = None;
                     self.lock = None;
@@ -2498,7 +2787,11 @@ impl Actor {
 
     /// Open the run's record: the manifest, the table and the setup, the law, the
     /// log so far and the streams. `record_unwritable` when it cannot be written.
-    fn open_record(&mut self, a: ArmContext<'_>) -> Result<(), MethodError> {
+    fn open_record(
+        &mut self,
+        a: ArmContext<'_>,
+        station: Result<hertzforge_article_model::header::Station, String>,
+    ) -> Result<(), MethodError> {
         let Some(svc) = self.svc.as_ref() else {
             return Err(MethodError::internal("the run has no service to record"));
         };
@@ -2566,6 +2859,7 @@ impl Actor {
             armed_unix,
             utc_offset_s,
             streams_off: streams_off.clone(),
+            model: self.model.as_ref().map(ModelRun::json),
         };
         // The entries made before the record opened (an identification to load).
         let early: Vec<Value> = lock(&self.shared.log)
@@ -2608,6 +2902,29 @@ impl Actor {
             .with_detail(json!({"path": e.path.display().to_string(), "reason": e.reason}))
         })?;
         *lock(&self.shared.record_log) = Some(record.log());
+        let build = rrec::build_value(a.provenance.core_build);
+        let build_word = |k: &str| build[k].as_str().map(str::to_owned);
+        *lock(&self.shared.armed) = Some(model::ArmedRun {
+            run_uid: run_uid.clone(),
+            folder: record
+                .folder()
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned()),
+            armed_unix,
+            utc_offset_s,
+            source: if station::source_of(a.class) == "SIM" {
+                hertzforge_article_model::header::Source::Sim
+            } else {
+                hertzforge_article_model::header::Source::Hardware
+            },
+            station,
+            software: hertzforge_article_model::header::Software {
+                version: build_word("version").unwrap_or_default(),
+                commit: build_word("commit").filter(|c| !c.is_empty()),
+                dirty: build["dirty"].as_bool(),
+            },
+            table: a.table.clone(),
+        });
         // The station's agent seat setting at the start, and each change while the
         // record is open (docs/agent-seat.md).
         if let Some((words, facts)) = self.opts.record.seat_entry() {
@@ -2690,6 +3007,10 @@ impl Actor {
                 for (name, d, arrays) in mrec::identification_results(
                     set,
                     svc.identification_loaded(),
+                    self.model
+                        .as_ref()
+                        .filter(|_| svc.model_held())
+                        .map(|m| m.loaded.content_hash.as_str()),
                     k.band,
                     k.df,
                     &names,
@@ -2814,6 +3135,9 @@ impl Actor {
         if let Some(r) = report {
             m.insert("report".into(), report_record(r));
         }
+        if let Some(model) = &self.model {
+            m.insert("model".into(), model.json());
+        }
         crate::record::outcome::insert(&mut m, || {
             let by = lock(&self.shared.end_request)
                 .as_ref()
@@ -2838,6 +3162,517 @@ impl Actor {
             r.problem = k.status.problem();
         }
         k.record.finish(m);
+    }
+
+    // ---- the stored model ---------------------------------------------------------
+
+    /// Judge the model the run was given against the station as it was built, and
+    /// take it. The station comes back as a model states it, for one stored from
+    /// this run.
+    fn arm_model(
+        &mut self,
+        a: &ArmContext<'_>,
+    ) -> Result<Result<hertzforge_article_model::header::Station, String>, MethodError> {
+        let station = model::station_of(&rrec::station_member(
+            a.class,
+            a.provenance,
+            &a.ctx.devices,
+            a.caps,
+        ));
+        if let Some(loaded) = &self.pending_model {
+            let could = |e: String| {
+                refused(
+                    "arm_refused",
+                    format!("The model could not be compared with this station: {e}."),
+                )
+            };
+            let mut blocks = hertzforge_article_model::Blocks::new();
+            let armed = model::identity_of(
+                &self.setup,
+                a.table,
+                station.clone().map_err(could)?,
+                &loaded.request.stated,
+                &mut blocks,
+            )
+            .map_err(could)?;
+            self.model = Some(ModelRun::new(Arc::new(loaded.at_arm(armed)?)));
+        }
+        Ok(station)
+    }
+
+    fn check_cmd(&mut self, by: &str) -> Result<(), MethodError> {
+        let phase = self.review_phase();
+        let Some(m) = self.model.as_ref() else {
+            return Err(refused(
+                "no_model",
+                "This run was given no stored model; load one before it starts.",
+            ));
+        };
+        if m.loaded.request.mode == Mode::Compare {
+            return Err(refused(
+                "wrong_state",
+                "In compare mode the test's own identification is what the model is compared \
+                 with, so there is no check burst to play.",
+            ));
+        }
+        if self.svc_state() != Some(MimoState::SysId) || m.plays() {
+            return Err(wrong_state("Checking the model", phase));
+        }
+        self.begin_burst(BurstAsk {
+            after: false,
+            repeat: false,
+        })?;
+        self.shared.log_line_data(
+            "model",
+            format!("check burst asked by {by}"),
+            Some(json!({"action": "check_model", "by": by})),
+        );
+        Ok(())
+    }
+
+    fn begin_burst(&mut self, ask: BurstAsk) -> Result<(), MethodError> {
+        let Some(loaded) = self.model.as_ref().map(|m| m.loaded.clone()) else {
+            return Err(MethodError::internal("no model to check"));
+        };
+        match self.call(|s| s.begin_check_burst(&loaded.frf, &loaded.drive_vrms)) {
+            Ok(Some(Ok(()))) => {
+                if let Some(m) = self.model.as_mut() {
+                    m.burst = Some(ask);
+                }
+                Ok(())
+            }
+            Ok(Some(Err(e))) => Err(refused(
+                "wrong_state",
+                format!("The check burst was not played: {e}."),
+            )),
+            _ => Err(MethodError::internal("the run failed before the burst")),
+        }
+    }
+
+    /// One segment of the burst, and its reading once it is over.
+    fn burst_step(&mut self) {
+        let r = match self.call(|s| s.check_burst_step()) {
+            Ok(Some(r)) => r,
+            _ => return,
+        };
+        match r {
+            Ok(Some(end)) => self.burst_over(end),
+            Ok(None) => {
+                if self.svc_state().is_some_and(|s| s == MimoState::Aborted) {
+                    self.finish_from_service();
+                }
+            }
+            Err(e) if self.svc_state() == Some(MimoState::Stopped) => {
+                // The run itself had completed.
+                self.shared.log_line(
+                    "model",
+                    format!("the check after the run was not finished: {e}"),
+                );
+                self.finish_from_service();
+            }
+            Err(e) => {
+                self.after_error(e);
+                if self.svc_state().is_some_and(|s| s.is_terminal()) {
+                    self.finish_from_service();
+                }
+            }
+        }
+    }
+
+    /// Whether the check after the run is due or being played. It begins here, once,
+    /// when the run came to its end by itself.
+    fn checks_after(&mut self) -> bool {
+        let Some(m) = self.model.as_ref() else {
+            return false;
+        };
+        if m.burst.is_some() {
+            return true;
+        }
+        let clean = self.svc.as_ref().is_some_and(|s| s.trip().is_none())
+            && lock(&self.shared.end_request).is_none();
+        if m.after || !m.loaded.request.check_after || !clean {
+            return false;
+        }
+        if let Some(m) = self.model.as_mut() {
+            m.after = true;
+        }
+        let begun = self.begin_burst(BurstAsk {
+            after: true,
+            repeat: false,
+        });
+        if let Err(e) = &begun {
+            self.shared
+                .log_line("model", format!("no check after the run: {}", e.message));
+        }
+        begun.is_ok()
+    }
+
+    /// A burst is over: judge it, write it down, and go on as its verdict says.
+    fn burst_over(&mut self, end: BurstEnd) {
+        let Some((loaded, ask)) = self
+            .model
+            .as_mut()
+            .and_then(|m| Some((m.loaded.clone(), m.burst.take()?)))
+        else {
+            return;
+        };
+        let (judged, exposure, burst, over) = match end {
+            BurstEnd::Recorded(b) => {
+                let measured = Measured::from_burst(&b, &self.setup);
+                let exposure = model::Exposure {
+                    seconds: b.seconds,
+                    drive_rms: b.drive_rms.clone(),
+                    response_rms: b.response_rms.clone(),
+                };
+                let judged = loaded.judge(&self.setup, &measured);
+                (judged, exposure, Some(b), None)
+            }
+            BurstEnd::OverPrediction {
+                channel_index,
+                measured_rms,
+                predicted_rms,
+                drive_rms,
+                response_rms,
+                seconds,
+                ..
+            } => {
+                let words = format!(
+                    "channel {channel_index} read {measured_rms:.4} rms where the model predicts \
+                     {predicted_rms:.4}, so the burst was ended early"
+                );
+                let exposure = model::Exposure {
+                    seconds,
+                    drive_rms,
+                    response_rms,
+                };
+                (Ok((loaded.not_judged(), 0)), exposure, None, Some(words))
+            }
+        };
+        let (judgment, lines, failed) = match judged {
+            Ok((j, lines)) => (j, lines, None),
+            Err(e) => {
+                let mut j = loaded.not_judged();
+                j.verdict = Verdict::NotJudgedBurst;
+                (j, 0, Some(e))
+            }
+        };
+        let verdict = judgment.verdict;
+        let again = !ask.after && !ask.repeat && verdict == Verdict::NotJudgedBurst;
+        let asked = loaded.request.mode;
+        let (kind, action, message) = match verdict {
+            _ if ask.after => (
+                CheckKind::AfterTest,
+                ActionKind::Recorded,
+                "Checked after the run and recorded.",
+            ),
+            Verdict::Current if asked == Mode::StartAtLevel => (
+                CheckKind::BeforeTest,
+                ActionKind::ModelUsed,
+                "The model still describes the test article. It is held, and the start-up is \
+                 shortened.",
+            ),
+            Verdict::Current => (
+                CheckKind::BeforeTest,
+                ActionKind::ModelUsed,
+                "The model still describes the test article. It is held, and the setup's own \
+                 schedule is kept.",
+            ),
+            Verdict::Drifted => (
+                CheckKind::BeforeTest,
+                ActionKind::LadderRun,
+                "The response has drifted from the model. The model is held, and the setup's own \
+                 schedule is kept.",
+            ),
+            Verdict::ComparedOnly => (
+                CheckKind::BeforeTest,
+                ActionKind::LadderRun,
+                "The setup is not the model's own, so the reading is not judged. The model is \
+                 held, and the setup's own schedule is kept.",
+            ),
+            Verdict::Changed => (
+                CheckKind::BeforeTest,
+                ActionKind::StoppedForPerson,
+                "The response has changed from the model. The run holds until a person \
+                 acknowledges it with a reason, or stops it.",
+            ),
+            Verdict::NotJudgedSetup => (
+                CheckKind::BeforeTest,
+                ActionKind::StoppedForPerson,
+                "The check points at the setup and not at the test article. Correct it and check \
+                 again, or stop the run.",
+            ),
+            Verdict::NotJudgedBurst if again => (
+                CheckKind::BeforeTest,
+                ActionKind::BurstRepeated,
+                "The burst could not be judged, so it is played once more.",
+            ),
+            Verdict::NotJudgedBurst => (
+                CheckKind::BeforeTest,
+                ActionKind::StoppedForPerson,
+                "The burst could not be judged twice. Look at the setup and check again, or stop \
+                 the run.",
+            ),
+        };
+        let mut message = message.to_owned();
+        for why in [over, failed].into_iter().flatten() {
+            message = format!("{message} Here, {why}.");
+        }
+        self.write_check(
+            &loaded,
+            kind,
+            &exposure,
+            (judgment, lines),
+            model::action(action),
+            ask.repeat,
+            message,
+        );
+        if ask.after {
+            self.finish_from_service();
+            return;
+        }
+        let Some(m) = self.model.as_mut() else {
+            return;
+        };
+        match (verdict, burst) {
+            (Verdict::Current, Some(b)) => self.hold_model(&b),
+            (Verdict::Drifted, Some(b)) => {
+                m.force(Mode::Step, "the check read drifted");
+                self.hold_model(&b);
+            }
+            (Verdict::ComparedOnly, Some(b)) => {
+                m.force(Mode::Step, "the setup is not the model's own");
+                self.hold_model(&b);
+            }
+            (Verdict::Changed, Some(b)) => {
+                m.waiting = Some("acknowledge");
+                m.changed = Some(b);
+            }
+            _ if again => {
+                let r = self.begin_burst(BurstAsk {
+                    repeat: true,
+                    ..ask
+                });
+                if let Err(e) = r {
+                    self.shared
+                        .log_line("model", format!("no second burst: {}", e.message));
+                }
+            }
+            _ => {
+                m.waiting = Some("check");
+                m.changed = None;
+            }
+        }
+    }
+
+    /// Keep a check: in the model's ledger, the run's record and the status. Nothing
+    /// is being driven when it is called, so the ledger's file is written here; when
+    /// it cannot be, the run says so and goes on.
+    #[allow(clippy::too_many_arguments)]
+    fn write_check(
+        &mut self,
+        loaded: &LoadedModel,
+        kind: CheckKind,
+        exposure: &model::Exposure,
+        (judgment, lines): (Judgment, usize),
+        action: Action,
+        repeat: bool,
+        message: String,
+    ) {
+        let Some(run) = lock(&self.shared.armed).clone() else {
+            return;
+        };
+        let entry = loaded.entry(kind, &run, exposure, judgment, action);
+        let band_lines = self.svc.as_ref().map_or(0, |s| s.band().1 - s.band().0);
+        let result = model::CheckResult {
+            entry,
+            lines,
+            band_lines,
+            repeat,
+            message,
+            gauges: loaded.test_gauges(),
+            response_rms: exposure.response_rms.clone(),
+        };
+        let mut shown = result.json();
+        match model::append(&loaded.ledger(), &loaded.content_hash, &result.entry) {
+            Ok(seq) => shown["ledger_seq"] = Value::from(seq),
+            Err(e) => {
+                shown["ledger_seq"] = Value::Null;
+                self.faults.push(Fault {
+                    kind: "records",
+                    message: format!("The model's ledger was not written: {e}"),
+                });
+            }
+        }
+        self.shared.log_line_data(
+            "model",
+            format!("model check: {}", result.message),
+            Some(shown.clone()),
+        );
+        if let Some(m) = self.model.as_mut() {
+            m.checks.push(shown);
+            m.last = Some(result);
+        }
+    }
+
+    /// Take the model in place of an identification and hold it, by what the burst
+    /// measured of this setup.
+    fn hold_model(&mut self, burst: &CheckBurst) {
+        let Some(m) = self.model.as_mut() else {
+            return;
+        };
+        m.waiting = None;
+        m.changed = None;
+        let (loaded, at_level) = (m.loaded.clone(), m.in_force == Mode::StartAtLevel);
+        let r = self.call(|s| {
+            s.adopt_model(loaded.frf.clone(), Some(&loaded.coherence), burst)?;
+            if at_level {
+                s.start_at_level()?;
+            }
+            Ok(())
+        });
+        if let Ok(Some(Err(e))) = r {
+            self.after_error(e);
+        }
+    }
+
+    fn acknowledge_cmd(&mut self, reason: &str, by: &str) -> Result<(), MethodError> {
+        let phase = self.review_phase();
+        let taken = self
+            .model
+            .as_mut()
+            .filter(|m| m.waiting == Some("acknowledge"))
+            .and_then(|m| Some((m.loaded.clone(), m.last.clone()?, m.changed.take()?)));
+        let Some((loaded, last, burst)) = taken else {
+            return Err(if phase == "model_check" {
+                refused(
+                    "wrong_state",
+                    "Only a check that read changed is acknowledged; this one is played again, \
+                     or the run is stopped.",
+                )
+            } else {
+                wrong_state("Acknowledging a changed model", phase)
+            });
+        };
+        let e = last.entry;
+        let judgment = Judgment {
+            reading: e.reading,
+            gates: e.gates,
+            verdict: e.verdict,
+            sorting: e.sorting,
+            extent: e.extent,
+            worst_band_noise: e.worst_band_noise,
+        };
+        let action = Action {
+            person: Some(by.to_owned()),
+            note: Some(reason.to_owned()),
+            ..model::action(ActionKind::AcceptedByPerson)
+        };
+        // Nothing was driven for this entry: the burst's own holds its exposure.
+        let exposure = model::Exposure {
+            response_rms: last.response_rms,
+            drive_rms: burst.drive_rms.clone(),
+            seconds: 0.0,
+        };
+        self.write_check(
+            &loaded,
+            CheckKind::BeforeTest,
+            &exposure,
+            (judgment, last.lines),
+            action,
+            false,
+            format!("{by} went on with the changed model: {reason}"),
+        );
+        if let Some(m) = self.model.as_mut() {
+            m.acknowledged = Some(json!({"by": by, "reason": reason}));
+            m.force(Mode::Step, "a person acknowledged a changed reading");
+        }
+        self.hold_model(&burst);
+        if self.svc_state().is_some_and(|s| s.is_terminal()) {
+            self.finish_from_service();
+        }
+        Ok(())
+    }
+
+    /// In compare mode, compare the identification this run just measured with the
+    /// model. Nothing of the model is used.
+    fn compare_identification(&mut self) {
+        let Some(m) = self.model.as_ref() else {
+            return;
+        };
+        if m.loaded.request.mode != Mode::Compare || !m.checks.is_empty() {
+            return;
+        }
+        let loaded = m.loaded.clone();
+        let Some(svc) = self.svc.as_ref() else {
+            return;
+        };
+        let Some(set) = svc.identification().cloned() else {
+            return;
+        };
+        let (band, df) = (svc.band(), svc.df_hz());
+        let judged = Measured::from_identification(&set, &self.setup, band, df)
+            .map_err(|e| e.message)
+            .and_then(|m| Ok((loaded.judge(&self.setup, &m)?, m.response_rms)));
+        let ((judgment, lines), response_rms, message) = match judged {
+            Ok((j, rms)) => (
+                j,
+                rms,
+                "The test's own identification was compared with the model. Nothing of the model \
+                 is used."
+                    .to_owned(),
+            ),
+            Err(e) => {
+                let mut j = loaded.not_judged();
+                j.verdict = Verdict::NotJudgedBurst;
+                (
+                    (j, 0),
+                    Vec::new(),
+                    format!("The test's own identification could not be compared: {e}."),
+                )
+            }
+        };
+        let exposure = model::Exposure {
+            seconds: 0.0,
+            drive_rms: set.drive_vrms.clone(),
+            response_rms,
+        };
+        self.write_check(
+            &loaded,
+            CheckKind::BeforeTest,
+            &exposure,
+            (judgment, lines),
+            model::action(ActionKind::Recorded),
+            false,
+            message,
+        );
+    }
+
+    /// Follow a start at level: its comparisons, and the setup's own schedule once
+    /// one of them failed.
+    fn follow_start(&mut self) {
+        let (Some(m), Some(svc)) = (self.model.as_mut(), self.svc.as_ref()) else {
+            return;
+        };
+        let made = svc.start_checks();
+        if made.len() == m.starts.len() {
+            return;
+        }
+        m.starts = made
+            .iter()
+            .map(|c| json!({"level_db": c.level_db, "lines_out": c.lines_out, "passed": c.passed}))
+            .collect();
+        if !svc.starts_at_level() {
+            m.force(
+                Mode::Step,
+                "the response on the way up was not what the model predicts",
+            );
+        }
+        let last = m.starts.last().cloned();
+        self.shared.record_entry(
+            "model",
+            "the response was compared with the model's prediction on the way to full level".into(),
+            last,
+        );
     }
 
     fn review_phase(&self) -> &'static str {
@@ -3188,7 +4023,11 @@ impl Actor {
         match svc.state() {
             MimoState::Idle | MimoState::Feasibility => (State::Armed, "armed"),
             MimoState::NoiseFloor => (State::Running, "sysid_noise"),
-            MimoState::SysId => (State::Running, "sysid"),
+            MimoState::SysId => match &self.model {
+                Some(m) if m.burst.is_some() => (State::Running, "check_burst"),
+                Some(m) if !m.plays() => (State::Review, "model_check"),
+                _ => (State::Running, "sysid"),
+            },
             MimoState::Gate => {
                 if svc.gate().is_some_and(|g| g.passed) {
                     (State::Running, "sysid")
@@ -3219,12 +4058,16 @@ impl Actor {
                     (State::Running, "full_level")
                 }
             }
+            MimoState::Stopped if self.model.as_ref().is_some_and(|m| m.burst.is_some()) => {
+                (State::Stopping, "check_burst")
+            }
             MimoState::Stopped => (State::Stopping, "ramping_down"),
             MimoState::Aborted => (State::Stopping, "ramping_down"),
         }
     }
 
     fn publish(&mut self) {
+        self.follow_start();
         let mut p = lock(&self.shared.published);
         if self.ended {
             if let Some(r) = self.report.clone() {
@@ -3288,7 +4131,9 @@ impl Actor {
             end: None,
             streaming: true,
             record: None,
+            model: self.model.as_ref().map(ModelRun::json),
         };
+        let own = !svc.identification_loaded() && !svc.model_held() && self.kept.is_none();
         let ident = if p.ident.is_none() {
             svc.identification().cloned().map(Arc::new)
         } else {
@@ -3301,8 +4146,11 @@ impl Actor {
         // finished run shows what it ran, not the ramp's last frame (HMI pass, 2026-12-14: a
         // run held within 0.2 dB at full level ended reading +1.08 dB and drives at a third of
         // their level). The report already takes the last judged loop.
-        let held = phase == "ramping_down"
-            && matches!(p.status.phase, "engaged" | "full_level" | "ramping_down");
+        let held = (phase == "ramping_down" || svc.state() == MimoState::Stopped)
+            && matches!(
+                p.status.phase,
+                "engaged" | "full_level" | "ramping_down" | "check_burst"
+            );
         let mut st = st;
         if held {
             st.control_error_db = p.status.control_error_db.clone();
@@ -3315,6 +4163,7 @@ impl Actor {
             p.snapshot = Some(snapshot);
         }
         p.kept = self.kept.clone();
+        p.ident_own = own;
         if ident.is_some() {
             p.ident = ident;
         }
@@ -3338,6 +4187,14 @@ impl Actor {
                 t.kind.words(),
                 Some(trip_json(t, &self.setup)),
                 Some(t.at_level_db).filter(|x| x.is_finite()),
+            ),
+            // A stop during the check after the run ends that check, not the run,
+            // which had completed.
+            (None, Some(_)) if self.model.as_ref().is_some_and(|m| m.after) => (
+                "completed",
+                "The run completed its time at full level and stopped.".to_owned(),
+                None,
+                Some(0.0),
             ),
             (_, Some(r)) => (r.outcome, request_words(r), None, r.level_db),
             (Some(t), None) => match &t.kind {

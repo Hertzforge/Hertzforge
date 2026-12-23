@@ -1036,6 +1036,17 @@ that ends before identification has no identification; one that ends before it
 engages has no loops and no law calls but its prediction's seed. With `record.streams`
 false there is no `streams/` folder.
 
+A run given a stored model (`docs/article-model.md`) says so in `setup.json`'s `model`, as it
+was at arm, and in `end.json`'s `model`, as the run left it: the model's content hash and
+folder, the level read, the mode asked for and the one in force, whether it was held, the
+comparison of the two identities, and every check with its reading, gates, verdict, action
+and exposure (seconds, and each gauge's rms). Each of them is also an entry of kind `model`
+in `log.jsonl` as it is made. When the model was held, `results/identification_frf` and
+`results/identification_coherence` are the model's on this test's lines, the spectral
+matrices are the check burst's, and `results/identification` carries the model's hash in
+`held_model`. The conversion keeps both `model` members in the run record, with the rest of
+the two files.
+
 On the analysis side the reference becomes a `Specification` with a record for each
 autospectrum and each cross term above the diagonal, the controlled channels' alarm and
 abort lines as the warning and abort limits of their autospectra; the transfer function

@@ -1,0 +1,8 @@
+{
+ "type": "request",
+ "id": 45,
+ "method": "mimo_random.model.acknowledge",
+ "params": {
+  "reason": "The added mass is intended"
+ }
+}

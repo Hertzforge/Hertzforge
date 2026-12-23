@@ -220,6 +220,13 @@ const REVIEWED_CONTROLLER_CRATES: &[&str] = &[
     // backend and reaches no hardware. Corrections are applied by the station's
     // backend decorator, not by this crate.
     "hertzforge-calibration",
+    // The article model behind the wire's `mimo_random.model.*` methods, reviewed
+    // 2026-12-23: a stored measurement's files, content hash, identity comparison,
+    // check and ledger (`hertzforge-article-model`, MIT, written here). Its
+    // `[dependencies]` are `hertzforge-capture` and `hertzforge-sdm`, both on this
+    // list, `num-complex`, `serde`, `serde_json` and `sha2`. It names no backend and
+    // reaches no hardware: the burst it judges is played by `hertzforge-mimo-random`.
+    "hertzforge-article-model",
 ];
 
 /// Every controller crate the repository holds (`crates/hertzforge-*`), each reviewed for

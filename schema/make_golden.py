@@ -986,6 +986,62 @@ LAW_CHECKED = {**LAW_IMPORTED, 'check': {
     'message': 'Checked against the simulated test articles and passed: cleared for hardware.',
 }}
 
+MODEL_HASH = 'sha256:' + '4b' * 32
+
+MODEL_IDENTITY = {
+    'design': {'name': 'Bracket', 'part_number': 'B-1', 'revision': 'A'},
+    'unit': {'serial': 'SN 1'},
+    'fixture': {'name': 'Plate'},
+    'mounting': {'torque': '12 N m'},
+    'amplifier_gains': [{'channel': 3, 'setting': '80 %'}],
+}
+
+#: A model whose check read changed: the run holds for a person.
+MODEL_LOADED = {
+    'path': '/home/operator/hertzforge/models/bracket', 'content_hash': MODEL_HASH,
+    'ledger': '/home/operator/hertzforge/models/bracket.ledger.json',
+    'source': 'SIM', 'design': MODEL_IDENTITY['design'], 'unit': MODEL_IDENTITY['unit'],
+    'level': {'index': 0, 'of': 1, 'overall_db': -20.1, 'chosen': 'nearest', 'asked_db': -18.5},
+    'outside': {
+        'band_hz': None, 'overall_db': {'asked': 0, 'measured': -20.1},
+        'gauges': [{'model_channel': 1, 'asked': 2.6, 'highest': 0.28}],
+        'message': 'This test goes past what the model was measured at. The model is held as '
+                   'it was measured, and how the test article answers above that is not known '
+                   'from it.'},
+    'lines': {'known': 671, 'band': 671},
+    'gates': {'current_below': 0.05, 'changed_above': 0.1, 'basis': 'floor'},
+    'mode': 'start_at_level', 'held': True, 'check_after': True,
+    'declared_by': {'by': 'Shell (controller)', 'reason': 'Nothing was moved since the survey'},
+    'identity': {
+        'setup': 'same',
+        'unit': {'part': 'unit', 'name': 'serial', 'outcome': 'same', 'model': 'SN 1',
+                 'test': 'SN 1'},
+        'differences': [], 'only_in_model': [], 'only_in_test': [], 'not_same_because': []},
+    'mode_in_force': 'start_at_level', 'mode_reason': None, 'waiting': 'acknowledge',
+    'checks': [{
+        'kind': 'before_test', 'at_unix': 1794578400.5, 'verdict': 'changed',
+        'message': 'The response has changed from the model. The run holds until a person '
+                   'acknowledges it with a reason, or stops it.',
+        'setup': 'same',
+        'reading': {
+            'method': 'response_change/1', 'whole_band_median': 0.028,
+            'worst_third_octave': {'center_hz': 500, 'value': 0.199}, 'resonance_shifts': [],
+            'resonances_appeared': [], 'resonances_gone': [],
+            'significant_line_fraction': 0.857},
+        'gates': {'current_below': 0.05, 'changed_above': 0.1, 'basis': 'floor'},
+        'sorting': [{'pattern': 'unsorted'}],
+        'extent': {'kind': 'one_band', 'first_center_hz': 500, 'last_center_hz': 630},
+        'worst_band_noise': 0.0054, 'lines': {'compared': 671, 'band': 671}, 'repeat': False,
+        'overall_db': -20.05,
+        'exposure': {
+            'seconds': 54,
+            'response_rms': [{'channel': 1, 'label': 'Control X', 'unit': 'g', 'rms': 0.282},
+                             {'channel': 2, 'label': 'Control Y', 'unit': 'g', 'rms': 0.187}],
+            'drive_rms_v': [0.0454, 0.0455]},
+        'action': {'kind': 'stopped_for_person'}, 'ledger_seq': 1}],
+    'check_seconds': 54, 'acknowledged': None, 'start_checks': [],
+}
+
 MIMO_TEXT_GOLDENS = {
     'request_mimo_random_setup': {
         'type': 'request', 'id': 31, 'method': 'mimo_random.setup',
@@ -1117,6 +1173,35 @@ MIMO_TEXT_GOLDENS = {
             'path': '/home/operator/hertzforge/identification/two_axis',
             'setup_hash': '9f3c2a7e5b1d0c84', 'frames': 64, 'level_db': -20.3,
             'drive_vrms': [0.0512, 0.0498]}},
+    },
+    # A stored model: named by its folder and its hash, and the check that read it.
+    'request_mimo_random_model_store': {
+        'type': 'request', 'id': 43, 'method': 'mimo_random.model.store',
+        'params': {'path': '/home/operator/hertzforge/models/bracket',
+                   'identity': MODEL_IDENTITY},
+    },
+    'response_mimo_random_model_store': {
+        'type': 'response', 'id': 43, 'result': {'model': {
+            'path': '/home/operator/hertzforge/models/bracket', 'content_hash': MODEL_HASH,
+            'ledger': '/home/operator/hertzforge/models/bracket.ledger.json',
+            'design': MODEL_IDENTITY['design'], 'unit': MODEL_IDENTITY['unit'],
+            'source': 'SIM', 'overall_db': -20.1, 'band_hz': [160, 1500], 'df_hz': 2}},
+    },
+    'request_mimo_random_model_load': {
+        'type': 'request', 'id': 44, 'method': 'mimo_random.model.load',
+        'params': {'path': '/home/operator/hertzforge/models/bracket',
+                   'content_hash': MODEL_HASH, 'mode': 'start_at_level',
+                   'level': {'overall_db': -18.5}, 'identity': MODEL_IDENTITY,
+                   'untouched': {'reason': 'Nothing was moved since the survey'},
+                   'check_after': True},
+    },
+    'request_mimo_random_model_acknowledge': {
+        'type': 'request', 'id': 45, 'method': 'mimo_random.model.acknowledge',
+        'params': {'reason': 'The added mass is intended'},
+    },
+    'event_mimo_random_model': {
+        'type': 'event', 'topic': 'mimo_random.model', 'seq': 415,
+        'data': {'run_id': 'm-0003', 'model': MODEL_LOADED},
     },
     # The error heatmap's two modes: the dB error and the coherence error.
     'request_mimo_random_subscribe_coh_error': {
