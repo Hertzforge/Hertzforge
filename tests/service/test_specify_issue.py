@@ -119,6 +119,18 @@ def test_what_a_step_found_holds_the_issue_until_a_person_accepts_it_by_name():
     assert run(p, 'project.open_findings', derivation='Record')[1]['rows'] == []
 
 
+def test_an_object_changed_after_its_step_made_it_is_not_issued_over():
+    p = life_of()
+    p.add('Between', SOURCES['random'][1]())
+    p.add('Spec', SOURCES['random'][1]())
+    p.append_step('Record', 'reduce', 'any.reduce', {}, {}, ['Flight'], ['Between'])
+    p.append_step('Record', 'combine', 'any.combine', {}, {}, ['Between'], ['Spec'])
+    p['Between'].ordinate[:] *= 2.0
+    with pytest.raises(ProtocolError, match='Between changed since step 1 made it'):
+        run(p, 'project.issue_derivation', by='A. Person')
+    assert not p['Record'].frozen
+
+
 # ---- feasibility ----------------------------------------------------------------------------
 
 BIG = {'stroke': 10.0, 'velocity': 100.0, 'force': 1e9, 'moving_mass': 50.0,
