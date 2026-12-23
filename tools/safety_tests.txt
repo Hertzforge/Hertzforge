@@ -885,6 +885,13 @@ hertzforge-hal-lanxi    tests/set.rs                          a_module_on_its_ow
 hertzforge-hal-lanxi    tests/set.rs                          a_set_that_is_to_keep_time_another_way_is_set_again       arm-gate  a LAN-XI set given another master or domain is synchronized anew
 hertzforge-hal-lanxi    tests/set.rs                          a_set_part_of_which_does_not_open_is_not_left_open        arm-gate  a LAN-XI set that opens only in part leaves no module open
 hertzforge-hal-lanxi    tests/set.rs                          a_set_claims_no_shared_clock                             arm-gate  a LAN-XI set claims no shared clock and no abort bound
+hertzforge-lanxi-proto  src/generator.rs                      a_word_is_the_sample_in_the_upper_24_bits_low_byte_first checked-input  a LAN-XI drive sample is the word the module plays, at the right size and sign
+hertzforge-lanxi-proto  src/generator.rs                      a_sample_past_full_scale_is_refused_and_never_limited drive-ceiling  a LAN-XI drive sample past full scale, or not a number, is refused
+hertzforge-hal-lanxi    tests/loopback.rs                     a_level_over_the_limit_and_a_rate_it_does_not_have_are_refused_before_anything_is_sent drive-ceiling  the LAN-XI loopback test plays no more than 1 V peak
+hertzforge-hal-lanxi    tests/loopback.rs                     with_the_cable_off_it_ends_and_says_where_to_look drive-ceiling  the LAN-XI loopback test gets no louder when it does not read its signal back
+hertzforge-hal-lanxi    tests/loopback.rs                     what_comes_back_and_is_not_the_signal_is_not_sent_louder drive-ceiling  the LAN-XI loopback test gets no louder when what it reads back is not its signal
+hertzforge-hal-lanxi    tests/loopback.rs                     a_reading_over_the_limit_stops_the_output drive-abort  the LAN-XI loopback test stops the output when the input reads too much
+hertzforge-hal-lanxi    tests/loopback.rs                     a_real_module_plays_nothing_without_the_build_and_the_persons_word arm-gate  the LAN-XI loopback test plays nothing on a module unless the build and the person both say so
 hertzforge-station      src/lanxi.rs                          a_lanxi_station_refuses_every_driven_run_and_allows_capture arm-gate      a LAN-XI station refuses every driven run for want of an abort bound
 hertzforge-station      src/lanxi.rs                          a_lanxi_class_is_what_the_module_says_it_is               arm-gate      a physical LAN-XI module is never taken for the emulator, whatever its address
 hertzforge-station      src/lanxi.rs                          a_build_without_lanxi_hardware_refuses_a_physical_module  arm-gate      a build not made for it refuses a physical LAN-XI module, and sends it nothing but a read
