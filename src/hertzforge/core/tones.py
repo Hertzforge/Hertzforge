@@ -869,16 +869,16 @@ class _Record:
     def __init__(self, x: np.ndarray, rate: float, block: int) -> None:
         from scipy import fft
 
-        self.blocks = len(x) // block
+        self.blocks: int = len(x) // block
         x = x[:self.blocks * block]
         x = x - x.mean()
         self.n, self.rate, self.block = len(x), rate, block
-        self.df = rate / self.n
-        self.lines = fft.rfft(x)
+        self.df: float = rate / self.n
+        self.lines: np.ndarray = fft.rfft(x)
         # periodic Hann over the whole record, as `window_shape` gives it
         taper = Averaging(self.n, window='hann').shape()
         fine = fft.rfft(x * taper)
-        self.fine = 2.0 * np.abs(fine) ** 2 / (rate * np.sum(taper ** 2))
+        self.fine: np.ndarray = 2.0 * np.abs(fine) ** 2 / (rate * np.sum(taper ** 2))
 
     def band(self, low: float, high: float) -> np.ndarray:
         """The analytic signal of the band between `low` and `high`, Hz, on

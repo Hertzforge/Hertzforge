@@ -79,7 +79,7 @@ class _Header:
     not the number it should be."""
 
     def __init__(self, values: dict[str, str]) -> None:
-        self.values = values
+        self.values: dict[str, str] = values
 
     def text(self, key: str) -> str:
         if not self.values.get(key):
