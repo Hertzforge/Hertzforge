@@ -703,6 +703,56 @@ def test_a_band_checked_in_part_is_used_only_as_accepted(field):
         == ['model_band_unchecked', 'model_limit']
 
 
+def test_a_reference_derived_before_its_mapping_is_told_the_order_that_works(field):
+    """The derivation changes levels channel by channel and sets pairs to zero, so what it gives
+    is no motion of the modes."""
+    kept, _views = made_by(field, ANNEX, source='Field', coherence_confidence=0.0, **SAME)
+    made_by(field, MAP, **{**MAPPED, 'source': kept})
+    (finding,) = [each for each in found(last(field)) if each.kind == 'derived_before_mapping']
+    assert finding.record_name == kept and finding.default_action == 'map_first'
+    assert finding.severity == 'look'
+    order = 'map each measured matrix to the control points first'
+    assert order in finding.effect and 'Derive Reference Matrix' in finding.effect
+    # where no band passes, the refusal names it too
+    zeroed, _views = made_by(field, ANNEX, source='Field', coherence_floor=0.5, **SAME)
+    with pytest.raises(ProtocolError, match='not supported in any band.*' + order):
+        made_by(field, MAP, **{**MAPPED, 'source': zeroed})
+    # a measured matrix is told nothing of it
+    made_by(field, MAP, **MAPPED)
+    assert 'derived_before_mapping' not in kinds(last(field))
+    # Suggest says it before anything is run, and so does the help at both stages
+    assert order in mimo.suggest_controls(field, {**MAPPED, 'source': kept})['reason']
+    assert order not in mimo.suggest_controls(field, MAPPED)['reason']
+    helps = {op.id: op.summary for op in mimo.OPERATIONS}
+    assert all('map each' in helps[op].lower() for op in (ANNEX, LIMIT, TABLE, MAP))
+
+
+@pytest.mark.parametrize('op, given', [(ANNEX, SAME), (LIMIT, {'statistic': 'envelope'})])
+def test_a_reference_from_mapped_matrices_carries_their_check(field, op, given):
+    field.add('Local', psd_of(FIELD_F, local(field, '15Z+', 900.0, 1e3), GAUGES))
+    mapped, _views = made_by(field, MAP, **{**MAPPED, 'source': 'Local'})
+    added, views = made_by(field, op, source=mapped, averages='200', **given)
+    (finding,) = [each for each in found(last(field)) if each.kind == 'rests_on_mapping']
+    assert finding.record_name == mapped and finding.severity == 'note'
+    said = str(field[added].comment[0])
+    for text in (finding.effect, said):
+        assert 'used to 900 Hz' in text and '300 to 900 Hz pass' in text
+        assert '900 to 1800 Hz fail' in text and 'dB at 20Z+' in text
+    assert said.startswith('model prediction') and mapped in said
+    assert 'a model\'s prediction' in str(views)
+    assert replay(field, field['Record'], ran(field))['identical']
+    # one made from what was measured there says nothing of a model
+    made_by(field, op, source='Field', **given)
+    assert 'rests_on_mapping' not in kinds(last(field))
+
+
+def test_levels_taken_from_a_mapped_matrix_carry_its_check(field):
+    mapped, _views = made_by(field, MAP, **MAPPED)
+    added, _views = made_by(field, LEVELS, source=mapped, cross='none')
+    assert 'rests_on_mapping' in kinds(last(field))
+    assert 'used to 3000 Hz' in str(field[added].comment[0])
+
+
 # ---- choosing points, and the lab test ----------------------------------------------------------
 
 def test_points_are_suggested_with_a_reason_and_nothing_is_applied(field, validate, monkeypatch):

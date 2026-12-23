@@ -104,6 +104,8 @@ ACTIONS: dict[str, str] = {
     'accept_side_file': 'Accept that nothing enforces the ceiling, by name.',
     'use_random_module': 'Run it in the random module for several shakers.',
     'stop_model': 'Stop using the model there.',
+    'map_first': 'Map each measured matrix to the control points, then derive the '
+                 'reference there.',
 }
 
 #: how much a finding matters, worst first, and what each means
@@ -120,6 +122,8 @@ SEVERITY_OF: dict[str, str] = {
     # a check before issue against one station (`core.specify_check`)
     'peak_force': 'look', 'peak_drive': 'look', 'target_missed': 'look',
     'notched': 'look', 'not_synthesized': 'look', 'cannot_check': 'look',
+    # several shakers: what a reference rests on, said and not asked
+    'rests_on_mapping': 'note',
 }
 
 #: every kind of finding: its title, its default action, the others
@@ -254,6 +258,9 @@ KINDS: dict[str, tuple[str, str, tuple[str, ...], bool]] = {
                            ('accept_by_name', 'add_gauges'), False),
     'model_band_unchecked': ('Model not checked', 'stop_model', ('add_gauges',), False),
     'model_limit': ('Model used up to a limit', 'stop_model', ('add_gauges',), False),
+    'derived_before_mapping': ('Reference derived before its mapping', 'map_first',
+                               ('accept_by_name',), False),
+    'rests_on_mapping': ('Rests on a mapping through a model', 'keep', ('add_gauges',), False),
     # tailoring to a measured model of the article (`core.tailoring`)
     'model_not_current': ('Article model not current', 'review', ('keep',), True),
     'model_band': ('Lines the article model does not hold', 'review', ('keep',), True),

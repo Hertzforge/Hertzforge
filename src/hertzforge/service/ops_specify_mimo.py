@@ -59,6 +59,15 @@ SIDE_FILE = ('A limited motion is not in the reference: its ceiling, weights and
 ONE_READER = ('Only the random module for several shakers reads a response transformation today; '
               'the sine, shock, replication and mixed modules for several shakers do not.')
 
+#: the order that works when the control points are not where the gauges were, and why
+MAP_FIRST = ('map each measured matrix to the control points first (Map Field to Control Points), '
+             'then run Derive Reference Matrix on the mapped ones')
+WHY_FIRST = ('A derived reference has had pairs set to zero and its levels changed channel by '
+             'channel, so it is no longer a motion the mode shapes can make: the leave-one-out '
+             'check then fails for that and not for the model')
+#: what stands before a mapping's leave-one-out check in the comment of what rests on it
+CHECKED = 'leave-one-out check: '
+
 #: the unit each quantity's matrix is worked in, and the pairs drawn one by one at most
 UNITS = {'acceleration': 'g', 'velocity': 'm/s', 'displacement': 'm', 'force': 'N'}
 MOST_PAIRS = 12
@@ -389,15 +398,53 @@ def _label(project: Any, names: Sequence[str]) -> str | None:
     return rm.combined_source([_source_of(project, name) for name in names])
 
 
-def _marked(project: Any, obj: Any, names: Sequence[str], predicted: bool = False) -> Any:
+def _check_of(data: Any) -> str:
+    """How the leave-one-out check of the mapping an object rests on came out, as its comment
+    says it; '' for one that rests on none."""
+    for each in getattr(data, 'comment', None) or ():
+        if str(each).startswith(PREDICTED) and CHECKED in str(each):
+            return str(each).partition(CHECKED)[2]
+    return ''
+
+
+def _checks_of(project: Any, names: Sequence[str]) -> dict[str, str]:
+    """The check of each of `names` that rests on a mapping."""
+    return {name: said for name in names if (said := _check_of(project[name]))}
+
+
+def _of_mapped(project: Any, names: Sequence[str]) -> list[SpecifyFinding]:
+    """What the mapped ones of `names` leave to know of a reference made from them."""
+    return [_finding('rests_on_mapping', name,
+                     effect='It was mapped through mode shapes, so the reference is a model\'s '
+                            f'prediction too, and no better than that mapping\'s check: {said}.')
+            for name, said in _checks_of(project, names).items()]
+
+
+def _rests_on(project: Any, names: Sequence[str]) -> list[dict]:
+    """The row that says a result is a model's prediction, for one that is."""
+    if not marks_of(*(project[name] for name in names))['predicted']:
+        return []
+    mapped = list(_checks_of(project, names))
+    return [v.row('Rests on', 'a model\'s prediction, not a measurement'
+                  + (f': {", ".join(mapped)} mapped through mode shapes' if mapped else ''), None,
+                  'warn')]
+
+
+def _marked(project: Any, obj: Any, names: Sequence[str], predicted: bool = False,
+            check: str = '') -> Any:
     """`obj` with the marks its sources' comments give, said on a record each: an inherited
-    table's values, or a model's prediction (`core.environment.marks_of`)."""
+    table's values, or a model's prediction (`core.environment.marks_of`). With the prediction
+    goes how its mapping's check came out: `check`, or what its sources say of theirs."""
+    check = check or '; '.join(f'{name}: {said}' for name, said
+                               in _checks_of(project, names).items())
     marks = marks_of(*(project[name] for name in names))
     said = [mark for mark, on in ((PREDICTED, predicted or marks['predicted']),
                                   (INHERITED, marks['inherited'])) if on]
     comment = [str(each) for each in obj.comment]
     for k, mark in enumerate(said):
         comment[k % len(comment)] = f'{mark}: {comment[k % len(comment)]}'
+    if check:
+        comment[0] += f'; {CHECKED}{check}'
     obj.comment = comment
     return obj
 
@@ -551,7 +598,7 @@ def _reference(project: Any, params: dict[str, Any], op_id: str, method: str) ->
                 project, params)
             spec = _marked(project, ref.to_specification(), names)
         notes = [*notes, *ref.notes, *_weighing(project, params, names, records)]
-        findings = _of_reference(ref, names[0])
+        findings = [*_of_mapped(project, names), *_of_reference(ref, names[0])]
         name = (f'{names[0]} Reference Matrix' if method == 'annex' else
                 f'{names[0]} Limit Rebuild (Proposed)')
         added = _added(project, name, spec, names[0])
@@ -559,7 +606,8 @@ def _reference(project: Any, params: dict[str, Any], op_id: str, method: str) ->
         step.note = f'{ref.standing}; cross terms: {ref.cross_terms}'
         _quality(step, findings, notes, names[0], records, cross_terms=ref.cross_terms)
         _presets(step, *_preset_of(params, method))
-    rows = [*_made_row(added, ref.source), v.row('Method', ref.standing, None,
+    rows = [*_made_row(added, ref.source), *_rests_on(project, names),
+            v.row('Method', ref.standing, None,
                                                  'warn' if ref.proposed else 'info'),
             v.row('Cross terms', ref.cross_terms, None, 'info')]
     return [*matrix_views(added + (', this project\'s own proposal' if ref.proposed else ''), ref),
@@ -668,6 +716,7 @@ def reference_from_levels(project: Any, params: dict[str, Any]) -> list[dict]:
             ref, _records_read, notes = build_levels(project, params)
             spec = _marked(project, ref.to_specification(), [name, *beside])
         findings = _of_reference(ref, name)
+        mapped = _of_mapped(project, [name])
         if params['unmet'] == 'approximate' and independent:
             # accepted before it ran, or it would not have
             findings = [SpecifyFinding.from_dict({
@@ -679,11 +728,13 @@ def reference_from_levels(project: Any, params: dict[str, Any]) -> list[dict]:
                        spec, name)
         step.produced.append(added)
         step.note = f'cross terms: {ref.cross_terms}'
+        findings = [*mapped, *findings]
         _quality(step, findings, notes, name, cross_terms=ref.cross_terms)
         _presets(step, ('MIL-STD-810H Method 527.2 Annex E independent drives', INDEPENDENT,
                         {'cross': 'independent_drives'}) if independent else
                  _own(params, 'cross'))
-    rows = [*_made_row(added, ref.source), v.row('Cross terms', ref.cross_terms, None, 'info')]
+    rows = [*_made_row(added, ref.source), *_rests_on(project, [name, *beside]),
+            v.row('Cross terms', ref.cross_terms, None, 'info')]
     return [*matrix_views(added, ref), v.reading(added, rows), *_said(findings, notes)]
 
 
@@ -815,7 +866,7 @@ def derive_table_reference(project: Any, params: dict[str, Any]) -> list[dict]:
             spec = _marked(project, table.reference.to_specification(), names)
         ref = table.reference
         notes = [*notes, *ref.notes, *_weighing(project, params, names, records)]
-        findings = _of_table(table, names[0])
+        findings = [*_of_mapped(project, names), *_of_table(table, names[0])]
         added = _added(project, f'{names[0]} Table Reference'
                        + ('' if annex else ' (Proposed)'), spec, names[0])
         step.produced.append(added)
@@ -827,7 +878,7 @@ def derive_table_reference(project: Any, params: dict[str, Any]) -> list[dict]:
                  limited=list(table.ceilings))
         _presets(step, *_preset_of(params, params['method']),
                  _own(params, 'rigid_share', 'condition_limit'))
-    rows = [*_made_row(added, ref.source),
+    rows = [*_made_row(added, ref.source), *_rests_on(project, names),
             v.row('Method', ref.standing, None, 'warn' if ref.proposed else 'info'),
             v.row('Fit', table.fit.describe(), None, 'info')]
     quality = []
@@ -1005,6 +1056,22 @@ def _status_rows(check: ftl.LeaveOneOut) -> list[list[str]]:
     return rows
 
 
+def _check_said(check: ftl.LeaveOneOut, limit: float) -> str:
+    """The check in a line, as what rests on the mapping carries it: how far up the model was
+    used, and each band's status and worst gauge."""
+    return f'used to {limit:g} Hz; ' + ', '.join(
+        f'{band} {status.lower()}, {worst}' + (', accepted' if edges in check.accepted else '')
+        for edges, (band, status, worst, *_rest)
+        in zip(check.bands, _status_rows(check), strict=True))
+
+
+def _is_reference(data: Any) -> bool:
+    """Whether a field matrix given is a specification, so derived and not measured."""
+    from hertzforge.core.data import Specification
+
+    return isinstance(data, Specification)
+
+
 def _of_check(out: ftl.Expansion, record: str) -> list[SpecifyFinding]:
     check, found = out.check, []
     kinds = {ftl.FAIL: 'model_band_failed', ftl.IN_PART: 'model_band_in_part',
@@ -1093,16 +1160,23 @@ def expand_field(project: Any, params: dict[str, Any]) -> list[dict]:
                 status = '; '.join(f'{row[0]}: {row[1].lower()}, {row[2]}'
                                    for row in _status_rows(out.check))
                 raise ValueError(f'the model is not supported in any band ({status}): '
-                                 f'{out.check.reason}. Add gauges, change the bands or the modes, '
-                                 'or accept by name a band checked in part')
+                                 f'{out.check.reason}. ' + (
+                                     f'{name} is a reference already derived. {WHY_FIRST}. '
+                                     f'Instead, {MAP_FIRST}' if _is_reference(project[name]) else
+                                     'Add gauges, change the bands or the modes, or accept by '
+                                     'name a band checked in part'))
             read = [name, shapes_name, *([zone] if zone else [])]
             source = _label(project, read)
             made = _marked(project, _object_like(
                 project[name], f[keep],
                 spliced.density[keep] * si_factor(UNITS['acceleration']) ** 2, targets,
                 f'{name} at the control points through {shapes_name}, to {spliced.limit:g} Hz',
-                source), read, predicted=True)
+                source), read, predicted=True, check=_check_said(out.check, spliced.limit))
         findings = _of_check(out, name)
+        if _is_reference(project[name]):
+            findings.insert(0, _finding(
+                'derived_before_mapping', name,
+                effect=f'{WHY_FIRST}. The order that works: {MAP_FIRST}.'))
         notes = list(dict.fromkeys([*notes, *out.notes, *spliced.notes]))
         added = _added(project, f'{name} at Control Points', made, name)
         step.produced.append(added)
@@ -1185,7 +1259,10 @@ def suggest_controls(project: Any, params: Mapping[str, Any]) -> dict[str, Any]:
         nodes, phi = _candidates(shapes, given['shapes'], '',
                                  [str(parse_dof(dof)[0]) for dof in gauges])
         choice = ftl.choose_points(phi, int(given['count']), _modes(shapes), bands, _rule(given))
-    return {'value': ', '.join(nodes[k] for k in choice.points), 'reason': _reason(choice, bands)}
+    order = (f'{given["source"]} is a reference already derived, and mapping it is the wrong '
+             f'order: {MAP_FIRST}. ' if _is_reference(project[given['source']]) else '')
+    return {'value': ', '.join(nodes[k] for k in choice.points),
+            'reason': order + _reason(choice, bands)}
 
 
 def choose_points(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -1384,6 +1461,10 @@ _ANNEX_HELP = ('The records\' matrices are averaged with their weights, the leve
                'time and given a margin, and held to 3 dB above the highest measured. A pair '
                'whose coherence cannot be told from noise is set to zero, and a matrix that is '
                'not positive definite is repaired; each is reported.')
+#: said at the combine and shape stages, where the matrices are chosen
+_ORDER_HELP = ('Where the control points are not where the gauges were, map each record\'s matrix '
+               'to them first (Map Field to Control Points, listed at Check and Issue), and give '
+               'the mapped ones here.')
 _LIFT_HELP = ('Going past the cap needs a person\'s acceptance with a reason, recorded in the '
               'derivation first.')
 
@@ -1393,7 +1474,7 @@ OPERATIONS = (
         workspace='specify',
         summary='A reference matrix for several shakers from measured cross-spectral matrices, '
                 'by the outline of MIL-STD-810H Method 527.2 Annex E. ' + _ANNEX_HELP + ' '
-                + _LIFT_HELP,
+                + _LIFT_HELP + ' ' + _ORDER_HELP,
         params=(*_READ, EXPONENT, SERVICE, TEST, MARGIN, LIFT, *_CROSS_RULES, INSIDE),
         outputs=('spectrum', 'reading', 'table'), run=derive_reference_matrix,
         previews=True),
@@ -1403,7 +1484,7 @@ OPERATIONS = (
         summary='This project\'s own proposal, not standard practice: a statistical limit of the '
                 'measured levels, with the averaged coherence and phase put back. It claims '
                 'nothing of how coherence and phase spread between records. The published '
-                'method is Derive Reference Matrix.',
+                'method is Derive Reference Matrix. ' + _ORDER_HELP,
         params=(*_READ, *_LIMIT, *_CROSS_RULES, INSIDE),
         outputs=('spectrum', 'reading', 'table'), run=derive_limit_rebuild,
         previews=True),
@@ -1422,8 +1503,8 @@ OPERATIONS = (
         summary='The motions of a reference point fitted to the sensors on a rigid part, as a '
                 'reference with its response transformation. Mark each motion specified, limited '
                 'or free. How rigid the part is, sensors nothing checks and motions poorly '
-                'resolved are reported; six sensors cannot check themselves. ' + SIDE_FILE + ' '
-                + ONE_READER,
+                'resolved are reported; six sensors cannot check themselves. ' + _ORDER_HELP
+                + ' ' + SIDE_FILE + ' ' + ONE_READER,
         params=(SOURCE, MORE, GEOMETRY, POINT, PRESET, *STATES, CEILINGS, ROTATIONS, RIGID,
                 CONDITION, POOR, METHOD, *_IF_ANNEX, LIFT, *_LIMIT, WEIGHTS, AVERAGES, LOW, HIGH,
                 *_CROSS_RULES, INSIDE),
@@ -1435,6 +1516,7 @@ OPERATIONS = (
                 'shapes, a model\'s prediction. Each point is left out in turn and predicted '
                 'from the rest, and the model is used up to the first band where any gauge '
                 'fails or could not be checked; above it, the zone\'s level or nothing. '
+                'Do this before the reference is derived: ' + MAP_FIRST + '. ' + WHY_FIRST + '. '
                 + MEASURED_ON + ' ' + ' '.join(CHECK_LIMITS),
         params=(FIELD, SHAPES, CONTROLS, COUNT, BANDS, RULE, NEAREST, FACTOR, ALLOWED, REGULARIZE,
                 LEAVE_OUT, IN_PART, ZONE, ZONE_RECORD, INSIDE),
