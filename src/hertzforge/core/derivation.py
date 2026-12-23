@@ -40,6 +40,7 @@ import difflib
 import json
 from collections import OrderedDict
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from contextvars import ContextVar
 from typing import Any
 
 from .canonical import canonical, checked_choice, digest, now, plain
@@ -951,6 +952,20 @@ def _looked_up(scratch: Any, step: Mapping[str, Any]) -> tuple[dict[str, str], l
                     scratch.active_geometry]
 
 
+#: the record a replay is running now; None outside one
+_REPLAYED: ContextVar[DerivationRecord | None] = ContextVar('replayed_record', default=None)
+
+
+def acceptance_of(record: DerivationRecord | None, finding: str) -> dict[str, Any] | None:
+    """The first acceptance of `finding`, by its name, in a record; None when nobody accepted
+    it. Without a record, that of the record a replay is running: an operation that goes past a
+    rule only on a recorded acceptance asks here, so it does the same when it is run again."""
+    record = _REPLAYED.get() if record is None else record
+    if record is None:
+        return None
+    return next((each for each in record.acceptances if each['finding'] == finding), None)
+
+
 def replay(project: Any, record: DerivationRecord,
            run: Callable[[Any, str, dict[str, Any]], Any] | None = None,
            cache: StageCache | None = None, tolerance: float = TOLERANCE) -> dict[str, Any]:
@@ -1076,6 +1091,7 @@ def replay(project: Any, record: DerivationRecord,
         else:
             before = set(scratch)
             alone = True
+            token = _REPLAYED.set(record)
             try:
                 run(scratch, step['operation'], copy.deepcopy(step['params']))
             except KeyError as error:
@@ -1089,6 +1105,8 @@ def replay(project: Any, record: DerivationRecord,
                 said.update(status=FAILED, why=str(error) or type(error).__name__)
                 _forget(hashes, step)
                 continue
+            finally:
+                _REPLAYED.reset(token)
             _name_as_recorded(scratch, step, before)
             # one that made more than the record lists is run again: a later
             # step may look the rest up

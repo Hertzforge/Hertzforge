@@ -684,7 +684,11 @@ class TableReference:
         return said
 
     def as_dict(self) -> dict[str, Any]:
-        """The geometry, the states and the ceilings as plain values."""
+        """The geometry, the states and the ceilings as plain values.
+        `limited_motions` holds each limited motion's weights, one per
+        sensor in the order of `sensors`, which is the controls' order, and
+        its unit. The controller works the weights out again from the
+        sensors, by the same fit."""
         g = self.geometry
         return {
             'sensors': [{'label': s.label, 'position': list(s.position),
@@ -694,6 +698,9 @@ class TableReference:
             'source': self.reference.source,
             'frequencies_hz': self.reference.frequencies.tolist(),
             'ceilings_psd': {m: v.tolist() for m, v in self.ceilings.items()},
+            'limited_motions': {
+                m: {'weights': self.fit.rows([m], self.rotations)[0].tolist(),
+                    'unit': self.units[m]} for m in self.ceilings},
             'free_highest_psd': {m: v.tolist() for m, v in self.free.items()},
             'unchecked_motions': {m: list(g) for m, g in self.unchecked_motions.items()},
             'findings': list(self.findings)}
@@ -702,9 +709,11 @@ class TableReference:
               created_unix_secs: int | None = None) -> str:
         """Write the controller's reference folder, its response
         transformation in it, and beside it `GEOMETRY_FILE`: the sensors the
-        transformation expects and the ceilings, which the layout has no
-        field for and the controller does not read. Returns the content
-        hash."""
+        transformation expects and each limited motion's ceiling, weights
+        and unit, which the layout has no field for. A version of the random
+        module for several shakers that is not merged yet reads that file
+        and holds each limited motion under its ceiling; until it is, a
+        limited motion is not enforced. Returns the content hash."""
         digest = self.reference.write(
             folder, df_hz=df_hz, lines=lines, unit=self.geometry.sensor_unit or 'not declared',
             assumptions=self.assumptions(), created_unix_secs=created_unix_secs)
@@ -904,6 +913,16 @@ def derive_table_reference(
             'default_action': 'specify_resolved',
             'actions': ['specify_resolved', 'add_gauges'],
             'person_only': False})
+        if limited:
+            findings.append({
+                'kind': 'limits_refused_by_controller', 'where': {'motions': list(limited)},
+                'size': {'sensors': len(geometry.sensors), 'rank': fit.rank,
+                         'of': len(MOTIONS)},
+                'effect': f'the sensors resolve {fit.rank} of the six motions, and the '
+                          'controller refuses the limited motions of a set that does not '
+                          'resolve all six',
+                'default_action': 'add_gauges', 'actions': ['add_gauges', 'leave_free'],
+                'person_only': True})
     return TableReference(reference, geometry, fit, states, rotations, held, free, quality,
                           tuple(findings), float(condition_limit), accepted,
                           float(rigid_share))
