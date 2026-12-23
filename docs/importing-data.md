@@ -1,0 +1,76 @@
+# Importing Recordings, Spectrum Tables and Model Results
+
+`hertzforge.import_file(path)` and `Project.import_file(path)` read every format in this page. The
+reader is found from the file itself; `format=` names one. `hertzforge.io.importers()` lists every
+reader the package has, including geometry, mode shapes, controller files and project files, which
+have their own pages.
+
+A reader keeps the file's channel names, units and times. It resamples nothing. What it could not
+settle it says in a note, and what would change the numbers it refuses, naming the file and what is
+wrong.
+
+## Recordings
+
+| Format | `format` | What you give | Notes |
+|---|---|---|---|
+| Delimited text (`.csv`, `.tsv`, `.txt`) | `delimited` | nothing, or `sample_rate` with no time column | An uneven time column is refused; `uneven='keep'` keeps it as given, gaps included |
+| MATLAB, any variables (`.mat`) | `mat_arrays`, always named | `data`, and `time`, `sample_rate` or `time_step` | Versions 5 to 7.3. `hertzforge.io.mat_arrays.arrays(path)` lists the arrays and their shapes |
+| WAV (`.wav`) | `wav` | `scale`, the value of full scale on each channel, and `units` | Integer and float samples. With no `scale` the values are fractions of full scale and have no unit |
+| RPC III (`.rsp`, `.drv`, `.tim`) | `rpc3` | nothing | Time histories in either byte order, 16-bit integer or 32-bit float |
+| NI TDMS (`.tdms`) | `tdms` | nothing, or `time` or `sample_rate` where channels carry no timing | Needs `pip install 'hertzforge[tdms]'`. Channels on different clocks come in as separate histories |
+
+`names`, `units` and `quantities` name the channels and state their units, one for every channel or
+one for each. A name such as `101Z+` places the channel at a point and direction.
+
+```python
+import hertzforge
+from hertzforge.io import mat_arrays
+
+for array in mat_arrays.arrays('run.mat'):
+    print(array.name, array.shape)
+found = hertzforge.import_file('run.mat', format='mat_arrays', data='accel', time='t', units='g')
+history = found['time_data']
+```
+
+A history with uneven times holds them in `history.abscissa`. The analyses that need an even step
+refuse it.
+
+## Spectrum Tables
+
+A level with no measurement behind it is a table of breakpoints, in a text file or pasted.
+
+| Table | `format` | Becomes | From text |
+|---|---|---|---|
+| ASD: frequency, level, slope in dB per octave | `asd_table` | `Specification` | `hertzforge.io.spectrum_tables.asd_from_text` |
+| SRS: frequency, level, Q | `srs_table` | `ShockSpecification` | `hertzforge.io.spectrum_tables.srs_from_text` |
+
+```
+Frequency (Hz), ASD (g²/Hz), Slope (dB/oct)
+20, 0.01,
+80, , 3
+350, 0.04,
+```
+
+Units are never assumed. They come from the headings, from a comment line or from
+`frequency_unit` and `level_unit`, and a table with none is refused. So is an SRS that states no Q.
+A density's unit is a unit squared per hertz: `g²/Hz` or `(m/s²)²/Hz`. Each object's comment begins
+`inherited table`.
+
+## Model Results
+
+| Format | `format` | Becomes |
+|---|---|---|
+| Nastran punch (`.pch`), transient or random grid responses | `punch_results` | `TimeHistory` or `Psd` |
+| Exodus (`.exo`, `.e`) | `exodus` | Geometry, mode shapes and results |
+
+A punch file has no units: state them with `units='in/s**2'`. What it holds is marked simulated, its
+comments begin `model prediction`, and everything derived from it stays simulated. Where a punch's
+header does not say its results by frequency are densities, `result='psd'` does.
+
+Not read:
+
+- **Abaqus `.odb`**: only the vendor's own Python interpreter opens it.
+- **Nastran `.op2`**: punch the results instead.
+- **Nastran punch curves (`XYPUNCH`)** and complex frequency responses.
+
+Write either model's results to Exodus or a universal file to bring them in.
