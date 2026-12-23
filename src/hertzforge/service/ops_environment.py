@@ -12,8 +12,9 @@ from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from typing import Any, NamedTuple
 
-from hertzforge.core.canonical import choice, digest, plain
+from hertzforge.core.canonical import choice, plain
 from hertzforge.core.derivation import STAGES, DerivationRecord, replay
+from hertzforge.core.derivation import findings as waiting_on
 from hertzforge.core.environment import (
     CHANGED,
     CLASSES,
@@ -170,6 +171,15 @@ def _edited(project: Any, name: str, method: str, *args: Any, **kwargs: Any) -> 
     return out
 
 
+def _who_chose(params: Mapping[str, Any], names: Iterable[str], given: bool = False
+               ) -> dict[str, dict[str, Any]]:
+    """Who chose each of these values of an event or a source: whoever asked, for one the request
+    sent, or for every one where all of them were `given`."""
+    names = tuple(names)
+    sent = names if given or not isinstance(params, Resolved) else params.given
+    return chosen_by(names, sent)
+
+
 def _events(project: Any, name: str) -> dict[str, Any]:
     life = project[name]
     states = life.source_states(project)
@@ -199,7 +209,8 @@ def create_environment(project: Any, params: dict[str, Any]) -> list[dict]:
 def add_event(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.add_environment_event`."""
     _edited(project, params['environment'], 'add_event', params['event'], params['kind'],
-            params['duration_s'], params['occurrences'], params['location'])
+            params['duration_s'], params['occurrences'], params['location'],
+            by=_who_chose(params, ('kind', 'duration_s', 'occurrences', 'location')))
     return [_events(project, params['environment'])]
 
 
@@ -219,7 +230,8 @@ def edit_event(project: Any, params: dict[str, Any]) -> list[dict]:
         change['location'] = params['location']
     if not change:
         raise refused('nothing was given to change')
-    _edited(project, params['environment'], 'edit_event', params['event'], **change)
+    _edited(project, params['environment'], 'edit_event', params['event'], **change,
+            by=_who_chose(params, (key for key in change if key != 'new_name'), given=True))
     return [_events(project, params['environment'])]
 
 
@@ -231,9 +243,12 @@ def remove_event(project: Any, params: dict[str, Any]) -> list[dict]:
 
 def add_source(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.add_environment_source`: the label and the content hash are read from the object."""
+    who = _who_chose(params, ('source_class', 'weight', 'uncertainty_db'))
     with core_refusals():
         project.add_source(params['environment'], params['event'], params['source'],
-                           params['source_class'], params['weight'], params['uncertainty_db'])
+                           params['source_class'], params['weight'], params['uncertainty_db'],
+                           {'class': who['source_class'], 'weight': who['weight'],
+                            'uncertainty_db': who['uncertainty_db']})
     return [_events(project, params['environment'])]
 
 
@@ -351,10 +366,13 @@ def issue(project: Any, params: dict[str, Any]) -> list[dict]:
                       'person_only')
     name, by = params['derivation'], params['by'].strip()
     record = project[name]
-    waiting = record.unapproved()
+    life = project.get(record.environment)
+    waiting = [f'{param} in step {k + 1}' for k, param in record.unapproved()]
+    if isinstance(life, Environment) and any(each['name'] == record.event
+                                             for each in life.events):
+        waiting += [f'{value} of {of}' for of, value in life.unapproved(record.event)]
     if waiting and not params['approve_agent']:
-        raise refused('an agent chose ' + ', '.join(
-            f'{param} in step {k + 1}' for k, param in waiting)
+        raise refused('an agent chose ' + ', '.join(waiting)
             + '; look at each, and approve them to issue')
     with core_refusals():
         project.issue_derivation(name, by, params['specification'] or None,
@@ -518,69 +536,6 @@ def _op_title(op_id: str) -> str:
         return op_id
 
 
-def findings_of(project: Any, life: Environment | None, event: Mapping[str, Any] | None,
-                record: DerivationRecord | None) -> list[tuple[str, str, str, bool]]:
-    """What waits for a person in a derivation: (stage, the finding, what is done about it
-    unless a person says otherwise, whether accepting it by name settles it), in the order of the
-    stages.
-
-    One accepted in the record by its name no longer waits. A finding on an object names its
-    content, so accepting one change does not accept the next. A step whose inputs changed
-    waits until the same operation is run again at its stage."""
-    if record is not None and record.frozen:
-        return [] if record.intact else [
-            ('check_issue', 'The record was changed after it was issued',
-             'Start the next revision from it, by name', False)]
-    out: list[tuple[str, str, str, bool]] = []
-
-    def now(name: str) -> str:
-        return content_hash(project[name])[:8]
-
-    if record is not None and life is None:
-        out.append(('sources', f'The environment {record.environment} is not in the project',
-                    'Put it back, or start the derivation again', True))
-    elif record is not None and event is None:
-        out.append(('sources', f'{record.environment} has no event {record.event} now',
-                    'Add the event again, or start the derivation again', True))
-    if life is not None and event is not None:
-        for (_event, name), state in life.source_states(project, event['name']).items():
-            if state == MISSING:
-                out.append(('sources', f'{name} is not in the project', 'Remove the source', True))
-            elif state == CHANGED:
-                out.append(('sources', f'{name} changed since it was added ({now(name)})',
-                            'Remove the source and add it as it is now', True))
-    if record is None:
-        return out
-    steps = record.steps
-    current = record.current_inputs(project)
-    stale = record.invalidated(current)
-    again = {(step['stage'], step['operation']): k for k, step in enumerate(steps)
-             if k not in stale}
-    for k in stale:
-        if again.get((steps[k]['stage'], steps[k]['operation']), -1) > k:
-            continue
-        out.append((steps[k]['stage'], (f'Step {k + 1} rests on what has changed since ('
-                    f'{digest(current)[:8]})'),
-                    'Do the step again', True))
-    latest = {entry['name']: (k, entry['sha256']) for k, step in enumerate(steps)
-              for entry in step['produced']}
-    for name, (k, recorded) in latest.items():
-        if name in project and content_hash(project[name]) != recorded:
-            out.append((steps[k]['stage'], (f'{name} changed since step {k + 1} made it '
-                                           f'({now(name)})'),
-                        'Record the change as a step, or do the step again', False))
-    accepted = {each['finding'] for each in record.acceptances}
-    out = [each for each in out if not (each[3] and each[1] in accepted)]
-    waiting = record.unapproved()
-    if waiting:
-        # accepting it by name would not do: issuing asks for the approval all the same
-        out.append(('check_issue', 'An agent chose ' + ', '.join(
-            f'{param} in step {k + 1}' for k, param in waiting),
-            'Look at each, and approve them to issue', False))
-    order = {stage: k for k, stage in enumerate(STAGES)}
-    return sorted(out, key=lambda each: order[each[0]])
-
-
 def _choices(record: DerivationRecord) -> list[list[str]]:
     """Every value of a record's steps and who chose it, a row each. The word is in capitals as
     the workspace shows it: an agent's choice a person approved is `APPROVED`."""
@@ -628,7 +583,7 @@ def stages(project: Any, params: dict[str, Any]) -> list[dict]:
         event = record.event_held
     kind = 'random' if event is None else event['kind']
 
-    findings = findings_of(project, life, event, record)
+    findings = waiting_on(project, record, life, event)
     waiting = {stage: sum(1 for each in findings if each[0] == stage) for stage in STAGES}
     steps = [] if record is None else record.steps
     at = {stage: [step for step in steps if step['stage'] == stage] for stage in STAGES}

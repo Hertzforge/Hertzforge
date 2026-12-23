@@ -38,7 +38,7 @@ from typing import Any
 
 from .canonical import canonical, checked_choice, digest, now, plain
 from .canonical import text as _text
-from .environment import content_hash
+from .environment import CHANGED, MISSING, content_hash, event_hash, source_hash
 from .fingerprint import (
     DIFFERS,
     IDENTICAL,
@@ -207,7 +207,7 @@ class DerivationRecord:
         """The steps, in order, as copies: each with `stage`, `operation`,
         `params`, `chosen` (param to who chose it), `reads`, `produced`,
         `note`, `references`, `at` and `software`, and, where it was given
-        them, `quality` and `presets` (`append_step`)."""
+        them, `quality`, `presets` and `environment` (`append_step`)."""
         return copy.deepcopy(self._steps)
 
     @property
@@ -325,16 +325,18 @@ class DerivationRecord:
             out[name] = None if obj is None else content_hash(obj)
         return out
 
-    def invalidated(self, hashes: Mapping[str, str | None]) -> list[int]:
+    def invalidated(self, hashes: Mapping[str, str | None],
+                    also: Collection[int] = ()) -> list[int]:
         """The steps, from 0, a changed input reaches: each that read an
         object whose hash in `hashes` (by the name recorded; None for one
         that is gone) is not the one recorded, and each that read what such
-        a step produced. An object `hashes` leaves out is unchanged."""
+        a step produced. An object `hashes` leaves out is unchanged. The
+        steps `also` counts are reached whatever they read."""
         dirty: set[str] = set()
         clean: set[str] = set()
         out = []
         for k, step in enumerate(self._steps):
-            reached = any(
+            reached = k in also or any(
                 entry['name'] in dirty
                 or (entry['name'] not in clean and entry['name'] in hashes
                     and hashes[entry['name']] != entry['sha256'])
@@ -360,7 +362,8 @@ class DerivationRecord:
                     chosen: Mapping[str, Any], reads: Iterable[Any] = (),
                     produced: Iterable[Any] = (), note: str = '',
                     references: Iterable[str] = (), quality: Iterable[Any] = (),
-                    presets: Iterable[Any] = ()) -> int:
+                    presets: Iterable[Any] = (),
+                    environment: Mapping[str, Any] | None = None) -> int:
         """Add a step.
 
         Parameters
@@ -401,6 +404,9 @@ class DerivationRecord:
             The named presets it used, a mapping each: `name`, `reference`
             (what it was read from, or blank for one with no published
             source) and `sets`, the parameters it set.
+        environment : mapping, optional
+            What it used of the environment, by hash, as
+            `core.environment.Environment.used` gives it.
 
         Returns
         -------
@@ -424,6 +430,10 @@ class DerivationRecord:
         for entry in (*entries['reads'], *entries['produced']):
             if self.fingerprint(entry['name'], entry['sha256']) is not None:
                 entry.pop('fingerprint', None)
+        used = None if environment is None else {
+            'event': _text(environment['event']),
+            'sources': {_text(name): _text(sha256)
+                        for name, sha256 in environment.get('sources', {}).items()}}
         # only in a step that has them: a record without says nothing of either
         said = {'quality': _quality_entries(quality, {each['name'] for each in entries['reads']}),
                 'presets': _preset_entries(presets)}
@@ -432,6 +442,7 @@ class DerivationRecord:
             'chosen': {name: checked_choice(chosen[name]) for name in held}, **entries,
             'note': _text(note or ''), 'references': [_text(each) for each in references],
             **{key: value for key, value in said.items() if value},
+            **({} if environment is None else {'environment': used}),
             'at': now(), 'software': software()})
         return len(self._steps) - 1
 
@@ -583,6 +594,9 @@ class DerivationRecord:
             for entry in step.get('quality', ()):
                 if entry['record'] == old:
                     entry['record'] = new
+            used = step.get('environment', {}).get('sources', {})
+            if old in used:
+                used[new] = used.pop(old)
 
     def describe(self) -> str:
         """A few words on it: its revision or that it is open, and its steps."""
@@ -601,6 +615,128 @@ class DerivationRecord:
         return (self.as_dict(), self._seal) == (other.as_dict(), other._seal)
 
     __hash__ = None                                      # type: ignore[assignment]
+
+
+def findings(objects: Mapping[str, Any], record: DerivationRecord | None,
+             environment: Any = None, event: Mapping[str, Any] | None = None
+             ) -> list[tuple[str, str, str, bool]]:
+    """What waits for a person in a derivation, in the order of the stages.
+
+    A finding on an object, an event or a source names its content, so
+    accepting one change does not accept the next. A step whose inputs, or
+    whose event or source, changed since it used them waits until the same
+    operation is run again at its stage. A record is not issued while one
+    waits (`Project.issue_derivation`).
+
+    Parameters
+    ----------
+    objects : mapping
+        The project.
+    record : DerivationRecord or None
+        None for an event no derivation is started for.
+    environment : Environment, optional
+        The one the event is in; None when it is not in the project.
+    event : dict, optional
+        The event, as the environment has it now; None when it has none.
+
+    Returns
+    -------
+    list of (str, str, str, bool)
+        The stage, the finding, what is done about it unless a person says
+        otherwise, and whether accepting it by name settles it. One
+        accepted in the record no longer waits.
+    """
+    if record is not None and record.frozen:
+        return [] if record.intact else [
+            ('check_issue', 'The record was changed after it was issued',
+             'Start the next revision from it, by name', False)]
+    out: list[tuple[str, str, str, bool]] = []
+
+    def current(name: str) -> str:
+        return content_hash(objects[name])[:8]
+
+    if record is not None and environment is None:
+        out.append(('sources', f'The environment {record.environment} is not in the project',
+                    'Put it back, or start the derivation again', True))
+    elif record is not None and event is None:
+        out.append(('sources', f'{record.environment} has no event {record.event} now',
+                    'Add the event again, or start the derivation again', True))
+    if environment is not None and event is not None:
+        for (_event, name), state in environment.source_states(objects, event['name']).items():
+            if state == MISSING:
+                out.append(('sources', f'{name} is not in the project', 'Remove the source', True))
+            elif state == CHANGED:
+                out.append(('sources', f'{name} changed since it was added ({current(name)})',
+                            'Remove the source and add it as it is now', True))
+    waiting = ([] if environment is None or event is None
+               else environment.unapproved(event['name']))
+    if waiting:
+        out.append(('sources', 'An agent chose ' + ', '.join(
+            f'{value} of {of}' for of, value in waiting),
+            'Look at each, and approve them to issue', False))
+    if record is None:
+        return out
+    steps = record.steps
+
+    def left(stale: Collection[int]) -> list[int]:
+        """Those of these steps that no later run of the same operation at the same stage
+        stands in for."""
+        again = {(step['stage'], step['operation']): k for k, step in enumerate(steps)
+                 if k not in stale}
+        return [k for k in sorted(stale)
+                if again.get((steps[k]['stage'], steps[k]['operation']), -1) < k]
+
+    hashes = record.current_inputs(objects)
+    for k in left(record.invalidated(hashes)):
+        out.append((steps[k]['stage'], (f'Step {k + 1} rests on what has changed since ('
+                    f'{digest(hashes)[:8]})'),
+                    'Do the step again', True))
+    if event is not None:
+        listed = {source['object']: source_hash(source) for source in event['sources']}
+        now_hash = event_hash(event)
+        used = {k: step['environment'] for k, step in enumerate(steps) if 'environment' in step}
+        changes = [(f'The event {event["name"]}', now_hash,
+                    [k for k, each in used.items() if each['event'] != now_hash])]
+        changes += [(f'What the event says of {name}', listed.get(name),
+                     [k for k, each in used.items()
+                      if name in each['sources'] and each['sources'][name] != listed.get(name)])
+                    for name in dict.fromkeys(name for each in used.values()
+                                              for name in each['sources'])]
+        for what, sha256, touched in changes:
+            waits = left(record.invalidated({}, touched)) if touched else []
+            if waits:
+                numbers = ', '.join(str(k + 1) for k in waits)
+                out.append((steps[waits[0]]['stage'],
+                            (f'{what} was changed after step{"s" * (len(waits) != 1)} {numbers} '
+                            f'used it ({"not listed now" if sha256 is None else sha256[:8]})'),
+                            'Do the step again', True))
+    latest = {entry['name']: (k, entry['sha256']) for k, step in enumerate(steps)
+              for entry in step['produced']}
+    for name, (k, recorded) in latest.items():
+        if name in objects and content_hash(objects[name]) != recorded:
+            out.append((steps[k]['stage'], (f'{name} changed since step {k + 1} made it '
+                                           f'({current(name)})'),
+                        'Record the change as a step, or do the step again', False))
+    if record.supersedes is not None and environment is not None:
+        entry = next((each for each in environment.specifications
+                      if any(revision['record_sha256'] == record.supersedes['sha256']
+                             for revision in each['revisions'])), None)
+        last = None if entry is None else entry['revisions'][-1]
+        if last is not None and last['record_sha256'] != record.supersedes['sha256']:
+            out.append(('check_issue', (f'Revision {last["revision"]} was issued after revision '
+                        f'{record.supersedes["revision"]}, which this one starts from'),
+                        (f'Start again from revision {last["revision"]}, or see that what it '
+                        'changed is here'), True))
+    accepted = {each['finding'] for each in record.acceptances}
+    out = [each for each in out if not (each[3] and each[1] in accepted)]
+    asked = record.unapproved()
+    if asked:
+        # accepting it by name would not do: issuing asks for the approval all the same
+        out.append(('check_issue', 'An agent chose ' + ', '.join(
+            f'{param} in step {k + 1}' for k, param in asked),
+            'Look at each, and approve them to issue', False))
+    order = {stage: k for k, stage in enumerate(STAGES)}
+    return sorted(out, key=lambda each: order[each[0]])
 
 
 def diff(first: DerivationRecord, second: DerivationRecord) -> list[dict[str, Any]]:

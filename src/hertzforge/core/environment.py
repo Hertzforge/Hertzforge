@@ -25,7 +25,7 @@ import math
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from .canonical import text
+from .canonical import checked_choice, digest, now, text
 
 #: the kinds of event, and what each is specified as
 KINDS = {'random': 'an autospectral density',
@@ -108,6 +108,31 @@ def marks_of(*objects: Any) -> dict[str, bool]:
             'predicted': any(each.startswith(PREDICTED) for each in said)}
 
 
+def _chosen(by: Any, values: Iterable[str]) -> dict[str, dict[str, Any]]:
+    """Who chose each of these values, and when: `by` is one choice for all
+    of them (`core.canonical.checked_choice`), or a mapping of a choice to
+    each, a person's where it has none."""
+    each = by if isinstance(by, Mapping) and 'by' not in by else None
+    at = now()
+    return {value: {**checked_choice(by if each is None else each.get(value, 'person')),
+                    'at': at} for value in values}
+
+
+def event_hash(event: Mapping[str, Any]) -> str:
+    """The SHA-256 of what an event says to a step: its kind, duration,
+    occurrences and location. Its name, its sources and who chose what are
+    left out."""
+    return digest({key: event.get(key)
+                   for key in ('kind', 'duration_s', 'occurrences', 'location')})
+
+
+def source_hash(source: Mapping[str, Any]) -> str:
+    """The SHA-256 of what an event says of a source: everything but its
+    name in the project and who chose what."""
+    return digest({key: source.get(key) for key in (
+        'class', 'label', 'inherited', 'predicted', 'sha256', 'weight', 'uncertainty_db')})
+
+
 class Environment:
     """A service life: its events, their sources, and what was issued.
 
@@ -122,11 +147,14 @@ class Environment:
     ----------
     events : list of dict
         In the order added, each with `name`, `kind`, `duration_s` (one
-        occurrence, in seconds), `occurrences`, `location` ('' for none)
-        and `sources`. Each source has `object` (its name in the
+        occurrence, in seconds), `occurrences`, `location` ('' for none),
+        `sources` and `chosen`, who gave each of those values and when
+        ({value: `by`, `name`, `approved_by`, `at`}; absent in one added
+        before it was kept). Each source has `object` (its name in the
         project), `class`, `label` ('SIM', 'HARDWARE' or None when not
         known), `inherited` and `predicted` (absent in one added before
-        they were kept), `sha256`, `weight` and `uncertainty_db`.
+        they were kept), `sha256`, `weight`, `uncertainty_db` and
+        `chosen`, of its class, weight and adder.
     specifications : list of dict
         What was issued, each with `name`, `event` and `revisions`; each
         revision with `revision` (A, B, ...), the names of the
@@ -152,7 +180,7 @@ class Environment:
         raise ValueError(f'the environment has no event {name!r}; its events: {held}')
 
     def add_event(self, name: str, kind: str, duration_s: float, occurrences: int = 1,
-                  location: str = '') -> str:
+                  location: str = '', by: Any = 'person') -> str:
         """Add an event to the life.
 
         Parameters
@@ -167,6 +195,10 @@ class Environment:
             How many times it happens in the life.
         location : str, optional
             Where on the article it applies: a location or a zone.
+        by : str or mapping, default 'person'
+            Who chose the values: 'person', 'agent' or 'default', a mapping
+            of `by`, `name` and `approved_by`, or one of those for each
+            value by its name.
 
         Returns
         -------
@@ -176,18 +208,21 @@ class Environment:
         name = _text(name, 'an event')
         if any(event['name'] == name for event in self.events):
             raise ValueError(f'the environment already has an event {name!r}')
+        chosen = _chosen(by, ('kind', 'duration_s', 'occurrences', 'location'))
         self.events.append({
             'name': name, 'kind': _event_kind(kind),
             'duration_s': _number(duration_s, "an event's duration in seconds", zero=False),
             'occurrences': _count(occurrences), 'location': text(location or '').strip(),
-            'sources': []})
+            'sources': [], 'chosen': chosen})
         return name
 
     def edit_event(self, name: str, *, new_name: str | None = None, kind: str | None = None,
                    duration_s: float | None = None, occurrences: int | None = None,
-                   location: str | None = None) -> str:
-        """Change an event; what is not given stays as it is. Returns its name.
-        A specification issued from the event follows a new name."""
+                   location: str | None = None, by: Any = 'person') -> str:
+        """Change an event; what is not given stays as it is, and who chose
+        it too: `by` is who changes the rest, as `add_event` takes it.
+        Returns its name. A specification issued from the event follows a
+        new name."""
         event = self.event(name)
         # everything is checked before anything is changed
         change: dict[str, Any] = {}
@@ -205,7 +240,10 @@ class Environment:
             change['occurrences'] = _count(occurrences)
         if location is not None:
             change['location'] = text(location).strip()
+        chosen = _chosen(by, (key for key in change if key != 'name'))
         event.update(change)
+        if chosen:
+            event['chosen'] = {**event.get('chosen', {}), **chosen}
         for issued in self.specifications:
             if issued['event'] == name:
                 issued['event'] = event['name']
@@ -224,7 +262,7 @@ class Environment:
 
     def add_source(self, event: str, name: str, obj: Any, source_class: str,
                    weight: float = 1.0, uncertainty_db: float = 0.0,
-                   made_from: Iterable[Any] = ()) -> dict[str, Any]:
+                   made_from: Iterable[Any] = (), by: Any = 'person') -> dict[str, Any]:
         """Name an object of the project as a source of an event.
 
         Its measured-or-simulated label, its content hash and whether it is
@@ -251,6 +289,8 @@ class Environment:
         made_from : iterable, optional
             The objects it was computed from, whose comments count as its
             own does.
+        by : str or mapping, default 'person'
+            Who chose its class, weight and adder, as `add_event` takes it.
 
         Returns
         -------
@@ -270,7 +310,8 @@ class Environment:
                   'sha256': content_hash(obj),
                   'weight': _number(weight, "a source's weight"),
                   'uncertainty_db': _number(uncertainty_db,
-                                            "a source's uncertainty adder in dB")}
+                                            "a source's uncertainty adder in dB"),
+                  'chosen': _chosen(by, ('class', 'weight', 'uncertainty_db'))}
         held['sources'].append(source)
         return source
 
@@ -308,6 +349,45 @@ class Environment:
         return next((source for each in self.events if each['name'] == event
                      for source in each['sources']
                      if source['object'] == name and source['sha256'] == sha256), None)
+
+    def used(self, event: str, reads: Iterable[Mapping[str, Any]]) -> dict[str, Any] | None:
+        """What a step that reads these objects (each a `name` and a
+        `sha256`) uses of an event, by hash: `event` (`event_hash`) and
+        `sources`, {name: `source_hash`} of those it lists. None when there
+        is no such event."""
+        held = next((each for each in self.events if each['name'] == event), None)
+        if held is None:
+            return None
+        sources = {read['name']: self.source_of(event, read['name'], read['sha256'])
+                   for read in reads}
+        return {'event': event_hash(held),
+                'sources': {name: source_hash(source) for name, source in sources.items()
+                            if source is not None}}
+
+    def _choices(self, event: str) -> list[tuple[str, str, dict[str, Any]]]:
+        held = self.event(event)
+        return [(of, value, chosen) for of, each in (
+            (event, held), *((source['object'], source) for source in held['sources']))
+            for value, chosen in each.get('chosen', {}).items()]
+
+    def unapproved(self, event: str) -> list[tuple[str, str]]:
+        """(the event's or the source's name, value) of every value of an
+        event and its sources that an agent chose and no person has
+        approved."""
+        return [(of, value) for of, value, chosen in self._choices(event)
+                if chosen['by'] == 'agent' and not chosen.get('approved_by')]
+
+    def approve(self, event: str, by: str) -> int:
+        """Record that the person `by` approves every value of an event and
+        its sources that an agent chose and nobody has approved yet; how
+        many there were."""
+        if not str(by or '').strip():
+            raise ValueError('an approval names the person who gives it')
+        by, waiting = text(by).strip(), set(self.unapproved(event))
+        for of, value, chosen in self._choices(event):
+            if (of, value) in waiting:
+                chosen['approved_by'] = by
+        return len(waiting)
 
     # ---- what is issued ----------------------------------------------------
 

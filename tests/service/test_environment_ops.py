@@ -10,6 +10,7 @@ import pytest
 
 from hertzforge import Project
 from hertzforge.core.data import HARDWARE, SIM, Psd
+from hertzforge.core.derivation import findings
 from hertzforge.report import derivation as told
 from hertzforge.service import acting, action_table, agent_levels, projects
 from hertzforge.service import ops_environment as env
@@ -525,6 +526,9 @@ def test_the_one_page_is_marked_for_simulated_and_inherited_data(project):
     run(project, 'project.add_environment_source', event='Cruise', source='Model',
         source_class='table')
     project.append_step('Record', 'sources', 'any', {}, {}, ['Model'])
+    (changed,) = [each[1] for each in findings(
+        project, project['Record'], project['Life'], project['Life'].event('Cruise'))]
+    project['Record'].accept(changed, 'A. Person')
     marks = told.sheet(issued(project, specification()), None, project)['marks']
     # Flight 1 is not what the event listed any more, so nothing says what it is
     assert marks == ['Simulated data is in it: `Model`, `Flight 1`',
@@ -560,7 +564,7 @@ def test_nothing_is_said_to_be_absent_that_something_leaves_open(project):
     simulated source of the event that no step names, an event with no sources."""
     def marks(spec, reads):
         fresh = Project('Other')
-        for name in ('Flight 1', 'Model', 'Life'):
+        for name in ('Flight 1', 'Flight 2', 'Model', 'Life'):
             fresh.add(name, project[name])
         fresh.start_derivation('Life', 'Cruise', 'Record')
         fresh.add('Spec', spec)
@@ -880,3 +884,131 @@ def test_a_revision_of_a_record_as_issued_says_nothing_of_it(project):
     run(project, 'project.start_derivation', event='Cruise', revises='Record', name='Next')
     assert project['Next'].supersedes == {'specification': 'Spec', 'revision': 'A',
                                           'sha256': record.seal}
+
+
+def waiting(project, name='Record'):
+    record, life = project[name], project['Life']
+    return [each[1] for each in findings(project, record, life, life.event('Cruise'))]
+
+
+def test_what_an_agent_sets_on_an_event_is_its_own_and_waits_for_a_person(project):
+    run(project, 'project.edit_environment_event', 'helper', event='Cruise', duration_s=7.0,
+        occurrences=3)
+    run(project, 'project.remove_environment_source', 'helper', event='Cruise', name='Flight 2')
+    run(project, 'project.add_environment_source', 'helper', event='Cruise', source='Flight 2',
+        source_class='field', weight=0.1)
+    event = project['Life'].event('Cruise')
+    assert {key: (held['by'], held.get('name')) for key, held in event['chosen'].items()} == {
+        'kind': ('person', None), 'location': ('person', None),
+        'duration_s': ('agent', 'helper'), 'occurrences': ('agent', 'helper')}
+    chosen = event['sources'][1]['chosen']
+    assert [chosen[key]['by'] for key in ('class', 'weight', 'uncertainty_db')] == [
+        'agent', 'agent', 'default']
+    assert all(held['at'] for held in chosen.values())
+    assert any('duration_s of Cruise' in each and 'weight of Flight 2' in each
+               for each in waiting(project))
+    project.add('Spec', specification())
+    project.append_step('Record', 'combine', 'any', {}, {}, ['Flight 1', 'Flight 2'], ['Spec'])
+    with pytest.raises(ProtocolError, match='an agent chose duration_s of Cruise'):
+        run(project, 'project.issue_derivation', by='A. Person')
+    with pytest.raises(ValueError, match='no person has approved it'):
+        project.issue_derivation('Record', 'A. Person')
+    assert project['Life'].unapproved('Cruise') and not project['Record'].frozen
+    run(project, 'project.issue_derivation', by='A. Person', approve_agent=True)
+    held = project['Record'].event_held
+    assert held['chosen']['duration_s'] == {**event['chosen']['duration_s'],
+                                            'approved_by': 'A. Person'}
+    text = '\n'.join(b['text'] for b in told.derivation_blocks(project) if b['kind'] == 'text')
+    assert ('Event `Cruise`, `duration_s`: `7.0`, chosen by an agent (`helper`), approved by '
+            '`A. Person`') in text
+    assert 'Source `Flight 2`, `weight`: `0.1`, chosen by an agent' in text
+    assert 'Source `Flight 2`, `uncertainty_db`: `0.0`' in text
+
+
+def test_an_event_changed_after_a_step_used_it_blocks_the_issue(project):
+    project.add('Spec', specification())
+    project.append_step('Record', 'combine', 'any', {}, {}, ['Flight 1'], ['Spec'])
+    used = project['Record'].steps[0]['environment']
+    assert set(used['sources']) == {'Flight 1'} and waiting(project) == []
+    run(project, 'project.edit_environment_event', event='Cruise', duration_s=7.0)
+    (said,) = waiting(project)
+    assert said.startswith('The event Cruise was changed after step 1 used it (')
+    with pytest.raises(ProtocolError, match='The event Cruise was changed after step 1'):
+        run(project, 'project.issue_derivation', by='A. Person')
+    assert not project['Record'].frozen
+    # put back as it was, nothing has changed
+    run(project, 'project.edit_environment_event', event='Cruise', duration_s=60.0)
+    assert waiting(project) == []
+    run(project, 'project.edit_environment_event', event='Cruise', duration_s=7.0)
+    project['Record'].accept(said, 'A. Person', 'The levels do not depend on it.')
+    assert waiting(project) == []
+    run(project, 'project.edit_environment_event', event='Cruise', duration_s=8.0)
+    assert len(waiting(project)) == 1, 'accepting one change does not accept the next'
+    run(project, 'project.edit_environment_event', event='Cruise', duration_s=7.0)
+    run(project, 'project.issue_derivation', by='A. Person')
+    assert said in str(told.content(project['Record'], project['Life'], project)['acceptances'])
+
+
+def test_a_source_reweighed_after_a_step_used_it_blocks_until_the_step_is_done_again(project):
+    project.add('Spec', specification())
+    project.append_step('Record', 'combine', 'any', {}, {}, ['Flight 1'], ['Spec'])
+    project['Life'].remove_source('Cruise', 'Flight 1')
+    assert 'not listed now' in waiting(project)[0]
+    run(project, 'project.add_environment_source', event='Cruise', source='Flight 1',
+        source_class='field', weight=0.5)
+    (said,) = waiting(project)
+    assert said.startswith('What the event says of Flight 1 was changed after step 1 used it (')
+    project.append_step('Record', 'combine', 'any', {}, {}, ['Flight 1'], ['Spec'])
+    assert waiting(project) == []
+    run(project, 'project.issue_derivation', by='A. Person')
+
+
+def test_a_step_on_what_a_changed_step_made_waits_with_it(project):
+    project.add('Spec', specification())
+    project.append_step('Record', 'reduce', 'any.reduce', {}, {}, ['Flight 1'], ['Flight 2'])
+    project.append_step('Record', 'combine', 'any.combine', {}, {}, ['Flight 2'], ['Spec'])
+    project['Life'].remove_source('Cruise', 'Flight 1')
+    assert 'after steps 1, 2 used it' in waiting(project)[0]
+
+
+def test_a_source_changed_after_it_was_listed_blocks_the_issue(project):
+    project['Flight 1'].ordinate[0, 0] *= 2.0
+    project.add('Spec', specification())
+    project.append_step('Record', 'combine', 'any', {}, {}, ['Flight 1'], ['Spec'])
+    (said,) = waiting(project)
+    assert said.startswith('Flight 1 changed since it was added')
+    with pytest.raises(ProtocolError, match='Flight 1 changed since it was added'):
+        run(project, 'project.issue_derivation', by='A. Person')
+    project['Record'].accept(said, 'A. Person')
+    run(project, 'project.issue_derivation', by='A. Person')
+    limits = told.content(project['Record'], project['Life'], project)['limits']
+    assert any('another content than the source the event lists' in each for each in limits)
+
+
+def test_a_second_revision_of_a_says_that_b_was_issued_since(project):
+    issued(project, specification())
+    for name in ('One', 'Two'):
+        run(project, 'project.start_derivation', event='Cruise', revises='Record', name=name)
+        project.add(f'Spec {name}', specification())
+        project.append_step(name, 'combine', 'any', {}, {}, ['Flight 1'], [f'Spec {name}'])
+    run(project, 'project.issue_derivation', derivation='One', by='A. Person')
+    (said,) = waiting(project, 'Two')
+    assert said == 'Revision B was issued after revision A, which this one starts from'
+    with pytest.raises(ProtocolError, match='Revision B was issued after revision A'):
+        run(project, 'project.issue_derivation', derivation='Two', by='A. Person')
+    project['Two'].accept(said, 'A. Person', 'Its change is made here as well.')
+    run(project, 'project.issue_derivation', derivation='Two', by='A. Person')
+    assert project['Two'].revision == 'C'
+
+
+def test_a_step_recorded_before_the_environment_was_kept_waits_for_nothing(project):
+    project.add('Spec', specification())
+    project.append_step('Record', 'combine', 'any', {}, {}, ['Flight 1'], ['Spec'])
+    del project['Record']._steps[0]['environment']
+    for each in project['Life'].event('Cruise')['sources']:
+        del each['chosen']
+    del project['Life'].event('Cruise')['chosen']
+    run(project, 'project.edit_environment_event', event='Cruise', duration_s=7.0)
+    assert waiting(project) == []
+    run(project, 'project.issue_derivation', by='A. Person')
+    assert told.derivation_blocks(project)

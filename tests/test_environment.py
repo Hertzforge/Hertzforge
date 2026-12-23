@@ -9,7 +9,7 @@ import pytest
 from hertzforge import Project
 from hertzforge.core.author import SpecificationDraft
 from hertzforge.core.data import HARDWARE, SIM, Psd
-from hertzforge.core.derivation import replay
+from hertzforge.core.derivation import findings, replay
 from hertzforge.core.environment import (
     CHANGED,
     KINDS,
@@ -75,7 +75,8 @@ def test_two_environments_and_three_specifications_survive_a_save(two_lives, tmp
     source = held['Carriage'].event('Climb')['sources'][1]
     assert source == {'object': 'Model', 'class': 'model', 'label': SIM, 'weight': 0.5,
                       'uncertainty_db': 1.5, 'sha256': content_hash(p['Model']),
-                      'inherited': False, 'predicted': True}
+                      'inherited': False, 'predicted': True, 'chosen': source['chosen']}
+    assert set(source['chosen']) == {'class', 'weight', 'uncertainty_db'}
     for life in held.environments:
         for issued in life.specifications:
             (revision,) = issued['revisions']
@@ -155,8 +156,11 @@ def test_events_are_added_edited_and_removed():
         life.edit_event('Landing', new_name='Cruise', duration_s=5.0)
     assert life.event('Landing')['duration_s'] == 0.02, 'a refused edit changes nothing'
     assert life.edit_event('Cruise', new_name='Loiter', occurrences=12) == 'Loiter'
+    chosen = life.event('Loiter')['chosen']
+    assert {key: held['by'] for key, held in chosen.items()} == dict.fromkeys(
+        ('kind', 'duration_s', 'occurrences', 'location'), 'person')
     assert life.event('Loiter') == {
-        'name': 'Loiter', 'kind': 'random', 'duration_s': 60.0, 'occurrences': 12,
+        'chosen': chosen, 'name': 'Loiter', 'kind': 'random', 'duration_s': 60.0, 'occurrences': 12,
         'location': 'Bay 1', 'sources': []}
     assert [each['total_s'] for each in life.plan()] == [720.0, 0.02]
     assert [each['needs'] for each in life.plan()] == ['it has no sources'] * 2
@@ -404,3 +408,11 @@ def test_the_services_own_edits_refuse_an_issued_specification():
         with pytest.raises(ProtocolError, match='does not change'):
             call(state, params)
     assert {name: content_hash(p[name]) for name in was} == was
+
+
+def test_a_renamed_source_is_still_the_one_a_step_used():
+    p = chained()
+    p.rename('X', 'First')
+    p['Life'].edit_event('Cruise', new_name='Loiter')
+    p['Open'].event = 'Loiter'
+    assert findings(p, p['Open'], p['Life'], p['Life'].event('Loiter')) == []

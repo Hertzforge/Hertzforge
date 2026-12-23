@@ -11714,7 +11714,8 @@ class Project(dict):
         return self.add(name, Environment(title, notes))
 
     def add_source(self, environment: Any, event: str, source: Any, source_class: str,
-                   weight: float = 1.0, uncertainty_db: float = 0.0) -> str:
+                   weight: float = 1.0, uncertainty_db: float = 0.0,
+                   by: Any = 'person') -> str:
         """Name an object of the project as a source of an environment's
         event (`Environment.add_source`).
 
@@ -11731,6 +11732,9 @@ class Project(dict):
             Its weight in a combination that weighs its sources.
         uncertainty_db : float, default 0
             Decibels a combination adds to it.
+        by : str or mapping, default 'person'
+            Who chose its class, weight and adder
+            (`Environment.add_event`).
 
         Returns
         -------
@@ -11742,7 +11746,7 @@ class Project(dict):
         if isinstance(self[source], (Environment, DerivationRecord)):
             raise ValueError(f'{source!r} holds no data to derive from')  # noqa: TRY004
         held.add_source(event, source, self[source], source_class, weight, uncertainty_db,
-                        self._made_from(source))
+                        self._made_from(source), by)
         return source
 
     def _made_from(self, name: str) -> list[Any]:
@@ -11872,9 +11876,13 @@ class Project(dict):
         read = [{**self._said_of_source(record, each['name'], each['sha256']), **each}
                 if isinstance(each, Mapping) and each.get('name') and each.get('sha256')
                 else each for each in read]
+        life = self.get(record.environment)
+        used = (life.used(record.event, (each for each in read if isinstance(each, Mapping)
+                                         and each.get('name') and each.get('sha256')))
+                if isinstance(life, Environment) else None)
         return record.append_step(stage, operation, params, chosen, read,
                                   [entry(each) for each in produced], note, references,
-                                  quality, presets)
+                                  quality, presets, used)
 
     def issue_derivation(self, derivation: Any, by: str,
                          specification: Any = None, *, approve_agent: bool = False) -> str:
@@ -11884,7 +11892,10 @@ class Project(dict):
         The specification leaves the object group of what it was derived
         from and joins its environment's, so two environments that share a
         source stay two groups. One already issued from another
-        environment, or as another specification, is refused.
+        environment, or as another specification, is refused. So is an
+        issue while anything waits for a person (`core.derivation.findings`):
+        a source, an event or an input changed since a step used it, until
+        the step is done again or a person accepts the finding by its name.
 
         Parameters
         ----------
@@ -11895,20 +11906,21 @@ class Project(dict):
             The specification issued; what the last step produced when
             omitted.
         approve_agent : bool, default False
-            Whether `by` approves every value an agent chose; without it, a
-            record holding one is refused.
+            Whether `by` approves every value an agent chose, in the record
+            and of the event and its sources; without it, an issue that
+            rests on one is refused.
 
         Returns
         -------
         str
             The revision issued.
         """
-        from .core.derivation import next_revision
+        from .core.derivation import findings, next_revision
         from .core.environment import content_hash
 
         name, record = self._of_kind(derivation, DerivationRecord, 'a derivation record')
         environment, held = self._of_kind(record.environment, Environment, 'an environment')
-        held.event(record.event)
+        event = held.event(record.event)
         if specification is None:
             steps = record.steps
             made = steps[-1]['produced'] if steps else []
@@ -11930,14 +11942,29 @@ class Project(dict):
                     for revision in each['revisions']):
                 raise ValueError(f'{specification!r} was already issued from {other!r}, and a '
                                  'specification belongs to one environment')
+        now = content_hash(self[specification])
+        if entry is not None and any(revision['specification'] == specification
+                                     and revision['sha256'] != now
+                                     for revision in entry['revisions']):
+            raise ValueError(f'{specification!r} is what an earlier revision issued and has '
+                             'changed since; give this revision\'s a name of its own')
+        for _stage, finding, action, accepts in findings(self, record, held, event):
+            if accepts:
+                raise ValueError(f'{finding}. {action}, or a person accepts the finding by this '
+                                 'name')
+        waiting = held.unapproved(record.event)
+        if waiting and not approve_agent:
+            raise ValueError('an agent chose ' + ', '.join(
+                f'{value} of {of}' for of, value in waiting) + ', and no person has approved it')
         if approve_agent:
             # tried on a copy, so a refused issue leaves no approval behind
             trial = copy.deepcopy(record)
             trial.approve(by)
-            trial.issue(by, specification, content_hash(self[specification]))
+            trial.issue(by, specification, now)
             record.approve(by)
+            held.approve(record.event, by)
         revision = record.issue(
-            by, specification, content_hash(self[specification]),
+            by, specification, now,
             next_revision(None if entry is None else entry['revisions'][-1]['revision']),
             held.event(record.event))
         held.list_issued(record, name, entry)

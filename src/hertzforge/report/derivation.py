@@ -187,7 +187,8 @@ def content(record: DerivationRecord, environment: Environment | None = None,
         the steps said of the records they read, a step to an entry),
         `stages` (every step, by stage), `statistics` (the combine
         stage's parameters), `margin` (the margin and duration stage's),
-        `presets`, `choices` and `defaults` (each parameter by who chose
+        `environment_choices` (`of` the event or a source, `param`,
+        `value` and who chose it and when), `presets`, `choices` and `defaults` (each parameter by who chose
         it), `acceptances`, `references`, `limits` (what the
         specification does not cover and what was not checked) and
         `reproduce`.
@@ -202,6 +203,11 @@ def content(record: DerivationRecord, environment: Environment | None = None,
     reads = {(entry['name'], entry['sha256']): entry for step in reversed(steps)
              for entry in step['reads']}
     marks = _marked(record)
+    on_event = [{'of': of, 'param': name, 'value': each.get(name), **who}
+                for of, each in ((f'Event {_said(record.event)}', held),
+                                 *((f'Source {_said(source["object"])}', source)
+                                   for source in held.get('sources', ())))
+                for name, who in each.get('chosen', {}).items()]
 
     quality = [{'step': k + 1, 'operation': step['operation'], **entry}
                for k, step in enumerate(steps) for entry in step.get('quality', ())]
@@ -297,7 +303,7 @@ def content(record: DerivationRecord, environment: Environment | None = None,
         **{key: [{'step': each['step'], 'operation': each['operation'],
                   'params': each['params']} for each in stages[stage]]
            for key, stage in (('statistics', 'combine'), ('margin', 'margin_duration'))},
-        'presets': presets, 'choices': choices, 'defaults': defaults, 'acceptances': record.acceptances,
+        'environment_choices': on_event, 'presets': presets, 'choices': choices, 'defaults': defaults, 'acceptances': record.acceptances,
         'references': list(dict.fromkeys(each for step in steps
                                          for each in (
                                              *step['references'],
@@ -634,9 +640,15 @@ def blocks_from(held: Mapping[str, Any], name: str) -> list[dict[str, Any]]:
         ('### Steps', [said for _k, said in sorted(done)]),
         ('### Statistics', statistics),
         ('### Presets', [f'Step {each["step"]}: {_preset(each)}' for each in held['presets']]),
-        ('### Values Chosen', [f'{given(each)}, chosen by {_who(each)}'
-                               for each in held['choices']]),
-        ('### Defaults Used', [given(each) for each in held['defaults']]),
+        ('### Values Chosen', [
+            *(f'{each["of"]}, {_said(each["param"])}: {_said(each["value"])}, chosen by '
+              f'{_who(each)}, {each["at"]}' for each in held['environment_choices']
+              if each['by'] != 'default'),
+            *(f'{given(each)}, chosen by {_who(each)}' for each in held['choices'])]),
+        ('### Defaults Used', [
+            *(f'{each["of"]}, {_said(each["param"])}: {_said(each["value"])}'
+              for each in held['environment_choices'] if each['by'] == 'default'),
+            *map(given, held['defaults'])]),
         ('### Acceptances', [f'{_said(each["finding"])}, accepted by {_said(each["by"])}, '
                              f'{each["at"]}' + (f': {_said(each["text"])}' if each['text'] else '')
                              for each in held['acceptances']]),
