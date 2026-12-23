@@ -5,8 +5,9 @@ requests.
 `article_model.response` forms a level's frequency response and coherence to
 draw; `article_model.convert` makes a model of the identification a MIMO Random
 run saved; `article_model.simulate` computes one from a plant file, which is a
-simulated structure's definition and no measurement. The format, the formulas
-and the refusals are `hertzforge.io.article_model`'s. These requests only read
+simulated structure's definition and no measurement. `article_model.ledger`
+reads the record of the checks made of a model, and `article_model.verdict` says
+how its own last one came out. The format, the formulas and the refusals are `hertzforge.io.article_model`'s. These requests only read
 and write files: the analysis service never drives a station.
 """
 
@@ -26,7 +27,8 @@ from .protocol import bad_request, core_refusals, not_found, refused
 
 #: the requests on article models
 ARTICLE_MODEL_METHODS = ('article_model.read', 'article_model.response',
-                         'article_model.convert', 'article_model.simulate')
+                         'article_model.convert', 'article_model.simulate',
+                         'article_model.ledger', 'article_model.verdict')
 
 #: the params each takes, and what each must be: a type, or a list of one
 _NUMBER, _WHOLE = (int, float), (int,)
@@ -41,11 +43,14 @@ PARAMS: dict[str, dict[str, Any]] = {
     'article_model.simulate': {'path': str, 'out': str, 'sample_rate_hz': _NUMBER,
                                'frame_length': _WHOLE, 'band_hz': [_NUMBER],
                                'levels_db': [_NUMBER], 'reference_rms': [_NUMBER],
-                               'controls': [_WHOLE], 'frames': _WHOLE}}
+                               'controls': [_WHOLE], 'frames': _WHOLE},
+    'article_model.ledger': {'path': str, 'model': str},
+    'article_model.verdict': {'path': str, 'model': str}}
 #: the params each needs
 NEEDED = {'article_model.read': ('path',), 'article_model.response': ('path',),
           'article_model.convert': ('path', 'folder', 'out'),
-          'article_model.simulate': ('path', 'out', 'sample_rate_hz', 'frame_length', 'band_hz')}
+          'article_model.simulate': ('path', 'out', 'sample_rate_hz', 'frame_length', 'band_hz'),
+          'article_model.ledger': ('path',), 'article_model.verdict': ('path',)}
 
 #: the most curves one plot is given
 CURVES = 24
@@ -71,6 +76,8 @@ def _answer(method: str, given: dict[str, Any]) -> dict[str, Any]:
         return summary(article_model_convert.from_identification(
             given['path'], given['folder'], given['out'], name=given.get('name'),
             serial=given.get('serial'), quantity_units=given.get('quantity_units')))
+    if method in ('article_model.ledger', 'article_model.verdict'):
+        return checks(method, given)
     if len(given['band_hz']) != 2:
         raise bad_request(f'{method} "band_hz" is the band\'s two ends')
     kept = {key: given[name] for key, name in
@@ -142,6 +149,21 @@ def summary(model: article_model.ArticleModel) -> dict[str, Any]:
     if 'unit' in identity:
         out['unit'] = identity['unit']
     return out
+
+
+def checks(method: str, given: Mapping[str, Any]) -> dict[str, Any]:
+    """A model's check ledger, or the verdict of its last own entry."""
+    ledger = article_model.read_ledger(given['path'])
+    if given.get('model', ledger['model']) != ledger['model']:
+        raise refused(f'{given["path"]} is the ledger of {ledger["model"]}, not of '
+                      f'{given["model"]}')
+    last = article_model.last_own(ledger)
+    out = {'path': given['path'], 'model': ledger['model'],
+           'newer': ledger['format_minor'] > article_model.FORMAT_MINOR,
+           'verdict': article_model.last_verdict(ledger)}
+    if method == 'article_model.verdict':
+        return {**out, 'entry': last, 'checks': len(ledger['entries'])}
+    return {**out, 'own': None if last is None else last['seq'], 'entries': ledger['entries']}
 
 
 def _chosen(rows: list[dict[str, Any]], asked: list[int] | None, what: str) -> list[int]:

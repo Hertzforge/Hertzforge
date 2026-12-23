@@ -83,7 +83,44 @@ def _header(*, gauges=2, drives=2, diagonal=0, lines=6, seed=1, coherent=False):
         'surveys': {'reference_level': 0,
                     'gates': {'current_below': 0.05, 'changed_above': 0.1, 'basis': 'floor'}},
         'validity': {'band': [4, 4 + lines], 'highest': {'overall_db': overall, 'gauges': rms}}}
-    return header, h, g
+    return _stated(header), h, g
+
+
+def _stated(header, controlled=lambda autos: autos[:, :1]):
+    """The header with every random level's figures worked out from its arrays,
+    and the highest from those: `controlled` gives the controlled quantities'
+    autospectra of the gauges'."""
+    def diagonal(upper):
+        n = int((np.sqrt(8 * upper.shape[1] + 1) - 1) / 2)
+        return upper[:, np.equal(*np.triu_indices(n))].real
+
+    def rms(autos):
+        return np.sqrt(header['grid']['df_hz'] * autos.sum(axis=0)).tolist()
+
+    for level in header['levels']:
+        matrices = level['random']['matrices']
+        full = diagonal(matrices['response'])
+        autos = np.hstack([full, matrices.get('response_diagonal', full[:, :0])])
+        gauges = rms(autos)
+        gauges += [None] * (matrices['cross'].shape[1] - len(gauges))
+        mean = np.mean(np.square(rms(controlled(autos))))
+        level['reached'].update(gauges=gauges, overall_db=float(10 * np.log10(mean)))
+        level['drive_rms_v'] = rms(diagonal(matrices['drive']))
+    header['validity']['highest'] = am.highest_reached(
+        [level['reached'] for level in header['levels']])
+    return header
+
+
+def _taken_apart(model):
+    """A model's header as `write` takes one, its arrays in place."""
+    def put(value):
+        if isinstance(value, dict) and 'dtype' in value:
+            return np.array(model.array(value))
+        if isinstance(value, dict):
+            return {key: put(item) for key, item in value.items()}
+        return [put(item) for item in value] if isinstance(value, list) else value
+    own = ('format', 'format_minor', 'content_hash', 'binary', 'convention')
+    return put({key: value for key, value in model.header.items() if key not in own})
 
 
 @pytest.fixture
@@ -154,6 +191,22 @@ def test_the_levels_helpers():
         model.response(2)
 
 
+@pytest.mark.parametrize('low, high, middle', [(-12.0, -6.0, -9.0), (-12.3, -6.1, -9.2)])
+def test_halfway_between_two_levels_is_the_lower_one(folder, low, high, middle):
+    def reach(header):
+        for level, db in zip(header['levels'], (low, high)):
+            level['reached']['overall_db'] = db
+        header['validity']['highest']['overall_db'] = high
+    _rehash(folder, reach)
+    model = am.read(folder)
+    assert model.nearest_level(middle).level == 0
+    assert model.nearest_level(middle + 1e-9).level == 1
+    # whichever was measured first
+    levels = model.header['levels']
+    levels[0]['reached'], levels[1]['reached'] = levels[1]['reached'], levels[0]['reached']
+    assert model.nearest_level(middle).level == 1
+
+
 def test_a_tie_goes_to_the_later_level(folder):
     def tie(header):
         header['levels'][0]['reached']['overall_db'] = header['levels'][1]['reached']['overall_db']
@@ -188,6 +241,26 @@ def test_every_bad_model_is_refused(tmp_path, case):
     (tmp_path / 'model.bin').write_bytes(raw)
     with pytest.raises(am.ArticleModelError):
         am.read(tmp_path)
+
+
+@pytest.mark.parametrize('case', BAD['writer_cases'], ids=lambda case: case['why'])
+def test_a_model_that_misstates_its_matrices_is_read_and_not_written(tmp_path, case):
+    text, raw = _edited(case)
+    (tmp_path / 'model.json').write_bytes(text.encode('utf-8'))
+    (tmp_path / 'model.bin').write_bytes(raw)
+    model = am.read(tmp_path)
+    with pytest.raises(am.ArticleModelError, match='the matrices give'):
+        am.write(tmp_path / 'again', _taken_apart(model))
+    assert not (tmp_path / 'again').exists()
+
+
+@pytest.mark.parametrize('name', ['article_model', 'article_model_partial'])
+def test_a_golden_model_is_one_the_writer_writes(tmp_path, name):
+    model = am.read(GOLDEN.with_name(name))
+    again = am.write(tmp_path / 'again', _taken_apart(model))
+    for level in model.random_levels:
+        assert np.array_equal(again.response(level).frf, model.response(level).frf,
+                              equal_nan=True)
 
 
 @pytest.mark.parametrize('name', ['article_model', 'article_model_partial'])
@@ -278,6 +351,9 @@ CROSS = ('levels', 0, 'random', 'matrices', 'cross')
     (_set('format', value='hertzforge-article-model/2'), 'reads "hertzforge-article-model/1"'),
     (_set('identity', 'colour', value='red'), 'identity.colour is not a member'),
     (_set('provenance', 'made_by', value='simulated'), 'provenance.made_by'),
+    (_set('provenance', 'made_by', value='computed'), 'converted_from'),
+    (_set('station_limits', value=[{'channel': 4, 'source': 'entered', 'voltage_rms_v': 1}] * 2),
+     'station_limits names one channel twice'),
     (_set('binary', 'bytes', value=13248), 'is 13256 bytes'),
     (_set(*CROSS, 'dtype', value='f8'), 'dtype'),
     (_set(*CROSS, 'shape', value=[20, 2, 3]), r'cross has the shape \[20, 2, 3\]'),
@@ -296,6 +372,20 @@ def test_a_header_that_does_not_hold_together_is_refused(folder, change, message
     _rehash(folder, change)
     with pytest.raises(am.ArticleModelError, match=message):
         am.read(folder)
+
+
+def test_an_amplifiers_gain_may_be_a_gauges(folder):
+    _rehash(folder, _set('identity', 'setup', 'declared', 'amplifier_gains', 0, 'channel', value=1))
+    assert am.read(folder).ignored == ()
+
+
+def test_a_later_minor_version_may_hold_arrays_not_known_here(folder):
+    raw = (folder / 'model.bin').read_bytes() + bytes(16)
+    _rehash(folder, binary=raw)
+    with pytest.raises(am.ArticleModelError, match='belong to no array'):
+        am.read(folder)
+    _rehash(folder, _set('format_minor', value=1))
+    assert np.allclose(am.read(folder).response(0).frf, MADE.truth(0))
 
 
 def _spoiled(folder, pointer, values):
@@ -462,7 +552,7 @@ def test_one_array_in_two_places_is_stored_once_and_blocks_have_no_gaps(tmp_path
     header['levels'].append(copy.deepcopy(header['levels'][0]))
     matrices = header['levels'][0]['random']['matrices']
     header['levels'][1]['random']['matrices'] = {**matrices, 'noise': matrices['response']}
-    model = am.write(tmp_path, header)
+    model = am.write(tmp_path, _stated(header))
     held = [level['random']['matrices'] for level in model.levels]
     assert held[0]['response'] == held[1]['response'] == held[1]['noise']
     pointers = {json.dumps(p) for h in held for p in h.values()}
@@ -482,10 +572,22 @@ def test_with_one_drive_the_coherence_is_the_ordinary_one(tmp_path):
     header, _, g = _header(gauges=1, drives=1)
     model = am.write(tmp_path, header)
     assert np.allclose(model.response(0).frf[:, 0, 0], g[:, 0, 1] / g[:, 1, 1])
-    assert np.allclose(model.ordinary_coherence(0)[:, 0],
+    assert np.allclose(model.ordinary_coherence(0)[:, 0, 0],
                        np.abs(g[:, 0, 1]) ** 2 / (g[:, 0, 0] * g[:, 1, 1]).real)
-    with pytest.raises(ValueError, match='2 drives'):
-        am.read(GOLDEN).ordinary_coherence(0)
+    assert np.allclose(model.ordinary_coherence(0)[:, :, 0], model.multiple_coherence(0))
+
+
+def test_with_several_drives_the_ordinary_coherence_is_pairwise(tmp_path):
+    header, _, g = _header(diagonal=1)
+    model = am.write(tmp_path, header)
+    pairwise = model.ordinary_coherence(0)
+    power = np.einsum('lii->li', g).real
+    for gauge in range(3):
+        for drive in range(2):
+            assert np.allclose(pairwise[:, gauge, drive], np.abs(g[:, gauge, 3 + drive]) ** 2
+                               / (power[:, gauge] * power[:, 3 + drive]))
+    # a drive explains no more alone than all of them do together
+    assert (pairwise <= model.multiple_coherence(0)[:, :, None] + 1e-12).all()
 
 
 def test_a_fitted_delay_is_taken_out(tmp_path):
@@ -510,36 +612,113 @@ def _one_drive_silent(header):
     return matrices
 
 
-def test_a_drive_that_never_played_is_a_direction_not_measured(tmp_path):
+def test_a_drive_that_never_played_is_a_direction_not_measured(tmp_path, monkeypatch):
     header, _, _ = _header(coherent=True)
     matrices = _one_drive_silent(header)
+    _stated(header)
     with pytest.raises(am.ArticleModelError, match='no record of the directions'):
-        am.write(tmp_path, header)
+        am.write(tmp_path / 'refused', header)
+    # one written all the same is read, with the lines marked
+    with monkeypatch.context() as patch:
+        patch.setattr(am, '_check_written', lambda model: None)
+        am.write(tmp_path / 'bare', header)
     matrices['directions'] = np.repeat(np.eye(2, dtype=complex)[None], 6, axis=0)
     matrices['direction_source'] = np.tile(np.array([0, -1], dtype=np.int32), (6, 1))
     header['levels'][0]['random']['direction_floor'] = 1e-12
-    formed = am.write(tmp_path, header).response(0)
-    assert not formed.complete.any() and np.isnan(formed.frf).all()
-    assert (formed.measured == [True, False]).all()
+    am.write(tmp_path / 'recorded', header)
+    for name in ('bare', 'recorded'):
+        formed = am.read(tmp_path / name).response(0)
+        assert not formed.complete.any() and np.isnan(formed.frf).all()
+        assert (formed.measured == [True, False]).all()
+
+
+def _two_levels():
+    """A level that drove both drives, and one that drove the first alone and
+    carries the other."""
+    header, _, _ = _header(coherent=True)
+    header['levels'].append(copy.deepcopy(header['levels'][0]))
+    second = {'levels': header['levels'][1:]}
+    matrices = _one_drive_silent(second)
+    matrices['directions'] = np.repeat(np.eye(2, dtype=complex)[None], 6, axis=0)
+    matrices['direction_source'] = np.tile(np.array([1, 0], dtype=np.int32), (6, 1))
+    header['levels'][1]['random']['direction_floor'] = 1e-3
+    return _stated(header)
+
+
+def _source(value):
+    def change(random):
+        random['matrices']['direction_source'][3, 1] = value
+    return change
+
+
+def _turned(random):
+    c, s = np.cos(0.1), np.sin(0.1)
+    random['matrices']['directions'][2] = [[c, -s], [s, c]]
+
+
+def _swapped(random):
+    random['matrices']['directions'][2] = [[0, 1], [1, 0]]
+    random['matrices']['direction_source'][2] = [0, 1]
+
+
+@pytest.mark.parametrize('change, message', [
+    (_source(-1), 'last earlier level'),
+    (_turned, 'not eigenvectors'),
+    (_swapped, 'order of power'),
+    (lambda random: random.update(direction_floor=1.5), 'direction_floor'),
+    (lambda random: random['delay'].update(applied_s=1e-3), 'fits so far'),
+    (lambda random: random['delay'].update(fitted_s=1e-3, strength=0.9), 'fits so far'),
+])
+def test_a_writer_keeps_the_rules_a_reader_does_not_check(tmp_path, change, message):
+    header = _two_levels()
+    am.write(tmp_path / 'right', header)
+    change(header['levels'][1]['random'])
+    with pytest.raises(am.ArticleModelError, match=message):
+        am.write(tmp_path / 'wrong', header)
+    assert not (tmp_path / 'wrong').exists()
+
+
+def test_the_delay_applied_is_the_strongest_fits(tmp_path):
+    header, _, _ = _header()
+    header['levels'] += [copy.deepcopy(header['levels'][0]) for _ in range(3)]
+    # the second fit is as strong and later, and the third weaker: the first stands
+    for level, late, strength in zip(header['levels'][1:], (1e-3, 2e-3, 3e-3), (0.9, 0.9, 0.5)):
+        level['random']['delay'].update(fitted_s=late, strength=strength, applied_s=1e-3)
+    am.write(tmp_path / 'right', header)
+    header['levels'][3]['random']['delay']['applied_s'] = 3e-3
+    with pytest.raises(am.ArticleModelError, match='fits so far'):
+        am.write(tmp_path / 'wrong', header)
+
+
+def test_a_fit_of_the_timing_level_is_read_and_not_written(tmp_path, folder):
+    def fitted(header):
+        header['levels'][0]['random']['delay'].update(fitted_s=0, strength=1)
+    _rehash(folder, fitted)
+    with pytest.raises(am.ArticleModelError, match='has a fitted_s'):
+        am.write(tmp_path / 'again', _taken_apart(am.read(folder)))
 
 
 def test_a_gauge_with_no_autospectrum_has_no_coherence(tmp_path):
     header, _, _ = _header(gauges=1, diagonal=1, drives=1)
     header['storage']['diagonal_gauges'] = []
     del header['levels'][0]['random']['matrices']['response_diagonal']
-    model = am.write(tmp_path, header)
+    model = am.write(tmp_path, _stated(header))
     coherence = model.multiple_coherence(0)
     assert np.isnan(coherence[:, 1]).all() and np.isfinite(coherence[:, 0]).all()
 
 
 def test_the_controlled_response_takes_both_transformations(tmp_path):
-    header, h, _ = _header(coherent=True)
+    header, h, g = _header(coherent=True)
     header['identity']['setup']['channels'][1]['role'] = 'control'
     t_r, t_d = np.array([[[0.5, 0.5j]]]), np.array([[[1.0 + 0j], [-1.0]]])
     header['identity']['setup']['transformations'] = {
         'response': {'rows': ['Z'], 'units': ['g'], 'columns': [11, 10], 'values': t_r},
         'drive': {'rows': [50, 51], 'columns': ['Turn'], 'values': t_d}}
-    model = am.write(tmp_path, header)
+    with pytest.raises(am.ArticleModelError, match='overall_db'):
+        am.write(tmp_path / 'untransformed', header)
+    taken = t_r @ g[:, 1::-1, 1::-1] @ np.conj(np.swapaxes(t_r, 1, 2))
+    model = am.write(tmp_path / 'model', _stated(header, lambda _: taken[:, 0].real))
+    assert np.allclose(model.controlled_autospectra(0), taken[:, 0].real)
     assert np.allclose(model.controlled_response(0), t_r @ h[:, [1, 0]] @ t_d)
     # with none, it is the control rows
     assert np.allclose(am.read(GOLDEN).controlled_response(0), MADE.truth(0)[:, :1])
@@ -668,6 +847,11 @@ def test_a_stored_entry_is_never_changed_removed_or_moved(tmp_path):
 
 @pytest.mark.parametrize('change, message', [
     ({'verdict': 'fine'}, 'verdict'),
+    ({'verdict': 'drifted'}, 'gives "current"'),
+    ({'gates': {'current_below': 0.2, 'changed_above': 0.1, 'basis': 'floor'}},
+     'current_below above changed_above'),
+    ({'sorting': [{'pattern': 'resonance_gone'}]}, 'appeared or went'),
+    ({'extent': {'kind': 'one_gauge'}}, 'extent'),
     ({'surplus': 1}, 'surplus is not a member'),
     ({'seq': 4}, 'not given'),
     ({'drive_rms_v': [1.0]}, 'drive_rms_v has 1 places'),
@@ -690,6 +874,7 @@ def test_the_last_verdict_is_of_the_models_own_setup():
     entries = [{**entry, 'verdict': 'drifted'},
                {**entry, 'setup': 'other_unit', 'verdict': 'compared_only'}]
     assert am.last_verdict({'entries': entries}) == 'drifted'
+    assert am.last_own({'entries': entries}) == entries[0]
     assert am.last_verdict({'entries': entries[1:]}) is None
     assert am.setup_sha256(am.read(GOLDEN).header['identity']['setup']) == (
         entry['checked']['setup_sha256'])

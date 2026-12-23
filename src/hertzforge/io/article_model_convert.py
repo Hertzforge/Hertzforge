@@ -36,7 +36,9 @@ from .article_model import (
     _need,
     _parse,
     _unpacked,
+    band_rms,
     highest_reached,
+    overall_db,
     packed,
     write,
 )
@@ -199,8 +201,8 @@ def _converted(saved: SavedIdentification, folder: run_folder.RunFolder, name: s
         t = transform['response']['values'][0]
         controlled = t @ control @ t.conj().T
     level_reference = _level_reference(folder, setup, df)
-    reached = _band_rms(np.einsum('lii->li', controlled).real, df)
-    gauges = [*_band_rms(np.einsum('lii->li', control).real, df).tolist(), *[None] * n_l]
+    reached = band_rms(np.einsum('lii->li', controlled).real, df)
+    gauges = [*band_rms(np.einsum('lii->li', control).real, df).tolist(), *[None] * n_l]
     overall_db = _overall_db(reached, np.array(level_reference['rms']))
 
     drive = _unpacked(held['g_dd'], n_d)
@@ -235,7 +237,7 @@ def _converted(saved: SavedIdentification, folder: run_folder.RunFolder, name: s
         'levels': [{
             'reached': level_reached,
             'signal': {'kind': 'random_survey'},
-            'drive_rms_v': _band_rms(np.einsum('lii->li', drive).real, df).tolist(),
+            'drive_rms_v': band_rms(np.einsum('lii->li', drive).real, df).tolist(),
             **_time_at_level(frames, overlap, frame, rate, folder.log),
             'random': {'frames': frames, 'overlap': overlap,
                        'window': windows[estimation['window']],
@@ -404,7 +406,7 @@ def _level_reference(folder: run_folder.RunFolder, setup: Mapping[str, Any],
     # quantities by quantities by lines, and an autospectrum has no sign of phase
     spectra = np.einsum('iil->li', result.arrays['values']).real
     out = {'description': f'The run\'s reference: {setup["reference"]["source"]}',
-           'rms': _band_rms(spectra, df).tolist()}
+           'rms': band_rms(spectra, df).tolist()}
     given = setup['reference']['given']
     if given.get('kind') == 'file' and given.get('sha256'):
         out['reference_sha256'] = f'sha256:{given["sha256"].removeprefix("sha256:")}'
@@ -428,15 +430,10 @@ def _storage(gauges: list[int], full: list[int], diagonal: list[int]) -> dict[st
             'diagonal_gauges': diagonal, 'timing_level': 0}
 
 
-def _band_rms(spectra: np.ndarray, df: float) -> np.ndarray:
-    """Each column's rms over the band, from its autospectrum by lines."""
-    return np.sqrt(np.maximum(spectra, 0.0).sum(axis=0) * df)
-
-
 def _overall_db(rms: np.ndarray, reference: np.ndarray) -> float:
-    square = float(np.mean((rms / reference) ** 2))
-    _need(square > 0.0, 'the controlled quantities read nothing, which is no level')
-    return 10.0 * math.log10(square)
+    level = overall_db(rms, reference)
+    _need(math.isfinite(level), 'the controlled quantities read nothing, which is no level')
+    return level
 
 
 # --- A simulated structure --------------------------------------------------------
@@ -637,7 +634,7 @@ def from_plant_file(path: str | os.PathLike, out: str | os.PathLike, *, sample_r
     of the same power on every drive, with its transport delay taken out and
     its noise on the outputs. There is no estimation error and no error of the
     simulator's filters in them, and no time was put on anything. The model is
-    marked `SIM` and `converted`, and `converted_from` names the plant file.
+    marked `SIM` and `computed`, and `converted_from` names the plant file.
 
     A structure whose modes soften gives one level for each response level
     asked for. At each, a softening mode's natural frequency is
@@ -724,7 +721,7 @@ def from_plant_file(path: str | os.PathLike, out: str | os.PathLike, *, sample_r
         response = power * frf @ np.conj(np.swapaxes(frf, 1, 2))
         response[:, range(n_o), range(n_o)] += noise
         autos = np.einsum('lii->li', response).real
-        rms = _band_rms(autos, df)
+        rms = band_rms(autos, df)
         matrices = {'response': packed(response[np.ix_(range(len(frequency)), full, full)]),
                     'drive': packed(np.repeat(power * np.eye(n_d)[None], len(frequency), axis=0)),
                     'cross': power * frf, **noises}
@@ -751,7 +748,7 @@ def from_plant_file(path: str | os.PathLike, out: str | os.PathLike, *, sample_r
         'identity': {'design': {'name': structure.name},
                      'setup': {'channels': channels, 'station': {'kind': 'sim', 'devices': []}}},
         'provenance': {
-            'source': 'SIM', 'made_by': 'converted', 'measured': {'unix': when},
+            'source': 'SIM', 'made_by': 'computed', 'measured': {'unix': when},
             'software': _software(),
             'converted_from': {'format': PLANT_FORMAT, 'sha256': f'sha256:{structure.sha256}'}},
         'grid': {'df_hz': df, 'lines': lines, 'band': [lo, hi], 'sample_rate_hz': rate,

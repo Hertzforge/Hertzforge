@@ -106,6 +106,8 @@ METHODS: dict[str, int | None] = {
     'article_model.response': OBSERVE,
     'article_model.convert': PREPARE,
     'article_model.simulate': PREPARE,
+    'article_model.ledger': OBSERVE,
+    'article_model.verdict': OBSERVE,
     'fit.start': PLAN,
     'fit.find': PLAN,
     'fit.move': PLAN,

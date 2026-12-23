@@ -382,12 +382,13 @@ fn provenance(p: &Provenance) -> Check {
         text("provenance.run.test", &run.test)?;
         opt_text("provenance.run.folder", &run.folder)?;
     }
-    let converted = p.made_by == MadeBy::Converted;
+    let converted = matches!(p.made_by, MadeBy::Converted | MadeBy::Computed);
     need(converted == p.converted_from.is_some(), || {
-        "provenance.converted_from is there when made_by is converted, and only then".into()
+        "provenance.converted_from is there when made_by is converted or computed, and only then"
+            .into()
     })?;
     need(converted || p.run.is_some(), || {
-        "provenance.run is missing; only a converted model may lack it".into()
+        "provenance.run is missing; only a converted or computed model may lack it".into()
     })?;
     if let Some(c) = &p.converted_from {
         text("provenance.converted_from.format", &c.format)?;

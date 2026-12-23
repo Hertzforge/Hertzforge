@@ -1,0 +1,8 @@
+{
+ "type": "request",
+ "id": 70,
+ "method": "article_model.verdict",
+ "params": {
+  "path": "/Users/someone/tests/bracket/checks.json"
+ }
+}

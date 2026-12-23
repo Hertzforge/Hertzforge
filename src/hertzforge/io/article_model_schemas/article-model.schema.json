@@ -196,7 +196,7 @@
       "required": ["source", "made_by", "measured", "software"],
       "properties": {
         "source": {"enum": ["HARDWARE", "SIM"]},
-        "made_by": {"enum": ["model_finder", "stored_from_test", "converted"]},
+        "made_by": {"enum": ["model_finder", "stored_from_test", "converted", "computed"]},
         "measured": {"$ref": "#/$defs/time"},
         "run": {
           "type": "object", "additionalProperties": false,
@@ -228,7 +228,7 @@
           }
         }
       },
-      "if": {"properties": {"made_by": {"const": "converted"}}},
+      "if": {"properties": {"made_by": {"enum": ["converted", "computed"]}}},
       "then": {"required": ["converted_from"]},
       "else": {"required": ["run"], "not": {"required": ["converted_from"]}}
     },
@@ -471,6 +471,7 @@
     "station_limit": {
       "type": "object", "additionalProperties": false,
       "required": ["channel", "source"], "minProperties": 3,
+      "if": {"required": ["shaker"]}, "then": {"minProperties": 4},
       "properties": {
         "channel": {"$ref": "#/$defs/channel"},
         "source": {"enum": ["entered", "read"]},
@@ -494,7 +495,10 @@
         "f_after_hz": {"$ref": "#/$defs/positive"},
         "shift_percent": {"type": "number"},
         "shift_bandwidths": {"type": "number"},
-        "peak_change_db": {"type": "number"}
+        "peak_change_db": {"type": "number"},
+        "damping_before": {"$ref": "#/$defs/positive"},
+        "damping_after": {"$ref": "#/$defs/positive"},
+        "moved": {"type": "boolean"}
       }
     },
     "reading": {

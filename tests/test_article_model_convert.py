@@ -273,7 +273,7 @@ def test_a_linear_structure_gives_one_level_with_its_own_response(tmp_path):
     # `ModalPlant.frf` is another program for the same definition
     assert np.allclose(model.response().frf, plant.frf(f), rtol=1e-10)
     header = model.header
-    assert header['provenance']['source'] == 'SIM'
+    assert (header['provenance']['source'], header['provenance']['made_by']) == ('SIM', 'computed')
     assert header['provenance']['converted_from'] == {'format': 'hertzforge-plant-file',
                                                       'sha256': f'sha256:{digest}'}
     assert 'run' not in header['provenance']

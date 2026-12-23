@@ -305,6 +305,8 @@ pub enum MadeBy {
     /// What a test ended on.
     StoredFromTest,
     Converted,
+    /// Worked out from a structure's definition, not measured.
+    Computed,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

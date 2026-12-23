@@ -24,7 +24,12 @@ GOLDENS = {'request_article_model_read': ('params', 'articleModelReadParams'),
            'request_article_model_response': ('params', 'articleModelResponseParams'),
            'request_article_model_convert': ('params', 'articleModelConvertParams'),
            'request_article_model_simulate': ('params', 'articleModelSimulateParams'),
+           'request_article_model_ledger': ('params', 'articleModelLedgerParams'),
+           'response_article_model_ledger': ('result', 'articleModelLedger'),
+           'request_article_model_verdict': ('params', 'articleModelLedgerParams'),
+           'response_article_model_verdict': ('result', 'articleModelVerdict'),
            'response_error_article_model_refused': (None, None)}
+LEDGER = str(GOLDEN / 'model_ledger.json')
 MODEL = str(GOLDEN / 'article_model')
 
 
@@ -96,7 +101,8 @@ def test_a_model_is_computed_from_a_plant_file(tmp_path, validate):
     validate(params, 'articleModelSimulateParams')
     validate(made['result'], 'articleModelSummary')
     assert [level['asked_db'] for level in made['result']['levels']] == [-20, 0]
-    assert made['result']['provenance']['source'] == 'SIM'
+    provenance = made['result']['provenance']
+    assert (provenance['source'], provenance['made_by']) == ('SIM', 'computed')
     assert made['result']['content_hash'] == article_model.read(params['out']).content_hash
     assert again['error']['code'] == 'refused' and 'never written over' in again['error']['message']
 
@@ -133,6 +139,31 @@ def test_a_saved_identification_is_converted(tmp_path, validate):
     assert 'unit' not in said['result']
 
 
+def test_a_ledger_and_its_last_own_verdict_read_as_the_goldens_say(validate):
+    asked = _golden('request_article_model_ledger')['params']
+    said = _ask(('article_model.ledger', {**asked, 'path': LEDGER}),
+                ('article_model.verdict', {'path': LEDGER, 'model': None}))
+    for answer, name, schema in zip(said, ('ledger', 'verdict'),
+                                    ('articleModelLedger', 'articleModelVerdict')):
+        validate(answer['result'], schema)
+        assert answer['result'] == {
+            **_golden(f'response_article_model_{name}')['result'], 'path': LEDGER}
+
+
+def test_a_model_not_checked_has_no_verdict(tmp_path, validate):
+    ledger = article_model.read_ledger(LEDGER)
+    path = tmp_path / 'checks.json'
+    # only another unit's check, in a ledger of a later minor version
+    path.write_text(json.dumps({**ledger, 'format_minor': 1, 'later': True,
+                                'entries': [{**ledger['entries'][3], 'seq': 1}]}))
+    whole, last = (request(f'article_model.{name}', {'path': str(path)})
+                   for name in ('ledger', 'verdict'))
+    validate(whole, 'articleModelLedger')
+    validate(last, 'articleModelVerdict')
+    assert whole['newer'] and whole['own'] is None and len(whole['entries']) == 1
+    assert last['verdict'] is None and last['entry'] is None and last['checks'] == 1
+
+
 def test_a_spoiled_model_is_refused(tmp_path):
     folder = shutil.copytree(MODEL, tmp_path / 'model')
     with open(folder / 'model.bin', 'r+b') as f:
@@ -157,6 +188,12 @@ def test_a_spoiled_model_is_refused(tmp_path):
     ('article_model.simulate', {'path': '/nowhere/a.json', 'out': '/nowhere/b',
                                 'sample_rate_hz': 512, 'frame_length': 512, 'band_hz': [1, 2]},
      'not_found', 'no file at /nowhere/a.json'),
+    ('article_model.ledger', {'path': '/nowhere/checks.json'}, 'not_found', 'no file at'),
+    ('article_model.ledger', {'path': LEDGER, 'model': 'sha256:' + '0' * 64}, 'refused',
+     'is the ledger of'),
+    ('article_model.verdict', {}, 'bad_request', 'needs "path"'),
+    ('article_model.verdict', {'path': str(GOLDEN / 'article_model' / 'model.json')}, 'refused',
+     'reads "hertzforge-model-ledger/1"'),
     ('article_model.simulate', {'path': MODEL, 'out': MODEL, 'sample_rate_hz': 512,
                                 'frame_length': 512, 'band_hz': [1]}, 'bad_request', 'two ends'),
 ])

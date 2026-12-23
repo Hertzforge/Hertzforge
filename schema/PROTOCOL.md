@@ -1005,6 +1005,8 @@ projects downloaded from hertzforge.com and opened like any other file.
 | `article_model.response` | `{"path","level"` or `"overall_db"?,"gauges"?,"drives"?}` | `{"content_hash","source","level","reached_db","outside","gauges","drives","curves","drawn","frequency","direction_source","usable","views"}` (binary) |
 | `article_model.convert` | `{"path","folder","out","name"?,"serial"?,"quantity_units"?}` | as `article_model.read` answers |
 | `article_model.simulate` | `{"path","out","sample_rate_hz","frame_length","band_hz","levels_db"?,"reference_rms"?,"controls"?,"frames"?}` | as `article_model.read` answers |
+| `article_model.ledger` | `{"path","model"?}` | `{"path","model","newer","verdict","own","entries"}` |
+| `article_model.verdict` | `{"path","model"?}` | `{"path","model","newer","verdict","entry","checks"}` |
 | `runs.delete` | `{"folder","dry_run"?,"not_live"?}` | `{"folder","project_file","project_file_exists","complete","deleted"}` |
 | `fit.*` | see Fitting modes below | |
 | `recipe.*` | see Recipes below | |
@@ -1989,15 +1991,28 @@ MIMO Random run saved in the folder `path`, with the setup, channel table, stati
 `folder`, the run folder of the run that measured it. It is refused for a run on another setup, and
 for one that loaded the identification. `name` is the article's design name (the run's `article`
 when left out), `serial` its serial number, and `quantity_units` the controlled quantities' units,
-which a run controlled in virtual coordinates needs. `article_model.simulate` computes a model from
-the definition of the simulated structure in the plant file `path` (`docs/plant-file.md`); nothing
-is measured. `levels_db` are the response levels, rising, against `reference_rms` (one value for
+one each in the order of the setup's response transformation. A run controlled in virtual
+coordinates needs them, since the saved setup does not give them, and any other run is refused them.
+`article_model.simulate` computes a model from the definition of the simulated structure in the
+plant file `path` (`docs/plant-file.md`); nothing is measured, and the model's `made_by` is
+`computed`. `levels_db` are the response levels, rising, against `reference_rms` (one value for
 every control or one each, 1 when left out); a structure that does not soften takes one level.
 `controls` are the outputs that are controls, from 1, every one when left out.
 
+`article_model.ledger` reads the check ledger in the file `path` and answers its `entries`, oldest
+first, as `docs/article-model.md` ("The Check Ledger") lays them out. `model` is the `content_hash`
+of the model it belongs to; a request that gives `model` is refused when the ledger is another's.
+`verdict` is the model's last verdict: that of the last entry made on the model's own unit and
+setup, whose `seq` is `own`. Both are null when the model has not been checked, which a client shows
+as not checked and never as `current`. `newer` says that the ledger is of a later minor version, so
+its entries may hold members this service does not know. `article_model.verdict` answers the same
+`verdict` with that one `entry`, null when there is none, and `checks`, how many entries the ledger
+holds. Neither changes a ledger.
+
 Each refusal is `refused` with its reason; `not_found` is a file or folder that is not there;
 `bad_request` is params of the wrong shape. Golden frames: `request_article_model_*`,
-`response_article_model_read` and `response_error_article_model_refused`.
+`response_article_model_read`, `response_article_model_ledger`, `response_article_model_verdict`
+and `response_error_article_model_refused`.
 
 **Control service**
 

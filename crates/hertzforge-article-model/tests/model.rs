@@ -144,6 +144,25 @@ fn the_spelling_of_a_number_does_not_change_the_model() {
     assert_eq!(again.header(), m.header());
 }
 
+#[test]
+fn a_computed_model_names_its_definition_and_no_run() {
+    let m = changed(|m| {
+        let p = m["provenance"].as_object_mut().unwrap();
+        p.remove("run");
+        p.insert("made_by".into(), json!("computed"));
+        let sha256 = format!("sha256:{}", "0".repeat(64));
+        p.insert(
+            "converted_from".into(),
+            json!({"format": "a definition", "sha256": sha256}),
+        );
+    })
+    .unwrap();
+    assert_eq!(
+        m.header().provenance.made_by,
+        hertzforge_article_model::header::MadeBy::Computed
+    );
+}
+
 type Change = fn(&mut Value);
 
 #[test]
@@ -183,6 +202,10 @@ fn what_the_format_refuses_is_refused_by_name() {
         ),
         (
             |m| m["provenance"]["made_by"] = json!("converted"),
+            "converted_from",
+        ),
+        (
+            |m| m["provenance"]["made_by"] = json!("computed"),
             "converted_from",
         ),
         (|m| m["grid"]["band"] = json!([3, 24]), "shape"),

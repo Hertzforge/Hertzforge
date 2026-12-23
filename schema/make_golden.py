@@ -6668,6 +6668,14 @@ def _article_model_summary() -> dict:
         'highest_level': 1, 'validity': model['validity']}
 
 
+_MODEL_LEDGER = '/Users/someone/tests/bracket/checks.json'
+
+
+def _model_ledger() -> dict:
+    """The golden check ledger, written as the golden model is."""
+    return json.loads((HERE / 'model_ledger.json').read_text(encoding='utf-8'))
+
+
 ARTICLE_MODEL_TEXT_GOLDENS = {
     'request_article_model_read': {
         'type': 'request', 'id': 65, 'method': 'article_model.read',
@@ -6691,6 +6699,25 @@ ARTICLE_MODEL_TEXT_GOLDENS = {
         'params': {'path': '/Users/someone/tests/bracket/structure.json', 'out': _MODEL_FOLDER,
                    'sample_rate_hz': 4096.0, 'frame_length': 4096, 'band_hz': [20.0, 1000.0],
                    'levels_db': [-12.0, -6.0, 0.0], 'reference_rms': [2.0], 'controls': [1]},
+    },
+    'request_article_model_ledger': {
+        'type': 'request', 'id': 69, 'method': 'article_model.ledger',
+        'params': {'path': _MODEL_LEDGER, 'model': _model_ledger()['model']},
+    },
+    'response_article_model_ledger': {
+        'type': 'response', 'id': 69,
+        'result': {'path': _MODEL_LEDGER, 'model': _model_ledger()['model'], 'newer': False,
+                   'verdict': 'drifted', 'own': 3, 'entries': _model_ledger()['entries']},
+    },
+    'request_article_model_verdict': {
+        'type': 'request', 'id': 70, 'method': 'article_model.verdict',
+        'params': {'path': _MODEL_LEDGER},
+    },
+    # the last entry is about another unit, so the one before it is the model's own
+    'response_article_model_verdict': {
+        'type': 'response', 'id': 70,
+        'result': {'path': _MODEL_LEDGER, 'model': _model_ledger()['model'], 'newer': False,
+                   'verdict': 'drifted', 'entry': _model_ledger()['entries'][2], 'checks': 4},
     },
     'response_error_article_model_refused': {
         'type': 'response', 'id': 67,

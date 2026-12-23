@@ -619,6 +619,7 @@ def test_sine_and_pulse_levels_and_transformations_are_valid():
     (lambda m: m['provenance'].update(source='simulated'), 'source'),
     (lambda m: m['provenance'].pop('run'), 'run'),
     (lambda m: m['provenance'].update(made_by='converted'), 'converted_from'),
+    (lambda m: m['provenance'].update(made_by='computed'), 'converted_from'),
     (lambda m: m['identity']['setup']['channels'][0].pop('direction'), 'direction'),
     (lambda m: m['identity']['setup']['channels'][0].pop('sensitivity'), 'sensitivity'),
     (lambda m: m['identity']['setup']['channels'][3].update(units='g'), 'drive units'),

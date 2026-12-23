@@ -9673,6 +9673,10 @@
         "min_level": 2
       },
       {
+        "name": "article_model.ledger",
+        "min_level": 0
+      },
+      {
         "name": "article_model.read",
         "min_level": 0
       },
@@ -9683,6 +9687,10 @@
       {
         "name": "article_model.simulate",
         "min_level": 2
+      },
+      {
+        "name": "article_model.verdict",
+        "min_level": 0
       },
       {
         "name": "catalog.list",

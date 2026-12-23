@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import functools
 import hashlib
-import itertools
 import json
 import math
 import os
@@ -56,6 +55,9 @@ _LEDGER_SCHEMA = 'model-ledger.schema.json'
 #: how far a stored direction may be from orthonormal, and a carried one from
 #: what its source level knows
 UNIT_TOLERANCE = 1e-6
+#: how far a level's stated rms may be from its matrices', as a fraction, and
+#: its overall response, dB, for the model to be written
+RMS_TOLERANCE, DB_TOLERANCE = 1e-5, 1e-4
 
 _DTYPES = {'f8': '<f8', 'c16': '<c16', 'i4': '<i4', 'u1': 'u1'}
 
@@ -502,14 +504,20 @@ class ArticleModel:
         return max(self.random_levels, key=lambda i: (self.overall_db(i), i))
 
     def nearest_level(self, overall_db: float) -> LevelChoice:
-        """The random level that reached the response nearest `overall_db`, the
-        later one on a tie, and whether `overall_db` is outside what was
-        measured."""
+        """The random level that reached the response nearest `overall_db`, and
+        whether `overall_db` is outside what was measured. Halfway between two
+        it is the lower one, and of levels that reached the same the later."""
         wanted = float(overall_db)
         if not math.isfinite(wanted):
             raise ValueError(f'{overall_db} is not a response level in dB')
         reached = {i: self.overall_db(i) for i in self.random_levels}
-        level = min(reached, key=lambda i: (abs(reached[i] - wanted), -i))
+        level = self.random_levels[0]
+        for i, db in reached.items():
+            held = reached[level]
+            # against the middle of the two, where two distances could round apart
+            middle = held / 2.0 + db / 2.0
+            if wanted > middle if db > held else db == held or wanted <= middle:
+                level = i
         outside = None
         if wanted > float(self.header['validity']['highest']['overall_db']):
             outside = 'above'
@@ -567,10 +575,10 @@ class ArticleModel:
         held = self._random(level)['random']['matrices']
         if 'directions' in held:
             return self.array(held['directions']), self.array(held['direction_source'])
-        # a level without the record measured every direction on every line
-        vector = np.linalg.eigh(_unpacked(self.array(held['drive']), len(self.drives)))[1]
-        vector = vector[:, :, ::-1]
-        return vector, np.full(vector.shape[:2], level, dtype=np.int32)
+        # a level without the record measured what its drives did drive
+        value, vector = np.linalg.eigh(_unpacked(self.array(held['drive']), len(self.drives)))
+        source = np.where(_kept(value), level, -1).astype(np.int32)
+        return vector[:, :, ::-1], source[:, ::-1]
 
     def _knows(self, level: int, vector: np.ndarray) -> np.ndarray:
         """Lines by columns: whether the level knows the whole of each unit
@@ -652,12 +660,30 @@ class ArticleModel:
         return _coherence(held.cross, held.drive, held.autospectra)
 
     def ordinary_coherence(self, level: int) -> np.ndarray:
-        """Each gauge's coherence with the one drive, lines by gauges. With
-        several drives the coherence is the multiple one."""
-        if len(self.drives) != 1:
-            raise ValueError(f'the model has {len(self.drives)} drives; ordinary coherence is '
-                             'for one, and multiple coherence for several')
-        return self.multiple_coherence(level)
+        """Each gauge's coherence with each drive alone, lines by gauges by
+        drives, 0 to 1. NaN for a gauge with no stored autospectrum.
+
+        This is the pairwise coherence: it takes no account of the other
+        drives, so with correlated drives the values overlap and do not add up
+        to the multiple coherence. With one drive it is the multiple one."""
+        held = self.matrices(level)
+        whole = held.autospectra[:, :, None] * np.einsum('ldd->ld', held.drive).real[:, None, :]
+        return _share(np.abs(held.cross) ** 2, whole)
+
+    def controlled_autospectra(self, level: int) -> np.ndarray:
+        """The autospectrum of each controlled quantity, lines by quantities:
+        the controls' own, or under a response transformation the diagonal of
+        `T_r G_cc T_r^H`."""
+        held = self.matrices(level)
+        transform = self.header['identity']['setup'].get('transformations', {})
+        if 'response' not in transform:
+            return held.autospectra[:, [i for i, row in enumerate(self.gauges)
+                                        if row['role'] == 'control']]
+        full = list(self.header['storage']['full_gauges'])
+        at = [full.index(c) for c in transform['response']['columns']]
+        values = self.array(transform['response']['values'])
+        controls = held.response[:, at][:, :, at]
+        return ((values @ controls) * values.conj()).sum(axis=2).real
 
     def on_grid(self, level: int, df_hz: float) -> GridResponse:
         """A level's response and coherence on the lines of a grid whose
@@ -728,8 +754,24 @@ def _coherence(cross: np.ndarray, drive: np.ndarray, autos: np.ndarray) -> np.nd
     inverse = np.where(kept, 1.0 / np.where(kept, value, 1.0), 0.0)
     to = np.einsum('lgd,ldj->lgj', cross, vector)
     coherent = np.einsum('lgj,lj->lg', np.abs(to) ** 2, inverse)
-    ratio = np.where(autos > 0.0, coherent / np.where(autos > 0.0, autos, 1.0), 0.0)
-    return np.where(np.isnan(autos), np.nan, np.clip(ratio, 0.0, 1.0))
+    return _share(coherent, autos)
+
+
+def _share(part: np.ndarray, whole: np.ndarray) -> np.ndarray:
+    """A coherence: 0 where there is nothing to share, NaN where it is not known."""
+    ratio = np.where(whole > 0.0, part / np.where(whole > 0.0, whole, 1.0), 0.0)
+    return np.where(np.isnan(whole), np.nan, np.clip(ratio, 0.0, 1.0))
+
+
+def band_rms(spectra: np.ndarray, df: float) -> np.ndarray:
+    """The rms over the lines, first, of autospectra of one spacing."""
+    return np.sqrt(df * np.asarray(spectra).sum(axis=0))
+
+
+def overall_db(rms: np.ndarray, reference: np.ndarray) -> float:
+    """What the controlled quantities' rms values come to together, dB."""
+    mean = float(np.mean((np.asarray(rms) / np.asarray(reference)) ** 2))
+    return 10.0 * math.log10(mean) if mean > 0.0 else -math.inf
 
 
 def _kept(value: np.ndarray) -> np.ndarray:
@@ -821,7 +863,7 @@ def _checked(folder: str, header: dict[str, Any], data: bytes) -> ArticleModel:
             raise ArticleModelError(f'{BINARY_FILE} does not start as a model\'s block file does')
         _check_setup(model)
         _check_levels(model)
-        _check_overlap(model)
+        _check_places(model)
     except (KeyError, TypeError, IndexError, AttributeError) as error:
         # only a later minor version gets here without having fit the schema
         raise ArticleModelError(f'{HEADER_FILE} lacks something every model has: {error!r}'
@@ -854,11 +896,23 @@ def _array(model: ArticleModel, pointer: Mapping[str, Any], where: str, dtype: s
     return values
 
 
-def _check_overlap(model: ArticleModel) -> None:
-    """No two arrays share bytes unless they are one array pointed at twice."""
-    placed = sorted({place[:4]: place for place in model._places if place[1] > place[0]}.values())
-    for one, after in itertools.pairwise(placed):
-        _need(after[0] >= one[1], f'{one[4]} and {after[4]} overlap in {BINARY_FILE}')
+def _check_places(model: ArticleModel) -> None:
+    """No two arrays share bytes unless they are one array pointed at twice,
+    and at a known minor version they fill the file, padded with zeros. A later
+    one may have arrays that are not known here."""
+    known = model.header['format_minor'] <= FORMAT_MINOR
+    end, before = len(MAGIC), 'the magic'
+    for start, stop, _, _, where in sorted({place[:4]: place for place in model._places}.values()):
+        _need(start >= end, f'{before} and {where} overlap in {BINARY_FILE}')
+        _need(not known or start == end,
+              f'{BINARY_FILE} holds bytes from {end} to {start} that belong to no array')
+        end, before = stop, where
+        if known:
+            end += -stop % 8
+            _need(model._binary[stop:end] == bytes(end - stop),
+                  f'{where} is not padded with zeros to 8 bytes in {BINARY_FILE}')
+    _need(not known or end == len(model._binary),
+          f'{BINARY_FILE} holds bytes from {end} on that belong to no array')
 
 
 def _hermitian(values: np.ndarray, n: int, where: str) -> None:
@@ -909,15 +963,18 @@ def _check_setup(model: ArticleModel) -> None:
     if 'response' in transform:
         part, where = transform['response'], 'transformations.response'
         _roles(part['columns'], controls, f'{where}.columns', 'control')
+        _distinct(part['columns'], f'{where}.columns')
         n_q = len(part['rows'])
         _length(part['units'], n_q, f'{where}.units')
         _transform(model, part, where, n_b)
     if 'drive' in transform:
         part, where = transform['drive'], 'transformations.drive'
         _roles(part['rows'], drives, f'{where}.rows', 'drive')
+        _distinct(part['rows'], f'{where}.rows')
+        _length(part['rows'], len(drives), f'{where}.rows')
         _transform(model, part, where, n_b)
     _roles([gain['channel'] for gain in setup.get('declared', {}).get('amplifier_gains', ())],
-           drives, 'declared.amplifier_gains', 'drive')
+           channels, 'declared.amplifier_gains', 'row')
 
     storage = header['storage']
     for name in ('full_gauges', 'diagonal_gauges'):
@@ -940,8 +997,9 @@ def _check_setup(model: ArticleModel) -> None:
                 where = f'limits.response[{i}].spectrum'
                 values = _array(model, limit['spectrum'], where, 'f8', (n_b,), finite=False)
                 _need(not np.isinf(values).any(), f'{where} holds an infinite limit')
-    _roles([x['channel'] for x in header.get('station_limits', ())], drives, 'station_limits',
-           'drive')
+    limited = [x['channel'] for x in header.get('station_limits', ())]
+    _roles(limited, drives, 'station_limits', 'drive')
+    _distinct(limited, 'station_limits')
 
     validity = header['validity']
     first, end = validity['band']
@@ -950,6 +1008,10 @@ def _check_setup(model: ArticleModel) -> None:
     gates = header['surveys']['gates']
     _need(gates['current_below'] <= gates['changed_above'],
           'surveys.gates.current_below is above changed_above')
+
+
+def _distinct(values: Sequence, where: str) -> None:
+    _need(len(set(values)) == len(values), f'{where} names one channel twice')
 
 
 def _transform(model: ArticleModel, part: Mapping[str, Any], where: str, n_b: int) -> None:
@@ -977,8 +1039,7 @@ def _check_levels(model: ArticleModel) -> None:
     for where, level in named.items():
         _need(level in random, f'{where} is {level}, which is not a random level')
     timing = model.levels[header['storage']['timing_level']]['random']['delay']
-    _need(timing['applied_s'] == 0 and 'fitted_s' not in timing,
-          'the timing level has a delay against itself')
+    _need(timing['applied_s'] == 0, 'the timing level has a delay against itself')
     opening = header['surveys'].get('opening')
     _need(not opening or opening[0].get('level') == header['surveys']['reference_level'],
           'the first opening survey is not the reference level')
@@ -1049,9 +1110,6 @@ def _check_random(model: ArticleModel, level: int, where: str, n_b: int, n_g: in
             _hermitian(arrays[name], n, f'{where}.{name}')
     drive = _unpacked(arrays['drive'], n_d)
     if 'directions' not in held:
-        _need(_kept(np.linalg.eigvalsh(drive)).all(),
-              f'{where} has a line on which not every drive direction was played, and no record '
-              'of the directions it measured')
         return
     vector, source = arrays['directions'], arrays['direction_source']
     away = np.einsum('ldi,ldj->lij', vector.conj(), vector) - np.eye(n_d)
@@ -1076,6 +1134,101 @@ def highest_reached(reached: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     return {'overall_db': max(one['overall_db'] for one in reached),
             'gauges': [max((x for x in values if x is not None), default=None)
                        for values in zip(*(one['gauges'] for one in reached), strict=True)]}
+
+
+# --- What a writer is held to -----------------------------------------------------
+
+
+def _check_written(model: ArticleModel) -> None:
+    """What the format asks of a writer, and a reader takes its word for."""
+    _check_delays(model)
+    for level in model.random_levels:
+        _check_figures(model, level)
+        _check_directions(model, level)
+    for i, level in enumerate(model.levels):
+        for k, window in enumerate(level.get('sine_windows', ())):
+            _need(window['f_low_hz'] <= window['f_high_hz']
+                  and (np.diff(model.array(window['frequency'])) > 0.0).all(),
+                  f'levels[{i}].sine_windows[{k}]: the frequencies do not rise')
+        if 'pulse' in level:
+            pulse = level['pulse']
+            _need(math.isclose(pulse['df_hz'], pulse['sample_rate_hz'] / pulse['record_length'],
+                               rel_tol=1e-9, abs_tol=0.0),
+                  f'levels[{i}].pulse.df_hz is not the rate over the record')
+
+
+def _check_figures(model: ArticleModel, level: int) -> None:
+    """A random level's `reached` and `drive_rms_v` are its matrices' own: a
+    reader finds the level by them and does not work them out again."""
+    held, said = model.matrices(level), model.levels[level]
+    df = float(model.header['grid']['df_hz'])
+
+    def same(where: str, stated: float | None, found: float) -> None:
+        _need(stated is not None and abs(stated - found) <= RMS_TOLERANCE * found,
+              f'levels[{level}].{where} is {stated}, and the matrices give {found:.9g}')
+
+    for k, found in enumerate(band_rms(held.autospectra, df).tolist()):
+        if not math.isnan(found):  # with no autospectrum there is nothing to compare with
+            same(f'reached.gauges[{k}]', said['reached']['gauges'][k], found)
+    for k, found in enumerate(band_rms(np.einsum('ldd->ld', held.drive).real, df).tolist()):
+        same(f'drive_rms_v[{k}]', said['drive_rms_v'][k], found)
+    found = overall_db(band_rms(model.controlled_autospectra(level), df),
+                       model.header['level_reference']['rms'])
+    _need(abs(said['reached']['overall_db'] - found) <= DB_TOLERANCE,
+          f'levels[{level}].reached.overall_db is {said["reached"]["overall_db"]}, and the '
+          f'matrices give {found:.9g}')
+
+
+def _check_delays(model: ArticleModel) -> None:
+    """Each level's `applied_s` is the one the format's rule gives."""
+    timing = model.header['storage']['timing_level']
+    strongest, best, last = -math.inf, 0.0, None
+    for i, level in enumerate(model.levels):
+        delay = level.get('random', level)['delay']
+        fitted = delay.get('fitted_s')
+        _need(i != timing or fitted is None,
+              'the timing level has a fitted_s; the others are fitted to it')
+        if 'random' in level:
+            if fitted is not None and delay['strength'] > strongest:
+                strongest, best = delay['strength'], fitted
+            wanted = last = 0.0 if i == timing else best
+        else:
+            wanted = last if fitted is None else fitted
+        # a sine or pulse level with no fit and no random level before it has no rule
+        _need(wanted is None or delay['applied_s'] == wanted,
+              f'levels[{i}] has an applied_s of {delay["applied_s"]}, and the fits so far give '
+              f'{wanted}')
+
+
+def _check_directions(model: ArticleModel, level: int) -> None:
+    """The stored directions are the drive matrix's eigenvectors, the strongest
+    first, measured by the floor's rule, and each other one is carried from the
+    last earlier level that knows the whole of it."""
+    random, where = model.levels[level]['random'], f'levels[{level}].random.matrices'
+    vector, source = model._directions(level)
+    if 'directions' not in random['matrices']:
+        _need((source >= 0).all(), f'{where} has a line on which not every drive direction was '
+                                   'played, and no record of the directions it measured')
+        return
+    drive = model.matrices(level).drive
+    power = _powers(vector, drive)
+    most = power.max(axis=1, keepdims=True)
+    mixed = np.abs(np.swapaxes(vector.conj(), 1, 2) @ drive @ vector)
+    mixed[:, range(mixed.shape[1]), range(mixed.shape[1])] = 0.0
+    _need((mixed <= UNIT_TOLERANCE * most[:, :, None]).all(),
+          f'{where}.directions are not eigenvectors of the drive matrix')
+    _need((np.diff(power, axis=1) <= UNIT_TOLERANCE * most).all(),
+          f'{where}.directions are not in order of power, the largest first')
+    measured, floor = source == level, random['direction_floor'] * most
+    # within rounding of the floor either answer is the writer's to give
+    _need(np.where(measured, power >= floor - 1e-9 * most, power <= floor + 1e-9 * most).all(),
+          f'{where}.direction_source is not what direction_floor makes of the drive matrix')
+    wanted = np.full(source.shape, -1)
+    for other in (i for i in model.random_levels if i < level):
+        wanted = np.where(model._knows(other, vector), other, wanted)
+    _need((measured | (source == wanted)).all(),
+          f'{where}.direction_source does not name the last earlier level that knows the whole '
+          'of a direction')
 
 
 # --- Rows and setups --------------------------------------------------------------
@@ -1194,8 +1347,9 @@ def write(folder: str | os.PathLike, header: Mapping[str, Any]) -> ArticleModel:
         raise ArticleModelError(f'"{given[0]}" is put in by the writer and is not given')
     made.update(body)
     made['content_hash'] = content_hash(made)
-    # what a reader would refuse is not written
+    # what a reader would refuse is not written, nor what would mislead one
     model = _checked(folder, made, binary)
+    _check_written(model)
     os.makedirs(folder, exist_ok=True)
     _put_file(os.path.join(folder, BINARY_FILE), binary)
     _put_file(path, _json_bytes(made))
@@ -1281,7 +1435,8 @@ def append_entry(path: str | os.PathLike, entry: Mapping[str, Any],
         The entry, without `seq`, which is put in here.
     model : ArticleModel or str
         The model that was checked, or its content hash. A ledger of another
-        model is refused.
+        model is refused, and so is an entry whose verdict is not the one its
+        reading and gates give.
 
     Returns
     -------
@@ -1294,12 +1449,15 @@ def append_entry(path: str | os.PathLike, entry: Mapping[str, Any],
               {'format': LEDGER_FORMAT, 'format_minor': FORMAT_MINOR, 'model': name,
                'entries': []})
     _need('seq' not in entry, 'an entry\'s "seq" is put in when it is added, and is not given')
+    added = {'seq': len(stored['entries']) + 1, **entry}
+    ledger = {**stored, 'model': name, 'entries': [*stored['entries'], added]}
+    _check_ledger(ledger, 'the new ledger')
     if isinstance(model, ArticleModel):
         if 'drive_rms_v' in entry:
             _length(entry['drive_rms_v'], len(model.drives), 'the entry\'s drive_rms_v')
         _check_same_unit(entry, model)
-    ledger = {**stored, 'model': name,
-              'entries': [*stored['entries'], {'seq': len(stored['entries']) + 1, **entry}]}
+    if ledger['format_minor'] <= FORMAT_MINOR:
+        _check_judged(entry)
     replace_ledger(path, ledger)
     return ledger
 
@@ -1316,11 +1474,41 @@ def _check_same_unit(entry: Mapping[str, Any], model: ArticleModel) -> None:
           'the entry\'s setup is "same", and the unit checked is not known to be the model\'s')
 
 
+def _check_judged(entry: Mapping[str, Any]) -> None:
+    """The verdict is the one the reading and the gates give, and a setup is
+    the same only with the unit known."""
+    gates, verdict = entry['gates'], entry['verdict']
+    _need(gates['current_below'] <= gates['changed_above'],
+          'the entry\'s gates have current_below above changed_above')
+    _need(entry['setup'] != 'same' or entry['kind'] in ('opening_repeat', 'closing')
+          or 'unit_serial' in entry['checked'],
+          'the entry\'s setup is "same", and the unit checked is not known')
+    if verdict not in ('current', 'drifted', 'changed'):
+        return
+    reading = entry['reading']
+    value = reading['worst_third_octave']['value']
+    other_table = reading['resonances_appeared'] or reading['resonances_gone']
+    found = ('changed' if other_table or value > gates['changed_above'] else
+             'current' if value < gates['current_below'] else 'drifted')
+    _need(verdict == found, f'the entry\'s verdict is "{verdict}", and its reading, {value} in '
+                            f'the worst third octave, gives "{found}"')
+    came_or_went = {'resonance_appeared', 'resonance_gone'}
+    _need(verdict == 'changed' or not came_or_went & {x['pattern'] for x in entry['sorting']},
+          'a resonance that appeared or went is "changed"')
+
+
+def last_own(ledger: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The last entry made on the model's own unit and setup, or None when the
+    model has not been checked."""
+    return next((entry for entry in reversed(ledger['entries'])
+                 if entry.get('setup') == 'same'), None)
+
+
 def last_verdict(ledger: Mapping[str, Any]) -> str | None:
-    """The verdict of the last entry made on the model's own unit and setup, or
-    None when the model has not been checked, which is not `current`."""
-    return next((entry['verdict'] for entry in reversed(ledger['entries'])
-                 if entry['setup'] == 'same'), None)
+    """The verdict of `last_own`, or None when there is none, which is not
+    `current`."""
+    last = last_own(ledger)
+    return None if last is None else last['verdict']
 
 
 def replace_ledger(path: str | os.PathLike, ledger: Mapping[str, Any]) -> None:

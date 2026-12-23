@@ -149,13 +149,17 @@ A first dimension of 1 holds for every line.
 | Field | Type | Required | Content |
 |---|---|---|---|
 | `source` | string | yes | `HARDWARE` or `SIM`, from the station |
-| `made_by` | string | yes | `model_finder`, `stored_from_test` (what a test ended on) or `converted` |
-| `measured` | time | yes | When the measurement began |
-| `run` | object | unless converted | `run_uid`, `test` and, optionally, `folder` (the folder's name, not its path) of the run that measured it |
+| `made_by` | string | yes | `model_finder`, `stored_from_test` (what a test ended on), `converted` or `computed` (from a structure's definition, not measured) |
+| `measured` | time | yes | When the measurement began. For a computed model, when it was computed |
+| `run` | object | unless converted or computed | `run_uid`, `test` and, optionally, `folder` (the folder's name, not its path) of the run that measured it |
 | `software` | object | yes | `version`, and `commit` and `dirty` when known, of the program that wrote the model |
 | `parent_model` | hash | no | The `content_hash` of the model this one replaces |
 | `seed_model` | hash | no | The `content_hash` of another unit's model this measurement was started from |
-| `converted_from` | object | when converted | `format` and `sha256` (the source's binary file) and, optionally, `setup_hash` |
+| `converted_from` | object | when converted or computed | `format` and `sha256` (the source's binary file, or the file that defines the structure) and, optionally, `setup_hash` |
+
+A **`computed`** model is worked out from the definition of a simulated structure
+(`docs/plant-file.md`). Nothing was played or measured: its matrices, levels and times are what the
+definition gives, and it is no evidence of a test article.
 
 A **time** is `unix` (seconds) and, optionally, `utc_offset_s`.
 
