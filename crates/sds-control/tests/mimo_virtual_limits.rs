@@ -1,0 +1,710 @@
+//! Virtual limits over the wire (`channels.virtual_limits`, `channels.reference_limits`):
+//! a ceiling on a linear combination of the controls reaches the run, acts, aborts and is
+//! recorded; the limited motions beside a reference are read and held to the setup; and
+//! each one that cannot be used is refused by name. Simulator runs on synthetic data.
+
+mod support;
+
+use hertzforge_hal_sim::plants::StandardPlant;
+use hertzforge_reference::rigid::{RigidBodyGeometry, Sensor, DOF_LABELS};
+use hertzforge_sdm::{HermitianStack, C64};
+use hertzforge_station::StationBuildError;
+use sds_control::server::{Service, ServiceOptions};
+use sds_control::station::FixedScanner;
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+use support::schema::Schema;
+use support::{options, serve, Client};
+
+/// Every run here is unpaced and takes seconds; a wait this long means a failure.
+const LONG: Duration = Duration::from_secs(90);
+const FS: f64 = 4096.0;
+const NPTS: usize = 2048;
+const BAND: (f64, f64) = (160.0, 1500.0);
+
+fn no_driver() -> FixedScanner {
+    FixedScanner(Err(StationBuildError::NiDriverUnavailable(
+        "not installed on this test host".into(),
+    )))
+}
+
+fn real_options() -> ServiceOptions {
+    let mut o = options(
+        no_driver(),
+        0.0,
+        Duration::from_secs(600),
+        Duration::from_secs(5),
+    );
+    o.mimo_driver = None;
+    o
+}
+
+fn row(index: u32, role: &str, description: &str) -> Value {
+    let units = if role == "drive" { "V" } else { "g" };
+    json!({
+        "index": index, "enabled": true, "description": description,
+        "role": role, "physical": null, "interface": "single_ended", "iepe_bias_v": null,
+        "units": units, "sensitivity_mv_per_eu": if units == "V" { 1000 } else { 100 },
+        "range_max": if units == "V" { 10 } else { 5000 }, "polarity": "positive",
+        "control_group": null,
+        "abort": {"accel_g": null, "velocity_ips": null, "displacement_mil": null}
+    })
+}
+
+/// `controls` control rows, then `monitors` monitor rows, then `drives` drive rows,
+/// indexed from 1 in that order.
+fn table(controls: u32, monitors: u32, drives: u32) -> Value {
+    let mut rows = Vec::new();
+    let mut k = 1;
+    for i in 0..controls {
+        rows.push(row(k, "control", &format!("Control {}", i + 1)));
+        k += 1;
+    }
+    for i in 0..monitors {
+        rows.push(row(k, "monitor", &format!("Monitor {}", i + 1)));
+        k += 1;
+    }
+    for i in 0..drives {
+        rows.push(row(k, "drive", &format!("Shaker {}", i + 1)));
+        k += 1;
+    }
+    Value::from(rows)
+}
+
+struct Rng(u64);
+
+impl Rng {
+    fn sym(&mut self) -> f64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        2.0 * ((self.0 >> 11) as f64 / (1u64 << 53) as f64) - 1.0
+    }
+}
+
+/// A reference on the band's lines for the plant's first `n` responses: `H X H^H`
+/// with a partially coherent drive of `vrms` per drive (reachable), plus
+/// `unreachable` times the mean diagonal as an independent part on each control
+/// (which no drive can produce when controls outnumber drives).
+fn reference(plant: StandardPlant, n: usize, vrms: f64, unreachable: f64) -> Value {
+    let p = plant.build();
+    let df = FS / NPTS as f64;
+    let lines = NPTS / 2 + 1;
+    let h = p.model.analytic_frf(lines, df, FS);
+    let nd = h.cols();
+    let (lo, hi) = (
+        (BAND.0 / df).round() as usize,
+        (BAND.1 / df).round() as usize + 1,
+    );
+    let bw = (hi - lo) as f64 * df;
+    let mut rng = Rng(0xD21E ^ 0x9E37_79B9_7F4A_7C15);
+    let a: Vec<C64> = (0..nd * nd)
+        .map(|_| C64::new(rng.sym(), rng.sym()))
+        .collect();
+    let psd = vrms * vrms / bw;
+    let x = |i: usize, j: usize| {
+        let mut s = C64::new(0.0, 0.0);
+        for k in 0..nd {
+            s += a[i * nd + k] * a[j * nd + k].conj();
+        }
+        let mut v = s * (0.4 / nd as f64);
+        if i == j {
+            v += C64::new(0.6, 0.0);
+        }
+        v * psd
+    };
+    let (mut freqs, mut re, mut im) = (Vec::new(), Vec::new(), Vec::new());
+    for line in lo..hi {
+        freqs.push(line as f64 * df);
+        let mut g = vec![C64::new(0.0, 0.0); n * n];
+        for r in 0..n {
+            for c in r..n {
+                let mut acc = C64::new(0.0, 0.0);
+                for pp in 0..nd {
+                    for q in 0..nd {
+                        acc += h.get(line, r, pp) * x(pp, q) * h.get(line, c, q).conj();
+                    }
+                }
+                g[r * n + c] = acc;
+            }
+        }
+        let mean = (0..n).map(|i| g[i * n + i].re).sum::<f64>() / n as f64;
+        for r in 0..n {
+            for c in r..n {
+                let mut v = g[r * n + c];
+                if r == c {
+                    v += C64::new(unreachable * mean, 0.0);
+                }
+                re.push(v.re);
+                im.push(if r == c { 0.0 } else { v.im });
+            }
+        }
+    }
+    assert_eq!(re.len(), freqs.len() * HermitianStack::packed_len(n));
+    json!({"kind": "inline", "freqs_hz": freqs, "n": n, "re": re, "im": im})
+}
+
+/// A 4 by 4 setup on table rows 1 to 4 (controls) and 5 to 8 (drives).
+fn setup(review: bool) -> Value {
+    let mut s = json!({
+        "title": "Four-Axis Random",
+        "channels": {
+            "controls": (1..=4).map(|c| json!({"channel": c, "alarm_db": [3, 3], "abort_db": [6, 6]})).collect::<Vec<_>>(),
+            "drives": (5..=8).map(|d| json!({"channel": d, "ceiling_vrms": 5, "abort_vrms": null})).collect::<Vec<_>>(),
+        },
+        "space": {"kind": "physical"},
+        "reference": reference(StandardPlant::Modal4x4, 4, 0.5, 0.0),
+        "law": {"id": "pinv_closed", "params": {}},
+        "estimation": {"fs_hz": FS, "n_pts": NPTS, "frames_per_loop": 16, "window": "hann",
+                        "overlap": 0.5, "memory_loops": 4},
+        "identification": {"level_db": -20, "frames": 64, "noise_frames": 16,
+                           "coherence_floor": 0.5, "condition_limit": 1000, "review": review},
+        "control": {"frf": "hold", "level_ramp_s": 0, "shutdown_ramp_s": 2, "max_loops_out": 5},
+        "schedule": {"mode": "auto", "levels": [{"db": -6, "dwell_s": 600}, {"db": 0}],
+                     "full_level_s": 600},
+        "backend": {"kind": "sim"},
+    });
+    // A debug build of the linear algebra is many times slower than release; the
+    // law's time budget is the design's in release and the whole loop in a debug
+    // test run, as the service's own convergence tests have it (a 12 by 6 seed on
+    // a loaded CI runner overran a quarter of the loop). A test of the budget sets
+    // its own after this.
+    if cfg!(debug_assertions) {
+        s["control"]["law_budget"] = json!(1.0);
+    }
+    s
+}
+
+async fn controller(c: &mut Client, rows: Value) {
+    c.ok("session.claim", json!({"name": "Shell"})).await;
+    c.ok("station.select", json!({"kind": "sim"})).await;
+    let rev = c.ok("channels.get", json!({})).await["revision"].clone();
+    c.ok("channels.set", json!({"revision": rev, "channels": rows}))
+        .await;
+}
+
+async fn wait_mimo(c: &mut Client, what: &str, pred: impl Fn(&Value) -> bool) -> Value {
+    let i = c
+        .wait_for(what, LONG, |e| {
+            e.topic() == "mimo_random.status" && pred(e.data())
+        })
+        .await;
+    c.events[i].data().clone()
+}
+
+/// The run folder under the records root (one run each test).
+fn run_folder(root: &Path) -> PathBuf {
+    fn walk(dir: &Path) -> Option<PathBuf> {
+        for e in std::fs::read_dir(dir).ok()?.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                if p.join("setup.json").is_file() {
+                    return Some(p);
+                }
+                if let Some(found) = walk(&p) {
+                    return Some(found);
+                }
+            }
+        }
+        None
+    }
+    walk(root).expect("the run recorded its settings")
+}
+
+fn read_json(path: &Path) -> Value {
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+/// `[reason, field, message]` of each error of a refused setup.
+fn errors(e: &Value) -> Vec<(String, String, String)> {
+    let word = |i: &Value, k: &str| i[k].as_str().unwrap_or("").to_owned();
+    e["detail"]["errors"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{e}"))
+        .iter()
+        .map(|i| (word(i, "reason"), word(i, "field"), word(i, "message")))
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_virtual_limit_that_cannot_be_used_is_refused_by_name() {
+    let schema = Schema::load();
+    let svc = Service::with_options(real_options());
+    let addr = serve(svc).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c, table(4, 0, 4)).await;
+    let with = |rows: Value| {
+        let mut s = setup(false);
+        s["channels"]["virtual_limits"] = rows;
+        s
+    };
+    let good = json!({"label": "Lean", "weights": [1, -1, 0, 0], "ceiling": 1.0});
+    let changed = |key: &str, v: Value| {
+        let mut r = good.clone();
+        r[key] = v;
+        json!([r])
+    };
+    // The shape: refused before the content is looked at, naming the member.
+    for (rows, field) in [
+        (json!([{"weights": [1, 0, 0, 0], "ceiling": 1}]), "label"),
+        (json!([{"label": "A", "ceiling": 1}]), "weights"),
+        (json!([{"label": "A", "weights": [1, 0, 0, 0]}]), "ceiling"),
+        (changed("weights", json!([1, "x", 0, 0])), "weights"),
+        (changed("weights", json!([1, null, 0, 0])), "weights"),
+        (
+            changed("ceiling", json!([[100, 1, 2], [200, 1]])),
+            "ceiling",
+        ),
+        (changed("wieghts", json!([1])), "wieghts"),
+    ] {
+        let e = c
+            .refused("mimo_random.setup", json!({"setup": with(rows)}))
+            .await;
+        assert_eq!(e["reason"], "bad_params", "{e}");
+        assert!(e.to_string().contains(field), "{field}: {e}");
+    }
+    // The content: in the validation report.
+    for (rows, words) in [
+        (
+            changed("weights", json!([1, -1, 0])),
+            "3 weights for 4 controls",
+        ),
+        (
+            changed("weights_im", json!([1])),
+            "1 weights for 4 controls",
+        ),
+        (changed("weights", json!([0, 0, 0, 0])), "only zero weights"),
+        (changed("ceiling", json!(0)), "ceiling is above 0"),
+        (changed("ceiling", json!(-1)), "ceiling is above 0"),
+        (
+            changed("ceiling", json!([[100, 1], [2000, 0]])),
+            "not above 0",
+        ),
+        (
+            changed("ceiling", json!([[200, 1], [100, 1]])),
+            "rise from above 0",
+        ),
+        (
+            changed("ceiling", json!([[100, 1], [1000, 1]])),
+            "the whole band",
+        ),
+        (changed("abort_margin_db", json!(0)), "margin is above 0"),
+        (json!([good, good]), "another virtual limit"),
+        (changed("label", json!("Control 2")), "a control channel"),
+    ] {
+        let e = c
+            .refused("mimo_random.setup", json!({"setup": with(rows)}))
+            .await;
+        assert_eq!(e["reason"], "setup_invalid", "{e}");
+        schema.assert_valid(&e["detail"], Some("mimoValidation"));
+        let r = errors(&e);
+        assert!(
+            r.iter().any(
+                |(_, f, m)| f.starts_with("setup.channels.virtual_limits") && m.contains(words)
+            ),
+            "{words}: {r:?}"
+        );
+    }
+    // The limited motions beside a reference need a reference file.
+    let mut s = setup(false);
+    s["channels"]["reference_limits"] = json!({"sha256": "0".repeat(64)});
+    let e = c.refused("mimo_random.setup", json!({"setup": s})).await;
+    let r = errors(&e);
+    assert!(r[0].2.contains("beside a reference file"), "{r:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_virtual_limit_aborts_the_run_past_its_ceiling() {
+    let o = real_options();
+    let root = o.data_root.clone();
+    let svc = Service::with_options(o);
+    let addr = serve(svc).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c, table(4, 0, 4)).await;
+    let mut s = setup(false);
+    // Far under the noise floor, which no drive can hold it to.
+    s["channels"]["virtual_limits"] =
+        json!([{"label": "Lean", "weights": [1, -1, 0, 0], "unit": "g", "ceiling": 1e-14}]);
+    c.ok("mimo_random.setup", json!({"setup": s})).await;
+    c.ok("mimo_random.start", json!({})).await;
+    let done = wait_mimo(&mut c, "the limit abort", |d| {
+        d["state"] == "finished" || d["phase"] == "full_level"
+    })
+    .await;
+    Schema::load().assert_valid(&done, Some("mimoStatus"));
+    let trip = &done["end"]["trip"];
+    assert_eq!(trip["kind"], "envelope", "{done}");
+    assert_eq!(trip["virtual_limit"], "Lean", "{done}");
+    assert!(trip["worst_db"].as_f64().unwrap() > 3.0, "{done}");
+    assert!(
+        done["end"]["message"].as_str().unwrap().contains("Lean"),
+        "{done}"
+    );
+    let end = read_json(&run_folder(&root).join("end.json"));
+    assert!(end.to_string().contains("Lean"), "{end}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_virtual_limit_is_shown_before_arming_and_recorded_with_where_it_acted() {
+    let schema = Schema::load();
+    let o = real_options();
+    let root = o.data_root.clone();
+    let svc = Service::with_options(o);
+    let addr = serve(svc).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c, table(4, 0, 4)).await;
+    let mut s = setup(false);
+    // Control 1 held to 1 dB under its own reference on six lines, and far above
+    // everywhere else.
+    let freqs: Vec<f64> = s["reference"]["freqs_hz"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f.as_f64().unwrap())
+        .collect();
+    let per = HermitianStack::packed_len(4);
+    let own = |k: usize| s["reference"]["re"][k * per].as_f64().unwrap();
+    let high = (0..freqs.len()).map(own).fold(0.0, f64::max) * 1e3;
+    let held = 100..106;
+    let points: Vec<Value> = freqs
+        .iter()
+        .enumerate()
+        .map(|(k, f)| {
+            json!([
+                f,
+                if held.contains(&k) {
+                    own(k) * 0.794
+                } else {
+                    high
+                }
+            ])
+        })
+        .collect();
+    s["channels"]["virtual_limits"] = json!([
+        {"label": "One", "weights": [1, 0, 0, 0], "unit": "g", "ceiling": points, "abort_margin_db": 6},
+        {"label": "Never", "weights": [0.5, 0, 0, 0], "weights_im": [0, 0.5, 0, 0], "unit": "g", "ceiling": high}]);
+    schema.assert_valid(&s, Some("mimoSetup"));
+    let set = c.ok("mimo_random.setup", json!({"setup": s})).await;
+    schema.assert_valid(&set["validation"], Some("mimoValidation"));
+    let shown = &set["validation"]["virtual_limits"];
+    assert_eq!(shown[0]["label"], "One", "{shown}");
+    assert_eq!(shown[0]["source"], "setup");
+    assert_eq!(shown[1]["weights_im"], json!([0, 0.5, 0, 0]));
+    c.ok("mimo_random.start", json!({})).await;
+    let full = wait_mimo(&mut c, "full level", |d| {
+        assert_ne!(d["state"], "finished", "{d}");
+        d["phase"] == "full_level"
+    })
+    .await;
+    // Enough loops at full level for its spectra to have been measured.
+    let until = full["loop"].as_u64().unwrap() + 20;
+    wait_mimo(&mut c, "loops at full level", |d| {
+        assert_ne!(d["state"], "finished", "{d}");
+        d["loop"].as_u64().unwrap_or(0) >= until
+    })
+    .await;
+    c.ok("mimo_random.stop", json!({})).await;
+    let done = wait_mimo(&mut c, "the end", |d| d["state"] == "finished").await;
+    assert_eq!(done["end"]["outcome"], "operator_stop", "{done}");
+    let run = run_folder(&root);
+    let recorded = read_json(&run.join("setup.json"));
+    assert_eq!(
+        &recorded["resolved"]["channels"]["virtual_limits"], shown,
+        "the record states what the operator was shown"
+    );
+    let controller = &recorded["resolved"]["controller"]["virtual_limits"];
+    assert_eq!(controller[0]["label"], "One", "{controller}");
+    // The result written at the run's end: the weights, the ceiling, the loops each
+    // limit acted on per line, and what it measured.
+    let d = read_json(&run.join("results/virtual_limits.json"));
+    assert_eq!(d["kind"], "virtual_limits");
+    assert_eq!(d["channels"]["responses"], json!(["One", "Never"]));
+    assert_eq!(array(&run, &d, "weights"), {
+        let mut w = vec![0.0; 16];
+        (w[0], w[8], w[11]) = (1.0, 0.5, 0.5);
+        w
+    });
+    let lines = freqs.len();
+    let acted = array(&run, &d, "loops_acted");
+    let on: Vec<usize> = (0..lines).filter(|&k| acted[k] > 0.0).collect();
+    assert!(
+        !on.is_empty() && on.iter().all(|k| held.contains(k)),
+        "{on:?}"
+    );
+    assert!(acted[lines..].iter().all(|x| *x == 0.0));
+    assert_eq!(d["limits"][0]["lines_acted"], on.len());
+    assert_eq!(d["limits"][1]["lines_acted"], 0);
+    let ceiling = array(&run, &d, "ceiling");
+    let highest = array(&run, &d, "psd_highest");
+    for k in 0..lines {
+        assert!((ceiling[k] / points[k][1].as_f64().unwrap() - 1.0).abs() < 1e-9);
+        assert!(highest[k].is_finite() && highest[k] > 0.0);
+    }
+    // Each loop's own line says which limit acted, and on what lines.
+    let said = std::fs::read_to_string(run.join("results/drive_spectra.jsonl")).unwrap();
+    assert!(said
+        .lines()
+        .any(|l| l.contains("\"virtual_limits\"") && l.contains("\"One\"")));
+    assert!(!said.contains("\"Never\""));
+}
+
+/// One of a result's arrays as numbers, a complex value as its two parts.
+fn array(run: &Path, d: &Value, name: &str) -> Vec<f64> {
+    let a = d["arrays"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["name"] == name)
+        .unwrap_or_else(|| panic!("no {name}: {d}"));
+    let n: u64 = a["shape"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x.as_u64().unwrap())
+        .product();
+    let each = if a["dtype"] == "c16" { 2 } else { 1 };
+    let from = a["offset"].as_u64().unwrap() as usize;
+    let file = run
+        .join("results")
+        .join(format!("{}.bin", d["name"].as_str().unwrap()));
+    let bytes = std::fs::read(file).unwrap();
+    bytes[from..from + 8 * each * n as usize]
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|b| f64::from_le_bytes(*b))
+        .collect()
+}
+
+/// Four corners of a plate, three axes each.
+fn sensors() -> Vec<Sensor> {
+    let mut out = Vec::new();
+    for (i, (x, y)) in [(20.0, 14.0), (-20.0, 14.0), (-20.0, -14.0), (20.0, -14.0)]
+        .into_iter()
+        .enumerate()
+    {
+        for (axis, direction) in [
+            ("X", [1.0, 0.0, 0.0]),
+            ("Y", [0.0, 1.0, 0.0]),
+            ("Z", [0.0, 0.0, 1.0]),
+        ] {
+            out.push(Sensor {
+                label: format!("Corner {} {axis}", i + 1),
+                position: [x, y, 2.0],
+                direction,
+            });
+        }
+    }
+    out
+}
+
+const RAD: &str = "rad/s**2";
+
+/// The transformation of [`sensors`] with rotations in [`RAD`], six rows by twelve.
+fn transformation() -> Vec<f64> {
+    let fit = RigidBodyGeometry {
+        sensors: sensors(),
+        reference_point: [0.0; 3],
+        sensor_unit: "g".into(),
+        length_unit: "in".into(),
+    }
+    .fit()
+    .unwrap();
+    // One g at one inch, in rad/s^2.
+    let scale = 9.80665 / 0.0254;
+    (0..72)
+        .map(|k| {
+            let w = fit.transformation.matrix.get(0, k / 12, k % 12).re;
+            if k >= 36 {
+                w * scale
+            } else {
+                w
+            }
+        })
+        .collect()
+}
+
+/// A reference folder for X, Y, Z, RX and RY as the analysis side writes one: the
+/// reference, and beside it the table's motions with RZ limited to `ceiling`. Answers
+/// the reference's hash.
+fn table_reference(dir: &Path, ceiling: f64) -> String {
+    let df = FS / NPTS as f64;
+    let lines = ((FS / 2.56) / df + 1e-9).floor() as usize + 1;
+    let (lo, hi) = ((BAND.0 / df) as usize, (BAND.1 / df) as usize + 1);
+    let n = 5;
+    let mut data = Vec::new();
+    for line in 0..lines {
+        for r in 0..n {
+            for c in r..n {
+                let on = r == c && (lo..hi).contains(&line);
+                data.push(C64::new(if on { 1e-6 } else { 0.0 }, 0.0));
+            }
+        }
+    }
+    let (r, _) = hertzforge_reference::Reference::from_parts(
+        hertzforge_reference::ReferenceParts {
+            sdm: HermitianStack::from_packed(lines, n, data).unwrap(),
+            df_hz: df,
+            band: (lo, hi),
+            labels: DOF_LABELS[..n].iter().map(|d| (*d).to_owned()).collect(),
+            unit: "g".into(),
+            tolerances: hertzforge_sdm::law::Tolerances::none(lines, n),
+            response_transformation: None,
+            drive_transformation: None,
+            provenance: hertzforge_reference::Provenance::new(
+                hertzforge_reference::Method::Breakpoints,
+                "the wire test's table motions",
+            ),
+        },
+        None,
+    )
+    .unwrap();
+    hertzforge_reference::native::write(&r, dir).unwrap();
+    let hash = hertzforge_reference::native::content_hash(
+        &std::fs::read(dir.join("reference.bin")).unwrap(),
+    );
+    let f: Vec<f64> = (lo..hi).map(|l| l as f64 * df).collect();
+    let motions = json!({
+        "content_hash": hash,
+        "sensors": sensors(), "reference_point": [0, 0, 0],
+        "sensor_unit": "g", "length_unit": "in",
+        "units": {"X": "g", "Y": "g", "Z": "g", "RX": RAD, "RY": RAD, "RZ": RAD},
+        "states": {"X": "specified", "Y": "specified", "Z": "specified",
+                   "RX": "specified", "RY": "specified", "RZ": "limited"},
+        "source": "synthetic", "ceilings_psd": {"RZ": vec![ceiling; f.len()]},
+        "frequencies_hz": f, "free_highest_psd": {}, "findings": [],
+    });
+    write_motions(dir, &motions);
+    hash.trim_start_matches("sha256:").to_owned()
+}
+
+fn write_motions(dir: &Path, v: &Value) {
+    std::fs::write(dir.join("table_coordinates.json"), v.to_string()).unwrap();
+}
+
+/// The setup with the file's present hash: 12 controls, 6 drives, five motions.
+fn table_setup(dir: &Path, reference: &str) -> Value {
+    let bytes = std::fs::read(dir.join("table_coordinates.json")).unwrap();
+    let hash = hertzforge_reference::native::content_hash(&bytes);
+    let mut s = setup(true);
+    s["channels"] = json!({
+        "controls": (1..=12).map(|c| json!({"channel": c})).collect::<Vec<_>>(),
+        "drives": (13..=18).map(|d| json!({"channel": d, "ceiling_vrms": 5})).collect::<Vec<_>>(),
+        "reference_limits": {"sha256": hash.trim_start_matches("sha256:"), "abort_margin_db": 4},
+    });
+    s["space"] = json!({"kind": "virtual", "dofs": DOF_LABELS[..5],
+        "response_transform": {"rows": 5, "cols": 12, "values": transformation()[..60]}});
+    s["reference"] =
+        json!({"kind": "file", "path": dir.display().to_string(), "sha256": reference});
+    s
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_limited_motions_beside_a_reference_are_held_and_a_mismatch_is_refused() {
+    let schema = Schema::load();
+    let o = real_options();
+    let root = o.data_root.clone();
+    let svc = Service::with_options(o);
+    let addr = serve(svc).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c, table(12, 0, 6)).await;
+    let dir = std::env::temp_dir().join(format!("sds-mimo-table-motions-{}", std::process::id()));
+    let reference = table_reference(&dir, 40.0);
+    let good = read_json(&dir.join("table_coordinates.json"));
+
+    // Each file that is not this setup's is refused, in words.
+    type Change = fn(&mut Value, &mut Value);
+    let cases: [(Change, &str); 12] = [
+        (
+            |m, _| m["content_hash"] = json!("sha256:00"),
+            "another reference",
+        ),
+        (
+            |m, _| m["sensors"] = json!([]),
+            "0 sensors and the setup 12 controls",
+        ),
+        (
+            |m, _| m["sensors"].as_array_mut().unwrap().swap(0, 1),
+            "other weights",
+        ),
+        (|m, _| m["units"]["RX"] = json!("g/in"), "other weights"),
+        (|m, _| m["units"]["RZ"] = json!("furlong"), "\"furlong\""),
+        (|m, _| m["sensor_unit"] = json!("m/s**2"), "another unit"),
+        (|m, _| m["states"]["RZ"] = json!("free"), "limits no motion"),
+        (|m, _| m["ceilings_psd"] = json!({}), "no ceiling"),
+        (|m, _| m["ceilings_psd"]["RZ"][3] = json!(0), "not above 0"),
+        (
+            |m, _| m["ceilings_psd"]["RZ"] = json!("high"),
+            "not a list of numbers",
+        ),
+        (
+            |_, s| s["channels"]["reference_limits"]["sha256"] = json!("0".repeat(64)),
+            "choose it again",
+        ),
+        (
+            |_, s| {
+                s["channels"]["virtual_limits"] =
+                    json!([{"label": "RZ", "weights": vec![1; 12], "ceiling": 1}]);
+            },
+            "another virtual limit",
+        ),
+    ];
+    for (change, words) in cases {
+        let mut m = good.clone();
+        change(&mut m, &mut json!({"channels": {"reference_limits": {}}}));
+        write_motions(&dir, &m);
+        let mut s = table_setup(&dir, &reference);
+        change(&mut good.clone(), &mut s);
+        let e = c.refused("mimo_random.setup", json!({"setup": s})).await;
+        assert_eq!(e["reason"], "setup_invalid", "{e}");
+        let r = errors(&e);
+        assert!(
+            r.iter()
+                .any(|(k, _, m)| k == "virtual_limit_refused" && m.contains(words)),
+            "{words}: {r:?}"
+        );
+    }
+
+    // The file as written: RZ's weights are the rigid body's, in the file's unit.
+    write_motions(&dir, &good);
+    let s = table_setup(&dir, &reference);
+    schema.assert_valid(&s, Some("mimoSetup"));
+    let set = c.ok("mimo_random.setup", json!({"setup": s})).await;
+    schema.assert_valid(&set["validation"], Some("mimoValidation"));
+    let shown = &set["validation"]["virtual_limits"];
+    assert_eq!(shown.as_array().unwrap().len(), 1, "{shown}");
+    assert_eq!(shown[0]["label"], "RZ");
+    assert_eq!(shown[0]["source"], "reference");
+    assert_eq!(shown[0]["unit"], RAD);
+    assert_eq!(shown[0]["abort_margin_db"], 4);
+    for (k, w) in transformation()[60..].iter().enumerate() {
+        assert!((shown[0]["weights"][k].as_f64().unwrap() - w).abs() < 1e-9);
+    }
+
+    // The run holds it: the controller's own settings have the row.
+    c.ok("mimo_random.start", json!({})).await;
+    wait_mimo(&mut c, "the review hold", |d| {
+        d["phase"] == "awaiting_review" || d["state"] == "finished"
+    })
+    .await;
+    c.ok("mimo_random.abort", json!({})).await;
+    wait_mimo(&mut c, "the end", |d| d["state"] == "finished").await;
+    let recorded = read_json(&run_folder(&root).join("setup.json"));
+    assert_eq!(&recorded["resolved"]["channels"]["virtual_limits"], shown);
+    let held = &recorded["resolved"]["controller"]["virtual_limits"][0];
+    assert_eq!(held["label"], "RZ", "{recorded}");
+    assert_eq!(held["abort_margin_db"], 4.0);
+    // Changed after it was chosen: the start refuses it and nothing arms.
+    c.ok("mimo_random.setup", json!({"setup": s})).await;
+    let mut m = good.clone();
+    m["ceilings_psd"]["RZ"][0] = json!(41);
+    write_motions(&dir, &m);
+    let e = c.refused("mimo_random.start", json!({})).await;
+    assert!(
+        e["message"].as_str().unwrap().contains("choose it again"),
+        "{e}"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}

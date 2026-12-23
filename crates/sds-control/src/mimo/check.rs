@@ -72,6 +72,8 @@ pub struct Validation {
     pub feasibility: Vec<DriveFeasibility>,
     pub law: Option<LawRef>,
     pub law_admitted: bool,
+    /// The virtual limits the run would hold, resolved; empty with none.
+    pub virtual_limits: Vec<Value>,
 }
 
 impl Validation {
@@ -85,7 +87,7 @@ impl Validation {
                 json!({"rows": t.rows, "cols": t.cols, "rank": t.rank, "condition": cond(t.condition)})
             })
         };
-        json!({
+        let mut out = json!({
             "ok": self.ok(),
             "errors": self.report.errors.iter().map(Item::to_json).collect::<Vec<_>>(),
             "warnings": self.report.warnings.iter().map(Item::to_json).collect::<Vec<_>>(),
@@ -110,7 +112,11 @@ impl Validation {
                 "sha256": if l.sha256.is_empty() { Value::Null } else { Value::from(l.sha256.as_str()) },
                 "admitted": self.law_admitted,
             })),
-        })
+        });
+        if !self.virtual_limits.is_empty() {
+            out["virtual_limits"] = Value::from(self.virtual_limits.clone());
+        }
+        out
     }
 }
 
@@ -237,6 +243,7 @@ pub fn numeric(setup: &MimoSetup, mut report: Report, law: Option<LawRef>) -> Va
         feasibility,
         law,
         law_admitted,
+        virtual_limits: Vec::new(),
         report,
     }
 }

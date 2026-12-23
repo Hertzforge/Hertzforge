@@ -31,6 +31,7 @@ use super::driver::{
     QuantitySelector, Series, StartContext, StartWait, StopOutcome, LIMITS_DIFFER, OVER_OWN_ABORT,
     UNDER_OWN_ABORT,
 };
+use super::limits;
 use super::record::{self as mrec, Names};
 use super::setup::{ControlSpace, MimoSetup, RealMatrix, Reference};
 use crate::protocol::{ErrorCode, MethodError};
@@ -236,7 +237,7 @@ pub fn inline_on_grid(
 
 /// The folder of a reference path: the folder itself, or the folder holding a
 /// `reference.bin` or `reference.json` the path names.
-fn reference_dir(path: &str) -> PathBuf {
+pub(super) fn reference_dir(path: &str) -> PathBuf {
     let p = PathBuf::from(path);
     if p.is_file() {
         p.parent().map(Path::to_path_buf).unwrap_or(p)
@@ -525,6 +526,10 @@ pub fn config_of(
             abort_margin_db: l.abort_margin_db,
         })
         .collect();
+    cfg.virtual_limits = limits::on_grid(setup, reference)?
+        .iter()
+        .map(limits::GridLimit::core)
+        .collect::<Result<_, _>>()?;
     cfg.article_mass_lb = setup.article_mass_lb;
     cfg.caps = DriveCaps {
         up_db: setup.control.cap_up_db,
@@ -1240,6 +1245,28 @@ impl MimoRunDriver for ServiceDriver {
                 ));
             }
         }
+        // The virtual limits as the run would hold them, the ones read beside the
+        // reference file included, so the operator sees each before arming.
+        if v.report.errors.is_empty()
+            && !(setup.virtual_limits.is_empty() && setup.reference_limits.is_none())
+        {
+            let resolved = reference_on_grid(&setup).and_then(|r| {
+                limits::on_grid(&setup, &r)
+                    .map(|l| l.iter().map(|l| l.describe(r.spec.band)).collect())
+            });
+            match resolved {
+                Ok(l) => v.virtual_limits = l,
+                Err(e) => v.report.errors.push(Item::field(
+                    "virtual_limit_refused",
+                    if setup.reference_limits.is_some() {
+                        "setup.channels.reference_limits"
+                    } else {
+                        "setup.channels.virtual_limits"
+                    },
+                    format!("The virtual limits were not used: {e}."),
+                )),
+            }
+        }
         if let Some(l) = law {
             self.law = l;
         }
@@ -1926,6 +1953,8 @@ struct Keeping {
     snapshot_every_s: f64,
     since_snapshot_s: f64,
     first_full_written: bool,
+    /// The virtual limits in force, for their result at the run's end.
+    virtual_limits: Vec<limits::GridLimit>,
     last_full: Option<(u64, HermitianStack, HermitianStack)>,
     /// For the outcome: the reference and tolerances in force, and the time held
     /// at full level.
@@ -2220,6 +2249,8 @@ impl Actor {
         hardware_law_gate(ctx.kind, &setup.law.id, entry.as_ref())?;
         let (mut cfg, loop_cfg) = config_of(&setup, &reference, choice)
             .map_err(|e| refused("arm_refused", format!("The setup could not be used: {e}.")))?;
+        let virtual_limits = limits::on_grid(&setup, &reference)
+            .map_err(|e| refused("arm_refused", format!("The setup could not be used: {e}.")))?;
         // The run is recorded in its run folder through the record's own writer
         // (`docs/run-folder.md`); the controller's own records stay off.
         cfg.records.enabled = false;
@@ -2406,6 +2437,7 @@ impl Actor {
                     provenance: &provenance,
                     caps: &caps,
                     reference_source: &reference.source,
+                    virtual_limits,
                     links: (inputs_link, drives_link),
                     law_file: law_file_kept,
                 };
@@ -2555,6 +2587,7 @@ impl Actor {
             band: svc.band(),
             df_hz: svc.df_hz(),
             reference_source: a.reference_source,
+            virtual_limits: &a.virtual_limits,
             controller: svc.config_json(),
             setup_hash: svc.setup_hash(),
             seed: svc.config().seed,
@@ -2666,6 +2699,7 @@ impl Actor {
             )),
             full_level_s: None,
             loop_fs_hz: svc.loop_config().fs_hz,
+            virtual_limits: a.virtual_limits,
         });
         Ok(())
     }
@@ -3442,6 +3476,18 @@ impl Actor {
         });
         // What the run made last, into the record.
         self.record_tick();
+        if let (Some(k), Some(svc)) = (self.keep.as_ref(), self.svc.as_ref()) {
+            if !k.virtual_limits.is_empty() {
+                let (name, d, arrays) = mrec::virtual_limits_result(
+                    &k.virtual_limits,
+                    svc.virtual_limit_trace(),
+                    &self.setup.controls,
+                    k.band,
+                    k.df,
+                );
+                k.record.put_result(&name, d, arrays, None);
+            }
+        }
         // Release: the service (its station wrapper takes the drive to zero), then
         // the hardware lock.
         let svc = self.svc.take();
@@ -3521,6 +3567,7 @@ struct ArmContext<'a> {
     provenance: &'a hertzforge_station::ProvenanceBasis,
     caps: &'a Caps,
     reference_source: &'a str,
+    virtual_limits: Vec<limits::GridLimit>,
     links: (tap::TapLink, tap::TapLink),
     /// The law file, when the law is one.
     law_file: Option<PathBuf>,
@@ -3599,6 +3646,12 @@ fn trip_json(t: &MimoTripRecord, setup: &MimoSetup) -> Value {
             m.insert("abort_lines".into(), json!(1));
             m.insert("worst_db".into(), json!(over_db));
             m.insert("channel".into(), json!(channel_index));
+        }
+        MimoTripKind::VirtualLimit { label, over_db, .. } => {
+            m = base("envelope");
+            m.insert("abort_lines".into(), json!(1));
+            m.insert("worst_db".into(), json!(over_db));
+            m.insert("virtual_limit".into(), json!(label));
         }
         MimoTripKind::Kinematic {
             channel_index,

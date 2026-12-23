@@ -6,6 +6,7 @@
 //! size, a law that does not admit the test's shape) is a validation item, so the
 //! operator sees every problem at once in the validation report.
 
+use super::limits::{self, ReferenceLimits, VirtualLimitRow};
 use crate::protocol::{num, ErrorCode, MethodError};
 use crate::table::{unit_name, Item, Report};
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
@@ -240,6 +241,10 @@ pub struct MimoSetup {
     pub drives: Vec<DriveRow>,
     /// Monitored responses held under a ceiling.
     pub limits: Vec<LimitRow>,
+    /// Ceilings on linear combinations of the controls, as the setup lists them.
+    pub virtual_limits: Vec<VirtualLimitRow>,
+    /// The limited motions beside the reference file, when the setup asks for them.
+    pub reference_limits: Option<ReferenceLimits>,
     /// The test article's mass, split across the shakers for feasibility, lb.
     pub article_mass_lb: f64,
     pub space: ControlSpace,
@@ -339,11 +344,11 @@ pub fn shape_name(s: MimoShape) -> &'static str {
 
 // ---- parsing helpers ---------------------------------------------------------------
 
-fn bad(path: &str, message: impl Into<String>) -> MethodError {
+pub(super) fn bad(path: &str, message: impl Into<String>) -> MethodError {
     MethodError::bad_params(path, message)
 }
 
-fn obj<'a>(v: &'a Value, path: &str) -> Result<&'a Map<String, Value>, MethodError> {
+pub(super) fn obj<'a>(v: &'a Value, path: &str) -> Result<&'a Map<String, Value>, MethodError> {
     v.as_object()
         .ok_or_else(|| bad(path, format!("\"{path}\" is an object")))
 }
@@ -351,7 +356,11 @@ fn obj<'a>(v: &'a Value, path: &str) -> Result<&'a Map<String, Value>, MethodErr
 /// `bad_params` for the first member of `m` that is not in `allowed`: the setup's
 /// objects are closed (`schema/protocol.schema.json`, `mimoSetup`), so a misspelled
 /// member (`peak_V`, `abort_vrm`) is refused rather than ignored and its default used.
-fn closed(m: &Map<String, Value>, allowed: &[&str], path: &str) -> Result<(), MethodError> {
+pub(super) fn closed(
+    m: &Map<String, Value>,
+    allowed: &[&str],
+    path: &str,
+) -> Result<(), MethodError> {
     match m.keys().find(|k| !allowed.contains(&k.as_str())) {
         None => Ok(()),
         Some(k) => Err(bad(
@@ -435,7 +444,18 @@ fn members_known(setup: &Value) -> Result<(), MethodError> {
     )?;
     if let Some(ch) = s.get("channels").and_then(Value::as_object) {
         let p = "setup.channels";
-        closed(ch, &["controls", "drives", "limits", "article_mass_lb"], p)?;
+        closed(
+            ch,
+            &[
+                "controls",
+                "drives",
+                "limits",
+                "virtual_limits",
+                "reference_limits",
+                "article_mass_lb",
+            ],
+            p,
+        )?;
         closed_each(ch, "controls", &["channel", "alarm_db", "abort_db"], p)?;
         closed_each(
             ch,
@@ -542,11 +562,15 @@ fn members_known(setup: &Value) -> Result<(), MethodError> {
     Ok(())
 }
 
-fn opt<'a>(m: &'a Map<String, Value>, key: &str) -> Option<&'a Value> {
+pub(super) fn opt<'a>(m: &'a Map<String, Value>, key: &str) -> Option<&'a Value> {
     m.get(key).filter(|v| !v.is_null())
 }
 
-fn number(m: &Map<String, Value>, key: &str, path: &str) -> Result<Option<f64>, MethodError> {
+pub(super) fn number(
+    m: &Map<String, Value>,
+    key: &str,
+    path: &str,
+) -> Result<Option<f64>, MethodError> {
     match opt(m, key) {
         None => Ok(None),
         Some(v) => v
@@ -569,7 +593,7 @@ fn whole(m: &Map<String, Value>, key: &str, path: &str) -> Result<Option<u64>, M
     }
 }
 
-fn text<'a>(
+pub(super) fn text<'a>(
     m: &'a Map<String, Value>,
     key: &str,
     path: &str,
@@ -592,7 +616,7 @@ fn boolean(m: &Map<String, Value>, key: &str, path: &str) -> Result<Option<bool>
     }
 }
 
-fn numbers(v: &Value, path: &str) -> Result<Vec<f64>, MethodError> {
+pub(super) fn numbers(v: &Value, path: &str) -> Result<Vec<f64>, MethodError> {
     let a = v
         .as_array()
         .ok_or_else(|| bad(path, format!("\"{path}\" is a list of numbers")))?;
@@ -917,6 +941,7 @@ pub fn parse(setup: &Value, ctx: &SetupContext<'_>) -> Result<(MimoSetup, Report
             });
         }
     }
+    let (virtual_limits, reference_limits) = limits::parse(ch, &controls, &mut report)?;
     let article_mass_lb = number(ch, "article_mass_lb", "setup.channels")?.unwrap_or(0.0);
     if article_mass_lb < 0.0 {
         report.errors.push(Item::field(
@@ -1568,6 +1593,8 @@ pub fn parse(setup: &Value, ctx: &SetupContext<'_>) -> Result<(MimoSetup, Report
             controls,
             drives,
             limits,
+            virtual_limits,
+            reference_limits,
             article_mass_lb,
             space,
             dof_bands,
@@ -1819,6 +1846,13 @@ pub fn setup_json(s: &MimoSetup) -> Value {
     });
     if let Some(n) = s.control.abort_bands_per_octave {
         out["control"]["abort_bands_per_octave"] = json!(n);
+    }
+    if !s.virtual_limits.is_empty() {
+        out["channels"]["virtual_limits"] = s.virtual_limits.iter().map(limits::row_json).collect();
+    }
+    if let Some(r) = &s.reference_limits {
+        out["channels"]["reference_limits"] =
+            json!({"sha256": r.sha256, "abort_margin_db": num(r.abort_margin_db)});
     }
     out
 }

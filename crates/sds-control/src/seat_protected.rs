@@ -71,6 +71,8 @@ pub const PROTECTED: &[Protected] = &[
             "abort_vrms",             // each drive's abort
             "peak_v",                 // each drive's peak, the clip
             "limits",                 // the response limits
+            "virtual_limits",         // the limits on combinations of the controls
+            "reference_limits",       // the limited motions beside the reference
             "dof_bands",              // the degrees of freedom's bands
             "max_vrms",               // the identification's drive ceiling
             "condition_limit",        // the identification's gate on the plant's condition

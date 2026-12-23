@@ -1319,6 +1319,8 @@ export type ItemReason =
 	| 'limit_unknown_channel'
 	| 'limit_on_control_channel'
 	| 'limit_rows_not_ascending'
+	| 'virtual_limit_shape'
+	| 'virtual_limit_refused'
 	| 'drive_abort_under_start'
 	| 'trust_floor_holds_band'
 	| 'max_lines_out_zero'

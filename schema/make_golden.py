@@ -1032,6 +1032,11 @@ MIMO_TEXT_GOLDENS = {
                            {'channel': 4, 'ceiling_vrms': 2, 'abort_vrms': 3, 'peak_v': 6,
                             'shaker': None, 'moving_mass_lb': 12.5}],
                 'limits': [{'channel': 5, 'ceiling': 0.04, 'abort_margin_db': 3}],
+                'virtual_limits': [
+                    {'label': 'Lean', 'weights': [1, -1], 'unit': 'g', 'ceiling': 0.02,
+                     'abort_margin_db': 3},
+                    {'label': 'Bounce', 'weights': [0.5, 0.5], 'weights_im': [0.5, -0.5],
+                     'ceiling': [[20, 0.02], [200, 0.005], [2000, 0.005]]}],
                 'article_mass_lb': 40,
             },
             'space': {'kind': 'virtual', 'dofs': ['Sum', 'Difference'],
