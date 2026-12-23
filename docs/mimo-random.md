@@ -69,7 +69,8 @@ row gets a role:
 | Limit | A monitored response the controller holds under its own ceiling | The PSD ceiling at full level, and the margin above it that aborts (by default 3 dB) |
 | Monitor | A response that is recorded and shown only | Unit and sensitivity |
 
-A limit channel is a monitor row with a limit entered. Control names must be distinct, since the
+A limit channel is a monitor row with a limit entered. A limit can also be put on a combination of
+the controls: see [Virtual limits](#virtual-limits). Control names must be distinct, since the
 reference and its tables are kept by name. The test article mass, entered at the foot of the
 table, is split equally across the shakers for the feasibility check.
 
@@ -351,6 +352,35 @@ A cap on one drive is applied so that the drive matrix stays realizable and ever
 is unchanged. Limit channels are protected the same way: where a limit channel's predicted PSD would
 pass its ceiling on a line, the whole drive on that line is scaled down.
 
+### Virtual limits
+
+A virtual limit holds a linear combination of the control channels under a ceiling: for example a
+table's yaw, which the reference leaves out and which should still stay under a level. It is one
+weight per control, a name and a ceiling, and it acts as a limit channel does. Before a drive is
+played its response is predicted from the identified FRF, and on a line where the prediction is
+over the ceiling the whole drive on that line is scaled down until it is not. Every drive comes
+down together there, so the controlled motions come down with it. When the measured level goes
+past the ceiling by the abort margin (3 dB by default), the run aborts. A limit on one control
+with a weight of 1 is the same as a limit channel on that response.
+
+- The ceiling is one PSD at full level, or a list of frequency and PSD points that covers the
+  controlled band, straight between them on logarithmic axes.
+- The combination is worked out from the controls only. A control that a virtual limit reads cannot
+  be excluded at the gate.
+- A reference written in table coordinates can carry limited motions beside it, in the file
+  `table_coordinates.json` in its folder. The setup asks for them by that file's checksum. The
+  controller works out each motion's weights from the sensors in the file and checks them against
+  the setup's own transformation; a file that does not match is refused before arming.
+- The setup's check lists every virtual limit as the run would hold it. There is no field for
+  them on this page yet: they are sent in the setup by a client of the control service. A setup
+  file that has them and is opened here is not carried whole, and the page names what it left out.
+- A limit is held on what the controls measure. Motion the controls do not see is not limited.
+
+A limit, of either kind, that has to hold the drive down on 10 or more lines for many loops can end
+the run. The default law keeps asking for the drive the limit takes away, and the cap divergence
+abort then stops it. Lower the reference, or leave the motion more room, when the prediction shows
+a limit acting over a wide part of the band.
+
 ## Schedule
 
 The single-output schedule editor, unchanged. Each level is in dB relative to the reference, in
@@ -511,7 +541,7 @@ The controller also ends a run on its own:
 | Protection | What trips it |
 |---|---|
 | Envelope | A control's PSD beyond its abort band; beyond its alarm band, the run alarms |
-| Limit | A limit channel's measured PSD beyond its ceiling by the abort margin |
+| Limit | A limit channel's or a virtual limit's measured PSD beyond its ceiling by the abort margin, or one that is not a number |
 | Divergence | The controller's own judgement that the error is growing, over the set number of loops |
 | Drive voltage | A drive's rms beyond its abort level; peaks are clipped at the peak level |
 | Kinematic and input overload | As in single-output Random |
@@ -553,6 +583,8 @@ run id (`20261113-140000_mimo_random_m-0003`); a folder is never written over. T
   spectrum, with the setup hash they were measured on,
 - each loop's drive spectra and summary (errors, drive rms, what the guards did, timing), and each
   judged loop's control spectra and error against the reference,
+- each virtual limit's weights and ceiling, the loops it acted on for each line, and its last and
+  highest measured spectrum at full level; each loop's summary names the limits that acted,
 - the full control and drive spectral matrices at the first and last loop at full level and every
   30 seconds,
 - every call made to the law, with the inputs that change from call to call and the drive it

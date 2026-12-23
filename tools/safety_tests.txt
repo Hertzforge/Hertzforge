@@ -165,6 +165,7 @@ sds-control             src/sine/run.rs                        an_abort_ends_wit
 sds-control             src/pulse/observe.rs                   a_stop_is_the_emergency_stop_while_the_abort_is_raised_and_only_then  abort-to-zero  a pulse run's abort is the emergency stop
 sds-control             tests/mixed_sim_run.rs                 an_abort_ends_operator_abort_without_the_ramp             abort-to-zero  a Mixed abort does not ramp
 sds-control             tests/mimo_service.rs                  an_abort_on_the_ladder_takes_the_drive_down_at_once       abort-to-zero  a multiple-output abort takes the drive down at once
+hertzforge-mimo-random  tests/virtual_limits.rs                a_virtual_limit_past_its_margin_aborts_with_the_drive_at_zero abort-to-zero  a virtual limit abort takes the drive to zero
 sds-control             tests/sim_run.rs                       an_abort_ends_the_run_as_stopped_and_says_why             abort-to-zero  a simulated Random abort ends the run
 sds-control             tests/mimo_shock_sim_run.rs            mimo_shock_stop_and_abort_mid_ladder_fire_nothing_after   abort-to-zero  nothing fires after a multiple-drive shock stop or abort
 hertzforge-mimo-sine    src/core.rs                            mimo_sine_core_an_abort_walks_the_drive_to_zero_on_the_ramp  abort-to-zero  a multiple-drive sine abort takes every drive to zero
@@ -334,6 +335,11 @@ hertzforge-mimo-shock   tests/engine_service_changes.rs        mimo_shock_engine
 hertzforge-mimo-shock   tests/engine_guards.rs                 mimo_shock_engine_a_limit_over_its_abort_in_identification_ends_the_run  envelope  a limit channel over its abort in identification ends the run
 hertzforge-mimo-shock   tests/engine_guards.rs                 mimo_shock_engine_a_limit_predicted_over_its_abort_fires_nothing  envelope  a limit channel predicted over its abort fires nothing
 sds-control             tests/mimo_setup_fields.rs             a_limit_channel_aborts_the_run_past_its_ceiling           envelope       a multiple-output limit channel aborts past its ceiling
+sds-control             tests/mimo_virtual_limits.rs           a_virtual_limit_aborts_the_run_past_its_ceiling           envelope       a limit on a combination of the controls aborts past its ceiling
+hertzforge-mimo-random  tests/virtual_limits.rs                a_limited_rotation_stays_under_its_ceiling_and_the_record_says_where_it_acted envelope       a limited table motion is held under its ceiling
+hertzforge-mimo-random  tests/virtual_limits.rs                a_one_hot_row_limits_exactly_as_a_limit_channel_does      envelope       a virtual limit on one control acts as a limit channel does
+hertzforge-mimo-random  src/guards.rs                          a_limit_prediction_that_is_not_a_number_drives_nothing_on_its_line envelope       a limit prediction that is not a number drives nothing on its line
+hertzforge-mimo-random  src/service.rs                         a_measured_level_that_is_not_a_number_aborts_as_over_its_ceiling envelope       a measured limit level that is not a number aborts
 sds-control             tests/mixed_sim_run.rs                 the_random_parts_rms_abort_trips_and_names_no_part        envelope       the Mixed random RMS abort through the control service
 hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_a_limit_channel_on_the_article_trips_the_run_and_names_itself  envelope  a MIMO TWR limit channel past its bound ends the run
 hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_a_control_that_stops_responding_mid_play_stops_the_run_by_name  envelope  a MIMO TWR control that stops responding ends the run
@@ -594,6 +600,8 @@ hertzforge-backendd     src/core.rs                            a_foreign_schema_
 hertzforge-protocol     tests/v5.rs                            the_omitted_safety_fields_default_to_the_safe_value       checked-input  omitted safety fields default to the safe value
 hertzforge-protocol     tests/sine_golden.rs                   a_dropped_required_field_is_refused_rather_than_defaulted  checked-input  a missing required field is refused, not defaulted
 sds-control             tests/mimo_service.rs                  a_setup_with_a_changed_reference_file_or_a_rank_deficient_transform_is_refused  checked-input  a multiple-output setup with a changed reference is refused
+sds-control             tests/mimo_virtual_limits.rs           a_virtual_limit_that_cannot_be_used_is_refused_by_name    checked-input  a virtual limit that cannot be used is refused
+sds-control             tests/mimo_virtual_limits.rs           the_limited_motions_beside_a_reference_are_held_and_a_mismatch_is_refused checked-input  a limited-motions file that is not the setup's is refused
 
 # -------------------------------------------------------------------- authority
 hertzforge-backendd     src/lease.rs                           a_second_controller_is_refused_unless_it_asked_for_the_downgrade  authority  a second controller is refused

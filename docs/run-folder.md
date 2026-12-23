@@ -994,7 +994,8 @@ holds an inline reference whole; `resolved.reference`, where the reference came 
 (inline, or a reference file by its path and SHA-256), its size, its labels, its
 control space, its band as line indexes and in hertz and its line spacing;
 `resolved.channels`, the control channels with their bands, the drives with their
-ceilings, abort levels, peaks, shakers and moving masses, the limit channels;
+ceilings, abort levels, peaks, shakers and moving masses, the limit channels, and
+`virtual_limits` when there are any, each with its weights, source, ceiling and margin;
 `resolved.space` with any transformations; `resolved.law`, `resolved.estimation`,
 `resolved.identification`, `resolved.control` (the loop and averaging settings, the
 caps, the law's budget and misses, the ramps, the soft start), `resolved.schedule`;
@@ -1028,6 +1029,13 @@ lines (outside it nothing is driven or controlled), matrices in the file's conve
 | `results/drive_sdm` | The drives' full spectral matrix at the same loops (`kind` `cpsd`) |
 | `results/law_calls` | Every call of the control law, in its own space: the response, transfer function and multiple coherence it was given, the drive in force, the cross spectrum when the law takes it, and the drive it returned (Hermitian matrices packed by their upper triangle); the record line says seed or iterate, the loop, the outcome, a miss's words and the law's declared values (`kind` `mimo_law_calls`) |
 | `end.json` | The end, as the run's state reports it, with what the record counted (loops, law calls, the snapshots' loops) and the report: each controlled quantity's rms, its reference's and its error, each drive's rms and smallest cap, the gates and the overrides |
+
+A run with virtual limits adds `results/virtual_limits` when it ends (`kind`
+`virtual_limits`): each one's `weights` over the controls, and on the band's lines its
+`ceiling`, the `loops_acted` (loops whose proposed drive was predicted over the ceiling and
+scaled down), and its measured density on the last loop at full level (`psd_last`) and the
+highest of any (`psd_highest`), NaN when no loop was at full level. The loop summaries in
+`results/drive_spectra` name the virtual limits that acted, with the lines and the worst.
 
 A run whose controls were taken out of control at the gate adds
 `results/reference_after_exclusion`, the reference reduced to the controls kept. A run
