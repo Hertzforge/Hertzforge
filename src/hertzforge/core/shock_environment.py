@@ -54,7 +54,8 @@ its noise floor to the one after it last does, and the duration TE in
 which the energy is concentrated, from the first to the last time the
 magnitude is over the peak divided by a crest factor, 3 unless it is
 stated or measured. The noise floor is read here as the largest
-magnitude ahead of the pulse.
+magnitude ahead of the pulse, one sample, so Te runs on to any later
+peak of the noise that passes it. No check here holds a pulse to Te.
 
 **The shape.** With the levels in dB over log frequency, the line is
 min(P, C + s x): a slope s up to the knee and the plateau P after it.
@@ -79,8 +80,9 @@ shaped line is worked out above.
    noise and the high-pass corner.
 3. NASA-STD-7003A (2011), *Pyroshock Test Criteria*. The test tolerance.
 4. SMC-S-016 (2014), *Test Requirements for Launch, Upper-Stage and
-   Space Vehicles*. The test tolerance, and the 50 in/s response
-   velocity under which a shock is judged not to be damaging.
+   Space Vehicles*. The test tolerance, the least a shock limit may
+   stand over the log mean, and the 50 in/s response velocity under which
+   a shock is judged not to be damaging.
 5. GSFC-STD-7000B (2021), *General Environmental Verification Standard*.
    The test tolerance.
 """
@@ -96,7 +98,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from .field_limit import CONFIDENCE, COVERAGE, FieldLimit, field_limit, gather
-from .mission import Acceptance
+from .mission import FREE, Acceptance, Margin, margin, one_preset
 from .shock_check import RETURN_SHARE, ShockCheck, check_shock
 from .shocks import Shock
 from .specify_findings import SpecifyFinding
@@ -168,6 +170,28 @@ VELOCITY_UNIT = 'in/s'
 #: the share of the window tapered at each end of a replicated pulse.
 #: This project's own
 TAPER = 0.05
+
+
+@dataclass(frozen=True)
+class ShockFloor:
+    """The least a shock limit may stand over the log mean of its records.
+
+    Attributes:
+        name: What to choose it by.
+        over_mean_db: The least, in dB.
+        reference: The document that sets it.
+    """
+
+    name: str
+    over_mean_db: float
+    reference: str
+
+
+#: the floors published standards set on a limit, by the name to choose
+#: one by. None is applied unless asked for
+SHOCK_FLOORS: dict[str, ShockFloor] = {each.name: each for each in (
+    ShockFloor('SMC-S-016', 4.9, 'SMC-S-016 (2014), 3.28'),
+)}
 
 #: what a set of spectra, one per control point, does not say
 SET_STATEMENT = (
@@ -546,7 +570,10 @@ class EffectiveDuration:
     """An event's two effective durations, in seconds.
 
     Attributes:
-        effective: Te, the whole of the shock over its noise floor.
+        effective: Te, the whole of the shock over its noise floor. It
+            changes with the noise: the floor is one stretch's largest
+            sample, and any later peak of the noise over it lengthens Te.
+            Read it as a rough length, and compare pulses by TE.
         concentrated: TE, the stretch over the peak divided by `crest`.
         effective_span, concentrated_span: Where each begins and ends, in
             seconds from the first sample read.
@@ -583,6 +610,8 @@ def effective_duration(values: ArrayLike, sample_rate: float, *,
                        noise: float = 0.0,
                        crest: float | str = CREST) -> EffectiveDuration:
     """Te and TE of one event (the module's text says how each is read).
+    Te changes with the noise, by two or three to one on one pulse, and TE
+    hardly does.
 
     Parameters
     ----------
@@ -1088,6 +1117,10 @@ class ShockLimit:
         source: 'SIM' when any record is simulated, 'HARDWARE' when all
             are measured, or None.
         notes: What was done to read the set.
+        restored: (event, DOF) of each record used against a finding that
+            rejects it, by an acceptance.
+        floor: The floor the limit is held to, or None.
+        floor_governs: The bands, in Hz, where the floor is the limit.
     """
 
     limit: FieldLimit
@@ -1097,11 +1130,45 @@ class ShockLimit:
     band: tuple[float, float]
     source: str | None
     notes: list[str] = field(default_factory=list)
+    restored: list[tuple[str, str]] = field(default_factory=list)
+    floor: ShockFloor | None = None
+    floor_governs: list[tuple[float, float]] = field(default_factory=list)
+
+
+def _floored(limit: FieldLimit, floor: ShockFloor | None
+             ) -> tuple[FieldLimit, list[tuple[float, float]], list[str]]:
+    """A limit held to a floor over its log mean, the bands where the
+    floor governs, and what the notes say. With no floor, whether the
+    limit is under one that a standard sets."""
+    said = floor or SHOCK_FLOORS['SMC-S-016']
+    f = limit.frequencies
+    low = limit.levels_db < limit.mean_db + said.over_mean_db - 1e-9
+    where = (f'{int(low.sum())} of {f.size} lines from {f[low][0]:.4g} to '
+             f'{f[low][-1]:.4g} Hz' if low.any() else '')
+    if floor is None:
+        note = (f'the limit is under {said.over_mean_db:g} dB over the log '
+                f'mean at {where}, the least {said.reference} accepts for a '
+                'shock; no floor was asked for')
+        return limit, [], [note] if low.any() else []
+    if not low.any():
+        note = (f'the floor of {said.over_mean_db:g} dB over the log mean '
+                f'({said.reference}) governs nowhere')
+        return limit, [], [note]
+    lowest = 10.0 ** ((limit.mean_db + said.over_mean_db)
+                      / limit.fieldset.db_scale)
+    note = (f'the floor of {said.over_mean_db:g} dB over the log mean '
+            f'({said.reference}) governs at {where}')
+    return (replace(limit, levels=np.where(low, lowest, limit.levels),
+                    notes=[*limit.notes, note]),
+            [(float(f[a]), float(f[b - 1])) for a, b in _runs(low)], [])
 
 
 def limit_across(events: Sequence[ShockEvent], statistic: str = 'tolerance',
                  *, dofs: Sequence[str] | None = None, kind: str = 'maximax',
                  reject: Sequence[tuple[str, str]] | None = None,
+                 restore: Sequence[tuple[str, str]] | None = None,
+                 acceptance: Acceptance | None = None,
+                 floor: str | ShockFloor | None = None,
                  band: tuple[float, float] | None = None,
                  coverage: float = COVERAGE, confidence: float = CONFIDENCE,
                  k: float | None = None,
@@ -1120,9 +1187,18 @@ def limit_across(events: Sequence[ShockEvent], statistic: str = 'tolerance',
     kind : str, default 'maximax'
         Which of the three spectra.
     reject : sequence of (event, DOF), optional
-        The records to leave out in place of the findings' own defaults,
-        when a person has settled them. A channel with no spectrum is
-        left out whatever this says.
+        Records to leave out as well as those a finding rejects.
+    restore : sequence of (event, DOF), optional
+        Records to use although a finding rejects them, each named. A
+        channel with no spectrum cannot be.
+    acceptance : Acceptance, optional
+        Who accepted what `restore` names, which it takes. The notes list
+        each with its findings and the name.
+    floor : str or ShockFloor, optional
+        One of `SHOCK_FLOORS`, or one of your own: the least the limit
+        stands over the log mean at every line. None is applied when
+        omitted, and the notes say when the limit is under the published
+        one.
     band : (float, float), optional
         The band in Hz. The widest band in which every record is valid
         when omitted. A band given has to be valid in every record.
@@ -1137,13 +1213,32 @@ def limit_across(events: Sequence[ShockEvent], statistic: str = 'tolerance',
         absent = sorted(set(dofs) - {d for _e, d in known})
         if absent:
             raise ValueError(f'no event has a channel at {", ".join(absent)}')
-    if reject is not None:
-        reject = [(str(a), str(b)) for a, b in reject]
-        strange = [p for p in reject if p not in known]
-        if strange:
-            raise ValueError(f'there is no {strange[0][1]} in '
-                             f'{strange[0][0]} to reject')
+    reject, restore = ([(str(a), str(b)) for a, b in given or ()]
+                       for given in (reject, restore))
+    for given, verb in ((reject, 'reject'), (restore, 'restore')):
+        for name, dof in given:
+            if (name, dof) not in known:
+                raise ValueError(f'there is no {dof} in {name} to {verb}')
+            if verb == 'restore' and dofs is not None and dof not in dofs:
+                raise ValueError(f'{name} {dof} is restored and is not among '
+                                 'the DOFs read')
+    both = sorted(set(reject) & set(restore))
+    if both:
+        raise ValueError(f'{both[0][0]} {both[0][1]} is both rejected and '
+                         'restored')
+    acceptance = _checked_acceptance(acceptance)
+    if restore and acceptance is None:
+        raise ValueError('a record that a finding rejects takes an acceptance '
+                         'naming who accepted to be restored')
+    if acceptance is not None and not restore:
+        raise ValueError('no record is restored, so there is nothing to accept')
+    if isinstance(floor, str):
+        if floor not in SHOCK_FLOORS:
+            raise ValueError(f'floor {floor!r} is not one of '
+                             f'{", ".join(SHOCK_FLOORS)}')
+        floor = SHOCK_FLOORS[floor]
     pairs, used, left_out, masks = [], [], [], []
+    accepted = []
     for event in events:
         for i, dof in enumerate(event.dofs):
             if dofs is not None and dof not in dofs:
@@ -1152,13 +1247,25 @@ def limit_across(events: Sequence[ShockEvent], statistic: str = 'tolerance',
                           if f.channel_name == dof
                           and f.default_action == 'reject_channel'})
             if not np.isfinite(event.spectra[kind].ordinate[i]).all():
+                if (event.name, dof) in restore:
+                    raise ValueError(f'{event.name} {dof} has no spectrum to '
+                                     'restore')
                 left_out.append((event.name, dof, ', '.join(why)
                                  or 'no spectrum'))
                 continue
-            if reject is None and why:
+            if (event.name, dof) in restore:
+                if not why:
+                    raise ValueError(f'{event.name} {dof} is not rejected, so '
+                                     'there is nothing to restore')
+                assert acceptance is not None
+                accepted.append(
+                    f'{event.name} {dof} is used although rejected for '
+                    f'{", ".join(why)}, accepted by {acceptance.by}'
+                    + (f' ({acceptance.reason})' if acceptance.reason else ''))
+            elif why:
                 left_out.append((event.name, dof, ', '.join(why)))
                 continue
-            if reject is not None and (event.name, dof) in reject:
+            elif (event.name, dof) in reject:
                 left_out.append((event.name, dof, 'rejected by choice'))
                 continue
             pairs.append((event.spectra[kind], i))
@@ -1169,7 +1276,7 @@ def limit_across(events: Sequence[ShockEvent], statistic: str = 'tolerance',
         raise ValueError('every record was left out: '
                          + '; '.join(f'{e} {d} ({w})' for e, d, w in left_out)
                          if left_out else 'no records to take a limit over')
-    notes = [f'{e} {d} left out: {w}' for e, d, w in left_out]
+    notes = [f'{e} {d} left out: {w}' for e, d, w in left_out] + accepted
     if band is None:
         lows, highs = [], []
         for (name, dof), (f, good) in zip(used, masks, strict=True):
@@ -1196,12 +1303,14 @@ def limit_across(events: Sequence[ShockEvent], statistic: str = 'tolerance',
     fieldset = gather(pairs, band=band)
     limit = field_limit(fieldset, statistic, coverage=coverage,
                         confidence=confidence, k=k, sigma_db=sigma_db)
+    limit, governs, said = _floored(limit, floor)
     return ShockLimit(
         limit=limit,
         envelope=field_limit(fieldset, 'envelope', coverage=coverage),
         used=used, left_out=left_out,
         band=(float(limit.frequencies[0]), float(limit.frequencies[-1])),
-        source=limit.source, notes=notes + limit.notes)
+        source=limit.source, notes=notes + limit.notes + said,
+        restored=restore, floor=floor, floor_governs=governs)
 
 
 def data_duration(events: Sequence[ShockEvent],
@@ -1293,6 +1402,9 @@ class ShapedShock:
             the limit's lines, before any margin.
         margins: Each margin added, (dB, why), in order.
         source: As `ShockLimit.source`.
+        presets: The margins among them that a document sets, one at most.
+        floor: What the limit's floor says of itself where it governs, or
+            ''.
     """
 
     frequencies: np.ndarray
@@ -1303,6 +1415,8 @@ class ShapedShock:
     overshoot_db: np.ndarray
     margins: tuple[tuple[float, str], ...] = ()
     source: str | None = None
+    presets: tuple[Margin, ...] = ()
+    floor: str = ''
 
     @property
     def knee(self) -> float | None:
@@ -1326,12 +1440,27 @@ class ShapedShock:
         x = np.log2(self.limit.frequencies)
         return float(np.trapezoid(self.overshoot_db, x) / (x[-1] - x[0]))
 
-    def with_margin(self, margin_db: float, why: str = '') -> ShapedShock:
-        """This shape with `margin_db` more on every level."""
-        margin_db = float(margin_db)
-        if not np.isfinite(margin_db):
-            raise ValueError('a margin is a finite number of decibels')
-        return replace(self, margins=(*self.margins, (margin_db, str(why))))
+    def with_margin(self, margin_db: float | Margin, why: str = '', *,
+                    acceptance: Acceptance | None = None) -> ShapedShock:
+        """This shape with a margin added to every level: decibels of your
+        own, or a `mission.Margin` with the document it is from. The rules
+        are `mission.with_margin`'s: one below zero takes an acceptance,
+        and a second one from a document is refused."""
+        if isinstance(margin_db, str):
+            raise TypeError('the margins kept by name are for random '
+                            'vibration; give a shock margin in decibels, or '
+                            'as a Margin with its own reference')
+        chosen = margin(margin_db, _checked_acceptance(acceptance))
+        one_preset(self.presets, chosen)
+        preset = chosen.name != FREE
+        said = [str(why)] if why else []
+        if preset or chosen.decibels < 0.0:
+            said.append(f'{chosen.name}, {chosen.reference}' if preset
+                        else chosen.reference)
+        return replace(
+            self, margins=(*self.margins,
+                           (float(chosen.decibels), '; '.join(said))),
+            presets=(*self.presets, chosen) if preset else self.presets)
 
     def describe(self) -> str:
         """The shape in a line."""
@@ -1343,6 +1472,8 @@ class ShapedShock:
             said = 'a plateau'
         said += (f', {self.mean_overshoot_db:.2f} dB over the limit on average '
                  f'and at most {self.overshoot_db.max():.2f} dB')
+        if self.floor:
+            said += f'; {self.floor}'
         return said + ''.join(f'; {db:+g} dB margin' + (f' ({why})' if why
                                                         else '')
                               for db, why in self.margins)
@@ -1406,8 +1537,11 @@ def shape_srs(limit: ShockLimit | FieldLimit,
     -------
     ShapedShock
     """
-    source = limit.source
+    source, floor = limit.source, ''
     if isinstance(limit, ShockLimit):
+        if limit.floor is not None and limit.floor_governs:
+            floor = (f'held to {limit.floor.over_mean_db:g} dB over the log '
+                     f'mean ({limit.floor.reference})')
         limit = limit.limit
     if limit.kind != 'srs':
         raise ValueError('a slope, a knee and a plateau are written over a '
@@ -1447,7 +1581,7 @@ def shape_srs(limit: ShockLimit | FieldLimit,
     return ShapedShock(
         frequencies=f, fitted=10.0 ** (levels / 20.0), slope=float(slope),
         slope_free=free, limit=limit,
-        overshoot_db=np.maximum(line - y, 0.0), source=source)
+        overshoot_db=np.maximum(line - y, 0.0), source=source, floor=floor)
 
 
 def _least_slope(x: np.ndarray, y: np.ndarray,

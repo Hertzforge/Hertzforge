@@ -17,7 +17,7 @@ import pytest
 from hertzforge.core import shock_environment as se
 from hertzforge.core.data import HARDWARE, SIM, ShockSpecification, Srs, TimeHistory
 from hertzforge.core.field_limit import field_limit, gather
-from hertzforge.core.mission import Acceptance
+from hertzforge.core.mission import Acceptance, Margin
 from hertzforge.core.shocks import Shock
 from hertzforge.core.specify_findings import SpecifyFinding
 from hertzforge.units import from_si, to_si
@@ -443,6 +443,20 @@ def test_te_of_a_decaying_tone_ends_at_a_zero_crossing_past_the_noise():
         se.effective_duration(row, RATE, noise=2.0)
 
 
+def test_the_whole_duration_moves_with_the_noise_and_the_core_does_not():
+    """What the text says of Te: its floor is one stretch's largest
+    sample, and a later peak of the same noise is often over it."""
+    whole, core = [], []
+    for seed in range(20):
+        event = _reduce(_ring(noise=0.5 * G, seed=seed))
+        whole.append(event.durations['1Z+'].effective)
+        core.append(event.durations['1Z+'].concentrated)
+    assert max(whole) > 1.5 * min(whole)
+    assert max(core) < 1.1 * min(core)
+    for text in (se.EffectiveDuration.__doc__, se.effective_duration.__doc__):
+        assert 'changes with the noise' in ' '.join(text.split())
+
+
 # ---- limit and shape -------------------------------------------------------
 
 
@@ -477,8 +491,6 @@ def test_rejected_and_invalid_records_do_not_reach_the_limit():
     assert got.left_out[0][:2] == ('shifted', '1Z+')
     np.testing.assert_allclose(
         got.limit.levels, se.limit_across(events, 'envelope').limit.levels)
-    kept = se.limit_across([*events, bad], 'envelope', reject=[])
-    assert ('shifted', '1Z+') in kept.used
     with pytest.raises(ValueError, match='every record was left out'):
         se.limit_across([bad])
     with pytest.raises(ValueError, match='one name'):
@@ -491,6 +503,84 @@ def test_rejected_and_invalid_records_do_not_reach_the_limit():
     assert any('is valid from' in n for n in got.notes)
     with pytest.raises(ValueError, match='not valid at 10 Hz'):
         se.limit_across(events, 'envelope', band=(10.0, 2000.0))
+
+
+def test_a_rejection_is_undone_by_name_and_by_a_person():
+    events = _events()
+    bad = _reduce(np.clip(_ring(peak=1000 * G), -700 * G, 700 * G),
+                  _ring(), low=10.0, name='clipped')
+    every = [*events, bad]
+    pair, who = ('clipped', '1Z+'), Acceptance('A. Owner', 'only severe one')
+    plain = se.limit_across(every, 'envelope')
+    # an empty list changes nothing, and nor does rejecting another record
+    for reject in ((), [('event 1', '1Z+')]):
+        got = se.limit_across(every, 'envelope', reject=reject)
+        assert pair not in got.used and got.restored == []
+        assert [e[:2] for e in got.left_out] == [*reject, pair]
+    np.testing.assert_array_equal(
+        se.limit_across(every, 'envelope', reject=()).limit.levels,
+        plain.limit.levels)
+
+    with pytest.raises(ValueError, match='takes an acceptance'):
+        se.limit_across(every, 'envelope', restore=[pair])
+    kept = se.limit_across(every, 'envelope', restore=[pair], acceptance=who)
+    assert pair in kept.used and kept.restored == [pair]
+    assert kept.limit.levels.max() > 1.5 * plain.limit.levels.max()
+    said, = (n for n in kept.notes if 'A. Owner' in n)
+    assert 'clipped 1Z+' in said and 'flat_top' in said
+    assert 'only severe one' in said
+
+    gone = np.ones(_time().size, bool)
+    gone[round(AT * RATE) + 9] = False
+    holed = _reduce(_ring(), valid=gone, low=10.0, name='holed')
+    for restore, why in (([('event 1', '1Z+')], 'is not rejected'),
+                         ([('event 9', '1Z+')], 'there is no 1Z'),
+                         ([('holed', '1Z+')], 'has no spectrum')):
+        with pytest.raises(ValueError, match=why):
+            se.limit_across([*every, holed], 'envelope', restore=restore,
+                            acceptance=who)
+    with pytest.raises(ValueError, match='both'):
+        se.limit_across(every, 'envelope', reject=[pair], restore=[pair],
+                        acceptance=who)
+    with pytest.raises(ValueError, match='nothing to accept'):
+        se.limit_across(every, 'envelope', acceptance=who)
+
+
+def test_the_least_shock_level_is_offered_and_said_when_it_governs():
+    """Three events of 100, 101 and 102 g have next to no scatter, so
+    P95/50 is 0.17 dB over their log mean, where one family of standards
+    asks for no less than 4.9."""
+    alike = [_reduce(_ring(peak=p * G), low=10.0, name=f'event {p}')
+             for p in (100, 101, 102)]
+    kwargs = {'coverage': 0.95, 'confidence': 0.5}
+    bare = se.limit_across(alike, **kwargs)
+    over = bare.limit.levels_db - bare.limit.mean_db
+    np.testing.assert_allclose(over, 0.17, atol=0.01)
+    assert bare.floor is None
+    assert any('no floor was asked for' in n and '3.28' in n
+               for n in bare.notes)
+
+    held = se.limit_across(alike, floor='SMC-S-016', **kwargs)
+    np.testing.assert_allclose(held.limit.levels_db - held.limit.mean_db, 4.9)
+    assert held.floor.reference == 'SMC-S-016 (2014), 3.28'
+    f = held.limit.frequencies
+    assert held.floor_governs == [(f[0], f[-1])]
+    assert any('governs' in n and '4.9 dB' in n for n in held.notes)
+    spec = se.shape_srs(held).specification('MIL-STD-810H')
+    assert 'SMC-S-016 (2014), 3.28' in spec.comment[0]
+    np.testing.assert_allclose(held.envelope.levels, bare.envelope.levels)
+
+    # a set that scatters is over it, and nothing moves
+    events = [_reduce(_ring(peak=p * G), low=10.0, name=f'event {p}')
+              for p in (30, 100, 300)]
+    a, b = (se.limit_across(events, floor=floor, **kwargs)
+            for floor in (None, 'SMC-S-016'))
+    np.testing.assert_array_equal(a.limit.levels, b.limit.levels)
+    assert b.floor_governs == []
+    assert any('nowhere' in n for n in b.notes)
+    assert not any('no floor' in n for n in a.notes)
+    with pytest.raises(ValueError, match='SMC-S-016'):
+        se.limit_across(events, floor='least')
 
 
 def _limit(levels, f=None):
@@ -564,6 +654,28 @@ def test_margins_add_exactly_and_as_their_own_step():
     assert 'qualification' in b.comment[0]
 
 
+def test_a_shock_margin_below_zero_or_a_second_preset_is_refused():
+    shape = se.shape_srs(_limit(np.geomspace(1, 100, 60)), 6.0)
+    who = Acceptance('A. Owner')
+    with pytest.raises(ValueError, match='not zero or more'):
+        shape.with_margin(-6.0)
+    less = shape.with_margin(-6.0, 'a softer mount', acceptance=who)
+    assert less.margin_db == -6.0
+    assert 'a softer mount' in less.describe()
+    assert 'accepted by A. Owner' in less.describe()
+    one, two = (Margin(name, 'qualification', db, f'{name}, a table')
+                for name, db in (('one', 3.0), ('two', 6.0)))
+    held = shape.with_margin(one).with_margin(1.0, 'own')
+    assert held.margin_db == 4.0 and held.presets == (one,)
+    assert 'one, a table' in held.describe()
+    with pytest.raises(ValueError, match='already carries one'):
+        held.with_margin(two)
+    with pytest.raises(ValueError, match='margin'):
+        shape.with_margin(float('nan'))
+    with pytest.raises(TypeError, match='random vibration'):
+        shape.with_margin('smc_qualification')
+
+
 def test_a_tolerance_is_named_and_never_assumed():
     shape = se.shape_srs(_limit(np.geomspace(1, 100, 110)), 6.0)
     with pytest.raises(TypeError):
@@ -628,7 +740,8 @@ def test_the_specification_against_every_source():
     assert all(r['covered'] and r['points'] > 80 for r in rows)
     assert min(r['closest_db'] for r in rows) == pytest.approx(
         0.0, abs=1e-6)
-    lower = shape.with_margin(-2.0).specification('MIL-STD-810H', '1Z+')
+    lower = shape.with_margin(-2.0, acceptance=Acceptance('A. Owner')
+                              ).specification('MIL-STD-810H', '1Z+')
     rows = se.against_sources(lower, events)
     assert min(r['closest_db'] for r in rows) == pytest.approx(
         -2.0, abs=1e-6)
