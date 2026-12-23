@@ -17,6 +17,7 @@ from hertzforge.core.data import (
     TransientSpecification,
 )
 from hertzforge.core.derivation import open_findings, replay
+from hertzforge.core.environment import content_hash
 from hertzforge.core.mission import Acceptance
 from hertzforge.core.shocks import Shock
 from hertzforge.core.signals import SignalSettings
@@ -797,3 +798,22 @@ def test_a_restored_record_that_changed_is_accepted_again():
     p['Drop A'].ordinate[0, 7000] += 1.0
     run(p, 'screen_shocks', **READ, derivation='Record')
     assert any('Flat top at the peak (Drop A event 1, 1Z+)' in each for each in waits(p, spec))
+
+
+def test_what_a_step_made_is_made_again_by_its_step(project):
+    """Recompute reads one source; a limit reads every record, so it is refused in words."""
+    run(project, 'reduce_shocks', **READ, derivation='Record')
+    limit, spec = shaped(project)
+    margined, _ = made_by(project, 'margin_shock', specification=spec, margin_db=3.0,
+                          why='stated', derivation='Record')
+    for name, step in (('Drop A shock SRS', 1), (limit, 2), (spec, 3), (margined, 4)):
+        before = content_hash(project[name])
+        with pytest.raises(ValueError, match=f"what step {step} of 'Record' made"):
+            project.refresh(name)
+        assert content_hash(project[name]) == before
+    alone, _ = made_by(project, 'limit_shocks', **READ, statistic='envelope')
+    with pytest.raises(ValueError, match='made again by the operation that made it'):
+        project.refresh(alone)
+    run(project, 'issue_derivation', derivation='Record', specification=margined, by='A. Person')
+    with pytest.raises(ValueError, match='does not change'):
+        project.refresh(margined)

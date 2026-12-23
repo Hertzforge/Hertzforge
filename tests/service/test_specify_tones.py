@@ -343,6 +343,19 @@ def test_the_mixed_specification_seeds_the_mixed_mode_test(lifted, validate):
     assert lifted[name].source == HARDWARE
 
 
+def test_what_is_mixed_is_not_recomputed_and_its_tones_do_not_change_once_issued(lifted):
+    name = mixed(lifted)
+    sines = f'{name} Sines'
+    for each in (name, sines):
+        with pytest.raises(ValueError, match="of 'Record' made; do that step again"):
+            lifted.refresh(each)
+    run(lifted, 'project.issue_derivation', derivation='Record', specification=name,
+        by='A. Person')
+    for each in (name, sines):
+        with pytest.raises(ValueError, match='does not change'):
+            lifted.refresh(each)
+
+
 def test_a_small_range_is_a_fixed_tone_and_a_sweep_can_be_logarithmic(lifted):
     mixed(lifted, fixed_hz=5.0)
     (tone,) = lifted['Mixed Specification Sines'].tones

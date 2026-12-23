@@ -873,3 +873,10 @@ def test_what_a_step_made_belongs_to_the_event_for_the_steps_after_it():
     run(p, 'project.derive_specification', source=made, records='1', sigma_db=3.0,
         derivation='Record')
     assert f'{made} is not listed as a source of Cruise' in p['Record'].steps[-1]['note']
+
+
+def test_what_reduce_made_is_made_again_by_its_step(screened):
+    run(screened, REDUCE, source='Flight Screened', derivation='Record')
+    for entry in screened['Record'].steps[-1]['produced']:
+        with pytest.raises(ValueError, match="what step 2 of 'Record' made"):
+            screened.refresh(entry['name'])

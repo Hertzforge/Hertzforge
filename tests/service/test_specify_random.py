@@ -598,6 +598,16 @@ def test_a_profile_edited_below_its_limit_is_a_finding_to_look_at(project):
         by='A. Person')
 
 
+def test_a_profile_is_recomputed_as_it_was_and_the_rest_by_their_steps(project):
+    limit, _ = combine(project)
+    profile, _ = make(project, SHAPE, limit=limit, derivation='Record')
+    before = content_hash(project[profile])
+    project.refresh(profile)
+    assert content_hash(project[profile]) == before
+    with pytest.raises(ValueError, match="what step 1 of 'Record' made"):
+        project.refresh(limit)
+
+
 def test_a_sheet_opened_and_left_records_nothing(project):
     profile, _ = shaped(project)
     steps = len(project['Record'].steps)

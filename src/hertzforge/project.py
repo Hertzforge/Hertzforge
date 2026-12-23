@@ -12449,10 +12449,21 @@ class Project(dict):
             The name refreshed.
         """
         name = self.name_of(name)
-        record = self.provenance.get(name)
-        if record is None:
-            raise ValueError(f'{name!r} records no derivation to re-run')
         self.check_not_issued(name)
+        record = self.provenance.get(name)
+        if record is None or record['verb'] not in _RECOMPUTE:
+            made = next(((of, k + 1) for of, held in self.items()
+                         if isinstance(held, DerivationRecord)
+                         for k, step in reversed(list(enumerate(held.steps)))
+                         if any(held.aliases.get(entry['name'], entry['name']) == name
+                                for entry in step['produced'])), None)
+            if made is not None:
+                raise ValueError(f'{name!r} is what step {made[1]} of {made[0]!r} made; do that '
+                                 'step again there')
+            if record is not None:
+                raise ValueError(f'{name!r} is made again by the operation that made it, with '
+                                 'what it was given then')
+            raise ValueError(f'{name!r} records no derivation to re-run')
         source = record['source']
         if source not in self:
             raise ValueError(
