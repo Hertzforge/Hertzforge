@@ -466,6 +466,56 @@ def test_the_folder_reads_back_with_its_matrix_and_transformation(table, tmp_pat
             folder=str(tmp_path / 'again'))
 
 
+def test_a_table_reference_from_a_mapped_matrix_says_so_down_to_its_folder(table, tmp_path):
+    """The working order on several shakers, mapped, derived in table coordinates and written: the
+    marks, the transformation and the limits file are all there, and the folder says it rests on
+    a model."""
+    lab = Geometry(node_id=np.arange(5, 9), node_xyz=CORNERS * 0.5 + 0.05)
+    lab.length_unit = 'm'
+    table.add('Lab', lab)
+    points = {**dict(enumerate(CORNERS, 1)), **dict(zip(range(5, 9), lab.node_xyz, strict=True))}
+    dofs = [f'{k}{a}+' for k in points for a in 'XYZ']
+    sensors = tuple(tc.Sensor(d, tuple(points[int(d[0])]), tuple(np.eye(3)['XYZ'.index(d[1])]))
+                    for d in dofs)
+    moves = tc.RigidGeometry(sensors, (0.0, 0.0, 0.0), 'g', 'm').kinematic_matrix()
+    table.add('Rigid Modes', ShapeSet(np.zeros(6), np.zeros(6), dofs, moves.T))
+    simulated = table['Table']
+    simulated.source = SIM
+    mapped, _views = made_by(table, MAP, source='Table', shapes='Rigid Modes',
+                             controls='5, 6, 7, 8', bands='20-200', rule='nearest', nearest=1,
+                             allowed_db=1.0)
+    added, views = made_by(table, TABLE, states='3dof', state_rx='limited',
+                           **{**FIT, 'source': mapped, 'geometry': 'Lab'})
+    assert {'rests_on_mapping', 'averages_inherited'} <= set(kinds(last(table)))
+    assert 'a model\'s prediction, not a measurement' in str(views)
+    assert table[added].source == SIM
+    assert str(table[added].comment[0]).startswith('model prediction')
+    folder = tmp_path / 'reference'
+    views = run(table, WRITE, derivation='Record', specification=added, folder=str(folder))
+    assert 'a model\'s prediction, not a measurement' in str(views)
+    back = reference_convert.read(folder)
+    held = ' '.join(back.provenance['assumptions'])
+    assert 'model prediction' in held and 'leave-one-out check: ' in held
+    assert back.provenance['source'].startswith('SIMULATED')
+    controls = [f'{k}{a}+' for k in range(5, 9) for a in 'XYZ']
+    assert tuple(back.response_transformation.col_labels) == tuple(controls)
+    side = json.loads((folder / tc.GEOMETRY_FILE).read_text(encoding='utf-8'))
+    assert set(side['ceilings_psd']) == set(side['limited_motions']) == {'RX'}
+    # the motions are the ones the gauges themselves give
+    want = straight(table, states=tc.motion_states('3dof', RX='limited'))
+    lines = np.round(want.reference.frequencies / back.df_hz).astype(int)
+    assert np.allclose(np.conj(back.sdm[lines]), want.reference.matrix, rtol=1e-6)
+    assert np.allclose(side['ceilings_psd']['RX'], want.ceilings['RX'], rtol=1e-6)
+
+
+def test_a_folder_from_measured_matrices_says_nothing_of_a_model(project, tmp_path):
+    added, _views = made_by(project, ANNEX, source='Run 1', **SAME)
+    folder = tmp_path / 'reference'
+    views = run(project, WRITE, derivation='Record', specification=added, folder=str(folder))
+    held = ' '.join(reference_convert.read(folder).provenance['assumptions'])
+    assert 'model prediction' not in held and 'prediction' not in str(views)
+
+
 def test_the_side_file_has_the_keys_the_controller_reads(table, tmp_path):
     """The members the controller takes a limited motion from, by name and form, and the weights
     and unit of each beside them."""
@@ -784,6 +834,18 @@ def test_no_count_is_made_up_for_a_field_that_states_none(field):
     assert 'Uncounted does not say how many averages' in str(views)
     with pytest.raises(ProtocolError, match='does not say how many averages'):
         made_by(field, ANNEX, source=mapped, **SAME)
+
+
+def test_both_marks_survive_both_orders(field):
+    field['Field'].source = SIM
+    mapped, _views = made_by(field, MAP, **MAPPED)
+    mapped_first, _views = made_by(field, ANNEX, source=mapped, **SAME)
+    derived, _views = made_by(field, ANNEX, source='Field', coherence_confidence=0.0, **SAME)
+    derived_first, _views = made_by(field, MAP, **{**MAPPED, 'source': derived})
+    for name in (mapped, mapped_first, derived_first):
+        assert field[name].source == SIM
+        assert str(field[name].comment[0]).startswith('model prediction')
+    assert not str(field[derived].comment[0]).startswith('model prediction')
 
 
 # ---- choosing points, and the lab test ----------------------------------------------------------

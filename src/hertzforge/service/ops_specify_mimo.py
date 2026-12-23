@@ -432,10 +432,7 @@ def _rests_on(project: Any, names: Sequence[str]) -> list[dict]:
     """The row that says a result is a model's prediction, for one that is."""
     if not marks_of(*(project[name] for name in names))['predicted']:
         return []
-    mapped = list(_checks_of(project, names))
-    return [v.row('Rests on', 'a model\'s prediction, not a measurement'
-                  + (f': {", ".join(mapped)} mapped through mode shapes' if mapped else ''), None,
-                  'warn')]
+    return [v.row('Rests on', 'a model\'s prediction, not a measurement', None, 'warn')]
 
 
 def _marked(project: Any, obj: Any, names: Sequence[str], predicted: bool = False,
@@ -958,7 +955,11 @@ def write_reference_folder(project: Any, params: dict[str, Any]) -> list[dict]:
         if not np.allclose(steps, steps[0], rtol=1e-6):
             raise ValueError('its lines are not evenly spaced, as a controller\'s are')
         df = float(steps[0])
-        digest = built.write(folder, df_hz=df, lines=round(float(ref.frequencies[-1]) / df) + 1)
+        # the folder's layout has no field for a model's prediction, so its provenance says it
+        predicted = [str(each) for each in project[name].comment
+                     if str(each).startswith(PREDICTED)]
+        digest = built.write(folder, df_hz=df, lines=round(float(ref.frequencies[-1]) / df) + 1,
+                             assumptions=predicted)
     rows = [v.row('Folder', folder, None, 'info'), v.row('Content', digest, None, 'info'),
             v.row('Line spacing', df, 'Hz', 'info'),
             v.row('State', f'Revision {record.revision}, issued' if record.frozen
@@ -966,6 +967,7 @@ def write_reference_folder(project: Any, params: dict[str, Any]) -> list[dict]:
                   'info' if record.frozen else 'warn')]
     if ref.source == SIM:
         rows.append(v.row('Data', 'SIMULATED: a source is', None, 'warn'))
+    rows += _rests_on(project, [name])
     if isinstance(built, tc.TableReference):
         rows += v.notes([ONE_READER, *([SIDE_FILE] if built.ceilings else [])], 'warn')
     return [v.reading(f'{name} written', rows)]

@@ -706,17 +706,19 @@ class TableReference:
             'findings': list(self.findings)}
 
     def write(self, folder: str | os.PathLike, *, df_hz: float, lines: int,
-              created_unix_secs: int | None = None) -> str:
+              assumptions: Sequence[str] = (), created_unix_secs: int | None = None) -> str:
         """Write the controller's reference folder, its response
         transformation in it, and beside it `GEOMETRY_FILE`: the sensors the
         transformation expects and each limited motion's ceiling, weights
         and unit, which the layout has no field for. A version of the random
         module for several shakers that is not merged yet reads that file
         and holds each limited motion under its ceiling; until it is, a
-        limited motion is not enforced. Returns the content hash."""
+        limited motion is not enforced. `assumptions` are said in the
+        reference's provenance before those of the coordinates. Returns the
+        content hash."""
         digest = self.reference.write(
             folder, df_hz=df_hz, lines=lines, unit=self.geometry.sensor_unit or 'not declared',
-            assumptions=self.assumptions(), created_unix_secs=created_unix_secs)
+            assumptions=[*assumptions, *self.assumptions()], created_unix_secs=created_unix_secs)
         said = {'content_hash': digest, **self.as_dict()}
         path = os.path.join(os.fspath(folder), GEOMETRY_FILE)
         with open(path + '.partial', 'w', encoding='utf-8') as f:
