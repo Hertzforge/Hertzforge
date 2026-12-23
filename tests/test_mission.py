@@ -210,11 +210,53 @@ def test_a_non_gaussian_event_is_held_out_and_listed():
     assert any('A. Owner' in note for note in folded.notes)
 
 
-def test_the_threshold_is_the_callers():
-    burst = m.Event('potholes', _noise(10.0, on=0.5))    # a kurtosis of 6
+def test_the_threshold_is_the_callers_and_is_said():
+    burst = m.Event('potholes', _noise(10.0, on=0.6))    # a kurtosis of 5
     assert _mission(burst, frequencies=NATURAL).fds is None
+    folded = _mission(burst, frequencies=NATURAL, kurtosis_threshold=5.9)
+    assert folded.fds is not None
+    # nobody accepted it, so the number that let it in is in the notes of
+    # the mission and of the test written from it
+    for notes in (folded.notes, m.synthesize(folded, 600.0).notes):
+        said, = (n for n in notes if 'threshold' in n)
+        assert 'potholes' in said and '5.9' in said
+        assert f'{folded.events[0].kurtosis:.3g}' in said
+
+
+def test_no_threshold_switches_the_hold_off():
+    """Gaussian noise on for half of a record has a kurtosis of 6, and no
+    threshold goes past it, so an event of 30 is folded in by a person or
+    not at all."""
+    burst = m.Event('potholes', _noise(10.0, on=0.1), 600.0)
+    kwargs = {'exponent': B, 'convention': 'rms_exponent', 'q': Q,
+              'frequencies': NATURAL, 'test_duration': 600.0}
+    for threshold in (1e9, 6.001):
+        with pytest.raises(ValueError, match='at most 6'):
+            _mission(burst, frequencies=NATURAL, kurtosis_threshold=threshold)
+        with pytest.raises(ValueError, match='at most 6'):
+            m.held_reason(burst, kurtosis_threshold=threshold)
+        with pytest.raises(ValueError, match='at most 6'):
+            m.compress_event(_steady(), kurtosis_threshold=threshold, **kwargs)
     assert _mission(burst, frequencies=NATURAL,
-                    kurtosis_threshold=8.0).fds is not None
+                    kurtosis_threshold=6.0).fds is None
+    folded = _mission(burst, frequencies=NATURAL, acceptances={
+        'potholes': m.Acceptance('A. Owner', 'short road')})
+    said, = (n for n in m.synthesize(folded, 600.0).notes if 'accepted' in n)
+    assert 'potholes' in said and 'A. Owner (short road)' in said
+    assert f'{folded.events[0].kurtosis:.3g}' in said
+
+
+def test_an_event_less_peaked_than_gaussian_is_said():
+    """A sine has a kurtosis of 1.5. A Gaussian test of its damage peaks
+    higher than it ever did."""
+    t = np.arange(8192 * 10) / 8192.0
+    sine = TimeHistory(t, 10.0 * np.sin(2 * np.pi * 100.0 * t)[None],
+                       response_dof=['1X+'], ordinate_dim=['acceleration'])
+    life = _mission(m.Event('hum', sine), frequencies=NATURAL)
+    said, = (n for n in life.notes if 'kurtosis' in n)
+    assert 'hum' in said and '1.5' in said and 'under 2' in said
+    quiet = _mission(m.Event('road', _noise(10.0)), frequencies=NATURAL)
+    assert not any('kurtosis' in n for n in quiet.notes)
 
 
 def test_a_mission_with_every_event_held_out_writes_no_test():

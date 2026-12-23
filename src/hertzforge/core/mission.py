@@ -37,8 +37,11 @@ ratio of damages, no sum and no synthesized spectrum.
 a threshold is held out of the damage a Gaussian test is written from,
 and listed in `MissionSpectra.issue_separately` for replication or
 kurtosis control. So is an event marked for either. An `Acceptance`
-naming who accepted it folds in an event that is over the threshold;
-its damage is still the rainflow count of its own record.
+naming who accepted it is the only way an event over the threshold is
+folded in; its damage is still the rainflow count of its own record. The
+threshold can be moved, up to `KURTOSIS_CEILING`. The notes of the
+mission and of the test name every event folded in that is not Gaussian,
+with its kurtosis.
 
 **Synthesis.** `synthesize` finds the spectrum whose damage over the
 test duration T is the mission's. Both published inversions (`FORMS`)
@@ -191,6 +194,13 @@ CONVENTIONS = {
 #: band `core.time_statistics` flags a record outside.
 KURTOSIS_THRESHOLD = KURTOSIS_BAND[1]
 
+#: the highest that threshold may be set. Gaussian noise that is on for a
+#: share of a record and silent for the rest has a kurtosis of 3 over the
+#: share, so 6 is noise on for half of it. Past that the record is quiet
+#: for most of its length, and no one steady level describes it. The
+#: choice of half is this project's own.
+KURTOSIS_CEILING = 6.0
+
 #: what an event can be marked for instead of a Gaussian test
 ROUTES = ('replication', 'kurtosis_control')
 
@@ -222,6 +232,12 @@ def _accepted(acceptance: Any) -> Acceptance | None:
                      f'not {acceptance!r}')
 
 
+def _who(acceptance: Acceptance) -> str:
+    """The person an acceptance names, with their reason when given."""
+    return acceptance.by + (f' ({acceptance.reason})' if acceptance.reason
+                            else '')
+
+
 def _positive(name: str, value: Any) -> float:
     """`value` as a positive finite float, or a ValueError naming it."""
     try:
@@ -231,6 +247,19 @@ def _positive(name: str, value: Any) -> float:
     if not (math.isfinite(number) and number > 0.0):
         raise ValueError(f'{name} {value!r} is not positive')
     return number
+
+
+def _threshold(value: Any) -> float:
+    """A kurtosis threshold, or a ValueError for one that would hold
+    nothing back."""
+    threshold = _positive('the kurtosis threshold', value)
+    if threshold > KURTOSIS_CEILING:
+        raise ValueError(
+            f'a kurtosis threshold is at most {KURTOSIS_CEILING:g}, the '
+            'kurtosis of Gaussian noise that is on for half of its record, not '
+            f'{threshold:g}; an event over it is folded in by an Acceptance '
+            'naming who accepted')
+    return threshold
 
 
 @dataclass(frozen=True)
@@ -505,12 +534,30 @@ class MissionSpectra:
                      for note in each.spectra.notes]
             if each.held is not None:
                 said.append(f'{each.event.name}: held out, {each.held}')
-            elif each.acceptance is not None:
-                said.append(
-                    f'{each.event.name}: a kurtosis of {each.kurtosis:.3g} '
-                    f'accepted in a Gaussian test by {each.acceptance.by}'
-                    + (f' ({each.acceptance.reason})'
-                       if each.acceptance.reason else ''))
+        return (*said, *self.kurtosis_notes)
+
+    @property
+    def kurtosis_notes(self) -> tuple[str, ...]:
+        """What was folded into a Gaussian test without being Gaussian:
+        each event accepted and by whom, each let in by a threshold set
+        over the default, and each less peaked than the band
+        `core.time_statistics` flags a record outside."""
+        said = []
+        for each in self.folded:
+            if each.kurtosis is None:
+                continue
+            what = f'{each.event.name}: a kurtosis of {each.kurtosis:.3g}'
+            if each.acceptance is not None:
+                said.append(f'{what} accepted in a Gaussian test by '
+                            f'{_who(each.acceptance)}')
+            elif each.kurtosis > KURTOSIS_THRESHOLD:
+                said.append(f'{what} folded into a Gaussian test by a '
+                            f'threshold set to {self.kurtosis_threshold:g}, '
+                            f'over the usual {KURTOSIS_THRESHOLD:g}')
+            elif each.kurtosis < KURTOSIS_BAND[0]:
+                said.append(f'{what} is under {KURTOSIS_BAND[0]:g}, as of a '
+                            'sine: a Gaussian test of the same damage has '
+                            'higher peaks than the event')
         return tuple(said)
 
 
@@ -537,8 +584,8 @@ def held_reason(event: Event, *,
                 kurtosis_threshold: float = KURTOSIS_THRESHOLD) -> str | None:
     """Why `event` does not belong in a Gaussian test, in words, or None:
     it is marked for replication or kurtosis control, or its kurtosis is
-    over the threshold."""
-    threshold = _positive('the kurtosis threshold', kurtosis_threshold)
+    over the threshold, which is at most `KURTOSIS_CEILING`."""
+    threshold = _threshold(kurtosis_threshold)
     if event.route is not None:
         return f'it is marked for {event.route.replace("_", " ")}'
     kurtosis = _kurtosis_of(event)
@@ -592,7 +639,7 @@ def mission_spectra(profile: Profile, *, b: float, q: float,
         changes no comparison and no synthesis.
     kurtosis_threshold : float, default `KURTOSIS_THRESHOLD`
         The kurtosis above which a time history is held out. The default
-        is this project's own.
+        is this project's own. It is at most `KURTOSIS_CEILING`.
     acceptances : mapping of event name to Acceptance, optional
         Who accepted folding in an event over the threshold.
     progress : callable, optional
@@ -601,8 +648,9 @@ def mission_spectra(profile: Profile, *, b: float, q: float,
     Raises
     ------
     ValueError
-        For two events of one name, an acceptance for an event that is
-        absent, marked for a route or not over the threshold, and as
+        For two events of one name, a threshold over
+        `KURTOSIS_CEILING`, an acceptance for an event that is absent,
+        marked for a route or not over the threshold, and as
         `fatigue.fatigue_spectra` raises, naming the event.
     """
     b, q = checked_b(b), checked_q(q)
@@ -611,7 +659,7 @@ def mission_spectra(profile: Profile, *, b: float, q: float,
         raise ValueError('natural frequencies must be given, positive and '
                          'finite')
     _proxy_scale(fn, proxy)
-    threshold = _positive('the kurtosis threshold', kurtosis_threshold)
+    threshold = _threshold(kurtosis_threshold)
     events = list(_events(profile))
     names = [each.name for each in events]
     twice = sorted({name for name in names if names.count(name) > 1})
@@ -929,6 +977,7 @@ def synthesize(mission: MissionSpectra, duration: float, *,
     if mission.held_out:
         notes.append('held out of the damage: ' + ', '.join(
             each.event.name for each in mission.held_out))
+    notes += mission.kurtosis_notes
     at = _dof(mission.folded) if dof is None else dof
     first = mission.folded[0].event
     asd = _specification(
