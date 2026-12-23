@@ -689,14 +689,14 @@ def _at_rate(history: TimeHistory, target: float
     """The record at another rate, and the filter that did it."""
     from scipy.signal import resample_poly
 
-    from ..io.drive_convert import RESAMPLE_WINDOW, _filter_words, _ratio
+    from ..io.drive_convert import RESAMPLE_WINDOW, describe_resampling, resample_ratio
     from .filters import filtered
     from .resample import anti_alias_filter, resample
 
     rate = history.sample_rate
     if not (np.isfinite(target) and target > 0.0):
         raise ValueError('a sample rate is a positive number')
-    up, down = _ratio(rate, target, 'the record')
+    up, down = resample_ratio(rate, target, 'the record')
     if up == down:
         raise ValueError(f'the record is at {rate:g} Hz already')
     words = []
@@ -708,7 +708,7 @@ def _at_rate(history: TimeHistory, target: float
         made = resample(history, target)
     else:
         source = filtered(history, guard) if target < rate else history
-        words.append(_filter_words(up, down))
+        words.append(describe_resampling(up, down))
         keep = (len(history.abscissa) - 1) * up // down + 1
         # past its ends the record is taken along the line through them:
         # taken as zero, an offset would ring at both
@@ -733,7 +733,7 @@ def _rested(history: TimeHistory
             ) -> tuple[TimeHistory, list[tuple[float, float]], list[list[float]]]:
     """The record at rest at both ends, with each channel's a and b and
     the two end samples that were set to zero."""
-    from ..io.drive_convert import _fix_column
+    from ..io.drive_convert import put_at_rest
 
     _accelerations(history, 'a motion at rest')
     rows = np.real(history.ordinate)
@@ -757,7 +757,7 @@ def _rested(history: TimeHistory
             continue
         closed = row.copy()
         closed[[0, -1]] = 0.0
-        fixed, a, b = _fix_column(closed, 1.0 / history.sample_rate, 0)
+        fixed, a, b = put_at_rest(closed, 1.0 / history.sample_rate)
         out.append(fixed)
         amplitudes.append((a, b))
     return _remade(history, np.asarray(out)), amplitudes, ends
