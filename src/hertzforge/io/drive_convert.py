@@ -659,12 +659,21 @@ def _open_xlsx(source: _Source, path: str) -> None:
 def _open_wav(source: _Source, path: str) -> None:
     from scipy.io import wavfile
 
-    rate, data = wavfile.read(path, mmap=True)
+    try:
+        rate, data = wavfile.read(path, mmap=True)
+        stored = data.dtype.itemsize * 8
+    except ValueError:
+        # a 24-bit sample is three bytes, which no array type maps: scipy
+        # reads the file whole instead, each sample in the top of 32 bits.
+        # A file it cannot read either way is refused here in its words
+        rate, data = wavfile.read(path)
+        stored = 24 if data.dtype == np.int32 else data.dtype.itemsize * 8
     scale = 1.0
     if data.dtype.kind in 'iu':
+        # full scale is the array type's, whatever width the file stores
         bits = data.dtype.itemsize * 8
         scale = 1.0 / float(2 ** (bits - 1))
-        source.notes.append(f'{os.path.basename(path)} holds {bits}-bit integer samples, '
+        source.notes.append(f'{os.path.basename(path)} holds {stored}-bit integer samples, '
                             f'scaled to [-1, 1): full scale is 1 V')
     if data.dtype.kind == 'u':
         offset = float(2 ** (data.dtype.itemsize * 8 - 1))

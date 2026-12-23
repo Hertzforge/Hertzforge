@@ -219,6 +219,28 @@ def test_wav_integers_scale_to_one_volt_full_scale(tmp_path):
     _round_trip(tmp_path / 'float.wav', ['channel:2'], values[:, 1:])
 
 
+def _write_24_bit(path, codes):
+    """A 24-bit PCM WAV, which scipy reads and does not write."""
+    import wave
+
+    raw = codes.astype('<i4').tobytes()
+    packed = b''.join(raw[k:k + 3] for k in range(0, len(raw), 4))
+    with wave.open(str(path), 'wb') as out:
+        out.setnchannels(codes.shape[1])
+        out.setsampwidth(3)
+        out.setframerate(int(RATE))
+        out.writeframes(packed)
+
+
+def test_a_24_bit_wav_is_read_though_it_cannot_be_mapped(tmp_path):
+    codes = np.round(_values() * 2 ** 23).astype(np.int32)
+    codes[0] = [-2 ** 23, 2 ** 23 - 1]
+    _write_24_bit(tmp_path / 'drive.wav', codes)
+    found = dc.inspect(tmp_path / 'drive.wav')
+    assert any('24-bit integer samples, scaled to [-1, 1)' in n for n in found.notes)
+    _round_trip(tmp_path / 'drive.wav', ['channel:1', 'channel:2'], codes / 2 ** 23)
+
+
 def test_a_projects_time_history(tmp_path):
     values = _values()
     objects = {'Drive': _history(values), 'Note': 'not a history'}
