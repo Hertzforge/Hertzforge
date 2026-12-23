@@ -168,6 +168,30 @@ def test_an_exponent_an_agent_gave_waits_for_a_persons_approval(project):
             specification=added)
 
 
+@pytest.mark.parametrize(('op_id', 'given', 'names'), [
+    (om.LIFE, {}, ('b', 'q', 'basis')),
+    (om.TEST, {'test_duration': 60.0}, ('b', 'q', 'basis')),
+    (om.COMPRESS, {'source': 'Cruise PSD', 'test_duration': 150.0}, ('exponent', 'q', 'basis'))])
+def test_what_an_agent_says_of_fatigue_is_approved_by_a_person_before_an_issue(
+        project, op_id, given, names):
+    rests_on = {om.LIFE: LIFE, om.TEST: TEST, om.COMPRESS: RULE}[op_id]
+    make(project, op_id, 'helper', **{**rests_on, **given})
+    assert {last(project)['chosen'][each]['name'] for each in names} == {'helper'}
+    # a person's own step after it does not approve what the agent gave
+    added, _views = make(project, om.TEST, test_duration=60.0, **TEST)
+    assert {who['by'] for who in last(project)['chosen'].values()} == {'person', 'default'}
+    issue = {'derivation': 'Record', 'specification': added, 'by': 'A. Person'}
+    with pytest.raises(ProtocolError, match='an agent chose') as refused:
+        run(project, 'project.issue_derivation', **issue)
+    for each in names:
+        assert f'{each} in step 1' in str(refused.value.message)
+    with pytest.raises(ProtocolError, match='a person\'s alone'):
+        run(project, 'project.issue_derivation', 'helper', approve_agent=True, **issue)
+    run(project, 'project.issue_derivation', approve_agent=True, **issue)
+    assert {project['Record'].steps[0]['chosen'][each]['approved_by'] for each in names} == {
+        'A. Person'}
+
+
 def test_an_event_changed_since_the_life_was_read_waits_for_a_person(project):
     make(project, om.LIFE, **LIFE)
     life = project['Life']
