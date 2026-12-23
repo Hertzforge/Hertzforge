@@ -7610,6 +7610,16 @@
         "min_level": 1
       },
       {
+        "id": "project.derivation_stages",
+        "workspace": "specify",
+        "params": [
+          "derivation",
+          "environment",
+          "event"
+        ],
+        "min_level": 1
+      },
+      {
         "id": "project.add_derivation_step",
         "workspace": "specify",
         "params": [

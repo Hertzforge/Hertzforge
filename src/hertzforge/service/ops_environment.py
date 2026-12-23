@@ -10,10 +10,17 @@ from __future__ import annotations
 import json
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from typing import Any
+from typing import Any, NamedTuple
 
-from hertzforge.core.derivation import STAGES, DerivationRecord, choice, plain, replay
-from hertzforge.core.environment import CHANGED, CLASSES, KINDS, MISSING, content_hash
+from hertzforge.core.derivation import STAGES, DerivationRecord, choice, digest, plain, replay
+from hertzforge.core.environment import (
+    CHANGED,
+    CLASSES,
+    KINDS,
+    MISSING,
+    Environment,
+    content_hash,
+)
 from hertzforge.core.fingerprint import DIFFERS, IDENTICAL, TOLERANCE
 
 from . import acting
@@ -410,6 +417,229 @@ def _largest(compared: Sequence[Mapping[str, Any]]) -> str:
     return f'{max(found):.3g}' if found and None not in found else ''
 
 
+# ---- the stages -----------------------------------------------------------------------------
+
+
+class Offered(NamedTuple):
+    """An operation offered at a stage: its id, and the kinds of event it is for (every kind
+    when None)."""
+
+    op: str
+    kinds: tuple[str, ...] | None = None
+
+
+#: kinds specified by a spectrum: a density, tones over one, or a shock response spectrum
+_SPECTRA = ('random', 'random_and_tones', 'shock')
+#: kinds with an autospectral density in what is specified
+_DENSITY = ('random', 'random_and_tones')
+_BY_HAND = Offered('project.add_derivation_step')
+
+#: What is offered at each stage of a derivation, in the order it is listed: the one table the
+#: Specify workspace is filled from. To offer an operation, add its `Offered` to the stage it
+#: records its step at, naming the kinds of event it is for when it is not for all of them; the
+#: shell reads the ids and draws each form from the operation's own descriptor, so nothing
+#: changes there. The operation needs `workspace='specify'`, the `INSIDE` param and a body run
+#: in `step_of` with the same stage; one that makes no step (a reading, or an edit in place) is
+#: offered without them, and is then not in the record. An operation is at one stage, except
+#: Add Step, which records work at any.
+STAGE_OPERATIONS: dict[str, tuple[Offered, ...]] = {
+    'sources': (Offered('project.start_derivation'), Offered('project.add_environment_event'),
+                Offered('project.edit_environment_event'),
+                Offered('project.remove_environment_event'),
+                Offered('project.add_environment_source'),
+                Offered('project.remove_environment_source'),
+                Offered('project.new_environment'),
+                Offered('project.create_specification', _DENSITY)),
+    'screen': (_BY_HAND,),
+    'reduce': (_BY_HAND,),
+    'combine': (Offered('project.derive_specification', _SPECTRA),
+                Offered('project.field_limit', _SPECTRA), _BY_HAND),
+    'shape': (Offered('project.edit_specification', _DENSITY),
+              Offered('project.set_breakpoint', _DENSITY),
+              Offered('project.add_breakpoint', _DENSITY),
+              Offered('project.remove_breakpoint', _DENSITY),
+              Offered('project.set_band_edge', _DENSITY),
+              Offered('project.specification_areas', _DENSITY), _BY_HAND),
+    'margin_duration': (Offered('project.fatigue', (*_DENSITY, 'replication')),
+                        Offered('project.scale_specification', _DENSITY), _BY_HAND),
+    'check_issue': (Offered('project.drive_prediction', _DENSITY),
+                    Offered('project.notch_prediction', _DENSITY),
+                    Offered('project.plan_specifications'),
+                    Offered('project.replay_derivation'),
+                    Offered('project.accept_derivation_finding'),
+                    Offered('project.issue_derivation'), _BY_HAND),
+}
+
+NOT_STARTED, IN_WORK, DONE, NEEDS_A_PERSON = 'Not started', 'In work', 'Done', 'Needs a person'
+
+
+def offered_at(stage: str, kind: str) -> list[str]:
+    """The ids of the operations offered at a stage for a kind of event."""
+    return [op for op, kinds in STAGE_OPERATIONS[stage] if kinds is None or kind in kinds]
+
+
+def _said_of_steps(steps: Sequence[Mapping[str, Any]]) -> str:
+    """The steps of one stage in a line: what each ran, and what they made."""
+    said = '; '.join(dict.fromkeys(_op_title(step['operation']) for step in steps))
+    made = dict.fromkeys(entry['name'] for step in steps for entry in step['produced'])
+    return said + (f' made {", ".join(made)}' if made else '')
+
+
+def _op_title(op_id: str) -> str:
+    """An operation's title; its name as recorded for one nothing serves."""
+    try:
+        return _operation(op_id).title
+    except KeyError:
+        return op_id
+
+
+def findings_of(project: Any, life: Environment | None, event: Mapping[str, Any] | None,
+                record: DerivationRecord | None) -> list[tuple[str, str, str]]:
+    """What waits for a person in a derivation: (stage, the finding, what is done about it
+    unless a person says otherwise), in the order of the stages.
+
+    One accepted in the record by its name no longer waits. A finding on an object names its
+    content, so accepting one change does not accept the next. A step whose inputs changed
+    waits until the same operation is run again at its stage."""
+    if record is not None and record.frozen:
+        return [] if record.intact else [
+            ('check_issue', 'The record was changed after it was issued',
+             'Start the next revision from it')]
+    out: list[tuple[str, str, str]] = []
+
+    def now(name: str) -> str:
+        return content_hash(project[name])[:8]
+
+    if record is not None and life is None:
+        out.append(('sources', f'The environment {record.environment} is not in the project',
+                    'Put it back, or start the derivation again'))
+    elif record is not None and event is None:
+        out.append(('sources', f'{record.environment} has no event {record.event} now',
+                    'Add the event again, or start the derivation again'))
+    if life is not None and event is not None:
+        for (_event, name), state in life.source_states(project, event['name']).items():
+            if state == MISSING:
+                out.append(('sources', f'{name} is not in the project', 'Remove the source'))
+            elif state == CHANGED:
+                out.append(('sources', f'{name} changed since it was added ({now(name)})',
+                            'Remove the source and add it as it is now'))
+    if record is None:
+        return out
+    steps = record.steps
+    current = record.current_inputs(project)
+    stale = record.invalidated(current)
+    again = {(step['stage'], step['operation']): k for k, step in enumerate(steps)
+             if k not in stale}
+    for k in stale:
+        if again.get((steps[k]['stage'], steps[k]['operation']), -1) > k:
+            continue
+        out.append((steps[k]['stage'], (f'Step {k + 1} rests on what has changed since ('
+                    f'{digest(current)[:8]})'),
+                    'Do the step again'))
+    latest = {entry['name']: (k, entry['sha256']) for k, step in enumerate(steps)
+              for entry in step['produced']}
+    for name, (k, recorded) in latest.items():
+        if name in project and content_hash(project[name]) != recorded:
+            out.append((steps[k]['stage'], (f'{name} changed since step {k + 1} made it '
+                                           f'({now(name)})'),
+                        'Record the change as a step, or do the step again'))
+    accepted = {each['finding'] for each in record.acceptances}
+    out = [each for each in out if each[1] not in accepted]
+    waiting = record.unapproved()
+    if waiting:
+        # not one to accept by name: issuing asks for it whatever was accepted
+        out.append(('check_issue', 'An agent chose ' + ', '.join(
+            f'{param} in step {k + 1}' for k, param in waiting),
+            'Look at each, and approve them to issue'))
+    order = {stage: k for k, stage in enumerate(STAGES)}
+    return sorted(out, key=lambda each: order[each[0]])
+
+
+def _choices(record: DerivationRecord) -> list[list[str]]:
+    """Every value of a record's steps and who chose it, a row each. The word is in capitals as
+    the workspace shows it: an agent's choice a person approved is `APPROVED`."""
+    rows = []
+    for k, step in enumerate(record.steps):
+        try:
+            labels = {param.name: param.label for param in _operation(step['operation']).params}
+        except KeyError:
+            labels = {}
+        for name, chosen in step['chosen'].items():
+            approved = chosen.get('approved_by')
+            value = step['params'][name]
+            rows.append([str(k + 1), labels.get(name, name),
+                         value if isinstance(value, str) else json.dumps(value),
+                         'APPROVED' if approved else chosen['by'].upper(),
+                         approved or chosen.get('name') or ''])
+    return rows
+
+
+def stages(project: Any, params: dict[str, Any]) -> list[dict]:
+    """`project.derivation_stages`: where a derivation stands, a row per stage, what waits for
+    a person, what each step did, and who chose each value. Of a derivation, or of an event
+    before one is started. Nothing is changed."""
+    name = params['derivation']
+    record: DerivationRecord | None = None
+    if name:
+        if params['environment'] or params['event']:
+            raise bad_request('a derivation says which event it is of: give it alone, or an '
+                              'environment and an event')
+        record = project[name]
+        of, wanted = record.aliases.get(record.environment, record.environment), record.event
+    elif params['environment'] and params['event']:
+        of, wanted = params['environment'], params['event']
+    else:
+        raise bad_request('stages are read of a derivation, or of an environment and its event')
+    life = project.get(of)
+    if not isinstance(life, Environment):
+        life = None
+    event = None if life is None else next(
+        (each for each in life.events if each['name'] == wanted), None)
+    if event is None and record is None:
+        raise refused(f'{of} has no event {wanted!r}')
+    if record is not None and record.frozen and record.event_held is not None:
+        # an issued record is of the event as it was then
+        event = record.event_held
+    kind = 'random' if event is None else event['kind']
+
+    findings = findings_of(project, life, event, record)
+    waiting = {stage: sum(1 for each in findings if each[0] == stage) for stage in STAGES}
+    steps = [] if record is None else record.steps
+    at = {stage: [step for step in steps if step['stage'] == stage] for stage in STAGES}
+    sources = [] if event is None else event['sources']
+    issued = record is not None and record.frozen
+    rows = []
+    for k, stage in enumerate(STAGES):
+        begun = bool(at[stage]) or (stage == 'sources' and bool(sources))
+        later = any(at[each] for each in STAGES[k + 1:])
+        state = (NEEDS_A_PERSON if waiting[stage] else
+                 DONE if issued and (begun or stage == 'check_issue') else
+                 NOT_STARTED if not begun else DONE if later else IN_WORK)
+        said = [_said_of_steps(at[stage])] if at[stage] else []
+        if stage == 'sources' and sources:
+            said.insert(0, f'{len(sources)} source{"s" * (len(sources) != 1)}: '
+                        + ', '.join(each['object'] for each in sources))
+        if stage == 'check_issue' and issued:
+            said.append(f'Issued as revision {record.revision} by {record.issued["by"]}')
+        rows.append([STAGE_LABELS[stage], state, '; '.join(said),
+                     ', '.join(offered_at(stage, kind)), str(waiting[stage] or '')])
+    views = [v.table('Stages', ('Stage', 'State', 'Summary', 'Operations', 'Waiting'), rows),
+             v.table('Waiting for a person', ('Stage', 'Finding', 'Default action'),
+                     [[STAGE_LABELS[stage], said, action] for stage, said, action in findings])]
+    if record is not None:
+        views += [v.table(f'{name}, {record.describe()}',
+                          ('Step', 'Stage', 'Done', 'Operation', 'Read', 'Made', 'Note'),
+                          [[str(k + 1), STAGE_LABELS[step['stage']],
+                            _op_title(step['operation']), step['operation'],
+                            ', '.join(entry['name'] for entry in step['reads']),
+                            ', '.join(entry['name'] for entry in step['produced']),
+                            step['note']] for k, step in enumerate(steps)]),
+                  v.table('Who chose each value',
+                          ('Step', 'Parameter', 'Value', 'Chosen by', 'Name'),
+                          _choices(record))]
+    return views
+
+
 OPERATIONS = (
     Operation(
         id='project.new_environment', title='Create Environment', workspace='specify',
@@ -478,6 +708,16 @@ OPERATIONS = (
                       options_from='objects:derivation_record'),
                 Param('steps_kept', 'Steps kept', 'integer', default=0, min=0, step=1)),
         outputs=('table',), run=start_derivation),
+    Operation(
+        id='project.derivation_stages', title='Stages', workspace='specify',
+        summary='Where a derivation stands: each of its seven stages with its state, what was '
+                'done at it, the operations offered there for this kind of event and what '
+                'waits for a person; then every step, and who chose each value.',
+        params=(Param('derivation', 'Derivation', 'enum', default='',
+                      options_from='objects:derivation_record'), Param('environment', 'Environment, with no derivation yet', 'enum',
+                                   options_from='objects:environment', default=''),
+                Param('event', 'Event, with no derivation yet', 'string', default='')),
+        outputs=('table',), run=stages),
     Operation(
         id='project.add_derivation_step', title='Add Step', workspace='specify',
         summary='Record a step of a derivation that no operation recorded itself: its '

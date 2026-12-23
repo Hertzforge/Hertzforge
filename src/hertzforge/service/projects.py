@@ -20,6 +20,8 @@ from typing import Any
 
 import numpy as np
 
+from hertzforge.core.derivation import DerivationRecord
+from hertzforge.core.environment import Environment
 from hertzforge.core.report import is_banded
 from hertzforge.project import describe
 
@@ -105,6 +107,12 @@ def summary(state: OpenProject) -> dict[str, Any]:
             entry['between'] = between
         entry['holds'] = describe(obj)
         entry['opens'] = tree.opens(obj)
+        if isinstance(obj, Environment):
+            entry['events'] = _events_of(obj)
+        if isinstance(obj, DerivationRecord):
+            entry['derives'] = {
+                'environment': obj.aliases.get(obj.environment, obj.environment),
+                'event': obj.event, 'revision': obj.revision}
         settings = settings_of(obj)
         if settings:
             entry['settings'] = settings
@@ -129,6 +137,19 @@ def summary(state: OpenProject) -> dict[str, Any]:
              'reason': reference.reason}
             for name, reference in project.unresolved.items()]
     return out
+
+
+def _events_of(life: Environment) -> list[dict[str, Any]]:
+    """An environment's events as the Specify workspace lists them: what each is, what it will
+    issue and has issued, and its sources by class and label."""
+    return [{'name': event['name'], 'kind': event['kind'], 'duration_s': event['duration_s'],
+             'occurrences': event['occurrences'], 'location': event['location'],
+             'form': plan['form'], 'total_s': plan['total_s'], 'needs': plan['needs'],
+             'issued': [{'specification': name, 'revision': revision}
+                        for name, revision in plan['issued']],
+             'sources': [{'object': source['object'], 'class': source['class'],
+                          'label': source['label']} for source in event['sources']]}
+            for event, plan in zip(life.events, life.plan(), strict=True)]
 
 
 def _run_folders(project: Any) -> dict[str, str]:

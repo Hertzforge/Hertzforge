@@ -1226,6 +1226,21 @@ and keeps no list of kinds of its own. The rows of a list are picked alone or to
 Ctrl, Shift), and the picks go to `project.show` as the object's `records`. The answer describes the object as it stands and is asked again when the project
 changes.
 
+**Environments and derivations.** An environment's summary entry carries `events`: each event's
+kind, duration, occurrences and location, what it is specified as (`form`), what it still needs
+before one can be derived, what has been `issued` from it, and its `sources`, each with its class
+(field, lab, model or table) and its label, simulated or measured. A derivation record's carries
+`derives`: its environment and event, and the revision it was issued as, null while it is open.
+`project.derivation_stages` says where a derivation stands, or an event before one is started. Its
+first table has a row for each of the seven stages: the state ("Not started", "In work", "Done" or
+"Needs a person"), a line on what was done, the ids of the operations offered there for the
+event's kind, comma separated, and how many findings wait. The second lists the findings, each
+with what is done about it unless a person says otherwise. Of a derivation there are two more: a
+row per step, and a row per value with who chose it, `PERSON`, `DEFAULT`, `AGENT` or `APPROVED`
+(an agent's choice a person approved). The shell finds the cells by their column headings. What
+is offered at each stage is one table, `STAGE_OPERATIONS` in `service/ops_environment.py`, whose
+comment says how to add an operation to it.
+
 **Links and what fits.** The summary's `links` are the project's object groups,
 bracketed down the tree: each group's `members`, its `role` (`Basis`, the group comparisons are
 made against, or null) and its `name` (blank when it has none). An object that does not fit the

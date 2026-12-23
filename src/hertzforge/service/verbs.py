@@ -137,7 +137,7 @@ VERBS = {f'project.{name}': verb for name, verb in {
     'add_environment_event': 'Add Event', 'edit_environment_event': 'Edit Event',
     'remove_environment_event': 'Remove Event', 'add_environment_source': 'Add Source',
     'remove_environment_source': 'Remove Source', 'plan_specifications': 'To Issue',
-    'start_derivation': 'Start Derivation', 'add_derivation_step': 'Add Step',
+    'derivation_stages': 'Stages', 'start_derivation': 'Start Derivation', 'add_derivation_step': 'Add Step',
     'accept_derivation_finding': 'Accept', 'issue_derivation': 'Issue', 'replay_derivation': 'Replay',
 }.items()}
 

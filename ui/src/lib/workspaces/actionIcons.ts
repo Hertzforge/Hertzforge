@@ -343,6 +343,7 @@ export const ROW_GLYPHS: Record<string, string> = {
 	'project.remove_environment_source': 'unlink',
 	'project.plan_specifications': 'channel_table',
 	'project.start_derivation': 'specification',
+	'project.derivation_stages': 'channel_table',
 	'project.add_derivation_step': 'add',
 	'project.accept_derivation_finding': 'report',
 	'project.issue_derivation': 'report',

@@ -715,6 +715,26 @@
         "opens": {"type": "boolean"},
         "between": {"type": "array", "items": {"type": "string"}, "minItems": 2, "maxItems": 2},
         "holds": {"type": "string"},
+        "events": {
+          "type": "array", "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["name", "kind", "duration_s", "occurrences", "location", "form", "total_s", "needs", "issued", "sources"],
+            "properties": {
+              "name": {"type": "string"}, "kind": {"enum": ["random", "random_and_tones", "shock", "replication"]},
+              "duration_s": {"type": "number", "minimum": 0}, "occurrences": {"type": "integer", "minimum": 1},
+              "location": {"type": "string"}, "form": {"type": "string"}, "total_s": {"type": "number", "minimum": 0},
+              "needs": {"type": "string"},
+              "issued": {"type": "array", "items": {"type": "object", "required": ["specification", "revision"], "additionalProperties": false,
+                "properties": {"specification": {"type": "string"}, "revision": {"type": "string"}}}},
+              "sources": {"type": "array", "items": {"type": "object", "required": ["object", "class", "label"], "additionalProperties": false,
+                "properties": {"object": {"type": "string"}, "class": {"enum": ["field", "lab", "model", "table"]}, "label": {"type": ["string", "null"]}}}}
+            }
+          }
+        },
+        "derives": {
+          "type": "object", "required": ["environment", "event", "revision"], "additionalProperties": false,
+          "properties": {"environment": {"type": "string"}, "event": {"type": "string"}, "revision": {"type": ["string", "null"]}}
+        },
         "issue": {
           "type": "object", "required": ["message", "sub_items"], "additionalProperties": false,
           "properties": {

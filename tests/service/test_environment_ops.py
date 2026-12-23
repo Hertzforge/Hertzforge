@@ -571,3 +571,129 @@ def test_the_sheet_is_on_a_printed_page_of_its_own(project):
 def test_a_project_with_no_derivation_reports_as_before(project):
     report = project[project.generate_report('specify', name='Report')]
     assert not any('Derivation of' in b.get('text', '') for b in report.blocks)
+
+
+# ---- the stages ------------------------------------------------------------------------------
+
+
+def stage_rows(project, agent=None, **given):
+    """What the operation says: {stage: its row by heading}, and the other tables' rows."""
+    said = run(project, 'project.derivation_stages', agent, **given)
+    tables = [[dict(zip(view['columns'], row, strict=True)) for row in view['rows']]
+              for view in said]
+    return {row['Stage']: row for row in tables[0]}, *tables[1:]
+
+
+def test_the_stages_of_an_event_before_any_derivation(project, validate):
+    wire_views(run(project, 'project.derivation_stages', environment='Life', event='Cruise'),
+               validate)
+    stages, waiting = stage_rows(project, environment='Life', event='Cruise')
+    assert list(stages) == ['Sources', 'Screen', 'Reduce', 'Combine', 'Shape',
+                            'Margin and duration', 'Check and issue']
+    assert stages['Sources']['State'] == 'In work'
+    assert stages['Sources']['Summary'] == '2 sources: Flight 1, Flight 2'
+    assert {row['State'] for name, row in stages.items() if name != 'Sources'} == {'Not started'}
+    assert waiting == []
+    for given in ({}, {'environment': 'Life'}, {'derivation': 'Record', 'event': 'Cruise'}):
+        with pytest.raises(ProtocolError, match='environment and'):
+            run(project, 'project.derivation_stages', **given)
+    with pytest.raises(ProtocolError, match='has no event'):
+        run(project, 'project.derivation_stages', environment='Life', event='Climb')
+
+
+def test_the_stages_follow_the_record_to_its_issue(project, validate):
+    added, _ = derived(project, margin_db=3.0)
+    wire_views(run(project, 'project.derivation_stages', derivation='Record'), validate)
+    stages, waiting, steps, chosen = stage_rows(project, derivation='Record')
+    assert [stages[name]['State'] for name in ('Sources', 'Screen', 'Combine', 'Shape')] == [
+        'Done', 'Not started', 'In work', 'Not started']
+    assert stages['Combine']['Summary'] == f'Derive Specification made {added}'
+    assert waiting == [] and [step['Done'] for step in steps] == ['Derive Specification']
+    who = {row['Parameter']: (row['Value'], row['Chosen by']) for row in chosen}
+    assert who['Margin'] == ('3.0', 'PERSON') and who['Coverage'][1] == 'DEFAULT'
+    run(project, 'project.issue_derivation', by='A. Person')
+    stages, waiting, *_ = stage_rows(project, derivation='Record')
+    assert stages['Check and issue']['State'] == 'Done'
+    assert stages['Check and issue']['Summary'] == 'Issued as revision A by A. Person'
+    assert stages['Combine']['State'] == 'Done' and stages['Screen']['State'] == 'Not started'
+    # an edit after the issue asks nothing of what was issued
+    project['Flight 1'].ordinate[:] *= 2.0
+    assert stage_rows(project, derivation='Record')[1] == []
+
+
+def test_what_an_agent_chose_waits_for_a_person_and_is_then_approved(project):
+    derived(project, agent='helper', margin_db=6.0)
+    stages, waiting, _, chosen = stage_rows(project, 'helper', derivation='Record')
+    assert stages['Check and issue']['State'] == 'Needs a person'
+    assert stages['Check and issue']['Waiting'] == '1'
+    assert 'margin_db in step 1' in waiting[0]['Finding']
+    assert ('AGENT', 'helper') in {(row['Chosen by'], row['Name']) for row in chosen}
+    run(project, 'project.issue_derivation', by='A. Person', approve_agent=True)
+    _, waiting, _, chosen = stage_rows(project, derivation='Record')
+    assert waiting == []
+    assert ('APPROVED', 'A. Person') in {(row['Chosen by'], row['Name']) for row in chosen}
+
+
+def test_a_source_that_changed_waits_until_it_is_accepted_or_the_step_is_done_again(project):
+    derived(project)
+    project['Flight 1'].ordinate[:] *= 2.0
+    stages, waiting, *_ = stage_rows(project, derivation='Record')
+    assert stages['Sources']['State'] == stages['Combine']['State'] == 'Needs a person'
+    assert [row['Stage'] for row in waiting] == ['Sources', 'Combine']
+    assert waiting[1]['Default action'] == 'Do the step again'
+    for row in waiting:
+        run(project, 'project.accept_derivation_finding', finding=row['Finding'],
+            by='A. Person')
+    assert stage_rows(project, derivation='Record')[1] == []
+    # what was accepted was that change, not the next one
+    project['Flight 1'].ordinate[:] *= 2.0
+    assert len(stage_rows(project, derivation='Record')[1]) == 2
+    run(project, 'project.remove_environment_source', event='Cruise', name='Flight 1')
+    run(project, 'project.add_environment_source', event='Cruise', source='Flight 1',
+        source_class='field')
+    derived(project)
+    assert stage_rows(project, derivation='Record')[1] == []
+
+
+def test_a_specification_edited_outside_its_record_waits(project):
+    added, _ = derived(project)
+    run(project, 'project.scale_specification', specification=added, decibels=3.0)
+    _, waiting, *_ = stage_rows(project, derivation='Record')
+    assert [(row['Stage'], row['Finding'].split(' (')[0]) for row in waiting] == [
+        ('Combine', f'{added} changed since step 1 made it')]
+
+
+def test_the_table_of_stages_offers_what_exists_and_leaves_no_specify_operation_out():
+    assert tuple(env.STAGE_OPERATIONS) == env.STAGES
+    offered_ids = [each.op for stage in env.STAGE_OPERATIONS.values() for each in stage]
+    assert set(offered_ids) <= set(OPS)
+    assert {op.id for op in OPERATIONS if op.workspace == 'specify'} - set(offered_ids) \
+        == {'project.derivation_stages'}
+    by_hand = 'project.add_derivation_step'
+    assert len([op for op in offered_ids if op != by_hand]) \
+        == len({op for op in offered_ids if op != by_hand}), 'an operation is at one stage'
+    kinds = {kind for stage in env.STAGE_OPERATIONS.values() for each in stage
+             for kind in each.kinds or ()}
+    assert kinds <= set(env.KINDS)
+
+
+def test_the_operations_offered_go_by_the_kind_of_event(project):
+    run(project, 'project.add_environment_event', event='Landing', kind='shock', duration_s=0.02)
+    random, _ = stage_rows(project, environment='Life', event='Cruise')
+    shock, _ = stage_rows(project, environment='Life', event='Landing')
+    assert DERIVE in random['Combine']['Operations'].split(', ')
+    assert DERIVE in shock['Combine']['Operations'].split(', ')
+    assert 'project.fatigue' in random['Margin and duration']['Operations']
+    assert 'project.fatigue' not in shock['Margin and duration']['Operations']
+
+
+def test_the_summary_lists_the_events_and_what_a_record_derives(project, validate):
+    said = {each['name']: each
+            for each in projects.summary(projects.OpenProject(project))['objects']}
+    validate(said['Life'], 'projectObject')
+    validate(said['Record'], 'projectObject')
+    (event,) = said['Life']['events']
+    assert (event['name'], event['kind'], event['total_s']) == ('Cruise', 'random', 600.0)
+    assert event['sources'][1] == {'object': 'Flight 2', 'class': 'lab', 'label': HARDWARE}
+    assert said['Record']['derives'] == {'environment': 'Life', 'event': 'Cruise',
+                                         'revision': None}
