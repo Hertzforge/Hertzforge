@@ -81,6 +81,7 @@ import { RunLogState } from '$lib/runlog/store.svelte';
 import { ownStorage } from './frameStorage';
 import { readConfig, type ShellConfig } from './config';
 import { ANALYSIS, canOpen, isWorkspace, moduleOf, offeredIn, shownWorkspaces, STUDIES, type WorkspaceInfo } from './workspaces';
+import { SpecifyState } from './specify.svelte';
 
 /** The options a row offers by name for a param that has none of its own, valued as the param is typed. */
 export function offered(param: ParamDescriptor, words: Record<string, string>): ParamOption[] {
@@ -1956,6 +1957,7 @@ export class UnitsState {
 		const ratios: Record<string, number> = {};
 		for (const [q, now] of Object.entries(this.quantities)) if (beforeQuantities[q]) ratios[q] = beforeQuantities[q].to_si / now.to_si;
 		this.app.analyze.unitsChanged(before && this.length ? before.to_si / this.length.to_si : null, ratios);
+		this.app.specify.unitsChanged(before && this.length ? before.to_si / this.length.to_si : null, ratios);
 		try {
 			localStorage.setItem(UNITS_KEY, res.name);
 		} catch {
@@ -2895,6 +2897,8 @@ export class AppState {
 
 	readonly analyze: AnalyzeState;
 	readonly project: ProjectState;
+	/** The Specify workspace: the service life, its stages and their forms. */
+	readonly specify: SpecifyState;
 	readonly fit: FitState;
 	readonly report: ReportState;
 	readonly units: UnitsState;
@@ -3015,6 +3019,7 @@ export class AppState {
 		});
 		this.analyze = new AnalyzeState(this);
 		this.project = new ProjectState(this);
+		this.specify = new SpecifyState(this);
 		this.fit = new FitState(this);
 		this.report = new ReportState(this);
 		this.units = new UnitsState(this);

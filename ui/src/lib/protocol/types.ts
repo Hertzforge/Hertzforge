@@ -796,6 +796,10 @@ export interface ProjectObject {
 	between?: [string, string];
 	/** A few words on what the object holds: its size, not its name. */
 	holds?: string;
+	/** An environment's events, in its order. */
+	events?: LifeEvent[];
+	/** What a derivation record is of, and the revision it was issued as; null while it is open. */
+	derives?: { environment: string; event: string; revision: string | null };
 	/** It holds a structure of items, so its row opens onto them (`project.children`). */
 	opens?: boolean;
 	/** Why the object does not fit what it answers to, and the records, modes or channels at fault. */
@@ -809,6 +813,26 @@ export interface ProjectObject {
 	settings?: Record<string, Record<string, number | string | boolean>>;
 	/** A run record's run folder, while it is there: for Show Folder and Delete Run. */
 	run_folder?: string;
+}
+
+export type SourceClass = 'field' | 'lab' | 'model' | 'table';
+
+/** An event of an environment: what it is, what it will issue and has issued, and its sources. */
+export interface LifeEvent {
+	name: string;
+	kind: 'random' | 'random_and_tones' | 'shock' | 'replication';
+	/** Of one occurrence. */
+	duration_s: number;
+	occurrences: number;
+	location: string;
+	/** What it is specified as, in words. */
+	form: string;
+	/** The duration of every occurrence together. */
+	total_s: number;
+	/** What is missing before a specification can be derived; '' for nothing. */
+	needs: string;
+	issued: { specification: string; revision: string }[];
+	sources: { object: string; class: SourceClass; label: DataSource | null }[];
 }
 
 /** `runs.data_folder`: where the control service keeps runs, as the analysis service resolves it. */
