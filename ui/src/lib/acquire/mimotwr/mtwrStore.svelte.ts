@@ -44,6 +44,7 @@ import { canonical } from '../mimo/mimoSetup';
 import { actionable } from '../table';
 import { regresses } from '../runOrder';
 import { errorCount, mergeErrors, type FieldErrors } from '../setup';
+import { recheckOnChange } from '../recheck.svelte';
 import type { AcquireState } from '../store.svelte';
 import { toRefusal, type Refusal } from '../words';
 import { defaultMtwrSetup, fitMtwrChannels, fromMtwrConfig, lawRefusal, localErrors, mergeMtwrSetup, mtwrByKey, mtwrSectionOf, MTWR_SECTIONS, toMtwrConfig, useReference, type MtwrDraft, type MtwrSection } from './mtwrSetup';
@@ -492,12 +493,7 @@ export class MimoTwrStore {
 				void this.laws;
 				untrack(() => this.fitLaw());
 			});
-			$effect(() => {
-				const key = this.key;
-				untrack(() => {
-					if (this.drafts && key && key !== this.checkedKey) this.scheduleCheck();
-				});
-			});
+			recheckOnChange(this, this.drafts);
 			// Identification and the prediction run for minutes with no play in flight, so no live
 			// frame and no state event comes; the clock is read once a second meanwhile (the NI
 			// loopback, 2026-12-13: Elapsed read 0.0 s through the whole identification).

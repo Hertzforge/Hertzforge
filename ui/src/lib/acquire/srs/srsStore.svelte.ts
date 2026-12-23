@@ -42,6 +42,7 @@ import type { ActionId, ActionState, RunHead, SetupStatus } from '../actions';
 import { lawParamErrors, lawsOfWorld, lawValues } from '../law/lawForm';
 import { canonical } from '../mimo/mimoSetup';
 import { errorCount, mergeErrors, type FieldErrors } from '../setup';
+import { recheckOnChange } from '../recheck.svelte';
 import type { AcquireState } from '../store.svelte';
 import { toRefusal, type Refusal } from '../words';
 import type { ShockVerbId } from '../shock/shockVerbs';
@@ -451,12 +452,7 @@ export class SrsStore {
 					if (this.drafts && key && key !== this.previewKey) this.schedulePreview();
 				});
 			});
-			$effect(() => {
-				const key = this.key;
-				untrack(() => {
-					if (this.drafts && key && key !== this.checkedKey) this.scheduleCheck();
-				});
-			});
+			recheckOnChange(this, this.drafts);
 		});
 	}
 

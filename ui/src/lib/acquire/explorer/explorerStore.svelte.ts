@@ -37,6 +37,7 @@ import {
 import type { ActionId, ActionState, RunHead, SetupStatus } from '../actions';
 import { canonical } from '../mimo/mimoSetup';
 import { errorCount, type FieldErrors } from '../setup';
+import { recheckOnChange } from '../recheck.svelte';
 import type { AcquireState } from '../store.svelte';
 import { toRefusal, type Refusal } from '../words';
 import {
@@ -432,12 +433,7 @@ export class ExplorerStore {
 				const text = saveExplorerSetup($state.snapshot(this.setup) as ExplorerDraft);
 				untrack(() => write(this.localStore, SETUP_KEY, text));
 			});
-			$effect(() => {
-				const key = this.key;
-				untrack(() => {
-					if (this.drafts && key && key !== this.checkedKey) this.scheduleCheck();
-				});
-			});
+			recheckOnChange(this, this.drafts);
 		});
 	}
 

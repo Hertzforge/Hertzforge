@@ -42,7 +42,8 @@ pub struct Grid {
     pub fs_hz: f64,
     pub block_frames: usize,
     pub batch_frames: usize,
-    pub group_delay_frames: f64,
+    /// None when the station states none.
+    pub group_delay_frames: Option<f64>,
     pub actual: bool,
 }
 
@@ -257,7 +258,7 @@ fn grid_json(g: &Grid) -> Value {
         "fs_hz": num(g.fs_hz),
         "block_frames": g.block_frames,
         "batch_frames": g.batch_frames,
-        "group_delay_frames": num(round(g.group_delay_frames, 2)),
+        "group_delay_frames": opt_num(g.group_delay_frames.map(|d| round(d, 2))),
         "actual": g.actual,
     })
 }
@@ -415,7 +416,7 @@ pub fn live_head(v: &RecorderView) -> Map<String, Value> {
         json!({
             "requested_fs_hz": num(v.grid.requested_fs_hz),
             "fs_hz": num(v.grid.fs_hz),
-            "group_delay_frames": num(round(v.grid.group_delay_frames, 2)),
+            "group_delay_frames": opt_num(v.grid.group_delay_frames.map(|d| round(d, 2))),
         }),
     );
     m.insert(
@@ -439,12 +440,10 @@ pub fn run_reading(v: &RecorderView) -> Value {
     let rows = vec![
         Row::number("Rate", v.grid.fs_hz, Some("Hz"), info),
         Row::number("Asked", v.grid.requested_fs_hz, Some("Hz"), info),
-        Row::number(
-            "Group delay",
-            round(v.grid.group_delay_frames, 2),
-            Some("frames"),
-            info,
-        ),
+        match v.grid.group_delay_frames {
+            Some(d) => Row::number("Group delay", round(d, 2), Some("frames"), info),
+            None => Row::text("Group delay", "not stated", info),
+        },
         match rec {
             Some(r) => Row::text("Recording", &r.name, info),
             None => Row::text("Recording", "none", info),

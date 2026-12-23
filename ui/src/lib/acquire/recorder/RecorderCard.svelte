@@ -10,7 +10,7 @@
 	import type { RecorderEnd, RecorderLiveHead, RecorderRecording, RecorderState } from '$lib/protocol/recorder';
 	import { formatNumber } from '$lib/viz/format';
 	import { clock } from '../words';
-	import { backlogWords, endWords, faultWords, rateWords, recorderCardStatus, RECORDER_STOP_WORDS, savedWords, secs, spanWords, type RecorderCardSetup } from './recorderWords';
+	import { backlogWords, delayWords, endWords, faultWords, rateWords, recorderCardStatus, RECORDER_STOP_WORDS, savedWords, secs, spanWords, type RecorderCardSetup } from './recorderWords';
 
 	interface Props {
 		/** The state with the live frame laid over it. */
@@ -74,7 +74,7 @@
 		{/if}
 		<div><dt>Above the floor</dt><dd class="num" data-testid="recorder-above-floor">{spanWords(status?.disk?.seconds_above_floor)}</dd></div>
 		{#if !compact}
-			<div><dt>Group delay</dt><dd class="num">{grid ? `${n(grid.group_delay_frames, 4)} frames` : '-'}</dd></div>
+			<div><dt>Group delay</dt><dd class="num">{grid ? delayWords(grid.group_delay_frames) : '-'}</dd></div>
 			<div><dt>Backlog</dt><dd class="num">{rec ? secs(rec.backlog_s, 2) : '-'}</dd></div>
 		{/if}
 	</dl>

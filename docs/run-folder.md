@@ -230,7 +230,8 @@ A golden folder whose streams were cut to their first frames says so with
 A stream of kind `recording` is one Recorder recording, `streams/rec_NNNN/`,
 numbered in the order they began. Its `stream.json` adds the recording's own
 facts: its `name` and `trigger` (`start`, `manual` or `level`),
-`requested_fs_hz`, `group_delay_frames`, `rows` and `units` (the channels'
+`requested_fs_hz`, `group_delay_frames` (null when the station states none),
+`rows` and `units` (the channels'
 indexes and units again, in slot order), `trigger_station_frame` (time zero,
 the file frame `pre_frames`), `pre_frames` and `pre_frames_asked` (the
 pre-window held and asked), `marks` (each mark that fell inside it, as

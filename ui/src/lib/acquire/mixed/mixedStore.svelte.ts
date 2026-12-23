@@ -43,6 +43,7 @@ import type { ActionId, ActionState, RunHead, SetupStatus } from '../actions';
 import { lawParamErrors, lawsOfWorld, lawValues, type LawErrors } from '../law/lawForm';
 import { canonical } from '../mimo/mimoSetup';
 import { errorCount, mergeErrors, type FieldErrors, type ProfileHost, type ScheduleHost } from '../setup';
+import { recheckOnChange } from '../recheck.svelte';
 import type { AcquireState } from '../store.svelte';
 import { levelReadout, toRefusal, type Refusal } from '../words';
 import type { LiveParamState } from '../sine/sineVerbs';
@@ -545,12 +546,7 @@ export class MixedStore {
 				const text = saveMixedSetup($state.snapshot(this.setup) as MixedDraft);
 				untrack(() => write(this.localStore, SETUP_KEY, text));
 			});
-			$effect(() => {
-				const key = this.key;
-				untrack(() => {
-					if (this.drafts && key && key !== this.checkedKey) this.scheduleCheck();
-				});
-			});
+			recheckOnChange(this, this.drafts);
 		});
 	}
 

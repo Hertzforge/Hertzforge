@@ -90,6 +90,15 @@ describe('the Explorer store', () => {
 		expect(explorer.derived?.rise_s).toBe(1.333);
 	});
 
+	it('waits out no group delay on a DT9837A, which states none', async () => {
+		const { explorer, acq } = await screen({ dt9837Emulator: true });
+		acq.chooseStation('dt9837');
+		expect(await acq.useStation()).toBe(true);
+		ready(explorer);
+		const res = await explorer.checkSetup();
+		expect([res?.derived?.grid.lookahead_frames, res?.derived?.pipeline_frames]).toEqual([512, 1024]);
+	});
+
 	it('lands each Explorer configuration finding on its field and section, by the names the service uses', async () => {
 		const { explorer, acq } = await screen();
 		ready(explorer);
