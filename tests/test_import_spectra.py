@@ -134,6 +134,17 @@ def test_an_srs_table_keeps_its_points_and_its_q(tmp_path):
     assert spec.response_dof == ['1X+', '1Y+'] and is_inherited(spec) and notes == []
 
 
+@pytest.mark.parametrize('heading', ['Frequency_Hz', 'Natural_Frequency_Hz',
+                                     'Natural Frequency (Hz)', 'freq_hz'])
+def test_a_spectrum_table_takes_more_names_for_its_frequency(tmp_path, heading):
+    path = tmp_path / 'levels.csv'
+    path.write_text(f'{heading},ASD (g²/Hz)\n20,0.01\n80,0.04\n', encoding='utf-8')
+    assert spectrum_tables.sniff_asd(path)
+    spec, notes = noted(lambda: hertzforge.import_file(str(path), dof='1Z+'))
+    assert type(spec) is Specification and notes == []
+    np.testing.assert_array_equal(spec.abscissa, [20, 80])
+
+
 def test_an_srs_q_is_read_from_its_column_or_the_caller():
     table = 'Frequency (Hz),SRS (g),Q\n100,20,10\n2000,900,10\n'
     spec, notes = noted(lambda: srs_from_text(table, dof='1Z+'))

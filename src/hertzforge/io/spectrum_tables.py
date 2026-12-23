@@ -14,8 +14,11 @@ unset.
 
 The table is read as every breakpoint table is (`io.tables`): a heading row
 or none, comma, tab or semicolon, comment lines starting with ``#``, and
-headings under their common names. Two things differ, because this table
+headings under their common names. Three things differ, because this table
 arrives alone:
+
+**More headings name the frequency:** ``Frequency_Hz`` and ``Natural
+Frequency`` too, which a table opened into a test does not take.
 
 **Units are never assumed.** The frequency's and the level's unit come from
 the headings (``ASD (g²/Hz)``, ``psd_g2_hz``), from comment lines
@@ -57,6 +60,10 @@ SLOPE_DB = 0.1
 
 SUFFIXES = ('.csv', '.tsv', '.txt')
 
+#: frequency headings this reader takes beyond a breakpoint table's own
+_ALSO = {'Frequency_Hz': 'freq_hz', 'Natural Frequency': 'freq_hz',
+         'Natural_Frequency_Hz': 'freq_hz'}
+
 #: headings that state a unit by themselves, normalized
 _HEADED = {'hz': 'Hz', 'freqhz': 'Hz', 'frequencyhz': 'Hz',
            'naturalfrequencyhz': 'Hz', 'psdg2hz': 'g²/Hz',
@@ -87,8 +94,7 @@ def _kind_of(headings: Sequence[Any]) -> str | None:
     """Which table a heading row belongs to, 'asd' or 'srs', by a first
     column of frequency and a second whose unit or name can only be one."""
     cells = [str(h or '') for h in headings]
-    if len(cells) < 2 or tables.normalize(cells[0]) not in {
-            'freq_hz', *tables.FREQUENCY.aliases}:
+    if len(cells) < 2 or not tables._Matcher((tables.FREQUENCY,), _ALSO).match(cells[0]):
         return None
     unit = tables._unit_in(cells[1]) or _HEADED.get(tables.normalize(cells[1]), '')
     try:
@@ -128,8 +134,8 @@ def _read(grid: Any, name: str, table_kind: str, column: str,
           ) -> tuple[tables.Table, str, str]:
     """(table, frequency unit, level unit), refused where a unit is stated
     nowhere, or twice and differently."""
-    table = tables._from_grid(grid, name, table_kind, ('', ''))
-    matcher = tables._Matcher(tables.BREAKPOINT_KINDS[table_kind].columns)
+    table = tables._from_grid(grid, name, table_kind, ('', ''), _ALSO)
+    matcher = tables._Matcher(tables.BREAKPOINT_KINDS[table_kind].columns, _ALSO)
     headings = grid.rows[0][1]
 
     def settled(key: str, found: str | None, given: str | None, what: str,

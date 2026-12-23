@@ -159,8 +159,7 @@ def _words(*words: str) -> dict[str, str]:
 NONE_WORDS = {'', 'none', 'null', 'nan', 'off', 'na', 'n/a', '-'}
 
 FREQUENCY = Column('freq_hz', 'Frequency', 'number', aliases=(
-    'freq', 'frequency', 'hz', 'f', 'freqhz', 'frequencyhz',
-    'naturalfrequency', 'naturalfrequencyhz'))
+    'freq', 'frequency', 'hz', 'f', 'freqhz'))
 
 #: a Sine table's row quantity: what its value is, in that quantity's own unit
 QUANTITY = Column('quantity', 'Quantity', 'choice', 'accel_g', aliases=(
@@ -1039,14 +1038,18 @@ def _unit_in(heading: Any) -> str | None:
 
 
 class _Matcher:
-    """Headings to the columns of one kind of breakpoint table."""
+    """Headings to the columns of one kind of breakpoint table. `also` is
+    more headings a caller takes, each with the name of its column."""
 
-    def __init__(self, columns: Sequence[Column]) -> None:
+    def __init__(self, columns: Sequence[Column],
+                 also: Mapping[str, str] | None = None) -> None:
         self.columns: dict[str, Column] = {c.name: c for c in columns}
         self.words: dict[str, str] = {}
         for c in columns:
             for word in (c.name, c.label, *c.aliases):
                 self.words.setdefault(normalize(word), c.name)
+        for word, name in (also or {}).items():
+            self.words.setdefault(normalize(word), name)
 
     def match(self, heading: Any) -> list[str]:
         """The columns a heading names: none, one, or both sides of a band
@@ -1077,17 +1080,19 @@ def _names_a_channel(headings: Sequence[Any]) -> bool:
 
 
 def _from_grid(grid: _Grid, name: str, table_kind: str | None,
-               assumed: tuple[str | None, str | None] = (None, None)) -> Table:
+               assumed: tuple[str | None, str | None] = (None, None),
+               also: Mapping[str, str] | None = None) -> Table:
     """The breakpoint table a file's rows hold. Its units are the ones the
     file says, in a comment line or a heading, else `assumed`, else the
-    kind's own."""
+    kind's own. `also` is more headings to take (`_Matcher`); a table opened
+    into a test takes none, so which column it reads does not change."""
     if grid.said.get('hertzforgetable') is None and grid.rows and _names_a_channel(
             grid.rows[0][1]):
         raise TableFileError(f'{name} holds a channel table, not '
                              f'{_kind_word("breakpoints", table_kind)}')
     table_kind = _stated(grid.said, name, table_kind)
     bk = BREAKPOINT_KINDS[table_kind]
-    matcher = _Matcher(bk.columns)
+    matcher = _Matcher(bk.columns, also)
     if not grid.rows:
         raise TableFileError(f'{name} has no heading row and no rows')
     warnings: list[str] = []
