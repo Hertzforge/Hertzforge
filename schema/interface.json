@@ -9501,6 +9501,167 @@
         "min_level": 1
       },
       {
+        "id": "project.import_article_model",
+        "workspace": "specify",
+        "params": [
+          "path",
+          "ledger_path",
+          "name"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.set_model_ledger",
+        "workspace": "specify",
+        "params": [
+          "article_model",
+          "path"
+        ],
+        "min_level": null
+      },
+      {
+        "id": "project.new_tailoring_policy",
+        "workspace": "specify",
+        "params": [
+          "by",
+          "deepest_db",
+          "widest_octaves",
+          "most",
+          "never",
+          "basis",
+          "name"
+        ],
+        "min_level": null
+      },
+      {
+        "id": "project.tailor_specification",
+        "workspace": "specify",
+        "params": [
+          "derivation",
+          "article_model",
+          "level",
+          "limits",
+          "policy",
+          "duration_s",
+          "name",
+          "by"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.attach_article_model",
+        "workspace": "specify",
+        "params": [
+          "specification",
+          "article_model",
+          "level",
+          "policy",
+          "derivation"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.tailor_notches",
+        "workspace": "specify",
+        "params": [
+          "specification",
+          "article_model",
+          "level",
+          "limits",
+          "policy",
+          "name",
+          "derivation"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.tailor_feasibility",
+        "workspace": "specify",
+        "params": [
+          "specification",
+          "article_model",
+          "level",
+          "duration_s",
+          "policy",
+          "derivation"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.tailor_response",
+        "workspace": "specify",
+        "params": [
+          "specification",
+          "article_model",
+          "level",
+          "name",
+          "policy",
+          "derivation"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.new_test_series",
+        "workspace": "specify",
+        "params": [
+          "environment",
+          "name",
+          "title",
+          "notes"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.add_series_test",
+        "workspace": "specify",
+        "params": [
+          "series",
+          "specification",
+          "name",
+          "article_model",
+          "level",
+          "axis",
+          "levels",
+          "control_law",
+          "pass_conditions",
+          "note"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.edit_series_test",
+        "workspace": "specify",
+        "params": [
+          "series",
+          "test",
+          "axis",
+          "levels",
+          "control_law",
+          "pass_conditions",
+          "note",
+          "new_name",
+          "before"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.remove_series_test",
+        "workspace": "specify",
+        "params": [
+          "series",
+          "test"
+        ],
+        "min_level": 1
+      },
+      {
+        "id": "project.test_series",
+        "workspace": "specify",
+        "params": [
+          "series"
+        ],
+        "min_level": 0
+      },
+      {
         "id": "project.tone_readout",
         "workspace": "sine",
         "params": [
