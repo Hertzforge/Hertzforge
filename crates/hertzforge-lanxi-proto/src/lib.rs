@@ -31,6 +31,11 @@
 //! - Which members of an input setup may be left out (pages 26 to 30). None is:
 //!   [`rest::input_setup`] fills in the module's own default setup.
 //! - What `inputStatus` says on a module that is not synchronized to others.
+//! - How long a set of modules takes to lock, settle and synchronize (page 51). The
+//!   caller sets how long it waits.
+//! - The state after the inputs of a set are set. Page 32 says `RecorderStreaming` for
+//!   the command, and the two commands that follow it in a set are for
+//!   `RecorderConfiguring` (page 55), so that is what a set is taken to be in.
 
 pub mod http;
 pub mod rest;
@@ -39,7 +44,10 @@ pub mod stream;
 pub mod time;
 
 pub use http::{Client, HttpError, Refusal, Timeouts};
-pub use rest::{input_setup, Done, InputChannel, ModuleInfo, ModuleState, Recorder, SetupError};
+pub use rest::{
+    input_setup, Done, InputChannel, ModuleInfo, ModuleState, PtpMode, PtpSwitch, Recorder,
+    SetupError, Status, PTP_DOMAIN_MAX,
+};
 pub use scale::{ScaleError, VoltScale};
 pub use stream::{
     DataType, Decoder, Descriptor, Message, Quality, SignalBlock, SignalInfo, SignalQuality,

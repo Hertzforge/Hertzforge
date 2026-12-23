@@ -25,6 +25,8 @@ const RANGE_TOLERANCE: f64 = 1e-9;
 pub struct LanXiInput {
     /// `<device>/ai<n>`.
     pub physical: String,
+    /// Which of the station's modules it is on, the first 0.
+    pub module: usize,
     /// The channel-table row.
     pub row: u32,
     pub iepe: bool,
@@ -52,31 +54,30 @@ impl LanXiInput {
     }
 }
 
-/// The input number in `<device>/ai<n>`. 1 is the first, as the module counts them.
-fn input_number(device: &str, physical: &str) -> Result<u32, HalError> {
-    let bad = || {
+/// The module and the input number in `<device>/ai<n>`. 1 is the first input, as the
+/// module counts them.
+fn input_number(modules: &[(&str, &ModuleInfo)], physical: &str) -> Result<(usize, u32), HalError> {
+    let found = physical.rsplit_once('/').and_then(|(device, ch)| {
+        let module = modules.iter().position(|(d, _)| *d == device)?;
+        let n = ch.strip_prefix("ai")?.parse().ok().filter(|n| *n >= 1)?;
+        Some((module, n))
+    });
+    found.ok_or_else(|| {
+        let expected: Vec<String> = modules.iter().map(|(d, _)| format!("{d}/ai1")).collect();
         HalError::Config(format!(
-            "physical channel {physical:?} is not an input of this LAN-XI module; expected \
-             {device}/ai1 and up"
+            "physical channel {physical:?} is not an input of this LAN-XI station; expected {} \
+             and up",
+            expected.join(" or ")
         ))
-    };
-    let (dev, ch) = physical.rsplit_once('/').ok_or_else(bad)?;
-    if dev != device {
-        return Err(bad());
-    }
-    ch.strip_prefix("ai")
-        .and_then(|n| n.parse().ok())
-        .filter(|n| *n >= 1)
-        .ok_or_else(bad)
+    })
 }
 
-/// Put the table's enabled rows on `physicals`, the inputs of `device`, as `info` says
-/// the module can do them.
+/// Put the table's enabled rows on `physicals`, inputs of `modules`, as each module says
+/// it can do them.
 pub fn plan_from_table(
     table: &ChannelTable,
-    device: &str,
+    modules: &[(&str, &ModuleInfo)],
     physicals: &[String],
-    info: &ModuleInfo,
 ) -> Result<Vec<LanXiInput>, HalError> {
     let mut plan: Vec<LanXiInput> = Vec::new();
     for ch in table.channels.iter().filter(|c| c.enabled) {
@@ -96,14 +97,18 @@ pub fn plan_from_table(
                 physicals.len()
             ));
         };
-        let channel = input_number(device, physical)?;
+        let (module, channel) = input_number(modules, physical)?;
+        let info = modules[module].1;
         if channel > info.number_of_input_channels {
             return refuse(format!(
                 "the module has no input {channel}; it has {}, counted from 1",
                 info.number_of_input_channels
             ));
         }
-        if let Some(other) = plan.iter().find(|p| p.setup.channel == channel) {
+        if let Some(other) = plan
+            .iter()
+            .find(|p| (p.module, p.setup.channel) == (module, channel))
+        {
             return refuse(format!("{physical} is already on row {}", other.row));
         }
         if !(ch.sensitivity_mv_per_eu.is_finite() && ch.sensitivity_mv_per_eu > 0.0) {
@@ -142,6 +147,7 @@ pub fn plan_from_table(
         }
         plan.push(LanXiInput {
             physical: physical.clone(),
+            module,
             row: ch.index,
             iepe,
             sensitivity_mv_per_eu: ch.sensitivity_mv_per_eu,
@@ -158,6 +164,14 @@ pub fn plan_from_table(
     }
     if plan.is_empty() {
         return Err(HalError::Config("no input row is enabled".into()));
+    }
+    for (k, (device, _)) in modules.iter().enumerate() {
+        if !plan.iter().any(|p| p.module == k) {
+            return Err(HalError::Config(format!(
+                "no enabled row is on the LAN-XI module at {device}; take it out of the station, \
+                 or put a row on it"
+            )));
+        }
     }
     Ok(plan)
 }

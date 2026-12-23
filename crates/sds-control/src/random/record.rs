@@ -212,6 +212,9 @@ pub fn station_member(
         "devices": listed,
         "clock": clock,
     });
+    if let Some(sync) = &provenance.sync {
+        station["sync"] = json!(sync);
+    }
     if let Some(cal) = &provenance.calibration {
         station["calibration"] = serde_json::to_value(cal).unwrap_or(Value::Null);
     }

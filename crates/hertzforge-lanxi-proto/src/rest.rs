@@ -128,6 +128,96 @@ pub struct Status {
     /// Goes up when anything reported here changes.
     pub last_update_tag: u64,
     pub input_status: Option<String>,
+    /// Text in the guide's example (page 45), though its table calls it an object.
+    #[serde(default, deserialize_with = "text_or_none")]
+    pub ptp_status: Option<String>,
+}
+
+impl Status {
+    /// The module's clock is in step with the PTP master's (page 51).
+    pub fn locked(&self) -> bool {
+        self.ptp_status.as_deref() == Some("Locked")
+    }
+
+    /// Its inputs have settled, and may be synchronized (page 51).
+    pub fn settled(&self) -> bool {
+        self.input_status.as_deref() == Some("Settled")
+    }
+
+    /// Its inputs sample together with the other modules' (page 51).
+    pub fn synchronized(&self) -> bool {
+        self.input_status.as_deref() == Some("Synchronized")
+    }
+}
+
+/// How a module keeps time with others by PTP, the precision time protocol (pages 52 to
+/// 55).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PtpMode {
+    /// 0 to 127, the same on every module of the set and on nothing else on the network.
+    pub domain: u8,
+    /// This module gives the others the time. One does.
+    pub preferred_master: bool,
+    pub switch: PtpSwitch,
+}
+
+/// The network switch between the modules. The wrong one can cost about 60 degrees at
+/// 51.2 kHz where 100 Mb and 1 Gb links are mixed (page 54).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PtpSwitch {
+    /// It is set up for PTP. The module's own default.
+    #[default]
+    Ptp,
+    /// It knows nothing of PTP.
+    NonPtp,
+}
+
+impl PtpSwitch {
+    pub fn name(self) -> &'static str {
+        match self {
+            PtpSwitch::Ptp => "ptp",
+            PtpSwitch::NonPtp => "nonptp",
+        }
+    }
+}
+
+/// The highest PTP domain (page 50).
+pub const PTP_DOMAIN_MAX: u8 = 127;
+
+/// What a module says of how it keeps time. Its answer is taken to have the form of the
+/// command, which is all the guide shows (page 53).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncMode {
+    pub mode: String,
+    pub domain: Option<u64>,
+    pub preferred_master: Option<bool>,
+    pub switchmethod: Option<String>,
+}
+
+impl SyncMode {
+    pub fn uses_ptp(&self) -> bool {
+        self.mode == "ptp"
+    }
+
+    /// It is as `wanted` would set it.
+    pub fn is(&self, wanted: PtpMode) -> bool {
+        self.uses_ptp()
+            && self.domain == Some(u64::from(wanted.domain))
+            && self.preferred_master == Some(wanted.preferred_master)
+            && self.switchmethod.as_deref().unwrap_or("ptp") == wanted.switch.name()
+    }
+}
+
+#[derive(Deserialize)]
+struct SyncAnswer {
+    synchronization: SyncMode,
+}
+
+/// Text, or `None` for anything else: a status in a form the guide does not show is not
+/// a reason to refuse the rest of the answer.
+fn text_or_none<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(Value::deserialize(d)?.as_str().map(String::from))
 }
 
 #[derive(Deserialize)]
@@ -355,13 +445,49 @@ impl Recorder {
         self.read("/rest/rec/onchange")
     }
 
-    /// Open the recorder on this module alone. Sensor detection is off: the channel
-    /// table says what is connected, and the recorder opens faster (page 20).
-    pub fn open(&self) -> Result<Done, HttpError> {
+    /// Open the recorder, on this module alone or as one of a set that samples together
+    /// (page 21). Sensor detection is off: the channel table says what is connected, and
+    /// the recorder opens faster (page 20).
+    pub fn open(&self, alone: bool) -> Result<Done, HttpError> {
         self.put(
             "/rest/rec/open",
-            &json!({"performTransducerDetection": false, "singleModule": true}),
+            &json!({"performTransducerDetection": false, "singleModule": alone}),
         )
+    }
+
+    pub fn sync_mode(&self) -> Result<SyncMode, HttpError> {
+        let answer: SyncAnswer = self.read("/rest/rec/syncmode")?;
+        Ok(answer.synchronization)
+    }
+
+    /// Set how the module keeps time, on an idle module; `None` puts it on its own. The
+    /// master of a set is set before the others (page 52). A trigger master is not
+    /// named, because it is then the PTP master (page 54), and neither is a time, so the
+    /// module's clock is left as it is.
+    pub fn set_sync_mode(&self, mode: Option<PtpMode>) -> Result<Done, HttpError> {
+        let how = match mode {
+            None => json!({"mode": "stand-alone"}),
+            Some(m) => json!({
+                "mode": "ptp",
+                "domain": m.domain,
+                "preferredMaster": m.preferred_master,
+                "usegps": false,
+                "switchmethod": m.switch.name(),
+            }),
+        };
+        self.put("/rest/rec/syncmode", &json!({ "synchronization": how }))
+    }
+
+    /// Bring the inputs in step with the other modules' once they have settled, the
+    /// master last (page 55). [`Status::synchronized`] says when they are.
+    pub fn synchronize(&self) -> Result<Done, HttpError> {
+        self.command("PUT", "/rest/rec/synchronize")
+    }
+
+    /// Start the streaming inside a module of a set, the master last (page 55). A module
+    /// on its own does it when its inputs are set.
+    pub fn start_streaming(&self) -> Result<Done, HttpError> {
+        self.command("PUT", "/rest/rec/startstreaming")
     }
 
     pub fn create(&self) -> Result<Done, HttpError> {
@@ -393,6 +519,8 @@ impl Recorder {
         Ok(ports.tcp_ports)
     }
 
+    /// Start sending samples. In a set the master is last, and the others wait for it
+    /// (pages 52 and 92).
     pub fn start(&self) -> Result<Done, HttpError> {
         self.command("POST", "/rest/rec/measurements")
     }

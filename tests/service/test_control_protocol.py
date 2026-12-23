@@ -308,8 +308,6 @@ def test_a_lanxi_module_is_named_by_its_address(validate):
     validate({'kind': 'lanxi', 'devices': ['192.168.1.20'], 'acknowledge_experimental': True},
              'stationSelectParams')
     _refused(validate, {'kind': 'lanxi'}, 'stationSelectParams')
-    _refused(validate, {'kind': 'lanxi', 'devices': ['192.168.1.20', '192.168.1.21']},
-             'stationSelectParams')
     lx = _text('response_station_list')['result']['stations'][3]
     _refused(validate, {**lx, 'addresses': ['module.local']}, 'lanxiStation')
     selected = {'kind': 'lanxi', 'devices': ['192.168.1.20'], 'class': 'lanxi_real',
@@ -318,6 +316,26 @@ def test_a_lanxi_module_is_named_by_its_address(validate):
     validate(selected, 'stationSelected')
     _refused(validate, {**selected, 'source': 'SIM'}, 'stationSelected')
     _refused(validate, {**selected, 'class': 'lanxi_emulated'}, 'stationSelected')
+
+
+def test_several_lanxi_modules_say_how_they_keep_time(validate):
+    two = ['192.168.1.20', '192.168.1.21']
+    ask = {'kind': 'lanxi', 'devices': two}
+    validate(ask, 'stationSelectParams')
+    validate({**ask, 'ptp': {'domain': 7, 'switch': 'nonptp'}}, 'stationSelectParams')
+    for ptp in ({'domain': 128}, {'domain': 1.5}, {'switch': 'other'}, {'master': two[1]}):
+        _refused(validate, {**ask, 'ptp': ptp}, 'stationSelectParams')
+    _refused(validate, {**ask, 'devices': two[:1], 'ptp': {'domain': 7}}, 'stationSelectParams')
+    _refused(validate, {**ask, 'devices': two * 9}, 'stationSelectParams')
+    _refused(validate, {'kind': 'dt9837', 'devices': ['DT9837A-1', 'DT9837A-2']},
+             'stationSelectParams')
+    selected = {'kind': 'lanxi', 'devices': two, 'class': 'lanxi_real', 'source': 'HARDWARE',
+                'inputs': 8, 'outputs': 0, 'timing_family': None, 'experimental': True,
+                'acknowledged_experimental': True,
+                'ptp': {'master': two[0], 'domain': 45, 'switch': 'ptp'}}
+    validate(selected, 'stationSelected')
+    _refused(validate, {k: v for k, v in selected.items() if k != 'ptp'}, 'stationSelected')
+    _refused(validate, {**selected, 'devices': two[:1]}, 'stationSelected')
 
 
 def test_a_dt9837_selection_states_its_class_and_acknowledgment(validate):

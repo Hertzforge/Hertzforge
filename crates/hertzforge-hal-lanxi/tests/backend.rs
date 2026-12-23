@@ -36,6 +36,7 @@ fn limits() -> Limits {
         },
         quiet: Duration::from_secs(5),
         settle_s: 45.0,
+        ..Limits::default()
     }
 }
 
@@ -393,7 +394,8 @@ fn streams_that_do_not_begin_together_are_refused_at_the_arm() {
     b.open().unwrap();
     b.configure(&rows(2), &acq()).unwrap();
     let why = b.arm().unwrap_err().to_string();
-    assert!(why.contains("does not begin at the same sample"), "{why}");
+    // Which stream is heard first is the network's, so either may be the late one.
+    assert!(why.contains("1.000 samples from the first"), "{why}");
     assert_eq!(e.state(), "RecorderOpened");
     assert!(b.start().is_err());
 }

@@ -73,7 +73,8 @@
 		}
 		if (sel.kind === 'lanxi') {
 			const what = sel.class === 'lanxi_real' ? 'experimental station' : 'emulator';
-			return `LAN-XI (${what}): ${names}. ${sel.inputs} inputs, no outputs.`;
+			const clock = sel.ptp ? ` Kept in step by PTP, on the clock of ${sel.ptp.master}.` : '';
+			return `LAN-XI (${what}): ${names}. ${sel.inputs} inputs, no outputs.${clock}`;
 		}
 		return `NI-DAQmx: ${names}. ${sel.inputs} inputs and ${sel.outputs} outputs${sel.timing_family ? `, one clock (${sel.timing_family})` : ''}.`;
 	}
@@ -158,7 +159,7 @@
 					{#if useWhy}<span class="aq-muted aq-small">{useWhy}</span>{/if}
 					{#if canClaim && !locked}<button class="btn sm" data-testid="configure-claim" onclick={() => acq.claim()} disabled={acq.busy === 'Take Control'}>Take Control</button>{/if}
 					<button class="btn ghost sm" data-testid="station-revert" onclick={() => acq.revertStation()}>Put Back</button>
-					<button class="btn primary sm" data-testid="station-use" disabled={!!useWhy || (draft.kind !== 'sim' && draft.devices.length === 0) || acq.busy !== null} onclick={use}>Use This Station</button>
+					<button class="btn primary sm" data-testid="station-use" disabled={!!useWhy || !acq.draftComplete || acq.busy !== null} onclick={use}>Use This Station</button>
 				</div>
 			{/if}
 		</section>

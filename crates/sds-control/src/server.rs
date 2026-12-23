@@ -3580,24 +3580,31 @@ impl Service {
                          module.",
                     ));
                 }
-                let one = station::lanxi_addresses_from(params.get("devices"))
+                let chosen = station::lanxi_addresses_from(params.get("devices"))
                     .map_err(|e| MethodError::bad_params("devices", e.message))?;
-                let [address] = one.as_slice() else {
+                if chosen.is_empty() {
                     return Err(MethodError::bad_params(
                         "devices",
-                        "Selecting a LAN-XI module names exactly one address.",
+                        "Selecting LAN-XI modules names the address of each.",
                     ));
-                };
+                }
+                let sync = station::lanxi_sync_from(params.get("ptp"))?;
+                if chosen.len() == 1 && !matches!(params.get("ptp"), None | Some(Value::Null)) {
+                    return Err(MethodError::bad_params(
+                        "ptp",
+                        "One LAN-XI module keeps its own time; \"ptp\" is for several.",
+                    ));
+                }
                 let acknowledged =
                     protocol::param_bool(params, "acknowledge_experimental")?.unwrap_or(false);
-                let scan = self.scan_lanxi(one.clone()).await?;
+                let scan = self.scan_lanxi(chosen.clone()).await?;
                 let busy = station::hardware_holder(&self.opts.data_root);
                 let mut inner = self.inner.lock().await;
                 inner.session.require_controller(conn.id)?;
                 inner.run_active()?;
                 let r = inner
                     .stations
-                    .select_lanxi(address.clone(), acknowledged, scan, busy);
+                    .select_lanxi(chosen, sync, acknowledged, scan, busy);
                 self.station_changed(&inner);
                 r?;
                 Ok(json!({"selected": inner.stations.selected_json()}))

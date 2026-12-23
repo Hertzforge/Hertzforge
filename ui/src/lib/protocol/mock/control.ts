@@ -47,6 +47,7 @@ import type {
 	Dt9837Station,
 	LanxiDevice,
 	LanxiStation,
+	PtpChoice,
 	StationKind,
 	RandomConfig,
 	RandomData,
@@ -282,16 +283,18 @@ function dt9837Devices(card: boolean, emulator: boolean): Dt9837Device[] {
 const LANXI_EMULATOR = '127.0.0.1:8090';
 
 /**
- * The mock's network, asked only at the addresses added: a module at 192.168.1.20, one another
- * program has at 192.168.1.22 and the emulator. Nothing answers anywhere else.
+ * The mock's network, asked only at the addresses added: a module at 192.168.1.20, a slower one
+ * at 192.168.1.30, one another program has at 192.168.1.22 and the emulator. Nothing answers
+ * anywhere else.
  */
 function lanxiAt(address: string): LanxiDevice | null {
 	const simulated = address === LANXI_EMULATOR;
-	if (!simulated && address !== '192.168.1.20' && address !== '192.168.1.22') return null;
+	const serial = simulated ? '0' : { '192.168.1.20': '100123', '192.168.1.22': '100124', '192.168.1.30': '100130' }[address];
+	if (serial === undefined) return null;
 	return {
 		id: address,
 		product: simulated ? 'EMULATED' : '3050-B-040',
-		serial: simulated ? '0' : address === '192.168.1.20' ? '100123' : '100124',
+		serial,
 		simulated,
 		parent: null,
 		slot: null,
@@ -300,7 +303,7 @@ function lanxiAt(address: string): LanxiDevice | null {
 		outputs: [],
 		experimental: !simulated,
 		firmware: simulated ? 'emulated' : '2.10.0.344',
-		sample_rates_hz: [131072, 65536, 32768, 16384, 8192, 4096],
+		sample_rates_hz: [131072, 65536, 32768, 16384, 8192, 4096].slice(address === '192.168.1.30' ? 1 : 0),
 		in_use: address === '192.168.1.22' ? 'RecorderRecording' : null
 	};
 }
@@ -499,6 +502,8 @@ export interface Selection {
 	devices: string[];
 	/** A physical DT9837A or LAN-XI module was selected with the operator's acknowledgment that it is experimental. */
 	acknowledged?: boolean;
+	/** How several LAN-XI modules keep time. */
+	ptp?: PtpChoice;
 }
 
 /** The channel table's unit vocabulary (PROTOCOL.md, "Channel Table"): every name all three sides read as one quantity. */
@@ -571,7 +576,7 @@ export function validateTable(rows: ChannelRow[], selection: Selection, scan: Ni
 	}
 	if (selection.kind !== 'sim') {
 		const used = new Map<string, number>();
-		const on = { ni: 'NI hardware', dt9837: 'the DT9837A', lanxi: 'the LAN-XI module' }[selection.kind];
+		const on = { ni: 'NI hardware', dt9837: 'the DT9837A', lanxi: 'the LAN-XI modules' }[selection.kind];
 		for (const r of rows.filter((x) => x.enabled)) {
 			const where = { channel: r.index };
 			if (!r.physical) {
@@ -1417,18 +1422,20 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 	function selected(): StationSelected {
 		if (selection.kind === 'sim') return { kind: 'sim', devices: [], class: 'sim', source: 'SIM', inputs: simInputs, outputs: simOutputs, timing_family: null, simulator: { ...simModels } };
 		if (selection.kind === 'dt9837' || selection.kind === 'lanxi') {
-			const d = scanOf(selection.kind).find((x) => x.id === selection.devices[0]);
-			const real = !!d && !d.simulated;
+			const on = scanOf(selection.kind).filter((x) => selection.devices.includes(x.id));
+			const real = on.length > 0 && !on[0].simulated;
+			const count = (of: 'inputs' | 'outputs') => on.reduce((n, d) => n + d[of].length, 0);
 			return {
 				kind: selection.kind,
 				devices: [...selection.devices],
 				class: `${selection.kind}_${real ? 'real' : 'emulated'}`,
 				source: real ? 'HARDWARE' : 'SIM',
-				inputs: d?.inputs.length ?? 0,
-				outputs: d?.outputs.length ?? 0,
+				inputs: count('inputs'),
+				outputs: count('outputs'),
 				timing_family: null,
 				experimental: real,
-				acknowledged_experimental: !!selection.acknowledged
+				acknowledged_experimental: !!selection.acknowledged,
+				...(selection.ptp ? { ptp: { master: selection.devices[0], ...selection.ptp } } : {})
 			};
 		}
 		const devices = scan.filter((d) => selection.devices.includes(d.id));
@@ -2433,7 +2440,7 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 				const twice = next.find((a, i) => next.indexOf(a) !== i);
 				if (twice) bad(`${twice} is in the list twice.`);
 				const used = selection.kind === 'lanxi' ? selection.devices.find((d) => !next.includes(d)) : undefined;
-				if (used) bad(`The module at ${used} is the selected station; select another before taking it off the list.`);
+				if (used) bad(`The module at ${used} is in the selected station; select another before taking its address off the list.`);
 				lanxiAddresses = next;
 				broadcast('station.changed', stationList() as unknown as Record<string, unknown>);
 				return stationList();
@@ -2481,16 +2488,22 @@ export function createControlServer(options: ControlServerOptions = {}): Control
 					selection = { kind: 'dt9837', devices: [id], acknowledged: device.experimental && acknowledged };
 				} else if (kind === 'lanxi') {
 					const devices = params.devices;
-					if (!Array.isArray(devices) || devices.length !== 1) refuse('bad_request', 'bad_params', 'Selecting the LAN-XI station needs exactly one module.', { param: 'devices' });
-					const id = lanxiAddress((devices as unknown[])[0]) ?? refuse('bad_request', 'bad_params', 'A LAN-XI module is selected by its address.', { param: 'devices' });
-					const device = lanxiAt(id) ?? refuse('refused', 'lanxi_no_answer', `no LAN-XI module answers at ${id}: connection timed out.`, { address: id });
-					if (device.in_use) refuse('refused', 'hardware_busy', `The LAN-XI module at ${id} is in use: another program has it (${device.in_use}).`, { device: id });
+					if (!Array.isArray(devices) || devices.length === 0) refuse('bad_request', 'bad_params', 'Selecting LAN-XI modules names the address of each.', { param: 'devices' });
+					const ids = (devices as unknown[]).map((d) => lanxiAddress(d) ?? refuse('bad_request', 'bad_params', 'A LAN-XI module is selected by its address.', { param: 'devices' }));
+					const given = (params.ptp ?? null) as Partial<PtpChoice> | null;
+					if (given && ids.length === 1) refuse('bad_request', 'bad_params', 'One LAN-XI module keeps its own time; "ptp" is for several.', { param: 'ptp' });
+					const ptp: PtpChoice = { domain: 45, switch: 'ptp', ...given };
+					if (!Number.isInteger(ptp.domain) || ptp.domain < 0 || ptp.domain > 127) refuse('bad_request', 'bad_params', 'The PTP domain is a whole number from 0 to 127.', { param: 'ptp.domain' });
+					const on = ids.map((id) => lanxiAt(id) ?? refuse('refused', 'lanxi_no_answer', `no LAN-XI module answers at ${id}: connection timed out.`, { address: id }));
+					if (new Set(on.map((d) => d.simulated)).size > 1) refuse('refused', 'mixed_simulated_and_real', 'An emulated LAN-XI module and a physical one cannot be in one run.');
+					for (const d of on) if (d.in_use) refuse('refused', 'hardware_busy', `The LAN-XI module at ${d.id} is in use: another program has it (${d.in_use}).`, { device: d.id });
+					const experimental = on.some((d) => d.experimental);
 					const acknowledged = params.acknowledge_experimental === true;
-					if (device.experimental && !acknowledged) {
-						refuse('refused', 'experimental_not_acknowledged', `${id} is a physical LAN-XI module, an experimental station: confirm it before selecting it.`, { device: id });
+					if (experimental && !acknowledged) {
+						refuse('refused', 'experimental_not_acknowledged', `${ids.join(', ')} is an experimental station of physical LAN-XI modules: confirm it before selecting it.`, { device: ids.join(', ') });
 					}
-					if (!lanxiAddresses.includes(id)) lanxiAddresses.push(id);
-					selection = { kind: 'lanxi', devices: [id], acknowledged: device.experimental && acknowledged };
+					for (const id of ids) if (!lanxiAddresses.includes(id)) lanxiAddresses.push(id);
+					selection = { kind: 'lanxi', devices: ids, acknowledged: experimental && acknowledged, ...(ids.length > 1 ? { ptp } : {}) };
 				} else {
 					refuse('bad_request', 'bad_params', `"kind" is "sim", "ni", "dt9837" or "lanxi", not ${JSON.stringify(kind)}.`, { param: 'kind' });
 				}

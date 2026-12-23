@@ -10,7 +10,7 @@
 mod support;
 
 use hertzforge_hal::DiscoveredDevice;
-use hertzforge_station::lanxi_emulator::{Emulator, EmulatorParams, Fault};
+use hertzforge_station::lanxi_emulator::{Emulator, EmulatorParams, Fault, Wire};
 use hertzforge_station::{LanxiAnswer, StationBuildError};
 use sds_control::server::Service;
 use sds_control::station::NiScanner;
@@ -199,7 +199,7 @@ async fn a_lanxi_address_is_one_modules_and_never_a_name() {
     for devices in [
         json!([]),
         json!(["module.local"]),
-        json!(["192.0.2.1", "192.0.2.2"]),
+        json!(["192.0.2.1", "192.0.2.1:80"]),
     ] {
         let e = c
             .refused(
@@ -413,6 +413,147 @@ async fn a_recording_on_a_lanxi_module_says_what_it_ran_on() {
     let rms = (x.iter().map(|v| f64::from(*v).powi(2)).sum::<f64>() / x.len() as f64).sqrt();
     assert!((rms - 0.5f64.sqrt()).abs() < 1e-3, "{rms} g RMS");
     assert_eq!(e.state(), "Idle", "the module is let go");
+}
+
+/// Two emulated modules on one wire, each input a tone of its own amplitude.
+fn pair() -> [(Emulator, String); 2] {
+    let wire = Wire::default();
+    [0, 1].map(|m| {
+        let e = Emulator::start(EmulatorParams {
+            wire: wire.clone(),
+            lock_after: Duration::from_millis(300),
+            signal: std::sync::Arc::new(move |input, sample, rate| {
+                let volts = 0.1 * f64::from(4 * m + input);
+                volts * (std::f64::consts::TAU * 100.0 * sample as f64 / rate).sin()
+            }),
+            ..EmulatorParams::default()
+        })
+        .unwrap();
+        let at = e.addr().to_string();
+        (e, at)
+    })
+}
+
+/// How several modules keep time is asked and answered as the schema has it, and refused
+/// by name where it is wrong or would do nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn how_lanxi_modules_keep_time_is_checked() {
+    let schema = Schema::load();
+    let [(_a, one), (_b, two)] = pair();
+    let (_c, real) = module("3050");
+    let (mut c, _) = client().await;
+    let ask = |devices: Value, ptp: Value| json!({"kind": "lanxi", "devices": devices, "ptp": ptp});
+    for ptp in [
+        json!({"domain": 128}),
+        json!({"domain": -1}),
+        json!({"domain": 1.5}),
+        json!({"switch": "other"}),
+        json!({"master": two}),
+        json!(7),
+    ] {
+        let e = c
+            .refused("station.select", ask(json!([one, two]), ptp.clone()))
+            .await;
+        assert_eq!(e["reason"], "bad_params", "{ptp}: {e}");
+    }
+    let e = c
+        .refused("station.select", ask(json!([one]), json!({"domain": 7})))
+        .await;
+    assert_eq!(
+        e["reason"], "bad_params",
+        "one module keeps its own time: {e}"
+    );
+    let e = c
+        .refused("station.select", ask(json!([one, real]), Value::Null))
+        .await;
+    assert_eq!(e["reason"], "mixed_simulated_and_real", "{e}");
+
+    let got = c
+        .ok("station.select", ask(json!([two, one]), Value::Null))
+        .await;
+    schema.assert_valid(&got, Some("stationSelectResult"));
+    let sel = &got["selected"];
+    assert_eq!(sel["devices"], json!([two, one]));
+    assert_eq!(sel["inputs"], 8);
+    let said = json!({"master": two, "domain": 45, "switch": "ptp"});
+    assert_eq!(sel["ptp"], said);
+    // Neither module's address can be taken off the list.
+    for keep in [&one, &two] {
+        let e = c
+            .refused(
+                "station.addresses",
+                json!({"kind": "lanxi", "addresses": [keep]}),
+            )
+            .await;
+        assert_eq!(e["reason"], "bad_params", "{e}");
+    }
+    let got = c.ok("station.select", ask(json!([one]), Value::Null)).await;
+    schema.assert_valid(&got, Some("stationSelectResult"));
+    assert!(got["selected"].get("ptp").is_none(), "{got}");
+}
+
+/// A recording across two modules: every column is its row's input on its own module, all
+/// at one sample, and the folder says how they kept time and claims no shared clock.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_recording_on_two_lanxi_modules_says_how_they_kept_time() {
+    let [(a, one), (b, two)] = pair();
+    let (mut c, root) = client().await;
+    c.ok(
+        "station.select",
+        json!({"kind": "lanxi", "devices": [two, one], "ptp": {"domain": 7, "switch": "nonptp"}}),
+    )
+    .await;
+    // One row on the first module and two on the second, in an order of their own.
+    let rows = json!([
+        row(1, "control", &one, "ai2"),
+        row(2, "monitor", &two, "ai4"),
+        row(3, "monitor", &one, "ai1")
+    ]);
+    let report = bind(&mut c, rows).await;
+    assert_eq!(report["report"]["errors"], json!([]), "{report}");
+    let cfg = json!({"acquisition": {"fs_hz": 16384},
+                     "trigger": {"mode": "start", "record_s": 1},
+                     "capture": {"run_name": "lanxi-set"}});
+    c.ok("recorder.configure", json!({"config": cfg})).await;
+    c.ok("recorder.start", json!({})).await;
+    let s = recorder_until(&mut c, "recordings", json!(1)).await;
+    assert_eq!(s["source"], "SIM");
+    assert_eq!(s["clock"], "unknown", "no shared clock is claimed");
+    c.ok("recorder.stop", json!({})).await;
+    recorder_until(&mut c, "state", json!("finished")).await;
+
+    let folder = root.join("lanxi-set");
+    let run: Value =
+        serde_json::from_slice(&std::fs::read(folder.join("run.json")).unwrap()).unwrap();
+    let station = &run["station"];
+    assert_eq!(station["clock"], "unknown");
+    assert_eq!(
+        station["sync"],
+        json!({"mode": "ptp", "master": two, "domain": 7, "switch": "nonptp"})
+    );
+    let ids: Vec<&Value> = station["devices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| &d["id"])
+        .collect();
+    assert_eq!(ids, [&json!(two), &json!(one)]);
+
+    let bytes = std::fs::read(folder.join("streams/rec_0001/telemetry.f32")).unwrap();
+    let x: Vec<f32> = bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
+        .collect();
+    assert_eq!(x.len(), 16_384 * 3);
+    // The tones differ only in size, so at one sample every column over its size agrees.
+    for frame in x.chunks(3) {
+        let tone = frame[0] / 0.2;
+        assert!((frame[1] / 0.8 - tone).abs() < 1e-3, "{frame:?}");
+        assert!((frame[2] / 0.1 - tone).abs() < 1e-3, "{frame:?}");
+    }
+    assert_eq!((a.state(), b.state()), ("Idle".into(), "Idle".into()));
 }
 
 /// The Recorder opens at 12,800 Hz, which a module may not have: the refusal gives the

@@ -1,4 +1,5 @@
-//! The LAN-XI station: one module's inputs, at an address the operator typed.
+//! The LAN-XI station: the inputs of one module, or of several kept in step, at addresses
+//! the operator typed.
 //!
 //! A module is on a network, so there is no driver to ask what is attached. The station
 //! asks the addresses it is given and no others ([`scan_lanxi`]), and an address with no
@@ -7,25 +8,34 @@
 
 use crate::{
     calibration, core_build, is_experimental, ProvenanceBasis, StationBackend, StationBuildError,
+    SyncStamp,
 };
-use hertzforge_hal_lanxi::{look, parse_address, LanXiBackend, LanXiModule, LOOK_TIMEOUTS};
+use hertzforge_hal_lanxi::{
+    look, parse_address, LanXiBackend, LanXiModule, Limits, LOOK_TIMEOUTS, PTP_DOMAIN_MAX,
+};
 use hertzforge_module_abi::StationClass;
 use std::sync::OnceLock;
 
 pub use hertzforge_hal_lanxi::emulator as lanxi_emulator;
 /// A module that answered.
 pub use hertzforge_hal_lanxi::LanXiModule as LanxiModule;
+/// How several modules keep time, and the switch between them.
+pub use hertzforge_hal_lanxi::{PtpSwitch as LanxiSwitch, Sync as LanxiSync};
 
-/// The environment variable that switches the LAN-XI emulator on: `1` starts one module
-/// on this machine and lists it. Off by default, so an operator never sees a pretend
-/// module; for development and tests.
+/// The environment variable that switches the LAN-XI emulator on: how many modules to
+/// start on this machine and list, 1 to 4, all on one wire so that they can be kept in
+/// step. Off by default, so an operator never sees a pretend module; for development and
+/// tests.
 pub const LANXI_EMULATOR_ENV: &str = "HERTZFORGE_LANXI_EMULATOR";
 
-/// Which module a station binds to, and which of its inputs.
+/// Which modules a station binds to, and which of their inputs.
 #[derive(Debug, Clone, Default)]
 pub struct LanxiSelection {
-    /// The module's address, as [`lanxi_address`] writes it.
-    pub address: String,
+    /// The modules' addresses, as [`lanxi_address`] writes them. The first of several
+    /// gives the others the time.
+    pub addresses: Vec<String>,
+    /// How several keep time. One module does not use it.
+    pub sync: LanxiSync,
     /// The inputs the channel table binds, `<address>/ai<n>`. Empty = the first
     /// `derive_inputs`.
     pub inputs: Vec<String>,
@@ -50,20 +60,23 @@ pub fn lanxi_address(text: &str) -> Result<String, StationBuildError> {
         .map_err(StationBuildError::LanxiAddress)
 }
 
-/// Ask every address in `addresses` what is there, all at once, and the emulator when
-/// [`LANXI_EMULATOR_ENV`] is `1`. In the order given.
+/// Ask every address in `addresses` what is there, all at once, and the emulators
+/// [`LANXI_EMULATOR_ENV`] asks for. In the order given.
 pub fn scan_lanxi(addresses: &[String]) -> Vec<LanxiAnswer> {
     let mut all: Vec<&str> = addresses.iter().map(String::as_str).collect();
-    let emulated = std::env::var(LANXI_EMULATOR_ENV)
-        .is_ok_and(|v| v.trim() == "1")
-        .then(development_emulator)
-        .flatten();
-    if let Some(address) = emulated.filter(|a| !all.contains(a)) {
-        all.push(address);
+    let asked = std::env::var(LANXI_EMULATOR_ENV).ok();
+    let count = asked.and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+    for address in development_emulators(count) {
+        if !all.contains(&address) {
+            all.push(address);
+        }
     }
+    ask_all(all.into_iter())
+}
+
+fn ask_all<'a>(addresses: impl Iterator<Item = &'a str>) -> Vec<LanxiAnswer> {
     std::thread::scope(|s| {
-        let asked: Vec<_> = all
-            .into_iter()
+        let asked: Vec<_> = addresses
             .map(|address| {
                 let ask = s.spawn(move || ask(address));
                 (address, ask)
@@ -92,31 +105,42 @@ fn ask(address: &str) -> Result<LanXiModule, StationBuildError> {
     })
 }
 
-/// The address of this process's one emulated module, started on first use and kept.
-/// Each input is a tone of its own, 50 Hz and up, so the channels can be told apart.
-fn development_emulator() -> Option<&'static str> {
-    static ONE: OnceLock<Option<(lanxi_emulator::Emulator, String)>> = OnceLock::new();
-    ONE.get_or_init(|| {
-        let params = lanxi_emulator::EmulatorParams {
-            signal: std::sync::Arc::new(|input, sample, rate| {
-                let f = 50.0 * f64::from(input);
-                0.1 * (std::f64::consts::TAU * f * sample as f64 / rate).sin()
-            }),
-            ..Default::default()
-        };
-        let emulator = lanxi_emulator::Emulator::start(params).ok()?;
-        let address = hertzforge_hal_lanxi::device_id(emulator.addr());
-        Some((emulator, address))
-    })
-    .as_ref()
-    .map(|(_, address)| address.as_str())
+/// The addresses of the first `count` of this process's emulated modules, all started on
+/// first use and kept. Each input is a tone of its own, 50 Hz and up, so the channels can
+/// be told apart, and all of them are on one wire.
+fn development_emulators(count: usize) -> impl Iterator<Item = &'static str> {
+    const MOST: usize = 4;
+    static ALL: OnceLock<Vec<(lanxi_emulator::Emulator, String)>> = OnceLock::new();
+    let started: &'static [_] = if count == 0 {
+        &[]
+    } else {
+        ALL.get_or_init(|| {
+            let wire = lanxi_emulator::Wire::default();
+            let one = |k: usize| {
+                let params = lanxi_emulator::EmulatorParams {
+                    wire: wire.clone(),
+                    signal: std::sync::Arc::new(move |input, sample, rate| {
+                        let f = 50.0 * f64::from(4 * k as u32 + input);
+                        0.1 * (std::f64::consts::TAU * f * sample as f64 / rate).sin()
+                    }),
+                    ..Default::default()
+                };
+                let emulator = lanxi_emulator::Emulator::start(params).ok()?;
+                let address = hertzforge_hal_lanxi::device_id(emulator.addr());
+                Some((emulator, address))
+            };
+            (0..MOST).filter_map(one).collect()
+        })
+    };
+    started.iter().take(count).map(|(_, a)| a.as_str())
 }
 
-/// What a selection comes to against the module that answered, before anything on it is
-/// changed.
+/// What a selection comes to against the modules that answered, before anything on them
+/// is changed.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LanxiBinding {
-    pub module: LanXiModule,
+    /// In the order selected. The first gives the others the time.
+    pub modules: Vec<LanXiModule>,
     pub station: StationClass,
     pub inputs: Vec<String>,
 }
@@ -131,35 +155,54 @@ pub fn lanxi_class_of(module: &LanXiModule) -> StationClass {
     }
 }
 
-/// Resolve a selection against the module at its address. Every refusal is typed and none
+/// Resolve a selection against what its addresses came to. Every refusal is typed and none
 /// falls back: no answer, a module another client has, an output asked for, an input that
-/// is not on the module or is bound twice, more inputs than it has, and a physical module
-/// whose experimental status was not acknowledged.
+/// is on no module or is bound twice, more inputs than there are, modules that cannot
+/// sample as one, and a physical module whose experimental status was not acknowledged.
 pub fn resolve_lanxi(
-    answer: Result<LanXiModule, StationBuildError>,
+    answers: Vec<LanxiAnswer>,
     sel: &LanxiSelection,
 ) -> Result<LanxiBinding, StationBuildError> {
-    let module = answer?;
-    let address = module.device.id.clone();
-    if let Some(state) = &module.in_use {
-        return Err(StationBuildError::LanxiInUse {
-            address,
-            state: state.clone(),
-        });
+    let modules = answers
+        .into_iter()
+        .map(|a| a.module)
+        .collect::<Result<Vec<_>, _>>()?;
+    let ids: Vec<&str> = modules.iter().map(|m| m.device.id.as_str()).collect();
+    if ids != sel.addresses {
+        return Err(StationBuildError::LanxiSet(
+            "the modules asked are not the modules selected".into(),
+        ));
     }
+    let station = one_class(&modules)?;
+    for m in &modules {
+        if let Some(state) = &m.in_use {
+            return Err(StationBuildError::LanxiInUse {
+                address: m.device.id.clone(),
+                state: state.clone(),
+            });
+        }
+    }
+    let at = ids.join(", ");
     if !sel.outputs.is_empty() {
         return Err(StationBuildError::LanxiInputsOnly {
-            address,
+            address: at,
             asked: sel.outputs.clone(),
         });
     }
-    let has: Vec<&str> = module.device.inputs.iter().map(|c| c.id.as_str()).collect();
+    if modules.len() > 1 {
+        can_sample_as_one(&modules, sel.sync)?;
+    }
+    let has: Vec<&str> = modules
+        .iter()
+        .flat_map(|m| &m.device.inputs)
+        .map(|c| c.id.as_str())
+        .collect();
     let refuse = |m: String| Err(StationBuildError::LanxiChannels(m));
     let inputs = if sel.inputs.is_empty() {
         let want = sel.derive_inputs.max(1);
         if want > has.len() {
             return refuse(format!(
-                "the module at {address} has {} inputs; this station needs {want}.",
+                "{at} has {} LAN-XI inputs; this station needs {want}.",
                 has.len()
             ));
         }
@@ -167,7 +210,7 @@ pub fn resolve_lanxi(
     } else {
         if let Some(stray) = sel.inputs.iter().find(|b| !has.contains(&b.as_str())) {
             return refuse(format!(
-                "{stray} is not an input of the module at {address}; it has {}.",
+                "{stray} is not a LAN-XI input of {at}; the inputs are {}.",
                 if has.is_empty() {
                     "none".to_owned()
                 } else {
@@ -180,62 +223,117 @@ pub fn resolve_lanxi(
         unique.dedup();
         if unique.len() != sel.inputs.len() {
             return refuse(format!(
-                "an input of the module at {address} is bound to more than one row; channels \
-                 are never shared."
+                "a LAN-XI input of {at} is bound to more than one row; channels are never \
+                 shared."
             ));
         }
         sel.inputs.clone()
     };
-    let station = lanxi_class_of(&module);
     if is_experimental(station) && !sel.acknowledge_experimental {
-        return Err(StationBuildError::LanxiNotAcknowledged { address });
+        return Err(StationBuildError::LanxiNotAcknowledged { address: at });
     }
     Ok(LanxiBinding {
-        module,
+        modules,
         station,
         inputs,
     })
 }
 
-/// The LAN-XI station on the module a caller has already asked: [`resolve_lanxi`], then
-/// the backend at that address. Nothing on the module is changed until `open`.
-pub fn lanxi_station_from_answer(
-    answer: Result<LanXiModule, StationBuildError>,
+/// The one class of the modules. A run on a real module and an emulated one would be
+/// neither a measurement nor a simulation.
+fn one_class(modules: &[LanXiModule]) -> Result<StationClass, StationBuildError> {
+    let ids = |emulated: bool| -> Vec<String> {
+        let of = modules.iter().filter(|m| m.device.simulated == emulated);
+        of.map(|m| m.device.id.clone()).collect()
+    };
+    let (simulated, real) = (ids(true), ids(false));
+    if !simulated.is_empty() && !real.is_empty() {
+        return Err(StationBuildError::MixedSimulatedAndReal { simulated, real });
+    }
+    modules
+        .first()
+        .map(lanxi_class_of)
+        .ok_or_else(|| StationBuildError::LanxiSet("no LAN-XI module is selected".into()))
+}
+
+/// Refuse what can be seen from the modules' answers: a type that works alone, no sample
+/// rate they all have, and a domain there is not.
+fn can_sample_as_one(modules: &[LanXiModule], sync: LanxiSync) -> Result<(), StationBuildError> {
+    let refuse = |m: String| Err(StationBuildError::LanxiSet(m));
+    if let Some(m) = modules.iter().find(|m| m.works_alone) {
+        return refuse(format!(
+            "the LAN-XI module at {} is a type {}, which works alone and cannot be kept in step \
+             with others.",
+            m.device.id, m.device.product
+        ));
+    }
+    let shared = |r: &u32| modules.iter().all(|m| m.sample_rates.contains(r));
+    if !modules[0].sample_rates.iter().any(shared) {
+        return refuse("the LAN-XI modules selected have no sample rate in common.".into());
+    }
+    if sync.domain > PTP_DOMAIN_MAX {
+        return refuse(format!(
+            "a PTP domain is 0 to {PTP_DOMAIN_MAX}, not {}.",
+            sync.domain
+        ));
+    }
+    Ok(())
+}
+
+/// The LAN-XI station on modules a caller has already asked: [`resolve_lanxi`], then the
+/// backend at those addresses. Nothing on a module is changed until `open`.
+pub fn lanxi_station_from_answers(
+    answers: Vec<LanxiAnswer>,
     sel: &LanxiSelection,
 ) -> Result<StationBackend, StationBuildError> {
     let LanxiBinding {
-        module,
+        modules,
         station,
         inputs,
-    } = resolve_lanxi(answer, sel)?;
-    let device = &module.device;
-    let addr = parse_address(&device.id).map_err(StationBuildError::LanxiAddress)?;
-    let cal_devices = [hertzforge_calibration::record::Device {
-        device_id: device.id.clone(),
-        product: device.product.clone(),
-        serial: device.serial.clone(),
-    }];
+    } = resolve_lanxi(answers, sel)?;
+    let addrs = modules
+        .iter()
+        .map(|m| parse_address(&m.device.id).map_err(StationBuildError::LanxiAddress))
+        .collect::<Result<Vec<_>, _>>()?;
+    let of = |f: fn(&LanXiModule) -> &String| -> Vec<String> {
+        modules.iter().map(|m| f(m).clone()).collect()
+    };
+    let cal_devices: Vec<_> = modules
+        .iter()
+        .map(|m| hertzforge_calibration::record::Device {
+            device_id: m.device.id.clone(),
+            product: m.device.product.clone(),
+            serial: m.device.serial.clone(),
+        })
+        .collect();
     let cal = calibration::resolve(&cal_devices, &inputs, &[])?;
+    let backend = LanXiBackend::for_set(addrs, inputs, sel.sync, Limits::default());
     Ok(StationBackend {
-        backend: calibration::wrap(Box::new(LanXiBackend::new(addr, inputs)), cal.plan),
+        backend: calibration::wrap(Box::new(backend), cal.plan),
         station,
         provenance: ProvenanceBasis {
             station_label: station.to_string(),
             backend_kind: "hertzforge-hal-lanxi",
-            device_ids: vec![device.id.clone()],
-            serials: vec![device.serial.clone()],
-            firmware: vec![module.firmware.clone()],
-            driver_simulated: Some(device.simulated),
+            device_ids: of(|m| &m.device.id),
+            serials: of(|m| &m.device.serial),
+            firmware: of(|m| &m.firmware),
+            driver_simulated: Some(station == StationClass::LanxiEmulated),
             core_build: core_build(),
             calibration: cal.stamp,
             experimental_acknowledged: is_experimental(station).then_some(true),
+            sync: (modules.len() > 1).then(|| SyncStamp {
+                mode: "ptp",
+                master: modules[0].device.id.clone(),
+                domain: sel.sync.domain,
+                switch: sel.sync.switch.name(),
+            }),
         },
     })
 }
 
-/// The station for a selection, its address asked now.
+/// The station for a selection, its addresses asked now.
 pub(crate) fn build_lanxi(sel: &LanxiSelection) -> Result<StationBackend, StationBuildError> {
-    lanxi_station_from_answer(ask(&sel.address), sel)
+    lanxi_station_from_answers(ask_all(sel.addresses.iter().map(String::as_str)), sel)
 }
 
 #[cfg(test)]
@@ -259,7 +357,7 @@ mod tests {
 
     fn sel(address: &str) -> LanxiSelection {
         LanxiSelection {
-            address: address.into(),
+            addresses: vec![address.into()],
             derive_inputs: 1,
             acknowledge_experimental: true,
             ..LanxiSelection::default()
@@ -367,6 +465,73 @@ mod tests {
                 "{inputs:?}: {e:?}"
             );
         }
+    }
+
+    fn both(a: &str, b: &str) -> LanxiSelection {
+        LanxiSelection {
+            addresses: vec![a.into(), b.into()],
+            ..sel(a)
+        }
+    }
+
+    /// RED-MUTATION: drop `one_class` for the first module's class, or `can_sample_as_one`.
+    #[test]
+    fn lanxi_modules_that_cannot_be_one_station_are_refused() {
+        let ((_a, one), (_b, emulated)) = (module("3050"), module("EMULATED"));
+        for (a, b) in [(&one, &emulated), (&emulated, &one)] {
+            assert_eq!(
+                refusal(&both(a, b)),
+                StationBuildError::MixedSimulatedAndReal {
+                    simulated: vec![emulated.clone()],
+                    real: vec![one.clone()],
+                }
+            );
+        }
+        let slow = Emulator::start(EmulatorParams {
+            type_number: "3050".into(),
+            sample_rates: vec![1000],
+            ..EmulatorParams::default()
+        })
+        .unwrap();
+        let slow = hertzforge_hal_lanxi::device_id(slow.addr());
+        let (_d, light) = module("3676");
+        let (_e, two) = module("3050");
+        let mut far = both(&one, &two);
+        far.sync.domain = 128;
+        for (sel, says) in [
+            (both(&one, &slow), "no sample rate in common"),
+            (both(&one, &light), light.as_str()),
+            (far, "0 to 127, not 128"),
+        ] {
+            match refusal(&sel) {
+                StationBuildError::LanxiSet(m) => assert!(m.contains(says), "{m}"),
+                other => panic!("{says}: {other:?}"),
+            }
+        }
+        // Each is a station alone, and the domain says nothing of one module.
+        for at in [&one, &light] {
+            let mut alone = sel(at);
+            alone.sync.domain = 128;
+            assert!(build_lanxi(&alone).is_ok(), "{at}");
+        }
+    }
+
+    #[test]
+    fn a_lanxi_set_says_who_gave_the_time() {
+        let ((_a, one), (_b, two)) = (module("3050"), module("3050"));
+        let mut set = both(&two, &one);
+        set.inputs = vec![format!("{one}/ai2"), format!("{two}/ai1")];
+        set.sync.switch = LanxiSwitch::NonPtp;
+        set.sync.domain = 7;
+        let built = build_lanxi(&set).unwrap();
+        let p = &built.provenance;
+        assert_eq!(p.device_ids, [two.clone(), one.clone()]);
+        assert_eq!((p.serials.len(), p.firmware.len()), (2, 2));
+        let sync = p.sync.as_ref().unwrap();
+        assert_eq!((sync.mode, sync.domain, sync.switch), ("ptp", 7, "nonptp"));
+        assert_eq!(sync.master, two);
+        assert_eq!(built.backend.caps().abort_latency_bound, None);
+        assert_eq!(build_lanxi(&sel(&one)).unwrap().provenance.sync, None);
     }
 
     /// RED-MUTATION: drop the `in_use` check in `resolve_lanxi` and the second station

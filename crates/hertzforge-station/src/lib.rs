@@ -61,8 +61,9 @@ mod lanxi;
 pub mod lock;
 
 pub use lanxi::{
-    lanxi_address, lanxi_class_of, lanxi_emulator, lanxi_station_from_answer, resolve_lanxi,
-    scan_lanxi, LanxiAnswer, LanxiBinding, LanxiModule, LanxiSelection, LANXI_EMULATOR_ENV,
+    lanxi_address, lanxi_class_of, lanxi_emulator, lanxi_station_from_answers, resolve_lanxi,
+    scan_lanxi, LanxiAnswer, LanxiBinding, LanxiModule, LanxiSelection, LanxiSwitch, LanxiSync,
+    LANXI_EMULATOR_ENV,
 };
 
 use hertzforge_hal::Backend;
@@ -196,6 +197,21 @@ pub struct ProvenanceBasis {
     /// built one says `Some(true)`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub experimental_acknowledged: Option<bool>,
+    /// How a set of LAN-XI modules was told to keep time; `None` on every other station,
+    /// and on one module.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sync: Option<SyncStamp>,
+}
+
+/// How several devices were told to sample together. It says what was asked for. How
+/// close they keep is a measurement, and nothing here has one.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SyncStamp {
+    pub mode: &'static str,
+    /// The device that gives the others the time.
+    pub master: String,
+    pub domain: u8,
+    pub switch: &'static str,
 }
 
 impl ProvenanceBasis {
@@ -614,6 +630,8 @@ pub enum StationBuildError {
     LanxiInUse { address: String, state: String },
     /// The table binds an input the module does not have, or one of them twice.
     LanxiChannels(String),
+    /// The modules cannot sample as one, or how they were to is not a way there is.
+    LanxiSet(String),
     /// The run drives, and the LAN-XI station has no outputs.
     LanxiInputsOnly { address: String, asked: Vec<String> },
     /// A physical module is an experimental station, and the selection did not
@@ -718,7 +736,9 @@ impl std::fmt::Display for StationBuildError {
             StationBuildError::Dt9837(m) => {
                 write!(f, "the DT9837A backend refused construction: {m}")
             }
-            StationBuildError::LanxiAddress(m) | StationBuildError::LanxiChannels(m) => {
+            StationBuildError::LanxiAddress(m)
+            | StationBuildError::LanxiChannels(m)
+            | StationBuildError::LanxiSet(m) => {
                 write!(f, "{m}")
             }
             StationBuildError::LanxiNoAnswer { why, .. } => write!(
@@ -1021,6 +1041,7 @@ fn build_dt9837(
             // Present only on an experimental station, where `resolve_dt9837` has
             // already refused it unacknowledged.
             experimental_acknowledged: is_experimental(station).then_some(true),
+            sync: None,
         },
     })
 }
@@ -1229,6 +1250,7 @@ fn build_sim(plant: &SimPlantSpec) -> StationBackend {
             core_build: core_build(),
             calibration: None,
             experimental_acknowledged: None,
+            sync: None,
         },
     }
 }
@@ -1457,6 +1479,7 @@ fn build_ni(
             core_build: core_build(),
             calibration: cal.stamp,
             experimental_acknowledged: None,
+            sync: None,
         },
     })
 }

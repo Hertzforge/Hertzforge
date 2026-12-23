@@ -1,10 +1,10 @@
 //! The emulated module through the protocol crate, over real sockets. The two were
 //! written apart from the same guide, so what passes here is their agreement on it.
 
-use hertzforge_hal_lanxi::{Emulator, EmulatorParams, Fault};
+use hertzforge_hal_lanxi::{Emulator, EmulatorParams, Fault, Wire};
 use hertzforge_lanxi_proto::{
-    input_setup, Client, Decoder, Done, HttpError, InputChannel, Message, ModuleState, Quality,
-    Recorder, Refusal, Timeouts, VoltScale,
+    input_setup, Client, Decoder, Done, HttpError, InputChannel, Message, ModuleState, PtpMode,
+    PtpSwitch, Quality, Recorder, Refusal, Timeouts, VoltScale,
 };
 use std::io::{ErrorKind, Read};
 use std::net::TcpStream;
@@ -46,7 +46,7 @@ fn input(channel: u32) -> InputChannel {
 /// Everything up to the start, with a connection to each input's stream.
 fn ready(e: &Emulator, r: &Recorder, rate: u32, inputs: &[u32]) -> Vec<Listener> {
     let info = r.info().unwrap();
-    assert_eq!(r.open(), Ok(Done::Yes));
+    assert_eq!(r.open(true), Ok(Done::Yes));
     assert_eq!(r.create(), Ok(Done::Yes));
     let inputs: Vec<_> = inputs.iter().map(|n| input(*n)).collect();
     let setup = input_setup(&r.default_inputs().unwrap(), &info, rate, &inputs).unwrap();
@@ -164,7 +164,7 @@ fn a_command_in_a_state_it_is_not_for_is_forbidden() {
             .map_err(|_| HttpError::Malformed("setup"))
     };
     let commands: [(&str, Command, &[&str]); 7] = [
-        ("open", |r| r.open(), &["Idle"]),
+        ("open", |r| r.open(true), &["Idle"]),
         ("close", |r| r.close(), &["RecorderOpened"]),
         ("create", |r| r.create(), &["RecorderOpened"]),
         ("cancel", |r| r.cancel(), &["RecorderConfiguring"]),
@@ -184,9 +184,9 @@ fn a_command_in_a_state_it_is_not_for_is_forbidden() {
         let mut _streams = Vec::new();
         match state {
             "Idle" => {}
-            "RecorderOpened" => assert_eq!(r.open(), Ok(Done::Yes)),
+            "RecorderOpened" => assert_eq!(r.open(true), Ok(Done::Yes)),
             "RecorderConfiguring" => {
-                assert_eq!(r.open(), Ok(Done::Yes));
+                assert_eq!(r.open(true), Ok(Done::Yes));
                 assert_eq!(r.create(), Ok(Done::Yes));
             }
             _ => {
@@ -233,7 +233,7 @@ fn a_command_in_a_state_it_is_not_for_is_forbidden() {
 #[test]
 fn a_setup_the_module_cannot_do_is_a_bad_request() {
     let (_e, r) = emulator(|_| {});
-    assert_eq!(r.open(), Ok(Done::Yes));
+    assert_eq!(r.open(true), Ok(Done::Yes));
     assert_eq!(r.create(), Ok(Done::Yes));
     let good = input_setup(
         &r.default_inputs().unwrap(),
@@ -392,7 +392,7 @@ fn slow_answers_run_out_the_clients_time() {
 fn an_accepted_command_is_done_later() {
     let (e, r) = emulator(|_| {});
     e.inject(Fault::AcceptOnly(Duration::from_millis(200)));
-    assert_eq!(r.open(), Ok(Done::Pending));
+    assert_eq!(r.open(true), Ok(Done::Pending));
     assert_eq!(r.status().unwrap().module_state, ModuleState::Idle);
     assert!(r.create().is_err());
     std::thread::sleep(Duration::from_millis(250));
@@ -419,4 +419,54 @@ fn a_module_with_outputs_says_so_and_gives_none() {
     assert!(e
         .commands()
         .contains(&"PUT /rest/rec/generator/prepare".to_string()));
+}
+
+/// The emulator holds a client to the guide's order: a master that goes before the others
+/// leaves them behind.
+#[test]
+fn a_module_told_after_its_master_is_left_out() {
+    let wire = Wire::default();
+    let on = |_: usize| {
+        emulator(|p| {
+            p.wire = wire.clone();
+            p.lock_after = Duration::ZERO;
+            p.settle_after = Duration::ZERO;
+        })
+    };
+    let (m, s) = (on(0), on(1));
+    let mode = |preferred_master| PtpMode {
+        domain: 9,
+        preferred_master,
+        switch: PtpSwitch::Ptp,
+    };
+    let word = |r: &Recorder| r.status().unwrap().ptp_status.unwrap();
+    // Two masters, or none, give nobody a time to lock to.
+    assert_eq!(m.1.set_sync_mode(Some(mode(true))), Ok(Done::Yes));
+    assert_eq!(word(&m.1), "Locked");
+    assert_eq!(s.1.set_sync_mode(Some(mode(true))), Ok(Done::Yes));
+    assert_eq!(
+        (word(&m.1), word(&s.1)),
+        ("Settling".into(), "Settling".into())
+    );
+    assert_eq!(s.1.set_sync_mode(Some(mode(false))), Ok(Done::Yes));
+    assert_eq!((word(&m.1), word(&s.1)), ("Locked".into(), "Locked".into()));
+    for (_, r) in [&s, &m] {
+        assert_eq!(r.open(false), Ok(Done::Yes));
+        assert_eq!(r.create(), Ok(Done::Yes));
+        let setup = input_setup(
+            &r.default_inputs().unwrap(),
+            &r.info().unwrap(),
+            16_384,
+            &[input(1)],
+        );
+        assert_eq!(r.set_inputs(&setup.unwrap()), Ok(Done::Yes));
+        assert!(r.status().unwrap().settled());
+    }
+    assert_eq!(m.1.synchronize(), Ok(Done::Yes));
+    assert_eq!(s.1.synchronize(), Ok(Done::Pending));
+    assert!(m.1.status().unwrap().synchronized());
+    assert!(
+        !s.1.status().unwrap().synchronized(),
+        "it missed the trigger"
+    );
 }

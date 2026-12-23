@@ -3136,7 +3136,7 @@
       "type": "object",
       "required": ["kind", "title", "experimental", "available", "unavailable", "scanned_unix", "addresses", "devices", "unanswered"],
       "additionalProperties": false,
-      "description": "The LAN-XI station: one module's inputs, at an address the operator gave. It has no outputs. Experimental: selecting a physical module takes acknowledge_experimental.",
+      "description": "The LAN-XI station: the inputs of one module, or of several kept in step, at addresses the operator gave. It has no outputs. Experimental: selecting a physical module takes acknowledge_experimental.",
       "properties": {
         "kind": {"const": "lanxi"},
         "title": {"type": "string"},
@@ -3183,10 +3183,24 @@
         "timing_family": {"type": ["string", "null"]},
         "simulator": {"$ref": "#/$defs/simModels"},
         "experimental": {"type": "boolean", "description": "DT9837A and LAN-XI only: the selected device is a physical one, an experimental station."},
-        "acknowledged_experimental": {"type": "boolean", "description": "DT9837A and LAN-XI only: the operator acknowledged the experimental station when selecting it."}
+        "acknowledged_experimental": {"type": "boolean", "description": "DT9837A and LAN-XI only: the operator acknowledged the experimental station when selecting it."},
+        "ptp": {
+          "type": "object", "required": ["master", "domain", "switch"], "additionalProperties": false,
+          "description": "Several LAN-XI modules only: how they were told to keep time. master is the first of devices.",
+          "properties": {
+            "master": {"$ref": "#/$defs/lanxiAddress"},
+            "domain": {"$ref": "#/$defs/ptpDomain"},
+            "switch": {"$ref": "#/$defs/ptpSwitch"}
+          }
+        }
       },
       "allOf": [
         {"$ref": "#/$defs/sourceFollowsClass"},
+        {
+          "if": {"properties": {"kind": {"const": "lanxi"}, "devices": {"minItems": 2}}},
+          "then": {"required": ["ptp"]},
+          "else": {"not": {"required": ["ptp"]}}
+        },
         {
           "if": {"properties": {"kind": {"const": "sim"}}},
           "then": {"required": ["simulator"]},
@@ -3217,12 +3231,22 @@
         "selected": {"$ref": "#/$defs/stationSelected"}
       }
     },
+    "ptpDomain": {"type": "integer", "minimum": 0, "maximum": 127, "description": "The same on every module of the set, and on nothing else on the network."},
+    "ptpSwitch": {"enum": ["ptp", "nonptp"], "description": "The network switch between the modules: set up for PTP, or knowing nothing of it."},
     "stationSelectParams": {
       "type": "object", "required": ["kind"], "additionalProperties": false,
       "properties": {
         "kind": {"enum": ["sim", "ni", "dt9837", "lanxi"]},
         "devices": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
         "acknowledge_experimental": {"type": ["boolean", "null"], "description": "DT9837A and LAN-XI only: true after the operator confirmed that a physical device is an experimental station. A physical device is refused without it (experimental_not_acknowledged)."},
+        "ptp": {
+          "type": ["object", "null"], "additionalProperties": false,
+          "description": "Several LAN-XI modules only: how they keep time. The first of devices gives it to the others. Left out, the domain is 45 and the switch is ptp.",
+          "properties": {
+            "domain": {"$ref": "#/$defs/ptpDomain"},
+            "switch": {"$ref": "#/$defs/ptpSwitch"}
+          }
+        },
         "simulator": {
           "type": ["object", "null"], "additionalProperties": false,
           "properties": {
@@ -3244,7 +3268,13 @@
         {"if": {"properties": {"kind": {"const": "ni"}}},
          "then": {"required": ["devices"], "properties": {"simulator": {"type": "null"}}}},
         {"if": {"properties": {"kind": {"enum": ["dt9837", "lanxi"]}}},
-         "then": {"required": ["devices"], "properties": {"simulator": {"type": "null"}, "devices": {"maxItems": 1}}}}
+         "then": {"required": ["devices"], "properties": {"simulator": {"type": "null"}}}},
+        {"if": {"properties": {"kind": {"const": "dt9837"}}},
+         "then": {"properties": {"devices": {"maxItems": 1}}}},
+        {"if": {"properties": {"kind": {"const": "lanxi"}}},
+         "then": {"properties": {"devices": {"maxItems": 16}}}},
+        {"if": {"properties": {"kind": {"const": "lanxi"}, "devices": {"minItems": 2}}, "required": ["devices"]},
+         "else": {"properties": {"ptp": {"type": "null"}}}}
       ]
     },
     "physicalRef": {

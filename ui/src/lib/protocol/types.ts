@@ -1623,6 +1623,13 @@ export interface LanxiStation {
 	unanswered: { address: string; message: string }[];
 }
 
+/** How several LAN-XI modules keep time by PTP, and the network switch between them. */
+export interface PtpChoice {
+	/** 0 to 127, and on nothing else on the network. */
+	domain: number;
+	switch: 'ptp' | 'nonptp';
+}
+
 export interface StationSelected {
 	kind: StationKind;
 	devices: string[];
@@ -1637,6 +1644,8 @@ export interface StationSelected {
 	experimental?: boolean;
 	/** On the DT9837A and LAN-XI only: the operator acknowledged the experimental station when selecting it. */
 	acknowledged_experimental?: boolean;
+	/** On several LAN-XI modules only: how they keep time. The first of `devices` is the master. */
+	ptp?: PtpChoice & { master: string };
 }
 
 export interface StationList {

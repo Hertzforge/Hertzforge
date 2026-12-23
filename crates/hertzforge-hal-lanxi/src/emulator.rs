@@ -16,12 +16,24 @@
 //! - A start before every stream is connected is refused with 403. The guide says only
 //!   that the module indicates an error (page 17).
 //! - It has no generator. A generator command is counted and refused.
+//!
+//! Modules on one [`Wire`] can keep time together (pages 49 to 55). There the choices are:
+//!
+//! - A module locks a fixed time after its mode is set, each time it is set, and only
+//!   while its domain has one master.
+//! - A synchronize or a start on a module that is not the master waits for the master's,
+//!   and answers 202 (page 92). Until then the module stays in the state it was in.
+//! - A master's trigger reaches only the modules that wait for it at that moment, and a
+//!   start reaches only those whose inputs are synchronized. One left out stays silent, and
+//!   a module whose clock is lost is left out of the synchronize.
+//! - After its inputs are set, a module of a set is still in `RecorderConfiguring`,
+//!   because the two commands that follow are for that state (page 55).
 
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -36,6 +48,110 @@ const EPOCH_S: u64 = 1_767_225_600;
 /// Volts at an input's connector: `(input, sample, sample rate)`, the first input 1 and
 /// the first sample 0.
 pub type Signal = Arc<dyn Fn(u32, u64, f64) -> f64 + Send + Sync>;
+
+/// The network between emulated modules. Those given one wire can keep time together; a
+/// module with the default has one to itself.
+#[derive(Clone, Default)]
+pub struct Wire {
+    nodes: Arc<Mutex<Vec<Node>>>,
+    said: Arc<Mutex<Vec<(SocketAddrV4, String)>>>,
+}
+
+/// What a wire carries about one module. Locked after the module's own state, never
+/// before.
+struct Node {
+    addr: SocketAddrV4,
+    ptp: Option<Ptp>,
+    since: Instant,
+    lost: bool,
+    inputs: Inputs,
+    /// It has a start, or for one of a set, waits for the master's.
+    waiting: bool,
+    started: Option<Instant>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Ptp {
+    domain: u64,
+    master: bool,
+    switch: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Inputs {
+    Unknown,
+    SettledAt(Instant),
+    /// Asked to synchronize, and waiting for the master.
+    Asked,
+    Synchronized,
+}
+
+impl Wire {
+    fn lock(&self) -> MutexGuard<'_, Vec<Node>> {
+        self.nodes.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Every command to every module on the wire so far, in the order they came.
+    pub fn commands(&self) -> Vec<(SocketAddrV4, String)> {
+        self.said.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    fn with<T>(&self, addr: SocketAddrV4, f: impl FnOnce(&mut Node) -> T) -> Option<T> {
+        self.lock().iter_mut().find(|n| n.addr == addr).map(f)
+    }
+
+    fn ptp_status(&self, addr: SocketAddrV4, lock_after: Duration) -> &'static str {
+        let nodes = self.lock();
+        let Some((node, ptp)) = nodes
+            .iter()
+            .find(|n| n.addr == addr)
+            .and_then(|n| Some((n, n.ptp.as_ref()?)))
+        else {
+            return "Unknown";
+        };
+        let masters = nodes
+            .iter()
+            .filter_map(|n| n.ptp.as_ref())
+            .filter(|p| p.domain == ptp.domain && p.master)
+            .count();
+        if node.lost {
+            "Unlock"
+        } else if masters != 1 || node.since.elapsed() < lock_after {
+            "Settling"
+        } else {
+            "Locked"
+        }
+    }
+
+    fn input_status(&self, addr: SocketAddrV4) -> &'static str {
+        match self.with(addr, |n| n.inputs) {
+            Some(Inputs::SettledAt(t)) if Instant::now() < t => "Settling",
+            Some(Inputs::SettledAt(_) | Inputs::Asked) => "Settled",
+            Some(Inputs::Synchronized) => "Synchronized",
+            _ => "Unknown",
+        }
+    }
+
+    /// Act on this module, and if it is a master, on every module of its domain.
+    fn trigger(&self, addr: SocketAddrV4, act: impl Fn(&mut Node)) {
+        let mut nodes = self.lock();
+        let of = |n: &Node| n.ptp.as_ref().filter(|p| p.master).map(|p| p.domain);
+        let Some(domain) = nodes.iter().find(|n| n.addr == addr).map(of) else {
+            return;
+        };
+        for n in nodes.iter_mut() {
+            let same = domain.is_some() && n.ptp.as_ref().map(|p| p.domain) == domain;
+            if n.addr == addr || same {
+                act(n);
+            }
+        }
+    }
+
+    fn is_slave(&self, addr: SocketAddrV4) -> bool {
+        self.with(addr, |n| n.ptp.as_ref().is_some_and(|p| !p.master))
+            .unwrap_or(false)
+    }
+}
 
 /// What the emulated module is.
 #[derive(Clone)]
@@ -53,6 +169,11 @@ pub struct EmulatorParams {
     /// How far a client may fall behind before samples are lost, in seconds.
     pub buffer_s: f64,
     pub signal: Signal,
+    pub wire: Wire,
+    /// How long after its sync mode is set the module is locked.
+    pub lock_after: Duration,
+    /// How long the inputs of a set take to settle.
+    pub settle_after: Duration,
 }
 
 impl Default for EmulatorParams {
@@ -70,6 +191,9 @@ impl Default for EmulatorParams {
             message_samples: 256,
             buffer_s: 1.0,
             signal: Arc::new(|_, _, _| 0.0),
+            wire: Wire::default(),
+            lock_after: Duration::from_millis(100),
+            settle_after: Duration::from_millis(50),
         }
     }
 }
@@ -100,6 +224,10 @@ pub enum Fault {
     AcceptOnly(Duration),
     /// Refuse the next command with this path under `/rest/rec/`, with 403.
     Refuse(&'static str),
+    /// The module's clock is no longer in step with the master's, and it says so.
+    LoseLock,
+    /// Its time stamps are this many ticks off, 2^22 to the second, and it says nothing.
+    ClockOff(i64),
 }
 
 impl Fault {
@@ -115,7 +243,9 @@ impl Fault {
             Fault::StartLate(..)
             | Fault::SlowAnswers(_)
             | Fault::AcceptOnly(_)
-            | Fault::Refuse(_) => None,
+            | Fault::Refuse(_)
+            | Fault::LoseLock
+            | Fault::ClockOff(_) => None,
         }
     }
 }
@@ -136,7 +266,8 @@ struct Inner {
     streams: Vec<Stream>,
     /// Goes up at each start, so a stream knows a new recording from the last one.
     recording: u64,
-    started: Option<Instant>,
+    /// The recorder was opened as one of a set.
+    in_set: bool,
     slow: Duration,
     accept_only: Duration,
     refuse: Option<&'static str>,
@@ -164,6 +295,8 @@ impl Drop for Stream {
 
 struct Module {
     params: EmulatorParams,
+    addr: SocketAddrV4,
+    clock_off: AtomicI64,
     inner: Mutex<Inner>,
     end: AtomicBool,
 }
@@ -179,15 +312,26 @@ impl Emulator {
     pub fn start(params: EmulatorParams) -> io::Result<Emulator> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let addr = SocketAddrV4::new(Ipv4Addr::LOCALHOST, listener.local_addr()?.port());
+        params.wire.lock().push(Node {
+            addr,
+            ptp: None,
+            since: Instant::now(),
+            lost: false,
+            inputs: Inputs::Unknown,
+            waiting: false,
+            started: None,
+        });
         let module = Arc::new(Module {
             params,
+            addr,
+            clock_off: AtomicI64::new(0),
             inner: Mutex::new(Inner {
                 state: State::Idle,
                 update_tag: 1,
                 setup: None,
                 streams: Vec::new(),
                 recording: 0,
-                started: None,
+                in_set: false,
                 slow: Duration::ZERO,
                 accept_only: Duration::ZERO,
                 refuse: None,
@@ -221,6 +365,10 @@ impl Emulator {
             Fault::AcceptOnly(d) => i.accept_only = d,
             Fault::Refuse(command) => i.refuse = Some(command),
             Fault::StartLate(input, by) => i.late = Some((input, by)),
+            Fault::LoseLock => {
+                let _ = self.module.wire(|n| n.lost = true);
+            }
+            Fault::ClockOff(ticks) => self.module.clock_off.store(ticks, Ordering::Relaxed),
             _ => {
                 for s in i.streams.iter().filter(|s| Some(s.input) == fault.input()) {
                     s.faults
@@ -262,10 +410,16 @@ impl Drop for Emulator {
             let _ = t.join();
         }
         self.module.end_streams();
+        let addr = self.addr;
+        self.module.params.wire.lock().retain(|n| n.addr != addr);
     }
 }
 
 impl Module {
+    fn wire<T>(&self, f: impl FnOnce(&mut Node) -> T) -> Option<T> {
+        self.params.wire.with(self.addr, f)
+    }
+
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -356,8 +510,20 @@ fn answer(module: &Arc<Module>, method: &str, path: &str, body: &[u8]) -> Answer
     }
     let mut i = module.lock();
     i.busy = i.busy.filter(|(_, until)| Instant::now() < *until);
-    let shown = i.busy.map_or(i.state, |(s, _)| s);
+    let wire = &module.params.wire;
+    // A start that waits for the master's has not happened yet.
+    let real = match i.state {
+        RecorderRecording if module.wire(|n| n.started.is_none()) == Some(true) => {
+            RecorderStreaming
+        }
+        s => s,
+    };
+    let shown = i.busy.map_or(real, |(s, _)| s);
     i.commands.push(format!("{method} {path}"));
+    wire.said
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push((module.addr, format!("{method} {path}")));
     let command = path.strip_prefix("/rest/rec/").unwrap_or("");
     if method != "GET" && i.refuse == Some(command) {
         i.refuse = None;
@@ -372,18 +538,26 @@ fn answer(module: &Arc<Module>, method: &str, path: &str, body: &[u8]) -> Answer
                 "moduleState": format!("{shown:?}"),
                 "lastUpdateTag": i.update_tag,
                 "canStartStreaming": shown == RecorderStreaming,
-                "inputStatus": if recording { "Settled" } else { "Unknown" },
-                "ptpStatus": "Unknown",
+                "inputStatus": match wire.input_status(module.addr) {
+                    "Unknown" if recording => "Settled",
+                    s => s,
+                },
+                "ptpStatus": wire.ptp_status(module.addr, module.params.lock_after),
             });
             return ok(status.to_string());
         }
         ("GET", "channels/input/default") => return ok(default_setup(&module.params).to_string()),
+        ("GET", "syncmode") => return ok(sync_mode(module).to_string()),
+        ("PUT", "syncmode") => (&[Idle], Idle),
+        ("PUT", "synchronize") => (&[RecorderConfiguring], RecorderConfiguring),
+        ("PUT", "startstreaming") => (&[RecorderConfiguring], RecorderStreaming),
         ("GET", "channels/input") => (&[RecorderStreaming], RecorderStreaming),
         ("GET", "destination/sockets") => (&[RecorderStreaming, RecorderRecording], i.state),
         ("PUT", "open") => (&[Idle], RecorderOpened),
         ("PUT", "close") => (&[RecorderOpened], Idle),
         ("PUT", "create") => (&[RecorderOpened], RecorderConfiguring),
         ("PUT", "cancel") => (&[RecorderConfiguring], RecorderOpened),
+        ("PUT", "channels/input") if i.in_set => (&[RecorderConfiguring], RecorderConfiguring),
         ("PUT", "channels/input") => (&[RecorderConfiguring], RecorderStreaming),
         ("PUT", "finish") => (&[RecorderStreaming], RecorderOpened),
         ("POST", "measurements") => (&[RecorderStreaming], RecorderRecording),
@@ -394,7 +568,7 @@ fn answer(module: &Arc<Module>, method: &str, path: &str, body: &[u8]) -> Answer
         (
             _,
             "open" | "close" | "create" | "cancel" | "finish" | "channels/input" | "measurements"
-            | "measurements/stop",
+            | "measurements/stop" | "syncmode" | "synchronize" | "startstreaming",
         ) => return ("405 Method Not Allowed", String::new()),
         _ => return ("404 Not Found", String::new()),
     };
@@ -409,8 +583,50 @@ fn answer(module: &Arc<Module>, method: &str, path: &str, body: &[u8]) -> Answer
             let ports: Vec<u16> = i.streams.iter().map(|s| s.port).collect();
             json!({ "tcpPorts": ports }).to_string()
         }
+        ("PUT", "open") => {
+            let asked: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+            // On its own unless told otherwise (page 21).
+            i.in_set = asked["singleModule"] == json!(false);
+            String::new()
+        }
+        ("PUT", "syncmode") => match read_sync_mode(body) {
+            Ok(ptp) => {
+                module.wire(|n| {
+                    n.ptp = ptp;
+                    n.since = Instant::now();
+                    n.lost = false;
+                });
+                String::new()
+            }
+            Err(why) => return ("400 Bad Request", why),
+        },
+        ("PUT", "synchronize") => {
+            if wire.input_status(module.addr) != "Settled" {
+                return ("403 Forbidden", "the inputs have not settled".into());
+            }
+            module.wire(|n| n.inputs = Inputs::Asked);
+            if wire.is_slave(module.addr) {
+                return ("202 Accepted", String::new());
+            }
+            wire.trigger(module.addr, |n| {
+                if n.inputs == Inputs::Asked && !n.lost {
+                    n.inputs = Inputs::Synchronized;
+                }
+            });
+            String::new()
+        }
+        ("PUT", "startstreaming") => {
+            if i.setup.is_none() {
+                return ("403 Forbidden", "the inputs are not set".into());
+            }
+            String::new()
+        }
         ("PUT", "channels/input") => match set_inputs(module, body) {
             Ok((setup, streams)) => {
+                if i.in_set {
+                    let at = Instant::now() + module.params.settle_after;
+                    module.wire(|n| n.inputs = Inputs::SettledAt(at));
+                }
                 i.setup = Some(setup);
                 i.streams = streams;
                 String::new()
@@ -427,15 +643,31 @@ fn answer(module: &Arc<Module>, method: &str, path: &str, body: &[u8]) -> Answer
                 return ("403 Forbidden", text);
             }
             i.recording += 1;
-            i.started = Some(Instant::now());
+            module.wire(|n| n.waiting = true);
+            if i.in_set && wire.is_slave(module.addr) {
+                i.state = RecorderRecording;
+                return ("202 Accepted", String::new());
+            }
+            let now = Instant::now();
+            let set = i.in_set;
+            wire.trigger(module.addr, |n| {
+                if n.waiting && (!set || n.inputs == Inputs::Synchronized) {
+                    n.started = Some(now);
+                    n.waiting = false;
+                }
+            });
             String::new()
         }
         ("PUT", "measurements/stop") => {
-            i.started = None;
+            module.wire(|n| n.started = None);
             String::new()
         }
-        ("PUT", "finish") => {
+        ("PUT", "finish" | "cancel") => {
             i.setup = None;
+            module.wire(|n| {
+                n.inputs = Inputs::Unknown;
+                n.waiting = false;
+            });
             let done = moved(&mut i, to);
             drop(i);
             module.end_streams();
@@ -458,6 +690,40 @@ fn moved(i: &mut Inner, to: State) -> Answer {
     }
     i.busy = Some((from, Instant::now() + i.accept_only));
     ("202 Accepted", String::new())
+}
+
+/// Page 53, as the command is written. The guide shows no answer of its own.
+fn sync_mode(module: &Module) -> Value {
+    let how = match module.wire(|n| n.ptp.clone()).flatten() {
+        None => json!({"mode": "stand-alone"}),
+        Some(p) => json!({
+            "mode": "ptp", "domain": p.domain, "triggerDomain": p.domain,
+            "preferredMaster": p.master, "triggerMaster": p.master, "usegps": false,
+            "switchmethod": p.switch, "UtcTaiOffset": 37,
+        }),
+    };
+    json!({ "synchronization": how })
+}
+
+/// Pages 53 to 55.
+fn read_sync_mode(body: &[u8]) -> Result<Option<Ptp>, String> {
+    let body: Value = serde_json::from_slice(body).map_err(|e| format!("bad JSON: {e}"))?;
+    let s = &body["synchronization"];
+    match s["mode"].as_str() {
+        Some("stand-alone") => return Ok(None),
+        Some("ptp") => {}
+        _ => return Err("mode".into()),
+    }
+    s["usegps"].as_bool().ok_or("usegps")?;
+    let switch = s["switchmethod"].as_str().unwrap_or("ptp");
+    if !["ptp", "nonptp"].contains(&switch) {
+        return Err("switchmethod".into());
+    }
+    Ok(Some(Ptp {
+        domain: s["domain"].as_u64().filter(|d| *d <= 127).ok_or("domain")?,
+        master: s["preferredMaster"].as_bool().ok_or("preferredMaster")?,
+        switch: switch.to_string(),
+    }))
 }
 
 /// Pages 23 to 25.
@@ -642,7 +908,8 @@ impl Source {
             }
             let (now_recording, started, late) = {
                 let i = self.module.lock();
-                (i.recording, i.started, i.late)
+                let started = self.module.wire(|n| n.started).flatten();
+                (i.recording, started, i.late)
             };
             if now_recording != recording {
                 recording = now_recording;
@@ -714,7 +981,7 @@ impl Source {
 
     fn time(&self, sample: u64) -> [u8; 12] {
         let ticks = EPOCH_S * TICKS + sample * (TICKS / u64::from(self.rate));
-        stamp(ticks)
+        stamp(ticks.saturating_add_signed(self.module.clock_off.load(Ordering::Relaxed)))
     }
 
     /// The descriptors of pages 85 and 86, `scale` times the right scale factor.

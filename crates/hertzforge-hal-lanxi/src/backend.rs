@@ -1,9 +1,11 @@
-//! The [`Backend`] for one LAN-XI module's inputs.
+//! The [`Backend`] for the inputs of one LAN-XI module, or of several kept in step.
 //!
-//! What the module is told, and when:
+//! What a module is told, and when:
 //!
 //! - `open` reads what it is and opens its recorder. A module that is not idle belongs
-//!   to another client, or to a run that ended badly, and is refused.
+//!   to another client, or to a run that ended badly, and is refused. The modules of a
+//!   set are first put on one clock ([`crate::set`]) and waited for until they are
+//!   locked. They stay on it after `close`, so the next run does not wait again.
 //! - `configure` puts the table on its inputs and checks the rate. Nothing is set yet.
 //! - `arm` sets the inputs, connects to every stream and starts the recording, because
 //!   an IEPE input has to be watched until it settles. The module goes on streaming
@@ -19,6 +21,7 @@
 
 use crate::link::{put_back, reach, Link, Stream};
 use crate::plan::{plan_from_table, LanXiInput};
+use crate::set::{wait_for, Member, NotYet, Sync};
 use crate::shown::EMULATED_TYPE;
 use hertzforge_channel_table::ChannelTable;
 use hertzforge_hal::iepe_settle::{
@@ -48,6 +51,13 @@ pub struct Limits {
     pub quiet: Duration,
     /// How long the IEPE inputs may take to settle, in seconds of samples.
     pub settle_s: f64,
+    /// How long `open` waits for a set's clocks to lock. Short, because the modules go on
+    /// locking after the refusal, and the next try finds them further on.
+    pub lock: Duration,
+    /// How long the inputs of a set may take to settle, and then to synchronize.
+    pub sync: Duration,
+    /// How long a running module of a set may not say whether it is still in step.
+    pub unsure: Duration,
 }
 
 impl Default for Limits {
@@ -59,6 +69,9 @@ impl Default for Limits {
             },
             quiet: Duration::from_secs(5),
             settle_s: SETTLE_LIMIT_S,
+            lock: Duration::from_secs(20),
+            sync: Duration::from_secs(10),
+            unsure: Duration::from_secs(10),
         }
     }
 }
@@ -86,17 +99,23 @@ enum State {
     Stopped,
 }
 
-/// One module's inputs.
+/// The modules that work alone, and cannot be in a set (page 3).
+pub(crate) const ALONE: [&str; 2] = ["3676", "3677"];
+
+/// The inputs of one module, or of several kept in step.
 pub struct LanXiBackend {
-    device: String,
-    addr: SocketAddrV4,
+    addrs: Vec<SocketAddrV4>,
+    /// The first of a set is its PTP master.
+    members: Vec<Member>,
+    sync: Sync,
     physicals: Vec<String>,
-    recorder: Recorder,
     limits: Limits,
     state: State,
-    info: Option<ModuleInfo>,
+    /// What each module said it is, at `open`.
+    infos: Vec<ModuleInfo>,
     plan: Vec<LanXiInput>,
-    setup: Value,
+    /// Each module's inputs, as it is told to set them.
+    setups: Vec<Value>,
     rate: u32,
     block_frames: usize,
     link: Option<Link>,
@@ -121,8 +140,8 @@ pub fn device_id(addr: SocketAddrV4) -> String {
 }
 
 /// A command's failure once the module has been spoken to.
-fn failed(doing: &str, e: HttpError) -> HalError {
-    let text = format!("LAN-XI module, {doing}: {e}");
+fn failed(device: &str, doing: &str, e: HttpError) -> HalError {
+    let text = format!("LAN-XI module at {device}, {doing}: {e}");
     match e {
         HttpError::Refused { .. } | HttpError::Malformed(_) => HalError::Io(text),
         _ => HalError::Disconnected(text),
@@ -138,16 +157,31 @@ impl LanXiBackend {
 
     /// As [`new`](Self::new), with the limits stated.
     pub fn with_limits(addr: SocketAddrV4, physicals: Vec<String>, limits: Limits) -> Self {
+        Self::for_set(vec![addr], physicals, Sync::default(), limits)
+    }
+
+    /// A backend for the modules at `addrs`, sampling as one. The first gives the others
+    /// the time. With one address `sync` is not used, and the module is on its own.
+    pub fn for_set(
+        addrs: Vec<SocketAddrV4>,
+        physicals: Vec<String>,
+        sync: Sync,
+        limits: Limits,
+    ) -> Self {
+        let member = |addr: &SocketAddrV4| Member {
+            device: device_id(*addr),
+            recorder: Recorder::new(Client::new(*addr, limits.timeouts)),
+        };
         LanXiBackend {
-            device: device_id(addr),
-            addr,
+            members: addrs.iter().map(member).collect(),
+            addrs,
+            sync,
             physicals,
-            recorder: Recorder::new(Client::new(addr, limits.timeouts)),
             limits,
             state: State::Closed,
-            info: None,
+            infos: Vec::new(),
             plan: Vec::new(),
-            setup: Value::Null,
+            setups: Vec::new(),
             rate: 0,
             block_frames: 0,
             link: None,
@@ -161,16 +195,76 @@ impl LanXiBackend {
         }
     }
 
-    /// Whether the module is the emulated one. Its runs are simulated ones.
+    /// Whether a module is an emulated one. Its runs are simulated ones.
     pub fn is_emulated(&self) -> bool {
-        self.info
-            .as_ref()
-            .is_some_and(|i| i.module.kind.number == EMULATED_TYPE)
+        self.infos
+            .iter()
+            .any(|i| i.module.kind.number == EMULATED_TYPE)
     }
 
-    /// The module as it described itself at `open`.
-    pub fn info(&self) -> Option<&ModuleInfo> {
-        self.info.as_ref()
+    /// The modules as they described themselves at `open`.
+    pub fn infos(&self) -> &[ModuleInfo] {
+        &self.infos
+    }
+
+    fn is_set(&self) -> bool {
+        self.members.len() > 1
+    }
+
+    /// The modules with the master last, the order for all that readies or starts a set
+    /// (pages 51 and 52), each with its place in the station.
+    fn master_last(&self) -> impl Iterator<Item = (usize, &Member)> {
+        let all = || self.members.iter().enumerate();
+        all().skip(1).chain(all().take(1))
+    }
+
+    /// Put the clocks of a set in step and wait until every module says they are. A
+    /// module that is set already is not set again, which would start its locking anew.
+    fn lock_clocks(&self) -> Result<(), HalError> {
+        for (k, m) in self.members.iter().enumerate() {
+            let wanted = self.sync.mode(k == 0);
+            if m.recorder.sync_mode().is_ok_and(|now| now.is(wanted)) {
+                continue;
+            }
+            m.recorder
+                .set_sync_mode(Some(wanted))
+                .and_then(|done| reach(&m.recorder, done, &ModuleState::Idle))
+                .map_err(|e| failed(&m.device, "setting how it keeps time", e))?;
+        }
+        wait_for(
+            &self.members,
+            |s| s.locked(),
+            |s| &s.ptp_status,
+            self.limits.lock,
+        )
+        .map_err(|e| match e {
+            NotYet::Failed(device, e) => failed(&device, "waiting for its clock", e),
+            NotYet::Late(said) => HalError::Io(format!(
+                "the LAN-XI modules' clocks are not locked to each other yet: {said}. They \
+                     go on locking by themselves, so try again in a minute. If they never lock, \
+                     look at the network between them: they have to reach each other, and more \
+                     than two frames need a switch set up for PTP"
+            )),
+        })
+    }
+
+    /// Open every module's recorder, or none.
+    fn open_recorders(&self) -> Result<(), HalError> {
+        let mut opened: Vec<&Member> = Vec::new();
+        for (_, m) in self.master_last() {
+            let did = m
+                .recorder
+                .open(!self.is_set())
+                .and_then(|done| reach(&m.recorder, done, &ModuleState::RecorderOpened));
+            if let Err(e) = did {
+                for m in opened {
+                    let _ = m.recorder.close();
+                }
+                return Err(failed(&m.device, "opening its recorder", e));
+            }
+            opened.push(m);
+        }
+        Ok(())
     }
 
     /// The inputs as configured.
@@ -183,58 +277,133 @@ impl LanXiBackend {
         self.settled = false;
         if let Some(Err(why)) = self.link.take().map(Link::join) {
             self.warnings.push(format!(
-                "the LAN-XI module may still be recording, with its sensor currents on: {why}"
+                "a LAN-XI module may still be recording, with its sensor currents on: {why}"
             ));
         }
     }
 
+    /// Set the inputs of every module and bring those of a set in step.
+    fn set_inputs(&self) -> Result<(), HalError> {
+        for (k, m) in self.master_last() {
+            let r = &m.recorder;
+            r.create()
+                .and_then(|done| reach(r, done, &ModuleState::RecorderConfiguring))
+                .map_err(|e| failed(&m.device, "making a setup", e))?;
+            let next = if self.is_set() {
+                ModuleState::RecorderConfiguring
+            } else {
+                ModuleState::RecorderStreaming
+            };
+            r.set_inputs(&self.setups[k])
+                .and_then(|done| reach(r, done, &next))
+                .map_err(|e| failed(&m.device, "setting its inputs", e))?;
+        }
+        if !self.is_set() {
+            return Ok(());
+        }
+        let late = |what: &'static str| {
+            move |e| match e {
+                NotYet::Failed(device, e) => failed(&device, "waiting for its inputs", e),
+                NotYet::Late(said) => {
+                    HalError::Io(format!("the LAN-XI modules' inputs did not {what}: {said}"))
+                }
+            }
+        };
+        let limit = self.limits.sync;
+        wait_for(&self.members, |s| s.settled(), |s| &s.input_status, limit)
+            .map_err(late("settle"))?;
+        // A module that waits for the master answers before it is done (page 92), so
+        // what each says is asked once all of them have been told.
+        for (_, m) in self.master_last() {
+            let _ = m
+                .recorder
+                .synchronize()
+                .map_err(|e| failed(&m.device, "synchronizing its inputs", e))?;
+        }
+        wait_for(
+            &self.members,
+            |s| s.synchronized(),
+            |s| &s.input_status,
+            limit,
+        )
+        .map_err(late("synchronize"))?;
+        for (_, m) in self.master_last() {
+            let r = &m.recorder;
+            r.start_streaming()
+                .and_then(|done| reach(r, done, &ModuleState::RecorderStreaming))
+                .map_err(|e| failed(&m.device, "starting its streaming", e))?;
+        }
+        Ok(())
+    }
+
+    /// Connect to the stream of every input, in the order of the rows.
+    fn connect(&self) -> Result<Vec<Stream>, HalError> {
+        let mut streams: Vec<Option<Stream>> = self.plan.iter().map(|_| None).collect();
+        for (module, m) in self.members.iter().enumerate() {
+            let ports = m
+                .recorder
+                .stream_ports()
+                .map_err(|e| failed(&m.device, "asking for its streams", e))?;
+            // The ports come in the order of the inputs on the module (page 48), and the
+            // rows may be in another.
+            let mut order: Vec<usize> = (0..self.plan.len())
+                .filter(|k| self.plan[*k].module == module)
+                .collect();
+            order.sort_by_key(|k| self.plan[*k].setup.channel);
+            if ports.len() != order.len() {
+                return Err(HalError::Io(format!(
+                    "the LAN-XI module at {} gave {} streams for {} inputs",
+                    m.device,
+                    ports.len(),
+                    order.len()
+                )));
+            }
+            for (port, k) in ports.into_iter().zip(order) {
+                let name = self.plan[k].physical.clone();
+                let addr = SocketAddr::from((*self.addrs[module].ip(), port));
+                let socket = TcpStream::connect_timeout(&addr, self.limits.timeouts.connect)
+                    .map_err(|e| {
+                        HalError::Disconnected(format!(
+                            "no connection to the stream of {name}: {e}"
+                        ))
+                    })?;
+                streams[k] = Some(Stream {
+                    socket,
+                    name,
+                    range_v: self.plan[k].range_v,
+                });
+            }
+        }
+        Ok(streams.into_iter().flatten().collect())
+    }
+
     /// Set the inputs, connect to their streams and start.
     fn begin_recording(&mut self) -> Result<(), HalError> {
-        let r = self.recorder;
-        let step = |doing: &'static str| move |e| failed(doing, e);
-        let done = r.create().map_err(step("making a setup"))?;
-        reach(&r, done, &ModuleState::RecorderConfiguring).map_err(step("making a setup"))?;
-        let done = r
-            .set_inputs(&self.setup)
-            .map_err(step("setting its inputs"))?;
-        reach(&r, done, &ModuleState::RecorderStreaming).map_err(step("setting its inputs"))?;
-        let ports = r.stream_ports().map_err(step("asking for its streams"))?;
-        if ports.len() != self.plan.len() {
-            return Err(HalError::Io(format!(
-                "the LAN-XI module gave {} streams for {} inputs",
-                ports.len(),
-                self.plan.len()
-            )));
+        self.set_inputs()?;
+        let streams = self.connect()?;
+        let mut told = Vec::new();
+        for (_, m) in self.master_last() {
+            let done = m
+                .recorder
+                .start()
+                .map_err(|e| failed(&m.device, "starting", e))?;
+            told.push((m, done));
         }
-        // The ports come in the order of the inputs on the module (page 48), and the
-        // rows may be in another.
-        let mut order: Vec<usize> = (0..self.plan.len()).collect();
-        order.sort_by_key(|k| self.plan[*k].setup.channel);
-        let mut streams: Vec<Option<Stream>> = self.plan.iter().map(|_| None).collect();
-        for (port, k) in ports.into_iter().zip(order) {
-            let name = self.plan[k].physical.clone();
-            let addr = SocketAddr::from((*self.addr.ip(), port));
-            let socket =
-                TcpStream::connect_timeout(&addr, self.limits.timeouts.connect).map_err(|e| {
-                    HalError::Disconnected(format!("no connection to the stream of {name}: {e}"))
-                })?;
-            streams[k] = Some(Stream {
-                socket,
-                name,
-                range_v: self.plan[k].range_v,
-            });
+        // The master's start is the others', so none is waited for before it.
+        for (m, done) in told {
+            reach(&m.recorder, done, &ModuleState::RecorderRecording)
+                .map_err(|e| failed(&m.device, "starting", e))?;
         }
-        let done = r.start().map_err(step("starting"))?;
-        reach(&r, done, &ModuleState::RecorderRecording).map_err(step("starting"))?;
         let frames = ((RING_S * f64::from(self.rate)) as usize)
             .max(8 * self.block_frames)
             .max(MIN_RING_FRAMES);
         let link = Link::spawn(
-            r,
-            streams.into_iter().flatten().collect(),
+            self.members.clone(),
+            streams,
             self.rate,
             frames,
             self.limits.quiet,
+            self.limits.unsure,
         )
         .map_err(|e| HalError::Io(format!("no thread for the LAN-XI streams: {e}")))?;
         self.link = Some(link);
@@ -398,22 +567,41 @@ impl Backend for LanXiBackend {
                 self.state
             )));
         }
-        let r = self.recorder;
-        let info = r
-            .info()
-            .map_err(|e| HalError::Io(format!("no LAN-XI module answers at {}: {e}", self.addr)))?;
-        if info.module_state != ModuleState::Idle {
-            return Err(HalError::Io(format!(
-                "the LAN-XI module at {} is in the state {:?}, so another client has it, or a \
-                 run that ended badly. Close that client, or turn the module off and on",
-                self.addr, info.module_state
-            )));
+        let mut infos = Vec::new();
+        for (m, addr) in self.members.iter().zip(&self.addrs) {
+            let info = m
+                .recorder
+                .info()
+                .map_err(|e| HalError::Io(format!("no LAN-XI module answers at {addr}: {e}")))?;
+            if info.module_state != ModuleState::Idle {
+                return Err(HalError::Io(format!(
+                    "the LAN-XI module at {addr} is in the state {:?}, so another client has it, \
+                     or a run that ended badly. Close that client, or turn the module off and on",
+                    info.module_state
+                )));
+            }
+            let kind = info.module.kind.number.as_str();
+            if self.is_set() && ALONE.contains(&kind) {
+                return Err(HalError::Config(format!(
+                    "the LAN-XI module at {addr} is a type {kind}, which works alone and cannot \
+                     be kept in step with others"
+                )));
+            }
+            infos.push(info);
         }
-        let opened = r
-            .open()
-            .and_then(|done| reach(&r, done, &ModuleState::RecorderOpened));
-        opened.map_err(|e| failed("opening its recorder", e))?;
-        self.info = Some(info);
+        if self.is_set() {
+            self.lock_clocks()?;
+        } else if let Some(m) = self.members.first() {
+            // One left in a set would wait for that set's master.
+            if m.recorder.sync_mode().is_ok_and(|now| now.uses_ptp()) {
+                m.recorder
+                    .set_sync_mode(None)
+                    .and_then(|done| reach(&m.recorder, done, &ModuleState::Idle))
+                    .map_err(|e| failed(&m.device, "taking it out of its set", e))?;
+            }
+        }
+        self.open_recorders()?;
+        self.infos = infos;
         self.state = State::Open;
         self.faulted = false;
         Ok(())
@@ -425,10 +613,17 @@ impl Backend for LanXiBackend {
         }
         self.end_recording();
         self.state = State::Closed;
-        let r = self.recorder;
-        r.close()
-            .and_then(|done| reach(&r, done, &ModuleState::Idle))
-            .map_err(|e| failed("closing its recorder", e))
+        // Each is closed whether or not the one before it was.
+        let mut closed = Ok(());
+        for m in &self.members {
+            let r = &m.recorder;
+            let did = r
+                .close()
+                .and_then(|done| reach(r, done, &ModuleState::Idle))
+                .map_err(|e| failed(&m.device, "closing its recorder", e));
+            closed = closed.and(did);
+        }
+        closed
     }
 
     fn take_warnings(&mut self) -> Vec<String> {
@@ -440,44 +635,53 @@ impl Backend for LanXiBackend {
         table: &ChannelTable,
         acq: &AcquisitionConfig,
     ) -> Result<ConfiguredActual, HalError> {
-        let info = match (&self.info, self.state) {
-            (_, State::Closed) | (None, _) => return Err(HalError::NotConnected),
-            (_, State::Running) => {
-                return Err(HalError::Config("configure() while running".into()))
-            }
-            (Some(info), _) => info.clone(),
-        };
+        match self.state {
+            State::Closed => return Err(HalError::NotConnected),
+            State::Running => return Err(HalError::Config("configure() while running".into())),
+            _ => {}
+        }
         if acq.block_frames == 0 {
             return Err(HalError::Config("block_frames must be at least 1".into()));
         }
         table
             .validate()
             .map_err(|e| HalError::Config(format!("channel table invalid: {e}")))?;
-        let plan = plan_from_table(table, &self.device, &self.physicals, &info)?;
-        // The module runs at the rates it lists and no other, so a rate between them is
+        let names = self.members.iter().map(|m| m.device.as_str());
+        let modules: Vec<_> = names.zip(&self.infos).collect();
+        let plan = plan_from_table(table, &modules, &self.physicals)?;
+        // A module runs at the rates it lists and no other, so a rate between them is
         // refused and never moved to the nearest.
-        let rate = info
-            .supported_sample_rates
-            .iter()
-            .copied()
-            .find(|r| f64::from(*r) == acq.requested_rate_hz)
-            .ok_or_else(|| {
-                HalError::Config(format!(
-                    "the LAN-XI module does not sample at {} Hz; its rates are {:?}",
-                    acq.requested_rate_hz, info.supported_sample_rates
-                ))
-            })?;
-        let inputs: Vec<_> = plan.iter().map(|i| i.setup.clone()).collect();
-        let default = self
-            .recorder
-            .default_inputs()
-            .map_err(|e| failed("reading its default setup", e))?;
-        let setup = input_setup(&default, &info, rate, &inputs)
-            .map_err(|e| HalError::Config(e.to_string()))?;
+        let mut rate = 0;
+        for (device, info) in &modules {
+            rate = info
+                .supported_sample_rates
+                .iter()
+                .copied()
+                .find(|r| f64::from(*r) == acq.requested_rate_hz)
+                .ok_or_else(|| {
+                    HalError::Config(format!(
+                        "the LAN-XI module at {device} does not sample at {} Hz; its rates are \
+                         {:?}",
+                        acq.requested_rate_hz, info.supported_sample_rates
+                    ))
+                })?;
+        }
+        let mut setups = Vec::new();
+        for (k, (m, info)) in self.members.iter().zip(&self.infos).enumerate() {
+            let on_it = plan.iter().filter(|i| i.module == k);
+            let inputs: Vec<_> = on_it.map(|i| i.setup.clone()).collect();
+            let default = m
+                .recorder
+                .default_inputs()
+                .map_err(|e| failed(&m.device, "reading its default setup", e))?;
+            let setup = input_setup(&default, info, rate, &inputs)
+                .map_err(|e| HalError::Config(e.to_string()))?;
+            setups.push(setup);
+        }
         self.end_recording();
         self.overloads = vec![false; plan.len()];
         self.plan = plan;
-        self.setup = setup;
+        self.setups = setups;
         self.rate = rate;
         self.block_frames = acq.block_frames;
         self.state = State::Configured;
@@ -524,9 +728,9 @@ impl Backend for LanXiBackend {
         if let Err(e) = armed {
             if self.link.is_some() {
                 self.end_recording();
-            } else if let Err(why) = put_back(&self.recorder) {
+            } else if let Err(why) = put_back(&self.members) {
                 self.warnings
-                    .push(format!("the LAN-XI module was left as it was: {why}"));
+                    .push(format!("a LAN-XI module was left as it was: {why}"));
             }
             return Err(e);
         }
@@ -621,10 +825,11 @@ impl Backend for LanXiBackend {
 
     fn poll_status(&mut self) -> BackendStatus {
         let read = self.pos - self.base;
+        let devices: Vec<&str> = self.members.iter().map(|m| m.device.as_str()).collect();
         let mut message = format!(
             "{:?}; LAN-XI {}; {} Hz; {} inputs; {read} frames read",
             self.state,
-            self.device,
+            devices.join(", "),
             self.rate,
             self.plan.len()
         );

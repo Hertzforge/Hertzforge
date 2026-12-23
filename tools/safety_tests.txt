@@ -870,10 +870,26 @@ hertzforge-hal-lanxi    tests/backend.rs                      a_sample_at_98_per
 hertzforge-hal-lanxi    tests/backend.rs                      no_call_from_the_loop_waits_for_the_module                late-tick  no start, read, stop or abort waits for a LAN-XI module to answer
 hertzforge-hal-lanxi    tests/backend.rs                      an_arm_between_runs_waits_for_new_samples                 arm-gate  a LAN-XI stream that went quiet between runs refuses the arm
 hertzforge-hal-lanxi    tests/backend.rs                      an_arm_refused_part_way_puts_the_module_back              arm-gate  a LAN-XI arm refused part way leaves nothing recording
+hertzforge-hal-lanxi    tests/set.rs                          a_block_of_a_set_is_one_instant_on_every_module          checked-input  a block across LAN-XI modules is one sample on every module
+hertzforge-hal-lanxi    tests/set.rs                          a_set_is_told_in_the_guides_order                        arm-gate  a LAN-XI set is set up and started in the order its guide gives
+hertzforge-hal-lanxi    tests/set.rs                          a_set_whose_clocks_are_not_locked_is_refused_and_goes_on_locking arm-gate  a LAN-XI set whose clocks are not locked refuses the arm
+hertzforge-hal-lanxi    tests/set.rs                          inputs_that_do_not_settle_or_synchronize_refuse_the_arm  arm-gate  LAN-XI inputs that do not synchronize refuse the arm
+hertzforge-hal-lanxi    tests/set.rs                          time_stamps_that_do_not_agree_are_refused_at_the_arm     checked-input  LAN-XI modules whose time stamps disagree are refused
+hertzforge-hal-lanxi    tests/set.rs                          a_module_that_falls_out_of_step_ends_the_read_and_is_named run-thread-failure  a LAN-XI module that falls out of step ends the run by name
+hertzforge-hal-lanxi    tests/set.rs                          a_module_that_does_not_say_whether_it_is_in_step_ends_the_read run-thread-failure  a LAN-XI module that stops saying it is in step ends the run
+hertzforge-hal-lanxi    tests/set.rs                          each_refusal_of_a_set_names_the_module                   arm-gate  a LAN-XI module that cannot be in a set is refused by name
+hertzforge-hal-lanxi    tests/set.rs                          an_arm_of_a_set_refused_part_way_puts_every_module_back  arm-gate  a LAN-XI set refused part way leaves no module recording
+hertzforge-hal-lanxi    tests/set.rs                          a_lost_stream_of_one_module_ends_the_whole_set           dropped-controller  a stream lost on one LAN-XI module ends the run on them all
+hertzforge-hal-lanxi    tests/set.rs                          an_abort_of_a_set_does_not_wait_and_ends_it_on_every_module late-tick  an abort of a LAN-XI set waits for no module and ends every one
+hertzforge-hal-lanxi    tests/set.rs                          a_module_on_its_own_is_taken_out_of_its_set              arm-gate  a LAN-XI module used alone keeps its own time, not a set's
+hertzforge-hal-lanxi    tests/set.rs                          a_set_that_is_to_keep_time_another_way_is_set_again       arm-gate  a LAN-XI set given another master or domain is synchronized anew
+hertzforge-hal-lanxi    tests/set.rs                          a_set_part_of_which_does_not_open_is_not_left_open        arm-gate  a LAN-XI set that opens only in part leaves no module open
+hertzforge-hal-lanxi    tests/set.rs                          a_set_claims_no_shared_clock                             arm-gate  a LAN-XI set claims no shared clock and no abort bound
 hertzforge-station      src/lanxi.rs                          a_lanxi_station_refuses_every_driven_run_and_allows_capture arm-gate      a LAN-XI station refuses every driven run for want of an abort bound
 hertzforge-station      src/lanxi.rs                          a_lanxi_class_is_what_the_module_says_it_is               arm-gate      a physical LAN-XI module is never taken for the emulator, whatever its address
 hertzforge-station      src/lanxi.rs                          every_lanxi_refusal_is_typed                              arm-gate      a LAN-XI output, a stray input or an unacknowledged module is refused by name
 hertzforge-station      src/lanxi.rs                          a_lanxi_module_another_client_has_is_refused              arm-gate      a LAN-XI module another program has is refused
+hertzforge-station      src/lanxi.rs                          lanxi_modules_that_cannot_be_one_station_are_refused     arm-gate  an emulated LAN-XI module is never in a run with a real one, nor modules with no rate in common
 sds-control             src/station.rs                        a_lanxi_plan_with_an_output_is_refused_at_the_build       arm-gate      a run that binds a LAN-XI output is refused before the module is opened
 sds-control             tests/lanxi_station.rs                a_run_that_drives_is_refused_on_a_lanxi_module            arm-gate      a run that drives is refused on a LAN-XI module and never simulated
 sds-control             tests/lanxi_station.rs                a_lanxi_address_is_one_modules_and_never_a_name           checked-input a LAN-XI address is one IPv4 address, checked before anything connects

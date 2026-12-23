@@ -4,8 +4,8 @@
 
 use hertzforge_lanxi_proto::rest::BANDWIDTHS;
 use hertzforge_lanxi_proto::{
-    input_setup, Client, Done, HttpError, InputChannel, ModuleInfo, ModuleState, Recorder, Refusal,
-    SetupError, Timeouts,
+    input_setup, Client, Done, HttpError, InputChannel, ModuleInfo, ModuleState, PtpMode,
+    PtpSwitch, Recorder, Refusal, SetupError, Timeouts,
 };
 use serde_json::{json, Value};
 use std::io::{ErrorKind, Read, Write};
@@ -156,7 +156,7 @@ fn a_recording_sends_the_guides_commands_in_order() {
     });
     let r = Recorder::new(client);
     let info = r.info().unwrap();
-    assert_eq!(r.open(), Ok(Done::Yes));
+    assert_eq!(r.open(true), Ok(Done::Yes));
     assert_eq!(r.create(), Ok(Done::Yes));
     let setup = input_setup(&r.default_inputs().unwrap(), &info, 131_072, &[input(2)]).unwrap();
     assert_eq!(r.set_inputs(&setup), Ok(Done::Yes));
@@ -200,6 +200,85 @@ fn a_recording_sends_the_guides_commands_in_order() {
     assert!(requests
         .iter()
         .all(|r| r.contains("\r\nHost: 127.0.0.1\r\n")));
+}
+
+#[test]
+fn a_set_is_sent_the_guides_sync_commands() {
+    let answers = [
+        String::new(),
+        String::new(),
+        json!({"synchronization": {"mode": "ptp", "domain": 45, "preferredMaster": true,
+                                   "triggerMaster": false, "UtcTaiOffset": 37}})
+        .to_string(),
+        String::new(),
+        String::new(),
+        String::new(),
+        json!({"moduleState": "RecorderConfiguring", "lastUpdateTag": 2,
+               "ptpStatus": "Locked", "inputStatus": "Settled"})
+        .to_string(),
+        // The guide's table calls ptpStatus an object (page 47).
+        json!({"moduleState": "Idle", "lastUpdateTag": 3, "ptpStatus": {"a": 1}}).to_string(),
+    ];
+    let count = answers.len();
+    let (client, server) = module(TIMEOUTS, count, move |i, s| {
+        s.write_all(http("200 OK", &answers[i]).as_bytes()).unwrap()
+    });
+    let r = Recorder::new(client);
+    let master = PtpMode {
+        domain: 45,
+        preferred_master: true,
+        switch: PtpSwitch::Ptp,
+    };
+    let slave = PtpMode {
+        preferred_master: false,
+        switch: PtpSwitch::NonPtp,
+        ..master
+    };
+    assert_eq!(r.set_sync_mode(Some(slave)), Ok(Done::Yes));
+    assert_eq!(r.set_sync_mode(None), Ok(Done::Yes));
+    let now = r.sync_mode().unwrap();
+    // A switch it does not name is the default (page 54).
+    assert!(now.uses_ptp() && now.is(master));
+    assert!(!now.is(slave));
+    assert!(!now.is(PtpMode {
+        domain: 44,
+        ..master
+    }));
+    assert!(!now.is(PtpMode {
+        switch: PtpSwitch::NonPtp,
+        ..master
+    }));
+    assert_eq!(r.open(false), Ok(Done::Yes));
+    assert_eq!(r.synchronize(), Ok(Done::Yes));
+    assert_eq!(r.start_streaming(), Ok(Done::Yes));
+    let s = r.status().unwrap();
+    assert!(s.locked() && s.settled() && !s.synchronized());
+    let s = r.status().unwrap();
+    assert_eq!((s.module_state, s.ptp_status), (ModuleState::Idle, None));
+
+    let requests = server.join().unwrap();
+    let lines: Vec<_> = requests.iter().map(|r| r.lines().next().unwrap()).collect();
+    assert_eq!(
+        lines[..6],
+        [
+            "PUT /rest/rec/syncmode HTTP/1.1",
+            "PUT /rest/rec/syncmode HTTP/1.1",
+            "GET /rest/rec/syncmode HTTP/1.1",
+            "PUT /rest/rec/open HTTP/1.1",
+            "PUT /rest/rec/synchronize HTTP/1.1",
+            "PUT /rest/rec/startstreaming HTTP/1.1",
+        ]
+    );
+    let body = |i: usize| -> Value {
+        serde_json::from_str(requests[i].split_once("\r\n\r\n").unwrap().1).unwrap()
+    };
+    assert_eq!(
+        body(0),
+        json!({"synchronization": {"mode": "ptp", "domain": 45, "preferredMaster": false,
+                                   "usegps": false, "switchmethod": "nonptp"}})
+    );
+    assert_eq!(body(1), json!({"synchronization": {"mode": "stand-alone"}}));
+    assert_eq!(body(3)["singleModule"], json!(false));
 }
 
 #[test]

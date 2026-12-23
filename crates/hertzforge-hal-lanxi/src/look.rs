@@ -3,7 +3,7 @@
 //! One request, `module/info` (pages 23 to 25), which changes nothing on the module.
 //! Nothing else is looked for: no host name, no scan of a network, no other address.
 
-use crate::backend::device_id;
+use crate::backend::{device_id, ALONE};
 use crate::shown::EMULATED_TYPE;
 use hertzforge_hal::{DiscoveredChannel, DiscoveredDevice};
 use hertzforge_lanxi_proto::{http, Client, ModuleInfo, ModuleState, Recorder, Timeouts};
@@ -27,6 +27,8 @@ pub struct LanXiModule {
     pub sample_rates: Vec<u32>,
     /// The state it is in when another client has it, or a run ended badly.
     pub in_use: Option<String>,
+    /// It is a type that cannot be kept in step with others (page 3).
+    pub works_alone: bool,
 }
 
 /// Read an address: `a.b.c.d`, or `a.b.c.d:port` for one that is not on the module's own
@@ -82,6 +84,7 @@ fn describe(addr: SocketAddrV4, info: &ModuleInfo) -> LanXiModule {
         sample_rates: info.supported_sample_rates.clone(),
         in_use: (info.module_state != ModuleState::Idle)
             .then(|| format!("{:?}", info.module_state)),
+        works_alone: ALONE.contains(&kind.number.as_str()),
     }
 }
 

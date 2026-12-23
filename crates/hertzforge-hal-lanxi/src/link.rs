@@ -10,6 +10,7 @@
 //! never waits for the network.
 
 use crate::ring::Ring;
+use crate::set::{watch, Member};
 use hertzforge_hal::HalError;
 use hertzforge_lanxi_proto::{
     Decoder, Done, HttpError, Message, ModuleState, Recorder, TimeStamp, VoltScale,
@@ -75,11 +76,12 @@ pub struct Link {
 
 impl Link {
     pub fn spawn(
-        recorder: Recorder,
+        members: Vec<Member>,
         streams: Vec<Stream>,
         rate: u32,
         ring_frames: usize,
         quiet_limit: Duration,
+        unsure: Duration,
     ) -> std::io::Result<Link> {
         let zeros = || streams.iter().map(|_| AtomicI16::new(0)).collect();
         let shared = Arc::new(Shared {
@@ -98,10 +100,17 @@ impl Link {
             .name("lanxi-link".into())
             .spawn(move || {
                 let inputs = streams.into_iter().map(Input::new).collect();
-                if let Err(f) = receive(&s, inputs, rate, quiet_limit) {
-                    let _ = s.fault.set(f);
-                }
-                put_back(&recorder)
+                let over = AtomicBool::new(false);
+                thread::scope(|scope| {
+                    if members.len() > 1 {
+                        scope.spawn(|| watch(&members, &s, &over, unsure));
+                    }
+                    if let Err(f) = receive(&s, inputs, rate, quiet_limit) {
+                        let _ = s.fault.set(f);
+                    }
+                    over.store(true, Ordering::Relaxed);
+                });
+                put_back(&members)
             })?;
         Ok(Link {
             shared,
@@ -162,7 +171,8 @@ fn receive(
     let mut piece = vec![0; 65_536];
     // The first sample of the first input heard from. Every input has to begin there.
     let mut origin: Option<TimeStamp> = None;
-    while !shared.end.load(Ordering::Relaxed) {
+    // A fault from elsewhere is a set's modules falling out of step.
+    while !shared.end.load(Ordering::Relaxed) && shared.fault.get().is_none() {
         let mut idle = true;
         for (k, input) in inputs.iter_mut().enumerate() {
             match input.stream.socket.read(&mut piece) {
@@ -239,10 +249,10 @@ fn take_messages(
                     let first = *input.first.get_or_insert(time);
                     // Every input has to begin at the same sample, or its columns are
                     // not the same instant.
-                    if input.samples == 0 && samples_between(from, first, rate) != Some(0) {
+                    if input.samples == 0 && !same_instant(from, first, rate) {
                         return Err(bad(format!(
-                            "its stream does not begin at the same sample as the others \
-                             ({from:?}, {first:?})"
+                            "its stream does not begin at the same instant as the others: {}",
+                            apart(from, first, rate)
                         )));
                     }
                     // The module says when it loses samples (page 76). Its time stamps
@@ -288,6 +298,32 @@ fn samples_between(a: TimeStamp, b: TimeStamp, rate: u32) -> Option<i128> {
     Some((2 * scaled + per_second).div_euclid(2 * per_second))
 }
 
+/// The part of a sample two streams' beginnings may be apart. Streams on one clock have
+/// the same stamp; the guide gives no figure for modules kept in step, so this allows
+/// 1 %, which is under 2 degrees at the highest frequency a rate can hold.
+const SAME_INSTANT: i128 = 100;
+
+/// `b - a` in ticks, and the ticks in a second.
+fn ticks_apart(a: TimeStamp, b: TimeStamp) -> Option<(i128, i128)> {
+    let per_second = i128::try_from(a.ticks_per_second()?).ok()?;
+    let same_clock = a.exponents == b.exponents;
+    same_clock.then_some((i128::from(b.ticks) - i128::from(a.ticks), per_second))
+}
+
+fn same_instant(a: TimeStamp, b: TimeStamp, rate: u32) -> bool {
+    ticks_apart(a, b).is_some_and(|(ticks, s)| ticks.abs() * i128::from(rate) * SAME_INSTANT <= s)
+}
+
+fn apart(a: TimeStamp, b: TimeStamp, rate: u32) -> String {
+    match ticks_apart(a, b) {
+        Some((ticks, s)) => {
+            let samples = ticks as f64 * f64::from(rate) / s as f64;
+            format!("{samples:+.3} samples from the first of them")
+        }
+        None => "it is on another clock".into(),
+    }
+}
+
 /// Wait until the module is in `state` after a command it took.
 pub fn reach(recorder: &Recorder, done: Done, state: &ModuleState) -> Result<(), HttpError> {
     if done == Done::Yes {
@@ -303,25 +339,42 @@ pub fn reach(recorder: &Recorder, done: Done, state: &ModuleState) -> Result<(),
     Ok(())
 }
 
-/// Take the module back to an open recorder with nothing set, from wherever this
-/// backend left it.
-pub fn put_back(recorder: &Recorder) -> Result<(), String> {
-    use ModuleState::*;
-    let mut state = recorder.status().map_err(|e| e.to_string())?.module_state;
-    // Three steps at most from any state.
-    for _ in 0..3 {
-        let (sent, next) = match state {
-            RecorderRecording => (recorder.stop(), RecorderStreaming),
-            RecorderStreaming => (recorder.finish(), RecorderOpened),
-            RecorderConfiguring => (recorder.cancel(), RecorderOpened),
-            RecorderOpened | Idle => return Ok(()),
-            Other(s) => return Err(format!("the module is in the state {s}")),
-        };
-        sent.and_then(|done| reach(recorder, done, &next))
-            .map_err(|e| format!("the module was not taken to {next:?}: {e}"))?;
-        state = next;
+/// Take the modules back to an open recorder with nothing set, from wherever this
+/// backend left them. One that cannot be does not keep the others from it.
+pub fn put_back(members: &[Member]) -> Result<(), String> {
+    let mut failed: Vec<Option<String>> = vec![None; members.len()];
+    // All of them stop before any finishes, the master of a set first (page 52).
+    for recording in [true, false] {
+        for (m, failed) in members.iter().zip(&mut failed) {
+            if failed.is_none() {
+                *failed = step_back(&m.recorder, recording)
+                    .err()
+                    .map(|why| format!("{}: {why}", m.device));
+            }
+        }
     }
-    Ok(())
+    let failed: Vec<String> = failed.into_iter().flatten().collect();
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(failed.join("; "))
+    }
+}
+
+/// Stop the module if it records, or else end what was set up.
+fn step_back(recorder: &Recorder, recording: bool) -> Result<(), String> {
+    use ModuleState::*;
+    let state = recorder.status().map_err(|e| e.to_string())?.module_state;
+    let (sent, next) = match (state, recording) {
+        (RecorderRecording, true) => (recorder.stop(), RecorderStreaming),
+        (RecorderStreaming, false) => (recorder.finish(), RecorderOpened),
+        (RecorderConfiguring, false) => (recorder.cancel(), RecorderOpened),
+        (RecorderRecording, false) => return Err("the module is still recording".into()),
+        (Other(s), _) => return Err(format!("the module is in the state {s}")),
+        _ => return Ok(()),
+    };
+    sent.and_then(|done| reach(recorder, done, &next))
+        .map_err(|e| format!("the module was not taken to {next:?}: {e}"))
 }
 
 #[cfg(test)]
@@ -349,5 +402,22 @@ mod tests {
             ticks: 0,
         };
         assert_eq!(samples_between(at(0), other, 131_072), None);
+    }
+
+    /// 128 ticks to a sample at 32,768 S/s, so one tick is inside 1 % and two are not.
+    #[test]
+    fn streams_begin_together_to_a_hundredth_of_a_sample_on_one_clock() {
+        let same = |a, b| same_instant(at(a), at(b), 32_768);
+        assert!(same(1000, 1000) && same(1000, 1001) && same(1001, 1000));
+        assert!(!same(1000, 1002) && !same(1002, 1000));
+        let other = TimeStamp {
+            exponents: [22, 1, 0, 0],
+            ticks: 1000,
+        };
+        assert!(!same_instant(at(1000), other, 32_768));
+        assert_eq!(
+            apart(at(1000), at(1064), 32_768),
+            "+0.500 samples from the first of them"
+        );
     }
 }

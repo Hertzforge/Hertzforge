@@ -249,6 +249,42 @@ describe('station and channel table', () => {
 		client.close();
 	});
 
+	it('keeps several LAN-XI modules in step, the first giving the time, at the rates they all have', async () => {
+		const { acq, client } = await controller();
+		await acq.addModule('192.168.1.20');
+		await acq.addModule('192.168.1.30');
+		expect(acq.stationDraft.devices).toEqual(['192.168.1.20', '192.168.1.30']);
+		acq.chooseMaster('192.168.1.30');
+		for (const [domain, ok] of [[128, false], [-1, false], [1.5, false], [NaN, false], [127, true], [7, true]] as const) {
+			acq.choosePtp({ domain });
+			expect(acq.draftComplete).toBe(ok);
+		}
+		// one question for both
+		expect(await acq.useStation()).toBe(false);
+		expect(await acq.confirmExperimental()).toBe(true);
+		expect(acq.selected).toMatchObject({ devices: ['192.168.1.30', '192.168.1.20'], inputs: 8, ptp: { master: '192.168.1.30', domain: 7, switch: 'ptp' } });
+		expect(acq.stationRates).toEqual([65536, 32768, 16384, 8192, 4096]);
+		expect(acq.stationDirty).toBe(false);
+		for (const change of [() => acq.chooseMaster('192.168.1.20'), () => acq.choosePtp({ domain: 8 }), () => acq.choosePtp({ switch: 'nonptp' })]) {
+			change();
+			expect(acq.stationDirty).toBe(true);
+			acq.revertStation();
+			expect(acq.stationDirty).toBe(false);
+		}
+		acq.toggleDevice('192.168.1.20', false);
+		acq.choosePtp({ domain: NaN });
+		expect(acq.draftComplete).toBe(true);
+		acq.revertStation();
+		// one module alone is sent no way to keep time
+		acq.toggleDevice('192.168.1.20', false);
+		expect(await acq.useStation()).toBe(true);
+		expect(acq.selected?.ptp).toBeUndefined();
+		// an emulator does not join a physical module
+		await acq.addModule('127.0.0.1:8090');
+		expect(acq.stationDraft.devices).toEqual(['127.0.0.1:8090']);
+		client.close();
+	});
+
 	it('leaves the choice alone when an added module does not answer or is busy, and shows a refusal by name', async () => {
 		const { acq, client } = await controller();
 		expect(await acq.addModule('module.local')).toBe(false);

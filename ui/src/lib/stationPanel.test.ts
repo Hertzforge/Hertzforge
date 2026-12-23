@@ -86,6 +86,20 @@ describe('the station panel', () => {
 		expect(body).toContain('no LAN-XI module answers at 192.168.1.21');
 	});
 
+	it('asks how modules keep time only once more than one is chosen', () => {
+		const second = { ...MODULE, id: '192.168.1.30' };
+		const lanxi = { available: true, addresses: ['192.168.1.20', '192.168.1.30'], devices: [MODULE, second] };
+		const on = (devices: string[]) => panel(acqWith(NI, lanxi, { stationDraft: { kind: 'lanxi', devices, ptp: { domain: 45, switch: 'ptp' } } }));
+		const one = on(['192.168.1.30']);
+		expect(one).not.toContain('PTP');
+		expect(one).not.toContain('Sets the Clock');
+		const two = on(['192.168.1.30', '192.168.1.20']);
+		expect(two).toContain('data-testid="lanxi-domain"');
+		const master = (id: string) => new RegExp(`<input[^>]*data-testid="lanxi-master-${id}"[^>]*>`).exec(two)?.[0] ?? '';
+		expect(master('192.168.1.30')).toContain('checked');
+		expect(master('192.168.1.20')).not.toContain('checked');
+	});
+
 	it('gives the way to take control where the list needs it', () => {
 		const lanxi = { available: true, addresses: ['192.168.1.20'], devices: [MODULE] };
 		const draft = { stationDraft: { kind: 'lanxi', devices: [] }, isController: false };

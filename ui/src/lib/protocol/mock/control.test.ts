@@ -244,6 +244,8 @@ describe('stations', () => {
 		expect(now.unanswered.map((u) => u.address)).toEqual(['192.168.1.21']);
 		for (const wrong of [['module.local'], ['192.168.1.20', '192.168.1.20:80'], ['192.168.1.300']]) expect((await refusal(set(wrong))).reason).toBe('bad_params');
 		expect((await refusal(c.request('station.select', { kind: 'lanxi', devices: ['192.168.1.22'] }))).reason).toBe('hardware_busy');
+		expect((await refusal(c.request('station.select', { kind: 'lanxi', devices: ['192.168.1.20', '127.0.0.1:8090'] }))).reason).toBe('mixed_simulated_and_real');
+		expect((await refusal(c.request('station.select', { kind: 'lanxi', devices: ['192.168.1.20'], ptp: { domain: 1 } }))).reason).toBe('bad_params');
 		const { selected } = await c.request<{ selected: StationList['selected'] }>('station.select', { kind: 'lanxi', devices: ['192.168.1.20'], acknowledge_experimental: true });
 		expect(selected).toMatchObject({ kind: 'lanxi', class: 'lanxi_real', source: 'HARDWARE', inputs: 4, outputs: 0 });
 		expect((await refusal(set([]))).reason).toBe('bad_params');

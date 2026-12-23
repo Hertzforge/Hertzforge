@@ -2577,7 +2577,8 @@ mod tests {
                 acknowledged: true,
             },
             StationPlan::Lanxi {
-                address: "192.168.1.20".into(),
+                addresses: vec!["192.168.1.20".into()],
+                sync: Default::default(),
                 inputs: vec![],
                 outputs: vec![],
                 acknowledged: true,

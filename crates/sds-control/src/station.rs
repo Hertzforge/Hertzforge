@@ -16,8 +16,8 @@ use hertzforge_channel_table::ChannelTable;
 use hertzforge_hal::DiscoveredDevice;
 use hertzforge_module_abi::StationClass;
 use hertzforge_station::{
-    BackendKind, Dt9837Selection, LanxiAnswer, LanxiSelection, NiSelection, SimPlant, SimPlantSpec,
-    SimTwrStructure, StationBackend, StationBuildError, StationSpec,
+    BackendKind, Dt9837Selection, LanxiAnswer, LanxiSelection, LanxiSwitch, LanxiSync, NiSelection,
+    SimPlant, SimPlantSpec, SimTwrStructure, StationBackend, StationBuildError, StationSpec,
 };
 use serde_json::{json, Map, Value};
 use std::path::Path;
@@ -117,10 +117,12 @@ pub enum Selection {
         device: String,
         acknowledged: bool,
     },
-    /// One LAN-XI module by its address, and whether the operator acknowledged that a
-    /// physical module is an experimental station.
+    /// LAN-XI modules by their addresses, how several keep time (the first gives it to
+    /// the others), and whether the operator acknowledged that a physical module is an
+    /// experimental station.
     Lanxi {
-        address: String,
+        addresses: Vec<String>,
+        sync: LanxiSync,
         acknowledged: bool,
     },
 }
@@ -142,7 +144,7 @@ impl Selection {
             Selection::Sim => Vec::new(),
             Selection::Ni { devices } => devices.clone(),
             Selection::Dt9837 { device, .. } => vec![device.clone()],
-            Selection::Lanxi { address, .. } => vec![address.clone()],
+            Selection::Lanxi { addresses, .. } => addresses.clone(),
         }
     }
 }
@@ -618,18 +620,18 @@ impl Stations {
     }
 
     /// Hold `addresses` for LAN-XI modules in place of the ones held. The selected
-    /// module's address stays until another station is selected.
+    /// modules' addresses stay until another station is selected.
     pub fn set_lanxi_addresses(&mut self, addresses: Vec<String>) -> Result<(), MethodError> {
         if self.simulate {
             return Err(no_hardware());
         }
-        if let Selection::Lanxi { address, .. } = &self.selected {
-            if !addresses.contains(address) {
+        if let Selection::Lanxi { addresses: on, .. } = &self.selected {
+            if let Some(address) = on.iter().find(|a| !addresses.contains(a)) {
                 return Err(MethodError::bad_params(
                     "addresses",
                     format!(
-                        "The module at {address} is the selected station; select another before \
-                         taking its address off the list."
+                        "The module at {address} is in the selected station; select another \
+                         before taking its address off the list."
                     ),
                 ));
             }
@@ -670,12 +672,13 @@ impl Stations {
             .collect();
     }
 
-    /// Select the LAN-XI module at `address`, checked against `scan` (that address asked
-    /// just now) and the hardware lock. The address is held from here on. A physical
-    /// module is experimental and needs `acknowledged`; the emulator does not.
+    /// Select the LAN-XI modules at `addresses`, checked against `scan` (those addresses
+    /// asked just now) and the hardware lock. The addresses are held from here on. A
+    /// physical module is experimental and needs `acknowledged`; the emulator does not.
     pub fn select_lanxi(
         &mut self,
-        address: String,
+        addresses: Vec<String>,
+        sync: LanxiSync,
         acknowledged: bool,
         scan: LanxiScan,
         busy: Option<String>,
@@ -683,33 +686,32 @@ impl Stations {
         if self.simulate {
             return Err(no_hardware());
         }
-        let held = self.lanxi_addresses.contains(&address);
-        if !held && self.lanxi_addresses.len() >= LANXI_ADDRESSES_MAX {
+        let new: Vec<String> = addresses
+            .iter()
+            .filter(|a| !self.lanxi_addresses.contains(a))
+            .cloned()
+            .collect();
+        if self.lanxi_addresses.len() + new.len() > LANXI_ADDRESSES_MAX {
             return Err(MethodError::bad_params(
                 "devices",
                 format!(
                     "The list holds {LANXI_ADDRESSES_MAX} LAN-XI addresses at most; take one off \
-                     before selecting the module at {address}."
+                     before selecting the module at {}.",
+                    new.join(", ")
                 ),
             ));
         }
-        let answer = scan
-            .answers
-            .iter()
-            .find(|a| a.address == address)
-            .map(|a| a.module.clone())
-            .ok_or_else(|| MethodError::internal("the module's address was not asked"))?;
+        let answers = answers_for(&addresses, &scan.answers)?;
         self.record_lanxi_scan(scan);
-        if !held {
-            self.lanxi_addresses.push(address.clone());
-        }
+        self.lanxi_addresses.extend(new);
         let sel = LanxiSelection {
-            address: address.clone(),
+            addresses: addresses.clone(),
+            sync,
             derive_inputs: 1,
             acknowledge_experimental: acknowledged,
             ..LanxiSelection::default()
         };
-        let binding = hertzforge_station::resolve_lanxi(answer, &sel).map_err(build_refusal)?;
+        let binding = hertzforge_station::resolve_lanxi(answers, &sel).map_err(build_refusal)?;
         if let Some(holder) = busy {
             return Err(MethodError::named(
                 ErrorCode::Refused,
@@ -719,7 +721,8 @@ impl Stations {
             .with_detail(json!({ "holder": holder })));
         }
         self.selected = Selection::Lanxi {
-            address,
+            addresses,
+            sync,
             acknowledged,
         };
         self.lanxi_class = binding.station;
@@ -914,22 +917,32 @@ impl Stations {
                 })
             }
             Selection::Lanxi {
-                address,
+                addresses,
+                sync,
                 acknowledged,
             } => {
-                let chosen = self.devices().iter().find(|d| &d.id == address);
+                let chosen = self.devices().iter().filter(|d| addresses.contains(&d.id));
                 let class = self.lanxi_class;
-                json!({
+                let mut selected = json!({
                     "kind": "lanxi",
-                    "devices": [address],
+                    "devices": addresses,
                     "class": class_name(class),
                     "source": source_of(class),
-                    "inputs": chosen.map_or(0, |d| d.inputs.len()),
+                    "inputs": chosen.map(|d| d.inputs.len()).sum::<usize>(),
                     "outputs": 0,
                     "timing_family": null,
                     "experimental": hertzforge_station::is_experimental(class),
                     "acknowledged_experimental": acknowledged,
-                })
+                });
+                // One module keeps its own time.
+                if addresses.len() > 1 {
+                    selected["ptp"] = json!({
+                        "master": addresses[0],
+                        "domain": sync.domain,
+                        "switch": sync.switch.name(),
+                    });
+                }
+                selected
             }
         }
     }
@@ -1138,6 +1151,63 @@ pub fn take_lanxi_scan(scanner: &dyn NiScanner, addresses: &[String]) -> LanxiSc
 /// The most LAN-XI addresses the list holds.
 pub const LANXI_ADDRESSES_MAX: usize = 16;
 
+/// What each of `addresses` came to, in their order.
+fn answers_for(
+    addresses: &[String],
+    asked: &[LanxiAnswer],
+) -> Result<Vec<LanxiAnswer>, MethodError> {
+    let of = |address: &String| asked.iter().find(|a| &a.address == address).cloned();
+    addresses
+        .iter()
+        .map(of)
+        .collect::<Option<_>>()
+        .ok_or_else(|| MethodError::internal("the module's address was not asked"))
+}
+
+/// `ptp` of `station.select`: the domain and the switch, each with a default.
+pub fn lanxi_sync_from(v: Option<&Value>) -> Result<LanxiSync, MethodError> {
+    let mut sync = LanxiSync::default();
+    let ptp = match v {
+        None | Some(Value::Null) => return Ok(sync),
+        Some(Value::Object(ptp)) => ptp,
+        Some(_) => return Err(MethodError::bad_params("ptp", "\"ptp\" is an object.")),
+    };
+    for (key, v) in ptp {
+        match key.as_str() {
+            "domain" => {
+                sync.domain = v
+                    .as_u64()
+                    .and_then(|d| u8::try_from(d).ok())
+                    .filter(|d| *d <= 127)
+                    .ok_or_else(|| {
+                        MethodError::bad_params(
+                            "ptp.domain",
+                            "The PTP domain is a whole number from 0 to 127.",
+                        )
+                    })?;
+            }
+            "switch" => {
+                sync.switch = [LanxiSwitch::Ptp, LanxiSwitch::NonPtp]
+                    .into_iter()
+                    .find(|s| v.as_str() == Some(s.name()))
+                    .ok_or_else(|| {
+                        MethodError::bad_params(
+                            "ptp.switch",
+                            "\"switch\" is \"ptp\" or \"nonptp\".",
+                        )
+                    })?;
+            }
+            other => {
+                return Err(MethodError::bad_params(
+                    "ptp",
+                    format!("\"ptp\" has no \"{other}\"; it takes \"domain\" and \"switch\"."),
+                ))
+            }
+        }
+    }
+    Ok(sync)
+}
+
 /// `addresses` of `station.addresses`: each one IPv4 address in the one form the
 /// service uses, none twice.
 pub fn lanxi_addresses_from(v: Option<&Value>) -> Result<Vec<String>, MethodError> {
@@ -1320,11 +1390,12 @@ pub enum StationPlan {
         fs_hz: f64,
         acknowledged: bool,
     },
-    /// One LAN-XI module, with the channels the table binds and the operator's
-    /// acknowledgment of an experimental station. It has no outputs, so a plan that
+    /// LAN-XI modules, with the channels the table binds and the operator's
+    /// acknowledgment of an experimental station. They have no outputs, so a plan that
     /// binds one is refused when the station is built.
     Lanxi {
-        address: String,
+        addresses: Vec<String>,
+        sync: LanxiSync,
         inputs: Vec<String>,
         outputs: Vec<String>,
         acknowledged: bool,
@@ -1390,12 +1461,14 @@ impl StationPlan {
                 acknowledged,
             },
             StationPlan::Lanxi {
-                address,
+                addresses,
+                sync,
                 inputs,
                 acknowledged,
                 ..
             } => StationPlan::Lanxi {
-                address,
+                addresses,
+                sync,
                 inputs,
                 outputs: Vec::new(),
                 acknowledged,
@@ -1431,10 +1504,12 @@ impl StationPlan {
                 acknowledged: *acknowledged,
             }),
             Selection::Lanxi {
-                address,
+                addresses,
+                sync,
                 acknowledged,
             } => Some(StationPlan::Lanxi {
-                address: address.clone(),
+                addresses: addresses.clone(),
+                sync: *sync,
                 inputs,
                 outputs,
                 acknowledged: *acknowledged,
@@ -1723,25 +1798,22 @@ pub fn build(plan: &StationPlan, scanner: &dyn NiScanner) -> Result<StationBacke
             .map_err(build_refusal)
         }
         StationPlan::Lanxi {
-            address,
+            addresses,
+            sync,
             inputs,
             outputs,
             acknowledged,
         } => {
-            let answer = scanner
-                .scan_lanxi(std::slice::from_ref(address))
-                .into_iter()
-                .find(|a| &a.address == address)
-                .map(|a| a.module)
-                .ok_or_else(|| MethodError::internal("the module's address was not asked"))?;
+            let answers = answers_for(addresses, &scanner.scan_lanxi(addresses))?;
             let sel = LanxiSelection {
-                address: address.clone(),
+                addresses: addresses.clone(),
+                sync: *sync,
                 inputs: inputs.clone(),
                 outputs: outputs.clone(),
                 derive_inputs: inputs.len().max(1),
                 acknowledge_experimental: *acknowledged,
             };
-            hertzforge_station::lanxi_station_from_answer(answer, &sel).map_err(build_refusal)
+            hertzforge_station::lanxi_station_from_answers(answers, &sel).map_err(build_refusal)
         }
     }
 }
@@ -1806,7 +1878,7 @@ pub fn build_refusal(e: StationBuildError) -> MethodError {
                 .with_detail(json!({"device": device}))
         }
         StationBuildError::Dt9837(_) => MethodError::named(ErrorCode::Refused, "arm_refused", text),
-        StationBuildError::LanxiAddress(_) => {
+        StationBuildError::LanxiAddress(_) | StationBuildError::LanxiSet(_) => {
             MethodError::named(ErrorCode::Refused, "arm_refused", text)
         }
         StationBuildError::LanxiNoAnswer { address, .. } => {
@@ -1952,7 +2024,8 @@ mod tests {
         .unwrap();
         let at = e.addr().to_string();
         let plan = |acknowledged| StationPlan::Lanxi {
-            address: at.clone(),
+            addresses: vec![at.clone()],
+            sync: LanxiSync::default(),
             inputs: vec![format!("{at}/ai1")],
             outputs: vec![format!("{at}/ao1")],
             acknowledged,

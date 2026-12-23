@@ -2679,7 +2679,7 @@ operator's action or the controller's event.
 |---|---|---|
 | `station.list` | `{"rescan"}` (optional, default false) | `{"stations":[sim, ni, dt9837, lanxi],"selected"}` |
 | `station.addresses` | `{"kind":"lanxi","addresses":[address...]}` | the `station.list` result |
-| `station.select` | `{"kind":"sim","simulator"}` (`simulator` optional), `{"kind":"ni","devices":[id...]}`, `{"kind":"dt9837","devices":[id],"acknowledge_experimental"}` or `{"kind":"lanxi","devices":[address],"acknowledge_experimental"}` | `{"selected"}` |
+| `station.select` | `{"kind":"sim","simulator"}` (`simulator` optional), `{"kind":"ni","devices":[id...]}`, `{"kind":"dt9837","devices":[id],"acknowledge_experimental"}` or `{"kind":"lanxi","devices":[address...],"acknowledge_experimental","ptp"}` | `{"selected"}` |
 
 The station is the one hardware and simulation setup every module runs on: no module's
 configuration names a station or a simulator model, and each takes the selection when it
@@ -2737,11 +2737,20 @@ by name instead.
   asks every address again, except while a run is on: the last answers stand until it ends. Each
   device also carries its `firmware`, the `sample_rates_hz` it lists, which are the only ones it
   runs at, and `in_use`, the state it is in when another program has it, null when it is idle.
-- The LAN-XI station reads one module's inputs, bound as `<address>/ai1` and up. It has no
+- The LAN-XI station reads the inputs of one module or of several, bound as `<address>/ai1` and up. It has no
   outputs, so `outputs` is empty whatever the module has, a drive row finds no channel to bind,
   and a run that drives is refused. It is experimental, as the DT9837A station is, and has been
   run against its emulator only. The emulator (`simulated: true`) is a module played on this
-  computer; with `HERTZFORGE_LANXI_EMULATOR=1` the service starts one and lists it.
+  computer; with `HERTZFORGE_LANXI_EMULATOR=1` the service starts one and lists it, and with a
+  number up to 4 it starts that many, which can be selected together.
+- Several LAN-XI modules sample as one by PTP, the precision time protocol. The first of `devices`
+  gives the others the time, and `ptp` says how: `domain`, 0 to 127 (45 when left out), which nothing
+  else on the network may use, and `switch`, `ptp` (when left out) or `nonptp` for a network switch
+  that is not set up for it. `selected` then carries `ptp`: `{"master","domain","switch"}`. With one
+  module `ptp` is refused, because it would do nothing. When a run arms, the service waits until
+  every module says its clock is locked and its inputs are synchronized, and refuses the arm
+  otherwise. How closely the modules keep time has not been measured, so the run's clock is
+  recorded as `unknown`.
 - `simulated` is the driver's own statement that no physical device is behind the id. It is
   never inferred from a name.
 - A chassis is listed as a device without channels; its modules name it as `parent` with their
@@ -2814,15 +2823,16 @@ simulator. On `dt9837` and `lanxi`, `selected` also carries `experimental` (the 
 and `acknowledged_experimental` (the operator acknowledged it when selecting).
 
 `station.select` checks the selection against a fresh scan. Refusals: `bad_params` (an unknown
-kind, `ni` with no devices, or `dt9837` or `lanxi` without exactly one device), `not_controller`,
+kind, `ni` or `lanxi` with no devices, `dt9837` without exactly one, or a `ptp` that does not apply), `not_controller`,
 `run_active`, `ni_driver_unavailable`, `no_ni_devices`, `scan_failed`, `devices_absent`,
 `mixed_simulated_and_real`, `mixed_timing_families`, `hardware_busy`, and `simulate_only` for
 `ni`, `dt9837` or `lanxi` on a service in Simulate mode. On `dt9837` also `dt9837_driver_unavailable`,
 `no_dt9837_devices`, `unsupported_product` and `experimental_not_acknowledged`: a physical card
 is selected only with `acknowledge_experimental: true`, which a client sends after the operator
 has confirmed it. On `lanxi` also `lanxi_no_answer` and `experimental_not_acknowledged`, the same
-way; a module that is not idle is refused `hardware_busy`, and the address is added to the list
-held. Selecting opens nothing: devices are opened when a run
+way; a module that is not idle is refused `hardware_busy`, modules that cannot sample as one
+(a type that works alone, or no sample rate in common) are refused `arm_refused`, an emulated one
+with a physical one `mixed_simulated_and_real`, and the addresses are added to the list held. Selecting opens nothing: devices are opened when a run
 arms. `station.changed` (text event, to every connection when the selection or the scan
 changes) carries the `station.list` result.
 
@@ -2957,7 +2967,8 @@ input wired to a voltage source, such as a loopback from an output or a signal g
 listed under Refusals. On the simulator, `physical` is kept but not used or checked. On an NI
 station, every enabled row must be bound to a channel of the selected devices in the right
 direction (an input row to an input, a drive row to an output), no two rows to one channel, and
-all in one timing family. An enabled input row whose Range x Sensitivity asks for more volts than
+all in one timing family. A DT9837A or LAN-XI station is held to the same rules but the last: the
+one is a single device, and the modules of the other keep time by PTP, which the arm checks. An enabled input row whose Range x Sensitivity asks for more volts than
 its device measures is refused `range_over_input`, naming the largest Range that fits; the check
 runs only for a device whose input ranges the scan read, and the arm checks the same limit again
 when it opens the devices. Selecting another station checks the table again: `channels.get`
