@@ -19,7 +19,7 @@
 //! schedule (`LevelSchedule`), the kinematic monitor, the law clock, and the
 //! generalized drive synthesizer.
 
-use crate::config::{ConfigError, ControlSpace, FrfMode, MimoConfig};
+use crate::config::{ConfigError, ControlSpace, FrfMode, MimoConfig, VirtualLimit};
 use crate::estimate::{Estimate, SdmEstimator};
 use crate::guards::{self, DriveFactors};
 use crate::law::{guarded_call, Miss};
@@ -283,6 +283,9 @@ pub struct MimoRandomService {
     /// Physical FRF of the controls and of the limit channels.
     frf_c: Option<MatrixStack>,
     frf_l: Option<MatrixStack>,
+    /// The virtual limits' rows (one per limit, by the controls), empty with none.
+    virtual_rows: Option<MatrixStack>,
+    virtual_trace: VirtualLimitTrace,
     /// The FRF the law sees (control space by law drives), held or updated.
     frf_law: Option<MatrixStack>,
     frf_law_ident: Option<MatrixStack>,
@@ -380,6 +383,51 @@ pub struct Kept {
     pub law_calls: Vec<KeptLawCall>,
 }
 
+/// What the virtual limits did and measured over a run, line-major
+/// (`lines * limits`), for the run's record.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct VirtualLimitTrace {
+    pub limits: usize,
+    /// Loops whose proposed drive was predicted over the limit's ceiling.
+    pub loops_acted: Vec<u32>,
+    /// The measured PSD of the last loop at full level, and the highest of any loop
+    /// at full level; NaN with none.
+    pub psd_last: Vec<f64>,
+    pub psd_highest: Vec<f64>,
+}
+
+impl VirtualLimitTrace {
+    fn new(limits: usize, lines: usize) -> Self {
+        VirtualLimitTrace {
+            limits,
+            loops_acted: vec![0; lines * limits],
+            psd_last: vec![f64::NAN; lines * limits],
+            psd_highest: vec![f64::NAN; lines * limits],
+        }
+    }
+}
+
+/// The virtual limits' weights as one matrix, a row per limit: on one line when
+/// every limit's are, else one per line. `None` with no virtual limit.
+fn stack_rows(limits: &[VirtualLimit], lines: usize) -> Option<MatrixStack> {
+    let n_c = limits.first()?.weights.cols();
+    let tl = if limits.iter().all(|l| l.weights.lines() == 1) {
+        1
+    } else {
+        lines
+    };
+    let mut out = MatrixStack::zeros(tl, limits.len(), n_c);
+    for (i, l) in limits.iter().enumerate() {
+        for line in 0..tl {
+            let from = if l.weights.lines() == 1 { 0 } else { line };
+            for c in 0..n_c {
+                out.set(line, i, c, l.weights.get(from, 0, c));
+            }
+        }
+    }
+    Some(out)
+}
+
 /// The `n` by `n` identity on one line.
 fn identity1(n: usize) -> MatrixStack {
     MatrixStack::identity(1, n)
@@ -468,6 +516,8 @@ impl MimoRandomService {
             ControlSpace::Physical => None,
             ControlSpace::Virtual { response } => Some(response.clone()),
         };
+        let virtual_rows = stack_rows(&cfg.virtual_limits, lines);
+        let virtual_trace = VirtualLimitTrace::new(cfg.virtual_limits.len(), lines);
         let t_drive = cfg.drive_transform.clone();
         let t_drive_pinv = match &t_drive {
             Some(t) if t.lines() == 1 => {
@@ -564,6 +614,8 @@ impl MimoRandomService {
             live: LiveIdent::default(),
             frf_c: None,
             frf_l: None,
+            virtual_rows,
+            virtual_trace,
             frf_law: None,
             frf_law_ident: None,
             frf_c_in_force: None,
@@ -750,6 +802,10 @@ impl MimoRandomService {
     /// What the law and guards did, last loop.
     pub fn guard_summary(&self) -> &GuardSummary {
         &self.guards_last
+    }
+    /// What the virtual limits did and measured so far.
+    pub fn virtual_limit_trace(&self) -> &VirtualLimitTrace {
+        &self.virtual_trace
     }
     pub fn law_stats(&self) -> LawStats {
         self.law_stats
@@ -1461,29 +1517,80 @@ impl MimoRandomService {
             .collect()
     }
 
-    /// Limit channels measured against their ceilings plus margin (`level_db`
-    /// referred). Returns `false` when the run aborted.
+    /// Limit channels and virtual limits measured against their ceilings plus margin
+    /// (`level_db` referred). Returns `false` when the run aborted.
     fn limit_aborts(&mut self, est: &Estimate, level_db: f64) -> bool {
-        if self.n_l == 0 {
-            return true;
-        }
         let nr = self.n_c + self.n_l;
         let p = 10f64.powf(level_db / 10.0);
-        for (i, l) in self.cfg.limits.clone().iter().enumerate() {
-            let margin = 10f64.powf(l.abort_margin_db / 10.0);
+        let mut trip = None;
+        'channels: for (i, l) in self.cfg.limits.iter().enumerate() {
             for line in self.band.0..self.band.1 {
                 let m = est.auto[line * nr + self.n_c + i];
-                let c = l.ceiling(line) * p * margin;
-                if m > c {
-                    let over_db = 10.0 * (m / (l.ceiling(line) * p)).log10();
-                    self.abort(MimoTripKind::Limit {
-                        channel_index: l.channel_index,
-                        line,
-                        over_db,
+                if let Some(over) = over_limit(m, l.ceiling(line) * p, l.abort_margin_db) {
+                    trip = Some(match over {
+                        Some(over_db) => MimoTripKind::Limit {
+                            channel_index: l.channel_index,
+                            line,
+                            over_db,
+                        },
+                        None => not_a_number(&format!("limit channel {}", l.channel_index), line),
                     });
-                    return false;
+                    break 'channels;
                 }
             }
+        }
+        if let Some(kind) = trip {
+            self.abort(kind);
+            return false;
+        }
+        self.virtual_limit_aborts(est, p)
+    }
+
+    /// The virtual limits, from the same estimate's control spectral matrix
+    /// (`w G_cc w^H`), judged as the limit channels are. Runs after every other check
+    /// of the segment. `p` is the level as a power factor.
+    fn virtual_limit_aborts(&mut self, est: &Estimate, p: f64) -> bool {
+        let Some(rows) = &self.virtual_rows else {
+            return true;
+        };
+        let nv = rows.rows();
+        let g = match pool::congruence(rows, &est.g_cc, self.band) {
+            Ok(g) => g,
+            Err(e) => {
+                self.abort(MimoTripKind::Plant {
+                    message: format!("the virtual limits could not be computed ({e})"),
+                });
+                return false;
+            }
+        };
+        let mut trip = None;
+        for (i, l) in self.cfg.virtual_limits.iter().enumerate() {
+            for line in self.band.0..self.band.1 {
+                let m = g.get(line, i, i).re;
+                if self.state == MimoState::FullLevel {
+                    let k = line * nv + i;
+                    let t = &mut self.virtual_trace;
+                    t.psd_last[k] = m / p;
+                    t.psd_highest[k] = t.psd_highest[k].max(m / p);
+                }
+                if trip.is_some() {
+                    continue;
+                }
+                if let Some(over) = over_limit(m, l.ceiling(line) * p, l.abort_margin_db) {
+                    trip = Some(match over {
+                        Some(over_db) => MimoTripKind::VirtualLimit {
+                            label: l.label.clone(),
+                            line,
+                            over_db,
+                        },
+                        None => not_a_number(&format!("virtual limit \"{}\"", l.label), line),
+                    });
+                }
+            }
+        }
+        if let Some(kind) = trip {
+            self.abort(kind);
+            return false;
         }
         true
     }
@@ -1797,13 +1904,45 @@ impl MimoRandomService {
         self.adopt_identification(set, false)
     }
 
+    /// The identified response at every limit: the limit channels' rows, then each
+    /// virtual limit's weights times the controls' rows. One that is not finite in
+    /// the band is refused, so no run engages with a limit it cannot predict.
+    fn limit_frf(&self, frf: &MatrixStack, h_c: &MatrixStack) -> Result<MatrixStack, MimoError> {
+        let channels = crate::estimate::rows(frf, self.n_c..self.n_c + self.n_l);
+        let Some(rows) = &self.virtual_rows else {
+            return Ok(channels);
+        };
+        let combined = la(pool::frf_transform(rows, h_c, None, self.band))?;
+        let nv = rows.rows();
+        let mut out = MatrixStack::zeros(self.lines, self.n_l + nv, self.n_d);
+        for line in self.band.0..self.band.1 {
+            for d in 0..self.n_d {
+                for i in 0..self.n_l {
+                    out.set(line, i, d, channels.get(line, i, d));
+                }
+                for i in 0..nv {
+                    let v = combined.get(line, i, d);
+                    if !(v.re.is_finite() && v.im.is_finite()) {
+                        return Err(MimoError::Blocked(format!(
+                            "the identified response of virtual limit \"{}\" is not a number on \
+                             line {line}, so the limit cannot be kept; identify again",
+                            self.cfg.virtual_limits[i].label
+                        )));
+                    }
+                    out.set(line, self.n_l + i, d, v);
+                }
+            }
+        }
+        Ok(out)
+    }
+
     fn adopt_identification(
         &mut self,
         set: IdentificationSet,
         loaded: bool,
     ) -> Result<(), MimoError> {
         let h_c = crate::estimate::rows(&set.frf, 0..self.n_c);
-        let h_l = crate::estimate::rows(&set.frf, self.n_c..self.n_c + self.n_l);
+        let h_l = self.limit_frf(&set.frf, &h_c)?;
         let frf_law = self.frf_to_law(&h_c)?;
         if self.n_r > self.n_u {
             let ach = la(pool::projection_achievable(
@@ -1890,6 +2029,19 @@ impl MimoRandomService {
                 "name at least one control to exclude and keep at least one to control".into(),
             ));
         }
+        // A virtual limit reads the control: without it the limit would be another one.
+        for l in &self.cfg.virtual_limits {
+            let reads = |i: usize| {
+                (0..l.weights.lines()).any(|k| l.weights.get(k, 0, i) != C64::new(0.0, 0.0))
+            };
+            if let Some(&i) = drop.iter().find(|&&i| reads(i)) {
+                return Err(MimoError::Blocked(format!(
+                    "virtual limit \"{}\" is computed from control channel {}; change the limit \
+                     in the setup before excluding that control",
+                    l.label, self.cfg.controls[i]
+                )));
+            }
+        }
         let set = self.ident.clone().ok_or_else(|| {
             MimoError::BadState("there is no identification set to reduce".into())
         })?;
@@ -1966,6 +2118,16 @@ impl MimoRandomService {
             .map(|&i| self.response_slots[i])
             .chain(self.response_slots[n_c..].iter().copied())
             .collect();
+        for l in &mut self.cfg.virtual_limits {
+            let mut w = MatrixStack::zeros(l.weights.lines(), 1, keep.len());
+            for line in 0..w.lines() {
+                for (c, &i) in keep.iter().enumerate() {
+                    w.set(line, 0, c, l.weights.get(line, 0, i));
+                }
+            }
+            l.weights = w;
+        }
+        self.virtual_rows = stack_rows(&self.cfg.virtual_limits, lines);
         self.n_c = keep.len();
         self.n_r = keep.len();
         self.ls.div_streak = vec![0; self.n_r];
@@ -2338,7 +2500,7 @@ impl MimoRandomService {
             .collect();
         let mut played = requested;
         let cf = guards::apply_ceilings(&mut played, self.band, self.df_hz, &ceilings);
-        let (_, limited) = self.apply_limits(&mut played);
+        let limited = self.apply_limits(&mut played);
         let (drive_accel_rms, accel_control, accel_psd) = self.drive_accelerations(&played);
         let feasibility = if accel_psd.is_empty() {
             Vec::new()
@@ -2367,8 +2529,9 @@ impl MimoRandomService {
             repair: rep,
             capped: 0,
             ceiling_bound: cf.bound,
-            limited_lines: limited,
+            limited_lines: limited.lines,
             peak_change_db: 0.0,
+            virtual_limits: self.virtual_limits_acted(&limited),
         };
         self.ls.law_drive = drive_u;
         self.ls.drive_full = played;
@@ -2755,15 +2918,45 @@ impl MimoRandomService {
         self.last_miss = Some(miss);
     }
 
-    /// Limit the limit channels by uniform scaling per line (design 8.2).
-    fn apply_limits(&self, g: &mut HermitianStack) -> (Vec<f64>, usize) {
-        match &self.frf_l {
-            Some(h_l) if self.n_l > 0 => {
-                let limits = self.cfg.limits.clone();
-                guards::limit_responses(g, h_l, &|i, line| limits[i].ceiling(line), self.band)
-            }
-            _ => (vec![1.0; self.lines], 0),
+    /// Limit the limit channels and the virtual limits by uniform scaling per line
+    /// (design 8.2).
+    fn apply_limits(&self, g: &mut HermitianStack) -> guards::Limited {
+        let none = MatrixStack::zeros(self.lines, 0, self.n_d);
+        let h_l = self.frf_l.as_ref().unwrap_or(&none);
+        let c = &self.cfg;
+        let ceiling = |i: usize, line: usize| match c.limits.get(i) {
+            Some(l) => l.ceiling(line),
+            None => c.virtual_limits[i - self.n_l].ceiling(line),
+        };
+        guards::limit_lines(g, h_l, &ceiling, self.band)
+    }
+
+    /// Which virtual limits a limiting acted for, and where.
+    fn virtual_limits_acted(&self, l: &guards::Limited) -> Vec<VirtualLimitActed> {
+        let n = self.n_l + self.cfg.virtual_limits.len();
+        let mut out = Vec::new();
+        for (i, v) in self.cfg.virtual_limits.iter().enumerate() {
+            let over = |line: usize| l.over[line * n + self.n_l + i];
+            let hit: Vec<usize> = (self.band.0..self.band.1)
+                .filter(|&line| over(line) > 0.0)
+                .collect();
+            let (Some(&first_line), Some(&last_line)) = (hit.first(), hit.last()) else {
+                continue;
+            };
+            let worst_line =
+                hit.iter()
+                    .copied()
+                    .fold(first_line, |a, b| if over(b) > over(a) { b } else { a });
+            out.push(VirtualLimitActed {
+                label: v.label.clone(),
+                lines: hit.len(),
+                first_line,
+                last_line,
+                worst_line,
+                worst_over_db: Some(10.0 * over(worst_line).log10()).filter(|x| x.is_finite()),
+            });
         }
+        out
     }
 
     /// A usable law drive becomes the drive in force: checked, expanded, capped,
@@ -2793,7 +2986,12 @@ impl MimoRandomService {
         );
         let ceilings: Vec<f64> = self.cfg.drives.iter().map(|d| d.ceiling_vrms).collect();
         let cf = guards::apply_ceilings(&mut g, self.band, self.df_hz, &ceilings);
-        let (_, limited) = self.apply_limits(&mut g);
+        let limited = self.apply_limits(&mut g);
+        let (nl, nv) = (self.n_l, self.virtual_trace.limits);
+        for (k, n) in self.virtual_trace.loops_acted.iter_mut().enumerate() {
+            let (line, i) = (k / nv, k % nv);
+            *n += u32::from(limited.over[line * (nl + nv) + nl + i] > 0.0);
+        }
         self.law_stats.calls += 1;
         self.law_stats.capped_drive_lines += caps.bound as u64;
         self.law_stats.repaired_lines += rep.lines_repaired as u64;
@@ -2802,8 +3000,9 @@ impl MimoRandomService {
             repair: rep,
             capped: caps.bound,
             ceiling_bound: cf.bound,
-            limited_lines: limited,
+            limited_lines: limited.lines,
             peak_change_db: caps.peak_change_db,
+            virtual_limits: self.virtual_limits_acted(&limited),
         };
         let window = cap_window(self.cfg.protections.divergence_loops);
         for (h, f) in self.ls.cap_hist.iter_mut().zip(&caps.factors) {
@@ -3499,7 +3698,7 @@ impl MimoRandomService {
     /// operator can set, so a record says what the run did.
     pub fn config_json(&self) -> serde_json::Value {
         let c = &self.cfg;
-        serde_json::json!({
+        let mut v = serde_json::json!({
             "drives": c.drives.iter().map(|d| serde_json::json!({
                 "channel": d.channel_index,
                 "ceiling_vrms": d.ceiling_vrms,
@@ -3525,7 +3724,30 @@ impl MimoRandomService {
             "seed_budget_s": c.seed_budget_s,
             "soft_start_db": c.soft_start_db,
             "law_misses": c.law_guards.max_misses,
-        })
+        });
+        if !c.virtual_limits.is_empty() {
+            v["virtual_limits"] = c
+                .virtual_limits
+                .iter()
+                .map(|l| {
+                    let part = |f: fn(&C64) -> f64| -> Vec<Vec<f64>> {
+                        l.weights
+                            .data()
+                            .chunks(l.weights.cols())
+                            .map(|row| row.iter().map(f).collect())
+                            .collect()
+                    };
+                    serde_json::json!({
+                        "label": l.label,
+                        "weights_re": part(|w| w.re),
+                        "weights_im": part(|w| w.im),
+                        "ceiling": l.ceiling_psd,
+                        "abort_margin_db": l.abort_margin_db,
+                    })
+                })
+                .collect();
+        }
+        v
     }
 
     fn settings_json(&self) -> String {
@@ -3562,6 +3784,23 @@ impl MimoRandomService {
     /// The run's record folder, while records are being written.
     pub fn records_dir(&self) -> Option<PathBuf> {
         self.records.as_ref().map(|r| r.run_dir().to_path_buf())
+    }
+}
+
+/// Whether a measured PSD `m` is past `ceiling` plus its abort margin: `None` when it
+/// is not, else the decibels it is over the ceiling, or `Some(None)` when it is not a
+/// finite number, which counts as over.
+fn over_limit(m: f64, ceiling: f64, margin_db: f64) -> Option<Option<f64>> {
+    if !m.is_finite() {
+        return Some(None);
+    }
+    (m > ceiling * 10f64.powf(margin_db / 10.0)).then(|| Some(10.0 * (m / ceiling).log10()))
+}
+
+/// The trip of a limit whose measured level is not a finite number.
+fn not_a_number(what: &str, line: usize) -> MimoTripKind {
+    MimoTripKind::Plant {
+        message: format!("the measured level of {what} on line {line} is not a number"),
     }
 }
 
@@ -3784,11 +4023,122 @@ fn round_rate(hz: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        abort_count, checked_bands, envelope_counts, envelope_groups, tolerance_loop,
-        EnvelopeLimits,
-    };
-    use hertzforge_law_band_average_math::band_line_ranges;
+    use super::*;
+    use hertzforge_hal_sim::plants::StandardPlant;
+    use hertzforge_hal_sim::SimConfig;
+
+    /// A 4 x 4 run just built, on the simulator, with a limit channel (input 5) and a
+    /// virtual limit on the second control; ceilings of 1.
+    fn limited() -> MimoRandomService {
+        let (lines, band) = (1025, (20, 200));
+        let mut sdm = HermitianStack::zeros(lines, 4);
+        for line in band.0..band.1 {
+            for i in 0..4 {
+                sdm.set(line, i, i, C64::new(1.0, 0.0));
+            }
+        }
+        let mut table = ChannelTable::new();
+        for i in 1..=5 {
+            let mut c = hertzforge_channel_table::Channel::new(i);
+            c.role = if i == 5 {
+                ChannelRole::Monitor
+            } else {
+                ChannelRole::Control
+            };
+            table.channels.push(c);
+        }
+        for i in 101..=104 {
+            let mut c = hertzforge_channel_table::Channel::new(i);
+            c.role = ChannelRole::Drive;
+            table.channels.push(c);
+        }
+        let reference = crate::ReferenceSpec {
+            sdm,
+            tolerances: hertzforge_sdm::law::Tolerances::none(lines, 4),
+            band,
+            df_hz: 2.0,
+        };
+        let drives = (101..=104).map(|c| crate::DriveSpec::new(c, 1.0)).collect();
+        let mut cfg = MimoConfig::new(vec![1, 2, 3, 4], drives, reference);
+        cfg.records.enabled = false;
+        cfg.limits = vec![crate::LimitSpec {
+            channel_index: 5,
+            ceiling_psd: vec![1.0],
+            abort_margin_db: 3.0,
+        }];
+        let mut weights = MatrixStack::zeros(1, 1, 4);
+        weights.set(0, 0, 1, C64::new(1.0, 0.0));
+        cfg.virtual_limits = vec![VirtualLimit {
+            label: "second".into(),
+            weights,
+            ceiling_psd: vec![1.0],
+            abort_margin_db: 3.0,
+        }];
+        let mut loop_cfg = LoopConfig::demo_default();
+        loop_cfg.fs_hz = 4096.0;
+        loop_cfg.nfft = 2048;
+        let plant = StandardPlant::Modal4x4.build();
+        MimoRandomService::new(
+            cfg,
+            table,
+            loop_cfg,
+            Box::new(SimConfig::new().plant(plant.model).build()),
+            StationClass::HertzforgeSim,
+            std::env::temp_dir(),
+        )
+        .expect("the service builds")
+    }
+
+    #[test]
+    fn a_measured_level_that_is_not_a_number_aborts_as_over_its_ceiling() {
+        for (bad, on_channel) in [
+            (f64::NAN, true),
+            (f64::INFINITY, true),
+            (f64::NAN, false),
+            (f64::INFINITY, false),
+        ] {
+            let mut svc = limited();
+            svc.state = MimoState::Engaged;
+            let mut est = Estimate::zeros(svc.lines, 4, 5, 4);
+            assert!(svc.limit_aborts(&est, 0.0), "a quiet segment goes on");
+            if on_channel {
+                est.auto[50 * 5 + 4] = bad;
+            } else {
+                est.g_cc.set(50, 1, 1, C64::new(bad, 0.0));
+            }
+            assert!(!svc.limit_aborts(&est, 0.0));
+            assert_eq!(svc.state, MimoState::Aborted);
+            let words = svc.trip().expect("a trip").kind.words();
+            let name = if on_channel {
+                "limit channel 5"
+            } else {
+                "virtual limit \"second\""
+            };
+            assert!(
+                words.contains(name) && words.contains("not a number"),
+                "{words}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_limit_predicted_to_be_no_number_drives_nothing_on_its_line() {
+        let mut svc = limited();
+        let mut h = MatrixStack::zeros(svc.lines, 2, 4);
+        h.set(50, 1, 2, C64::new(f64::NAN, 0.0));
+        svc.frf_l = Some(h);
+        let mut g = HermitianStack::zeros(svc.lines, 4);
+        for line in svc.band.0..svc.band.1 {
+            g.set(line, 0, 0, C64::new(1.0, 0.0));
+        }
+        let limited = svc.apply_limits(&mut g);
+        assert_eq!(limited.lines, 1);
+        assert_eq!(g.get(50, 0, 0).re, 0.0);
+        assert_eq!(g.get(51, 0, 0).re, 1.0);
+        let acted = svc.virtual_limits_acted(&limited);
+        assert_eq!((acted[0].first_line, acted[0].last_line), (50, 50));
+        assert_eq!(acted[0].worst_over_db, None);
+    }
 
     /// Reference 1 on every line, abort lines at 6 dB and alarm lines at 3 dB
     /// either side.

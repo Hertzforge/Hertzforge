@@ -35,14 +35,14 @@ pub mod service;
 
 pub use config::{
     Caps, ConfigError, ControlSpace, DriveSpec, Estimation, FrfMode, Gates, Identification,
-    LimitSpec, MimoConfig, Protections, Records, ReferenceSpec,
+    LimitSpec, MimoConfig, Protections, Records, ReferenceSpec, VirtualLimit,
 };
 pub use quantities::{MimoQuantity, Series, ToleranceLoop, Trace};
 pub use report::{
     DivergenceMeasure, GateReport, LawLine, MimoEvent, MimoEventKind, MimoFaultReason, MimoReport,
-    MimoState, MimoStatus, MimoTripKind, MimoTripRecord, Prediction,
+    MimoState, MimoStatus, MimoTripKind, MimoTripRecord, Prediction, VirtualLimitActed,
 };
 pub use service::{
     setup_hash_of, IdentificationSet, JudgedLoop, Kept, KeptLawCall, KeptLoop, MimoError,
-    MimoRandomService,
+    MimoRandomService, VirtualLimitTrace,
 };

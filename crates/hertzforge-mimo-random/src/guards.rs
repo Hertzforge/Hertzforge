@@ -13,7 +13,8 @@
 //!   ceiling, by the same congruence with one factor per drive.
 //! - [`limit_responses`]: each limit channel's PSD, predicted as
 //!   `(H_l G_dd H_l^H)_ii`, is held under its ceiling by scaling the whole line
-//!   (design 8.2), which keeps every coherence and phase.
+//!   (design 8.2), which keeps every coherence and phase. A virtual limit is one
+//!   more row of `H_l`: its weights times the controls' rows.
 
 use crate::pool;
 use hertzforge_sdm::linalg::{RepairReport, PSD_CLAMP_REL, PSD_REJECT_REL};
@@ -307,47 +308,80 @@ pub fn predict_limits(h_l: &MatrixStack, g: &HermitianStack, band: (usize, usize
                     acc += (ha * g.get(line, a, b) * h_l.get(line, i, b).conj()).re;
                 }
             }
-            out[line * nl + i] = acc.max(0.0);
+            // A NaN stays NaN: `max` would read it as no response at all.
+            out[line * nl + i] = if acc < 0.0 { 0.0 } else { acc };
         }
     }
     out
 }
 
+/// What [`limit_lines`] did.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Limited {
+    /// The power factor per line (1 where nothing was done).
+    pub factors: Vec<f64>,
+    /// Lines limited.
+    pub lines: usize,
+    /// Per line and limit (line-major), the predicted PSD over its ceiling where it
+    /// was over: 0 where it was not, infinite where the prediction is not a finite
+    /// number.
+    pub over: Vec<f64>,
+}
+
 /// Scale each line whose predicted limit PSD exceeds its ceiling by
-/// `min_i ceiling_i / predicted_i`. Returns the factor per line (1 where nothing
-/// was done) and the lines limited.
+/// `min_i ceiling_i / predicted_i`. A prediction that is not a finite number counts
+/// as over any ceiling: nothing is driven on its line.
+pub fn limit_lines(
+    g: &mut HermitianStack,
+    h_l: &MatrixStack,
+    ceilings: &dyn Fn(usize, usize) -> f64,
+    band: (usize, usize),
+) -> Limited {
+    let lines = g.lines();
+    let nl = h_l.rows();
+    let mut out = Limited {
+        factors: vec![1.0; lines],
+        lines: 0,
+        over: vec![0.0; lines * nl],
+    };
+    if nl == 0 {
+        return out;
+    }
+    let pred = predict_limits(h_l, g, band);
+    for line in band.0..band.1 {
+        let mut s = 1.0f64;
+        for i in 0..nl {
+            let p = pred[line * nl + i];
+            let c = ceilings(i, line);
+            if !p.is_finite() {
+                out.over[line * nl + i] = f64::INFINITY;
+                s = 0.0;
+            } else if p > c && p > 0.0 {
+                out.over[line * nl + i] = p / c;
+                s = s.min(c / p);
+            }
+        }
+        if s < 1.0 {
+            out.factors[line] = s;
+            out.lines += 1;
+        }
+    }
+    if out.lines > 0 {
+        g.scale_lines(&out.factors).expect("one factor per line");
+    }
+    out
+}
+
+/// [`limit_lines`], returning the factor per line (1 where nothing was done) and the
+/// lines limited.
 pub fn limit_responses(
     g: &mut HermitianStack,
     h_l: &MatrixStack,
     ceilings: &dyn Fn(usize, usize) -> f64,
     band: (usize, usize),
 ) -> (Vec<f64>, usize) {
-    let lines = g.lines();
-    let nl = h_l.rows();
-    let mut factors = vec![1.0; lines];
-    if nl == 0 {
-        return (factors, 0);
-    }
-    let pred = predict_limits(h_l, g, band);
-    let mut limited = 0;
-    for line in band.0..band.1 {
-        let mut s = 1.0f64;
-        for i in 0..nl {
-            let p = pred[line * nl + i];
-            let c = ceilings(i, line);
-            if p > c && p > 0.0 {
-                s = s.min(c / p);
-            }
-        }
-        if s < 1.0 {
-            factors[line] = s;
-            limited += 1;
-        }
-    }
-    if limited > 0 {
-        g.scale_lines(&factors).expect("one factor per line");
-    }
-    (factors, limited)
+    let l = limit_lines(g, h_l, ceilings, band);
+    (l.factors, l.lines)
 }
 
 #[cfg(test)]
@@ -418,5 +452,24 @@ mod tests {
         assert_eq!(n, 6);
         assert!((f[3] - 0.25).abs() < 1e-12);
         assert!((g.get(3, 1, 1).re - 0.25).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_limit_prediction_that_is_not_a_number_drives_nothing_on_its_line() {
+        for bad in [f64::NAN, f64::INFINITY] {
+            let mut g = two_by_two(8, 1.0, 1.0, C64::new(0.0, 0.0));
+            let mut h = MatrixStack::zeros(8, 2, 2);
+            for l in 0..8 {
+                h.set(l, 0, 0, C64::new(0.5, 0.0));
+                h.set(l, 1, 1, C64::new(0.5, 0.0));
+            }
+            h.set(3, 1, 1, C64::new(bad, 0.0));
+            let r = limit_lines(&mut g, &h, &|_, _| 1.0, (1, 7));
+            assert_eq!(r.lines, 1);
+            assert_eq!(r.factors[3], 0.0);
+            assert!(r.over[3 * 2 + 1].is_infinite());
+            assert_eq!(g.get(3, 0, 0).re, 0.0);
+            assert_eq!(g.get(2, 0, 0).re, 1.0);
+        }
     }
 }
