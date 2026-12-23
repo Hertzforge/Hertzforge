@@ -16,7 +16,7 @@ wrong.
 | Delimited text (`.csv`, `.tsv`, `.txt`) | `delimited` | nothing, or `sample_rate` with no time column | An uneven time column is refused; `uneven='keep'` keeps it as given, gaps included |
 | MATLAB, any variables (`.mat`) | `mat_arrays`, always named | `data`, and `time`, `sample_rate` or `time_step` | Versions 5 to 7.3. `hertzforge.io.mat_arrays.arrays(path)` lists the arrays and their shapes |
 | WAV (`.wav`) | `wav` | `scale`, the value of full scale on each channel, and `units` | Integer and float samples. With no `scale` the values are fractions of full scale and have no unit |
-| RPC III (`.rsp`, `.drv`, `.tim`) | `rpc3` | nothing | Time histories in either byte order, 16-bit integer or 32-bit float |
+| RPC III (`.rsp`, `.drv`, `.tim`) | `rpc3` | nothing | Time histories of 16-bit integers; the variants read and refused are listed below |
 | NI TDMS (`.tdms`) | `tdms` | nothing, or `time` or `sample_rate` where channels carry no timing | Needs `pip install 'hertzforge[tdms]'`. Channels on different clocks come in as separate histories |
 
 `names`, `units` and `quantities` name the channels and state their units, one for every channel or
@@ -31,6 +31,13 @@ for array in mat_arrays.arrays('run.mat'):
 found = hertzforge.import_file('run.mat', format='mat_arrays', data='accel', time='t', units='g')
 history = found['time_data']
 ```
+
+An RPC III file is read with `FORMAT` `BINARY_IEEE_LITTLE_END`, `BINARY` (the same bytes) or
+`BINARY_IEEE_BIG_END`, and `DATA_TYPE` `SHORT_INTEGER`, which is also what a file with no `DATA_TYPE`
+holds. The big-endian form is read from the format's description; no file from another writer has
+been tried. Refused by name: any other `FORMAT`; `FLOATING_POINT` samples, since the description does
+not say whether their `SCALE` applies and gives no layout for older machines' floating point; half
+frames; a last group that is not filled out; and file types other than `TIME_HISTORY`.
 
 A history with uneven times holds them in `history.abscissa`. The analyses that need an even step
 refuse it.
@@ -66,6 +73,19 @@ A density's unit is a unit squared per hertz: `g²/Hz` or `(m/s²)²/Hz`. Each o
 A punch file has no units: state them with `units='in/s**2'`. What it holds is marked simulated, its
 comments begin `model prediction`, and everything derived from it stays simulated. Where a punch's
 header does not say its results by frequency are densities, `result='psd'` does.
+
+A punch is read under `$REAL OUTPUT` with these headers:
+
+| Header | Read as |
+|---|---|
+| `$DISPLACEMENTS`, `$VELOCITY`, `$ACCELERATION` under `$TIME = t`, or under `$POINT ID = n` with nothing after it | `TimeHistory` |
+| `$DISPLACEMENTS - PSD`, `$VELOCITY - PSDF`, `$ACCELERATION - PSDF` under `$FREQUENCY = f` or `$POINT ID = n IDENTIFIED BY FREQUENCY` | `Psd`, one for each `$RANDOM ID` |
+| `$DISPLACEMENTS`, `$VELOCITY`, `$ACCELERATION` by frequency | `Psd` with `result='psd'`, refused without it |
+
+Any other header of a displacement, velocity or acceleration is refused with the line quoted: an rms,
+an autocorrelation, `(MODAL)` results, a density worded another way, `IDENTIFIED BY TIME`, and a
+`$POINT ID = n` with nothing after it under a density or a `$RANDOM ID`. These headers come from one
+vendor's documentation, and another solver's may differ.
 
 Not read:
 

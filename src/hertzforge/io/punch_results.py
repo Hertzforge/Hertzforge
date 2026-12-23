@@ -5,21 +5,38 @@ histories, random response as spectral densities.
     found = hertzforge.import_file('random.pch', result='psd')
 
 `io.punch` reads the modes a punch file holds; this reads the grid point
-responses, ``DISPLACEMENT``, ``VELOCITY`` and ``ACCELERATION`` punched by a
-transient or a random solution. The layout is the vendors' published one:
-72 columns of data and an optional sequence number after them; ``$`` lines
-that name the output, its form and its subcase; then rows of a key, a
-point type and three translations, each followed by a ``-CONT-`` row of
-three rotations. The key is a time or a frequency under a header
-``$POINT ID = n IDENTIFIED BY TIME``, and a grid point under a header
-``$TIME = t`` or ``$FREQUENCY = f``. Both arrangements are read.
+responses punched by a transient or a random solution. The layout is one
+vendor's published one, and files from other solvers were not available to
+compare: 72 columns of data and an optional sequence number after them;
+``$`` lines that name the output, its form and its subcase or random id;
+then rows of a key, a point type and three translations, each followed by a
+``-CONT-`` row of three rotations.
 
-**What makes a density.** Results at frequencies under ``$REAL OUTPUT``
-are a random solution's, but that covers its densities, its running rms
-and its autocorrelation alike. They are read as densities where the
-output's header line says so (``PSD``, ``PSDF`` or ``POWER SPECTRAL``) or where
-the caller does with ``result='psd'``, and refused otherwise. Complex
-output, a frequency response, is refused.
+**Read**, under ``$REAL OUTPUT``:
+
+- the outputs ``$DISPLACEMENTS``, ``$VELOCITY`` and ``$ACCELERATION``, and
+  the densities ``$DISPLACEMENTS - PSD``, ``$VELOCITY - PSDF`` and
+  ``$ACCELERATION - PSDF``;
+- rows of grid points under ``$TIME = t`` or ``$FREQUENCY = f``;
+- rows of times under ``$POINT ID = n`` with nothing after it, and rows of
+  frequencies under ``$POINT ID = n IDENTIFIED BY FREQUENCY``.
+
+Results at frequencies are densities where the header says so or where the
+caller does with ``result='psd'``, and refused otherwise. Each
+``$RANDOM ID`` is an object of its own.
+
+**Refused**, with the header line quoted, because no published layout or
+file has shown what the rows hold:
+
+- any other header of a displacement, velocity or acceleration: an rms, a
+  cumulative rms, an autocorrelation, ``(MODAL)`` results, a density
+  worded another way;
+- ``$POINT ID = n IDENTIFIED BY`` anything but ``FREQUENCY``, ``TIME``
+  included;
+- ``$POINT ID = n`` with nothing after it under a density or a
+  ``$RANDOM ID``, whose rows are not at times;
+- curves punched by ``XYPUNCH``;
+- complex output, which is a frequency response.
 
 **Every object is a model's prediction, not a measurement**: its `source`
 is `SIM`, which everything derived from it keeps, and its comments begin
@@ -55,15 +72,21 @@ from .stated_units import unit_problem
 PREDICTION = 'model prediction'
 
 _NUMBER = r'([-+]?[0-9.]+(?:[EDed][-+]?\d+)?)'
-_POINT = re.compile(r'^\$POINT ID\s*=\s*(\d+)\s+IDENTIFIED BY\s+(\w+)', re.IGNORECASE)
+_POINT = re.compile(r'^\$POINT ID\s*=\s*(\d+)(?:\s+(\S.*))?$', re.IGNORECASE)
 _STEP = re.compile(r'^\$(TIME|FREQUENCY)\s*=\s*' + _NUMBER, re.IGNORECASE)
 _SUBCASE = re.compile(r'^\$SUBCASE ID\s*=\s*(\d+)', re.IGNORECASE)
+_RANDOM = re.compile(r'^\$RANDOM ID\s*=\s*(\d+)', re.IGNORECASE)
 _RESULT = re.compile(r'^\$(DISPLACEMENT|VELOCIT|ACCELERATION)', re.IGNORECASE)
-_DENSITY = re.compile(r'\bPSDF?\b|POWER SPECTRAL', re.IGNORECASE)
-_NOT_DENSITY = re.compile(r'\bC?RMS\b|\bAUTO|\bATOC\b|\bNO\b|ZERO CROSSING', re.IGNORECASE)
+#: the output headers read, and whether each is a density
+_HEADERS = {'DISPLACEMENTS': False, 'VELOCITY': False, 'ACCELERATION': False,
+            'DISPLACEMENTS - PSD': True, 'VELOCITY - PSDF': True,
+            'ACCELERATION - PSDF': True}
+#: a kind of random result named on a header line of its own
+_KIND = re.compile(r'\bPSDF?\b|POWER SPECTRAL|\bC?RMS\b|\bAUTO|\bATOC\b|ZERO CROSSING',
+                   re.IGNORECASE)
 _TOUCHING = re.compile(r'^(\s*[-+.\dEDed]*\d)([A-Z])(?=\s)')
 #: header lines that are not the name of an output
-_OTHER = re.compile(r'^\$(TITLE|SUBTITLE|LABEL|ELEMENT TYPE|RANDOM ID)\b', re.IGNORECASE)
+_OTHER = re.compile(r'^\$(TITLE|SUBTITLE|LABEL|ELEMENT TYPE)\b', re.IGNORECASE)
 _FORM = re.compile(r'^\$([\w-]+(?: [\w-]+)*) OUTPUT\b', re.IGNORECASE)
 
 #: each output's quantity, for a translation and for a rotation
@@ -79,7 +102,7 @@ def sniff(path: str | os.PathLike) -> bool:
     if os.path.splitext(str(path))[1].lower() != '.pch':
         return False
     head = text_head(path)
-    return head is not None and any(_POINT.match(line) or _STEP.match(line)
+    return head is not None and any(_POINT.match(line[:72].rstrip()) or _STEP.match(line)
                                     for line in head.splitlines())
 
 
@@ -90,15 +113,34 @@ def _float(token: str, line: int) -> float:
         raise ValueError(f'line {line}: {token!r} is not a number') from None
 
 
+def _refuse_unknown(says: str, keyed: str, by: str, random: int | None) -> None:
+    """Refuse rows under headers no published layout or file has shown, with
+    the header line quoted."""
+    if says not in _HEADERS:
+        raise ValueError(f"the header '${says}' is not one that is read; "
+                         f'{", ".join("$" + header for header in _HEADERS)} are')
+    if not by and keyed:
+        raise ValueError(f'the header {keyed!r} does not name a key that is read; '
+                         "'IDENTIFIED BY FREQUENCY', or nothing for times, does")
+    if by == 'TIME' and (_HEADERS[says] or random is not None):
+        under = f"'${says}'" + (f' with $RANDOM ID {random}' if random is not None else '')
+        raise ValueError(f'the header {keyed!r} is under {under}, a random result, and does '
+                         'not say its rows are at frequencies')
+
+
 def _blocks(path: str) -> tuple[dict[tuple, dict[tuple[int, float], list[float]]], set[str]]:
-    """({(subcase, output, by, says): {(grid, key): values}}, outputs left
-    out). `by` is TIME or FREQUENCY, `says` the output's header line."""
+    """({(subcase, random, output, by, says): {(grid, key): values}}, outputs
+    left out). `by` is TIME or FREQUENCY, `says` the output's header line.
+    `random` is the random id, or None, and `subcase` is None where a random
+    result states none."""
     found: dict[tuple, dict[tuple[int, float], list[float]]] = {}
     left: set[str] = set()
     output, says, form, subcase = None, '', '', 1
+    random: int | None = None
+    stated = False      # whether this output's header gave a subcase
     point: int | None = None
     step: float | None = None
-    by = ''
+    by, keyed = '', ''
     row: list[float] | None = None
     with open(path, errors='replace') as f:
         for number, line in enumerate(f, start=1):
@@ -106,43 +148,61 @@ def _blocks(path: str) -> tuple[dict[tuple, dict[tuple[int, float], list[float]]
             if line.startswith('$'):
                 row = None
                 if match := _RESULT.match(line):
-                    output, says = match.group(1).upper(), line[1:].strip()
-                    point, step = None, None
+                    output, says = match.group(1).upper(), ' '.join(line[1:].upper().split())
+                    point, step, by, keyed = None, None, '', ''
+                    random, stated = None, False
                 elif match := _SUBCASE.match(line):
-                    subcase = int(match.group(1))
+                    subcase, stated = int(match.group(1)), True
+                elif match := _RANDOM.match(line):
+                    random = int(match.group(1))
                 elif match := _POINT.match(line):
-                    point, by, step = int(match.group(1)), match.group(2).upper(), None
+                    point, step, keyed = int(match.group(1)), None, line
+                    # with nothing after the id the rows are at times
+                    by = {'': 'TIME', 'IDENTIFIED BY FREQUENCY': 'FREQUENCY'}.get(
+                        ' '.join((match.group(2) or '').upper().split()), '')
                 elif match := _STEP.match(line):
                     step, by = _float(match.group(2), number), match.group(1).upper()
-                    point = None
+                    point, keyed = None, line
                 elif match := _FORM.match(line):
                     form = match.group(1).upper()
-                elif output is not None and _DENSITY.search(line):
-                    # the kind of random result on a header line of its own
-                    says = f'{says} {line[1:].strip()}'
-                elif not _OTHER.match(line):
+                elif _OTHER.match(line):
+                    pass
+                elif output is not None and _KIND.search(line):
+                    # not a layout that is known: refused when its rows come
+                    says = f'{says} {line.strip()}'
+                else:
                     # another output's name: its rows are not grid motion
                     output, point, step = None, None, None
                     left.add(line[1:].split('=')[0].strip())
                 continue
-            if output is None or not line.strip() or (point is None and step is None):
+            if output is None or not line.strip():
                 continue
-            if form and form != 'REAL':
+            keyless = point is None and step is None
+            if not keyless and form and form != 'REAL':
                 raise ValueError(f'line {number}: the results are {form.lower()} output, a '
                                  'frequency response, which is not read; a transient or a '
                                  'density is')
+            try:
+                _refuse_unknown(says, keyed, by, random)
+            except ValueError as error:
+                raise ValueError(f'line {number}: {error}') from None
+            if keyless:
+                left.add(f'{says} with no time or frequency')
+                continue
             # a long key may fill its field up to the point type
             fields = _TOUCHING.sub(r'\1 \2', line).split()
             if fields[0] == '-CONT-':
                 if row is not None:
                     row.extend(_float(token, number) for token in fields[1:])
                 continue
-            if len(fields) < 5:
-                raise ValueError(f'line {number}: a result row is a key, a point type and '
-                                 f'three values, and this one has {len(fields)} fields')
-            if fields[1].upper() != 'G':
+            kind = fields[1].upper() if len(fields) > 1 else ''
+            if kind.isalpha() and kind != 'G':
+                # a scalar point, whose row may hold one value
                 row = None
                 continue
+            if kind != 'G' or len(fields) < 5:
+                raise ValueError(f'line {number}: a result row is a key, a point type and '
+                                 f'three values, and this one has {len(fields)} fields')
             row = [_float(token, number) for token in fields[2:]]
             if point is not None:
                 key = (point, _float(fields[0], number))
@@ -150,7 +210,8 @@ def _blocks(path: str) -> tuple[dict[tuple, dict[tuple[int, float], list[float]]
                 key = (int(fields[0]), step)
             else:
                 raise ValueError(f'line {number}: {fields[0]!r} is not a grid point')
-            held = found.setdefault((subcase, output, by, says), {})
+            case = subcase if stated or random is None else None
+            held = found.setdefault((case, random, output, by, says), {})
             if key in held:
                 raise ValueError(f'line {number}: grid {key[0]} has a second result at '
                                  f'{key[1]:g}')
@@ -198,15 +259,15 @@ def load(path: str | os.PathLike, result: str | None = None,
     -------
     TimeHistory, Psd or dict
         The one object the file holds, or a dict of them, one for each
-        output and subcase.
+        output, subcase and random id.
 
     Raises
     ------
     ValueError
-        For complex output, results at frequencies that nothing says are
-        densities, a grid with a time or frequency missing, a row that
-        cannot be read (by line), a unit of another quantity, and a file
-        with no grid point responses.
+        For a header the module docstring lists as refused, results at
+        frequencies that nothing says are densities, a grid with a time or
+        frequency missing, a row that cannot be read (by line), a unit of
+        another quantity, and a file with no grid point responses.
     """
     from ..core.data import SIM, Psd, Specification, TimeHistory
 
@@ -220,9 +281,11 @@ def load(path: str | os.PathLike, result: str | None = None,
         found, left = _blocks(path)
         if not found:
             raise ValueError('the punch file holds no displacement, velocity or '
-                             'acceleration of a grid point by time or frequency')
-        known = {tag for output in found for tag in _QUANTITIES[output[1]]}
-        translations = {_QUANTITIES[output[1]][0] for output in found}
+                             'acceleration of a grid point by time or frequency'
+                             + (f'; its headers are {", ".join(map(repr, sorted(left)))}'
+                                if left else ''))
+        known = {tag for output in found for tag in _QUANTITIES[output[2]]}
+        translations = {_QUANTITIES[output[2]][0] for output in found}
         stated: dict[str, str] = {}
         if isinstance(units, str):
             if len(translations) > 1:
@@ -239,18 +302,15 @@ def load(path: str | os.PathLike, result: str | None = None,
                 raise ValueError(f'units: {_WORDS.get(tag, tag)} is stated in {unit!r}, '
                                  f'which {reason}')
         bare: set[str] = set()
-        for (subcase, output, by, says), held in found.items():
+        for (subcase, random, output, by, says), held in found.items():
             quantity = _QUANTITIES[output]
             word = _WORDS.get(quantity[0], quantity[0])
-            which = f'{word}, subcase {subcase}'
-            if by == 'FREQUENCY' and result != 'psd' and (
-                    _NOT_DENSITY.search(says) or not _DENSITY.search(says)):
-                raise ValueError(f'the {which} is by frequency under the header {says!r}, '
+            which = ', '.join([word, *([f'subcase {subcase}'] if subcase is not None else []),
+                               *([f'random {random}'] if random is not None else [])])
+            if by == 'FREQUENCY' and result != 'psd' and not _HEADERS[says]:
+                raise ValueError(f"the {which} is by frequency under the header '${says}', "
                                  'which does not say it is a spectral density; if it is, '
                                  "give result='psd'")
-            if by not in ('TIME', 'FREQUENCY'):
-                raise ValueError(f'the {which} is identified by {by}, not by time or '
-                                 'frequency')
             try:
                 abscissa, dofs, values, turning = _gathered(held)
             except ValueError as error:

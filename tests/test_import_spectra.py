@@ -2,7 +2,7 @@
 Nastran punch file holds: what comes in, how it is marked, and what is
 refused.
 
-The punch fixtures are written by hand from the public layout, with the
+The punch fixtures are written by hand from one vendor's public layout, with the
 sequence numbers a solver writes in columns 73-80.
 """
 
@@ -169,18 +169,24 @@ def value(grid, component, key):
 
 
 def punch(path, output, by, keys, *, grids=(1, 5), form='REAL', by_grid=True, subcase=1,
-          append=False):
+          random=None, says=None, scale=1.0, append=False):
+    """A punch as documented: a point's rows are at times where nothing
+    follows its id. `random` writes a random id in place of the subcase, and
+    `says` other words after the point's id."""
     lines = ['$TITLE   = SYNTHETIC', '$SUBTITLE=', '$LABEL   =', f'${output}',
-             f'${form} OUTPUT', f'$SUBCASE ID = {subcase:11d}']
+             f'${form} OUTPUT', f'$SUBCASE ID = {subcase:11d}' if random is None
+             else f'$RANDOM ID = {random:11d}']
+    if says is None:
+        says = '' if by == 'TIME' else f'IDENTIFIED BY {by}'
 
     def row(first, grid, key):
-        v = [value(grid, k, key) for k in range(6)]
+        v = [scale * value(grid, k, key) for k in range(6)]
         return [f'{first:<17}G' + ''.join(f'{x:18.6E}' for x in v[:3]),
                 '-CONT-            ' + ''.join(f'{x:18.6E}' for x in v[3:])]
 
     if by_grid:
         for grid in grids:
-            lines.append(f'$POINT ID = {grid:11d}  IDENTIFIED BY {by}')
+            lines.append(f'$POINT ID = {grid:11d}  {says}')
             for key in keys:
                 lines += row(f'{key:17.6E}', grid, key)
     else:
@@ -222,6 +228,72 @@ def test_a_punched_random_response_reads_as_a_density(tmp_path):
     assert psd.ordinate_dim[row] == 'acceleration**2/frequency'
     np.testing.assert_allclose(np.real(psd.ordinate[row]), value(5, 2, LINES) * INCH ** 2,
                                rtol=1e-6)
+
+
+@pytest.mark.parametrize('output', ['ACCELERATION - PSDF', 'VELOCITY - PSDF',
+                                    'DISPLACEMENTS - PSD'])
+def test_each_random_id_is_a_density_of_its_own(tmp_path, output):
+    path = punch(tmp_path / 'run.pch', output, 'FREQUENCY', LINES, by_grid=False, random=3)
+    punch(path, output, 'FREQUENCY', LINES, by_grid=False, random=4, scale=2.0, append=True)
+    found, _ = noted(lambda: hertzforge.import_file(str(path)))
+    word = output.split()[0].lower().rstrip('s')
+    assert set(found) == {f'psd - {word}, random 3', f'psd - {word}, random 4'}
+    for name, scale in ((f'psd - {word}, random 3', 1.0), (f'psd - {word}, random 4', 2.0)):
+        row = found[name].response_dof.index('5Y+')
+        # printed to seven figures
+        np.testing.assert_allclose(np.real(found[name].ordinate[row]),
+                                   scale * value(5, 1, LINES), rtol=1e-6)
+
+
+@pytest.mark.parametrize('output, options, said', [
+    ('ACCELERATION', {'says': 'IDENTIFIED BY TIME'},
+     r"'\$POINT ID = +1  IDENTIFIED BY TIME'"),
+    ('ACCELERATION', {'says': 'IDENTIFIED BY MODE'}, 'IDENTIFIED BY MODE'),
+    ('ACCELERATION - PSDF', {}, r"'\$POINT ID = +1' is under '\$ACCELERATION - PSDF'"),
+    ('ACCELERATION', {'random': 3}, r'with \$RANDOM ID 3'),
+    ('DISPLACEMENTS (MODAL)', {}, r"'\$DISPLACEMENTS \(MODAL\)' is not one that is read"),
+    ('ACCELERATION - RMS', {}, r"'\$ACCELERATION - RMS'"),
+    ('ACCELERATION - CRMS', {'by': 'FREQUENCY'}, r"'\$ACCELERATION - CRMS'"),
+    ('ACCELERATION - AUTO', {}, r"'\$ACCELERATION - AUTO'"),
+    ('ACCELERATION POWER SPECTRAL DENSITY', {'by': 'FREQUENCY'},
+     r"'\$ACCELERATION POWER SPECTRAL DENSITY'"),
+    ('ACCELERATION\n$PSDF', {'by': 'FREQUENCY'}, r"'\$ACCELERATION \$PSDF'"),
+])
+def test_a_punch_header_no_document_shows_is_refused_with_its_line(tmp_path, output, options,
+                                                                   said):
+    options = dict(options)
+    path = punch(tmp_path / 'run.pch', output.split('\n')[0], options.pop('by', 'TIME'),
+                 STEPS, **options)
+    path.write_text(path.read_text().replace('$REAL OUTPUT', '\n'.join(
+        [*output.split('\n')[1:], '$REAL OUTPUT'])))
+    assert punch_results.sniff(path)
+    for result in (None, 'psd'):
+        with pytest.raises(ValueError, match=f'run.pch: line .*{said}'):
+            hertzforge.import_file(str(path), format='punch_results', result=result)
+
+
+def test_punched_curves_are_refused_by_their_header(tmp_path):
+    # the layout of these is not known; whatever it is, nothing is read from it
+    path = tmp_path / 'run.pch'
+    path.write_text('$XYPUNCH SYNTHETIC\n         1      1.000000E+00      2.000000E+00\n')
+    with pytest.raises(ValueError, match="holds no displacement.*'XYPUNCH SYNTHETIC'"):
+        hertzforge.import_file(str(path), format='punch_results')
+
+
+def test_a_scalar_point_of_one_value_is_left_out(tmp_path):
+    path = punch(tmp_path / 'run.pch', 'ACCELERATION', 'TIME', STEPS, by_grid=False)
+    lines = []
+    for line in path.read_text().splitlines():
+        lines.append(line)
+        if line.startswith('$TIME'):
+            lines.append(f'{7:10d}       S{1.5:18.6E}')
+    path.write_text('\n'.join(lines) + '\n')
+    history, _ = noted(lambda: hertzforge.import_file(str(path)))
+    assert {dof[0] for dof in history.response_dof} == {'1', '5'}
+    # a grid point's row that short is still an error
+    path.write_text(path.read_text().replace('       S', '       G'))
+    with pytest.raises(ValueError, match='line 8: a result row is'):
+        hertzforge.import_file(str(path))
 
 
 def test_results_by_frequency_that_do_not_say_density_wait_for_the_caller(tmp_path):

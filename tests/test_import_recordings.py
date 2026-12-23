@@ -211,52 +211,55 @@ def test_a_wav_cut_short_is_refused_with_both_counts(tmp_path):
 
 # ---- RPC III -------------------------------------------------------------------------
 
-def rpc_file(path, values, *, order='<', integer=True, frame=64, group=128, fill=True,
+def rpc_file(path, values, *, order='<', frame=64, group=128, fill=True,
              scales=(0.01, 0.002), blocks=5, **changes):
     """An RPC III file from the published layout: `values` (channels,
-    samples) in the unit, stored in groups of `group` samples a channel."""
+    samples) in the unit, stored as 16-bit counts in groups of `group`
+    samples a channel, the last group filled out with zeros."""
     channels, samples = values.shape
     head = {
-        'FORMAT': f'BINARY_IEEE_{"LITTLE" if order == "<" else "BIG"}_ENDIAN',
+        'FORMAT': f'BINARY_IEEE_{"LITTLE" if order == "<" else "BIG"}_END',
         'NUM_HEADER_BLOCKS': blocks, 'NUM_PARAMS': 0, 'FILE_TYPE': 'TIME_HISTORY',
-        'TIME_TYPE': 'RESPONSE', 'DELTA_T': repr(1 / RATE), 'CHANNELS': channels,
+        'DATA_TYPE': 'SHORT_INTEGER', 'DELTA_T': repr(1 / RATE), 'CHANNELS': channels,
         'PTS_PER_FRAME': frame, 'PTS_PER_GROUP': group, 'FRAMES': samples // frame,
-        'DATA_TYPE': 'SHORT_INTEGER' if integer else 'FLOATING_POINT'}
+        'HALF_FRAMES': 0, 'INT_FULL_SCALE': 32752}
     for k, (name, unit) in enumerate(zip(('101Z+', 'Load'), ('g', 'N'))):
         head |= {f'DESC.CHAN_{k + 1}': name, f'UNITS.CHAN_{k + 1}': unit,
-                 f'SCALE.CHAN_{k + 1}': scales[k] if integer else 1.0}
+                 f'SCALE.CHAN_{k + 1}': scales[k]}
     head |= changes
     head = {k: v for k, v in head.items() if v is not None}
     head['NUM_PARAMS'] = len(head)
     raw = b''.join(str(k).encode().ljust(32, b'\0') + str(v).encode().ljust(96, b'\0')
                    for k, v in head.items()).ljust(512 * blocks, b'\0')
-    stored = (np.round(values / np.array(scales)[:, None]).astype(f'{order}i2') if integer
-              else values.astype(f'{order}f4'))
+    stored = np.round(values / np.array(scales)[:, None]).astype(f'{order}i2')
     for at in range(0, samples, group):
         for row in stored:
             part = row[at:at + group]
             if fill:
-                # what fills out a group is not data: a value no channel holds
-                part = np.concatenate([part, np.full(group - len(part), 7777,
-                                                     dtype=stored.dtype)])
+                part = np.concatenate([part, np.zeros(group - len(part), stored.dtype)])
             raw += part.astype(stored.dtype).tobytes()
     path.write_bytes(raw)
     return path
 
 
-@pytest.mark.parametrize('order', ['<', '>'])
-@pytest.mark.parametrize('integer', [True, False])
-@pytest.mark.parametrize('fill', [True, False])
-def test_an_rpc_file_reads_channel_by_channel(tmp_path, order, integer, fill):
+@pytest.mark.parametrize('order, changes', [
+    ('<', {}),
+    ('>', {}),
+    ('<', {'FORMAT': 'BINARY'}),
+    ('<', {'DATA_TYPE': None}),
+    ('>', {'DATA_TYPE': None}),
+], ids=['little', 'big', 'BINARY', 'no DATA_TYPE', 'big, no DATA_TYPE'])
+def test_an_rpc_file_reads_channel_by_channel(tmp_path, order, changes):
     # 192 samples in groups of 128: the second group is half filled
     values = TWO[:, :192]
-    path = rpc_file(tmp_path / 'run.rsp', values, order=order, integer=integer, fill=fill)
+    path = rpc_file(tmp_path / 'run.rsp', values, order=order, **changes)
     found, notes = read(path)
     history = found['time_data']
     assert history.response_dof == ['101Z+', 'Load']
     assert history.ordinate_unit == ['g', 'N'] and history.sample_rate == RATE
-    # half a count of each channel's scale, or single precision
-    allowed = np.array([[0.005], [0.001]]) if integer else np.array([[1e-7], [3e-7]])
+    assert history.ordinate.shape == (2, 192), 'the zeros that fill a group are not data'
+    # half a count of each channel's scale
+    allowed = np.array([[0.005], [0.001]])
     assert (np.abs(history.ordinate / [[G], [1.0]] - values) <= allowed * 1.001).all()
     assert list(found['channel_table']['channel_type']) == ['acceleration', 'force']
     assert notes == []
@@ -270,7 +273,10 @@ def test_an_rpc_file_of_many_groups_keeps_each_channel_whole(tmp_path):
 
 
 @pytest.mark.parametrize('changes, said', [
-    ({'FORMAT': 'BINARY'}, 'FORMAT is BINARY'),
+    ({'FORMAT': 'ASCII'}, 'FORMAT is ASCII'),
+    ({'FORMAT': 'BINARY_IEEE_LITTLE_ENDIAN'}, 'FORMAT is BINARY_IEEE_LITTLE_ENDIAN,'),
+    ({'DATA_TYPE': 'FLOATING_POINT'}, 'DATA_TYPE is FLOATING_POINT.*SCALE'),
+    ({'DATA_TYPE': 'LONG_INTEGER'}, 'DATA_TYPE is LONG_INTEGER'),
     ({'FILE_TYPE': 'HISTOGRAM'}, 'FILE_TYPE is HISTOGRAM'),
     ({'DELTA_T': None}, 'no DELTA_T'),
     ({'DELTA_T': 'fast'}, "DELTA_T is 'fast'"),
@@ -285,6 +291,12 @@ def test_an_rpc_file_that_is_not_right_is_refused_by_name(tmp_path, changes, sai
     path = rpc_file(tmp_path / 'run.rsp', TWO, **changes)
     assert rpc3.sniff(path)
     with pytest.raises(ValueError, match=f'run.rsp.*{said}'):
+        read(path)
+
+
+def test_an_rpc_file_whose_last_group_is_short_is_refused(tmp_path):
+    path = rpc_file(tmp_path / 'run.rsp', TWO[:, :192], fill=False)
+    with pytest.raises(ValueError, match='run.rsp: the last group is not filled out.*768 bytes'):
         read(path)
 
 
