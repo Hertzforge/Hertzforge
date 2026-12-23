@@ -161,6 +161,17 @@ _compressing: contextvars.ContextVar[bool] = contextvars.ContextVar(
 _fingerprinting: contextvars.ContextVar[bool] = contextvars.ContextVar(
     'fingerprinting', default=False)
 
+#: the large arrays of the object being read as it would be saved
+#: (`as_saved`), by their place in the file; None for a save
+_beside: contextvars.ContextVar[dict[str, np.ndarray] | None] = contextvars.ContextVar(
+    'beside', default=None)
+
+#: the smallest array `as_saved` leaves where it is instead of copying
+BESIDE_FROM_BYTES = 2**20
+
+#: how much of an array is hashed at a time
+HASH_BYTES = 8 * 2**20
+
 
 @contextlib.contextmanager
 def compressed(on: bool = True) -> Iterator[None]:
@@ -290,6 +301,13 @@ def _write_array(group: h5py.Group, name: str, data: Any) -> None:
     """A numeric dataset, compressed when the save asks and the array is
     large enough (`compressed`)."""
     array = np.asarray(data)
+    beside = _beside.get()
+    if (beside is not None and array.nbytes >= BESIDE_FROM_BYTES
+            and array.dtype.kind in 'iufc'):
+        # its place and kind are in the file, its values where they already are
+        beside[f'{group.name}/{name}'.lstrip('/')] = array
+        group.create_dataset(name, shape=array.shape, dtype=array.dtype)
+        return
     if _fingerprinting.get() and (mapped := _mapping_of(array)) is not None:
         group.attrs[f'{name}@mapped'] = (
             f'{id(mapped)} {array.__array_interface__["data"][0]} '
@@ -1946,7 +1964,72 @@ def fingerprint(obj: Any) -> str:
         _fingerprinting.reset(token)
 
 
-def _tree_digest(f: h5py.File) -> str:
+@contextlib.contextmanager
+def as_saved(obj: Any) -> Iterator[tuple[h5py.File, dict[str, np.ndarray]]]:
+    """`obj` as saving would write it: an HDF5 file in memory, and beside it
+    the large arrays by their place in the file, which hold no values in the
+    file itself, so reading a large object does not copy it."""
+    import h5py
+
+    beside: dict[str, np.ndarray] = {}
+    # a name of its own: HDF5 opens no two files of one name at once, and two threads may read
+    # the same object
+    with h5py.File(f'as-saved-{uuid.uuid4().hex}', 'w', driver='core', backing_store=False) as f:
+        token = _beside.set(beside)
+        try:
+            save_into(obj, f)
+        finally:
+            _beside.reset(token)
+        yield f, beside
+
+
+def blocks(array: np.ndarray, most: int = HASH_BYTES) -> Iterator[np.ndarray]:
+    """An array's values in order, as contiguous pieces of at most `most`
+    bytes, so none of it is copied whole."""
+    if array.nbytes <= most or array.ndim == 0:
+        yield np.ascontiguousarray(array)
+    elif array.ndim == 1 or array[0].nbytes <= most:
+        rows = max(1, most // array[0].nbytes)
+        for at in range(0, len(array), rows):
+            yield np.ascontiguousarray(array[at:at + rows])
+    else:
+        for row in array:
+            yield from blocks(row, most)
+
+
+#: from what size `_scalar_text` writes a number with an exponent: 10 to the digits its kind
+#: holds, as numpy 2 does
+_POSITIONAL_BELOW = {'float16': 1e3, 'float32': 1e6, 'float64': 1e16}
+
+
+def _scalar_text(value: Any) -> str:
+    """What `repr` gives for a scalar under numpy 2, written here so that a
+    digest does not follow a numpy version or its print options."""
+    if isinstance(value, np.bool_):
+        return f'np.{bool(value)}_'
+    if isinstance(value, np.str_):
+        return f'np.str_({str(value)!r})'
+    if isinstance(value, np.bytes_):
+        return f'np.bytes_({bytes(value)!r})'
+    if isinstance(value, np.integer):
+        return f'np.{value.dtype.name}({int(value)})'
+    if isinstance(value, np.floating) and value.dtype.name in ('float16', 'float32', 'float64'):
+        size = abs(value)
+        if not np.isfinite(value):
+            said = str(float(value))
+        elif size == 0 or 1e-4 <= float(size) < _POSITIONAL_BELOW[value.dtype.name]:
+            said = np.format_float_positional(value, unique=True, trim='0')
+        else:
+            said = np.format_float_scientific(value, unique=True, trim='-', exp_digits=2)
+        return f'np.{value.dtype.name}({said})'
+    if isinstance(value, np.generic):       # rare in a file: its kind and its bytes
+        return f'{value.dtype.str}:{value.tobytes().hex()}'
+    return repr(value)
+
+
+def _tree_digest(f: h5py.File, beside: Mapping[str, np.ndarray] | None = None) -> str:
+    """The SHA-256 of everything in the file, in a fixed order, the values
+    of the arrays kept `beside` it (`as_saved`) read from there."""
     import h5py
 
     hasher = hashlib.sha256()
@@ -1954,12 +2037,13 @@ def _tree_digest(f: h5py.File) -> str:
     def add(value: Any) -> None:
         if isinstance(value, np.ndarray) and value.dtype.kind != 'O':
             hasher.update(value.dtype.str.encode())
-            hasher.update(repr(value.shape).encode())
-            hasher.update(np.ascontiguousarray(value).tobytes())
+            hasher.update(repr(tuple(int(n) for n in value.shape)).encode())
+            for block in blocks(value):
+                hasher.update(block.reshape(-1).view(np.uint8) if block.size else b'')
         elif isinstance(value, np.ndarray):
             hasher.update(repr(value.tolist()).encode())
         else:
-            hasher.update(repr(value).encode())
+            hasher.update(_scalar_text(value).encode())
 
     names: list[str] = []
     f.visit(names.append)
@@ -1970,7 +2054,7 @@ def _tree_digest(f: h5py.File) -> str:
             hasher.update(f'@{key}='.encode())
             add(item.attrs[key])
         if isinstance(item, h5py.Dataset):
-            add(item[()])
+            add(beside[name] if beside and name in beside else item[()])
     return hasher.hexdigest()
 
 

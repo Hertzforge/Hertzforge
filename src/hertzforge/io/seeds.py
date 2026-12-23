@@ -63,13 +63,10 @@ class SeedRefused(ValueError):
 def checksum(obj: Any) -> str:
     """The object's SHA-256: of everything saving it writes, in a fixed
     order, so the same object gives the same digest in any session."""
-    import h5py
-
     from . import native
 
-    with h5py.File(f'seed-{id(obj)}', 'w', driver='core', backing_store=False) as f:
-        native.save_into(obj, f)
-        return native._tree_digest(f)
+    with native.as_saved(obj) as (f, beside):
+        return native._tree_digest(f, beside)
 
 
 def _kinds(module: str) -> tuple[type, ...]:
