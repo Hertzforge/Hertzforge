@@ -139,6 +139,9 @@ VERBS = {f'project.{name}': verb for name, verb in {
     'remove_environment_source': 'Remove Source', 'plan_specifications': 'To Issue',
     'derivation_stages': 'Stages', 'start_derivation': 'Start Derivation', 'add_derivation_step': 'Add Step',
     'accept_derivation_finding': 'Accept', 'issue_derivation': 'Issue', 'replay_derivation': 'Replay',
+    # the Screen and Reduce stages (`ops_specify_screen`)
+    'screen_data': 'Screen', 'screen_findings': 'Show Findings', 'apply_finding_action': 'Apply Action',
+    'suggest_reduction': 'Suggest Settings', 'reduce_data': 'Reduce',
 }.items()}
 
 MODULES: dict[str, tuple[str, ...]] = {f'project.{name}': modules for name, modules in {

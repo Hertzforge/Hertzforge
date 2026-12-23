@@ -980,6 +980,8 @@ projects downloaded from hertzforge.com and opened like any other file.
 | `project.element_values` | `{"objects","records"?,"part"?,"prefs"?}` | `{"element_values"}`: the colors alone of the element shape set the selection draws (see `choices`), without `triangles` and `owner`, which do not change with them |
 | `project.entity_rows` | `{"geometry","kind","family"?,"groups"?,"placement"?,"start","count"}` | `{"rows"}`: more of an entity table that sent its first rows (its `more`) |
 | `project.mesh_size` | `{"geometry","solids","elements"}` (a Mesh form's values) | `{"value"}`: the element size those solids are likely to hold at, in the display units |
+| `project.frame_length` | `{"source"?,"more"?,"derivation"?}` (a Reduce Data form's values) | `{"value","reason"}`: the frame length suggested for those records, in seconds, and why |
+| `project.high_pass_corner` | `{"data"}` (an Apply Action form's values) | `{"value","reason"}`: the corner suggested for a screened record, in hertz, and why |
 | `project.show` | `{"objects","records"?,"part"?,"prefs"?,"span"?}` | `{"title","views","note","offers"}` |
 | `project.actions` | `{"objects","records"?,"part"?}` | `{"table"}` |
 | `project.journal` | `{}` | `{"lines"}` |
@@ -1240,6 +1242,12 @@ row per step, and a row per value with who chose it, `PERSON`, `DEFAULT`, `AGENT
 (an agent's choice a person approved). The shell finds the cells by their column headings. What
 is offered at each stage is one table, `STAGE_OPERATIONS` in `service/ops_environment.py`, whose
 comment says how to add an operation to it.
+
+A screened record is a time history whose first channel's comment holds its mask, its findings
+and the action chosen for each (`core.screen_record`). `project.screen_data` makes it beside the
+record, `project.apply_finding_action` changes it, and `project.reduce_data` averages over what the
+mask leaves. What is not settled in one, or was found while reducing, is recorded in the `findings` of
+the reduce step's quality and listed among those of `project.derivation_stages`.
 
 **Links and what fits.** The summary's `links` are the project's object groups,
 bracketed down the tree: each group's `members`, its `role` (`Basis`, the group comparisons are

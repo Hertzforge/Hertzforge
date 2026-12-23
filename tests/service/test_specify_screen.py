@@ -1,0 +1,825 @@
+"""The Screen and Reduce stages of the Specify workspace: the checks kept with a record, the
+actions on what they find, the spectra made from what is left, and what waits for a person."""
+
+from __future__ import annotations
+
+import json
+
+import numpy as np
+import pytest
+
+from hertzforge import Project
+from hertzforge.core import screen_record as kept
+from hertzforge.core.averaging import Averaging
+from hertzforge.core.data import HARDWARE, SIM, Srs, TimeHistory
+from hertzforge.core.derivation import findings
+from hertzforge.core.screening import masked_cpsds, masked_psds, remove_trend, screen
+from hertzforge.core.shock_environment import highest_high_pass, reduce_event
+from hertzforge.core.shocks import Shock
+from hertzforge.core.specify_findings import SpecifyFinding
+from hertzforge.service import ops_environment as env
+from hertzforge.service import ops_specify_screen as ops
+from hertzforge.service import projects
+from hertzforge.service.protocol import ProtocolError
+from hertzforge.service.server import OPERATIONS
+
+from .conftest import wire_views
+from .test_environment_ops import request, run
+
+RATE = 512
+OPS = {op.id: op for op in OPERATIONS}
+SCREEN, APPLY, REDUCE = ops.SCREEN, ops.APPLY, ops.REDUCE
+
+
+def history(x, rate=RATE, keep=None, label=HARDWARE, **fields):
+    t = np.arange(x.shape[1]) / rate
+    if keep is not None:
+        t, x = t[keep], x[:, keep]
+    out = TimeHistory(t, x, response_dof=[f'{k + 1}Z+' for k in range(len(x))],
+                      ordinate_dim='acceleration', ordinate_unit='m/s**2', **fields)
+    out.source = label
+    return out
+
+
+def noise(channels=3, seconds=40, seed=1):
+    return np.random.default_rng(seed).normal(size=(channels, seconds * RATE))
+
+
+def flawed(label=HARDWARE):
+    """A record with a gap, three missing values, an offset and two spikes."""
+    x = noise()
+    x[0] += 2.0
+    x[1, [4000, 9000]] = 60.0
+    x[2, 5000:5003] = np.nan
+    keep = np.ones(x.shape[1], bool)
+    keep[12000:12300] = False
+    return history(x, keep=keep, label=label, comment=['Bay 1', '', ''])
+
+
+def life(objects, kind='random', sources=None):
+    p = Project('Screen')
+    for name, obj in objects.items():
+        p.add(name, obj)
+    run(p, 'project.new_environment', name='Life')
+    run(p, 'project.add_environment_event', event='Cruise', kind=kind, duration_s=60.0)
+    for name in sources or objects:
+        run(p, 'project.add_environment_source', event='Cruise', source=name,
+            source_class='field')
+    run(p, 'project.start_derivation', event='Cruise', name='Record')
+    return p
+
+
+@pytest.fixture
+def project():
+    return life({'Flight': flawed()})
+
+
+@pytest.fixture
+def screened(project):
+    run(project, SCREEN, derivation='Record')
+    return project
+
+
+def waits(p, stage=None):
+    event = p['Life'].event('Cruise')
+    return [each for each in findings(p, p['Record'], p['Life'], event)
+            if stage in (None, each[0])]
+
+
+def number(p, kind, name='Flight Screened', channel=None):
+    held = kept.screen_of(p[name])
+    return next(str(k) for k, each in enumerate(held['findings'], 1)
+                if each['kind'] == kind and channel in (None, each['channel']))
+
+
+def act(p, kind, action, agent=None, name='Flight Screened', **given):
+    return run(p, APPLY, agent, data=name, findings=number(p, kind, name), action=action,
+               derivation='Record', **given)
+
+
+def replayed(p):
+    return run(p, 'project.replay_derivation', derivation='Record')[0]['rows'][0]['value']
+
+
+# ---- Screen ---------------------------------------------------------------------------------
+
+
+def test_a_screen_is_the_core_s_and_is_kept_with_a_copy_of_the_record(project, validate):
+    before = project['Flight'].ordinate.copy()
+    views = run(project, SCREEN, derivation='Record')
+    wire_views(views, validate)
+    direct = screen(project['Flight'], signal='random', names=['Flight'])
+    held = kept.screen_of(project['Flight Screened'])
+    assert [each['kind'] for each in held['findings']] == [f.kind for f in direct.findings]
+    assert {'gap', 'missing', 'offset', 'spike', 'kurtosis'} <= {
+        each['kind'] for each in held['findings']}
+    np.testing.assert_array_equal(kept.mask_of(held).codes, direct.masks[0].codes)
+    np.testing.assert_array_equal(project['Flight Screened'].ordinate,
+                                  direct.records[0].ordinate)
+    np.testing.assert_array_equal(project['Flight'].ordinate, before)
+    assert kept.screen_of(project['Flight']) is None
+    # each with its size, its default and what else is allowed
+    table = views[1]
+    row = next(r for r in table['rows'] if r[1] == 'Offset')
+    assert 'standard deviations of offset (limit 0.1)' in row[3]
+    assert row[5:7] == ['Remove Mean', 'High-Pass, Leave']
+
+
+def test_a_spike_is_never_masked_by_the_screen(screened):
+    mask = kept.mask_of(kept.screen_of(screened['Flight Screened']))
+    assert mask.valid[1, [4000, 9000]].all() and not mask.runs(1, 'spike')
+    assert any('Spikes' in said for _stage, said, _action, _yes in waits(screened, 'screen'))
+
+
+def test_a_screen_survives_the_file_and_the_record_s_own_comment_is_kept(screened, tmp_path):
+    act(screened, 'offset', 'remove_mean')
+    screened.save(tmp_path / 'kept.hforge')
+    again = Project.open(tmp_path / 'kept.hforge')
+    held, now = (kept.screen_of(p['Flight Screened']) for p in (screened, again))
+    assert held == now and now['repairs'][0]['kind'] == 'remove_mean'
+    assert kept.own_comments(again['Flight Screened'])[0] == 'Bay 1'
+    assert waits(again) == waits(screened)
+
+
+def test_a_record_made_from_a_screened_one_is_not_taken_for_screened(screened):
+    name = screened.rescale('Flight Screened', 2.0)
+    other = screened[name]
+    assert kept.MARKER in other.comment[0], 'the comment came along'
+    assert kept.screen_of(other) is None
+    with pytest.raises(ProtocolError, match='was not screened'):
+        run(screened, 'project.screen_findings', data=name)
+
+
+def test_the_step_says_what_was_read_and_who_chose(project):
+    run(project, SCREEN, derivation='Record', lowest_hz=5.0)
+    (step,) = project['Record'].steps
+    assert (step['stage'], step['operation']) == ('screen', SCREEN)
+    assert [e['name'] for e in step['reads']] == ['Flight']
+    assert [e['name'] for e in step['produced']] == ['Flight Screened']
+    # a blank record and a blank signal are recorded as what they stood for
+    assert step['params']['source'] == 'Flight' and step['params']['signal'] == 'random'
+    assert step['chosen']['lowest_hz'] == {'by': 'person'}
+    assert step['chosen']['signal'] == {'by': 'default'}
+    (quality,) = step['quality']
+    assert quality['record'] == 'Flight' and 0.98 < quality['share_valid'] < 1.0
+    assert quality['source'] == HARDWARE
+
+
+def test_every_source_of_the_event_is_screened_and_one_without_samples_is_said():
+    x = history(noise(1))
+    p = life({'A': x, 'B': history(noise(1, seed=2)), 'Table': x.compute_psds(
+        Averaging(RATE, frames=10))})
+    views = run(p, SCREEN, derivation='Record')
+    assert {'A Screened', 'B Screened'} <= set(p)
+    assert 'Table is not a time history' in views[-1]['rows'][0]['value']
+    assert 'Table is not a time history' in p['Record'].steps[0]['note']
+    run(p, REDUCE, derivation='Record')
+    assert [e['name'] for e in p['Record'].steps[1]['reads']] == ['A Screened', 'B Screened']
+
+
+def test_a_record_whose_times_cannot_be_read_is_left_out_and_said():
+    t = np.arange(1000) / RATE
+    t[500] = t[499]
+    bad = TimeHistory(t, noise(1)[:, :1000], response_dof=['1Z+'], ordinate_dim='acceleration')
+    p = life({'Bad': bad, 'Good': history(noise(1))})
+    run(p, SCREEN, derivation='Record')
+    assert kept.left_out(kept.screen_of(p['Bad Screened'])) == 'Times that cannot be read'
+    assert any('Times that cannot be read' in said for _s, said, _a, _y in waits(p, 'screen'))
+    with pytest.raises(ProtocolError, match='sample interval stated'):
+        act(p, 'time_order', 'state_interval', name='Bad Screened')
+    views = run(p, REDUCE, derivation='Record')
+    assert 'Bad Screened PSDs' not in p and 'Good Screened PSDs' in p
+    assert any('Bad Screened was left out' in row['value'] for row in views[-1]['rows'])
+    assert any(entry['record'] == 'Bad Screened' and entry['share_used'] == 0.0
+               for entry in p['Record'].steps[-1]['quality'])
+
+
+def test_screening_again_undoes_every_action(screened):
+    first = screened['Flight Screened'].comment[0]
+    act(screened, 'offset', 'remove_mean')
+    act(screened, 'spike', 'mask')
+    assert screened['Flight Screened'].comment[0] != first
+    run(screened, SCREEN, derivation='Record')
+    assert screened['Flight Screened'].comment[0] == first
+    assert 'Flight Screened (2)' not in screened
+    assert replayed(screened) == 'Every step gave what was recorded, to the bit'
+
+
+def test_a_copy_an_issued_derivation_read_does_not_change(screened):
+    for _stage, said, _action, accepts in waits(screened):
+        assert accepts
+        run(screened, 'project.accept_derivation_finding', finding=said, by='A Person')
+    run(screened, REDUCE, derivation='Record', spectrum='density')
+    run(screened, 'project.derive_specification', source='Flight Screened PSDs',
+        statistic='envelope', dof='1Z+', derivation='Record')
+    assert waits(screened) == []
+    run(screened, 'project.issue_derivation', derivation='Record', by='A Person')
+    held = screened['Flight Screened']
+    with pytest.raises(ProtocolError, match='issued'):
+        run(screened, APPLY, data='Flight Screened', findings='1', action='interpolate')
+    run(screened, 'project.start_derivation', event='Cruise', name='Next', revises='Record')
+    run(screened, SCREEN, derivation='Next')
+    assert screened['Flight Screened'] is held and 'Flight Screened (2)' in screened
+
+
+# ---- Apply Action ---------------------------------------------------------------------------
+
+
+def test_remove_mean_is_the_core_s_and_is_recorded(screened):
+    before = screened['Flight Screened']
+    mask = kept.mask_of(kept.screen_of(before))
+    direct = remove_trend(before.ordinate[0], mask.valid[0], order=0)
+    act(screened, 'offset', 'remove_mean')
+    np.testing.assert_array_equal(screened['Flight Screened'].ordinate[0], direct.values)
+    step = screened['Record'].steps[-1]
+    assert (step['stage'], step['operation']) == ('screen', APPLY)
+    assert step['chosen']['action'] == {'by': 'person'}
+    (repair,) = step['quality'][0]['repairs']
+    assert repair['kind'] == 'remove_mean' and repair['channel'] == '1Z+'
+    assert not any('Offset' in said for _s, said, _a, _y in waits(screened))
+    # a change is undone by screening again, and is not made twice
+    with pytest.raises(ProtocolError, match='screen the record again'):
+        act(screened, 'offset', 'keep')
+
+
+def test_a_repair_clears_only_the_marks_it_repaired(screened):
+    views = act(screened, 'missing', 'interpolate')
+    mask = kept.mask_of(kept.screen_of(screened['Flight Screened']))
+    assert mask.valid[2, 5000:5003].all(), 'three samples were filled'
+    assert not mask.valid[:, 12000:12300].any(), 'the gap is too long and stays'
+    assert any('Still masked: 1 run' in row['value'] for view in views
+               for row in view['rows'] if view['title'] == 'Notes')
+    with pytest.raises(ProtocolError, match='stay masked'):
+        act(screened, 'gap', 'interpolate')
+    act(screened, 'spike', 'interpolate')
+    held = kept.screen_of(screened['Flight Screened'])
+    assert abs(screened['Flight Screened'].ordinate[1, 4000]) < 10.0
+    assert not kept.mask_of(held).valid[:, 12000:12300].any()
+    assert [r['kind'] for r in held['repairs']] == ['interpolate', 'interpolate']
+
+
+def test_a_short_gap_beside_a_clipped_run_stays_masked():
+    x = np.clip(noise(1), -1.2, 1.2)
+    at = int(np.flatnonzero(x[0] == 1.2)[40])
+    x[0, at + 1:at + 3] = np.nan
+    x[0, 10000:10002], x[0, 9999], x[0, 10002] = np.nan, 0.1, 0.1
+    p = life({'Flight': history(x)})
+    run(p, SCREEN, derivation='Record')
+    act(p, 'missing', 'interpolate')
+    mask = kept.mask_of(kept.screen_of(p['Flight Screened']))
+    assert mask.valid[0, 10000:10002].all() and not mask.valid[0, at:at + 3].any()
+
+
+def test_spikes_and_frames_are_masked_only_when_told(screened):
+    act(screened, 'spike', 'mask')
+    act(screened, 'kurtosis', 'mask')
+    mask = kept.mask_of(kept.screen_of(screened['Flight Screened']))
+    assert [r.first for r in mask.runs(1, 'spike')] == [4000, 9000]
+    assert mask.runs(1, 'user') and not mask.runs(0, 'user')
+    # these samples are finite, so only the mask keeps them out of the spectrum
+    run(screened, REDUCE, derivation='Record', spectrum='density')
+    copy = screened['Flight Screened']
+    held, bare = kept.screen_of(copy), kept.without_screen(copy)
+    psd, _quality = masked_psds(bare, mask, kept.averaging_of(held))
+    np.testing.assert_array_equal(screened['Flight Screened PSDs'].ordinate, psd.ordinate)
+
+
+def test_an_agent_settles_what_a_default_does_and_not_what_a_person_must(screened, monkeypatch):
+    act(screened, 'offset', 'remove_mean', agent='helper')
+    assert screened['Record'].steps[-1]['chosen']['action'] == {'by': 'agent', 'name': 'helper'}
+    before = screened['Flight Screened']
+    with pytest.raises(ProtocolError, match="a person's to settle") as caught:
+        act(screened, 'spike', 'mask', agent='helper')
+    assert caught.value.reason == 'person_only'
+    assert screened['Flight Screened'] is before and len(screened['Record'].steps) == 2
+
+
+def test_an_action_a_finding_does_not_take_is_refused_and_nothing_is_done(screened):
+    before = screened['Flight Screened']
+    both = f'{number(screened, "offset")}, {number(screened, "spike")}'
+    with pytest.raises(ProtocolError, match='takes Remove Mean, High-Pass'):
+        act(screened, 'offset', 'mask')
+    with pytest.raises(ProtocolError, match='not High-Pass'):
+        run(screened, APPLY, data='Flight Screened', findings=both, action='high_pass')
+    with pytest.raises(ProtocolError, match='findings 1 to'):
+        run(screened, APPLY, data='Flight Screened', findings='99', action='keep')
+    assert screened['Flight Screened'] is before
+
+
+def test_a_record_is_left_out_by_any_of_its_findings(screened):
+    act(screened, 'spike', 'reject_record')
+    assert waits(screened, 'screen') == [], 'nothing else of it matters'
+    with pytest.raises(ProtocolError, match='every record is left out'):
+        run(screened, REDUCE, derivation='Record')
+
+
+def test_a_channel_left_out_is_in_no_spectrum_and_a_dead_one_starts_so():
+    x = noise()
+    x[2] = 0.0
+    p = life({'Flight': history(x)})
+    run(p, SCREEN, derivation='Record')
+    assert kept.channels_out(kept.screen_of(p['Flight Screened'])) == {2: 'Dead channel'}
+    run(p, REDUCE, derivation='Record')
+    assert p['Flight Screened PSDs'].response_dof == ['1Z+', '2Z+']
+    assert any('3Z+ left out: Dead channel' in note
+               for note in p['Record'].steps[-1]['quality'][0]['notes'])
+
+
+def test_a_preview_of_an_action_changes_nothing(screened, monkeypatch):
+    before, steps = screened['Flight Screened'], len(screened['Record'].steps)
+    out = request(screened, monkeypatch)({'op': APPLY, 'preview': True, 'params': {
+        'data': 'Flight Screened', 'findings': number(screened, 'offset'),
+        'action': 'remove_mean', 'derivation': 'Record'}})
+    assert out['views'][0]['title'] == 'Repairs'
+    assert screened['Flight Screened'] is before and len(screened['Record'].steps) == steps
+
+
+def test_a_trend_an_overlap_and_the_noise_floor():
+    x = noise(2, 20)
+    x[0] += np.linspace(-3.0, 3.0, x.shape[1])
+    x[:, :3 * RATE] = noise(2, 3, seed=9) * 0.5
+    h = history(x)
+    h.averaging = Averaging(RATE // 2, overlap=0.0, window='hann', frames=40)
+    p = life({'Flight': h})
+    run(p, SCREEN, derivation='Record', quiet_to_s=3.0)
+    act(p, 'trend', 'detrend', order=1)
+    held = kept.screen_of(p['Flight Screened'])
+    assert held['repairs'][0]['settings']['order'] == 1
+    assert held['bands'], 'the level is close to the noise'
+    out = run(p, REDUCE, derivation='Record', spectrum='density')
+    assert p['Record'].steps[-1]['quality'][0]['bands_not_valid']
+    assert out
+    act(p, 'noise_floor', 'keep')
+    channel = kept.screen_of(p['Flight Screened'])['findings'][
+        int(number(p, 'noise_floor')) - 1]['channel']
+    assert channel not in kept.bands_of(kept.screen_of(p['Flight Screened']))
+    # the reduction made before is of a record that has changed since
+    assert any(stage == 'reduce' for stage, *_rest in waits(p))
+
+
+def test_few_averages_take_an_overlap_or_shorter_frames():
+    h = history(noise(1, 20))
+    h.averaging = Averaging(RATE, overlap=0.0, frames=20)
+    p = life({'Flight': h})
+    run(p, SCREEN, derivation='Record')
+    assert any('Few averages' in said for _s, said, _a, _y in waits(p, 'screen'))
+    act(p, 'few_averages', 'overlap')
+    assert kept.screen_of(p['Flight Screened'])['averaging']['overlap'] == 0.5
+    run(p, REDUCE, derivation='Record')
+    assert p['Record'].steps[-1]['quality'][0]['frames'] == 39
+    run(p, SCREEN, derivation='Record')
+    act(p, 'few_averages', 'shorten_frames')
+    held = kept.screen_of(p['Flight Screened'])['averaging']
+    assert held['frame_length'] <= RATE and held['frames'] >= 32
+
+
+def test_a_skew_is_read_where_a_shared_signal_is_named_and_taken_out():
+    x = noise(1, 20)[0]
+    late = np.array([x[10:-10], x[5:-15]])
+    h = history(np.vstack([late, noise(1, 20)[:, 10:-10] + 0.0]))
+    p = life({'Flight': h})
+    run(p, SCREEN, derivation='Record', shared='1 2')
+    held = kept.screen_of(p['Flight Screened'])['findings'][int(number(p, 'skew')) - 1]
+    assert held['details']['skew_seconds'] == pytest.approx(5.0 / RATE, rel=1e-3)
+    act(p, 'skew', 'align')
+    a, b = p['Flight Screened'].ordinate[:2]
+    good = np.isfinite(b)
+    assert np.corrcoef(a[good][100:-100], b[good][100:-100])[0, 1] > 0.99
+    run(p, SCREEN, derivation='Record', shared='1 2')
+    act(p, 'skew', 'drop_cross_terms')
+    run(p, REDUCE, derivation='Record')
+    assert 'Flight Screened CPSDs' not in p
+    with pytest.raises(ProtocolError, match='cross terms'):
+        run(p, REDUCE, derivation='Record', spectrum='matrix')
+    with pytest.raises(ProtocolError, match='two channels'):
+        run(p, SCREEN, derivation='Record', shared='1 9')
+
+
+# ---- the rules for a shock ------------------------------------------------------------------
+
+
+def pulses(offset=0.0, rate=10240, count=2):
+    t = np.arange(rate) / rate
+    x = np.random.default_rng(3).normal(scale=0.05, size=(2, rate))
+    for k in range(count):
+        at = 0.3 + 0.35 * k
+        # a wavelet of 15 half cycles, which leaves no velocity and no displacement
+        s = 2 * np.pi * 400 * (t - at)
+        ring = np.where((s > 0) & (s < 15 * np.pi), np.sin(s) * np.sin(s / 15), 0.0)
+        x += 100.0 * ring * np.array([[1.0], [0.6]])
+    h = history(x + offset, rate=rate)
+    h.shocks = tuple(Shock(0.29 + 0.35 * k, 0.12) for k in range(count))
+    return h
+
+
+@pytest.mark.parametrize('signal', ['shock', 'pyroshock'])
+def test_a_shock_is_high_passed_only_within_its_ceiling(signal):
+    p = life({'Pulse': pulses(offset=5.0)}, kind='shock')
+    run(p, SCREEN, derivation='Record', signal=signal)
+    ceiling = highest_high_pass(1024.0)
+    with pytest.raises(ProtocolError, match='Hz or lower'):
+        act(p, 'offset', 'high_pass', name='Pulse Screened', corner_hz=ceiling * 1.05)
+    act(p, 'offset', 'high_pass', name='Pulse Screened')
+    repair = kept.screen_of(p['Pulse Screened'])['repairs'][0]
+    assert repair['settings']['corner'] <= ceiling * (1 + 1e-9)
+    assert 'the highest a shock' in p['Record'].steps[-1]['note']
+
+
+def test_the_ceiling_is_not_gone_around():
+    p = life({'Pulse': pulses(offset=5.0)}, kind='shock')
+    with pytest.raises(ProtocolError, match='a fifth of its sample rate'):
+        run(p, SCREEN, derivation='Record', highest_hz=20000.0)
+    # held to a high frequency at Screen, and read to a lower one after
+    run(p, SCREEN, derivation='Record', highest_hz=2000.0)
+    act(p, 'offset', 'high_pass', name='Pulse Screened', corner_hz=2.0)
+    with pytest.raises(ProtocolError, match='takes 1 Hz or lower'):
+        run(p, REDUCE, derivation='Record', high_hz=1000.0)
+    run(p, REDUCE, derivation='Record', high_hz=2000.0)
+    run(p, SCREEN, derivation='Record', signal='random')
+    with pytest.raises(ProtocolError, match='again as a shock'):
+        run(p, REDUCE, derivation='Record')
+
+
+def test_a_pyroshock_is_offered_no_other_repair():
+    h = pulses(offset=5.0)
+    h.ordinate[0, 200:203] = np.nan
+    p = life({'Pulse': h}, kind='shock')
+    run(p, SCREEN, derivation='Record', signal='pyroshock')
+    for kind, action in (('offset', 'remove_mean'), ('missing', 'interpolate')):
+        with pytest.raises(ProtocolError, match='takes'):
+            act(p, kind, action, name='Pulse Screened')
+    for each in kept.screen_of(p['Pulse Screened'])['findings']:
+        assert not {'interpolate', 'remove_mean', 'detrend'} & {
+            each['default_action'], *each['actions']}
+
+
+def test_a_gap_in_a_shock_is_filled_by_its_events_rule():
+    h = pulses()
+    h.ordinate[0, 6000] = np.nan                                    # between the events
+    p = life({'Pulse': h}, kind='shock')
+    run(p, SCREEN, derivation='Record')
+    with pytest.raises(ProtocolError, match='stay masked'):
+        act(p, 'missing', 'interpolate', name='Pulse Screened')
+    h = pulses()
+    h.ordinate[0, 4000] = np.nan                                    # in the tail of the first
+    h.shocks = ()
+    p = life({'Pulse': h}, kind='shock')
+    run(p, SCREEN, derivation='Record')
+    with pytest.raises(ProtocolError, match='mark the shocks'):
+        act(p, 'missing', 'interpolate', name='Pulse Screened')
+    h = pulses()
+    h.ordinate[0, 4000] = np.nan
+    p = life({'Pulse': h}, kind='shock')
+    run(p, SCREEN, derivation='Record')
+    act(p, 'missing', 'interpolate', name='Pulse Screened')
+    mask = kept.mask_of(kept.screen_of(p['Pulse Screened']))
+    assert mask.valid.all()
+
+
+def test_a_shock_event_gives_its_spectra_by_event():
+    p = life({'Pulse': pulses()}, kind='shock')
+    run(p, SCREEN, derivation='Record')
+    run(p, REDUCE, derivation='Record')
+    made = p['Pulse Screened SRS']
+    assert isinstance(made, Srs) and made.kind == 'maximax' and made.source == HARDWARE
+    assert {'Pulse Screened Positive SRS', 'Pulse Screened Negative SRS'} <= set(p)
+    bare = kept.without_screen(p['Pulse Screened'])
+    low = made.abscissa[0]
+    assert low == pytest.approx(1.0 / 0.12, rel=1e-3)
+    direct = reduce_event(bare, bare.shocks[1], per_octave=12, low=low, high=1024.0,
+                          name='shock 2')
+    row = [k for k, (dof, block) in enumerate(zip(made.response_dof, made.block, strict=True))
+           if (dof, block) == ('2Z+', 'shock 2')]
+    np.testing.assert_allclose(made.ordinate[row[0]], direct.spectra['maximax'].ordinate[1],
+                               rtol=1e-12)
+    assert kept.MARKER not in ''.join(made.comment)
+    step = p['Record'].steps[-1]
+    assert step['params']['spectrum'] == 'shock'
+    assert [entry['event'] for entry in step['quality']] == ['shock 1', 'shock 2']
+    assert replayed(p) == 'Every step gave what was recorded, to the bit'
+
+
+def test_a_shock_channel_that_is_not_valid_is_left_out_and_said():
+    h = pulses()
+    h.ordinate[1, 3000:3200] = np.nan                               # through the first pulse
+    p = life({'Pulse': h}, kind='shock')
+    run(p, SCREEN, derivation='Record')
+    run(p, REDUCE, derivation='Record')
+    made = p['Pulse Screened SRS']
+    assert list(zip(made.response_dof, made.block, strict=True)) == [
+        ('1Z+', 'shock 1'), ('1Z+', 'shock 2'), ('2Z+', 'shock 2')]
+    assert np.isfinite(made.ordinate).all()
+    assert any('Samples missing inside the event' in note
+               for note in p['Record'].steps[-1]['quality'][0]['notes'])
+    held = p['Record'].steps[-1]['quality'][0]['findings']
+    assert {each['details']['event'] for each in held} == {'shock 1'}
+    assert all(each['severity'] == ('blocks' if each['person_only'] else 'look')
+               for each in held)
+    said = [each[1] for each in waits(p, 'reduce')]
+    assert len(said) == sum(each['person_only'] for each in held)
+
+
+def test_a_shock_finding_only_a_person_settles_holds_the_issue():
+    h = pulses()
+    # a one-sided push in the first event of one channel, whose velocity never comes back
+    h.ordinate[1, 3000:3100] += 20.0
+    p = life({'Pulse': h}, kind='shock')
+    run(p, SCREEN, derivation='Record')
+    run(p, REDUCE, derivation='Record')
+    held = [each for entry in p['Record'].steps[-1]['quality']
+            for each in entry.get('findings', ()) if each['kind'] == 'net_velocity']
+    assert held and all(each['severity'] == 'blocks' for each in held)
+    assert any('Velocity that does not come back' in each[1] for each in waits(p, 'reduce'))
+
+
+# ---- Reduce ---------------------------------------------------------------------------------
+
+
+def test_a_reduction_is_the_core_s_and_says_what_it_used(screened, validate):
+    act(screened, 'offset', 'remove_mean')
+    views = run(screened, REDUCE, derivation='Record')
+    wire_views(views, validate)
+    copy = screened['Flight Screened']
+    held = kept.screen_of(copy)
+    bare, mask = kept.without_screen(copy), kept.mask_of(held)
+    used = kept.averaging_of(held)
+    psd, quality = masked_psds(bare, mask, used, repairs=kept.repairs_of(held))
+    np.testing.assert_array_equal(screened['Flight Screened PSDs'].ordinate, psd.ordinate)
+    matrix, _quality = masked_cpsds(bare, mask, used)
+    made = screened['Flight Screened CPSDs']
+    np.testing.assert_array_equal(made.ordinate, matrix.ordinate)
+    assert np.iscomplexobj(made.ordinate) and np.abs(made.ordinate.imag).max() > 0.0
+    step = screened['Record'].steps[-1]
+    assert (step['stage'], step['operation']) == ('reduce', REDUCE)
+    assert len(step['quality']) == 4, 'one for each density and one for the matrix'
+    first = step['quality'][0]
+    assert first['frames'] == quality[0].frames < first['frames_unmasked']
+    assert first['share_used'] == pytest.approx(quality[0].share_used)
+    assert first['dropped_level_db'] is not None and first['frames_available']
+    assert first['repairs'][0]['kind'] == 'remove_mean'
+    assert replayed(screened) == 'Every step gave what was recorded, to the bit'
+
+
+def test_a_reduction_waits_when_its_record_was_worked_on_since(screened):
+    run(screened, REDUCE, derivation='Record')
+    assert not [each for each in waits(screened, 'reduce')]
+    act(screened, 'offset', 'remove_mean')
+    assert waits(screened, 'reduce'), 'the spectra are of the record as it was'
+    run(screened, REDUCE, derivation='Record')
+    assert not waits(screened, 'reduce')
+
+
+def test_a_replay_fails_when_the_record_is_changed(screened):
+    run(screened, REDUCE, derivation='Record')
+    screened['Flight'].ordinate[0, 100] += 1.0
+    assert replayed(screened) != 'Every step gave what was recorded, to the bit'
+    assert waits(screened, 'screen')
+
+
+def test_a_record_that_was_not_screened_is_said_to_be(project):
+    views = run(project, REDUCE, derivation='Record')
+    assert any('Record not screened' in row[0] for view in views
+               if view['title'] == 'Found while reducing' for row in view['rows'])
+    (said,) = [each for each in waits(project, 'reduce') if 'not screened' in each[1]]
+    assert said[3]
+    run(project, 'project.accept_derivation_finding', finding=said[1], by='A Person')
+    assert not waits(project, 'reduce')
+
+
+def test_reducing_the_screened_copy_settles_a_reduction_of_the_record(project):
+    run(project, REDUCE, derivation='Record')
+    run(project, SCREEN, derivation='Record')
+    run(project, REDUCE, derivation='Record')
+    assert not waits(project, 'reduce')
+
+
+def test_a_reduction_records_what_is_open_in_its_quality(screened):
+    # the shape the check before an issue reads: a finding's own dictionary, and its severity
+    def recorded():
+        run(screened, REDUCE, derivation='Record')
+        return [each for entry in screened['Record'].steps[-1]['quality']
+                for each in entry.get('findings', ())]
+
+    first = recorded()
+    assert len(first) == len(waits(screened, 'screen')) == 3, 'each once, not once a spectrum'
+    for each in first:
+        assert each['severity'] == 'blocks' and each['record_name'] == 'Flight Screened'
+        SpecifyFinding.from_dict({k: v for k, v in each.items() if k != 'severity'})
+    act(screened, 'offset', 'remove_mean')
+    assert 'offset' in {each['kind'] for each in first}
+    assert 'offset' not in {each['kind'] for each in recorded()}
+
+
+def test_accepting_a_finding_at_screen_settles_it_at_reduce(screened):
+    run(screened, REDUCE, derivation='Record')
+    for said in [each[1] for each in waits(screened, 'screen')]:
+        run(screened, 'project.accept_derivation_finding', finding=said, by='A Person')
+    assert not waits(screened)
+
+
+def test_too_few_frames_wait_at_reduce(screened):
+    run(screened, REDUCE, derivation='Record', frame_s=4.0, spectrum='density')
+    assert any('Few averages' in said for _s, said, _a, _y in waits(screened, 'reduce'))
+    run(screened, REDUCE, derivation='Record', spectrum='density')
+    assert not waits(screened, 'reduce')
+
+
+def test_the_mark_of_a_simulated_record_is_carried():
+    p = life({'Model': flawed(SIM)})
+    run(p, SCREEN, derivation='Record')
+    act(p, 'offset', 'remove_mean', name='Model Screened')
+    run(p, REDUCE, derivation='Record')
+    run(p, REDUCE, derivation='Record', spectrum='maximax')
+    for name in set(p) - {'Life', 'Record'}:
+        assert p[name].source == SIM, name
+    p = life({'Unknown': flawed(None)})
+    run(p, SCREEN, derivation='Record')
+    run(p, REDUCE, derivation='Record')
+    assert p['Unknown Screened PSDs'].source is None
+
+
+def test_the_marks_a_comment_holds_are_carried():
+    h = history(noise(2))
+    h.comment = ['model prediction: acceleration'] * 2
+    p = life({'Model': h})
+    run(p, SCREEN, derivation='Record')
+    run(p, REDUCE, derivation='Record')
+    for name in ('Model Screened', 'Model Screened PSDs', 'Model Screened CPSDs'):
+        assert all(text.startswith('model prediction') for text in p[name].comment), name
+
+
+def test_a_maximax_is_the_highest_of_short_spectra():
+    x = noise(1)
+    x *= np.linspace(1.0, 5.0, x.shape[1])
+    p = life({'Flight': history(x)})
+    run(p, SCREEN, derivation='Record')
+    act(p, 'unsteady', 'maximax')
+    run(p, REDUCE, derivation='Record', stretch_s=2.0)
+    made = p['Flight Screened Maximax PSDs']
+    assert 'Flight Screened PSDs' not in p
+    copy = p['Flight Screened']
+    n = 2 * RATE // 8
+    each = Averaging(n, overlap=0.5, frames=15)
+    direct = np.max([masked_psds(copy, None, Averaging(
+        n, overlap=0.5, frames=each.frames, start=float(k))).spectrum.ordinate[0]
+        for k in range(39)], axis=0)
+    np.testing.assert_allclose(made.ordinate[0], direct, rtol=1e-12)
+    (entry,) = p['Record'].steps[-1]['quality']
+    assert (entry['stretches'], entry['stretches_unmasked'], entry['frames']) == (39, 39, 15)
+    assert any('reads high' in note for note in entry['notes'])
+    with pytest.raises(ProtocolError, match='Truncate'):
+        run(p, SCREEN, derivation='Record')
+        act(p, 'unsteady', 'split')
+
+
+# ---- Suggest --------------------------------------------------------------------------------
+
+
+def test_what_is_suggested_comes_with_its_reason(screened, validate):
+    views = run(screened, 'project.suggest_reduction', derivation='Record')
+    wire_views(views, validate)
+    row = views[1]['rows'][0]
+    assert row[1] == 'Use' and 'whole frames' in row[4] and 'replicate' in row[4]
+
+
+def test_a_record_mostly_masked_is_suggested_left_out(screened):
+    x = noise(2)
+    x[1, :15000] = np.nan
+    screened.add('Broken', history(x))
+    run(screened, SCREEN, source='Broken')
+    rows = run(screened, 'project.suggest_reduction', source='Flight Screened',
+               more='Broken Screened')[1]['rows']
+    assert [row[1] for row in rows] == ['Use', 'Leave out']
+    assert '% of it is data' in rows[1][4]
+    assert 'Broken Screened PSDs' not in screened, 'a suggestion does nothing'
+
+
+def test_the_buttons_beside_a_field_answer_a_value_and_why(screened):
+    state = projects.OpenProject(screened)
+    said = projects.specify_suggestion(state, 'project.frame_length', {'derivation': 'Record'})
+    assert said['value'] == 1.0 and 'whole frames' in said['reason']
+    said = projects.specify_suggestion(state, 'project.high_pass_corner',
+                                       {'data': 'Flight Screened'})
+    assert said['value'] == pytest.approx(10.0 / 40.0) and 'length' in said['reason']
+    screened.add('Pulse', pulses())
+    run(screened, SCREEN, source='Pulse', signal='pyroshock')
+    said = projects.specify_suggestion(state, 'project.high_pass_corner',
+                                       {'data': 'Pulse Screened'})
+    assert said['value'] == pytest.approx(1.024) and said['value'] <= highest_high_pass(1024.0)
+
+
+# ---- the workspace --------------------------------------------------------------------------
+
+
+def test_the_stages_offer_the_operations_and_list_what_waits(screened):
+    for kind in ('random', 'random_and_tones', 'shock', 'replication'):
+        assert SCREEN in env.offered_at('screen', kind)
+        assert REDUCE in env.offered_at('reduce', kind)
+        for stage in ('screen', 'reduce'):
+            assert env.offered_at(stage, kind)[-1] == 'project.add_derivation_step'
+    waiting = run(screened, 'project.derivation_stages', derivation='Record')[1]
+    held = [row for row in waiting['rows'] if row[0] == 'Screen']
+    assert len(held) == 3 and all(row[3] == 'Yes' for row in held)
+    assert any('Take the mean out' in row[2] and 'Apply Action, finding' in row[2]
+               for row in held)
+
+
+def test_a_request_through_the_service_records_what_was_sent(project, monkeypatch, validate):
+    call = request(project, monkeypatch, 'helper')
+    out = call({'op': SCREEN, 'params': {'derivation': 'Record', 'signal': 'random'}})
+    wire_views(out['views'], validate)
+    (step,) = project['Record'].steps
+    assert step['chosen']['signal'] == {'by': 'agent', 'name': 'helper'}
+    assert step['chosen']['source'] == {'by': 'default'}
+
+
+def test_nothing_named_and_no_derivation_is_refused(project):
+    for op in (SCREEN, REDUCE, 'project.suggest_reduction'):
+        with pytest.raises(ProtocolError, match='name a time history'):
+            run(project, op)
+        with pytest.raises(ProtocolError, match='named twice'):
+            run(project, op, source='Flight', more='Flight')
+
+
+# ---- files ----------------------------------------------------------------------------------
+
+
+def _wav(tmp_path):
+    from scipy.io import wavfile
+
+    wavfile.write(tmp_path / 'run.wav', RATE, (noise(2).T * 3000).astype(np.int16))
+    return tmp_path / 'run.wav', {}
+
+
+def _mat(tmp_path):
+    from scipy.io import savemat
+
+    savemat(tmp_path / 'run.mat', {'accel': noise(2).T, 'fs': float(RATE)})
+    return tmp_path / 'run.mat', {'format': 'mat_arrays', 'data': 'accel', 'sample_rate': 'fs',
+                                  'units': 'g'}
+
+
+def _rpc(tmp_path):
+    from test_import_recordings import rpc_file
+
+    return rpc_file(tmp_path / 'run.rsp', noise(2)[:, :2048]), {}
+
+
+def _tdms(tmp_path):
+    pytest.importorskip('nptdms')
+    from test_import_recordings import tdms_file, waveform
+
+    return tdms_file(tmp_path / 'run.tdms', [
+        ('Run', '1Z+', noise(1)[0], waveform('g'))]), {}
+
+
+def _asd(tmp_path):
+    (tmp_path / 'levels.csv').write_text('Frequency [Hz],ASD [g^2/Hz]\n20,0.01\n80,0.04\n'
+                                         '350,0.04\n2000,0.007\n')
+    return tmp_path / 'levels.csv', {}
+
+
+def _srs(tmp_path):
+    (tmp_path / 'shock.csv').write_text('Natural Frequency [Hz],SRS [g],Q\n100,20,10\n'
+                                        '1000,500,10\n10000,500,10\n')
+    return tmp_path / 'shock.csv', {}
+
+
+def _punch(tmp_path):
+    from test_import_spectra import punch
+
+    return punch(tmp_path / 'run.pch', 'ACCELERATION', 'TIME',
+                 np.arange(1024) / 1024.0), {'units': 'm/s**2'}
+
+
+@pytest.mark.parametrize(('write', 'source_class', 'recorded'), [
+    (_wav, 'field', True), (_mat, 'field', True), (_rpc, 'lab', True), (_tdms, 'field', True),
+    (_asd, 'table', False), (_srs, 'table', False), (_punch, 'model', True)])
+def test_a_file_of_each_new_kind_becomes_a_source_of_an_event(tmp_path, write, source_class,
+                                                              recorded):
+    path, options = write(tmp_path)
+    p = life({'First': history(noise(1))})
+    _state, added = projects.import_file(projects.OpenProject(p),
+                                         {'path': str(path), 'units': options})
+    name = next(each for each in added if projects.kind_of(p[each]) != 'channel_table')
+    run(p, 'project.add_environment_source', event='Cruise', source=name,
+        source_class=source_class)
+    listed = p['Life'].event('Cruise')['sources'][-1]
+    assert (listed['object'], listed['class']) == (name, source_class)
+    if recorded:
+        run(p, SCREEN, source=name, derivation='Record')
+        assert kept.screen_of(p[f'{name} Screened']) is not None
+    assert (p[name].source == SIM) == (write is _punch)
+
+
+def test_a_screen_that_is_damaged_is_no_screen():
+    h = kept.with_screen(history(noise(1)), {'findings': [], 'mask': None})
+    assert kept.screen_of(h) is not None
+    own = h.comment[0]
+    h.comment = [own[:-5]]
+    assert kept.screen_of(h) is None
+    head, line = own.split('\n')
+    held = json.loads(line[len(kept.MARKER):])
+    held['of']['samples'] += 1
+    h.comment = [f'{head}\n{kept.MARKER}{json.dumps(held)}']
+    assert kept.screen_of(h) is None

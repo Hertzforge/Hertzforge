@@ -348,6 +348,12 @@ export const ROW_GLYPHS: Record<string, string> = {
 	'project.accept_derivation_finding': 'report',
 	'project.issue_derivation': 'report',
 	'project.replay_derivation': 'automatic',
+	// the Screen and Reduce stages (`ops_specify_screen`)
+	'project.screen_data': 'automatic',
+	'project.screen_findings': 'channel_table',
+	'project.apply_finding_action': 'edit',
+	'project.suggest_reduction': 'automatic',
+	'project.reduce_data': 'psd',
 	'self.activate': 'geometry',
 	'self.basis': 'link',
 	'self.copy': 'copy',

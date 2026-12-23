@@ -519,6 +519,13 @@ STAGE_OPERATIONS: dict[str, tuple[Offered, ...]] = {
                     Offered('project.issue_derivation'), _BY_HAND),
 }
 
+# the Screen and Reduce stages (`ops_specify_screen`)
+STAGE_OPERATIONS['screen'] = (Offered('project.screen_data'),
+                              Offered('project.apply_finding_action'),
+                              Offered('project.screen_findings'), *STAGE_OPERATIONS['screen'])
+STAGE_OPERATIONS['reduce'] = (Offered('project.suggest_reduction'),
+                              Offered('project.reduce_data'), *STAGE_OPERATIONS['reduce'])
+
 NOT_STARTED, IN_WORK, DONE, NEEDS_A_PERSON = 'Not started', 'In work', 'Done', 'Needs a person'
 
 
