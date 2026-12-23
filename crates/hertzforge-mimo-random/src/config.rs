@@ -115,7 +115,7 @@ impl DriveSpec {
 /// A limit channel: a response the core keeps under a ceiling by predicted
 /// limiting of the drives the law computes (uniform scaling of the line's drive,
 /// design 8.2) and by a measured abort. The identification's drive is not the law's
-/// and has no plant to be predicted from: there only the measured abort acts.
+/// and has no model of the structure to be predicted from: there only the measured abort acts.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LimitSpec {
     pub channel_index: u32,
